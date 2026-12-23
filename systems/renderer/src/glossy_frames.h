@@ -25,7 +25,7 @@ class ViewSet;
 struct ResolvedSettings;
 
 // The bytes the blocks take behind a resolve buffer's others, the round up to a block's alignment
-// included: 0 with the switch off, so the buffer is then the size it was.
+// included: 0 with the switch off, when the buffer holds the others and no more.
 u64 glossy_room(u32 views) noexcept;
 
 // What the frame just prepared (`MotionPass::prepare`) knows of its history. `motion` is null where

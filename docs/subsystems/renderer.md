@@ -2847,8 +2847,9 @@ them. With `renderer.reflect.glossy` on, one ray a pixel reaches to **0.40** (ro
 changing ray at every pixel of every frame, which is grain on a screen and the form the cost is flown
 in; 3 the middle ray at every pixel. Off, `surface_reflect_roughness_end` is the mirror's 0.20, so no
 material is marked past it; `resolve_specialization` sets no constant 456, so the driver folds every
-line of `glossy_reflect.slang` out; and the resolve's buffer, its blocks and the pass's reads are what
-they were (`glossy_frames.h`). Turned off after a load, the next frame's word is 0 and the pixels past
+line of `glossy_reflect.slang` out; the resolve's buffer has no room for the blocks (each view's own
+block is 16 bytes longer, a zero word and three pads), and the pass's reads are what they were
+(`glossy_frames.h`). Turned off after a load, the next frame's word is 0 and the pixels past
 0.20 take the ambient at once; turned on, it waits for a load, as the glass's switch does. A load with
 it on records nothing for the early compile, whose record is of the mirror's bound; its first compile
 may therefore be of the other variant.
