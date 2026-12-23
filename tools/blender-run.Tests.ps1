@@ -28,6 +28,7 @@
 param([switch]$KeepTemp)
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $tool = Join-Path $PSScriptRoot 'blender-run.ps1'
 $generate = Join-Path $PSScriptRoot 'generate.ps1'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -39,18 +40,17 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 function Invoke-Tool {
-  $errFile = [IO.Path]::GetTempFileName()
-  try {
-    $out = & $pwshPath -NoProfile -NonInteractive -File $tool @args 2> $errFile
-    $code = $LASTEXITCODE
-    $err = Get-Content -Raw -LiteralPath $errFile
-  } finally { Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue }
-  $json = @($out | Where-Object { $_ -is [string] -and $_.TrimStart().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
-  return [pscustomobject]@{ Code = $code; Out = @($out); Json = $json; Err = "$err" }
+  $r = Invoke-TestChild -Script $tool -Arguments $args -HostPath $pwshPath -HostArguments '-NonInteractive'
+  $json = @($r.Lines | Where-Object { $_ -is [string] -and $_.TrimStart().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
+  return [pscustomobject]@{ Code = $r.Code; Out = $r.Lines; Json = $json; Err = $r.Err }
 }
 
 $root = Join-Path ([IO.Path]::GetTempPath()) "engine-blender-run-$([guid]::NewGuid().ToString('N'))"
@@ -108,7 +108,7 @@ try {
   Test-That 'the profile is isolated under the local root' { $d.env.BLENDER_USER_RESOURCES -eq (Join-Path $local '.blender-user') }
   # "In a session": the wrapper called with `&` from PowerShell code, where `--` is the separator.
   $cmd = "& '$tool' -Script '$script' -Blender '$stub' -LocalRoot '$local' -Out '$out1' -DryRun -- --preset corner -DryRun"
-  $inproc = (& $pwshPath -NoProfile -NonInteractive -Command $cmd 2>$null) | Where-Object { $_ -match '^\{' } | ConvertFrom-Json
+  $inproc = (Invoke-TestChild -Command $cmd -HostPath $pwshPath -HostArguments '-NonInteractive').Lines | Where-Object { $_ -match '^\{' } | ConvertFrom-Json
   Test-That 'in a session, everything after `--` is the script''s, even a name this wrapper has' { ($inproc.args[8..11] -join '|') -eq '--|--preset|corner|-DryRun' }
 
   Write-Host 'a run through the stand-in'
@@ -138,9 +138,9 @@ try {
   Test-That 'asset_provenance.inputs are content ids of both, derived_from the texture''s' { (@($sc.asset_provenance.inputs) -join ',') -eq "$($scriptSha.Substring(0, 32)),$($texSha.Substring(0, 32))" -and (@($sc.asset_provenance.derived_from) -join ',') -eq $texSha.Substring(0, 32) }
   Test-That 'every output is hashed, the .blend beside the mesh too' { @($sc.outputs).Count -eq 2 -and $sc.outputs[1].path -eq 'wall.blend' -and $sc.outputs[0].sha256 -eq $glbSha }
   Test-That 'the spec hash is a SHA-256 and prompt_hash its first 64 bits' { $sc.spec_hash -match '^[0-9a-f]{64}$' -and [UInt64]$sc.asset_provenance.prompt_hash -eq [UInt64]::Parse($sc.spec_hash.Substring(0, 16), 'HexNumber') }
-  $v = & $pwshPath -NoProfile -NonInteractive -File $generate verify -Path $out1 2>$null
-  $vcode = $LASTEXITCODE
-  $vj = @($v | Where-Object { $_ -match '^\{' } | ForEach-Object { $_ | ConvertFrom-Json })
+  $v = Invoke-TestChild -Script $generate -Arguments @('verify', '-Path', $out1) -HostPath $pwshPath -HostArguments '-NonInteractive'
+  $vcode = $v.Code
+  $vj = @($v.Lines | Where-Object { $_ -match '^\{' } | ForEach-Object { $_ | ConvertFrom-Json })
   Test-That 'tools/generate.ps1 verify accepts the sidecar' { $vcode -eq 0 -and $vj[0].status -eq 'ok' -and $vj[0].sidecars -eq 1 }
   Test-That 'the run is a line of runs.jsonl' { @(Get-Content (Join-Path $out1 'runs.jsonl')).Count -eq 1 }
 
