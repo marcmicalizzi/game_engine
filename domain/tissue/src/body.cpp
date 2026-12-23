@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <span>
 
 namespace engine::tissue::detail {
 
@@ -91,7 +92,7 @@ bool load_body(const TissueFile& file, std::string_view name, Body& out, std::st
       for (u32 k = 0; k < 10; ++k)
         x[k] = query::d3(out.nodes[out.cell(c)[k]]);
       u32 pieces[32];
-      cells::subdivide(out.cell(c), x, pieces);
+      cells::subdivide(std::span<const u32, 10>(out.cell(c), 10), x, pieces);
       for (const u32 v : pieces)
         out.tets.push_back(v);
       for (u32 k = 0; k < 8; ++k)
@@ -166,7 +167,7 @@ BodyMass body_mass(const Body& body) {
 // ---- locating a point
 // ----------------------------------------------------------------------------
 
-void shape_functions(const f64 l[4], u32 per_cell, f64 out[10]) noexcept {
+void shape_functions(const f64 (&l)[4], u32 per_cell, f64 (&out)[10]) noexcept {
   if (per_cell != 10) {
     for (u32 k = 0; k < 4; ++k)
       out[k] = l[k];
@@ -437,7 +438,7 @@ void clip(const Piece& t, D3 normal, f64 offset, Vector<Piece>& out) {
 
 }  // namespace
 
-f64 tet_overlap(const D3 a[4], const D3 b[4]) noexcept {
+f64 tet_overlap(const D3 (&a)[4], const D3 (&b)[4]) noexcept {
   Vector<Piece> pieces;
   pieces.push_back(Piece{{a[0], a[1], a[2], a[3]}});
   Vector<Piece> next;

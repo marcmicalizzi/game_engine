@@ -70,7 +70,7 @@ struct Section {
   u64 size;
 };
 
-void sections_of(const MicromapPackView& p, Section out[3]) {
+void sections_of(const MicromapPackView& p, Section (&out)[3]) {
   out[0] = Section{p.indices.data(), u64{p.indices.size()} * sizeof(i32)};
   out[1] = Section{p.triangles.data(), u64{p.triangles.size()} * sizeof(gfx::MicromapTriangle)};
   out[2] = Section{p.data.data(), u64{p.data.size()} * sizeof(u32)};
@@ -89,7 +89,7 @@ u64 hash_piecewise(u64 seed, const void* bytes, u64 size) noexcept {
 
 }  // namespace
 
-u64 micromap_generation(const u8 device[28], u64 shader) noexcept {
+u64 micromap_generation(const u8 (&device)[28], u64 shader) noexcept {
   u64 h = hash_bytes("engine.micromap.generation", 26);
   h = hash_combine(h, k_micromap_cache_version);
   h = hash_bytes(device, 28, h);
@@ -466,7 +466,7 @@ namespace {
 
 // An entry's micro-triangles by state: the first 4^level two-bit states of its words (the rest of
 // the last word is padding).
-void count_states(const u32* words, u32 level, u64 out[3]) noexcept {
+void count_states(const u32* words, u32 level, u64 (&out)[3]) noexcept {
   const u64 states = u64{1} << (2 * level);
   out[0] = out[1] = out[2] = 0;
   for (u64 s = 0; s < states; ++s) {

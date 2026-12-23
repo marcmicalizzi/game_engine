@@ -45,7 +45,7 @@ inline constexpr u32 k_face_opposite[4] = {3, 2, 1, 0};
 inline constexpr u32 k_chords[4][3] = {{0, 3, 5}, {3, 1, 4}, {5, 4, 2}, {3, 4, 5}};
 
 // The point of a face at barycentrics `l` over its corners.
-inline D3 evaluate(const D3 x[6], const f64 l[3]) noexcept {
+inline D3 evaluate(const D3 (&x)[6], const f64 (&l)[3]) noexcept {
   D3 out;
   for (u32 i = 0; i < 3; ++i)
     out = out + x[i] * (l[i] * (2.0 * l[i] - 1.0));
@@ -55,7 +55,7 @@ inline D3 evaluate(const D3 x[6], const f64 l[3]) noexcept {
 
 // The two tangents of the face at `l`, along (l1 - l0) and (l2 - l0): the columns of its map from
 // the reference triangle.
-inline void tangents(const D3 x[6], const f64 l[3], D3& t1, D3& t2) noexcept {
+inline void tangents(const D3 (&x)[6], const f64 (&l)[3], D3& t1, D3& t2) noexcept {
   // d x / d l_i treating the three as independent.
   const D3 d0 = x[0] * (4.0 * l[0] - 1.0) + x[3] * (4.0 * l[1]) + x[5] * (4.0 * l[2]);
   const D3 d1 = x[1] * (4.0 * l[1] - 1.0) + x[3] * (4.0 * l[0]) + x[4] * (4.0 * l[2]);
@@ -80,7 +80,7 @@ inline constexpr QuadraturePoint k_quadrature[7] = {
     {{k_q_b2, k_q_b2, k_q_a2}, 0.125939180544827}};
 
 // The face's area by the rule above (exact for a straight face; a close estimate of a curved one).
-inline f64 area(const D3 x[6]) noexcept {
+inline f64 area(const D3 (&x)[6]) noexcept {
   f64 sum = 0.0;
   for (const QuadraturePoint& q : k_quadrature) {
     D3 t1;
@@ -93,11 +93,11 @@ inline f64 area(const D3 x[6]) noexcept {
 
 // The least area element |t1 x t2| over the thirteen points the face is sampled at: its corners,
 // its edge midpoints and the rule's seven. Positive where the face's map is regular there.
-inline f64 least_metric(const D3 x[6]) noexcept {
+inline f64 least_metric(const D3 (&x)[6]) noexcept {
   f64 least = std::numeric_limits<f64>::infinity();
   const f64 samples[6][3] = {{1, 0, 0},     {0, 1, 0},     {0, 0, 1},
                              {0.5, 0.5, 0}, {0, 0.5, 0.5}, {0.5, 0, 0.5}};
-  const auto at = [&](const f64 l[3]) {
+  const auto at = [&](const f64(&l)[3]) {
     D3 t1;
     D3 t2;
     tangents(x, l, t1, t2);
@@ -111,7 +111,7 @@ inline f64 least_metric(const D3 x[6]) noexcept {
 }
 
 // The blossom of the face's quadratic Bézier form at two parameter points.
-inline D3 blossom(const D3 x[6], const f64 u[3], const f64 w[3]) noexcept {
+inline D3 blossom(const D3 (&x)[6], const f64 (&u)[3], const f64 (&w)[3]) noexcept {
   // Control points: the corners, and C_ij = 2 m_ij - (c_i + c_j) / 2 on each edge.
   const D3 c01 = x[3] * 2.0 - (x[0] + x[1]) * 0.5;
   const D3 c12 = x[4] * 2.0 - (x[1] + x[2]) * 0.5;
@@ -123,7 +123,7 @@ inline D3 blossom(const D3 x[6], const f64 u[3], const f64 w[3]) noexcept {
 }
 
 // An upper bound on how far the curved face is from its four chords (above).
-inline f64 chord_deviation(const D3 x[6]) noexcept {
+inline f64 chord_deviation(const D3 (&x)[6]) noexcept {
   constexpr f64 h = 0.5;
   const f64 corners[4][3][3] = {{{1, 0, 0}, {h, h, 0}, {h, 0, h}},
                                 {{h, h, 0}, {0, 1, 0}, {0, h, h}},

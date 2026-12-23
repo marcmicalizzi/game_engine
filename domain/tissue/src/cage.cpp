@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <span>
 #include <string>
 
 namespace engine::tissue {
@@ -69,7 +70,7 @@ u32 face_count(const Mesh& m, u32 x, u32 y, u32 z) {
 // The face of tetrahedron t opposite its node `v`, wound outward (facing away from v) for a
 // positive tetrahedron — the validator's boundary winding. The three faces holding v are then (v,
 // f1, f0), (v, f2, f1) and (v, f0, f2) wound outward: (v, f_k, f_k+1) faces inward.
-void opposite(const Mesh& m, u32 t, u32 v, u32 out[3]) {
+void opposite(const Mesh& m, u32 t, u32 v, u32 (&out)[3]) {
   const u32* n = m.nodes(t);
   static const u32 face[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
   for (u32 k = 0; k < 4; ++k)
@@ -214,10 +215,10 @@ struct Collapser {
   const Vector<Vector<u32>>& sets_of;  // per node: the node sets holding it, ascending
   Mesh& m;
 
-  f64 sicn(const u32 n[4], const Vector<Vec3>& x) const {
+  f64 sicn(std::span<const u32, 4> n, const Vector<Vec3>& x) const {
     return query::tet_sicn(d3(x[n[0]]), d3(x[n[1]]), d3(x[n[2]]), d3(x[n[3]]));
   }
-  f64 volume(const u32 n[4], const Vector<Vec3>& x) const {
+  f64 volume(std::span<const u32, 4> n, const Vector<Vec3>& x) const {
     return query::tet_volume(d3(x[n[0]]), d3(x[n[1]]), d3(x[n[2]]), d3(x[n[3]]));
   }
 
@@ -242,7 +243,8 @@ struct Collapser {
     Vector<f64> old_worst(states, std::numeric_limits<f64>::infinity());
     for (const u32 t : m.star[a])
       for (u32 s = 0; s < states; ++s)
-        old_worst[s] = std::min(old_worst[s], sicn(m.nodes(t), body.states[s].nodes));
+        old_worst[s] = std::min(old_worst[s],
+                                sicn(std::span<const u32, 4>(m.nodes(t), 4), body.states[s].nodes));
     f64 new_worst = std::numeric_limits<f64>::infinity();
     u32 recone = 0;
     for (const u32 t : m.star[a]) {

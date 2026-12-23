@@ -26,7 +26,7 @@ void load_placement_textures(const SceneDesc& desc, const PlacementMeshOptions& 
 
 namespace {
 
-u64 material_key(const assets::Material& m, const i32 images[5]) {
+u64 material_key(const assets::Material& m, const i32 (&images)[5]) {
   const geometry::ClusterFileMaterialSampling sampling =
       geometry::encode_material_sampling(m.sampling, m.occlusion_strength);
   u64 h = hash_bytes(&sampling, sizeof(sampling));

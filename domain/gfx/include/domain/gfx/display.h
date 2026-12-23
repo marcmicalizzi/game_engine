@@ -330,7 +330,7 @@ inline DisplayMat3 display_mat3_inverse(const DisplayMat3& a) noexcept {
   return inv;
 }
 
-inline void display_mat3_apply(const DisplayMat3& a, const f64 in[3], f64 out[3]) noexcept {
+inline void display_mat3_apply(const DisplayMat3& a, const f64 (&in)[3], f64 (&out)[3]) noexcept {
   for (u32 r = 0; r < 3; ++r)
     out[r] = a.m[r][0] * in[0] + a.m[r][1] * in[1] + a.m[r][2] * in[2];
 }
@@ -387,7 +387,7 @@ inline DisplayMat3 display_rec709_to_xyz() noexcept {
 // **The von Kries transform in `cat`'s space**, XYZ under the white `src` to XYZ under the white
 // `dst` (both XYZ), at the degree of adaptation `degree`: `cat^-1 diag(g) cat`, each gain
 // `degree * (dst's response / src's) + 1 - degree`.
-inline DisplayMat3 display_adaptation_xyz(const f64 src[3], const f64 dst[3], f64 degree,
+inline DisplayMat3 display_adaptation_xyz(const f64 (&src)[3], const f64 (&dst)[3], f64 degree,
                                           const DisplayMat3& cat) noexcept {
   f64 rs[3];
   f64 rd[3];
@@ -409,7 +409,7 @@ inline DisplayMat3 white_balance_cone() noexcept {
 // 709, any positive scale) to the display's white at the same luminance, by linear Bradford at
 // `degree`. A white with no luminance, or one with a response not above zero, gives the identity:
 // a moonless night's sky has no colour to balance. Shared, step for step, by the sky's dispatch.
-inline DisplayMat3 white_balance_rec709(const f64 src_rgb[3], f64 degree) noexcept {
+inline DisplayMat3 white_balance_rec709(const f64 (&src_rgb)[3], f64 degree) noexcept {
   const DisplayMat3 n = display_rec709_to_xyz();
   const f64 lum = n.m[1][0] * src_rgb[0] + n.m[1][1] * src_rgb[1] + n.m[1][2] * src_rgb[2];
   if (!(lum > 1e-20)) return DisplayMat3{};
@@ -429,7 +429,7 @@ inline DisplayMat3 white_balance_rec709(const f64 src_rgb[3], f64 degree) noexce
 
 // The matrix as the encode reads it (frame_encode.slang): three float4 rows, each entry the double
 // rounded to float, the fourth of each row 0.
-inline void display_mat3_rows(const DisplayMat3& a, f32 out[12]) noexcept {
+inline void display_mat3_rows(const DisplayMat3& a, f32 (&out)[12]) noexcept {
   for (u32 r = 0; r < 3; ++r) {
     for (u32 c = 0; c < 3; ++c)
       out[r * 4 + c] = static_cast<f32>(a.m[r][c]);
@@ -438,7 +438,7 @@ inline void display_mat3_rows(const DisplayMat3& a, f32 out[12]) noexcept {
 }
 
 // A declared white's chromaticity as linear Rec. 709 at Y = 1.
-inline void display_white_rec709(DisplayWhite white, f64 out[3]) noexcept {
+inline void display_white_rec709(DisplayWhite white, f64 (&out)[3]) noexcept {
   f64 x = 0.0;
   f64 y = 0.0;
   display_white_xy(white, x, y);
@@ -452,8 +452,9 @@ inline void display_white_rec709(DisplayWhite white, f64 out[3]) noexcept {
 // in linear Rec. 709. `sh` is `SkyFrame::sh`'s first, second and seventh rgb (the only terms the up
 // normal does not zero), `sun` and `moon` rgb with w the sine. white_balance.slang's
 // `sky_card_white` operation for operation.
-inline void display_sky_card_white(const f64 sun[4], const f64 moon[4], const f64 sh0[3],
-                                   const f64 sh1[3], const f64 sh6[3], f64 out[3]) noexcept {
+inline void display_sky_card_white(const f64 (&sun)[4], const f64 (&moon)[4], const f64 (&sh0)[3],
+                                   const f64 (&sh1)[3], const f64 (&sh6)[3],
+                                   f64 (&out)[3]) noexcept {
   const f64 pi = 3.14159265358979323846;
   const f64 s = sun[3] > 0.0 ? sun[3] : 0.0;
   const f64 m = moon[3] > 0.0 ? moon[3] : 0.0;
@@ -489,8 +490,8 @@ inline f32 display_headroom(f32 peak_nits, f32 paper_white_nits) noexcept {
 // off: `exposed` linear Rec. 709 radiance, `knee` as above. HDR10 gives the three PQ values in
 // [0, 1] (BT.2020); scRGB the linear Rec. 709 values with 1.0 at 80 nits. What the renderer's clear
 // colour and a test's expectation are computed with.
-inline void display_encode_hdr(const f32 exposed[3], f32 knee, DisplayEncoding encoding,
-                               f32 paper_white_nits, f32 peak_nits, f32 out[3]) noexcept {
+inline void display_encode_hdr(const f32 (&exposed)[3], f32 knee, DisplayEncoding encoding,
+                               f32 paper_white_nits, f32 peak_nits, f32 (&out)[3]) noexcept {
   if (encoding == DisplayEncoding::Linear) {  // the radiance itself, as a half can hold it
     for (u32 c = 0; c < 3; ++c)
       out[c] = exposed[c] > 0.0f ? (exposed[c] < k_half_max ? exposed[c] : k_half_max) : 0.0f;
@@ -521,8 +522,8 @@ inline void display_encode_hdr(const f32 exposed[3], f32 knee, DisplayEncoding e
 // (hdr_output_tests.cpp measures how far; renderer.md, "The code is the engine's, not the
 // store's").
 inline constexpr u32 k_pq_codes = 1023;  // a 10-bit PQ target's steps: HDR10's codes
-inline void display_pq_codes(const f32 exposed[3], f32 knee, f32 paper_white_nits, f32 peak_nits,
-                             u32 x, u32 y, u32 dither_steps, u32 out[3]) noexcept {
+inline void display_pq_codes(const f32 (&exposed)[3], f32 knee, f32 paper_white_nits, f32 peak_nits,
+                             u32 x, u32 y, u32 dither_steps, u32 (&out)[3]) noexcept {
   f32 pq[3];
   display_encode_hdr(exposed, knee, DisplayEncoding::Pq, paper_white_nits, peak_nits, pq);
   for (u32 c = 0; c < 3; ++c)
@@ -552,7 +553,7 @@ inline f32 sdr_decode(f32 encoded) noexcept {
 // double once, so decoding undoes the encode's own matrix and not a rounded copy of the textbook
 // one. What a capture of an HDR10 picture is decoded with (renderer/capture.h); a colour outside
 // Rec. 709 comes back with a negative channel, as scRGB would hold it.
-inline void bt2020_to_bt709(const f32 in[3], f32 out[3]) noexcept {
+inline void bt2020_to_bt709(const f32 (&in)[3], f32 (&out)[3]) noexcept {
   struct Inverse {
     f64 m[3][3];
   };

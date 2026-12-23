@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <span>
 
 namespace engine::geometry {
 
@@ -133,7 +134,7 @@ struct Choice {
 // island decides it (the triangle is joined to that island through that vertex, and a second
 // island would make its UVs span the atlas); otherwise it is the island that reaches the most of
 // its corners, then the larger island, then the lower id, so the choice is a function of the mesh.
-Choice choose_island(const RunAtlas& atlas, const u32 corner[3]) noexcept {
+Choice choose_island(const RunAtlas& atlas, std::span<const u32, 3> corner) noexcept {
   Choice out;
   u32 forced = k_none;
   for (u32 k = 0; k < 3; ++k) {
@@ -204,7 +205,7 @@ Choice choose_island(const RunAtlas& atlas, const u32 corner[3]) noexcept {
 
 // Folds one triangle into `island`: corners with a twin in the island take the twin's UV, and
 // the rest are put on the edge between the corners that did.
-void refold(RunAtlas& atlas, const u32 corner[3], u32 island, UvRepairReport& report) {
+void refold(RunAtlas& atlas, std::span<const u32, 3> corner, u32 island, UvRepairReport& report) {
   bool anchored[3] = {};
   for (u32 k = 0; k < 3; ++k) {
     const u32 a = corner[k];
@@ -528,7 +529,7 @@ bool repair_uv_degenerate_triangles(std::span<const Vec3> positions, Vector<Vec3
       for (u32 level = 3; level >= 1 && !progress; --level) {
         for (const u32 t : pending) {
           if (state[t] != TriangleState::pending) continue;
-          const u32* c = &corners[(t - t_first) * 3];
+          const std::span<const u32, 3> c(&corners[(t - t_first) * 3], 3);
           const Choice choice = choose_island(atlas, c);
           if (choice.blocked || choice.island == k_none || choice.support < level) continue;
           refold(atlas, c, choice.island, report);

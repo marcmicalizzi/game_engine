@@ -367,7 +367,7 @@ bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters
   return true;
 }
 
-void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeMeets out[4],
+void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeMeets (&out)[4],
                 u64* cells_asked, Vector<BakedWaterCost>* by_water) {
   for (u32 e = 0; e < 4; ++e)
     out[e] = EdgeMeets{};

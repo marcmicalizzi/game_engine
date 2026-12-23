@@ -18,6 +18,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace engine::tissue {
@@ -463,7 +464,7 @@ void Validator::resolve_regions() {
         query::D3 x[10];
         m.gather(c, m.nodes, x);
         u32 pieces[32];
-        cells::subdivide(m.cell(c), x, pieces);
+        cells::subdivide(std::span<const u32, 10>(m.cell(c), 10), x, pieces);
         for (const u32 v : pieces)
           m.tets.push_back(v);
         for (u32 k = 0; k < 8; ++k)

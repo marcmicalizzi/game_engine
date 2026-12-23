@@ -26,8 +26,9 @@ void put_u32_be(Vector<u8>& out, u32 v) {
   out.push_back(static_cast<u8>(v));
 }
 
-// Appends a chunk: length, type, data, CRC over type + data.
-void put_chunk(Vector<u8>& out, const char type[4], std::span<const u8> data) {
+// Appends a chunk: length, type, data, CRC over type + data. `type` is a literal of four letters;
+// the fifth character, its terminator, is not written.
+void put_chunk(Vector<u8>& out, const char (&type)[5], std::span<const u8> data) {
   put_u32_be(out, static_cast<u32>(data.size()));
   const u32 type_offset = out.size();
   for (u32 i = 0; i < 4; ++i)

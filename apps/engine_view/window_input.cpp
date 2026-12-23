@@ -3,7 +3,7 @@
 namespace engine::view {
 
 u32 convert_window_event(const window::Event& e, SimTick tick, bool pointer_captured,
-                         input::RawEvent out[4]) noexcept {
+                         input::RawEvent (&out)[4]) noexcept {
   u32 n = 0;
   auto emit = [&](input::Source source, u32 code, f32 value, u32 device) {
     out[n++] = input::RawEvent{tick, source, code, value, device};

@@ -170,7 +170,7 @@ const renderer::SceneInstance* Viewport::placement(u32 instance) const noexcept 
   return instance == preview_instance_ ? &preview_placement_ : &scene_.desc.instances[instance];
 }
 
-bool Viewport::instance_box(u32 instance, WorldPos corners[8]) const noexcept {
+bool Viewport::instance_box(u32 instance, WorldPos (&corners)[8]) const noexcept {
   const renderer::SceneInstance* placed = placement(instance);
   if (placed == nullptr) return false;
   const renderer::SceneInstance& source = *placed;

@@ -18,6 +18,7 @@
       // engine-lint: allow-html-sink <reason>   (apps/engine_shell/; in its HTML, an HTML comment)
       // engine-lint: allow-libm <reason>        (the reason is required)
       // engine-lint: allow-raw-new <reason>     (the reason is required)
+      // engine-lint: allow-c-array-parameter <reason>   (the reason is required)
 
   A file may opt out entirely with the same marker anywhere in its first 5 lines.
 
@@ -218,7 +219,31 @@ $rules = @(
      Pattern = '(?<![\w.>])(?<!\boperator\s*)new\s+(?!\()[A-Za-z_:]|(?<![\w.>])(?<!=\s*)(?<!\boperator\s*)delete\b(?!\s*static_cast\s*<\s*[\w:]+\s*\*\s*>\s*\(\s*\w+\s*\)\s*;)(\s*\[\s*\])?\s*[A-Za-z_(*:]'
      Pending = @('domain/audio/src/backend.cpp', 'systems/renderer/src/reconstruction_pass.cpp',
                  'systems/renderer/src/scene_renderer.cpp')
-     Message = 'a raw new or delete is an owner nothing tracks; own through core/containers or std::unique_ptr (make_unique), or a registration point''s context closed by delete static_cast<T*>(context), or mark a use that has to stay with // engine-lint: allow-raw-new <reason>, see docs/plan/08-toolchain.md §8.1' }
+     Message = 'a raw new or delete is an owner nothing tracks; own through core/containers or std::unique_ptr (make_unique), or a registration point''s context closed by delete static_cast<T*>(context), or mark a use that has to stay with // engine-lint: allow-raw-new <reason>, see docs/plan/08-toolchain.md §8.1' },
+  # Plan 08 §8.1's banned patterns, the second (roadmap T15). A function parameter declared as a C
+  # array (`const f32 v[4]`, `f32 out[]`) is a pointer: the bound is a comment the compiler does not
+  # read, a caller may pass two, and no bounds check sees it. A reference to an array
+  # (`const f32 (&v)[4]`) or a std::span<const f32, 4> carries the length and refuses the short one.
+  # A line is read, not a declaration, so the pattern asks for what only a parameter has: a type, a
+  # name and its bounds with no space between (a structured binding and a capture list have one, or
+  # no name), a pointer's star against its type (`a * b[i]` is a product), and after the bounds
+  #   - a closing parenthesis, or the line's end after a comma, or a comma and another parameter (a
+  #     type and a name; a local's second declarator is a name alone); or
+  #   - any comma or closing parenthesis, when the line has opened the list itself: a name, `]` or
+  #     `>` against a parenthesis not yet closed (`for (` has a space, by .clang-format).
+  # Not seen: an unnamed array parameter (`f32[4]`), and a list whose bounds are on the next line. A
+  # local declared `f32 a[3],` with its next declarator on a line of its own would be a false
+  # report; the tree has none. `argv` is main's.
+  @{ Name = 'c-array-parameter'; Marker = 'allow-c-array-parameter'; Scope = 'engine'; CodeOnly = $true
+     StripStrings = $true; MarkerReason = $true; CaseSensitive = $true
+     Pattern = & {
+       $type = '(?<![\w.:>])(?!(?:return|case|throw|else|new|delete|goto|not|and|or|sizeof|alignof|typename|co_return|co_yield|co_await)\b)[A-Za-z_][\w:]*(?:<[^;=()]*(?<!\s)>)?(?:::\w+)*(?:\s+const\b)?(?:\*+(?:\s*const\b)?)*'
+       $array = $type + '\s+(?!argv\b|auto\b|operator\b)[A-Za-z_]\w*(?:\[[^\[\]]*\])+\s*'
+       $another = ',\s*(?!return\b)[A-Za-z_][\w:]*(?:<[^;=()]*(?<!\s)>)?(?:\s+const\b)?[&*]*\s+[(A-Za-z_]'
+       # The lookahead first: a line with no name against a bracket is dropped without a search.
+       '^(?=.*\w\[).*?(?:' + $array + '(?:\)|,\s*$|' + $another + ')|(?<=[\w\]>]\([^()]*)' + $array + '[,)])'
+     }
+     Message = 'a C-array parameter is a pointer, and its bound is a comment the compiler ignores; take a reference to an array (const T (&name)[N]) or a std::span<T, N>, or mark a signature something else dictates with // engine-lint: allow-c-array-parameter <reason>, see docs/plan/08-toolchain.md §8.1' }
 )
 
 $violations = New-Object System.Collections.Generic.List[string]

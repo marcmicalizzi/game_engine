@@ -34,6 +34,7 @@
 #include <core/base/types.h>
 
 #include <schemas/tissue.h>
+#include <span>
 
 namespace engine::tissue::cells {
 
@@ -51,12 +52,12 @@ const char* cage_kind_name(CageKind kind) noexcept;
 
 // The twenty Bernstein coefficients of a quadratic tetrahedron's det J over the reference
 // tetrahedron, in the order of the multi-indices (i <= j <= l) over the corners.
-void jacobian_bernstein(const D3 x[10], f64 out[20]) noexcept;
+void jacobian_bernstein(const D3 (&x)[10], f64 (&out)[20]) noexcept;
 
 // The exact signed volume of a quadratic tetrahedron: the integral of det J, the Bernstein
 // coefficients' sum over 120. A straight-sided cell (every edge node at its edge's midpoint) gives
 // its corner tetrahedron's volume.
-f64 quadratic_volume(const D3 x[10]) noexcept;
+f64 quadratic_volume(const D3 (&x)[10]) noexcept;
 
 // Whether det J stays positive over the whole cell. The search stops at the first piece that proves
 // the cell inverted, so `lower` and `upper` bound det J over the whole cell only when it is not.
@@ -68,12 +69,12 @@ struct JacobianCheck {
   f64 sampled = 0.0;  // the least det J found at a point: an upper bound on its minimum
   u32 depth = 0;      // the deepest subdivision the answer needed
 };
-JacobianCheck quadratic_jacobian(const D3 x[10], u32 max_depth) noexcept;
+JacobianCheck quadratic_jacobian(const D3 (&x)[10], u32 max_depth) noexcept;
 
 // The eight four-node cells of the same-node linear subdivision of the ten-node cell `cell` (node
 // indices), whose node positions are `x`: out[4 k .. 4 k + 3] is the k-th, positively oriented when
 // the cell is straight-sided and positive. The inner octahedron is split along the shortest of its
 // diagonals (4, 8), (6, 9), (7, 5) at `x`, the first on a tie.
-void subdivide(const u32 cell[10], const D3 x[10], u32 out[32]) noexcept;
+void subdivide(std::span<const u32, 10> cell, const D3 (&x)[10], u32 (&out)[32]) noexcept;
 
 }  // namespace engine::tissue::cells

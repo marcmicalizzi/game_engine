@@ -110,7 +110,7 @@ class CellLocator {
 };
 
 // The shape functions of a cell at barycentric coordinates `l`: 4 or 10 values (Gmsh's order).
-void shape_functions(const f64 l[4], u32 per_cell, f64 out[10]) noexcept;
+void shape_functions(const f64 (&l)[4], u32 per_cell, f64 (&out)[10]) noexcept;
 
 // ---- the volume two tetrahedra share
 // -------------------------------------------------------------
@@ -119,7 +119,7 @@ void shape_functions(const f64 l[4], u32 per_cell, f64 out[10]) noexcept;
 // piece that keeps one corner is a tetrahedron, one that keeps two or three a prism split in
 // three), their volumes summed: exact up to rounding, and a function of the eight points alone.
 // Both are taken as positively oriented; `b`'s faces are its planes.
-f64 tet_overlap(const D3 a[4], const D3 b[4]) noexcept;
+f64 tet_overlap(const D3 (&a)[4], const D3 (&b)[4]) noexcept;
 
 // ---- boundaries ---------------------------------------------------------------------------------
 

@@ -13,7 +13,7 @@ constexpr u32 k_edges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
 
 // The gradient of a tetrahedron's signed volume (query::tet_volume's convention) with respect to
 // each corner.
-void volume_gradient(D3 a, D3 b, D3 c, D3 d, D3 out[4]) noexcept {
+void volume_gradient(D3 a, D3 b, D3 c, D3 d, D3 (&out)[4]) noexcept {
   const D3 ab = b - a;
   const D3 ac = c - a;
   const D3 ad = d - a;

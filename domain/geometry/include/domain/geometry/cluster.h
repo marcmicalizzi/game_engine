@@ -133,7 +133,7 @@ inline constexpr u32 k_max_skin_joints = 256;
 // influence with no weight gets joint 0 and weight 0, and a vertex with no weight at all binds
 // rigidly to `joints[0]`. Joint indices at or above k_max_skin_joints are clamped: the callers
 // that can tell (the glTF importer) refuse such a skin before reaching here.
-SkinBinding make_skin_binding(const u32 joints[4], const f32 weights[4]) noexcept;
+SkinBinding make_skin_binding(const u32 (&joints)[4], const f32 (&weights)[4]) noexcept;
 
 // ---- morph channels ----------------------------------------------------------------------------
 //

@@ -399,7 +399,7 @@ ChartUv weathered_uv(ChartUv uv, u64 seed, f64 amount) {
 // Emits one closed box: `n` cells along (i, j, k), `pos(i, j, k)` the lattice point's place and
 // `uv(axis, i, j, k, place)` its two chart coordinates in metres on the faces across `axis`.
 template <class Pos, class Uv>
-void emit_box(const u32 n[3], const Pos& pos, const Uv& uv, f64 tile_m, assets::MeshData& out,
+void emit_box(const u32 (&n)[3], const Pos& pos, const Uv& uv, f64 tile_m, assets::MeshData& out,
               u32 skip = 0) {
   struct Face {
     u32 axis;
@@ -422,7 +422,7 @@ void emit_box(const u32 n[3], const Pos& pos, const Uv& uv, f64 tile_m, assets::
     const u32 nb = n[face.b];
     const u32 nc = n[face.c];
     const u32 side = nb + 1;
-    const auto lattice = [&](u32 p, u32 q, u32 c[3]) {
+    const auto lattice = [&](u32 p, u32 q, u32(&c)[3]) {
       c[face.axis] = face.plus ? n[face.axis] : 0u;
       c[face.b] = p;
       c[face.c] = q;

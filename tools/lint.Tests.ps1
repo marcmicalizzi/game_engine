@@ -845,6 +845,81 @@ void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-r
   $root = New-Fixture
   Set-FixtureFile $root 'apps/engine_view/game_props.cpp' "void show(scene::Scene const& shown);`nbool GameProps::from_json(const JsonValue& root, std::string& error);`n"
   Test-That 'a scene::Scene const& parameter names no const, and from_json(const is not a read' { (Invoke-Lint $root).Code -eq 0 }
+
+  # c-array-parameter (plan 08 §8.1; roadmap T15): a parameter declared as a C array is a pointer
+  # whose bound nobody reads. What passes: a reference or a pointer to an array, std::array and
+  # std::span, a member, a local with one declarator or several, a constant table, a structured
+  # binding, a capture list, an attribute, operator[], a subscript in every expression that looks
+  # like a declaration, main's argv, a string, a comment, a test, and a marked line with its reason.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/physics/src/solver.cpp' @'
+#include <array>
+#include <span>
+// Never void f(const float v[4]): that is a pointer.
+namespace engine::physics {
+constexpr float k_table[3] = {0.0f, 0.5f, 1.0f};
+struct Body { float inertia[9]; float& operator[](unsigned i) { return inertia[i]; } };
+void keeps(const float (&v)[4], float (*row)[4], std::array<float, 4> a, std::span<const float, 4> s);
+void keeps_two(const float (&m)[3][4], [[maybe_unused]] float (&out)[4]) noexcept;
+template <unsigned N> float any(const float (&v)[N]) { return v[N - 1]; }
+float locals(const Body& b, float w, float x, unsigned i, unsigned n) {
+  float lo[3], hi[3];
+  float one[4];
+  Vec3 ring[k_planes], edge[k_planes + 1], centre;
+  const float qi = x + w * k_table[i], qj = x - w * k_table[i];
+  const auto [near_side, far_side] = span_of(b);
+  for (const auto& [key, value] : table_of(b)) note(key, value);
+  const auto at = [&](unsigned k) { return lo[k]; };
+  const auto held = pick([lo, hi], [&] { return one[0]; });
+  if (i < n && x > hi[i]) return lo[i];
+  if (static_cast<float>(n) > hi[i]) return clamp(w * hi[i], lo[i], hi[n - 1]);
+  auto p = make(std::make_unique<float[]>(n), sizeof lo[0], b.inertia[i], b[i]);
+  ENGINE_LOG_INFO(physics, "f(float v[4], float w[4])", log::field("w", w));
+  return dot(x * lo[i] + w * hi[i], lo[0]) + at(i);
+}
+bool c_api(void* self, const float from[3]);  // engine-lint: allow-c-array-parameter the library's callback type
+}
+int main(int argc, char* argv[]) { return argc; }
+'@
+  Set-FixtureFile $root 'domain/physics/tests/array_tests.cpp' "float sum(const float v[4]) { return v[0]; }`nint main() { return 0; }`n"
+  Set-FixtureFile $root 'domain/physics/bench/array_bench.cpp' "float sum(const float v[4]) { return v[0]; }`nint main() { return 0; }`n"
+  Set-FixtureFile $root 'tools/schemac/emit.cpp' "float sum(const float v[4]) { return v[0]; }`n"
+  $result = Invoke-Lint $root
+  Test-That 'references and pointers to arrays, spans, members, locals, bindings, subscripts, argv, tests, tools and a marked line pass c-array-parameter' { $result.Code -eq 0 }
+  if ($result.Code -ne 0) { Write-Host $result.Out }
+
+  # Each reported shape, one a line, each on the line it is written on.
+  $root = New-Fixture
+  $shapes = [ordered]@{
+    'a known bound in a declaration'                 = 'void a(const float v[4]);'
+    'no bound'                                       = 'float b(float out[], unsigned n) { return out[n]; }'
+    'a bound named by a constant'                    = 'inline unsigned c(unsigned w, unsigned offsets[k_hiz_max_mips]) noexcept {'
+    'two dimensions'                                 = 'void d(const D3 c[3][4], double& least) noexcept;'
+    'an array of pointers'                           = 'void e(const char* names[2], unsigned count);'
+    'a template type'                                = 'void f(Vector<float> rows[2], int n);'
+    'a qualified type, const after it'               = 'bool g(input::RawEvent const out[4]) noexcept;'
+    'a lambda''s parameter'                          = '  const auto at = [&](const double l[3]) { return l[0]; };'
+    'an unnamed parameter after it'                  = 'float h(const float v[4], float, float);'
+    'a continuation line''s last parameter'          = '               float stored[3]) noexcept {'
+    'a continuation line''s middle parameters'       = '                float cutoff, const float t0[2], const float t1[2],'
+    'a continuation line of one, more to come'       = '                 const double f[3],'
+    'a continuation line, another parameter after'   = '      const u32 node[3], PolyVertex* out) {'
+  }
+  Set-FixtureFile $root 'domain/gfx/include/domain/gfx/shapes.h' ("#pragma once`n" + (($shapes.Values) -join "`n") + "`n")
+  $result = Invoke-Lint $root
+  $lineNo = 1
+  foreach ($shape in $shapes.Keys) {
+    $lineNo++
+    $expect = "domain/gfx/include/domain/gfx/shapes.h:${lineNo}: [c-array-parameter]"
+    Test-That "$shape is reported" { $result.Code -eq 1 -and $result.Out.Contains($expect) }
+  }
+  Test-That 'and the message names what carries the length, and the marker' {
+    $result.Out.Contains('const T (&name)[N]') -and $result.Out.Contains('std::span<T, N>') -and $result.Out.Contains('engine-lint: allow-c-array-parameter <reason>')
+  }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/physics/src/solver.cpp' "namespace engine::physics {`nbool c_api(void* self, const float from[3]);  // engine-lint: allow-c-array-parameter`n}`n"
+  Test-Reports 'an allow-c-array-parameter marker with no reason is reported' $root 'domain/physics/src/solver.cpp:2: [c-array-parameter] an allow-c-array-parameter marker says why'
 } finally {
   foreach ($r in $roots) {
     if ($KeepTemp) {

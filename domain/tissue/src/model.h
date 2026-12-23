@@ -173,7 +173,7 @@ struct RegionModel {
   u32 cell_count() const noexcept { return static_cast<u32>(cell_nodes.size() / per_cell); }
   const u32* cell(u32 c) const noexcept { return cell_nodes.data() + per_cell * c; }
   // A cell's nodes at `x`, as doubles: the first `per_cell` entries of `out`.
-  void gather(u32 c, const Vector<Vec3>& x, query::D3 out[10]) const noexcept {
+  void gather(u32 c, const Vector<Vec3>& x, query::D3 (&out)[10]) const noexcept {
     for (u32 k = 0; k < per_cell; ++k)
       out[k] = query::d3(x[cell(c)[k]]);
   }

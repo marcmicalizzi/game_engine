@@ -498,7 +498,7 @@ TEST_CASE(
   whites[4][2] = 1.3;
   for (u32 i = 0; i < 3; ++i)
     CHECK(std::fabs(whites[3][i] - 1.0) <= 1e-12);  // D65 is the working space's own white
-  for (const f64* w : whites) {
+  for (const f64(&w)[3] : whites) {
     const f64 lum = n.m[1][0] * w[0] + n.m[1][1] * w[1] + n.m[1][2] * w[2];
     const gfx::DisplayMat3 m = gfx::white_balance_rec709(w, 1.0);
     f64 out[3];

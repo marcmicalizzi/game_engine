@@ -38,7 +38,7 @@ void init_encoders() {
 
 // The 4x4 texels of block (bx, by), edge texels repeated where the level ends inside the block —
 // what every encoder expects of a partial block, and what a GPU never samples anyway.
-void gather_block(const u8* rgba, u32 width, u32 height, u32 bx, u32 by, u8 out[64]) noexcept {
+void gather_block(const u8* rgba, u32 width, u32 height, u32 bx, u32 by, u8 (&out)[64]) noexcept {
   for (u32 y = 0; y < 4; ++y) {
     u32 sy = by * 4 + y;
     if (sy >= height) sy = height - 1;
@@ -50,7 +50,7 @@ void gather_block(const u8* rgba, u32 width, u32 height, u32 bx, u32 by, u8 out[
   }
 }
 
-void encode_block(TextureFormat format, const u8 texels[64],
+void encode_block(TextureFormat format, const u8 (&texels)[64],
                   const bc7enc_compress_block_params& bc7, u8* out) {
   switch (format) {
     case TextureFormat::bc1:

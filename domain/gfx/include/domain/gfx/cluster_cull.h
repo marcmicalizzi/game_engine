@@ -1603,7 +1603,7 @@ inline u32 hiz_mip_count(u32 width, u32 height) noexcept {
 
 // Fills `offsets` (element index of each mip, back to back) and returns the total element
 // count of the pyramid for a `width` x `height` mip 0.
-inline u32 hiz_layout(u32 width, u32 height, u32 offsets[k_hiz_max_mips]) noexcept {
+inline u32 hiz_layout(u32 width, u32 height, u32 (&offsets)[k_hiz_max_mips]) noexcept {
   const u32 mips = hiz_mip_count(width, height);
   u32 total = 0;
   for (u32 m = 0; m < k_hiz_max_mips; ++m) {

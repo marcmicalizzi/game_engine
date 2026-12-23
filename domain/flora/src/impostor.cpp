@@ -590,7 +590,7 @@ u32 covered_of(u8 alpha) {
 
 // One bilinear, wrapped read of an 8-bit image at a UV, each channel 0..1 and unconverted: the
 // filter `surface_sample` reads the colour with, for the images that are data and not colour.
-void sample_data(const image::Image& image, f64 u, f64 v, f64 rgba[4]) {
+void sample_data(const image::Image& image, f64 u, f64 v, f64 (&rgba)[4]) {
   const f64 x = (u - std::floor(u)) * image.width - .5;
   const f64 y = (v - std::floor(v)) * image.height - .5;
   const i64 ix = static_cast<i64>(std::floor(x));
@@ -615,7 +615,7 @@ void sample_data(const image::Image& image, f64 u, f64 v, f64 rgba[4]) {
 // keeping the UV island's handedness and turned over to -dP/dv as the resolve turns it: a map's +Y
 // is up the image (G2; docs/experiments/tangent-space-convention.md). False for a degenerate UV
 // area, where the near surface leaves its normal alone and so does the bake.
-bool triangle_frame(const D3 p[3], const Vec2 uv[3], D3 normal, D3& tangent, D3& bitangent) {
+bool triangle_frame(const D3 (&p)[3], const Vec2 (&uv)[3], D3 normal, D3& tangent, D3& bitangent) {
   const D3 e1 = p[1] - p[0];
   const D3 e2 = p[2] - p[0];
   const f64 d1x = static_cast<f64>(uv[1].x) - static_cast<f64>(uv[0].x);
@@ -946,8 +946,8 @@ struct MeasureView {
 };
 
 template <typename Shade>
-void measure_triangle(const MeasureView& view, const D3 corners[3], Vector<MeasureSample>& samples,
-                      const Shade& shade) {
+void measure_triangle(const MeasureView& view, const D3 (&corners)[3],
+                      Vector<MeasureSample>& samples, const Shade& shade) {
   const f64 scale = static_cast<f64>(view.side) / (2.0 * view.half) * static_cast<f64>(k_sub);
   i64 x[3], y[3];
   f64 z[3];

@@ -97,7 +97,7 @@ D3 closest_on_triangle(D3 p, D3 a, D3 b, D3 c) noexcept {
 
 // Barycentrics of p's projection onto the plane of abc, unclamped: a point beside the triangle
 // extrapolates its affine map rather than stopping at its edge.
-void plane_barycentrics(D3 p, D3 a, D3 b, D3 c, f64 out[3]) noexcept {
+void plane_barycentrics(D3 p, D3 a, D3 b, D3 c, f64 (&out)[3]) noexcept {
   const D3 v0 = b - a;
   const D3 v1 = c - a;
   const D3 v2 = p - a;
@@ -228,7 +228,7 @@ class FaceGrid {
   }
 
  private:
-  void cell_of(D3 q, u32 out[3]) const noexcept {
+  void cell_of(D3 q, u32 (&out)[3]) const noexcept {
     const f64 v[3] = {(q.x - lo_.x) / cell_, (q.y - lo_.y) / cell_, (q.z - lo_.z) / cell_};
     for (u32 a = 0; a < 3; ++a)
       out[a] = static_cast<u32>(std::clamp(std::floor(v[a]), 0.0, static_cast<f64>(n_[a] - 1)));

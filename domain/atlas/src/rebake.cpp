@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <span>
 
 namespace engine::atlas {
 
@@ -116,7 +117,7 @@ i64 wrap(i64 i, i64 n) noexcept {
 // image space, texel centres at half-integers. `linearize` converts the colour channels through
 // the sRGB curve before filtering (alpha is always linear), which is what the GPU does when it
 // filters an sRGB texture. Out: four channels in 0..1, linear light when linearized.
-void sample_bilinear(const image::Image& image, D2 uv, bool linearize, f32 out[4]) noexcept {
+void sample_bilinear(const image::Image& image, D2 uv, bool linearize, f32 (&out)[4]) noexcept {
   f64 u = uv.x;
   f64 v = uv.y;
   if (!std::isfinite(u)) u = 0.0;
@@ -169,7 +170,7 @@ TexTriangle texel_triangle(const Vec2* uv, f64 size) noexcept {
 }
 
 // Barycentrics of `p` in `t` (whose area is not zero).
-void barycentrics(const TexTriangle& t, D2 p, f64 out[3]) noexcept {
+void barycentrics(const TexTriangle& t, D2 p, f64 (&out)[3]) noexcept {
   const f64 inv = 1.0 / t.area;
   out[0] = cross2(t.p[1] - p, t.p[2] - p) * inv;
   out[1] = cross2(t.p[2] - p, t.p[0] - p) * inv;
@@ -227,7 +228,8 @@ void texel_range(f64 lo, f64 hi, f64 margin, u32 size, u32& first, u32& last) no
 // engine map's (G2; docs/experiments/tangent-space-convention.md). A rebake converts between two
 // UV frames, so it is right only in the convention the renderer reads the result in. False where
 // the renderer would not perturb the normal at all.
-bool tangent_frame(const D3 p[3], const D2 uv[3], D3 normal, D3& tangent, D3& bitangent) noexcept {
+bool tangent_frame(const D3 (&p)[3], const D2 (&uv)[3], D3 normal, D3& tangent,
+                   D3& bitangent) noexcept {
   const D3 e1 = p[1] - p[0];
   const D3 e2 = p[2] - p[0];
   const D2 d1 = uv[1] - uv[0];
@@ -250,7 +252,7 @@ bool tangent_frame(const D3 p[3], const D2 uv[3], D3 normal, D3& tangent, D3& bi
 
 // The shading normal at barycentrics `l` of corner-triple `t`: the interpolated vertex normal, or
 // the face normal when the mesh gave none.
-D3 shading_normal(const RebakeTriangles& tris, usize t, const f64 l[3]) noexcept {
+D3 shading_normal(const RebakeTriangles& tris, usize t, const f64 (&l)[3]) noexcept {
   D3 n{};
   if (tris.normals.size() == tris.old_uv.size()) {
     for (u32 k = 0; k < 3; ++k)
@@ -267,7 +269,8 @@ D3 shading_normal(const RebakeTriangles& tris, usize t, const f64 l[3]) noexcept
 
 // A stored tangent-space sample (0..1 per channel) to the object-space normal the renderer would
 // shade with, through the frame of `uv` (material.slang `apply_normal_map`).
-D3 decode_normal(const f32 stored[3], f32 scale, const D3 p[3], const D2 uv[3], D3 n) noexcept {
+D3 decode_normal(std::span<const f32, 3> stored, f32 scale, const D3 (&p)[3], const D2 (&uv)[3],
+                 D3 n) noexcept {
   D3 tangent{};
   D3 bitangent{};
   if (!tangent_frame(p, uv, n, tangent, bitangent)) return n;
@@ -285,8 +288,8 @@ D3 decode_normal(const f32 stored[3], f32 scale, const D3 p[3], const D2 uv[3], 
 
 // The inverse: the stored 0..1 triple that decodes to `object` through the frame of `uv`. Where
 // the renderer builds no frame the map is not read at all, and the flat normal is stored.
-void encode_normal(D3 object, f32 scale, const D3 p[3], const D2 uv[3], D3 n,
-                   f32 stored[3]) noexcept {
+void encode_normal(D3 object, f32 scale, const D3 (&p)[3], const D2 (&uv)[3], D3 n,
+                   f32 (&stored)[3]) noexcept {
   D3 tangent{};
   D3 bitangent{};
   D3 ts{0.0, 0.0, 1.0};
@@ -302,8 +305,8 @@ void encode_normal(D3 object, f32 scale, const D3 p[3], const D2 uv[3], D3 n,
   stored[2] = static_cast<f32>(std::clamp(ts.z, -1.0, 1.0) * 0.5 + 0.5);
 }
 
-void corner_data(const RebakeTriangles& tris, usize t, D3 p[3], D2 old_uv[3],
-                 D2 new_uv[3]) noexcept {
+void corner_data(const RebakeTriangles& tris, usize t, D3 (&p)[3], D2 (&old_uv)[3],
+                 D2 (&new_uv)[3]) noexcept {
   for (u32 k = 0; k < 3; ++k) {
     p[k] = tris.positions.empty() ? D3{} : to_d(tris.positions[t * 3 + k]);
     old_uv[k] = to_d(tris.old_uv[t * 3 + k]);
@@ -459,7 +462,7 @@ bool rebake_image(const image::Image& source, TextureSpace space, NormalMapMode 
       u8* dst = out.pixels.data() + p * 4u;
       if (convert) {
         const D3 n = shading_normal(triangles, t, l);
-        const D3 object = decode_normal(texel, normal_scale, pos, old_uv, n);
+        const D3 object = decode_normal(std::span(texel).first<3>(), normal_scale, pos, old_uv, n);
         f32 stored[3];
         encode_normal(object, normal_scale, pos, new_uv, n, stored);
         for (u32 c = 0; c < 3; ++c)
@@ -565,7 +568,7 @@ RebakeError measure_rebake(const image::Image& source, const image::Image& rebak
   errors.reserve(static_cast<u32>(std::min<usize>(total / stride + 1, max_samples + 1u)));
   for (usize i = 0; i < total; i += stride) {
     const usize t = i / 4;
-    const f64* l = k_points[i % 4];
+    const f64(&l)[3] = k_points[i % 4];
     D3 pos[3];
     D2 old_uv[3];
     D2 new_uv[3];
@@ -591,8 +594,8 @@ RebakeError measure_rebake(const image::Image& source, const image::Image& rebak
     f64 e = 0.0;
     if (normal_map) {
       const D3 n = shading_normal(triangles, t, l);
-      const D3 na = decode_normal(va, normal_scale, pos, old_uv, n);
-      const D3 nb = decode_normal(vb, normal_scale, pos, new_uv, n);
+      const D3 na = decode_normal(std::span(va).first<3>(), normal_scale, pos, old_uv, n);
+      const D3 nb = decode_normal(std::span(vb).first<3>(), normal_scale, pos, new_uv, n);
       const f64 c = std::clamp(dot3(na, nb), -1.0, 1.0);
       e = std::acos(c) * (180.0 / 3.14159265358979323846);
     } else {

@@ -646,7 +646,8 @@ struct Growth {
 // takes the first, and a twig, a needle or a blade the second: it is thickened and not
 // lengthened, which is what the published practice does with hair and ribbons. Returns how far a
 // corner may have moved.
-f64 grow_least(f64 ratio, f64 radius, f64 half_width, const f64 axis[3], Growth& growth) noexcept {
+f64 grow_least(f64 ratio, f64 radius, f64 half_width, const f64 (&axis)[3],
+               Growth& growth) noexcept {
   const f64 every = std::sqrt(ratio);
   const f64 moved_every = (every - 1.0) * radius;
   const f64 moved_across = (ratio - 1.0) * half_width;
@@ -2195,7 +2196,7 @@ f32 measure_mask_cover(std::span<const Vec3> positions, std::span<const Vec2> uv
 
 namespace {
 
-void fill_cover(Vector<u8>& bitmap, const f64 a[2], const f64 b[2], const f64 c[2]) {
+void fill_cover(Vector<u8>& bitmap, const f64 (&a)[2], const f64 (&b)[2], const f64 (&c)[2]) {
   const f64 top = static_cast<f64>(k_lod_cover_bitmap) - 1.0;
   const auto clamp = [top](f64 v) { return v < 0.0 ? 0.0 : (v > top ? top : v); };
   const u32 x0 = static_cast<u32>(clamp(std::floor(std::min(a[0], std::min(b[0], c[0])))));

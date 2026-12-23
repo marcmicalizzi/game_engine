@@ -25,13 +25,13 @@ namespace {
 
 constexpr f32 min_f(f32 a, f32 b) noexcept { return a < b ? a : b; }
 
-void to_array(Vec3 v, float out[3]) noexcept {
+void to_array(Vec3 v, float (&out)[3]) noexcept {
   out[0] = v.x;
   out[1] = v.y;
   out[2] = v.z;
 }
 
-Vec3 from_array(const float v[3]) noexcept { return Vec3(v[0], v[1], v[2]); }
+Vec3 from_array(const float (&v)[3]) noexcept { return Vec3(v[0], v[1], v[2]); }
 
 void fill_filter(const PathFilter& filter, dtQueryFilter& out) noexcept {
   out.setIncludeFlags(filter.include_flags);

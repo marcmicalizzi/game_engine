@@ -576,7 +576,7 @@ inline void pack_formation_table(const Vector<FormationBedPlan>& plan, u64 seed,
   out.period_m = static_cast<f32>(period);
   out.mean = Vec4{static_cast<f32>(mean[0]), static_cast<f32>(mean[1]), static_cast<f32>(mean[2]),
                   static_cast<f32>(mean[3])};
-  const auto to_vec4 = [](const f64 a[4]) {
+  const auto to_vec4 = [](const f64(&a)[4]) {
     return Vec4{static_cast<f32>(a[0]), static_cast<f32>(a[1]), static_cast<f32>(a[2]),
                 static_cast<f32>(a[3])};
   };
@@ -925,7 +925,7 @@ inline FormationBedSample formation_bed(const FormationSequence& s, f64 coordina
 // The integral of the sequence's value **less its mean** from the period's base to `x` (any x,
 // through whole periods), at a point's lateral fields: what `formation_filtered` differences.
 inline void formation_deviation(const FormationSequence& s, f64 x, const FormationLateral& g,
-                                f64 out[4]) {
+                                f64 (&out)[4]) {
   const f64 period = static_cast<f64>(s.period_mm) / 1000.0;
   const f64 k = std::floor(x / period);
   const f64 y = x - k * period;
@@ -948,7 +948,7 @@ inline void formation_deviation(const FormationSequence& s, f64 x, const Formati
              in * (static_cast<f64>(value[c]) - static_cast<f64>(mean[c]));
 }
 // The integral of the reference section's value from its base to `x` (W85's query).
-inline void formation_integral(const FormationSequence& s, f64 x, f64 out[4]) {
+inline void formation_integral(const FormationSequence& s, f64 x, f64 (&out)[4]) {
   formation_deviation(s, x, FormationLateral{}, out);
   const f32 mean[4] = {s.mean.x, s.mean.y, s.mean.z, s.mean.w};
   for (u32 c = 0; c < 4; ++c)

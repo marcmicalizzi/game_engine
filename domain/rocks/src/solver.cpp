@@ -94,7 +94,7 @@ TypeModel model_of(RockType type) {
 // bedding first, basalt's vertical at sixty degrees (a hexagonal prism) and then its column ends,
 // limestone's like granite's but looser. Drawn from the rock's own stream, so an outcrop's
 // boulders share them.
-void joint_directions(RockType type, u32 sets, Rng& rng, D3 out[4]) {
+void joint_directions(RockType type, u32 sets, Rng& rng, D3 (&out)[4]) {
   const f64 yaw = rng.range(0.0, 2.0 * k_pi);
   const f64 slack = type == RockType::Limestone ? 0.35 : (type == RockType::Basalt ? 0.04 : 0.15);
   const auto horizontal = [&](f64 a) {
@@ -791,7 +791,7 @@ void weather_body(Body& b, const Weather& w, u64 seed, u32 part) {
 
 // Joint cuts (a pair of planes on opposite sides per set) at seeded distances, then the type's
 // facets in seeded directions.
-void cut_body(Body& b, const D3 joints[4], u32 sets, u32 facets, u64 seed, u32 part, f64 lo,
+void cut_body(Body& b, const D3 (&joints)[4], u32 sets, u32 facets, u64 seed, u32 part, f64 lo,
               f64 hi) {
   b.joint_count = sets;
   b.surface_seed = mix64(seed ^ 0x524F434B53555246ull);

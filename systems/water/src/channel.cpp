@@ -974,7 +974,7 @@ bool build_sheet(const Channel& c, const ChannelLine& line, f32 h, const Channel
     // the margin, off a nappe), and outside the waters the channel joins, less a cell (S108).
     const bool round_head = c.cap_head && piece.from == line.station[0];
     const bool round_tail = c.cap_tail && piece.to == line.station[n - 1];
-    const auto fields = [&](u32 node, f32 out_fields[4]) {
+    const auto fields = [&](u32 node, f32(&out_fields)[4]) {
       const ChannelAt& at = nodes[node];
       out_fields[0] = round_head ? 1e30f : at.along - piece.from;
       out_fields[1] = round_tail ? 1e30f : piece.to - at.along;

@@ -53,7 +53,7 @@ f32 bilinear(std::span<const u8> alpha, u32 width, u32 height, f32 u, f32 v) noe
 
 }  // namespace
 
-void micromap_micro_triangle(u32 index, u32 level, f32 out[6]) noexcept {
+void micromap_micro_triangle(u32 index, u32 level, f32 (&out)[6]) noexcept {
   f32 b0[2] = {0.0f, 0.0f};
   f32 b1[2] = {1.0f, 0.0f};
   f32 b2[2] = {0.0f, 1.0f};
@@ -62,7 +62,7 @@ void micromap_micro_triangle(u32 index, u32 level, f32 out[6]) noexcept {
     const f32 m01[2] = {(b0[0] + b1[0]) * 0.5f, (b0[1] + b1[1]) * 0.5f};
     const f32 m12[2] = {(b1[0] + b2[0]) * 0.5f, (b1[1] + b2[1]) * 0.5f};
     const f32 m20[2] = {(b2[0] + b0[0]) * 0.5f, (b2[1] + b0[1]) * 0.5f};
-    auto set = [](f32 to[2], const f32 from[2]) {
+    auto set = [](f32(&to)[2], const f32(&from)[2]) {
       to[0] = from[0];
       to[1] = from[1];
     };
@@ -90,8 +90,8 @@ void micromap_micro_triangle(u32 index, u32 level, f32 out[6]) noexcept {
 }
 
 u32 micromap_reference_state(std::span<const u8> alpha, u32 width, u32 height, f32 factor,
-                             f32 cutoff, const f32 t0[2], const f32 t1[2],
-                             const f32 t2[2]) noexcept {
+                             f32 cutoff, const f32 (&t0)[2], const f32 (&t1)[2],
+                             const f32 (&t2)[2]) noexcept {
   auto says = [&](f32 a) -> u32 {
     if (a >= cutoff + k_micromap_alpha_margin) return 1u;
     if (a < cutoff - k_micromap_alpha_margin) return 2u;
@@ -145,7 +145,7 @@ bool opacity_micromap_limits(const Device& device, u32& max_2state_level,
   return true;
 }
 
-bool micromap_device_identity(const Device& device, u8 out[28]) noexcept {
+bool micromap_device_identity(const Device& device, u8 (&out)[28]) noexcept {
   std::memset(out, 0, 28);
   if (device.handles().physical == VK_NULL_HANDLE) return false;
   VkPhysicalDeviceProperties props{};

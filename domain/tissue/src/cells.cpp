@@ -19,7 +19,7 @@ f64 det3(D3 a, D3 b, D3 c) noexcept { return dot(a, cross(b, c)); }
 // reference corners. Each is linear in l: with g_a = d x / d l_a (the l treated as independent),
 // g_a = (4 l_a - 1) x_a + sum over b != a of 4 l_b x_ab, which at corner m is 3 x_a when m = a and
 // 4 x_am - x_a otherwise; a column is g_k - g_0.
-void corner_columns(const D3 x[10], D3 c[3][4]) noexcept {
+void corner_columns(const D3 (&x)[10], D3 (&c)[3][4]) noexcept {
   const auto g = [&](u32 a, u32 m) {
     return a == m ? x[a] * 3.0 : x[k_edge_node[a][m]] * 4.0 - x[a];
   };
@@ -33,7 +33,7 @@ void corner_columns(const D3 x[10], D3 c[3][4]) noexcept {
 // and grouping the triples by their multiset a, whose Bernstein polynomial is (3! / a!) l^a, the
 // coefficient is the mean of det(c1_i, c2_j, c3_l) over the triple's distinct orderings.
 // `corner_min` is the least coefficient at a corner, which is det J there exactly.
-void bernstein(const D3 c[3][4], f64 out[20], f64& corner_min) noexcept {
+void bernstein(const D3 (&c)[3][4], f64 (&out)[20], f64& corner_min) noexcept {
   corner_min = std::numeric_limits<f64>::infinity();
   u32 n = 0;
   for (u32 i = 0; i < 4; ++i)
@@ -67,7 +67,7 @@ Bary middle(const Bary& a, const Bary& b) noexcept {
   return out;
 }
 
-void visit(const D3 c[3][4], const Bary p[4], u32 depth, u32 max_depth, JacobianCheck& out,
+void visit(const D3 (&c)[3][4], const Bary (&p)[4], u32 depth, u32 max_depth, JacobianCheck& out,
            bool& uncertain) noexcept {
   // The columns at this piece's corners: linear in l, so a barycentric mix of the cell's.
   D3 s[3][4];
@@ -140,14 +140,14 @@ const char* cage_kind_name(CageKind kind) noexcept {
   return "unknown";
 }
 
-void jacobian_bernstein(const D3 x[10], f64 out[20]) noexcept {
+void jacobian_bernstein(const D3 (&x)[10], f64 (&out)[20]) noexcept {
   D3 c[3][4];
   corner_columns(x, c);
   f64 corner_min = 0.0;
   bernstein(c, out, corner_min);
 }
 
-f64 quadratic_volume(const D3 x[10]) noexcept {
+f64 quadratic_volume(const D3 (&x)[10]) noexcept {
   f64 b[20];
   jacobian_bernstein(x, b);
   f64 sum = 0.0;
@@ -156,7 +156,7 @@ f64 quadratic_volume(const D3 x[10]) noexcept {
   return sum / 120.0;
 }
 
-JacobianCheck quadratic_jacobian(const D3 x[10], u32 max_depth) noexcept {
+JacobianCheck quadratic_jacobian(const D3 (&x)[10], u32 max_depth) noexcept {
   D3 c[3][4];
   corner_columns(x, c);
   JacobianCheck out;
@@ -173,7 +173,7 @@ JacobianCheck quadratic_jacobian(const D3 x[10], u32 max_depth) noexcept {
   return out;
 }
 
-void subdivide(const u32 cell[10], const D3 x[10], u32 out[32]) noexcept {
+void subdivide(std::span<const u32, 10> cell, const D3 (&x)[10], u32 (&out)[32]) noexcept {
   // The corner tetrahedra: each a half-size copy of the cell at one of its corners.
   constexpr u32 k_corners[4][4] = {{0, 4, 6, 7}, {4, 1, 5, 9}, {6, 5, 2, 8}, {7, 9, 8, 3}};
   // The octahedron of the six edge nodes, split around one of its three diagonals, each ring

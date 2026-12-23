@@ -265,7 +265,7 @@ struct PolyVertex {
   u8 lines = 0;  // k_on_*
   f64 t = 0.0;
 };
-f64 at(const PolyVertex& v, const f64 f[3]) {
+f64 at(const PolyVertex& v, const f64 (&f)[3]) {
   if (v.kind == 0) return f[v.a];
   if (v.kind == 1) return f[v.a] + v.t * (f[v.b] - f[v.a]);
   return v.w[0] * f[0] + v.w[1] * f[1] + v.w[2] * f[2];
@@ -273,8 +273,8 @@ f64 at(const PolyVertex& v, const f64 f[3]) {
 
 // Where the segment P-Q crosses f = 0. On a lattice edge the crossing is computed from the
 // edge's two ends in the world's order, so both triangles (and both tiles) get the same vertex.
-PolyVertex crossing(const PolyVertex& p, const PolyVertex& q, const f64 f[3], const u32 node[3],
-                    u8 line) {
+PolyVertex crossing(const PolyVertex& p, const PolyVertex& q, const f64 (&f)[3],
+                    const u32 (&node)[3], u8 line) {
   PolyVertex x;
   // On the new line, and on any joint or worn corner both ends are on.
   x.lines =
@@ -307,7 +307,7 @@ PolyVertex crossing(const PolyVertex& p, const PolyVertex& q, const f64 f[3], co
 }
 
 // Sutherland-Hodgman against one level line: keeps f > 0 (`keep_positive`) or f < 0.
-u32 clip(const PolyVertex* in_poly, u32 count, const f64 f[3], const u32 node[3],
+u32 clip(const PolyVertex* in_poly, u32 count, const f64 (&f)[3], const u32 (&node)[3],
          bool keep_positive, u8 line, PolyVertex* out_poly) {
   u32 made = 0;
   for (u32 i = 0; i < count; ++i) {
@@ -357,7 +357,7 @@ struct Mesher {
   Vector<u32> tri_material;
   f64 tile_m = 1.0;
   // Appends the triangle wound so its normal faces as asked; false for one with no area.
-  bool emit(u64 cls, D3 p[3], f64 uv[3][2], Facing facing, D3 toward) {
+  bool emit(u64 cls, D3 (&p)[3], f64 (&uv)[3][2], Facing facing, D3 toward) {
     D3 n = cross(p[1] - p[0], p[2] - p[0]);
     if (dot(n, n) < 1e-16) return false;
     const bool ok = facing == Facing::Up     ? n.y > 0.0
@@ -617,7 +617,7 @@ bool solve_patch(const LedgePatch& p, assets::MeshData& out, LedgeReport* report
   Mesher mesher;
   mesher.tile_m = tile_m;
   LedgeReport made;
-  const auto count = [&](bool tread, D3 q[3]) {
+  const auto count = [&](bool tread, D3(&q)[3]) {
     ++made.triangles;
     if (tread)
       ++made.tread_triangles;
@@ -629,7 +629,7 @@ bool solve_patch(const LedgePatch& p, assets::MeshData& out, LedgeReport* report
   // A triangle of a front, a worn edge or a joint face that the ground covers whole (every corner
   // 2 cm or more under the lattice's own ground) is not drawn: a face set back into the slope by
   // its row's recess and its flute is under the turf there.
-  const auto covered = [&](const D3 q[3]) {
+  const auto covered = [&](const D3(&q)[3]) {
     for (u32 k = 0; k < 3; ++k)
       if (q[k].y > ground_at(q[k].x, q[k].z) - 0.02) return false;
     return true;
@@ -1101,7 +1101,7 @@ bool solve_patch(const LedgePatch& p, assets::MeshData& out, LedgeReport* report
                     f64 suv1[3][2] = {{a0.x, a0.z}, {eb.x, eb.z}, {ea.x, ea.z}};
                     const bool undercut = notched && r == block_rows;
                     for (u32 which = 0; which < 2; ++which) {
-                      D3* sq = which == 0 ? s0 : s1;
+                      D3(&sq)[3] = which == 0 ? s0 : s1;
                       if (covered(sq) || !mesher.emit(shelf, sq, which == 0 ? suv0 : suv1,
                                                       up ? Facing::Up : Facing::Down, {}))
                         continue;

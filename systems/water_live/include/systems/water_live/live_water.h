@@ -224,7 +224,7 @@ bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters
 /// domain): `out` in `EdgeSide` order, nothing for a wall or without `waters.drawn`. A claimed body
 /// (`start_body`) meets no edge. `cells_asked`, when given, grows by the questions it asked, and
 /// `by_water` by the same by water (W246).
-void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeMeets out[4],
+void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeMeets (&out)[4],
                 u64* cells_asked = nullptr, Vector<BakedWaterCost>* by_water = nullptr);
 
 /// The baked channels that run into the block's domain through an edge (W223; `domain_from_block`

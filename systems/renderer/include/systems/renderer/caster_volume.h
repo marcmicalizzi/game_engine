@@ -89,7 +89,7 @@ bool caster_volume_contains_sphere(const CasterVolume& volume, Vec3 center, f32 
 // The closed frustum the volumes are built from, which is `view_proj`'s own planes with the far one
 // at the scene's far side when the projection has none (above): left, right, bottom, top, near,
 // far. False when `view_proj` has no near or side planes.
-bool closed_frustum(const Mat4& view_proj, const CasterBounds& bounds, Plane out[6]) noexcept;
+bool closed_frustum(const Mat4& view_proj, const CasterBounds& bounds, Plane (&out)[6]) noexcept;
 
 // Every plane of `volume` moved outwards by `margin` (world units, in the frame's space), so the
 // volume holds every point within `margin` of what it held. A cascade's volumes are widened by the

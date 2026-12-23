@@ -80,7 +80,7 @@ inline constexpr u32 k_micromap_part_record_bytes = 8 + 4 + 4 * (gfx::k_micromap
 inline constexpr u32 k_micromap_pack_fixed_bytes = 28 + 20;
 
 // The device, the bake shader and the version: what makes one machine's stored bakes its own.
-u64 micromap_generation(const u8 device[28], u64 shader) noexcept;
+u64 micromap_generation(const u8 (&device)[28], u64 shader) noexcept;
 // "<ddc_root>/micromaps/<generation as 16 lower-case hex digits>".
 std::string micromap_generation_dir(std::string_view ddc_root, u64 generation);
 

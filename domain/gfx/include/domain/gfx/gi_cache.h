@@ -639,7 +639,7 @@ inline f32 gi_spread_detail(const GiLevelRead& own, f32 u, f32 var_u) noexcept {
   return std::fmax(spread_about - own.cell_noise / own.cells - var_u, 0.0f);
 }
 
-inline f32 gi_blend_levels(const GiLevelRead* levels, u32 count, f32 out[3],
+inline f32 gi_blend_levels(const GiLevelRead* levels, u32 count, f32 (&out)[3],
                            u32 confident = k_gi_confident, bool reveal = false,
                            bool spread = false) noexcept {
   f32 acc[3] = {0.0f, 0.0f, 0.0f};
@@ -1056,7 +1056,7 @@ inline u32 gi_guide_bin(f32 x, f32 y, f32 z) noexcept {
   return row * k_gi_guide_cols + col;
 }
 // The direction at (`u`, `v`) of 0..1 inside bin `bin`: uniform in the bin's solid angle.
-inline void gi_guide_direction(u32 bin, f32 u, f32 v, f32 out[3]) noexcept {
+inline void gi_guide_direction(u32 bin, f32 u, f32 v, f32 (&out)[3]) noexcept {
   const f32 row = static_cast<f32>(bin / k_gi_guide_cols);
   const f32 col = static_cast<f32>(bin % k_gi_guide_cols);
   const f32 y = 1.0f - 2.0f * (row + u) / static_cast<f32>(k_gi_guide_rows);

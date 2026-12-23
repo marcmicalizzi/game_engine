@@ -80,7 +80,7 @@ class Viewport {
   // The eight corners of instance `instance`'s box (its mesh's, through the mesh's fit and the
   // instance's placement — the preview's while there is one) in world space; false past the
   // instances.
-  bool instance_box(u32 instance, WorldPos corners[8]) const noexcept;
+  bool instance_box(u32 instance, WorldPos (&corners)[8]) const noexcept;
 
   // **A preview**: instance `instance` drawn as `placed` places it while the document still
   // says otherwise — what the gizmo shows while its button is held, so that a drag writes nothing

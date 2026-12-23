@@ -70,7 +70,7 @@ struct SlotRef {
   f32 normal_scale = 1.0f;
 };
 
-u32 material_slots(assets::Material& m, SlotRef out[5]) {
+u32 material_slots(assets::Material& m, SlotRef (&out)[5]) {
   out[0] = SlotRef{&m.base_color_image, TextureSpace::srgb, 1.0f};
   out[1] = SlotRef{&m.metallic_roughness_image, TextureSpace::linear, 1.0f};
   out[2] = SlotRef{&m.normal_image, TextureSpace::tangent_normal, m.normal_scale};

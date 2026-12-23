@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T15",
+  "reason": "T15: AGENTS.md's container rule names the C-array parameter lint, its marker and the two forms that carry the length",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:AGENTS.md": 180
+  }
+}

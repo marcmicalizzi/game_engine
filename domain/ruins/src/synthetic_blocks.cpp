@@ -37,7 +37,7 @@ void chamfered_box(f32 l, f32 h, f32 d, f32 k, Mesh& out) {
   const Vec3 centre{0.5f * l, 0.5f * h, 0.0f};
   // Face (a, s) is the side of axis a at bound s (0 low, 1 high); its four vertices are its
   // corners pulled in by `k` along the other two axes, indexed by their bounds on them.
-  auto vertex_of = [](u32 a, const u32 bound[3]) {
+  auto vertex_of = [](u32 a, const u32(&bound)[3]) {
     const u32 b = (a + 1) % 3;
     const u32 c = (a + 2) % 3;
     return (a * 2 + bound[a]) * 4 + bound[b] + 2 * bound[c];
@@ -163,7 +163,7 @@ void eroded_block(f32 l, f32 h, f32 d, u32 triangles, const Weathering& w, Mesh&
   const u32 sz = n[2] + 1;
   Vector<u32> id(sx * sy * sz, ~0u);
   const f32 r = std::min({w.radius, 0.45f * l, 0.45f * h, 0.45f * d});
-  auto vertex = [&](const u32 g[3]) {
+  auto vertex = [&](const u32(&g)[3]) {
     u32& slot = id[(g[2] * sy + g[1]) * sx + g[0]];
     if (slot != ~0u) return slot;
     f32 p[3];

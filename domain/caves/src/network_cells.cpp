@@ -138,7 +138,7 @@ void cell_recipe(const Plan& plan, u32 cell, u32 part, CellRecipe& out) {
     lo[k] = plan.anchor[k] + c.lo[k] * plan.voxel_mm;
     hi[k] = plan.anchor[k] + c.hi[k] * plan.voxel_mm;
   }
-  const auto touches = [&](const i64 p[3], i64 rx, i64 ry) {
+  const auto touches = [&](const i64(&p)[3], i64 rx, i64 ry) {
     return p[0] + rx >= lo[0] && p[0] - rx <= hi[0] && p[1] + ry >= lo[1] && p[1] - ry <= hi[1] &&
            p[2] + rx >= lo[2] && p[2] - rx <= hi[2];
   };

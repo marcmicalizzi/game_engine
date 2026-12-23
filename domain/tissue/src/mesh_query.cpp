@@ -664,7 +664,7 @@ bool triangles_cross(D3 a0, D3 a1, D3 a2, D3 b0, D3 b1, D3 b2) noexcept {
   }
   const f64 eps = 1.0e-10 * size;
   // Nearly coplanar: every corner of each within eps of the other's plane.
-  const auto planar = [&](const D3 t[3], const D3 u[3]) {
+  const auto planar = [&](const D3(&t)[3], const D3(&u)[3]) {
     D3 n = cross(t[1] - t[0], t[2] - t[0]);
     const f64 l = length(n);
     if (!(l > 0.0)) return true;

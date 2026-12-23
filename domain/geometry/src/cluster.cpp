@@ -324,7 +324,7 @@ NormalCone decode_cone(u32 packed) noexcept {
   return cone;
 }
 
-SkinBinding make_skin_binding(const u32 joints[4], const f32 weights[4]) noexcept {
+SkinBinding make_skin_binding(const u32 (&joints)[4], const f32 (&weights)[4]) noexcept {
   SkinBinding out;
   f32 total = 0.0f;
   for (u32 i = 0; i < 4; ++i)
@@ -704,7 +704,7 @@ f32 morph_scale_of(std::span<const Vec3> deltas) noexcept {
   return std::isfinite(largest) && largest > 0.0f ? largest / 32767.0f : 0.0f;
 }
 
-void quantize_delta(Vec3 delta, f32 scale, i16 out[3]) noexcept {
+void quantize_delta(Vec3 delta, f32 scale, i16 (&out)[3]) noexcept {
   const f32 axis[3] = {delta.x, delta.y, delta.z};
   for (u32 k = 0; k < 3; ++k) {
     if (!(scale > 0.0f) || !std::isfinite(axis[k])) {

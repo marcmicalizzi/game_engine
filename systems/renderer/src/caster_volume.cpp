@@ -2,6 +2,7 @@
 #include <systems/renderer/caster_volume.h>
 
 #include <cmath>
+#include <span>
 
 namespace engine::renderer {
 
@@ -36,7 +37,7 @@ bool meet(const Plane& a, const Plane& b, const Plane& c, DVec3& out) noexcept {
 
 // The closed frustum's eight corners: index x | y << 1 | z << 2 is the corner of the left (x = 0)
 // or right plane, the bottom (y = 0) or top, and the near (z = 0) or far.
-bool corners_of(const Plane planes[6], DVec3 out[8]) noexcept {
+bool corners_of(const Plane (&planes)[6], std::span<DVec3, 8> out) noexcept {
   for (u32 i = 0; i < 8; ++i) {
     if (!meet(planes[0 + (i & 1)], planes[2 + ((i >> 1) & 1)], planes[4 + ((i >> 2) & 1)], out[i]))
       return false;
@@ -78,8 +79,8 @@ void push(CasterVolume& out, const Plane& plane) noexcept {
 
 // Planes through the edges between a kept face and a dropped one, each holding `direction` (the
 // directional light's) or the point `apex` (a point light's), turned so the frustum is inside.
-void add_silhouette(const DVec3 corners[8], const bool kept[6], const DVec3* points, u32 count,
-                    f64 slack, const DVec3* direction, const DVec3* apex,
+void add_silhouette(std::span<const DVec3, 8> corners, const bool (&kept)[6], const DVec3* points,
+                    u32 count, f64 slack, const DVec3* direction, const DVec3* apex,
                     CasterVolume& out) noexcept {
   DVec3 centroid{};
   for (u32 i = 0; i < 8; ++i)
@@ -108,7 +109,7 @@ void add_silhouette(const DVec3 corners[8], const bool kept[6], const DVec3* poi
 
 }  // namespace
 
-bool closed_frustum(const Mat4& view_proj, const CasterBounds& bounds, Plane out[6]) noexcept {
+bool closed_frustum(const Mat4& view_proj, const CasterBounds& bounds, Plane (&out)[6]) noexcept {
   const Frustum frustum = frustum_from_view_proj(view_proj);
   if (frustum.plane_count < 5) return false;
   for (u32 i = 0; i < 5; ++i)
@@ -132,7 +133,7 @@ bool fit_directional_caster_volume(const Mat4& view_proj, Vec3 towards_light, f3
   Plane planes[6];
   if (!closed_frustum(view_proj, bounds, planes)) return false;
   DVec3 points[16];
-  if (!corners_of(planes, points)) return false;
+  if (!corners_of(planes, std::span(points).first<8>())) return false;
   f64 lowest = 1.0e300;
   f64 highest = -1.0e300;
   for (u32 i = 0; i < 8; ++i) {
@@ -163,7 +164,7 @@ bool fit_directional_caster_volume(const Mat4& view_proj, Vec3 towards_light, f3
     kept[i] = dot(normal_of(planes[i]), light) >= -k_parallel;
     if (kept[i]) push(out, support_plane(normal_of(planes[i]), points, 16, slack));
   }
-  add_silhouette(points, kept, points, 16, slack, &light, nullptr, out);
+  add_silhouette(std::span(points).first<8>(), kept, points, 16, slack, &light, nullptr, out);
   const Vec3 cap_normal = narrow(-light);
   const f64 cap_offset = -dot(DVec3{cap_normal}, light) * cap;  // the rounded normal's own offset
   push(out, Plane{cap_normal, static_cast<f32>(cap_offset + slack)});
@@ -176,7 +177,7 @@ bool fit_point_caster_volume(const Mat4& view_proj, Vec3 light, f32 reach,
   Plane planes[6];
   if (!closed_frustum(view_proj, bounds, planes)) return false;
   DVec3 points[9];
-  if (!corners_of(planes, points)) return false;
+  if (!corners_of(planes, std::span(points).first<8>())) return false;
   const DVec3 apex{light};
   points[8] = apex;
   bool kept[6];
@@ -191,7 +192,7 @@ bool fit_point_caster_volume(const Mat4& view_proj, Vec3 light, f32 reach,
   for (u32 i = 0; i < 6; ++i) {
     if (kept[i]) push(out, support_plane(normal_of(planes[i]), points, 9, slack));
   }
-  add_silhouette(points, kept, points, 9, slack, nullptr, &apex, out);
+  add_silhouette(std::span(points).first<8>(), kept, points, 9, slack, nullptr, &apex, out);
   if (reach > 0.0f) out.reach = Vec4{light, reach};
   return out.plane_count > 0;
 }

@@ -89,7 +89,7 @@ constexpr u64 micromap_state_bytes(u32 level) noexcept {
 // vertex 1, the one nearest vertex 2 — with the base-4 digits of `index` most significant first.
 // meshoptimizer's experimental generator (opacitymap.cpp, `rasterizeOpacityRec`) is the reference
 // for the order; opacity_micromap_bake.slang mirrors this function.
-void micromap_micro_triangle(u32 index, u32 level, f32 out[6]) noexcept;
+void micromap_micro_triangle(u32 index, u32 level, f32 (&out)[6]) noexcept;
 
 // The engine's rule for one micro-triangle on the CPU, for tests: `alpha` is a `width` x `height`
 // level-0 mask (unorm8, row-major, wrapped), `factor` and `cutoff` the material's, and `t0..t2` the
@@ -97,8 +97,8 @@ void micromap_micro_triangle(u32 index, u32 level, f32 out[6]) noexcept;
 // unknown sub-state follows the centre sample, this returns `k_micromap_unknown_opaque` or
 // `_transparent` by the same rule with a bilinear sample of its own.
 u32 micromap_reference_state(std::span<const u8> alpha, u32 width, u32 height, f32 factor,
-                             f32 cutoff, const f32 t0[2], const f32 t1[2],
-                             const f32 t2[2]) noexcept;
+                             f32 cutoff, const f32 (&t0)[2], const f32 (&t1)[2],
+                             const f32 (&t2)[2]) noexcept;
 
 // What the bake reads. Every address is the scene's, as the ray loops read them; `items` lists
 // the alpha-tested clusters as `{cluster, material}` pairs (the opaque shadow proxy's list,
@@ -227,7 +227,7 @@ void destroy_opacity_micromaps(const Device& device, OpacityMicromapSet& set) no
 
 // The physical device as the pipeline cache names it: vendor, device, driver version and
 // `pipelineCacheUUID`. False without a device.
-bool micromap_device_identity(const Device& device, u8 out[28]) noexcept;
+bool micromap_device_identity(const Device& device, u8 (&out)[28]) noexcept;
 
 // **What the bake reads of the geometry, digested on the device** (the key pass, mode 3 of
 // opacity_micromap_bake.slang): per item of `in.items`, its cluster's triangles' three `uv_half2`

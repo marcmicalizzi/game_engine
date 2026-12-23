@@ -308,7 +308,7 @@ void Field::finish() {
   bins_z = static_cast<i32>(std::floor((hi.z - lo.z) / bin_size)) + 1;
   const u32 bins = static_cast<u32>(bins_x) * static_cast<u32>(bins_y) * static_cast<u32>(bins_z);
   bin_first.assign(bins + 1, 0u);
-  const auto range = [&](u32 item, i32 r[6]) {
+  const auto range = [&](u32 item, i32(&r)[6]) {
     V3 a, b;
     bounds(item, a, b);
     r[0] = static_cast<i32>(std::floor((a.x - lo.x) / bin_size));

@@ -10,7 +10,7 @@ Reasons: the graphics, physics, and RT ecosystem is C++; agents have their large
 
 Mitigations for agent-written C++, since memory safety is the primary hazard:
 - CI builds with clang-cl and AddressSanitizer/UndefinedBehaviorSanitizer; warnings as errors.
-- Banned-pattern linting: raw `new`/`delete`, C arrays, unchecked indexing outside audited hot loops. *(Status, 2026-12-11: raw `new`/`delete` is `tools/lint.ps1`'s `raw-new`; C arrays and indexing are counted on roadmap T15, which says why a text lint cannot tell the fault from the rest.)*
+- Banned-pattern linting: raw `new`/`delete`, C arrays, unchecked indexing outside audited hot loops. *(Status, 2026-12-11: raw `new`/`delete` is `tools/lint.ps1`'s `raw-new`; C arrays and indexing are counted on roadmap T15, which says why a text lint cannot tell the fault from the rest. 2026-12-23: a C-array parameter is its `c-array-parameter`, below.)*
 - Spans and views at module boundaries; code generation for all serialization.
 - Fuzz tests on every parser and protocol handler.
 - Track sanitizer findings per thousand lines of agent-written code per phase.
@@ -18,6 +18,13 @@ Mitigations for agent-written C++, since memory safety is the primary hazard:
 **This is decided, not open.** C++ is the project owner's language and is as close to the hardware as the project needs. Rust was considered for compiler-enforced memory safety in agent-written code and rejected on ecosystem and ownership grounds; the mitigations above carry that weight instead. Inline assembly is not planned: intrinsics and ISPC cover SIMD, and any asm block must come with a benchmark proving the compiler could not get there.
 
 **No C++26 static reflection.** As of September 2026 only GCC 16 ships it, behind a flag; Clang and MSVC do not. Schema code generation is the path ([02-architecture §2.5](02-architecture.md#25-repository-organization-for-agent-comprehension)).
+
+**A C-array parameter is refused** (roadmap T15, 2026-12-23). `f32 values[4]` in a parameter list is an `f32*`: the 4 is a comment the compiler ignores, a caller may pass two, and no bounds check in a debug build sees it. It is the one C array a text lint can tell from the rest by its shape, so it is `tools/lint.ps1`'s `c-array-parameter`, over engine code (not tests, benches or tools), with the marker `// engine-lint: allow-c-array-parameter <reason>`. What carries the length instead:
+
+- `const T (&name)[N]` where every caller passes a whole array of that length, which is most of them. The call sites do not change, and a shorter array does not compile.
+- `std::span<const T, N>` where a caller passes part of something longer: a row of a flat index buffer, the first three of a four-channel texel, the eight frustum corners at the head of a buffer of sixteen. The call says which part (`std::span(texel).first<3>()`), and MSVC's debug library checks its subscripts, which a reference to an array does not get.
+
+The rule found 117 lines in 48 files, all of them parameters (a second scan, which followed the parentheses across whole files, found no other), and every one is mended: no marker, no `Pending` list. Every mend is a signature and its call sites; the call sites that would not compile are the ones where the bound had been only a comment, among them a normal map's three channels given a texel of four, and a PNG chunk's four letters given a literal of five characters. The rule reads lines, so it does not see an unnamed array parameter (`void f(const f32[4])`), of which the tree has none.
 
 ## 8.2 Gameplay and scripting layer
 

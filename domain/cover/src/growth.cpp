@@ -124,7 +124,7 @@ void refine_surface(const HostSurface& host, f64 edge, assets::GeneratorHostMesh
                      host.positions[corner[2]]};
     const u32 w[3] = {host.weld[corner[0]], host.weld[corner[1]], host.weld[corner[2]]};
     // The point of integer barycentrics (b[0], b[1], b[2]) summing to n.
-    const auto point = [&](const u32 b[3]) {
+    const auto point = [&](const u32(&b)[3]) {
       const f64 fn = static_cast<f64>(n);
       for (u32 k = 0; k < 3; ++k) {
         if (b[k] != 0) continue;

@@ -137,7 +137,7 @@ void park_proxies(const Plan& plan, u32 index, const Rect* area, Vector<Proxy>& 
 
 // One unit box: a metre on a side, its bottom face centred on the origin, counter-clockwise faces
 // seen from outside, one metallic-roughness material of the mesh's colour.
-Vector<u8> box_glb(const f32 colour[3]) {
+Vector<u8> box_glb(const f32 (&colour)[3]) {
   static constexpr f32 k_faces[6][4][3] = {
       {{-0.5f, 0, 0.5f}, {0.5f, 0, 0.5f}, {0.5f, 1, 0.5f}, {-0.5f, 1, 0.5f}},      // +z
       {{0.5f, 0, -0.5f}, {-0.5f, 0, -0.5f}, {-0.5f, 1, -0.5f}, {0.5f, 1, -0.5f}},  // -z

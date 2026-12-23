@@ -59,7 +59,7 @@ struct PointerGate {
 // signals, one per direction). Returns how many. `pointer_captured` false drops pointer motion.
 // Connections, focus, resizes and the rest mean nothing to input and give zero.
 u32 convert_window_event(const window::Event& event, SimTick tick, bool pointer_captured,
-                         input::RawEvent out[4]) noexcept;
+                         input::RawEvent (&out)[4]) noexcept;
 
 // The events a live session has converted and not yet fed. Everything added between two runs of
 // the tick loop carries one stamp — the tick they will be fed at — and pointer motion and the

@@ -51,7 +51,7 @@ i32 find_surface(const LayeredModel& m, std::string_view name) {
   return -1;
 }
 
-void face_points(const SurfaceModel& s, u32 f, const Vector<Vec3>& x, D3 out[6]) {
+void face_points(const SurfaceModel& s, u32 f, const Vector<Vec3>& x, D3 (&out)[6]) {
   for (u32 k = 0; k < 6; ++k)
     out[k] = d3(x[s.nodes[6 * f + k]]);
 }
@@ -83,7 +83,7 @@ Vector<u32> chords(const SurfaceModel& s) {
 }
 
 // The rotation angle of a rotation matrix, degrees.
-f64 rotation_angle_deg(const f64 r[9]) {
+f64 rotation_angle_deg(const f64 (&r)[9]) {
   const f64 c = std::clamp((r[0] + r[4] + r[8] - 1.0) * 0.5, -1.0, 1.0);
   return std::acos(c) * 180.0 / std::numbers::pi;
 }
