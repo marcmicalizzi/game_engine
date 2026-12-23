@@ -500,6 +500,72 @@ TEST_CASE("save: a save that is not what its manifest says is refused, naming wh
         k_session_not_found);
 }
 
+// What a save and a load say went wrong named the save's directory and its files by the host's own
+// paths. Each by its root now, as the answer's `path` is.
+TEST_CASE("save: what a save or a load refuses names no path of the host") {
+  const test::TempDir tmp("cli_save_shown");
+  REQUIRE(tmp.ok());
+  const std::string root = "tests://" + tmp.path().substr(test::scratch_root().size() + 1);
+  const std::string map_path = tmp.file("move-map.json");
+  const std::string log_path = tmp.file("walk.jsonl");
+  make_input(map_path, log_path);
+  Host host;
+  REQUIRE(host.ok);
+  const auto refused = [&](std::string_view method, const std::string& params, i32 code,
+                           const std::string& says) {
+    const JsonValue r = host.call(method, params);
+    CHECK(error_code(r) == code);
+    const std::string message = error_message(r);
+    CAPTURE(message);
+    CHECK(message.find(test::scratch_root()) == std::string::npos);
+    CHECK(message.find(says) != std::string::npos);
+  };
+
+  const std::string doc = tmp.file("doc");
+  make_world(host, doc);
+  const std::string s = "{\"session\":\"" + open_session(host, doc, false) + "\"";
+  REQUIRE(
+      number(result_of(host.call("session.run_headless",
+                                 s + ",\"seconds\":0.5" + stream_params(map_path, log_path) + "}")),
+             "tick") == 30);
+  const std::string save = json_string(root + "/save");
+  REQUIRE(at(result_of(host.call("session.save_game", s + ",\"path\":" + save + "}")), "player") ==
+          JsonValue(true));
+  // Into a directory that holds something.
+  refused("session.save_game", s + ",\"path\":" + save + "}", k_invalid_argument,
+          "directory '" + root + "/save' is not empty");
+
+  // A player's map that is no map, in a save whose manifest agrees with it: the load has made its
+  // directory and opened it before the ring reads the map. As many bytes as before, so the hash
+  // alone is refused first, in a sentence that gives the file's and the manifest's.
+  const auto read_all = [](const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+  std::string map = read_all(tmp.file("save/input-map.json"));
+  REQUIRE_FALSE(map.empty());
+  map[0] = '[';
+  std::ofstream(tmp.file("save/input-map.json"), std::ios::binary) << map;
+  const std::string hashes = error_message(
+      host.call("session.load_game",
+                "{\"path\":" + save + ",\"dir\":" + json_string(root + "/unread") + "}"));
+  CAPTURE(hashes);
+  const std::string has = "input-map.json hashes ";
+  const std::string says = " where the manifest says ";
+  const usize at_has = hashes.find(has);
+  const usize at_says = hashes.find(says);
+  REQUIRE(at_has != std::string::npos);
+  REQUIRE(at_says != std::string::npos);
+  std::string manifest = read_all(tmp.file("save/save.json"));
+  const usize at_hash = manifest.find(hashes.substr(at_says + says.size(), 16));
+  REQUIRE(at_hash != std::string::npos);
+  manifest.replace(at_hash, 16, hashes.substr(at_has + has.size(), 16));
+  std::ofstream(tmp.file("save/save.json"), std::ios::binary) << manifest;
+  refused("session.load_game",
+          "{\"path\":" + save + ",\"dir\":" + json_string(root + "/loaded") + "}",
+          k_validation_failed, root + "/save/input-map.json is not an action map");
+}
+
 // ---- the migration corpus (content/migration-corpus/README.md; plan 03 section 3.8)
 // --------------
 

@@ -272,6 +272,25 @@ std::string open_session(Host& host, const std::string& dir, bool create) {
   return text(result_of(opened), "session");
 }
 
+std::string error_message(const JsonValue& response) {
+  const JsonValue* error = response.find("error");
+  return error != nullptr ? text(*error, "message") : std::string();
+}
+
+// A file of `tmp` as the tests' scratch root names it, `tests://<directory>/<name>`: the form a
+// host started with `test::scratch_root_spec()` answers.
+std::string shown(const test::TempDir& tmp, std::string_view name) {
+  return "tests://" + tmp.path().substr(test::scratch_root().size() + 1) + "/" + std::string(name);
+}
+
+// No absolute path of the host (protocol.md, "The host's file roots"): not the scratch root every
+// path of these cases lies under, in either separator.
+bool names_no_host_path(std::string message) {
+  for (char& c : message)
+    if (c == '\\') c = '/';
+  return message.find(test::scratch_root()) == std::string::npos;
+}
+
 }  // namespace
 
 TEST_CASE("ops: the five methods are in the catalogue with schema-typed params and results") {
@@ -479,6 +498,101 @@ TEST_CASE("ops: content.build writes only under a writable root, never over a do
   const JsonValue built = build("grid.gltf", "out://grid.clusters");
   CHECK_MESSAGE(error_code(built) == 0, write_json(built));
   CHECK(std::filesystem::exists(doc + "/out/grid.clusters"));
+}
+
+// The sentences content.build passes on from the reader, the builder and the disk name the files
+// they opened by the host's own paths. A client is told each by its root (protocol.md, "The host's
+// file roots"); an output's `path` stays the file to open, which engine-mcp reads.
+TEST_CASE("ops: content.build's errors and warnings name files by their roots") {
+  const test::TempDir tmp("ops_content_shown");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_grid(tmp.path(), "grid", 4));
+  Host host;
+  REQUIRE(host.ok);
+  const auto refused = [&](const std::string& params, i32 code, const std::string& says) {
+    const JsonValue r = host.call("content.build", params);
+    CHECK(error_code(r) == code);
+    const std::string message = error_message(r);
+    CAPTURE(message);
+    CHECK(names_no_host_path(message));
+    CHECK(message.find(says) != std::string::npos);
+  };
+  const auto manifest = [&](const char* name, const std::string& body) {
+    REQUIRE(write_text(tmp.file(name), body));
+    return json_string(shown(tmp, name));
+  };
+
+  // The cache's directory cannot be made: a file stands where it goes.
+  REQUIRE(std::filesystem::create_directories(tmp.file("blocked")));
+  REQUIRE(write_text(tmp.file("blocked/clusters"), "a file"));
+  refused("{\"source\":" + json_string(shown(tmp, "grid.gltf")) +
+              ",\"cache\":true,\"ddc\":" + json_string(shown(tmp, "blocked")) + "}",
+          1005, "'" + shown(tmp, "blocked/clusters") + "'");
+  // A manifest that is not one, one whose entry has nowhere to go, and entries the roots refuse.
+  refused("{\"manifest\":" + manifest("broken.json", "{") + "}", k_invalid_argument,
+          "manifest '" + shown(tmp, "broken.json") + "'");
+  refused(
+      "{\"manifest\":" + manifest("nowhere.json", R"({"meshes":[{"source":"grid.gltf"}]})") + "}",
+      k_invalid_argument, "entry '" + shown(tmp, "grid.gltf") + "'");
+  refused("{\"manifest\":" +
+              manifest("device.json", R"({"meshes":[{"source":"CON","output":"a.clusters"}]})") +
+              "}",
+          1003, "'" + shown(tmp, "CON") + "'");
+  refused("{\"manifest\":" +
+              manifest("outside.json",
+                       R"({"meshes":[{"source":"../../far.gltf","output":"a.clusters"}]})") +
+              "}",
+          1003,
+          "manifest.source: no file this host may read at 'mesh 0 of " +
+              shown(tmp, "outside.json") + "'");
+  refused("{\"manifest\":" +
+              manifest("outside_output.json",
+                       R"({"meshes":[{"source":"grid.gltf","output":"../../far.clusters"}]})") +
+              "}",
+          1003,
+          "manifest.output: no place this host may write at 'mesh 0 of " +
+              shown(tmp, "outside_output.json") + "'");
+
+  // A source that is not there fails its own entry, and a material's image that is not there is a
+  // warning and a texture that could not be read.
+  std::string textured;
+  {
+    std::ifstream in(tmp.file("grid.gltf"), std::ios::binary);
+    textured.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  const std::string plain = "\"baseColorFactor\":[1,1,1,1]";
+  const usize at_factor = textured.find(plain);
+  REQUIRE(at_factor != std::string::npos);
+  textured.insert(at_factor + plain.size(), ",\"baseColorTexture\":{\"index\":0}");
+  textured.insert(1, "\"images\":[{\"uri\":\"gone.png\"}],\"textures\":[{\"source\":0}],");
+  REQUIRE(write_text(tmp.file("textured.gltf"), textured));
+  const JsonValue built = host.call(
+      "content.build",
+      "{\"manifest\":" +
+          manifest("two.json",
+                   R"({"meshes":[{"source":"missing.gltf"},{"source":"textured.gltf"}]})") +
+          ",\"cache\":true,\"ddc\":" + json_string(shown(tmp, "ddc")) + "}");
+  const JsonValue& outputs = at(result_of(built), "outputs");
+  REQUIRE(outputs.size() == 2);
+  CHECK(text(outputs[0], "status") == "failed");
+  const std::string failed = text(outputs[0], "error");
+  CAPTURE(failed);
+  CHECK(names_no_host_path(failed));
+  CHECK(failed.find(shown(tmp, "missing.gltf")) != std::string::npos);
+  CHECK(text(outputs[1], "status") == "built");
+  const JsonValue& warnings = at(outputs[1], "warnings");
+  REQUIRE(warnings.size() == 1);
+  const std::string warning = text(warnings[0], "message");
+  CAPTURE(warning);
+  CHECK(names_no_host_path(warning));
+  CHECK(warning.find("'" + shown(tmp, "textured.gltf") + "' names image 'gone.png'") !=
+        std::string::npos);
+  const JsonValue& detail = at(at(outputs[1], "textures"), "detail");
+  REQUIRE(detail.size() == 1);
+  const std::string texture = text(detail[0], "error");
+  CAPTURE(texture);
+  CHECK(names_no_host_path(texture));
+  CHECK(texture.find("'" + shown(tmp, "gone.png") + "'") != std::string::npos);
 }
 
 TEST_CASE("ops: session.events pages the journal's commits after two apply commands") {
@@ -732,6 +846,72 @@ TEST_CASE("ops: session.events reads the document's world.db when the store is b
       host.call("session.events", "{\"session\":\"" + session +
                                       "\",\"source\":\"store\",\"store\":\"../../../escape.db\"}");
   CHECK(error_code(outside) == 1003);
+}
+
+#if defined(ENGINE_CLI_TESTS_WORLD)
+// The same store under a hash and a save: one of other tables than this build's, and one that is
+// no database.
+TEST_CASE("ops: a hash or a save over a store it cannot read names no path of the host") {
+  const test::TempDir tmp("ops_store_refused");
+  REQUIRE(tmp.ok());
+  Host host;
+  REQUIRE(host.ok);
+  const auto refused = [&](std::string_view method, const std::string& params,
+                           const std::string& says) {
+    const JsonValue r = host.call(method, params);
+    CHECK(error_code(r) == 1005);
+    const std::string message = error_message(r);
+    CAPTURE(message);
+    CHECK(names_no_host_path(message));
+    CHECK(message.find(says) != std::string::npos);
+  };
+  const std::string old_dir = tmp.file("old");
+  const std::string old = "{\"session\":\"" + open_session(host, old_dir, true) + "\"";
+  {
+    store::Database db;
+    REQUIRE(db.open(old_dir + "/world.db") == store::Status::Ok);
+    REQUIRE(db.set_user_version(1) == store::Status::Ok);
+  }
+  refused("session.state_hash", old + "}", "the store 'world.db' has table version 1");
+  refused("session.save_game", old + ",\"path\":" + json_string(shown(tmp, "save")) + "}",
+          "the store 'world.db' has table version 1");
+  const std::string junk_dir = tmp.file("junk");
+  const std::string junk = "{\"session\":\"" + open_session(host, junk_dir, true) + "\"";
+  REQUIRE(write_text(junk_dir + "/world.db", std::string(4096, 'x')));
+  refused("session.state_hash", junk + "}", "cannot read the store 'world.db'");
+}
+#endif
+
+// A log that opens and cannot be read half way: the opening's error named "world.db" or the
+// client's `store`, and the read's named the host's own path.
+TEST_CASE("ops: a session.events whose log cannot be read names no path of the host") {
+  const test::TempDir tmp("ops_store_broken");
+  REQUIRE(tmp.ok());
+  const std::string dir = tmp.file("world");
+  Host host;
+  REQUIRE(host.ok);
+  const std::string session = open_session(host, dir, true);
+  for (const std::string& path : {dir + "/world.db", tmp.file("other.db")}) {
+    store::Database db;
+    REQUIRE(db.open(path) == store::Status::Ok);
+    store::EventLog event_log(db);
+    REQUIRE(event_log.open() == store::Status::Ok);
+    REQUIRE(db.exec("DROP TABLE events") == store::Status::Ok);
+  }
+  const std::string s = "{\"session\":\"" + session + "\",\"source\":\"store\"";
+  const JsonValue own = host.call("session.events", s + "}");
+  CHECK(error_code(own) == 1005);
+  const std::string own_message = error_message(own);
+  CAPTURE(own_message);
+  CHECK(names_no_host_path(own_message));
+  CHECK(own_message.find("cannot read the event log 'world.db'") != std::string::npos);
+  const std::string named = shown(tmp, "other.db");
+  const JsonValue other = host.call("session.events", s + ",\"store\":" + json_string(named) + "}");
+  CHECK(error_code(other) == 1005);
+  const std::string other_message = error_message(other);
+  CAPTURE(other_message);
+  CHECK(names_no_host_path(other_message));
+  CHECK(other_message.find("cannot read the event log '" + named + "'") != std::string::npos);
 }
 #else
 TEST_CASE(
@@ -1217,6 +1397,21 @@ TEST_CASE("ops: session.materialize reports which types mapped and which records
   // Refusals: a scope that is not one, and a session that is not open.
   Run bad = cli({"--doc", dir, "--compact", "session.materialize", "{\"scope\":\"everywhere\"}"});
   CHECK(bad.exit_code != 0);
+}
+
+// A document's checks carried the session's directory as the host has it in every `subject`.
+TEST_CASE("ops: engine.run_tests names the session's document by its root") {
+  const test::TempDir tmp("ops_tests_subject");
+  REQUIRE(tmp.ok());
+  Host host;
+  REQUIRE(host.ok);
+  const std::string session = open_session(host, tmp.file("world"), true);
+  const JsonValue ran = host.call("engine.run_tests", "{\"session\":\"" + session + "\"}");
+  const JsonValue& checks = at(result_of(ran), "checks");
+  REQUIRE(checks.size() == 2);
+  for (usize i = 0; i < checks.size(); ++i)
+    CHECK(text(checks[i], "subject") == "session " + session + " (" + shown(tmp, "world") + ")");
+  CHECK(names_no_host_path(write_json(ran)));
 }
 
 TEST_CASE("ops: engine.run_tests over a valid and an invalid document and two containers") {

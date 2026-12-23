@@ -1036,6 +1036,12 @@ protocol::RpcError io_error(std::string message) {
   return protocol::make_error(protocol::codes::k_unavailable, std::move(message));
 }
 
+// A sentence from the libraries below, which name the files they opened by the host's own paths, as
+// a client is told it: each root's directory as `<root>://` (protocol.md, "The host's file roots").
+std::string for_client(const protocol::Context& ctx, std::string message) {
+  return protocol::shown_message(std::move(message), {}, ctx.roots);
+}
+
 f64 ms_since(i64 start_ns) { return static_cast<f64>(time::monotonic_ns() - start_ns) / 1.0e6; }
 
 // ---- content.build -----------------------------------------------------------------------------
@@ -1195,19 +1201,29 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     // No categories table (C62): a manifest naming a categories file is refused here, because
     // that path would be read without the roots' admission every other path of the call takes.
     if (!content_build::read_manifest(manifest.native, options, entries, message)) {
-      error = invalid(std::move(message));
+      error = invalid(for_client(ctx, std::move(message)));
       return false;
     }
     const std::string manifest_dir(io::parent_path(manifest.native));
-    for (content_build::ManifestEntry& entry : entries) {
+    // The reader joined each entry's paths to the manifest's directory. A client is told one by its
+    // root, or, where no root holds it, by the entry's place in the manifest it sent.
+    const auto shown = [&](const std::string& native, u32 index) {
+      std::string portable = protocol::portable_path(ctx, native);
+      return portable.empty() ? "mesh " + std::to_string(index) + " of " + params.manifest
+                              : portable;
+    };
+    for (u32 i = 0; i < entries.size(); ++i) {
+      content_build::ManifestEntry& entry = entries[i];
       if (entry.output.empty() && !params.cache) {
-        error = invalid("manifest '" + params.manifest + "' entry '" + entry.source +
+        error = invalid("manifest '" + params.manifest + "' entry '" + shown(entry.source, i) +
                         "' has no \"output\" and cache was not asked for");
         return false;
       }
       io::Admitted source;
       if (!protocol::admit_client_path(ctx, "manifest.source", entry.source, manifest_dir,
                                        io::Access::read, source, error)) {
+        error.message =
+            protocol::shown_message(std::move(error.message), entry.source, shown(entry.source, i));
         return false;
       }
       entry.source = source.native;
@@ -1215,6 +1231,8 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
         io::Admitted output;
         if (!protocol::admit_client_path(ctx, "manifest.output", entry.output, manifest_dir,
                                          io::Access::write, output, error)) {
+          error.message = protocol::shown_message(std::move(error.message), entry.output,
+                                                  shown(entry.output, i));
           return false;
         }
         entry.output = output.native;
@@ -1285,8 +1303,8 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     const std::string dir = io::join_path(ddc, "clusters");
     const io::Status status = io::make_directories(dir);
     if (status != io::Status::Ok) {
-      error =
-          io_error("cannot create the cache directory '" + dir + "': " + io::status_name(status));
+      error = io_error("cannot create the cache directory '" + protocol::portable_path(ctx, dir) +
+                       "': " + io::status_name(status));
       return false;
     }
   }
@@ -1342,6 +1360,17 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     }
   }
 
+  for (content_build::TextureResult& r : texture_results) {
+    if (r.state == content_build::TextureState::Built ||
+        r.state == content_build::TextureState::Skipped ||
+        r.state == content_build::TextureState::Shared) {
+      continue;
+    }
+    ENGINE_LOG_WARN(log_ops, "texture not built", log::field("image", r.image),
+                    log::field("state", content_build::texture_state_name(r.state)),
+                    log::field("detail", r.error));
+    r.error = for_client(ctx, std::move(r.error));
+  }
   for (u32 m = 0; m < tasks.size(); ++m) {
     const content_build::MeshTask& task = tasks[m];
     for (const content_build::Diagnostic& w : task.result.warnings) {
@@ -1354,6 +1383,9 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     // path of the host's machine (it had echoed the client's string). `path` stays the file to
     // open, as the captures' `file://` answers do (protocol.md, "What is built, and what is left").
     output.source = protocol::portable_path(ctx, output.source);
+    output.error = for_client(ctx, std::move(output.error));
+    for (protocol::Diagnostic& w : output.warnings)
+      w.message = for_client(ctx, std::move(w.message));
     output.textures = content_build::textures_json(texture_results, m, textures, true);
     switch (task.state) {
       case content_build::TaskState::Built: ++out.built; break;
@@ -1361,16 +1393,6 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
       case content_build::TaskState::Failed: ++out.failed; break;
     }
     out.outputs.push_back(std::move(output));
-  }
-  for (const content_build::TextureResult& r : texture_results) {
-    if (r.state == content_build::TextureState::Built ||
-        r.state == content_build::TextureState::Skipped ||
-        r.state == content_build::TextureState::Shared) {
-      continue;
-    }
-    ENGINE_LOG_WARN(log_ops, "texture not built", log::field("image", r.image),
-                    log::field("state", content_build::texture_state_name(r.state)),
-                    log::field("detail", r.error));
   }
   out.textures = content_build::textures_json(texture_results, ~u32{0}, textures, false);
   // The derived-data root as a root's name and a path under it (the host's `ddc`, or the
@@ -1574,6 +1596,7 @@ bool session_events(protocol::Context& ctx, const protocol::SessionEventsParams&
       out.store_status = "absent";
     } else {
       out.store_path = protocol::portable_path(ctx, native);
+      const std::string shown = params.store.empty() ? std::string("world.db") : params.store;
       store::Database db;
       store::OpenOptions options;
       options.read_only = true;  // session.events is read-only, and says so to SQLite as well
@@ -1583,8 +1606,7 @@ bool session_events(protocol::Context& ctx, const protocol::SessionEventsParams&
       store::EventLog event_log(db);
       if (status == store::Status::Ok) status = event_log.open();
       if (status != store::Status::Ok) {
-        error = io_error("cannot read the event log '" +
-                         (params.store.empty() ? std::string("world.db") : params.store) +
+        error = io_error("cannot read the event log '" + shown +
                          "': " + store::status_name(status) + " " + std::string(db.last_error()));
         return false;
       }
@@ -1605,7 +1627,7 @@ bool session_events(protocol::Context& ctx, const protocol::SessionEventsParams&
           status = event_log.scan(have_last ? &page.last : nullptr, params.since, batch,
                                   &read_store_event, &page);
           if (status != store::Status::Ok) {
-            error = io_error("cannot read the event log '" + native +
+            error = io_error("cannot read the event log '" + shown +
                              "': " + store::status_name(status));
             return false;
           }
@@ -2348,13 +2370,14 @@ bool open_store(RuntimeWorld* world, protocol::Session& session, io::Vfs& vfs, S
   i32 version = 0;
   if (status == store::Status::Ok) status = out.own->user_version(version);
   if (status != store::Status::Ok) {
-    error = io_error("cannot read the store '" + native + "': " + store::status_name(status) + " " +
-                     std::string(out.own->last_error()));
+    error = io_error(std::string("cannot read the store '") + world::k_save_store_file +
+                     "': " + store::status_name(status) + " " + std::string(out.own->last_error()));
     return false;
   }
   if (version != store::EventLog::schema_version()) {
-    error = io_error("the store '" + native + "' has table version " + std::to_string(version) +
-                     " and this build writes " + std::to_string(store::EventLog::schema_version()) +
+    error = io_error(std::string("the store '") + world::k_save_store_file +
+                     "' has table version " + std::to_string(version) + " and this build writes " +
+                     std::to_string(store::EventLog::schema_version()) +
                      ": a run of the world, or a load, migrates it first");
     return false;
   }
@@ -2472,7 +2495,7 @@ bool session_save_game(protocol::Context& ctx, const protocol::SaveGameParams& p
   inputs.player = world != nullptr ? world->player() : nullptr;
   std::string why;
   if (!world::write_save(path, inputs, manifest, why)) {
-    error = invalid(std::move(why));
+    error = invalid(for_client(ctx, std::move(why)));
     return false;
   }
   out.path = admitted.portable();
@@ -2571,7 +2594,7 @@ bool session_load_game(protocol::Context& ctx, const protocol::LoadGameParams& p
     return false;
   }
   if (!world::restore_save_files(save_dir, manifest, target, why)) {
-    error = io_error(std::move(why));
+    error = io_error(for_client(ctx, std::move(why)));
     return false;
   }
   // The store's tables to this build's version before anything reads them: a step per version,
@@ -2612,7 +2635,8 @@ bool session_load_game(protocol::Context& ctx, const protocol::LoadGameParams& p
     // As the first streamed call did: what no tile holds, whole; then the tiles the ring held.
     world->materialize(session->document(), sim::MaterializeScope::untiled());
     if (!world->restore_ring(*manifest.ring, save_dir, manifest.world_seed, why)) {
-      return refuse(protocol::make_error(protocol::codes::k_validation_failed, std::move(why)));
+      return refuse(protocol::make_error(protocol::codes::k_validation_failed,
+                                         for_client(ctx, std::move(why))));
     }
   } else {
     world->materialize(session->document(), sim::MaterializeScope::whole());
@@ -2678,7 +2702,7 @@ void add_check(protocol::RunTestsResult& out, const char* suite, std::string id,
 
 void document_checks(protocol::Context& ctx, protocol::Session& session,
                      protocol::RunTestsResult& out) {
-  const std::string subject = "session " + session.id() + " (" + session.dir() + ")";
+  const std::string subject = "session " + session.id() + " (" + session.shown_path() + ")";
   // doc.validate itself, through the dispatcher, so this check is that method and follows it.
   const protocol::MethodDesc* validate =
       ctx.dispatcher != nullptr ? ctx.dispatcher->find("doc.validate") : nullptr;
