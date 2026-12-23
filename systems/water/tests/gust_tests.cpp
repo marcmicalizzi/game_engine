@@ -772,9 +772,11 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
   }
   CHECK(raised > 0u);
 
-  // **A mesh's second water material is reached at its own place**: two gusty materials one after
-  // the other, each followed by its next entry and its table, as the GPU scene lays a mesh's out,
-  // and a body a table. Each redraw lands in its own table and word and moves nothing else.
+  // **A mesh's second water material is reached at its own place**, the redraw's half: two gusty
+  // materials one after the other, each followed by its next entry and its table, laid out here by
+  // hand, and a body a table. Each redraw lands in its own table and word and moves nothing else.
+  // Where the load records a table is not held here (no scene gives a water mesh two materials): it
+  // is the assert's in `GpuScene::upload_materials`.
   std::vector<gfx::ResolveMaterial> mesh_table(material_entry);  // other meshes' entries
   std::vector<WaterWindBody> of_mesh;
   std::vector<usize> own;

@@ -5294,7 +5294,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                             log::field("mesh", m), log::field("material", source_material_index),
                             log::field("reason", refused));
         }
-        // A body's waves (water.md, "The spectrum") and its bits (W338: `water_material_spectrum`)
+        // A body's waves and their bits (water.md, "The spectrum"; W338): a table in the entries after
+        // the material's next one, which is then always there (empty at the low tier with no map).
         gfx::ResolveMaterial wave_entries[gfx::k_water_wave_entries];
         const bool spectrum =
             water && water_material_spectrum(*data_->mesh_info[m].water, material, wave_entries);
@@ -5407,6 +5408,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                                  material, plunge_entry, data_->mesh_info[m].water->plunges.data(),
                                  static_cast<u32>(data_->mesh_info[m].water->plunges.size())) > 0;
         ++source_material_index;
+        const u32 own_entry = material_table.size();
         material_table.push_back(material);
         table_material.push_back(record_entry ? u8{0} : u8{1});
         if (volume || spectrum || plunges ||
@@ -5416,8 +5418,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         }
         if (spectrum) {
           water_wave_entries_.push_back(WaterWaveEntry{m, material_table.size()});
-          ENGINE_ASSERT(table_material[material_table.size() - gfx::k_water_waves_after_material],
-                        "a wave table's own water material stands two entries before it");
+          ENGINE_ASSERT(own_entry + gfx::k_water_waves_after_material == material_table.size(),
+                        "a wave table stands where its own material's readers look for it");
           for (const gfx::ResolveMaterial& entry : wave_entries) {
             material_table.push_back(entry);
             table_material.push_back(u8{0});
