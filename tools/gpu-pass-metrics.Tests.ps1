@@ -55,6 +55,7 @@
 param([switch]$KeepTemp, [switch]$ReadTime, [string]$ReadFrom = '', [ValidateRange(1, 99)][int]$Rounds = 5)
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $tool = Join-Path $PSScriptRoot 'gpu-pass-metrics.ps1'
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ('engine-gpu-pass-metrics-' + [guid]::NewGuid().ToString('N'))
 $failures = New-Object System.Collections.Generic.List[string]
@@ -66,9 +67,11 @@ function Test-That([string]$what, [scriptblock]$condition, [scriptblock]$Seen = 
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false; Write-Host "       ($($_.Exception.Message))" }
+  $ok = Confirm-TestChild $ok
   if ($ok) { Write-Host "  ok   $what" } else {
     Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
     if ($Seen) { try { @(& $Seen) | ForEach-Object { Write-Host "       saw: $_" } } catch { Write-Host "       (what it saw does not print: $($_.Exception.Message))" } }
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
   }
 }
 
@@ -199,8 +202,8 @@ function New-Export([string]$name, [switch]$NoVulkan, [switch]$NoLabels, [switch
 }
 
 function Invoke-Read([string]$dir, [string[]]$More = @()) {
-  $out = & pwsh -NoProfile -File $tool read -Out $dir -JsonlOnly @More 2>&1 | ForEach-Object { "$_" }
-  return [pscustomobject]@{ code = $LASTEXITCODE; lines = $out; text = ($out -join "`n") }
+  $r = Invoke-TestScript $tool read -Out $dir -JsonlOnly @More
+  return [pscustomobject]@{ code = $r.Code; lines = $r.AllLines; text = ($r.AllLines -join "`n") }
 }
 function Get-Row($r, [string]$pass) { $r.lines | Where-Object { $_ -like "$pass | *" } | Select-Object -First 1 }
 
@@ -803,9 +806,9 @@ try {
   $savedNsys = $env:ENGINE_NSYS
   try {
     $env:ENGINE_NSYS = $standin; $env:ENGINE_T287_CALLS = $sd
-    $null = & pwsh -NoProfile -File $tool read -Out $sd 2>&1; $c1 = $LASTEXITCODE
+    $null = Invoke-TestScript $tool read -Out $sd; $c1 = $LASTEXITCODE
     $calls1 = @(Get-Content -LiteralPath (Join-Path $sd 'calls.txt') -ErrorAction SilentlyContinue)
-    $null = & pwsh -NoProfile -File $tool read -Out $sd -Stats 2>&1; $c2 = $LASTEXITCODE
+    $null = Invoke-TestScript $tool read -Out $sd -Stats; $c2 = $LASTEXITCODE
     $calls2 = @(Get-Content -LiteralPath (Join-Path $sd 'calls.txt') -ErrorAction SilentlyContinue)
   } finally { $env:ENGINE_NSYS = $savedNsys; Remove-Item Env:ENGINE_T287_CALLS -ErrorAction SilentlyContinue }
   Test-That 'a read runs no nsys stats unless -Stats asks for it (T287)' { $c1 -eq 0 -and $calls1.Count -eq 0 -and $c2 -eq 0 -and ($calls2 -join ',') -eq 'nsys stats' } { "exit $c1, $c2; calls: $($calls2 -join ', ')" }
