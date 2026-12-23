@@ -287,12 +287,15 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
   out.push_back(
       compute(Slot::cull, "cluster_cull", indexed ? "cull_vertex_main" : "cull_main", word));
   out.push_back(compute(Slot::cull_instances, "cluster_cull", "cull_instances_main", word));
+  // R435: the two entries that call `append_instance_items`; unset, both are asked for as before.
+  if (resolved.kept_unlisted) out.back().specialization.set(gfx::k_spec_kept_unlisted, 1u);
   out.push_back(compute(Slot::cull_items, "cluster_cull",
                         indexed ? "cull_items_vertex_main" : "cull_items_main", word));
   out.push_back(compute(Slot::mesh_bounds, "cluster_cull", "mesh_bounds_main", word));
   out.push_back(compute(Slot::cull_nodes, "cluster_cull", "cull_nodes_main", word));
   out.push_back(
       compute(Slot::cull_node_instances, "cluster_cull", "cull_node_instances_main", word));
+  if (resolved.kept_unlisted) out.back().specialization.set(gfx::k_spec_kept_unlisted, 1u);
   out.push_back(compute(Slot::cull_node_measure, "cluster_cull", "cull_node_measure_main", word));
   out.push_back(compute(Slot::cull_node_guard, "cluster_cull", "cull_node_guard_main", word));
   out.push_back(compute(Slot::hiz, "hiz_build", "hiz_build_main", sizeof(gfx::HizParams)));

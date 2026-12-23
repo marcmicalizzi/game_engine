@@ -625,6 +625,127 @@ TEST_CASE("engine-view: a rigid form's structures built once trace the per-frame
   }
 }
 
+// Roadmap R435 (renderer.md, "A kept structure's instance leaves the traced lists"): under traced
+// primaries and shadows with the bounce, leaving the instances whose structures are kept out of the
+// cull's lists moves no pixel and no id, while the lists do shrink; and a rasterized picture is
+// given the lists it always had.
+//
+// Two legs. `micromaps` is the cull's instance pass alone with the opacity micromaps where the
+// device has them; there a shadow, bounce or reflection ray never hands its loop a triangle a
+// micromap covers, so only the primary rays ask the fade test. `loops` has the micromaps off, so
+// that every ray loop asks it, and puts the instance pass behind the node pass. The runs are
+// measured ones (`--benchmark`), since only those fill the summary's visible pairs. Wants cluster
+// acceleration structures and ray queries.
+//
+// **The edit that may turn `loops` red**: drop `|| (instance.flags & k_instance_static_rt) != 0u`
+// from `ray_fade_keeps` (alpha_mask.slang). With the switch on nothing ever writes a kept form's
+// word, so the rays then read what the table's memory held, and unless that is "everything" the
+// forms' masked cards go from the picture and its shadows. This case cannot choose that memory;
+// `fade word: a kept form left out of the traced lists draws as it does in them`
+// (fade_word_tests.cpp) fills it first, so it is the proof, on any device it runs on.
+TEST_CASE("engine-view: a kept structure's instance out of the traced lists moves no pixel") {
+  const test::TempDir tmp("engine_view_kept_unlisted");
+  REQUIRE(write_text(tmp.file("oak.flora.json"), k_oak));
+  REQUIRE(write_text(tmp.file("spruce.flora.json"), k_spruce));
+  REQUIRE(write_text(
+      tmp.file("streamed.json"),
+      scene_text(R"({"tile_size":16,"rings":[{"radius":1.5},{"radius":3},{"radius":6}]})")));
+  REQUIRE(write_text(tmp.file("path.json"),
+                     R"({"format":"engine.camera-path.v1","name":"across","fps":10,"keys":[)"
+                     R"({"time":0,"position":[-60,14,10],"target":[30,2,0]}]})"));
+  struct Shot {
+    Run run;
+    std::string png;
+    std::string ids;     // the capture's id buffer, whole
+    f64 listed = -1.0;   // the summary's median of the visible pairs
+    u64 referenced = 0;  // instances on a kept structure
+  };
+  const auto capture = [&](const std::string& stem, const char* kept,
+                           const std::vector<const char*>& mode) {
+    Shot shot;
+    shot.png = tmp.file(stem + ".png");
+    std::vector<std::string> args = base_args(tmp, "streamed.json", "path.json");
+    args.erase(args.begin() + 9, args.begin() + 11);  // the base's --shadows off
+    for (const char* a : {"--frames", "3", "--repeat", "1", "--warmup", "2", "--warmup-seconds",
+                          "0", "--capture-channels", "ids", "--tunable", "renderer.gi.mode=bounce",
+                          "--capture"})
+      args.push_back(a);
+    args.push_back(shot.png);
+    args.push_back("--benchmark");
+    args.push_back(tmp.file(stem + ".jsonl"));
+    args.push_back("--tunable");
+    args.push_back(std::string("renderer.cull.kept_unlisted=") + kept);
+    for (const char* a : mode)
+      args.push_back(a);
+    shot.run = view(args);
+    if (shot.run.exit_code != 0) return shot;
+    std::ifstream f(tmp.file(stem + ".ids.bin"), std::ios::binary);
+    std::stringstream bytes;
+    bytes << f.rdbuf();
+    shot.ids = bytes.str();
+    REQUIRE(shot.ids.size() == usize{320} * 180 * 12);  // instance, cluster, triangle
+    const JsonValue summary = summary_of(shot.run.output);
+    const JsonValue* pairs = summary.find("visible_pairs");
+    REQUIRE_MESSAGE(pairs != nullptr, shot.run.output);
+    const JsonValue* median = pairs->find("median");
+    REQUIRE(median != nullptr);
+    REQUIRE(median->get_f64(shot.listed));
+    REQUIRE(shot.listed > 0.0);  // 0 is an unmeasured run's, and two of them compare equal
+    const JsonValue* rt = summary.find("rt");
+    REQUIRE(rt != nullptr);
+    shot.referenced = field_u64(*rt, "static_instances");
+    // A full run would drop pairs, and the runs are sized by what earlier frames listed.
+    const JsonValue* runs = summary.find("runs");
+    REQUIRE(runs != nullptr);
+    REQUIRE(runs->find("drops_last") != nullptr);
+    CHECK(field_u64(*runs, "drops_last") == 0);
+    return shot;
+  };
+  struct Leg {
+    const char* name;
+    const char* nodes;
+    const char* micromaps;
+  };
+  const Leg legs[] = {
+      {"micromaps", "renderer.cull.nodes=false", "renderer.shadow.micromaps=true"},
+      {"loops", "renderer.cull.nodes=true", "renderer.shadow.micromaps=false"}};
+  for (const Leg& leg : legs) {
+    const std::string name = leg.name;
+    CAPTURE(name);
+    const std::vector<const char*> traced = {"--raster",  "rt",      "--shadows", "rt",
+                                             "--tunable", leg.nodes, "--tunable", leg.micromaps};
+    const Shot off = capture("off-" + name, "false", traced);
+    if (off.run.exit_code == 3) {
+      MESSAGE("engine-view unavailable here: " << off.run.output);
+      return;
+    }
+    REQUIRE_MESSAGE(off.run.exit_code == 0, off.run.output);
+    REQUIRE(off.referenced > 0);  // no kept structure: the case would compare two equal runs
+    const Shot on = capture("on-" + name, "true", traced);
+    REQUIRE_MESSAGE(on.run.exit_code == 0, on.run.output);
+    const u32 differing = differing_pixels(off.png, on.png);
+    MESSAGE(name << ": " << off.listed << " pairs listed, " << on.listed
+                 << " with the kept ones out, " << on.referenced << " kept instances; " << differing
+                 << " pixels differ");
+    CHECK(on.referenced == off.referenced);
+    CHECK(on.listed < off.listed);
+    CHECK(differing == 0);
+    const bool same_ids = on.ids == off.ids;
+    CHECK(same_ids);
+  }
+  // The rasterized picture under traced shadows draws from the lists: asked for, the switch
+  // resolves to off, so the counts, the ids and the colour are the ones without it.
+  const std::vector<const char*> rastered = {"--raster", "hw", "--shadows", "rt"};
+  const Shot plain = capture("hw-off", "false", rastered);
+  REQUIRE_MESSAGE(plain.run.exit_code == 0, plain.run.output);
+  const Shot asked = capture("hw-on", "true", rastered);
+  REQUIRE_MESSAGE(asked.run.exit_code == 0, asked.run.output);
+  CHECK(asked.listed == plain.listed);
+  const bool same_raster_ids = asked.ids == plain.ids;
+  CHECK(same_raster_ids);
+  CHECK(differing_pixels(plain.png, asked.png) == 0);
+}
+
 // Roadmap R101 (renderer.md, "The resident cluster structure cache"): the inner ring's trees are
 // rigid full meshes, so their clusters' structures are built once into the cache and referenced
 // by every instance and frame after; with the static forms off, the forms are cut by distance and

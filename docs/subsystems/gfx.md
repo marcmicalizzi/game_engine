@@ -458,6 +458,8 @@ Outside the resolve's family, `gfx::k_spec_gi_sample_diagnose` (431, `gi_cache.h
 
 **One more under R380's switch.** `gfx::k_spec_water_reflect_pass` (380, `water_reflect.slang`'s `k_water_reflect_pass`) joins those on the traced water modules' pipelines of a renderer that draws the reflection in a pass of its own (`renderer.water.reflect_pass`, off; [water](water.md#the-reflection-in-a-pass-of-its-own)). There the fullest pipeline holds thirteen, the twelve counted above and this one, and fifteen with the sward's two; `wet_reach_tests.cpp` builds that word and holds it to `gfx::k_max_specialization`.
 
+`gfx::k_spec_kept_unlisted` (435), on the cull's two instance passes: [R435](renderer.md#a-kept-structures-instance-leaves-the-traced-lists).
+
 ## The frame's origin
 
 **No shader holds or computes an absolute world position** ([ADR-0053](../adr/0053-world-positions-are-f64-and-the-gpu-sees-none.md), 2026-10-05). Until then the passes worked on absolute float32: the instance's world matrix, every pass's `camera`, the cull's planes and spheres, the acceleration structure's instance transforms, the shadow rays' origins, the cascades and the lights. At 420 km a float steps by 3.1 cm, and the rasterizers put triangle edges centimetres from where they are: the resolve clamped 44 to 577 pixels a 160×160 view onto an edge there, against 0 to 6 near the origin ([far from the origin](../experiments/far-from-origin-2026-10-04.md), Part 2). Now a frame has **one origin, its eye**, and everything a pass computes is relative to it.
