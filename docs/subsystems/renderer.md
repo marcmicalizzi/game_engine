@@ -1981,8 +1981,10 @@ material's own mapping, `repeats` times a repeat of it, on any mesh, imported or
 - **What leaves the normal goes to the roughness**, by [the material filter](../experiments/normal-filtering.md#a-second-set-over-the-first)'s
   own function, whether a coarser level or the fade took it. The mean squared slope of every level
   is found at the load and kept in the record, so no variance chain is read. The base's own lost
-  slope is in its roughness already, and the squared widths add. `renderer.material.normal_filter` does not turn
-  this part off: a fade without it would be the step it is there to prevent.
+  slope is in its roughness already, and the squared widths add. `renderer.material.normal_filter`
+  does not turn this part off: a fade without it would be the step it is there to prevent.
+- **Which pixels trace is still the base's word**: a detail that makes a rough material smooth in
+  places does not make it one [whose pixels may reflect](#reflections-on-smooth-surfaces).
 - **Who reads it.** The resolve and the reference path tracer, through one function
   (`detail_map.slang`). A reflection, the view through water and the bounce read the base alone,
   which is the detail's mean in colour and roughness; they miss its lost slope.

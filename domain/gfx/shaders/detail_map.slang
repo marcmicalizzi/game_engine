@@ -71,7 +71,7 @@ bool material_detail_map(ResolveMaterial material) {
 }
 
 // What a detail map does to a surface: factors on its colour and roughness, a tilt of its shading
-// normal and the slope the pixel no longer draws.
+// normal and the slope the pixel does not draw.
 struct DetailMap {
   float3 colour;
   float roughness;
@@ -97,7 +97,8 @@ float detail_map_level(float repeats_a_pixel, float texels) {
 float detail_map_level_square(DetailMapRecord r, float level) {
   const float held = min(level, 12.0);
   const uint k = min(uint(held), 11u);
-  const float fine = k == 0u ? r.slope_square : r.level_square[(k - 1u) >> 2u][(k - 1u) & 3u];
+  const uint finer = max(k, 1u) - 1u;  // an index in range whichever arm is taken
+  const float fine = k == 0u ? r.slope_square : r.level_square[finer >> 2u][finer & 3u];
   const float coarse = r.level_square[k >> 2u][k & 3u];
   const float rest = 1.0 - (held - float(k));
   return fine + (1.0 - rest * rest) * (coarse - fine);
@@ -112,8 +113,8 @@ float2 detail_map_slope(float2 texel, float normal_scale) {
   return xy * (normal_scale / z);
 }
 
-float4 detail_map_read(uint texture, uint sampler_slot, float2 uv, float level) {
-  return g_textures[NonUniformResourceIndex(texture)].SampleLevel(
+float4 detail_map_read(uint texture_slot, uint sampler_slot, float2 uv, float level) {
+  return g_textures[NonUniformResourceIndex(texture_slot)].SampleLevel(
       g_samplers[NonUniformResourceIndex(sampler_slot)], uv, level);
 }
 
@@ -237,8 +238,8 @@ float3 detail_map_normal(DetailMap d, float3 shading_normal, float3 normal) {
 
 // `filtered` false (ResolveMode 12, the filter's own view) leaves the loss out.
 float detail_map_roughness(DetailMap d, float roughness, bool filtered) {
-  // `brdf_filter_roughness` widens the squared width by twice the variance: half the lost mean
-  // square a variance, two axes' worth.
+  // `brdf_filter_roughness` widens the squared width by twice a variance along one axis: half the
+  // lost mean square, which is both axes'.
   return brdf_filter_roughness(saturate(roughness * d.roughness), filtered ? 0.5 * d.lost : 0.0,
                                0.0);
 }
