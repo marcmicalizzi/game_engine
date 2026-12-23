@@ -795,6 +795,8 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "between_growth (0..1)";
   else if (!(p.straw_share >= 0 && p.straw_share <= 1))
     field = "straw_share (0..1)";
+  else if (!(p.site_wet >= 0 && p.site_wet <= 1))
+    field = "site_wet (0..1)";
   else if (!(p.card_cutoff >= .05f && p.card_cutoff <= .95f))
     field = "card_cutoff (0.05..0.95)";
   else if (p.segments < 2 || p.segments > 3)
@@ -873,6 +875,10 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       kind_count == 1 ? kinds[0].profile->width_max_m : static_cast<f32>(mean_widest);
   const f32 band_length = kind_count == 1 ? longest : static_cast<f32>(mean_longest);
   const u32 area = static_cast<u32>(p.cell_m * p.cell_m);
+  // G168: the dead share the site's wetness leaves; each leaf's own draw is held to it, so the dead
+  // leaves of a wetter patch are some of the drier one's.
+  const f64 straw_left =
+      sward_wet_dead(static_cast<f64>(p.straw_share), static_cast<f64>(p.site_wet));
   // G137's tussock layout, or G299's corner tile, whose crowns come first: its leaves follow them.
   const bool tussock = p.tussock_spacing_m > 0;
   const bool corners = tussock && p.crown_pattern == CrownPattern::corners;
@@ -1049,7 +1055,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     }
     b.twist = .2 * rng.symmetric();
     b.hue = static_cast<u8>(102 + rng.next() % 52);
-    b.age = rng.unit() < static_cast<f64>(p.straw_share) ? 255 : 0;
+    b.age = rng.unit() < straw_left ? 255 : 0;
     Axis axis = blade_axis(b);
     clip_blade(b, axis,
                static_cast<f64>(p.cut_height_m) *
@@ -1499,9 +1505,12 @@ SwardForm sward_recipe_form(const Sward& p) noexcept {
   return tussock ? (tall ? SwardForm::tall_tussock : SwardForm::short_tussock)
                  : (tall ? SwardForm::tall_sod : SwardForm::short_sod);
 }
-SwardFloor sward_default_floor(SwardForm form) {
+f64 sward_wet_dead(f64 dead, f64 wet) noexcept {
+  return dead * (1 - k_sward_wet_dead * clamp01(wet));
+}
+SwardFloor sward_default_floor(SwardForm form, f64 wet) {
   SwardFloor f;
-  f.mix = sward_floor_mix(form);
+  f.mix = sward_floor_mix(form, wet);
   // Linear albedos inside the published visible ranges (grass-sward.md, "The floor under a sward"):
   // standing litter pale and rising to the red, bryophytes dark, a moist organic loam between.
   f.thatch.colour = {.18f, .145f, .09f};
@@ -1519,6 +1528,7 @@ SwardFloor sward_default_floor(SwardForm form) {
                     : form == SwardForm::short_tussock ? .15
                     : form == SwardForm::tall_sod      ? .08
                                                        : .03;
+  f.standing_dead = sward_wet_dead(f.standing_dead, wet);  // G168
   return f;
 }
 f64 sward_blades_for_cover(f64 blades_m2, f64 blade_cover, f64 target) noexcept {

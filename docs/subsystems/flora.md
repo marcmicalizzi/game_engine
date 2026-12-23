@@ -336,8 +336,8 @@ that the brief proposed is not placed, because ring 2 holds about ten times ring
 pair budget already withholds tiles in the owner's 4K run (renderer.md, "The pair accounting").
 Shade and excluded regions can be cooked into paint before runtime, so the generator does not
 apply those factors twice. The meadow cook uses an authored canopy-light proxy and mask regions;
-stature by wetness, slope and shade is the growth-form rule below (G137); wetness-dependent colour is
-not implemented. Earlier
+stature by wetness, slope and shade is the growth-form rule below (G137), and colour by wetness a
+class's wetter families (G168, below). Earlier
 footprints exclude the entire patch, but do not repaint the ground beneath the exclusion.
 Place this entry last: the host still derives footprints from mesh bounds, so a zero-footprint
 override needs an engine seam. It is not hidden behind the collider flag.
@@ -398,6 +398,16 @@ the other stature, then both. Everything is a function of the cell and the field
 request order never participate. **An entry that names no forms and no forbs places exactly what it
 did**: the family pick is the same arithmetic over a list that is every family (the forms tests pin
 eeb8077c's placements of a graded, sloped tile to the bit).
+
+**A class by the cell's wetness (G168)**, written 2026-12-23, not yet compiled or run: a family that
+repeats its form's last density with a greater `site_wet` is that class grown wetter. The paint and the
+form pick the class as before; then the cell's wetness (the stature rule's) picks among the class's
+families, mixing the two either side of it by the cell's hash (stream 15), the same one for the near
+form, its card in either ring and the cover beneath an edge. A recipe's own `site_wet` halves its
+standing dead at 1 and gives its floor more moss
+([why, and what stays the terrain's](../experiments/meadow-community.md#the-wet-margins-colour-g168)).
+An entry that repeats no density reads none of it; one that does and names no form or community reads
+the site of each cell it draws.
 
 **The slope is measured with no call to the C library** (G138; the 2026-11-09 review's defect 5). A
 form decided on a slope is placement output that has to be the same bits on every toolchain, and
@@ -495,7 +505,7 @@ past one as a meadow's do; the
 species' leaf and flower sets (roles: a buttercup's and a marigold's yellow cup, a clover's magenta
 head, a cranesbill's violet saucer, a daisy's white ray, an umbel's white, a sedge's and a rush's
 leaf, a bilberry's leaf), grazing and soil as niche axes, per-species tolerances fitted to plot data,
-and the sward's colour by wetness; zero-footprint
+and the ground's image and far colour by wetness within one layer (G168); zero-footprint
 host support; field sway, persistent contact/recovery fields and caster policy on the engine side; far-ground wind sheen. The
 current-main shadow stand-in is CSM with a short shadow distance, never claimed as final policy.
 The sward's own shadow under the rays has two candidates behind switches that are off, and a plan
@@ -691,7 +701,7 @@ the drawn one's, so where the near sward is drawn sparse the hand-off from the d
 colour shows: that mismatch is measured and reported (grass-sward.md), not bent away.
 **Not yet.** A per-cell ground that follows the stature rule's form across a mixed field (a mask
 layer per form, or the sward placement writing the ground it stands on); photographed floor parts
-(the pack roles above); wetness-dependent floor colour; a far colour that follows the view's elevation
+(the pack roles above); a floor by wetness within one layer (a recipe's is one, G168); a far colour that follows the view's elevation
 rather than one stated 10°; more blades a tuft at every rung's triangles (G141's stage 4, measured and
 designed in the grounding page, not built: the blades are already the species' width, and their
 number is 2 to 5 % of a measured sward's leaves).

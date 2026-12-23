@@ -463,6 +463,87 @@ TEST_CASE("sward forms: a wet cell grows a tall tussock and a steep dry one a sh
   }
 }
 
+// G168 (docs/subsystems/flora.md, "Growth forms by site (G137)"): a class's families of several
+// wetnesses are drawn by the cell's own wetness, the same one in either ring; an entry that repeats
+// no density, and one whose ground is no wetter than its own moisture, place what they did.
+TEST_CASE("sward forms: a cell draws its class's family by its own wetness (G168)") {
+  // One class, dry and wet, naming no form: meshes 0 and 1 the dry pair, 2 and 3 the wet one.
+  flora::SwardPlacements plain;
+  plain.layer = 1;
+  plain.families.push_back(family_of(flora::SwardForm::any, 1, "dry"));
+  flora::SwardPlacements p = plain;
+  p.families.push_back(family_of(flora::SwardForm::any, 1, "wet"));
+  p.families[1].site_wet = 1;
+  const auto wet_cells = [](const scene_gen::Placements& out) {
+    u32 n = 0;
+    for (const auto& placed : out.instances)
+      n += placed.mesh >= 2 ? 1u : 0u;
+    return n;
+  };
+  {
+    Meadow dry(&flat, p, 0), before(&flat, plain, 0);
+    const auto a = dry.tile(), b = before.tile();
+    REQUIRE(a.instances.size() == 4096);
+    CHECK(wet_cells(a) == 0);
+    CHECK(pin_of(a) == pin_of(b));
+  }
+  {
+    Meadow wet(&flat, p, 255);
+    const auto out = wet.tile();
+    REQUIRE(out.instances.size() == 4096);
+    CHECK(wet_cells(out) == 4096);
+  }
+  {
+    // The paint's wet band at 128 of 255 lifts level ground that far to the margin, so that share
+    // of the cells is wet. A share of 4,096 cells spreads by 0.0078; the bound is five of it.
+    Meadow half(&flat, p, 128);
+    const auto whole = half.tile();
+    REQUIRE(whole.instances.size() == 4096);
+    const f64 share = static_cast<f64>(wet_cells(whole)) / 4096.0;
+    MESSAGE("wet cells at a wetness of 0.502: " << share);
+    CHECK(std::abs(share - 128.0 / 255.0) < .04);
+    // Ring 1 places the card of the family the near form is.
+    const auto cards = half.tile(1);
+    REQUIRE(cards.instances.size() == whole.instances.size());
+    for (u32 i = 0; i < whole.instances.size(); ++i) {
+      REQUIRE(cards.instances[i].id == whole.instances[i].id);
+      CHECK(cards.instances[i].mesh == whole.instances[i].mesh + 1);
+    }
+    // And the inner ring's card twin is its own near form's.
+    const auto both = half.tile(0);
+    REQUIRE(both.instances.size() == 2 * whole.instances.size());
+    for (u32 i = 0; i < whole.instances.size(); ++i) {
+      CHECK(both.instances[i].mesh == whole.instances[i].mesh);
+      CHECK(both.instances[whole.instances.size() + i].mesh == whole.instances[i].mesh + 1);
+    }
+  }
+  {
+    // With forms named: wet ground grows the tall tussock (above), here from its wetter family.
+    auto forms = four_forms();
+    forms.families.push_back(family_of(flora::SwardForm::tall_tussock, 1, "tt-wet"));
+    forms.families[4].site_wet = .5f;
+    Meadow wet(&flat, forms, 255);
+    const auto out = wet.tile();
+    REQUIRE(out.instances.size() == 4096);
+    for (const auto& placed : out.instances)
+      CHECK(placed.mesh == 8);
+  }
+  // A density repeated with no more wetness is refused as it always was; so is a wetness past 1.
+  Meadow host(&flat, plain);
+  const auto refused = [&host](const flora::SwardPlacements& bad, const char* why) {
+    void* state = nullptr;
+    std::string error;
+    CHECK_FALSE(host.gen->open(schema::to_json(bad), host.ctx, &state, &error));
+    CHECK(error.find(why) != std::string::npos);
+  };
+  auto bad = p;
+  bad.families[1].site_wet = 0;
+  refused(bad, "ascending density");
+  bad = p;
+  bad.families[1].site_wet = 1.5f;
+  refused(bad, "site_wet");
+}
+
 TEST_CASE("sward forms: the mosaic is patches of the noise's scale, the same in any order") {
   Meadow first(&flat, four_forms()), second(&flat, four_forms());
   const auto a = first.tile();

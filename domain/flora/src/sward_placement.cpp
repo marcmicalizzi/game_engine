@@ -462,6 +462,11 @@ struct Entry {
   // named, form 0 (`any`) holds every family and the pick is the one it always was.
   Vector<u32> form_families[5];
   bool forms = false;
+  // G168: for each family the next wetter one of its form and density, or 0 for none (family 0 is
+  // always a class's first), and how many such there are. They stand in no form's list, so the
+  // density's pick, share, edge and block read the classes alone.
+  Vector<u32> wetter;
+  u32 wetter_count = 0;
   // The first community mesh in `meshes`; the community's follow every family's.
   u32 forb_base = 0;
   // G140: the community's species, in the entry's order, and each one's far form: its mesh in
@@ -636,7 +641,7 @@ bool open_forms(Entry& entry, const scene_gen::Context& context, std::string* er
       return fail(error, form == 0 ? "last density family must cover weight 1"
                                    : "last density family of each form must cover weight 1");
   }
-  if (!entry.forms && entry.form_families[0].size() != p.families.size())
+  if (!entry.forms && entry.form_families[0].size() + entry.wetter_count != p.families.size())
     return fail(error, "either every family names a form or none does");
   if (entry.forms) {
     const auto& s = p.stature;
@@ -728,6 +733,7 @@ f64 slope_degrees(f64 slope) noexcept { return sward_atan(slope) * 57.2957795130
 struct CellSite {
   MeadowNiche niche;
   u32 form = 0;
+  f64 wet = 0;  // the stature rule's wetness (`meadow_wetness`), which G168's families read too
 };
 constexpr u32 k_cell_site_fields = scene_gen::k_site_form | scene_gen::k_site_water;
 // G137's inputs and G140's (flora.md, "Growth forms by site", "The meadow community"): the site at
@@ -747,8 +753,9 @@ CellSite cell_site(const Entry& entry, const scene_gen::Context& context, u32 ta
         site.shade += static_cast<f64>(sample.weight[ch]);
   const auto here = context.site_mm(x_mm, z_mm, k_cell_site_fields);
   out.niche = meadow_niche(p.meadow, here, paint_wet, site.shade);
+  if (entry.forms || entry.wetter_count != 0) out.wet = meadow_wetness(p.meadow, out.niche);
   if (!entry.forms) return out;
-  site.wet = meadow_wetness(p.meadow, out.niche);
+  site.wet = out.wet;
   site.slope_deg = slope_degrees(here.slope);
   const u64 base = hash_combine(context.world_seed, p.seed);
   const f64 x = static_cast<f64>(x_mm) * .001, z = static_cast<f64>(z_mm) * .001;
@@ -839,6 +846,22 @@ bool share_family(const SwardPlacements& p, const Vector<u32>& list, f32 density
   const f32 at = p.families[family].density;
   share = density >= at ? 1.0f : density / at;
   return true;
+}
+// **G168, a class by the cell's wetness** (flora.md, "Growth forms by site (G137)"): of `family`
+// and those that are its class grown wetter, the wettest at or under `wet` or the next above it,
+// by `unit`, a uniform of the cell's own hash, in proportion to where `wet` lies between the two:
+// the density classes' unbiased interpolation over the wetness. Under the class's first wetness,
+// and for a class with no wetter family, `family` itself.
+u32 wet_family(const Entry& entry, u32 family, f64 wet, f64 unit) {
+  const auto& families = entry.params.families;
+  u32 at = family;
+  while (entry.wetter[at] != 0 && static_cast<f64>(families[entry.wetter[at]].site_wet) <= wet)
+    at = entry.wetter[at];
+  const u32 next = entry.wetter[at];
+  if (next == 0) return at;
+  const f64 low = static_cast<f64>(families[at].site_wet);
+  const f64 high = static_cast<f64>(families[next].site_wet);
+  return unit * (high - low) < wet - low ? next : at;
 }
 // The share's thinning code (`scene_gen::handoff_thinning`; the renderer keeps (31 - code) / 31 of
 // the parts), rounded up or down by `unit`, a uniform of the cell's own hash, so a field's codes
@@ -1195,15 +1218,29 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   if (p.families.empty() || p.families.size() > 16)
     return fail(error, "need 1..16 ascending density families");
   f32 previous[k_forms] = {};
+  u32 last[k_forms] = {};  // G168: each form's last family, a class's wettest so far
+  entry->wetter.resize(p.families.size(), 0u);
   for (u32 index = 0; index < p.families.size(); ++index) {
     const auto& family = p.families[index];
     const u32 form = static_cast<u32>(family.form);
     if (form >= k_forms) return fail(error, "unknown family form");
-    if (!(family.density > previous[form] && family.density <= 1) || family.near.empty() ||
-        family.near.size() > 16 || family.cards.size() != family.near.size())
+    if (!(family.site_wet >= 0 && family.site_wet <= 1))
+      return fail(error, "a family's site_wet is 0..1");
+    // G168: the density of the form's last family, more wetness: that class grown wetter.
+    const bool wetter = !entry->form_families[form].empty() && family.density == previous[form] &&
+                        family.site_wet > p.families[last[form]].site_wet;
+    if (!((family.density > previous[form] || wetter) && family.density <= 1) ||
+        family.near.empty() || family.near.size() > 16 ||
+        family.cards.size() != family.near.size())
       return fail(error, "families need ascending density and equal near/cards lists (1..16)");
     previous[form] = family.density;
-    entry->form_families[form].push_back(index);
+    if (wetter) {
+      entry->wetter[last[form]] = index;
+      ++entry->wetter_count;
+    } else {
+      entry->form_families[form].push_back(index);
+    }
+    last[form] = index;
     entry->family_base.push_back(entry->meshes.size());
     for (const auto* paths : {&family.near, &family.cards}) {
       for (const auto& path : *paths) {
@@ -1528,7 +1565,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // the families of the form the site picks, when the entry names forms.
       const bool plants = !entry.community.empty() && out.kind <= 1;
       CellSite at_cell;
-      if (entry.forms || plants) {
+      if (entry.forms || plants || entry.wetter_count != 0) {
         const TileSplit::Timed timed(split, TileSplit::k_site);
         at_cell = cell_site(entry, context, words[0], sample, scene_gen::nearest_mm(bx),
                             scene_gen::nearest_mm(bz), random);
@@ -1582,6 +1619,10 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         }
         continue;
       }
+      // G168: the class's family by the cell's wetness, one draw for the patch, the cover beneath
+      // its edge and its card in either ring, so no hand-off changes which one a cell stands in.
+      if (entry.wetter_count != 0)
+        upper = wet_family(entry, upper, at_cell.wet, unit_of(random, 15));
       const auto& family = p.families[upper];
       scene_gen::Placement placed;
       placed.id = id;
@@ -1635,6 +1676,8 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         const bool covers = share_family(p, entry.form_families[form], thinnest, under, share);
         const u32 code = thinning_code(share, unit_of(random, 14));
         if (covers && code < k_thin_max) {
+          if (entry.wetter_count != 0)
+            under = wet_family(entry, under, at_cell.wet, unit_of(random, 15));
           scene_gen::Placement beneath = placed;
           beneath.handoff = static_cast<u8>(code << scene_gen::k_handoff_thin_shift);
           beneath.mesh =
