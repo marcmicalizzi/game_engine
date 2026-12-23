@@ -823,8 +823,8 @@ casts are here), soft-body contact events, and Jolt's GPU hair solver. None of t
 public surface to change shape; each is an addition.
 
 The character (above) is wrapped for a walker and no further: **not yet** its inner body (so
-rigid bodies do not see it and it pushes no crate), character-against-character collision, a
-change of shape (crouching, which also wants a ceiling test), swimming, moving platforms beyond
+rigid bodies do not see it and it pushes no crate), character-against-character collision,
+swimming (a change of shape is built: [Crouching](#crouching)), moving platforms beyond
 what the backend's ground velocity already gives, its `SaveState` for rollback, and the character
 rig's contribution — bone capsules, foot placement, footprints — which is a layer over the capsule
 and not a replacement for it. NPC locomotion runs on nav links at LOD2 and has no controller there
