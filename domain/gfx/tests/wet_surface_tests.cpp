@@ -1,7 +1,8 @@
 // A surface the rain has wet (roadmap W408; shaders/wet_surface.slang;
-// docs/subsystems/materials.md, "A wet surface"): the term against the figures of docs/experiments/wet-surfaces-grounding.md and
-// against the wet ground's own, off any device; and on one the shader against its double mirror
-// (wet_surface_reference.h) and what a point reads of a table laid here.
+// docs/subsystems/materials.md, "A wet surface"): the term against the figures of
+// docs/experiments/wet-surfaces-grounding.md and against the wet ground's own, off any device; and
+// on one the shader against its double mirror (wet_surface_reference.h) and what a point reads of a
+// table laid here.
 
 #include "wet_surface_reference.h"
 
