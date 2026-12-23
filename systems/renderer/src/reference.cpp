@@ -367,7 +367,8 @@ bool ReferenceRenderer::render(const Camera& camera, const ReferenceSettings& se
                  (settings.pixel_center ? gfx::k_pt_pixel_center : 0u) |
                  (resolved.dither ? gfx::k_pt_dither : 0u) |
                  (scene_->has_masked() ? gfx::k_pt_alpha_masks : 0u) |
-                 (settings.one_lamp ? gfx::k_pt_one_lamp : 0u);
+                 (settings.one_lamp ? gfx::k_pt_one_lamp : 0u) |
+                 (settings.sun_disc ? gfx::k_pt_sun_disc : 0u);
   params.sky_params = sky ? renderer_->sky_params_address() : 0;
   // A furnace is a closed environment and *nothing else*: a furnace with a sun in it does not
   // test energy conservation, it tests the sun. So the flag that makes the environment uniform

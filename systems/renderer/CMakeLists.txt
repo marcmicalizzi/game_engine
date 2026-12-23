@@ -49,6 +49,8 @@ engine_module(NAME renderer LAYER systems
           # R441: a range given back takes its pending copies with it (pending_copies.h).
           src/pending_copies.cpp
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
+          # R455: the sun's shadow by a point of its disc, its switch and the frame's word.
+          src/sun_disc.cpp
           # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
           src/water_reach.cpp
           # W370: what an eye under a body's surface sees, its switch and its constant.
@@ -320,6 +322,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/scene_facts_tests.cpp
                     # R4 stage 1: the Hi-Z and the depth image made only for a frame that reads them.
                     tests/frame_targets_tests.cpp
+                    # R455: the frame's word of the sun's disc and its switch; no device.
+                    tests/sun_disc_word_tests.cpp
                     # R168: the eye's adaptation's model on the CPU (exposure.h); no device.
                     tests/exposure_model_tests.cpp)
 if(TARGET engine::ruins)
@@ -366,6 +370,8 @@ if(TARGET engine::sky)
        # Where the sky's bands come from and what the output encode's dither leaves of them: the
        # erg's sky at its slowest hours in float, 8- and 10-bit targets, measured along its lines.
        tests/banding_tests.cpp
+       # R455: the penumbra a sampled disc settles to, against the reference and in closed form.
+       tests/sun_disc_scene_tests.cpp
        # R168: the eye's adaptation walked from noon into a room with one door and out again.
        tests/exposure_tests.cpp
        # R391: the white balance, off, declared and from the sky.

@@ -17,6 +17,7 @@
 #include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/sun_disc.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
@@ -30,6 +31,7 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
@@ -251,6 +253,53 @@ TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline whi
         }
         CHECK(std::string(on.module) == std::string(off.module));
       }
+    }
+  }
+}
+
+// R455 (docs/experiments/sun-disc-shadows.md): the sun's disc is off, and off no pipeline carries
+// its constant. On, every resolve and sun pass that traces does, one entry more and nothing else of
+// the word moved; a resolve whose shadows are the maps or none does not.
+TEST_CASE("renderer: renderer.shadow.sun_disc is off, and moves no pipeline while it is off") {
+  const auto held = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_sun_disc) return true;
+    return false;
+  };
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.shadow.sun_disc=off"); }
+  } restore;
+  CHECK(sun_disc_tunable() == SunDisc::Off);  // the default
+  ScenePipelineFacts facts;
+  for (const bool water : {false, true}) {
+    for (const bool shadows : {false, true}) {
+      CAPTURE(water);
+      CAPTURE(shadows);
+      facts.water = water;
+      ResolvedSettings resolved;
+      resolved.shadows = shadows;
+      ScenePipelineOptions options;
+      options.diagnose = gfx::k_resolve_diagnose_sun_pass;  // so the sun pass is in the list
+      const auto descs = [&] {
+        return describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+      };
+      const Vector<ScenePipelineDesc> off = descs();
+      REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=on"));
+      const Vector<ScenePipelineDesc> on = descs();
+      REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=off"));
+      REQUIRE(on.size() == off.size());
+      u32 carrying = 0;
+      for (u32 i = 0; i < on.size(); ++i) {
+        using Slot = ScenePipelineSlot;
+        const bool asks = shadows && (on[i].slot == Slot::resolve || on[i].slot == Slot::half_sun ||
+                                      on[i].slot == Slot::sun_pass);
+        CHECK(on[i].slot == off[i].slot);
+        CHECK_FALSE(held(off[i].specialization));
+        CHECK(held(on[i].specialization) == asks);
+        CHECK(on[i].specialization.count == off[i].specialization.count + (asks ? 1u : 0u));
+        carrying += asks ? 1u : 0u;
+      }
+      if (shadows) CHECK(carrying >= 3u);  // the resolve, the half-rate pass and the sun pass
     }
   }
 }

@@ -61,6 +61,7 @@
 #include "material.slang"
 #include "scene.slang"
 #include "sky.slang"
+#include "sun_disc.slang"
 #include "sward_card.slang"
 #include "sward_shade.slang"
 #ifdef RESOLVE_WATER
@@ -250,7 +251,8 @@ struct ResolveParams {
   // row for the reason G250's is.
   uint64_t sward_shade;
   uint sward_shade_vertices;
-  uint sward_shade_pad;
+  // The frame's point of the sun's and the moon's disc (gfx::ResolveParams::sun_disc_word; R455).
+  uint sun_disc_word;
 #ifdef RESOLVE_WATER
   // Thin live water on the ground (gfx::ResolveParams::water_live; R273): this frame's copy of the
   // live bodies' grids (water.slang, `WaterLiveRecord`) and their count. Only the water modules
@@ -386,6 +388,9 @@ static const uint k_diagnose_canopy = 2147483648u;
 // gfx::k_spec_highlight_occlusion (R458): 0 gives the indirect highlight the ambient at the normal
 // times the occlusion map and the driver folds the rest out (highlight_occlusion.slang).
 [vk::constant_id(458)] const uint k_highlight_occlusion = 0u;
+// gfx::k_spec_sun_disc (R455): 0 aims every sun and moon ray at the disc's middle and the driver
+// folds the sample, its read of the frame's word and its arithmetic out (`disc_aimed`).
+[vk::constant_id(455)] const uint k_sun_disc = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -920,6 +925,24 @@ float hybrid_weight(ResolveParams* params, float3 position) {
   return (d - traced) / band;
 }
 
+// **Where a light's ray is aimed** (R455; sun_disc.slang; docs/experiments/sun-disc-shadows.md):
+// `direction`, or with the constant and a frame's word the pixel's and the frame's point of the
+// sun's disc (`owner` 0) or of the moon's lit part (a directional light of the array, which under a
+// sky is the moon alone). A scene that names no sky has no disc and keeps the middle. Only the ray
+// turns: the surface's offset, the side a leaf's ray leaves from, the shading and the maps take the
+// light's own direction. The pixel is `g_fade_pixel`, which the half pass sets to its block's own,
+// so a pixel's ray is one ray whichever pass asks it.
+float3 disc_aimed(ResolveParams* params, uint owner, float3 direction) {
+  if (k_sun_disc == 0u) return direction;
+  const uint word = params->sun_disc_word;
+  if (word == 0u || params->sky_params == 0) return direction;
+  SkyParams* sky = (SkyParams*)params->sky_params;
+  if (owner == 0u) return sun_disc_direction(sky, direction, sun_disc_xi(word, g_fade_pixel));
+  ResolveLight* lights = (ResolveLight*)params->lights;
+  if (lights[owner - 1u].direction_type.w < 1.5) return direction;
+  return moon_disc_direction(sky, direction, sun_disc_xi(word, g_fade_pixel));
+}
+
 // `given` (R283, the sun pass): the ray's answer is `given_blocked`, which the sun pass found for
 // this pixel with this function's own origin and `shadow_ray_blocked`, so no ray is asked here; the
 // maps and the blend are the same. Every caller passes `given` from the specialization constant, so
@@ -937,7 +960,8 @@ float shadow_visibility_given(ResolveParams* params, uint bit, uint owner, float
   float ray = given_blocked ? 0.0 : 1.0;
   if (!given) {
     const float3 origin = position + geometric * offset;
-    ray = shadow_ray_blocked(params, bit, origin, direction, t_max) ? 0.0 : 1.0;
+    const float3 aimed = disc_aimed(params, owner, direction);
+    ray = shadow_ray_blocked(params, bit, origin, aimed, t_max) ? 0.0 : 1.0;
   }
   if (maps_share <= 0.0) return ray;
   return lerp(ray, map_visibility(params, owner, position, geometric), maps_share);

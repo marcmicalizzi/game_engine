@@ -71,6 +71,11 @@ struct ReferenceSettings {
   // every one a vertex with a ray each: the same mean with no selection noise, at a ray each that
   // reaches the vertex. A comparison's knob, reached only from this struct: no host sets it.
   bool one_lamp = false;
+  // **The sun and the moon as discs** (`gfx::k_pt_sun_disc`, R455): each vertex's shadow ray to a
+  // point of the disc the sky draws, so shadows soften with distance and the picture is what
+  // `renderer.shadow.sun_disc` settles to. Off (the default), the hard edge of the disc's middle.
+  // Under a sky alone. A comparison's knob, as `one_lamp` is.
+  bool sun_disc = false;
   u64 frame_index = 0;  // drives the light orbit, exactly as a capture's frame number does
   // The frame's clocks, exactly as a frame's `FrameDesc::world_time_s` and `sky_time_s`: both
   // integrators light with the sun at the same place on its arc (lighting.h, "The sun's day") and

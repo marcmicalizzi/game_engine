@@ -29,6 +29,7 @@
 #include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/settings.h>
 
 #include <renderer_log.h>
@@ -220,7 +221,8 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
   gfx::BindlessSet& bindless = scene_->bindless();
   const ResolvePipelineChoice choice =
       resolve_pipeline_choice(set.pipeline_facts, resolved_.shadows, resolve_diagnose_);
-  const gfx::Specialization spec = fact_specialization(set.pipeline_facts);
+  gfx::Specialization spec = fact_specialization(set.pipeline_facts);  // the two sun passes'
+  sun_disc_specialize(spec, resolved_.shadows);  // R455: as the load's list describes them
   const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
   std::string* error = &set.error;

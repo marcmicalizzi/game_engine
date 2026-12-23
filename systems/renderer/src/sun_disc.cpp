@@ -1,0 +1,101 @@
+#include "motion_pass.h"
+#include "renderer_log.h"
+
+#include <domain/gfx/sun_disc.h>
+#include <domain/gfx/visibility_resolve.h>
+#include <foundation/tunables/tunables.h>
+#include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/sun_disc.h>
+
+namespace engine::renderer {
+
+namespace {
+
+constexpr const char* k_sun_disc_choices[] = {"off", "on", "forced"};
+tunables::Enum<SunDisc> sun_disc{
+    "renderer.shadow.sun_disc", SunDisc::Off, k_sun_disc_choices,
+    "A look, off until the owner has judged it: under a sky and traced shadows, the sun's and the "
+    "moon's shadow rays go to a point of the disc that changes with the pixel and the frame, one "
+    "ray as before, so a shadow softens with its caster's distance once the accumulation has "
+    "settled it. on needs renderer.reconstruction.accumulation; forced samples without it, which is "
+    "grain and a measurement's (renderer.md, A shadow that softens with distance; read when the "
+    "resolve's pipelines are made; R455)"};
+
+}  // namespace
+
+SunDisc sun_disc_tunable() noexcept { return sun_disc.get(); }
+
+void sun_disc_specialize(gfx::Specialization& spec, bool traced_shadows) noexcept {
+  if (traced_shadows && sun_disc_tunable() != SunDisc::Off) spec.set(gfx::k_spec_sun_disc, 1u);
+}
+
+bool sun_disc_settles(const ResolvedSettings& resolved) noexcept {
+  return resolved.accumulation != Accumulation::Off &&
+         resolved.reconstruction_provider[0] == '\0' && resolved.reconstruction_phases >= 4u &&
+         resolved.accumulation_light_follow == 0u && !(resolved.accumulation_light_moments > 0.0f);
+}
+
+u32 sun_disc_whole_word(f32 offset_x, f32 offset_y) noexcept {
+  return gfx::pack_sun_disc(offset_x + 0.5f, offset_y + 0.5f, gfx::k_sun_disc_whole_turn);
+}
+
+u32 sun_disc_word(const SunDiscFrame& frame, SunDiscState& state) noexcept {
+  if (frame.frames_since_reset == 0) {
+    state.steady = 0;
+    return 0u;
+  }
+  state.steady = frame.turn_px > k_sun_disc_fast_turn_px ? 0 : state.steady + 1;
+  const u64 cycle = frame.phases > 0 ? frame.phases : 1;
+  const u64 grown = state.steady < cycle ? state.steady : cycle;
+  const u32 turn = static_cast<u32>(grown * gfx::k_sun_disc_whole_turn / cycle);
+  return gfx::pack_sun_disc(frame.offset_x + 0.5f, frame.offset_y + 0.5f, turn);
+}
+
+f32 sun_disc_turn_px(const Camera& from, const Camera& to, u32 rows) noexcept {
+  // The chord between the two directions: the angle to a part in 2000 at a tenth of a radian, and
+  // exact at none, where an arc cosine in f32 is not.
+  const f32 angle = length(camera_forward(to) - camera_forward(from));
+  return to.fov_y > 0.0f ? angle * static_cast<f32>(rows) / to.fov_y : 0.0f;
+}
+
+// Once a view, from the frame's fill of the resolve's blocks (scene_renderer.cpp); the word is the
+// frame's, chosen at its first view.
+void SceneRenderer::fill_sun_disc(gfx::ResolveParams& resolve, const FrameDesc& frame, u32 view,
+                                  f32 offset_x, f32 offset_y) {
+  if (view == 0) {
+    sun_disc_word_ = 0;
+    const SunDisc mode = resolved_.shadows ? sun_disc_tunable() : SunDisc::Off;
+    if (mode == SunDisc::Forced) {
+      // With no accumulation there is no phase to follow: its own sequence by the frame's index.
+      if (motion_ == nullptr)
+        sample_offset(static_cast<u32>(frame.frame_index % 16u), offset_x, offset_y);
+      sun_disc_word_ = sun_disc_whole_word(offset_x, offset_y);
+    } else if (mode == SunDisc::On) {
+      if (motion_ == nullptr || !sun_disc_settles(resolved_)) {
+        if (!sun_disc_state_.warned) {
+          ENGINE_LOG_WARN(log_renderer, "the sun's disc is not sampled: nothing settles it",
+                          log::field("needs", "renderer.reconstruction.accumulation, with "
+                                              "light_follow off and light_moments 0"));
+        }
+        sun_disc_state_.warned = true;
+      } else if (resolved_.accumulation == Accumulation::Mean) {
+        sun_disc_word_ = sun_disc_whole_word(offset_x, offset_y);
+      } else {
+        SunDiscFrame at;
+        at.frames_since_reset = motion_->frames_since_reset();
+        at.phases = motion_->phases();
+        at.offset_x = offset_x;
+        at.offset_y = offset_y;
+        at.turn_px = sun_disc_state_.seen
+                         ? sun_disc_turn_px(sun_disc_state_.last, frame.camera, height_)
+                         : 0.0f;
+        sun_disc_word_ = sun_disc_word(at, sun_disc_state_);
+      }
+    }
+    sun_disc_state_.last = frame.camera;
+    sun_disc_state_.seen = true;
+  }
+  resolve.sun_disc_word = sun_disc_word_;
+}
+
+}  // namespace engine::renderer

@@ -14,6 +14,7 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/reflect_cut.h>
 #include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/sun_disc.h>
 #include <domain/gfx/sward_card.h>
 #include <domain/gfx/sward_shade.h>
 #include <domain/gfx/vertex_color.h>
@@ -433,7 +434,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; twenty-six in all, and there is room.
+  // being set, or that takes another's place, is named; twenty-seven in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
@@ -441,7 +442,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
           "renderer.sward.vertex_shade=false,renderer.sward.card_law=false,"
           "renderer.water.live_flume_slope=false,renderer.water.live_detail=false,"
           "renderer.reflect.cut_m=0,renderer.water.channel_flume=false,"
-          "renderer.ambient.highlight=false");
+          "renderer.ambient.highlight=false,renderer.shadow.sun_disc=off");
     }
   } restore;
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
@@ -476,6 +477,9 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_sward_card_law);
   REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=true"));
   adds(gfx::k_spec_highlight_occlusion);
+  // Every module's whose shadows are traced: R455's switch (off).
+  REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=on"));
+  adds(gfx::k_spec_sun_disc);
   // A live body's water: W365's and R274's switches (off).
   REQUIRE(tunables::apply_overrides("renderer.water.live_flume_slope=true"));
   adds(gfx::k_spec_water_live_flume);
@@ -502,6 +506,6 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // W387's switch (off), on every water module.
   REQUIRE(tunables::apply_overrides("renderer.water.channel_flume=true"));
   adds(gfx::k_spec_water_channel_flume);
-  CHECK(fullest.count == 26u);
+  CHECK(fullest.count == 27u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

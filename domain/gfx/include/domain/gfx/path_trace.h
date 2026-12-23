@@ -52,6 +52,11 @@ inline constexpr u32 k_pt_alpha_masks = 8u;
 // a ray each. Both are unbiased estimates of the shadowed sum; the second has no selection noise and
 // is the default (R346; docs/experiments/line-light-grounding.md, "Stage 2").
 inline constexpr u32 k_pt_one_lamp = 16u;
+// The sun's and the moon's shadow rays to **a point of the disc** a vertex, drawn as its light is
+// spread (R455; shaders/sun_disc.slang; docs/experiments/sun-disc-shadows.md), so a converged
+// picture holds the penumbrae; off (the default), to its middle, a point light's hard edge. Under a
+// sky alone, which is where the disc has a size.
+inline constexpr u32 k_pt_sun_disc = 32u;
 
 // Mirrors PathTraceParams in path_trace.slang. 432 bytes, the last 48 read by the wet module alone.
 struct PathTraceParams {

@@ -91,7 +91,8 @@ uint half_sun_block(ResolveParams* params, uint2 block) {
   const float ray_bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
   g_fade_pixel = p;
   const float3 origin = s.position + (foliage ? ray_side(s.geometric, sun) : s.geometric) * ray_bias;
-  const bool blocked = shadow_ray_blocked(params, k_shadow_sun, origin, sun, 1e30);
+  const float3 aimed = disc_aimed(params, 0u, sun);  // R455: the disc's middle but for its switch
+  const bool blocked = shadow_ray_blocked(params, k_shadow_sun, origin, aimed, 1e30);
   return (pair << 1) | (blocked ? 1u : 0u);
 }
 
@@ -197,7 +198,7 @@ bool sun_pass_pixel(ResolveParams* params, uint2 p) {
 #ifdef RESOLVE_SUN_ALTERNATE
   g_sun_asked = true;
 #endif
-  return shadow_ray_blocked(params, k_shadow_sun, origin, sun, 1e30);
+  return shadow_ray_blocked(params, k_shadow_sun, origin, disc_aimed(params, 0u, sun), 1e30);
 }
 
 #ifndef RESOLVE_SUN_ALTERNATE

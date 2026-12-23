@@ -10,6 +10,7 @@
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/view_set.h>
@@ -287,6 +288,7 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           highlight_occlusion_specialize(folded.specialization);
           // R461: on every class of a resolve that traces nothing.
           lamp_maps_specialize(folded.specialization, resolved_.shadows);
+          sun_disc_specialize(folded.specialization, resolved_.shadows);  // R455: the same
           // R380: the water classes read the pass's planes; where another class's draw meets the
           // open sea it traces, as it did. A class with a module of its own (above) keeps the
           // choice's whole word, this constant with it, so the sky's and the ground's modules read

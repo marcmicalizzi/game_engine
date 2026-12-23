@@ -62,6 +62,7 @@
 #include <systems/renderer/shadow_cascades.h>
 #include <systems/renderer/sky.h>
 #include <systems/renderer/streaming.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/view_set.h>
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/white_balance.h>
@@ -1706,6 +1707,11 @@ class SceneRenderer {
   // The world-space cache's counts of the frame that last used this slot (Stats::gi).
   void fold_gi(u32 slot);
   void fill_view_layout() noexcept;
+  // The frame's point of the sun's disc, into a view's block (sun_disc.cpp; R455).
+  void fill_sun_disc(gfx::ResolveParams& resolve, const FrameDesc& frame, u32 view, f32 offset_x,
+                     f32 offset_y);
+  SunDiscState sun_disc_state_;
+  u32 sun_disc_word_ = 0;
   bool read_visibility(CapturedFrame& out, const CaptureChannels& channels, std::string* error);
   bool read_motion(CapturedFrame& out, std::string* error);
   bool read_color(const CaptureChannels& channels, CapturedFrame& out, std::string* error);

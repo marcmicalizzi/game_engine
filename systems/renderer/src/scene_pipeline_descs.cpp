@@ -13,6 +13,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene_pipeline_descs.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/vertex_colors.h>
 
 #include <string>
@@ -187,6 +188,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         compute(Slot::half_sun, "resolve_half_sun", "half_sun_main", sizeof(u64));
     half.bindless_set = true;
     half.specialization = scene_fact_specialization(facts);
+    sun_disc_specialize(half.specialization, true);  // R455 (off): the resolve's rays, its aim
     out.push_back(half);
     if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u) {
       ScenePipelineDesc sun = half;
@@ -198,7 +200,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         sun.module = "sun_alternate";
         sun.entry = "sun_alternate_main";
       }
-      sun.specialization = resolve_diagnosed(scene_fact_specialization(facts),
+      sun.specialization = resolve_diagnosed(half.specialization,
                                              facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
       out.push_back(sun);
     }

@@ -5500,11 +5500,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     }
     resolve.shadow_bias = lighting.shadow_bias;
     resolve.shadow_bias_steps = lighting.shadow_bias_steps;
-    // A light too faint to test (R115; renderer.md): read by the resolve only while the lights'
-    // shadows are traced, and 0 traces every light.
+    // A light too faint to test (R115), read only while lights' shadows are traced; 0: every light.
     resolve.light_tolerance = shadow_light_tolerance_tunable();
     set_light_cap(resolve, light_cap_word, settings.cull, scene);  // R213
     set_sward_light(resolve, scene);
+    fill_sun_disc(resolve, frame, v, sample_x, sample_y);  // R455 (off): 0, the disc's middle
     resolve.water_white_tier = water_white_tier_tunable();  // W139
     if (resolved_.hybrid) {
       // **Rays near, maps far** (R102): every light is traced as above within the ray distance of

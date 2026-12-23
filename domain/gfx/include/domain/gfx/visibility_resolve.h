@@ -1876,12 +1876,15 @@ struct ResolveParams {
   // a u32 a vertex as the clusters name it (scene-wide, or its page pool's when the scene streams:
   // G313), 0 for none; `sward_shade_vertices`, how many, past which a vertex is neutral. Read by
   // every resolve module, and only by a pipeline made with `k_spec_sward_shade`, or with
-  // `k_spec_sward_card_law`, which tells a card by them (G305). The last word is pad. A new 16-byte
-  // row at 672, laid before R273's as G250's is, so that the rows only the water modules declare
-  // stay the block's last: the block grew from 704 to 720 bytes.
+  // `k_spec_sward_card_law`, which tells a card by them (G305). A new 16-byte row at 672, laid
+  // before R273's as G250's is, so that the rows only the water modules declare stay the block's
+  // last: the block grew from 704 to 720 bytes.
   u64 sward_shade = 0;
   u32 sward_shade_vertices = 0;
-  u32 sward_shade_pad = 0;
+  // **The frame's point of the sun's and the moon's disc** (R455; sun_disc.h, `pack_sun_disc`), the
+  // row's pad word until then: 0, the default, is the disc's middle. Read only by a pipeline made
+  // with `k_spec_sun_disc`.
+  u32 sun_disc_word = 0;
   // **Thin live water on the ground** (R273; water-shading.md, "Thin live water on the ground"):
   // this frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its
   // last words the body's instance, its water material and the scene's terrain mesh) and their

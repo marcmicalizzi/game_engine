@@ -53,6 +53,7 @@
 #include "sampling.slang"
 #include "scene.slang"
 #include "sky.slang"
+#include "sun_disc.slang"
 #include "view_ray.slang"
 
 [[vk::binding(3, 0)]] RaytracingAccelerationStructure g_scenes[];
@@ -147,6 +148,8 @@ static const uint k_pt_alpha_masks = 8u;
 // The frame's fires and lamps by one a vertex, chosen by its unshadowed light there, in place of
 // every one a vertex (gfx::k_pt_one_lamp; `lamps_direct` below).
 static const uint k_pt_one_lamp = 16u;
+// A sun's or a moon's shadow ray to a point of its disc, one a vertex (gfx::k_pt_sun_disc).
+static const uint k_pt_sun_disc = 32u;
 
 // The loop's rule for a non-opaque candidate (alpha_mask.slang): a masked pair by its mask at level
 // 0; anything else non-opaque is a shadow caster, which the camera ray leaves out (as the culling
@@ -351,6 +354,18 @@ float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat,
   return chosen_term * (total / chosen_w);
 }
 
+// **Where a sun's or a moon's shadow ray is aimed** (R455; sun_disc.slang): its middle, or under
+// `k_pt_sun_disc` and a sky a point of its disc by two numbers of a stream split off the path's, so
+// the path itself is the same path with the flag and without. The points are the resolve's, the
+// numbers are not: the two pictures agree in the mean, which is what the resolve is judged by.
+float3 disc_ray(PathTraceParams* params, bool moon, float3 centre, uint rng) {
+  if ((params->flags & k_pt_sun_disc) == 0 || params->sky_params == 0) return centre;
+  SkyParams* sky = (SkyParams*)params->sky_params;
+  uint pick = rng ^ (moon ? 0x2f6b1c83u : 0x71c9e5a7u);
+  const float2 xi = rng_next2(pick);
+  return moon ? moon_disc_direction(sky, centre, xi) : sun_disc_direction(sky, centre, xi);
+}
+
 // Next-event estimation: the sun and every analytic light, each with one shadow ray, each
 // weighted by the same `brdf_direct` the resolve calls, then the frame's fires and lamps (above).
 // Delta lights, so no MIS weight. `bias` is how far `shadow_origin` sits off the surface (`ray_offset`), which a light's ray stops short by.
@@ -369,7 +384,7 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat, f
       (foliage ? brdf_foliage_lights(surface, params->sun.xyz, transmit, spread)
                : dot(surface.normal, params->sun.xyz) > 0.0) &&
       !occluded(params, foliage ? position + ray_side(front, params->sun.xyz) * bias : shadow_origin,
-                params->sun.xyz, 1e30)) {
+                disc_ray(params, false, params->sun.xyz, rng), 1e30)) {
     float3 sun = float3(params->sun.w);
     if (has_sky) sun = sky_light_at(sky, position, params->sun.xyz, sky->sun_illuminance.rgb);
     float3 lit = foliage ? brdf_foliage_direct(surface, params->sun.xyz, sun, transmit, spread)
@@ -388,8 +403,11 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat, f
                 : dot(surface.normal, light_dir) <= 0.0) {
       continue;
     }
+    const float3 aimed = lights[i].direction_type.w >= 1.5
+                             ? disc_ray(params, true, light_dir, rng)
+                             : light_dir;
     if (occluded(params, foliage ? position + ray_side(front, light_dir) * bias : shadow_origin,
-                 light_dir, light_distance - bias - lights[i].spot.z)) {
+                 aimed, light_distance - bias - lights[i].spot.z)) {
       continue;
     }
     if (has_sky && lights[i].direction_type.w >= 1.5) {
