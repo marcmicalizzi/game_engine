@@ -123,12 +123,16 @@ construction**, not by a threshold. It gives up the edges that are only shading:
 and a highlight's rim stay stepped.
 
 **What "untouched" is measured against.** With the filter off the frame is the default frame, to the
-byte. With it on, a pixel with no edge beside it has the bytes of **the same frame drawn through the
-linear image with the filter off**, and *not* those of the default frame, which has no linear image:
-the resolve encodes that one itself, without the rounding to a half float in between. The two differ
-by one code at most, in 0.6 % of the channels under the stand-in sky and 1.6 % under a sky, as
-`frame_pass_tests.cpp` records for any frame pass. Being exact against the default frame would take a
-linear image of 32-bit floats while the filter is on, 16 bytes a pixel and not 8; it is not written.
+byte. With it on, a pixel with no edge beside it has the bytes of **the frame the filter's own shader
+module draws with nothing to mix**, and that is what the drawn case compares. Two other frames are
+near it and not promised to be equal to it. The encode's own module, with the filter off and another
+frame pass on, is the same text compiled apart, so a value at a code's edge may take the neighbouring
+code ([exact arithmetic](exact-arithmetic-in-shaders.md)). The default frame has no linear image: the
+resolve encodes it itself, without the rounding to a half float in between, and it differs from a
+frame through the linear image by one code at most, in 0.6 % of the channels under the stand-in sky
+and 1.6 % under a sky, as `frame_pass_tests.cpp` records for any frame pass. Being exact against the
+default frame would take a linear image of 32-bit floats while the filter is on, 16 bytes a pixel and
+not 8; it is not written.
 
 **The staircase, not the triangle's corners.** The word names a triangle whose corners could be read,
 and an edge's place would then be exact on a silhouette. But on foliage, which is measured first,
@@ -262,6 +266,22 @@ offset. The switch stands aside when the accumulation or a named reconstruction 
 **Not in a Panini view**, whose picture is resampled from a wider source, so a pixel's neighbours are
 not the word's.
 
+### The stage's limits
+
+- **PQ over 10,000 nits** is the one place where a tap is not what the display is given. The PQ transfer
+  clamps there, after the matrix to its wider primaries, where a tap cannot repeat it. It takes a peak
+  set no higher than paper white, so that the curve is the identity, and light over 50 at a paper white
+  of 200 nits. Left as it is.
+- **Pixels whose answer a rounding decides.** The rule compares floats in two places and two axes in a
+  third, so two devices may answer a few pixels differently. On the drawn case's view, by a calculation
+  on the CPU over its hills and not from the renderer: about 315 of 57,600 pixels. In 301 the two axes
+  tie, and those are held to one of the three answers a tie allows. The other 14 hang on the edge rule
+  itself; the rule mixes none of them, and they are the only unmixed pixels the case excuses. The case
+  prints its own two counts, **and they come from the picture's words alone, so no card's arithmetic can
+  raise them**. If a card prints many more, over 700 say, do not widen the allowance: the picture is
+  another one, so look at the camera, the hills' level of detail and the two thresholds first, and
+  until that is found take the case as holding little.
+
 ### What it reads
 
 | Pixel | Words of 8 bytes | Colour taps |
@@ -296,9 +316,10 @@ accumulation off ([ADR-0064](../adr/0064-every-measurement-is-native.md)):
 3. **Text on a sign.** The tree has no sign with letters. A quad with a text image, face on and at 45
    degrees, its capitals 8, 12, 16 and 24 pixels high, inside a frame that stands off the wall. The letters'
    pixels must be the same bytes with and without the filter; only the frame's outline may move. **The
-   arm without it is drawn through the linear image and the encode too**, by registering a frame pass
-   that draws nothing. Against the default frame, which the resolve encodes itself, a few pixels
-   differ by a code for the half float in between, and that is the frame passes' and not the filter's.
+   arm without it is drawn by the filter's own module with nothing to mix**, by registering a frame pass
+   that takes the filter's block back, as the drawn case does. Against the default frame, which the
+   resolve encodes itself, a few pixels differ by a code for the half float in between, and that is the
+   frame passes' and not the filter's.
 4. **The cost pair** at 3840 × 2160 under traced primaries and shadows with the bounce on: the frame with the
    filter off and on, on the forest and on the village, from a quiet machine. The encode's zone holds the
    filter's own time; the frame's total holds the linear image as well.

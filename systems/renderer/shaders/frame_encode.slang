@@ -164,11 +164,12 @@ float4 fs_encode(EncodeOut in) : SV_Target {
   target.codes = display_word_codes(g_push.steps);
   const uint2 noise_pixel = pixel - uint2(g_push.view_x, g_push.view_y);
 #ifdef ENCODE_EDGE_FILTER
-  // A pixel with nothing to take from a neighbour goes on below, encoded as it was without the
-  // filter, bit for bit. One with something is mixed as light and then given the UI over it, if the
-  // layer touched it, the transfer and the dither: `encode_under_ui` with the mix as a layer that
-  // covers all, whose curve sees 0. An alpha-0 pixel's colour is the clear's light, so a horizon
-  // against the stand-in sky is mixed from both sides, the sky's as it is shown (`edge_tap`).
+  // A pixel with nothing to take from a neighbour goes on below, and so does every pixel where the
+  // push names no view: the same statements on the same value. One with something is mixed as light
+  // and then given the UI over it, if the layer touched it, the transfer and the dither:
+  // `encode_under_ui` with the mix as a layer that covers all, whose curve sees 0. An alpha-0
+  // pixel's colour is the clear's light, so a horizon against the stand-in sky is mixed from both
+  // sides, the sky's as it is shown (`edge_tap`).
   if (g_push.edges != 0) {
     const EdgeView view = ((EdgeView*)g_push.edges)[0];
     float4 w = float4(0.0);

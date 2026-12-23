@@ -3,9 +3,10 @@
 //
 //   1. **Off registers nothing**, and the ids and the depth of a frame are the same words on and
 //      off: the filter changes the colour alone.
-//   2. **A pixel the rule leaves alone is the same bytes** as one drawn through the linear image
-//      and the encode without the filter, dither and all. Of the pixels no edge is beside, none may
-//      differ; of the others, only one whose answer hangs on a rounding (`hangs`, below).
+//   2. **A pixel the rule leaves alone is the same bytes** as the filter's own module draws with
+//      nothing to mix (`no_edges`, below), dither and all. Of the pixels no edge is beside, none
+//      may differ; of the others, only one whose answer hangs on a rounding (`hangs`, below). That
+//      frame and the one the encode's own module draws are a code apart at most.
 //   3. **A pixel it mixes is the CPU's mix** (edge_filter.h over the words the capture read back)
 //      of the unfiltered linear picture's pixels, to a half float's precision: the shader's rule is
 //      the CPU's, against the stand-in sky's clear too, which no white balances.
@@ -173,14 +174,23 @@ Vector<u64> words_of(const CapturedFrame& frame) {
 // Whether `edge_between`'s answer for `p` and the pixel `step` beyond it **hangs on a rounding**:
 // a comparison of floats so near its threshold that two devices may take it two ways. Everything
 // else of the rule is integers. The rule's own quantities in doubles, against how far rounding can
-// move them. Vulkan lets an add or a product err by one unit in the last place (u = 2^-23) and a
-// division by 2.5, and may fuse what is written apart, which errs by less:
+// move them. An add or a product is correctly rounded with the direction left open, so it errs by
+// under one unit in the last place (u = 2^-23), and may be fused, which errs by less, or
+// reassociated (docs/experiments/exact-arithmetic-in-shaders.md, "What NoContraction promises, and
+// what it does not"); a division errs by 2.5 units, a square root by its inverse square root's
+// error (docs/experiments/water-step-on-the-card.md, "Division, the square root, the cube root"):
 //
 //   - a jump or a slope: a difference, a product and a quotient, 4.5 u of itself. The break's
 //     comparison |J - S| - (1 + |S|) is then moved by 5.5 |J| + 11 |S| + 1 u at most; as much
 //     again for the CPU's own is under 32 u (1 + |J| + |S|), 2^-18 of that sum;
 //   - the crease's sine and cosine: with U and V one more than the two tangents' sizes, under
-//     64 u (1 + |ga|)(1 + |gb|)(U^2 + V^2), and 2^-16 of that product with the CPU's own.
+//     64 u (1 + |ga|)(1 + |gb|)(U^2 + V^2), and 2^-16 of that product with the CPU's own. The
+//     crease's root may err by 30 units and stay inside.
+//
+// Reassociating the sums and products as they are written keeps every term inside those products.
+// **One regrouping is not covered**: J - S with the common divisor taken out and the depths then
+// added in another order rounds at the depths' size and not their differences', some 300 u here
+// against the 32. A settled pixel that differs on a card is that before it is a fault of the rule.
 template <class Words>
 bool hangs(const EdgeView& view, const Words& words, EdgePixel p, EdgePixel step) {
   const EdgePixel q = p + step;
@@ -238,8 +248,12 @@ struct Verdict {
   // and integers alone say so.
   bool alone = false;
   // Its answer hangs on a rounding: one of its four sides, or an edge the walk along one of them
-  // reads, does, or its two axes have as much to give to within the areas' own rounding.
-  bool in_doubt = false;
+  // reads, does.
+  bool hanging = false;
+  // Its two axes have as much to give to within the areas' own rounding, so a device may answer
+  // with the rows, with the columns or with half of each, and with nothing else.
+  bool tied = false;
+  EdgeWeights ties[3];
 };
 
 Vector<Verdict> judge(const CapturedFrame& frame) {
@@ -281,14 +295,22 @@ Vector<Verdict> judge(const CapturedFrame& frame) {
       Verdict& verdict = out[y * k_width + x];
       verdict.weights = edge_weights(view, words, p.x, p.y);
       verdict.alone = same(p - across) && same(p + across) && same(p - down) && same(p + down);
-      const f32 rows = edge_side(view, words, p - down, down, across).second +
-                       edge_side(view, words, p, down, across).first;
-      const f32 columns = edge_side(view, words, p - across, across, down).second +
-                          edge_side(view, words, p, across, down).first;
-      const bool tied = rows > 0.0f && std::fabs(rows - columns) <= 1.0f / 65536.0f;
-      verdict.in_doubt =
-          tied || side_in_doubt(p - down, down, across) || side_in_doubt(p, down, across) ||
-          side_in_doubt(p - across, across, down) || side_in_doubt(p, across, down);
+      verdict.hanging = side_in_doubt(p - down, down, across) || side_in_doubt(p, down, across) ||
+                        side_in_doubt(p - across, across, down) || side_in_doubt(p, across, down);
+      EdgeWeights rows;
+      rows.above = edge_side(view, words, p - down, down, across).second;
+      rows.below = edge_side(view, words, p, down, across).first;
+      EdgeWeights columns;
+      columns.left = edge_side(view, words, p - across, across, down).second;
+      columns.right = edge_side(view, words, p, across, down).first;
+      verdict.tied =
+          rows.sum() > 0.0f && std::fabs(rows.sum() - columns.sum()) <= 1.0f / 65536.0f;
+      rows = edge_choose(rows);
+      columns = edge_choose(columns);
+      verdict.ties[0] = rows;
+      verdict.ties[1] = columns;
+      verdict.ties[2] = EdgeWeights{0.5f * rows.above, 0.5f * rows.below, 0.5f * columns.left,
+                                    0.5f * columns.right};
     }
   }
   return out;
@@ -328,25 +350,48 @@ Difference difference(const Vector<Verdict>& verdicts, const CapturedFrame& a,
     out.mixed += mixes ? 1u : 0u;
     out.moved += mixes && !same ? 1u : 0u;
     out.stray += !mixes && !same ? 1u : 0u;
-    out.stray_settled += !mixes && !same && !verdict.in_doubt ? 1u : 0u;
+    out.stray_settled += !mixes && !same && !verdict.hanging ? 1u : 0u;
   }
   return out;
 }
 
-u32 doubts(const Vector<Verdict>& verdicts) {
-  u32 n = 0;
-  for (const Verdict& verdict : verdicts)
-    n += verdict.in_doubt ? 1u : 0u;
-  return n;
+// How many pixels are in doubt, for a MESSAGE. The words alone decide it, so no device's rounding
+// raises it: some 300 of this view, nearly all of them ties. Many more is another picture than the
+// one this was written for (the filter's page, "The stage's limits").
+std::string doubts(const Vector<Verdict>& verdicts) {
+  u32 hanging = 0;
+  u32 tied = 0;
+  for (const Verdict& verdict : verdicts) {
+    hanging += verdict.hanging ? 1u : 0u;
+    tied += verdict.tied && !verdict.hanging ? 1u : 0u;
+  }
+  return std::to_string(hanging) + " in doubt by a rounding and " + std::to_string(tied) +
+         " by a tie";
 }
 
-// The filter against the frame without it: **no pixel without an edge beside it may differ**, not
-// one, and of the rest that the rule leaves alone only one whose answer hangs on a rounding.
+// Takes the filter's block back from the encode, so the frame is drawn by the filter's own module
+// with nothing to mix. Two modules of one text may round a value at a code's edge two ways
+// (docs/experiments/exact-arithmetic-in-shaders.md, "What claims to be exact"), so only this frame
+// can be asked for the same bytes. At `Exposure`, where the filter is registered at the load: a
+// stage's passes run in the order registered, so this one runs after it.
+bool no_edges(const FramePassContext& context, void*, std::string*) {
+  context.report->edges_address = 0;
+  return true;
+}
+bool shoot_unmixed(Rig& rig, CapturedFrame& out) {
+  return rig.renderer.add_frame_pass(FramePassStage::Exposure, no_edges, nullptr, "no edges",
+                                     &rig.error) &&
+         shoot(rig, false, out);
+}
+
+// The filter against its own module with nothing to mix: **no pixel without an edge beside it may
+// differ**, not one, and of the rest that the rule leaves alone only one whose answer hangs on a
+// rounding.
 void hold_to_the_rule(const Vector<Verdict>& verdicts, const Difference& d) {
   MESSAGE("mixed " << d.mixed << " of " << verdicts.size() << " pixels, " << d.moved
                    << " of them another code; no edge beside " << d.alone << ", " << d.alone_moved
                    << " of them changed; not mixed and changed " << d.stray << ", "
-                   << d.stray_settled << " of them settled; " << doubts(verdicts) << " in doubt");
+                   << d.stray_settled << " of them settled; " << doubts(verdicts));
   REQUIRE(d.alone > 0);
   CHECK(d.alone_moved == 0);
   CHECK(d.stray_settled == 0);
@@ -362,8 +407,9 @@ TEST_CASE("edge filter: drawn, it changes the pixels its rule mixes and no other
     MESSAGE("skipped: " << gpu.why);
     return;
   }
-  CapturedFrame off;
-  CapturedFrame on;
+  CapturedFrame off;    // the encode's own module
+  CapturedFrame on;     // the filter's
+  CapturedFrame plain;  // the filter's with nothing to mix
   {
     Rig rig;
     REQUIRE_MESSAGE(rig.build(gpu.device, false, false), rig.error);
@@ -398,11 +444,27 @@ TEST_CASE("edge filter: drawn, it changes the pixels its rule mixes and no other
     REQUIRE_MESSAGE(rig.renderer.capture(normals, channels, debug, &rig.error), rig.error);
     CHECK_FALSE(debug.edge_filter);
     CHECK_FALSE(rig.renderer.edge_filtered());
+    REQUIRE_MESSAGE(shoot_unmixed(rig, plain), rig.error);
   }
   CHECK(on.ids == off.ids);
   CHECK(on.depth == off.depth);
+  CHECK(plain.ids == on.ids);
+  CHECK(plain.depth == on.depth);
   const Vector<Verdict> verdicts = judge(off);
-  hold_to_the_rule(verdicts, difference(verdicts, on, off));
+  hold_to_the_rule(verdicts, difference(verdicts, on, plain));
+
+  // The two modules' frames with nothing mixed in either: the same text, so a code apart at most.
+  REQUIRE(plain.color.size() == off.color.size());
+  u32 differ = 0;
+  i32 worst = 0;
+  for (u32 i = 0; i < off.color.size(); ++i) {
+    const i32 apart = std::abs(static_cast<i32>(plain.color[i]) - static_cast<i32>(off.color[i]));
+    differ += apart != 0 ? 1u : 0u;
+    worst = std::max(worst, apart);
+  }
+  MESSAGE("nothing to mix against no filter: " << differ << " of " << off.color.size()
+                                               << " channels differ, worst " << worst);
+  CHECK(worst <= 1);
 }
 
 // A display look draws the encode with a module of its own, in the place the filter's takes: with
@@ -417,19 +479,21 @@ TEST_CASE("edge filter: with a display look on, both are drawn") {
     MESSAGE("skipped: " << gpu.why);
     return;
   }
-  const auto draw = [&gpu](bool edges, const char* look, CapturedFrame& out) {
+  // `unmixed`: the same renderer's frame with nothing to mix.
+  const auto draw = [&gpu](const char* look, CapturedFrame& out, CapturedFrame& unmixed) {
     const ScopedTunable looked("renderer.display.look", look);
     Rig rig;
-    REQUIRE_MESSAGE(rig.build(gpu.device, edges, false), rig.error);
+    REQUIRE_MESSAGE(rig.build(gpu.device, true, false), rig.error);
     REQUIRE_MESSAGE(shoot(rig, false, out), rig.error);
-    CHECK(out.edge_filter == edges);
+    CHECK(out.edge_filter);
+    REQUIRE_MESSAGE(shoot_unmixed(rig, unmixed), rig.error);
   };
-  CapturedFrame look_alone;
   CapturedFrame filter_alone;
+  CapturedFrame neither;
   CapturedFrame both;
-  draw(false, "on", look_alone);
-  draw(true, "off", filter_alone);
-  draw(true, "on", both);
+  CapturedFrame look_alone;
+  draw("off", filter_alone, neither);
+  draw("on", both, look_alone);
   const Vector<Verdict> verdicts = judge(look_alone);
   hold_to_the_rule(verdicts, difference(verdicts, both, look_alone));
   // Where the filter does nothing, so the look's alone.
@@ -479,24 +543,32 @@ TEST_CASE("edge filter: the shader's mix is the CPU's, in the linear radiance") 
                            (w.below > 0.0f && empty(p + k_width) != empty(p)) ||
                            (w.left > 0.0f && empty(p - 1) != empty(p)) ||
                            (w.right > 0.0f && empty(p + 1) != empty(p));
-      bool within = true;
-      for (u32 c = 0; c < 3; ++c) {
-        const auto light = [&](u32 pixel) { return static_cast<f64>(off.light[pixel * 3 + c]); };
-        f64 want = light(p) * (1.0 - static_cast<f64>(w.sum()));
-        if (w.above > 0.0f) want += static_cast<f64>(w.above) * light(p - k_width);
-        if (w.below > 0.0f) want += static_cast<f64>(w.below) * light(p + k_width);
-        if (w.left > 0.0f) want += static_cast<f64>(w.left) * light(p - 1);
-        if (w.right > 0.0f) want += static_cast<f64>(w.right) * light(p + 1);
-        const f64 error = std::fabs(static_cast<f64>(on.light[p * 3 + c]) - want);
-        // Two stores to a half, the unfiltered picture's and this one's: each rounds by one part in
-        // 2,048, or cuts by up to one in 1,024 and then both the same way. The floor is the
-        // areas' and the smallest values' rounding.
-        if (error > want / 1024.0 + 1e-5) {
-          within = false;
-          worst = error > worst ? error : worst;
+      // How far the pixel is off the mix by `shares`, in the channel worst off; 0 where all three
+      // are within the stores' rounding.
+      const auto missed = [&](const EdgeWeights& shares) {
+        f64 most = 0.0;
+        for (u32 c = 0; c < 3; ++c) {
+          const auto light = [&](u32 pixel) { return static_cast<f64>(off.light[pixel * 3 + c]); };
+          f64 want = light(p) * (1.0 - static_cast<f64>(shares.sum()));
+          if (shares.above > 0.0f) want += static_cast<f64>(shares.above) * light(p - k_width);
+          if (shares.below > 0.0f) want += static_cast<f64>(shares.below) * light(p + k_width);
+          if (shares.left > 0.0f) want += static_cast<f64>(shares.left) * light(p - 1);
+          if (shares.right > 0.0f) want += static_cast<f64>(shares.right) * light(p + 1);
+          const f64 error = std::fabs(static_cast<f64>(on.light[p * 3 + c]) - want);
+          // Two stores to a half, the unfiltered picture's and this one's: each rounds by one part
+          // in 2,048, or cuts by up to one in 1,024 and then both the same way. The floor is the
+          // areas' and the smallest values' rounding.
+          if (error > want / 1024.0 + 1e-5) most = std::max(most, error);
         }
-      }
-      const bool sure = !verdicts[p].in_doubt;
+        return most;
+      };
+      // A tied pixel is held to one of its three answers, any one, for all its channels.
+      f64 miss = missed(w);
+      for (u32 k = 0; k < 3 && verdicts[p].tied && miss > 0.0; ++k)
+        miss = std::min(miss, missed(verdicts[p].ties[k]));
+      const bool within = !(miss > 0.0);
+      worst = std::max(worst, miss);
+      const bool sure = !verdicts[p].hanging;
       settled += w.sum() > 0.0f && sure ? 1u : 0u;
       horizon += against && sure ? 1u : 0u;
       wrong += within ? 0u : 1u;
@@ -505,7 +577,7 @@ TEST_CASE("edge filter: the shader's mix is the CPU's, in the linear radiance") 
     MESSAGE("white " << white << ": mixed and settled " << settled << " of " << verdicts.size()
                      << " pixels, " << horizon << " of them against the sky; off the CPU's mix "
                      << wrong << ", " << wrong_settled << " of them settled, worst by " << worst
-                     << "; " << doubts(verdicts) << " in doubt");
+                     << "; " << doubts(verdicts));
     REQUIRE(settled > 0);
     REQUIRE(horizon > 0);
     CHECK(wrong_settled == 0);
@@ -557,7 +629,7 @@ TEST_CASE("edge filter: a tap over white is mixed as white") {
   i32 worst = 0;
   for (u32 p = 0; p < verdicts.size(); ++p) {
     const EdgeWeights& w = verdicts[p].weights;
-    if (!(w.sum() > 0.0f) || verdicts[p].in_doubt) continue;
+    if (!(w.sum() > 0.0f) || verdicts[p].hanging || verdicts[p].tied) continue;
     for (u32 c = 0; c < 3; ++c) {
       const auto mix = [&](f64 most) {
         const auto tap = [&](u32 pixel) {
