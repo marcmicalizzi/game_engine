@@ -1851,6 +1851,8 @@ material gives off are its own. Why it is shaped so, and what is not measured:
 - **Who reads it.** `tinted_material_of` (material.slang), in place of `material_of` wherever a
   surface's colour is shaded: the resolve, traced hits, the bounce, water's ray, panes and the
   reference. It is `material_of` unless the scene lists a tint (`gfx::k_spec_scene_tint`).
+  A pane's own tint on a passing ray carries the instance's tint and not the mesh's vertex
+  colour, until R244's next stage.
   [A far tile](#the-far-forest) has a part a colour, whose material is the product.
 - **The limits.** **An instance with a hand-off (the sward's patches) takes no tint: a scene that
   gives it one is refused by name.** Scatters, props, placement records and a generator's placements
