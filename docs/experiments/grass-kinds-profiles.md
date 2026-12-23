@@ -42,18 +42,18 @@ mat-grass and bent among them), `determinism_tests.cpp`'s, the lawn recipes' tri
 
 "FEIS" is the US Forest Service's Fire Effects Information System and "Kew" is GrassBase, both as
 G235 read them and as [its page](grass-kinds.md#the-other-kinds) cites them; the rest were read on
-2026-12-22 and are [listed](#the-sources). A flora's range is the species', over its whole country, and
+2026-12-22, Hitchcock on 2026-12-23, and are [listed](#the-sources). A flora's range is the species', over its whole country, and
 not a stand's. A figure in brackets is the flora's outlier and is not chosen.
 
 | Profile | Leaf length: read | Chosen | Leaf width: read | Chosen |
 |---|---|---|---|---|
-| `false_oatgrass` | 10–40 cm (NZPCN; Kew); 15–30, to 50 (Flora of New Zealand V); 5–32 (Go Botany) | 10–40 cm | 4–10 mm (NZPCN; Kew); 2–12; 1–10; 4–8 (Gleason and Cronquist) | 4–10 mm |
+| `false_oatgrass` | 10–40 cm (NZPCN; Kew); 5–32 (Go Botany) | 10–40 cm | 4–10 mm (NZPCN; Kew); flat, 5–10 (Hitchcock 1951); 1–10; 4–8 (Gleason and Cronquist) | 4–10 mm |
 | `timothy` | the row it had ([grass sward](grass-sward.md#sources-and-chosen-bounds)) | 4–20 cm | the row it had | 3–9 mm |
 | `big_bluestem` | 5–50 cm (Flora of North America, FNA; Go Botany) | 5–50 cm | (2)5–10 mm (FNA); 2–10 (Go Botany) | 2–10 mm |
 | `little_bluestem` | 9–45 cm (Go Botany); 20–36 (FEIS); to 25 (Minnesota Wildflowers) | 9–45 cm | 1.5–9 mm (Go Botany); about 6 (Minnesota Wildflowers) | 1.5–9 mm |
 | `indiangrass` | 5–60 cm (South Dakota State); 10–70 (FNA) | 5–60 cm | **3–12 mm** (South Dakota State), to 12 (Minnesota Wildflowers); **1–4** (FNA; Go Botany) | 3–12 mm |
 | `switchgrass` | 10–60 cm (Go Botany); 20–50 (FEIS); 18–51 (Minnesota Wildflowers) | 10–60 cm | 2–15 mm (Go Botany); to 15 (FEIS); 6–13 (Minnesota Wildflowers) | 2–15 mm |
-| `marram` | 20–60 cm (Kew); 35–60 (Flora of New Zealand V); green leaves 44.4 ± 8.1 cm in summer and 51.5 ± 8.9 in winter (Kosmalla and others 2025) | 20–60 cm | 2–6 mm laid flat (Kew); **rolled, 1.69 ± 0.22 mm across in summer and 1.57 ± 0.20 in winter** (Kosmalla and others); about 1.5 mm in diameter (Flora of New Zealand V) | 1.4–1.9 mm |
+| `marram` | 20–60 cm (Kew); green leaves 44.4 ± 8.1 cm in summer and 51.5 ± 8.9 in winter (Kosmalla and others 2025) | 20–60 cm | 2–6 mm laid flat (Kew); **rolled, 1.69 ± 0.22 mm across in summer and 1.57 ± 0.20 in winter** (Kosmalla and others) | 1.4–1.9 mm |
 | `bluebunch_wheatgrass` | means of 17.0, 12.5 and 12.6 cm in three gardens (St. Clair and others 2013) | 12.5–17 cm | 2–4 mm (Gleason and Cronquist); garden means 3.9–5.8 mm (St. Clair and others); 1.6 (Utah State) | 2–4 mm |
 | `idaho_fescue` | (5)8–25(35) cm (Aiken and others) | 8–25 cm | 0.35–0.6 mm folded, as it usually is; 1–3 mm where it lies flat (Aiken and others) | 0.35–0.6 mm |
 | `reed_canarygrass` | 10–30 cm (Go Botany); to 30 (Utah State) | 10–30 cm | 5–20 mm (Go Botany); 5–25 (FEIS); 13–25 (Utah State) | 5–20 mm |
@@ -221,6 +221,8 @@ species beside its neighbours, and which floor do the three keep.
   hand under a non-commercial licence and the paper itself was a PDF not opened. No count is taken.
 - **The spacing of bluebunch and Idaho fescue plants, a measured count of leaves a shoot
   for any of the eleven, and marram's months of flower.** The recipes' choices say so.
+- **False oat-grass's leaf length in a source whose terms permit reuse.** None was found. Its 10–40 cm is
+  a fact cited from copyrighted texts (NZPCN, Kew).
 
 ## The sources
 
@@ -231,8 +233,8 @@ No number here comes from code or from a data file.
 | Source | Read | Licence stated |
 |---|---|---|
 | Go Botany, Native Plant Trust, gobotany.nativeplanttrust.org: *Arrhenatherum elatius*, *Andropogon gerardii*, *Schizachyrium scoparium*, *Sorghastrum nutans*, *Panicum virgatum*, *Phalaris arundinacea*, *Carex pensylvanica*, *Eriophorum vaginatum* | the species pages | all rights reserved |
-| Flora of New Zealand V, *Arrhenatherum elatius* and *Ammophila arenaria*, floraseries.landcareresearch.co.nz | the treatments | copyright, terms of use not read |
-| New Zealand Plant Conservation Network, *Arrhenatherum elatius* subsp. *elatius*, nzpcn.org.nz | the species page | copyright, terms of use not read |
+| Hitchcock, revised by Chase, 1951, *Manual of the Grasses of the United States*, 2nd ed., USDA Misc. Publ. 200, archive.org/details/manualofgrasseso200hitc_0: *Arrhenatherum elatius*, p. 305 | the entry, on 2026-12-23 | a US government publication; the item's rights line says its contributor, the National Agricultural Library, believes it is not in copyright |
+| New Zealand Plant Conservation Network, *Arrhenatherum elatius* subsp. *elatius*, nzpcn.org.nz | the species page | copyright, terms of use not read: a fact cited from a copyrighted text |
 | Gleason and Cronquist 1991, *Manual of Vascular Plants of Northeastern United States and Adjacent Canada*, through the New York Botanical Garden's World Flora pages: *Arrhenatherum elatius*, *Pseudoroegneria spicata* | the treatments | none stated on the page |
 | Aiken, Dallwitz, McJannet and Consaul, 1996 onwards, *Festuca of North America*, delta-intkey.com: *F. idahoensis* | the description | none stated; asks to be cited, and advises against comparing species from its descriptions, which is not done here |
 | St. Clair and others 2013, *Evolutionary Applications* 6:933–948 | the text and tables | the Creative Commons Attribution 2.5 deed, "which does not permit commercial exploitation" in the article's own words, though that deed does. Only the means cited here were taken: bluebunch wheatgrass's leaf length rests on them alone |
