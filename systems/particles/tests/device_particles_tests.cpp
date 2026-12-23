@@ -75,7 +75,20 @@ struct Rig {
       const bool same =
           std::memcmp(&states[slot], &field.states()[slot], sizeof(ParticleState)) == 0 &&
           std::memcmp(&births[slot], &field.births()[slot], sizeof(ParticleBirth)) == 0;
-      if (!same) ++differ;
+      if (same) continue;
+      if (differ++ == 0) {
+        // The first slot's state, word by word in ParticleState's order; if these agree it is the
+        // birth that differs.
+        u32 card_words[8] = {};
+        u32 host_words[8] = {};
+        static_assert(sizeof card_words == sizeof(ParticleState));
+        std::memcpy(card_words, &states[slot], sizeof card_words);
+        std::memcpy(host_words, &field.states()[slot], sizeof host_words);
+        for (u32 w = 0; w < 8; ++w) {
+          MESSAGE("slot " << slot << " word " << w << ": card " << card_words[w] << ", host "
+                          << host_words[w]);
+        }
+      }
     }
     CHECK(differ == 0);
     CHECK(flying > 0);
@@ -84,6 +97,8 @@ struct Rig {
 
 }  // namespace
 
+// Red on a card, this case stays red and is reported with what it prints. It is never given a
+// tolerance, nor made to depend on the card (the page, "On the card", has how to read it).
 TEST_CASE("particles: the pool on the card is the reference's to the byte") {
   gfx::Device device;
   if (!open_device(device)) return;

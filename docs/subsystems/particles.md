@@ -13,7 +13,7 @@
 | the setting on, the last emitter gone and its last particle dead | the system over the tables emitters stood in, now empty, once a tick; the pool is not walked | the pool |
 | emitters, the setting off (the default) | the same system stepping over the emitters' tables without reading a row | no pool; the components are the entities' own |
 
-`particles_tests.cpp` counts a tick's allocations in both worlds against the same world without the system, and finds no pool in either. The first tick that has an emitter with the setting on makes the pool, which is then kept, because a footfall's puff is an emitter that comes and goes; turning the setting off gives it back. Particles outlive their emitter, so the pool is stepped until the last of them dies and then stands. An emitter that stays but throws nothing, one whose burst is long over, keeps it walked every tick: remove the component when it is done.
+`particles_tests.cpp` counts a tick's allocations with the setting off over a hundred emitters, and with it on after a hundred have been taken away before they threw, each against the same world without the system, and finds no pool in either. That flecs leaves the system out where there was never an emitter is read from its source, not held by a case. The first tick that has an emitter with the setting on makes the pool, which is then kept, because a footfall's puff is an emitter that comes and goes; turning the setting off gives it back. Particles outlive their emitter, so the pool is stepped until the last of them dies and then stands. An emitter that stays but throws nothing, one whose burst is long over, keeps it walked every tick: remove the component when it is done.
 
 ## The emitter
 
@@ -63,7 +63,7 @@ where u is the wind and the emitter's updraft, and g is gravity less the air's b
 
 `shaders/particle_step.slang` is `kernel.cpp` line for line. It uses only the operations a device must round correctly (add, subtract and multiply, and a reciprocal and a root built from them, as [the water's step](water_live.md) does), compiled so that none is fused or reordered, and drops speeds under 2⁻⁴⁰ m/s so that no value nears the floats a card may flush. The device case asks for the reference's bytes and not for a tolerance.
 
-**That is asked of each card and promised for none.** Those rules fix the operations and their order; the direction a device rounds in is its own ([exact arithmetic in shaders](../experiments/exact-arithmetic-in-shaders.md)), and the water's step, built the same way, has given other bytes on a second card for a reason not yet found ([where the two cards part](water_live.md)). So a card on which the byte case is red while the module's own case is green, the one with no device that reads the SPIR-V for a fused or an undecorated operation, says something about the card first: compare the two states by how far apart they are before changing the step. Nothing rests on two cards agreeing, because the ledger counts lives on the host and no gameplay reads a particle.
+**That is asked of each card and promised for none.** Those rules fix the operations and their order; the direction a device rounds in is its own ([exact arithmetic in shaders](../experiments/exact-arithmetic-in-shaders.md)), and the water's step, built the same way, has given other bytes on a second card for a reason not yet found ([where the two cards part](water_live.md)). So a card on which the byte case is red while the module's own case is green, the one with no device that reads the SPIR-V for a fused or an undecorated operation, says something about the card first: compare the two states by how far apart they are before changing the step (the case prints the first slot that differs). The case is given no tolerance and is not left out for a card: it stays red, and is reported, until the operation that differs is named. What a declaration could still close is the rounding's direction (`RoundingModeRTE`), which needs the device to offer it and which no shader here declares. Nothing rests on two cards agreeing, because the ledger counts lives on the host and no gameplay reads a particle.
 
 No host records it. Where it will go is the renderer's [frame steps](renderer.md#frame-steps), which exist for a simulation that owes ticks and may record a frame more than once.
 
@@ -112,7 +112,7 @@ Every tier's emitters throw, and the pool bounds them. An emitter whose record i
 | Tunables | `particles.enabled` (off), `particles.capacity`, `particles.substeps` | written |
 | LOD policy | above | decided |
 | Determinism | `particles::k_determinism` = `derived` | a case holds the replay |
-| Zero cost when unused | above | a case holds each world |
+| Zero cost when unused | above | cases hold it, but for what is said there to be read |
 | Tests and size table | `tests/`, `tests/size_table.cpp` | written |
 | Bench | `bench/particles_bench.cpp` | written, not run |
 | Removal proof | `ENGINE_WITH_PARTICLES`, off in the minimal build and with the ECS | to be shown by the first build |

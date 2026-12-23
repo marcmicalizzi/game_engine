@@ -24,7 +24,7 @@ So a decorated module fixes **the operations and their order**. That the bits th
 | Road | What it does at the pinned Slang, 2026.17.1 | Where it is used |
 |---|---|---|
 | The keyword `precise` | Nothing: direct SPIR-V emission writes no decoration for it ([issue 12198](https://github.com/shader-slang/slang/issues/12198)). spirv-opt may then rearrange the expression before a driver sees it | still written in the places the table below names |
-| `-fp-mode precise` | Decorates every add, subtract, multiply and divide of a module, about 12 bytes each; a `dot` stays bare. Documented as disabling optimizations that could change a result, and counted here ([W175](water-step-on-the-card.md)) | [water_live](../subsystems/water_live.md), which is exact throughout |
+| `-fp-mode precise` | Decorates every add, subtract, multiply and divide of a module, about 12 bytes each; a `dot` stays bare. Documented as disabling optimizations that could change a result, and counted here ([W175](water-step-on-the-card.md)) | [water_live](../subsystems/water_live.md) and [particles](../subsystems/particles.md), which are exact throughout |
 | `exact.slang` | One decorated operation a call, through Slang's inline SPIR-V | the computations below that say so |
 
 The keyword is honoured from a later release on, for values inside one function ([pull request 12208](https://github.com/shader-slang/slang/pull/12208), merged 2026-09-23); calls, struct members and dots are [still open](https://github.com/shader-slang/slang/issues/13324). On such a release `exact.slang` may be unnecessary, and every `precise` left in the tree starts to forbid what it only asked for.
@@ -45,6 +45,7 @@ Inline SPIR-V is what Slang calls an internal compiler feature, open to change b
 | `light_cap_weight` (`visibility_resolve.slang`) | itself, in the walk that ranks and the walk that fills | the keyword, and its dots would stay bare under a release that honours it; a light on the cut may change sides and is still added once |
 | `terrain_uv_offset` (`scene.slang`) | `gfx::terrain_uv_offset` | the keyword; its terms are whole millimetres, so its sum is exact within 16.7 km |
 | `water_step.slang`, `water_fall.slang` | the same bytes on every device, which is not shown yet | `-fp-mode precise` |
+| `particle_step.slang` | `particles::step_particle` on the CPU (`systems/particles/src/kernel.cpp`) | `-fp-mode precise`; `kernel_tests.cpp` reads the module, `device_particles_tests.cpp` compares the bytes, not yet on any card |
 
 ## What the test reads
 
