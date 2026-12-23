@@ -28,8 +28,10 @@
 #include <domain/gfx/rhi.h>
 
 #include <cmath>
+#include <initializer_list>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace engine::gfx {
 
@@ -285,8 +287,9 @@ inline constexpr f32 k_bt709_to_bt2020[3][3] = {{0.6274038959f, 0.3292830384f, 0
 // inverse from here and does the same arithmetic in float. `tests/display_reference.h` mirrors it
 // by another route (through XYZ), in double.
 
-// What the scene's white is (`renderer.display.white`): none (the switch off), the sky's light on
-// an up-facing white card at the eye, or a declared CIE illuminant.
+// What the scene's white is (a run's `renderer.display.white`, a scene's `Sky.white`, whose
+// numbers are these): none (the switch off), the sky's light on an up-facing white card at the
+// eye, or a declared CIE illuminant.
 enum class DisplayWhite : u8 { Off = 0, Sky, D50, D55, D65, A };
 
 inline const char* display_white_name(DisplayWhite white) noexcept {
@@ -299,6 +302,18 @@ inline const char* display_white_name(DisplayWhite white) noexcept {
     case DisplayWhite::A: return "a";
   }
   return "off";
+}
+
+// The white a name says (`display_white_name`'s words, exactly), into `out`; false, and `out`
+// untouched, for any other text. What a host judges a game's request with (R400).
+inline bool parse_display_white(std::string_view text, DisplayWhite& out) noexcept {
+  for (const DisplayWhite white : {DisplayWhite::Off, DisplayWhite::Sky, DisplayWhite::D50,
+                                   DisplayWhite::D55, DisplayWhite::D65, DisplayWhite::A}) {
+    if (text != display_white_name(white)) continue;
+    out = white;
+    return true;
+  }
+  return false;
 }
 
 // A 3x3 in double, rows.

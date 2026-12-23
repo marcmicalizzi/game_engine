@@ -1622,6 +1622,23 @@ struct SkyGlow @version(1) {
   color: vec3? = null
 }
 
+/// **The white a scene is balanced to** (`Sky.white`; R400; docs/subsystems/renderer.md, "White
+/// balance"; docs/experiments/chromatic-adaptation-grounding.md): the light a white card in the
+/// scene is taken to be lit by, which the picture then draws as the display's own white, as a
+/// camera's white balance does. A colour and not a brightness: the exposure is `exposure`'s.
+enum SkyWhite : u8 {
+  /// No balance: the scene draws exactly what it draws without the field.
+  None = 0
+  /// The sky's own light on a white card facing up at the eye, every frame, so it follows the hour.
+  Sky = 1
+  /// A CIE illuminant: the daylights D50 and D55, D65 (the display's own white, so nothing moves),
+  /// and A, an incandescent lamp.
+  D50 = 2
+  D55 = 3
+  D65 = 4
+  A = 5
+}
+
 /// A scene's sky (docs/subsystems/sky.md, ADR-0048): a physical atmosphere lit by a sun and a moon
 /// that a sky provider places on the world's calendar at the scene's latitude, from the one clock the
 /// ground's wind reads (game time since the world's epoch, which is midnight), with stars over it.
@@ -1636,7 +1653,7 @@ struct SkyGlow @version(1) {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(5) @additive(4, 5) {
+struct Sky @version(6) @additive(4, 5, 6) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1699,6 +1716,14 @@ struct Sky @version(5) @additive(4, 5) {
   /// **A lit region's glow** (W350; `SkyGlow`): the night sky over a city. Null, the default: no
   /// glow, and the sky's tables are the bytes they were.
   glow: SkyGlow? @since(5)
+  /// **The white the scene is balanced to** (R400; `SkyWhite`). None, the default: no balance, and
+  /// the scene draws what it drew. A run that names one (`renderer.display.white`, `off` included)
+  /// wins over it; a scene that names one lets a game move it in play (a game that starts neutral
+  /// names D65), which costs the frame passes' linear image.
+  white: SkyWhite = None @since(6)
+  /// How far the balance goes, the degree of adaptation, [0, 1]: 1 takes the white wholly out, as a
+  /// camera does; 0 not at all. Read only with a `white`; refused with a sentence out of its range.
+  white_degree: f32 = 1 @since(6)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising

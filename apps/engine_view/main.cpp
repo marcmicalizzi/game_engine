@@ -985,6 +985,7 @@ void note_game_graphics(const gfx::Device& device, const renderer::ResolvedSetti
   s.width = width;
   s.height = height;
   s.ray_tracing = resolved.rt_chain ? 1u : 0u;
+  view::GameRunner::say_white(resolved, s);  // R400
   const gfx::DeviceFeatures& f = device.features();
   const bool rays = f.ray_query && f.acceleration_structure;
   const auto reason = [&](const char* text) {
@@ -1118,6 +1119,7 @@ const renderer::OverlayDrawData* game_hud_overlay(renderer::SceneRenderer& rende
   g_game->set_graphics_size(renderer.width(), renderer.height());
   g_game->set_graphics_display(gfx::display_encoding_name(renderer.display()),
                                renderer.display() != gfx::DisplayEncoding::Sdr);
+  g_game->hand_white(renderer);  // as the last tick left it, for the frame about to be submitted
   if (g_hud == nullptr || !g_hud->valid()) return nullptr;
   static bool said = false;
   std::string error;

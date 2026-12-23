@@ -2881,6 +2881,12 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
               "time_of_day_h, so drop the ground time (or the sky's civil fields)";
       return false;
     }
+    // Its white (R400; renderer.md, "White balance") is the renderer's and no provider's: the
+    // degree's range is held here. Written so that a NaN is refused too.
+    if (!(file.sky->white_degree >= 0.0f && file.sky->white_degree <= 1.0f)) {
+      error = path + ": sky.white_degree must be within [0, 1]";
+      return false;
+    }
     out.sky = *file.sky;
     // The scene's wind (gfx.md, "The wind a scene names"; W136), checked here so a wind nobody can
     // draw refuses the file.

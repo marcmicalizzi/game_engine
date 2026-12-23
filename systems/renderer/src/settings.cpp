@@ -809,18 +809,26 @@ tunables::Bool reconstruction_inputs{
     "over time reads, with nothing reading it yet (false: none of it exists and the frame is "
     "unchanged to the byte) (ADR-0064; renderer.md, Sampling over time: the inputs; read at load)"};
 // **White balance** (R391; white_balance_pass.h; renderer.md, "White balance";
-// docs/experiments/chromatic-adaptation-grounding.md). Indexed by `gfx::DisplayWhite`.
-constexpr const char* k_display_white_choices[] = {"off", "sky", "d50", "d55", "d65", "a"};
-tunables::Enum<gfx::DisplayWhite> display_white{
-    "renderer.display.white", gfx::DisplayWhite::Off, k_display_white_choices,
+// docs/experiments/chromatic-adaptation-grounding.md). What a run may say: `gfx::DisplayWhite`'s
+// six in their order, then `scene`, the default, which leaves the white to the scene file (R400).
+// A choice of its own, so that `off` is a run's word against a scene that names a white.
+enum class RunWhite : u8 { Off = 0, Sky, D50, D55, D65, A, Scene };
+static_assert(static_cast<u8>(RunWhite::Off) == static_cast<u8>(gfx::DisplayWhite::Off) &&
+                  static_cast<u8>(RunWhite::A) == static_cast<u8>(gfx::DisplayWhite::A),
+              "a run's white is gfx::DisplayWhite's, by number");
+constexpr const char* k_display_white_choices[] = {"off", "sky", "d50", "d55", "d65", "a", "scene"};
+tunables::Enum<RunWhite> display_white{
+    "renderer.display.white", RunWhite::Scene, k_display_white_choices,
     "White balance: take the scene's white to the display's D65 by linear Bradford before the "
-    "display's curve. off, nothing (no pass, the frame to the byte); sky, the sky's light on an "
-    "up-facing white card at the eye, every frame; d50, d55, d65, a, that CIE illuminant "
+    "display's curve. scene, the white the scene file names, and nothing where it names none (no "
+    "pass, the frame to the byte); off, nothing, whatever the scene names; sky, the sky's light on "
+    "an up-facing white card at the eye, every frame; d50, d55, d65, a, that CIE illuminant "
     "(renderer.md, White balance; read at load)"};
 tunables::Float display_white_degree{
     "renderer.display.white_degree", 1.0, 0.0, 1.0,
-    "The white balance's degree of adaptation D: 1 discounts the white completely, as a camera's "
-    "white balance does; 0 not at all (read at load)"};
+    "The degree of adaptation D of the white renderer.display.white names: 1 discounts the white "
+    "completely, as a camera's white balance does; 0 not at all. Not read under scene, whose white "
+    "brings its own degree (read at load)"};
 // The engine's own accumulation (accumulation_pass.h; renderer.md, "Sampling over time: the
 // accumulation"; R158). Indexed by `Accumulation`.
 constexpr const char* k_accumulation_choices[] = {"off", "on", "mean"};
@@ -1213,6 +1221,39 @@ void authored_rules(const RenderSettings& settings, u32 height, f32 fov_y,
           : 0.0f;
 }
 
+namespace {
+
+// **Whose white the frame is balanced to** (R391, R400; renderer.md, "White balance"): the run's
+// where it names one, `off` included, with the run's degree; otherwise the scene's with the
+// scene's; otherwise none. The degree always comes from whoever named the white, so a run's white
+// is never drawn at a scene's degree nor the other way round.
+void resolve_white(RasterMode raster, const SceneData* data, ResolvedSettings& out) {
+  static_assert(static_cast<u8>(scene::SkyWhite::None) == static_cast<u8>(gfx::DisplayWhite::Off) &&
+                    static_cast<u8>(scene::SkyWhite::Sky) ==
+                        static_cast<u8>(gfx::DisplayWhite::Sky) &&
+                    static_cast<u8>(scene::SkyWhite::D50) ==
+                        static_cast<u8>(gfx::DisplayWhite::D50) &&
+                    static_cast<u8>(scene::SkyWhite::D55) ==
+                        static_cast<u8>(gfx::DisplayWhite::D55) &&
+                    static_cast<u8>(scene::SkyWhite::D65) ==
+                        static_cast<u8>(gfx::DisplayWhite::D65) &&
+                    static_cast<u8>(scene::SkyWhite::A) == static_cast<u8>(gfx::DisplayWhite::A),
+                "a scene's white is gfx::DisplayWhite's, by number");
+  out.white_degree = static_cast<f32>(display_white_degree.get());
+  if (raster == RasterMode::Direct) return;  // no frame passes to carry it
+  if (const RunWhite run = display_white.get(); run != RunWhite::Scene) {
+    out.white = static_cast<gfx::DisplayWhite>(run);
+    return;
+  }
+  if (data == nullptr || !data->sky.has_value() || data->sky->white == scene::SkyWhite::None)
+    return;
+  out.white = static_cast<gfx::DisplayWhite>(data->sky->white);
+  out.white_degree = data->sky->white_degree;
+  out.white_by_scene = true;
+}
+
+}  // namespace
+
 void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures& features,
                       const SceneData* scene, ResolvedSettings& out, const PairAccount* account) {
   out = ResolvedSettings{};
@@ -1378,9 +1419,8 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   // (`s`, the settings being resolved: `out.settings` is still the caller's until the end.)
   out.accumulation =
       s.raster != RasterMode::Direct ? reconstruction_accumulation.get() : Accumulation::Off;
-  // The white balance (R391): a frame pass, so not on the direct path either.
-  out.white = s.raster != RasterMode::Direct ? display_white.get() : gfx::DisplayWhite::Off;
-  out.white_degree = static_cast<f32>(display_white_degree.get());
+  // The white balance (R391, R400): a frame pass, so not on the direct path either.
+  resolve_white(s.raster, scene, out);
   // A provider named outright (R159): `engine` is the accumulation; any other turns it off and the
   // inputs on, and the renderer finds it in the registry at load.
   std::memset(out.reconstruction_provider, 0, sizeof(out.reconstruction_provider));

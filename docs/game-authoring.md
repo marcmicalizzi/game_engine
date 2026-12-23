@@ -263,7 +263,13 @@ to run on an older host checks `ENGINE_HOTLOAD_HAS(api, hud_element)` (the helpe
   raster path, shadows, present mode, display, resolution and tier, with the reasons a setting is
   not what was asked (a device with no ray queries draws cascaded shadow maps), so a game can say
   so on its options screen; `request_graphics` records a change for the next session and refuses
-  one the machine cannot make. Nothing is applied to a running session.
+  one the machine cannot make. Nothing is applied to a running session but the white.
+- **The scene's white** (ABI 14, 2026-12-22;
+  [apps.md, "The scene's white, moved by a game"](subsystems/apps.md#the-scenes-white-moved-by-a-game)):
+  where the scene file names a `white` in its `sky`, `request_graphics` with a `white` (`off`, `sky`,
+  `d50`, `d55`, `d65`, `a`) and a `white_degree` in [0, 1] balances the next frame to it, as a
+  camera's white balance does. Ask each tick with another degree to fade; name `D65` in the scene to
+  start neutral. `graphics_state` says `white_movable` 0 where a request would be refused.
 - **A saved run resumes where it was** (not an ABI change: the state file's version 2):
   `--game-state` keeps the walker's pose, its speed scales and the clock beside the module's state
   and props, and a live session from it starts there with the sky where it stood; a recording of

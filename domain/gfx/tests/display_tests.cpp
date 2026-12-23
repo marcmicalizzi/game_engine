@@ -456,6 +456,23 @@ TEST_CASE("display: the linear encoding, BT.2020 back to Rec. 709, and the ramp"
 // ---- White balance (R391; docs/experiments/chromatic-adaptation-grounding.md, "The switch: R391's
 // acceptance", point 1) ---------------------------------------------------------------------------
 
+TEST_CASE("display: a white is read back from its name, and nothing else is one") {
+  // R400: what a game's request is judged with.
+  for (const gfx::DisplayWhite white :
+       {gfx::DisplayWhite::Off, gfx::DisplayWhite::Sky, gfx::DisplayWhite::D50,
+        gfx::DisplayWhite::D55, gfx::DisplayWhite::D65, gfx::DisplayWhite::A}) {
+    gfx::DisplayWhite read =
+        white == gfx::DisplayWhite::Off ? gfx::DisplayWhite::A : gfx::DisplayWhite::Off;
+    CHECK(gfx::parse_display_white(gfx::display_white_name(white), read));
+    CHECK(read == white);
+  }
+  for (const char* text : {"", "scene", "D55", "d5", "d655"}) {
+    gfx::DisplayWhite read = gfx::DisplayWhite::D55;
+    CHECK_FALSE(gfx::parse_display_white(text, read));
+    CHECK(read == gfx::DisplayWhite::D55);
+  }
+}
+
 TEST_CASE(
     "display: linear Bradford reproduces ICC's D65 to D50, and the balance is the reference's") {
   // ICC Technical Note 02-2003: the Bradford D65-to-D50 matrix in XYZ from D65 = (95.04, 100,

@@ -1283,8 +1283,15 @@ class SceneRenderer {
   bool exposure_state(ExposureState& out);
   // **The white balance as the last submitted frame left it** (white_balance.h; R391): its matrix,
   // its source white and, for `sky`, the sky sums it read. Waits for the device. False when
-  // `renderer.display.white` is off in this renderer.
+  // neither the run nor the scene named a white at this renderer's load.
   bool white_balance_state(WhiteBalanceBlock& out);
+  // **The scene's white, moved in play** (R400; renderer.md, "White balance"): the frames submitted
+  // from now on are balanced to `white` at `degree` in [0, 1], `Off` included; between
+  // `begin_frame` and `submit_frame` it moves the frame begun. Makes nothing and waits for nothing,
+  // so a host may say it every frame. False, and nothing moved, where the scene
+  // named no white (nothing was made to balance with) or the run named one (`ResolvedSettings::
+  // white_by_scene`), and for a degree out of its range.
+  bool move_white(gfx::DisplayWhite white, f32 degree) noexcept;
   // The next frame has no frame before it (`FrameDesc::history_reset`, for a host that knows before
   // it has a frame to say it on). Nothing without `renderer.reconstruction.inputs`.
   void reset_history() noexcept;
@@ -1617,7 +1624,7 @@ class SceneRenderer {
   // The eye's adaptation (src/exposure_pass.h; R168): null unless `renderer.exposure.adapt` or the
   // scene's `Sky.exposure: Adapted`.
   class ExposurePass* exposure_ = nullptr;
-  // The white balance (src/white_balance_pass.h; R391): null unless `renderer.display.white`.
+  // The white balance (src/white_balance_pass.h; R391, R400): null unless a white was named.
   class WhiteBalancePass* white_balance_ = nullptr;
   // Which level of each texture the frames asked for (src/texture_feedback.h; R172): null unless
   // `renderer.textures.feedback` names a file.
