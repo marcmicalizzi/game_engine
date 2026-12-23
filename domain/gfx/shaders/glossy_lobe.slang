@@ -53,8 +53,8 @@ float glossy_masking(float n_dot_v, float n_dot_l, float alpha) {
 }
 
 // **The sample**: the direction of `u`'s point of the lobe in the surface's own frame (z its
-// shading normal), for a view `v` in it. `masking` is what it is worth (`glossy_masking`) and `v_dot_h` the
-// cosine its Fresnel term is taken at. `alpha` is the lobe's, narrowed by the spread.
+// shading normal), for a view `v` in it. `masking` is what it is worth (`glossy_masking`) and
+// `v_dot_h` the cosine its Fresnel term is taken at. `alpha` is the lobe's, narrowed by the spread.
 float3 glossy_sample(float3 v, float alpha, float2 u, out float masking, out float v_dot_h) {
   const float3 h = sample_ggx_vndf(v, alpha, u);
   v_dot_h = saturate(dot(v, h));

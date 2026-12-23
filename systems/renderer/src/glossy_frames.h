@@ -34,8 +34,8 @@ gfx::GlossyHistory glossy_history(const ResolvedSettings& resolved, const ViewSe
 
 // Writes the frame's blocks behind the first `used` bytes of the slot's resolve buffer, and each
 // view's word to its block. After the views' resolve blocks and after `MotionPass::prepare`.
-// Nothing where the load made no room, the switch is off, or the scene has no material that may reflect: the word is then
-// 0 and the shader draws the mirror's ray and the ambient past it.
+// Nothing where the load made no room, the switch is off, or the scene has no material that may
+// reflect: the word is then 0 and the shader draws the mirror's ray and the ambient past it.
 void write_glossy_frames(const gfx::BufferResource& resolves, u64 used, const ViewSet& views,
                          const ResolvedSettings& resolved, const MotionPass* motion,
                          const GpuScene& scene, u64 frame_index) noexcept;
