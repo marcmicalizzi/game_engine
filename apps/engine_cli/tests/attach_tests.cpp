@@ -228,7 +228,10 @@ TEST_CASE("cli --connect: session.info is the running host's, and the stdio form
   const std::string report = tmp.file("report.json");
   const Run kept = said({"--connect-from", from, "--compact", "--report", report, "session.info"});
   CHECK(kept.exit_code == 0);
-  CHECK(kept.out == write_json(asked.result, JsonWriteOptions{.pretty = false}) + "\n");
+  // One line, however the platform's text mode ends it.
+  CHECK(kept.result == asked.result);
+  REQUIRE(!kept.out.empty());
+  CHECK(kept.out.find('\n') == kept.out.size() - 1);
   JsonValue envelope;
   const std::string written = read_file(report);
   REQUIRE(parse_json(written, envelope).ok);
@@ -402,6 +405,11 @@ TEST_CASE("cli --connect: each mistake is refused by name before anything connec
   refused({"--connect", url, "engine.info", "--token", k_unknown}, "there is no --token");
   refused({"--connect", url, std::string("--token=") + k_unknown, "engine.info"},
           "there is no --token");
+  // An option it does not know is named without the value it was given.
+  refused({"--connect", url, std::string("--token-file=") + k_unknown, "engine.info"},
+          "unknown option '--token-file'");
+  refused({"--connect", url, std::string("-token=") + k_unknown, "engine.info"},
+          "unknown option '-token'");
   refused({"--connect", url, "--token-file", tmp.file("missing.json"), "engine.info"},
           "missing.json: the file cannot be read");
   refused({"--connect", url, "--token-file", tmp.path(), "engine.info"}, "--token-file");
@@ -415,6 +423,15 @@ TEST_CASE("cli --connect: each mistake is refused by name before anything connec
     refused({"--connect", url, "--token-file", bad, "engine.info"},
             "bad.json: the first line is not one");
   }
+
+  // A line past the bound is refused before it is parsed: this one is a token file but for its
+  // length. One of exactly 4096 bytes is read, and refused for what it holds.
+  write_file(bad, std::string(R"({"token":")") + k_unknown + "\"}" + std::string(5000, ' ') + "\n");
+  refused({"--connect", url, "--token-file", bad, "engine.info"},
+          "bad.json: the first line is longer than 4096 bytes");
+  write_file(bad, std::string(4096, 'x') + "\n");
+  refused({"--connect", url, "--token-file", bad, "engine.info"},
+          "bad.json: the first line is not one");
 
   // The announcement: one that is none, and one that gives what the line gives already.
   const std::string from = tmp.file("from.json");

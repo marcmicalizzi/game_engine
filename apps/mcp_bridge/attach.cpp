@@ -10,6 +10,8 @@ namespace engine::attach {
 
 namespace {
 
+constexpr usize k_line_max = 4096;
+
 // The file's first line. False with what went wrong with the reading, never with what was read.
 bool first_line(const std::string& file, std::string& line, const char*& why) {
   std::ifstream in(std::filesystem::path(
@@ -18,10 +20,18 @@ bool first_line(const std::string& file, std::string& line, const char*& why) {
     why = "the file cannot be read";
     return false;
   }
-  if (!std::getline(in, line)) {
-    why = in.bad() ? "the file cannot be read" : "the file is empty";
+  // A token or an announcement is a few hundred bytes. The bound is here so that a file named by
+  // mistake, with no line end in it, is not read whole into memory first.
+  char text[k_line_max + 1];
+  in.getline(text, sizeof(text));
+  if (in.fail()) {
+    why = in.bad()           ? "the file cannot be read"
+          : in.gcount() == 0 ? "the file is empty"
+                             : "the first line is longer than 4096 bytes";
     return false;
   }
+  // The count holds the line's end, except where the file ended first.
+  line.assign(text, static_cast<usize>(in.gcount()) - (in.eof() ? 0u : 1u));
   return true;
 }
 

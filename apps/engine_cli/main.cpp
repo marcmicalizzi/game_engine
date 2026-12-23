@@ -524,8 +524,8 @@ int main(int argc, char** argv) {
     } else if (a == "--token-file") {
       if (!value(token_file)) return 2;
     } else if (a == "--token" || a.starts_with("--token=")) {
-      // Named, wherever it stands, so that what follows it is never taken for an argument and
-      // printed back.
+      // Named, before the method or after it, so that what follows it is never taken for an
+      // argument and printed back.
       std::fputs(
           "engine-cli: there is no --token: a command line is readable by every process of its "
           "user. Save the token as {\"token\":\"...\"} and name the file with --token-file\n",
@@ -567,7 +567,10 @@ int main(int argc, char** argv) {
     } else if (a == "--compact") {
       compact = true;
     } else if (!a.empty() && a[0] == '-' && method.empty()) {
-      std::fprintf(stderr, "engine-cli: unknown option '%s'\n%s", argv[i], k_usage);
+      // Up to its '=': no option here takes a value that way, and what was meant for --token-file
+      // or a mistyped --token may be the token itself.
+      const std::string name(a.substr(0, a.find('=')));
+      std::fprintf(stderr, "engine-cli: unknown option '%s'\n%s", name.c_str(), k_usage);
       return 2;
     } else if (method.empty()) {
       method = std::string(a);
