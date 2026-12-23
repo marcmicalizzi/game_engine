@@ -246,7 +246,7 @@ A scene may say how wet the rain has left it and which of its materials take wat
 
 The ground weighs the damp smoothing by the saturation alone. A wall weighs it by its pores too, so a tight stone is barely smoothed and the rule runs into a sealed surface's without a step; from a porosity of 0.3 the two are the same numbers.
 
-**What is measured here and what is a choice.** Measured: that the ground's factor meets the mean of 23 wetted bricks and, less closely, four concrete pavers, and the porosity of each kind. Chosen, because no source read gives a figure: the same factor on sandstone, limestone, travertine, granite, wood and cotton, and the gloss of every wet surface, which is the ground's 0.7 and 0.05 taken as they stand. A scene that states a wetness takes those choices; none is on by default.
+**What is measured here and what is a choice.** Measured: that the ground's factor meets the mean of 23 wetted bricks and, less closely, four concrete pavers, and the porosity of each kind. Chosen, because no source read gives a figure: the same factor on sandstone, limestone, travertine, granite, wood and cotton, and the gloss of every wet surface, which is the ground's 0.7 and 0.05 taken as they stand. Chosen too are the two thresholds: the porosity of 0.3 from which pores weigh whole, which is the low end of a sand's, and the 0.85 of the pores full past which a film stands. Both are the ground's, and no source read gives either for a wall. A scene that states a wetness takes those choices; none is on by default.
 
 **Who reads it.** The resolve, the bounce's hits, a reflection's hits, what is seen through water, and the reference path tracer, each last of what the material gives and before the lighting. Through water, and from [an eye under it](water.md#an-eye-under-the-water), the surface keeps its darkening and loses its film (`wet_surface_under_water`): the water's own surface is the top, and is counted once. A film takes a wall under the roughness at which the resolve traces a mirror ray ([renderer](renderer.md), "Which pixels trace"), so the upload marks those materials as ones that may reflect.
 
@@ -254,13 +254,14 @@ The ground weighs the damp smoothing by the saturation alone. A wall weighs it b
 
 ### Above a waterline
 
-A body of still water may state `wall_wet_m`: how high a wall that stands in it is wet. The band is whole at the level and falls to dry at that height by the ground's fringe curve, on the materials `Mesh.wetting` names, and the larger of it and the rain's wetness is drawn. **There is no default**: like walls measured differ by as much as the height itself. The band reaches everything in the box round the body's outline, in x and z, so a wall behind the shore and lower than the band's top is wet too. A body with a tide or a live state is refused one, since its level moves and the band is laid once.
+A body of still water may state `wall_wet_m`: how high a wall that stands in it is wet. The band is whole at the level and falls to dry at that height by the ground's fringe curve, on the materials `Mesh.wetting` names, and the larger of it and the rain's wetness is drawn. **There is no default**: like walls measured differ by as much as the height itself. The shape of the fade is a choice, since no source read gives a wall's; so is the most a body may state, 10 m, a guard against a wrong unit and not a height any wall was measured at. The band reaches everything in the box round the body's outline, in x and z, so a wall behind the shore and lower than the band's top is wet too. A body with a tide or a live state is refused one, since its level moves and the band is laid once.
 
 ### What it does not do
 
 - **Nothing dries.** No source read says how long a wall looks wet after a shower, so the wetness is a constant.
 - **Nothing shelters.** `wet_surface_shelter` answers 1 everywhere; it is the one place a map of what stands overhead is to be asked.
 - **A mesh a streamed tile hands over, and a far forest's merged tile, stay dry**: their materials come after the words are laid.
+- **Under water a surface is as wet as the scene says**, not whole: with no rain and no band, a pier's drowned part draws dry. Where its body states a band, what is under the level is whole.
 - Water does not gather in hollows or run down a face, and no drop stands on a metal or a wax.
 - A film's top is the material's one specular lobe at F0 0.04, not water's 0.02, and the surface's normals are not smoothed under it. Its way in is the diffuse mean and not each light's angle. A metal is drawn dry.
 - A pane's own tint, foliage, water and a layered ground take no word.
