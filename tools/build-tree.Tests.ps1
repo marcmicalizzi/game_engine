@@ -25,6 +25,7 @@
 param([switch]$KeepTemp)
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/BuildTree.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/RunRecord.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/CompilerCache.psm1') -Force
@@ -35,7 +36,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 $isWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
@@ -188,8 +193,9 @@ exit 1
     foreach ($k in $Also.Keys) { $set[$k] = $Also[$k] }
     foreach ($k in $set.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $set[$k]) }
     try {
-      $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $devRoot 'tools/dev.ps1') $command -Preset $preset @More 2>&1 | Out-String
-      $code = $LASTEXITCODE
+      $r = Invoke-TestChild -Script (Join-Path $devRoot 'tools/dev.ps1') -Arguments (@($command, '-Preset', $preset) + $More) -HostPath $pwsh -HostArguments '-NonInteractive'
+      $out = $r.Out
+      $code = $r.Code
     } finally {
       foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
@@ -328,7 +334,7 @@ foreach ($i in 1..40) { Add-LedgerLine -Path $Path -Line ('{"who":' + $Who + ',"
   $shared = Join-Path $root 'shared.jsonl'
   $module = Join-Path $PSScriptRoot 'lib/RunRecord.psm1'
   $adders = @(1..3 | ForEach-Object {
-      Start-Process -FilePath $pwsh -PassThru -NoNewWindow -ArgumentList @('-NoProfile', '-NonInteractive', '-File', "`"$adder`"", '-Module', "`"$module`"", '-Path', "`"$shared`"", '-Who', "$_")
+      Start-TestChild -Script $adder -ArgumentList @('-Module', "`"$module`"", '-Path', "`"$shared`"", '-Who', "$_") -Log (Join-Path $root "adder$_.log") -HostPath $pwsh -HostArguments '-NonInteractive'
     })
   $adders | Wait-Process -Timeout 120
   Test-That 'three processes adding forty lines each at once: 120 whole lines, each once' {
