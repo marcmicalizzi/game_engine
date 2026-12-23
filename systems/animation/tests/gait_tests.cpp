@@ -268,6 +268,42 @@ TEST_CASE("gait: RiggedFigure's roles are read from its rest pose where its name
   CHECK(same.mapped == m.mapped);
 }
 
+TEST_CASE("gait: a generated cycle marks each foot's strike - on a rig made here") {
+  // Hips and two straight legs, named by the standard roles: nothing fetched is read.
+  SkeletonAsset asset;
+  asset.name = "legs";
+  anim::Skeleton& s = asset.skeleton;
+  s.resize(7);
+  const char* const names[] = {"Hips",          "LeftUpperLeg",  "LeftLowerLeg", "LeftFoot",
+                               "RightUpperLeg", "RightLowerLeg", "RightFoot"};
+  const i32 parents[] = {anim::k_no_joint, 0, 1, 2, 0, 4, 5};
+  const Vec3 places[] = {{0.0f, 0.9f, 0.0f},   {0.1f, 0.0f, 0.0f},  {0.0f, -0.43f, 0.0f},
+                         {0.0f, -0.43f, 0.0f}, {-0.1f, 0.0f, 0.0f}, {0.0f, -0.43f, 0.0f},
+                         {0.0f, -0.43f, 0.0f}};
+  for (u32 j = 0; j < 7u; ++j) {
+    s.names[j] = names[j];
+    s.parents[j] = parents[j];
+    s.local_bind[j].position = places[j];
+  }
+  asset.mapping = anim::map_joints(s);
+  const anim::JointMapping m = gait_mapping(s, asset.mapping);
+  for (const GaitBand band : {GaitBand::Walk, GaitBand::Run}) {
+    GaitParams params;
+    params.band = band;
+    ClipAsset out;
+    out.name = "cycle";
+    GaitCycle cycle;
+    std::string error;
+    REQUIRE_MESSAGE(generate_gait_clip(asset, m, params, out, cycle, error), error);
+    // The cycle runs from the right foot's strike to its next, and the left is half of it later.
+    REQUIRE(out.clip.marks.size() == 2u);
+    CHECK(out.clip.marks[0].joint == 6u);
+    CHECK(out.clip.marks[0].time == 0.0f);
+    CHECK(out.clip.marks[1].joint == 3u);
+    CHECK(out.clip.marks[1].time == 0.5f * cycle.cycle_s);
+  }
+}
+
 TEST_CASE("gait: RiggedFigure's walk follows the curves, the sides half a cycle apart") {
   Library library;
   if (!load_figure(library)) return;
