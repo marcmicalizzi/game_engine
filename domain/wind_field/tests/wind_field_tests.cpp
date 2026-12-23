@@ -95,6 +95,43 @@ TEST_CASE("wind_field: a block's cavity and displacement are Fackrell's and URoc
   CHECK(cavity_length(0.0, 1.0, 1.0) == 0.0);
 }
 
+// **The cavity's law is its source's** (W352; wind-among-obstacles.md, "The cavity's floor, read
+// again"): the zones' field alone, no step, behind a 20 m cube whose centreline lies on a row of
+// cell centres (so the plan's lateral factor is exactly 1), against URock's B3 computed here in
+// double from the cube's own numbers: −V(H) (1 − d / D_z)², D_z = D √(1 − y² / H²) (`at_height`),
+// D Fackrell's length. Three distances behind the face (the x faces at 2.5, 7.5 and 12.5 m) at two
+// heights (the rows at 1.25 and 13.75 m), each inside the ellipsoid. The form this replaces,
+// −V(H) (1 − d / D)(1 − y² / H²)², differs at every one of the six.
+TEST_CASE("wind_field: the cavity's zone is URock's B3 on a cube's centreline") {
+  // The leeward face at x 50 m, the middle at z 41.25 m, which is row 16's cell centres.
+  const Box cube{40.0, 41.25, 10.0, 10.0, 20.0};
+  BlockDesc desc = cube_desc(&cube);
+  desc.solve = false;
+  BlockField zones;
+  REQUIRE(build_block_field(desc, zones));
+  const f64 height = 20.0;
+  const f64 cavity = cavity_length(20.0, 20.0, height);
+  // V(H), the profile's wind at the roof over the reference wind.
+  const f64 roof = std::log(height / desc.z0_m) / std::log(desc.ref_m / desc.z0_m);
+  const u32 k = 16;
+  for (u32 j : {0u, 5u}) {
+    const f64 y = (static_cast<f64>(j) + 0.5) * desc.cell_y_m;
+    const f64 at_height = cavity * std::sqrt(1.0 - (y / height) * (y / height));
+    for (u32 i : {21u, 23u, 25u}) {
+      const f64 d = static_cast<f64>(i) * desc.cell_m - 50.0;
+      REQUIRE(d < at_height);  // inside the ellipsoid
+      const f64 share = 1.0 - d / at_height;
+      const f64 b3 = -roof * share * share;
+      const f64 was = -roof * (1.0 - d / cavity) * (1.0 - (y / height) * (y / height)) *
+                      (1.0 - (y / height) * (y / height));
+      const f64 u = zones.u[(static_cast<size_t>(k) * zones.ny + j) * (zones.nx + 1) + i];
+      MESSAGE("d ", d, " m, y ", y, " m: zones ", u, ", B3 ", b3, " (the form before W352 ", was,
+              ")");
+      CHECK(u == doctest::Approx(b3).epsilon(1.0e-12));
+    }
+  }
+}
+
 TEST_CASE("wind_field: a street canyon's regime is Oke's by its height to width") {
   CHECK(canyon_regime(4.0, 20.0) == CanyonRegime::isolated_roughness);  // H/W 0.2
   CHECK(canyon_regime(10.0, 20.0) == CanyonRegime::wake_interference);  // 0.5
@@ -150,9 +187,11 @@ TEST_CASE("wind_field: the maximum upwind slope is sheltered behind a ridge, exp
 
 // **The calibration set** (with the passage below): the vertical modulus 3 was chosen on this case
 // and the passage's, so it cannot judge the modulus. The bounds are the four LES runs' spread round
-// one measurement (1.612 H, a cube in a channel flow); the model's 1.491 H is Fackrell's prescribed
-// 1.452 H surviving the step (1.454 H before it), so the case is loose: it tests the formula and
-// that the step does not destroy it, not the solver's own answer.
+// one measurement (1.612 H, a cube in a channel flow); the model's 1.451 H is Fackrell's prescribed
+// 1.452 H surviving the step (1.365 H before it as this reads it, a straight line between cell
+// centres across a law that meets zero with no slope), so the case is loose: it tests the formula
+// and that the step does not destroy it, not the solver's own answer. With the cavity's form
+// before W352 (2026-12-23) the two were 1.491 and 1.454 H.
 TEST_CASE("wind_field: calibration: behind a cube the floor's wind reattaches in the LES spread") {
   const Box cube{40.0, 40.0, 10.0, 10.0, 20.0};
   BlockDesc desc = cube_desc(&cube);
@@ -426,8 +465,8 @@ TEST_CASE("wind_field: the solve's over-relaxation is fitted at 0 and taken as g
 // sector table is exact on the axes and unit everywhere, and a build turned off the grid, among
 // three boxes one of them yawed, encodes its floor and its 6 m layer to bytes whose hash is pinned:
 // taken on MSVC (x64, msvc-release and msvc-debug) and reproduced by Clang 18 (linux-clang-debug)
-// and GCC 13 (linux-gcc-release). A move of it is a change of the build's arithmetic, said in the
-// commit.
+// and GCC 13 (linux-gcc-release) until W352, whose value was taken on those two and is MSVC's to
+// reproduce (below). A move of it is a change of the build's arithmetic, said in the commit.
 TEST_CASE("wind_field: the sector table and an encoded build are the same bytes everywhere") {
   CHECK(sector_to(0).x == 1.0);
   CHECK(sector_to(0).z == 0.0);
@@ -492,8 +531,12 @@ TEST_CASE("wind_field: the sector table and an encoded build are the same bytes 
   CHECK(solid == 288u);
   // Moved by W293 (2026-12-06): the vertical line solve at its fitted ω leaves λ, and so every
   // face, at another point inside the tolerance, in 16 sweeps where the point relaxation took 48.
-  CHECK(hash == 0x1184aed29f243e56ull);
-  CHECK(faces == 0x14e55c59065ee8cdull);
+  // Moved by W352 (2026-12-23): the cavity's zone is URock's B3, so every face a cavity reaches
+  // and every face the step moves after it changed (0x1184aed29f243e56 and 0x14e55c59065ee8cd
+  // before). Taken on Clang 18 (linux-clang-debug) and GCC 13 (linux-gcc-release), which agree;
+  // MSVC has not run it and must reproduce it.
+  CHECK(hash == 0xd8b0ca239e709919ull);
+  CHECK(faces == 0x678578317825b862ull);
   desc.sector = k_sectors;  // a seventeenth sector is refused, never wrapped
   std::string error;
   CHECK_FALSE(build_block_field(desc, f, &error));

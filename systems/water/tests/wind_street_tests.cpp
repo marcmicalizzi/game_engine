@@ -123,16 +123,18 @@ TEST_CASE("wind places: the fixture's lee, street and open trees and its two poo
   CHECK(street > 0.5f * open);
 }
 
-// **The row's open promise** (W215): the lee pool's sea under the open pool's (G-T72: a sheltered
-// pool glassy while the open water chops; the fetch is the pool's diameter). The model gives the
-// lee pool 1.05 of the open wind, reversed: the pool lies in the lone block's cavity, whose floor
-// the reference draws at about the free wind's speed blowing back towards the block (URock's cavity
-// profile as read, `-(1 - d/D)(1 - z^2/H^2)^2` of the wind at the roof, over the free wind at 2 m;
-// wind_field.md, "Choices that are the engine's"). The grounding gives no number for a
-// cavity's floor wind, so neither the model's value nor the promise is judged here: the case is
-// committed failing (`may_fail`), its message printing both, and the cavity profile is not retuned
-// to pass it. What it waits for: a measured cavity floor (W214's next leg).
-TEST_CASE("wind places: the lee pool is calmer than the open pool" * doctest::may_fail()) {
+// **W215's promise, kept by W352** (2026-12-23): the lee pool's sea under the open pool's (G-T72:
+// a sheltered pool glassy while the open water chops; the fetch is the pool's diameter). The pool
+// lies in the lone block's cavity, whose floor blows back towards the block. With the cavity as
+// the reference first drew it, `-(1 - d/D)(1 - z^2/H^2)^2` of the wind at the roof (a misreading
+// of URock's B3), the pool read 1.05 of the open wind, reversed, and a sea of 13.2 mm over the
+// open pool's 12.6, so the case stood `may_fail`. With B3 as its source writes it,
+// `-(1 - d/D_z)^2` (wind_field.md, "Choices that are the engine's"), it reads 0.59 of the open
+// wind, still reversed, and a sea of 7.7 mm: the mark came off, nothing having been tuned to the
+// case. Taken on Clang 18 and GCC 13; MSVC has not run it. The grounding still gives no measured
+// number for a cavity's floor wind (W230), so what the case holds is the promise's direction, not
+// the model's value.
+TEST_CASE("wind places: the lee pool is calmer than the open pool") {
   const Fixture& f = fixture();
   REQUIRE(f.ok);
   const gfx::WindFieldView view = view_of(f);

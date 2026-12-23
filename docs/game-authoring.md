@@ -410,8 +410,10 @@ of a game module is needed:
 - **A lee** comes from the wind field (`sky.wind.field`, [wind_field](subsystems/wind_field.md#the-wind-at-a-place-as-it-is-read)),
   built from the instances' **declared collision boxes**; a large scene names the area it wants
   (`area_m`). Each body then takes one wind, its area's, for the whole surface. Right behind a block
-  the field's floor wind currently blows back at about the open wind (roadmap W230), so a pool
-  there is not yet calmer than one in the open.
+  the field's floor wind blows back towards the block, weaker than the open wind through the far
+  half of the block's cavity (roadmap W352; the test fixture's pool there takes 0.59 of the open
+  wind), so a pool there is calmer than one in the open, though not glassy; the floor's strength
+  is its model's and not yet held to a measurement (roadmap W230).
 - **Light air and the shortest ripples** (roadmap W338, stage 1): with the tunable
   `renderer.water.ripples` set (off by default; read when the scene is read), water under 0.6 m/s
   is glass, a breeze's sea comes in by 1.5 m/s, and a basin's millimetre ripples take surface

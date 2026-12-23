@@ -173,7 +173,8 @@ f64 log_profile(f64 y, f64 z0, f64 ref) noexcept {
 }
 
 // The zones' wind along x at (x, y, z) in the wind's frame, over the reference wind, and its gust
-// factor (wind-among-obstacles.md, "The fast models": URock's cavity, wake and displacement).
+// factor (wind-among-obstacles.md, "The fast models": URock's cavity, wake and displacement; the
+// cavity is its equation B3 since W352, the wake's law still the reference's).
 // `list` names the boxes to visit, ascending (a bin's, or every box): a box outside its bin's list
 // has no zone at the place, and the wake's product keeps the boxes' order, so the bits are those of
 // a visit of every box.
@@ -199,8 +200,13 @@ void zone_wind(const Vector<WindBox>& boxes, const u32* list, u32 count, f64 x, 
       if (dc > 0.0 && d < dc) {
         const f64 hc = b.height * std::sqrt(1.0 - (d / dc) * (d / dc));
         if (y < hc) {
+          // URock's B3 (W352; wind-among-obstacles.md, "The cavity's floor, read again"): the
+          // roof's wind reversed, times the square of 1 - d / D_z, D_z the cavity's length at this
+          // height. Inside the ellipsoid y < hc <= H, so q is positive and D_z is never zero, and
+          // y < hc is d < D_z but for the last bit, where the square keeps the value reversed.
           const f64 q = 1.0 - (y / b.height) * (y / b.height);
-          const f64 value = -u_h * (1.0 - d / dc) * q * q;
+          const f64 share = 1.0 - d / (dc * std::sqrt(q));
+          const f64 value = -u_h * share * share;
           cavity_u = cavity ? (value < cavity_u ? value : cavity_u) : value;
           cavity = true;
           turbulence = turbulence > k_cavity_turbulence ? turbulence : k_cavity_turbulence;
