@@ -199,8 +199,8 @@ path and not in a state gone wrong beforehand, and linking whole would avoid it 
 cause.
 
 **What the logs cannot show** is whether any refused link was a whole link or its image's first. That
-is the fact that would end the first cause. No build log of 2026-11-21 or 2026-12-01 is kept, so the
-images of those two nights stay unknown.
+is the fact that would end the first cause. For 2026-11-21 and 2026-12-01 no build log was found among
+the kept logs, so the images of those two nights are unknown.
 
 ## The images' creation times
 
@@ -254,7 +254,7 @@ folder in the ten trees is of one.
 - **The names of the refused images in independent trees do not**, though they were expected to. For
   2026-12-21 they are [found](#the-refused-images-by-the-build-logs-of-2026-12-21): different images,
   which ends a state of a few images and leaves both causes. For 2026-11-21 and 2026-12-01 they are
-  owed, and no build log of either night is kept.
+  owed: no build log of either night was found among the kept logs.
 - **Tests linked `/INCREMENTAL:NO` in a busy tree for some weeks.** The first cause predicts no
   refusal, the second as many as before.
 - **The `.exe`, `.ilk` and `.pdb` saved before a build that replaces such an object.** Put back after a
