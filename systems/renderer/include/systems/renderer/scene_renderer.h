@@ -2146,8 +2146,11 @@ class SceneRenderer {
   // The frame's lamps into `lighting`, and their pictures' records into the slot's buffer.
   u32 light_lamps(const FrameDesc& frame, FrameLighting& lighting, u8* resolve_bytes,
                   u32 views) noexcept;
-  // Whether the linear image is wanted: a frame pass is registered, or the UI layer exists.
-  bool linear_wanted() const noexcept { return frame_pass_count_ > 0 || ui_layer_.image.valid(); }
+  // Whether the linear image is wanted: a frame pass is registered, the UI layer exists, or the
+  // encode has a look (R472), whose curve is in the encode alone.
+  bool linear_wanted() const noexcept {
+    return frame_pass_count_ > 0 || ui_layer_.image.valid() || resolved_.look;
+  }
   bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one
   bool last_own_target_ = false;  // and it drew into `color_`, left at TransferSrc (T378)
   FoldListener fold_listener_ = nullptr;  // set_fold_listener (T378)

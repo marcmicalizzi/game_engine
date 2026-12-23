@@ -13,6 +13,7 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/look.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/pair_account.h>
 
@@ -544,6 +545,13 @@ struct ResolvedSettings {
   // buffer. Off on the direct path, which has neither, and wherever the picture is sampled over
   // time (`accumulation`, `reconstruction_provider`).
   bool edge_filter = false;
+  // **The look** (R472; renderer.md, "The look"): whether the frame is encoded through the look's
+  // curve in place of the per-channel shoulder, and its numbers. The scene's (`Sky::look`) under
+  // `renderer.display.look`'s default, and the defaults of `gfx::LookNumbers` where the run asks for
+  // one and the scene names none. Read at load. Off on the direct path, which has no linear image.
+  // The numbers are meaningless, and the defaults, while `look` is false.
+  bool look = false;
+  gfx::LookNumbers look_numbers;
   // **The engine's own accumulation** (`renderer.reconstruction.accumulation`, read at load; R158;
   // renderer.md, "Sampling over time: the accumulation"): off by default, and then nothing of it
   // exists. On or mean it turns the inputs on, and the frame is a reconstructed one

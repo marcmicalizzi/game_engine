@@ -26,6 +26,7 @@
 #include <systems/renderer/lamp_picture.h>
 #include <systems/renderer/light_reach.h>
 #include <systems/renderer/lighting.h>
+#include <systems/renderer/look.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/standing_water.h>
@@ -72,6 +73,7 @@
 #include <shaders/fold_args.spv.h>
 #include <shaders/frame_encode.spv.h>
 #include <shaders/frame_encode_edges.spv.h>
+#include <shaders/frame_encode_look.spv.h>
 #include <shaders/gi_update.spv.h>
 #include <shaders/gi_update_terrain.spv.h>
 #include <shaders/hiz_build.spv.h>
@@ -1353,6 +1355,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     shaders_.add_embedded("frame_encode_edges", shaders::k_frame_encode_edges_spirv,
                           shaders::k_frame_encode_edges_spirv_size);
   }
+  shaders_.add_embedded("frame_encode_look", shaders::k_frame_encode_look_spirv,
+                        shaders::k_frame_encode_look_spirv_size);  // R472: loaded with a look alone
   shaders_.add_embedded("ray_visibility", shaders::k_ray_visibility_spirv,
                         shaders::k_ray_visibility_spirv_size);
   shaders_.add_embedded("resolve_half_sun", shaders::k_resolve_half_sun_spirv,
@@ -1671,8 +1675,9 @@ bool SceneRenderer::describe_frame_pass_pipelines(gfx::GraphicsPipelineDesc& res
   const ResolvePipelineChoice resolve_choice =  // R377: the frame's own resolve's choice
       resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
   const gfx::Shader* resolve = shaders_.get(resolve_choice.module, error);
-  const gfx::Shader* encode =
-      resolve != nullptr ? shaders_.get(frame_encode_module(resolved_), error) : nullptr;
+  const char* const encode_module =
+      resolved_.look ? "frame_encode" : frame_encode_module(resolved_);
+  const gfx::Shader* encode = resolve != nullptr ? shaders_.get(encode_module, error) : nullptr;
   if (encode == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
   resolve_desc = resolve_desc_of(*resolve, resolve_choice.specialization, k_frame_pass_format,
@@ -1683,6 +1688,15 @@ bool SceneRenderer::describe_frame_pass_pipelines(gfx::GraphicsPipelineDesc& res
   encode_desc.fragment_entry = "fs_encode";
   encode_desc.layout = bindless.pipeline_layout();
   encode_desc.color_format = desc_.color_format;
+  // R472: with a look the fragment stage is the look's module, its numbers constants of it; without
+  // one this description is what it was.
+  if (resolved_.look) {
+    const gfx::Shader* look = shaders_.get("frame_encode_look", error);
+    if (look == nullptr) return false;
+    encode_desc.fragment = look->module;
+    encode_desc.fragment_entry = "fs_encode_look";
+    encode_desc.specialization = look_specialization(gfx::look_terms(resolved_.look_numbers));
+  }
   return true;
 }
 
@@ -2027,6 +2041,16 @@ bool SceneRenderer::create_motion(std::string* error) {
   // (`add_frame_pass`), and nothing here uses a pipeline before a frame records. A provider's
   // creation (`create_reconstruction`) is its own and runs after the end.
   gfx::PipelineBatch batch(*device_);
+  // **The look** (renderer.md, "The look"; R472): no pass, so nothing registers it; the linear image
+  // and the two pipelines a frame pass would have made are made here, and a pass registered after
+  // finds them. The class twins of the linear resolve are `create_pipelines`' (`linear_wanted`).
+  if (resolved_.look) {
+    if (!create_frame_pass_pipelines(error) || !create_linear_target(error)) return false;
+    const gfx::LookNumbers& n = resolved_.look_numbers;
+    ENGINE_LOG_INFO(log_renderer, "look", log::field("toe", n.toe),
+                    log::field("contrast", n.contrast), log::field("shoulder", n.shoulder),
+                    log::field("fade", n.fade));
+  }
   // **The eye's adaptation** (exposure_pass.h; renderer.md, "Exposure: the eye's adaptation"): a
   // frame pass of the renderer's own when the tunable or the scene's sky asks for it, and nothing
   // otherwise.
@@ -4732,8 +4756,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // frame of a path with a visibility buffer is resolved into the linear image, the passes draw
   // into it, and the encode quantizes it into `color`. Every other frame is exactly what it was.
   const u32 shade_mode = frame.view_mode == ~u32{0} ? settings.view_mode : frame.view_mode;
-  const bool frame_passes_on = (frame_pass_count_ > 0 || ui_layer_on) && !direct &&
-                               linear_.image.valid() &&
+  const bool frame_passes_on = (frame_pass_count_ > 0 || ui_layer_on || resolved_.look) &&
+                               !direct && linear_.image.valid() &&
                                shade_mode == static_cast<u32>(gfx::ResolveMode::Shaded);
   const bool vertex_path = resolved_.vertex_path;
   const bool ray_path = resolved_.ray_path;

@@ -131,8 +131,10 @@ engine_module(NAME renderer LAYER systems
 # shaders/frame_encode.slang), which includes domain/gfx's display.slang by its path; the texture
 # feedback (R172), which includes material.slang the same way; the eye's adaptation (R168), which
 # includes sky.slang for the sky's blocks; a live water body's fitted levels (W241), which includes
-# nothing. frame_encode_edges.slang is the encode compiled again with the edge filter in it (R478).
+# nothing. frame_encode_edges.slang is the encode compiled again with the edge filter in it (R478);
+# frame_encode_look.slang the encode with a look (R472), which includes look.slang.
 engine_shaders(NAME renderer SOURCES shaders/frame_encode.slang shaders/frame_encode_edges.slang
+               shaders/frame_encode_look.slang
                shaders/accumulate.slang
                shaders/texture_feedback.slang shaders/exposure.slang shaders/white_balance.slang
                shaders/live_fit.slang shaders/glare.slang)
@@ -418,6 +420,9 @@ if(TARGET engine::sky)
        # R450: which lights of a sky reach what a frame shades, against the shaders' own test over
        # the earth's hours and other planets, and a night drawn with the sun's queries left out.
        tests/light_reach_tests.cpp
+       # R472: the look: whose it is, off and unnamed the frame to the byte, and the encode's
+       # picture against the CPU mirror's (gfx's look_tests.cpp holds the curve itself).
+       tests/look_tests.cpp
        # W350: a lit region's glow through the renderer, and its switch's elevation on the mirror
        # held to domain/sky's constant.
        tests/sky_glow_scene_tests.cpp

@@ -42,6 +42,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
 #include <systems/renderer/handoff_band.h>
+#include <systems/renderer/look.h>
 #include <systems/renderer/page_sward.h>
 #include <systems/renderer/pair_account.h>  // mesh_casters
 #include <systems/renderer/scene.h>
@@ -2952,6 +2953,15 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     if (!(file.sky->white_degree >= 0.0f && file.sky->white_degree <= 1.0f)) {
       error = path + ": sky.white_degree must be within [0, 1]";
       return false;
+    }
+    // Its look (R472; renderer.md, "The look") is the renderer's too, and is one curve only while
+    // its numbers leave each other room.
+    if (file.sky->look.has_value()) {
+      if (const char* refusal = gfx::look_refusal(look_numbers(*file.sky->look));
+          refusal != nullptr) {
+        error = path + ": sky.look." + refusal;
+        return false;
+      }
     }
     out.sky = *file.sky;
     // The scene's wind (gfx.md, "The wind a scene names"; W136), checked here so a wind nobody can

@@ -9,6 +9,7 @@
 #include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
+#include <systems/renderer/look.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
@@ -875,6 +876,17 @@ tunables::Bool edge_filter{
     "triangle is touched, so text and texture stay as drawn (false: no pass, the frame to the "
     "byte). Stands aside under renderer.reconstruction.accumulation and a reconstruction provider, "
     "and on --raster direct (renderer.md, The edge filter; read at load)"};
+// **The look** (R472; gfx/look.h; renderer.md, "The look"): whether a run draws one. The numbers are
+// the scene's and data, so there is no tunable for them.
+enum class RunLook : u8 { Off = 0, On, Scene };
+constexpr const char* k_display_look_choices[] = {"off", "on", "scene"};
+tunables::Enum<RunLook> display_look{
+    "renderer.display.look", RunLook::Scene, k_display_look_choices,
+    "The look: a toe, a contrast and a shoulder on a colour's largest channel, and a bright "
+    "colour's way to white at constant hue, in place of the per-channel shoulder. scene, the look "
+    "the scene file names, and nothing where it names none (no linear image, the frame to the "
+    "byte); off, none, whatever the scene names; on, the scene's, or the default numbers where it "
+    "names none (renderer.md, The look; read at load)"};
 // The engine's own accumulation (accumulation_pass.h; renderer.md, "Sampling over time: the
 // accumulation"; R158). Indexed by `Accumulation`.
 constexpr const char* k_accumulation_choices[] = {"off", "on", "mean"};
@@ -1330,6 +1342,24 @@ const char* sun_alternate_refused(const ResolvedSettings& out, RasterMode raster
   return nullptr;
 }
 
+// **Whether the frame has a look, and whose numbers** (R472; renderer.md, "The look"): none where
+// the run says `off` or the path has no linear image to encode from; the scene's where it names one;
+// the default numbers where the run says `on` over a scene that names none. Numbers that make no
+// curve were refused with the file, and here, where data came another way, they are no look.
+void resolve_look(RasterMode raster, const SceneData* data, ResolvedSettings& out) {
+  const RunLook run = display_look.get();
+  if (raster == RasterMode::Direct || run == RunLook::Off) return;
+  const bool named = data != nullptr && data->sky.has_value() && data->sky->look.has_value();
+  if (!named && run != RunLook::On) return;
+  const gfx::LookNumbers numbers = named ? look_numbers(*data->sky->look) : gfx::LookNumbers{};
+  if (const char* refusal = gfx::look_refusal(numbers); refusal != nullptr) {
+    ENGINE_LOG_WARN(log_renderer, "look refused", log::field("reason", refusal));
+    return;
+  }
+  out.look = true;
+  out.look_numbers = numbers;
+}
+
 }  // namespace
 
 // What `resolve_settings` gives these with the accumulation on, from the same tunables; the case
@@ -1517,6 +1547,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
     out.glare = display_glare.get();
     out.glare_surfaces = static_cast<u32>(display_glare_surfaces.get());
   }
+  resolve_look(s.raster, scene, out);
   // A provider named outright (R159): `engine` is the accumulation; any other turns it off and the
   // inputs on, and the renderer finds it in the registry at load.
   std::memset(out.reconstruction_provider, 0, sizeof(out.reconstruction_provider));

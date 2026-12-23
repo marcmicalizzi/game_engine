@@ -314,7 +314,12 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   }
   if (options.frame_passes) {
     add(out, resolve.module, "vs_fullscreen/fs_resolve");
-    add(out, frame_encode_module(resolved), "vs_encode/fs_encode");
+    // R472: with a look, the encode's fragment stage is the look's module.
+    if (resolved.look) {
+      add(out, "frame_encode+frame_encode_look", "vs_encode/fs_encode_look");
+    } else {
+      add(out, frame_encode_module(resolved), "vs_encode/fs_encode");
+    }
   }
   // The sky's tables (sky.h), only where the scene names a sky.
   if (facts.sky) {

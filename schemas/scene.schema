@@ -1823,6 +1823,25 @@ enum SkyWhite : u8 {
   A = 5
 }
 
+/// **How a scene's light becomes a picture's tones** (`Sky.look`; R472; docs/subsystems/renderer.md,
+/// "The look"; docs/experiments/display-transform-grounding.md): a toe and a contrast about mid grey,
+/// a shoulder towards the display's brightest, and a bright colour's way to white along its own hue.
+/// One definition for an SDR and an HDR display. Read once, at the load; a file whose numbers make no
+/// curve is refused with a sentence.
+struct Look @version(1) {
+  /// The slope at black: the share of a deep shadow's light that is shown, [0, 1). Smaller is a
+  /// blacker shadow; the toe reaches as far as the contrast needs it to.
+  toe: f32 = 0.5
+  /// The slope at mid grey, log light against log light, at least 1 and at most 1 + 0.9 (1 - toe).
+  /// 1 is no contrast, and then no toe either.
+  contrast: f32 = 1.2
+  /// Where the highlights start to roll off, in units of the display's white, [0.18, 0.95].
+  shoulder: f32 = 0.6
+  /// How much of the light the display cannot show turns a colour towards white, [0, 1]: 0 keeps
+  /// every highlight's chromaticity.
+  fade: f32 = 1
+}
+
 /// A scene's sky (docs/subsystems/sky.md, ADR-0048): a physical atmosphere lit by a sun and a moon
 /// that a sky provider places on the world's calendar at the scene's latitude, from the one clock the
 /// ground's wind reads (game time since the world's epoch, which is midnight), with stars over it.
@@ -1837,7 +1856,7 @@ enum SkyWhite : u8 {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(8) @additive(4, 5, 6, 7, 8) {
+struct Sky @version(R472_SKY_VERSION_OWED) @additive(4, 5, 6, 7, 8, R472_SKY_VERSION_OWED) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1918,6 +1937,10 @@ struct Sky @version(8) @additive(4, 5, 6, 7, 8) {
   /// `Mesh.wetting` names; the ground's wetness is its shores'. 0: dry, and the scene draws what it
   /// drew. Refused with a sentence out of its range.
   surface_wetness: f32 = 0 @since(8)
+  /// **The look the scene is shown with** (R472; `Look`). Null, the default: none, and the picture is
+  /// the bytes it was, through the per-channel shoulder. A run may silence it
+  /// (`renderer.display.look`). One that is named costs the frame passes' linear image.
+  look: Look? @since(R472_SKY_VERSION_OWED)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising

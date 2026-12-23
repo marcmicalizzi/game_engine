@@ -140,6 +140,14 @@ TEST_CASE("renderer: a scene's pipeline list follows its facts and its settings"
   CHECK(count_of(with_edges, "frame_encode") == 0);
   CHECK(count_of(with_passes, "frame_encode_edges") == 0);
   CHECK(count_of(scene_pipeline_list(plain, edges, options), "frame_encode_edges") == 0);
+
+  // A look (R472) is the encode's other fragment module, and no pipeline more.
+  ResolvedSettings look = resolved;
+  look.look = true;
+  const Vector<ScenePipeline> with_look = scene_pipeline_list(plain, look, passes);
+  CHECK(with_look.size() == with_passes.size());
+  CHECK(count_of(with_look, "frame_encode") == 0);
+  CHECK(count_of(with_look, "frame_encode+frame_encode_look") == 1);
 }
 
 // The edge filter and a display look each draw the encode with a module of their own, and there is

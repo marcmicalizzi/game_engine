@@ -135,6 +135,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # The output encode's CPU side (display.h): steps, the noise, the dither's ends, and a
           # 10-bit capture's reduction to 8 bits; no device.
           tests/display_tests.cpp
+          # The look's curve (look.h, look_reference.h, R472): its slopes, a grey to the bit, the hue
+          # ramps beside the per-channel shoulder's, and the codes of a dark ramp; no device.
+          tests/look_tests.cpp
           # A shading rate by region's sides and windows (visibility_resolve.h, R126); no device.
           tests/half_rate_tests.cpp
           # The world-space cache's key, levels and stride (gi_cache.h, R69); no device.

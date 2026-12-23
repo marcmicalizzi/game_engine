@@ -99,6 +99,15 @@ bool reference_available(const ResolvedSettings& resolved, const gfx::Device& de
     }
     return false;
   }
+  // R472: nor the look's curve, so the two pictures would differ by their encodes.
+  if (resolved.look) {
+    if (why != nullptr) {
+      *why =
+          "the look (renderer.display.look, or the scene's sky.look) is not in the path tracer's "
+          "tonemap yet; draw the reference with renderer.display.look=off";
+    }
+    return false;
+  }
   if (resolved.view_count != 1) {
     if (why != nullptr) {
       *why = "the reference renders one view; surround3 and panini are not supported yet";
