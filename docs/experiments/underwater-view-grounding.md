@@ -110,7 +110,7 @@ And the open sea's plane is not asked when `eye_water` names a body that is not 
 
 ## 5. As drafted (2026-12-22)
 
-Written from the design above and **not yet compiled or run**; the behaviour is [water.md](../subsystems/water.md#an-eye-under-the-water)'s. Where it differs:
+Written from the design above, built 2026-12-22 and **not yet drawn on a card**; the behaviour is [water.md](../subsystems/water.md#an-eye-under-the-water)'s. Where it differs:
 
 - **The switch is a constant and not a bit.** Every bit of the resolve's diagnostic word is taken, so it is `gfx::k_spec_water_underwater` (370), folded by the driver as a bit would be. The fullest resolve pipeline then holds twelve constants, inside `gfx::k_max_specialization`.
 - **The n² gain is not written.** Radiance under the surface is n² the air's, and a camera looking out of a flat port divides by n² again as the light leaves the water, so the window's sky is (1 − R) times the sky. The volume tier's light under the surface already leaves the factor out, so the two agree, and nothing steps in brightness as the eye crosses. The frame's exposure is not touched. An eye in contact with water would keep the factor's angles and not its gain: a choice for a camera, written down so it can be made otherwise.
