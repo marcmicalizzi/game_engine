@@ -4,13 +4,16 @@
 // so the same pixel at the same phase draws the same sample every run. No bindings and no entry
 // points; domain/gfx/tests/glossy_reference.h mirrors it.
 //
-// **One sequence for every such term.** Phase k's point is k steps of a four-dimensional additive
-// recurrence, (offset + k a) mod 1 a dimension, whose steps are the powers of 1/g with g the
-// positive root of g^5 = g + 1 (the golden ratio's equation raised to four dimensions): low
-// discrepancy in the four together, for any count of phases. Two terms of one frame take two
-// different pairs, so their samples cover the square of squares; two terms that took one pair would
-// draw the same two numbers and sum their errors in step. A term that needs a third pair takes the
-// recurrence to six dimensions, which moves every pair's steps: here, once, for all of them.
+// **One sequence for the terms that draw from this file.** Phase k's point is k steps of a
+// four-dimensional additive recurrence, (offset + k a) mod 1 a dimension, whose steps are the powers
+// of 1/g with g the positive root of g^5 = g + 1 (the golden ratio's equation raised to four
+// dimensions): low discrepancy in the four together, for any count of phases. Two terms of one frame
+// take two different pairs, so their samples cover the square of squares; two terms that took one
+// pair would draw the same two numbers and sum their errors in step. A term that needs a third pair
+// takes the recurrence to six dimensions, which moves every pair's steps: here, once, for all of
+// them. The glossy lobe is the one term here today. A term with numbers of its own (from the
+// sub-pixel offsets, or from noise over the pixels) shares none of these, and nothing here says how
+// well the two sets cover their product together.
 //
 // The offset is a hash of the pixel and the dimension, a rotation of the whole cycle: neighbours
 // hold unrelated parts of the cycle, so what a cycle leaves out is grain between pixels rather than

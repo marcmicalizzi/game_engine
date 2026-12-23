@@ -363,7 +363,10 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
                               gfx::ImageLayout::ShaderReadOnly, gfx::PipelineStage::FragmentShader,
                               gfx::MemoryAccess::ShaderSampledRead);
     if (!options_.mean) {
-      past_names = graph.import_buffer("visibility before", motion_->prev_visibility());
+      // The resolve's handle where it read the buffer already (R456): one import a buffer.
+      past_names = context.visibility_before.valid()
+                       ? context.visibility_before
+                       : graph.import_buffer("visibility before", motion_->prev_visibility());
       past_motion = graph.import_buffer("motion before", motion_->prev_motion());
     }
   }

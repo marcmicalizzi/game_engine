@@ -41,9 +41,13 @@ void write_glossy_frames(const gfx::BufferResource& resolves, u64 used, const Vi
                          const GpuScene& scene, u64 frame_index) noexcept;
 
 // What the resolve pass reads for them: this frame's motion and last frame's visibility, only on a
-// frame whose blocks say `gfx::k_glossy_tracked`.
-void read_glossy_frames(gfx::RenderGraph& graph, gfx::PassBuilder& pass, gfx::RgBuffer motion_words,
-                        const ViewSet& views, const ResolvedSettings& resolved,
-                        const MotionPass* motion, const GpuScene& scene);
+// frame whose blocks say `gfx::k_glossy_tracked`. Returns the handle it imported last frame's
+// visibility as, invalid where it read none: the accumulation reads the same buffer later in the
+// frame and must take this handle (`FramePassContext::visibility_before`), since the graph refuses
+// a second import of one buffer.
+gfx::RgBuffer read_glossy_frames(gfx::RenderGraph& graph, gfx::PassBuilder& pass,
+                                 gfx::RgBuffer motion_words, const ViewSet& views,
+                                 const ResolvedSettings& resolved, const MotionPass* motion,
+                                 const GpuScene& scene);
 
 }  // namespace engine::renderer

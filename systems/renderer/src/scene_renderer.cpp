@@ -6139,6 +6139,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   gfx::RgBuffer rg_motion_depth{};
   if (motion_on && motion_->depth().buffer.valid())
     rg_motion_depth = import_kept(graph, "motion depth", motion_->depth(), true);
+  gfx::RgBuffer rg_before{};  // last frame's visibility, once the resolve has imported it (R456)
   if (motion_pool) rg_prev_pool = graph.import_buffer("deform pool before", motion_->prev_pool());
   // The terrain levels' fields: every field buffer this frame's table names, which the pool pass
   // reads, and the ones the host handed over, which this frame copies in from their staging. A
@@ -8289,7 +8290,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             for (const gfx::RgBuffer r : scene.water_live_reads(&graph))
               b.read(r, gfx::Access::FragmentRead);
           read_scene(b, gfx::Access::FragmentRead, true);
-          read_glossy_frames(graph, b, rg_motion, views_, resolved_, motion_, scene);  // R456
+          rg_before = read_glossy_frames(graph, b, rg_motion, views_, resolved_, motion_, scene);
           if (fading) b.read(rg_fade, gfx::Access::FragmentRead);  // the shadow rays
           // A masked candidate's pair (R186 A1), and the capped pixels' count behind the list
           // (R213), which the cap's atomics read and write.
@@ -8403,6 +8404,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     context.width = width_;
     context.height = height_;
     context.visibility = rg_vis;
+    context.visibility_before = rg_before;
     context.motion = rg_motion;
     context.motion_depth = rg_motion_depth;
     context.scene_tables = scene_tables;  // R186 A3

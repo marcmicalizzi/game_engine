@@ -399,12 +399,14 @@ TEST_CASE("glossy reflect: on the glass street the band moves the honed panel al
       // holds: the same frame is the same bytes in every mode.
       CHECK(again.color == shots[at].color);
       if (at == 0) continue;
+      u32 panes = 0;
       u32 honed = 0;
       u32 honed_moved = 0;
       u32 elsewhere = 0;
       for (u32 p = 0; p < shots[at].width * shots[at].height; ++p) {
         const i32 mesh = view.mesh_at(shots[at], p);
         const bool moved = !same_colour(&shots[at].color[u64{p} * 4], &shots[0].color[u64{p} * 4]);
+        if (mesh == k_glass) ++panes;
         if (mesh == k_honed) {
           ++honed;
           if (moved) ++honed_moved;
@@ -415,6 +417,7 @@ TEST_CASE("glossy reflect: on the glass street the band moves the honed panel al
       MESSAGE(tier.name << ", mode " << at << ": honed pixels " << honed << ", moved "
                         << honed_moved << ", elsewhere " << elsewhere);
       REQUIRE(honed > 0);
+      REQUIRE(panes > 0);  // the mirror's own pixels are in the picture, so `elsewhere` holds them
       // The panes (0.06) are the mirror's own ray, the rough stone (0.45) is past the band, and the
       // rest is neither: none of them moves.
       CHECK(elsewhere == 0);

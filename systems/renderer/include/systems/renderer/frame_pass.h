@@ -161,6 +161,11 @@ struct FramePassContext {
   // valid only in a renderer whose accumulation asked for it. Read it as
   // `gfx::Access::ComputeRead`.
   gfx::RgBuffer motion_depth;
+  // Last frame's visibility buffer, valid only on a frame whose resolve read it (the glossy
+  // reflections, R456): a pass that reads it takes this handle and imports the buffer itself only
+  // where this is invalid, for the graph holds one import a buffer. Read it as
+  // `gfx::Access::ComputeRead`.
+  gfx::RgBuffer visibility_before;
   // **The scene's tables and geometry this frame writes** (R186 A3): the instance and pair
   // tables of a table set, the rings' and the records' copies, the page pool — each once. A pass
   // whose shader reads the scene through an address (a pair, an instance, a material, a cluster)

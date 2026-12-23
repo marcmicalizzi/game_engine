@@ -90,11 +90,13 @@ states the family; the article it cites was not read). Its phases are the accumu
 start u_0 is a hash of the pixel and the dimension.
 
 **Four dimensions, taken two at a time**, because a frame has more than one term that settles this
-way. The lobe takes dimensions 2 and 3. A second term, a point of the sun's disc for one (R455),
-takes 0 and 1 and never the lobe's: two terms that draw the same two numbers err together, and the
-corner of the lobe a cycle leaves out is the corner of the disc it leaves out. The lobe has the pair
-that did better alone: over 48 random starts, the error of a 16-phase cycle's mean direction, in
-units of α, at normal incidence:
+way. The lobe takes dimensions 2 and 3; 0 and 1 are free, for a second term that draws from this
+sequence: two terms that draw the same two numbers err together, and the corner of the lobe a cycle
+leaves out is the corner of the other's domain it leaves out. A term with numbers of its own shares
+none of the lobe's, and is not promised to cover the product with it evenly; where the two are added
+in the picture and not multiplied, as a light's shadow and a reflection are at the pixel, each settles
+by its own cycle. The lobe has the pair that did better alone: over 48 random starts, the error of a
+16-phase cycle's mean direction, in units of α, at normal incidence:
 
 | | r = 0.10 | 0.20 | 0.40 |
 |---|---:|---:|---:|
@@ -131,8 +133,14 @@ over neighbours of one surface is the usual answer and is a later stage.
 | 0.30 to 0.40 | the whole lobe, giving way to the ambient by a weight falling from 1 to 0 |
 | past 0.40 | the ambient (rougher is R458's) |
 
-Each weight is linear between its ends and met at both, so the picture is continuous in roughness;
-a case walks 0 to 0.5 in 5,000 steps and holds every step to the weights' slopes. In the
+**Where the ends come from.** 0.10 and 0.20 are the mirror's own, R71's. 0.40 is the row's band. 0.30,
+where the ambient begins to take over, is the engine's own choice with no source and no measurement
+behind it, as are the straight lines between the ends, the middle ray's fall from 1 to 0, and the
+form's rule below (a new frame's share of a quarter at most, four phases at least). They are what the
+spheres and the turn are drawn to judge.
+
+Each weight is linear between its ends and met at both, so the traced light is continuous in
+roughness; a case walks 0 to 0.5 in 5,000 steps and holds every step to the weights' slopes. In the
 second row the light is not yet the lobe's integral, since the lobe is narrowed: the switch's one
 deliberate error, over a tenth of roughness in which the lobe is under ten degrees across. The other
 join would be to begin at the mirror's end with the whole 0.10 lobe, 2.3 degrees across, at once,
@@ -142,7 +150,9 @@ which puts a step at 0.10 where a frame before it was a mirror.
 ray has found what the map guesses at. A pixel that is part traced and part ambient gives each its
 own rule, or the picture would step at 0.40 wherever a map is under 1. (R71's own fade adds its
 ambient part past the map with the rest, and so steps at 0.20 there today; the switch does not touch
-it when off.)
+it when off. At 0.10, where the mirror's rule meets the band's, the two differ only where the
+reflected share stands within its floor's own fade, 1/256 to 2/256, and there by at most 1/256 of the
+ambient.)
 
 ## A frame with no history
 

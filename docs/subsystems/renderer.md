@@ -2857,15 +2857,16 @@ may therefore be of the other variant.
 opens from a point to its own width (`glossy_spread`), so a sample begins as the mirror's ray; from
 0.30 to 0.40 the ambient takes its place (`glossy_traced_weight`); the reflected share's floor is the
 mirror's. The ambient's part of a pixel is added under its occlusion map and the ray's past it, so
-nothing steps at either end.
+nothing steps at 0.40, and at 0.10 by at most 1/256 of the ambient
+([why](../experiments/glossy-reflections.md#the-band-and-its-ends)).
 
 **Two forms of the one ray.**
 
 - **A sample** where the pixel has a history: a direction drawn from the visible normals
   (`glossy_lobe.slang`, by `sampling.slang`'s own draw, the reference path tracer's), by the pixel and
   the accumulation's phase, worth F G2 / G1, never over one. The accumulation's mean of it is the
-  BSDF's specular lobe integrated over the scene. The two numbers are `pixel_sequence.slang`'s: **one
-  sequence for every term that settles this way, a pair of its dimensions each**.
+  BSDF's specular lobe integrated over the scene. The two numbers are `pixel_sequence.slang`'s, a pair
+  of its four dimensions; the other pair is free for a second term that draws from it.
 - **The lobe's middle** where it has none: the mirror's direction, the hit's texture read at the
   lobe's width there, weighted against the ambient by roughness, or whole where the lobe lands inside
   one cell of the bounce's cache. No random number: a first frame, a cut, a turn's edge and a frame
@@ -2889,7 +2890,12 @@ no ray.
 **What a frame carries.** One `gfx::GlossyFrame` (32 bytes) a view behind the light grid's room in the
 slot's resolve buffer: the motion buffer's and last frame's visibility's addresses, the phase, the
 form, the pair count. `ResolveParams::glossy_frame` is its place in bytes from the lights, 0 for none.
-The resolve pass reads the two buffers only on a frame that asks them.
+The resolve pass reads the two buffers only on a frame that asks them. **It is then the first of the
+frame to import last frame's visibility**, which the accumulation reads after it, and the graph holds
+one import a buffer: `read_glossy_frames` returns the handle, the frame carries it in
+`FramePassContext::visibility_before`, and the accumulation imports the buffer itself only where that
+is invalid. A provider is never handed both: one named outright turns the accumulation off, and with
+it the sample.
 
 **What it does not do.** Sixteen directions a pixel settle to sixteen directions, so a rough surface
 before a sharp contrast keeps a fine still grain; a filter over neighbours is a later stage. The hit

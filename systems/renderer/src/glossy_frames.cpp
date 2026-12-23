@@ -85,16 +85,19 @@ void write_glossy_frames(const gfx::BufferResource& resolves, u64 used, const Vi
   scene.transfer().add(TransferPath::Params, u64{count} * sizeof(gfx::GlossyFrame));
 }
 
-void read_glossy_frames(gfx::RenderGraph& graph, gfx::PassBuilder& pass, gfx::RgBuffer motion_words,
-                        const ViewSet& views, const ResolvedSettings& resolved,
-                        const MotionPass* motion, const GpuScene& scene) {
-  if (!draws_glossy(resolved, scene) || !motion_words.valid()) return;
+gfx::RgBuffer read_glossy_frames(gfx::RenderGraph& graph, gfx::PassBuilder& pass,
+                                 gfx::RgBuffer motion_words, const ViewSet& views,
+                                 const ResolvedSettings& resolved, const MotionPass* motion,
+                                 const GpuScene& scene) {
+  if (!draws_glossy(resolved, scene) || !motion_words.valid()) return {};
   const gfx::GlossyHistory history = glossy_history(resolved, views, motion, scene);
   const u32 flags = gfx::glossy_frame_flags(surface_glossy_mode(), history);
-  if ((flags & gfx::k_glossy_tracked) == 0) return;
+  if ((flags & gfx::k_glossy_tracked) == 0) return {};
   pass.read(motion_words, gfx::Access::FragmentRead);
-  pass.read(import_kept(graph, "visibility a frame ago", motion->prev_visibility(), true),
-            gfx::Access::FragmentRead);
+  const gfx::RgBuffer before =
+      import_kept(graph, "visibility before", motion->prev_visibility(), true);
+  pass.read(before, gfx::Access::FragmentRead);
+  return before;
 }
 
 }  // namespace engine::renderer

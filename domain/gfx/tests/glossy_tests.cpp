@@ -1,8 +1,9 @@
 // Glossy reflections between a mirror and a matte (roadmap R456;
 // docs/experiments/glossy-reflections.md), with no device: the band's weights, the sequence, the
 // sample of the lobe with what it is worth, and which form a frame draws, by the reference in
-// double (glossy_reference.h). No case here needs a card and none returns early. The shader is held to the
-// reference path tracer by systems/renderer/tests/glossy_reflect_tests.cpp, on a card.
+// double (glossy_reference.h). No case here needs a card and none returns early. The shader itself
+// is not run here: systems/renderer/tests/glossy_reflect_tests.cpp holds it to the reference path
+// tracer, on a card.
 #include "glossy_reference.h"
 
 #include <domain/gfx/glossy_reflect.h>
