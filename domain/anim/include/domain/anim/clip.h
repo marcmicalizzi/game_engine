@@ -70,10 +70,20 @@ struct WeightTrack {
   u8 pad[3] = {0, 0, 0};
 };
 
+// A **mark**: the moment a joint comes down on something, a foot's on the ground (S176;
+// docs/subsystems/anim.md, "Marks"). Data beside the curves, which no sample reads: what passes a
+// playhead over it is the caller's (`contacts::marks_passed`). It names a joint and not a side, so
+// a quadruped's hoof or a hand on a wall is the same record, and the joint says where it lands.
+struct ClipMark {
+  f32 time = 0.0f;  // seconds into the clip, [0, duration]
+  u32 joint = 0;    // of the skeleton the clip was authored against
+};
+
 struct Clip {
   std::string name;
   Vector<Track> tracks;
   Vector<WeightTrack> weight_tracks;
+  Vector<ClipMark> marks;  // in time order; empty for a clip nobody marked
   Vector<f32> times;   // every track's keyframe times, back to back
   Vector<f32> values;  // every track's values, back to back
   f32 duration = 0.0f;
@@ -91,6 +101,11 @@ struct Clip {
   // clip untouched on failure, and `duration` grown to the last key.
   bool add_weight_track(u32 first_channel, u32 channel_count, u8 interpolation,
                         std::span<const f32> key_times, std::span<const f32> key_values);
+
+  // Appends one mark. False, leaving the clip untouched, for a time that is not finite, is below
+  // zero or is before the last mark's. `duration` does not grow: a mark past it is `validate`'s to
+  // refuse, since the tracks may be added after the marks.
+  bool add_mark(u32 joint, f32 time);
 
   // Samples every track into `out`, which must already hold `joint_count` joints (it is not
   // resized, because a clip writes only what it animates). `time` is in seconds. With `loop`,
@@ -120,7 +135,8 @@ struct Clip {
   void sample_weights(f32 time, std::span<f32> weights, bool loop = true) const;
 
   // Parallel arrays, runs inside the streams, non-decreasing times, joints under `joint_count`,
-  // and weight tracks whose channel range is inside `morph_count`.
+  // weight tracks whose channel range is inside `morph_count`, and marks in time order inside the
+  // clip, on joints under `joint_count`.
   bool validate(std::string* error = nullptr) const;
 
   // The clip's own time for `time`: wrapped into [0, duration) with `loop`, clamped without it.

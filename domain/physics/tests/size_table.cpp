@@ -14,7 +14,8 @@ ENGINE_EXPECT_SIZE(8, 4, physics::ConstraintId);
 
 // One per reported contact per step. 80, not 64, since the contact's point became a `WorldPos`
 // (ADR-0053): twelve more bytes for the position and four of alignment after the phase. The sensor
-// flag took one of the seven bytes left over beside the phase, and moved nothing. The user data
+// flag took one of the seven bytes left over beside the phase, and moved nothing; the approach
+// speed (S176) took the last four of them, at 76, and moved nothing either. The user data
 // still rides inline, because a lookup per event costs more than the second line a buffer of them
 // streams through; the event is drained once a step by the caller, not walked in a hot loop.
 ENGINE_EXPECT_SIZE(80, 8, physics::ContactEvent);

@@ -283,6 +283,12 @@ TEST_CASE("gait: RiggedFigure's walk follows the curves, the sides half a cycle 
                        << cycle.joints_driven << " joints, " << cycle.keys << " keys");
   CHECK(cycle.leg_length_m > 0.0f);
   CHECK(walk.clip.duration == doctest::Approx(cycle.cycle_s));
+  // The footfalls (S176): the right heel at the cycle's start, the left half a cycle later.
+  REQUIRE(walk.clip.marks.size() == 2u);
+  CHECK(walk.clip.marks[0].joint == static_cast<u32>(m[SJ::RightFoot]));
+  CHECK(walk.clip.marks[0].time == 0.0f);
+  CHECK(walk.clip.marks[1].joint == static_cast<u32>(m[SJ::LeftFoot]));
+  CHECK(walk.clip.marks[1].time == 0.5f * cycle.cycle_s);
   const u32 keys = key_count(walk.clip);
   REQUIRE(keys == cycle.keys);
   const u32 n = keys - 1;

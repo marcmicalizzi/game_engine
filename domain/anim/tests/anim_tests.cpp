@@ -686,3 +686,39 @@ TEST_CASE("anim skinning: the CPU reference is linear blend skinning out of 255"
                  std::span<Vec3>(skinned.data(), skinned.size()));
   CHECK(near(skinned[0], Vec3{}));
 }
+
+TEST_CASE("anim: a clip's marks are held in time order inside the clip and change no sample") {
+  Clip clip;
+  const f32 times[2] = {0.0f, 1.0f};
+  const f32 moves[6] = {0, 0, 0, 1, 0, 0};
+  REQUIRE(clip.add_track(1, k_channel_translation, k_interp_linear, 3, times, moves));
+  const Skeleton skeleton = two_bone();
+  Pose before;
+  rest_pose(skeleton, before);
+  clip.sample(0.5f, before);
+
+  CHECK(clip.add_mark(0, 0.25f));
+  CHECK(clip.add_mark(1, 0.75f));
+  CHECK_FALSE(clip.add_mark(0, 0.5f));  // before the last one
+  CHECK_FALSE(clip.add_mark(0, -1.0f));
+  CHECK_FALSE(clip.add_mark(0, std::nanf("")));
+  REQUIRE(clip.marks.size() == 2u);
+  std::string error;
+  CHECK_MESSAGE(clip.validate(&error), error);
+  Pose after;
+  rest_pose(skeleton, after);
+  clip.sample(0.5f, after);
+  CHECK(after.translation[1] == before.translation[1]);
+
+  Clip bad = clip;
+  bad.marks[1].time = 1.5f;
+  CHECK_FALSE(bad.validate(&error));
+  CHECK(error.find("clip mark 1") != std::string::npos);
+  bad = clip;
+  bad.marks[1].time = 0.1f;
+  CHECK_FALSE(bad.validate(&error));
+  bad = clip;
+  bad.marks[0].joint = 9;
+  CHECK_FALSE(bad.validate(&error));
+  CHECK(error.find("joint 9") != std::string::npos);
+}

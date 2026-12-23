@@ -100,6 +100,17 @@ bool Clip::add_track(u32 joint, u8 channel, u8 interpolation, u8 components,
   return true;
 }
 
+bool Clip::add_mark(u32 joint, f32 time) {
+  if (!std::isfinite(time) || time < 0.0f) return false;
+  if (!marks.empty() && time < marks[marks.size() - 1].time) return false;
+  ClipMark mark;
+  mark.time = time;
+  mark.joint = joint;
+  marks.push_back(mark);
+  if (joint >= joint_count) joint_count = joint + 1;
+  return true;
+}
+
 bool Clip::add_weight_track(u32 first_channel, u32 channel_count, u8 interpolation,
                             std::span<const f32> key_times, std::span<const f32> key_values) {
   if (key_times.empty() || channel_count == 0) return false;
@@ -298,6 +309,17 @@ bool Clip::validate(std::string* error) const {
     }
     if (times[track.first_key + track.key_count - 1] > duration)
       return fail(error, where + " runs past the clip's duration");
+  }
+  for (u32 m = 0; m < marks.size(); ++m) {
+    const ClipMark& mark = marks[m];
+    const std::string where = "clip mark " + std::to_string(m);
+    if (!(mark.time >= 0.0f) || mark.time > duration)
+      return fail(error, where + " is outside the clip's duration");
+    if (m > 0 && mark.time < marks[m - 1].time)
+      return fail(error, where + " is before the mark ahead of it");
+    if (mark.joint >= joint_count)
+      return fail(error, where + " names joint " + std::to_string(mark.joint) + ", outside the " +
+                             std::to_string(joint_count) + " the clip was authored against");
   }
   return true;
 }

@@ -31,6 +31,7 @@ struct RawContact {
   WorldPos position{};
   Vec3 normal{};  // from Jolt's body 2 towards its body 1
   f32 penetration = 0.0f;
+  f32 approach_speed = 0.0f;
   ContactPhase phase = ContactPhase::Begin;
 };
 

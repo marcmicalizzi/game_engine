@@ -67,6 +67,16 @@ void ContactRecorder::record(const JPH::Body& body1, const JPH::Body& body2,
       manifold.mRelativeContactPointsOn1.empty()
           ? from_jph_world(manifold.mBaseOffset)
           : from_jph_world(manifold.mBaseOffset + manifold.mRelativeContactPointsOn1[0]);
+  // The listener is called before the solve, so these are the velocities the two met with; read
+  // after the step they would be what the contact left (S176). Only a Begin is an impact.
+  if (phase == ContactPhase::Begin) {
+    const JPH::RVec3 point =
+        manifold.mRelativeContactPointsOn1.empty()
+            ? manifold.mBaseOffset
+            : manifold.mBaseOffset + manifold.mRelativeContactPointsOn1[0];
+    const JPH::Vec3 closing = body1.GetPointVelocity(point) - body2.GetPointVelocity(point);
+    contact.approach_speed = std::max(0.0f, closing.Dot(manifold.mWorldSpaceNormal));
+  }
   contact.phase = phase;
   bucket().push_back(contact);
 }
@@ -882,12 +892,18 @@ Status World::step(f32 dt_seconds, u32 sub_steps) {
             });
 
   const RawContact* previous = nullptr;
+  bool listed = false;  // the run's first entry became the last event
   for (const RawContact& raw : impl_->raw_contacts) {
     if (previous != nullptr && previous->jph_a == raw.jph_a && previous->jph_b == raw.jph_b &&
         previous->phase == raw.phase) {
+      if (listed) {
+        ContactEvent& last = impl_->events[impl_->events.size() - 1];
+        last.approach_speed = std::max(last.approach_speed, raw.approach_speed);
+      }
       continue;
     }
     previous = &raw;
+    listed = false;
     ContactEvent event;
     event.a = impl_->handle_of(JPH::BodyID(raw.jph_a));
     event.b = impl_->handle_of(JPH::BodyID(raw.jph_b));
@@ -899,6 +915,7 @@ Status World::step(f32 dt_seconds, u32 sub_steps) {
     event.position = raw.position;
     event.normal = raw.normal;
     event.penetration = raw.penetration;
+    event.approach_speed = raw.approach_speed;
     event.phase = raw.phase;
     // From the entries rather than the callback: an End is told by two ids and nothing else.
     if (impl_->sensor_count != 0)
@@ -908,6 +925,7 @@ Status World::step(f32 dt_seconds, u32 sub_steps) {
       std::swap(event.user_data_a, event.user_data_b);
       event.normal = -event.normal;
     }
+    listed = true;
     impl_->events.push_back(event);
   }
 
