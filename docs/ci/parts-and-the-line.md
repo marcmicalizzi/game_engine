@@ -36,7 +36,8 @@ At the base of batch 83 the table deals `renderer` 599, 599, 599 and 598 s (one 
 451, 451, 451, 450 and 450 s, `flora` in three 353, 353 and 352, `gfx` 152 and 152, `water` in four
 479, 478, 478 and 478, and the end-to-end suites, which are not held to it, `engine_view` 546, 546,
 545 and 545 and `engine_content` 238, 239 and 238. `engine_view` is the nearest the line, 54 s
-under.
+under. By the table of 2026-12-22 (T416): `renderer` in seven, 492 s six times and 491, `water` in
+five 453, 432, 432, 431 and 431, `gfx` 239 and 239, and the rest as they were.
 
 ## The water suite in four parts (T386)
 
@@ -61,6 +62,30 @@ dealt otherwise. Dealt over four by the older, warm rows, this gate's seconds wo
 failed there (a part's `TIMEOUT` is work plus queue, 2,400 s, and the old deal's `water.3` passed
 with 1,373 s), but it holds the card longer than the deal planned. Dealing by a cold column is
 roadmap T329.
+
+## The renderer's suite in seven parts, the water's in five (T416)
+
+The step after the merge of 2026-12-22 refused its table too: `renderer.1 is 689 s by the cost
+table, past the 600 s of work a part has; PARTS 6 fits it (its largest part 574 s)`. That gate
+followed a mend, so it wrote only the rows of the suites it ran whole, `renderer` and `gfx`: the
+renderer's sum to 3,443 s where the table held 2,269, ten files up by 30 s or more and 1,307 s
+between them (`shadow_caster_tests.cpp` 8 to 402 s, `shadow_map_tests.cpp` 27 to 271,
+`sun_region_tests.cpp` 4 to 231, gfx's `water_shading_tests.cpp` 2 to 150).
+
+**It is the driver's compiles again, and in one part.** In that gate's `msvc-debug` log the `ms=` of
+`renderer.2`'s `gfx.pipelines` lines sum to 1,698 s of the part's 1,824 s (`Test time`; creations
+side by side on several threads are each counted in that sum, so it is an upper bound), against 26,
+176, 82 and 208 s in the other four parts. The night's rows had changed the resolve's shaders, and
+the first file of a part to ask for a pipeline pays for it: the swing the water suite showed the day
+before, and as little a property of the cases.
+
+**Why seven and not the six the refusal names.** Six parts are 574 s each by this table, 26 s inside
+the line, so a row that adds one test file of half a minute would have its configure refused. Seven
+are 492 s. The water suite is raised with it for the same reason and with no refusal: its rows are
+unchanged at 2,179 s (four of them estimates for files not yet measured, 200, 183, 8 and 3 s), four
+parts of 545 s, and five are 453, 432, 432, 431 and 431 s, where the 453 s is one file,
+`reflect_scene_tests.cpp`, which no count of parts divides. What this does not hold is what four
+parts did not: a deal from one gate's rows read by the next gate's cache (T329).
 
 ## The table, written after every green gate
 

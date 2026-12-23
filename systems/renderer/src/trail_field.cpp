@@ -132,6 +132,8 @@ void TrailField::allocate(const WorldPos& centre) {
   std::memset(static_cast<void*>(cells_.data()), 0, cells_.size() * sizeof(gfx::TrailCell));
   const u32 words = (n + 63) / 64;
   dirty_.resize(u64{slots_} * words);
+  taken_.resize(words);
+  owed_ = false;
   // Every row of every slot dirty: a slot's first upload is the whole ring (zeros round the stamp).
   for (u64& w : dirty_)
     w = ~u64{0};
@@ -149,6 +151,16 @@ void TrailField::mark_row(u32 row) {
   const u32 words = (config_.side + 63) / 64;
   for (u32 s = 0; s < slots_; ++s)
     dirty_[u64{s} * words + row / 64] |= u64{1} << (row % 64);
+}
+
+void TrailField::owe_taken() noexcept {
+  if (!owed_) return;
+  // The region they were taken from, not the one about to be written: a renderer made again after
+  // a failed recording starts at the first place.
+  const u32 words = taken_.size();
+  for (u32 w = 0; w < words; ++w)
+    dirty_[taken_slot_ * words + w] |= taken_[w];
+  owed_ = false;
 }
 
 void TrailField::clear_ring_row(u32 row) {

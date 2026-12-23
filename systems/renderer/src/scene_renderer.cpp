@@ -3659,6 +3659,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   // Accepted: the frame's place steps here and nowhere else (frame_places.h), so a recording that
   // failed above, or that the queue refused, is written again where it was.
   if (value != 0) places_.commit();
+  if (value != 0) scene_->trail().committed();  // else its rows are taken again (R423)
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
   if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (slot < slot_frame_.size()) {
