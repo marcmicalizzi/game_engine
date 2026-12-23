@@ -16,10 +16,11 @@
 // `resolve_layout`) — the consumer path, exactly as games work today — or named by the
 // `audio.layout` setting. Everything upstream of the decode stage (decoder.h) is layout-free: a
 // source is an object with a position, never a pair of channel gains, and the one place that turns
-// objects into speaker feeds reads this table. The stereo panner reads the front pair from it
-// today; a VBAP or ambisonic decoder reads every row's positions later; and a measured calibration
-// is an override of the same rows — their positions, and the gains and delays that will join them
-// — not a separate path.
+// objects into speaker feeds reads this table. The stereo panner reads the front pair from it and
+// the vector-base panner every row's position; an ambisonic decoder reads them later; and a
+// measured calibration is an override of the same rows — their positions, and the gains and delays
+// that will join them — not a separate path. A speaker here is a direction: the table has no
+// distance.
 
 #include <core/base/types.h>
 #include <core/math/math.h>
@@ -39,8 +40,9 @@ inline constexpr u32 k_sample_rate = 48000;
 // default use.
 constexpr u32 frames_for_ms(u32 ms) noexcept { return k_sample_rate / 1000u * ms; }
 
-// The most channels any shipped profile has (7.1.4). The decode stage's per-source state and the
-// mixer's output stride are sized from the profile actually declared, never from this.
+// The most channels any shipped profile has (7.1.4). The mixer's output stride is the declared
+// profile's, never this. A decoder's per-source state is one size for every profile
+// (`Decoder::state_floats`), so one that keeps a gain a channel sizes it from this.
 inline constexpr u32 k_max_layout_channels = 12;
 
 // One loudspeaker, by role. The names are the platforms' (WAVE, miniaudio): a profile's channel
