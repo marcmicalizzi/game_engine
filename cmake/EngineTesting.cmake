@@ -611,6 +611,14 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.frame_budget PROPERTIES LABELS "tools")
 
+  # The count of Clang's -Wunsafe-buffer-usage per module (tools/unsafe-buffer-count.ps1, roadmap
+  # T15; docs/plan/08-toolchain.md section 8.1) over logs written in the test: no compiler runs.
+  add_test(NAME tools.unsafe_buffer_count
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/unsafe-buffer-count.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.unsafe_buffer_count PROPERTIES LABELS "tools")
+
   # The card's watts beside a flight (tools/lib/BoardPower.psm1, roadmap T257): canned nvidia-smi
   # lines reduced over measured windows, a stand-in sampler started and stopped, and the two flight
   # tools over stand-ins for engine-view. No GPU and no nvidia-smi.

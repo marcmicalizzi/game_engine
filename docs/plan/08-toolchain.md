@@ -10,7 +10,7 @@ Reasons: the graphics, physics, and RT ecosystem is C++; agents have their large
 
 Mitigations for agent-written C++, since memory safety is the primary hazard:
 - CI builds with clang-cl and AddressSanitizer/UndefinedBehaviorSanitizer; warnings as errors.
-- Banned-pattern linting: raw `new`/`delete`, C arrays, unchecked indexing outside audited hot loops. *(Status, 2026-12-11: raw `new`/`delete` is `tools/lint.ps1`'s `raw-new`; C arrays and indexing are counted on roadmap T15, which says why a text lint cannot tell the fault from the rest. 2026-12-23: a C-array parameter is its `c-array-parameter`, below.)*
+- Banned-pattern linting: raw `new`/`delete`, C arrays, unchecked indexing outside audited hot loops. *(Status, 2026-12-11: raw `new`/`delete` is `tools/lint.ps1`'s `raw-new`; C arrays and indexing are counted on roadmap T15, which says why a text lint cannot tell the fault from the rest. 2026-12-23: a C-array parameter is its `c-array-parameter`, and what only the compiler sees is counted by module, below.)*
 - Spans and views at module boundaries; code generation for all serialization.
 - Fuzz tests on every parser and protocol handler.
 - Track sanitizer findings per thousand lines of agent-written code per phase.
@@ -25,6 +25,111 @@ Mitigations for agent-written C++, since memory safety is the primary hazard:
 - `std::span<const T, N>` where a caller passes part of something longer: a row of a flat index buffer, the first three of a four-channel texel, the eight frustum corners at the head of a buffer of sixteen. The call says which part (`std::span(texel).first<3>()`), and MSVC's debug library checks its subscripts, which a reference to an array does not get.
 
 The rule found 117 lines in 48 files, all of them parameters (a second scan, which followed the parentheses across whole files, found no other), and every one is mended: no marker, no `Pending` list. Every mend is a signature and its call sites; the call sites that would not compile are the ones where the bound had been only a comment, among them a normal map's three channels given a texel of four, and a PNG chunk's four letters given a literal of five characters. The rule reads lines, so it does not see an unnamed array parameter (`void f(const f32[4])`), of which the tree has none.
+
+**What only the compiler sees, counted** (roadmap T15, 2026-12-23). Clang's `-Wunsafe-buffer-usage` names every subscript and every step of a pointer or a C array, the places where no bounds check looks. A count of it was taken over the engine's 603 sources as `linux-clang-debug` compiles them (Clang 18.1.3, x86-64-v3, after the mends above), front end only, tests, benches, third-party and generated code left out: **13,278 places in 86 modules**. `tools/unsafe-buffer-count.ps1` makes the table from a build log and says how to take one; no preset carries the flag.
+
+- A place is counted once however many sources include it. Clang 18 names the variable for a local or a parameter, which is what tells a pointer's subscript from a C array's; a member's, an element's or an expression's subscript it leaves unnamed. It has no word for a call of an unsafe library function (`memcpy`): that column is zero because the compiler does not look, and a later Clang will fill it.
+- A subscript by a constant inside a known bound is counted like any other (Clang 18 excepts only a literal zero), and so is one through a reference to an array. The count is therefore an upper bound on what needs a hand.
+- It is what Linux compiles: a source or a branch only Windows builds is not in it, and `foundation/webview` is absent whole.
+
+| Module | sites | arithmetic | pointer [] | array [] | unnamed [] | other |
+|---|---:|---:|---:|---:|---:|---:|
+| `systems/doc_scene` | 2 | 0 | 0 | 2 | 0 | 0 |
+| `domain/materials` | 3 | 0 | 1 | 0 | 2 | 0 |
+| `foundation/content_class` | 4 | 2 | 0 | 2 | 0 | 0 |
+| `foundation/io` | 4 | 3 | 0 | 1 | 0 | 0 |
+| `systems/npc` | 5 | 0 | 0 | 1 | 4 | 0 |
+| `foundation/net` | 6 | 2 | 2 | 2 | 0 | 0 |
+| `foundation/tunables` | 6 | 6 | 0 | 0 | 0 | 0 |
+| `apps/engine_host` | 7 | 0 | 4 | 1 | 2 | 0 |
+| `core/base` | 7 | 3 | 1 | 3 | 0 | 0 |
+| `foundation/input` | 7 | 3 | 0 | 4 | 0 | 0 |
+| `apps/engine_image` | 8 | 0 | 8 | 0 | 0 | 0 |
+| `domain/litter` | 9 | 7 | 0 | 1 | 1 | 0 |
+| `apps/engine_cli` | 10 | 0 | 10 | 0 | 0 | 0 |
+| `domain/physics` | 11 | 0 | 1 | 3 | 7 | 0 |
+| `systems/muscle_sim` | 11 | 0 | 0 | 11 | 0 | 0 |
+| `domain/sky` | 12 | 0 | 0 | 12 | 0 | 0 |
+| `domain/soil` | 12 | 1 | 0 | 11 | 0 | 0 |
+| `domain/wetland` | 12 | 2 | 0 | 9 | 1 | 0 |
+| `core/json` | 13 | 11 | 0 | 2 | 0 | 0 |
+| `apps/mcp_bridge` | 14 | 9 | 4 | 1 | 0 | 0 |
+| `domain/routes` | 14 | 7 | 0 | 7 | 0 | 0 |
+| `foundation/hotload` | 14 | 3 | 8 | 2 | 1 | 0 |
+| `apps/engine_input` | 15 | 0 | 9 | 0 | 6 | 0 |
+| `domain/deadwood` | 15 | 2 | 0 | 10 | 3 | 0 |
+| `foundation/store` | 16 | 11 | 4 | 1 | 0 | 0 |
+| `core/ids` | 18 | 1 | 2 | 4 | 11 | 0 |
+| `foundation/scripting` | 18 | 3 | 9 | 5 | 1 | 0 |
+| `foundation/profiler` | 19 | 6 | 0 | 11 | 2 | 0 |
+| `core/log` | 20 | 7 | 0 | 3 | 10 | 0 |
+| `core/math` | 20 | 0 | 0 | 0 | 20 | 0 |
+| `domain/protocol` | 21 | 6 | 1 | 11 | 3 | 0 |
+| `domain/doc` | 24 | 10 | 9 | 4 | 1 | 0 |
+| `foundation/bench` | 28 | 10 | 3 | 15 | 0 | 0 |
+| `systems/scatter` | 30 | 8 | 0 | 21 | 1 | 0 |
+| `domain/events` | 31 | 15 | 2 | 1 | 13 | 0 |
+| `domain/content_build` | 32 | 7 | 2 | 14 | 9 | 0 |
+| `core/jobs` | 38 | 5 | 2 | 0 | 31 | 0 |
+| `systems/muscle` | 39 | 1 | 0 | 37 | 1 | 0 |
+| `domain/water_state` | 40 | 7 | 20 | 0 | 13 | 0 |
+| `foundation/window` | 44 | 0 | 1 | 37 | 6 | 0 |
+| `systems/world` | 44 | 6 | 0 | 1 | 37 | 0 |
+| `core/memory` | 45 | 3 | 13 | 18 | 11 | 0 |
+| `core/schema` | 50 | 12 | 5 | 24 | 9 | 0 |
+| `systems/scene_collision` | 59 | 6 | 0 | 34 | 19 | 0 |
+| `domain/anim` | 61 | 31 | 17 | 4 | 9 | 0 |
+| `domain/dwellings` | 62 | 0 | 0 | 42 | 20 | 0 |
+| `core/profiling` | 63 | 12 | 6 | 8 | 37 | 0 |
+| `domain/tileset` | 65 | 22 | 5 | 13 | 25 | 0 |
+| `domain/scene_gen` | 72 | 15 | 4 | 38 | 15 | 0 |
+| `domain/nav` | 73 | 13 | 10 | 10 | 40 | 0 |
+| `domain/bridges` | 81 | 0 | 14 | 52 | 15 | 0 |
+| `domain/cover` | 81 | 3 | 0 | 61 | 17 | 0 |
+| `systems/volumetrics` | 81 | 1 | 7 | 37 | 36 | 0 |
+| `apps/engine_editor` | 82 | 3 | 3 | 35 | 41 | 0 |
+| `core/hash` | 92 | 4 | 13 | 21 | 54 | 0 |
+| `domain/wind_field` | 94 | 2 | 14 | 13 | 65 | 0 |
+| `domain/matgen` | 101 | 0 | 2 | 78 | 21 | 0 |
+| `core/platform` | 116 | 31 | 25 | 36 | 24 | 0 |
+| `domain/ruins` | 127 | 0 | 4 | 110 | 13 | 0 |
+| `domain/village` | 134 | 0 | 0 | 106 | 28 | 0 |
+| `systems/water_live` | 135 | 8 | 15 | 40 | 72 | 0 |
+| `domain/sim` | 146 | 34 | 20 | 15 | 77 | 0 |
+| `core/containers` | 150 | 81 | 9 | 0 | 60 | 0 |
+| `systems/animation` | 158 | 28 | 78 | 34 | 18 | 0 |
+| `domain/channels` | 169 | 21 | 71 | 63 | 14 | 0 |
+| `systems/water` | 169 | 6 | 0 | 158 | 5 | 0 |
+| `domain/city` | 173 | 9 | 0 | 54 | 110 | 0 |
+| `systems/world_sound` | 186 | 4 | 6 | 102 | 74 | 0 |
+| `domain/texture` | 202 | 52 | 61 | 73 | 16 | 0 |
+| `domain/assets` | 210 | 32 | 43 | 53 | 82 | 0 |
+| `domain/atlas` | 230 | 4 | 12 | 116 | 98 | 0 |
+| `domain/terrain` | 232 | 0 | 2 | 28 | 202 | 0 |
+| `domain/audio` | 248 | 38 | 82 | 50 | 78 | 0 |
+| `foundation/image` | 260 | 27 | 78 | 79 | 76 | 0 |
+| `domain/caves` | 283 | 1 | 18 | 186 | 78 | 0 |
+| `domain/structures` | 314 | 3 | 19 | 207 | 85 | 0 |
+| `domain/walls` | 350 | 4 | 41 | 298 | 7 | 0 |
+| `apps/engine_view` | 427 | 25 | 44 | 93 | 265 | 0 |
+| `domain/flora` | 445 | 8 | 10 | 295 | 132 | 0 |
+| `apps/engine_content` | 493 | 54 | 192 | 167 | 80 | 0 |
+| `domain/rocks` | 675 | 3 | 15 | 535 | 122 | 0 |
+| `domain/geometry` | 680 | 72 | 102 | 338 | 168 | 0 |
+| `domain/landform` | 786 | 11 | 651 | 76 | 48 | 0 |
+| `domain/tissue` | 814 | 61 | 132 | 467 | 154 | 0 |
+| `domain/gfx` | 850 | 36 | 111 | 379 | 324 | 0 |
+| `systems/renderer` | 2251 | 207 | 299 | 733 | 1012 | 0 |
+| **all** | 13278 | 1151 | 2356 | 5629 | 4142 | 0 |
+
+**Holding it as an error, a module at a time** (a proposal; roadmap T434). The warning is reported wherever a header is included, so a module can hold it only when the headers it includes hold it too. As the tree stands four could today: `core/time`, `domain/ecs`, `systems/audio_system` and `systems/kinematics`, whose sources and everything of the engine they include have no such place. `foundation/gpu_lock` and `domain/authored` have none of their own and are held back by headers. The order that follows:
+
+1. **The headers of `core/containers` (150 places), `core/hash` (92) and `core/math` (20).** They stand in the way of 82, 69 and 64 other modules, which cannot move before them. These are the audited loops the ban always meant to except: the containers' own storage is where the bounds are checked for everybody else, so most of it is wrapped in Clang's `#pragma clang unsafe_buffer_usage begin` and `end` (Clang 18 honours them), a region at a time and with its reason, not rewritten.
+2. **The modules under about twenty places**, fewest first as the table has them, lower layers before higher.
+3. **The headers of `domain/scene_gen`, `domain/geometry` and `domain/gfx`**, which 28, 11 and 14 modules read; `gfx`'s 526 are chiefly the CPU side of its shaders' arithmetic (film formation, the display transform, the water's flux), three- and four-element arrays.
+4. **The large modules last**, `systems/renderer` after `domain/gfx`, each as a row of its own, and `domain/landform` early among them: 651 of its 786 are one habit, a grid's `data()` taken into a raw pointer and read by cell.
+
+The switch would be one keyword on `engine_module()` and `engine_app()`, off unless written, which adds `-Wunsafe-buffer-usage` to that target alone under Clang, where `ENGINE_WARNINGS_AS_ERRORS` already makes it an error; its name is not dealt. A module that writes it cannot go back without the diff saying so, which is what makes the count only fall.
 
 ## 8.2 Gameplay and scripting layer
 
