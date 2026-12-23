@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+#include <limits>
 #include <string>
 
 using namespace engine;
@@ -84,6 +85,11 @@ TEST_CASE("contacts: a playhead that stands - goes back or jumps") {
   instant.duration = 1.0e-30f;
   REQUIRE(instant.add_mark(0, 0.0f));
   CHECK(marks_passed(instant, 0.0, 1.0, true, out) == 0u);
+  // A cycle with no end, or no length at all.
+  instant.duration = std::numeric_limits<f32>::infinity();
+  CHECK(marks_passed(instant, 0.0, 1.0, true, out) == 0u);
+  instant.duration = std::numeric_limits<f32>::quiet_NaN();
+  CHECK(marks_passed(instant, 0.0, 1.0, false, out) == 0u);
 }
 
 TEST_CASE("contacts: an author's marks go on the clip by the joint's name - or are refused") {

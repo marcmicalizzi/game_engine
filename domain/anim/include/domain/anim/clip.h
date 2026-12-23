@@ -90,15 +90,15 @@ struct Clip {
   u32 joint_count = 0;  // the skeleton this clip was authored against
   u32 morph_count = 0;  // one past the highest morph channel any weight track drives
 
-  // Appends one track and its keys. `times` must be non-decreasing and `values` must hold
-  // `components` floats per key (three times that for CUBICSPLINE). Returns false, leaving the
-  // clip untouched, when the lengths do not agree; `duration` grows to the last key's time.
+  // Appends one track and its keys. `times` must be finite and non-decreasing and `values` must
+  // hold `components` floats per key (three times that for CUBICSPLINE). Returns false, leaving the
+  // clip untouched, when they are not or do not; `duration` grows to the last key's time.
   bool add_track(u32 joint, u8 channel, u8 interpolation, u8 components,
                  std::span<const f32> key_times, std::span<const f32> key_values);
 
   // Appends one weight track. `key_values` holds `channel_count` floats per key (three times that
-  // for CUBICSPLINE). Same contract as `add_track`: non-decreasing times, matching lengths, the
-  // clip untouched on failure, and `duration` grown to the last key.
+  // for CUBICSPLINE). Same contract as `add_track`: finite, non-decreasing times, matching lengths,
+  // the clip untouched on failure, and `duration` grown to the last key.
   bool add_weight_track(u32 first_channel, u32 channel_count, u8 interpolation,
                         std::span<const f32> key_times, std::span<const f32> key_values);
 
@@ -134,9 +134,9 @@ struct Clip {
   // body pose another clip owns).
   void sample_weights(f32 time, std::span<f32> weights, bool loop = true) const;
 
-  // Parallel arrays, runs inside the streams, non-decreasing times, joints under `joint_count`,
-  // weight tracks whose channel range is inside `morph_count`, and marks in time order inside the
-  // clip, on joints under `joint_count`.
+  // A finite duration, parallel arrays, runs inside the streams, non-decreasing times, joints under
+  // `joint_count`, weight tracks whose channel range is inside `morph_count`, and marks in time
+  // order inside the clip, on joints under `joint_count`.
   bool validate(std::string* error = nullptr) const;
 
   // The clip's own time for `time`: wrapped into [0, duration) with `loop`, clamped without it.

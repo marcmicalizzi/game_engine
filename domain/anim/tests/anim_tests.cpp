@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -443,6 +444,24 @@ TEST_CASE("anim clip: a track that does not add up is refused") {
   const f32 backwards[2] = {1.0f, 0.0f};
   CHECK_FALSE(clip.add_track(0, k_channel_translation, k_interp_linear, 3, backwards, six));
   CHECK(clip.tracks.size() == 1);
+
+  // A key at no finite time, which would be the clip's duration.
+  const f32 weights[2] = {0.0f, 1.0f};
+  constexpr f32 k_infinite = std::numeric_limits<f32>::infinity();
+  constexpr f32 k_nan = std::numeric_limits<f32>::quiet_NaN();
+  for (const f32 bad : {k_infinite, k_nan}) {
+    const f32 endless[2] = {0.0f, bad};
+    CHECK_FALSE(clip.add_track(0, k_channel_translation, k_interp_linear, 3, endless, six));
+    CHECK_FALSE(clip.add_weight_track(0, 1, k_interp_linear, endless, weights));
+    CHECK(clip.duration == 1.0f);
+    Clip stated = clip;
+    stated.duration = bad;
+    std::string why;
+    CHECK_FALSE(stated.validate(&why));
+    CHECK(why.find("duration is not finite") != std::string::npos);
+  }
+  CHECK(clip.tracks.size() == 1);
+  CHECK(clip.weight_tracks.empty());
 
   // A rotation track with three components would be read as a quaternion with a garbage w.
   const Track copy = clip.tracks[0];

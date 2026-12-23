@@ -273,7 +273,7 @@ kernel fuses explicitly.
 
 **Depends on.** `base`, `containers`, `math`, `time` (`GameTime`, so a clip can be sampled on the engine's own clock), `log` (one record when a retarget is built, naming how many roles matched — a content-quality signal a loader should not have to invent an error for), and `geometry`. The last one deserves a sentence: `geometry::SkinBinding` is the per-vertex format, and `skin_positions` is the CPU reference for the shader that reads it, so anim takes a dependency on a module in its own layer rather than keeping a private copy of an eight-byte record that could drift from the one on disk.
 
-**Invariants (tested).** A joint's parent comes before it and is a joint; the pose arrays are the same length; a clip's track runs stay inside its `times` and `values`, its keyframe times do not go backwards, a rotation track has four components, and no track names a joint outside the clip; at bind, every skinning matrix is the identity; retargeting a skeleton onto itself reproduces the pose exactly.
+**Invariants (tested).** A joint's parent comes before it and is a joint; the pose arrays are the same length; a clip's track runs stay inside its `times` and `values`, its keyframe times are finite and do not go backwards, its duration is finite (`validate` refuses a stated one that is not), a rotation track has four components, and no track names a joint outside the clip; at bind, every skinning matrix is the identity; retargeting a skeleton onto itself reproduces the pose exactly.
 
 **Benchmarks.** `tools/dev.ps1 bench -Preset msvc-release -Filter 'anim.skeleton.*'` —
 `bench/anim_bench.cpp`, the two matrix kernels with no ECS, no pose pool and no world above them,

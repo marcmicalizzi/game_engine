@@ -11,6 +11,7 @@ u32 marks_passed(const anim::Clip& clip, f64 from_s, f64 to_s, bool loop,
   const u32 marks = clip.marks.size();
   if (marks == 0 || !std::isfinite(from_s) || !std::isfinite(to_s) || !(to_s > from_s)) return 0;
   const f64 duration = static_cast<f64>(clip.duration);
+  if (!std::isfinite(duration)) return 0;
   const bool cycles = loop && duration > 0.0;
 
   f64 from = from_s;

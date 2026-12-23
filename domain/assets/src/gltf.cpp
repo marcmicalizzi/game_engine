@@ -1406,6 +1406,11 @@ bool collect_animations(const cgltf_data& data, const Vector<u32>& remap,
                                                                                 : k_interp_linear);
       if (!unpack_accessor(*sampler.input, 1, "an animation sampler's times", curve.times, error))
         return false;
+      // The largest of these is the clip's duration, which a loop divides by.
+      for (const f32 time : curve.times) {
+        if (!std::isfinite(time))
+          return fail(error, "glTF: an animation sampler has a keyframe time that is not finite");
+      }
       const cgltf_size components = cgltf_num_components(sampler.output->type);
       if (components != 1 && components != 3 && components != 4) {
         return fail(error,

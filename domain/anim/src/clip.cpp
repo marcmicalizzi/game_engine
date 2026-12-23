@@ -71,6 +71,16 @@ f32 hermite(f32 p0, f32 m0, f32 p1, f32 m1, f32 t, f32 span) noexcept {
          (-2.0f * t3 + 3.0f * t2) * p1 + (t3 - t2) * span * m1;
 }
 
+// Whether a track's times can be sampled: every one finite, none before the last. An infinite last
+// key would be the clip's duration, and no playhead wraps or clamps to that.
+bool times_in_order(std::span<const f32> key_times) noexcept {
+  for (usize i = 0; i < key_times.size(); ++i) {
+    if (!std::isfinite(key_times[i])) return false;
+    if (i > 0 && key_times[i] < key_times[i - 1]) return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 bool Clip::add_track(u32 joint, u8 channel, u8 interpolation, u8 components,
@@ -79,9 +89,7 @@ bool Clip::add_track(u32 joint, u8 channel, u8 interpolation, u8 components,
   if (components != 3 && components != 4) return false;
   const usize per_key = interpolation == k_interp_cubic ? usize{3} : usize{1};
   if (key_values.size() != key_times.size() * per_key * components) return false;
-  for (usize i = 1; i < key_times.size(); ++i) {
-    if (key_times[i] < key_times[i - 1]) return false;
-  }
+  if (!times_in_order(key_times)) return false;
 
   Track track;
   track.joint = joint;
@@ -116,9 +124,7 @@ bool Clip::add_weight_track(u32 first_channel, u32 channel_count, u8 interpolati
   if (key_times.empty() || channel_count == 0) return false;
   const usize per_key = interpolation == k_interp_cubic ? usize{3} : usize{1};
   if (key_values.size() != key_times.size() * per_key * channel_count) return false;
-  for (usize i = 1; i < key_times.size(); ++i) {
-    if (key_times[i] < key_times[i - 1]) return false;
-  }
+  if (!times_in_order(key_times)) return false;
 
   WeightTrack track;
   track.first_channel = first_channel;
@@ -264,6 +270,7 @@ void Clip::sample(GameTime time, PoseView out, bool loop) const {
 }
 
 bool Clip::validate(std::string* error) const {
+  if (!std::isfinite(duration)) return fail(error, "clip: its duration is not finite");
   for (u32 t = 0; t < tracks.size(); ++t) {
     const Track& track = tracks[t];
     const std::string where = "clip track " + std::to_string(t);
