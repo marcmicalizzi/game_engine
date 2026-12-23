@@ -9,6 +9,9 @@
 //      through no linear image and no pass; a scene that names one adds no pass either.
 //   3. **On is the mirror's curve**: every pixel of the encoded picture is `gfx::look_tone` of the
 //      linear radiance the same frame has without it, for an SDR and for an HDR target.
+//   4. **Beside an edge filter** (R478, `renderer.edge_filter`), which works in the encode too: with
+//      both on, neither does nothing. A build that has no such setting has no such case, and says
+//      so; one that has it holds both, with no edit here.
 
 #include "test_device.h"
 
@@ -21,6 +24,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 
@@ -232,6 +236,31 @@ bool same_bytes(const CapturedFrame& a, const CapturedFrame& b) {
          std::memcmp(a.color.data(), b.color.data(), a.color.size()) == 0;
 }
 
+// The pixels of two pictures of one size that are not the same four bytes.
+u32 pixels_apart(const CapturedFrame& a, const CapturedFrame& b) {
+  constexpr u32 k_bytes = k_width * k_height * 4;
+  REQUIRE(a.color.size() == k_bytes);
+  REQUIRE(b.color.size() == k_bytes);
+  u32 apart = 0;
+  for (u32 at = 0; at < k_bytes; at += 4)
+    apart += std::memcmp(a.color.data() + at, b.color.data() + at, 4) != 0 ? 1u : 0u;
+  return apart;
+}
+
+// The output encode's pipelines of a list, each "module entries;": empty where there is none.
+std::string encodes_of(const Vector<ScenePipeline>& list) {
+  std::string out;
+  for (const ScenePipeline& p : list) {
+    if (p.entry.starts_with("vs_encode/")) out += p.shader + " " + p.entry + ";";
+  }
+  return out;
+}
+
+// R478's setting, by its name alone, since this file is built with and without it.
+constexpr const char* k_edge_filter = "renderer.edge_filter";
+constexpr const char* k_no_edge_filter =
+    "skipped: this build has no renderer.edge_filter, so nothing meets the look in the encode";
+
 }  // namespace
 
 TEST_CASE("look: the run's word wins over the scene's look, and a scene's over none") {
@@ -332,34 +361,124 @@ TEST_CASE("look: a scene that names none draws off's bytes, and one that names i
   const ScopedTunable gi("renderer.gi.mode", "off");
   SceneDesc desc = ground_scene(tmp.native(), Vec3{0.8f, 0.3f, 0.1f});
   const FrameDesc frame = down_frame(12.0);
-  const auto draw = [&](CapturedFrame& out) {
+  const auto draw = [&](CapturedFrame& out, bool look) {
     Rig rig;
     REQUIRE_MESSAGE(rig.build(gpu.device, desc, true), rig.error);
     CHECK(rig.renderer.frame_pass_count() == 0);  // the look is in the encode, not a pass
+    // No encode is made without a look: the linear image is wanted by nothing (`linear_wanted`).
+    CHECK(encodes_of(rig.renderer.pipeline_list()).empty() == !look);
     CaptureChannels channels;
     channels.color = true;
     REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, out, &rig.error), rig.error);
   };
   CapturedFrame none, off, by_scene, by_run, silenced;
-  draw(none);
+  draw(none, false);
   {
     const ScopedTunable run("renderer.display.look", "off");
-    draw(off);
+    draw(off, false);
   }
   CHECK(same_bytes(none, off));
   {
     const ScopedTunable run("renderer.display.look", "on");
-    draw(by_run);
+    draw(by_run, true);
   }
   desc.sky->look = scene::Look{};
-  draw(by_scene);
+  draw(by_scene, true);
   CHECK(same_bytes(by_scene, by_run));
   CHECK_FALSE(same_bytes(by_scene, none));  // and it is a look, not nothing twice
   {
     const ScopedTunable run("renderer.display.look", "off");
-    draw(silenced);
+    draw(silenced, false);
   }
   CHECK(same_bytes(silenced, none));
+}
+
+TEST_CASE("look: beside an edge filter the encode named is neither one's alone") {
+  // No device: the list a load is held to. Both settings choose the encode's module, so a build in
+  // which one's choice hides the other's names the same encode for both as for that one.
+  if (tunables::find(k_edge_filter) == nullptr) {
+    MESSAGE(k_no_edge_filter);
+    return;
+  }
+  const auto named = [](const char* look, const char* edges) {
+    const ScopedTunable run("renderer.display.look", look);
+    const ScopedTunable filter(k_edge_filter, edges);
+    RenderSettings settings;
+    settings.raster = RasterMode::Vertex;
+    const gfx::DeviceFeatures features{};
+    ResolvedSettings resolved;
+    resolve_settings(settings, features, nullptr, resolved);
+    ScenePipelineOptions options;
+    options.frame_passes = true;
+    return encodes_of(scene_pipeline_list(ScenePipelineFacts{}, resolved, options));
+  };
+  const std::string none = named("off", "false");
+  const std::string look = named("on", "false");
+  const std::string edges = named("off", "true");
+  const std::string both = named("on", "true");
+  CAPTURE(both);
+  REQUIRE_FALSE(none.empty());
+  CHECK(look != none);
+  CHECK(edges != none);
+  CHECK_FALSE(both.empty());
+  CHECK(both != look);   // the filter is in it
+  CHECK(both != edges);  // and so is the look
+}
+
+TEST_CASE("look: beside an edge filter the picture has both") {
+  if (tunables::find(k_edge_filter) == nullptr) {
+    MESSAGE(k_no_edge_filter);
+    return;
+  }
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const ScopedTunable gi("renderer.gi.mode", "off");
+  // Hills under the stand-in sky, low over them towards the horizon: their ridges against the sky
+  // are the staircases, and the sky's side of each is the clear, which the look does not tone.
+  SceneDesc hills;
+  hills.meshes.push_back("");
+  hills.heightfield_grid = 65;
+  hills.cache = false;
+  FrameDesc frame;
+  const Vec3 eye{0.0f, 3.0f, 0.0f};
+  const Vec3 towards = normalize(Vec3{0.35f, -0.12f, -1.0f});
+  frame.camera.position = absolute(WorldPos::origin(), eye);
+  frame.camera.target = absolute(WorldPos::origin(), eye + towards * 100.0f);
+  frame.camera.fov_y = 60.0f * 3.14159265f / 180.0f;
+  frame.camera.znear = 0.05f;
+  const auto draw = [&](const char* look, const char* edges, CapturedFrame& out) {
+    const ScopedTunable run("renderer.display.look", look);
+    const ScopedTunable filter(k_edge_filter, edges);
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, hills, false), rig.error);
+    CaptureChannels channels;
+    channels.color = true;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, out, &rig.error), rig.error);
+  };
+  CapturedFrame none;
+  CapturedFrame look;
+  CapturedFrame edges;
+  CapturedFrame both;
+  draw("off", "false", none);
+  draw("on", "false", look);
+  draw("off", "true", edges);
+  draw("on", "true", both);
+  const u32 filtered = pixels_apart(edges, none);
+  const u32 filtered_under_look = pixels_apart(both, look);
+  const u32 toned = pixels_apart(look, none);
+  const u32 toned_under_filter = pixels_apart(both, edges);
+  MESSAGE("the filter moves " << filtered << " pixels alone and " << filtered_under_look
+                              << " under the look; the look " << toned << " alone and "
+                              << toned_under_filter << " under the filter");
+  // Each alone has something to do here, or the case holds nothing. Whichever does nothing beside
+  // the other leaves two pictures the same to the byte, so its count is zero.
+  REQUIRE(filtered > 0);
+  REQUIRE(toned > 0);
+  CHECK(filtered_under_look > 0);
+  CHECK(toned_under_filter > 0);
 }
 
 TEST_CASE("look: the encoded picture is the mirror's curve of the frame's linear light") {

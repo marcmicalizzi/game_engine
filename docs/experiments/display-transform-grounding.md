@@ -113,7 +113,7 @@ Each colour was pushed from 0.18 to 92 times the white card. The angle is Oklab'
 | sky-like (.275, .525, 1) | 47.8° | 48.1° | ≤ 0.02° |
 | the six pure corners | 0.00°, and no whitening | 0.00°, and no whitening | ≤ 0.155° (blue) |
 
-(Arithmetic. The skin-like and sky-like colours are chosen here and measured from nothing.) The **bound is 0.25°**: the worst found, 0.155°, is the pure blue's, 0.121° of it the channel set to zero in step 4 and the rest the rational root; the margin is for the float's rounding and the ramp's steps between those tried. For scale, CSS Color 4 calls a 5.8° turn a mild one.
+(Arithmetic. The skin-like and sky-like colours are chosen here and measured from nothing.) The **bound is 0.25°**: the worst found, 0.155°, is the pure blue's, 0.121° of it the channel set to zero in step 4 and the rest the rational root; the margin is for the float's rounding and the ramp's steps between those tried. For scale, CSS Color 4 gives an example of a clipped colour turned by 5.8° and finds it acceptable to look at (§14.1.1).
 
 ## The bands
 
@@ -130,7 +130,7 @@ scene light → resolve → the frame passes (medium, reconstruction) → exposu
 
 ## What the cases hold
 
-`domain/gfx/tests/look_tests.cpp`, no device: the slopes at black and at grey; the join in value and slope; every positive half as a grey equal to the bit in its three channels and under the ceiling; the float form within 3·10⁻⁴ of the ceiling of the double reference (1.3·10⁻⁴ by arithmetic, pure blue); the root; the ramps above, at both ceilings, the look inside 0.25° and today's shoulder outside 9°; the corners, which fade under the look and never under the shoulder; equal bytes at two ceilings under the shoulder; and the codes. `systems/renderer/tests/look_tests.cpp`: whose look it is and what a file may say (no device), and on a device that no look is the frame to the byte and that a look's picture is the mirror's curve.
+`domain/gfx/tests/look_tests.cpp`, no device: the slopes at black and at grey; the join in value and slope; every positive half as a grey equal to the bit in its three channels and under the ceiling; the float form within 3·10⁻⁴ of the ceiling of the double reference (1.3·10⁻⁴ by arithmetic, pure blue); the root; the ramps above, at both ceilings, the look inside 0.25° and today's shoulder outside 9°; the corners, which fade under the look and never under the shoulder; equal bytes at two ceilings under the shoulder; and the codes. `systems/renderer/tests/look_tests.cpp`: whose look it is and what a file may say (no device), and on a device that no look is the frame to the byte and that a look's picture is the mirror's curve; and, in a build that has the edge filter's setting, that with both on neither does nothing.
 
 What none of them holds: that the look is **better to an eye**, which is pictures on both kinds of display; that Oklab's hue is right for a blue light at 1000 nits; and what it costs.
 
