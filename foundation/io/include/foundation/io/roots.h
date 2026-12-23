@@ -78,7 +78,7 @@ struct Root {
   std::string canonical;  // what the system says it is, links followed once, at add()
   bool writable = false;
   bool linked = false;  // `canonical` is not `spelled` made absolute: a link, a short name, a case
-  bool made_on_write = false;  // writable and not made at add(): its directory may not exist yet
+  bool made_on_write = false;  // added writable and not made then: its directory may not exist yet
 };
 
 // **A path crosses the protocol and is stored as a root's name and a path under it** —
@@ -152,7 +152,8 @@ class Roots {
   // The roots alone, without the served directories and the open documents: everything `admit`
   // reads for `Access::read`, copied, for a caller that admits for reading where it cannot hold
   // this set still (the subject digest's reads, made with the host's lock let go, while a session
-  // opening adds a document's `out/`).
+  // opening adds a document's `out/`). **No root of the copy is writable**: with those two lists
+  // left behind, a write admitted here would be held to neither.
   Roots read_copy() const;
 
   const Vector<Root>& roots() const noexcept { return roots_; }

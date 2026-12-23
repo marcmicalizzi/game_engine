@@ -399,6 +399,37 @@ TEST_CASE("roots: a read-only root refuses writes and directories") {
   CHECK(f.roots.add("ro", ro, false) == Status::InvalidArgument);
 }
 
+// `read_copy` leaves the served directories and the open documents behind, so a write admitted
+// through a copy would be held to neither: `work://world/manifest.json`, an open document's own
+// file, which the set itself refuses.
+TEST_CASE("roots: a copy for reading admits no write") {
+  Fixture f;
+  const std::string doc = f.root + "/world";
+  make_dir(doc);
+  put(doc + "/manifest.json", "{}");
+  REQUIRE(f.roots.add("out", doc + "/out", true, /*make=*/false) == Status::Ok);
+  REQUIRE(f.roots.protect(doc) == Status::Ok);
+  CHECK(f.refuse("work://world/manifest.json", Access::write) == Refusal::document);
+  const Roots copy = f.roots.read_copy();
+  Admitted a;
+  Refusal why = Refusal::none;
+  for (const char* path : {"work://world/manifest.json", "work://new.txt", "out://a.png"}) {
+    CAPTURE(path);
+    CHECK_FALSE(copy.admit(path, {}, Access::write, a, why));
+    CHECK(why == Refusal::read_only_root);
+    CHECK_FALSE(copy.admit(path, {}, Access::make_directory, a, why));
+    CHECK(why == Refusal::read_only_root);
+    // Every read is admitted as the set admits it, one under a root not made yet among them.
+    Admitted live;
+    CHECK(copy.admit(path, {}, Access::read, a, why));
+    CHECK(f.roots.admit(path, {}, Access::read, live, why));
+    CHECK(a.native == live.native);
+    CHECK(a.portable() == live.portable());
+  }
+  // The set itself writes as before.
+  CHECK(f.allow("work://new.txt", Access::write).portable() == "work://new.txt");
+}
+
 TEST_CASE("roots: the most specific root answers, so out/ under a read document is writable") {
   TempDir tmp;
   const std::string doc = tmp.path() + "/doc";

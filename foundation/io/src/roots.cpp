@@ -708,8 +708,10 @@ bool uri_relative_path(std::string_view uri, std::string& out) {
 
 Roots Roots::read_copy() const {
   Roots copy;
-  for (const Root& r : roots_)
+  for (const Root& r : roots_) {
     copy.roots_.push_back(r);
+    copy.roots_.back().writable = false;
+  }
   return copy;
 }
 
