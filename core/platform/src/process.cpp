@@ -181,7 +181,7 @@ void before_a_wait() noexcept {
 }
 
 // The children `wait` has not collected, newest first. The lock is held for a walk of the list and
-// a system call a child that does not wait, never for a sleep or an end of the process.
+// nothing else: no system call, no allocation, no end of the process (spin_lock.h).
 constinit SpinLock g_live_lock;
 constinit Process* g_live = nullptr;
 
@@ -232,6 +232,7 @@ void end_with_a_child_that_gave_up(i32 child_code) noexcept {
 
 Process::~Process() {
   if (spawned_ && !exited_) {
+    before_a_wait();  // ahead of the end of its input, which may be what makes the child give up
     close_stdin();
     (void)wait();
   }
@@ -271,12 +272,24 @@ void Process::end_if_the_child_gave_up() const noexcept {
 
 bool Process::any_gave_up() noexcept {
   if (!takes_part_in_the_gpu_lock()) return false;
-  bool gave_up = false;
-  g_live_lock.lock();
-  for (const Process* p = g_live; p != nullptr && !gave_up; p = p->next_live_)
-    gave_up = has_left_word(p->child_pid());
-  g_live_lock.unlock();
-  return gave_up;
+  // The pids are copied out under the lock and the files looked for after it. Room for them is made
+  // outside it too, and made again if more children were started meanwhile.
+  Vector<i64> pids;
+  u32 count = 0;
+  for (;;) {
+    count = 0;
+    g_live_lock.lock();
+    for (const Process* p = g_live; p != nullptr; p = p->next_live_) {
+      if (count < pids.size()) pids[count] = p->pid_;
+      ++count;
+    }
+    g_live_lock.unlock();
+    if (count <= pids.size()) break;
+    pids.resize(count);
+  }
+  for (u32 i = 0; i < count; ++i)
+    if (has_left_word(pids[i])) return true;
+  return false;
 }
 
 // ---- Windows -----------------------------------------------------------------------------------
@@ -334,6 +347,7 @@ bool Process::spawn(std::span<const std::string_view> argv, std::string* error, 
   }
   ::CloseHandle(pi.hThread);
   process_ = pi.hProcess;
+  pid_ = static_cast<i64>(pi.dwProcessId);
   stdin_write_ = in_write;
   stdout_read_ = out_read;
   spawned_ = true;
@@ -377,10 +391,6 @@ bool Process::fill_pending() {
   return true;
 }
 
-i64 Process::child_pid() const noexcept {
-  return static_cast<i64>(::GetProcessId(static_cast<HANDLE>(process_)));
-}
-
 Process::Seen Process::look() const noexcept {
   const HANDLE child = static_cast<HANDLE>(process_);
   const DWORD waited = ::WaitForSingleObject(child, 0);
@@ -401,7 +411,7 @@ i32 Process::wait() noexcept {
     exited_ = true;
     end_with_a_child_that_gave_up(exit_code_);
     leave_the_live_list();
-    forget_word(child_pid());
+    forget_word(pid_);
   }
   return exit_code_;
 }
@@ -535,8 +545,6 @@ bool Process::fill_pending() {
   }
 }
 
-i64 Process::child_pid() const noexcept { return pid_; }
-
 // WNOWAIT leaves the child to be reaped by `wait()`: this only looks.
 Process::Seen Process::look() const noexcept {
   siginfo_t child{};
@@ -559,7 +567,7 @@ i32 Process::wait() noexcept {
     exited_ = true;
     end_with_a_child_that_gave_up(exit_code_);
     leave_the_live_list();
-    forget_word(child_pid());
+    forget_word(pid_);
   }
   return exit_code_;
 }

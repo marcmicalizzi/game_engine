@@ -121,7 +121,6 @@ class Process {
   enum class Seen : u8 { Running, GaveUp, Ended };
 
   bool fill_pending();
-  i64 child_pid() const noexcept;  // of a spawned child whose handle is still open
   // What the child is at this moment, without waiting for it or collecting it.
   Seen look() const noexcept;
   // At the end of the child's output or after a refused write: ends this process if the child gave
@@ -136,10 +135,10 @@ class Process {
   void* stdin_write_ = nullptr;
   void* stdout_read_ = nullptr;
 #else
-  i64 pid_ = -1;
   int stdin_write_ = -1;
   int stdout_read_ = -1;
 #endif
+  i64 pid_ = -1;
   Process* next_live_ = nullptr;  // from spawn until `wait` has the exit code
   std::string pending_;
   i32 exit_code_ = -1;

@@ -193,6 +193,18 @@ TEST_CASE("give up: an exception counts by the same order, though its child is w
   CHECK_MESSAGE(!after.says("is an exception on its way out of it"), after.output);
 }
 
+// The end is doctest's: exit 1 on Windows, and elsewhere the signal, which `Process` reports as -1.
+TEST_CASE("give up: a crash after a child's give-up is a crash, not a skip") {
+  const Ended run = run_cases("crashes after its child gave up");
+#if ENGINE_PLATFORM_WINDOWS
+  CHECK_MESSAGE(run.code == k_failed, run.output);
+#else
+  CHECK_MESSAGE(run.code == -1, run.output);
+#endif
+  CHECK_MESSAGE(!run.says("is not counted"), run.output);
+  CHECK_MESSAGE(!run.says("engine-test: a wait for the GPU lock ran out"), run.output);
+}
+
 TEST_CASE("give up: a give-up with no word from an uncollected child hides no failure") {
   for (const char* cases :
        {"fails after a child with no run gave up", "fails beside a stranger's word",

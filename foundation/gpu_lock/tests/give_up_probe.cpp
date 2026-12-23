@@ -32,6 +32,10 @@
 #include <thread>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <sys/resource.h>
+#endif
+
 #if defined(_MSC_VER)
 // "Unreachable code", from the optimizer: with `outlived` inlined, whatever a case would destroy
 // after it is never reached, which is the point of it.
@@ -252,6 +256,20 @@ TEST_CASE("throws after its child gave up") {
   REQUIRE(p.spawn(child.argv));
   wait_for_the_word();
   throw std::runtime_error("on request, for the child's answer");
+}
+
+// doctest hears of the abort in its own handler, with the child's word there to be found.
+TEST_CASE("crashes after its child gave up") {
+#if !defined(_WIN32)
+  // No core file: the process still dies of its signal.
+  const rlimit no_core{0, 0};
+  (void)::setrlimit(RLIMIT_CORE, &no_core);
+#endif
+  const Child child;
+  platform::Process p;
+  REQUIRE(p.spawn(child.argv));
+  wait_for_the_word();
+  std::abort();
 }
 
 // A child started with no run named leaves no word: its give-up is read in its hold log. The

@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-23
-- **Plan references:** docs/plan/09-testing-profiling.md; supersedes in part decision 5 of [ADR-0049](0049-tests-take-the-gpu-lock-per-device.md); roadmap T423
+- **Plan references:** docs/plan/09-testing-profiling.md §9.1; supersedes in part decision 5 of [ADR-0049](0049-tests-take-the-gpu-lock-per-device.md); roadmap T423
 - **Docs touched:** `docs/subsystems/gpu_lock.md` ("Failed beats skipped"), `docs/subsystems/platform.md` (`core/platform/process.h`), `docs/roadmap.md` (T423, T443, T444)
 
 ## Context
@@ -22,6 +22,22 @@ Two errors have to be kept apart. A failure must never read as a skip: a skip is
 3. **The first failure of a run is judged at once, by that word and by nothing else.** An uncollected child's word is there: the give-up came first and the run ends as a skip, with the failure on a line of its own. It is not there: the failure counts. No exit code is asked and nothing is waited for.
 4. **An exception is judged at the first wait on a child inside its unwinding**, since a destructor may wait for a queued child before the test framework hears of the exception.
 5. **Where no word can be left, the failure counts.**
+6. **A crash of the test counts whatever a child said.** No child's give-up makes its parent crash.
+
+The orderings this gives, in a run in which nothing had failed before. "Word" is an uncollected child's, at the moment the failure is looked at.
+
+| What comes first | What comes after | Exit | On stderr |
+|---|---|---|---|
+| A give-up, this process's or a child's 75 | — | 75 | `engine-test: ... this test ends here with exit 75 (not run to its end: a skip)` |
+| A failed assert, no word | a give-up, this process's or a child's | 1 | `engine-test: ... which had failed already, and this test ends here with exit 1 (failed)`; for a child's also `gpu-lock: ... something had failed in this one before that` |
+| A word | a failed assert, the give-up's effect or not | 75 | `engine-test: what failed at <file>:<line> is not counted ...`, then the first row's line |
+| An exception, no word at the first wait of its unwinding | a child gives up in that wait | 1 | the second row's lines, and `engine-test: what failed in that case is an exception on its way out of it ...` |
+| A word | an exception | 75 | the first row's line; also `engine-test: an exception is not counted ...` where its unwinding waited for no child |
+| A give-up that could leave no word | a failed assert or an exception, then a give-up that ends the run | 1 | the second row's lines |
+| A word, or none | a crash of the test | 1 on Windows, the signal elsewhere | doctest's report of the crash |
+| A failed assert or an exception, no word | no give-up ends the run | 1 | doctest's summary |
+
+The subsystem page has the same table with what remains on each side of it: [gpu_lock, "How a hold works"](../subsystems/gpu_lock.md#how-a-hold-works), at "Failed beats skipped".
 
 A piece of code complies when it ends a process for the GPU lock only through `platform::gave_up_exit_code()` and calls `platform::say_it_gave_up()` before it does so with 75, and when nothing between a failure and its count waits for another process.
 

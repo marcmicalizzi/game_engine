@@ -291,6 +291,13 @@ class RunListener : public doctest::IReporter {
     g_run.current_failed.store(false);
   }
   void test_case_exception(const doctest::TestCaseException& data) override {
+    // doctest reports a crash here too, from its signal handler or exception filter. No child's
+    // give-up makes this process crash, so it counts whatever a child said and whatever a decorator
+    // allows, and nothing is looked up in a process that is already broken.
+    if (data.is_crash) {
+      note_failure();
+      return;
+    }
     // doctest weighs an exception against all three decorators at the case's end.
     if (g_run.allows_failures.load()) return;
     if (g_run.unwinding.load()) {
