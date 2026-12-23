@@ -2178,7 +2178,7 @@ void add_render_methods(protocol::Dispatcher& d) {
                                          protocol::RenderCaptureResult>>(
           "render.capture",
           "Render one frame of a loaded scene offscreen and write the asked-for channels (color, "
-          "ids, depth, normals) as files."),
+          "ids, depth, normals, depth_m, position_from_eye) as files."),
       &capture_leaves_files));
   d.add(protocol::read_only(protocol::method<
                             protocol::RenderBenchmarkParams, protocol::RenderBenchmarkResult,

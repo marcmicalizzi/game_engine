@@ -1059,7 +1059,9 @@ struct RenderCaptureParams @version(4) {
   /// measures with (roadmap T242), out of the same buffer: "depth_m", the distance in metres along
   /// the view's axis (not along the pixel's ray), one f32 a pixel; and "position_from_eye", the
   /// point under the pixel less the result's `eye`, along the world's axes, three f32. Raw
-  /// little-endian files with a JSON header each; +infinity where the scene covers nothing.
+  /// little-endian files with a JSON header each; +infinity where the scene covers nothing. A
+  /// channel's name is a value and not a field, so a new one is no version of this type: a host
+  /// older than a name refuses it by name.
   channels: string[]
   /// Directory the files go in, created when absent.
   out_dir: string

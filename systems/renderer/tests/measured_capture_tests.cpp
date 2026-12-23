@@ -6,8 +6,8 @@
 // exactly, the reference casts each pixel's ray against them in f64 with a basis of its own, and
 // every rasterizer and the ray path must give the same distance and the same point to two
 // millimetres. Bricks and not one slab: the software rasterizer leaves out a triangle whose box is
-// over 64 pixels a side, so one slab would be a wall with nothing drawn on it. Two millimetres is
-// the rasterizers' own: they snap a vertex to a 256th of a pixel, and on the wall's far end, 13 m
+// over 64 x 64 pixels in area, so one slab would be a wall with nothing drawn on it. Two millimetres
+// is the hardware's own: it snaps a vertex to a 256th of a pixel, and on the wall's far end, 13 m
 // off and seen 60 degrees from square, a pixel is up to 0.13 m of depth, so a snapped corner moves
 // the plane by about half a millimetre.
 //
@@ -697,6 +697,14 @@ TEST_CASE("measured capture: the direct raster path refuses the two by name") {
       points.position_from_eye = true;
       CHECK_FALSE(rig.renderer.capture(frame, points, shot, &why));
       CHECK(why.find("position_from_eye") != std::string::npos);
+      // A frame it did draw, read back without a draw (a replay's marker), is refused the same.
+      CaptureChannels picture;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, picture, shot, &why), why);
+      CHECK(shot.depth_m.empty());
+      metres.color = false;
+      why.clear();
+      CHECK_FALSE(rig.renderer.read_last_frame(metres, shot, &why));
+      CHECK(why.find("visibility buffer") != std::string::npos);
     }
   }
   device.destroy();

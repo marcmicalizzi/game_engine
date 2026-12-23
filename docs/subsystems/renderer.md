@@ -6421,6 +6421,8 @@ A capture is always in the **target's** pixels, whatever the layout: the walk is
 
 **The channels a tool measures with** (T242). `depth_m` and `position_from_eye` are worked out on the CPU, at the readback, from the depth the visibility word holds and the view it was drawn through (`seen_point`, `view_set.h`): no pass, no shader and no buffer is added, and a capture that asks for neither does nothing new. The projection has no far plane, so depth is `znear / w` and `w` is the distance **along the view's axis**, not along the pixel's ray; for the length of the ray take the length of `position_from_eye`. In a surround each pixel's `depth_m` is along its own monitor's axis, while the points are in one frame whichever monitor they are seen in. The point is where the pixel's own ray, the sub-pixel offset in it, reaches that distance.
 
+*What they see* is the visibility buffer, as `ids` and `depth` do. A water's mesh is its surface and not its bed; the open sea's plane past its outline ([water](water.md#to-the-horizon)) and whatever a [frame pass](#frame-passes) or the overlay draws are not in it, so there the number is what stands behind, or infinity. `--raster sw` by itself leaves out a triangle whose box is over 64×64 pixels in area, in the picture and in every channel: measure with another mode.
+
 *The position is relative and the eye is beside it.* The card holds no absolute position ([ADR-0053](../adr/0053-world-positions-are-f64-and-the-gpu-sees-none.md)) and a float 400 km out steps by 3 cm, so the point stays an `f32` offset from the eye and `CapturedFrame::eye` is the camera's position in `f64`, which every capture carries: a world position is their sum, taken in `f64`. *Nothing is infinity*, because zero would be the eye and any other number a wall. *How good it is* is the rasterizers' own: they snap a triangle's corners to a part of a pixel, so on a surface seen edge-on a millimetre is not to be had, and `measured_capture_tests.cpp` holds every rasterizer and the ray path to 2 mm of a wall whose faces are known, 419 km from the origin and up to 13 m from the eye. `read_last_frame` reads both as it reads the ids, but refuses them once `update_views` or a resize has moved the views past the frame, since a depth is metres only through its own projection.
 
 **On disk** (`write_capture`, which engine-host calls and the module's tests check) the channels are `<base>.png`, `<base>.ids.bin` + `<base>.ids.json`, `<base>.depth.png`, `<base>.normals.png`, and `<base>.depth_m.bin` and `<base>.position_from_eye.bin` with a `.json` each. The id buffer is a raw little-endian `u32` array with a JSON header beside it rather than an image, because it is data to be indexed (`(y * width + x) * 3`) and any lossy or reordered image form would make a pixel's instance number unreadable:
@@ -6432,7 +6434,16 @@ A capture is always in the **target's** pixels, whatever the layout: the walk is
  "empty":4294967295,"covered":47213}
 ```
 
-Depth is an 8-bit gray PNG normalized over the frame's own covered range (black is both "not covered" and the far end), because it is there to be looked at; a measurement takes `depth_m`. The measured channels are raw little-endian `f32` with a header like the ids', which adds `unit`, `measure` and the `eye` to seventeen digits, so the two files place a pixel in the world by themselves. Not an EXR: the engine's writes half floats, which step by a quarter of a metre at 300 m.
+Depth is an 8-bit gray PNG normalized over the frame's own covered range (black is both "not covered" and the far end), because it is there to be looked at; a measurement takes `depth_m`. The measured channels are raw little-endian `f32`, rows from the top and no padding, `words_per_pixel` of them a pixel (1 and 3), so pixel (x, y) begins at word `(y * width + x) * words_per_pixel`; +infinity is the bits `0x7F800000`:
+
+```json
+{"format":"engine.renderer.position_from_eye.v1","file":"shot.position_from_eye.bin","width":400,
+ "height":300,"type":"f32","byte_order":"little","words_per_pixel":3,"channels":["x","y","z"],
+ "order":"row_major_top_first","unit":"m","measure":"from the eye along the world's axes",
+ "empty":"+infinity","covered":47213,"eye":[419072.125,9.5,-14.0625]}
+```
+
+The `eye` is written to seventeen digits, which read back to the same `f64`, so the two files place a pixel in the world by themselves. The header is told by its `format`, like the ids', and is no schema type; nothing in the engine reads either file, and the cases read them back to the bit. Not an EXR: the engine's writes and reads half floats, which step by a quarter of a metre at 300 m, and a float form of it would be a second one for this caller alone, where any tool reads a plain array.
 
 ## The frame capture
 

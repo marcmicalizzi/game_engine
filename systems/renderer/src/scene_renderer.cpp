@@ -2495,8 +2495,8 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
   flags_dirty_ = true;  // last frame's visible set no longer matches the Hi-Z
   // The layout is a function of the target, so it is laid out again; the *count* cannot change,
   // because the scene's working set is sized by it, and no layout changes its count with size.
+  views_ahead_ = true;  // T242: no frame has been drawn through these, built or refused
   if (!views_.build(desc_.views, width_, height_, error)) return false;
-  views_ahead_ = true;  // T242: no frame has been drawn through these
   fill_view_layout();
   // The accumulation's images at the old size go before anything is asked for at the new one, so
   // what refuses here would refuse with the accumulation off as well (R495).

@@ -164,7 +164,13 @@ TEST_CASE("engine-view: interactive flags that cannot work together exit 2") {
   CHECK(run_view({"--replay-input", log, "--walk"}).exit_code == 2);
   // `--capture-channels`: offscreen only, known names, and something to capture.
   CHECK(run_view({"--capture-channels", "ids", "--capture", "x.png"}).exit_code == 2);
-  CHECK(run_view({"--capture-channels", "depth_m", "--capture", "x.png"}).exit_code == 2);  // T242
+  // T242's two are known names, refused for the window and not as unknown ones, which is 2 as well.
+  for (const char* channel : {"depth_m", "position_from_eye"}) {
+    const Run measured = run_view({"--capture-channels", channel, "--capture", "x.png"});
+    CHECK(measured.exit_code == 2);
+    CHECK_MESSAGE(measured.output.find("needs an offscreen run") != std::string::npos,
+                  measured.output);
+  }
   CHECK(run_view({"--offscreen", "--capture-channels", "albedo", "--capture", "x.png"}).exit_code ==
         2);
   CHECK(run_view({"--offscreen", "--capture-channels", "ids"}).exit_code == 2);
