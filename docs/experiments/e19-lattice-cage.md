@@ -2,7 +2,7 @@
 
 - **Question ([10 §10.5](../plan/10-roadmap-risks.md#105-experiments-to-run-before-committing), [09 §9.6](../plan/09-testing-profiling.md#96-deformable-volume-experiments)):** does an SDF-generated lattice cage around a rigid internal structure stay stable and preserve volume under sustained compression, and at what cost per tick? It decides whether the lattice is [ADR-0026](../adr/0026-deformable-volumes-first-class.md)'s v1 cage kind, and the default element, sub-step, and iteration budgets.
 - **Date:** 2026-09-17, re-measured 2026-09-18. **Machine:** Intel Core i9-10980XE, 18 cores / 36 threads, Windows 11. **Build:** `msvc-release` (RelWithDebInfo), Jolt 5.6 with `CROSS_PLATFORM_DETERMINISTIC` on, SSE4.2 baseline.
-- **Decision:** the lattice **is** the v1 cage kind; the default budget is **at most 256 elements at 8 iterations and 2 sub-steps** ([ADR-0029](../adr/0029-deformable-volume-budgets.md), which replaced the 512 this page first recommended); the T0 cost of that cage is **0.80 ms a tick on one worker**. **Status: Measured, not Done** — two of the four pass criteria still fail after the fixes, and both are about the fixture and the budget rather than about the cage.
+- **Decision:** the lattice **is** the v1 cage kind; the default budget is **at most 256 elements at 8 iterations and 2 sub-steps** ([ADR-0029](../adr/0029-deformable-volume-budgets.md), which replaced the 512 this page first recommended); the T0 cost of that cage is **0.80 ms a tick on one worker**. **Status: Measured, not Done** — two of the four pass criteria still fail after the fixes, and both are about the fixture and the budget rather than about the cage. **2026-12-23 (S77): the fixture was changed and [answers two of them](#the-fixture-that-can-answer); the status stays Measured until the new rows are taken on the project's machine.**
 
 > **The 2026-09-17 numbers on this page were taken without recording what else the machine was doing.** This is a shared desktop: the owner runs GPU diffusion jobs on it and other agents compile on it. Nothing on this page from that date carries a machine state, so every figure from it is an **upper bound** of what a quiet machine would produce. The 2026-09-18 re-measurement below records the state beside every number, and it reproduces the original cost constant to within 3%, which is the best evidence available that the original run was not badly contended.
 
@@ -478,6 +478,21 @@ stability, it can cost it.
 
 ## What failed, and why it is not the cage's fault
 
+**Status note, 2026-12-23 (roadmap S77): the fixture can now answer, and two of the three
+answers are in.** The three things the paragraph under the table below lists as remaining were
+built, as three new bench rows beside the old ones, and
+[the section after this one](#the-fixture-that-can-answer) has them. In short: under a press by
+**force**, volume stays within 2% of rest at the two loads the plan names and leaves its 5% only
+between 20 and 98 kPa, which is what the authored material's own bulk modulus says it should;
+read as a **depth**, no free particle is past a tenth of a cell into the core under any force
+tried, and under the kinematic press the particles that are (up to 53 mm) are in a place the
+fixture leaves them no room to be out of; and the **budget** is restated as a ratio to ADR-0029's
+1.5 ms and measured on one cloud machine, which settles no verdict. The table below is left as
+2026-09-18 wrote it: its verdicts are about the kinematic press, and the kinematic press's
+numbers have not moved. Owed: the force is the plan's dead weight and not yet a published human
+load, and every figure in the new section is one cloud machine's GCC build
+([S167](../roadmap.md#s--simulation-and-physics)).
+
 **Status note, 2026-09-18: the mechanism named at the end of this section was built
 ([ADR-0029](../adr/0029-deformable-volume-budgets.md) decision 4) and the criteria now stand as
 follows.** The row stays **Measured** and not Done, because two of four still fail.
@@ -528,6 +543,282 @@ why **one configuration at 343 particles diverged outright** and why raising the
 particles turned recoveries into latches. A per-element strain clamp is the next thing to build,
 and it is cheap: it is a clamp in the position pass, not a solver change.
 
+## The fixture that can answer
+
+**S77, 2026-12-23.** Three rows in `domain/physics/bench/e19_bench.cpp`, added behind the three
+above, which they do not change: the kinematic press's printed values are the same before and
+after, key for key, in both builds this was run in (below, "What was checked").
+
+```
+engine_physics_bench --filter=physics.e19.force --repeats=1 --warmup=0 --quiet
+engine_physics_bench --filter=physics.e19.depth --repeats=1 --warmup=0 --quiet
+engine_physics_bench --filter=physics.e19.budget --repeats=1 --warmup=0 --quiet
+```
+
+**Where these numbers come from, which is not where the rest of the page's do.** Everything in
+this section is `linux-gcc-release` (GCC 13, x86-64-v3) on a four-core cloud virtual machine
+shared with other builds, not `msvc-release` on the i9-10980XE. The kinematic press on GCC is
+close to the 2026-09-18 table and is not it: over the eighteen rows that survive in both, held
+heights and least volumes are within 0.03, strains are the same 1.500, recovery times are the
+same, the same two configurations diverge, and free particles in the core are the same count in
+sixteen rows and one fewer in two (216 / 8 / 1: 2 against 3; 729 / 8 / 2: 4 against 5). So this
+section's tables stand beside the ones above, not in them, until the rows are taken in
+`msvc-release` on the project's machine. **No
+timing here is a cost**; the one timed table says so again where it stands.
+
+### The press by force
+
+**The fixture.** The same cage, core, ground and settle. In place of the kinematic plate, a
+**plate of finite mass**, a metre square and 0.4 m thick like the other, starts 5 mm clear of the
+top particles and is let down: its weight comes on linearly over the press's half second (an
+upward impulse each step cancels the part of gravity not applied yet), it is held for ten seconds,
+and it is removed between two steps, which is the release; then the same 3 s of recovery. The
+plan's hold is 2 s and the volume is read there too; the hold runs on to ten because a heavy
+plate on this cage is a mass on a spring that nothing damps but the bodies' own linear damping,
+and "under load" should mean at rest.
+
+**The plate is guided.** After every step it is put back on the cage's vertical axis with no
+tilt, keeping its height and its vertical speed. Left free, a plate wider than its cage leans and
+walks off it (measured: 17 mm/s sideways and rising after five seconds at 320 kg), which is what
+a loose weight does and not what a press does. The engine wraps no constraint yet, so the guide
+is the harness's ([physics](../subsystems/physics.md#how-deep-a-particle-is-into-a-capsule-and-what-a-body-resting-on-a-cage-reads)).
+
+**The force, and what is owed about it.** A dead weight: the plate's mass is a multiple of the
+cage's own 64 kg and the force is that mass times the world's 9.81 m/s². The multiples are **1×
+and 5×**, 628 N and 3,139 N, 3.9 kPa and 19.6 kPa over the cage's 0.16 m² top. They are **the
+plan's own figures for a sustained load on a soft volume** and nothing else: [09
+§9.6](../plan/09-testing-profiling.md#96-deformable-volume-experiments)'s E22 row ("loaded with a
+rigid body of 1× and of 5× its mass") and [10
+§10.5](../plan/10-roadmap-risks.md#105-experiments-to-run-before-committing)'s ("a cushion under
+1× and 5× its own mass"), which this page's sustained rows already carry. **They are not grounded
+in a measurement of a person.** S77 asked for a force from a published anthropometric or
+seating-pressure source that had been read; where the row was built no publisher, standards body
+or encyclopedia could be reached, and a figure for a seated adult's weight or seat pressure
+written from memory would be a number with no source. So none is written here, the choice above is
+the tree's own, and **the grounding is owed**: a read source for the load a seated or leaning
+adult puts on a cushion of this area, the force row re-run at it, and this paragraph replaced
+([S167](../roadmap.md#s--simulation-and-physics)). A third multiple, **25×** (15.7 kN, 98 kPa), is
+no load anything names; it is there so the table says where along the force the volume leaves its
+5%, and it presses the default cage to three quarters of its height, where the kinematic plate
+holds these cages at 0.63–0.77.
+
+Eight workers, `fixed` mode. "Plate at the end" is its fastest speed in the hold's last second,
+from its positions; "cage pushes" is the plate's mass times (g plus its mean acceleration over
+that second), which at rest is the applied force.
+
+| Particles | It | Sub | Load | Force | Pressure | Held height | Strain at rest | Peak strain | Min volume | Volume at 2 s | Volume held | At release | Recovery | RMS at +1 s | Plate sank | Plate at the end | Cage pushes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **216** | 8 | 2 | 1× (64 kg) | 628 N | 3.9 kPa | 0.986 | 1.398 | 1.400 | 0.998 | 0.998 | 0.998 | 1.000 | 17 ms | 0.00 mm | 5.7 mm | 0.01 mm/s | 628 N |
+| **216** | 8 | 2 | 5× (320 kg) | 3,139 N | 19.6 kPa | 0.956 | 1.398 | 1.445 | 0.987 | 0.990 | 0.990 | 1.000 | 17 ms | 0.00 mm | 17.8 mm | 0.00 mm/s | 3,139 N |
+| 343 | 8 | 2 | 1× (64 kg) | 628 N | 3.9 kPa | 0.990 | 1.230 | 1.230 | 0.997 | 0.998 | 0.998 | 1.000 | 17 ms | 0.00 mm | 4.1 mm | 0.01 mm/s | 628 N |
+| 343 | 8 | 2 | 5× (320 kg) | 3,139 N | 19.6 kPa | 0.967 | 1.230 | 1.230 | 0.989 | 0.992 | 0.992 | 1.000 | 17 ms | 0.00 mm | 13.3 mm | 0.00 mm/s | 3,139 N |
+| 512 | 8 | 2 | 1× (64 kg) | 628 N | 3.9 kPa | 0.991 | 1.367 | 1.388 | 0.998 | 0.999 | 0.999 | 1.000 | 17 ms | 0.00 mm | 3.5 mm | 0.00 mm/s | 628 N |
+| 512 | 8 | 2 | 5× (320 kg) | 3,139 N | 19.6 kPa | 0.971 | 1.367 | 1.448 | 0.990 | 0.992 | 0.992 | 1.000 | 17 ms | 0.00 mm | 11.8 mm | 0.01 mm/s | 3,139 N |
+| 729 | 8 | 2 | 1× (64 kg) | 628 N | 3.9 kPa | 0.988 | 1.286 | 1.287 | 0.998 | 0.999 | 0.999 | 1.000 | 17 ms | 0.04 mm | 4.2 mm | 0.00 mm/s | 628 N |
+| 729 | 8 | 2 | 5× (320 kg) | 3,139 N | 19.6 kPa | 0.969 | 1.286 | 1.290 | 0.990 | 0.993 | 0.993 | 1.000 | 17 ms | 0.02 mm | 12.8 mm | 0.04 mm/s | 3,139 N |
+| **216** | 8 | 2 | 25× (1600 kg) | 15,696 N | 98.1 kPa | 0.756 | 1.398 | 1.500 | 0.876 | 0.901 | 0.903 | 1.000 | 17 ms | 0.00 mm | 97.5 mm | 0.05 mm/s | 15,696 N |
+| 512 | 8 | 2 | 25× (1600 kg) | 15,696 N | 98.1 kPa | 0.857 | 1.367 | 1.500 | 0.934 | 0.946 | 0.944 | 1.000 | 17 ms | 0.00 mm | 57.7 mm | 11.24 mm/s | 15,693 N |
+| 216 | 8 | 1 | 1× (64 kg) | 628 N | 3.9 kPa | 0.986 | 1.401 | 1.404 | 0.997 | 0.997 | 0.997 | 1.000 | 17 ms | 0.00 mm | 5.8 mm | 0.01 mm/s | 628 N |
+| 216 | 8 | 1 | 5× (320 kg) | 3,139 N | 19.6 kPa | 0.950 | 1.401 | 1.473 | 0.981 | 0.985 | 0.985 | 1.000 | 17 ms | 0.00 mm | 19.8 mm | 0.00 mm/s | 3,139 N |
+| 512 | 8 | 1 | 1× (64 kg) | 628 N | 3.9 kPa | 0.991 | 1.411 | 1.437 | 0.995 | 0.997 | 0.997 | 1.000 | 17 ms | 0.00 mm | 3.7 mm | 0.01 mm/s | 628 N |
+| 512 | 8 | 1 | 5× (320 kg) | 3,139 N | 19.6 kPa | 0.962 | 1.411 | 1.500 | 0.981 | 0.984 | 0.986 | 1.000 | 17 ms | 0.00 mm | 15.4 mm | 1.98 mm/s | 3,139 N |
+
+Reading it against "volume within 5% of rest under load":
+
+- **At the plan's two loads the criterion holds, everywhere, with room.** The least volume at any
+  tick under the load, the ramp's transient included, is 0.995–0.998 of rest at 1× and
+  0.981–0.990 at 5×, across four cage sizes and both sub-step counts; held, it is 0.997–0.999 and
+  0.985–0.993. Against the kinematic press's 0.74–0.82 that is the whole difference between a
+  displacement and a force: those two loads press the cage 1–5% of its height, not 30%.
+- **It leaves 5% between 20 and 98 kPa.** At 25× the default cage is pressed to 0.756 of its
+  height, loses 12.4% of its volume at the worst tick and holds at 9.7% down; the 512-particle
+  cage, stiffer at the same material, goes to 0.857 and 5.7% down.
+- **That is the material, and the number can be said in advance.** ADR-0029's conversion makes
+  the cage's bulk modulus `K = (E/3)·p/(1−p)`: at the plan's default stiffness of 200 kPa and
+  preservation of 0.8, **267 kPa**. A block of that material under a uniaxial stress σ with its
+  sides free changes volume by σ/3K: 0.5% at 3.9 kPa, 2.5% at 19.6 kPa, 12.3% at 98 kPa, and
+  **5% at 40 kPa**. Held, the cage measured 0.1–0.3%, 0.7–1.5% and 5.7–9.7%: the same order and
+  under the free-sided figure at every load, as a block gripped by friction at both faces with a
+  rigid core through it should be. So the criterion is a property of the authored material, which
+  is what the fixture was changed to find out.
+- **So "30% of the depth" and "within 5%" cannot both be asked of the default material.** A
+  force that presses this cage a third of its depth is past the stress at which a preservation of
+  0.8 gives up 5%, by the material's own definition and before any solver is involved. One of the
+  three has to move: the depth, the 5%, or the preservation the criterion is read at. That is a
+  decision about the criterion, not a defect to fix.
+- **Volume and shape come back as they did.** 1.000 of rest volume at release in every row and
+  0.00–0.04 mm RMS a second later; recovery to 95% of the height is inside the first step,
+  because the cage never left it by 5%.
+- **Two rows had not come to rest after ten seconds**: 512 / 8 / 1 at 5× (2.0 mm/s) and
+  512 / 8 / 2 at 25× (11.2 mm/s). Whether that is a slow ring still dying or a limit cycle this
+  run does not say; the other twelve are at or under 0.05 mm/s.
+- **"Strain at rest" is not the press's.** The largest edge stretch is already 1.23–1.41 in the
+  settled cage, before the plate exists, and the two named loads add at most 0.09 to it. This
+  fixture did not look for which edges those are.
+
+### Interpenetration as a depth
+
+**The measure.** `physics::capsule_contact_depth` (`domain/physics/contact_depth.h`): the bone's
+radius plus the particle's radius, less the distance from the particle's centre to the bone's
+axis. Positive is overlap. **The radius in it is the particle's, `SoftBodyDesc::vertex_radius`, a
+third of the cell in this fixture, and not the cell's half size**, because that is the radius the
+solver's contact uses: the backend moves a particle's centre until it is the vertex radius outside
+the rigid shape's surface ([physics](../subsystems/physics.md#how-deep-a-particle-is-into-a-capsule-and-what-a-body-resting-on-a-cage-reads)),
+so a depth of zero is where the solver puts a particle and anything past it is contact left
+unresolved. The old count, centres strictly inside a capsule, is this measure read at a depth of
+one particle radius. A unit case holds the measure to closed forms.
+
+**The stated depth** a particle is counted past is **a tenth of the cage's cell**. The plan gives
+E19 none; that is the one it gives for contact against a soft volume in the same table (E21: "max
+penetration ≤ 10% of the mean cage cell size"). Both are over the free particles only, as before.
+
+Under the press by force:
+
+| Particles | It | Sub | Load | Centres inside | Deepest at rest, before the press | Deepest | Past a tenth of a cell | Touching |
+|---|---|---|---|---|---|---|---|---|
+| 216 | 8 | 2 | 1× | 0 | 0.00 mm | 0.00 mm | 0 | 11 |
+| 216 | 8 | 2 | 5× | 0 | 0.00 mm | 0.00 mm | 0 | 11 |
+| 343 | 8 | 2 | 1× | 0 | 0.00 mm | 0.00 mm | 0 | 4 |
+| 343 | 8 | 2 | 5× | 0 | 0.00 mm | 0.00 mm | 0 | 6 |
+| 512 | 8 | 2 | 1× | 0 | 0.00 mm | 0.00 mm | 0 | 9 |
+| 512 | 8 | 2 | 5× | 0 | 0.00 mm | 0.00 mm | 0 | 8 |
+| 729 | 8 | 2 | 1× | 0 | 0.11 mm | 0.12 mm | 0 | 13 |
+| 729 | 8 | 2 | 5× | 0 | 0.11 mm | 0.12 mm | 0 | 14 |
+| 216 | 8 | 2 | 25× | 0 | 0.00 mm | 6.41 mm | 0 | 11 |
+| 512 | 8 | 2 | 25× | 0 | 0.00 mm | 5.61 mm | 0 | 7 |
+| 216 | 8 | 1 | 1× | 0 | 0.00 mm | 0.00 mm | 0 | 13 |
+| 216 | 8 | 1 | 5× | 0 | 0.00 mm | 0.00 mm | 0 | 12 |
+| 512 | 8 | 1 | 1× | 0 | 0.00 mm | 0.00 mm | 0 | 10 |
+| 512 | 8 | 1 | 5× | 0 | 0.00 mm | 0.30 mm | 0 | 9 |
+
+Under the kinematic press, the same twenty `fixed` configurations as the table above, step for
+step (the centre count here equals the press row's `interpenetration_peak` in all twenty):
+
+| Particles | It | Sub | Particle radius | A tenth of a cell | Room over the elbow | Centres inside (old count) | Deepest | Past a tenth of a cell | Touching |
+|---|---|---|---|---|---|---|---|---|---|
+| 216 | 8 | 1 | 26.4 mm | 8.0 mm | 25.2 mm | 2 | 27.3 mm | 7 | 11 |
+| **216** | 8 | 2 | 26.4 mm | 8.0 mm | 26.0 mm | 0 | 6.6 mm | 0 | 12 |
+| 343 | 4 | 1 | 22.0 mm | 6.7 mm | 20.1 mm | 3 | 48.4 mm | 6 | 14 |
+| 343 | 4 | 2 | 22.0 mm | 6.7 mm | 21.4 mm | 4 | 47.8 mm | 7 | 16 |
+| 343 | 8 | 1 | 22.0 mm | 6.7 mm | 21.4 mm | 2 | 43.9 mm | 8 | 18 |
+| 343 | 8 | 2 | 22.0 mm | 6.7 mm | 22.4 mm | 2 | 39.8 mm | 6 | 16 |
+| 343 | 16 | 1 | 22.0 mm | 6.7 mm | 22.4 mm | 3 | 45.0 mm | 6 | 14 |
+| 343 | 16 | 2 | 22.0 mm | 6.7 mm | 22.8 mm | 2 | 52.7 mm | 5 | 14 |
+| 512 | 4 | 1 | 18.9 mm | 5.7 mm | 18.4 mm | 2 | 19.7 mm | 10 | 23 |
+| 512 | 4 | 2 | 18.9 mm | 5.7 mm | 19.5 mm | 1 | 20.6 mm | 14 | 23 |
+| 512 | 8 | 1 | 18.9 mm | 5.7 mm | 19.5 mm | 1 | 31.6 mm | 16 | 25 |
+| 512 | 8 | 2 | 18.9 mm | 5.7 mm | 20.9 mm | 1 | 29.4 mm | 15 | 26 |
+| 512 | 16 | 1 | 18.9 mm | 5.7 mm | 20.9 mm | 2 | 32.9 mm | 14 | 23 |
+| 512 | 16 | 2 | 18.9 mm | 5.7 mm | 21.8 mm | 7 | 43.6 mm (diverged) | 21 | 29 |
+| 729 | 4 | 1 | 16.5 mm | 5.0 mm | 16.7 mm | 3 | 34.6 mm | 16 | 33 |
+| 729 | 4 | 2 | 16.5 mm | 5.0 mm | 18.6 mm | 3 | 46.3 mm | 12 | 27 |
+| 729 | 8 | 1 | 16.5 mm | 5.0 mm | 18.6 mm | 2 | 32.4 mm | 8 | 28 |
+| 729 | 8 | 2 | 16.5 mm | 5.0 mm | 19.6 mm | 4 | 51.0 mm | 12 | 29 |
+| 729 | 16 | 1 | 16.5 mm | 5.0 mm | 19.6 mm | 3 | 52.5 mm | 8 | 29 |
+| 729 | 16 | 2 | 16.5 mm | 5.0 mm | 19.8 mm | 24 | 52.8 mm (diverged) | 41 | 49 |
+
+Reading it against "no element passes through the core":
+
+- **Under a force, nothing does.** No centre inside and no particle past a tenth of a cell in any
+  of the fourteen rows; the deepest is 0.3 mm at the plan's loads and 6.4 mm (against a tenth of
+  a cell of 8.0) at 25×, which presses the default cage to 0.756 of its height.
+- **Under the kinematic press, the default cage is clean by depth as well as by count** (6.6 mm,
+  none past 8.0), **and every other configuration is not**: 20–53 mm deep, 5–16 particles past a
+  tenth of a cell (21 and 41 in the two that diverge). 52.5 mm into a 40 mm bone with a 16.5 mm
+  particle is a centre 4 mm from the bone's axis: those particles are in the bone, not grazing
+  it. The old count, 1–4, was between about a half and a sixteenth of the particles past a tenth
+  of a cell, and said nothing of how far.
+- **The kinematic fixture leaves them nowhere else to be.** "Room over the elbow" is the gap the
+  held plate leaves above the top of the bones where they meet: 17–26 mm, at every cage size,
+  under particles 33–53 mm across. A particle still over the elbow when the plate arrives cannot
+  be clear of both, whatever resolves the contact, because both are infinitely heavy. The backend
+  then keeps **one collision plane a particle**, the deeper of the two when planes are found, so
+  it holds the particle off one body and leaves it in the other. The default cage's lattice is
+  the likely reason it escapes, and not its contact: at six a side its nearest columns stand 40 mm
+  either side of the plane the bones lie in, which is the bones' own radius, so they are beside
+  the bone; seven and nine a side put a column in that plane and eight a side puts its nearest
+  29 mm off it, over the bone.
+- **What this does not settle**: whether a cage with a particle over the elbow keeps it out of
+  the core under a *force* that reaches 30% of the depth. The force row that goes deepest (0.756
+  of the height) is the default cage, which has no such particle. That, and what one plane a particle does
+  between two bodies that can both give way, is the part of this criterion that could still be
+  the solver's ([S167](../roadmap.md#s--simulation-and-physics)).
+
+### The budget, restated
+
+The criterion as written, "≤ 120 µs per tick on one performance core at two sub-steps of eight
+iterations", prices one cage on one core. [ADR-0029](../adr/0029-deformable-volume-budgets.md)
+decision 1 replaced what is priced: **wall clock on the performance pool per tick for every
+ambient volume together, 1.5 ms, as the world reports it** (`WorldStats::soft_body_budget`);
+decision 2 says what the default cage is (at most 256 particles, 8 iterations, 2 sub-steps); and
+[05 §5.14](../plan/05-simulation.md#514-deformable-volumes) says how many share it ("8–16 volumes
+at T0", reachable only stepped together in one world). Restated in those terms:
+
+> **Eight to sixteen default cages, in one world, each held under the press with its full contact
+> set, spend at most 1.5 ms of the pool's wall clock a tick**: `ambient_ms` over
+> `k_deformable_ambient_budget_ms` at most 1.
+
+`physics.e19.budget` measures that ratio: `cages` copies of this fixture on a grid in one world
+(each its own core, 216-particle cage and kinematic plate, held at 70% of its rest height as
+`physics.e19.tick` holds the one), sixty ticks of the world's own unsmoothed number, with the
+machine's state sampled either side. It is the measurement this page called "the number most
+worth measuring next" and extrapolated at about 1.0 ms.
+
+**Machine state for this table, which is bad:** taken on 2026-12-23 on the four-thread cloud
+machine **while another build held all four threads** (a whole-tree static-analysis run that
+outlasted the row; the run could not be taken alone on the machine). Others' CPU was 99–100%
+either side of every row and the load average 5–8. Every figure is therefore an upper bound, and
+the ratios between rows are not clean either.
+
+| Cages | Workers | `ambient_ms`, mean | peak | Ratio to 1.5 ms, mean | peak | Ticks over, of 60 | Per cage | Others' CPU before, after |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 1 | 1.20 ms | 7.03 ms | **0.80** | 4.69 | 6 | 1.20 ms | 100%, 100% |
+| 1 | 8 | 2.89 ms | 10.08 ms | **1.93** | 6.72 | 29 | 2.89 ms | 100%, 100% |
+| 8 | 1 | 8.29 ms | 17.09 ms | **5.52** | 11.39 | 60 | 1.04 ms | 100%, 100% |
+| 8 | 4 | 5.43 ms | 9.96 ms | **3.62** | 6.64 | 60 | 0.68 ms | 100%, 100% |
+| 8 | 8 | 6.50 ms | 11.88 ms | **4.33** | 7.92 | 60 | 0.81 ms | 100%, 100% |
+| 16 | 1 | 19.38 ms | 29.22 ms | **12.92** | 19.48 | 60 | 1.21 ms | 100%, 100% |
+| 16 | 4 | 10.75 ms | 19.97 ms | **7.17** | 13.31 | 60 | 0.67 ms | 99%, 100% |
+| 16 | 8 | 11.97 ms | 22.67 ms | **7.98** | 15.11 | 60 | 0.75 ms | 100%, 100% |
+
+What it can be read for, and no further: the row works, and the world's number is there to take.
+One cage alone on one worker reads 1.20 ms here (0.80 of the budget) where the project's machine
+measured 0.80 ms on 2026-09-18; eight cages together read 5.4–8.3 ms and sixteen 10.7–19.4 ms,
+3.6 to 12.9 times the budget, on a machine with no idle thread to step them on. Four workers were
+1.5 times faster than one at eight cages and 1.8 times at sixteen, against the 6.5 times the
+project's machine measured for eight 512-particle cages on eight real workers.
+
+**None of this is a verdict, and the table above keeps its own.** A cloud machine's microseconds
+are not the project's: this one has four hardware threads, so "eight workers" is eight threads on
+four, and it was shared while it ran. What the run is good for is that the row exists and
+prints the world's own number as the ratio the criterion is now written in. Before the
+criterion's line in the table changes, on the project's machine with eight real workers: take
+`physics.e19.budget` with `--require-quiet`, and the verdict is whether `ratio_mean` at eight and
+at sixteen cages is at most 1 ([S167](../roadmap.md#s--simulation-and-physics)).
+
+### What each criterion now says
+
+| Criterion ([09 §9.6](../plan/09-testing-profiling.md#96-deformable-volume-experiments)) | Kinematic press, this run | Press by force, this run | What it says now |
+|---|---|---|---|
+| No element passes through the core | 0 centres inside at the default cage, 1–4 elsewhere; by depth 6.6 mm at the default and 20–53 mm elsewhere, 5–16 particles past a tenth of a cell | No centre inside, none past a tenth of a cell, at 1×, 5× and 25×; deepest 0.3 mm at the plan's loads | **Holds under a force.** Under the kinematic press it fails where the fixture leaves a particle 17–26 mm between two immovable bodies. Open: a force that reaches 30% of the depth on a cage with a particle over the elbow |
+| Volume within 5% of rest under load | 18–26% below | 0.2–1.9% below at 1× and 5× (3.9 and 19.6 kPa); 6.6–12.4% below at 25× (98 kPa) | **Holds at the plan's loads, and is the material's**: K = 267 kPa puts 5% at about 40 kPa. It cannot hold at 30% of the depth for a preservation of 0.8, so the criterion has to say which it means |
+| ≤ 120 µs a tick on one core | 803 µs on 2026-09-18, on the project's machine | not a per-core figure any more: `ambient_ms` / 1.5 ms for 8–16 default cages in one world | **No verdict from this run.** The ratio is measured on a cloud machine above and has to be taken on the project's |
+
+The two criteria that passed on 2026-09-18 pass under the force as well (1.000 of rest volume at
+release, at most 0.04 mm RMS a second later, in all fourteen rows).
+
+### What was checked, and what was not
+
+- **The old rows did not move.** `physics.e19.press` was run before and after the change, in
+  `linux-gcc-release` (all 32 keys) and in `linux-clang-debug` (its one key, full length and
+  smoke), and every printed value but the three timing keys is identical.
+- **Both toolchains agree where they ran the same thing.** The debug grid is one configuration a
+  row; its kinematic depth row (343 particles, 8 iterations, 1 sub-step) prints the same figures
+  under Clang 18 debug as under GCC 13 release (43.879 mm, 2 centres, 8 past, 18 touching). The
+  release grids were not run under Clang.
+- **Not run:** `msvc-release`, the project's machine, the baseline machine. One material, one
+  cage shape, one press area, as [the caveats](#caveats) say of everything else here.
+
 ## Caveats
 
 - **The 2026-09-17 numbers carry no record of what else the machine was doing** and are upper
@@ -554,14 +845,16 @@ and it is cheap: it is a clamp in the position pass, not a solver change.
 - **The press is a displacement, not a force.** Driving a kinematic plate to a fixed depth means
   the cage cannot win the argument, whatever its material. A force-controlled press would turn
   "volume under load" into a material property rather than a fixed-depth outcome, and is
-  probably the better fixture for the 5% criterion.
+  probably the better fixture for the 5% criterion. **Built 2026-12-23 (S77), beside the
+  displacement press: [the press by force](#the-press-by-force).**
 - **The cross-cage scaling comparison is indicative, not exact.** The one-against-eight table
   comes from the module's own soft-cube benchmark, which uses a stiffer cage (1e-6) and 1 kg
   particles rather than E19's material, at one sub-step. The ratio is the point, not the
   absolute figures.
 - **`interpenetration` counts particle centres**, not overlap volume, and a particle a
   micrometre inside the capsule counts the same as one halfway through it. A depth would be a
-  better metric and is a small addition to the harness.
+  better metric and is a small addition to the harness. **Added 2026-12-23 (S77):
+  [interpenetration as a depth](#interpenetration-as-a-depth).**
 - **No replay, no sim hash, no golden scene yet.** [09 §9.6](../plan/09-testing-profiling.md#96-deformable-volume-experiments)
   wants each scenario to become a permanent scene in `content/test-scenes/` with its replay and
   budget row. This is a bench fixture; the scene is later work, and the cage state does not enter

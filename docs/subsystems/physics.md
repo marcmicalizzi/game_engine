@@ -637,6 +637,49 @@ The module holds no opinion about tiers and assigns none; it reports the number 
 acts on. Per step and unsmoothed, because smoothing is the tier logic's decision and a number
 that has already been smoothed cannot be un-smoothed.
 
+### How deep a particle is into a capsule, and what a body resting on a cage reads
+
+Two things [S77](../experiments/e19-lattice-cage.md#the-fixture-that-can-answer) (2026-12-23)
+needed before E19's failing criteria could be answered, both for any harness that measures a cage
+against rigid things.
+
+**`capsule_contact_depth`** (`domain/physics/contact_depth.h`, header-only, with
+`segment_distance`) is how far a particle, a sphere of a stated radius round its centre, is into
+a capsule: the two radii less the distance from the centre to the capsule's axis, so positive is
+overlap, zero is touching and negative is clearance. **It is a measure and not a contact**: the
+solver never calls it. **The radius is in it because it is in the backend's contact**: Jolt
+resolves a particle against a rigid shape by moving its centre until it is
+`SoftBodyDesc::vertex_radius` outside the shape's surface (the collision plane's signed distance
+plus the vertex radius, `SoftBodyMotionProperties::ApplyCollisionConstraintsAndUpdateVelocities`),
+so the surface a particle is held to is the shape grown by that radius, and a centre closer than
+`capsule_radius + vertex_radius` to the axis is a contact left unresolved. Counting centres inside
+the capsule, which is what E19 did first, is this measure read at one threshold (a depth past the
+particle's radius) and reads nothing of the first radius of overlap. `e19_criteria_tests.cpp`
+holds it to closed forms beside the cylinder, past the caps, on a slanted axis and for a capsule
+of no length, to a micrometre on coordinates under a metre (sixteen steps of an f32 there).
+
+**The backend keeps one collision plane a particle** (`SoftBodyVertex::mCollisionPlane` and
+`mCollidingShapeIndex`, the largest penetration found). A particle between two rigid shapes that
+leave it less room than its own width is therefore held off one of them and left in the other,
+whichever was deeper when the planes were found. E19's kinematic press makes exactly that place:
+its plate stops 17 to 26 mm over the bones' elbow and its particles are 33 to 53 mm wide.
+
+**A dynamic body at rest on a cage does not read zero velocity.** The backend hands the cage's
+push to a rigid body as an impulse at the end of a collision sub-step and takes gravity off at
+the start of the next, so `body_linear_velocity` of a plate standing still on a cage reads
+`g * dt_sub` upwards at every step boundary, 81.75 mm/s at 60 Hz and two sub-steps, while
+`body_transform` does not move. **Read a resting body's speed from where it is**, a step apart.
+Measured on a 320 kg plate (2026-12-23) and the reason E19's force row and its test difference
+positions.
+
+**A press by force needs a guide, and the harness is it.** A plate wider than the cage it sits
+on, left free, leans and walks off (17 mm/s sideways and rising after five seconds at 320 kg on a
+0.4 m cage). No constraint is wrapped yet, so E19's force row puts its plate back on the cage's
+axis with no tilt after every step (`set_body_transform`, `set_body_velocities` keeping the height
+and the vertical speed), which is a platen on a guide rail made of calls a game has. The same
+test checks that such a plate comes to rest (under 1 mm/s) and that the cage then carries its
+weight to a thousandth, at 64 kg and at 320 kg.
+
 ### A soft body from a tissue region
 
 The first caller that is not a test or an experiment is `domain/tissue`'s `soft_body.h`
@@ -927,6 +970,15 @@ a shared desktop is a real alternative and not a rhetorical one. Under CTest the
 `--smoke`, and the E19 fixture reads that flag (`bench::smoke_mode()`) rather than the build type:
 a four-a-side cage and phases twelve times shorter, because the release grid registers 54
 variants and at full length they cost a billed CI runner a minute per run (11 s now).
+
+Since S77 (2026-12-23) three more rows sit beside those, added behind them so that the first
+three's tables stay reproducible: `physics.e19.force` (a guided plate of finite mass set on the
+cage; the key is the press row's with `load * 1e10` added, `load` the plate's mass in cage
+masses), `physics.e19.depth` (the kinematic press read by `capsule_contact_depth` beside the old
+centre-inside count) and `physics.e19.budget` (`cages * 100 + workers` default cages held under
+the press in one world, the world's own `soft_body_budget` as a ratio to the ambient 1.5 ms with
+the machine's state either side). What they found is on
+[the experiment's page](../experiments/e19-lattice-cage.md#the-fixture-that-can-answer).
 
 **Performance notes.** `tools/dev.ps1 bench -Preset msvc-release -Filter "physics.*"`, measured on
 an i9-10980XE (18 cores), `RelWithDebInfo`, cross-platform determinism on, **SSE4.2 baseline —
