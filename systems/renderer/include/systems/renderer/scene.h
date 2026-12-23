@@ -267,6 +267,12 @@ struct SceneWater {
   // (`gfx::water_spectrum`'s `ripples`). The `renderer.water.ripples` tunable's value when the
   // scene was read; false, the default, is the table as before W338.
   bool ripples = false;
+  // **Cat's paws** (W338 stage 2; water_gust.h): the body's short ripples and its slope variance
+  // follow a gust field over its wind, pixel by pixel, and the table above holds those bands whole.
+  // The `renderer.water.gusts` tunable's value when the scene was read, and never without
+  // `ripples`; `gust_intensity` is the scene's turbulence intensity (`gfx::wind_turbulence`).
+  bool gusts = false;
+  f32 gust_intensity = 0.0f;
   // **The scene's wind** (gfx.md, "The water reads the wind"; W136): the body follows the scene's
   // wind
   // (`Sky.wind`; the body's `wind_follow`): its wind and direction are the scene's. A varying one's
@@ -341,9 +347,11 @@ void water_surface_of(const SceneWater& water, const WaterSwashNumbers& n, gfx::
 // **A body's wave table into its resolve material** (S93; W338 stage 1; water.md, "Ripples under a
 // light wind"): when the body has a table (`gfx::k_water_waves` waves), the table into `entries`
 // and the material's flags `gfx::k_material_water_spectrum`, with `gfx::k_material_water_capillary`
-// where the table was drawn with the ripples (`SceneWater::ripples`) — the resolve's half of the
-// switch, written here so a case reads it with no device (the GPU scene's one caller). False, with
-// nothing written, for a body that draws its four sines.
+// where the table was drawn with the ripples (`SceneWater::ripples`), and with the gusts beside
+// them (`SceneWater::gusts`, stage 2) the gust bit and the gust word in the chop's slot
+// (`gfx::set_water_gusts`) — the resolve's half of the switches, written here so a case reads it
+// with no device (the GPU scene's one caller). False, with nothing written, for a body that draws
+// its four sines.
 bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& material,
                              gfx::ResolveMaterial (&entries)[gfx::k_water_wave_entries]);
 

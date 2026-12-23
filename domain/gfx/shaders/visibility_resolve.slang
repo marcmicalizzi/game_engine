@@ -253,6 +253,7 @@ struct ResolveParams {
   uint water_live_flags;
   // The eye under a body's surface (gfx::ResolveParams::eye_water_*; W370): `k_eye_water_*` and
   // the body's level less the eye's height; 0 the eye dry. After R273's, the water modules' alone.
+  // Above the flags' two bits, the body's instance plus one (water_eye.slang).
   uint eye_water_flags;
   float eye_water_depth_m;
   uint eye_water_pad0;
@@ -1659,7 +1660,10 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     float bank = 0.0;
     float outline = 1.0;
     n = water_surface_normal((WaterSurface*)swash.surface, local.xz, s.uv.x, params->water_time_s,
-                             params->water_tide_phase, footprint, dropped, wave_y, bank, outline);
+                             params->water_tide_phase, footprint,
+                             water_gust_of(w, material.flags, local.xz, params->water_time_s,
+                                           footprint),
+                             dropped, wave_y, bank, outline);
     surface_y = lerp(wave_y, local.y, bank);
     bank_share = bank;
     // **An open body's mesh meets its plane as its surface does** (W190; water.slang,
@@ -1796,6 +1800,10 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     if (abs(det) > 1e-8) slope = float2(d1 * e2.y - d2 * e1.y, e1.x * d2 - e2.x * d1) / det;
   }
   }
+  // W370: the eye is in this body's water (fs_resolve hands no other water here then), so the pixel
+  // is its surface from below, at the normal the branches above found (water_eye.slang).
+  if (water_eye_active(params))
+    return water_eye_ceiling(params, normalize(from_eye), n, length(from_eye));
   // **One call shades every water** (S108): a body's and a channel's surface go through the same
   // tier, and the white water — a channel's foam, a body's plunge — is laid over the result as a
   // white diffuse surface lit by the sun and the sky. A pixel that is all white water asks the
@@ -2096,8 +2104,12 @@ WaterWetGround water_ground_wetness(ResolveParams* params, ResolveMaterial mater
                                  none_tri, none_at);
 }
 
-// An empty pixel: the open sea where its ray looks down at it, the sky otherwise.
+#include "water_eye.slang"  // W370: what an eye under a body's surface sees
+
+// An empty pixel: the open sea where its ray looks down at it, the sky otherwise; from under water
+// (W370), the surface overhead or the water itself.
 float4 empty_pixel(ResolveParams* params, float2 source, uint2 noise_pixel) {
+  if (water_eye_active(params)) return water_eye_empty(params, source, noise_pixel);
   float4 sea;
   if (resolve_water_tier() && !diagnosed(k_diagnose_open_sea) &&  // R287's rung, R319's
       !stop_skips(k_stop_water) && open_water_pixel(params, source, noise_pixel, false, 0.0, float3(0.0), sea))
@@ -2321,9 +2333,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   }
   if (diagnosed(k_diagnose_ground)) material.flags &= ~512u;  // R316: the layered ground alone
 #ifdef RESOLVE_WATER
+  // W370: a frame seen through a body's water (water_eye.slang; false at compile with the switch
+  // off). What stands over the level is behind the surface, and another water's sheet under it is
+  // water in water: both are the pixel an empty one is.
+  const bool eye_wet = water_eye_active(params);
+  if (eye_wet) {
+    const bool water_here = (material.flags & k_material_water) != 0;
+    if (water_here ? entry.x != water_eye_instance(params) : water_eye_above(params, from_eye))
+      return water_eye_empty(params, source, noise_pixel);
+  }
   // The open sea in front of a surface that is not water (water.md, "To the horizon"): the ground
   // below the level, seen through the plane, is under the sea.
-  if ((material.flags & k_material_water) == 0 && resolve_water_tier() &&
+  if (!eye_wet && (material.flags & k_material_water) == 0 && resolve_water_tier() &&
       !diagnosed(k_diagnose_open_sea) && !stop_skips(k_stop_water) && !g_count &&
       !wet_counting()) {  // R319, R330
     float4 sea;
@@ -2389,6 +2410,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     wet_sheet_smooth = wet.sheet_smooth;
     wet_sheet_dropped = wet.sheet_dropped;
     wet_planed = wet.planed;
+  }
+  // W370: a ground under the eye's water is the volume tier's bed, wet whole (`water_eye_surface`),
+  // where the shore's records say so and where they do not reach: a bed past every fringe, or a
+  // body with no record. Given here so that a layered ground takes it at its own porosity.
+  if (eye_wet && (material.flags & k_material_water) == 0 &&
+      water_eye_is_ground(params, material.flags, instance)) {
+    wet_s = 1.0;
+    wet_film = 1.0;
   }
 #endif
   // R330: the walk's count in place of the pixel's colour (gfx::k_wet_count_*), black for a pixel
@@ -2614,6 +2643,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       !diagnosed(k_diagnose_water_pixels) && !stop_skips(k_stop_water)) {  // R319
     color = water_pixel(params, geo, instance, visible_index, entry.y, id & 0xff, source, s,
                         from_eye, material, ray_bias);
+  } else if (eye_wet) {
+    // W370: under the level, in the light the water lets down and over the eye's path in it.
+    color = water_eye_surface(params, instance, material.flags, surface, sampled.emissive, wet_bed,
+                              s, from_eye, ray_bias);
   } else
 #endif
   {
@@ -3075,7 +3108,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     const float distance = length(to_surface);
     float3 inscatter = float3(0.0);
     float transmittance = 1.0;
+#ifdef RESOLVE_WATER
+    // W370: no air between an eye in water and what it sees, only the water already counted.
+    if (!eye_wet && distance > 0.0)
+      sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
+#else
     if (distance > 0.0) sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
+#endif
     color = color * transmittance + inscatter;
     color = color * sky_exposure((SkyFrame*)sky->frame);
   }

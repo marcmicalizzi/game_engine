@@ -5294,9 +5294,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                             log::field("mesh", m), log::field("material", source_material_index),
                             log::field("reason", refused));
         }
-        // An open sea's waves from the spectrum (water.md, "The spectrum"): the table in the five
-        // entries after the material's next one, which is then always there (empty at the low
-        // tier with no map). With the ripples, the capillary bit (W338: `water_material_spectrum`).
+        // A body's waves (water.md, "The spectrum") and its bits (W338: `water_material_spectrum`)
         gfx::ResolveMaterial wave_entries[gfx::k_water_wave_entries];
         const bool spectrum =
             water && water_material_spectrum(*data_->mesh_info[m].water, material, wave_entries);
@@ -5418,6 +5416,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         }
         if (spectrum) {
           water_wave_entries_.push_back(WaterWaveEntry{m, material_table.size()});
+          ENGINE_ASSERT(table_material[material_table.size() - gfx::k_water_waves_after_material],
+                        "a wave table's own water material stands two entries before it");
           for (const gfx::ResolveMaterial& entry : wave_entries) {
             material_table.push_back(entry);
             table_material.push_back(u8{0});

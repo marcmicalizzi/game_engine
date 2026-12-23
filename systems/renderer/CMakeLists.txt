@@ -45,6 +45,8 @@ engine_module(NAME renderer LAYER systems
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
           # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
           src/water_reach.cpp
+          # W370: what an eye under a body's surface sees, its switch and its constant.
+          src/water_eye.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
@@ -277,14 +279,18 @@ if(TARGET engine::sky)
        # W350: a scene with no glow draws the bytes the commit before the glow drew.
        tests/sky_no_glow_bytes_tests.cpp)
 endif()
-# Five CTest tests over the one executable (renderer.1 to renderer.5, the files dealt by
+# Seven CTest tests over the one executable (renderer.1 to renderer.7, the files dealt by
 # cmake/test-costs.txt's seconds and the rest by name): the whole suite outgrew one test's GPU work
 # budget on the Titan Xp on 2026-11-09 (docs/ci/remote-linux.md; docs/subsystems/renderer.md,
-# "Testing"), and four parts outgrew the 600 s a part has when R304's case came in (609 s each,
-# 2026-12-04). CONFIG_INVARIANT: the library is the same code in every configuration (every
-# capability conditional below is about the tests), so the off-configurations may leave its GPU
-# cases to the all-on suite (docs/ci/what-to-run.md, "The off-configurations' GPU cases").
-engine_module_tests(NAME renderer SOURCES ${_renderer_tests} PARTS 5 CONFIG_INVARIANT)
+# "Testing"), four parts outgrew the 600 s a part has when R304's case came in (609 s each,
+# 2026-12-04), and five did on 2026-12-22, when a gate met a night of changed shaders with nothing
+# in the driver's cache: 3,443 s of work, 689 s a part. Six would be 574 s, one new test file from
+# the line, so seven, 492 s (T416; docs/ci/parts-and-the-line.md, "The renderer's suite in seven
+# parts, the water's in five"). CONFIG_INVARIANT: the library is the same code in every
+# configuration (every capability conditional below is about the tests), so the off-configurations
+# may leave its GPU cases to the all-on suite (docs/ci/what-to-run.md, "The off-configurations' GPU
+# cases").
+engine_module_tests(NAME renderer SOURCES ${_renderer_tests} PARTS 7 CONFIG_INVARIANT)
 # The terrain resolve with every read R136 cuts made again (tests/shaders/terrain_full_reads.slang)
 # and with only its four footprint rules (terrain_footprint_reads.slang), which
 # terrain_footprint_tests.cpp loads through a manifest to draw beside the engine's own module.

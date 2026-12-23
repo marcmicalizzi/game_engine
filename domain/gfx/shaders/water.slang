@@ -55,6 +55,7 @@ struct WaterParams {
   float shore;
   float2 direction;
   uint seed;
+  uint gust_word;  // W338 stage 2: with `k_material_water_gusts`, and `chop` is then 0; 0 without
 };
 
 // The flags word's classes (gfx::k_material_common_flags and its neighbours, visibility_resolve.h;
@@ -73,11 +74,14 @@ static const uint k_material_water_flags_mirror =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
     k_material_water_volume | k_material_water_live | k_material_water_relief |
-    k_material_water_capillary;
+    k_material_water_capillary | k_material_water_gusts;
 // gfx::k_material_water_live (1 << 18; R265): a body the pool lifted to a live state's surface.
 static const uint k_material_water_live = 262144u;
 // gfx::k_material_water_capillary (1 << 11; W338 stage 1): the table was drawn with the ripples.
 static const uint k_material_water_capillary = 2048u;
+// gfx::k_material_water_gusts (1 << 12; W338 stage 2): the body draws cat's paws, and the chop's
+// slot holds its gust word's bits (gfx::set_water_gusts).
+static const uint k_material_water_gusts = 4096u;
 void material_flag_classes_are_apart() {
   static_assert(0u == (k_material_water_flags_mirror & k_material_common_flags_mirror),
                 "a water flag is a common flag's bit (gfx::k_material_water_flags)");
@@ -94,7 +98,13 @@ WaterParams water_of(ResolveMaterial m) {
   w.depth_fade = m.uv_transform.w;
   w.amplitude = m.uv_offset.x;
   w.wavelength = m.uv_offset.y;
-  w.chop = m.uv_offset.z;
+  // One slot, two meanings, by the bit: the gust word's bits, never read as a number, or the chop.
+  w.chop = 0.0;
+  w.gust_word = 0u;
+  if ((m.flags & k_material_water_gusts) != 0)
+    w.gust_word = asuint(m.uv_offset.z);
+  else
+    w.chop = m.uv_offset.z;
   w.shore = m.uv_offset.w;
   w.direction = float2(m.normal_scale, m.occlusion_strength);
   w.seed = m.sampler;
@@ -198,13 +208,18 @@ WaterWave* water_waves(uint64_t materials, uint index) {
 }
 
 // `dropped` is the mean square slope the footprint left out of the normal (S100 stage B), which
-// `water_roughness` gives to the lobe.
+// `water_roughness` gives to the lobe; under the gusts it holds what no band shows as well.
 float3 water_normal_spectrum(WaterWave* waves, float2 p, float time, float footprint, float depth,
-                             bool capillary, out float dropped) {
+                             bool capillary, WaterGust gust, out float dropped) {
   WaterSum sum = (WaterSum)0;
   const float calm = clamp(depth / k_water_calm_depth, 0.0, 1.0);
   // W338: the capillary bit is tested once here, not once a wave (`water_wave_add`).
-  if (capillary) {
+  if (gust.on != 0) {
+    float drawn = 0.0;
+    for (uint i = 0; i < k_water_waves; ++i)
+      water_wave_add_gust(waves[i], p, time, footprint, calm, 0.0, gust, drawn, sum);
+    sum.dropped += max(calm * calm * gust.slope2 - drawn, 0.0);
+  } else if (capillary) {
     for (uint i = 0; i < k_water_waves; ++i)
       water_wave_add<1>(waves[i], p, time, footprint, calm, 0.0, sum);
   } else {
@@ -237,11 +252,13 @@ float3 water_normal_spectrum(WaterWave* waves, float2 p, float time, float footp
 // its outline beside a plane whose waves are whole: the line seen from 900 m. The resolve now
 // joins this normal to the plane's by `outline` (`water_open_join`), so the mesh's shading meets
 // the plane's where its surface does.
+//
+// `gust` is the pixel's paws (W338 stage 2; `water_gust_of`), or none.
 float3 water_surface_normal(WaterSurface* s, float2 p, float edge, float time, float tide_phase,
-                            float footprint, out float dropped, out float height,
+                            float footprint, WaterGust gust, out float dropped, out float height,
                             out float bank, out float outline) {
   const WaterField f = water_field_at(s, p);
-  const WaterHeight w = water_height(s, p, f, time, footprint, float2(0.0, 0.0));
+  const WaterHeight w = water_height<1>(s, p, f, time, footprint, float2(0.0, 0.0), gust);
   const float fade = water_outline_fade(s, f, edge);
   outline = fade;
   height = (water_surface_tide(s, tide_phase) + f.setup + w.height) * fade;
@@ -258,6 +275,13 @@ float3 water_surface_normal(WaterSurface* s, float2 p, float edge, float time, f
       float3(-w.grad.x * k, 1.0 - min(w.lift, k_water_max_lift) * k, -w.grad.y * k));
 }
 
+// **A pixel's paws** (W338 stage 2; `water_gust_at`, water_waves.slang) from the word `water_of`
+// took out of the material behind its bit.
+WaterGust water_gust_of(WaterParams w, uint flags, float2 p, float time, float footprint) {
+  if ((flags & k_material_water_gusts) == 0) return (WaterGust)0;
+  return water_gust_at(w.gust_word, w.direction, w.seed, p, time, footprint);
+}
+
 // The waves' normal for a water material: the spectrum's where it has one, the four sines'
 // otherwise.
 float3 water_normal_of(WaterParams w, uint flags, uint64_t materials, uint index, float2 p,
@@ -265,7 +289,8 @@ float3 water_normal_of(WaterParams w, uint flags, uint64_t materials, uint index
   dropped = 0.0;
   if ((flags & k_material_water_spectrum) != 0)
     return water_normal_spectrum(water_waves(materials, index), p, time, footprint, depth,
-                                 (flags & k_material_water_capillary) != 0, dropped);
+                                 (flags & k_material_water_capillary) != 0,
+                                 water_gust_of(w, flags, p, time, footprint), dropped);
   return water_normal(w, p, time, footprint, depth);
 }
 

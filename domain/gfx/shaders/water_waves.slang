@@ -210,6 +210,116 @@ void water_wave_add<let kCapillary : int>(WaterWave wave, float2 p, float t, flo
   r.lift += wave.steepness * weight * carrier;
 }
 
+// ---- cat's paws (W338 stage 2; gfx::k_water_gust_* and `water_gust_word`, water_gust.h; water.md,
+// "Ripples under a light wind") ---------------------------------------------------------------
+static const float k_water_gust_along_m = 8.0;       // gfx::k_water_gust_along_m
+static const float k_water_gust_across_m = 4.0;      // gfx::k_water_gust_across_m
+static const float k_water_gust_memory_s = 1.0;      // gfx::k_water_gust_memory_s
+static const float k_water_gust_kept = 0.135335283;  // exp(-2): a variance's share a memory later
+static const float k_water_gust_short_k = 125.663706;  // gfx::k_water_gust_short_k
+static const float k_water_gust_slope_calm = 0.003;    // gfx::k_water_gust_slope_calm
+static const float k_water_gust_slope_wind = 0.00512;  // gfx::k_water_gust_slope_wind
+static const float k_water_ripple_onset_m_s = 0.6;     // gfx::k_water_ripple_onset_m_s
+static const float k_water_ripple_whole_m_s = 1.5;     // gfx::k_water_ripple_whole_m_s
+
+// What the gusts make of a pixel: `share` the amplitude share of the bands shorter than 5 cm, and
+// `slope2` the mean square slope of the ripples there, drawn or not. `on` 0: the body has no paws
+// and nothing reads the rest.
+struct WaterGust {
+  uint on;
+  float share;
+  float slope2;
+};
+
+// One lattice of the gust field at (u, v) cells, u down the wind and periodic in `cells`: value
+// noise of uniform corners on the envelope's hash, and `power` its variance there over a corner's.
+float water_gust_lattice(float u, float v, float cells, uint salt, out float power) {
+  const float cu = floor(u);
+  const float cv = floor(v);
+  const float fu = u - cu;
+  const float fv = v - cv;
+  const float u0 = cu - cells * floor(cu / cells);
+  const float u1 = u0 + 1.0 >= cells ? 0.0 : u0 + 1.0;
+  const uint iu0 = uint(u0);
+  const uint iu1 = uint(u1);
+  const uint iv0 = uint(int(cv));
+  const uint iv1 = iv0 + 1u;
+  const float a = water_envelope_value(water_envelope_hash(iu0, iv0, salt)).x;
+  const float b = water_envelope_value(water_envelope_hash(iu1, iv0, salt)).x;
+  const float c = water_envelope_value(water_envelope_hash(iu0, iv1, salt)).x;
+  const float d = water_envelope_value(water_envelope_hash(iu1, iv1, salt)).x;
+  const float su = fu * fu * (3.0 - 2.0 * fu);
+  const float sv = fv * fv * (3.0 - 2.0 * fv);
+  power = ((1.0 - su) * (1.0 - su) + su * su) * ((1.0 - sv) * (1.0 - sv) + sv * sv);
+  return lerp(lerp(a, b, su), lerp(c, d, su), sv);
+}
+
+// **The gust field**: two lattices half a cell apart both ways, summed and divided by their
+// standard deviation at the place, so its mean is 0 and its variance 1 at every point. Plain value
+// noise varies most at its corners and a quarter as much at a cell's middle, paws at every corner
+// and none between; and one lattice so divided is a single uniform draw at a corner, never past
+// sqrt(3), which in the lightest air left a corner no paw ever touched. With the second the most it
+// can be is 3.10 to 3.46, by the place.
+float water_gust_field(float u, float v, float cells, uint salt) {
+  float power = 0.0;
+  float power2 = 0.0;
+  const float g = water_gust_lattice(u, v, cells, salt, power);
+  const float g2 = water_gust_lattice(u + 0.5, v + 0.5, cells, salt + 0x6A09E667u, power2);
+  return (g + g2) * sqrt(3.0 / (power + power2));
+}
+
+// (the short bands' share squared, the ripples' mean square slope) under the wind `wind` times
+// 1 + `intensity` g, meaned over g +- `rest`: the two points that carry the variance a wide
+// footprint left out of g, so far water keeps the paws' mean roughness and not the mean wind's.
+float2 water_gust_ripples(float wind, float intensity, float g, float rest) {
+  const float2 u = max(wind * (1.0 + intensity * (g + float2(rest, -rest))), float2(0.0, 0.0));
+  const float2 x = saturate((u - k_water_ripple_onset_m_s) /
+                            (k_water_ripple_whole_m_s - k_water_ripple_onset_m_s));
+  const float2 s = x * x * (3.0 - 2.0 * x);
+  const float2 e = s * s;
+  return float2(0.5 * (e.x + e.y),
+                0.5 * dot(e, k_water_gust_slope_calm + k_water_gust_slope_wind * u));
+}
+
+// The gusts at body-local p at the clock t from a body's gust word. The field is frozen and carried
+// along `wind_to` a whole number of cells a clock period, so the clock wraps with no jump; what was
+// over the place `k_water_gust_memory_s` ago is the field that much further on. Each of the two
+// answers is the larger of the wind's now and what is left of the earlier one's. The field fades to
+// its mean (the two points above) where a footprint takes half a cell's width and is gone at one.
+WaterGust water_gust_at(uint word, float2 wind_to, uint seed, float2 p, float t, float footprint) {
+  const float wind = float(word & 0x1fffu) * (1.0 / 128.0);
+  const float intensity = 0.1 + 0.4 * (float((word >> 13) & 0x3fu) * (1.0 / 63.0));
+  const float cells = float(word >> 19);
+  const float u = dot(wind_to, p) / k_water_gust_along_m - cells * (t / k_water_period_s);
+  const float v = dot(float2(-wind_to.y, wind_to.x), p) / k_water_gust_across_m;
+  const uint salt = seed * 0x9E3779B9u + 0x57338B02u;
+  const float keep =
+      footprint > 0.0 ? clamp(k_water_gust_across_m / footprint - 1.0, 0.0, 1.0) : 1.0;
+  const float rest = sqrt(1.0 - keep * keep);
+  const float earlier = cells * (k_water_gust_memory_s / k_water_period_s);
+  const float2 now =
+      water_gust_ripples(wind, intensity, keep * water_gust_field(u, v, cells, salt), rest);
+  const float2 was = water_gust_ripples(
+      wind, intensity, keep * water_gust_field(u + earlier, v, cells, salt), rest);
+  const float2 kept = max(now, k_water_gust_kept * was);
+  WaterGust g;
+  g.on = 1u;
+  g.share = sqrt(kept.x);
+  g.slope2 = kept.y;
+  return g;
+}
+
+// One wave of a table under the gusts (`water_wave_add` with the ripples): a band shorter than 5 cm
+// at the pixel's share, and `drawn` gathers the slope variance the bands hold there whether the
+// footprint shows them or not.
+void water_wave_add_gust(WaterWave wave, float2 p, float t, float footprint, float share,
+                         float young, WaterGust gust, inout float drawn, inout WaterSum r) {
+  const float s = wave.k > k_water_gust_short_k ? share * gust.share : share;
+  const float slope = wave.amplitude * wave.k * s;
+  drawn += 0.5 * slope * slope;
+  water_wave_add<1>(wave, p, t, footprint, s, young, r);
+}
+
 // The swash's shape (gfx::k_swash_*; water_swash.h).
 static const uint k_swash_group = 7u;
 static const float k_swash_uprush = 0.4;
@@ -537,8 +647,10 @@ struct WaterHeight {
   float dropped;
 };
 
-WaterHeight water_height(WaterSurface* s, float2 p, WaterField f, float t, float footprint,
-                         float2 mesh) {
+// `kGusts` 1 (W338 stage 2) takes `gust`, a pixel's paws, and is the resolve's; the lift is made
+// with 0 and compiles to what it was, since no mesh carries a wave under 5 cm.
+WaterHeight water_height<let kGusts : int>(WaterSurface* s, float2 p, WaterField f, float t,
+                                           float footprint, float2 mesh, WaterGust gust) {
   WaterHeight r = (WaterHeight)0;
   const float d = f.depth;
   float dw = 0.0;
@@ -560,7 +672,12 @@ WaterHeight water_height(WaterSurface* s, float2 p, WaterField f, float t, float
     if ((s->flags & k_water_surface_spectrum) != 0) {
       const float young = pow(max(f.grown, 1e-4), -4.0 / 3.0) - 1.0;
       // W338: the capillary bit is tested once here, not once a wave (`water_wave_add`).
-      if ((s->flags & k_water_surface_capillary) != 0) {
+      if (kGusts != 0 && gust.on != 0) {
+        float drawn = 0.0;
+        for (uint i = 0; i < k_water_surface_waves; ++i)
+          water_wave_add_gust(s->waves[i], p, t, wave_footprint, 1.0, young, gust, drawn, off);
+        off.dropped += max(gust.slope2 - drawn, 0.0);
+      } else if ((s->flags & k_water_surface_capillary) != 0) {
         for (uint i = 0; i < k_water_surface_waves; ++i)
           water_wave_add<1>(s->waves[i], p, t, wave_footprint, 1.0, young, off);
       } else {
@@ -792,7 +909,8 @@ float water_vertex_lift(WaterSurface* s, float2 p, float edge, float t, float ti
   const WaterField f = water_field_at(s, p);
   const float tide = water_surface_tide(s, tide_phase);
   const float fade = water_outline_fade(s, f, edge);
-  const WaterHeight w = water_height(s, p, f, t, 0.0, water_mesh_spacing(s, edge));
+  const WaterHeight w =
+      water_height<0>(s, p, f, t, 0.0, water_mesh_spacing(s, edge), (WaterGust)0);
   // The mean level the waves stand on (S102, second pass): the field's setup, a set-down of a
   // centimetre outside the surf and a rise through it; over the bank its shore's.
   const float water = (tide + f.setup + w.height) * fade;

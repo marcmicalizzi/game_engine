@@ -57,7 +57,8 @@ inline Params params_of(const gfx::ResolveMaterial& m) {
   p.depth_fade = static_cast<double>(m.uv_transform.w);
   p.amplitude = static_cast<double>(m.uv_offset.x);
   p.wavelength = static_cast<double>(m.uv_offset.y);
-  p.chop = static_cast<double>(m.uv_offset.z);
+  // With the gusts' bit the slot is their word (`gust_of` below), and there is no chop.
+  if ((m.flags & gfx::k_material_water_gusts) == 0) p.chop = static_cast<double>(m.uv_offset.z);
   p.shore = static_cast<double>(m.uv_offset.w);
   p.dir_x = static_cast<double>(m.normal_scale);
   p.dir_z = static_cast<double>(m.occlusion_strength);
@@ -201,18 +202,127 @@ inline void wave_add(const gfx::WaterWave& wave, double x, double z, double t, d
   r.lift += static_cast<double>(wave.steepness) * weight * carrier;
 }
 
+// ---- cat's paws (W338 stage 2; water_waves.slang's `water_gust_lattice`, `water_gust_field`,
+// `water_gust_ripples` and `water_gust_at`; water_gust.h) -----------------------------------------
+// `cells` is a double of whole value.
+inline double gust_lattice(double u, double v, double cells, u32 salt, double& power) {
+  const double cu = std::floor(u);
+  const double cv = std::floor(v);
+  const double fu = u - cu;
+  const double fv = v - cv;
+  const double u0 = cu - cells * std::floor(cu / cells);
+  const double u1 = u0 + 1.0 >= cells ? 0.0 : u0 + 1.0;
+  const u32 iu0 = static_cast<u32>(u0);
+  const u32 iu1 = static_cast<u32>(u1);
+  const u32 iv0 = static_cast<u32>(static_cast<i32>(cv));
+  const u32 iv1 = iv0 + 1u;
+  const auto value = [&](u32 a, u32 b) {
+    return static_cast<double>(gfx::water_envelope_hash(a, b, salt) & 0xffffu) * (1.0 / 32767.5) -
+           1.0;
+  };
+  const double su = fu * fu * (3.0 - 2.0 * fu);
+  const double sv = fv * fv * (3.0 - 2.0 * fv);
+  const double ab = value(iu0, iv0) * (1.0 - su) + value(iu1, iv0) * su;
+  const double cd = value(iu0, iv1) * (1.0 - su) + value(iu1, iv1) * su;
+  power = ((1.0 - su) * (1.0 - su) + su * su) * ((1.0 - sv) * (1.0 - sv) + sv * sv);
+  return ab * (1.0 - sv) + cd * sv;
+}
+
+inline double gust_field(double u, double v, double cells, u32 salt) {
+  double power = 0.0;
+  double power2 = 0.0;
+  const double g = gust_lattice(u, v, cells, salt, power);
+  const double g2 = gust_lattice(u + 0.5, v + 0.5, cells, salt + 0x6A09E667u, power2);
+  return (g + g2) * std::sqrt(3.0 / (power + power2));
+}
+
+struct Gust {
+  bool on = false;
+  double share = 0.0;   // the short bands' amplitude share
+  double slope2 = 0.0;  // the ripples' mean square slope
+  double field = 0.0;   // g now, footprint or none: the cases' (the shader does not return it)
+};
+
+inline void gust_ripples(double wind, double intensity, double g, double rest, double& share2,
+                         double& slope2) {
+  share2 = 0.0;
+  slope2 = 0.0;
+  for (const double side : {rest, -rest}) {
+    const double u = std::max(wind * (1.0 + intensity * (g + side)), 0.0);
+    const double s = gfx::water_ripple_share(u);
+    share2 += 0.5 * s * s;
+    slope2 += 0.5 * s * s * (gfx::k_water_gust_slope_calm + gfx::k_water_gust_slope_wind * u);
+  }
+}
+
+inline Gust gust_at(u32 word, double wind_x, double wind_z, u32 seed, double x, double z, double t,
+                    double footprint) {
+  const gfx::WaterGustNumbers n = gfx::water_gust_numbers(word);
+  const double cells = static_cast<double>(n.cells);
+  const double u =
+      (wind_x * x + wind_z * z) / gfx::k_water_gust_along_m - cells * (t / k_period_s);
+  const double v = (-wind_z * x + wind_x * z) / gfx::k_water_gust_across_m;
+  const u32 salt = seed * 0x9E3779B9u + 0x57338B02u;
+  const double keep =
+      footprint > 0.0 ? brdf_ref::clamp01(gfx::k_water_gust_across_m / footprint - 1.0) : 1.0;
+  const double rest = std::sqrt(1.0 - keep * keep);
+  const double earlier = cells * (gfx::k_water_gust_memory_s / k_period_s);
+  const double kept = std::exp(-2.0);
+  Gust g;
+  g.on = true;
+  g.field = gust_field(u, v, cells, salt);
+  double now_share2 = 0.0, now_slope2 = 0.0, was_share2 = 0.0, was_slope2 = 0.0;
+  gust_ripples(n.wind_m_s, n.intensity, keep * g.field, rest, now_share2, now_slope2);
+  gust_ripples(n.wind_m_s, n.intensity, keep * gust_field(u + earlier, v, cells, salt), rest,
+               was_share2, was_slope2);
+  g.share = std::sqrt(std::max(now_share2, kept * was_share2));
+  g.slope2 = std::max(now_slope2, kept * was_slope2);
+  return g;
+}
+
+// `water_gust_of`: the paws of a water material at a pixel, or none where it has not the bit.
+inline Gust gust_of(const gfx::ResolveMaterial& m, double x, double z, double t,
+                    double footprint) {
+  if ((m.flags & gfx::k_material_water_gusts) == 0) return Gust{};
+  u32 word = 0;
+  std::memcpy(&word, &m.uv_offset.z, sizeof(word));
+  return gust_at(word, static_cast<double>(m.normal_scale),
+                 static_cast<double>(m.occlusion_strength), m.sampler, x, z, t, footprint);
+}
+
 // `dropped`, when given, takes the mean square slope the footprint left out (water.slang's
-// `water_roughness` gives it to the lobe).
+// `water_roughness` gives it to the lobe), and under a `gust` what no band shows as well.
 inline Dvec3 normal_spectrum(const gfx::WaterWave* waves, double x, double z, double time,
                              double footprint, double depth, double* dropped = nullptr,
-                             bool capillary = false) {
+                             bool capillary = false, const Gust& gust = Gust{}) {
   Sum sum;
   const double calm = brdf_ref::clamp01(depth / k_calm_depth);
-  for (u32 i = 0; i < gfx::k_water_waves; ++i)
-    wave_add(waves[i], x, z, time, footprint, calm, 0.0, sum, capillary);
+  double drawn = 0.0;
+  for (u32 i = 0; i < gfx::k_water_waves; ++i) {
+    // The shader's own test: the wave's float k against the float the constant rounds to.
+    const bool gusted = gust.on && waves[i].k > static_cast<f32>(gfx::k_water_gust_short_k);
+    const double share = gusted ? calm * gust.share : calm;
+    const double slope =
+        static_cast<double>(waves[i].amplitude) * static_cast<double>(waves[i].k) * share;
+    drawn += 0.5 * slope * slope;
+    wave_add(waves[i], x, z, time, footprint, share, 0.0, sum, capillary);
+  }
+  if (gust.on) sum.dropped += std::max(calm * calm * gust.slope2 - drawn, 0.0);
   if (dropped != nullptr) *dropped = sum.dropped;
   return brdf_ref::normalize(
       Dvec3{-sum.gx, 1.0 - std::min(sum.lift, gfx::k_water_max_lift), -sum.gz});
+}
+
+// water.slang's `water_normal_of`: which of the two a material draws, and with what, by its bits
+// alone. `waves` is its table, read only behind the spectrum's bit.
+inline Dvec3 normal_of(const gfx::ResolveMaterial& m, const gfx::WaterWave* waves, double x,
+                       double z, double time, double footprint, double depth, double& dropped) {
+  dropped = 0.0;
+  if ((m.flags & gfx::k_material_water_spectrum) != 0)
+    return normal_spectrum(waves, x, z, time, footprint, depth, &dropped,
+                           (m.flags & gfx::k_material_water_capillary) != 0,
+                           gust_of(m, x, z, time, footprint));
+  return normal(params_of(m), x, z, time, footprint, depth);
 }
 
 // water.slang's `water_roughness`: the lobe's roughness with the slope variance the pixel dropped.
@@ -1085,6 +1195,70 @@ inline double open_depth(const DepthMap& d, double x, double z, double ground_de
   const double a = std::log(std::max(map_depth, 0.0) + c);
   const double b = std::log(std::max(ground_depth, 0.0) + c);
   return std::exp(a + (b - a) * share) - c;
+}
+
+// ---- an eye under a body's surface (W370; water_eye.slang) --------------------------------------
+
+inline constexpr double k_eye_thin = 0.01;
+
+// water_eye.slang's `water_eye_gather`: the integral over u from 0 to `s` of
+// exp(-sigma (k (d0 + u mu) + u)).
+inline double eye_gather(double sigma, double k, double d0, double mu, double s) {
+  const double e0 = sigma * k * d0;
+  const double a = sigma * (1.0 + k * mu);
+  const double e1 = e0 + a * s;
+  if (std::fabs(a * s) < k_eye_thin) return s * std::exp(-0.5 * (e0 + e1));
+  return (std::exp(-e0) - std::exp(-e1)) / a;
+}
+inline Dvec3 eye_gather3(Dvec3 sigma, double k, double d0, double mu, double s) {
+  return {eye_gather(sigma.x, k, d0, mu, s), eye_gather(sigma.y, k, d0, mu, s),
+          eye_gather(sigma.z, k, d0, mu, s)};
+}
+
+// water_eye.slang's `water_eye_scatter` in the volume tier: `sun` normal to the beam above the
+// surface, `ambient` a level surface's, `d0` the eye's depth, `mu` the depth gained a metre.
+inline Dvec3 eye_scatter(const Optics& o, Dvec3 sun_dir, Dvec3 sun, Dvec3 ambient, double d0,
+                         double mu, double s) {
+  double cos_l = 1.0;
+  (void)sun_under(sun_dir, cos_l);
+  const Dvec3 beam = sun_in(sun_dir, sun, cos_l);
+  const Dvec3 sky_in = ambient * k_diffuse_in;
+  const Dvec3 sun_path = eye_gather3(o.extinction, 1.0 / cos_l, d0, mu, s);
+  const Dvec3 sky_path = eye_gather3(o.extinction, k_diffuse_path, d0, mu, s);
+  return o.scattering *
+         (beam * (1.0 / (4.0 * brdf_ref::k_pi)) * sun_path + sky_in * 0.25 * sky_path);
+}
+
+// The share of the sky an eye under the surface sees along a ray at `cos_i` to the surface's
+// normal: 1 - R inside the critical angle, 0 past it (`water_eye_ceiling`). `cos_t` the air side's.
+inline double eye_window(double cos_i, double* cos_t = nullptr) {
+  const double sin2_t = k_ior * k_ior * (1.0 - cos_i * cos_i);
+  if (cos_t != nullptr) *cos_t = std::sqrt(std::max(1.0 - sin2_t, 0.0));
+  return sin2_t < 1.0 ? 1.0 - schlick(std::sqrt(1.0 - sin2_t)) : 0.0;
+}
+
+// water_eye.slang's `water_eye_ceiling` on a level surface, `depth` over the eye, along a ray that
+// rises `up` a metre (its cosine to the vertical): `sky`, one colour, by the window's share, the
+// water's own light along the mirrored ray by the rest, R, which past the critical angle is 1; and
+// the eye's path to the surface over both.
+inline Dvec3 eye_ceiling(const Optics& o, Dvec3 sun_dir, Dvec3 sun, Dvec3 ambient, Dvec3 sky,
+                         double up, double depth) {
+  const double length = depth / up;
+  const Dvec3 glow = eye_scatter(o, sun_dir, sun, ambient, 0.0, up, k_open_deep);
+  const Dvec3 top = brdf_ref::lerp(glow, sky, eye_window(up));
+  return top * exp3(o.extinction * -length) +
+         eye_scatter(o, sun_dir, sun, ambient, depth, -up, length);
+}
+
+// The same in the low tier (`water_eye_medium`), which has no scattering: a fog of 3 over
+// `depth_fade` a metre, alike in every channel, to `deep` in the light at the surface.
+inline Dvec3 eye_ceiling_low(Dvec3 deep, double depth_fade, Dvec3 sun_dir, Dvec3 sun, Dvec3 ambient,
+                             Dvec3 sky, double up, double depth) {
+  const double fog = 3.0 / std::max(depth_fade, 1e-3);
+  const Dvec3 lit = deep * (sun * (std::max(sun_dir.y, 0.0) / brdf_ref::k_pi) + ambient);
+  const Dvec3 top =
+      brdf_ref::lerp(lit * (1.0 - std::exp(-fog * k_open_deep)), sky, eye_window(up));
+  return brdf_ref::lerp(lit, top, std::exp(-fog * (depth / up)));
 }
 
 }  // namespace engine::water_ref

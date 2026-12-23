@@ -98,6 +98,14 @@ struct WaterWindBody {
   // W338 stage 1: every redraw takes the onset and the capillary-gravity bands, as the load's
   // table did (`SceneWater::ripples`).
   bool ripples = false;
+  // W338 stage 2 (water_gust.h): whether the body draws cat's paws; the scene's turbulence
+  // intensity and the cells its pattern travels in a clock period, both the load's, so a wind that
+  // moves never moves the pattern under it; and the word last written into its material
+  // (`water_wind_write`), whose wind is the wind now.
+  bool gusts = false;
+  u32 gust_cells = 1;
+  f64 gust_intensity = 0.0;
+  u32 gust_word = 0;
   gfx::WaterWave load_waves[gfx::k_water_waves]{};
   gfx::WaterSurface load_surface{};
   // What was last written: 0 the load's table, 1 a hand wind, 2 the scene's wind at `key_time`.
