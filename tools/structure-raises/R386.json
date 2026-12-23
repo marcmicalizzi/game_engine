@@ -5,11 +5,7 @@
   "date": "2026-12-23",
   "by": "Claude",
   "deltas": {
-    "page:docs/subsystems/renderer.md": -5,
-    "page:docs/subsystems/apps.md": -24,
     "page:docs/subsystems/gfx.md": 519,
-    "page:docs/subsystems/protocol.md": -6,
-    "page:docs/ci/what-to-run.md": -42,
     "page:docs/experiments/README.md": 552
   }
 }
