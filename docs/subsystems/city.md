@@ -250,6 +250,15 @@ Measured 2026-09-25 in this change's cloud session — **not** the development m
 | the validators over one building at `Rooms` (`city.validate`) | 9.2 µs (9.6) |
 | a 46-building district's proxies at `Floors` (`city.fragment.district`) | 0.86 ms |
 
+**The two tall blocks beside each other** (`city.building.tall`, 2026-12-23, a 4-core cloud container at 2.80 GHz, `linux-gcc-release`, **other processes on all of the CPU at both runs, so upper bounds; the ratio is of one run's two rows**; every slab and every point tower of the default island with the point tower's weight on):
+
+| at `Rooms` | median (the second run) | dwellings a building, mean | a dwelling |
+|---|---|---|---|
+| a slab (`/0`) | 0.61 ms (0.66) | 64 | 9.5 µs (10.3) |
+| a point tower (`/1`) | 6.05 ms (5.48) | 247 | 24.5 µs (22.2) |
+
+A point tower costs 8 to 10 slabs: it holds four times the dwellings, and each costs a little over twice as much. Two or more fifths of both rows is one scan: the test that keeps a window clear of the doors (`Doors::overlaps`, `src/walls.cpp`) reads every opening of the building for every opening it adds, so the cost grows with the square of a building's openings, whatever its archetype. With that scan skipped on a wall that has no opening yet, tried and not kept, the same cases passed on the same hashes and the two rows read 0.39 and 2.85 ms on the same busy machine, a dwelling of the tower still 1.9 of the slab's. The rest was not taken apart; a tower's floor has more walls, and each door is found by reading its floor's.
+
 **What it says.** A far tile costs nothing: massing is a tenth of a microsecond a building, floors three microseconds, so a whole island at the far ring is milliseconds. **Rooms are 45 times floors** — the walls' sweep, the doors' spanning tree and the windows — so the LOD policy's inner ring is the one to watch, and a tower (whose rooms are its floors times a floor's) is where the per-floor interior cells of 13 §13.4 item 10 will pay rather than materializing a whole tower at once; E16 is the measurement. The pool does not help the plan: cutting lots is a small part of it (the graph, the parks' passes and the districts are sequential), so `--jobs` stays for the building commands. From the release CLI, a district's fragment at `Floors` (`city fragment --district`, one thread, generation and proxies but not the JSON): 794 buildings and 45,263 instances in 10.2 ms, 370 buildings and 70,551 in 15.2 ms; the plan and its file, `city plan`, 12.5 ms.
 
 ## What is left open
