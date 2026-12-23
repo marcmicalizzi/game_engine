@@ -1145,7 +1145,7 @@ TEST_CASE("water eye: outside the window the surface shows the water's own light
         if (off) (in ? wrong_in : wrong_out) += 1u;
       }
     }
-    MESSAGE((tier == 0 ? "the volume tier" : "the low tier")
+    MESSAGE(std::string(tier == 0 ? "the volume tier" : "the low tier")
             << ": " << outside << " pixels outside the window at most " << worst_out
             << " off the reference, " << wrong_out << " past " << k_bound << "; " << inside
             << " inside it at most " << worst_in << ", " << wrong_in << " past");
