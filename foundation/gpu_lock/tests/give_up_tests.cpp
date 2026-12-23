@@ -2,8 +2,7 @@
 // (roadmap T423; docs/subsystems/gpu_lock.md, "Failed beats skipped"). Each case starts
 // `engine_gpu_lock_give_up_probe`, a test executable with the shared test main, at a lock in this
 // case's own scratch directory that somebody else holds, with a chosen run of cases, and reads the
-// code and the output. No GPU, no wait: the deadline is past when the probe asks. (One case takes
-// five seconds, the bound of the look an assert takes at a child that lives.)
+// code and the output. No GPU, no wait: the deadline is past when the probe asks.
 
 #include <core/platform/process.h>
 #include <core/time/time.h>
@@ -62,6 +61,7 @@ Ended run_cases(const std::string& cases) {
   const test::ScopedEnv hold_log(gpu_lock::k_env_log, "");
   const test::ScopedEnv alive(gpu_lock::k_env_alive, "");
   const test::ScopedEnv where("ENGINE_GIVE_UP_PROBE_LOCK", lock);
+  const test::ScopedEnv self("ENGINE_GIVE_UP_PROBE_SELF", exe);  // some cases start the probe again
   // The probe's test main makes scratch of its own, and a run that gives up removes none of it: it
   // goes inside this case's, which does.
   const test::ScopedEnv scratch_tmp("TMP", dir.path());
@@ -157,20 +157,51 @@ TEST_CASE("give up: a child's missing answer is the give-up, not a failure of th
 }
 
 // The same where `Process` is never asked, as with a host spoken to over a socket: the case's own
-// assert fails first, and asks before it counts.
+// assert fails first, and asks for the child's word before it counts.
 TEST_CASE("give up: an assert that fails as a child gives up is not a failure of the case") {
   const Ended skipped = run_cases("loses the answer of a child that gives up");
   check_cut_short(skipped, k_skipped);
   CHECK_MESSAGE(skipped.says("is not counted"), skipped.output);
+  CHECK_MESSAGE(skipped.says("It was: answered"), skipped.output);  // doctest never prints it
   const Ended failed = run_cases("fails,loses the answer of a child that gives up");
   check_cut_short(failed, k_failed);
   CHECK_MESSAGE(!failed.says("is not counted"), failed.output);
 }
 
-TEST_CASE("give up: an assert that fails beside a child that lives is a failure") {
-  const Ended run = run_cases("fails beside a child that lives and gives up later");
+// The word decides, and not the child's end: with a look at exit codes this child is well, and the
+// run would wait for it and then fail. The child ends when the probe does, for its input ends.
+TEST_CASE("give up: a child's word is enough while the child still runs") {
+  const Ended run = run_cases("loses the answer of a child that has not ended yet");
+  CHECK_MESSAGE(run.code == k_skipped, run.output);
+  CHECK_MESSAGE(run.says("is not counted"), run.output);
+}
+
+TEST_CASE("give up: a failure before a child's give-up is a failure") {
+  const Ended run = run_cases("fails before its child gives up");
   check_cut_short(run, k_failed);
-  CHECK_MESSAGE(run.says("which had failed already"), run.output);
+  CHECK_MESSAGE(run.says("\"fails before its child gives up\", which had failed already"),
+                run.output);
+  CHECK_MESSAGE(!run.says("is not counted"), run.output);
+}
+
+TEST_CASE("give up: an exception counts by the same order, though its child is waited for first") {
+  const Ended before = run_cases("throws before its child gives up");
+  check_cut_short(before, k_failed);
+  CHECK_MESSAGE(before.says("is an exception on its way out of it"), before.output);
+  const Ended after = run_cases("throws after its child gave up");
+  check_cut_short(after, k_skipped);
+  CHECK_MESSAGE(!after.says("is an exception on its way out of it"), after.output);
+}
+
+TEST_CASE("give up: a give-up with no word from an uncollected child hides no failure") {
+  for (const char* cases :
+       {"fails after a child with no run gave up", "fails beside a stranger's word",
+        "fails after a child it let give up"}) {
+    CAPTURE(cases);
+    const Ended run = run_cases(cases);
+    check_cut_short(run, k_failed);
+    CHECK_MESSAGE(run.says("which had failed already"), run.output);
+  }
 }
 
 #if ENGINE_PLATFORM_WINDOWS

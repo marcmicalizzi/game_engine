@@ -33,15 +33,35 @@ inline constexpr i32 k_exit_device_lost = 76;
 // app, tool and bench; the shared test main sets one that knows the run's failed cases.
 //
 // The hook is called on whatever thread learned of the give-up, possibly on two at once, may print
-// its account to stderr, and must not wait for anything. Returns the previous hook; null for none.
+// its account to stderr, and must not wait for another process. Returns the previous hook; null for
+// none.
 using GaveUpExit = i32 (*)() noexcept;
 GaveUpExit set_gave_up_exit(GaveUpExit hook) noexcept;
 i32 gave_up_exit_code() noexcept;
 
-// Ends this process for a child that exited with k_exit_gpu_lock_gave_up, when this process takes
-// part in the lock (ENGINE_GPU_LOCK_ON_DEVICE=1): one line on stderr, then `gave_up_exit_code()`.
-// Returns when it does not take part, or `child_code` is another. For whoever starts a child
-// without `Process` (tests/support/test_desktop.h).
+// **The word a process leaves before it ends with that 75** (ADR-0094): an empty file named by its
+// pid, `gave-up-<pid>`, in the scratch directory of the test run it belongs to. The shared test
+// main makes that directory new for every run and removes it, and every process the run starts
+// inherits its name. The word is there before anything of the process closes, so whoever sees its
+// connection drop finds out at once, with no wait, whether a give-up is the reason
+// (`Process::any_gave_up`). For the two that end a process this way: the lock's device hold and
+// `end_with_a_child_that_gave_up`. A process that ends with another code leaves none. Best effort:
+// outside a run, or where the file cannot be made, nothing is said, and a failure counts.
+inline constexpr const char* k_env_test_run = "ENGINE_TEST_RUN";
+void say_it_gave_up() noexcept;
+
+// Called each time a `Process` is about to block on its child (`wait`, a read, a write), on the
+// thread that will. The shared test main sets it: an exception on its way out of a case runs
+// `~Process`, which waits for the child, before doctest hears of the exception, so the start of
+// that wait is where the exception can be seen to have come before a give-up. It may end the
+// process, and must not wait or throw. Returns the previous hook; null for none, as in every app.
+using BeforeAWait = void (*)() noexcept;
+BeforeAWait set_before_a_wait(BeforeAWait hook) noexcept;
+
+// Ends this process for a child that gave up, `child_code` being k_exit_gpu_lock_gave_up, when this
+// process takes part in the lock (ENGINE_GPU_LOCK_ON_DEVICE=1): one line on stderr, then
+// `gave_up_exit_code()`. Returns when it does not take part, or `child_code` is another. For
+// whoever starts a child without `Process` (tests/support/test_desktop.h), or asked `any_gave_up`.
 void end_with_a_child_that_gave_up(i32 child_code) noexcept;
 
 class Process {
@@ -90,17 +110,18 @@ class Process {
 
   // **For whoever is about to record a failure that a child's give-up may have caused** where no
   // call above could see it: a child spoken to over a socket, or judged by a file it never wrote.
-  // Looks at every child of this process that `wait` has not collected, for up to five seconds or
-  // until none of them is running, and ends this process as `wait` does if one exits with
-  // k_exit_gpu_lock_gave_up. Returns at once when there is no such child, or this process takes no
-  // part in the lock. Any thread; collects no child. The shared test main calls it for the first
+  // Whether a child of this process that `wait` has not collected has left the word that it gave up
+  // (`say_it_gave_up`). Waits for nothing, and a child that is only about to give up has not. False
+  // when this process takes no part in the lock. A child `wait` has collected does not count: its
+  // 75 went to a caller that wanted it. Any thread. The shared test main asks it at the first
   // failure of a run (tests/support/test_main.cpp).
-  static void end_if_any_gave_up() noexcept;
+  static bool any_gave_up() noexcept;
 
  private:
   enum class Seen : u8 { Running, GaveUp, Ended };
 
   bool fill_pending();
+  i64 child_pid() const noexcept;  // of a spawned child whose handle is still open
   // What the child is at this moment, without waiting for it or collecting it.
   Seen look() const noexcept;
   // At the end of the child's output or after a refused write: ends this process if the child gave

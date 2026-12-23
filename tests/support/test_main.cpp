@@ -19,11 +19,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <exception>
 #include <filesystem>
 #include <limits>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -146,9 +148,12 @@ struct DeviceReport {
 struct TestRun {
   std::optional<engine::test::TempDir> dir;
 
+  // The directory is also where a process of the run leaves word that it gave up on the GPU lock
+  // (`platform::say_it_gave_up`). It is new with the run, so no word in it is an earlier run's;
+  // where it cannot be made the variable is empty, no word is left, and every failure counts.
   void begin() {
     dir.emplace("run");
-    set_environment("ENGINE_TEST_RUN", dir->path());
+    set_environment(engine::platform::k_env_test_run, dir->path());
   }
 };
 
@@ -169,13 +174,47 @@ struct RunAccount {
   std::atomic<const char*> current{nullptr};  // the case in progress; doctest owns the name
   std::atomic<bool> current_failed{false};    // something that counts has failed in it
   std::atomic<int> failures_left{0};          // failed asserts it may have before one counts
+  std::atomic<bool> allows_failures{false};   // it is may_fail, should_fail or expected_failures
   std::atomic<const char*> first_failed{nullptr};
-  // The failed assert that is asking whether a child gave up; the file is the assert's literal.
-  std::atomic<const char*> asking_file{nullptr};
-  std::atomic<int> asking_line{0};
-  std::atomic<bool> ended{false};  // doctest has printed its summary
+  std::atomic<int> asking{0};  // failures between their look for a give-up and their count
+  std::atomic<bool> unwinding{false};  // see `note_an_exception_in_flight`
+  std::atomic<bool> ended{false};      // doctest has printed its summary
 };
 RunAccount g_run;
+thread_local bool t_unwinding = false;      // it is this thread that set `g_run.unwinding`
+thread_local bool t_after_give_up = false;  // what this thread saw fail came after a give-up
+
+// Ends the run for a child that gave up, whose word was found: does not return in a process that
+// takes part in the lock, and in another no word is ever found.
+void end_as_the_give_up() noexcept {
+  t_after_give_up = true;
+  std::fflush(stderr);
+  engine::platform::end_with_a_child_that_gave_up(engine::platform::k_exit_gpu_lock_gave_up);
+}
+
+// `platform::set_before_a_wait`'s. **An exception on its way out of a case is judged here**, at the
+// first wait of its unwinding: doctest tells the listener of it only when the case has unwound, and
+// by then `~Process` has waited for the child, up to the whole of its wait for the lock, and a
+// child that gave up in that time has ended this process. A child that had given up already is the
+// exception's cause, and the run ends here; otherwise the exception came first. It is not counted
+// yet, for a test may still catch it; `end_of_a_run_that_gave_up` counts it if the run ends before
+// anybody does.
+void note_an_exception_in_flight() noexcept {
+  if (std::uncaught_exceptions() == 0) {
+    if (t_unwinding) g_run.unwinding.store(false);
+    t_unwinding = false;
+    return;
+  }
+  if (t_unwinding || g_run.allows_failures.load()) return;
+  if (engine::platform::Process::any_gave_up()) end_as_the_give_up();
+  t_unwinding = true;
+  g_run.unwinding.store(true);
+}
+
+void no_exception_in_flight() noexcept {
+  t_unwinding = false;
+  g_run.unwinding.store(false);
+}
 
 // `failures_left` for a case decorated may_fail or should_fail: whether what fails in it is a
 // failure is known only at its end.
@@ -187,24 +226,38 @@ void note_failure() noexcept {
   g_run.current_failed.store(true);
 }
 
-// Called for every assert, passed or failed, from the thread that made it, before doctest throws
-// for a REQUIRE. A WARN never counts, and neither does what a decorator allows.
+// Counts a failure, unless it is the run's first and a child has given up: then false, and the
+// caller says what failed and ends the run.
 //
-// **The first failure of a run asks first whether a child has given up**: a case that speaks to its
-// host over a socket learns of the host's give-up as a connection that dropped, and its REQUIRE is
-// that give-up's shadow and not a failure. If one has, this does not return, and the run ends as a
-// skip that names the assert. Otherwise the failure counts, up to five seconds later when a child
-// is running; later failures ask nothing, for the run is a failed one whatever its children do.
-void note_assert(bool failed, doctest::assertType::Enum at, const char* file, int line) noexcept {
+// **The first failure of a run asks first whether a child has said that it gave up**: a case that
+// speaks to its host over a socket learns of the host's give-up as a connection that dropped, and
+// its REQUIRE is that give-up's shadow and not a failure. The host leaves its word before the
+// connection drops, so this decides at once and waits for nobody: no word, and the failure came
+// first. Later failures ask nothing: the run is a failed one already.
+bool count_a_failure() noexcept {
+  // `asking` closes the moment between the look and the count: a run that ends in it for a give-up
+  // on another thread waits for the count (`end_of_a_run_that_gave_up`).
+  g_run.asking.fetch_add(1);
+  const bool first = !g_run.current_failed.load() && g_run.cases_failed.load() == 0;
+  const bool counts = !first || !engine::platform::Process::any_gave_up();
+  if (counts) note_failure();
+  g_run.asking.fetch_sub(1);
+  return counts;
+}
+
+// Called for every assert, passed or failed, from the thread that made it, before doctest throws
+// for a REQUIRE. A WARN never counts, and neither does what a decorator allows. `what` is the
+// assert's own text, for doctest has not printed it when the run ends here.
+void note_assert(bool failed, doctest::assertType::Enum at, const char* file, int line,
+                 const char* what, const char* values) noexcept {
   if (!failed || (at & doctest::assertType::is_warn) != 0) return;
   if (g_run.failures_left.load() > 0 && g_run.failures_left.fetch_sub(1) > 0) return;
-  if (!g_run.current_failed.load() && g_run.cases_failed.load() == 0) {
-    g_run.asking_line.store(line);
-    g_run.asking_file.store(file);
-    engine::platform::Process::end_if_any_gave_up();
-    g_run.asking_file.store(nullptr);
-  }
-  note_failure();
+  if (count_a_failure()) return;
+  std::fprintf(stderr,
+               "engine-test: what failed at %s:%d is not counted: a process this one started had "
+               "given up on the GPU lock before it. It was: %s  %s\n",
+               file, line, what, values);
+  end_as_the_give_up();
 }
 
 class RunListener : public doctest::IReporter {
@@ -218,12 +271,15 @@ class RunListener : public doctest::IReporter {
   }
   void test_case_start(const doctest::TestCaseData& data) override {
     const bool either = data.m_may_fail || data.m_should_fail;
-    allows_failures_ = either || data.m_expected_failures > 0;
+    g_run.allows_failures.store(either || data.m_expected_failures > 0);
+    no_exception_in_flight();
     g_run.failures_left.store(either ? k_decided_at_its_end : data.m_expected_failures);
     g_run.current_failed.store(false);
     g_run.current.store(data.m_name);
   }
-  void test_case_reenter(const doctest::TestCaseData&) override {}
+  void test_case_reenter(const doctest::TestCaseData&) override {
+    no_exception_in_flight();
+  }
   void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
     if (!stats.testCaseSuccess) {
       note_failure();
@@ -234,23 +290,31 @@ class RunListener : public doctest::IReporter {
     g_run.current.store(nullptr);
     g_run.current_failed.store(false);
   }
-  void test_case_exception(const doctest::TestCaseException&) override {
+  void test_case_exception(const doctest::TestCaseException& data) override {
     // doctest weighs an exception against all three decorators at the case's end.
-    if (!allows_failures_) note_failure();
+    if (g_run.allows_failures.load()) return;
+    if (g_run.unwinding.load()) {
+      note_failure();  // judged at the first wait of its unwinding: it came before any give-up
+      return;
+    }
+    if (count_a_failure()) return;
+    std::fprintf(stderr,
+                 "engine-test: an exception is not counted: a process this one started had given "
+                 "up on the GPU lock before it. It was: %s\n",
+                 data.error_string.c_str());
+    end_as_the_give_up();
   }
   void subcase_start(const doctest::SubcaseSignature&) override {}
   void subcase_end() override {}
   void log_assert(const doctest::AssertData& data) override {
-    note_assert(data.m_failed, data.m_at, data.m_file, data.m_line);
+    note_assert(data.m_failed, data.m_at, data.m_file, data.m_line, data.m_expr,
+                data.m_threw ? data.m_exception.c_str() : data.m_decomp.c_str());
   }
   // FAIL and FAIL_CHECK are messages to doctest, not asserts; MESSAGE is one of a WARN's severity.
   void log_message(const doctest::MessageData& data) override {
-    note_assert(true, data.m_severity, data.m_file, data.m_line);
+    note_assert(true, data.m_severity, data.m_file, data.m_line, data.m_string.c_str(), "");
   }
   void test_case_skipped(const doctest::TestCaseData&) override {}
-
- private:
-  bool allows_failures_ = false;  // the case in progress is may_fail, should_fail or expected(n)
 };
 
 // The exit code of a run that ends here because a wait for the GPU lock ran out, and one line that
@@ -258,6 +322,18 @@ class RunListener : public doctest::IReporter {
 // "[doctest] test cases:"**: tools/lib/Gate.psm1 reads a record with that string as a run that
 // finished.
 engine::i32 end_of_a_run_that_gave_up() noexcept {
+  // Another thread's failure is between its look for a give-up and its count: the time of one look
+  // at a file a child. This thread is never in there itself.
+  while (g_run.asking.load() > 0)
+    std::this_thread::yield();
+  // An exception on its way out of the case that no give-up had come before is a failure doctest
+  // has not heard of. This thread's: one judged at the first wait of its unwinding, or one a
+  // destructor opened a device under, whose own wait this is. Another thread's: one judged there.
+  const bool mine = std::uncaught_exceptions() > 0 &&
+                    (t_unwinding || (!t_after_give_up && !g_run.allows_failures.load()));
+  const bool others = !t_unwinding && g_run.unwinding.load();
+  const bool threw = !g_run.current_failed.load() && (mine || others);
+  if (threw) note_failure();
   const bool in_case_failed = g_run.current_failed.load();
   const int failed = g_run.cases_failed.load();
   const engine::i32 code =
@@ -279,12 +355,11 @@ engine::i32 end_of_a_run_that_gave_up() noexcept {
       ended ? "doctest's summary is above."
             : "No doctest summary follows: it is printed at the end of a run, and this one has "
               "none.");
-  // doctest has not printed that assert yet, so this is all a reader will see of it.
-  if (const char* file = g_run.asking_file.load(); file != nullptr) {
-    std::fprintf(stderr,
-                 "engine-test: the assert that failed at %s:%d as the wait ran out is not counted: "
-                 "it is taken for the give-up's own effect\n",
-                 file, g_run.asking_line.load());
+  if (threw) {
+    std::fputs(
+        "engine-test: what failed in that case is an exception on its way out of it, thrown before "
+        "the wait ran out; doctest had not caught it yet, so its text is lost\n",
+        stderr);
   }
   return code;
 }
@@ -296,6 +371,7 @@ REGISTER_LISTENER("engine_run_account", 0, RunListener);
 int main(int argc, char** argv) {
   engine::platform::require_cpu_baseline();
   (void)engine::platform::set_gave_up_exit(&end_of_a_run_that_gave_up);
+  (void)engine::platform::set_before_a_wait(&note_an_exception_in_flight);
   take_part_in_the_gpu_lock();
   read_no_default_materials();
   open_no_audio_device();

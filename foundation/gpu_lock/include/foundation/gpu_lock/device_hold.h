@@ -43,7 +43,9 @@
 //
 // **Failed beats skipped** (roadmap T423). Both ends ask `platform::gave_up_exit_code()` for the
 // code, and the shared test main answers 1 once a case of its run has failed, so a skip says that
-// nothing had failed. Every other process ends with 75, as above.
+// nothing had failed before a wait ran out. Every other process ends with 75, as above. A process
+// that will end with 75 leaves word of it in the test run's directory first
+// (`platform::say_it_gave_up`), so a parent can tell a failure a give-up caused from one before it.
 
 #include <core/base/types.h>
 #include <core/platform/process.h>

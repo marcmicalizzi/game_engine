@@ -4,6 +4,7 @@
 #include <core/platform/thread.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,7 @@
 #endif
 #if !ENGINE_PLATFORM_WINDOWS
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -108,32 +110,75 @@ std::string last_error_text() {
 
 #endif
 
+// The variable `name` in `out`. False when it is not set, or is longer than `out` holds.
+template <usize N>
+bool read_environment(const char* name, char (&out)[N]) noexcept {
+#if ENGINE_COMPILER_MSVC
+  char* value = nullptr;
+  size_t size = 0;
+  if (_dupenv_s(&value, &size, name) != 0 || value == nullptr) return false;
+  const bool fits = size <= N;  // the terminator is counted
+  if (fits) std::memcpy(out, value, size);
+  std::free(value);
+  return fits;
+#else
+  const char* value = std::getenv(name);
+  if (value == nullptr) return false;
+  const usize size = std::strlen(value) + 1;
+  if (size > N) return false;
+  std::memcpy(out, value, size);
+  return true;
+#endif
+}
+
 // Whether this process takes part in the GPU lock. The switch is the lock's own
 // (foundation/gpu_lock/device_hold.h, k_env_on_device); this module sits below that one and so
 // spells the name out.
 bool takes_part_in_the_gpu_lock() noexcept {
-  bool on = false;
-#if ENGINE_COMPILER_MSVC
-  char* value = nullptr;
-  size_t size = 0;
-  if (_dupenv_s(&value, &size, "ENGINE_GPU_LOCK_ON_DEVICE") == 0 && value != nullptr) {
-    on = std::strcmp(value, "1") == 0;
-    std::free(value);
-  }
-#else
-  const char* value = std::getenv("ENGINE_GPU_LOCK_ON_DEVICE");
-  on = value != nullptr && std::strcmp(value, "1") == 0;
-#endif
-  return on;
+  char value[8];
+  return read_environment("ENGINE_GPU_LOCK_ON_DEVICE", value) && std::strcmp(value, "1") == 0;
 }
 
-// How long a child whose pipe or socket has closed is given to have exited: the system closes a
-// dying process's handles a moment before it reports the exit. Only in a tree that takes part in
-// the lock, and only a child that lives on uses all of it.
-constexpr u32 k_exit_wait_ms = 5000;
+// The file in the run's directory that says the process `pid` gave up. False outside a test's run,
+// and where the path is too long to hold.
+constexpr usize k_word_path_bytes = 1024;
+bool word_path(i64 pid, char (&path)[k_word_path_bytes]) noexcept {
+  char run[k_word_path_bytes];
+  if (!read_environment(k_env_test_run, run) || run[0] == '\0') return false;
+  const int n =
+      std::snprintf(path, sizeof(path), "%s/gave-up-%lld", run, static_cast<long long>(pid));
+  return n > 0 && static_cast<usize>(n) < sizeof(path);
+}
+
+bool has_left_word(i64 pid) noexcept {
+  char path[k_word_path_bytes];
+  if (!word_path(pid, path)) return false;
+#if ENGINE_PLATFORM_WINDOWS
+  return ::GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+#else
+  return ::access(path, F_OK) == 0;
+#endif
+}
+
+// Once a child has been collected its word is spent, and its pid may be another child's next.
+void forget_word(i64 pid) noexcept {
+  char path[k_word_path_bytes];
+  if (word_path(pid, path)) (void)std::remove(path);
+}
+
+// How long a child whose pipe has closed is given to have exited: the system closes a dying
+// process's handles a moment before it reports the exit. Only in a tree that takes part in the
+// lock, and only a child that lives on uses all of it. By the clock, not by counting sleeps: a
+// sleep is as long as the system makes it.
+constexpr std::chrono::seconds k_exit_wait{5};
 constexpr u32 k_exit_look_ms = 10;
 
 std::atomic<GaveUpExit> g_gave_up_exit{nullptr};
+std::atomic<BeforeAWait> g_before_a_wait{nullptr};
+
+void before_a_wait() noexcept {
+  if (const BeforeAWait hook = g_before_a_wait.load(); hook != nullptr) hook();
+}
 
 // The children `wait` has not collected, newest first. The lock is held for a walk of the list and
 // a system call a child that does not wait, never for a sleep or an end of the process.
@@ -144,15 +189,33 @@ constinit Process* g_live = nullptr;
 
 GaveUpExit set_gave_up_exit(GaveUpExit hook) noexcept { return g_gave_up_exit.exchange(hook); }
 
+BeforeAWait set_before_a_wait(BeforeAWait hook) noexcept { return g_before_a_wait.exchange(hook); }
+
 i32 gave_up_exit_code() noexcept {
   const GaveUpExit hook = g_gave_up_exit.load();
   return hook != nullptr ? hook() : k_exit_gpu_lock_gave_up;
+}
+
+void say_it_gave_up() noexcept {
+  char path[k_word_path_bytes];
+#if ENGINE_PLATFORM_WINDOWS
+  if (!word_path(static_cast<i64>(::GetCurrentProcessId()), path)) return;
+  const HANDLE file =
+      ::CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file != INVALID_HANDLE_VALUE) ::CloseHandle(file);
+#else
+  if (!word_path(static_cast<i64>(::getpid()), path)) return;
+  const int file = ::open(path, O_CREAT | O_WRONLY | O_CLOEXEC, 0644);
+  if (file >= 0) ::close(file);
+#endif
 }
 
 void end_with_a_child_that_gave_up(i32 child_code) noexcept {
   if (child_code != k_exit_gpu_lock_gave_up || !takes_part_in_the_gpu_lock()) return;
   const i32 code = gave_up_exit_code();
   if (code == k_exit_gpu_lock_gave_up) {
+    say_it_gave_up();  // for this process's own parent, which may be asserting on its answer
     std::fputs(
         "gpu-lock: a process this one started gave up waiting for the GPU lock (exit 75); this "
         "one ends the same way\n",
@@ -195,30 +258,25 @@ void Process::leave_the_live_list() noexcept {
 
 void Process::end_if_the_child_gave_up() const noexcept {
   if (!spawned_ || !takes_part_in_the_gpu_lock()) return;
-  for (u32 waited_ms = 0;; waited_ms += k_exit_look_ms) {
+  const auto until = std::chrono::steady_clock::now() + k_exit_wait;
+  for (;;) {
+    // The clock before the look: a stall that eats the five seconds still leaves a look after it.
+    const bool last = std::chrono::steady_clock::now() >= until;
     const Seen seen = look();
     if (seen == Seen::GaveUp) end_with_a_child_that_gave_up(k_exit_gpu_lock_gave_up);
-    if (seen != Seen::Running || waited_ms >= k_exit_wait_ms) return;
+    if (seen != Seen::Running || last) return;
     sleep_ms(k_exit_look_ms);
   }
 }
 
-void Process::end_if_any_gave_up() noexcept {
-  if (!takes_part_in_the_gpu_lock()) return;
-  for (u32 waited_ms = 0;; waited_ms += k_exit_look_ms) {
-    bool running = false;
-    bool gave_up = false;
-    g_live_lock.lock();
-    for (const Process* p = g_live; p != nullptr && !gave_up; p = p->next_live_) {
-      const Seen seen = p->look();
-      running = running || seen == Seen::Running;
-      gave_up = seen == Seen::GaveUp;
-    }
-    g_live_lock.unlock();
-    if (gave_up) end_with_a_child_that_gave_up(k_exit_gpu_lock_gave_up);
-    if (!running || waited_ms >= k_exit_wait_ms) return;
-    sleep_ms(k_exit_look_ms);
-  }
+bool Process::any_gave_up() noexcept {
+  if (!takes_part_in_the_gpu_lock()) return false;
+  bool gave_up = false;
+  g_live_lock.lock();
+  for (const Process* p = g_live; p != nullptr && !gave_up; p = p->next_live_)
+    gave_up = has_left_word(p->child_pid());
+  g_live_lock.unlock();
+  return gave_up;
 }
 
 // ---- Windows -----------------------------------------------------------------------------------
@@ -285,6 +343,7 @@ bool Process::spawn(std::span<const std::string_view> argv, std::string* error, 
 
 bool Process::write(std::string_view data) noexcept {
   if (stdin_write_ == nullptr) return false;
+  before_a_wait();
   while (!data.empty()) {
     DWORD written = 0;
     const DWORD chunk = static_cast<DWORD>(data.size() > 0x7fffffff ? 0x7fffffff : data.size());
@@ -306,6 +365,7 @@ void Process::close_stdin() noexcept {
 
 bool Process::fill_pending() {
   if (eof_ || stdout_read_ == nullptr) return false;
+  before_a_wait();
   char buf[4096];
   DWORD n = 0;
   if (!::ReadFile(static_cast<HANDLE>(stdout_read_), buf, sizeof(buf), &n, nullptr) || n == 0) {
@@ -315,6 +375,10 @@ bool Process::fill_pending() {
   }
   pending_.append(buf, n);
   return true;
+}
+
+i64 Process::child_pid() const noexcept {
+  return static_cast<i64>(::GetProcessId(static_cast<HANDLE>(process_)));
 }
 
 Process::Seen Process::look() const noexcept {
@@ -329,6 +393,7 @@ Process::Seen Process::look() const noexcept {
 i32 Process::wait() noexcept {
   if (!spawned_) return -1;
   if (!exited_) {
+    before_a_wait();
     ::WaitForSingleObject(static_cast<HANDLE>(process_), INFINITE);
     DWORD code = 0;
     exit_code_ =
@@ -336,6 +401,7 @@ i32 Process::wait() noexcept {
     exited_ = true;
     end_with_a_child_that_gave_up(exit_code_);
     leave_the_live_list();
+    forget_word(child_pid());
   }
   return exit_code_;
 }
@@ -432,6 +498,7 @@ bool Process::spawn(std::span<const std::string_view> argv, std::string* error, 
 
 bool Process::write(std::string_view data) noexcept {
   if (stdin_write_ < 0) return false;
+  before_a_wait();
   while (!data.empty()) {
     const ssize_t n = ::write(stdin_write_, data.data(), data.size());
     if (n < 0) {
@@ -453,6 +520,7 @@ void Process::close_stdin() noexcept {
 
 bool Process::fill_pending() {
   if (eof_ || stdout_read_ < 0) return false;
+  before_a_wait();
   char buf[4096];
   for (;;) {
     const ssize_t n = ::read(stdout_read_, buf, sizeof(buf));
@@ -466,6 +534,8 @@ bool Process::fill_pending() {
     return true;
   }
 }
+
+i64 Process::child_pid() const noexcept { return pid_; }
 
 // WNOWAIT leaves the child to be reaped by `wait()`: this only looks.
 Process::Seen Process::look() const noexcept {
@@ -481,6 +551,7 @@ Process::Seen Process::look() const noexcept {
 i32 Process::wait() noexcept {
   if (!spawned_) return -1;
   if (!exited_) {
+    before_a_wait();
     int status = 0;
     while (::waitpid(static_cast<pid_t>(pid_), &status, 0) < 0 && errno == EINTR) {
     }
@@ -488,6 +559,7 @@ i32 Process::wait() noexcept {
     exited_ = true;
     end_with_a_child_that_gave_up(exit_code_);
     leave_the_live_list();
+    forget_word(child_pid());
   }
   return exit_code_;
 }
