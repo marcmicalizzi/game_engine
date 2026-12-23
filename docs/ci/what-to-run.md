@@ -1240,7 +1240,10 @@ checks hold that, and land with the exemption:
   an `if()` on `TARGET engine::<x>`, `ENGINE_WITH_<X>` or `ENGINE_MINIMAL`, every line must be about
   the tests (`_tests`, `tests/`), and a capability switch named anywhere else stops the configure —
   the renderer's conditionals all add test files or test definitions, which only ever drop cases
-  from an off-configuration;
+  from an off-configuration. The commands are read in any case, as CMake reads them: until
+  2026-12-23 a block opened by `IF(` was not seen, nor an `elseif(` on a capability after a plain
+  `if(`, so what stood in either passed (roadmap F35;
+  `build.module_rules` holds both halves, `cmake/CheckModuleRules.cmake`);
 - **in the lint**, `config-invariant-conditional`: a preprocessor conditional on `ENGINE_WITH_*` or
   `ENGINE_MINIMAL` in any file of a directory whose `CMakeLists.txt` says `CONFIG_INVARIANT` (marker
   `allow-config-conditional`; `tools.lint` tests it).

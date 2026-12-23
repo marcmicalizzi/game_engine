@@ -578,6 +578,8 @@ endfunction()
 # ENGINE_MINIMAL around something that is not its tests. Every line inside such a block must name
 # the tests — `_tests` (the test target, a list of test files) or a `tests/` path — or be a
 # comment, a blank line, flow control or a closing parenthesis; anything else stops the configure.
+# A command is read in any case, as CMake reads it (`IF(` opens a block as `if(` does: roadmap F35);
+# `TARGET` and the names of variables are matched as written, since CMake knows them in no other.
 # The C++ half (a preprocessor conditional on those names in the module's sources) is the
 # `config-invariant-conditional` rule of tools/lint.ps1.
 function(_engine_check_config_invariant name)
@@ -599,25 +601,27 @@ function(_engine_check_config_invariant name)
     if(_line STREQUAL "")
       continue()
     endif()
+    string(TOLOWER "${_line}" _command)
     set(_capability FALSE)
     if(_line MATCHES "TARGET[ \t]+engine::|ENGINE_WITH_|ENGINE_MINIMAL")
       set(_capability TRUE)
     endif()
-    if(_line MATCHES "^if[ \t]*\\(")
+    if(_command MATCHES "^if[ \t]*\\(")
       list(APPEND _stack ${_capability})
       continue()
-    elseif(_line MATCHES "^(elseif|else)[ \t]*\\(")
-      if(_capability AND _stack)
+    elseif(_command MATCHES "^(elseif|else)[ \t]*\\(")
+      # Whether the stack holds anything, never its truth: a stack of one FALSE is false.
+      if(_capability AND NOT "${_stack}" STREQUAL "")
         list(POP_BACK _stack)
         list(APPEND _stack TRUE)
       endif()
       continue()
-    elseif(_line MATCHES "^endif[ \t]*\\(")
-      if(_stack)
+    elseif(_command MATCHES "^endif[ \t]*\\(")
+      if(NOT "${_stack}" STREQUAL "")
         list(POP_BACK _stack)
       endif()
       continue()
-    elseif(_line MATCHES "^(foreach|endforeach|while|endwhile|\\))[ \t]*(\\(|$)")
+    elseif(_command MATCHES "^(foreach|endforeach|while|endwhile|\\))[ \t]*(\\(|$)")
       continue()
     endif()
     if(NOT "TRUE" IN_LIST _stack)

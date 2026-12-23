@@ -3,10 +3,11 @@
 #
 #   cmake -DWORK=<directory> -P cmake/CheckModuleRules.cmake
 #
-# The capability graph of cmake/EngineModule.cmake (engine_capability_requires), whose names are one
-# name in any case as their switches are. Each project is a CMakeLists.txt of no language under WORK
-# that includes EngineModule.cmake, so a rule is seen as a configure sees it: the exit code and the
-# sentence.
+# Two rules of cmake/EngineModule.cmake: the capability graph (engine_capability_requires), whose
+# names are one name in any case as their switches are, and the reading behind CONFIG_INVARIANT
+# (_engine_check_config_invariant), which knows a CMake command in any case as CMake does. Each
+# project is a CMakeLists.txt of no language under WORK that includes EngineModule.cmake, so a rule
+# is seen as a configure sees it: the exit code and the sentence.
 
 cmake_minimum_required(VERSION 3.28)
 
@@ -93,6 +94,67 @@ _expect("an edge nobody declared is refused as before" REFUSED [[
 engine_module(NAME alpha LAYER domain OPTIONAL)
 engine_module(NAME beta LAYER domain OPTIONAL CAPABILITY BETA DEPS alpha)
 ]] says "the BETA capability depends on 'alpha'" "without declaring it")
+
+# --- CONFIG_INVARIANT's reading of the module's CMakeLists.txt -------------------------------------
+
+set(_inside "is inside a capability conditional and is not about the module's tests")
+_expect("a capability conditional round something that is not a test is refused" REFUSED [[
+if(TARGET engine::alpha)
+  add_custom_target(extra)
+endif()
+_engine_check_config_invariant(probe)
+]] says "${_inside}")
+_expect("the same behind IF( is refused" REFUSED [[
+IF(TARGET engine::alpha)
+  add_custom_target(extra)
+ENDIF()
+_engine_check_config_invariant(probe)
+]] says "${_inside}")
+_expect("and behind If (" REFUSED [[
+If (TARGET engine::alpha)
+  add_custom_target(extra)
+EndIf ()
+_engine_check_config_invariant(probe)
+]] says "${_inside}")
+_expect("and in an elseif( of a plain conditional" REFUSED [[
+if(PROBE)
+  set(_a 1)
+elseif(TARGET engine::alpha)
+  add_custom_target(extra)
+endif()
+_engine_check_config_invariant(probe)
+]] says "${_inside}")
+_expect("and in an ELSEIF( of one" REFUSED [[
+if(PROBE)
+  set(_a 1)
+ELSEIF(TARGET engine::alpha)
+  add_custom_target(extra)
+endif()
+_engine_check_config_invariant(probe)
+]] says "${_inside}")
+_expect("and in the ELSE( of one round tests" REFUSED [[
+IF(TARGET engine::alpha)
+  list(APPEND _probe_tests tests/alpha_tests.cpp)
+ELSE()
+  add_custom_target(extra)
+ENDIF()
+_engine_check_config_invariant(probe)
+]] says "${_inside}")
+_expect("a conditional in upper case round the tests is accepted, flow control and all" OK [[
+IF(ENGINE_WITH_ALPHA)
+  FOREACH(_t IN ITEMS a b)
+    list(APPEND _probe_tests tests/${_t}_tests.cpp)
+  ENDFOREACH()
+ENDIF()
+_engine_check_config_invariant(probe)
+]])
+_expect("an ENDIF( closes the if( before it" OK [[
+if(TARGET engine::alpha)
+  list(APPEND _probe_tests tests/alpha_tests.cpp)
+ENDIF()
+add_custom_target(always)
+_engine_check_config_invariant(probe)
+]])
 
 file(REMOVE_RECURSE "${_dir}")
 if(_failures GREATER 0)
