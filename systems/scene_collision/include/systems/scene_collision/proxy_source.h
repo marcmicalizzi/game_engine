@@ -48,10 +48,9 @@ class ProxySource {
  public:
   // One copied cluster: its DAG errors (a mesh with no DAG copies its leaves as `0` and the
   // terminal error, so every threshold selects them), its run of `points` and of `triangles`, and
-  // how many of its triangles a tree's wood left out (the cut counts them as it selects it). And
-  // the sphere round its copied points, in its mesh's frame (W272): a cut to one tile of a mesh a
-  // kilometre across passes over every cluster whose sphere does not reach the tile without
-  // reading a point of it.
+  // how many of its triangles a tree's wood left out (the cut counts them as it selects it). 24
+  // bytes: the sphere W272 kept here for a cut to one tile is a cut mesh's alone since W286
+  // (`Sphere`, kept by its `ClusterTree`), so a scene of meshes that are not cut keeps none.
   struct Cluster {
     f32 own_error = 0.0f;
     f32 parent_error = 0.0f;
@@ -59,12 +58,19 @@ class ProxySource {
     u32 first_triangle = 0;
     u32 triangle_count = 0;
     u32 left_out = 0;
+  };
+  // **The sphere round a copied cluster's points**, in its mesh's frame (W272): a cut to one tile
+  // of a mesh a kilometre across passes over every cluster whose sphere does not reach the tile
+  // without reading a point of it. Only a cut to a tile reads it, so it is made from the copy's
+  // points (`sphere`) for the meshes a cut instance places, when their trees are built, and kept
+  // there (W286; scene_collision.md, "The sphere only where it is read").
+  struct Sphere {
     Vec3 center{};
     f32 radius = 0.0f;
   };
   // A cluster a proxy keeps none of, but a tree's wood left triangles out of: all the cut needs of
   // it is that count when it selects it. Most of a tree's clusters are leaves and twigs, so they
-  // are kept apart, at 12 bytes against a `Cluster`'s 40.
+  // are kept apart, at 12 bytes against a `Cluster`'s 24.
   struct Emptied {
     f32 own_error = 0.0f;
     f32 parent_error = 0.0f;
@@ -114,6 +120,9 @@ class ProxySource {
   std::span<const Emptied> emptied(const Mesh& m) const noexcept {
     return {emptied_.data() + m.first_emptied, m.emptied_count};
   }
+  // Cluster `cluster` of `m`'s sphere: the middle and half the diagonal of the box round the
+  // points it kept, the floats W272 kept beside it.
+  Sphere sphere(const Mesh& m, u32 cluster) const noexcept;
   // A copied vertex's position, in its mesh's frame, and its weld key (the scene's source index).
   std::span<const Vec3> points() const noexcept { return {points_.data(), points_.size()}; }
   std::span<const u32> sources() const noexcept { return {sources_.data(), sources_.size()}; }
@@ -161,12 +170,17 @@ class ClusterTree {
     u32 count = 0;  // a leaf's clusters; 0 an inner node
   };
 
-  // Over mesh `mesh` of `copy`. Deterministic: a function of the clusters' centres and radii alone
+  // Over mesh `mesh` of `copy`, whose clusters' spheres it makes from the copy's points and keeps
+  // (W286: the copy holds none). Deterministic: a function of the clusters' centres and radii alone
   // (the codes sorted with the cluster's index breaking a tie), whatever the toolchain.
   void build(const ProxySource& copy, const ProxySource::Mesh& mesh);
-  // The same over clusters given as they are: what the first form calls, and what a case hands a
-  // cluster no copy would (a NaN or an infinite centre).
-  void build(std::span<const ProxySource::Cluster> clusters);
+  // The same over spheres given as they are, one a cluster: what the first form calls, and what a
+  // case hands a cluster no copy would (a NaN or an infinite centre).
+  void build(std::span<const ProxySource::Sphere> spheres);
+  // The spheres it was built over, by cluster: what the cut's own test of a cluster reads.
+  std::span<const ProxySource::Sphere> spheres() const noexcept {
+    return {spheres_.data(), spheres_.size()};
+  }
   // Into `out`, ascending: the clusters (indices into `copy.clusters(mesh)`) whose sphere, its
   // centre scaled by `scale`, turned by `rotation` and moved by `offset`, its radius times the
   // largest axis of `scale`, may reach [`lo`, `hi`] in x and in z — a node's bound is widened by a
@@ -178,9 +192,10 @@ class ClusterTree {
   u32 nodes() const noexcept { return nodes_.size(); }
 
  private:
-  void make(u32 node, u32 first, u32 count, std::span<const ProxySource::Cluster> clusters);
+  void make(u32 node, u32 first, u32 count);
   Vector<Node> nodes_;
   Vector<u32> order_;
+  Vector<ProxySource::Sphere> spheres_;
 };
 
 }  // namespace engine::scene_collision

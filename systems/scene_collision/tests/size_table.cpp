@@ -10,9 +10,13 @@ using namespace engine;
 ENGINE_EXPECT_SIZE(32, 8, scene_collision::GroundTime);
 // A copied cluster of the collision's own copy, kept for the consumer's life, one a cluster a cut
 // can select of every mesh that can have a body (scene_collision.md, "The collision's own copy").
-// 40 since W272, 24 before: the sphere round its points (`center`, `radius`), which a cut to one
-// tile of a mesh a kilometre across tests before it reads a triangle.
-ENGINE_EXPECT_SIZE(40, 4, scene_collision::ProxySource::Cluster);
+// 24 again since W286: W272 made it 40 with the sphere round its points, which only a cut to one
+// tile of a mesh a kilometre across reads, so every scene paid 16 bytes a cluster for it.
+ENGINE_EXPECT_SIZE(24, 4, scene_collision::ProxySource::Cluster);
+// That sphere (W286; scene_collision.md, "The sphere only where it is read"): one a copied cluster
+// of a mesh a cut instance places, kept by the mesh's tree for the consumer's life and read by
+// every tile's cut of it before a triangle.
+ENGINE_EXPECT_SIZE(16, 4, scene_collision::ProxySource::Sphere);
 // A node of the tree over a cut mesh's copied clusters (W289; scene_collision.md, "A tile's cut
 // reads its share"), walked by every tile's cut of the mesh and kept for the consumer's life, about
 // one for every two of the mesh's clusters: the box round its clusters' centres, the largest of

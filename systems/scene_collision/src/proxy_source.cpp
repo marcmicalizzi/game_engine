@@ -130,16 +130,6 @@ u32 ProxySource::add(const geometry::ClusterLodMesh& lod, const geometry::Cluste
       }
       continue;
     }
-    // The sphere round the points it kept (W272), from their box: the cut to a tile tests it
-    // before it reads a triangle.
-    Vec3 lo = points_[copy.first_point];
-    Vec3 hi = lo;
-    for (u32 p = copy.first_point + 1; p < points_.size(); ++p) {
-      lo = min(lo, points_[p]);
-      hi = max(hi, points_[p]);
-    }
-    copy.center = (lo + hi) * 0.5f;
-    copy.radius = length(hi - lo) * 0.5f;
     counts_.triangles += copy.triangle_count;
     ++counts_.clusters;
     clusters_.push_back(copy);
@@ -225,6 +215,27 @@ void ProxySource::build(const renderer::SceneData& scene, f32 mesh_error_m) {
       log::field("headroom", k_copy_scale_headroom));
 }
 
+// The sphere round the points a cluster kept (W272), from their box. A cluster's points are the
+// run from its `first_point` to the next copied cluster's, or to the end: `add` appends them in
+// cluster order and a cluster with no triangle copies none.
+ProxySource::Sphere ProxySource::sphere(const Mesh& m, u32 cluster) const noexcept {
+  const u32 at = m.first_cluster + cluster;
+  if (cluster >= m.cluster_count || at >= clusters_.size()) return Sphere{};
+  const u32 first = clusters_[at].first_point;
+  const u32 end = at + 1 < clusters_.size() ? clusters_[at + 1].first_point : points_.size();
+  if (first >= end || end > points_.size()) return Sphere{};
+  Vec3 lo = points_[first];
+  Vec3 hi = lo;
+  for (u32 p = first + 1; p < end; ++p) {
+    lo = min(lo, points_[p]);
+    hi = max(hi, points_[p]);
+  }
+  Sphere s;
+  s.center = (lo + hi) * 0.5f;
+  s.radius = length(hi - lo) * 0.5f;
+  return s;
+}
+
 u64 ProxySource::bytes() const noexcept {
   return u64{meshes_.capacity()} * sizeof(Mesh) + u64{clusters_.capacity()} * sizeof(Cluster) +
          u64{emptied_.capacity()} * sizeof(Emptied) + u64{points_.capacity()} * sizeof(Vec3) +
@@ -268,17 +279,26 @@ u64 cell18(f32 v, f32 lo, f32 hi) noexcept {
 }  // namespace
 
 void ClusterTree::build(const ProxySource& copy, const ProxySource::Mesh& mesh) {
-  build(copy.clusters(mesh));
+  Vector<ProxySource::Sphere> made;
+  made.reserve(mesh.cluster_count);
+  for (u32 c = 0; c < mesh.cluster_count; ++c)
+    made.push_back(copy.sphere(mesh, c));
+  build(std::span<const ProxySource::Sphere>(made.data(), made.size()));
 }
 
-void ClusterTree::build(std::span<const ProxySource::Cluster> clusters) {
+void ClusterTree::build(std::span<const ProxySource::Sphere> given) {
   nodes_.clear();
   order_.clear();
-  const u32 n = static_cast<u32>(clusters.size());
+  spheres_.clear();
+  const u32 n = static_cast<u32>(given.size());
   if (n == 0) return;
+  spheres_.reserve(n);
+  for (const ProxySource::Sphere& s : given)
+    spheres_.push_back(s);
+  const Vector<ProxySource::Sphere>& clusters = spheres_;
   Vec3 lo = clusters[0].center;
   Vec3 hi = lo;
-  for (const ProxySource::Cluster& c : clusters) {
+  for (const ProxySource::Sphere& c : clusters) {
     lo = Vec3{std::min(lo.x, c.center.x), std::min(lo.y, c.center.y), std::min(lo.z, c.center.z)};
     hi = Vec3{std::max(hi.x, c.center.x), std::max(hi.y, c.center.y), std::max(hi.z, c.center.z)};
   }
@@ -306,17 +326,17 @@ void ClusterTree::build(std::span<const ProxySource::Cluster> clusters) {
   // A leaf of `k_leaf` or fewer, halved by count above that.
   nodes_.reserve(node_count(n));
   nodes_.push_back(Node{});
-  make(0, 0, n, clusters);
+  make(0, 0, n);
 }
 
-void ClusterTree::make(u32 node, u32 first, u32 count,
-                       std::span<const ProxySource::Cluster> clusters) {
+void ClusterTree::make(u32 node, u32 first, u32 count) {
+  const Vector<ProxySource::Sphere>& clusters = spheres_;
   if (count <= k_leaf) {
     Node leaf;
     leaf.lo = clusters[order_[first]].center;
     leaf.hi = leaf.lo;
     for (u32 k = first; k < first + count; ++k) {
-      const ProxySource::Cluster& c = clusters[order_[k]];
+      const ProxySource::Sphere& c = clusters[order_[k]];
       leaf.lo = Vec3{std::min(leaf.lo.x, c.center.x), std::min(leaf.lo.y, c.center.y),
                      std::min(leaf.lo.z, c.center.z)};
       leaf.hi = Vec3{std::max(leaf.hi.x, c.center.x), std::max(leaf.hi.y, c.center.y),
@@ -332,8 +352,8 @@ void ClusterTree::make(u32 node, u32 first, u32 count,
   nodes_.push_back(Node{});
   nodes_.push_back(Node{});
   const u32 half = count / 2u;
-  make(kids, first, half, clusters);
-  make(kids + 1u, first + half, count - half, clusters);
+  make(kids, first, half);
+  make(kids + 1u, first + half, count - half);
   const Node& a = nodes_[kids];
   const Node& b = nodes_[kids + 1u];
   Node inner;
@@ -393,7 +413,8 @@ void ClusterTree::query(Vec3 scale, Quat rotation, Vec3 offset, f32 lo, f32 hi,
 }
 
 u64 ClusterTree::bytes() const noexcept {
-  return u64{nodes_.capacity()} * sizeof(Node) + u64{order_.capacity()} * sizeof(u32);
+  return u64{nodes_.capacity()} * sizeof(Node) + u64{order_.capacity()} * sizeof(u32) +
+         u64{spheres_.capacity()} * sizeof(ProxySource::Sphere);
 }
 
 }  // namespace engine::scene_collision

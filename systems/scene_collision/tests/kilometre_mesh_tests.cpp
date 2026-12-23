@@ -722,7 +722,8 @@ CutCounts cut_counts(const renderer::SceneData& scene, const facade_fixture::She
   for (u32 t = 0; t < collision.held_tiles(); ++t) {
     HeldPiece piece;
     if (!piece_of(collision, t, instance, piece)) continue;
-    for (const ProxySource::Cluster& c : copy.clusters(*m)) {
+    for (u32 k = 0; k < m->cluster_count; ++k) {
+      const ProxySource::Sphere c = copy.sphere(*m, k);
       const Vec3 p =
           in_tile(piece, Vec3{c.center.x * scale.x, c.center.y * scale.y, c.center.z * scale.z});
       const f32 r = c.radius * reach;
@@ -831,10 +832,10 @@ TEST_CASE("scene_collision: a tile's cut reads its share of a city's ground") {
 // apart, the tree's answer filtered by the cut's own test against that test over every cluster, on
 // tiles across the grid and in a tipped, mirrored frame.
 TEST_CASE("scene_collision: a NaN or an infinite centre changes no answer of the cluster tree") {
-  Vector<ProxySource::Cluster> clusters;
+  Vector<ProxySource::Sphere> clusters;
   for (u32 j = 0; j < 8; ++j)
     for (u32 i = 0; i < 8; ++i) {
-      ProxySource::Cluster c;
+      ProxySource::Sphere c;
       c.center = Vec3{10.0f * static_cast<f32>(i), 0.0f, 10.0f * static_cast<f32>(j)};
       c.radius = (i + j) % 5 == 0 ? 20.0f : 6.0f;
       clusters.push_back(c);
@@ -842,7 +843,7 @@ TEST_CASE("scene_collision: a NaN or an infinite centre changes no answer of the
   clusters[9].center.x = std::numeric_limits<f32>::quiet_NaN();
   clusters[42].center.z = std::numeric_limits<f32>::infinity();
   ClusterTree tree;
-  tree.build(std::span<const ProxySource::Cluster>(clusters.data(), clusters.size()));
+  tree.build(std::span<const ProxySource::Sphere>(clusters.data(), clusters.size()));
   const Quat frames[2] = {
       quat_from_axis_angle(Vec3::unit_y(), 0.0f),
       quat_from_axis_angle(Vec3::unit_x(), 0.3f) * quat_from_axis_angle(Vec3::unit_y(), 0.35f)};
@@ -857,7 +858,7 @@ TEST_CASE("scene_collision: a NaN or an infinite centre changes no answer of the
     for (i32 tz = -3; tz <= 3; ++tz)
       for (i32 tx = -3; tx <= 3; ++tx) {
         const Vec3 offset{-32.0f * static_cast<f32>(tx), 0.0f, -32.0f * static_cast<f32>(tz)};
-        const auto passes = [&](const ProxySource::Cluster& c) {
+        const auto passes = [&](const ProxySource::Sphere& c) {
           const Vec3 p =
               offset + rotate(frames[f], Vec3{c.center.x * scales[f].x, c.center.y * scales[f].y,
                                               c.center.z * scales[f].z});
@@ -926,10 +927,13 @@ void reference_cut(const renderer::SceneData& scene, const ProxySource& copy, u3
   const std::span<const u32> sources = copy.sources();
   const std::span<const u32> triangles = copy.triangles();
   Vector<u32> keys;  // the weld: a source vertex, then its proxy vertex, in pairs (few: a tile's)
-  for (const ProxySource::Cluster& cluster : copy.clusters(*m)) {
+  const std::span<const ProxySource::Cluster> clusters = copy.clusters(*m);
+  for (u32 nth = 0; nth < clusters.size(); ++nth) {
+    const ProxySource::Cluster& cluster = clusters[nth];
     if (!(cluster.own_error <= threshold && threshold < cluster.parent_error)) continue;
-    const Vec3 c = in_tile_of(cluster.center);
-    const f32 r = cluster.radius * reach;
+    const ProxySource::Sphere sphere = copy.sphere(*m, nth);
+    const Vec3 c = in_tile_of(sphere.center);
+    const f32 r = sphere.radius * reach;
     if (!(c.x + r >= lo && c.x - r <= hi && c.z + r >= lo && c.z - r <= hi)) continue;
     for (u32 t = 0; t < cluster.triangle_count; ++t) {
       const u32 packed = triangles[cluster.first_triangle + t];

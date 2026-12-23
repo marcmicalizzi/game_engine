@@ -15,6 +15,7 @@
 #include <domain/physics/physics.h>
 #include <systems/renderer/scene.h>
 #include <systems/scene_collision/collision_draw.h>
+#include <systems/scene_collision/proxy_source.h>
 #include <systems/scene_collision/scene_collision.h>
 #include <systems/world/world.h>
 
@@ -24,6 +25,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <facade_fixture.h>
 #include <span>
 #include <string>
 
@@ -983,4 +985,89 @@ TEST_CASE("scene_collision: a tile released and built again within one frame is 
   CHECK(contacts_differ == 0);
   CHECK(moved < 1.0e-6);
   CHECK(ray_moved == 0.0);
+}
+
+// **The sphere only where it is read** (W286, item 5; docs: "The collision's own copy"). W272
+// kept a sphere round every copied cluster's points in the copy's cluster record, 16 bytes of its
+// 40, for the cut to one tile of a wide mesh to test before it reads a triangle; a scene none of
+// whose meshes is cut paid them for nothing. The record is 24 bytes again, and a cut mesh's
+// spheres are its tree's, made from the copy's points when the tree is built. Held here on the
+// facade block alone (no instance cut) and with the kilometre sheet beside it (one): the copy's
+// bytes are its records' sizes and nothing more, 16 bytes a copied cluster under what W272 kept;
+// the block alone keeps no tree and no sphere; the sheet's tree keeps one sphere a cluster of the
+// sheet's mesh and no other's, counted in `Stats::cluster_tree_bytes`; and each sphere holds every
+// point of its cluster.
+//
+// What makes it fail: a sphere kept in the copy's record (the copy's bytes over the sum), a tree
+// or its spheres built for a mesh that is not cut, a tree's spheres left out of the bytes it
+// reports, or a sphere made from another cluster's points (a point outside it: the cut would pass
+// over a cluster that reaches the tile, and a walker would fall through what it left out).
+TEST_CASE("scene_collision: the copy keeps a cluster's sphere only for a mesh that is cut") {
+  for (const bool with_sheet : {false, true}) {
+    renderer::SceneData scene;
+    std::string error;
+    const facade_fixture::Sheet sheet;
+    REQUIRE_MESSAGE(facade_fixture::facade_scene(8, 8, true, scene, error, false, 12.0f, 8,
+                                                 with_sheet ? &sheet : nullptr),
+                    error);
+    ProxySource copy;
+    copy.build(scene, Config{}.mesh_error_m);
+    CollisionView view;
+    REQUIRE_MESSAGE(view.create(scene, nullptr, Config{}, 1.5f, &error, nullptr, &copy), error);
+    const Stats s = view.collision().stats();
+    const ProxySource::Counts n = copy.counts();
+    // The copy by its own accounting: its vectors hold what they need and no more.
+    const u64 meshes = scene.parts.size();  // a record a mesh of the scene, copied or not
+    const u64 records = meshes * sizeof(ProxySource::Mesh) +
+                        u64{n.clusters} * sizeof(ProxySource::Cluster) +
+                        u64{n.emptied} * sizeof(ProxySource::Emptied) +
+                        u64{copy.points().size()} * (sizeof(Vec3) + sizeof(u32)) +
+                        n.triangles * (sizeof(u32) + sizeof(u16));
+    // W272's record was 40 bytes, and the tree kept no sphere of its own.
+    const u64 copy_before = copy.bytes() + u64{n.clusters} * 16u;
+    const u64 tree_before =
+        s.cluster_tree_bytes - (with_sheet ? u64{n.clusters - 576u} * 16u : u64{0});
+    MESSAGE(std::string(with_sheet ? "the block and the kilometre sheet: " : "the block: ")
+            << "the copy " << copy.bytes() << " bytes for " << n.clusters << " clusters and "
+            << n.triangles << " triangles, " << copy_before << " with W272's spheres; "
+            << s.cluster_trees << " tree of " << s.cluster_tree_bytes << " bytes, " << tree_before
+            << " without its spheres; together " << copy.bytes() + s.cluster_tree_bytes
+            << " against " << copy_before + tree_before);
+    CHECK(n.clusters == (with_sheet ? 2091u : 576u));
+    CHECK(copy.bytes() == records);
+    CHECK(s.cluster_trees == (with_sheet ? 1u : 0u));
+    CHECK(s.clipped_instances == (with_sheet ? 1u : 0u));
+    if (!with_sheet) {
+      CHECK(s.cluster_tree_bytes == 0);
+      continue;
+    }
+    // The sheet is the scene's last mesh: its tree, built as `create` builds it.
+    const ProxySource::Mesh* mesh = copy.mesh(static_cast<u32>(scene.parts.size() - 1));
+    REQUIRE(mesh != nullptr);
+    ClusterTree tree;
+    tree.build(copy, *mesh);
+    CHECK(tree.bytes() == s.cluster_tree_bytes);
+    const std::span<const ProxySource::Cluster> clusters = copy.clusters(*mesh);
+    REQUIRE(tree.spheres().size() == clusters.size());
+    CHECK(clusters.size() < n.clusters);  // the block's clusters have none
+    const std::span<const Vec3> points = copy.points();
+    const std::span<const u32> triangles = copy.triangles();
+    u32 outside = 0;
+    f32 widest = 0.0f;
+    for (u32 c = 0; c < clusters.size(); ++c) {
+      const ProxySource::Sphere sphere = tree.spheres()[c];
+      widest = std::max(widest, sphere.radius);
+      for (u32 t = 0; t < clusters[c].triangle_count; ++t) {
+        const u32 packed = triangles[clusters[c].first_triangle + t];
+        for (u32 k = 0; k < 3; ++k) {
+          const Vec3 p = points[clusters[c].first_point + ((packed >> (8 * k)) & 0xFFu)];
+          outside += length(p - sphere.center) <= sphere.radius * 1.00001f + 1.0e-5f ? 0u : 1u;
+        }
+      }
+    }
+    MESSAGE("the sheet's " << clusters.size() << " spheres, the widest " << widest
+                           << " m: " << outside << " corners outside their cluster's");
+    CHECK(outside == 0);
+    CHECK(widest > 0.0f);
+  }
 }

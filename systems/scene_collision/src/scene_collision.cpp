@@ -1699,11 +1699,16 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
     const Vec3 turned = rotate(clip->rotation, scaled);
     return clip->offset + turned;
   };
-  const auto selected = [&](const ProxySource::Cluster& cluster) {
+  // The sphere is the mesh's tree's (W286: the copy keeps none, since only a cut reads it); a cut
+  // handed no tree tests none, and its triangles' own tests keep what they kept.
+  const std::span<const ProxySource::Sphere> spheres = clip != nullptr && clip->tree != nullptr
+                                                           ? clip->tree->spheres()
+                                                           : std::span<const ProxySource::Sphere>{};
+  const auto selected = [&](const ProxySource::Cluster& cluster, u32 index) {
     if (!(cluster.own_error <= threshold && threshold < cluster.parent_error)) return false;
-    if (clip == nullptr) return true;
-    const Vec3 c = in_tile(cluster.center);
-    const f32 r = cluster.radius * reach;
+    if (clip == nullptr || index >= spheres.size()) return true;
+    const Vec3 c = in_tile(spheres[index].center);
+    const f32 r = spheres[index].radius * reach;
     return c.x + r >= clip->lo && c.x - r <= clip->hi && c.z + r >= clip->lo && c.z - r <= clip->hi;
   };
   // **Only the clusters that can reach the tile** (W289; docs: "A tile's cut reads its share"):
@@ -1716,12 +1721,14 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
     clip->tree->query(scale, clip->rotation, clip->offset, clip->lo, clip->hi,
                       scratch.cut_clusters);
   const u32 reads = indexed ? scratch.cut_clusters.size() : static_cast<u32>(clusters.size());
+  const auto index_at = [&](u32 nth) { return indexed ? scratch.cut_clusters[nth] : nth; };
   const auto cluster_at = [&](u32 nth) -> const ProxySource::Cluster& {
-    return clusters[indexed ? scratch.cut_clusters[nth] : nth];
+    return clusters[index_at(nth)];
   };
   u64 corners = 0;
   for (u32 nth = 0; nth < reads; ++nth)
-    if (selected(cluster_at(nth))) corners += 3u * static_cast<u64>(cluster_at(nth).triangle_count);
+    if (selected(cluster_at(nth), index_at(nth)))
+      corners += 3u * static_cast<u64>(cluster_at(nth).triangle_count);
   if (static_cast<u64>(remap.bucket_count()) > 4u * corners + 64u)
     remap = HashMap<u32, u32>{};
   else
@@ -1748,7 +1755,7 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
   for (u32 nth = 0; nth < reads; ++nth) {
     const ProxySource::Cluster& cluster = cluster_at(nth);
     ++scratch.cut_clusters_read;
-    if (!selected(cluster)) continue;
+    if (!selected(cluster, index_at(nth))) continue;
     ++scratch.cut_clusters_selected;
     left_out += cluster.left_out;
     for (u32 t = 0; t < cluster.triangle_count; ++t) {
