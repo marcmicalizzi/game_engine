@@ -353,14 +353,16 @@ TEST_CASE("wind_field: four bytes keep a response to a 64th and say when they cl
   CHECK(e.turbulence == 255);
 }
 
-// A build whose layer the encoding clamps says how many cells it clamped: a 120 m tower over rough
-// ground (z0 1 m), whose floor's response runs from -3.4 to +2.7 of the free wind at 1.25 m (past
-// the old +-2 both ways) and clamps two cells even at +-4; a cube over the default ground clamps
-// none.
+// A build whose layer the encoding clamps says how many cells it clamped: a 160 m tower over rough
+// ground (z0 1 m), whose floor's response at 1.25 m reaches 4.07 of the free wind there and clamps
+// two cells at +-4; a cube over the default ground clamps none. The tower was 120 m until W352
+// (2026-12-23): under the cavity's former law its floor reached 4.16 and clamped two cells, and
+// under URock's B3 it stays inside 3.63 and clamps none, so the case had no clamp left to count.
+// The taller tower gives it one again; the check itself is as it was.
 TEST_CASE("wind_field: a layer the encoding clamps counts its clamped cells") {
-  const Box tower{40.0, 40.0, 10.0, 10.0, 120.0};
+  const Box tower{40.0, 40.0, 10.0, 10.0, 160.0};
   BlockDesc desc = cube_desc(&tower);
-  desc.ny = 64;
+  desc.ny = 80;
   desc.z0_m = 1.0;
   BlockField f;
   REQUIRE(build_block_field(desc, f));
