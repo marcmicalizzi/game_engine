@@ -547,6 +547,14 @@ TEST_CASE("mesh ground: eight threads get one thread's answers, and a query allo
   for (usize k = 0; k < asked.size(); ++k)
     alone[k].found = ground.height(asked[k].x_mm, asked[k].z_mm, alone[k].y);
   CHECK(mem::allocations_on_thread() == before);
+  // The points reach a metre past the lattice on every side, so some find ground and some do not:
+  // threads that agree on nothing but "none" would hold nothing.
+  usize found = 0;
+  for (const Answer& a : alone)
+    found += a.found ? 1u : 0u;
+  MESSAGE("points that found ground: " << found << " of " << asked.size());
+  CHECK(found > 0);
+  CHECK(found < asked.size());
   std::atomic<u32> differ{0};
   std::vector<std::thread> threads;
   for (usize t = 0; t < 8; ++t) {

@@ -3,6 +3,7 @@
 // triangles in the first and heights in the others; the first's bytes are what the ground holds, so
 // bytes over items is its bytes a triangle. The last row is the worst ground for a query: one huge
 // triangle holds the cells large, and a cell lists the small ones by the thousand.
+#include <core/base/assert.h>
 #include <domain/mesh_ground/mesh_ground.h>
 #include <foundation/bench/bench.h>
 
@@ -64,7 +65,7 @@ bool build(const Patch& p, MeshGround& out) {
 const MeshGround& ground() {
   static const MeshGround made = [] {
     MeshGround g;
-    build(patch(), g);
+    ENGINE_VERIFY(build(patch(), g), "mesh_ground bench: the ground did not build");
     return g;
   }();
   return made;
@@ -82,7 +83,7 @@ const MeshGround& two_scales() {
     for (const u32 k : {0u, 1u, 2u})
       p.indices.push_back(at + k);
     MeshGround g;
-    build(p, g);
+    ENGINE_VERIFY(build(p, g), "mesh_ground bench: the ground of two scales did not build");
     return g;
   }();
   return made;
@@ -135,6 +136,7 @@ ENGINE_BENCH(ground_build, "mesh_ground.build") {
     MeshGround made;
     const bool ok = build(p, made);
     bench::keep(ok);
+    ENGINE_VERIFY(ok, "mesh_ground bench: the build that is timed failed");
     bytes = made.bytes();
     triangles = made.triangles();
   }
