@@ -179,7 +179,7 @@ TEST_CASE("volumetrics: a pooled fog fills a valley level and leaves its ridge c
   for (const Vec2& p : map.points)
     over += p.y > p.x ? 1u : 0u;
   CHECK(over == 0u);  // the low ground is never over the ground
-  // Along the ground at pool 0, level with the floor at 1, from one side of the valley to the other.
+  // Along the ground at pool 0, level with the floor at 1, from one side to the other.
   for (const f64 x : {-300.0, -210.0, -50.0, 0.0, 99.0, 180.0, 300.0}) {
     CHECK(ground_reference(map, x, 17.0, 0.0f) ==
           doctest::Approx(static_cast<f64>(valley(x))).epsilon(0.001));
@@ -259,7 +259,8 @@ TEST_CASE("volumetrics: the fog's noise keeps its mean and repeats, and the wind
   day.track.push_back(gfx::WindKey{0.0, 1.0, 0.0});
   day.track.push_back(gfx::WindKey{12.0, 3.0, 0.0});
   drift.build(day, nullptr);
-  CHECK(drift.offset_m(86400.0).x == doctest::Approx(2.0 * 86400.0 - 2.0 * 65536.0).epsilon(1.0e-3));
+  const f64 whole_day = 2.0 * 86400.0 - 2.0 * 65536.0;
+  CHECK(drift.offset_m(86400.0).x == doctest::Approx(whole_day).epsilon(1.0e-3));
   const f64 noon = 12.0 * 3600.0;
   const f64 minute = static_cast<f64>(drift.offset_m(noon + 30.0).x) -
                      static_cast<f64>(drift.offset_m(noon - 30.0).x);

@@ -250,9 +250,9 @@ f32 fog_extinction_per_m(f32 water_g_m3, f32 droplet_um) noexcept;
 // **A layer**: `sigma0` everywhere under its top, falling by e every `height_m` above it.
 // The extinction `over_m` above the top (negative under it).
 f32 layer_extinction(f32 sigma0, f32 height_m, f32 over_m) noexcept;
-// Its optical depth along a ray from the eye of vertical direction component `dy`, between distances
-// `a` and `b`, the layer's top `top_m` over the eye (shaders/medium.slang's `layer_optical_depth`,
-// the same closed form). Bounded wherever the eye is, under the top too.
+// Its optical depth along a ray from the eye of vertical direction component `dy`, between the
+// distances `a` and `b`, the layer's top `top_m` over the eye (shaders/medium.slang's
+// `layer_optical_depth`, the same closed form). Bounded wherever the eye is, under the top too.
 f32 layer_optical_depth(f32 sigma0, f32 height_m, f32 top_m, f32 dy, f32 a, f32 b) noexcept;
 
 // **The ground map**: the terrain's height on a square lattice over its whole extent, and beside
@@ -289,8 +289,8 @@ u32 fog_noise_cells(f32 noise_m) noexcept;
 f32 fog_factor(f32 qx, f32 qy, f32 qz, f32 strength, u32 period_cells, u32 seed) noexcept;
 
 // **How far the wind has carried the fog's noise**: the scene's own wind (`SceneData::wind`) where
-// it names one — fixed, or a track's velocities summed over its period once; a climate, which has no
-// period, by its mean — else the dunes' wind record, else nowhere. Closed form and no history, as
+// it names one — fixed, or a track's velocities summed over its period once; a climate, which has
+// no period, by its mean — else the dunes' wind record, else nowhere. Closed form and no history, as
 // `CloudDrift` is, on the clock the caller hands it.
 class FogDrift {
  public:
@@ -312,12 +312,13 @@ struct MediumFog {
   Vec4 light;       // x the droplets' albedo, y their phase's g
   Vec4 noise;       // xyz the noise's coordinate at the eye, in its cells, w its strength
   Vec4 dust;        // x 1 when the dust lies on the ground under each place, y its pool, z cells /m
-  Vec4 map;         // xy the ground map's first point (frame x, z), z points /m, w its base's frame y
+  Vec4 map;         // xy the ground map's first point (frame x, z), z points /m, w its base's y
   u32 ids[4] = {};  // x the map's points a side, y the noise's period in cells, z its seed
   u64 ground = 0;   // Vec2[side * side]
   u32 pad[6] = {};
 };
-// A frame's: `ground` the map's address on the device, `drift` how far the wind has carried the noise.
+// A frame's: `ground` the map's address on the device, `drift` how far the wind has carried the
+// noise.
 MediumFog medium_fog(const MediumDesc& desc, const GroundMap& map, u64 ground, const WorldPos& eye,
                      Vec2 drift) noexcept;
 
@@ -482,9 +483,8 @@ struct MediumStats {
   u32 fires = 0;       // the frame's fires the medium drew (R85)
   u32 near_fires = 0;  // of them, the flames the apply marched
   // The water fog (R466): its extinction at the eye's height, in the mean of its noise, which
-  // `visibility_m` counts beside the dust's; and whether the pass draws with the fog's shader and
-  // holds a ground map, which a scene that asks for neither a fog nor a dust that follows its ground
-  // never does.
+  // `visibility_m` counts beside the dust's; and whether the pass draws with the fog's shader, which
+  // a scene that asks for neither a fog nor a dust that follows its ground never does.
   f32 fog_extinction_per_m = 0.0f;
   bool fog_shader = false;
 };

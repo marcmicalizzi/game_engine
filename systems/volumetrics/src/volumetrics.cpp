@@ -641,7 +641,7 @@ bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32
   const i64 cell_mm = std::min(std::max(fit_mm, finest_mm), half_mm);
   const i64 half = half_mm / cell_mm;
   const u32 side = static_cast<u32>(2 * half + 1);
-  const usize count = usize{side} * side;
+  const u32 count = side * side;
   Vector<f32> heights(count, 0.0f);
   ground.grid(scene_gen::ring_lattice(cell_mm), static_cast<i32>(-half), static_cast<i32>(-half),
               side, side, std::span<f32>(heights.data(), heights.size()));
@@ -661,13 +661,13 @@ bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32
   // The least within the reach, along x and then along z, and then its mean over half the reach. A
   // point averaged stands within half the reach of the place, whose own height is therefore in its
   // window: no mean is over the ground.
-  const u32 reach = static_cast<u32>(
-      std::clamp(std::round(static_cast<f64>(reach_m) / out.cell_m), 1.0, 2.0 * k_ground_map_cells));
+  const f64 reach_cells = std::round(static_cast<f64>(reach_m) / out.cell_m);
+  const u32 reach = static_cast<u32>(std::clamp(reach_cells, 1.0, 2.0 * k_ground_map_cells));
   Vector<f32> least_x(count, 0.0f);
   Vector<f32> low(count, 0.0f);
   Vector<u32> queue;
   queue.resize(side);
-  Vector<f64> prefix(usize{side} + 1, 0.0);
+  Vector<f64> prefix(side + 1, 0.0);
   for (u32 j = 0; j < side; ++j)
     sliding_least(heights.data() + usize{j} * side, least_x.data() + usize{j} * side, side, 1,
                   reach, queue);
@@ -679,7 +679,7 @@ bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32
   for (u32 i = 0; i < side; ++i)
     sliding_mean(least_x.data() + i, low.data() + i, side, side, reach / 2, prefix);
   out.points.resize(count);
-  for (usize k = 0; k < count; ++k) {
+  for (u32 k = 0; k < count; ++k) {
     const f32 h = heights[k] - least;
     out.points[k] = Vec2{h, std::min(low[k] - least, h)};
   }
@@ -783,7 +783,8 @@ Vec2 FogDrift::offset_m(f64 time_s) const noexcept {
 MediumFog medium_fog(const MediumDesc& desc, const GroundMap& map, u64 ground, const WorldPos& eye,
                      Vec2 drift) noexcept {
   MediumFog f{};
-  const f32 sigma = desc.fog ? fog_extinction_per_m(desc.fog_water_g_m3, desc.fog_droplet_um) : 0.0f;
+  const f32 sigma =
+      desc.fog ? fog_extinction_per_m(desc.fog_water_g_m3, desc.fog_droplet_um) : 0.0f;
   f.fog = Vec4{sigma, desc.fog_height_m, desc.fog_depth_m, desc.fog_pool};
   f.light = Vec4{desc.fog_albedo, desc.fog_phase_g, 0.0f, 0.0f};
   // The noise's coordinate at the eye, reduced to its period in f64 (ADR-0053).

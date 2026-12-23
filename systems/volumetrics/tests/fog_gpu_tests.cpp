@@ -1,6 +1,6 @@
 // The water fog on a GPU (R466; docs/subsystems/volumetrics.md, "Water fog"), offscreen: the
-// grounding page's visibility read back out of the picture, a valley filled and its ridge clear, and
-// a scene that asks for none made with none of it. The scene is a valley of this file's own, a
+// grounding page's visibility read back out of the picture, a valley filled and its ridge clear,
+// and a scene that asks for none made with none of it. The scene is a valley of this file's own, a
 // ground provider registered as any other is.
 
 #include <core/json/json.h>
@@ -350,7 +350,8 @@ TEST_CASE("volumetrics fog: a scene that asks for none is made with none of it, 
   {
     MediumPass pass;
     const MediumDesc desc = read(
-        R"({"dust":{"pool":1,"scale":5},"fog":{"water_g_m3":0.1,"depth_m":20,"pool":0.5,"noise":0.7,"noise_m":40}})");
+        R"({"dust":{"pool":1,"scale":5},
+            "fog":{"water_g_m3":0.1,"depth_m":20,"pool":0.5,"noise":0.7,"noise_m":40}})");
     REQUIRE_MESSAGE(pass.create(rig.device, rig.renderer, rig.data, desc, {}, &rig.error),
                     rig.error);
     CapturedFrame first;
