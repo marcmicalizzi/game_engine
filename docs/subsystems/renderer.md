@@ -8911,7 +8911,8 @@ and never after a commit; and over every pattern of failures in seven recordings
 renderer made again before any of them, an accepted recording's region is the field's own cells,
 where the take as it was leaves one stale), and on a device by a frame step that fails after a
 second line was laid ("renderer: the frame after a failed recording draws the trail laid before
-it"), written 2026-12-22 and not yet run.
+it"). The two with no device are green in `msvc-debug` since 2026-12-22; the device case is built
+and not yet run.
 
 ## Sampling over time: the accumulation
 
