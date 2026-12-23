@@ -273,7 +273,8 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
   const ScopedTunable nodes("renderer.cull.nodes", "true");
   const ScopedTunable classes("renderer.resolve.classes", "draws");
   const ScopedTunable exposure("renderer.exposure.adapt", "true");
-  const ScopedTunable white("renderer.display.white", "a");
+  // The sky's white, the one a dispatch writes: a named illuminant's is copied by the CPU, no zone.
+  const ScopedTunable white("renderer.display.white", "sky");
   const ScopedTunable accumulation("renderer.reconstruction.accumulation", "on");
   const ScopedTunable head("renderer.reconstruction.accumulate_head_rows", "4");
 
@@ -328,7 +329,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
                        {"motion", true},
                        {"accumulate", true},
                        {"exposure", true},
-                       {"white balance", true},
+                       {"white balance", k_sky},
                        {"table copy", true},
                        {"shadow cull", rig.resolved.csm},
                        {"deform", rig.resolved.deform_pass},
