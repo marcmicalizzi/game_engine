@@ -319,7 +319,8 @@ void let_go(Park& park) {
 // point before it lets go of the queue; it cannot move, so the case asserts no race: while it is
 // parked its slot is still counted and `shutdown` has not returned, and once it goes, `shutdown`
 // returns. The case sees the count at the seam only: that nothing touches the queue after the
-// lock is held by reading (nav.md, "Shutdown waits"; a stress case for it is T379). Before T376
+// lock is what `queue_stress_tests.cpp` holds, under a sanitizer (nav.md, "Shutdown waits";
+// T379). Before T376
 // the slot was already released there and the worker locked the queue again
 // afterwards: `in_flight` read 0, and a `shutdown` let through would have freed the queue under it
 // (the case then lets the worker go before any shutdown rather than show that).

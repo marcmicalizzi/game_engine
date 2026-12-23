@@ -174,8 +174,30 @@ the pipeline full, and a `shutdown` that saw the slot free between the two freed
 it. `RebuildQueueOptions::after_build` is the seam its case parks a worker at (`queue_tests.cpp`);
 null in every real use. **What that case holds, and what it cannot see**: that the worker is counted
 at the seam, which is before the lock. That nothing touches the queue after the lock (the notify
-inside it, no `pump()` after the loop) is held by reading, with the gate's sanitizer presets a net
-that catches a touch only by chance; a stress case they can catch it in is T379.
+inside it, no `pump()` after the loop) is what the stress case holds (T379,
+`queue_stress_tests.cpp`): rounds of a queue made on a job system, fed up to 24 tiles, dispatched
+and ended while its workers finish, the seam null. A seeded generator varies each round: the
+workers (half, all, twice and three times the machine's processors, pinned or not, since a
+preempted worker is what opens the window), the slots, the tiles, how long a build is (no geometry
+at all in two rounds of three, else a floor over 8 to 32 voxels a side), the ending (`shutdown`,
+the destructor, or `wait_idle` then the destructor) and its moment (at once, after some tiles, or
+from the thread that has just read the last one built, asking under the queue's lock with no
+sleep). **Its proof is a sanitizer's, and a plain run proves little**: a worker that touches a freed
+queue reads freed memory, which nothing sees without AddressSanitizer, so the case runs 800 rounds
+under it and 150 in a plain build, where it holds only that the counters add up in every reading
+and that no round outlasts its deadline (a watchdog names the round and ends the process, since a
+hung `shutdown` cannot be unwound). Measured 2026-12-23 under `linux-clang-asan`, four processors:
+green as the code stands, twelve runs of 800 rounds; with `pump()` put back after the run's loop,
+red in 26 runs of 26 (`take_locked` reading the freed queue), by round 25 in the sixteen whose
+round was recorded; with the notify moved back out of the lock, red in 26 of 26, by round 75 in
+the sixteen recorded. The machine was busy with other builds throughout (a load of 6 to 12), which
+preempts workers as the case's own surplus of them does; a quiet machine's rounds are not measured.
+**That second fault is seen only through a stand-in**: a notify is the C++ and C libraries' code,
+which AddressSanitizer neither compiled nor intercepts, so the test executable defines
+`pthread_cond_broadcast` itself, reads the condition variable's first byte from compiled code and
+calls the real one; without it the same mutation ran 3,200 rounds green. The stand-in is Linux's:
+under `msvc-asan` the case can be expected to catch the `pump()` and not the notify, and neither
+was run there.
 
 ## The region graph, and why a coarse tier exists
 
