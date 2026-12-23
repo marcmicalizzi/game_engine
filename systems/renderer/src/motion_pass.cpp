@@ -182,7 +182,8 @@ void MotionPass::reset() noexcept {
 }
 
 void MotionPass::frame_offset(f32& x, f32& y) const noexcept {
-  sample_offset(static_cast<u32>(phase_ % phases_), x, y);
+  const u32 phase = static_cast<u32>(phase_ % phases_);
+  sample_offset(paired_offsets_ ? paired_phase(phase, phases_) : phase, x, y);
 }
 
 void MotionPass::swap_visibility(gfx::BufferResource& current) noexcept {

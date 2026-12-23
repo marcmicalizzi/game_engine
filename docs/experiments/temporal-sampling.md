@@ -453,6 +453,52 @@ bounce reads a world-space cache. Once frames accumulate:
   stochastic *for* the accumulation (the fade's hash, a soft sun) changes with the phase; a term
   with a history of its own does not.
 
+### The sun's ray on alternating pixels, as written
+
+R162, 2026-12-23: written, not compiled or run. [The renderer's
+page](../subsystems/renderer.md#the-suns-ray-on-alternating-pixels) has the rule; here is the
+arithmetic it was chosen by and what a flight has to show.
+
+**The order of the offsets decides it.** A pixel that traces every other frame sees every other
+offset, and in Halton (2, 3)'s own order those are all on one side of the pixel in x, since base 2's
+first digit is the index's parity. A shadow's straight edge through a pixel, at twelve angles and a
+range of places, its coverage accumulated at weight 0.1 over 16 offsets with half the frames
+carrying the answer before; the error's rms, in coverage (1 is lit against shadowed):
+
+| Pattern | rays | after 16 frames | steady |
+|---|---:|---:|---:|
+| every frame, the order as it is | 100 % | 0.018 | 0.041 |
+| alternating, the order as it is | 50 % | 0.21 to 0.23 | 0.22 to 0.24 |
+| alternating, the colours swapped again every 16 frames | 53 % | not kept | 0.119 |
+| the same every 5 frames | 60 % | not kept | 0.083 |
+| **alternating, the offsets in pairs m, m + 8** | **50 %** | **0.070** | **0.079** |
+
+The ranges are two sets of edges. The last row is what is built: each colour's own offsets are a
+run of eight of the sequence, spread over the pixel. Its error at an edge is about twice the full
+rate's, on edge pixels alone: 0.079 of a contrast of 100 codes is 8 codes there, so the bound of 8
+codes rms over the picture is not in doubt, and what the eye makes of an edge is a picture's to say.
+This is arithmetic of an edge at rest, and no clip, motion or leaf is in it.
+
+**What a pixel that does not trace still executes**: a read of its visibility word; its vector, its
+expected depth and one or two words of last frame's bits; last frame's visibility word; up to four
+neighbours' words for the depth's slope; and one more word for the answer. It reconstructs no
+surface, reads no instance, material or mask and starts no traversal; and its lane is not held by a
+neighbour's ray, because a group of 256 packs the pixels that trace into its first threads. In the
+resolve it executes what it did under the sun pass.
+
+**What bounds the saving.** Half the rays is the most. A pixel on an outline changes cluster with
+the offset and traces out of its turn, and under a forest's crowns most pixels are on an outline, so
+the share there may be far above half. The sun pass itself returned nothing on the forest
+([the pairs](resolve-in-passes.md#the-pairs)): 0.6 ms out of the resolve, 0.53 in the pass. Half of
+that pass, less the carry's reads, is the order of what there is to win.
+
+**What the pair must show.** The forest staging at 3840 × 2160, native, `--raster rt --shadows rt`,
+the bounce and the accumulation on, no upscaler, at the stand and along the walk; three arms
+interleaved three times: the sun pass off, the sun pass on, the sun pass alternating. The row is
+worth its default only if the third arm's frame is shorter than **both** others' by more than the
+repeats' spread, in both flights; the zones `half sun` and `resolve` say where. A frame that
+accumulates is reported under `reconstructed` and never as a budget.
+
 ### How the invariants stay testable
 
 The picture is a function of the scene in every test today, and stays so:

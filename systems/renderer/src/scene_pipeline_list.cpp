@@ -135,8 +135,12 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   }
   if (resolved.shadows) {
     add(out, "resolve_half_sun", "half_sun_main");
-    if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u)
-      add(out, "resolve_half_sun", "sun_pass_main");
+    if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u) {
+      if (resolved.sun_alternate)  // R162
+        add(out, "sun_alternate", "sun_alternate_main");
+      else
+        add(out, "resolve_half_sun", "sun_pass_main");
+    }
     // R380: the water's reflection in a pass of its own, by the resolve's module's own difference.
     if (facts.water && facts.water_reflect_pass && !direct) {
       const char* reflect = "water_reflect_pass";

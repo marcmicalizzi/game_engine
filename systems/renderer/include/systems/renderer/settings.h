@@ -556,6 +556,10 @@ struct ResolvedSettings {
   // R342: each view's first this many rows of workgroups timed as the zone `accumulate head`, the
   // rest as `accumulate` (`renderer.reconstruction.accumulate_head_rows`, a measurement; 0, off).
   u32 accumulation_head_rows = 0;
+  // R162: the sun pass asks half its pixels a ray a frame and carries the rest from the frame
+  // before (`renderer.shadow.sun_alternate`, off), where the sun pass, traced shadows and the
+  // accumulation are all on.
+  bool sun_alternate = false;
   bool gi_shell_clip = false;   // `renderer.gi.shell_clip`: the eye's rays stop at `gi_shell_m`
   bool gi_shell_first = false;  // `renderer.gi.shell_first`: the directions are the first threads
   u32 gi_preroll = 0;           // `renderer.gi.preroll`: steps before a cold frame's own (stage 5)

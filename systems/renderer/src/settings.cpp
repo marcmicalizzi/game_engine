@@ -452,6 +452,11 @@ tunables::Bool shadow_sun_pass{
     "renderer.shadow.sun_pass", false,
     "The sun's shadow ray in a pass of its own before the resolve, a bit a pixel, which the "
     "resolve reads instead of tracing; the picture is the same (R283; renderer.md, Shadows)"};
+tunables::Bool shadow_sun_alternate{
+    "renderer.shadow.sun_alternate", false,
+    "The sun pass's ray on alternating pixels while frames accumulate: a pixel traces every other "
+    "frame and takes its surface's last answer between; needs renderer.shadow.sun_pass, traced "
+    "shadows and the accumulation (R162; renderer.md, The sun's ray on alternating pixels)"};
 tunables::Bool resolve_half_rate_centre{
     "renderer.resolve.half_rate_centre", false,
     "The centre's sun ray at half rate too, so the whole frame's (renderer.md, A shading rate by "
@@ -1418,6 +1423,18 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.accumulation_light_moments = static_cast<f32>(reconstruction_light_moments.get());
   out.accumulation_witness_view = reconstruction_witness_view.get();
   out.accumulation_head_rows = static_cast<u32>(reconstruction_accumulate_head_rows.get());
+  // R162: half the sun pass's rays, which only a history can answer for. Without any of what it
+  // needs the frame is the one the other switches give.
+  out.sun_alternate = shadow_sun_alternate.get() && shadow_sun_pass.get() && out.shadows &&
+                      s.raster != RasterMode::Direct && out.accumulation != Accumulation::Off;
+  if (shadow_sun_alternate.get() && !out.sun_alternate) {
+    ENGINE_LOG_WARN(log_renderer,
+                    "renderer.shadow.sun_alternate needs the sun pass, traced shadows and the "
+                    "accumulation: every pixel asks its own ray",
+                    log::field("sun_pass", shadow_sun_pass.get()),
+                    log::field("shadows", out.shadows),
+                    log::field("accumulation", out.accumulation != Accumulation::Off));
+  }
   out.gi_shell_clip = gi_shell_clip.get();
   out.gi_shell_first = gi_shell_first.get();
   out.gi_preroll = static_cast<u32>(gi_preroll.get());

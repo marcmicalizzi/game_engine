@@ -702,3 +702,53 @@ TEST_CASE("renderer: the drawn-only rasterizer's pipelines are described only un
     CHECK(masked == (facts.masked ? 1u : 0u));
   }
 }
+
+// R162: the sun's ray on alternating pixels takes the sun pass's slot and nothing else. Off, no
+// description names its module; on, the descriptions and the hand-written list are the same but for
+// that slot's module and entry, with the push constant and the constants of the pass it stands for;
+// and with no sun pass described the switch moves nothing. Off any device.
+TEST_CASE("renderer: the alternating sun pass is described only in the sun pass's place") {
+  for (u32 bits = 0; bits < 8; ++bits) {
+    ScenePipelineFacts facts;
+    facts.water = (bits & 1u) != 0;
+    facts.foliage = (bits & 2u) != 0;
+    ScenePipelineOptions options;
+    options.diagnose = (bits & 4u) != 0 ? gfx::k_resolve_diagnose_sun_pass : 0u;
+    ResolvedSettings off;
+    off.settings.raster = RasterMode::Hardware;
+    off.shadows = true;
+    ResolvedSettings on = off;
+    on.sun_alternate = true;
+    INFO("bits " << bits);
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(facts, off, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(facts, on, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 changed = 0;
+    u32 named_off = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      named_off += base[i].module != nullptr && std::strcmp(base[i].module, "sun_alternate") == 0
+                       ? 1u
+                       : 0u;
+      CHECK(base[i].slot == with[i].slot);
+      CHECK(base[i].push_bytes == with[i].push_bytes);
+      const bool same = scene_pipeline_of(base[i]) == scene_pipeline_of(with[i]);
+      if (same) continue;
+      ++changed;
+      CHECK(with[i].slot == ScenePipelineSlot::sun_pass);
+      CHECK(std::strcmp(with[i].module, "sun_alternate") == 0);
+      CHECK(std::strcmp(with[i].entry, "sun_alternate_main") == 0);
+      CHECK(with[i].bindless_set == base[i].bindless_set);
+    }
+    CHECK(named_off == 0);
+    CHECK(changed == (options.diagnose != 0u ? 1u : 0u));
+    const Vector<ScenePipeline> listed_off = scene_pipeline_list(facts, off, options);
+    const Vector<ScenePipeline> listed_on = scene_pipeline_list(facts, on, options);
+    CHECK(count_of(listed_off, "sun_alternate") == 0);
+    CHECK(count_of(listed_on, "sun_alternate") == changed);
+    CHECK(count_of(listed_on, "resolve_half_sun") + changed ==
+          count_of(listed_off, "resolve_half_sun"));
+    CHECK(listed_on.size() == listed_off.size());
+  }
+}

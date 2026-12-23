@@ -16,6 +16,8 @@
 engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.slang
                              shaders/cluster_sw_raster.slang
                              shaders/resolve_half_sun.slang
+                             # R162: the sun pass with half its rays, drawn only under renderer.shadow.sun_alternate.
+                             shaders/sun_alternate.slang
                              # R154: where each pixel's surface was last frame, from the visibility buffer.
                              shaders/motion.slang
                              # R151: the resolve's pixel classes as depth, and the same for a scene with water.
