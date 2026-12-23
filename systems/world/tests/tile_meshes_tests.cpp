@@ -25,7 +25,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <tile_mesh_fixture.h>
@@ -1962,4 +1964,374 @@ TEST_CASE("tile meshes: the run's summary carries the mesh room's counts as the 
   CHECK(summary.mesh_rebuilds_waited == s.rebuilds_waited);
   CHECK(summary.mesh_rebuilds_capped == s.rebuilds_capped);
   CHECK(told.violations == 0);
+}
+
+namespace {
+
+// ---- a build held open (T228; world.md, "Testing") ---------------------------------------------
+//
+// The rocks whose builds are held, for the hook the rocks' generator calls on the thread that
+// loads one (`test::tile_rock_hold`). Static, so a worker on its way out of the hook never touches
+// a case's stack; `HeldBuilds` arms it for one case and lets everything go at the case's end.
+struct HeldRocks {
+  struct Rock {
+    i32 x = 0;
+    i32 z = 0;
+    bool shut = false;     // its next load blocks
+    bool reached = false;  // a load of it is blocked, or was
+  };
+  std::mutex mutex;
+  std::condition_variable changed;
+  Vector<Rock> rocks;  // only grown while a case runs: a blocked load keeps its index
+  u32 marks = 0;       // marker jobs run, over the process (`HeldBuilds::land`)
+  bool gave_up = false;
+};
+HeldRocks& held_rocks() {
+  static HeldRocks state;
+  return state;
+}
+
+// The longest anything here waits, a held load for its case or a case for a load. No outcome is
+// read from it: a wait that reaches it fails the case, where a wait without it would hang the run.
+constexpr std::chrono::seconds k_held_limit{60};
+
+// On the thread that loads the rock. Only a job system's worker is ever held: a load on the
+// committing thread is the case's own, and nobody would be left to open it.
+void hold_rock_load(i32 x, i32 z) {
+  if (jobs::JobSystem::current_worker() == nullptr) return;
+  HeldRocks& h = held_rocks();
+  std::unique_lock<std::mutex> lock(h.mutex);
+  for (u32 k = 0; k < h.rocks.size(); ++k) {
+    if (h.rocks[k].x != x || h.rocks[k].z != z || !h.rocks[k].shut) continue;
+    h.rocks[k].reached = true;
+    h.changed.notify_all();
+    if (!h.changed.wait_for(lock, k_held_limit, [&h, k] { return !h.rocks[k].shut; }))
+      h.gave_up = true;
+    return;
+  }
+}
+
+// Holds the builds of the rocks a case names, on a job system with **one** efficiency worker, the
+// pool a tile's mesh is built on. One worker is what makes the order of things a fact rather than a
+// race: a second held build that has reached its hold says the first one's job is over, and so does
+// a marker job queued behind a build in flight. Declared after whatever waits for the builds (the
+// table's destructor does), so a `REQUIRE` that fails lets them go first.
+class HeldBuilds {
+ public:
+  explicit HeldBuilds(jobs::JobSystem& pool) : pool_(pool) {
+    HeldRocks& h = held_rocks();
+    {
+      const std::lock_guard<std::mutex> lock(h.mutex);
+      h.rocks.clear();
+      h.gave_up = false;
+    }
+    test::tile_rock_hold().store(&hold_rock_load, std::memory_order_release);
+  }
+  ~HeldBuilds() {
+    test::tile_rock_hold().store(nullptr, std::memory_order_release);
+    HeldRocks& h = held_rocks();
+    const std::lock_guard<std::mutex> lock(h.mutex);
+    for (HeldRocks::Rock& rock : h.rocks)
+      rock.shut = false;
+    h.changed.notify_all();
+  }
+  ENGINE_NON_COPYABLE(HeldBuilds);
+
+  // The rock's next load blocks, from now until `open` or `land`.
+  void hold(i32 x, i32 z) {
+    HeldRocks& h = held_rocks();
+    const std::lock_guard<std::mutex> lock(h.mutex);
+    for (HeldRocks::Rock& rock : h.rocks) {
+      if (rock.x != x || rock.z != z) continue;
+      rock.shut = true;
+      rock.reached = false;
+      return;
+    }
+    h.rocks.push_back(HeldRocks::Rock{x, z, true, false});
+  }
+  // Waits until the held rock's build is running: said from inside the build. False: it never was.
+  bool in_flight(i32 x, i32 z) {
+    HeldRocks& h = held_rocks();
+    std::unique_lock<std::mutex> lock(h.mutex);
+    return h.changed.wait_for(lock, k_held_limit, [&h, x, z] {
+      for (const HeldRocks::Rock& rock : h.rocks)
+        if (rock.x == x && rock.z == z && rock.reached) return true;
+      return false;
+    });
+  }
+  void open(i32 x, i32 z) {
+    HeldRocks& h = held_rocks();
+    const std::lock_guard<std::mutex> lock(h.mutex);
+    for (HeldRocks::Rock& rock : h.rocks)
+      if (rock.x == x && rock.z == z) rock.shut = false;
+    h.changed.notify_all();
+  }
+  // Opens a build in flight and waits until its job is over, so the next commit collects it: the
+  // one worker runs the marker only after it, whatever the rock's build takes.
+  bool land(i32 x, i32 z) {
+    open(x, z);
+    HeldRocks& h = held_rocks();
+    u32 before = 0;
+    {
+      const std::lock_guard<std::mutex> lock(h.mutex);
+      before = h.marks;
+    }
+    pool_.schedule(jobs::Pool::Efficiency, jobs::Job{&HeldBuilds::mark, nullptr, nullptr});
+    std::unique_lock<std::mutex> lock(h.mutex);
+    return h.changed.wait_for(lock, k_held_limit, [&h, before] { return h.marks != before; });
+  }
+  bool gave_up() const {
+    HeldRocks& h = held_rocks();
+    const std::lock_guard<std::mutex> lock(h.mutex);
+    return h.gave_up;
+  }
+
+ private:
+  static void mark(void*) {
+    HeldRocks& h = held_rocks();
+    const std::lock_guard<std::mutex> lock(h.mutex);
+    ++h.marks;
+    h.changed.notify_all();
+  }
+  jobs::JobSystem& pool_;
+};
+
+// A room that keeps records, and **trusts the table**: an admitted mesh's cluster records are
+// written after what the room holds, and one the room has no space for over what is there, where
+// the renderer's own room refuses it (`GpuScene::admit_mesh`). So a mesh the table hands over into
+// room it had given to another changes that other's bytes here, instead of being caught below the
+// table. Enough for meshes that come in and stay; nothing is packed after a retirement.
+struct RecordRoom : Recorder {
+  struct Run {
+    u32 mesh = 0;
+    u32 first = 0;  // its first byte
+    Vector<u8> as_admitted;
+  };
+  Vector<u8> records;
+  Vector<Run> runs_in;
+
+  static bool admit_records(void* context, u32 mesh, const renderer::PlacementMeshData& data,
+                            std::string* error) {
+    auto* self = static_cast<RecordRoom*>(static_cast<Recorder*>(context));
+    const Vector<geometry::ClusterDesc>& source = data.lod.mesh.clusters;
+    const u32 stride = static_cast<u32>(sizeof(geometry::ClusterDesc));
+    const u32 bytes = source.size() * stride;
+    const bool fits_after = self->clusters + source.size() <= self->room;
+    Run run;
+    run.mesh = mesh;
+    run.first = fits_after ? self->clusters * stride : 0u;
+    if (!Recorder::admit(context, mesh, data, error)) return false;
+    if (self->records.size() < run.first + bytes) self->records.resize(run.first + bytes, u8{0});
+    std::memcpy(self->records.data() + run.first, source.data(), bytes);
+    run.as_admitted.resize(bytes, u8{0});
+    std::memcpy(run.as_admitted.data(), source.data(), bytes);
+    self->runs_in.push_back(std::move(run));
+    return true;
+  }
+  // Every mesh admitted holds, byte for byte, the records it was admitted with.
+  bool intact() const {
+    for (const Run& run : runs_in) {
+      if (std::memcmp(records.data() + run.first, run.as_admitted.data(),
+                      run.as_admitted.size()) != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+  TileMeshSink record_sink() {
+    TileMeshSink with = sink();
+    with.admit = &RecordRoom::admit_records;
+    return with;
+  }
+};
+
+// Tiles (0, 0) and (1, 0) as the pacing case has them (24 m of ring, the walker nearer one or the
+// other), in a room of one rock and a half, never two, shut until the case opens it; their rocks
+// built on one efficiency worker, whose builds the case holds. Members go in the reverse of this
+// order: the held builds are let go first, then the table waits for them, then the worker ends.
+struct HeldWorld {
+  RecordRoom told;
+  jobs::JobSystem pool{jobs::JobSystemConfig{
+      .performance_workers = 1, .efficiency_workers = 1, .pin_threads = false}};
+  PlacementTiles placements;
+  World world{ring(0.75f)};
+  HeldBuilds builds{pool};
+  u64 tick = 0;
+
+  HeldWorld(const renderer::SceneData& scene, const RockSizes& sizes) {
+    REQUIRE(pool.worker_count(jobs::Pool::Efficiency) == 1);  // what `HeldBuilds` rests on
+    told.room = sizes.most + sizes.most / 2;
+    told.most = 0;
+    PlacementTilesConfig config;
+    config.ring_count = 1;
+    std::string error;
+    REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+    placements.set_meshes(room(32, 1u << 20, 0), told.record_sink(), &pool);
+    placements.set_run_sink(&Recorder::runs, &told);
+    add_scene_consumers(world, nullptr, &placements);
+  }
+  void commit(f64 x, u32 budget = 64) { step(world, placements, at(x, 0), tick++, budget); }
+  const TileMeshStats& stats() { return placements.meshes().stats(); }
+  bool draws(i32 x) { return placements.tile_instances(TileCoord{x, 0}).size() == 2; }
+};
+
+// The accounts once the nearer rock, (1, 0)'s, is in the room and the farther one's result, whose
+// reservation it took, has landed: one resident, one shelved, one tile withheld, no host byte
+// waiting and no room reserved, in whichever order the two happened. Then the room grows to two and
+// the farther rock comes in after all, beside the nearer one's records: shelved is not lost.
+void check_landed_and_shelved(HeldWorld& w, const RockSizes& sizes) {
+  const TileMeshStats& s = w.stats();
+  REQUIRE(w.told.held.size() == 1);
+  CHECK(w.told.held[0].path.find("rock_1_0") != std::string::npos);
+  CHECK(w.told.admissions == 1);
+  CHECK(w.told.intact());
+  CHECK(s.known == 2);
+  CHECK(s.resident == 1);
+  CHECK(s.clusters == w.told.held[0].clusters);
+  CHECK(s.shelved == 1);
+  CHECK(s.building == 0);
+  CHECK(s.waiting == 0);
+  CHECK(s.host_bytes == 0);
+  CHECK(s.reserved_clusters == 0);
+  CHECK(s.reservations_taken == 1);
+  CHECK(s.rebuilds_refused == 0);  // it was refused with no reservation of its own left
+  CHECK(s.evicted == 0);
+  CHECK(w.placements.stats().mesh_starved == 1);
+  CHECK(w.placements.stats().mesh_waiting == 1);
+  CHECK(w.placements.stats().mesh_yielded == 0);
+  CHECK(w.draws(1));
+  CHECK_FALSE(w.draws(0));
+
+  w.told.room = 2 * sizes.most;
+  w.builds.hold(0, 0);
+  w.commit(0.6);
+  REQUIRE(w.builds.in_flight(0, 0));
+  REQUIRE(w.builds.land(0, 0));
+  w.commit(0.6);
+  CHECK(w.told.held.size() == 2);
+  CHECK(w.told.intact());
+  CHECK(s.resident == 2);
+  CHECK(s.shelved == 0);
+  CHECK(s.waiting == 0);
+  CHECK(s.host_bytes == 0);
+  CHECK(w.draws(0));
+  CHECK(w.draws(1));
+  CHECK(s.failures == 0);
+  CHECK(w.told.violations == 0);
+  CHECK_FALSE(w.builds.gave_up());
+}
+
+}  // namespace
+
+// T228 (world.md, "A withheld mesh is let go and built again", R218's rule): a reservation taken
+// from a build really in flight, **the build landing after its room was given away and filled**.
+// The farther rock, (0, 0)'s, is shelved with the room shut; the room opens for one rock as the
+// walker reaches (1, 0)'s side, whose rock is on its first build, so the farther rock is built
+// again under a reservation. The nearer one lands, is refused for that reservation, takes it while
+// the farther build is held open, and goes in. Then the farther build lands.
+//
+// What makes it fail: without the taking (`release_farther_reservation` out of the loop in
+// `PlacementTiles::admit_meshes`) the nearer rock never goes in; if the taking shelved a mesh
+// still building (its test for a collected, built mesh gone) the counts read one shelved, with
+// its build in flight; if a built mesh went to the sink without the room being asked (`room_for`
+// before the admission in `TileMeshes::admit`) the landed rock's records are written over the
+// nearer one's; and if the refused one were not withheld its streams would wait in host memory.
+TEST_CASE("tile meshes: a build whose room was taken and filled lands, and is shelved") {
+  test::TempDir tmp{"engine_world_tile_meshes_held_after"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(sizes.least > 0);
+  REQUIRE(2 * sizes.least > sizes.most + sizes.most / 2);  // one rock at a time
+  HeldWorld w(scene, sizes);
+  const TileMeshStats& s = w.stats();
+  w.commit(0.0, 0);  // whole, shut, at (0, 0)'s centre: its rock alone is known, and shelved
+  w.commit(0.0, 0);
+  REQUIRE(s.known == 1);
+  REQUIRE(s.shelved == 1);
+
+  w.told.most = ~0u;
+  w.builds.hold(1, 0);
+  w.builds.hold(0, 0);
+  w.commit(0.6);  // (1, 0)'s first build is running; (0, 0)'s rock is built again behind it
+  REQUIRE(w.builds.in_flight(1, 0));
+  REQUIRE(s.rebuilds == 1);
+  REQUIRE(s.building == 2);
+  REQUIRE(s.reserved_clusters != 0);
+  w.builds.open(1, 0);
+  REQUIRE(w.builds.in_flight(0, 0));  // on the one worker: the nearer rock's build is over
+
+  w.commit(0.6);  // the nearer rock takes the reservation and the room, the farther one in flight
+  CHECK(s.reservations_taken == 1);
+  CHECK(s.reserved_clusters == 0);
+  CHECK(s.building == 1);  // it keeps its build, and loses only the room
+  CHECK(s.shelved == 0);
+  CHECK(s.waiting == 0);
+  CHECK(s.resident == 1);
+  CHECK(w.told.admissions == 1);
+  CHECK(w.draws(1));
+
+  REQUIRE(w.builds.land(0, 0));
+  w.commit(0.6);  // collected, refused and shelved, in one commit
+  CHECK(s.builds == 3);
+  check_landed_and_shelved(w, sizes);
+}
+
+// T228: the other order, **the build landing before the room it lost is filled**. Both rocks are
+// shelved with the room shut, and the room opens with the walker on (0, 0)'s side, so that rock is
+// built again; the walker steps to (1, 0)'s side, whose rock takes the reservation from the build
+// in flight and is itself built again, behind it. The farther build lands with nothing in the room
+// at all: the room is the nearer rock's, which is still being built, and the landed one stays out
+// of it.
+//
+// What makes it fail: the same taking out of the loop; and `TileMeshes::room_for` asking for a
+// mesh without the other reservations, which lets the farther rock into the empty room, where the
+// nearer one's build then finds none.
+TEST_CASE("tile meshes: a build whose room was taken lands before it is filled, and is shelved") {
+  test::TempDir tmp{"engine_world_tile_meshes_held_before"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(sizes.least > 0);
+  REQUIRE(2 * sizes.least > sizes.most + sizes.most / 2);  // one rock at a time
+  HeldWorld w(scene, sizes);
+  const TileMeshStats& s = w.stats();
+  w.commit(0.4, 0);  // whole and shut: both shelved
+  w.commit(0.4, 0);
+  REQUIRE(s.known == 2);
+  REQUIRE(s.shelved == 2);
+
+  w.told.most = ~0u;
+  w.builds.hold(0, 0);
+  w.builds.hold(1, 0);
+  w.commit(0.4);
+  REQUIRE(s.rebuilds == 1);
+  REQUIRE(w.builds.in_flight(0, 0));
+
+  w.commit(0.6);  // the nearer rock takes the reservation, and is built again under its own
+  CHECK(s.reservations_taken == 1);
+  CHECK(s.rebuilds == 2);
+  CHECK(s.building == 2);
+  CHECK(s.shelved == 0);
+  const u64 reserved = s.reserved_clusters;
+  CHECK(reserved != 0);
+
+  w.builds.open(0, 0);
+  REQUIRE(w.builds.in_flight(1, 0));  // on the one worker: the farther rock's build is over
+  w.commit(0.6);
+  CHECK(w.told.admissions == 0);  // an empty room, and not the landed rock's
+  CHECK(s.resident == 0);
+  CHECK(s.building == 1);
+  CHECK(s.shelved == 1);
+  CHECK(s.waiting == 0);
+  CHECK(s.host_bytes == 0);
+  CHECK(s.reserved_clusters == reserved);  // and it took nothing back from the nearer one
+  CHECK(s.reservations_taken == 1);
+  CHECK(w.placements.stats().mesh_waiting == 2);
+  CHECK(w.placements.stats().mesh_starved == 1);
+
+  REQUIRE(w.builds.land(1, 0));
+  w.commit(0.6);
+  CHECK(s.builds == 4);
+  REQUIRE(w.told.held.size() == 1);
+  CHECK(w.told.held[0].clusters == reserved);  // the room it had been given
+  check_landed_and_shelved(w, sizes);
 }

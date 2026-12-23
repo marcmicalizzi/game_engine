@@ -47,6 +47,17 @@ inline std::atomic<u32>& tile_rock_builds() noexcept {
   return builds;
 }
 
+// **A build a test can hold open** (T228; world.md, "Testing"): what every load of a rock calls as
+// it hashes the rock's recipe, on the thread that loads it — before the derived-data cache is
+// asked, so a rock found in the cache passes here as one built does — and null unless a test sets
+// it. A function that blocks here keeps a real build in flight for as long as it blocks; whoever
+// sets one lets every thread it holds go and sets it back to null on every way out.
+using TileRockHold = void (*)(i32 x, i32 z);
+inline std::atomic<TileRockHold>& tile_rock_hold() noexcept {
+  static std::atomic<TileRockHold> hold{nullptr};
+  return hold;
+}
+
 // **A rock's look** (R147; texture.md, "Textures that arrive after the load"), the recipe's `"k"`:
 // bit 0 gives its first material a base colour map and a normal map, bit 1 makes its second
 // alpha-tested through a map with holes in it, and bits 8 and up pick which of several base colour
@@ -199,6 +210,8 @@ inline bool tile_rock_source_hash(std::span<const u8> bytes, u64& out, std::stri
   i32 z = 0;
   u32 n = 0;
   if (!tile_rock_parse(bytes, x, z, n, error)) return false;
+  if (const TileRockHold wait = tile_rock_hold().load(std::memory_order_acquire); wait != nullptr)
+    wait(x, z);
   const u64 words[3] = {tile_rock_seed(x, z), n, 0x74696c65726f636bull};  // and a version
   out = hash_bytes(words, sizeof(words));
   // A look is part of what the rock is; none leaves the hash every earlier pin was taken on.
