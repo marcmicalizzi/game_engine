@@ -188,6 +188,8 @@ TEST_CASE("volumetrics: a roof darkens the haze under it where the frame's sun i
   }
 }
 
+// With shadows off the shadow query answers lit, so the bytes would agree had the passes run too:
+// `ran` is what holds that they did not. Both frames are this build's, not another's.
 TEST_CASE("volumetrics: shafts asked for without a traced sun are the medium's own bytes") {
   Gpu gpu;
   if (!gpu.ok) {

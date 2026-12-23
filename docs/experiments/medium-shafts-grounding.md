@@ -21,14 +21,14 @@ So three things decide whether one shows:
 | Way | What it does | Why it is not the form here |
 |---|---|---|
 | A ray (or a shadow-map read) at every froxel | exact at the froxel's centre | 160 × 90 × 64 is 921,600 rays a view a frame, and the froxels turn with the view, so their centres slide over the shadow's edges in a slow turn |
-| Fewer samples along the view ray, chosen in epipolar space: the light in the air varies slowly along the lines that point to the sun in the picture and sharply across them [2] | few samples a picture | per view and per frame, tied to the picture; the lines move with every turn |
-| Visibility laid out in epipolar coordinates and a tree of partial sums over it [3] | each view ray's whole integral from the tree, not sample by sample | a second description of the scene's visibility beside the frame's own structures, for each view |
+| Fewer view rays, and the light in the air filled in between them | few rays a picture | per view and per frame, tied to the picture; the chosen rays move with every turn |
+| Visibility laid out in epipolar coordinates and a tree of partial sums over it [2] | each view ray's whole integral from the tree, not sample by sample | a second description of the scene's visibility beside the frame's own structures, for each view |
 | A share of the froxels a frame, and the last frames' reused | cuts the rays by the share | what is reused is a view's froxel, resampled as the view turns; the row asks for nothing that crawls |
 | A coarse volume of visibility kept in the world | the points do not move with the view, any number of views reads one | **the form chosen** |
 
 A row with no number cites nothing: it is this page's own description, and its counts are the arithmetic below. The form chosen is one of them.
 
-The nesting is the geometry clipmap's idea: regular grids about the viewer, one inside the next, refilled a part at a time as the viewpoint moves [4]. That every level has as many points as the last at twice the spacing is this page's choice.
+The nesting is the geometry clipmap's idea: regular grids about the viewer, one inside the next, refilled a part at a time as the viewpoint moves [3]. That every level has as many points as the last at twice the spacing is this page's choice.
 
 ## The form
 
@@ -38,7 +38,7 @@ The nesting is the geometry clipmap's idea: regular grids about the viewer, one 
 
 - *Following the sun's line* makes the blur lie across the shaft and not along it: a shaft's edge keeps its direction between the points instead of stepping from slice to slice.
 - *Reading only sunward* means a point just above lit flat ground reads air above it, never a point inside the ground, when the slices are level (the sun over some 35° to 45°). On a slope the spline's two cells to the uphill side can still reach into it. It costs a leak: air within two slices under an occluder can read the lit points over it. At the first level that is up to 1 m, at the last 32 m.
-- *With a low sun* the slices stand upright and the spline reaches two cells down: air within two cells of the ground reads points under it and darkens, in the open as well. Two cells are 0.5 m at the first level and 16 m at the last. By the spline's own weights, over flat ground at a step of the lattice and averaged over a point's place between two slices, air 1.7 m up loses this share of its direct sun: none on cells up to 1 m; at 15° 0.3 % on cells of 2 m, 4 % on 4 m and 9 % on 8 m; at 5° 2 %, 12 % and 23 %. At the ground itself the most is a half. So a low sun's haze is drawn too dark near far ground. This is a stated limit of the first stage.
+- *With a low sun* the slices stand upright and the spline reaches two cells down: air within two cells of the ground reads points under it and darkens, in the open as well. Two cells are 0.5 m at the first level and 16 m at the last. By the spline's own weights, over flat ground at a step of the lattice and averaged over a point's place between two slices, air 1.7 m up loses this share of its direct sun: none on cells up to 1 m; at 15° 0.3 % on cells of 2 m, 4 % on 4 m and 9 % on 8 m; at 5° 2 %, 12 % and 23 %. These are for ground at a step of the lattice. Where the ground stands between two planes of points moves them: at 5° on cells of 8 m from 4 % to 58 %, 26 % in the mean. At the ground itself the most is a half at a step, and five sixths just above a plane of points. **This is the lattice's error and not physics**: the sun reaches all the air over flat open ground. So a low sun's haze is drawn too dark near far ground, and that stands against turning the shafts on by default until it is measured.
 
 **One frame, no history.** With the default `refresh_frames` 1 every point a frame needs is asked in that frame, and the picture is a function of the frame alone. What it draws is neither grain (no random number is in it) nor blocks (the spline has two continuous derivatives): it is the shadow blurred across the sun's line over four cells, 1 m at the first level and 32 m at the last, a weight of 2/3 on the nearest.
 
@@ -93,8 +93,7 @@ An example, in single precision, at the first level (0.25 m, 64 a side) along x,
 ## Sources
 
 1. NASA, *Sun Fact Sheet* (nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html), opened 2026-12-23: the apparent diameters. The page states no terms.
-2. T. Engelhardt, C. Dachsbacher, "Epipolar Sampling for Shadows and Crepuscular Rays in Participating Media with Single Scattering", I3D 2010, 119–125, doi 10.1145/1730804.1730823. **Not opened**: the abstract's idea as the search tool gave it.
-3. I. Baran, J. Chen, J. Ragan-Kelley, F. Durand, J. Lehtinen, "A Hierarchical Volumetric Shadow Algorithm for Single Scattering", 2010, the authors' page (groups.csail.mit.edu/graphics/volumeshadows/), opened: the method in outline and its erratum on timings. No terms stated; no code opened.
-4. F. Losasso, H. Hoppe, "Geometry Clipmaps: Terrain Rendering Using Nested Regular Grids", 2004, the author's page (hhoppe.com/proj/geomclipmap/), opened: the nested grids and their refilling. Wrapped addressing is not on that page and is this tree's own arithmetic here.
+2. I. Baran, J. Chen, J. Ragan-Kelley, F. Durand, J. Lehtinen, "A Hierarchical Volumetric Shadow Algorithm for Single Scattering", 2010, the authors' page (groups.csail.mit.edu/graphics/volumeshadows/), opened: the method in outline and its erratum on timings. No terms stated; no code opened.
+3. F. Losasso, H. Hoppe, "Geometry Clipmaps: Terrain Rendering Using Nested Regular Grids", 2004, the author's page (hhoppe.com/proj/geomclipmap/), opened: the nested grids and their refilling. Wrapped addressing is not on that page and is this tree's own arithmetic here.
 
 The spline's weights are the textbook uniform cubic B-spline's; the sum above is worked out here, since the two pages tried for it did not have it.

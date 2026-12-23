@@ -248,7 +248,8 @@ void sun_volume_cell_index(const SunVolumeParams& p, u32 level, const u32 c[3],
                            u32 out[3]) noexcept {
   const SunVolumeLevel& g = p.level[level];
   for (u32 i = 0; i < 3; ++i) {
-    const u32 steps = static_cast<u32>(k_world_cell_m_f32 / (i == 2 ? g.slice : g.cell));
+    // Rounded, as the shader's is, whose division may fall just under the whole number.
+    const u32 steps = static_cast<u32>(k_world_cell_m_f32 / (i == 2 ? g.slice : g.cell) + 0.5f);
     out[i] = world_index(p, level, c, i) & (steps - 1u);
   }
 }

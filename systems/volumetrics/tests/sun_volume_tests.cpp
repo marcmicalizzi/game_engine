@@ -171,6 +171,16 @@ TEST_CASE("volumetrics: a world moved by whole cells asks the same rays with the
     SunVolumeState state_moved;
     const SunVolumeParams p = laid(desc, k_sun, to_eye(here), state_here);
     const SunVolumeParams q = laid(desc, k_sun, to_eye(moved), state_moved);
+    // A card's quotient of 64 m by a step may be a few units in the last place under the whole
+    // number: the same block with its steps that much long has the same key. At a first cell of a
+    // metre the last level's slice is 64 m, where a cut quotient would mask nothing.
+    SunVolumeParams longer = q;
+    for (SunVolumeLevel& level : longer.level) {
+      for (u32 k = 0; k < 3; ++k) {
+        level.cell = std::nextafter(level.cell, 1.0e6f);
+        level.slice = std::nextafter(level.slice, 1.0e6f);
+      }
+    }
     u32 wrong = 0;
     for (u32 l = 0; l < desc.levels; ++l) {
       for (u32 n = 0; n < 200; ++n) {
@@ -182,8 +192,12 @@ TEST_CASE("volumetrics: a world moved by whole cells asks the same rays with the
         u32 b[3];
         sun_volume_cell_index(p, l, c, a);
         sun_volume_cell_index(q, l, c, b);
-        for (u32 i = 0; i < 3; ++i)
+        u32 near_whole[3];
+        sun_volume_cell_index(longer, l, c, near_whole);
+        for (u32 i = 0; i < 3; ++i) {
           wrong += a[i] != b[i] ? 1u : 0u;
+          wrong += a[i] != near_whole[i] ? 1u : 0u;
+        }
       }
     }
     CHECK(wrong == 0u);
@@ -340,7 +354,9 @@ TEST_CASE("volumetrics: open air over flat ground is lit but for a low sun's bou
   // Level slices, and only those sunward of the point: nothing under the ground is read.
   CHECK(read(k_sun, false) == 1.0f);
   // Upright slices (the sun 15 degrees up): over two cells nothing is, and under that at most the
-  // half of the spline's weight that lies below its middle. The volume's stated limit.
+  // half of the spline's weight that lies below its middle, since this ground is a step of the
+  // lattice at every level (just above a plane of points it can be five sixths). It is the
+  // lattice's error and not physics: open air is lit. A stated limit.
   const f32 darkest = read(normalize(Vec3{0.9f, 0.25f, 0.2f}), true);
   CHECK(darkest < 1.0f);
   CHECK(darkest > 0.49f);
