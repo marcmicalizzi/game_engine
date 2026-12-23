@@ -4,8 +4,8 @@ Roadmap R386, first stage (written 2026-12-22; built, run and fitted 2026-12-23)
 19 numbers meets the ruled bound**: at most 1.55 display codes over its integral for lamps and 1.57
 for the sky, on dielectrics of every reflectance judged, F0 0 to 0.04. It is under its integral in
 places, by at most 3.7·10⁻⁴ of albedo where the limit is the integral's stated error, 5·10⁻⁴; on the
-darkest reflections, F0 0, that is up to 0.96 of a display code, and no limit in codes is held on
-that side. Clang and GCC on Linux print the same digits; MSVC has not run it. It follows
+darkest reflections, F0 0, that is up to 0.96 of a display code, where the same two codes are the
+limit. Clang and GCC on Linux print the same digits; MSVC has not run it. It follows
 [brdf energy grounding](brdf-energy-grounding.md) (R238), which found where the surface model gains
 and loses light and which remedies are published. This page is the one number pair every remedy
 needs: how much of the light that reaches it the engine's **own** lobe returns.
@@ -160,7 +160,7 @@ cost a dependent read on every pixel. The average adds nothing: no shading reads
 Taken 2026-12-23 from the skipped case below, on the 33 × 33 grid the fit is judged on and at each
 of the four reflectances the sky is judged at, all four forms fitted against all of it. Clang 18 in
 `linux-clang-debug` and GCC 13 in `linux-gcc-release` print these to the same nine digits. "Over" is
-the fit above its integral, in display codes, which is what the bound holds.
+the fit above its integral, in display codes.
 
 | Form | Lamps | Sky, F0 0 | F0 0.01 | F0 0.02 | F0 0.04 | Worst on the whole grid | |
 |---|---|---|---|---|---|---|---|
@@ -169,7 +169,8 @@ the fit above its integral, in display codes, which is what the bound holds.
 | Third | 1.03 | 2.27 | 2.07 | 2.05 | 2.00 | 2.27, F0 0, roughness 0.58, n·v 1 | misses |
 | **Fourth** | 1.55 | 1.57 | 1.50 | 1.47 | 1.42 | **1.57**, F0 0, roughness 0.40, n·v 0.435 | **meets** |
 
-"Under" is the other side, where the integral's own error, 5·10⁻⁴ of albedo, is the limit:
+"Under" is the other side, where the limits are the integral's own error, 5·10⁻⁴ of albedo, and the
+same two codes:
 
 | Form | E1 | B | Lamps, in codes | Sky, in codes |
 |---|---|---|---|---|
@@ -180,23 +181,29 @@ the fit above its integral, in display codes, which is what the bound holds.
 
 **The fit is under its integral in places, and at F0 0 by up to 0.96 of a display code.** That is
 the fourth form at roughness 0.28, n·v 0.94, where the integral is 3.4·10⁻⁵ and the fit about
-2.3·10⁻⁵ less (both by a side check, not a committed case's): two thirds of a very dark reflection,
-and about a twentieth of the limit. The limit on this side is 5·10⁻⁴ of albedo, the integral's
-stated error, at each of the four reflectances. **No limit in codes is held on the under side.** Nor
-is it new: as fitted at F0 0.04 alone the form was 0.84 of a code under at F0 0 (by a side check,
-not a committed case's). A side check with an integral and an evaluator of its own, not a committed
-case's, gives 0.966 of a code at roughness 0.284, n·v 0.949, and 0.257, 0.204 and 0.152 at F0 0.01,
-0.02 and 0.04, and 0.092 for the lamps. Whether the ruling's "never under its integral" wants a
-limit in codes on this side is asked and not answered here.
+2.3·10⁻⁵ less (both read once, by a side check): two thirds of a very dark reflection, and about a
+twentieth of the limit in albedo. **This side is held twice**: to 5·10⁻⁴ of albedo, the integral's
+stated error, and to the same two display codes as the other, for the lamps and at each of the four
+reflectances. The worst is the 0.96, and it passes; the case prints 0.25, 0.20 and 0.15 at F0 0.01,
+0.02 and 0.04 and 0.054 for the lamps. Nor is it new: as fitted at F0 0.04 alone the form was 0.84
+of a code under at F0 0 (read once, by a side check). A second integral, by a side check and not a
+committed case, gives 0.966 of a code at roughness 0.284, n·v 0.949, and 0.257, 0.204 and 0.152 at
+F0 0.01, 0.02 and 0.04, and 0.092 for the lamps.
+
+**Where the check in codes is silent.** Two codes above black are an albedo of 2.33·10⁻⁵, and 23 of
+the 1,089 points of the grid reflect less than that at F0 0 (counted once, by a side check). There
+no fit can be two codes under, not even one that returns nothing: the check cannot fail there, by
+arithmetic.
 
 **What the low reflectances changed.** At F0 0 the reflection is B alone, with no E1 to lean on, and
 it falls to nothing face on, where the display's curve is steepest. Fitted at F0 0.04 alone the
-fourth form had read 1.24 codes there and 2.08 at F0 0 (roughness 1, n·v 0.255); fitted against all
-four it reads 1.42 and 1.57. What moved is W only: E1 is fitted first and is the same to the digit,
-and so are the lamps. B is now under by up to 2.3·10⁻⁴ where it had been by 1.2·10⁻⁴. The third form
-had met the bound at 0.04 and does not meet it on the whole grid **as this fitter leaves it**: the
-fitter is a weighted least squares and not a search for the least worst error, so a miss of a
-quarter code is a reading of the fit found and not a proof about the form.
+fourth form had read 1.24 codes there and 2.08 at F0 0 (roughness 1, n·v 0.255), both read once, by
+a side check; fitted against all four it reads 1.42 and 1.57. What moved is W only: E1 is fitted
+first and is the same to the digit, and so are the lamps. B is now under by up to 2.3·10⁻⁴ where it
+had been by 1.2·10⁻⁴ (read once, by a side check). The third form had met the bound at 0.04 and does
+not meet it on the whole grid **as this fitter leaves it**: the fitter is a weighted least squares
+and not a search for the least worst error, so a miss of a quarter code is a reading of the fit
+found and not a proof about the form.
 
 ### What the second lacked
 
@@ -228,14 +235,14 @@ place of x y and r in N and D, so that √x can serve along the grazing edge as 
 2.27 where the second's is 4.05.
 
 **The fourth** chooses the terms again, now that V has its a r. Subsets of the terms were fitted,
-E1's and W's apart, by a side fit that is not committed, over this header's integral; its figures
-are not quoted. That was while the sky was judged at F0 0.04 alone, and the same terms were kept
-when the low reflectances came in. It ranked them on the fitting grid and also printed the leading
-ones' readings on the judging grid and on one of 101 × 101, so the judging grid was not unseen when
-the form was picked. Six of E1's fifteen numbers buy half a code between them, and N and D do better
-with different terms than with the same ones. Its N and D are not a part of the third's (they take r
-and a r where the third takes a and a y), so being nearer for the sky with fewer numbers is no
-contradiction.
+E1's and W's apart, by a side fit that is not committed, over this header's integral; of its figures
+one is quoted, below. That was while the sky was judged at F0 0.04 alone, and the same terms were
+kept when the low reflectances came in. It ranked them on the fitting grid and also printed the
+leading ones' readings on the judging grid and on one of 101 × 101, so the judging grid was not
+unseen when the form was picked. Six of E1's fifteen numbers buy half a code between them (read
+once, by that side fit), and N and D do better with different terms than with the same ones. Its N
+and D are not a part of the third's (they take r and a r where the third takes a and a y), so being
+nearer for the sky with fewer numbers is no contradiction.
 
 **Its denominators cannot reach zero**, which the forms before it could only be checked for. E1's
 has every coefficient of Q positive. W's V has u² = 0.14 under 4 v = 4.4, and D's one negative term
@@ -244,13 +251,14 @@ give. W stays between 0 and 1 too. N is least at a = 1, where 15.2 − 31.2 r + 
 And 1 − W is x V + y² (D − N) over the denominator, where D − N, 4.08 + 16.5 a² + 44.3 r² − 7.46 r −
 19.5 a r, is a positive definite form in 1, a and r.
 
-**The margin.** 0.45 code for the lamps and 0.43 for the sky. At thrice the grid's density, 97 × 97,
-the same coefficients read 1.55 and 1.58 codes over and 3.7·10⁻⁴ (E1) and 2.3·10⁻⁴ (B) under, so the
-bound holds between the points too. The one-sided check is the nearer: 1.3·10⁻⁴ of its 5·10⁻⁴ is
-left, and that is about a thousand times the last digit of a 32-bit float at 1, in which the fit is
-read. These same coefficients were read on 193 × 193 and 60,000 random points by a side check with
-an integral and an evaluator of its own, not a committed case's: at worst 1.536 codes over for the
-lamps, and for the sky 1.585 over and 0.97 under, both at F0 0.
+**The margin.** Over, 0.45 code for the lamps and 0.43 for the sky; under, 1.95 and 1.04. At thrice
+the grid's density, 97 × 97, the same coefficients read 1.55 and 1.58 codes over and 3.7·10⁻⁴ (E1)
+and 2.3·10⁻⁴ (B) under, which is 0.96 of a code, so the bound holds between the points too. The
+nearest limit is the one in albedo under the integral: 1.3·10⁻⁴ of its 5·10⁻⁴ is left, and that is
+about a thousand times the last digit of a 32-bit float at 1, in which the fit is read. Read with a
+second integral and evaluator on 193 × 193 and 60,000 random points, by a side check and not a
+committed case, the same coefficients are at worst 1.536 codes over for the lamps, and for the sky
+1.585 over and 0.97 under, both at F0 0.
 
 ### The average
 
@@ -318,11 +326,18 @@ with F90 1, and 1.33 gives 0.02), so the bound covers them all, unwidened, and t
 against them all. Above 0.04 E1's share grows, until at 1 it is all there is. The skipped case
 prints 0.08, 0.2, 0.5 and 1 as well, held by nothing: the form kept reads 1.34, 1.20, 1.21 and 1.45.
 
+**Read for a sky at display white**, and through the display's 1/2.2 curve. A brighter sky shows
+more of the same error: one four times white reads 1.88 times as many codes on a dark reflection, by
+arithmetic, so 1.57 would be about 2.95. An HDR curve is another measure, and the fit has not been
+judged by one.
+
 A fixed 0.01 or 0.02 of albedo, proposed first, would be 4 to 7 codes on a rough white metal.
 
-Under the integral the fit may be by the integral's own error, 5·10⁻⁴ of albedo, and no more. That
-side is held in albedo and not in codes, and what it comes to in codes is under "What each form
-reached".
+**Under the integral** the fit may be by the integral's own error, 5·10⁻⁴ of albedo, and no more,
+and ruled 2026-12-23 by no more than two display codes either, on the same grid, F0 0 to 0.04 and
+the lamps. A bound in what the eye reads belongs on both sides or neither: the limit in albedo alone
+lets the steep foot of the display's curve turn a small number into a visible one. The worst reading
+of the form kept on that side is 0.96, at F0 0, roughness 0.28, n·v 0.94.
 
 ## Nothing returns more than it receives
 
@@ -370,9 +385,14 @@ before the page of the model itself is final: read at first hand, or said there 
   pass there too, and the skipped fitter case has to print the fourth form's again. What it printed
   on Linux, to be met, on the judging grid: lamps 1.54809804 codes over; the sky 1.57194606,
   1.49914037, 1.46778922 and 1.4225099 at F0 0, 0.01, 0.02 and 0.04; 0.000365874409 (E1) and
-  0.000230121692 (B) under. A difference in the last digits is a finding about the C library's `cos`
-  and `pow` and not a failure, as long as the cases pass; `k_fit` is then left.
-- The test's seconds on the machine that keeps `cmake/test-costs.txt` (`R386_PIN_OWED` there). On
-  Linux, beside other builds, the cases that run every time take about half a second in a debug
-  build.
+  0.000230121692 (B) under, and in codes under 0.0536550479 for the lamps and 0.963605307,
+  0.254081449, 0.202101086 and 0.150315008 for the sky at the same four. A difference in the last
+  digits is a finding about the C library's `cos` and `pow` and not a failure, as long as the cases
+  pass; `k_fit` is then left.
+- The seconds for `cmake/test-costs.txt` (`R386_PIN_OWED` there), measured with MSVC. On Linux,
+  beside other builds, the cases that run every time take about half a second in a debug build.
+- **Before the coefficients go into `brdf.slang` and `brdf_reference.h`**: MSVC's run is green;
+  `evaluate` moves with its shader twin in one commit; and the design, before any draft, says what
+  an under-reading of the fit does to whatever is computed from it (a remedy that divides by a
+  returned energy turns an under-reading into light gained), at F0 0 first, with the number.
 - Everything about the drawn model: its cost, its registers, its pictures.

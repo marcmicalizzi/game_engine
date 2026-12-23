@@ -108,6 +108,18 @@ std::string map_of(const Coefficients& c, bool sky) {
   return text;
 }
 
+// The other side, held to the same bound: the most under in codes, for the lamps and for the sky at
+// each reflectance it is judged at.
+std::string under_codes_of(const Reading& reading) {
+  std::string text = "\n  lamps: " + number(reading.lights_under) + " codes under at " +
+                     place(reading.worst_lights_under);
+  for (std::size_t i = 0; i < k_judged_f0_count; ++i) {
+    text += "\n  the sky at F0 " + number(k_judged_f0[i]) + ": " + number(reading.sky_under_at[i]) +
+            " codes under at " + place(reading.worst_sky_under_at[i]);
+  }
+  return text;
+}
+
 // The sky's reading at each reflectance it is judged at: the four that the bound holds.
 std::string judged_f0_of(const Reading& reading) {
   std::string text;
@@ -261,11 +273,11 @@ TEST_CASE("brdf energy: the fit is exact where the lobe loses nothing, and has n
   CHECK(outside == 0);
 }
 
-TEST_CASE("brdf energy: the fit is never under the integral and within two display codes of it") {
+TEST_CASE("brdf energy: the fit is within two display codes of the integral, over and under") {
   REQUIRE_MESSAGE(is_filled(k_fit), no_fit());
   const Reading reading = read_fit(k_fit, check_table());
-  MESSAGE(described(reading) << "\nthe sky by the dielectric's F0, F90 1:"
-                             << judged_f0_of(reading));
+  MESSAGE(described(reading) << "\nthe sky by the dielectric's F0, F90 1:" << judged_f0_of(reading)
+                             << "\nand on the under side:" << under_codes_of(reading));
   CHECK(reading.under_e1 <= k_integral_error);
   CHECK(reading.under_b <= k_integral_error);
   CHECK(reading.lights <= k_bound_codes);
@@ -276,6 +288,13 @@ TEST_CASE("brdf energy: the fit is never under the integral and within two displ
     CHECK(reading.under_sky_at[i] <= k_integral_error);
   }
   CHECK(reading.sky <= k_bound_codes);
+  // And the under side in codes, beside its limit in albedo above, which alone lets the steep foot
+  // of the display's curve turn a small number into a visible one.
+  CHECK(reading.lights_under <= k_bound_codes);
+  for (std::size_t i = 0; i < k_judged_f0_count; ++i) {
+    CAPTURE(k_judged_f0[i]);
+    CHECK(reading.sky_under_at[i] <= k_bound_codes);
+  }
 }
 
 TEST_CASE("brdf energy: the fit falls with roughness where the integral does") {
@@ -407,11 +426,13 @@ TEST_CASE("brdf energy: the fitter prints its coefficients" * doctest::skip()) {
     // What the cases above will ask of it, so what is printed says whether to paste it. If no form
     // meets the bound, these lines are the report of the best each reached.
     const Reading judged = read_fit(c, check_table());
-    // `sky` is the worst of the four reflectances. What each is under by needs no line here: it is
-    // F0 of what E1 is under by and 1 - F0 of what B is.
+    // `sky` and `sky_under` are the worst of the four reflectances, over and under, in codes. What
+    // each is under by in albedo needs no line here: it is F0 of what E1 is under by and 1 - F0 of
+    // what B is.
     const bool meets = one_sided && judged.under_e1 <= k_integral_error &&
                        judged.under_b <= k_integral_error && judged.lights <= k_bound_codes &&
-                       judged.sky <= k_bound_codes && poles_of(c) == 0;
+                       judged.sky <= k_bound_codes && judged.lights_under <= k_bound_codes &&
+                       judged.sky_under <= k_bound_codes && poles_of(c) == 0;
     const std::size_t numbers = taken(entry.form.p) + taken(entry.form.q) + taken(entry.form.n) +
                                 taken(entry.form.d) + (entry.form.u ? 2 : 1);
     // Strings, because doctest prints a bare `const char*` as an address.
@@ -431,6 +452,7 @@ TEST_CASE("brdf energy: the fitter prints its coefficients" * doctest::skip()) {
                     << "\nthe lamps, codes over:" << map_of(c, false)
                     << "\nthe sky, codes over:" << map_of(c, true)
                     << "\nthe sky by the dielectric's F0, F90 1, judged:" << judged_f0_of(judged)
+                    << "\nand on the under side:" << under_codes_of(judged)
                     << "\nand above, held by nothing:" << higher_f0_of(c));
     CHECK(is_filled(c));
   }
