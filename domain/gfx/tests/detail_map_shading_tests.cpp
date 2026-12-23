@@ -84,6 +84,7 @@ TEST_CASE("gfx: a detail map's fade and its lost slope agree with the double ref
     near_to(values[2 * i].w, 0.25 * factor);
     near_to(values[2 * i + 1].x, laid.drawn.x);
     near_to(values[2 * i + 1].y, laid.drawn.y);
+    // Two channels' factors multiplied: the second's map is black, so its factor is 1.
     near_to(values[2 * i + 1].z, 1.0 + f * 0.5 * 0.5);
     near_to(values[2 * i + 1].w, read);
     whole += f == 1.0 ? 1u : 0u;

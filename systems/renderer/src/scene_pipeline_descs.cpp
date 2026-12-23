@@ -13,6 +13,7 @@
 #include <systems/renderer/decals.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
+#include <systems/renderer/material_detail.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/snow_cover.h>
 #include <systems/renderer/standing_water.h>
@@ -81,6 +82,7 @@ gfx::Specialization sun_pass_specialization(const gfx::Specialization& facts_wor
   gfx::Specialization out =
       resolve_diagnosed(facts_word, facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
   decals_specialize(out, facts.decals);  // R467: any normal may be a decal's
+  detail_map_specialize(out, facts.detail_map);  // R468: it tilts a normal
   return out;
 }
 

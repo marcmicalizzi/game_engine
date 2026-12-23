@@ -34,12 +34,15 @@ void detail_main(uint3 id : SV_DispatchThreadID) {
       detail_map_level_square(r, detail_map_level(footprint, r.normal_texels));
   const float3 tangent = float3(1.0, 0.0, 0.0);
   const float3 bitangent = float3(0.0, 0.0, 1.0);
+  // 1.5, 1, 0.5 and 1.25: the second channel is a black one, which the record gives no inverse.
+  const float4 over =
+      detail_map_over_mean(float4(0.75, 0.0, 0.25, 0.625), float4(2.0, 0.0, 2.0, 2.0));
   DetailMap d = detail_map_none();
-  detail_map_lay(r, 1.0, share, float3(1.5, 1.0, 0.5), 1.25, true, detail_map_slope(texel, scale),
+  detail_map_lay(r, 1.0, share, over.rgb, over.w, true, detail_map_slope(texel, scale),
                  level_square, tangent, bitangent, d);
   detail_map_close(d);
   float4* output = (float4*)g_probe.output;
   output[2u * i] = float4(share, d.lost, detail_map_roughness(d, 0.25, true),
                           detail_map_roughness(d, 0.25, false));
-  output[2u * i + 1u] = float4(d.tilt.x, d.tilt.z, d.colour.x, level_square);
+  output[2u * i + 1u] = float4(d.tilt.x, d.tilt.z, d.colour.x * d.colour.y, level_square);
 }

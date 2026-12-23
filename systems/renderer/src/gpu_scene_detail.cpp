@@ -55,9 +55,6 @@ bool mean_slope_square(const texture::TextureData& t, u32 level, f64& mean) {
   return true;
 }
 
-// 1 over a mean, held at a thousandth: a channel darker than that is black, and its detail is flat.
-f32 inverse_of(f32 mean) noexcept { return mean > 0.001f ? 1.0f / mean : 1.0f; }
-
 }  // namespace
 
 const char* GpuScene::upload_detail_image(const std::string& ddc, u64 key, DetailImage& out) {
@@ -82,7 +79,7 @@ const char* GpuScene::upload_detail_image(const std::string& ddc, u64 key, Detai
   made.side = std::max(t.width, t.height);
   if (made.normal_rg) {
     for (u32 l = 0; l <= gfx::k_detail_map_levels; ++l) {
-      if (l >= t.levels.size())
+      if (l != 0 && l >= t.levels.size())
         made.level_square[l] = made.level_square[l - 1];  // past its last, the sampler reads that
       else if (!mean_slope_square(t, l, made.level_square[l]))
         return "its slopes cannot be read";
@@ -147,9 +144,9 @@ const char* GpuScene::fill_detail_record(const SceneDetailMap& map, gfx::DetailM
     record.colour_texture = image.slot;
     record.colour_texels = static_cast<f32>(image.side);
     record.colour_strength = asked.colour_strength;
-    inverse.x = inverse_of(image.mean.x);
-    inverse.y = inverse_of(image.mean.y);
-    inverse.z = inverse_of(image.mean.z);
+    inverse.x = gfx::detail_map_inverse_mean(image.mean.x);
+    inverse.y = gfx::detail_map_inverse_mean(image.mean.y);
+    inverse.z = gfx::detail_map_inverse_mean(image.mean.z);
   }
   if (map.roughness_key != 0) {
     DetailImage image;
@@ -159,7 +156,8 @@ const char* GpuScene::fill_detail_record(const SceneDetailMap& map, gfx::DetailM
     record.roughness_texture = image.slot;
     record.roughness_texels = static_cast<f32>(image.side);
     record.roughness_strength = asked.roughness_strength;
-    inverse.w = inverse_of(image.mean.y);  // the roughness in G, as a metallic-roughness map's
+    // The roughness in G, as a metallic-roughness map's.
+    inverse.w = gfx::detail_map_inverse_mean(image.mean.y);
   }
   record.inverse_mean = inverse;
   record.repeats = asked.repeats;

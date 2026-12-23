@@ -2480,7 +2480,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // R287's rung: the material's layers out, a measurement's wrong picture.
   if (diagnosed(k_diagnose_layers)) {
     material.flags &= ~(512u | k_material_ground_detail | k_material_mipped | k_material_projected);
-    if (k_scene_detail_map) material.flags &= ~k_material_detail_map;  // R468: a layer too
+    // R468: a layer too. By its class: the bit is a water's depth map's.
+    if (material_detail_map(material)) material.flags &= ~k_material_detail_map;
     material.albedo_texture = k_no_texture;
     material.metallic_roughness_texture = k_no_texture;
     material.normal_texture = k_no_texture;

@@ -1,9 +1,10 @@
 // A detail map on a mesh material (roadmap R468; renderer.md, "A detail map"): the scene's word read
 // and refused, laid over a mesh's materials and built once however many wear it, the one constant it
 // gives a pipeline; and, on a device, the bytes a scene draws with the switch off, a colour that is
-// gone past the fade, and a plane whose fine bumps are the detail's alone held to the reference path
-// tracer from the distance they are drawn at to the one they are all roughness at. Every image and
-// mesh is written by the test. The arithmetic is domain/gfx's (detail_map_tests.cpp).
+// gone past the fade, the sun pass's answer for a tilted normal, and a plane whose fine bumps are
+// the detail's alone held to the reference path tracer from the distance they are drawn at to the
+// one they are all roughness at. Every image and mesh is written by the test. The arithmetic is
+// domain/gfx's (detail_map_tests.cpp).
 #include "test_device.h"
 
 #include <core/math/math.h>
@@ -383,6 +384,28 @@ TEST_CASE("detail map: a scene with none gives no pipeline the constant, and one
       CHECK(constant_of(bounce_on, gfx::k_spec_scene_detail_map) == ~0u);
     }
   }
+  // The sun pass leaves a pixel unasked by its normal, which a detail tilts; the half pass asks for
+  // every block it takes, whatever the normal.
+  for (const bool held : {false, true}) {
+    CAPTURE(held);
+    ScenePipelineFacts facts;
+    facts.detail_map = held;
+    ResolvedSettings traced;
+    traced.shadows = true;
+    ScenePipelineOptions options;
+    options.diagnose = gfx::k_resolve_diagnose_sun_pass;
+    u32 sun_passes = 0;
+    for (const ScenePipelineDesc& d :
+         describe_scene_pipelines(facts, traced, options, gfx::Format::R8G8B8A8Unorm)) {
+      const u32 given = constant_of(d.specialization, gfx::k_spec_scene_detail_map);
+      if (d.slot == ScenePipelineSlot::sun_pass) {
+        ++sun_passes;
+        CHECK(given == (held ? 1u : ~0u));
+      }
+      if (d.slot == ScenePipelineSlot::half_sun) CHECK(given == ~0u);
+    }
+    CHECK(sun_passes == 1u);
+  }
   // The early compile reads the switch and the scene's own list, as the load will.
   SceneDesc desc;
   desc.mesh_info.push_back(SceneMeshInfo{});
@@ -507,6 +530,55 @@ TEST_CASE("renderer: a detail map off draws the bytes of a scene with none, and 
                                                               << far_off);
       CHECK(at_hand > k_width * k_height / 2u);
       CHECK(far_off == 0u);
+    }
+  }
+  device.destroy();
+}
+
+TEST_CASE("renderer: the sun pass asks for a normal a detail map tilted, byte for byte") {
+  // The sun 6 degrees under level ground: the ground's own normal faces away from it, and the
+  // detail's slopes (0.35 at most, 19 degrees) face it on a good part of the picture. Those pixels'
+  // rays meet the ground itself. A pass that judged them by the ground's normal would leave them
+  // unasked, which reads lit: the picture with no shadow at all, which is the witness here.
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("no device: " << error);
+    return;
+  }
+  if (!device.features().texture_compression_bc) {
+    MESSAGE("no BC textures: a detail map's images are built ones");
+    device.destroy();
+    return;
+  }
+  {
+    struct Restore {
+      ~Restore() { (void)tunables::apply_overrides("renderer.shadow.sun_pass=false"); }
+    } restore;
+    const Files files("renderer_detail_sun_pass");
+    const DetailSwitch asked(true);
+    RenderSettings settings;
+    settings.lights = false;
+    settings.shadows = ShadowMode::RayTraced;
+    settings.sun_azimuth_deg = -90.0f;
+    settings.sun_elevation_deg = -6.0f;
+    Rig inside;
+    Rig passed;
+    Rig unshadowed;
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+    if (inside.build(device, files.scene({bumps_of(files)}), settings)) {
+      REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=true"));
+      REQUIRE(passed.build(device, files.scene({bumps_of(files)}), settings));
+      REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+      settings.shadows = ShadowMode::Off;
+      REQUIRE(unshadowed.build(device, files.scene({bumps_of(files)}), settings));
+      const CapturedFrame own = inside.shot(above(1.0), k_shaded);
+      const u32 leaked = differing(own, unshadowed.shot(above(1.0), k_shaded));
+      const u32 moved = differing(own, passed.shot(above(1.0), k_shaded));
+      MESSAGE("lit but for their own ground: " << leaked << " of " << k_width * k_height
+                                               << "; moved by the sun pass: " << moved);
+      CHECK(leaked > k_width * k_height / 10u);
+      CHECK(moved == 0u);
     }
   }
   device.destroy();

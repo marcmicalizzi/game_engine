@@ -227,7 +227,9 @@ one's mean square, so a blend by *t* has *m* = *m*ₖ + (1 − (1 − *t*)²)(*m
 slopes, so between two whole levels *m* is close and not equal; at a whole level it is, the means being
 taken of the blocks the GPU reads. The sampler's blend between neighbouring texels lowers |*s*|² a
 little and *m* does not follow. A pattern with a grain (brushed, combed) widens the lobe evenly where
-it should widen it across the grain, as the base's filter does. And the two sets' slopes are taken
+it should widen it across the grain, as the base's filter does. *M* − *m* is the whole map's, not the
+place's: a detail half bumps and half flat hands both halves the same loss at a coarser level, where
+the variance chain a base map carries is the place's own. And the two sets' slopes are taken
 as unrelated: a detail that follows its base's relief would have a cross term, which is left out.
 
 **The fade's own shape.** A smoothstep of the footprint, so neither the share nor its slope jumps.

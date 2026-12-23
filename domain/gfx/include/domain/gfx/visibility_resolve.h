@@ -818,7 +818,7 @@ inline constexpr u32 k_spec_scene_coat = 469u;
 // `DetailMapRecord`, a table entry no cluster names, by the absolute index in `uv_offset.w`'s bits.
 inline constexpr u32 k_material_detail_map = 1u << 6;
 // The specialization constant detail_map.slang's `k_scene_detail_map` is: given, true, to the
-// resolve's and the reference path tracer's pipelines where the scene holds a detail map
+// resolve's, the sun pass's and the reference path tracer's pipelines where the scene holds one
 // (`renderer.material.detail_map` on and one declared), and to no pipeline otherwise, so a scene
 // with none compiles what it compiled. Unset, it is false.
 inline constexpr u32 k_spec_scene_detail_map = 468u;
@@ -848,7 +848,8 @@ struct DetailMapRecord {
   f32 colour_strength = 1.0f;
   f32 roughness_strength = 1.0f;
   f32 pad0 = 0.0f;
-  Vec4 inverse_mean{1.0f, 1.0f, 1.0f, 1.0f};  // rgb 1 / the colour's mean, w 1 / the roughness's
+  // rgb 1 / the colour's mean, w 1 / the roughness's; `detail_map_inverse_mean`, 0 for a black one.
+  Vec4 inverse_mean{1.0f, 1.0f, 1.0f, 1.0f};
   // The mean squared slope of the normal map's levels 1 to 12, `normal_scale` in it; past the last
   // level the map has, that level's, which is what the sampler reads there.
   f32 level_square[k_detail_map_levels] = {};
@@ -897,6 +898,9 @@ inline f64 detail_map_slope_square(f64 x, f64 y) noexcept {
   const f64 z_square = 1.0 - flat;
   return flat / (z_square > 1.0 / 256.0 ? z_square : 1.0 / 256.0);
 }
+// 1 over a colour's or a roughness's mean, and 0 for a mean of a thousandth or less: such a channel
+// is black, a factor over it says nothing, and the shader leaves the base's channel as it is.
+inline f32 detail_map_inverse_mean(f32 mean) noexcept { return mean > 0.001f ? 1.0f / mean : 0.0f; }
 // Set, a pixel of a material that is seen through gives up its diffuse share to what lies behind
 // it, traced straight through the pane (`surface_through`); clear, it draws what it drew before
 // R235. Only the ray-traced modules read it, and only in a pipeline whose `k_spec_scene_transmit`

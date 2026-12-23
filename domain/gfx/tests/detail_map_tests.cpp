@@ -164,6 +164,13 @@ TEST_CASE("detail map: the record's slope is the shader's, its floor included") 
   CHECK(gfx::detail_map_slope_square(0.0, 0.0) == 0.0);
 }
 
+TEST_CASE("detail map: a black channel has no inverse, and its base's channel is left alone") {
+  CHECK(gfx::detail_map_inverse_mean(0.25f) == 4.0f);
+  CHECK(gfx::detail_map_inverse_mean(1.0f) == 1.0f);
+  CHECK(gfx::detail_map_inverse_mean(0.001f) == 0.0f);
+  CHECK(gfx::detail_map_inverse_mean(0.0f) == 0.0f);
+}
+
 TEST_CASE("detail map: a material takes a record's index, or says why not and is unchanged") {
   const auto same = [](const gfx::ResolveMaterial& a, const gfx::ResolveMaterial& b) {
     using Bytes = std::array<std::byte, sizeof(gfx::ResolveMaterial)>;

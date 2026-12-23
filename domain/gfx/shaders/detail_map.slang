@@ -60,7 +60,7 @@ struct DetailMapRecord {
   float colour_strength;
   float roughness_strength;
   float pad0;
-  float4 inverse_mean;     // rgb 1 / the colour's mean, w 1 / the roughness's
+  float4 inverse_mean;     // rgb 1 / the colour's mean, w 1 / the roughness's; 0: a black channel
   float4 level_square[3];  // m above at levels 1 to 12, `normal_scale` in it
 };
 
@@ -118,6 +118,13 @@ float4 detail_map_read(uint texture_slot, uint sampler_slot, float2 uv, float le
       g_samplers[NonUniformResourceIndex(sampler_slot)], uv, level);
 }
 
+// A map's texels over its means, a channel each: 1 for a channel whose inverse the record keeps at
+// zero (gfx::detail_map_inverse_mean), where the map is black and its factor would take the base's
+// channel to black with it.
+float4 detail_map_over_mean(float4 texel, float4 inverse_mean) {
+  return select(inverse_mean > float4(0.0), texel * inverse_mean, float4(1.0));
+}
+
 DetailMap detail_map_none() {
   DetailMap sum;
   sum.colour = float3(0.0, 0.0, 0.0);
@@ -164,13 +171,13 @@ void detail_map_add(DetailMapRecord r, float weight, float2 uv, float2 duv_dx, f
   if (share > 0.0) {
     const float2 at = uv * r.repeats;
     if (r.colour_texture != k_no_texture)
-      colour = detail_map_read(r.colour_texture, r.sampler_slot, at,
-                               detail_map_level(footprint, r.colour_texels)).rgb *
-               r.inverse_mean.rgb;
+      colour = detail_map_over_mean(
+          detail_map_read(r.colour_texture, r.sampler_slot, at,
+                          detail_map_level(footprint, r.colour_texels)), r.inverse_mean).rgb;
     if (r.roughness_texture != k_no_texture)
-      roughness = detail_map_read(r.roughness_texture, r.sampler_slot, at,
-                                  detail_map_level(footprint, r.roughness_texels)).g *
-                  r.inverse_mean.w;
+      roughness = detail_map_over_mean(
+          detail_map_read(r.roughness_texture, r.sampler_slot, at,
+                          detail_map_level(footprint, r.roughness_texels)).gggg, r.inverse_mean).w;
     if (tilts) {
       const float level = detail_map_level(footprint, r.normal_texels);
       slope = detail_map_slope(detail_map_read(r.normal_texture, r.sampler_slot, at, level).rg,
