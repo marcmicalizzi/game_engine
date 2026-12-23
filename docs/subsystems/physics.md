@@ -763,6 +763,21 @@ in the same order give the same walk — which is why a host that streams bodies
 walker has to do it at fixed ticks and in a fixed order, never on a frame's schedule
 ([scene_collision](scene_collision.md#why-this-shape)).
 
+**A step's contacts** (2026-12-23, roadmap W286). `contact_count()` is the backend's contacts for
+the character where the last step left it (`CharacterVirtual::GetActiveContacts`): **one for every
+triangle or convex piece of every body within the capsule's reach** — its padding and the
+backend's predictive distance, about a decimetre — so a surface two bodies hold is counted twice,
+and a host that holds one surface in several bodies ([scene_collision](scene_collision.md#a-triangle-has-one-tile),
+on a seam between two tiles) counts with it. The backend sorts a step's contacts by body id and
+then by the piece's id within the body, so their order is a function of the bodies and the order
+they were made in; **at `contact_cap()` hits, the backend's 256, it merges contacts of one body
+whose normals are within 2.5 degrees and, if that frees none, stops collecting**, and which contacts it
+kept is then the broad phase's order, which is not a function of the world (the backend's own
+comment at the sort says so). `contacts_capped()` is the backend's flag for the last collection.
+All three only read: none is in `CharacterState` or the hash. `character: a step's contacts are
+counted, one a body that holds the surface` stands a character on a slab (one contact) and on two
+slabs in one place (two).
+
 **Pinned.** The scripted walk in `tests/character_tests.cpp` — 2,400 steps at 240 Hz over a
 heightfield with two walls and a raised slab, turning, sprinting, jumping six times and running
 into things — hashes to **`6b70c6f467ae6192`** on MSVC, and the Linux container reproduces it with

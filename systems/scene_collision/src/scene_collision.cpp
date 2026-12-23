@@ -540,6 +540,25 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
   if (spacing_mm_ < 1) spacing_mm_ = 1;
   tile_mm_ = static_cast<i64>(std::llround(static_cast<f64>(config.tile_size) * 1000.0));
   stats_ = Stats{};
+  // **A triangle has one tile** (W286; `Config::own_reach_m`): the reach held to what the ring
+  // gives. A walker touches a triangle within the skirt of where it stands, the triangle's centre
+  // is within the reach of that, and the centre's tile's middle within half a tile's diagonal of
+  // the centre; the ring holds a tile whose middle is within its radius. So the reach is at most
+  // the radius less the half diagonal and the skirt, and none where that is nothing: every tile
+  // then keeps what reaches it, as before W286.
+  {
+    // The ring's radius as `look_ahead` reads it: what the host said, or its build-ahead radius
+    // less the tile it adds; the walk's own 1.5 where it said neither.
+    const f32 ring_tiles = config.ring_radius_tiles > 0.0f ? config.ring_radius_tiles
+                           : config.prefetch_radius_tiles > 1.0f
+                               ? config.prefetch_radius_tiles - 1.0f
+                               : 1.5f;
+    const f32 tile_m = static_cast<f32>(static_cast<f64>(tile_mm_) / 1000.0);
+    const f32 most = (ring_tiles - 0.70710678f) * tile_m - k_clip_skirt_m;
+    own_reach_ = std::max(0.0f, std::min(config.own_reach_m, most));
+    if (!(own_reach_ > 0.0f)) own_reach_ = 0.0f;  // a NaN is none
+    stats_.own_reach_m = own_reach_;
+  }
   told_.clear();
   told_.resize(scene.parts.size(), u8{0});
 
@@ -1672,6 +1691,8 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
   // nothing.
   // **Cut to a tile** (W272; `Clip`): a cluster is read only when its sphere, put where the piece
   // stands, reaches the tile's square, and a triangle kept only when its own corners' box does.
+  // Since W286 that is the rule for a triangle larger than `Clip::own_reach` alone; a smaller one
+  // is kept where its centre stands in the tile (below).
   const f32 reach = std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
   const auto in_tile = [&](const Vec3& p) {
     const Vec3 scaled{p.x * scale.x, p.y * scale.y, p.z * scale.z};
@@ -1734,15 +1755,41 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
       const u32 packed = triangles[cluster.first_triangle + t];
       const u32 local[3] = {packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu};
       if (clip != nullptr) {
-        f32 x0 = std::numeric_limits<f32>::max(), x1 = -x0, z0 = x0, z1 = -x0;
-        for (u32 k = 0; k < 3; ++k) {
-          const Vec3 q = in_tile(points[cluster.first_point + local[k]]);
-          x0 = std::min(x0, q.x);
-          x1 = std::max(x1, q.x);
-          z0 = std::min(z0, q.z);
-          z1 = std::max(z1, q.z);
+        // **A triangle has one tile** (W286; docs: "A triangle has one tile"): one whose corners
+        // are all within the reach of its centre is the tile's its centre stands in, and no
+        // other's. The centre and the distances are of the scaled points, the same floats in
+        // every tile's build, and the tile is found from the instance's own place in f64, never
+        // in this tile's frame, so two tiles cannot both take a triangle or both leave it. A
+        // corner that is not a number fails the comparison and goes to the box test below.
+        bool owned = false;
+        if (clip->own_reach > 0.0f) {
+          Vec3 s[3];
+          for (u32 k = 0; k < 3; ++k) {
+            const Vec3 p = points[cluster.first_point + local[k]];
+            s[k] = Vec3{p.x * scale.x, p.y * scale.y, p.z * scale.z};
+          }
+          const Vec3 centre = (s[0] + s[1] + s[2]) * (1.0f / 3.0f);
+          const f32 limit = clip->own_reach * clip->own_reach;
+          owned = length_squared(s[0] - centre) <= limit &&
+                  length_squared(s[1] - centre) <= limit && length_squared(s[2] - centre) <= limit;
+          if (owned) {
+            const WorldPos at = clip->origin + DVec3{rotate(clip->rotation, centre)};
+            if (floor_tile(at.x, tile_mm_) != clip->coord.x ||
+                floor_tile(at.z, tile_mm_) != clip->coord.z)
+              continue;
+          }
         }
-        if (x1 < clip->lo || x0 > clip->hi || z1 < clip->lo || z0 > clip->hi) continue;
+        if (!owned) {
+          f32 x0 = std::numeric_limits<f32>::max(), x1 = -x0, z0 = x0, z1 = -x0;
+          for (u32 k = 0; k < 3; ++k) {
+            const Vec3 q = in_tile(points[cluster.first_point + local[k]]);
+            x0 = std::min(x0, q.x);
+            x1 = std::max(x1, q.x);
+            z0 = std::min(z0, q.z);
+            z1 = std::max(z1, q.z);
+          }
+          if (x1 < clip->lo || x0 > clip->hi || z1 < clip->lo || z0 > clip->hi) continue;
+        }
       }
       u32 corner[3];
       for (u32 k = 0; k < 3; ++k) {
@@ -2200,6 +2247,9 @@ bool SceneCollision::add_clip_piece(u32 i, world::TileCoord coord, WorldPos corn
   clip.lo = -k_clip_skirt_m;
   clip.hi = static_cast<f32>(static_cast<f64>(tile_mm_) / 1000.0) + k_clip_skirt_m;
   clip.tree = cluster_tree(mesh);
+  clip.origin = to_world(gfx::instance_cell(instance));
+  clip.coord = coord;
+  clip.own_reach = own_reach_;
   const Proxy* proxy = clip_proxy_for(i, coord, mesh, placed.scale, clip, scratch, held);
   if (proxy == nullptr) return false;
   physics::BuiltChild child;

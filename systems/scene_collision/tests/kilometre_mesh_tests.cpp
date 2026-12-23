@@ -74,11 +74,17 @@ WorldPos middle() {
                   static_cast<f64>(facade_fixture::k_block_middle.z)};
 }
 
-Config with_clip(u32 tiles) {
+Config with_clip(u32 tiles, f32 own_reach_m = k_own_reach_m) {
   Config c;
   c.clip_tiles = tiles;
+  c.own_reach_m = own_reach_m;
   return c;
 }
+
+// W272's rule alone: every tile keeps every triangle that reaches it or its skirt, which since W286
+// is the rule for a triangle larger than `k_own_reach_m` and for a host whose ring is too small to
+// hold a triangle's own tile (`Config::own_reach_m` 0; docs: "A triangle has one tile").
+Config reach_rule() { return with_clip(k_clip_tiles, 0.0f); }
 
 // A point of a piece in its tile's frame, as the cut puts it (`rotate`, then the offset).
 Vec3 in_tile(const HeldPiece& piece, Vec3 v) {
@@ -130,7 +136,10 @@ bool piece_of(const SceneCollision& collision, u32 t, u32 instance, HeldPiece& o
 // tiles, more than a ring holds, so each held tile's compound holds the sheet's triangles that
 // reach the tile or its metre of skirt — the whole proxy's triangles, the same floats in the same
 // order, and none else — where it held all 20,000. The cuts go with their tiles: a walker gone a
-// kilometre away leaves none resident, and back it builds them again.
+// kilometre away leaves none resident, and back it builds them again. **Since W286 this is the
+// rule with `own_reach_m` 0** (`reach_rule`), which the case sets: by default a triangle this size
+// is its centre's tile's alone, which cut_seam_tests.cpp holds, and `a tile's cut is the triangles
+// W272's cut kept` holds both rules word for word against a reading of its own.
 TEST_CASE("scene_collision: a tile holds what reaches it of a mesh a kilometre across") {
   renderer::SceneData scene;
   city(scene);
@@ -138,7 +147,7 @@ TEST_CASE("scene_collision: a tile holds what reaches it of a mesh a kilometre a
   std::string error;
   CollisionView cut;
   CollisionView whole;
-  REQUIRE_MESSAGE(cut.create(scene, nullptr, Config{}, 1.5f, &error), error);
+  REQUIRE_MESSAGE(cut.create(scene, nullptr, reach_rule(), 1.5f, &error), error);
   REQUIRE_MESSAGE(whole.create(scene, nullptr, with_clip(0), 1.5f, &error), error);
   cut.update(middle());
   whole.update(middle());
@@ -146,6 +155,7 @@ TEST_CASE("scene_collision: a tile holds what reaches it of a mesh a kilometre a
   const SceneCollision& b = whole.collision();
   REQUIRE(a.held_tiles() == 9);
   REQUIRE(b.held_tiles() == 9);
+  CHECK(a.stats().own_reach_m == 0.0f);
   u64 held = 0;
   u32 most = 0;
   Vector<u32> got;
@@ -438,7 +448,11 @@ TEST_CASE("scene_collision: a landing on a mesh a kilometre across builds its ti
   const Stats& whole = both[1];
   CHECK(cut.placements == whole.placements);
   CHECK(cut.clip_builds == 9);
-  CHECK(cut.clip_triangles == 9 * 32);
+  // 9 * 32 until W286, when a tile kept every triangle that reaches it or its skirt: now a
+  // triangle of the sheet's 10 m squares is its centre's tile's alone, and the 96 m of the nine
+  // tiles hold the centres of two hundred (ten squares a side, each triangle's centre a third or
+  // two thirds of the way across its square, the tiles' edges 2 m past a square's).
+  CHECK(cut.clip_triangles == 200);
   CHECK(whole.clip_builds == 0);
   // The whole sheet's proxy is not built: the cut landing's proxies are the facades' and the cuts.
   CHECK(cut.proxy_triangles + k_sheet_triangles == whole.proxy_triangles + cut.clip_triangles);
@@ -874,8 +888,13 @@ namespace {
 // tile's square and skirt, the triangles whose box does, welded by source vertex, a mirror put back
 // round — placed as `add_clip_piece` places it, with the instance's scale and turn taken from its
 // 3x4 as `decompose` takes them. The test's own reading of the rule, independent of any index.
+// **And W286's rule over it** (`own_reach` above zero; docs: "A triangle has one tile"): a triangle
+// whose scaled corners are all within `own_reach` of their centre is kept only where that centre,
+// turned and added to the instance's place in f64, stands in the tile — its nearest millimetre's
+// tile, an edge the tile's to its east or south — and only a larger one by its box.
 void reference_cut(const renderer::SceneData& scene, const ProxySource& copy, u32 i,
-                   const HeldTile& tile, Vector<Vec3>& vertices, Vector<u32>& indices) {
+                   const HeldTile& tile, f32 own_reach, Vector<Vec3>& vertices,
+                   Vector<u32>& indices) {
   vertices.clear();
   indices.clear();
   const gfx::InstanceDesc& desc = scene.instances[i];
@@ -915,15 +934,31 @@ void reference_cut(const renderer::SceneData& scene, const ProxySource& copy, u3
     for (u32 t = 0; t < cluster.triangle_count; ++t) {
       const u32 packed = triangles[cluster.first_triangle + t];
       const u32 local[3] = {packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu};
-      f32 x0 = std::numeric_limits<f32>::max(), x1 = -x0, z0 = x0, z1 = -x0;
+      Vec3 scaled[3];
       for (u32 k = 0; k < 3; ++k) {
-        const Vec3 q = in_tile_of(points[cluster.first_point + local[k]]);
-        x0 = std::min(x0, q.x);
-        x1 = std::max(x1, q.x);
-        z0 = std::min(z0, q.z);
-        z1 = std::max(z1, q.z);
+        const Vec3 p = points[cluster.first_point + local[k]];
+        scaled[k] = Vec3{p.x * scale.x, p.y * scale.y, p.z * scale.z};
       }
-      if (x1 < lo || x0 > hi || z1 < lo || z0 > hi) continue;
+      const Vec3 centre = (scaled[0] + scaled[1] + scaled[2]) * (1.0f / 3.0f);
+      bool small = own_reach > 0.0f;
+      for (u32 k = 0; k < 3; ++k)
+        small = small && length_squared(scaled[k] - centre) <= own_reach * own_reach;
+      if (small) {
+        const WorldPos at = to_world(gfx::instance_cell(desc)) + DVec3{rotate(rotation, centre)};
+        const f64 tx = std::floor(std::floor(at.x * 1000.0 + 0.5) / 32000.0);
+        const f64 tz = std::floor(std::floor(at.z * 1000.0 + 0.5) / 32000.0);
+        if (tx != static_cast<f64>(tile.coord.x) || tz != static_cast<f64>(tile.coord.z)) continue;
+      } else {
+        f32 x0 = std::numeric_limits<f32>::max(), x1 = -x0, z0 = x0, z1 = -x0;
+        for (u32 k = 0; k < 3; ++k) {
+          const Vec3 q = in_tile_of(points[cluster.first_point + local[k]]);
+          x0 = std::min(x0, q.x);
+          x1 = std::max(x1, q.x);
+          z0 = std::min(z0, q.z);
+          z1 = std::max(z1, q.z);
+        }
+        if (x1 < lo || x0 > hi || z1 < lo || z0 > hi) continue;
+      }
       u32 corner[3];
       for (u32 k = 0; k < 3; ++k) {
         const u32 v = cluster.first_point + local[k];
@@ -975,7 +1010,7 @@ u32 compare_cuts(const renderer::SceneData& scene, const ProxySource& copy,
       if (whole.held_tile(w, tb) && tb.coord.x == ta.coord.x && tb.coord.z == ta.coord.z) break;
     REQUIRE(w < whole.held_tiles());
     for (u32 i = 0; i < scene.instances.size(); ++i) {
-      reference_cut(scene, copy, i, ta, vertices, indices);
+      reference_cut(scene, copy, i, ta, cut.stats().own_reach_m, vertices, indices);
       HeldPiece pa;
       const bool has = piece_of(cut, t, i, pa);
       HeldPiece pb;
@@ -1002,12 +1037,15 @@ u32 compare_cuts(const renderer::SceneData& scene, const ProxySource& copy,
 // **A tile's cut is the triangles W272's cut kept, word for word** (W289). The cut reads only the
 // clusters that can reach its tile, and keeps what W272's cut over every cluster of the copy kept:
 // the same vertices, bit for bit, the same indices, in the same order, and no piece where it kept
-// nothing. On the sheet as laid, turned and stretched, 30 km wide, two kilometres across (its tree
-// a level deeper), and tipped and mirrored (pitched about x, turned about y, its x axis negative:
-// the query's terms a turn about y alone leaves at zero), round the block, on tiles of the sheet
-// 400 m off it, at a corner of the sheet and on the middle of an edge (where the tree's root box
-// ends); and on the block's facades cut to their tiles too (`clip_tiles` 1: every facade reaching
-// more than one tile), meshes with walls, reveals and sills at eight scales.
+// nothing. **And since W286 by both rules** — a triangle no larger than `k_own_reach_m` its
+// centre's tile's alone, and every tile keeping what reaches it — each against the test's own
+// reading
+// (`reference_cut`). On the sheet as laid, turned and stretched, 30 km wide, two kilometres across
+// (its tree a level deeper), and tipped and mirrored (pitched about x, turned about y, its x axis
+// negative: the query's terms a turn about y alone leaves at zero), round the block, on tiles of
+// the sheet 400 m off it, at a corner of the sheet and on the middle of an edge (where the tree's
+// root box ends); and on the block's facades cut to their tiles too (`clip_tiles` 1: every facade
+// reaching more than one tile), meshes with walls, reveals and sills at eight scales.
 TEST_CASE("scene_collision: a tile's cut is the triangles W272's cut kept, word for word") {
   struct Laid {
     facade_fixture::Sheet sheet;
@@ -1053,12 +1091,17 @@ TEST_CASE("scene_collision: a tile's cut is the triangles W272's cut kept, word 
                                 on_sheet(Vec3{in, 0.0f, -in}), on_sheet(Vec3{0.0f, 0.0f, in})};
     ProxySource copy;
     copy.build(scene, Config{}.mesh_error_m);
-    for (const u32 clip : {k_clip_tiles, 1u}) {
+    // Both rules (W286): a triangle its centre's tile's alone, the default, and every tile keeping
+    // what reaches it (`own_reach_m` 0), each on the sheet's cuts and on the facades' (`clip` 1).
+    for (const u32 round : {0u, 1u, 2u, 3u}) {
+      const u32 clip = (round & 1u) != 0u ? 1u : k_clip_tiles;
+      const f32 own = (round & 2u) != 0u ? 0.0f : k_own_reach_m;
       std::string error;
       CollisionView cut;
       CollisionView whole;
-      REQUIRE_MESSAGE(cut.create(scene, nullptr, with_clip(clip), 1.5f, &error, nullptr, &copy),
-                      error);
+      REQUIRE_MESSAGE(
+          cut.create(scene, nullptr, with_clip(clip, own), 1.5f, &error, nullptr, &copy), error);
+      CHECK(cut.collision().stats().own_reach_m == own);
       REQUIRE_MESSAGE(whole.create(scene, nullptr, with_clip(0), 1.5f, &error, nullptr, &copy),
                       error);
       for (const WorldPos at : places) {
@@ -1070,5 +1113,5 @@ TEST_CASE("scene_collision: a tile's cut is the triangles W272's cut kept, word 
       }
     }
   }
-  MESSAGE(compared << " cut pieces held to W272's cut");
+  MESSAGE(compared << " cut pieces held to W272's cut and W286's rule over it");
 }

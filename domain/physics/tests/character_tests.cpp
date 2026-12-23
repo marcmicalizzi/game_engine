@@ -512,3 +512,33 @@ TEST_CASE("character: a crouch passes under a low slab, and standing waits until
   thin.crouch_height = 0.5f;  // under twice the radius
   CHECK(c.create(world, thin, place(Vec3{})) == Status::InvalidArgument);
 }
+
+// **A step's contacts, counted** (W286; physics.md, "A step's contacts"). The backend keeps a
+// contact for every piece of every body in the capsule's reach, so one surface held by two bodies
+// is two contacts: a character standing on a slab has one, and on two slabs in one place two. A
+// host that holds a surface in more than one body (scene_collision's tiles, on a seam) counts with
+// this. Fails if the count stops being the backend's contacts where the step left the character.
+TEST_CASE("character: a step's contacts are counted, one a body that holds the surface") {
+  const CharacterConfig config = config_at(60);
+  u32 counted[2] = {};
+  for (u32 slabs = 1; slabs <= 2; ++slabs) {
+    World world;
+    REQUIRE(world.init(small_world_options()) == Status::Ok);
+    for (u32 k = 0; k < slabs; ++k)
+      add_box(world, Vec3{0.0f, -0.5f, 0.0f}, Vec3{5.0f, 0.5f, 5.0f});
+    CharacterBody body;
+    CHECK(body.contact_count() == 0);
+    CHECK_FALSE(body.contacts_capped());
+    CHECK(body.contact_cap() == 0);
+    REQUIRE(body.create(world, config, place(Vec3{0.0f, 0.02f, 0.0f})) == Status::Ok);
+    walk(body, CharacterInput{}, 30);
+    REQUIRE(body.state().ground == Ground::OnGround);
+    counted[slabs - 1] = body.contact_count();
+    CHECK_FALSE(body.contacts_capped());
+    CHECK(body.contact_cap() == 256);
+  }
+  MESSAGE("standing on one slab: " << counted[0]
+                                   << " contacts; on two in one place: " << counted[1]);
+  CHECK(counted[0] == 1);
+  CHECK(counted[1] == 2);
+}
