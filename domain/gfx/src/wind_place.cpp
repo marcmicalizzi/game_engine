@@ -142,7 +142,7 @@ Decoded bilinear(const Corners& c, u32 l, u32 s, f64& blend) noexcept {
 // it. A registration past it is refused like any other, by a false nobody is made to read, and
 // which one is refused is the link's order: with eight places and a ninth name in the renderer's
 // tests the capability's own "field" was the one left out, and the cases that ask for it by name
-// passed having checked nothing or only a part (roadmap T406). So the room is well over the nine
+// passed having checked nothing or only a part (roadmap T406). So the room is well over the eleven
 // that executable asks for, the most of any, and its wind cases require each registration.
 constexpr u32 k_max_wind_field_builders = 16;
 

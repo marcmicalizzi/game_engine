@@ -17,7 +17,7 @@
 //   [x] schema types      none yet: it holds no visible state (W215 adds the scene's opt-in)
 //   [x] scheduler entry   none: the field is derived data built off the tick (k_phase is "none")
 //   [x] render passes     none
-//   [ ] derived data      W215's content-build step keyed by the boxes, terrain and flora it reads
+//   [x] derived data      a tile's key (W216: `k_tile_version` below); the renderer keeps the tiles
 //   [x] protocol methods  none
 //   [x] tunables          none: a build's options are its desc, part of its key
 //   [x] LOD policy        two levels, a coarse terrain layer and fine bricks (the design page)
@@ -41,6 +41,14 @@ inline constexpr const char* k_phase = "none";
 /// box yaws, powers and logarithms from core/math's deterministic ports, and a golden of an encoded
 /// slice taken on MSVC is reproduced by GCC and Clang (docs/subsystems/wind_field.md).
 inline constexpr const char* k_determinism = "derived";
+/// **The version of a built tile's bytes** (W216; docs/subsystems/wind_field.md, "A built tile kept
+/// and read back"), part of the key a tile is kept under. **A change that moves any byte of any
+/// tile adds one here and a line below**, in the same commit: a zone's form, a modulus, the solve
+/// or its tolerance, an apron or a margin, the layers' height, the encoding, the blending heights.
+/// A golden of this module that moves says one is due. A new input of the build is not a version:
+/// it goes in the build desc and in `tile_key` (src/tile_builder.cpp).
+///  1 (2026-12-23): the first, the tiles as W215 to W298 build them.
+inline constexpr u32 k_tile_version = 1;
 /// The direction sectors a response is stored for (the terrain rose's sixteen; the design page).
 inline constexpr u32 k_sectors = 16;
 /// Where sector `s` blows to, a unit vector in the ground plane (x, z): s * 22.5 degrees from +x

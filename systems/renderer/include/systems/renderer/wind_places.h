@@ -175,8 +175,8 @@ enum class TreesTake : u8 {
 // eye that is not built (the plan's order with no eye, or while `await_eye` holds them for the
 // first), and at most `keep` tiles kept: only the `keep` nearest the eye are built, and a tile
 // farther than the `keep`-th nearest by more than a tile's side is given back and built again, to
-// the same bytes, if the eye comes back. The GPU scene fills it from `renderer.wind.field_workers`
-// and `renderer.wind.field_keep`, read once at the field's start.
+// the same bytes, or read back (W216), if the eye comes back. The GPU scene fills it from
+// `renderer.wind.field_workers` and `renderer.wind.field_keep`, read once at the field's start.
 struct WindPlacesConfig {
   u32 workers = 1;
   u32 keep = k_wind_place_max_tiles;
@@ -198,6 +198,11 @@ struct WindPlacesConfig {
   u32 trees_a_frame = 0;
   // How the trees take what the slices sampled, from `renderer.wind.trees_take`; not read at 0.
   TreesTake trees_take = TreesTake::Together;
+  // **The derived-data root the built tiles are kept under** (W216; wind_tile_cache.h): empty, the
+  // default, keeps none and reads none. The GPU scene fills it from the root the scene's load used,
+  // empty for a load with no cache, so `--ddc` and `--no-cache` reach the field and no host names
+  // it.
+  std::string ddc_root;
 };
 
 // **What a runner holds while it builds** (W297; wind_field.md, "What the runners may hold"): one
@@ -249,7 +254,8 @@ class WindPlaces {
   // took one up after the first's wait) and gives back the tiles past the bound; the trees ease in
   // from what they read before over `k_wind_place_ease_s`. Each finished tile is a log line from
   // its runner, "a wind field tile is built" (its index, the tiles built and asked, its seconds and
-  // cells); the first arrival is "the wind field is there".
+  // cells) or, from a kept one, "a wind field tile is read" (W216); the first arrival is "the wind
+  // field is there".
   bool frame(f64 world_time_s, f64 wait_s, const WorldPos* eye = nullptr);
   // Asks every runner to stop: before its next tile, and a tile under way at its solve's next sweep
   // (`gfx::WindFieldBuildDesc::stop`; a city tile's solve is minutes on one thread), so a release
@@ -267,7 +273,8 @@ class WindPlaces {
   // The ease of the trees' response at `world_time_s`, 0 before the tile and 1 from its arrival
   // plus `k_wind_place_ease_s` (in the eased form, plus a turn's own ease).
   f32 weight(f64 world_time_s) const noexcept;
-  // The builds' sums so far (read on the frame's thread once a tile is there).
+  // The builds' sums so far (read on the frame's thread once a tile is there). A tile read back
+  // (W216) adds what its build clamped and capped, and no cell solved, sweep or second.
   const gfx::WindFieldBuildReport& report() const noexcept { return report_; }
   u32 boxes() const noexcept { return boxes_.size(); }
   u32 tiles() const noexcept { return descs_.size(); }
@@ -281,6 +288,14 @@ class WindPlaces {
     return config_.multigrid ? k_wind_runner_multigrid_bytes_per_cell
                              : k_wind_runner_bytes_per_cell;
   }
+  // **What the kept tiles did** (W216; wind_field.md, "A built tile kept and read back"), counts
+  // read on any thread: of `tiles_built`, those read from the derived-data root and not built; the
+  // files found under a tile's key that were not its answer, whose tiles were built; the tiles
+  // written; and the writes that failed, which fail no load and are said once.
+  u32 tiles_read() const noexcept { return tiles_read_.load(std::memory_order_acquire); }
+  u32 tiles_refused() const noexcept { return tiles_refused_.load(std::memory_order_acquire); }
+  u32 tiles_written() const noexcept { return tiles_written_.load(std::memory_order_acquire); }
+  u32 tiles_unwritten() const noexcept { return tiles_unwritten_.load(std::memory_order_acquire); }
   // The tiles the runners have finished, rebuilt ones counted again (read on any thread), and the
   // tiles they have started.
   u32 tiles_built() const noexcept { return tiles_built_.load(std::memory_order_acquire); }
@@ -366,6 +381,11 @@ class WindPlaces {
  private:
   static void runner(void* self);
   static bool ask_stop(const void* self);
+  // A runner's, outside the lock (W216): the key tile `t` is kept under (0: it is not kept), its
+  // tile read into the slot (true: nothing is left to build), and the built one kept.
+  gfx::WindFieldTileKey kept_key(u32 t);
+  bool read_kept(u32 t, const gfx::WindFieldTileKey& key, gfx::WindFieldBuildReport& report);
+  void keep_built(u32 t, const gfx::WindFieldTileKey& key, const gfx::WindFieldBuildReport& report);
   // Under `mutex_`: the next tile a runner builds, or `k_no_tile` (nothing to build now).
   u32 pick_locked();
   void evict();
@@ -409,6 +429,12 @@ class WindPlaces {
   std::atomic<u32> tiles_started_{0};
   std::atomic<u64> stop_asks_{0};
   std::atomic<u64> stop_answers_{0};
+  // The kept tiles' counts, and whether a runner has swept the folder's stale temporaries (W216).
+  std::atomic<u32> tiles_read_{0};
+  std::atomic<u32> tiles_refused_{0};
+  std::atomic<u32> tiles_written_{0};
+  std::atomic<u32> tiles_unwritten_{0};
+  std::atomic<bool> swept_{false};
   // The runners' and the frame's shared state, under `mutex_`: each tile's state, the tiles built
   // and not yet taken up, the order the tiles were started in, the eye, a build's failure.
   std::mutex mutex_;

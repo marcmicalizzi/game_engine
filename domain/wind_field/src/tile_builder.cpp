@@ -3,13 +3,17 @@
 // resampled onto the tile's cells at the pedestrian slice and encoded. Registered as the builder
 // "field", which is how the renderer reaches it without linking this capability
 // (docs/subsystems/wind_field.md, "The tile's build").
+#include <core/hash/hash.h>
 #include <domain/gfx/wind_place.h>
 #include <domain/wind_field/wind_field.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
+#include <span>
 #include <string>
+#include <string_view>
 
 namespace engine::wind_field {
 
@@ -92,10 +96,11 @@ f64 rect_distance2(f64 x, f64 z, f64 x0, f64 z0, f64 x1, f64 z1) noexcept {
 // the sector's lattice from the world's origin (whole cells along and across the wind), so that two
 // neighbouring tiles' grids are windows of one lattice and their zones fall on the same cells.
 // `picked` is every box whose footprint stands in that grid (a box whose zones miss the tile is
-// still solid where it stands). False when no box reaches the tile: the sector is the open
-// response, nothing solved.
+// still solid where it stands). `marks`, empty or one byte a box of `all`, is set for every box
+// this sector reads: those that made the grid and those that stand in it (the tile's key, W216).
+// False when no box reaches the tile: the sector is the open response, nothing solved.
 bool reach_grid(const gfx::WindFieldBuildDesc& d, std::span<const Box> all, f64 top_slice, u32 s,
-                SectorGrid& g, Vector<Box>* picked) noexcept {
+                SectorGrid& g, Vector<Box>* picked, std::span<u8> marks = {}) noexcept {
   const SectorTo to = sector_to(s);
   g = SectorGrid{};
   g.ex_x = to.x, g.ex_z = to.z, g.ez_x = -to.z, g.ez_z = to.x;
@@ -117,6 +122,7 @@ bool reach_grid(const gfx::WindFieldBuildDesc& d, std::span<const Box> all, f64 
     if (r.reach_down() < p0 || r.reach_up() > p1 || r.across_max < q0 || r.across_min > q1)
       continue;
     any = true;
+    if (!marks.empty()) marks[static_cast<usize>(&b - all.data())] = u8{1};
     lo_p = std::min(lo_p, r.reach_up()), hi_p = std::max(hi_p, r.lee);
     lo_q = std::min(lo_q, r.foot_min), hi_q = std::max(hi_q, r.foot_max);
   }
@@ -141,6 +147,7 @@ bool reach_grid(const gfx::WindFieldBuildDesc& d, std::span<const Box> all, f64 
     if (r.lee < gp || r.up > gp1 || r.foot_max < gq || r.foot_min > gq1) continue;
     tallest = std::max(tallest, b.height);
     if (picked != nullptr) picked->push_back(b);
+    if (!marks.empty()) marks[static_cast<usize>(&b - all.data())] = u8{1};
   }
   g.desc.ny = std::max(
       4u, static_cast<u32>(std::ceil(std::max(k_top * tallest, 2.0 * top_slice) / k_cell_y_m)));
@@ -195,6 +202,79 @@ void reference_boxes(const gfx::WindFieldBuildDesc& d, Vector<Box>& out) {
   Box r;
   for (const gfx::WindFieldBox& b : d.boxes)
     if (reference_box(b, r)) out.push_back(r);
+}
+
+// Whether a box's height is within reach of any of the tile's blending heights: the boxes that loop
+// looks at (a field over many tiles hands every tile the scene's every box; W271).
+bool blend_reaches(const gfx::WindFieldBuildDesc& d, const Box& b) noexcept {
+  const f64 cx0 = static_cast<f64>(d.corner_x_mm) * 0.001;
+  const f64 cz0 = static_cast<f64>(d.corner_z_mm) * 0.001;
+  const f64 reach = std::sqrt(b.half_x * b.half_x + b.half_z * b.half_z) + k_blend_reach * b.height;
+  return rect_distance2(b.x, b.z, cx0, cz0, cx0 + d.cell_m * d.nx, cz0 + d.cell_m * d.nz) <=
+         reach * reach;
+}
+
+// **What a built tile is kept under** (W216; wind_field.md, "A built tile kept and read back"): the
+// hash of what `build_tile` reads of its desc, in a fixed order, every number by its bits, and
+// `k_tile_version` for the arithmetic it reads them with. Read beside `build_tile`: an input it
+// gains is gained here in the same commit, and `wind_field: a tile's key moves with each input its
+// build reads` has a line for each.
+//  - The boxes as the build takes them (`reference_box`: a height from its own base, a box with no
+//    height or footprint left out), in the desc's order, since the wakes' product is taken in it.
+//    The one-tile form reads them all; a tile of many reads those that make or stand in any
+//    sector's grid and those its blending heights look at. The rest change no byte, since each of
+//    those tests is of one box and the grid, and are left out, so a building raised across the city
+//    costs no tile it does not reach.
+//  - The slices as `layers_of` reads them, so none named is the pedestrian layer named.
+//  - The ceiling, which moves no byte of a tile but decides whether there is one: a tile built
+//    under a higher ceiling is not read where the build would refuse it.
+// Left out: the stop and the sectors' callback, which move no byte. The terrain, the flora and the
+// grass are not here because the build does not read them; a box's height already stands from the
+// ground under it.
+gfx::WindFieldTileKey tile_key(const gfx::WindFieldBuildDesc& d) {
+  if (d.nx == 0 || d.nz == 0 || !(d.cell_m > 0.0)) return {};  // the build refuses it
+  const auto number = [](u64 h, f64 v) { return hash_combine(h, std::bit_cast<u64>(v)); };
+  constexpr std::string_view k_tag = "engine.wind_field.tile/field";
+  u64 h = hash_bytes(k_tag.data(), k_tag.size());
+  h = hash_combine(h, k_tile_version);
+  h = hash_combine(h, static_cast<u64>(d.corner_x_mm));
+  h = hash_combine(h, static_cast<u64>(d.corner_z_mm));
+  h = hash_combine(h, d.nx);
+  h = hash_combine(h, d.nz);
+  h = number(h, d.cell_m);
+  const std::span<const f64> layers = layers_of(d);
+  h = hash_combine(h, layers.size());
+  for (const f64 layer : layers)
+    h = number(h, layer);
+  h = number(h, d.ground_y);
+  h = number(h, d.z0_m);
+  h = hash_combine(h, d.max_sector_cells);
+  h = hash_combine(h, d.reach ? 1u : 0u);
+  h = hash_combine(h, d.multigrid ? 1u : 0u);
+  Vector<Box> boxes;
+  reference_boxes(d, boxes);
+  const std::span<const Box> all(boxes.data(), boxes.size());
+  Vector<u8> marks;
+  marks.resize(boxes.size(), static_cast<u8>(d.reach ? 0 : 1));
+  if (d.reach) {
+    for (u32 s = 0; s < k_sectors; ++s) {
+      SectorGrid g;
+      (void)reach_grid(d, all, layers.back(), s, g, nullptr,
+                       std::span<u8>(marks.data(), marks.size()));
+    }
+    for (u32 b = 0; b < boxes.size(); ++b)
+      if (blend_reaches(d, boxes[b])) marks[b] = u8{1};
+  }
+  u32 read = 0;
+  for (u32 b = 0; b < boxes.size(); ++b) {
+    if (marks[b] == 0) continue;
+    const Box& box = boxes[b];
+    for (const f64 v : {box.x, box.z, box.half_x, box.half_z, box.height, box.axis_x, box.axis_z})
+      h = number(h, v);
+    ++read;
+  }
+  h = hash_combine(h, read);
+  return gfx::WindFieldTileKey{h, k_tile_version};
 }
 
 // The largest sector grid's cells; 0 for a desc with no cells or no box (nothing is solved).
@@ -265,16 +345,10 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
   const u32 slices = static_cast<u32>(layers.size());
   out.cells.resize(cells * slices * k_sectors, gfx::WindCell{});
   out.blend_m.resize(cells, u8{0});
-  // The blending heights look only at the boxes whose reach meets the tile (a field over many tiles
-  // hands every tile the scene's every box; W271).
+  // The blending heights look only at the boxes whose reach meets the tile (`blend_reaches`).
   Vector<Box> near;
-  for (const Box& b : boxes) {
-    const f64 reach =
-        std::sqrt(b.half_x * b.half_x + b.half_z * b.half_z) + k_blend_reach * b.height;
-    if (rect_distance2(b.x, b.z, cx0, cz0, cx0 + d.cell_m * d.nx, cz0 + d.cell_m * d.nz) <=
-        reach * reach)
-      near.push_back(b);
-  }
+  for (const Box& b : boxes)
+    if (blend_reaches(d, b)) near.push_back(b);
   for (u32 k = 0; k < d.nz; ++k)
     for (u32 i = 0; i < d.nx; ++i) {
       const f64 x = cx0 + (static_cast<f64>(i) + 0.5) * d.cell_m;
@@ -367,8 +441,8 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
 }
 
 // The registrar: kept by the whole-archive link (CMakeLists.txt), as the scene generators' are.
-const bool k_registered =
-    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"field", &build_tile, &largest_sector_cells});
+const bool k_registered = gfx::add_wind_field_builder(
+    gfx::WindFieldBuilder{"field", &build_tile, &largest_sector_cells, &tile_key});
 
 }  // namespace
 

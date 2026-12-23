@@ -9,7 +9,8 @@
 # through engine_host_generators().
 
 engine_module(NAME wind_field LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR wind:field
-  DEPS base containers math gfx
+  # hash: the key a built tile is kept under (W216).
+  DEPS base containers hash math gfx
   SOURCES src/wind_field.cpp src/multigrid.cpp src/tile_builder.cpp)
 
 engine_module_tests(NAME wind_field

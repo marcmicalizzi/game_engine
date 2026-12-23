@@ -213,6 +213,14 @@ struct WindFieldBuildDesc {
   const void* sector_context = nullptr;
 };
 
+// **What a built tile is kept under** (W216; wind_field.md, "A built tile kept and read back"): the
+// hash of everything `WindFieldBuilder::build` reads for a desc and of nothing else, and the
+// builder's own version, which the hash holds too and a stored file repeats. A `key` of 0 is none.
+struct WindFieldTileKey {
+  u64 key = 0;
+  u32 version = 0;
+};
+
 // A field builder: a capability registers one under a name (wind_field's is "field"); the renderer
 // asks for it by name and refuses a scene whose field no builder in the executable can build.
 struct WindFieldBuilder {
@@ -222,6 +230,10 @@ struct WindFieldBuilder {
   // The cells of the largest sector grid `build` would solve for `desc`, computed without building
   // or allocating: what the load holds to `desc.max_sector_cells`.
   u64 (*sector_cells)(const WindFieldBuildDesc& desc) = nullptr;
+  // The key `build`'s tile for `desc` is kept under, computed without building. Two descs of one
+  // key build one tile's bytes, so whatever moves a byte moves the key. Null: its tiles are never
+  // kept, and each load builds them.
+  WindFieldTileKey (*tile_key)(const WindFieldBuildDesc& desc) = nullptr;
 };
 // Registers a builder; false (and nothing registered) for a null name or function, or a second
 // builder under a name. Called from a capability's static registrar, before main.
