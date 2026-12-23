@@ -110,6 +110,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/surface_transmit_tests.cpp
                     tests/scene_georeference_tests.cpp
                     tests/tile_layout_tests.cpp tests/node_layout_tests.cpp tests/alpha_mask_tests.cpp
+                    # R438: a ray meets a cluster its frame's cull did not list.
+                    tests/fade_word_tests.cpp
                     # R207: the micromaps' stored bake's key and bytes on the CPU; no device.
                     tests/micromap_cache_tests.cpp
                     tests/sun_arc_tests.cpp

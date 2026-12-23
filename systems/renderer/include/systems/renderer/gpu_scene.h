@@ -864,9 +864,9 @@ class GpuScene {
            gfx::k_vertex_draw_index_bytes;
   }
   // This view's pair-to-entry table (`pair_entries`), as the address the cull and the resolve take.
-  // The cross-fade's table of a view, or with `view_count` the cascades' (alpha_mask.slang).
+  // The cross-fade's table a view reads and writes, or with `view_count` the cascades'.
   u64 fade_address(u32 block) const noexcept {
-    return fade.address == 0 ? 0 : fade.address + u64{block} * pair_stride_ * 8u;
+    return fade_table_address(fade.address, pair_stride_, view_count_, ray_tracing_, block);
   }
   u32 fade_cascade_block() const noexcept { return view_count_; }
   u64 pair_entries_address(u32 view) const noexcept {

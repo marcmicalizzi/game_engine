@@ -5667,7 +5667,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       rt_micromaps_ = record_params.omm != 0;
       if (record_params.omm != 0 && frame_fade > 0.0f && scene.fade.address != 0) {
         record_params.omm_fade = scene.fade_address(0);
-        record_params.fade_stride = scene.pair_stride();
+        record_params.fade_stride = 0;  // the views share the first block (fade_table_address)
       }
     }
   }

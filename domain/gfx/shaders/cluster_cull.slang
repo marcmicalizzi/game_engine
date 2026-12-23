@@ -1100,8 +1100,11 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
   }
   // The cross-fade's table (alpha_mask.slang, `fade_keeps`): every pair this view draws or casts
   // with, its two splits and its instance's seed, read by the masked readers of this frame only.
-  // The seed is the instance's placement (`fade_seed`, scene.slang), never `instance_index`, which
-  // follows the order the instances arrived in (R170).
+  // A traced frame's views write one table, and two that keep a pair write it the same word, since
+  // everything the splits come from is the frame's (`renderer::fade_table_address`, R438): a term
+  // of a view's own here would let one view's ray read another view's answer. The seed is the
+  // instance's placement (`fade_seed`, scene.slang), never `instance_index`, which follows the
+  // order the instances arrived in (R170).
   // Under the accumulation the splits are turned with the phase (`fade_turn`): a pixel's threshold
   // then takes every 1/n of the ring over a cycle of n, so it is kept in its band's share of the
   // frames and the two levels blend; a pair outside every band keeps its "everything" as it is.

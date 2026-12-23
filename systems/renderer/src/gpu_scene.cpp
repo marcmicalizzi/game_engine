@@ -5867,10 +5867,10 @@ bool GpuScene::create_working_set(const ResolvedSettings& resolved, std::string*
                           shadow_args, error)) &&
       gfx::create_buffer(device, u64{pair_stride_} * view_count_ * sizeof(u32), k_address, false,
                          pair_entries, error) &&
-      // The cross-fade's tables (renderer.md, "The cross-fade"): a u32x2 per pair for every
-      // view and one the cascades share, only in a scene with coverage errors.
-      (!has_coverage_ || gfx::create_buffer(device, u64{pair_stride_} * (view_count_ + 1u) * 8u,
-                                            k_address, false, fade, error)) &&
+      // The cross-fade's tables (renderer.md, "The cross-fade"), in a scene with coverage errors.
+      (!has_coverage_ ||
+       gfx::create_buffer(device, u64{pair_stride_} * (view_count_ + 1u) * 8u,
+                          k_address | gfx::BufferUsage::TransferDst, false, fade, error)) &&
       gfx::create_buffer(device, u64{gfx::k_draw_args_bytes} * view_count_, k_args, false, sw_args,
                          error);
   for (u32 i = 0; i < 2; ++i) {
