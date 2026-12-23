@@ -125,7 +125,7 @@ down — a release after would reach freed memory — and `shutdown` asserts tha
 ## What a shape overlaps
 
 **`overlap_shape(shape, transform, hits, mask)` and `overlap_sphere(center, radius, hits, mask)`**
-(roadmap S23; written 2026-12-22, not compiled or run) list every rigid body the shape touches where
+(roadmap S23; built and run in `msvc-debug` 2026-12-23) list every rigid body the shape touches where
 it stands: each once, sorted by `BodyId`, with the child of its compound the shape is deepest in
 ([Which piece a cast hit](#which-piece-a-cast-hit)). They return true when there is any. The list is
 emptied first and keeps its storage, so a caller that asks every tick allocates once. The mask is the
@@ -146,7 +146,7 @@ shape, for [the reason `cast_sphere`'s is](#a-sphere-of-any-radius).
 
 ## Constraints
 
-Roadmap S23; written 2026-12-22, not compiled or run. Four kinds of joint between two rigid bodies,
+Roadmap S23; built and run in `msvc-debug` 2026-12-23. Four kinds of joint between two rigid bodies,
 or between one and the world: **fixed** (a weld), **distance** (a rod where the two lengths are
 equal, a rope where the smaller is zero), **hinge** and **slider**, the last two with limits and a
 motor. `World::create_constraint` takes any of the four descriptions of
@@ -193,8 +193,17 @@ yet](#what-is-not-wrapped-yet)).
 **How well a joint holds.** The step moves each body along a straight line and then pulls the joint
 together, twice taking back a fifth of what is left. A point `c` metres from the centre of a body
 turning at `w` leaves by `c (w dt)² / 2` a step, and what stays is 1.78 times that: 3.6 mm for a
-metre-long rod falling through the bottom of its swing at 60 Hz, and a quarter of that at 120 Hz or
-with two `sub_steps`. `tests/constraint_tests.cpp` holds each case to that arithmetic.
+metre-long rod falling through the bottom of its swing at 60 Hz (3.3 measured), and a quarter of
+that at 120 Hz or with two `sub_steps`. `tests/constraint_tests.cpp` holds each case to that
+arithmetic.
+
+**A hinge thrown at its limit comes off it again**, at a twentieth of its speed: a rod thrown at
+3 rad/s stopped within a step's turn of the limit and then drifted back at 0.145 rad/s, to 0.15 rad
+inside it 90 steps after the throw (`msvc-debug`, 2026-12-23). The backend starts each step from the
+last one's impulses, so the blow is not resolved in one step's iterations, and nothing pushes the
+rod back. The limit still holds: pressed onto it by a motor, the rod rests there. The limit and the
+held point pull against each other, so an error there shrinks to about 0.947 of itself a step and
+not to 0.64.
 
 **What it costs.** A world with no constraint steps exactly as it did: the backend's list is empty
 and no job is added. The table is `WorldOptions::max_constraints` long (1,024 by default) and
@@ -207,7 +216,7 @@ cost of a step is
 
 ## Sensors
 
-Roadmap S23; written 2026-12-22, not compiled or run. **A body with `BodyDesc::sensor` set reports
+Roadmap S23; built and run in `msvc-debug` 2026-12-23. **A body with `BodyDesc::sensor` set reports
 what it touches and pushes nothing**: the trigger a door, a checkpoint or a pressure plate is made
 of. Its events are the contact events every body has — `Begin` once, `Persist` a step, `End` once,
 in the same sorted buffer — with `ContactEvent::sensor` set, so a caller that plays impacts skips
@@ -372,7 +381,7 @@ measured on MSVC (2026-10-05) with a margin; a float32 build fails each by its w
 | A sphere dropped on it, 150 steps rolling down | 0.14 nm | 0.31 µm | 3.8 µm | 0.1 mm |
 | The hundred-box stack, 600 steps to sleep | 2.1 µm | 2.1 µm | 2.1 µm | 0.1 mm, rotations to 1e-4 of a unit dot, the same sleeping count |
 | The scripted walk, 2,400 steps at 240 Hz | 78 pm | 0.88 µm | 6.6 µm | 0.1 mm, the same 963 steps in the air |
-| A rod swinging 600 steps on a hinge to the world (written 2026-12-22, not run) | not measured | — | — | 0.1 mm, and its held end as close to the anchor as by the origin |
+| A rod swinging 600 steps on a hinge to the world (2026-12-23, `msvc-debug`) | 52 nm | — | — | 0.1 mm, and its held end as close to the anchor as by the origin |
 
 The stack's 2.1 µm is the same at every site and is the solver's float arithmetic meeting a
 different last bit somewhere in 600 steps of a hundred contacts, not a function of the distance;
@@ -1001,7 +1010,7 @@ before the backend sees them; 600 steps with 1 and with 8 workers are bit-identi
 adapter runs backend jobs on `jobs::JobSystem` workers; and a world with no job system produces
 the same answer as one with four.
 
-Constraints, sensors and overlaps add theirs (written 2026-12-22, not compiled or run). In
+Constraints, sensors and overlaps add theirs (run in `msvc-debug` 2026-12-23). In
 `tests/constraint_tests.cpp`: a pendulum keeps the period of its length to within twice what its
 swing and the step's integrator account for; a rod swinging on a hinge keeps its held end within the
 bound [Constraints](#constraints) derives, by the origin and 419 km out; limits hold at both ends; a
@@ -1072,8 +1081,8 @@ declared.
 is site × 100 + workers, the sites 1: 419 km, 2: 10,000 km, 3: 1e8 m — and
 `physics.character.step_far`, [Far from the origin](#far-from-the-origin); and
 `physics.step.hinged_pairs_1000`, a thousand pairs of boxes that touch nothing, its argument
-hinged × 100 + workers, so 1 beside 101 is what the joints cost; written 2026-12-22, not run); beside it,
-`bench/e19_bench.cpp` is [experiment E19](../experiments/e19-lattice-cage.md) — a lattice cage
+hinged × 100 + workers, so 1 beside 101 is what the joints cost; smoke-run only, no figure yet);
+beside it, `bench/e19_bench.cpp` is [experiment E19](../experiments/e19-lattice-cage.md) — a lattice cage
 around a rigid two-bone core pressed to 30% of its depth and released, and the same cage under a
 sustained load — which prints its own JSON lines so the whole experiment re-runs on another
 machine from one command. Both live in `engine_physics_bench`; a benchmark argument is one

@@ -241,7 +241,18 @@ TEST_CASE("physics: a hinge's limits hold at both ends") {
   // A limit is seen once it is passed, so the rod may pass it by one step's turn.
   const f32 overshoot = static_cast<f32>(static_cast<f64>(k_speed) * dt) + 1.0e-4f;
   // Turning about the anchor, the centre moves at w x r, r the rod's own half.
+  //
+  // **A motor presses the rod onto its limit.** Thrown free, the rod comes off it again at a
+  // twentieth of its speed: the backend starts a step from the last one's impulses, and the blow is
+  // not resolved in one step's iterations (physics.md, "How well a joint holds"). The motor's speed
+  // is the throw's, so it adds nothing before the limit, and it would carry the rod far past the
+  // limit in these steps if the limit let it. What is not shown is a free throw coming to rest.
   const auto turn = [&](f32 speed) {
+    MotorDesc press;
+    press.mode = MotorMode::Velocity;
+    press.target = speed;
+    press.max_force = 1.0f;
+    REQUIRE(world.set_motor(hinge, press) == Status::Ok);
     BodyTransform transform;
     REQUIRE(world.body_transform(rod, transform));
     const Vec3 arm = rotate(transform.rotation, -k_rod_end);
@@ -249,8 +260,10 @@ TEST_CASE("physics: a hinge's limits hold at both ends") {
     REQUIRE(world.set_body_velocities(rod, cross(spin, arm), spin));
     f32 lowest = angle_of(world, hinge);
     f32 highest = lowest;
-    // The widest sweep is 1.25 rad, 25 steps; the 65 that follow leave 0.64^65 of the overshoot.
-    for (u32 i = 0; i < 90; ++i) {
+    // The widest sweep is 1.25 rad, 25 steps. The limit and the held point pull against each other,
+    // so what is left of an error is about 0.947 of it a step and not 0.64: the 155 steps that
+    // follow leave 2e-4 of the overshoot.
+    for (u32 i = 0; i < 180; ++i) {
       REQUIRE(world.step() == Status::Ok);
       const f32 angle = angle_of(world, hinge);
       lowest = angle < lowest ? angle : lowest;
@@ -258,6 +271,8 @@ TEST_CASE("physics: a hinge's limits hold at both ends") {
     }
     CHECK(lowest >= desc.min_angle - overshoot);
     CHECK(highest <= desc.max_angle + overshoot);
+    MESSAGE("turned at " << speed << " rad/s: " << lowest << " to " << highest << ", at rest "
+                         << angle_of(world, hinge));
   };
 
   turn(k_speed);
