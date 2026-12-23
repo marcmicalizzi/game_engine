@@ -89,8 +89,13 @@ bool SceneDecals::reset(const SceneData& data, const GpuScene& scene, std::strin
   if (data.decals.empty()) return true;
   for (u32 i = 0; i < data.decals.size(); ++i) {
     const DecalDesc& decal = data.decals[i];
-    const u32 held =
-        decal.mesh < data.sources.size() ? data.sources[decal.mesh].data.materials.size() : 0u;
+    // The file's own, and not the default a cached container carries behind them, so that an index
+    // is refused or taken alike on a cache's hit and its miss (`SourceMesh::file_materials`).
+    u32 held = 0;
+    if (decal.mesh < data.sources.size()) {
+      const SourceMesh& source = data.sources[decal.mesh];
+      held = std::min<u32>(source.data.materials.size(), source.file_materials);
+    }
     const u32 base = scene.mesh_material_base(decal.mesh);
     if (decal.material >= held || base == gfx::k_no_texture) {
       if (error != nullptr) {
