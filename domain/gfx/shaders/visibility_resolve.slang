@@ -1647,7 +1647,16 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
       if (a.inside) {
         depth = a.depth;
         live_slope = a.slope;
-        live_dropped = water_live_dropped(grids[k], a.depth, a.slope);
+        // R274 (off): the flow's own ripples in the slope, and what they draw out of the lobe
+        // (water_live_detail.slang), as the ground's pixels beside it take them.
+        if (k_water_live_detail) {
+          const WaterLiveFlow flow = water_live_flow(grids[k], local.xz);
+          live_dropped = water_live_total(flow);
+          live_slope += water_live_detail(flow, grids[k].cell_m, local.xz, params->water_time_s,
+                                          footprint, live_dropped);
+        } else {
+          live_dropped = water_live_dropped(grids[k], a.depth, a.slope);
+        }
         live_read = true;
       }
       break;
@@ -2099,10 +2108,24 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
         relief = max(relief, table[rec.first_layer + l].specular.x);
     }
 #endif
+    const bool shaded = footprint < 0.0;
     for (uint k = 0; on_ground && k < params->water_live_count; ++k) {
       const WaterLiveRecord r = grids[k];
       const float3 local = position - instance_from_eye(bodies[r.instance], params->eye);
+      const float laid = g.sheet;
       g = water_live_wetness(r, local, g, relief);
+      // **The flow's own ripples on the ground's sheet** (R274, off; water_live_detail.slang): the
+      // body's pixels' beside it, at the footprint they take, so the two stay one surface. A shaded
+      // pixel's alone (`tri` is its triangle): a traced hit draws no sheet and the path tracer has
+      // no footprint, and both keep the whole variance in the lobe.
+      if (k_water_live_detail && shaded && g.sheet > laid) {
+        float3 dp_dx;
+        float3 dp_dy;
+        screen_position_gradients_at(tri, at, dp_dx, dp_dy);
+        footprint = max(length(dp_dx), length(dp_dy));  // what a swash below would find
+        g.sheet_slope += water_live_detail(g_live_flow, r.cell_m, local.xz, params->water_time_s,
+                                           footprint, g.sheet_dropped);
+      }
     }
   }
   if (params->water_shore_count == 0 || stop_skips(k_stop_water)) return g;

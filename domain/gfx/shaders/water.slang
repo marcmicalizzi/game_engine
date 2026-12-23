@@ -1980,6 +1980,65 @@ float water_live_dropped(WaterLiveRecord g, float depth, float2 slope) {
   return sigma * sigma;
 }
 
+// **The flow's own surface, drawn** (R274, 2026-12-22, `renderer.water.live_detail`, off; water.md,
+// "The flow's own surface"): with it the lobe's variance is the law's at the **state's** speed and
+// not Manning's, and water_live_detail.slang draws a part of it as ripples and takes that part out
+// of the lobe. False unless a pipeline sets it, so off is the lobe above and no load of a momentum.
+[vk::constant_id(274)] const bool k_water_live_detail = false;  // gfx::k_spec_water_live_detail
+// The state's flow at a point: the depth's mean velocity along the body's x and z, m/s, and the
+// wet corners' mean depth, metres; all 0 where there is none.
+struct WaterLiveFlow {
+  float2 velocity;
+  float depth;
+};
+// The flow the last `water_live_wetness` that laid a sheet read, for the caller that draws its
+// ripples: read there once, twelve loads. Written with `k_water_live_detail` alone.
+static WaterLiveFlow g_live_flow;
+// **The velocity is the momenta's mean over the depths' mean**, sum(w hu) / sum(w h) over the four
+// cells' centres round `p`, w the bilinear weight and 0 at a dry cell. That is a mean of the wet
+// corners' own velocities by w h, so it is never faster than the fastest of them, a corner nearly
+// dry (whose hu / h is a small number over a smaller one) hardly counts, and no depth is divided by
+// that is not the sum of the wet ones; 0 where no corner is wet. One field across the lines through
+// the centres, as the slope is. A grid that names no Manning's n is no live area's: nothing says
+// its state has the momenta's planes, and none is read (gfx::WaterLiveGrid::state).
+WaterLiveFlow water_live_flow(WaterLiveRecord g, float2 p) {
+  WaterLiveFlow o;
+  o.velocity = float2(0.0, 0.0);
+  o.depth = 0.0;
+  if (!(g.manning_n > 0.0)) return o;
+  const float2 f = (p - float2(g.origin_x, g.origin_z)) / g.cell_m;
+  if (!(all(f >= float2(0.0, 0.0)) && all(f <= float2(float(g.nx), float(g.ny))))) return o;
+  const float2 c = clamp(f - 0.5, float2(0.0, 0.0), float2(float(g.nx - 1u), float(g.ny - 1u)));
+  const uint2 i0 = min(uint2(c), uint2(g.nx - 2u, g.ny - 2u));
+  const float2 t = c - float2(i0);
+  const uint k = i0.y * g.nx + i0.x;
+  const uint plane = g.nx * g.ny;
+  float* s = (float*)g.state;
+  const float4 h = float4(s[k], s[k + 1u], s[k + g.nx], s[k + g.nx + 1u]);
+  const float4 bw =
+      float4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+  const float4 w = bw * float4(h.x > g.dry_depth_m ? 1.0 : 0.0, h.y > g.dry_depth_m ? 1.0 : 0.0,
+                               h.z > g.dry_depth_m ? 1.0 : 0.0, h.w > g.dry_depth_m ? 1.0 : 0.0);
+  const float water = dot(w, h);
+  if (!(water > 0.0)) return o;
+  const uint u = k + plane;       // hu: along the body's x
+  const uint v = k + 2u * plane;  // hv: along the body's z
+  const float4 hu = float4(s[u], s[u + 1u], s[u + g.nx], s[u + g.nx + 1u]);
+  const float4 hv = float4(s[v], s[v + 1u], s[v + g.nx], s[v + g.nx + 1u]);
+  o.velocity = float2(dot(w, hu), dot(w, hv)) / water;
+  o.depth = water / (w.x + w.y + w.z + w.w);
+  return o;
+}
+// **The one budget of slope variance** (R274): the law in force, R273's or W365's, at the state's
+// own speed and depth; exactly 0 at no speed. What the ripples draw of it comes out of the lobe.
+float water_live_total(WaterLiveFlow f) {
+  if (!(f.depth > 0.0)) return 0.0;
+  const float speed = length(f.velocity);
+  const float rms = k_water_live_flume ? water_live_flume_rms(speed, f.depth)
+                                       : water_live_slope_rms(speed / sqrt(9.81 * f.depth));
+  return rms * rms;
+}
+
 // The state at a point `p` of the body's frame: **the water's surface from wet cells only** (R273,
 // 2026-12-10; docs/experiments/live-water-track-regime.md, §4 and §5 step 1). The four cells'
 // centres round `p` (the body's mesh stands a vertex on each) carry their levels, bed plus depth; a
@@ -2182,7 +2241,15 @@ WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g,
     g.body = r.material;
     g.sheet_slope = a.slope;
     g.sheet_smooth = 1.0;
-    g.sheet_dropped = water_live_dropped(r, a.depth, a.slope);
+    // R274: the whole budget at the state's speed, so a reader that draws no ripple (one with no
+    // pixel's footprint: a traced hit, the path tracer) keeps all of it in the lobe; the resolve
+    // takes what it draws out of it (`water_live_detail`).
+    if (k_water_live_detail) {
+      g_live_flow = water_live_flow(r, p.xz);
+      g.sheet_dropped = water_live_total(g_live_flow);
+    } else {
+      g.sheet_dropped = water_live_dropped(r, a.depth, a.slope);
+    }
   }
   return g;
 }
@@ -3241,5 +3308,7 @@ float water_plunge_foam(uint64_t materials, uint index, uint flags, float2 p, fl
   }
   return foam;
 }
+
+#include "water_live_detail.slang"  // R274: a live body's ripples, over the noise and flow above
 
 #endif  // ENGINE_WATER_SLANG

@@ -174,6 +174,14 @@ inline constexpr u32 k_water_reflect_workgroup = 8u;
 // What a plane's first float holds where the pixel's ray was not asked or met nothing: the resolve
 // keeps its own sky there. Mirrored by water_reflect.slang.
 inline constexpr f32 k_water_reflect_none = -1.0f;
+// **A live body's flow, drawn** (roadmap R274; water.md, "The flow's own surface";
+// `renderer.water.live_detail`, off). The specialization constant water.slang's
+// `k_water_live_detail` is: 1 where the switch is on, and then the resolve reads the momenta of the
+// body's state (`WaterLiveGrid::state`'s second and third planes), draws ripples by them and takes
+// what it draws out of the lobe. Unset, it is false, so a pipeline made without it is the one made
+// before R274; set only with the switch on, on the water modules' pipelines of a scene with a live
+// body, so with it on every grid that names a Manning's n must have those planes.
+inline constexpr u32 k_spec_water_live_detail = 274u;
 // **A live body's lobe by a flume's runs** (roadmap W365; water.md, "The lobe by a flume's runs";
 // `renderer.water.live_flume_slope`, off). The specialization constant water.slang's
 // `k_water_live_flume` is: 1 where the switch is on, and then the rms slope a flow gives its lobe
