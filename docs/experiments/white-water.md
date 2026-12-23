@@ -26,7 +26,8 @@ foam line) is kept whole as the **low tier** ("The quality setting", below).
 | Vlachos (2010), Portal 2's flow maps; Gonzalez-Ochoa (2016), "Rendering rapids in Uncharted 4" (SIGGRAPH course) | games draw a river's foam as textures carried by a flow map, two phases cross-faded, and the white's place from a painted or simulated mask | the engine's own flow map is Vlachos's ([flowing-water](flowing-water.md)); the Uncharted talk from a summary |
 
 **Not reached**: Koepke's and Callaghan's full texts; the decay time of stage B whitecaps as a
-number from a paper (recalled as about 3.5 s, labelled so below); Andreas's spume threshold (recalled
+number from a paper (recalled as about 3.5 s, labelled so below; since 2026-12-22 from an abstract,
+"Whitecaps and streaks, as built", which lists that row's own reading); Andreas's spume threshold (recalled
 as about 9 m/s of wind at 10 m). A row that pins one of these numbers reads its source first.
 
 ## What white water is
@@ -220,8 +221,8 @@ first thing a budget cuts and are not in this leg; noted under the rows left.
   and period still come from `water_swash_numbers` at the load, which reads the scene's wind and
   swell train (W136); a body's surface is rewritten from `sea_state` as the sea moves by
   `water_wind_frame` (`scene_wind.cpp`), so `water_white_sea_of` already follows the wind's sea.
-  The whitecaps', streaks' and spindrift's read of `sea_state`'s `wind_m_s` is not built: a later
-  row's.
+  The whitecaps and streaks read the wind each table is drawn for (2026-12-22, off; "Whitecaps and
+  streaks, as built", below, whose numbers replace this section's); spindrift's read is not built.
 
 ### Cost, against the frame
 
@@ -336,7 +337,8 @@ the reels' shapes:
   front with lace and spots behind, never a sheet, at 1.1 m and at the gale's height; but the foam
   is flat-lit grey (no relief, no translucency to the water under it, as the streams' now have), the
   crest's band is a straight line along the crest where a photograph's breaks along it in sections,
-  and a 20 m/s sea has no whitecaps or streaks offshore (the wind row's).
+  and a 20 m/s sea has no whitecaps or streaks offshore (drafted since, off: "Whitecaps and streaks,
+  as built", below).
 ### The white field: the depth map's two spare channels
 
 The design's field "beside the depth map" needs no new image: the depth map is uploaded as RGBA8
@@ -402,23 +404,118 @@ depth, to the raft's 0.6 H; three octaves a factor of two apart, the finer at 0.
 the sheet's foams cross-faded over 1.5 m of slope either side of the line — all the engine's
 choices, from the reels' shapes, none from a measured foam cover or cell size. Built in
 [water.md](../subsystems/water.md#the-foams-pattern).
-### Whitecaps, streaks and spindrift: what the stacked leg fills in
 
-They read the wind, which is the wind row's (`b67-W136`): nothing of them is built here. On the
-stack:
+### Whitecaps and streaks, as built
 
-1. **The one read of the sea** is `water_white_sea` (water.slang): it gains `wind_m_s` (and the
-   wind's direction) from the body's record the wind row writes (`GpuScene::water_wind_frame`), and
-   its height and period come from `sea_state(...)` through `water_swash_numbers`, which on the
-   stack becomes a read of `sea_state` for the body. No other function of the white reads a wind
-   or a height.
-2. **`water_whitecap_cover(wind_m_s)`**: Monahan and O'Muircheartaigh's 3.84 × 10⁻⁶ U^3.41,
-   capped at the data's end (written beside `water_white_sea`, unused until the stack).
-3. **`water_whitecaps(surface, p, t, sea, footprint)`** (to write): stage A on the crests the
-   spectrum makes steepest, the threshold on the surface's Jacobian set so the area above it is the
-   cover; stage B the lace of `water_foam_lace` carried with the water and decaying by
-   `water_foam_decay`; called beside `water_bore_foam` for an open body's pixels offshore of the
-   break.
-4. **`water_wind_streaks`** (to write): stage B drawn out along the wind's direction over 10 m/s,
-   dense bands by 20 m/s (Beaufort 7 and 8).
-5. **Spindrift** is spray, particles: a row of its own, measured on its own.
+Roadmap W133, built 2026-12-23 and not yet drawn on a card or looked at; what the engine does is
+[water's](../subsystems/water.md#whitecaps-and-wind-streaks), and this is why its numbers are what
+they are. Behind `renderer.water.whitecaps`, off.
+
+**How far the sources were read** (2026-12-22). None of the classic papers was reached in its own
+text; each number below says where it was read: *(as X)*, quoted by a paper X read in full, or
+*(abstract)*. Such a number is marked `SOURCE-OWED` in `gfx/water_whitecaps.h`.
+
+**The cover** is the law of Callaghan, de Leeuw, Cohen and O'Dowd (2008, *Geophys. Res. Lett.* 35,
+doi:10.1029/2008GL036165; as Albert et al. 2016, *Atmos. Chem. Phys.* 16, 13725), from photographs of
+the north-east Atlantic: in percent, 3.18 × 10⁻³ (U₁₀ − 3.70)³ for 3.70 to 11.25 m/s and
+4.82 × 10⁻⁴ (U₁₀ + 1.98)³ for 9.25 to 23.09. The engine takes the lesser of the two, which passes
+from the first to the second where they cross, at 10.19 m/s, and holds the cover past 23.09.
+
+| U₁₀, m/s | this law | 3.84 × 10⁻⁶ U₁₀^3.41 | Salisbury et al. 2013, 37 GHz | Albert et al. 2016, 37 GHz |
+|---:|---:|---:|---:|---:|
+| 5 | 0.007 % | 0.09 % | 0.51 % | 0.50 % |
+| 7 | 0.11 % | 0.29 % | 0.88 % | 0.83 % |
+| 12 | 1.3 % | 1.8 % | 2.1 % | 2.1 % |
+| 15 | 2.4 % | 3.9 % | 2.9 % | 3.0 % |
+| 20 | 5.1 % | 10.5 % | 4.7 % | 5.1 % |
+
+Monahan and O'Muircheartaigh's power law, which the design above names, was the first draft's. Its
+data are mostly at and under 12 m/s and end at 17, in water of 17 to 31 °C (as Albert et al.), so its
+10.5 % at 20 m/s is an extension of the fit and twice what photographs and radiometers each find
+there. Under 7 m/s the radiometers' figures are the high ones: they count old foam a photograph does
+not show. Studies differ by up to ten times at one wind (Albert et al.), and over 9.25 m/s the cover
+is higher under a falling wind than a rising one (Callaghan et al., abstract), which is not drawn.
+**The first whitecaps** come with the law, at its 3.70 m/s: others have about 3 (Albert et al.), 4.5
+(Bell et al. 2017, *Atmos. Chem. Phys.* 17, 9019) and force 3's scattered ones, 3.6 to 5.1.
+
+**Why a law of the wind and not the state** ([ADR-0080](../adr/0080-water-carries-a-state.md),
+decision 6, has a live body's foam made by the energy its flow loses). The open sea has no
+state: no grid of the engine's holds a sea. In a sea that has stopped growing, what breaking takes
+out is what the wind puts in ([foam as a consequence](water-state-grounding.md#5-foam-as-a-consequence)), so cover by
+wind is that same balance in the mean, and the two never draw one pixel.
+
+**Where the white stands.** The table is a sum of Gerstner waves, `x + Σ q sin θ`; its Jacobian is
+1 − Σ s·c to first order, s a wave's steepness and c its carrier, the sum `WaterSum::lift` already
+made. The share of the sea above a value of that sum comes from its moments. Each carrier has
+variance ½ under its envelope and fourth cumulant −0.124 (the lattice noise's moments worked through
+its smoothstep, the envelope's two parts sharing one set of weights: taken as independent they give
+−0.146), so for steepnesses s the sum has σ² = ½Σs² and excess kurtosis −0.497 Σs⁴ / (Σs²)²,
+and Cornish and Fisher's first correction gives the threshold for an area a:
+σ (z + (z³ − 3z) κ/24), z the normal's upper a-quantile. The count that holds it is
+`whitecap_tests.cpp`'s. The sum is taken at a grain of a sixteenth of the peak's length, which drops the
+waves under an eighth of it: a breaking crest is metres across.
+
+**Two stages.** A tenth of the cover is the crest folding now (stage A) and the rest the foam left
+behind (stage B). The law gives their sum; the share is an active cover of 2.92 × 10⁻⁷ U₁₀^3.204
+(Monahan, Wilson and Woolf 1988 or Monahan and O'Muircheartaigh 1986, as Dulov, Skiba and Kubryakov
+2023, *Remote Sens.* 15, 2222, who name the two together) over it, 13 % at 7 m/s, 6 at 12 and 8 at
+20. Left foam lives 8 s, in under its crest over the first second and out over the last quarter, its
+lace thinning by e in 7 s, which makes its white fall by e in about 3.4 s: inside the 1.4 to 4.8 s of Callaghan, Deane, Stokes and Ward (2012, *J. Geophys. Res.* 117,
+C09015, abstract; single events 0.2 to 10.4 s). A fifth to a quarter of a whitecap's 5.3 s is its
+growth (Callaghan 2013, abstract), the second's birth here.
+
+**How white.** The laws count the water that looks white, old foam with new, so the patches cover the
+law's share and are as white as their age leaves them: 0.29 of fresh foam in the mean over a life, and
+with the crests 0.36, which times fresh foam's 55 % is a reflectance of 20 % over the cover. Koepke's
+22 % (1984, *Appl. Opt.* 23, 1816, abstract; about 11 either way, Frouin and Iacobellis) is the same
+quantity and small for the same reason. Nothing was fitted to it: it is the check. Dierssen (2019,
+*Front. Earth Sci.* 7, 14) gives thick active foam about 50 % and thin about 18. The other reading,
+fresh foam's white over the whole cover, is `renderer.water.whitecaps_fresh`, off: 2.7 times as white
+from afar, kept so that the two can be looked at side by side.
+
+**The earlier times.** No history is kept, so left foam is the fold as it stood `age` seconds ago,
+at the place the drift brought it from. Two lattices of 24 m cells, the second's over the first's
+corners, each cell with a phase of its own in the 8 s: a single lag would move every patch at the
+waves' own speed, and a single phase would have the sea blink. What this gives up: a cell shows what
+broke at its own moment, so a crest seen breaking between moments leaves nothing behind it.
+
+**The drift** is 3 % of the wind, what slicks of oil do (Stolzenbach et al. 1977 and Rasmussen 1985, as
+Wagner et al. 2022, arXiv:2201.12688); foam's own was not found. At 20 m/s a patch goes under 5 m.
+
+**The streaks** come in from 13 m/s and are whole at 22. The Beaufort scale has foam *begin* to blow in
+streaks at force 7, 14.4 to 17.0 m/s, and lie in dense ones at force 9, 21.1 to 24.2 (the Hong Kong
+Observatory's table); 13 is the first streaks' wind in Wang et al. (2018, *Sensors* 18, 3306), from
+another paper. They lie **two thirds of the sea's dominant wavelength apart**, the spacing Smith (1992,
+*J. Geophys. Res.* 97, abstract) saw rows form at, 16 m under a 13 m/s wind: over 60 km that is 32 m at
+12 m/s and 46 at 20, inside what others report (20 m at 14 m/s, Weller et al. 1985, as Stewart's
+textbook; two to three times the depth of the mixed water or the bed, Thorpe 2004, as Kempema and
+Dethleff 2006; three to six in a shallow sea, Gargett and Wells 2007, abstract). The length is taken to
+the nearest power of √2, because a pattern scaled by a growing sea's wavelength would sweep over the
+water as the sea grew. The spacing does not read the depth: an open body's water runs on past its map
+to a bottom nobody named, and one number serves the whole of it.
+
+They move the left foam by a half either way of its mean and leave the mean. A half is the engine's
+choice until a picture is judged, and lower than the eye may expect for this reason: the cells that
+gather foam into rows move water at a tenth of a metre a second or so (Weller et al.), so foam that
+lives a few seconds is not carried far towards a row 30 m off, and what lies in real rows is mostly older
+foam than this. A patch is three times as long at the end of its life; no source was found for that. Not
+drawn: the rows' 10 to 20° to the right of the wind in the northern hemisphere (Gargett and Wells), and
+the quarter of an hour they take to form after a wind rises (Smith).
+
+**Not chosen**: `gfx::sea_breaking_probability` (`wind.h`, W136), the share of dominant waves that
+break by the sea's own steepness. It follows a growing sea where the law follows the wind alone, but
+it counts waves and not area, and the way from one to the other is a paper not read.
+
+**A lake** shows none yet, and a large one should show some: photographs of Superior, Huron and Erie
+have far less cover than the ocean at the same wind, beginning abruptly between 7 and 8 m/s (Monahan
+1969, *J. Atmos. Sci.* 26, 1026, abstract). What a lake would take: the cover by Zhao and Toba's number
+u*² / (ν ω_p), nothing under 1,000 of it and 3.88 × 10⁻⁵ R^1.09 percent over (2001, *J. Oceanogr.* 57,
+603, as Wang et al. 2018), which the fetch enters by the peak ω_p, times 0.65 for fresh water, whose foam
+decays that much sooner (Harb and Foroutan 2022, *Atmos. Chem. Phys.* 22, 11759, in a tank). By that
+12 m/s over 5 km of fresh water is 0.3 %. Whether total foam rises or falls with fetch at one wind is
+not settled between studies (Dulov et al.), and no source gives cover by depth outside the surf.
+
+**Sources to read in full before a default turns on**: Callaghan et al. 2008 and 2012, Zhao and Toba
+2001, Smith 1992, Leibovich 1983 and Thorpe 2004 (*Annu. Rev. Fluid Mech.* 15 and 36), Koepke 1984.
+
+**Spindrift** is spray, particles: a row of its own, measured on its own, and not built.

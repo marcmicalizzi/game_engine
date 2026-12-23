@@ -49,6 +49,8 @@ engine_module(NAME renderer LAYER systems
           src/water_eye.cpp
           # R244: the meshes' vertex colours, collected at the load and uploaded behind the streams.
           src/vertex_colors.cpp
+          # W133: whitecaps and wind streaks on open water: the switch and the pipelines' constant.
+          src/water_caps.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           # W365: a live body's lobe by a flume's runs, its switch and its constant.
           src/water_live_slope.cpp

@@ -5359,6 +5359,8 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 
 **The resolve family's specialization constants** (`gfx::k_max_specialization` is 32, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most nineteen ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, the six water switches below that are off by default (274, 330, 365, 370, 373, 380), the sward's two (245, 305), and the scene's vertex colours (244) and tints (261). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, then the other seven one at a time (`wet_reach_tests.cpp`).
 
+W133 adds `gfx::k_spec_water_whitecaps` (133, read in `water_whitecaps.slang`), set where 370 is, on the fold's every class, if an open body has a record (`renderer.water.whitecaps`, off; [water](water.md#whitecaps-and-wind-streaks)).
+
 | id | constant | read in | set where |
 |---:|---|---|---|
 | 71 | `gfx::k_spec_scene_reflect` | `surface_reflect.slang` | a smooth material (R71) |

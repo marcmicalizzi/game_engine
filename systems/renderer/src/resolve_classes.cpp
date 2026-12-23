@@ -10,6 +10,7 @@
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
@@ -261,6 +262,10 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
+          // W133: on every class, where an open body carries whitecaps: past the sea's mesh its
+          // plane is drawn by the sky's class, and has to show the white the mesh does.
+          water_whitecaps_specialize(folded.specialization,
+                                     water && water_whitecaps_held(scene_->data()));
           // W370: on every class of a scene with water, the sky's and the ground's included.
           water_underwater_specialize(folded.specialization, water);
           sward_shade_specialize(folded.specialization);     // G245: on every class

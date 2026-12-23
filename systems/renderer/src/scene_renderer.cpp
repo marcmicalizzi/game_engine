@@ -26,6 +26,7 @@
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
 
@@ -2137,7 +2138,8 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .wet_reach = scene_->water_reach().width != 0u,      // R330
                     .water_reflect_pass = water_reflect_pass_,           // R380
                     .vertex_color = scene_->data().vertex_colors.any(),  // R244
-                    .tint = scene_->data().tinted};                      // R261
+                    .tint = scene_->data().tinted,                       // R261
+                    .whitecaps = water_whitecaps_held(scene_->data())};  // W133
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -2657,6 +2659,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.water_reflect_pass = water_reflect_pass_;
   facts.vertex_color = scene_->data().vertex_colors.any();
   facts.tint = scene_->data().tinted;
+  facts.whitecaps = water_whitecaps_held(scene_->data());
   return facts;
 }
 

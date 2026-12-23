@@ -16,6 +16,7 @@
 #include <domain/gfx/sward_shade.h>
 #include <domain/gfx/vertex_color.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wet_ground.h>
 #include <domain/gfx/wet_reach.h>
 #include <foundation/tunables/tunables.h>
@@ -430,7 +431,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; nineteen in all, and there is room.
+  // being set, or that takes another's place, is named; twenty in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
@@ -474,13 +475,15 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_water_live_flume);
   REQUIRE(tunables::apply_overrides("renderer.water.live_detail=true"));
   adds(gfx::k_spec_water_live_detail);
-  // What the renderer or the scene says: R380's pass, R244's colours, R261's tints.
+  // What the renderer or the scene says: R380's pass, R244's colours, R261's tints, W133's caps.
   full.water_reflect_pass = true;
   adds(gfx::k_spec_water_reflect_pass);
   full.vertex_color = true;
   adds(gfx::k_spec_scene_vertex_color);
   full.tint = true;
   adds(gfx::k_spec_scene_tint);
-  CHECK(fullest.count == 19u);
+  full.whitecaps = true;  // W133: an open body of the scene carries whitecaps
+  adds(gfx::k_spec_water_whitecaps);
+  CHECK(fullest.count == 20u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

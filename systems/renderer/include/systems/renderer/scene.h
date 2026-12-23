@@ -285,6 +285,13 @@ struct SceneWater {
   // `ripples`; `gust_intensity` is the scene's turbulence intensity (`gfx::wind_turbulence`).
   bool gusts = false;
   f32 gust_intensity = 0.0f;
+  // **Whitecaps and wind streaks** (W133; water.md, "Whitecaps and wind streaks"): the
+  // `renderer.water.whitecaps` tunable's value when the scene was read. An open body with a table
+  // then carries its whitecaps behind it (`water_whitecaps_on`); false, the default, nothing does.
+  // `whitecaps_fresh` is `renderer.water.whitecaps_fresh`'s, read with it: all the cover as white as
+  // fresh foam, in place of foam that thins as it ages (gfx::water_whitecaps_of).
+  bool whitecaps = false;
+  bool whitecaps_fresh = false;
   // **The scene's wind** (gfx.md, "The water reads the wind"; W136): the body follows the scene's
   // wind
   // (`Sky.wind`; the body's `wind_follow`): its wind and direction are the scene's. A varying one's
@@ -362,8 +369,9 @@ void water_surface_of(const SceneWater& water, const WaterSwashNumbers& n, gfx::
 // where the table was drawn with the ripples (`SceneWater::ripples`), and with the gusts beside
 // them (`SceneWater::gusts`, stage 2) the gust bit and the gust word in the chop's slot
 // (`gfx::set_water_gusts`) — the resolve's half of the switches, written here so a case reads it
-// with no device (the GPU scene's one caller). False, with nothing written, for a body that draws
-// its four sines.
+// with no device (the GPU scene's one caller). With `SceneWater::whitecaps`, an open body's record
+// for its load's wind goes in after the waves (W133; gfx/water_whitecaps.h). False, with nothing
+// written, for a body that draws its four sines.
 bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& material,
                              gfx::ResolveMaterial (&entries)[gfx::k_water_wave_entries]);
 
