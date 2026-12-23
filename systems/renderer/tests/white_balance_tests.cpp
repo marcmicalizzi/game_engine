@@ -403,9 +403,9 @@ TEST_CASE("white balance: the run's white wins over the scene's, and the scene's
   named.sky->white = scene::SkyWhite::D55;
   named.sky->white_degree = 0.5f;
   const ScopedTunable degree("renderer.display.white_degree", "0.25");
-  for (const SceneData* data : {static_cast<const SceneData*>(nullptr),
-                                static_cast<const SceneData*>(&bare),
-                                static_cast<const SceneData*>(&none)}) {
+  for (const SceneData* data :
+       {static_cast<const SceneData*>(nullptr), static_cast<const SceneData*>(&bare),
+        static_cast<const SceneData*>(&none)}) {
     const ResolvedSettings r = resolve(data);
     CHECK(r.white == gfx::DisplayWhite::Off);
     CHECK_FALSE(r.white_by_scene);

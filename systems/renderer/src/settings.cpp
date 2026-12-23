@@ -1228,17 +1228,14 @@ namespace {
 // scene's; otherwise none. The degree always comes from whoever named the white, so a run's white
 // is never drawn at a scene's degree nor the other way round.
 void resolve_white(RasterMode raster, const SceneData* data, ResolvedSettings& out) {
-  static_assert(static_cast<u8>(scene::SkyWhite::None) == static_cast<u8>(gfx::DisplayWhite::Off) &&
-                    static_cast<u8>(scene::SkyWhite::Sky) ==
-                        static_cast<u8>(gfx::DisplayWhite::Sky) &&
-                    static_cast<u8>(scene::SkyWhite::D50) ==
-                        static_cast<u8>(gfx::DisplayWhite::D50) &&
-                    static_cast<u8>(scene::SkyWhite::D55) ==
-                        static_cast<u8>(gfx::DisplayWhite::D55) &&
-                    static_cast<u8>(scene::SkyWhite::D65) ==
-                        static_cast<u8>(gfx::DisplayWhite::D65) &&
-                    static_cast<u8>(scene::SkyWhite::A) == static_cast<u8>(gfx::DisplayWhite::A),
-                "a scene's white is gfx::DisplayWhite's, by number");
+  static_assert(
+      static_cast<u8>(scene::SkyWhite::None) == static_cast<u8>(gfx::DisplayWhite::Off) &&
+          static_cast<u8>(scene::SkyWhite::Sky) == static_cast<u8>(gfx::DisplayWhite::Sky) &&
+          static_cast<u8>(scene::SkyWhite::D50) == static_cast<u8>(gfx::DisplayWhite::D50) &&
+          static_cast<u8>(scene::SkyWhite::D55) == static_cast<u8>(gfx::DisplayWhite::D55) &&
+          static_cast<u8>(scene::SkyWhite::D65) == static_cast<u8>(gfx::DisplayWhite::D65) &&
+          static_cast<u8>(scene::SkyWhite::A) == static_cast<u8>(gfx::DisplayWhite::A),
+      "a scene's white is gfx::DisplayWhite's, by number");
   out.white_degree = static_cast<f32>(display_white_degree.get());
   if (raster == RasterMode::Direct) return;  // no frame passes to carry it
   if (const RunWhite run = display_white.get(); run != RunWhite::Scene) {

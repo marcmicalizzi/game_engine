@@ -35,8 +35,8 @@ bool WhiteBalancePass::create(const gfx::Device& device, GpuScene& scene,
   for (u32 i = 0; i < frames_in_flight; ++i) {
     const gfx::BufferUsage usage =
         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
-    if ((sky_pipeline_ && !gfx::create_buffer(device, sizeof(WhiteBalanceParams), usage, true,
-                                              params_[i], error)) ||
+    if ((sky_pipeline_ &&
+         !gfx::create_buffer(device, sizeof(WhiteBalanceParams), usage, true, params_[i], error)) ||
         !gfx::create_buffer(device, sizeof(WhiteBalanceBlock), usage, true, blocks_[i], error)) {
       return false;
     }

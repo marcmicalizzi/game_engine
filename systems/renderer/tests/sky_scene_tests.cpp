@@ -338,8 +338,8 @@ TEST_CASE("sky scene: a scene's white is read, and a degree out of its range ref
   CHECK(desc.sky->white_degree == 0.5f);
   for (const char* degree : {"1.5", "-0.25"}) {
     const std::string bad = tmp.file("bad.json");
-    REQUIRE(write_text(bad, scene_with(std::string(R"(,"sky":{"white":"A","white_degree":)") +
-                                       degree + "}")));
+    REQUIRE(write_text(
+        bad, scene_with(std::string(R"(,"sky":{"white":"A","white_degree":)") + degree + "}")));
     CHECK_FALSE(read_scene_file(bad, desc, error));
     CHECK(error.find("sky.white_degree must be within [0, 1]") != std::string::npos);
   }
