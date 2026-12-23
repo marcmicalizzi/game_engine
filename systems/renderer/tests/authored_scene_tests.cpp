@@ -661,7 +661,7 @@ TEST_CASE("scene file: a box's rotation too short to be a turn is refused by nam
        "rotation"},
   };
   for (const auto& r : refused) {
-    CAPTURE(r.name);
+    CAPTURE(std::string(r.name));
     SceneDesc out;
     error.clear();
     CHECK_FALSE(read_scene_file(write(r.name, r.instances, r.props), out, error));

@@ -457,8 +457,11 @@ instance of its own: 439 for 408 buildings). `PropCollision` version 2 adds, all
   is refused whole, its instance named. **One body has no cap of its own** (weighed 2026-12-23,
   W270): a cap would be a most boxes one instance may carry, under the table's, past which the read
   is refused. An instance alone in its scene may carry all 65,535 today, one shape of 786,420
-  triangles, which at the 600 k triangles a second the proxies build at (a figure for meshes, not
-  measured for boxes) is about 1.3 s of one thread at the tile's first activation. It is not capped
+  triangles. By the rate a large mesh's proxy built at (460 to 600 k triangles a second, measured
+  2026-11-26 with other processes on 91 to 99 % of the machine, "Mend 1" of
+  [A scene of authored meshes](#a-scene-of-authored-meshes)) that is 1.3 to 1.7 s of one thread at
+  the tile's first activation: an upper bound (a busy machine, and a cut of the mesh, which a box
+  has none of), not a measurement of boxes, whose own figure is owed. It is not capped
   because the triangles, and the wind field's obstacles, are the boxes' whoever carries them: a cap
   would send an author back to spreading one building over hidden anchor instances, which is what
   `more_boxes` ended, and the largest body it was asked for is a building of a few masses. What a
