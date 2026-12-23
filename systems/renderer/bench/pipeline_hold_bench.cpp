@@ -6,10 +6,11 @@
 // `SceneRenderer::create_pipelines` creates) on a device of its own, with no scene, no frame and no
 // renderer, and reads the process and the device round each creation and destruction.
 //
-//   engine_renderer_bench --filter=renderer.pipeline_hold/2 --wait-quiet=7200
+//   engine_renderer_bench --filter=*pipeline_hold/1 --wait-quiet=7200
 //
 // under `tools/gpu-lock.ps1 run`, one process a case: the harness's own `--gpu-lock` refreshes its
-// lease between benchmarks only, and one cold list may outlast it.
+// lease between benchmarks only, and one cold list may outlast it. The `*` anchors the filter: one
+// without it is a substring, and `renderer.pipeline_hold/1` runs 1, 10, 11, 12 and 19 in turn.
 //
 // The cases: the tens are the tier (0 the traced one, 1 the vertex pipeline and the cascaded maps,
 // on a device that reports the minimum card's absences), the units the list (0 no fact, 1 a
@@ -35,11 +36,21 @@
 // figure: what a release would return and its return would take). Medians, and the widest reading.
 // A pipeline sharing its code with another live one frees only its own part, as in a release.
 //
-// The smoke run (`bench.renderer`, under the GPU lock by the device's creation) is the plain list
-// of each tier cut to three light entries (two compute, one graphics), one repeat and no settling:
-// fifteen creations a tier, the first three of them compiles, and never a resolve. It fails where
-// a device opened and a pipeline would not build, and asks nothing of a byte or of a time, which
-// are the driver's.
+// **The floor is not the resolution.** An allocator that takes blocks shows nothing of a pipeline
+// that fits a block it already has, however still the counter is, so the run also prints the
+// smallest change each counter showed (`step=resolution`) and the entries' freed figures summed
+// beside the list's: a zero is "under one step", and the gap between the two sums is what the
+// entries share or the steps hide. The heap's count is in bytes, the finest of them. `first`,
+// `held` and `again` also hold the device's own record of each creation (a few hundred bytes,
+// pipeline_batch.h); `freed` holds nothing but the destruction.
+//
+// The smoke run (`bench.renderer.gpu`, under the GPU lock by the device's creation) is the plain
+// list of each tier cut to three light entries (two compute, one graphics), one repeat and no
+// settling: fifteen creations a tier, the first three of them compiles, and never a resolve. It
+// fails where a device opened and a pipeline would not build, and asks nothing of a byte or of a
+// time, which are the driver's. In `bench.renderer`, which may open no device, every case here
+// says so and returns. A run that names no cache directory measures the plain lists alone, so a
+// bare `tools/dev.ps1 bench` never compiles a heavy resolve cold.
 #include <core/base/types.h>
 #include <core/containers/vector.h>
 #include <core/platform/address_space.h>
@@ -55,6 +66,7 @@
 #include <domain/gfx/shader_library.h>
 #include <domain/gfx/test_profile.h>
 #include <foundation/bench/bench.h>
+#include <foundation/gpu_lock/device_hold.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
@@ -65,6 +77,7 @@
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -183,6 +196,12 @@ f64 spread_of(const Vector<f64>& values) {
   return *high - *low;
 }
 
+// The smallest change a counter has shown, in KiB; zero while it has shown none.
+void note_step(f64& least, f64 change) {
+  const f64 size = std::abs(change);
+  if (size > 0.0 && (least <= 0.0 || size < least)) least = size;
+}
+
 // One entry of the list, made or not. A compute pipeline comes with a layout of its own, which
 // goes with it.
 struct Entry {
@@ -196,7 +215,7 @@ struct Entry {
   f64 first_card = 0.0;
   f64 first_ms = 0.0;
   bool first_cached = false;
-  Vector<f64> freed_commit, freed_card, again_commit, again_card, again_ms;
+  Vector<f64> freed_commit, freed_heap, freed_card, again_commit, again_card, again_ms;
   u32 again_cached = 0;
 };
 
@@ -297,10 +316,18 @@ void print_step(i64 which, const char* step, const Reading& after, const Reading
 
 void measure(i64 which, Rig& rig, Vector<Entry>& list) {
   const u32 repeats = bench::smoke_mode() ? 1 : k_repeats;
+  // The bench's own room, taken before the first reading so that none of it is in a figure.
+  for (Entry& entry : list) {
+    for (Vector<f64>* values : {&entry.freed_commit, &entry.freed_heap, &entry.freed_card,
+                                &entry.again_commit, &entry.again_card, &entry.again_ms})
+      values->reserve(repeats);
+  }
 
   // The floor: what the counters move by when nothing is made.
   Vector<f64> floor_commit;
   Vector<f64> floor_card;
+  floor_commit.reserve(repeats);
+  floor_card.reserve(repeats);
   Reading last = read_now(rig.device);
   for (u32 r = 0; r < repeats; ++r) {
     const Reading next = read_now(rig.device);
@@ -339,6 +366,9 @@ void measure(i64 which, Rig& rig, Vector<Entry>& list) {
   const Reading full = read_now(rig.device);
   print_step(which, "held", full, emptied);
 
+  f64 step_commit = 0.0;
+  f64 step_heap = 0.0;
+  f64 step_card = 0.0;
   for (Entry& entry : list) {
     for (u32 r = 0; r < repeats; ++r) {
       const Reading live = read_now(rig.device);
@@ -348,7 +378,11 @@ void measure(i64 which, Rig& rig, Vector<Entry>& list) {
       entry.again_ms.push_back(make(rig, entry, cached));
       const Reading back = read_now(rig.device);
       entry.freed_commit.push_back(kib(live.commit, gone.commit));
+      entry.freed_heap.push_back(kib(live.heap, gone.heap));
       entry.freed_card.push_back(kib(live.card, gone.card));
+      note_step(step_commit, entry.freed_commit.back());
+      note_step(step_heap, entry.freed_heap.back());
+      note_step(step_card, entry.freed_card.back());
       entry.again_commit.push_back(kib(back.commit, gone.commit));
       entry.again_card.push_back(kib(back.card, gone.card));
       entry.again_cached += cached ? 1u : 0u;
@@ -370,22 +404,37 @@ void measure(i64 which, Rig& rig, Vector<Entry>& list) {
   print_step(which, "control", read_now(rig.device), without);
   gfx::destroy_buffer(rig.device, control);
 
+  // What a zero above means: the counter's smallest step in this run (0.0: it never moved), and
+  // the entries' freed figures summed, to be read against the list's `held`.
+  f64 sum_commit = 0.0;
+  f64 sum_heap = 0.0;
+  f64 sum_card = 0.0;
+  for (const Entry& e : list) {
+    sum_commit += median_of(e.freed_commit);
+    sum_heap += median_of(e.freed_heap);
+    sum_card += median_of(e.freed_card);
+  }
+  std::printf(
+      "pipeline-hold case=%lld step=resolution commit_kib=%.3f heap_kib=%.3f card_kib=%.3f\n",
+      static_cast<long long>(which), step_commit, step_heap, step_card);
   std::printf(
       "pipeline-hold case=%lld entries=%u first_from_cache=%u again_from_cache=%u "
-      "again_ms_sum=%.2f\n",
+      "again_ms_sum=%.2f freed_sum_commit_kib=%.1f freed_sum_heap_kib=%.1f "
+      "freed_sum_card_kib=%.1f\n",
       static_cast<long long>(which), static_cast<u32>(list.size()), first_cached, again_cached,
-      again_ms);
+      again_ms, sum_commit, sum_heap, sum_card);
   for (const Entry& e : list) {
     std::printf(
         "pipeline-hold case=%lld entry=\"%s\" spirv_kib=%.1f first_commit_kib=%.1f "
         "first_card_kib=%.1f first_ms=%.2f first_cached=%d freed_commit_kib=%.1f "
-        "freed_commit_spread_kib=%.1f freed_card_kib=%.1f again_commit_kib=%.1f "
-        "again_card_kib=%.1f again_ms=%.3f again_ms_spread=%.3f again_cached=%u/%u\n",
+        "freed_commit_spread_kib=%.1f freed_heap_kib=%.1f freed_card_kib=%.1f "
+        "again_commit_kib=%.1f again_card_kib=%.1f again_ms=%.3f again_ms_spread=%.3f "
+        "again_cached=%u/%u\n",
         static_cast<long long>(which), e.name.c_str(), static_cast<f64>(e.spirv_bytes) / 1024.0,
         e.first_commit, e.first_card, e.first_ms, e.first_cached ? 1 : 0,
-        median_of(e.freed_commit), spread_of(e.freed_commit), median_of(e.freed_card),
-        median_of(e.again_commit), median_of(e.again_card), median_of(e.again_ms),
-        spread_of(e.again_ms), e.again_cached, repeats);
+        median_of(e.freed_commit), spread_of(e.freed_commit), median_of(e.freed_heap),
+        median_of(e.freed_card), median_of(e.again_commit), median_of(e.again_card),
+        median_of(e.again_ms), spread_of(e.again_ms), e.again_cached, repeats);
   }
   std::fflush(stdout);
 }
@@ -414,10 +463,23 @@ void run_hold(bench::State& state) {
                 static_cast<long long>(which));
     return;
   }
+  // The module's smoke run without the `gpu` label may open no device (device_hold.h,
+  // `k_env_test_devices`); the test beside it with the label runs these cases.
+  if (test::detail::environment(gpu_lock::k_env_test_devices) == "forbidden") {
+    std::printf("pipeline-hold case=%lld left to bench.renderer.gpu\n",
+                static_cast<long long>(which));
+    return;
+  }
   const std::string named = test::detail::environment(k_env_facts);
   if (list_id == 9 && named.empty()) {
     std::printf("pipeline-hold case=%lld skipped: %s names no facts\n",
                 static_cast<long long>(which), k_env_facts);
+    return;
+  }
+  if (list_id != 0 && test::detail::environment(k_env_cache).empty()) {
+    std::printf("pipeline-hold case=%lld skipped: %s names no directory, and this list compiles a "
+                "heavy resolve cold without one\n",
+                static_cast<long long>(which), k_env_cache);
     return;
   }
   const std::string names = list_id == 9   ? named
@@ -441,8 +503,15 @@ void run_hold(bench::State& state) {
   const std::string profile = test::detail::environment(gfx::k_test_device_env);
   if (vertex) {
     options.overrides = gfx::test_profile_overrides("titanxp");
-  } else if (!profile.empty()) {
+  } else if (bench::smoke_mode() && !profile.empty()) {  // never a measured run's
     options.overrides = gfx::test_profile_overrides(profile);
+  }
+  // The two tiers open a device each, and the bench main sets no deadline as the test main does:
+  // one for both, so that two waits for the lock cannot outlast the test's timeout.
+  if (bench::smoke_mode() && test::detail::environment(gpu_lock::k_env_wait_until).empty()) {
+    static const test::ScopedEnv until(
+        gpu_lock::k_env_wait_until,
+        std::to_string(time::wall_unix_ms() / 1000 + gpu_lock::k_default_wait_s));
   }
   Rig rig;
   std::string why;

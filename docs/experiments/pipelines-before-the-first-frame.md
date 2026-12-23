@@ -170,23 +170,25 @@ Target 1 holds on this scene: the list under 60 s at eight threads and at six, i
 
 **Status (R404's first stage, 2026-12-23): the bench is written and not built, and every figure below is `OWED`.** Nothing here sizes the release rule yet; the rule is the row's second stage and is not written. The bench is `renderer.pipeline_hold` (`systems/renderer/bench/pipeline_hold_bench.cpp`). It makes a list from its descriptions (`describe_scene_pipelines`, what the renderer creates) on a device of its own, with no scene, no frame and no renderer, and reads the process and the device round each creation and destruction. It is the renderer's because the descriptions are.
 
-**What "holds" means here.** Three counters, given side by side and never added, because they overlap: on Windows a byte on the card may be a byte of the commit too ([gfx](../subsystems/gfx.md#what-the-device-holds)). A pipeline's memory is the driver's own, so the engine's allocator sees none of it.
+**What "holds" means here.** Three counters, given side by side and never added, because they overlap: on Windows a byte on the card may be a byte of the commit too ([gfx](../subsystems/gfx.md#what-the-device-holds)), and the heap is a part of the commit. A pipeline's memory is the driver's own, so the engine's allocator sees none of it.
 
 | Counter | Read from | What it can say |
 |---|---|---|
-| Commit | the process's private commit (`profiling::sample_process`) | what the driver allocated in this process for the pipeline, with whatever else the process allocated between the two readings; the figure to trust first |
-| Heap | the C runtime's heaps (`platform::heap_totals`), a part of the commit | whether that memory came from the heaps or was mapped by the driver itself |
+| Commit | the process's private commit (`profiling::sample_process`) | what the driver allocated in this process for the pipeline, with whatever else the process allocated between the two readings; the figure to trust first for a list; for one entry it moves in the steps the allocators under it take |
+| Heap | the C runtime's heaps (`platform::heap_totals`), a part of the commit | whether that memory came from the heaps or was mapped by the driver itself; counted in bytes, so it sees an entry the commit's steps hide, but nothing the driver maps for itself |
 | Card, host | the driver's own count of this process's use of the device-local heaps and of the others (`gfx::device_memory_report`, `VK_EXT_memory_budget`) | what the driver chooses to count. The specification calls it an estimate and does not promise that a pipeline's code is in it, so **a zero here is "not seen", never "free"** |
 
 **Not measurable here**, and not estimated:
 
 - what the driver or the system's kernel keeps outside the process, and outside the heaps it counts;
+- an entry smaller than a counter's step: a driver that takes its memory in blocks shows nothing when a pipeline leaves a block others still use. The run prints the smallest change each counter showed (`step=resolution`), and **a freed figure of zero reads "under one step", never "nothing"**;
+- the compiled code the device's pipeline cache keeps: the cache stays in memory while the device lives, in the engine as here, so destroying a pipeline does not return its share of it, and no figure here is that share (`cache_loaded_kib` is the file's size as it was read);
 - code a driver uploads only when a pipeline is first bound: the bench binds none;
 - the card's memory by process from outside: `nvidia-smi` gives the whole card's, in MiB, with the desktop's own programs in it, and a counter that needs elevation or a driver setting is not asked for;
 - the pipelines with no description (the sky's tables, the overlay, the exposure and the output's passes): they are made outside the scene's list, belong to every region, and no rule by region would release them;
 - the minimum machine: the vertex tier's cases make its list on whatever card runs them, by that card's driver. The same command on that machine gives its own figures.
 
-**What is read, in order.** Every shader module is loaded first, so the SPIR-V is in no figure. Then the **floor**: two readings with nothing between, what the counters move by on their own. The list is made one entry after another (**first**: a compile's leavings and the pipeline cache's growth are in it, so it is an upper bound), destroyed (**kept**: what did not come back), and made again from the cache (**held**: the list's figure). With the whole list live, each entry is then destroyed and made again five times: **freed** is what releasing that entry returns, **again** what its return takes in bytes and in milliseconds, with the driver's word on whether the cache held it. A pipeline that shares its code with another live one frees only its own part, which is what a release would get. Last, a 64 MiB buffer is the **control**: it shows that the card's counter moves, so a column of zeros can be read.
+**What is read, in order.** Every shader module is loaded first, so the SPIR-V is in no figure. Then the **floor**: two readings with nothing between, what the counters move by on their own. The list is made one entry after another (**first**: a compile's leavings and the pipeline cache's growth are in it, so it is an upper bound), destroyed (**kept**: what did not come back), and made again from the cache (**held**: the list's figure). With the whole list live, each entry is then destroyed and made again five times: **freed** is what releasing that entry returns, **again** what its return takes in bytes and in milliseconds, with the driver's word on whether the cache held it. A pipeline that shares its code with another live one frees only its own part, which is what a release would get. The entries' freed figures are summed beside the list's held figure: the gap is what the entries share or the counters' steps hide, and while it is wide the table by entry sizes nothing. The device's own record of each creation, a few hundred bytes, is in first, held and again, and not in freed. Last, a 64 MiB buffer is the **control**: it shows that the card's counter moves, so a column of zeros can be read.
 
 **The cases.** The lists are keyed on facts, not on a scene, since nothing but the facts reaches the list. The traced tier's lists with content carry the bounce's passes.
 
@@ -198,7 +200,7 @@ Target 1 holds on this scene: the list under 60 s at eight threads and at six, i
 | 9 | the same | those `ENGINE_PIPELINE_HOLD_FACTS` names |
 | 10, 11, 12, 19 | the vertex pipeline and the cascaded maps, on a device that reports the minimum card's absences | as 0, 1, 2, 9 |
 
-**The commands**, once, on a quiet machine, from a checkout with `msvc-release` built. The first pass fills a cache directory (a heavy resolve compiles for minutes and holds gigabytes while it does, [R205](resolve-cold-compile.md)) and its figures are thrown away; the second pass, new processes, is the measurement, and its `first_from_cache` equals `entries` or it is not one.
+**The commands**, once, on a quiet machine, from a checkout with `msvc-release` built. The first pass fills a cache directory (a heavy resolve compiles for minutes and holds gigabytes while it does, [R205](resolve-cold-compile.md)) and its figures go in no table; the second pass, new processes, is the measurement, and its `first_from_cache` equals `entries` or it is not one. That word is about the cache in the named directory: the driver's own cache on the disk is neither read, moved nor emptied, so the fill pass may be served by it and is no measure of a cold compile. `--wait-quiet` goes ahead on a busy machine when its two hours are out, so a figure is quoted with the `machine_state` of its `.jsonl` file. The `*` in the filter anchors it: without one `pipeline_hold/1` is a substring and runs five cases in one process. Without `ENGINE_PIPELINE_HOLD_CACHE` only cases 0 and 10 are measured, so a bare `tools/dev.ps1 bench` compiles no heavy resolve; the CTest smoke run is `bench.renderer.gpu`, three light entries a tier.
 
 ```powershell
 $exe = "$PWD/build/msvc-release/systems/renderer/engine_renderer_bench.exe"
@@ -207,39 +209,39 @@ $env:ENGINE_PIPELINE_HOLD_FACTS = 'water,terrain,stochastic,foliage,masked,dynam
 New-Item -ItemType Directory -Force build/pipeline-hold | Out-Null
 foreach ($pass in 'fill', 'measure') {
   foreach ($case in 0, 1, 2, 9, 10, 11, 12, 19) {
-    tools/gpu-lock.ps1 run -Purpose "R404 pipeline hold $case $pass" -Exec "$exe --filter=renderer.pipeline_hold/$case --wait-quiet=7200" *> "build/pipeline-hold/$pass-$case.log"
+    tools/gpu-lock.ps1 run -Purpose "R404 pipeline hold $case $pass" -Exec "$exe --filter=*pipeline_hold/$case --wait-quiet=7200 --json=$PWD/build/pipeline-hold/$pass-$case.jsonl" *> "build/pipeline-hold/$pass-$case.log"
   }
 }
 ```
 
 Every figure is on a line that starts `pipeline-hold`; the harness's own row is the time of the whole list made again from the cache.
 
-**The lists** (MiB; the spread of the floor beside it):
+**The lists** (MiB; the spread of the floor beside it, and the commit's step in KiB; the card, the driver and the machine's state: `OWED`). These are what the counters above see and not the whole cost: what they cannot see is listed under "Not measurable here".
 
-| Case | Entries | Floor, commit | First, commit | Kept, commit | Held, commit | Held, heap | Held, card | Held, host | Control, card | List again, ms |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 0 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 1 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 2 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 9 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 10 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 11 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 12 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 19 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| Case | Entries | Floor, commit | Step, commit | First, commit | Kept, commit | Held, commit | Entries' freed summed, commit | Held, heap | Held, card | Held, host | Control, card | List again, ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 1 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 2 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 9 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 10 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 11 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 12 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 19 | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
 
-**By entry** (KiB; the resolve, the sun pass and the bounce first, then every entry whose freed commit is over the floor's spread, the rest as one row):
+**By entry** (KiB; the resolve, the sun pass and the bounce first, then every entry whose freed commit is over the floor's spread and at least a step, the rest as one row; a zero is written "under" its counter's step):
 
-| Case | Entry | SPIR-V | Freed, commit | Its spread | Freed, card | Again, commit | Again, ms | From the cache |
-|---|---|---|---|---|---|---|---|---|
-| 1 | the resolve | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 1 | the half-rate sun pass | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 1 | the bounce's sample | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 2 | the resolve | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 2 | the half-rate sun pass | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 2 | the bounce's sample | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
-| 12 | the resolve | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| Case | Entry | SPIR-V | Freed, commit | Its spread | Freed, heap | Freed, card | Again, commit | Again, ms | From the cache |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | the resolve | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 1 | the half-rate sun pass | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 1 | the bounce's sample | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 2 | the resolve | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 2 | the half-rate sun pass | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 2 | the bounce's sample | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
+| 12 | the resolve | OWED | OWED | OWED | OWED | OWED | OWED | OWED | OWED |
 
-**How the second stage reads them.** An entry's freed commit is what a release buys and its milliseconds are what a return costs the queue's thread. A figure inside the floor's spread is no figure. The two lists of cases 1 and 2 differ by what water adds, so their difference is what leaving the last region with water could return, at most. If the held list is small beside the process's commit, the budget keeps every pipeline and the rule is not built (ADR-0087 decision 8).
+**How the second stage reads them.** An entry's freed commit is what a release buys, within a step, and its milliseconds are what a return costs the queue's thread. A figure inside the floor's spread is no figure. The two lists of cases 1 and 2 differ by what water adds, so their difference is what leaving the last region with water could return, at most. If the held list is small beside the process's commit, the budget keeps every pipeline and the rule is not built (ADR-0087 decision 8).
 
 **What stays owed to a flight.** Whether the smaller resolve is cheaper a frame once a region with water is left is a frame's time and not this bench's. [The resolve's page](resolve-cold-compile.md#what-the-water-costs-the-forests-frame) has one frame's answer, with the sea in view, and none with no water in view.
 
