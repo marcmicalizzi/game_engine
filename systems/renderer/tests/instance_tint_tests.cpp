@@ -348,10 +348,10 @@ TEST_CASE("instance tint: a scene with none gives no pipeline the constant") {
       ScenePipelineFacts facts;
       facts.water = water;
       const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
-      const gfx::Specialization bounce_off = scene_gi_sample_specialization(facts, 0);
+      const gfx::Specialization bounce_off = scene_gi_sample_specialization(facts, 0, 0);
       facts.tint = true;
       const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
-      const gfx::Specialization bounce_on = scene_gi_sample_specialization(facts, 0);
+      const gfx::Specialization bounce_on = scene_gi_sample_specialization(facts, 0, 0);
       CHECK(constant_of(off.specialization, gfx::k_spec_scene_tint) == ~0u);
       CHECK(constant_of(bounce_off, gfx::k_spec_scene_tint) == ~0u);
       CHECK(constant_of(on.specialization, gfx::k_spec_scene_tint) == 1u);
