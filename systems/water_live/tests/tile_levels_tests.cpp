@@ -147,10 +147,18 @@ TEST_CASE("water_live: water crossing seams to coarse tiles is neither made nor 
   CHECK(a.coarsened == 3u);
   CHECK(a.refined == 1u);
   // The water did cross: 2 m past the dam's sides and past its corner, inside each tile (a front
-  // faster than 1 m/s from a 0.5 m dam, over 3 s).
-  CHECK(tiles.depth(84, 60) > 1e-3);
-  CHECK(tiles.depth(60, 84) > 1e-3);
-  CHECK(tiles.depth(84, 84) > 1e-3);
+  // faster than 1 m/s from a 0.5 m dam, over 3 s). The deepest of sixteen cells there, since one
+  // cell alone may be a lump of the bed that stands out of the water.
+  const auto deepest = [&tiles](u32 x0, u32 y0) {
+    f64 most = 0.0;
+    for (u32 y = y0; y < y0 + 4; ++y)
+      for (u32 x = x0; x < x0 + 4; ++x)
+        most = std::fmax(most, tiles.depth(x, y));
+    return most;
+  };
+  CHECK(deepest(84, 60) > 1e-3);
+  CHECK(deepest(60, 84) > 1e-3);
+  CHECK(deepest(84, 84) > 1e-3);
   u32 negative = 0;
   for (u32 y = 0; y < 128; ++y)
     for (u32 x = 0; x < 128; ++x)
@@ -448,11 +456,13 @@ TEST_CASE("water_live: a shore past a seam wets and dries, whichever side is coa
 TEST_CASE("water_live: a uniform reach runs through a coarse tile without a step at its seams") {
   // 24 m of channel at 1 in 256, a third of a m^2/s at Manning's n 0.03: normal depth 0.333 m,
   // Froude 0.55. Its corner is at world cell 48, so its tiles are 16, 64 and 16 cells long, the
-  // middle one coarse. Where the surface falls S a metre, the constant ghost puts a seam's pressure
-  // S dx / 4 of level from where a fine cell would, the coarse cells' own steps double the scheme's
-  // first-order error, and a coarse cell's level is one over two fine cells that differ by S dx. A
-  // subcritical flow answers a push by its level over 1 - Fr^2. The three together stay under one
-  // fine cell's fall so answered, S dx / (1 - Fr^2) = 1.4 mm.
+  // middle one coarse. Three things part it from the all-fine reach. A coarse cell's level is one
+  // over two fine cells whose beds differ by S dx: S dx / 2 off each, 0.49 mm. The constant ghost
+  // puts a seam's pressure S dx / 4 of level from where a fine cell would, and a subcritical flow
+  // answers a push by its level over 1 - Fr^2: 0.35 mm. And the coarse cells' own first-order error
+  // is larger, by an amount not derived here. So what is allowed, one fine cell's fall so answered,
+  // S dx / (1 - Fr^2) = 1.41 mm, is a round allowance over the first two's 0.84 mm and no derived
+  // bound (docs/experiments/water-nested-tiles.md, "The cases").
   constexpr f64 k_slope = 1.0 / 256.0;
   constexpr f64 k_q = 1.0 / 3.0;
   const f64 normal = std::pow(k_q * 0.03 / std::sqrt(k_slope), 0.6);
@@ -492,6 +502,50 @@ TEST_CASE("water_live: a uniform reach runs through a coarse tile without a step
   MESSAGE("a uniform reach through a coarse tile: at most " << most * 1e3 << " mm apart, "
                                                             << bound * 1e3 << " mm allowed");
   CHECK(most <= bound);
+}
+
+TEST_CASE("water_live: a flux edge a coarse tile shares with a fine one lets in its discharge") {
+  // A flat, frictionless floor 32 cells long and two tiles across, half a metre of water running
+  // east at 0.4 m/s: fed over its whole west side, 32 m, and held at its level in the east. The flow
+  // is uniform, so each edge's ghost is the cell beside it and passes the flow's own flux, to
+  // rounding. A second of it is Q m^3, and each tile's half is its own whether it steps 64 cells of
+  // the edge or 32 twice as wide. What it holds: a coarse cell of a flux edge stands for two fine
+  // ones, in its width and in every share taken across tiles. A coarse tile handed the whole edge's
+  // discharge lets in Q and not Q / 2, and one whose cells count once each lets in too little.
+  constexpr f64 k_h = 0.5;
+  constexpr f64 k_q = 0.2;
+  const f64 whole = k_q * 128.0 * k_cell;
+  DomainDesc d = area_of(32, 128, 0);
+  d.depth_m.assign(d.bed_m.size(), k_h);
+  d.hu_m2s.assign(d.bed_m.size(), k_q);
+  d.hv_m2s.assign(d.bed_m.size(), 0.0);
+  d.edges.west = water_state::Edge::flux;
+  d.edges.east = water_state::Edge::stage;
+  d.edge_discharge_m3s[water_live::k_edge_west] = whole;
+  d.edge_level_m[water_live::k_edge_east] = k_h;
+  for (const u32 coarse_tile : {0u, 1u}) {
+    INFO("coarse tile " << coarse_tile);
+    TiledArea tiles;
+    make(tiles, d);
+    REQUIRE(tiles.tile_count() == 2u);
+    wake_all(tiles);
+    REQUIRE(tiles.set_coarse(coarse_tile, true));
+    for (u32 k = 0; k < 60; ++k)
+      tiles.advance(k_tick_s);
+    REQUIRE(tiles.account().substeps >= 60u);
+    // `advance` never clears a side's sum (a tick does), so these are the second's.
+    const f64 low = -tiles.lip_out_m3(0, water_live::k_edge_west);
+    const f64 high = -tiles.lip_out_m3(1, water_live::k_edge_west);
+    MESSAGE("a second's inflow: tile 0 " << low << " m3, tile 1 " << high << " m3 of " << whole);
+    CHECK(std::fabs(low - 0.5 * whole) <= 1e-9 * whole);
+    CHECK(std::fabs(high - 0.5 * whole) <= 1e-9 * whole);
+    // The flow is still uniform: neither tile was fed more than the other.
+    f64 off = 0.0;
+    for (u32 y = 0; y < 128; ++y)
+      for (u32 x = 0; x < 32; ++x)
+        off = std::fmax(off, std::fabs(tiles.depth(x, y) - k_h));
+    CHECK(off <= 1e-9);
+  }
 }
 
 TEST_CASE("water_live: the observers give a tile its level at the tick's start") {
