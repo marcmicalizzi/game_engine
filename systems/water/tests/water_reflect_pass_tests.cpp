@@ -194,7 +194,7 @@ constexpr const char* k_sea = R"({"name": "sea", "level_m": -1, "open": true,
 
 // The earth's sky in place of the stand-in's: a hit seen through the frame's aerial table and lit
 // by the sky's harmonics, and the sky each ray that meets nothing leaves to the resolve.
-constexpr const char* k_sky = R"("sky": {"latitude_deg": 31.1, "day_of_year": 100,
+constexpr const char* k_sky_block = R"("sky": {"latitude_deg": 31.1, "day_of_year": 100,
   "turbidity": 2.2, "ground_albedo": 0.38},
   )";
 
@@ -474,7 +474,7 @@ TEST_CASE("water reflect pass: the mirror, the bed's film and the open sea are t
   Loaded mirror;
   load(tmp, "mirror", shelter("", "", k_mirror), mirror);
   Loaded filmed;
-  load(tmp, "filmed", shelter(k_sky, "", k_filmed), filmed);
+  load(tmp, "filmed", shelter(k_sky_block, "", k_filmed), filmed);
   Loaded sea;
   load(tmp, "sea", shelter("", "", k_sea), sea);
   gfx::Device device;

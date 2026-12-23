@@ -29,6 +29,7 @@
 #include <systems/renderer/settings.h>
 #include <systems/renderer/water_reflect.h>
 
+#include <cstring>
 #include <renderer_log.h>
 #include <shaders/water_reflect_pass.spv.h>
 #include <shaders/water_reflect_pass_stochastic.spv.h>
@@ -75,21 +76,36 @@ bool SceneRenderer::water_reflect_pass_frame(u32 shade_mode) const noexcept {
 }
 
 void SceneRenderer::add_water_reflect_pass(gfx::RenderGraph& graph, const WaterReflectInputs& in) {
+  // What the body keeps: `in` and what it points at are `record_frame`'s, gone when a body runs.
+  struct Blocks {
+    u32 views = 0;
+    u64 params[k_max_views] = {};
+  } blocks;
+  blocks.views = in.views;
+  std::memcpy(blocks.params, in.params, sizeof(blocks.params));
   graph.add_pass(
       "water reflect", gfx::PassKind::Compute,
       [&](gfx::PassBuilder& b) {
-        in.reads(in.user, b);
+        in.receiver(in.user, b);
+        for (const gfx::RgBuffer r : in.light)
+          if (r.valid()) b.read(r, gfx::Access::ComputeRead);
+        for (const gfx::RgBuffer r : in.far_field)
+          if (r.valid()) b.read(r, gfx::Access::RayQueryRead);
+        if (scene_->water_live_count() != 0)  // R273: as the resolve
+          for (const gfx::RgBuffer r : scene_->water_live_reads(&graph))
+            b.read(r, gfx::Access::ComputeRead);
         // Read and written: the half pass and the sun pass may have written the words before these
         // in the same buffer, and a write alone would not be ordered behind them.
         b.write(in.planes, gfx::Access::ComputeReadWrite);
       },
-      [this, in](gfx::CommandList cb, gfx::RenderGraph&) {
+      [this, blocks](gfx::CommandList cb, gfx::RenderGraph&) {
         const gfx::ComputePipeline& pass = pipelines_.water_reflect;
         cb.bind_pipeline(gfx::BindPoint::Compute, pass.pipeline);
         scene_->bindless().bind(cb, gfx::BindPoint::Compute);
         timer_.begin(cb, "water reflect");
-        for (u32 v = 0; v < in.views; ++v) {
-          cb.push_constants(pass.layout, gfx::ShaderStage::Compute, 0, sizeof(u64), &in.params[v]);
+        for (u32 v = 0; v < blocks.views; ++v) {
+          cb.push_constants(pass.layout, gfx::ShaderStage::Compute, 0, sizeof(u64),
+                            &blocks.params[v]);
           const u32 side = gfx::k_water_reflect_workgroup;
           cb.dispatch((targets_.views[v].width + side - 1) / side,
                       (targets_.views[v].height + side - 1) / side, 1);

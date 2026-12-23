@@ -2110,19 +2110,20 @@ bool SceneRenderer::create_described(const ScenePipelineDesc& entry, std::string
 }
 
 ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
-  return ResolveKey{resolve.name,
-                    resolve.hash,
-                    desc_.color_format,
-                    scene_->has_foliage_materials(),
-                    light_cap_,
-                    scene_->has_specular_materials(),
-                    scene_->bindless().capacity(),
-                    scene_->has_reflective_materials(),
-                    scene_->has_transmitting_materials(),
-                    scene_->has_projected_materials(),
-                    resolve_diagnose_,                  // R283
-                    scene_->water_reach().width != 0u,  // R330
-                    water_reflect_pass_};               // R380
+  // By name: neighbours of one type, filled by position, would compile in a swapped order.
+  return ResolveKey{.module = resolve.name,
+                    .hash = resolve.hash,
+                    .color_format = desc_.color_format,
+                    .foliage = scene_->has_foliage_materials(),
+                    .light_cap = light_cap_,
+                    .specular = scene_->has_specular_materials(),
+                    .layout = scene_->bindless().capacity(),
+                    .reflect = scene_->has_reflective_materials(),
+                    .transmit = scene_->has_transmitting_materials(),
+                    .projection = scene_->has_projected_materials(),
+                    .diagnose = resolve_diagnose_,                   // R283
+                    .wet_reach = scene_->water_reach().width != 0u,  // R330
+                    .water_reflect_pass = water_reflect_pass_};      // R380
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -7868,33 +7869,13 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // R380 (`renderer.water.reflect_pass`, off): the water's reflection, before the resolve that
     // reads it and after the fold whose cells light its hits (scene_renderer_water_reflect.cpp).
     if (water_reflect_on) {
-      auto reflect_reads = [&](gfx::PassBuilder& b) {
-        sun_reads(b);
-        if (sky_on) {  // a hit's sky light and the air before it
-          b.read(sb_sky.transmittance, gfx::Access::ComputeRead);
-          b.read(sb_sky.view, gfx::Access::ComputeRead);
-          b.read(sb_sky.aerial, gfx::Access::ComputeRead);
-          b.read(sb_sky.frame, gfx::Access::ComputeRead);
-        }
-        if (scene.water_live_count() != 0)  // R273: as the resolve
-          for (const gfx::RgBuffer r : scene.water_live_reads(&graph))
-            b.read(r, gfx::Access::ComputeRead);
-        if (reflect_far_on) {  // R260: the reflections' far field
-          b.read(far_rg.tlas, gfx::Access::RayQueryRead);
-          b.read(far_rg.blas, gfx::Access::RayQueryRead);
-          b.read(far_rg.clas, gfx::Access::RayQueryRead);
-        }
-        if (gi_on) b.read(rg_gi, gfx::Access::ComputeRead);
-      };
-      WaterReflectInputs in;
-      in.planes = rg_half;
-      in.views = views;
+      WaterReflectInputs in{rg_half,
+                            views,
+                            {sb_sky.transmittance, sb_sky.view, sb_sky.aerial, sb_sky.frame, rg_gi},
+                            {far_rg.tlas, far_rg.blas, far_rg.clas}};
       for (u32 v = 0; v < views; ++v)
         in.params[v] = view_frames[v].resolve_address;
-      in.reads = [](void* user, gfx::PassBuilder& b) {
-        (*static_cast<decltype(reflect_reads)*>(user))(b);
-      };
-      in.user = &reflect_reads;
+      in.read_as(sun_reads);
       add_water_reflect_pass(graph, in);
     }
     // The resolve by pixel class, as planned before the imports (`class_plan`, above).

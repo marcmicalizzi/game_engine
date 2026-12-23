@@ -1676,10 +1676,21 @@ class SceneRenderer {
   struct WaterReflectInputs {
     gfx::RgBuffer planes;  // `Targets::half`, whose last words a view are the pass's
     u32 views = 0;
+    // What a hit's light and the air before it read: the sky's transmittance, view, aerial and
+    // frame tables, and the bounce's cells. A handle the frame did not import is not valid, and
+    // declares nothing.
+    gfx::RgBuffer light[5];
+    gfx::RgBuffer far_field[3];    // the reflections' far structures (R260), as `light`
     u64 params[k_max_views] = {};  // each view's resolve block, which the pass reads as it is
-    // What the pass's rays and their hits read, declared by `record_frame`'s own handles.
-    void (*reads)(void* user, gfx::PassBuilder& builder) = nullptr;
-    void* user = nullptr;
+    // What the receiver's reconstruction and the rays read: `record_frame`'s declaration for the
+    // sun passes, by its own handles. Called while the pass is added, so `user` outlives it.
+    void (*receiver)(const void* user, gfx::PassBuilder& builder) = nullptr;
+    const void* user = nullptr;
+    template <typename Reads>
+    void read_as(const Reads& reads) noexcept {
+      receiver = [](const void* own, gfx::PassBuilder& b) { (*static_cast<const Reads*>(own))(b); };
+      user = &reads;
+    }
   };
   void add_water_reflect_pass(gfx::RenderGraph& graph, const WaterReflectInputs& in);
   bool water_reflect_pass_ = false;
