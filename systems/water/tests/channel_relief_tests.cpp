@@ -22,6 +22,7 @@
 #include <systems/water/channel.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 #if __has_include(<shaders/clast_probe.spv.h>)
 #include <shaders/clast_probe.spv.h>
@@ -371,7 +372,7 @@ TEST_CASE("water channel: the shader's waves over the clasts are their double mi
 #if __has_include(<shaders/clast_probe.spv.h>)
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("renderer unavailable here: " << error);
     return;
   }
@@ -485,7 +486,7 @@ TEST_CASE("water channel: the waves over the clasts show no triangle and no powe
 #if __has_include(<shaders/clast_probe.spv.h>)
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("renderer unavailable here: " << error);
     return;
   }

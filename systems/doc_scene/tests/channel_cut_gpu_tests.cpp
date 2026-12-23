@@ -22,6 +22,7 @@
 #include <systems/renderer/terrain.h>
 
 #include <doctest/doctest.h>
+#include <test_gpu_device.h>
 #include <test_temp_dir.h>
 
 #include <cmath>
@@ -38,7 +39,7 @@ struct Gpu {
   bool ok = false;
   Gpu() {
     std::string error;
-    if (!device.create(gfx::DeviceOptions{}, &error)) {
+    if (!test::open_device(device, error)) {
       why = "no Vulkan device: " + error;
       return;
     }

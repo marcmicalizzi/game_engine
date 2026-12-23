@@ -15,6 +15,7 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -58,7 +59,7 @@ std::string bank_scene(bool body) {
 bool gpu_here() {
   gfx::Device probe;
   std::string why;
-  if (!probe.create(gfx::DeviceOptions{}, &why)) {
+  if (!probe.create(renderer_test::device_options(), &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;
   }
@@ -172,7 +173,7 @@ TEST_CASE("water dry bank: ground outside an outline is dry ground, whatever its
   const test::TempDir tmp("water_dry_bank");
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   SceneData with_body, without_body;
   load(tmp, "with", true, with_body);
   load(tmp, "without", false, without_body);

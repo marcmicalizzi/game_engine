@@ -111,6 +111,7 @@ inline constexpr f32 k_sand[3] = {0.65f, 0.52f, 0.32f};
 
 // Asked of the device the case opens: a case that opens the test profile's device
 // (`renderer_test::device_options()`) asks with the same options, or it asks the card as it is.
+// engine-lint: allow-test-device-profile the default is for cases whose subject is a traced ray
 inline bool ray_queries_here(const gfx::DeviceOptions& options = gfx::DeviceOptions{}) {
   gfx::Device probe;
   std::string why;

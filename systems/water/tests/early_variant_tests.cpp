@@ -22,6 +22,7 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -154,7 +155,7 @@ TEST_CASE("water: a scene with water takes the early water module its load draws
   const test::TempDir tmp("water_early_variant");
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("skipped: no Vulkan device: " << error);
     return;
   }

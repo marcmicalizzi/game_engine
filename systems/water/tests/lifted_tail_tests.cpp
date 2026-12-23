@@ -13,6 +13,7 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 
 #include <bit>
@@ -67,7 +68,7 @@ TEST_CASE("water: a lifted body's frame copies hold every record a streamed tree
   REQUIRE(tmp.ok());
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("no Vulkan device: " << error);
     return;
   }
@@ -165,7 +166,7 @@ TEST_CASE("water: no frame in flight rewrites the lifted body's clock last frame
   REQUIRE(tmp.ok());
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("no Vulkan device: " << error);
     return;
   }

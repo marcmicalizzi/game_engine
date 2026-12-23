@@ -87,6 +87,7 @@ TEST_CASE(
   SceneData data;
   REQUIRE_MESSAGE(load_scene(desc, data, error), error);
   gfx::Device device;
+  // engine-lint: allow-test-device-profile the traced reflection is the case's subject
   REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
   RenderSettings settings;
   settings.shadows = ShadowMode::RayTraced;

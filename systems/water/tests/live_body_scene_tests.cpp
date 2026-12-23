@@ -26,6 +26,7 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 
 #include <cmath>
@@ -203,7 +204,7 @@ void agree(State state, const std::string& name, u32 min_share) {
   Shot vertex, mesh, software, ray, capacity;
   {
     gfx::Device device;
-    if (!device.create(gfx::DeviceOptions{}, &error)) {
+    if (!device.create(renderer_test::device_options(), &error)) {
       MESSAGE("renderer unavailable here: " << error);
       return;
     }
@@ -225,7 +226,7 @@ void agree(State state, const std::string& name, u32 min_share) {
   {
     // The vertex path's capacity draw: a device without geometryShader (renderer_tests.cpp, "without
     // geometryShader the vertex path capacity-draws the same picture").
-    gfx::DeviceOptions options;
+    gfx::DeviceOptions options = renderer_test::device_options();
     options.overrides.absent.push_back("VK_EXT_mesh_shader");
     options.overrides.absent.push_back("geometryShader");
     gfx::Device device;
@@ -344,7 +345,7 @@ TEST_CASE("water live body: no frame in flight rewrites the plane last frame's i
   REQUIRE(tmp.ok());
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("renderer unavailable here: " << error);
     return;
   }

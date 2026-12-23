@@ -36,7 +36,8 @@
 //
 // The cases that are about a device rather than a picture — `device_tests.cpp`, the profiles of
 // `requirements_tests.cpp` and `validation_tests.cpp` — build their own options and ignore the
-// variable.
+// variable, and say so with the lint's marker (docs/ci/test-device-profile.md). Every other case
+// opens through `open_device`.
 
 #include <core/base/types.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
@@ -44,6 +45,7 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/render_graph.h>
+#include <domain/gfx/test_profile.h>
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
@@ -63,39 +65,12 @@ inline const std::string& device_profile() {
   return profile;
 }
 
-// Appends the rows `profile` reports absent to `absent`.
-inline void profile_absent(const std::string& profile, Vector<std::string>& absent) {
-  if (profile.empty()) return;
-  if (profile == "baseline") {
-    absent.push_back("VK_EXT_mesh_shader");
-    return;
-  }
-  if (profile == "titanxp") {
-    for (const char* row :
-         {"VK_EXT_mesh_shader", "VK_KHR_ray_query", "VK_NV_cluster_acceleration_structure",
-          "VK_EXT_memory_decompression", "VK_KHR_fragment_shading_rate"}) {
-      absent.push_back(row);
-    }
-    return;
-  }
-  usize start = 0;
-  while (start <= profile.size()) {
-    usize end = profile.find(',', start);
-    if (end == std::string::npos) end = profile.size();
-    usize first = start;
-    usize last = end;
-    while (first < last && profile[first] == ' ')
-      ++first;
-    while (last > first && profile[last - 1] == ' ')
-      --last;
-    if (last > first) absent.push_back(profile.substr(first, last - first));
-    start = end + 1;
-  }
-}
-
-// `options` with the forced profile's absences added to whatever overrides it already carries.
+// `options` with the forced profile's absences added to whatever overrides it already carries. The
+// table of profiles is gfx's (`gfx::test_profile_overrides`), the one every test and host reads.
 inline gfx::DeviceOptions device_options(gfx::DeviceOptions options = {}) {
-  profile_absent(device_profile(), options.overrides.absent);
+  const gfx::DeviceOverrides forced = gfx::test_profile_overrides(device_profile());
+  for (const std::string& row : forced.absent)
+    options.overrides.absent.push_back(row);
   return options;
 }
 
