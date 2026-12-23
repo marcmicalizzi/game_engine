@@ -6,8 +6,8 @@
 
 Set-StrictMode -Version 3.0
 
-# The release suite's set: the apps' end-to-end tests, a test's parts (engine_view.1 to .4, T77) and
-# its device half (engine_cli.gpu, T170). CTest's regex has no \d.
+# The release suite's set: the apps' end-to-end tests, a test's parts (engine_view.1 to .8, T399)
+# and its device half (engine_cli.gpu, T170). CTest's regex has no \d.
 $script:ReleaseFilter = '^engine_(view|editor|host|cli|content)(\.([0-9]+|gpu))?$'
 # The weaker card's set (T162): the renderer's parts, the water's (three since T268; the bare name
 # alone was the set until gate b82b ran no water as that card, T270), the live water's and the

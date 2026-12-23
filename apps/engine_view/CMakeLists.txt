@@ -256,10 +256,11 @@ engine_app(NAME engine_view OUTPUT engine-view
           ${_view_game}
           ${_view_animation} ${_view_live_water}
   DEPS ${_view_deps} profiling
-  # Four parts, engine_view.1 to engine_view.4 (docs/ci/what-to-run.md, "Parts dealt by cost"): the
-  # one test was the longest on the machine, 1,536 s in msvc-debug and 1,941 s in msvc-release on
-  # gate b57, a single half-hour lock budget for all of it.
-  E2E_TESTS ${_view_tests} E2E_PARTS 4)
+  # Eight parts, engine_view.1 to engine_view.8 (T399; four since T77, one test before that). A part
+  # has one half-hour budget for its time off the card, waits and all, and four parts ran out of it
+  # eight times in the merge gates of 2026-12-19 to 2026-12-21, each then run whole a second time,
+  # alone (docs/ci/parts-and-the-line.md, "The viewer in eight parts").
+  E2E_TESTS ${_view_tests} E2E_PARTS 8)
 # engine-view presents, so it is one of the few targets that see the Vulkan backend set
 # (domain/gfx/backend/vulkan/: the swapchain, the device's instance for the surface); the renderer
 # it drives does not (docs/subsystems/gfx.md, "The RHI surface and the backend surface").

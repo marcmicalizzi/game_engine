@@ -22,8 +22,9 @@
   The deal: cmake/EngineTestDeal.cmake in script mode (`cmake -P`, -Cmake), over fixture tables:
   the costed files longest first to the least-loaded part, the uncosted ones round the parts by
   name after them, an empty table the name-order deal, a row ending in a comment read, and a
-  malformed row refused. And `-Predict` over a hand-written CTestTestfile.cmake: each part's
-  seconds as the build deals them and as the table would.
+  malformed row refused; eight parts with a file longer than an eighth of the whole, and
+  engine_view's own files by the committed table (T399). And `-Predict` over a hand-written
+  CTestTestfile.cmake: each part's seconds as the build deals them and as the table would.
 
   The GPU chains (roadmap T89): engine_deal_gpu_chains in script mode over items with seconds, one
   without and a group named for its lock, over two chains and one; and `-Whole`, a whole test's
@@ -147,12 +148,12 @@ $map = @'
 $files = @('tiny.cpp', 'mid2.cpp', 'x_new.cpp', 'big.cpp', 'small.cpp', 'a_new.cpp', 'mid.cpp')
 $fixtureTable = "# a fixture`nr big.cpp 100`nr mid.cpp 60`nr mid2.cpp 60`nr small.cpp 30  # a row may end in a comment`nr tiny.cpp 10`nother big.cpp 5000`n"
 
-function Invoke-Deal([string]$table, [int]$parts) {
+function Invoke-Deal([string]$table, [int]$parts, [string]$test = 'r', [string[]]$names = $files) {
   $probe = Join-Path $scratch "deal-$([guid]::NewGuid().ToString('N')).cmake"
   $script = @(
     "include(`"$(($repo -replace '\\', '/'))/cmake/EngineTestDeal.cmake`")",
     "engine_read_test_costs(`"$(($table -replace '\\', '/'))`")",
-    "engine_deal_test_files(r $parts `"$($files -join ';')`" d)",
+    "engine_deal_test_files($test $parts `"$($names -join ';')`" d)",
     "foreach(k RANGE 0 $($parts - 1))",
     '  string(JOIN "," f ${d_${k}})',
     '  message(STATUS "part|${k}|${d_load_${k}}|${f}")',
@@ -400,6 +401,38 @@ Test Passed.
     # CMake wraps an error's text at word boundaries, where depends on the path's length (the
     # Linux container's /tmp wrapped inside the quote), so the words are compared, not the lines.
     Test-That 'a malformed row stops the configure, quoted' { $d.Code -ne 0 -and ($d.Out -replace '\s+', ' ').Contains("'r big.cpp ten' is not") }
+
+    # ---- T399: eight parts. The fixture's seconds sum to 360, an eighth is 45, and long.cpp is
+    # twice that, so no deal makes the parts even: it must stand alone and the rest be even.
+    $eight = Join-Path $scratch 'eight-costs.txt'
+    $eightRows = [ordered]@{ 'long.cpp' = 90; 'c1.cpp' = 40; 'c2.cpp' = 38; 'c3.cpp' = 36; 'c4.cpp' = 34; 'c5.cpp' = 32; 'c6.cpp' = 30; 'c7.cpp' = 28; 'c8.cpp' = 10; 'c9.cpp' = 9; 'c10.cpp' = 8; 'c11.cpp' = 5 }
+    Write-Text $eight ((@($eightRows.Keys | ForEach-Object { "v $_ $($eightRows[$_])" }) -join "`n") + "`n")
+    $d = Invoke-Deal $eight 8 'v' (@($eightRows.Keys) + @('u3.cpp', 'u1.cpp', 'u2.cpp'))
+    Test-That 'eight parts: a file longer than an eighth of the whole is alone among the costed, the rest are even, the uncosted go round (T399)' {
+      $d.Code -eq 0 -and ($d.Parts -join ' / ') -eq ('part|0|90|long.cpp,u1.cpp / part|1|40|c1.cpp,u2.cpp / part|2|38|c2.cpp,u3.cpp / part|3|36|c3.cpp / ' +
+        'part|4|39|c4.cpp,c11.cpp / part|5|40|c5.cpp,c10.cpp / part|6|39|c6.cpp,c9.cpp / part|7|38|c7.cpp,c8.cpp')
+    } { $d.Parts -join ' / ' }
+
+    # engine_view as this tree declares it, by this tree's own table. The seconds move at every gate,
+    # so nothing here names one: what holds for any table is that every test file is in exactly one
+    # part, that no part is without a measured file, and the deal's own bound on its longest part (an
+    # even share plus the longest file).
+    $viewLists = [IO.File]::ReadAllText((Join-Path $repo 'apps/engine_view/CMakeLists.txt'))
+    $declared = [regex]::Match($viewLists, '(?m)^\s*E2E_TESTS \$\{_view_tests\} E2E_PARTS ([0-9]+)\)')
+    Test-That 'engine_view''s end-to-end tests are declared in eight parts (T399)' { $declared.Success -and [int]$declared.Groups[1].Value -eq 8 } { "'$($declared.Value.Trim())'" }
+    $viewFiles = @(Get-ChildItem -LiteralPath (Join-Path $repo 'apps/engine_view/tests') -Filter '*.cpp' -File | ForEach-Object Name | Sort-Object)
+    $d = Invoke-Deal (Join-Path $repo 'cmake/test-costs.txt') 8 'engine_view' $viewFiles
+    $dealt = @($d.Parts | ForEach-Object { ($_ -split '\|', 4)[3] -split ',' } | Where-Object { $_ })
+    $loads = @($d.Parts | ForEach-Object { [int]($_ -split '\|')[2] })
+    Test-That 'by the committed table every engine_view test file is in exactly one of the eight (T399)' {
+      $d.Code -eq 0 -and $d.Parts.Count -eq 8 -and $viewFiles.Count -gt 8 -and (@($dealt | Sort-Object) -join ',') -eq ($viewFiles -join ',')
+    } { $d.Out }
+    $longest = [int](@([IO.File]::ReadAllLines((Join-Path $repo 'cmake/test-costs.txt')) | Where-Object { $_ -match '^engine_view\s+\S+\.cpp\s+([0-9]+)' } |
+          ForEach-Object { [int]([regex]::Match($_, '^engine_view\s+\S+\s+([0-9]+)').Groups[1].Value) }) | Measure-Object -Maximum).Maximum
+    Test-That 'and none is without a measured file, nor longer than an even share and the longest file (T399)' {
+      $loads.Count -eq 8 -and $loads -notcontains 0 -and
+        ($loads | Measure-Object -Maximum).Maximum -le ($loads | Measure-Object -Sum).Sum / 8 + $longest
+    } { "loads $($loads -join ' '), longest file $longest" }
 
     # ---- -Predict, over a CTestTestfile.cmake as the configure writes one (the deal of the empty
     # table above) and the fixture table

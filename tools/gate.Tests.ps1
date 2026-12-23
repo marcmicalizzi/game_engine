@@ -459,6 +459,10 @@ try {
     $f['msvc-debug'] -eq '^(world|docs_check)$' -and $f['msvc-no-ecs'] -eq '^(world|docs_check)$' -and
       $f['msvc-release'] -eq '^engine_(view|editor|host|cli|content)(\.([0-9]+|gpu))?$' -and (Get-GateFilters)['msvc-minimal'] -eq ''
   }
+  Test-That 'the release suite takes every one of engine_view''s eight parts, and not the frame loop''s own test (T399)' {
+    $re = (Get-GateFilters)['msvc-release']
+    @(1..8 | Where-Object { "engine_view.$_" -cnotmatch $re }).Count -eq 0 -and 'engine_view.frame_loop' -cnotmatch $re
+  }
   $echo = Join-Path $fx 'echo.ps1'
   Write-Text $echo '$args | ConvertTo-Json -Compress'
   Test-That 'arguments reach a leg whole: spaces, quotes, a trailing backslash and an empty one' {

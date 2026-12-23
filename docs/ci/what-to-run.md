@@ -1064,7 +1064,7 @@ Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTes
 
 `engine_module_tests(... PARTS <n>)` and now `engine_app(... E2E_PARTS <n>)` register one executable
 as `<name>.1` to `<name>.<n>`, each running its own source files' cases through doctest's
-`--source-file=` filter. `engine_view` has four parts, `gfx` two, `renderer` seven and `water` five
+`--source-file=` filter. `engine_view` has eight parts (T399), `gfx` two, `renderer` seven and `water` five
 (T416; four since T386, three since T268). Most of water's work is the driver's first compiles
 of the water resolve's pipelines, so its seconds follow what the driver's cache kept: 911 s in
 `msvc-debug` at gate b82, about 560 s of it those compiles (the traced one with terrain 286 s;
