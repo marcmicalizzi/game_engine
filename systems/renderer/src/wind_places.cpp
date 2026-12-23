@@ -1010,8 +1010,8 @@ void WindPlaces::adopt_pass(f64 world_time_s) {
       // **A turn's ease lasts as long as its pass took to sample**, so where the wind keeps turning
       // it ends as the next pass is taken and the trees never stand still between two; and never
       // less than what is left of a tile's, whose places the trees are still going to.
-      ease_s_ = std::max(world_time_s - pass_began_s_,
-                         tile_ease_s_ + k_wind_place_ease_s - world_time_s);
+      ease_s_ =
+          std::max(world_time_s - pass_began_s_, tile_ease_s_ + k_wind_place_ease_s - world_time_s);
       if (!(ease_s_ > 0.0)) {
         // The world's clock stood still over the pass: there is no time to ease in, so at once.
         ease_s_ = k_wind_place_ease_s;
@@ -1085,9 +1085,9 @@ bool WindPlaces::sample_slice(Vec2 to, f64 world_time_s, std::span<const FloraIn
       std::fill(trees_next_.data() + begin, trees_next_.data() + end, FloraPlace{});
     else
       std::copy(trees.data() + begin, trees.data() + end, trees_next_.data() + begin);
-    pass_most_ = std::max(
-        pass_most_, sample_tree_range(view(), pass_to_, list, instances, bounds, begin, end,
-                                      std::span<FloraPlace>(trees_next_.data(), n)));
+    pass_most_ =
+        std::max(pass_most_, sample_tree_range(view(), pass_to_, list, instances, bounds, begin,
+                                               end, std::span<FloraPlace>(trees_next_.data(), n)));
     tree_samples += end - begin;
     pass_at_ = end;
     if (end == n) pass_ = Pass::sampled;

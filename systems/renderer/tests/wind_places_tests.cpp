@@ -1709,8 +1709,8 @@ f32 largest_read(const TreePlacesFrame& frame, u32 n) {
   f32 most = 1.0f;
   for (u32 i = 0; i < n; ++i) {
     const FloraPlace p = tree_reads(frame, i);
-    most = std::max(most, std::max(std::sqrt(p.along * p.along + p.across * p.across),
-                                   p.turbulence));
+    most =
+        std::max(most, std::max(std::sqrt(p.along * p.along + p.across * p.across), p.turbulence));
   }
   return most;
 }
@@ -1846,8 +1846,9 @@ TEST_CASE("wind places: with no slices asked every tree is sampled in the frame 
 // reads the last places whole and at most b trees are sampled, and the frame after it reads the new
 // ones whole. A turn that comes during a pass waits for it, so it is read at most 2 K frames after
 // the frame it came in.
-TEST_CASE("wind places: in slices a turn ends at the whole form's places in a stated number of "
-          "frames") {
+TEST_CASE(
+    "wind places: in slices a turn ends at the whole form's places in a stated number of "
+    "frames") {
   REQUIRE(k_queued_registered);
   for (const u32 a_frame : {40u, 128u, 256u, 257u, 5000u}) {
     INFO(a_frame, " trees a frame");
@@ -2010,8 +2011,7 @@ TEST_CASE("wind places: where slices land the scale is the largest the next fram
   now += k_slice_frame_s;
   REQUIRE(f.places.frame(now, 0.0));
   f.pose(to, now);
-  CHECK(f.places.trees_most ==
-        doctest::Approx(largest(want.data(), k_slice_trees)).epsilon(1e-5));
+  CHECK(f.places.trees_most == doctest::Approx(largest(want.data(), k_slice_trees)).epsilon(1e-5));
 }
 
 // **A tile's arrival never steps a tree, however much of a pass is sampled** (W277's promise in
@@ -2075,13 +2075,11 @@ TEST_CASE("wind places: in the eased form a turn moves every tree evenly over it
       REQUIRE(f.places.frame(now, 0.0));
       const TreePlacesFrame read = f.pose(to, now);
       REQUIRE(read.places != nullptr);
-      const f32 share =
-          k <= pass ? 0.0f : static_cast<f32>(k - pass) / static_cast<f32>(pass);
+      const f32 share = k <= pass ? 0.0f : static_cast<f32>(k - pass) / static_cast<f32>(pass);
       for (u32 i = 0; i < k_slice_trees; ++i) {
         const FloraPlace line{old[i].along + (want[i].along - old[i].along) * share,
                               old[i].across + (want[i].across - old[i].across) * share,
-                              old[i].turbulence +
-                                  (want[i].turbulence - old[i].turbulence) * share};
+                              old[i].turbulence + (want[i].turbulence - old[i].turbulence) * share};
         off = std::max(off, apart(tree_reads(read, i), line));
       }
       step = std::max(step, largest_step(read, last));
@@ -2212,8 +2210,9 @@ TEST_CASE("wind places: in the landing form a tree changes in the frame after it
 // trees were sampled before it, and then no tree changes until the pass is done, when all of them
 // ease from what each reads, the landed and the others alike, and again into the pass that samples
 // the tile. A slice that went on landing would show the new tile's places at once.
-TEST_CASE("wind places: in the landing form a tile that comes with half the trees landed steps "
-          "none") {
+TEST_CASE(
+    "wind places: in the landing form a tile that comes with half the trees landed steps "
+    "none") {
   REQUIRE(k_queued_registered);
   constexpr u32 k_a_frame = 40;
   const u32 pass = (k_slice_trees + k_a_frame - 1u) / k_a_frame;
