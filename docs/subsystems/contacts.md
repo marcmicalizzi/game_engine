@@ -119,7 +119,7 @@ event nobody is near still costs its 64 bytes, and the mixer decides what is hea
 
 ## Determinism
 
-**Hashed** ([ADR-0010](../adr/0010-determinism-policy.md)). The events are a function of the physics
+**Hashed** ([ADR-0010](../adr/0010-deterministic-sim-and-lod-contract.md)). The events are a function of the physics
 world's contacts, the steps handed in and the table. The payload is 64 bytes with no padding, so the
 bus's delivery hash covers all of it. The gain is computed when a sound starts, after the hash, and
 nothing reads it back.
