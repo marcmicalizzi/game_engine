@@ -46,8 +46,8 @@ namespace engine::renderer {
 // gpu_scene.cpp's, which the load's textures and samplers are made by: one definition each.
 namespace detail {
 gfx::Format built_texture_format(const texture::TextureData& t) noexcept;
-bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean);
-bool built_texture_least_of(const texture::TextureData& t, Vec4& least);
+bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean, Vector<u8>& rgba);
+bool built_texture_least_of(const texture::TextureData& t, Vec4& least, Vector<u8>& rgba);
 gfx::SamplerDesc material_sampler_desc(const geometry::TextureSampler& sampler, bool mipmapped);
 }  // namespace detail
 
@@ -76,7 +76,8 @@ bool least_of_rgba(std::span<const u8> rgba, bool srgb, Vec4& least) {
   return true;
 }
 }  // namespace
-bool built_texture_least_of(const texture::TextureData& t, Vec4& least) {
+// `rgba` is the caller's, to decode into: a tile's texture arrives inside the frame loop (W385).
+bool built_texture_least_of(const texture::TextureData& t, Vec4& least, Vector<u8>& rgba) {
   if (t.levels.empty()) return false;
   u32 level = t.levels.size() - 1u;
   for (u32 l = 0; l < t.levels.size(); ++l) {
@@ -85,7 +86,6 @@ bool built_texture_least_of(const texture::TextureData& t, Vec4& least) {
       break;
     }
   }
-  Vector<u8> rgba;
   if (!texture::decode_level(t.format, t.level_bytes(level), t.levels[level].width,
                              t.levels[level].height, rgba))
     return false;
@@ -360,8 +360,8 @@ GpuScene::TextureAdmit GpuScene::acquire_texture(const PlacementTexture& texture
   made.info.slot = texture_room_.first_slot + 2 * made.pair;
   made.info.normal_rg = t.format == texture::TextureFormat::bc5;
   made.info.normal_variance = variance;
-  made.info.has_mean = detail::built_texture_mean_of(t, made.info.mean);
-  made.info.has_least = detail::built_texture_least_of(t, made.info.least);  // R71
+  made.info.has_mean = detail::built_texture_mean_of(t, made.info.mean, admit_texels_);
+  made.info.has_least = detail::built_texture_least_of(t, made.info.least, admit_texels_);  // R71
   // The pair's descriptors: no material names them before the frame that copies the levels, so no
   // frame in flight reads what is written here.
   bindless_.update_sampled_image(made.info.slot, made.view, gfx::ImageLayout::ShaderReadOnly);

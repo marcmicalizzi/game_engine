@@ -112,8 +112,22 @@ tunables::Int residency_device_budget_mib{
     "`ceiling_mib`'s "
     "alone). Read once per load"};
 
+// W385 (texture.md, "Stage 3", item 8): four turns of the world's admission allowance
+// (`world.meshes.admission_kib`, 4 MiB a commit), which is how long a staged byte is held.
+tunables::Int residency_admit_ring_mib{
+    "renderer.textures.admit_ring", 16, 0, 1'024,
+    "Under a texture ceiling in a scene whose tiles bring meshes: MiB of the staging ring a "
+    "texture's swap leaves free for what tiles stage, so an arrival beside swaps makes no buffer "
+    "of its own. The ring is made at least twice the largest swap and this (0: the swaps' alone). "
+    "Read once per load"};
+
 constexpr u64 aligned16(u64 v) noexcept { return (v + 15) & ~u64{15}; }
 constexpr f64 k_never = 1.0e30;  // a mesh no instance places: it asks nothing
+// What an admission's scratch is reserved to under a ceiling (W385): a mesh's materials, and the
+// bytes of the level a texture's least texel is found in (1,024 texels of four bytes, the larger of
+// the two levels an uploaded texture has decoded; gpu_scene_textures.cpp).
+constexpr u32 k_admit_records = 64;
+constexpr u32 k_admit_texel_bytes = 4 * 1'024;
 
 u32 floor_top_of(u32 width, u32 height, u32 levels, u32 floor) noexcept {
   u32 k = 0;
@@ -251,10 +265,12 @@ void GpuScene::texture_bound_admitted(u32 first_material,
             ? staged + block.region.src_offset + u64{e} * sizeof(gfx::ResolveMaterial)
             : nullptr,
         s.frames + 1};
+    const u32 named_slots[geometry::k_material_slots] = {
+        record.albedo_texture, record.metallic_roughness_texture, record.normal_texture,
+        record.occlusion_texture, record.emissive_texture};
     u32 copy = ~0u;
-    for (const u32 slot :
-         {record.albedo_texture, record.metallic_roughness_texture, record.normal_texture,
-          record.occlusion_texture, record.emissive_texture}) {
+    for (u32 k = 0; k < geometry::k_material_slots; ++k) {
+      const u32 slot = named_slots[k];
       if (slot < s.first_slot || slot >= s.first_slot + 2 * s.pairs) continue;
       if (((slot - s.first_slot) & 1u) != 0) continue;  // a variance slot is named by its normal's
       const u32 t = s.pair_texture[(slot - s.first_slot) / 2];
@@ -268,40 +284,22 @@ void GpuScene::texture_bound_admitted(u32 first_material,
           copy = s.materials.size();
           s.materials.push_back(kept);
         }
-        s.copy_of_material.insert(first_material + e, copy);
+        s.copy_of_entry[first_material + e - mesh_material_base_arena_] = copy;
       }
-      Vector<u32>& named = s.textures[t].materials;
-      if (std::find(named.begin(), named.end(), copy) == named.end()) named.push_back(copy);
+      s.names.name(t, copy, k);
     }
   }
 }
 
 void GpuScene::texture_bound_retired(u32 first_material, u32 count) noexcept {
-  if (texture_bound_ == nullptr || texture_bound_->copy_of_material.empty()) return;
+  if (texture_bound_ == nullptr || texture_bound_->copy_of_entry.empty()) return;
   TextureBoundState& s = *texture_bound_;
   for (u32 e = first_material; e < first_material + count; ++e) {
-    const u32* at = s.copy_of_material.find_value(e);
-    if (at == nullptr) continue;
-    const u32 copy = *at;
-    s.copy_of_material.erase(e);
-    // Its record names the pairs its textures hold now (a swap keeps it current).
-    const gfx::ResolveMaterial& record = s.materials[copy].record;
-    for (const u32 slot :
-         {record.albedo_texture, record.metallic_roughness_texture, record.normal_texture,
-          record.occlusion_texture, record.emissive_texture}) {
-      if (slot < s.first_slot || slot >= s.first_slot + 2 * s.pairs) continue;
-      if (((slot - s.first_slot) & 1u) != 0) continue;
-      const u32 t = s.pair_texture[(slot - s.first_slot) / 2];
-      if (t == ~0u) continue;
-      Vector<u32>& named = s.textures[t].materials;
-      for (u32 i = 0; i < named.size(); ++i) {
-        if (named[i] != copy) continue;
-        named[i] = named.back();
-        named.pop_back();
-        break;
-      }
-    }
-    s.free_materials.push_back(copy);
+    u32& at = s.copy_of_entry[e - mesh_material_base_arena_];
+    if (at == ~0u) continue;
+    s.names.forget(at);
+    s.free_materials.push_back(at);
+    at = ~0u;
   }
 }
 
@@ -446,6 +444,9 @@ bool GpuScene::texture_bound_plan(std::string* error) {
   s->budget = u64(residency_device_budget_mib.get()) * 1'048'576;
   if (s->ceiling == 0) s->ceiling = s->budget;
   s->use.budget = s->budget;
+  // W385: with a mesh room (laid out already), the ring has a part no swap takes.
+  if (s->ceiling != 0 && mesh_room_.slots != 0)
+    s->arrivals = u64(residency_admit_ring_mib.get()) * 1'048'576;
   // The held images in chunks of their own, the pool's tables at the most that live at once.
   if (!s->chunks.create(*device_, u64(residency_chunk_mib.get()) * 1'048'576,
                         texture_live_images(wanted), error)) {
@@ -540,6 +541,7 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
   Vector<u32> pair_texture(s.pairs, ~0u);
   for (u32 t = 0; t < s.textures.size(); ++t)
     if (s.textures[t].placed) pair_texture[s.textures[t].pair] = t;
+  s.names.create(s.textures.size());
   for (u32 e = 0; e < table.size(); ++e) {
     if (e < is_material.size() && is_material[e] == 0) continue;
     const gfx::ResolveMaterial& record = table[e];
@@ -547,7 +549,8 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
         record.albedo_texture, record.metallic_roughness_texture, record.normal_texture,
         record.occlusion_texture, record.emissive_texture};
     u32 copy = ~0u;
-    for (const u32 slot : named_slots) {
+    for (u32 k = 0; k < geometry::k_material_slots; ++k) {
+      const u32 slot = named_slots[k];
       if (slot < s.first_slot || slot >= s.first_slot + 2 * s.pairs) continue;
       if (((slot - s.first_slot) & 1u) != 0) continue;  // a variance slot is named by its normal's
       const u32 t = pair_texture[(slot - s.first_slot) / 2];
@@ -556,8 +559,7 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
         copy = s.materials.size();
         s.materials.push_back(TextureBoundState::MaterialCopy{e, record, nullptr, 0});
       }
-      Vector<u32>& named = s.textures[t].materials;
-      if (std::find(named.begin(), named.end(), copy) == named.end()) named.push_back(copy);
+      s.names.name(t, copy, k);
     }
   }
   // What a frame's swaps push, at the most (W169; texture_bound_reserve.h has the bounds and why
@@ -565,9 +567,38 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
   // other copies, and two images a pair free now. The hand-over gives both of a list's turns the
   // capacity (F29), and a swap that would pass it waits a frame.
   const u32 room_records = !s.bound && mesh_room_.slots != 0 ? mesh_room_.materials : 0u;
+  // **And what a tile's admission pushes, under a ceiling** (W385): its meshes' copies and its
+  // textures' images on the same two lists, and the lists of its own. No admission waits on these:
+  // they are the most the room can bring.
+  const bool arrive = s.ceiling != 0 && mesh_room_.slots != 0;
+  const u32 copies = arrive ? mesh_arrival_copies(mesh_room_.slots, mesh_room_.clusters) : 0u;
+  const u32 uploads = arrive ? texture_arrival_uploads(texture_room_.pairs) : 0u;
   pending_geometry_.reserve(pending_geometry_.size() +
-                            texture_swap_copies(s.materials.size(), room_records) + 64);
-  pending_images_.reserve(pending_images_.size() + texture_swap_uploads(s.free_pairs.size()));
+                            texture_swap_copies(s.materials.size(), room_records) + copies + 64);
+  pending_images_.reserve(pending_images_.size() + texture_swap_uploads(s.free_pairs.size()) +
+                          uploads);
+  if (room_records != 0) {
+    // Each tile's copy is of an arena entry of its own, so the load's and the arena's are the most;
+    // the load's are never given back, so the free ones are at most the arena's.
+    s.materials.reserve(s.materials.size() + room_records);
+    s.names.reserve(s.materials.size() + room_records);
+    s.free_materials.reserve(room_records);
+    s.copy_of_entry.assign(room_records, ~0u);
+  }
+  if (arrive) {
+    mesh_texture_keys_.resize_exact(mesh_room_.materials * k_mesh_textures_a_material);
+    // Each mesh's first material, which grows with the highest slot a mesh has taken.
+    mesh_material_base_.reserve(mesh_room_.first_mesh + mesh_room_.slots);
+    {
+      std::lock_guard<std::mutex> lock(texture_keys_mutex_);
+      texture_keys_.reserve(load_textures_.size() + texture_room_.pairs);
+    }
+    // One mesh's scratch, by a mesh of a chosen size: a larger one grows it once and it stays, so
+    // its bound is the largest mesh and not how the arrivals fall together.
+    admit_records_.reserve(k_admit_records);
+    admit_images_.reserve(k_admit_records * k_mesh_textures_a_material);
+    admit_texels_.reserve(k_admit_texel_bytes);
+  }
   // The reader starts with the load, so no frame makes a thread.
   if (s.use.managed != 0 && !s.worker.joinable()) s.worker = std::thread(reader, &s);
   // A chunk size too small for the scene (W169): with the device's allocations binding, the
@@ -591,19 +622,21 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
 
 // The least staging ring a swap never outwaits (W169): twice the largest one swap stages, which is
 // a texture's whole chain and its variance's, each level rounded up to 16 bytes, and the records
-// that may name it: the load's, and with a mesh room every record of the room.
+// that may name it: the load's, and with a mesh room every record of the room. Under a ceiling with
+// a mesh room, twice that and the part the swaps leave to what tiles stage (W385).
 u64 GpuScene::texture_bound_ring_bytes() const noexcept {
   if (texture_bound_ == nullptr) return 0;
   const TextureBoundState& s = *texture_bound_;
   const u64 room_records = !s.bound && mesh_room_.slots != 0 ? mesh_room_.materials : 0u;
   u64 largest = 0;
-  for (const TextureBoundState::Texture& tex : s.textures) {
+  for (u32 t = 0; t < s.textures.size(); ++t) {
+    const TextureBoundState::Texture& tex = s.textures[t];
     if (!tex.placed) continue;
     largest = std::max(largest, tex.chain_bytes + u64{tex.levels} * 2 * 16 +
-                                    (tex.materials.size() + room_records) *
+                                    (s.names.count(t) + room_records) *
                                         sizeof(gfx::ResolveMaterial));
   }
-  return texture_ring_bytes(largest);
+  return texture_shared_ring_bytes(largest, s.arrivals);
 }
 
 void GpuScene::texture_bound_whole() noexcept {
@@ -914,8 +947,8 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
     const u64 records_at = staged;
     u32 fresh = 0;  // the records no copy pending this frame writes
     bool found = true;
-    for (const u32 c : tex.materials) {
-      const TextureBoundState::MaterialCopy& named = s.materials[c];
+    for (u32 n = s.names.first(t); n != TextureNames::k_none; n = s.names.next(n)) {
+      const TextureBoundState::MaterialCopy& named = s.materials[TextureNames::record_of(n)];
       if (named.staged_frame != s.frames) ++fresh;
       found = found && (named.staged_frame != s.frames || named.staged != nullptr);
     }
@@ -925,8 +958,9 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       if (pending_geometry_.size() + fresh > pending_geometry_.capacity()) return false;
       if (pending_images_.size() + uploads > pending_images_.capacity()) return false;
       // One of more than half the ring might wait for ever: a buffer of its own, as before the
-      // ring was sized for the largest.
-      return staged > staging_ring_.size / 2 || ring_fits(staged);
+      // ring was sized for the largest. The part tiles' stagings have (W385) is asked for with it
+      // and not taken, so what a tile brings before this swap's bytes are read finds it.
+      return staged + s.arrivals > staging_ring_.size / 2 || ring_fits(staged + s.arrivals);
     };
     waiting = waiting || !found || (!settling && !fits());
     if (waiting) {
@@ -1003,8 +1037,8 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
     if (with_variance)
       bindless_.update_sampled_image(slot + 1, variance_view, gfx::ImageLayout::ShaderReadOnly);
     u64 record_at = at + records_at;
-    for (const u32 c : tex.materials) {
-      TextureBoundState::MaterialCopy& named = s.materials[c];
+    for (u32 n = s.names.first(t); n != TextureNames::k_none; n = s.names.next(n)) {
+      TextureBoundState::MaterialCopy& named = s.materials[TextureNames::record_of(n)];
       gfx::ResolveMaterial& record = named.record;
       for (u32* field :
            {&record.albedo_texture, &record.metallic_roughness_texture, &record.normal_texture,

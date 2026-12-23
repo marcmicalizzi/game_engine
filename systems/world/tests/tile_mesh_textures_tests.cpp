@@ -7,9 +7,11 @@
 // texture larger than all of it going alone, and the mesh comes the commit after its last texture;
 // a mesh whose textures are in the scene costs no upload; the table's own references go back when
 // the mesh is in, and the mesh's when it is retired; a whole commit admits everything at once; a
-// refused texture ends the wait, the mesh draws its constants and nothing of it stays held; and a
-// mesh let go while it waited leaves no texture behind.
+// refused texture ends the wait, the mesh draws its constants and nothing of it stays held; a mesh
+// let go while it waited leaves no texture behind; and the commits that take a built mesh's
+// textures and the mesh allocate nothing of the table's own.
 #include <core/jobs/job_system.h>
+#include <core/memory/memory.h>
 #include <systems/renderer/scene.h>
 #include <systems/world/tile_meshes.h>
 
@@ -312,4 +314,55 @@ TEST_CASE("tile mesh textures: a mesh let go while it waits leaves no texture be
   CHECK(scene.textures.empty());
   CHECK(scene.meshes.empty());
   CHECK(scene.violations == 0);
+}
+
+// Roadmap W385 (texture.md, "Stage 3: the bytes go back to the device", item 8): the table's half
+// of an admission on the committing thread. The list of the textures it holds for a mesh has its
+// room from the build, so the commits that take the textures and the mesh, and the one that lets it
+// go, make no engine allocation of the table's own. The sink here makes none, so what is counted is
+// the table's. The build is outside the count: it is a worker's in a windowed host.
+TEST_CASE("tile mesh textures: the commits that admit a built mesh allocate nothing") {
+  test::TempDir tmp{"engine_world_tile_mesh_textures_allocations"};
+  struct Counts {
+    u32 taken = 0;
+    u32 released = 0;
+    u32 admitted = 0;
+    u32 retired = 0;
+  };
+  Counts counts;
+  TileMeshSink sink;
+  sink.context = &counts;
+  sink.fits = [](void*, u32, u32, u64, u64) { return true; };
+  sink.admit = [](void* context, u32, const renderer::PlacementMeshData&, std::string*) {
+    ++static_cast<Counts*>(context)->admitted;
+    return true;
+  };
+  sink.retire = [](void* context, u32) { ++static_cast<Counts*>(context)->retired; };
+  sink.texture = [](void* context, const renderer::PlacementTexture&, std::string*) {
+    ++static_cast<Counts*>(context)->taken;
+    return TileMeshSink::Texture::held;
+  };
+  sink.release_texture = [](void* context, u64) { ++static_cast<Counts*>(context)->released; };
+  sink.texture_resident = [](void*, u64) { return false; };
+  TileMeshes meshes;
+  // The allowance of the first case: a texture a commit, so the list is pushed to in two of them.
+  meshes.create(options_of(tmp), room(1500), sink, nullptr);
+  std::string error;
+  const u32 a = meshes.acquire(rock(0, 0), "", &error);  // built here, with no job system
+  REQUIRE_MESSAGE(a != TileMeshes::k_none, error);
+  const u64 before = mem::allocations_on_thread();
+  for (u32 commit = 0; commit < 3; ++commit) {
+    meshes.begin_commit(false);
+    CHECK(meshes.admit(a) == (commit < 2 ? TileMeshes::Admit::deferred : TileMeshes::Admit::done));
+    meshes.end_commit();
+  }
+  meshes.release(a);
+  meshes.begin_commit(false);
+  meshes.end_commit();
+  const u64 allocations = mem::allocations_on_thread() - before;
+  CHECK(counts.taken == 2);
+  CHECK(counts.released == 2);
+  CHECK(counts.admitted == 1);
+  CHECK(counts.retired == 1);
+  CHECK(allocations == 0);
 }
