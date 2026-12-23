@@ -597,51 +597,60 @@ cached `domain/audio` `protocol.cpp.obj`, and two more on `collision_draw.cpp.ob
 `protocol.cpp.obj`. **`tools/dev.ps1 build` now repairs it once**: it keeps the build's output,
 finds each LNK1236 line, finds the object in the build graph (`ninja -t query` on the library the
 line names, whose path it takes from the failed link's command line or CMake's phony alias),
-moves the object and the library aside to `build/<preset>/lnk1236/<time>/` (the evidence, kept
-because the cause is not known), rebuilds that library (or the object, when it was linked
-directly) with `CCACHE_RECACHE=1` — so a cache entry, if that is where the bad bytes were, is
-compiled and stored again rather than served again — at a quarter of the cores (at most 4), and
-runs the build once more, printing one line, `build: <code> (a corrupt object or library) in
+moves the object and the library aside to `build/<preset>/lnk1236/<time>/` (the evidence),
+rebuilds that library (or the object, when it was linked directly) with `CCACHE_RECACHE=1` — so a
+cache entry with bad bytes would be stored again rather than served again; none has been found — at a quarter of the cores (at most 4), and
+runs the build once more, printing one line, `build: <code> (a refused object or library) in
 <file>: moved <paths> (<sizes>) to <dir>, rebuilding <target> once with CCACHE_RECACHE=1 at -j <n>,
 <free> GB of commit free`. **LNK1107** ("invalid or corrupt file: cannot read at 0x…") is repaired
 the same way: it names the library or object itself, and a library is archived again from its
 objects. The same night another row's flora library came out LNK1107 twice, past every object
 recompiled with `CCACHE_RECACHE=1`, while the machine's free commit fell from 53 GB to 29 GB, and a
 third build at parallel level 4 with 38 GB free linked: so the rebuild runs narrower, and the line
-says the sizes and the free commit, to see whether a short file and a short machine go together. A second failure, or an LNK1236 on an object the graph does not show,
-fails as before. **A second refusal is not always bad bytes** (2026-12-18, batch 98's join): `collision_draw.cpp.obj` again, the object the repair had just compiled linked into three executables and was refused by a fourth, and the next build linked the same bytes (roadmap T377). The recognition is tested on the gate's own lines in `tools.linux_build`
-(`Find-CorruptObjectError`, `Get-CorruptObjectRepair` in `tools/lib/CompilerCache.psm1`). Keeping
-the output means `cmake --build` writes to a pipe, so Ninja prints each step on its own line
-instead of rewriting one status line.
+says the sizes and the free commit. An LNK1236 on an object the graph does not show fails as before.
 
-**What causes it is not known; what it is not** (T140, about forty minutes of looking):
+**The repair says what it found** (T377): for each kept object its size, section count and whether
+every table lies inside the file, whether its library held the same bytes, and where the object
+compiled again first differs; for each refused link whether its image and `.ilk` were left, whether
+it was a whole link (`/INCREMENTAL:NO`), and whether the image had linked before in this tree; and
+which links of that library were running at the first refusal (Ninja starts nothing after a
+failure, so they are the ones that finish after it). It is printed and kept as `found.json` beside
+the files. **A second refusal is linked once more alone**, `--parallel 1`, when another link has
+taken the same object since it was built and nothing else failed, and the build then runs a last
+time; otherwise, or on a third refusal, it fails. The parsing, the byte reading and the decision are
+pure (`tools/lib/CompilerCache.psm1`), tested in `tools.linux_build`. Keeping the output means
+`cmake --build` writes to a pipe, so Ninja prints each step on its own line.
 
-- **Not two writers of one object.** The lead was a generated source of one name compiled into
-  several targets, or one object written by two edges. Each of the four objects has exactly one
-  edge in `build.ninja` (`schemas\...\generated\schemas\src\protocol.cpp.obj` in
-  `engine_schemas_impl`, `domain\audio\...\src\protocol.cpp.obj` in `engine_audio_impl`, which is
-  a hand-written source of the same file name, `collision_draw.cpp.obj` in
-  `engine_scene_collision_impl`), and their object directories differ, so no two compiles share an
-  output path.
-- **Not bytes that stayed bad on disk, at least at the gate.** The gate's second attempt relinked
-  `engine_doc_tests.exe` (step 3 of 480) from the *same* `engine_schemas_impl.lib`, which Ninja did
-  not rebuild, and it linked. Whatever the linker read the first time was not what the file held a
-  minute later, so the fault there was in the reading or in a write still under way, not in a
-  stored object — and so not in a cache entry either, which ccache 4 also checksums on every read.
-- **Not a cache that lost track of its size.** `ccache -s -v` on the shared cache: 27.9 GB of the
-  30 GB its launchers pass, 4,073 cleanups so far; 139 errors in 874,717 calls, 132 of them "input
-  file modified during compilation" and 7 unreadable inputs; nothing about results or outputs.
+**The likely cause is the incremental link's own state, not the object** (T377, not proved). Forty
+objects kept by thirty-nine repairs between 2026-11-16 and 2026-12-21 are all whole, each the same
+bytes as its library's member, and all but one in libraries linked `/WHOLEARCHIVE`
+([what was refused, and the causes ranked](../experiments/link-refusals.md)). Compiling the object
+again is likely not what lets the next link pass: an object the repair had just compiled, the
+same but for its time stamp, was refused again. A refused link seems to leave no image, which would
+make the next link of it a full one. So the change is not at fault, and the repair may itself bring the next
+refusal: a library archived again is linked again, incrementally, into every image that uses it.
 
-What is left, and now the stronger lead: a short or truncated write (or read) of an object or
-library while commit or the disk is under pressure or many writers run at once — the flora
-library's LNK1107 above, and the gate's, which logged 56.5 GB of commit to spare and 22.6 GB of
-physical memory free just after — or a writer outside Ninja's graph. The next one to look at:
-whether the kept file is shorter than its own header says (an archive member's size field, a COFF
-section's raw data past the end), and the build's parallel level and the free commit then.
-The next one `dev.ps1` meets leaves its library and object in `lnk1236/`; compare them with the
-rebuilt ones (`dumpbin /headers`, or the bytes) and note the time, `ccache -s -v` and what else was
-building. The gate's own retry (`gate.ps1`, outside this tree) reruns the build without moving
-anything, which is what showed the file was good a minute later.
+**Reading `found.json`**, whose `refused` lists the images of the first refusal and `second` those of
+the one after the repair:
+
+- `image_left` or `ilk_left` false: the next link of that image is a full one, so its passing
+  (`linked_alone`) says nothing about the cause.
+- `image_left` and `linked_alone` both true: evidence against the incremental state.
+- `whole_link` true, or `linked_before` false unless its `.ilk` was left: there was no incremental
+  state to blame, and the likely cause above is wrong for that refusal. So it is when an image refused
+  with `image_left` false is refused again in `second`. `null` in either field means that nothing
+  could be told, and is not news.
+- `problem` not empty, or `same_as_object` false: the object or its library was damaged after all,
+  which no kept one has been.
+
+Any of the last three is news: keep the folder and write it on that page, with the images' names.
+
+**LNK1123 is not recognised or repaired** (2026-11-02). Two MSVC links stopped that day on a single
+object, with LNK1236 or LNK1123: `engine_ruins_impl.lib(synthetic_blocks.cpp.obj)` in the gate's
+`msvc-debug`, and an object of `systems/muscle`'s tests in an `msvc-no-ecs` tree. It was laid on the
+compiler cache at the time; no reading of its bytes is recorded. For a refusal the script
+does not repair, start the build again unchanged first. If it is refused again, delete that one
+`.obj` under `build/<preset>/` and build, which linked in a minute that day; never a clean build.
 
 #### `build -Affected`
 
@@ -667,16 +676,6 @@ code and `core/`, which everything links, so without the cache it saves a quarte
 fresh worktree's compiles and most of its links; with the cache warm the compiles are hits, and
 what it saves is the links and the lookups. ([what to run](what-to-run.md#what-affected-means)
 has the rest of the rule.)
-
-**A link that fails on one corrupt object is the cache's, not the change's** (2026-11-02). Twice in
-batch 48 an MSVC link stopped on a single object with `LNK1236: corrupt or invalid COFF sections` or
-`LNK1123` (`engine_ruins_impl.lib(synthetic_blocks.cpp.obj)` in the gate's `msvc-debug`, an object
-of `systems/muscle`'s tests in an agent worktree's `msvc-no-ecs`), both in trees the cache served
-with several checkouts compiling at once; the object's bytes were wrong, nothing in the change
-touched it, and deleting that one `.obj` under `build/<preset>/` and building again linked clean
-in a minute. The cause is not yet pinned (a result read while another checkout's ccache was still
-writing it is the suspect); until it is, the answer is that deletion, not a clean build, and a
-third occurrence should become a row.
 
 ### Size, and getting it back
 
