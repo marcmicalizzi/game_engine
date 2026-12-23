@@ -63,7 +63,7 @@ None of these is a share of a branch's upper side that is white, and none is tur
 
 ## Under shelter
 
-- **Under a crown.** The greatest depth of a winter was on average 35 % less under the canopy than in the gaps, in a boreal forest of eastern Canada (the 2024 study below). In the open it was 12 to 28 % deeper than under canopy, with means of 1 to 1.6 m against 0.8 to 1.3 m, and between the two through a transition some 10 m wide (the 2021 laser scans below). A crown therefore thins the snow under it and does not keep the ground bare.
+- **Under a crown.** The greatest depth of a winter was on average 35 % less under the canopy than in the gaps, in a boreal forest of eastern Canada (the 2024 study below). In the open it was 12 to 28 % deeper than under canopy, with means of 1 to 1.6 m against 0.8 to 1.3 m, the first 10 m past the crowns counted apart as the transition, a width its authors set and did not measure (the 2021 laser scans below). A crown therefore thins the snow under it and does not keep the ground bare.
 - **Under a roof's overhang, and in a rock's lee**: no opened source gives a figure. **Waiting.**
 - **Drift and scour by wind** are named here and left. They move more snow than a shelter keeps off wherever the wind blows, and they need the wind's field.
 
