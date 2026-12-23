@@ -1411,6 +1411,7 @@ TEST_CASE("ops: engine.run_tests names the session's document by its root") {
   REQUIRE(checks.size() == 2);
   for (usize i = 0; i < checks.size(); ++i)
     CHECK(text(checks[i], "subject") == "session " + session + " (" + shown(tmp, "world") + ")");
+  // Weak on Windows, where JSON doubles a backslash; the exact subjects above hold the case.
   CHECK(names_no_host_path(write_json(ran)));
 }
 
