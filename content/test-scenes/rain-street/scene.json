@@ -1,0 +1,40 @@
+{
+  "format": "engine.scene.v1",
+  "name": "rain-street",
+  "camera_path": "camera-path.json",
+  "description": "A street between two rows of blocks in heavy rain, with a porch against the north row and two lamps: rain in the open, by a lamp, against a dark wall and none under the porch (roadmap W407; docs/subsystems/precipitation.md; README.md). The blocks and the porch are the wind street's unit cube, scaled.",
+  "sky": {
+    "latitude_deg": 43.65,
+    "day_of_year": 140,
+    "turbidity": 5,
+    "wind": {"speed_m_s": 3, "to_deg": 0, "roughness_m": 0.5},
+    "precipitation": {"rain": {"rate_mm_h": 10, "seed": 407}}
+  },
+  "terrain": {
+    "size": 129,
+    "extent": 256,
+    "seed": 3,
+    "dune_height": 0.02,
+    "dune_wavelength": 60,
+    "generator": "Dunes"
+  },
+  "meshes": [
+    {"name": "block", "path": "../wind-street/block.gltf"}
+  ],
+  "instances": [
+    {"mesh": 0, "name": "north row", "translation": [0, 6, 18], "scale": [80, 12, 20],
+     "collision": {"shape": "Box", "half_extents": [0.5, 0.5, 0.5], "center": [0, 0, 0]}},
+    {"mesh": 0, "name": "south row", "translation": [0, 6, -18], "scale": [80, 12, 20],
+     "collision": {"shape": "Box", "half_extents": [0.5, 0.5, 0.5], "center": [0, 0, 0]}},
+    {"mesh": 0, "name": "porch roof", "translation": [0, 3.1, 6], "scale": [8, 0.2, 4],
+     "collision": {"shape": "Box", "half_extents": [0.5, 0.5, 0.5], "center": [0, 0, 0]}},
+    {"mesh": 0, "name": "porch post west", "translation": [-3.8, 1.5, 4.2], "scale": [0.2, 3, 0.2],
+     "collision": {"shape": "Box", "half_extents": [0.5, 0.5, 0.5], "center": [0, 0, 0]}},
+    {"mesh": 0, "name": "porch post east", "translation": [3.8, 1.5, 4.2], "scale": [0.2, 3, 0.2],
+     "collision": {"shape": "Box", "half_extents": [0.5, 0.5, 0.5], "center": [0, 0, 0]}}
+  ],
+  "lamps": [
+    {"name": "street lamp", "position": [7, 4, -2], "color": [1.0, 0.82, 0.58], "intensity": 60, "reach_m": 14},
+    {"name": "porch lamp", "position": [0, 2.6, 7], "color": [1.0, 0.82, 0.58], "intensity": 30, "reach_m": 9}
+  ]
+}

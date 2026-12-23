@@ -70,7 +70,7 @@ In strong turbulence the same paper's drops of 1.3 and 2 mm fell 25 to 30 % slow
 
 **A streak at 1/60 s is a hundredth of its background replaced.** That is why rain shows against a dark wood and by a lamp and hardly shows against a grey sky, and why an exposure is a thing to state: at 1/250 s the same drop is a dash four times as short and four times as strong.
 
-**An eye's.** Light is summed over a critical duration (Bloch's law), about 110 ms in dim light and about 40 ms in bright light: the authors' model of light adaptation (Rider, Henning and Stockman 2019, read in the part a fetch returned; the values are their model's, not a new measurement). A 1 mm drop falls 0.16 m in 40 ms and 0.44 m in 110 ms, *derived*. A display adds its own: a streak drawn for 1/60 s on a 60 Hz screen joins the next frame's in the eye, which is why the default exposure is the frame time of a 60 Hz screen and not the eye's 40 ms. That choice is the project's and no source's.
+**An eye's.** Light is summed over a critical duration (Bloch's law), about 110 ms in dim light and about 40 ms in bright light: the authors' model of light adaptation (*PLOS ONE* 2019, 0220358, read in the part a fetch returned; the values are their model's, not a new measurement). A 1 mm drop falls 0.16 m in 40 ms and 0.44 m in 110 ms, *derived*. A display adds its own: a streak drawn for 1/60 s on a 60 Hz screen joins the next frame's in the eye, which is why the default exposure is the frame time of a 60 Hz screen and not the eye's 40 ms. That choice is the project's and no source's.
 
 ## What a drop shows
 
@@ -93,7 +93,7 @@ So a drop is close to the mean of what lies ahead of the eye past it, and bright
 | 50 | 2.14 | 4.29 | 4.29 |
 | 100 | 3.32 | 6.65 | 6.83 |
 
-The fit is the rendering study's (it prints no unit; kilometres is the one that fits). **Large spheres take twice their shadow out of a beam** (the scattering paper read here: Q → 2, half of it diffraction), so the fit and the distribution agree within 15 % over the whole range with no constant chosen here. The engine uses **once** the shadow: the diffracted half goes ahead within about λ/D, 0.03° for 1 mm, a pixel or so of a 4K frame, and never leaves the picture.
+The fit is the rendering study's (it prints no unit; kilometres is the one that fits). **Large spheres take twice their shadow out of a beam** (the scattering paper read here: Q → 2, half of it diffraction), so the fit and the distribution agree within 17 % over the whole range with no constant chosen here. The engine uses **once** the shadow: the diffracted half goes ahead within about λ/D, 0.03° for 1 mm, a pixel or so of a 4K frame, and never leaves the picture.
 
 ## What the engine takes
 
@@ -126,9 +126,9 @@ The fit is the rendering study's (it prints no unit; kilometres is the one that 
 | *Hydrol. Earth Syst. Sci.* 27, 3895, 2023 (drop spectra in mountain terrain) | the article's page | CC BY 4.0 | the same fit |
 | Bringi, Thurai and Baumgardner 2018, *Atmos. Meas. Tech.* 11, 1377 | the article's page | CC BY 4.0 | measured fall speeds |
 | Tremblay et al. 2020, arXiv 2009.03683 (rain rendering for evaluating robustness) | the preprint's page, all but its last eighth | arXiv's non-exclusive licence: figures cited, no text or code taken | the 165° field, 94 and 6 %, the opacity's rule, the extinction fit |
-| Rider, Henning and Stockman 2019, *PLOS ONE*, 0220358 | the first two thirds of the page | CC BY | the critical durations |
+| *PLOS ONE* 2019, 0220358 (a model of light adaptation) | the first two thirds of the page | CC BY | the critical durations |
 | arXiv 1211.0878 (light scattering on non-absorbing spheres) | the preprint's page | arXiv's non-exclusive licence: a fact cited | extinction efficiency 2 |
 | NOAA JetStream glossary, "R" | the page | a United States agency's page | the 0.5 mm limit; light, moderate, heavy |
 | WMO, aviation hazards: precipitation | the page | none on the page; thresholds cited | heavy and violent rates |
 
-What was asked for and did not open: the American Meteorological Society's glossary refused the request, a medical archive's copy of a review of Bloch's law answered with a browser check, and three PDFs came back as binary. None was tried another way.
+What was asked for and did not open: the American Meteorological Society's glossary refused the request, a medical archive's copy of a review of Bloch's law answered with a browser check, and three PDFs came back as binary. None was tried another way. No figure on this page is known only from a search result's excerpt: each is from a page in the table, or derived from those.

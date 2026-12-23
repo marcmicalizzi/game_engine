@@ -1094,8 +1094,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       // one of the frame passes' eight, beside the volumetrics' four, the collision's and the
       // accumulation's. One view with every feature on and four cascades opens about 57 of the 67;
       // not raised. R406: and with the frame's zones, a zone a class's draw a view.
+      // W407: and two for the rain, its map's copy and its own dispatches (one zone for every
+      // view), since a zone past the capacity is dropped without a word: 63 became 65.
       !timer_.create(device, desc.frames_in_flight,
-                     63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
+                     65 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
                          k_max_frame_steps +  // a zone a frame step (frame_step.h)
                          (frame_zones_ ? gfx::k_resolve_classes * views : 0u),
                      error)) {
@@ -8103,6 +8105,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     context.report = &pass_report;
     context.fires = frame_fires_.data();
     context.fire_count = static_cast<u32>(frame_fires_.size());
+    context.lights = lights_address;  // W407
+    context.light_count = lighting.light_count;
+    context.light_grid = lights_grid;
     const DisplayLevels levels = display_levels(settings);
     const bool sdr = desc_.display == gfx::DisplayEncoding::Sdr;
     const bool hdr = !sdr && desc_.display != gfx::DisplayEncoding::Linear;

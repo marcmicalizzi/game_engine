@@ -1,0 +1,38 @@
+{
+  "format": "engine.scene.v1",
+  "name": "rain-wood",
+  "camera_path": "camera-path.json",
+  "description": "A stand of oaks beside open ground in violent rain: rain against dark trunks from the open, and what reaches the eye through and under the crowns (roadmap W407; docs/subsystems/precipitation.md; README.md).",
+  "sky": {
+    "latitude_deg": 43.65,
+    "day_of_year": 140,
+    "turbidity": 5,
+    "wind": {"speed_m_s": 2, "to_deg": 90, "roughness_m": 0.5},
+    "precipitation": {"rain": {"rate_mm_h": 50, "seed": 12}}
+  },
+  "terrain": {
+    "size": 129,
+    "extent": 256,
+    "seed": 3,
+    "dune_height": 0.02,
+    "dune_wavelength": 60,
+    "generator": "Dunes"
+  },
+  "meshes": [
+    {"name": "oak", "path": "../../flora/oak.flora.json"}
+  ],
+  "instances": [
+    {"mesh": 0, "translation": [-14, 0, -8], "ground": true, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 0, "translation": [-6, 0, -9], "ground": true, "yaw_deg": 70, "scale": [0.55, 0.55, 0.55]},
+    {"mesh": 0, "translation": [2, 0, -7.5], "ground": true, "yaw_deg": 140, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 0, "translation": [10, 0, -9.5], "ground": true, "yaw_deg": 210, "scale": [0.65, 0.65, 0.65]},
+    {"mesh": 0, "translation": [-10, 0, -16], "ground": true, "yaw_deg": 280, "scale": [0.65, 0.65, 0.65]},
+    {"mesh": 0, "translation": [-2, 0, -17], "ground": true, "yaw_deg": 350, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 0, "translation": [6, 0, -16], "ground": true, "yaw_deg": 60, "scale": [0.55, 0.55, 0.55]},
+    {"mesh": 0, "translation": [14, 0, -17], "ground": true, "yaw_deg": 130, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 0, "translation": [-15, 0, -24], "ground": true, "yaw_deg": 200, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 0, "translation": [-6, 0, -25], "ground": true, "yaw_deg": 270, "scale": [0.65, 0.65, 0.65]},
+    {"mesh": 0, "translation": [2, 0, -24], "ground": true, "yaw_deg": 340, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 0, "translation": [11, 0, -25], "ground": true, "yaw_deg": 50, "scale": [0.55, 0.55, 0.55]}
+  ]
+}
