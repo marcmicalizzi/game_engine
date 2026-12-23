@@ -49,9 +49,9 @@ Copy-Item -Recurse $out content/migration-corpus/saves/v<N>-residents
 | Save | Written by | Formats it names | Loaded tick | Hash in its manifest | Hash once loaded | Migrations | Hash after one more second |
 |---|---|---|---|---|---|---|---|
 | `v4-residents` | `engine-host 0.0.1`, 2026-11-17 | as `v4`, with `engine.npc.Resident`, `Place` and `NpcState` 2 in place of the carts and places | 300 | `30fe42fed65a7a18` | `30fe42fed65a7a18` | `engine.doc.Patch 1 -> 2`, `engine.npc.Resident 2 -> 3` | `31278070c16babc9` |
-| `v5-residents` | `engine-host 0.0.1`, S53_FILL date | as `v5`, with `engine.npc.Resident` 3 and `engine.npc.Place` 2 in place of the carts and places | 300 | S53_FILL saved | S53_FILL loaded | none | S53_FILL continued |
+| `v5-residents` | `engine-host 0.0.1`, 2026-12-22 | as `v5`, with `engine.npc.Resident` 3 and `engine.npc.Place` 2 in place of the carts and places | 300 | `1afb9c0e47fad1b1` | `1afb9c0e47fad1b1` | none | `eb71a7d7f68aafc3` |
 
-`v4-residents`' numbers were measured on MSVC; the Linux container's are in the hand-back of the change that added it. `v5-residents`' were measured S53_FILL toolchains.
+`v4-residents`' numbers were measured on MSVC; the Linux container's are in the hand-back of the change that added it. `v5-residents`' were measured on MSVC, and Clang and GCC in the Linux containers print the same.
 
 **`Resident` version 3 (roadmap S53) adds four properties no resident of `v4-residents` sets** — an override of its routine ([npc](../../docs/subsystems/npc.md#an-override)) — so its residents read as having none and are where their routines have them, as before the version. It is one more step for that save, rewrites nothing, and is expected to move neither of its hashes; its document saves with the type at 3 in its layers' type tables and is the same otherwise, which the document case below holds. **`v5-residents` is the save version 3 writes**: the same world in `v5`'s formats, with one resident, `6e70632d72657369b456bcfc00000000`, sent to eat at its service place from 2 s until 5.5 s. The save, at 5 s, holds that override in force, and the second after it holds its end: the resident back where its routine has it and the four properties saying none.
 

@@ -1,0 +1,16 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "spec-constant-counts",
+  "reason": "the resolve family's specialization constants counted once over W370, R380, G245 and G305 together (2026-12-22)",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 43,
+    "page:docs/subsystems/gfx.md": 54,
+    "page:docs/subsystems/world.md": -702,
+    "page:docs/experiments/README.md": -2,
+    "page:docs/subsystems/water_live.md": -13,
+    "page:docs/experiments/frame-waits-on-the-card.md": -1,
+    "page:docs/experiments/resolve-in-passes.md": -1
+  }
+}

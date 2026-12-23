@@ -621,14 +621,12 @@ const std::vector<CorpusSave>& corpus() {
       // The residents at `Resident` version 3 (an override of its routine, S53): the same world in
       // v5's formats, one of its residents sent to eat from 2 s until 5.5 s, so its override is in
       // force in the save and ends in the second after it.
-      // S53_FILL: the save and its three hashes are a build's to make (the README, "Adding a
-      // version"). A hash is 16 hex digits, so none of the three can pass as it stands.
       {"v5-residents",
        300,
-       "S53_FILL saved",
-       "S53_FILL loaded",
+       "1afb9c0e47fad1b1",
+       "1afb9c0e47fad1b1",
        {},
-       "S53_FILL continued",
+       "eb71a7d7f68aafc3",
        {"engine.npc.Resident", "engine.npc.Place"}},
   };
   return saves;

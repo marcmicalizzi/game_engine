@@ -456,7 +456,7 @@ The constants today, every one set by `resolve_specialization` for the resolve's
 
 Outside the resolve's family, `gfx::k_spec_gi_sample_diagnose` (431, `gi_cache.h`; `gi_update.slang`'s `k_gi_sample_diagnose`) is the bounce's sample pipeline's alone: terms taken out of it for a measurement, `renderer.gi.diagnose`, 0 and unset by default (R431; [frame waits §20](../experiments/frame-waits-on-the-card.md#20-the-bounces-sample-pass-with-its-terms-out-r431-2026-12-22)).
 
-**One more under R380's switch.** `gfx::k_spec_water_reflect_pass` (380, `water_reflect.slang`'s `k_water_reflect_pass`) joins those on the traced water modules' pipelines of a renderer that draws the reflection in a pass of its own (`renderer.water.reflect_pass`, off; [water](water.md#the-reflection-in-a-pass-of-its-own)). There the fullest pipeline holds twelve, the eleven counted above and this one; `wet_reach_tests.cpp` builds that word and holds it to `gfx::k_max_specialization`.
+**One more under R380's switch.** `gfx::k_spec_water_reflect_pass` (380, `water_reflect.slang`'s `k_water_reflect_pass`) joins those on the traced water modules' pipelines of a renderer that draws the reflection in a pass of its own (`renderer.water.reflect_pass`, off; [water](water.md#the-reflection-in-a-pass-of-its-own)). There the fullest pipeline holds thirteen, the twelve counted above and this one, and fifteen with the sward's two; `wet_reach_tests.cpp` builds that word and holds it to `gfx::k_max_specialization`.
 
 ## The frame's origin
 
