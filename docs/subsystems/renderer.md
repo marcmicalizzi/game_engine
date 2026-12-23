@@ -8795,13 +8795,18 @@ drawn more than once (`render_offscreen`'s growth, the measured runs' redraw, a 
 and its normals frame) is a frame of its own on the card and steps once, so a redraw reads the
 recording before it as its last frame, as it did by slot. The motion pass keeps the place its
 last prepared recording wrote and reads last frame's inputs only when that is the place the owner
-calls last committed: a recording prepared and never submitted is nobody's last frame. **What a
-failed recording does not get back is the trail's rows**: `TrailState::frame` takes a region's
-dirty rows at the write, and their copy to the card is a pass of the recording that failed, so
-the recording after it, which takes only the rows dirtied since, leaves that region on the card
-without them until they change again. The loss is older than the place (by the ring it showed
-three frames on) and is not mended here; the mend is the taken rows marked dirty again when a
-recording is not committed.
+calls last committed: a recording prepared and never submitted is nobody's last frame. **The
+trail's rows are the recording's too** (R423): `TrailState::frame` takes a region's dirty rows at
+the write, and their copy to the card is a pass of that recording, so a recording that failed
+left its region on the card without them until they changed again (older than the place: by the
+ring it showed three frames on). What a take took is therefore owed until `submit_recorded` says
+the recording was accepted (`TrailState::committed`, beside the place's own commit), and a take
+that finds the one before it still owed marks those rows dirty again first, in the region they
+were taken from. The field is told, and does not work it out from the place it is handed: a
+renderer made again after a failure starts at the first place, which need not be the one that
+failed. It costs eight words of memory at the default 512 cells, made with the dirty bits, and in
+a frame that commits a test, two stores and a store for each of those words in the take, and one
+store at the commit; nothing is allocated.
 
 **What the second write reads**, for every such table (the deform table and through it the bones,
 the pose weights and the grid copies; the part poses and their field block and through it the
@@ -8943,7 +8948,15 @@ own region** (R420) is held in `systems/water`'s `live_body_scene_tests.cpp` by 
 the test's own, which writes a depth plane of the place it is handed and points a grid body at it
 ("water live body: no frame in flight rewrites the plane last frame's is read from"): the plane a
 recording writes is the place the renderer named and neither of the two before it, which a step
-keyed by `FrameStepContext::slot` fails at two frames in flight.
+keyed by `FrameStepContext::slot` fails at two frames in flight. **The trail's rows after a
+failed recording** (R423) are held in `trail_field_tests.cpp`, with no device by the field and the
+places alone (the rows are taken again at the same place, each once, with what was stamped since,
+and never after a commit; and over every pattern of failures in seven recordings, with the
+renderer made again before any of them, an accepted recording's region is the field's own cells,
+where the take as it was leaves one stale), and on a device by a frame step that fails after a
+second line was laid ("renderer: the frame after a failed recording draws the trail laid before
+it"). The two with no device are green in `msvc-debug` since 2026-12-22; the device case is built
+and not yet run.
 
 ## Sampling over time: the accumulation
 
