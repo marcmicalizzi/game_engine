@@ -33,8 +33,12 @@ The fields are G282's disc, the walked meadow's paint, and painted shapes (two d
 square turned thirty degrees, a 2 m stroke and a ring) with 0, 42 and 80 of 255 inside them.
 
 Where the hash decides a count (the meadow's blob and trail) the case holds a named marker,
-`G283_PIN_OWED`, and fails until the first build fills it from the case's own message. The other
-counts do not depend on the hash and are held as worked.
+`G283_PIN_OWED`, and fails until the first build fills it from the case's own message. The shapes at
+80 turn on it too and are printed, not held. The other counts are the same whatever the hash, and are
+held as worked.
+
+A cell whose line does not fit draws at its centre's paint, so one whose centre is painted none
+places nothing. The case counts those apart: they are bare ground, not full grass.
 
 ## Worked by hand
 
@@ -47,7 +51,7 @@ amplitude, then the other. The engine draws a mixture of the two, cell by cell.
 | The meadow's blob | 36 | 3 / 17 | 26 / 19 | 0 |
 | The meadow's trail | 138 | 13 / 2 | 69 / 73 | 0 |
 | The field's outline, less the pond's corner | 223 | 0 / 0 | 3 / 3 | 0 |
-| Shapes at 0 of 255 | 259 | 1 / 1 | 88 / 88 | 0 |
+| Shapes at 0 of 255 | 259 | 0 / 0, and one cell bare | 88 / 88 | 0 |
 | Shapes at 42 | 259 | 66 / 66 | 193 / 139 | 0 |
 | Shapes at 80 | 259 | 1 / 163 | 19 / 62 | 0 |
 
@@ -62,7 +66,10 @@ What the table says:
   whose rise is just over two thirds can draw the whole amplitude, whose best line is refused, while
   two thirds would have fitted; a cell just under a whole rise can fail the other way. Fourteen of
   the blob's cells are of this kind. Trying the other amplitude before refusing would lay them, and
-  needs no new shape.
+  needs no new shape: it is the first thing a second stage of G283 would do.
+- **One cell is lost the other way.** At the west corner of the turned square painted at none, three
+  points are bare and the centre is one of them: no line fits, and the cell draws nothing where most
+  of it is painted full.
 - **A side read aside is not always G284's fault.** A line laid across a corner or a narrow strip
   peaks above or below the paint as well: the shapes at 0 of 255, which G284 calls exact, have 88.
 - **Blocks leave neither fault.** Every steep cell is laid and no spot is over its paint by 5 %. Where
@@ -93,7 +100,9 @@ Three offscreen stills from the blob's stand, (-18, 1.7, -2) facing (-18, 0.2, -
 settings and 15 h: the meadow as it is walked, the same with its sward read whole
 (`"stream": false` on the placement entry), and that one with `"paint_blocks": true`. The second and
 third differ by the one switch. The whole read is needed because a streamed tile's blocks do not
-reach the renderer yet ([why the switch stays off](sward-brush-paint.md#stage-2-as-built)).
+reach the renderer yet, which is a limit of G308's second stage and G308's to lift
+([why the switch stays off](sward-brush-paint.md#stage-2-as-built)). Whether a fault reads from the
+stand is the owner's to say; the stills are what they are shown.
 
 - **A shape for the border is worth writing** if the first still shows, at the walker's height,
   squares of full grass standing into the blob at its south-east corner, or the dense side of the

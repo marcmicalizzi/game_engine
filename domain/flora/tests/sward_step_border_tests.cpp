@@ -235,8 +235,9 @@ struct Count {
   u32 uneven = 0;      // cells whose nine points are not one paint
   u32 steep = 0;       // of them, spanning at least `k_steep` of the class at the densest point
   u32 laid = 0;        // steep cells drawn along the paint, by an edge or by a block
-  u32 whole = 0;       // steep cells drawn evenly: the line did not fit (G283)
+  u32 whole = 0;       // steep cells drawn at their centre's paint: the line did not fit (G283)
   u32 corner = 0;      // of those, with one or two of the nine points on the thinner side
+  u32 bare = 0;        // and that place nothing: no line fits and the centre's paint is none
   u32 low = 0;         // laid cells whose densest spot draws under its paint by `k_aside` of it
   u32 high = 0;        // and over it (G284)
   f64 whole_over = 0;  // the most an evenly drawn cell draws over its paint, a mean over the cell
@@ -305,19 +306,20 @@ Count count(const char* name, const Field& field, const Vector<Cell>& cells, boo
       } else {
         ++c.whole;
         c.corner += thin <= 2 ? 1u : 0u;
+        c.bare += cell.patches == 0 ? 1u : 0u;
         c.whole_over = std::max(c.whole_over, over);
       }
       if (list)
         MESSAGE("cell (", wx, ", ", wz, "): ", thin, " of 9 thin, ",
-                laid ? (cell.edge() ? "an edge" : "a block") : "even", ", its densest spot ", ratio,
-                " of the paint, drawn over it ", over);
+                laid ? (cell.edge() ? "an edge" : "a block") : (cell.patches ? "even" : "bare"),
+                ", its densest spot ", ratio, " of the paint, drawn over it ", over);
     }
   }
-  CHECK(c.laid + c.whole == c.steep);
   MESSAGE(name, ": ", c.uneven, " uneven cells, ", c.steep, " steep, ", c.laid, " laid, ", c.whole,
-          " drawn whole (", c.corner, " with one or two thin points, at most ", c.whole_over,
-          " over the paint); of the laid, ", c.low, " dense sides low and ", c.high, " high, ",
-          c.least, " to ", c.most, " of the paint, at most ", c.laid_over, " over it");
+          " drawn whole (", c.corner, " with one or two thin points, ", c.bare,
+          " with nothing placed, at most ", c.whole_over, " over the paint); of the laid, ", c.low,
+          " dense sides low and ", c.high, " high, ", c.least, " to ", c.most,
+          " of the paint, at most ", c.laid_over, " over it");
   return c;
 }
 // What a block must do for any of the fields: lay every steep cell, and draw none over its paint.
@@ -352,6 +354,7 @@ TEST_CASE("sward border: G282's disc, its corners drawn whole and its dense side
   CHECK(c.laid == 24);
   CHECK(c.whole == 12);
   CHECK(c.corner == 12);
+  CHECK(c.bare == 0);
   CHECK(c.whole_over > 0.04);
   CHECK(c.low + c.high == 24);
   const auto blocks = place(field, true);
@@ -387,7 +390,9 @@ TEST_CASE("sward border: the walked meadow's blob and trail, counted (G283, G284
   CHECK(at_blob.steep == 36);
   CHECK(at_blob.corner >= 3);  // three corners whose line fits at neither amplitude
   CHECK(at_blob.whole <= 17);  // and fourteen cells whose line fits at one of the two
+  CHECK(at_blob.bare == 0);
   CHECK(at_outline.steep > 200);
+  CHECK(at_outline.whole == 0);  // a straight step to none: a line fits it at either amplitude
   CHECK(at_blob.whole == k_blob_whole);
   CHECK(at_blob.low + at_blob.high == k_blob_off);
   CHECK(at_trail.whole == k_trail_whole);
@@ -403,8 +408,10 @@ TEST_CASE("sward border: the walked meadow's blob and trail, counted (G283, G284
 }
 
 // Discs, squares, a stroke and a ring at three thinner covers. At none (a trail) the line fits the
-// corners; at 42 of 255 every cell with one or two thin points is drawn whole; at 80, where the
-// rise is 0.69 of the class, the amplitude's draw decides.
+// corners, and the one cell it does not fit, the turned square's west corner (three thin points,
+// the centre one of them), is left bare and not drawn whole; at 42 of 255 every cell with one or
+// two thin points is drawn whole; at 80, where the rise is 0.69 of the class, the amplitude's draw
+// decides.
 TEST_CASE("sward border: painted shapes at three thinner covers, counted (G283)") {
   for (const u8 thin : {u8{0}, u8{42}, u8{80}}) {
     CAPTURE(static_cast<u32>(thin));
@@ -413,6 +420,7 @@ TEST_CASE("sward border: painted shapes at three thinner covers, counted (G283)"
     const Count c = count("the shapes, coded", field, cells_of(coded), false, everywhere);
     CHECK(c.uneven == 259);
     CHECK(c.steep == 259);
+    CHECK(c.bare == (thin == 0 ? 1u : 0u));
     if (thin == 0) CHECK(c.corner == 0);
     if (thin == 42) CHECK(c.corner == 65);
     const auto blocks = place(field, true);
