@@ -1,0 +1,459 @@
+// The point tower (docs/subsystems/city.md, "The point tower"; docs/experiments/
+// point-tower-grounding.md): that no shipped table deals one, that a table which does puts them on
+// the lots the rule admits and nowhere else, that each is inside the limits its sources give, that
+// every dwelling has a window and reaches both stairs, and that the whole is the same on any
+// thread count and, by the pinned numbers, on any toolchain.
+#include "city_fixtures.h"
+
+#include <core/hash/hash.h>
+#include <core/jobs/job_system.h>
+#include <domain/city/city.h>
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+using namespace engine;
+using namespace engine::city;
+using engine::city::test::default_plan;
+using engine::city::test::k_golden_seed;
+using engine::city::test::make_plan;
+
+namespace {
+
+constexpr u32 k_downtown = static_cast<u32>(DistrictKind::Downtown);
+constexpr u32 k_point = static_cast<u32>(Archetype::PointTower);
+
+// The default island with the point tower's switch on: the weight the shipped downtown gives the
+// slab, beside the slab's. `lot_width_max` widens downtown's lots where a case wants wide ones.
+Params weighted_params(u64 seed, f32 radius, f32 lot_width_max = 0.0f) {
+  IslandParams source = default_island_params();
+  source.seed = seed;
+  source.radius = radius;
+  for (DistrictStyle& s : source.styles) {
+    if (s.kind != DistrictKind::Downtown) continue;
+    ArchetypeWeight w;
+    w.archetype = Archetype::PointTower;
+    w.weight = 5.0f;
+    s.archetypes.push_back(w);
+    if (lot_width_max > 0.0f) s.lot_width_max = lot_width_max;
+  }
+  Params p;
+  std::string error;
+  const bool ok = params_from_schema(source, p, error);
+  REQUIRE_MESSAGE(ok, error);
+  return p;
+}
+
+const Plan& weighted_plan() {
+  static const Plan plan = make_plan(weighted_params(k_golden_seed, 2000.0f));
+  return plan;
+}
+
+Vector<u32> towers_of(const Plan& plan) {
+  Vector<u32> lots;
+  for (u32 l = 0; l < plan.lots.size(); ++l) {
+    if (plan.lots[l].use == LotUse::Building && plan.lots[l].archetype == Archetype::PointTower)
+      lots.push_back(l);
+  }
+  return lots;
+}
+
+// Every point tower of the weighted island, at the rooms stage.
+const Vector<Building>& towers() {
+  static const Vector<Building> made = [] {
+    const Vector<u32> lots = towers_of(weighted_plan());
+    Vector<Building> out;
+    std::string error;
+    const bool ok =
+        generate_buildings(weighted_plan(), std::span<const u32>(lots.data(), lots.size()),
+                           Stage::Rooms, nullptr, out, &error);
+    REQUIRE_MESSAGE(ok, error);
+    return out;
+  }();
+  return made;
+}
+
+i32 lot_width(const Lot& l) {
+  return l.front == 1 || l.front == 3 ? l.rect.width() : l.rect.depth();
+}
+
+std::string hex(u64 h) {
+  char text[19];
+  std::snprintf(text, sizeof(text), "0x%016llx", static_cast<unsigned long long>(h));
+  return text;
+}
+
+std::string rules_of(const Report& r) {
+  std::string s;
+  for (const Finding& f : r.findings)
+    s += std::string(rule_name(f.rule)) + " ";
+  return s;
+}
+
+struct Spot {
+  f64 x = 0.0;
+  f64 z = 0.0;
+};
+
+Spot spot_of(const Building& b, const Opening& o) {
+  const Wall& w = b.walls[o.wall];
+  const bool along_x = w.z0 == w.z1;
+  return along_x ? Spot{f64(w.x0 + o.at_cm), f64(w.z0)} : Spot{f64(w.x0), f64(w.z0 + o.at_cm)};
+}
+
+// The walk from one opening to another through a floor's corridors: every corridor space is a
+// rectangle, so two openings of one space are a straight line apart, and the shortest way is over
+// the openings between the spaces. Nothing of the grammar's or the validator's ring is used.
+struct Walk {
+  Vector<u32> openings;  // those with a corridor on at least one side
+  Vector<f64> cost;
+
+  Walk(const Building& b, u32 floor) {
+    for (u32 o = 0; o < b.openings.size(); ++o) {
+      const Wall& w = b.walls[b.openings[o].wall];
+      if (w.floor == floor && (corridor(b, w.a) || corridor(b, w.b))) openings.push_back(o);
+    }
+  }
+
+  static bool corridor(const Building& b, u32 s) {
+    return s != k_outside && b.spaces[s].kind == SpaceKind::Corridor;
+  }
+  static bool share(const Building& b, u32 o, u32 q) {
+    const Wall& v = b.walls[b.openings[o].wall];
+    const Wall& w = b.walls[b.openings[q].wall];
+    return (corridor(b, v.a) && (v.a == w.a || v.a == w.b)) ||
+           (corridor(b, v.b) && (v.b == w.a || v.b == w.b));
+  }
+
+  void from(const Building& b, u32 start) {
+    const f64 far = 1e18;
+    cost.clear();
+    cost.resize(openings.size(), far);
+    Vector<u8> done;
+    done.resize(openings.size(), u8{0});
+    for (u32 i = 0; i < openings.size(); ++i) {
+      if (openings[i] == start) cost[i] = 0.0;
+    }
+    for (;;) {
+      u32 at = k_no_id;
+      for (u32 i = 0; i < openings.size(); ++i) {
+        if (done[i] == 0 && cost[i] < far && (at == k_no_id || cost[i] < cost[at])) at = i;
+      }
+      if (at == k_no_id) return;
+      done[at] = 1;
+      const Spot p = spot_of(b, b.openings[openings[at]]);
+      for (u32 i = 0; i < openings.size(); ++i) {
+        if (done[i] != 0 || !share(b, openings[at], openings[i])) continue;
+        const Spot q = spot_of(b, b.openings[openings[i]]);
+        cost[i] = std::min(cost[i], cost[at] + std::hypot(p.x - q.x, p.z - q.z));
+      }
+    }
+  }
+};
+
+// Clang 18 and GCC 13, 2026-12-23; MSVC has not run them. The weighted island's plan, every field;
+// and every point tower on it, every field, folded in lot order.
+constexpr u64 k_weighted_plan_golden = 0x3beb5d67f1d3694dull;
+constexpr u64 k_towers_golden = 0x7809d49290f9ac83ull;
+
+u64 fold(const Vector<Building>& made) {
+  u64 h = 0;
+  for (const Building& b : made)
+    h = hash_combine(h, hash_building(b));
+  return h;
+}
+
+}  // namespace
+
+// Fails when a shipped table gains the archetype, by a weight or by an entry of zero (an entry is a
+// different plan key, so every cached plan would be made again).
+TEST_CASE("city point tower: no shipped district deals one") {
+  const IslandParams source = default_island_params();
+  for (const DistrictStyle& s : source.styles) {
+    for (const ArchetypeWeight& w : s.archetypes)
+      CHECK_MESSAGE(w.archetype != Archetype::PointTower, std::string(district_kind_name(s.kind)));
+  }
+  PlanStats st;
+  plan_stats(default_plan(), st);
+  CHECK(st.lots_by_archetype[k_point] == 0);
+}
+
+// Fails when a tower is dealt to a lot the rule refuses. The rule is written out again here from
+// the lot's sides and the style: too narrow for a slab twice as long as it is deep between its six
+// metre sides, downtown, and wide and deep enough for the smallest plate that stands on it.
+TEST_CASE("city point tower: a weighted town puts them on the lots the rule admits") {
+  // Downtown's own lots, and lots of up to 80 m, a hundred of which a full slab fits.
+  const Plan wide = make_plan(weighted_params(k_golden_seed, 2000.0f, 80.0f));
+  for (const Plan* plan : {&weighted_plan(), &wide}) {
+    const Rules& r = plan->params.rules;
+    const Style& style = plan->params.styles[k_downtown];
+    const i32 slab =
+        2 * (2 * r.unit_depth_max_cm + r.corridor_cm) / (3 * r.module_cm) * (3 * r.module_cm);
+    u32 count = 0, too_wide = 0, slabs = 0;
+    for (const Lot& l : plan->lots) {
+      if (l.use != LotUse::Building) continue;
+      const bool room_for_slab = lot_width(l) - 1200 >= slab;
+      if (plan->districts[l.district].kind == DistrictKind::Downtown) {
+        too_wide += room_for_slab ? 1u : 0u;
+        slabs += l.archetype == Archetype::ApartmentTower ? 1u : 0u;
+      }
+      if (l.archetype != Archetype::PointTower) continue;
+      ++count;
+      CHECK(plan->districts[l.district].kind == DistrictKind::Downtown);
+      CHECK_MESSAGE(!room_for_slab, "lot " << l.id << " is " << lot_width(l) << " cm wide");
+      // Two dwellings, two corridors and a stair's row twice, 6.1 m clear at each side.
+      CHECK(lot_width(l) >= 2 * (610 + r.unit_depth_min_cm + r.corridor_cm));
+    }
+    MESSAGE("downtown lots to " << style.lot_width_max_cm << " cm wide: " << count
+                                << " point towers, " << slabs << " slabs, " << too_wide
+                                << " lots a full slab fits");
+    CHECK(count > 0);
+    CHECK(slabs > 0);
+    if (plan == &wide) CHECK(too_wide > 0);  // else the rule's width half was asked of nothing
+  }
+}
+
+// Fails when a tower breaks any rule the validators hold a building to, or the validators stop
+// seeing its ring: a travel limit under what the ring asks must be reported.
+TEST_CASE("city point tower: every one of a weighted town passes every validator") {
+  Report report;
+  for (const Building& b : towers()) {
+    report.clear();
+    validate_building(weighted_plan(), b, report);
+    CHECK_MESSAGE(report.passed(), "lot " << b.lot_id << ": " << rules_of(report));
+  }
+  Plan strict = weighted_plan();
+  strict.params.rules.max_travel_cm = 300;
+  report.clear();
+  validate_building(strict, towers()[0], report);
+  CHECK(report.by_rule[static_cast<u32>(Rule::EgressTravel)] > 0);
+  // The second stair away, and the first moved onto it, are the two egress rules on its core.
+  Building b = towers()[0];
+  b.cores[2].stair = 0;
+  report.clear();
+  validate_building(weighted_plan(), b, report);
+  CHECK(report.by_rule[static_cast<u32>(Rule::EgressStairs)] > 0);
+  b.cores[2].stair = 1;
+  b.cores[2].rect = b.cores[0].rect;
+  report.clear();
+  validate_building(weighted_plan(), b, report);
+  CHECK(report.by_rule[static_cast<u32>(Rule::EgressSeparation)] > 0);
+}
+
+// Each bound is a source's own, converted to centimetres and rounded towards the strict side, and
+// is written here apart from the grammar's constants. Fails when a tower leaves one. The core's
+// share of a floor, the dwellings a floor and the slenderness have no bound here because no source
+// that gives one could be read (the grounding page lists them): the case prints what they are.
+TEST_CASE("city point tower: the plates are inside the limits their sources give") {
+  f64 ratio_max = 0.0, share_min = 1.0, share_max = 0.0, slender_max = 0.0;
+  i64 area_min = i64{1} << 40, area_max = 0;
+  u32 per_min = 1000, per_max = 0, floors_min = 1000, floors_max = 0, cars_max = 0;
+  i32 depth_min = 100000, depth_max = 0;
+  for (const Building& b : towers()) {
+    const i64 w = b.footprint.width();
+    const i64 d = b.footprint.depth();
+    // New York Zoning Resolution 62-343(d)(2)(i), 117-344(a), 87-323(c): a residential tower's
+    // storey at most 10,000 sq ft.
+    CHECK(w * d <= 9'290'304);
+    // ZR 62-343(d)(1): at most 100 ft wide along one frontage and 130 ft along the others.
+    CHECK(std::max(w, d) <= 3962);
+    CHECK(std::max(w, d) * 100 <= std::min(w, d) * 130);
+    // ZR 23-435: a tower covers at most 65 per cent of its lot to 300 ft, and 50 above.
+    CHECK(w * d * 100 <= b.lot_rect.area() * (b.height_cm() > 9144 ? 50 : 65));
+    // ZR 23-371(c)(2): 40 ft between two buildings, half of it on each lot.
+    CHECK(2 * (b.footprint.x0 - b.lot_rect.x0) >= 1219);
+    CHECK(2 * (b.lot_rect.x1 - b.footprint.x1) >= 1219);
+    u32 stairs = 0, cars = 0;
+    i32 sx[2] = {}, sz[2] = {};
+    for (const Core& c : b.cores) {
+      // New York Building Code 3002.2: at most four cars in a hoistway.
+      CHECK(c.elevators <= 4);
+      cars += c.elevators;
+      if (c.stair != 0 && stairs < 2) {
+        sx[stairs] = (c.rect.x0 + c.rect.x1) / 2;
+        sz[stairs] = (c.rect.z0 + c.rect.z1) / 2;
+      }
+      stairs += c.stair;
+    }
+    // BC 1006.3.1: two exits a storey. Approved Document B vol. 1, 3.28 and 3.59, the same past
+    // 11 m.
+    CHECK(stairs == 2);
+    // BC 3002.4: an elevator from five storeys.
+    CHECK(cars >= 1);
+    // BC 1007.1.1: with sprinklers, the exits at least a third of the plan's diagonal apart. The
+    // building rules' own fraction is 0.33, so the measure here allows it that hundredth.
+    const f64 apart = std::hypot(f64(sx[0] - sx[1]), f64(sz[0] - sz[1]));
+    CHECK(apart >= 0.33 * std::hypot(f64(w), f64(d)) - 1.0);
+    // The dwellings: from the facade to the corridor at most 30 ft, New York's Multiple Dwelling
+    // Law 30(3) for a room lit from the street or a yard.
+    u32 per = 0;
+    i64 core = 0;
+    for (const Unit& u : b.units) {
+      if (u.floor != 1) continue;
+      ++per;
+      const bool side = u.rect.z0 > b.footprint.z0 && u.rect.z1 < b.footprint.z1;
+      const i32 depth = side ? u.rect.width() : u.rect.depth();
+      CHECK(depth <= 914);
+      depth_min = std::min(depth_min, depth);
+      depth_max = std::max(depth_max, depth);
+    }
+    for (const Core& c : b.cores)
+      core += c.rect.area();
+    const f64 share = f64(core) / f64(w * d);
+    ratio_max = std::max(ratio_max, f64(std::max(w, d)) / f64(std::min(w, d)));
+    share_min = std::min(share_min, share);
+    share_max = std::max(share_max, share);
+    slender_max = std::max(slender_max, f64(b.height_cm()) / f64(std::min(w, d)));
+    area_min = std::min(area_min, w * d);
+    area_max = std::max(area_max, w * d);
+    per_min = std::min(per_min, per);
+    per_max = std::max(per_max, per);
+    floors_min = std::min(floors_min, b.floors.size());
+    floors_max = std::max(floors_max, b.floors.size());
+    cars_max = std::max(cars_max, cars);
+  }
+  MESSAGE(towers().size() << " towers: plates " << area_min / 10000 << " to " << area_max / 10000
+                          << " m2, sides to " << ratio_max << " : 1, dwellings " << depth_min
+                          << " to " << depth_max << " cm deep, " << floors_min << " to "
+                          << floors_max << " floors, cars to " << cars_max);
+  MESSAGE("no bound read: core " << share_min << " to " << share_max << " of a floor, " << per_min
+                                 << " to " << per_max << " dwellings a floor, height to "
+                                 << slender_max << " times the shorter side");
+}
+
+// Fails when a dwelling is laid out with no wall on the outside or no window in one, when the ring
+// stops joining up, or when a door ends up farther from a stair than Approved Document B vol. 1
+// allows a flat whose escape goes two ways: 30 m from its entrance door to the stair (Table 3.1).
+// Both stairs are held to it, not only the nearer.
+TEST_CASE("city point tower: every dwelling has a window and walks to both stairs") {
+  f64 near_max = 0.0, far_max = 0.0;
+  u32 dwellings = 0;
+  for (const Building& b : towers()) {
+    Vector<u8> windowed;
+    windowed.resize(b.units.size(), u8{0});
+    Vector<u32> entry;  // the opening from the unit to a corridor
+    entry.resize(b.units.size(), k_no_id);
+    for (u32 o = 0; o < b.openings.size(); ++o) {
+      const Wall& w = b.walls[b.openings[o].wall];
+      const u32 in = w.a == k_outside ? w.b : w.a;
+      if (b.openings[o].kind == OpeningKind::Window && w.kind == WallKind::Exterior &&
+          b.spaces[in].unit != k_no_id)
+        windowed[b.spaces[in].unit] = 1;
+      if (w.a == k_outside || w.b == k_outside) continue;
+      const u32 ua = b.spaces[w.a].unit;
+      const u32 ub = b.spaces[w.b].unit;
+      if (ua != k_no_id && Walk::corridor(b, w.b)) entry[ua] = o;
+      if (ub != k_no_id && Walk::corridor(b, w.a)) entry[ub] = o;
+    }
+    // The floors above the ground repeat, so the ground, the first and the last are walked.
+    for (const u32 f : {0u, 1u, b.floors.size() - 1u}) {
+      Walk walk(b, f);
+      for (u32 ui = 0; ui < b.units.size(); ++ui) {
+        if (b.units[ui].floor != f) continue;
+        REQUIRE_MESSAGE(entry[ui] != k_no_id, "lot " << b.lot_id << " unit " << ui);
+        walk.from(b, entry[ui]);
+        f64 to[2] = {1e18, 1e18};
+        for (u32 i = 0; i < walk.openings.size(); ++i) {
+          const Wall& w = b.walls[b.openings[walk.openings[i]].wall];
+          for (const u32 s : {w.a, w.b}) {
+            if (s == k_outside || b.spaces[s].kind != SpaceKind::Stair) continue;
+            f64& t = to[b.spaces[s].core == 0 ? 0 : 1];
+            t = std::min(t, walk.cost[i]);
+          }
+        }
+        CHECK_MESSAGE(std::max(to[0], to[1]) <= 3000.0, "lot " << b.lot_id << " unit " << ui);
+        near_max = std::max(near_max, std::min(to[0], to[1]));
+        far_max = std::max(far_max, std::max(to[0], to[1]));
+      }
+    }
+    for (u32 ui = 0; ui < b.units.size(); ++ui) {
+      const Rect& q = b.units[ui].rect;
+      const Rect& f = b.footprint;
+      const bool outside = q.x0 == f.x0 || q.x1 == f.x1 || q.z0 == f.z0 || q.z1 == f.z1;
+      CHECK_MESSAGE(outside, "lot " << b.lot_id << " unit " << ui);
+      CHECK_MESSAGE(windowed[ui] != 0, "lot " << b.lot_id << " unit " << ui);
+      ++dwellings;
+    }
+  }
+  MESSAGE(dwellings << " dwellings; to the nearer stair at most " << near_max / 100.0
+                    << " m, to the farther " << far_max / 100.0 << " m");
+}
+
+// Fails when two spaces overlap or leave a gap, when a floor above the first differs from it, or
+// when a stage is not a prefix of the next.
+TEST_CASE("city point tower: the floors tile the plate and repeat, and the stages are prefixes") {
+  for (const Building& b : towers()) {
+    CHECK(b.footprint.x0 >= 0);
+    for (u32 f = 0; f < b.floors.size(); ++f) {
+      const Floor& fl = b.floors[f];
+      i64 area = 0;
+      u32 overlaps = 0;
+      for (u32 s = fl.first_space; s < fl.first_space + fl.space_count; ++s) {
+        const Rect& q = b.spaces[s].rect;
+        CHECK(q.width() > 0);
+        CHECK(q.depth() > 0);
+        area += q.area();
+        for (u32 t = s + 1; f < 2 && t < fl.first_space + fl.space_count; ++t) {
+          const Rect& o = b.spaces[t].rect;
+          overlaps += q.x0 < o.x1 && o.x0 < q.x1 && q.z0 < o.z1 && o.z0 < q.z1 ? 1u : 0u;
+        }
+      }
+      CHECK_MESSAGE(area == b.footprint.area(), "lot " << b.lot_id << " floor " << f);
+      CHECK_MESSAGE(overlaps == 0, "lot " << b.lot_id << " floor " << f);
+      if (f < 2) continue;
+      const Floor& first = b.floors[1];
+      REQUIRE(fl.space_count == first.space_count);
+      u32 moved = 0;
+      for (u32 s = 0; s < fl.space_count; ++s) {
+        const Space& x = b.spaces[first.first_space + s];
+        const Space& y = b.spaces[fl.first_space + s];
+        moved += x.rect == y.rect && x.kind == y.kind ? 0u : 1u;
+      }
+      CHECK_MESSAGE(moved == 0, "lot " << b.lot_id << " floor " << f);
+    }
+    Grammar grammar(weighted_plan());
+    Building massing, floors;
+    std::string error;
+    REQUIRE_MESSAGE(grammar.generate(b.lot, Stage::Massing, massing, &error), error);
+    REQUIRE_MESSAGE(grammar.generate(b.lot, Stage::Floors, floors, &error), error);
+    CHECK(massing.footprint == b.footprint);
+    CHECK(massing.height_cm() == b.height_cm());
+    CHECK(massing.floors.size() == b.floors.size());
+    REQUIRE(floors.units.size() == b.units.size());
+    for (u32 u = 0; u < b.units.size(); ++u)
+      CHECK(floors.units[u].rect == b.units[u].rect);
+    REQUIRE(floors.cores.size() == b.cores.size());
+    CHECK(floors.occupancy.residents == b.occupancy.residents);
+    CHECK(b.occupancy.dwellings == b.units.size());
+  }
+}
+
+// Fails when a thread count, a toolchain or a change to the grammar moves a weighted town or a
+// tower. The numbers are the same draws and integers as every other archetype's.
+TEST_CASE("city point tower: a weighted town is the committed one, on any pool") {
+  const Params p = weighted_params(k_golden_seed, 2000.0f);
+  const u64 plan_hash = hash_plan(weighted_plan());
+  const u64 towers_hash = fold(towers());
+  const Vector<u32> lots = towers_of(weighted_plan());
+  for (const u32 workers : {1u, 5u}) {
+    jobs::JobSystem js(jobs::JobSystemConfig{
+        .performance_workers = workers, .efficiency_workers = 1, .pin_threads = false});
+    Plan plan;
+    std::string error;
+    REQUIRE_MESSAGE(generate_plan(p, plan, error, &js), error);
+    CHECK(hash_plan(plan) == plan_hash);
+    Vector<Building> made;
+    REQUIRE_MESSAGE(generate_buildings(plan, std::span<const u32>(lots.data(), lots.size()),
+                                       Stage::Rooms, &js, made, &error),
+                    error);
+    CHECK(fold(made) == towers_hash);
+  }
+  MESSAGE("weighted plan " << hex(plan_hash) << ", " << lots.size() << " towers "
+                           << hex(towers_hash));
+  CHECK_MESSAGE(plan_hash == k_weighted_plan_golden, "this build's is " << hex(plan_hash));
+  CHECK_MESSAGE(towers_hash == k_towers_golden, "this build's is " << hex(towers_hash));
+}

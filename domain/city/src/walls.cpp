@@ -37,7 +37,7 @@ struct Edge {
 
 bool is_bar(Archetype a) noexcept {
   return a == Archetype::ApartmentTower || a == Archetype::MidRiseOverShops ||
-         a == Archetype::Office || a == Archetype::CivicShell;
+         a == Archetype::Office || a == Archetype::CivicShell || a == Archetype::PointTower;
 }
 
 bool is_core_space(SpaceKind k) noexcept {
@@ -221,6 +221,20 @@ struct Doors {
     return true;
   }
 
+  // A door from `space` onto the stretch of a ring of corridors it shares the longest wall with:
+  // a stair in the core's corner touches two.
+  bool ring_door(u32 space, const u32 (&ring)[4], u32 stretches) {
+    u32 best = k_no_id;
+    i32 len = 0;
+    for (u32 k = 0; k < stretches; ++k) {
+      const u32 w = between(space, ring[k]);
+      if (w == k_no_id || wall_length(b.walls[w]) <= len) continue;
+      len = wall_length(b.walls[w]);
+      best = ring[k];
+    }
+    return best != k_no_id && door(space, best);
+  }
+
   // A door from the outside on `facade` into `space`, at its facade wall's centre — or, with
   // `at_end`, at the wall's start, leaving the rest of the wall to the windows.
   bool exterior(u32 space, u32 facade, OpeningKind kind, i32 width, bool at_end = false) {
@@ -296,8 +310,17 @@ void make_walls_and_openings(const Plan& plan, Building& b, const Rules& r) {
   for (u32 f = 0; f < b.floors.size(); ++f) {
     const Floor& fl = b.floors[f];
     u32 corridor = k_no_id;
+    // A point tower's corridor is four stretches round its core, each opening onto the next.
+    const bool ringed = b.archetype == Archetype::PointTower;
+    u32 ring[4] = {k_no_id, k_no_id, k_no_id, k_no_id};
+    u32 stretches = 0;
     for (u32 s = fl.first_space; s < fl.first_space + fl.space_count; ++s) {
-      if (b.spaces[s].kind == SpaceKind::Corridor) corridor = s;
+      if (b.spaces[s].kind != SpaceKind::Corridor) continue;
+      corridor = s;
+      if (!ringed || stretches == 4) continue;
+      for (u32 k = 0; k < stretches; ++k)
+        doors.door(ring[k], s);
+      ring[stretches++] = s;
     }
     if (corridor == k_no_id) continue;
     for (u32 s = fl.first_space; s < fl.first_space + fl.space_count; ++s) {
@@ -310,7 +333,8 @@ void make_walls_and_openings(const Plan& plan, Building& b, const Rules& r) {
         const Unit& u = b.units[sp.unit];
         opens = u.entry == s && u.kind != UnitKind::Shop;
       }
-      if (opens) doors.door(s, corridor);
+      if (opens && ringed) doors.ring_door(s, ring, stretches);
+      if (opens && !ringed) doors.door(s, corridor);
     }
   }
 

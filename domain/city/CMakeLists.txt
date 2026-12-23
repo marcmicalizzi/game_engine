@@ -25,11 +25,12 @@ engine_schema_library(NAME city_schemas SCHEMAS schemas/city.schema CAPABILITY c
 engine_module(NAME city LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR placement:city
   DEPS base containers math hash json schema schemas io log jobs city_schemas scene_gen
   SOURCES src/params.cpp src/plan.cpp src/plan_io.cpp src/building.cpp src/walls.cpp
+          src/point_tower.cpp
           src/validate.cpp src/fragment.cpp src/scene_generator.cpp)
 
 engine_module_tests(NAME city
   SOURCES tests/plan_tests.cpp tests/building_tests.cpp tests/validate_tests.cpp
-          tests/scene_generator_tests.cpp tests/size_table.cpp)
+          tests/point_tower_tests.cpp tests/scene_generator_tests.cpp tests/size_table.cpp)
 
 # The plan, one building, and the validators over one building (plan 11 §11.8).
 engine_module_bench(NAME city

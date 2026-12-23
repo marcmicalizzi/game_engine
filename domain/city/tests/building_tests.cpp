@@ -17,6 +17,7 @@
 using namespace engine;
 using namespace engine::city;
 using engine::city::test::default_plan;
+using engine::city::test::k_shipped_archetypes;
 using engine::city::test::small_plan;
 
 namespace {
@@ -25,7 +26,7 @@ namespace {
 // E18's order — at the rooms stage. Integers and the engine's hash only, so the same on every
 // toolchain; a change to the grammar moves the archetype it touches.
 // Taken on Clang 18 and reproduced by GCC 13 on 2026-09-25; MSVC has not run it yet.
-constexpr u64 k_building_golden[k_archetypes] = {
+constexpr u64 k_building_golden[k_shipped_archetypes] = {
     0xdbeb1c94e39fee15ull,  // apartment tower
     0x3b39a82a3ca81610ull,  // mid-rise over shops
     0xc04440ab5b2cd6feull,  // office
@@ -57,7 +58,7 @@ Building make(const Plan& plan, u32 lot, Stage stage) {
 
 TEST_CASE("city building: one building per archetype hashes to the committed number") {
   const Plan& plan = default_plan();
-  for (u32 a = 0; a < k_archetypes; ++a) {
+  for (u32 a = 0; a < k_shipped_archetypes; ++a) {
     const u32 lot = first_of(plan, static_cast<Archetype>(a));
     REQUIRE_MESSAGE(lot != k_no_id, std::string(archetype_name(static_cast<Archetype>(a))));
     const Building b = make(plan, lot, Stage::Rooms);
@@ -96,7 +97,7 @@ TEST_CASE("city building: the same lot is the same building, alone or among many
 
 TEST_CASE("city building: each LOD stage is a prefix of the next") {
   const Plan& plan = default_plan();
-  for (u32 a = 0; a < k_archetypes; ++a) {
+  for (u32 a = 0; a < k_shipped_archetypes; ++a) {
     const u32 lot = first_of(plan, static_cast<Archetype>(a));
     const Building massing = make(plan, lot, Stage::Massing);
     const Building floors = make(plan, lot, Stage::Floors);
@@ -199,7 +200,7 @@ TEST_CASE("city building: a floor's spaces tile its footprint, and walls part ex
 
 TEST_CASE("city building: the occupancy summary counts homes and jobs") {
   const Plan& plan = default_plan();
-  for (u32 a = 0; a < k_archetypes; ++a) {
+  for (u32 a = 0; a < k_shipped_archetypes; ++a) {
     const Archetype arch = static_cast<Archetype>(a);
     const Building b = make(plan, first_of(plan, arch), Stage::Floors);
     const OccupancySummary& o = b.occupancy;

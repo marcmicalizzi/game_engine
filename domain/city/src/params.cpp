@@ -24,7 +24,7 @@ constexpr const char* k_district_names[] = {"downtown",   "mixed_use",  "residen
 constexpr const char* k_class_names[] = {"arterial", "collector", "local", "alley", "pedestrian"};
 constexpr const char* k_archetype_names[] = {"apartment_tower", "midrise_over_shops", "office",
                                              "terraced_house",  "detached_house",     "warehouse",
-                                             "civic_shell"};
+                                             "civic_shell",     "point_tower"};
 constexpr const char* k_park_names[] = {"none",   "central",    "district", "pocket",
                                         "square", "waterfront", "greenbelt"};
 constexpr const char* k_civic_names[] = {"none", "hospital", "university", "station", "government"};

@@ -135,7 +135,7 @@ TEST_CASE("city plan: the default island has every district, park and civic kind
     CHECK_MESSAGE(st.parks_by_kind[k] > 0, std::string(park_kind_name(static_cast<ParkKind>(k))));
   for (u32 k = 1; k < 5; ++k)
     CHECK_MESSAGE(st.civic_by_kind[k] > 0, std::string(civic_kind_name(static_cast<CivicKind>(k))));
-  for (u32 a = 0; a < k_archetypes; ++a)
+  for (u32 a = 0; a < city::test::k_shipped_archetypes; ++a)
     CHECK_MESSAGE(st.lots_by_archetype[a] > 0,
                   std::string(archetype_name(static_cast<Archetype>(a))));
   for (u32 c = 0; c < k_street_classes; ++c)

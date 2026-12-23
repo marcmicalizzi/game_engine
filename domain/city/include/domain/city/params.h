@@ -19,7 +19,7 @@ namespace engine::city {
 inline constexpr i32 k_q16 = 65536;
 inline constexpr u32 k_district_kinds = 7;
 inline constexpr u32 k_street_classes = 5;
-inline constexpr u32 k_archetypes = 7;
+inline constexpr u32 k_archetypes = 8;
 inline constexpr u32 k_work_kinds = 7;
 inline constexpr u32 k_unit_kinds = 9;
 inline constexpr u32 k_space_kinds = 21;
