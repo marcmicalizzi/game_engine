@@ -62,6 +62,7 @@ bool water_reflect_pixel(ResolveParams* params, uint2 p) {
     }
     const SceneGeometry geo = geometry_of(params);
     const InstanceDesc instance = ((InstanceDesc*)params->instances)[entry.x];
+    // Untinted on purpose: water rows carry no tint (R261), and any other row is asked its flags alone.
     const ResolveMaterial material = material_of(geo, instance, entry.y);
     const bool water = (material.flags & k_material_water) != 0;
     if (!water && !open) return false;
