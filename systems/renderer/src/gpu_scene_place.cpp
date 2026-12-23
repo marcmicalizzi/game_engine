@@ -180,7 +180,7 @@ PlaceBytes GpuScene::place_bytes() const noexcept {
            &deform_slots,  &deform_blocks,  &deform_table,   &joints,         &deform_frames,
            &morph_weights, &deform_normals, &flora_poses_,   &ring_pairs_});
   out.pages = sum({&page_table, &page_of_cluster, &page_children, &residency, &page_used,
-                   &page_requests, &page_stage});
+                   &page_requests, &request_count, &request_mask, &stream_params, &page_stage});
   if (data_ != nullptr) {
     const geometry::ClusterMesh& mesh = data_->lod.mesh;
     out.host_geometry = u64{mesh.clusters.capacity()} * sizeof(geometry::ClusterDesc) +

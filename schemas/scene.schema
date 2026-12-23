@@ -3779,7 +3779,8 @@ struct FlythroughGeometry @version(1) {
   page_table_bytes: u64 = 0
   staging_bytes: u64 = 0
   /// Host bytes: the cluster and LOD records, which stay; the streams pages are copied from, which
-  /// stay unless every page is read from its container; and the page source's load buffers.
+  /// stay unless every page is read from its container (the vertex ids beside them are not one, and
+  /// are not counted); and the page source's load buffers.
   host_table_bytes: u64 = 0
   host_payload_bytes: u64 = 0
   host_source_bytes: u64 = 0

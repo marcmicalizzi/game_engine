@@ -1,0 +1,38 @@
+# W202: what a streamed scene's geometry holds, counted (2026-12-23)
+
+Roadmap W202, stage 1: the count, not the mend. **Written before it was built: no figure of the fixture is on this page yet, and the scene that raised the row has not been run with the count.** What each field of the summary's `geometry` block means is in `schemas/scene.schema` (`FlythroughGeometry`); what the renderer guarantees about it is in [renderer](../subsystems/renderer.md#what-a-streamed-scene-holds-counted).
+
+## Why there is a count
+
+A scene of thousands of authored meshes took 13,829 MiB with `--stream` and 7,715 without it, and 6,508 at a quarter page budget, of which 5.4 GB was in no block of the summary: the summary said what the textures and the ray tracing chain held and nothing about geometry. The `geometry` block is that figure, for a run with `--stream` and for one without, so the two can be set side by side:
+
+| Kind | Fields | What it is |
+|---|---|---|
+| the layout | `streamed`, `meshes`, `pages`, `pinned_pages`, `slots`, `slot_bytes` | the page table, the pages no budget evicts, and the pool's slots |
+| tables, device | `table_bytes` | the cluster, LOD and mesh records, resident either way |
+| payload, device | `payload_bytes`, `payload_used_bytes`, `payload_whole_bytes` | the buffers of the five paged streams; what the pages holding a slot take of them; what every cluster's streams take uploaded whole |
+| arenas, device | `arena_bytes` | what a world's tiles arrive into, inside the two kinds above but for its material entries |
+| paging, device | `page_table_bytes`, `staging_bytes` | the page table, the residency words and the request buffers; the staging ring and the feedback copies |
+| host | `host_table_bytes`, `host_payload_bytes`, `host_source_bytes` | the records, which stay; the streams pages are copied from, which stay unless every mesh has a container; the page source's load buffers |
+
+`payload_bytes` over `payload_whole_bytes` says whether streaming pays, and `payload_used_bytes` over `payload_bytes` how much of the pool is air.
+
+**Beside the counters that were there.** `--memory-report`'s `place` block reads the same buffers, with a paged scene's pool inside `geometry` and `companions` and its two halves (used, and reserved) not told apart. Its `pages` is `page_table_bytes` and the staging ring; the feedback copies are the renderer's and only the `geometry` block has them. Its host figure has the vertex ids as well, which no page is copied from. The device case below holds the two to each other. Not counted by either: the allocator's own rounding, an imported mesh's extra vertex records, and the residency manager's host arrays.
+
+## What the rule says
+
+The pool is `slots * slot_bytes` (`plan_page_pool`, `page_pool.h`), and on many small meshes neither factor follows the budget:
+
+- **a slot is the size of the scene's largest page.** Pages never span meshes, so a mesh of 32 triangles is a page of its own, under 1 KiB, in a slot sized for the fullest page of the largest mesh, near 128 KiB. One page over the target (a group that fits in no page) stretches every slot in the scene, and the vertex and triangle maxima may come from two different pages;
+- **there are never fewer slots than meshes.** Every mesh pins a root page at least, and a pinned page has a slot whatever the budget says, so the pool is at least `meshes * slot_bytes`;
+- **the budget buys small pages first.** The bound counts slots smallest page first, which on such a scene is nearly every page: a quarter of the bytes still gives nearly all the slots.
+
+With the ray tracing chain each vertex of a slot takes twelve bytes more and each triangle three. The budget counts neither, and the pool holds them. So by the rule the pool is near its budget where meshes are large against a page, which is what streaming had been measured on, and many times the whole streams where they are not.
+
+## The fixture
+
+`page_pool_tests.cpp` makes 2,048 patches of 32 triangles, each a mesh of its own, beside one field of 32,768, at the default page target, in memory and with no device. Its slots, a slot's bytes and the streams uploaded whole are pinned in the test, whose message prints them with the quarter budget's: **the figures are owed** (`W202_PIN_OWED`). The case holds the pool to more than eight times the whole streams and the quarter budget's pool to nine tenths of the full one, both of which follow from the arithmetic above. A smaller scene on a device, 256 patches and a field in 16 KiB pages, holds the summary's block, which reads the buffers, to the plan, which is arithmetic, streamed from host memory, from containers at a quarter budget, and traced.
+
+## What is not measured
+
+The scene that raised this has not been run with the count, so that its unnamed 5.4 GB is the pool is an inference from the rule and not a reading. That run is the next step; the mend is a stage of its own.

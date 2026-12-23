@@ -5757,32 +5757,9 @@ So when reads take longer than frames, the eight load slots (`k_page_loads`) fil
 
 ### What a streamed scene holds, counted
 
-**Why there is a count** (W202, 2026-12-23). A scene of thousands of authored meshes took 13,829 MiB with `--stream` and 7,715 without it, and 6,508 at a quarter page budget, of which 5.4 GB was in no block of the summary: the summary said what the textures and the ray tracing chain held and nothing about geometry. `engine.scene.FlythroughGeometry`, the summary's `geometry` block, is that figure, for a run with `--stream` and for one without, so the two can be set side by side:
+The flythrough summary's `geometry` block (W202, `engine.scene.FlythroughGeometry`) is what a scene's geometry holds by kind, with `--stream` and without: the pool against what its pages use of it and against the same streams uploaded whole. **The pool is at least a slot a mesh, whatever the budget**: every mesh pins a page, and every slot is sized for the scene's largest one (`plan_page_pool`, `page_pool.h`), so over thousands of small meshes it is many times the geometry. The fields, the rule, the fixture and what is not measured yet are on [their own page](../experiments/streamed-geometry-memory.md).
 
-| Kind | Fields | What it is |
-|---|---|---|
-| the layout | `streamed`, `meshes`, `pages`, `pinned_pages`, `slots`, `slot_bytes` | the page table, the pages no budget evicts, and the pool's slots |
-| tables, device | `table_bytes` | the cluster, LOD and mesh records, resident either way |
-| payload, device | `payload_bytes`, `payload_used_bytes`, `payload_whole_bytes` | the buffers of the five paged streams; what the pages holding a slot take of them; what every cluster's streams take uploaded whole |
-| arenas, device | `arena_bytes` | what a world's tiles arrive into, inside the two kinds above but for its material entries |
-| paging, device | `page_table_bytes`, `staging_bytes` | the page table, the residency words and the request buffers; the staging ring and the feedback copies |
-| host | `host_table_bytes`, `host_payload_bytes`, `host_source_bytes` | the records, which stay; the streams pages are copied from, which stay unless every mesh has a container; the page source's load buffers |
-
-`payload_bytes` over `payload_whole_bytes` says whether streaming pays, and `payload_used_bytes` over `payload_bytes` how much of the pool is air. `--memory-report`'s `place` block counts the same buffers, with a paged scene's pool inside `geometry` and `companions` and its two halves (used, and reserved) not told apart. Not counted by either: the allocator's own rounding, an imported mesh's extra vertex records, and the residency manager's host arrays.
-
-**What it costs a run: nothing per frame, with or without `--stream`.** `summarize_geometry` is called once, after the flight, by the two hosts that write a summary. It reads the sizes the buffers were made with and walks the scene's clusters once and its pages once. No frame runs a line of it, no counter is kept for it, and it allocates nothing, so the frame loop's steady state is what it was and a run without `--stream` differs only by one walk of its cluster records after its last frame.
-
-**What the count shows, read from the rule** (`plan_page_pool`, `page_pool.h`, the one place the pool's size is decided). The pool is `slots * slot_bytes`, and on many small meshes neither factor follows the budget:
-
-- **a slot is the size of the scene's largest page.** Pages never span meshes, so a mesh of 32 triangles is a page of its own, under 1 KiB, in a slot sized for the fullest page of the largest mesh, near 128 KiB. One page over the target (a group that fits in no page) stretches every slot in the scene, and the vertex and triangle maxima may come from two different pages;
-- **there are never fewer slots than meshes.** Every mesh pins a root page at least, and a pinned page has a slot whatever the budget says, so the pool is at least `meshes * slot_bytes`;
-- **the budget buys small pages first.** The bound counts slots smallest page first, which on such a scene is nearly every page: a quarter of the bytes still gives nearly all the slots.
-
-With the ray tracing chain each vertex of a slot takes twelve bytes more and each triangle three. The budget counts neither, and the pool holds them. So streaming pays where meshes are large against a page, which is what it had been measured on, and costs where they are not.
-
-**The fixture** (`page_pool_tests.cpp`): 2,048 patches of 32 triangles, each a mesh of its own, beside one field of 32,768, at the default page target. Its slots, a slot's bytes and the streams uploaded whole are pinned in the test, whose message prints them with the quarter budget's: **the figures are owed** (`W202_PIN_OWED`), since this was written before it was built. The case holds the pool to more than eight times the whole streams and the quarter budget's pool to nine tenths of the full one, both of which follow from the arithmetic above; a smaller scene on a device holds the summary's block to the plan, streamed from host memory, from containers at a quarter budget, and traced.
-
-**What is not measured.** The scene that raised this has not been run with the count, so that its unnamed 5.4 GB is the pool is an inference from the rule and not a reading. That run is the next step; the mend is a stage of its own.
+`summarize_geometry` runs once, after the flight, in the two hosts that write a summary: it reads the buffers' sizes and walks the clusters once and, streamed, the pages once. No frame runs a line of it and it allocates nothing.
 
 ### A page's 8-bit indices are its own
 

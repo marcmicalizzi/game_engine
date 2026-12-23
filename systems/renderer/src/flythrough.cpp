@@ -484,7 +484,9 @@ void summarize_geometry(const GpuScene& scene, const GeometryStreamer& streamer,
 
   out.pages = scene.page_count();
   out.slots = scene.page_slots();
-  out.slot_bytes = pool_payload_bytes(scene.slot_vertices(), scene.slot_triangles(), ray_tracing);
+  // Off the buffers and not by the plan's formula, so a stream added to the pool is in it: a paged
+  // scene has no arenas, and every stream of its pool is so many bytes a slot.
+  out.slot_bytes = out.slots > 0 ? out.payload_bytes / out.slots : 0u;
   u64 held_vertices = 0;
   u64 held_triangles = 0;
   for (u32 p = 0; p < scene.page_count(); ++p) {

@@ -2,8 +2,10 @@
 
 // How large a streamed scene's page pool is (roadmap W202; docs/subsystems/renderer.md, "What a
 // streamed scene holds, counted"). Arithmetic over a page table: no device, no scene, so a test
-// asks it of thousands of meshes without a card. `GpuScene::create_streaming` makes the pool's
-// buffers from it, and it is the one place the pool's size is decided.
+// asks it of thousands of meshes without a card. It is the one place the slots are decided, how
+// many and how large; `GpuScene::create_streaming` makes a buffer a stream from them, and a stream
+// added there is added to `pool_payload_bytes` (page_pool_tests.cpp holds the two together on a
+// device).
 //
 // **How many slots.** The budget is in page bytes, the pool is in slots, and the two have to agree
 // on the worst case or a frame would admit a page with nowhere to put it. The bound is exact and

@@ -243,7 +243,6 @@ struct Session {
   FilePageSource source;
   SceneRenderer renderer;
   Block block;
-  u64 host_streams = 0;
   std::string skip;
 
   Session() = default;
@@ -283,13 +282,34 @@ struct Session {
       frame.frame_index = f;
       REQUIRE_MESSAGE(renderer.render_offscreen(frame, &error), error);
     }
-    host_streams = paged_stream_bytes(data);
     summarize_geometry(scene, std::as_const(renderer).streamer(), block);
     return true;
   }
 };
 
-// The block of a streamed session against the plan over its own page table.
+// The block against the counters that read the same buffers: `place_bytes` for any scene, and the
+// plain summary's stream bytes and the streamer's own page counts for a streamed one. Two figures
+// for one buffer that part are a fault in one of them.
+void check_agrees(const Session& s) {
+  const Block& g = s.block;
+  const PlaceBytes place = s.scene.place_bytes();
+  CHECK(g.arena_bytes == 0);  // nothing arrives by tile here, so `geometry` has no arenas left out
+  CHECK(place.geometry + s.scene.indices8.size == g.table_bytes + g.payload_bytes);
+  CHECK(place.pages == g.page_table_bytes + s.scene.page_stage.size);
+  // `place` counts the host's vertex ids too, which no page is copied from.
+  CHECK(place.host_geometry >= g.host_table_bytes + g.host_payload_bytes);
+  if (!g.streamed) return;
+  CHECK(s.scene.stream_bytes() == g.payload_bytes + s.scene.page_stage.size +
+                                      s.scene.page_table.size + s.scene.page_of_cluster.size +
+                                      s.scene.page_children.size);
+  const StreamStats& stats = s.renderer.streamer().stats();
+  CHECK(stats.pages_total == g.pages);
+  CHECK(stats.pages_pinned == g.pinned_pages);
+  CHECK(stats.page_slots == g.slots);
+}
+
+// The block of a streamed session against the plan over its own page table. The plan is arithmetic
+// and the block reads the buffers' sizes, so this is what holds the one to the other.
 void check_streamed(const Session& s, u64 budget, bool traced) {
   const Block& g = s.block;
   const PagePoolPlan plan = plan_page_pool(pages_of(s.data.pages), budget);
@@ -315,7 +335,7 @@ void check_streamed(const Session& s, u64 budget, bool traced) {
   CHECK(g.page_table_bytes > 0);
   CHECK(g.staging_bytes > s.scene.page_stage.size);
   CHECK(g.host_table_bytes > 0);
-  CHECK(g.host_payload_bytes == s.host_streams);
+  check_agrees(s);
 }
 
 }  // namespace
@@ -344,7 +364,8 @@ TEST_CASE("page pool: the summary's block counts a scene of many meshes, streame
     settings.stream = true;
     REQUIRE_MESSAGE(streamed.fly(device, desc, settings, nullptr), streamed.skip);
     check_streamed(streamed, 0, false);
-    CHECK(streamed.block.host_payload_bytes > 0);  // pages are copied out of host memory
+    // Pages are copied out of host memory, which so holds the streams whole.
+    CHECK(streamed.block.host_payload_bytes >= streamed.block.payload_whole_bytes);
     CHECK(streamed.block.host_source_bytes == 0);
 
     const Block& g = whole.block;
@@ -360,6 +381,7 @@ TEST_CASE("page pool: the summary's block counts a scene of many meshes, streame
     CHECK(g.payload_whole_bytes == streamed.block.payload_whole_bytes);
     CHECK(g.payload_bytes >= g.payload_whole_bytes);
     CHECK(g.payload_bytes < streamed.block.payload_bytes);
+    check_agrees(whole);
   }
   {
     // A quarter of the budget, its pages read from the containers: the pool hardly shrinks, and the
@@ -386,9 +408,7 @@ TEST_CASE("page pool: the summary's block counts a scene of many meshes, streame
     MESSAGE("no traced leg here: " << traced.skip);
     return;
   }
-  if (!traced.scene.indices8.buffer.valid()) {
-    MESSAGE("no traced leg here: the device builds no cluster acceleration structures");
-    return;
-  }
+  // A device that cannot trace was turned away above, so here the pool has the chain's two streams.
+  REQUIRE(traced.scene.indices8.buffer.valid());
   check_streamed(traced, 0, true);
 }
