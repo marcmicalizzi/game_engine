@@ -5,9 +5,9 @@
   "date": "2026-12-22",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 968,
-    "page:docs/subsystems/gfx.md": 559,
+    "page:docs/subsystems/renderer.md": 965,
+    "page:docs/subsystems/gfx.md": 558,
     "page:docs/subsystems/flora.md": 122,
-    "page:docs/experiments/grass-sward.md": 17318
+    "page:docs/experiments/grass-sward.md": 17357
   }
 }

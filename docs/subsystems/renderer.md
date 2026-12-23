@@ -5308,7 +5308,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 | 236 | `gfx::k_spec_scene_projection` | `material.slang` | 0 where no material is projected (R236) |
 | 245 | `gfx::k_spec_sward_shade` | `visibility_resolve.slang` | the sward vertex's own shade, `renderer.sward.vertex_shade` (off), on every resolve pipeline and class, its value where the occlusion's fade ends for an instance with no hand-off band of its own, in centimetres (G245, 2026-12-22, built, not yet drawn on a card; [grass kinds](../experiments/grass-kinds.md), section 10): one more than the count above, so thirteen at most with the water's |
 | 283 | `gfx::k_spec_resolve_diagnose` | `visibility_resolve.slang` | the diagnostic word and the sun pass (R283); its bits 22 and 26 are the water reflection's shortcut by halves, `renderer.water.reflect_lite` (R325, R329), and bit 23 the ground's reading of thin live water, `gfx::k_resolve_diagnose_water_live`, set for a scene with a live body and folded away in every other (R273; [water](water.md#thin-live-water-on-the-ground)) |
-| 305 | `gfx::k_spec_sward_card_law` | `visibility_resolve.slang` | a sward's card shaded as its blades, `renderer.sward.card_law` (off), 1 on every resolve pipeline and class while it is on (G305, 2026-12-22, written, not yet compiled or run): thirteen at most with 245's |
+| 305 | `gfx::k_spec_sward_card_law` | `visibility_resolve.slang` | a sward's card shaded as its blades, `renderer.sward.card_law` (off), 1 on every resolve pipeline and class while it is on (G305, 2026-12-22, built, not yet drawn on a card): thirteen at most with 245's |
 | 330 | `gfx::k_spec_water_wet_reach` | `wet_reach.slang` | the wet ground's reach table, `renderer.water.wet_reach` (off), on the pipelines 373 is set on, where the scene holds the table (R330; [water](water.md#the-wet-grounds-reach-table)): eleven at most |
 | 370 | `gfx::k_spec_water_underwater` | `water_eye.slang` | what an eye under a body's surface sees, `renderer.water.underwater` (off), on every pipeline and every class of a scene with water; while it is on the class split hands nothing to the plain module (W370, 2026-12-22, built, not yet drawn on a card; [water](water.md#an-eye-under-the-water)): twelve at most |
 | 373 | `gfx::k_spec_water_shore_fade` | `water.slang` | which still water fades its top in from the waterline, `renderer.water.shore_fade` (`baked` 0, the default, unset; `both` 1; `neither` 2; `mirror` 3, W375), on every water module's pipeline and the class fold's water classes, only off the default (W373, 2026-12-20, written, not yet compiled or run; [water](water.md#the-shore)): ten at most with W369's, inside the twelve |
@@ -8070,7 +8070,7 @@ defaults sets none, so every existing scene's instances are the bytes they were.
   uploads none and draws none** (the row's second stage): a page's vertices are its pool slot's. A
   reflection's hit, the bounce's gather, the traced refraction and the reference path tracer do not
   read it, so a path-traced reference differs on shaded blades while the switch is on.
-- **A sward's card as its blades, off** (G305, written 2026-12-22, not yet compiled or run; [the
+- **A sward's card as its blades, off** (G305, 2026-12-22, built, not yet drawn on a card; [the
   law](../experiments/grass-sward.md#the-cards-law-g305)): under `renderer.sward.card_law` the
   resolve shades a pixel of a sward's card as the mean of `brdf.slang`'s BSDF over the blades it
   stands for, turned every way about the instance's up axis (`sward_card.slang`), for the sun, the

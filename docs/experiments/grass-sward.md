@@ -1715,9 +1715,9 @@ with a meadow of several patches beside it, since one repeated patch makes the r
 
 ## The card's law (G305)
 
-2026-12-22, roadmaps G305 and G247. Written 2026-12-22; not compiled or run. The form the section
-above asks for: behind `renderer.sward.card_law`, **off** by default, a pixel of a sward's card is
-shaded as the mean of the blades the card stands for, whatever way its plane or its baked normal
+2026-12-22, roadmaps G305 and G247. Built in `msvc-debug`, its cases with no device green; not
+yet drawn on a card. The form the section above asks for: behind `renderer.sward.card_law`,
+**off** by default, a pixel of a sward's card is shaded as the mean of the blades the card stands for, whatever way its plane or its baked normal
 faces, so its tone does not turn with its patch. Off, no pipeline carries the constant and no load
 keeps a record for it: the frame is today's.
 
