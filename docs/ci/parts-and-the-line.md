@@ -1,8 +1,9 @@
 # A part's work budget, and the line at the card
 
 What a parted test's part may cost by the cost table, how the table is kept from going stale and
-made of work rather than waits, which line the gate's suites stand in for the card, and why a run
-with no driver stands in none (roadmap T250, T273, T283, T286, T394). How the parts are dealt is
+made of work rather than waits, which line the gate's suites stand in for the card, why a run with
+no driver stands in none, and why a suite starts its card tests first (roadmap T250, T273, T283,
+T286, T394, T398). How the parts are dealt is
 [what to run](what-to-run.md#parts-dealt-by-cost); the gate is [the gate script](gate.md).
 
 ## The work budget, refused at the configure
@@ -329,10 +330,89 @@ other suites.
 
 The Linux containers have no GPU and set no variable, so they hold the chains as before.
 
+## A suite starts its chains first (T398)
+
+**What was seen.** In the merge gate of 2026-12-21 wave one was as long as `msvc-debug`'s suite,
+7,221 s at three jobs, and the suite as long as its second GPU chain. The first chain's first test
+began 871 s in and the second chain's 1,992 s in, behind tests that never use the card
+(`tools.gate_scenarios` 672 s, `water_state` 505 s, `flora`'s three parts 1,118 s, `tools.lint`
+419 s). The first chain ended at 4,676 s, and the second then ran on one test at a time for the last
+2,542 s (the renderer's five parts, `gfx`'s two and `water.1` among them), with nothing left for the
+other two job slots. The three whole gates before it
+(2026-12-18 to 12-20) met their first card test 1,090, 1,071 and 878 s in.
+
+**Why.** CTest starts the costliest test first and takes a cost from the test's `COST` property; no
+test here had one, and for such a test it uses the average of the seconds it has measured in that
+build tree (CMake's page of the property, 4.3). An average says how long a test is and nothing of
+the chain behind it: a chain's tests run one at a time, so what matters is all of the chain that is
+still to run. The averages were also not that day's seconds: `rocks` (339 s) started before
+`engine_view.4` (789 s).
+
+**The rule.** The finalize in `cmake/EngineTesting.cmake`, once it has dealt the chains, gives every
+test that holds a chain's lock a `COST`: 100,000 and the seconds its chain has still to run when it
+starts, its own included (`engine_order_gpu_chain`, `cmake/EngineTestDeal.cmake`). The seconds are
+those the chains are dealt by, from `cmake/test-costs.txt`. Within a chain the longest test goes
+first, equal ones by name, and one the table does not know goes last and counts one second. A test
+outside the chains gets no `COST`, so CTest goes on ordering those by its averages, longest first.
+100,000 is above every `TIMEOUT` in the tree, and so above any average. Which lock a test holds, how
+the chains are dealt, and every timeout are as they were. Two job slots go to the chains from the
+start and the tests outside them fill the others.
+
+**What CTest does with it**, read in its source at 3.28 and 4.3 (`cmCTestMultiProcessHandler.cxx`), since
+its page says less. A project's `COST` is never replaced by a saved average, so the rule holds in a tree
+that has run before. With jobs, the tests that failed in the tree's last run go ahead of every cost: after
+a red suite they start first, and a chain may start behind them. **A run of one test at a time follows
+`COST` too**, and uses no averages: an author's `test -Affected` runs its card tests first and then the
+others as registered, so the lint and the documentation check now come after the card tests.
+
+**What it should give back**, by a replay of four gates' logs (each test's measured stretches of
+work and of card time, the locks, one card served in order; it reads 1 to 5 % under those waves as they
+ran, so these are estimates). Wave one, seconds:
+
+| | 2026-12-18 | 2026-12-19 | 2026-12-20 | 2026-12-21 |
+|---|---:|---:|---:|---:|
+| As it ran, replayed | 6,734 | 6,033 | 8,864 | 6,898 |
+| Chains first, three jobs | 5,709 | 5,428 | 7,865 | 5,814 |
+| Four jobs alone | 6,317 | 5,692 | 8,482 | 6,575 |
+| Chains first, four jobs | 5,220 | 4,896 | 7,865 | 5,453 |
+
+That is 10 to 18 minutes a gate at three jobs and 17 to 25 at four. How many jobs a gate runs is its
+own parameter and did not move.
+
+**The check.** `build.chain_order` (`cmake/CheckChainOrder.cmake`) evaluates the `CTestTestfile.cmake`
+files the configure wrote, as CTest does, and starts no `ctest`: it runs inside a CTest run of the same
+build directory, and a second one there, even one that only lists, opens the run's own `LastTest.log`
+again. It fails naming the test when one labelled `gpu`
+has no chain or no `COST`, when a test outside the chains has a `COST` or a `TIMEOUT` as high as the
+chains' lowest cost, or when a chain's costs do not fall by its tests' seconds, longest first and as
+the table's whole-test rows say. A tree with no chain at all passes only in the no-driver run that asks
+to do without them (T394), by all three of its marks: `ENGINE_TEST_NO_DRIVER` is 1, `VK_DRIVER_FILES`
+names a `no-vulkan-driver.json`, and that file does not exist. A run that only hides the driver, as the
+gate's driverless pass does, keeps its chains and fails here without them. `tools.test_costs` holds the
+order and each refusal over fixtures.
+
+**When a test fails in the new order and passed in the old one**, or fails in a suite and passes
+alone, two tests depend on each other: one leaves something the other reads, or they share a path, a
+port or a window. The order of a suite was never promised and moves with every table. It is a fault
+of those two tests and is mended there (a scratch directory of its own, a wait for the event, the
+resource lock they really share), never by giving a test a `COST` that puts the old order back.
+`ctest --schedule-random` is CTest's own way to look for such pairs.
+
+**What stays in a build tree.** CTest keeps its averages in `Testing/Temporary/CTestCostData.txt`, and
+from a test's second run in a tree it averages the `COST` in with the seconds. A
+test that leaves the chains, or a tree taken back to before this rule, may find an average there
+that a chain's cost has raised, and start early until later runs bring it down. Only the order is
+touched; removing the file starts the averages again.
+
+**Not shown yet** (2026-12-22): this was written without a build. A suite's log with both chains begun
+in its first minute, in a tree that already holds averages and whose last run was green, is what closes
+T398; the wave's own length is the next gate's to measure.
+
 ## What is owed
 
 - T394's wall clock and peak memory: the renderer's five parts at four jobs with `-NoDriver` and
   with a driver, from their CTest logs.
+- A suite's log under T398's order, both chains begun in the first minute.
 - One gate flown with `-Line split` and read against the table (T274).
 - End-to-end parts held to the work budget, once a few gates' `-Holds` rows show they fit (T290),
   and a child that names the test that started it, so that no wait is left unsettled (T290).
