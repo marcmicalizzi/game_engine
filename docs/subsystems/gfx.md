@@ -460,7 +460,7 @@ Outside the resolve's family, `gfx::k_spec_gi_sample_diagnose` (431, `gi_cache.h
 
 **W365's constant** (2026-12-22): `gfx::k_spec_water_live_flume` (365), `water.slang`'s `k_water_live_flume`, false unless set, on the water modules' pipelines of a scene with a live body where `renderer.water.live_flume_slope` is on (off by default, when no pipeline is given it), one entry more on those ([water](water.md#the-lobe-by-a-flumes-runs)).
 
-**R274's constant** (2026-12-22, written, not compiled): `gfx::k_spec_water_live_detail` (274), `water.slang`'s `k_water_live_detail`, false unless set, on the same pipelines where `renderer.water.live_detail` is on (off by default, when no pipeline is given it), one entry more ([water](water.md#the-flows-own-surface)). A pipeline given it reads `hu` and `hv` behind the depths of every `WaterLiveGrid` with a Manning's n.
+**R274's constant** (2026-12-22): `gfx::k_spec_water_live_detail` (274), `water.slang`'s `k_water_live_detail`, false unless set, on the same pipelines where `renderer.water.live_detail` is on (off by default, when no pipeline is given it), one entry more ([water](water.md#the-flows-own-surface)). A pipeline given it reads `hu` and `hv` behind the depths of every `WaterLiveGrid` with a Manning's n.
 
 ## The frame's origin
 
