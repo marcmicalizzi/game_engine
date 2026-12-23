@@ -2,9 +2,11 @@
 #include <core/time/time.h>
 #include <foundation/io/roots.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/tunables.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -31,6 +33,18 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
+
+// The kernel's ring (io_uring), which `read_queued` reads through on Linux behind `io.queued_reads`
+// (roadmap W54): the kernel's own header and its three system calls, no wrapper library.
+#if ENGINE_PLATFORM_LINUX && __has_include(<linux/io_uring.h>)
+#define ENGINE_IO_RING 1
+#include <linux/io_uring.h>
+#include <sched.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#else
+#define ENGINE_IO_RING 0
 #endif
 
 namespace engine::io {
@@ -770,7 +784,7 @@ Status FileHandle::open(std::string_view native_path, ReadMode mode) {
   const int fd = ::open(native.c_str(), open_flags);
   if (fd < 0)
     return unbuffered && errno == EINVAL ? Status::InvalidArgument : status_from_errno(errno);
-  struct stat st{};
+  struct stat st {};
   if (::fstat(fd, &st) != 0) {
     ::close(fd);
     return Status::IoError;
@@ -821,7 +835,7 @@ Status FileHandle::open_regular(std::string_view native_path) {
   // way, so the flag stays.
   const int fd = ::open(native.c_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
   if (fd < 0) return status_from_errno(errno);
-  struct stat st{};
+  struct stat st {};
   if (::fstat(fd, &st) != 0) {
     ::close(fd);
     return Status::IoError;
@@ -1107,7 +1121,324 @@ void collect(AsyncRangeRead& r, QueueSlot& slot) noexcept {
 
 #endif
 
+#if ENGINE_IO_RING
+
+// ---- the kernel's ring (Linux, roadmap W54) --------------------------------------------------
+//
+// One ring a thread, as Windows keeps its events a thread: made on first use, as deep as the
+// deepest queue the thread asked, unmapped and closed when the thread ends. A group's reads are
+// written to the submission queue and handed to the kernel `depth` at a time; their completions
+// come back in whatever order the device answered, and are **held until their turn**: a slot is
+// reused only after the completion of the request it held has run, which is the contract's order
+// (docs/subsystems/io.md, "Queued reads").
+
+int ring_setup(u32 entries, io_uring_params& params) noexcept {
+  return static_cast<int>(::syscall(__NR_io_uring_setup, entries, &params));
+}
+
+int ring_enter(int fd, u32 to_submit, u32 min_complete, u32 flags) noexcept {
+  return static_cast<int>(
+      ::syscall(__NR_io_uring_enter, fd, to_submit, min_complete, flags, nullptr, 0));
+}
+
+// Whether this kernel gives the process a ring that reads: the setup call answers (a container's
+// seccomp profile and `kernel.io_uring_disabled` both refuse it), the two rings come as one
+// mapping (Linux 5.4), and the kernel's own table of operations says it has the plain read
+// (`IORING_OP_READ`, Linux 5.6). Asked once a process.
+bool probe_ring() noexcept {
+  io_uring_params params{};
+  const int fd = ring_setup(1, params);
+  if (fd < 0) return false;
+  bool usable = (params.features & IORING_FEAT_SINGLE_MMAP) != 0;
+  if (usable) {
+    // The probe's header and its operations, as bytes: the header ends in a flexible array, which
+    // C++ has no member for.
+    constexpr u32 k_ops = 64;
+    static_assert(IORING_OP_READ < k_ops);
+    alignas(io_uring_probe) unsigned char
+        raw[sizeof(io_uring_probe) + k_ops * sizeof(io_uring_probe_op)] = {};
+    usable = ::syscall(__NR_io_uring_register, fd, IORING_REGISTER_PROBE, raw, k_ops) == 0;
+    io_uring_probe_op read_op{};
+    std::memcpy(&read_op,
+                raw + sizeof(io_uring_probe) + usize{IORING_OP_READ} * sizeof(io_uring_probe_op),
+                sizeof(read_op));
+    usable = usable && (read_op.flags & IO_URING_OP_SUPPORTED) != 0;
+  }
+  ::close(fd);
+  return usable;
+}
+
+bool ring_usable() noexcept {
+  static const bool usable = probe_ring();
+  return usable;
+}
+
+u32 load_acquire(const u32* p) noexcept { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+void store_release(u32* p, u32 v) noexcept { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
+
+struct ThreadRing {
+  int fd = -1;
+  u32 entries = 0;  // the submission queue's size: a power of two, at least the depth asked
+  void* rings = MAP_FAILED;
+  usize rings_bytes = 0;
+  void* sqes_map = MAP_FAILED;
+  usize sqes_bytes = 0;
+  io_uring_sqe* sqes = nullptr;
+  io_uring_cqe* cqes = nullptr;
+  u32* sq_head = nullptr;
+  u32* sq_tail = nullptr;
+  u32* cq_head = nullptr;
+  u32* cq_tail = nullptr;
+  u32 sq_mask = 0;
+  u32 cq_mask = 0;
+  u32 tail = 0;  // the submission queue's tail, which only this thread writes
+  // A group is reading through the ring. A completion that itself calls `read_queued` finds it
+  // set and reads its own group with `pread`: the ring holds the outer group's reads, and a second
+  // group reaping them, or growing the ring under them, would lose them.
+  bool busy = false;
+
+  ~ThreadRing() { release(); }
+
+  void release() noexcept {
+    if (sqes_map != MAP_FAILED) ::munmap(sqes_map, sqes_bytes);
+    if (rings != MAP_FAILED) ::munmap(rings, rings_bytes);
+    if (fd >= 0) ::close(fd);
+    sqes_map = MAP_FAILED;
+    rings = MAP_FAILED;
+    fd = -1;
+    entries = 0;
+  }
+
+  // A ring at least `depth` deep, or false: the thread then has none, and the group is read as
+  // with the switch off.
+  bool ensure(u32 depth) noexcept {
+    if (fd >= 0 && entries >= depth) return true;
+    release();
+    io_uring_params params{};
+    fd = ring_setup(depth, params);
+    if (fd < 0) return false;
+    if ((params.features & IORING_FEAT_SINGLE_MMAP) == 0) {
+      release();
+      return false;
+    }
+    rings_bytes =
+        std::max<usize>(params.sq_off.array + usize{params.sq_entries} * sizeof(u32),
+                        params.cq_off.cqes + usize{params.cq_entries} * sizeof(io_uring_cqe));
+    rings = ::mmap(nullptr, rings_bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, fd,
+                   IORING_OFF_SQ_RING);
+    sqes_bytes = usize{params.sq_entries} * sizeof(io_uring_sqe);
+    sqes_map = ::mmap(nullptr, sqes_bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, fd,
+                      IORING_OFF_SQES);
+    if (rings == MAP_FAILED || sqes_map == MAP_FAILED) {
+      release();
+      return false;
+    }
+    auto* base = static_cast<u8*>(rings);
+    sq_head = reinterpret_cast<u32*>(base + params.sq_off.head);
+    sq_tail = reinterpret_cast<u32*>(base + params.sq_off.tail);
+    cq_head = reinterpret_cast<u32*>(base + params.cq_off.head);
+    cq_tail = reinterpret_cast<u32*>(base + params.cq_off.tail);
+    sq_mask = *reinterpret_cast<u32*>(base + params.sq_off.ring_mask);
+    cq_mask = *reinterpret_cast<u32*>(base + params.cq_off.ring_mask);
+    cqes = reinterpret_cast<io_uring_cqe*>(base + params.cq_off.cqes);
+    sqes = static_cast<io_uring_sqe*>(sqes_map);
+    // The queue names its entries through an index array; entry k is always index k here.
+    auto* array = reinterpret_cast<u32*>(base + params.sq_off.array);
+    for (u32 k = 0; k < params.sq_entries; ++k)
+      array[k] = k;
+    tail = *sq_tail;
+    entries = params.sq_entries;
+    return true;
+  }
+};
+thread_local ThreadRing t_ring;
+
+struct RingSlot {
+  u32 request = 0;
+  bool pending = false;  // a read of this slot's request is queued or with the kernel
+  u64 want = 0;          // what the request asks the OS for (`wanted`)
+  u64 done = 0;          // the bytes that have landed
+};
+
+// The largest read the ring is given; a longer request is read synchronously, as on Windows.
+constexpr u64 k_ring_chunk = 0x4000'0000ull;
+
+// One group's run through the thread's ring. At most one read a slot is queued or with the
+// kernel, and there are `depth` slots, so neither queue of the ring can fill.
+struct RingRun {
+  ThreadRing& ring;
+  std::span<AsyncRangeRead> requests;
+  RingSlot* slots;
+  u32 depth;
+  u32 queued = 0;     // written to the submission queue and not yet taken by the kernel
+  u32 in_kernel = 0;  // taken and not yet reaped
+  u32 most = 0;       // the most the kernel held at once
+
+  // Queues the read of the bytes slot `s` still wants.
+  void queue(u32 s) noexcept {
+    RingSlot& slot = slots[s];
+    const AsyncRangeRead& r = requests[slot.request];
+    io_uring_sqe& e = ring.sqes[ring.tail & ring.sq_mask];
+    e = io_uring_sqe{};
+    e.opcode = IORING_OP_READ;
+    e.fd = r.file->native();
+    e.off = r.offset + slot.done;
+    e.addr = reinterpret_cast<std::uintptr_t>(static_cast<u8*>(r.dst) + slot.done);
+    e.len = static_cast<u32>(slot.want - slot.done);
+    e.user_data = s;
+    store_release(ring.sq_tail, ++ring.tail);
+    ++queued;
+    slot.pending = true;
+  }
+
+  // The request, read where it stands by `read_at`: what answers when the ring will not.
+  void read_blocking(u32 s) noexcept {
+    AsyncRangeRead& r = requests[slots[s].request];
+    slots[s].pending = false;
+    r.status = r.file->read_at(r.offset, r.dst, r.bytes, r.read);
+  }
+
+  void issue(u32 index) noexcept {
+    const u32 s = index % depth;
+    AsyncRangeRead& r = requests[index];
+    slots[s] = RingSlot{index, false, 0, 0};
+    if (refuse(r)) return;
+    slots[s].want = wanted(r.offset, r.bytes, r.file->size(), r.file->unbuffered());
+    if (slots[s].want == 0) return;
+    if (slots[s].want > k_ring_chunk) {
+      read_blocking(s);
+      return;
+    }
+    queue(s);
+  }
+
+  // A completion of slot `s`: each answer is the one `read_at`'s loop gives the same result of
+  // `pread`. A short read asks for the rest (an unbuffered one stops, since the rest would be
+  // misaligned), an interrupted one asks again, the end of the file ends the request short, and
+  // an error is the request's status with the bytes that had landed.
+  void landed(u32 s, i32 result) noexcept {
+    RingSlot& slot = slots[s];
+    AsyncRangeRead& r = requests[slot.request];
+    slot.pending = false;
+    if (result == -EINTR) {
+      queue(s);
+      return;
+    }
+    if (result == -EAGAIN) {
+      // The kernel would have had to wait and will not for this handle (on older kernels one
+      // opened `O_NONBLOCK`, as `open_regular`'s are, is never queued behind its pages): `pread`
+      // waits.
+      read_blocking(s);
+      return;
+    }
+    if (result < 0) {
+      r.status = status_from_errno(-result);
+      r.read = slot.done;
+      return;
+    }
+    slot.done += static_cast<u64>(result);
+    if (result > 0 && slot.done < slot.want && !r.file->unbuffered()) {
+      queue(s);
+      return;
+    }
+    r.read = std::min(slot.done, r.file->size() - r.offset);
+  }
+
+  void reap() noexcept {
+    u32 head = *ring.cq_head;
+    const u32 tail = load_acquire(ring.cq_tail);
+    while (head != tail) {
+      const io_uring_cqe& c = ring.cqes[head & ring.cq_mask];
+      ++head;
+      --in_kernel;
+      landed(static_cast<u32>(c.user_data), c.res);
+    }
+    store_release(ring.cq_head, head);
+  }
+
+  // The reads the kernel refused to take, read where they stand and taken off the queue.
+  void take_back() noexcept {
+    const u32 head = load_acquire(ring.sq_head);
+    for (u32 t = head; t != ring.tail; ++t)
+      read_blocking(static_cast<u32>(ring.sqes[t & ring.sq_mask].user_data));
+    ring.tail = head;
+    store_release(ring.sq_tail, head);
+    queued = 0;
+  }
+
+  // One system call: hands the kernel what is queued, waits for a completion when `wait`, and
+  // reaps what has landed.
+  void enter(bool wait) noexcept {
+    int took = 0;
+    do {
+      took = ring_enter(ring.fd, queued, wait ? 1u : 0u, wait ? IORING_ENTER_GETEVENTS : 0u);
+    } while (took < 0 && errno == EINTR);
+    if (took <= 0 && queued > 0) {
+      take_back();
+    } else if (took < 0) {
+      // Only the wait failed. The reads the kernel holds still land in the caller's buffers, so
+      // the group cannot return before them: let the kernel run and look again.
+      ::sched_yield();
+    } else {
+      queued -= static_cast<u32>(took);
+      in_kernel += static_cast<u32>(took);
+      most = std::max(most, in_kernel);
+    }
+    reap();
+  }
+};
+
+bool read_queued_ring(ThreadRing& ring, std::span<AsyncRangeRead> requests, u32 depth,
+                      ReadCompleted on_completed, void* context, QueuedReadStats* stats) noexcept {
+  const u32 n = static_cast<u32>(requests.size());
+  RingSlot slots[k_max_queue_depth];
+  RingRun run{ring, requests, slots, depth};
+  ring.busy = true;
+  // A request is handed to the kernel by the group's next system call: the one that waits for the
+  // request whose turn it is, or, while turns are being served from what has already landed, once
+  // half the depth is waiting, so that a group out of the cache is a call per half depth and not
+  // one a read.
+  const u32 flush_at = std::max<u32>(1, depth / 2);
+  bool ok = true;
+  u32 issued = 0;
+  for (; issued < depth; ++issued)
+    run.issue(issued);
+  for (u32 done = 0; done < n; ++done) {
+    const u32 s = done % depth;
+    while (slots[s].pending)
+      run.enter(true);
+    ok = ok && requests[done].complete();
+    if (on_completed != nullptr) on_completed(context, done);
+    if (issued < n) {
+      run.issue(issued);
+      ++issued;
+    }
+    if (run.queued >= flush_at && !slots[(done + 1) % depth].pending) run.enter(false);
+  }
+  ENGINE_ASSERT(run.queued == 0 && run.in_kernel == 0, "a queued read outlived its group");
+  ring.busy = false;
+  if (stats != nullptr) stats->most_in_flight = std::max<u32>(run.most, 1);
+  return ok;
+}
+
+#endif  // ENGINE_IO_RING
+
+// Off, `read_queued` on Linux is `pread` in order, as it was before the ring (W54). Windows queues
+// overlapped reads whatever this says.
+tunables::Bool tunable_queued_reads{
+    "io.queued_reads", false,
+    "Linux: read_queued reads through the kernel's ring (io_uring), depth reads in flight, "
+    "where the kernel allows one; off, pread in order"};
+
 }  // namespace
+
+bool queued_reads_ring_usable() noexcept {
+#if ENGINE_IO_RING
+  return ring_usable();
+#else
+  return false;
+#endif
+}
 
 bool read_queued(std::span<AsyncRangeRead> requests, u32 depth, ReadCompleted on_completed,
                  void* context, QueuedReadStats* stats) noexcept {
@@ -1148,6 +1479,12 @@ bool read_queued(std::span<AsyncRangeRead> requests, u32 depth, ReadCompleted on
   }
   if (stats != nullptr) stats->most_in_flight = most;
 #else
+#if ENGINE_IO_RING
+  // The switch, read once a group; then the process's probe, and the thread's ring (free, and as
+  // deep as asked). Where any of them says no, the group is read as it always was.
+  if (tunable_queued_reads.get() && ring_usable() && !t_ring.busy && t_ring.ensure(depth))
+    return read_queued_ring(t_ring, requests, depth, on_completed, context, stats);
+#endif
   for (u32 i = 0; i < n; ++i) {
     AsyncRangeRead& r = requests[i];
     if (!refuse(r)) r.status = r.file->read_at(r.offset, r.dst, r.bytes, r.read);
