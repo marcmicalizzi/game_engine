@@ -1,5 +1,5 @@
 // **The reference path tracer reads the ground's wetness** (roadmap R344; docs/subsystems/
-// renderer.md, "Reference renderer"; docs/subsystems/water.md, "Thin live water on the ground"). The
+// renderer.md, "Reference renderer"; docs/water-shading.md, "Thin live water on the ground"). The
 // path tracer's vertex on ground asks the resolve's own function (`water_ground_wetness_of`,
 // water_ground.slang) and draws what stands there by the resolve's own terms, so the two pictures of
 // one wet ground are held to each other here:

@@ -1,11 +1,11 @@
-// **The ground's wetness at a point, one function for every reader** (roadmap R344; docs/subsystems/
-// water.md, "Thin live water on the ground"): what the scene's shore records and its live bodies'
-// states say of a ground point, `water_ground_wetness_of`, and the film's mirror's weight,
-// `wet_film_weigh`. No bindings and no entry points, as brdf.slang: the resolve's water modules
-// include it (visibility_resolve.slang, whose traced hits call the same function), and the reference
-// path tracer's (path_trace_wet.slang), so a wet ground in the two pictures is one reading and never
-// a copy of one. Until R344 both stood in visibility_resolve.slang, which this moved them out of
-// token for token; the parameter block's type alone became a name.
+// **The ground's wetness at a point, one function for every reader** (roadmap R344;
+// docs/water-shading.md, "Thin live water on the ground"): what the scene's shore records and its
+// live bodies' states say of a ground point, `water_ground_wetness_of`, and the film's mirror's
+// weight, `wet_film_weigh`. No bindings and no entry points, as brdf.slang: the resolve's water
+// modules include it (visibility_resolve.slang, whose traced hits call the same function), and the
+// reference path tracer's (path_trace_wet.slang), so a wet ground in the two pictures is one reading
+// and never a copy of one. Until R344 both stood in visibility_resolve.slang, which this moved them
+// out of token for token; the parameter block's type alone became a name.
 //
 // **What an includer gives**, since each reads its own parameter block and has its own switches:
 //  - `WATER_GROUND_PARAMS`, defined before the include: the block's type, `ResolveParams` where it is
@@ -71,8 +71,8 @@ WaterWetGround water_ground_wetness_of(WATER_GROUND_PARAMS* params, ResolveMater
     // carrier; behind `renderer.water.live_relief_mm`, off, which alone sets the flag): the largest
     // relief, metres, in the `specular.x` word of the layers the pixel's layered root names, a word
     // no layer reads otherwise. The largest and not the mask's blend: the blend's weights are the
-    // material's to find, after this reading (water.md says what that leaves). Only the terrain
-    // variant names a layered root; every other module reads none.
+    // material's to find, after this reading (water-shading.md says what that leaves). Only the
+    // terrain variant names a layered root; every other module reads none.
     float relief = 0.0;
 #ifdef MATERIAL_TERRAIN
     if ((params->water_live_flags & k_water_live_relief) != 0u &&
