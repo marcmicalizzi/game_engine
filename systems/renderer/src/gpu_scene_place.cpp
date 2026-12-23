@@ -94,10 +94,11 @@ void GpuScene::measure_flora_padding() {
 }
 
 // **The vertices' own shade on the device** (G245; grass-kinds.md, "The vertex's own shade"): the
-// section 41 records the load kept (`renderer.sward.vertex_shade`), each mesh's at its run of the
-// merged vertex streams as `create_flora` lays the motion records, and nothing at all where none
-// was kept. It ends at the last mesh that has them, since a vertex past it reads as neutral. Not
-// `create_flora`'s: a mesh that does not sway carries its shade too.
+// section 41 records the load kept (`renderer.sward.vertex_shade`, or `renderer.sward.card_law`,
+// which tells a card by them), each mesh's at its run of the merged vertex streams as
+// `create_flora` lays the motion records, and nothing at all where none was kept. It ends at the
+// last mesh that has them, since a vertex past it reads as neutral. Not `create_flora`'s: a mesh
+// that does not sway carries its shade too.
 //
 // **A scene streamed in pages draws none** (the row's second stage): the streamer rewrites every
 // resident cluster's `vertex_offset` to its page's slot (`GeometryStreamer::patch_clusters`), so

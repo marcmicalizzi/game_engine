@@ -52,6 +52,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   water_underwater_specialize(out.specialization, facts.water);
   // G245 (`renderer.sward.vertex_shade`, off): every module declares it; off, nothing is set.
   sward_shade_specialize(out.specialization);
+  sward_card_law_specialize(out.specialization);  // G305 (`renderer.sward.card_law`, off): the same
   return out;
 }
 

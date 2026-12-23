@@ -32,6 +32,7 @@
 
 #if ENGINE_RENDERER_TESTS_FLORA
 #include <domain/geometry/cluster_lod.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -40,6 +41,7 @@
 
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -584,6 +586,212 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
   MESSAGE(measured << " configurations measured at " << width << " x " << height);
   // Every configuration may skip on its own (no ray queries, no posed field), but a device that
   // runs the case measures at least one: the cascaded maps' run on every tier.
+  CHECK(measured > 0);
+}
+
+// The card's law (G305; docs/experiments/grass-sward.md, "The card's law (G305)"): H2 above drawn
+// with `renderer.sward.card_law` off and on, on the ray path and on the rasterizer with the maps,
+// at G236's three suns. Three strips stand 25 m out: G236's, each patch turned by the golden angle
+// from the last, and to either side of it one of patches square to the walk and one of patches
+// turned 45 degrees. Those two stand 13.75 degrees off the walk (0.24 rad), so with the sun behind
+// the eye their uprights' share of it is 1.14 to one with the law off, cos g / (cos g + sin g) over
+// the square root of a half, and not the 1.41 of two patches straight ahead. What is held: the
+// near form's frame is the same bytes either way (it is no card, on any strip); and at noon, which
+// follows from the law whatever its tone, the square strip and the diagonal one come closer under
+// it, and so do the turned strip's patches with each other (G266's blocks). What is printed is the
+// measure: the step in L* and ΔE*ab, the two strips' difference, the patches' spread, and a line
+// `CARD STEP` of what the law moved in each, signed. Whether the step itself closes is that line's
+// to say and no check's: it is an expectation, and the straw the cards lack stands in it.
+namespace {
+
+struct ScopedTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  ScopedTunable(const char* name, const char* value) {
+    tunable = tunables::find(name);
+    REQUIRE_MESSAGE(tunable != nullptr, name);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~ScopedTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
+// The mean L* of an instance range's own pixels, as `measure_step` takes it: of the mean colour.
+f64 mean_l(const CapturedFrame& f, u32 first, u32 end, u32& pixels) {
+  f64 sum[3] = {};
+  pixels = 0;
+  for (u32 px = 0; px * 4 < f.color.size(); ++px) {
+    const u32 inst = f.ids[px * k_id_words];
+    if (inst < first || inst >= end) continue;
+    for (u32 c = 0; c < 3; ++c)
+      sum[c] += sward_steps::srgb_decode(f.color[px * 4 + c]);
+    ++pixels;
+  }
+  if (pixels == 0) return 0.0;
+  return sward_steps::lab_of_linear(sum[0] / pixels, sum[1] / pixels, sum[2] / pixels).l;
+}
+
+// The standard deviation of the strip's patches' mean L*, over the patches with enough pixels.
+f64 patch_spread(const CapturedFrame& f, const Strip& s, u32& patches) {
+  f64 sum = 0.0, square = 0.0;
+  patches = 0;
+  for (u32 i = s.first; i < s.end; ++i) {
+    u32 pixels = 0;
+    const f64 l = mean_l(f, i, i + 1, pixels);
+    if (pixels < 100) continue;
+    sum += l;
+    square += l * l;
+    ++patches;
+  }
+  if (patches < 2) return 0.0;
+  const f64 mean = sum / patches;
+  return std::sqrt(std::max(square / patches - mean * mean, 0.0));
+}
+
+}  // namespace
+
+TEST_CASE("sward steps: the card's law closes the step and takes the patch's turn out of it") {
+  const test::TempDir tmp("renderer_sward_card_law");
+  REQUIRE(tmp.ok());
+  const std::string ground = slashes(tmp.file("ground.gltf"));
+  const std::string patch = slashes(tmp.file("patch.flora.json"));
+  REQUIRE(write_ground(ground));
+  REQUIRE(write_text(patch, k_patch));
+  const u32 height = frame_height();
+  const u32 width = height * 16 / 9;
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const Config configs[] = {
+      {"traced walker flat noon", true, 1.7f, 0.0f, 90.0f, 60.0f},
+      {"traced walker flat low-with", true, 1.7f, 0.0f, 90.0f, 10.0f},
+      {"traced walker flat low-against", true, 1.7f, 0.0f, 270.0f, 10.0f},
+      {"maps walker flat noon", false, 1.7f, 0.0f, 90.0f, 60.0f},
+      {"maps walker flat low-with", false, 1.7f, 0.0f, 90.0f, 10.0f},
+      {"maps walker flat low-against", false, 1.7f, 0.0f, 270.0f, 10.0f},
+  };
+  u32 measured = 0;
+  for (const Config& cfg : configs) {
+    CAPTURE(cfg.name);
+    CapturedFrame near_form[2], cards[2];
+    Strip turned, square, diagonal;
+    bool drawn = true;
+    for (u32 law = 0; law < 2 && drawn; ++law) {
+      // Read at the load (the records) and when the renderer is made (the constant).
+      const ScopedTunable held("renderer.sward.card_law", law == 0 ? "false" : "true");
+      SceneDesc desc;
+      desc.meshes.push_back(ground);
+      desc.meshes.push_back(patch);
+      desc.ddc = tmp.file("ddc");
+      desc.cache = true;
+      desc.instances.push_back(SceneInstance{});  // the ground, mesh 0
+      add_strip(desc.instances, turned, 25.0, 0.0, 4, 4, Quat{});
+      add_strip(desc.instances, square, 25.0, -0.24, 4, 4, Quat{});
+      add_strip(desc.instances, diagonal, 25.0, 0.24, 4, 4, Quat{});
+      for (u32 i = square.first; i < square.end; ++i)
+        desc.instances[i].transform.rotation = Quat{};
+      for (u32 i = diagonal.first; i < diagonal.end; ++i) {
+        desc.instances[i].transform.rotation =
+            quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, static_cast<f32>(0.25 * k_pi_d));
+      }
+      SceneData data;
+      std::string error;
+      REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+      REQUIRE(data.sources.size() == 2);
+      CHECK(data.sources[1].sward_vertices.empty() == (law == 0));
+      RenderSettings settings;
+      settings.raster = cfg.traced ? RasterMode::RayTrace : RasterMode::Hardware;
+      settings.shadows = cfg.traced ? ShadowMode::RayTraced : ShadowMode::Cascaded;
+      settings.lights = false;
+      settings.lod_fade = 0.0f;
+      settings.sun_azimuth_deg = cfg.sun_az_deg;
+      settings.sun_elevation_deg = cfg.sun_el_deg;
+      ResolvedSettings resolved;
+      resolve_settings(settings, gpu.device.features(), &data, resolved);
+      if (check_availability(resolved, gpu.device.features()) != RenderAvailability::Ok) {
+        MESSAGE(std::string(cfg.name) << ": not on this device");
+        drawn = false;
+        continue;
+      }
+      if (!resolved.flora_motion) {
+        MESSAGE(std::string(cfg.name) << ": the field is not posed here");
+        drawn = false;
+        continue;
+      }
+      GpuScene scene;
+      REQUIRE_MESSAGE(scene.create(gpu.device, data, resolved, &error), error);
+      SceneRenderer renderer;
+      SceneRenderer::Desc rd;
+      rd.width = width;
+      rd.height = height;
+      REQUIRE_MESSAGE(renderer.create(gpu.device, scene, resolved, rd, &error), error);
+      FrameDesc frame;
+      frame.camera.position = absolute(WorldPos::origin(), Vec3{0.0f, cfg.eye_m, 0.0f});
+      frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 0.0f, -30.0f});
+      CaptureChannels channels;
+      channels.color = true;
+      channels.ids = true;
+      auto shot = [&](f32 lod_px, CapturedFrame& out) {
+        frame.lod_px = lod_px;
+        REQUIRE_MESSAGE(renderer.capture(frame, channels, out, &error), error);
+        REQUIRE_MESSAGE(renderer.capture(frame, channels, out, &error), error);
+      };
+      shot(0.5f, near_form[law]);
+      shot(1000.0f, cards[law]);
+      renderer.destroy();
+      scene.destroy();
+    }
+    if (!drawn) continue;
+    // The near form is no card: the law moves no byte of its frame.
+    REQUIRE(near_form[0].color.size() == near_form[1].color.size());
+    // Two pipelines, one with the constant and one without: a few bytes one apart would be the
+    // driver's arithmetic, many or large ones a card found where there is none.
+    u32 moved = 0, most = 0;
+    for (u32 b = 0; b < near_form[0].color.size(); ++b) {
+      const u32 was = near_form[0].color[b], is = near_form[1].color[b];
+      const u32 apart = was > is ? was - is : is - was;
+      moved += apart != 0u ? 1u : 0u;
+      most = std::max(most, apart);
+    }
+    CHECK_MESSAGE(moved == 0u, moved << " bytes of " << near_form[0].color.size()
+                                     << " moved, the largest by " << most);
+    f64 step_l[2], turn_l[2], spread[2];  // signed: cards - near form, square - diagonal
+    for (u32 law = 0; law < 2; ++law) {
+      const sward_steps::Step s = sward_steps::measure_step(
+          near_form[law], cards[law], width, height, turned.first, turned.end, 10.0);
+      REQUIRE(s.pixels_a > 0);
+      REQUIRE(s.pixels_b > 0);
+      u32 square_px = 0, diagonal_px = 0, patches = 0;
+      const f64 square_l = mean_l(cards[law], square.first, square.end, square_px);
+      const f64 diagonal_l = mean_l(cards[law], diagonal.first, diagonal.end, diagonal_px);
+      REQUIRE(square_px > 0);
+      REQUIRE(diagonal_px > 0);
+      step_l[law] = s.l_covered_b - s.l_covered_a;
+      turn_l[law] = square_l - diagonal_l;
+      spread[law] = patch_spread(cards[law], turned, patches);
+      CHECK(patches > 1);
+      MESSAGE("CARD LAW | " << std::string(cfg.name) << " | "
+                            << std::string(law == 0 ? "off" : "on") << " | H2 L* " << s.l_covered_a
+                            << " -> " << s.l_covered_b << ", dE " << s.de_covered
+                            << " | square " << square_l << " diagonal " << diagonal_l
+                            << " | the turned strip's patches spread " << spread[law] << " L* over "
+                            << patches);
+    }
+    MESSAGE("CARD STEP | " << std::string(cfg.name) << " | cards - near form L* off " << step_l[0]
+                           << " on " << step_l[1] << " | square - diagonal L* off " << turn_l[0]
+                           << " on " << turn_l[1] << " | spread L*, on - off "
+                           << spread[1] - spread[0]);
+    if (cfg.sun_el_deg > 30.0f) {
+      CHECK(std::abs(turn_l[1]) < std::abs(turn_l[0]));
+      CHECK(spread[1] < spread[0]);
+    }
+    ++measured;
+  }
+  MESSAGE(measured << " configurations measured at " << width << " x " << height);
   CHECK(measured > 0);
 }
 

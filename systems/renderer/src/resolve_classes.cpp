@@ -256,7 +256,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
                                            c);
           // W370: on every class of a scene with water, the sky's and the ground's included.
           water_underwater_specialize(folded.specialization, water);
-          sward_shade_specialize(folded.specialization);  // G245: on every class
+          sward_shade_specialize(folded.specialization);     // G245: on every class
+          sward_card_law_specialize(folded.specialization);  // G305: the same
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

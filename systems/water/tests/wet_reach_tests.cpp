@@ -444,10 +444,16 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true"));
   const ResolvePipelineChoice shaded =
       resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
+  // G305's (off) is every module's too, and its own beside G245's: thirteen with both.
+  REQUIRE(tunables::apply_overrides("renderer.sward.card_law=true"));
+  const ResolvePipelineChoice carded =
+      resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
+  REQUIRE(tunables::apply_overrides("renderer.sward.card_law=false"));
   REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=false"));
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=baked"));
   REQUIRE(tunables::apply_overrides("renderer.water.underwater=false"));
   CHECK(most.specialization.count == 12u);
   CHECK(shaded.specialization.count == most.specialization.count + 1u);
-  CHECK(shaded.specialization.count <= gfx::k_max_specialization);
+  CHECK(carded.specialization.count == shaded.specialization.count + 1u);
+  CHECK(carded.specialization.count <= gfx::k_max_specialization);
 }

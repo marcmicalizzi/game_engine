@@ -313,30 +313,35 @@ TEST_CASE("sway forms: a mesh's vertex shade travels through the load and into i
     for (const SourceMesh& s : off.sources)
       CHECK(s.sward_vertices.empty());
   }
-  const ScopedTunable on("renderer.sward.vertex_shade", "true");
-  SceneData scene;
-  REQUIRE_MESSAGE(load_plants(tmp, "fern.clusters", scene, error), error);
-  const u32 source = scene.streamed[0].meshes[0];
-  const MeshRingForms& forms = scene.ring_forms.meshes[source];
-  REQUIRE(forms.active);
-  const u32 meshes[3] = {source, forms.ring[2].mesh, forms.ring[3].mesh};
-  REQUIRE(meshes[1] != source);
-  REQUIRE(meshes[2] != meshes[1]);
-  for (const u32 m : meshes) {
-    CAPTURE(m);
-    const u32 first = scene.parts[m].first_vertex;
-    const u32 end = m + 1 < scene.parts.size() ? scene.parts[m + 1].first_vertex
-                                               : static_cast<u32>(scene.lod.mesh.vertices.size());
-    const Vector<geometry::ClusterFileSwardVertex>& records = scene.sources[m].sward_vertices;
-    REQUIRE(records.size() == end - first);
-    u32 wrong = 0;
-    for (u32 v = 0; v < records.size(); ++v) {
-      const geometry::ClusterFileSwardVertex want = shade_at(scene.lod.mesh.vertices[first + v]);
-      wrong += records[v].ao != want.ao || records[v].hue != want.hue || records[v].age != want.age
-                   ? 1u
-                   : 0u;
+  // Either switch alone: the shade itself, and G305's card law, which tells a card by its records.
+  for (const char* name : {"renderer.sward.vertex_shade", "renderer.sward.card_law"}) {
+    CAPTURE(std::string(name));
+    const ScopedTunable on(name, "true");
+    SceneData scene;
+    REQUIRE_MESSAGE(load_plants(tmp, "fern.clusters", scene, error), error);
+    const u32 source = scene.streamed[0].meshes[0];
+    const MeshRingForms& forms = scene.ring_forms.meshes[source];
+    REQUIRE(forms.active);
+    const u32 meshes[3] = {source, forms.ring[2].mesh, forms.ring[3].mesh};
+    REQUIRE(meshes[1] != source);
+    REQUIRE(meshes[2] != meshes[1]);
+    for (const u32 m : meshes) {
+      CAPTURE(m);
+      const u32 first = scene.parts[m].first_vertex;
+      const u32 end = m + 1 < scene.parts.size()
+                          ? scene.parts[m + 1].first_vertex
+                          : static_cast<u32>(scene.lod.mesh.vertices.size());
+      const Vector<geometry::ClusterFileSwardVertex>& records = scene.sources[m].sward_vertices;
+      REQUIRE(records.size() == end - first);
+      u32 wrong = 0;
+      for (u32 v = 0; v < records.size(); ++v) {
+        const geometry::ClusterFileSwardVertex want = shade_at(scene.lod.mesh.vertices[first + v]);
+        const bool same = records[v].ao == want.ao && records[v].hue == want.hue &&
+                          records[v].age == want.age;
+        wrong += same ? 0u : 1u;
+      }
+      CHECK(wrong == 0u);
     }
-    CHECK(wrong == 0u);
   }
 }
 

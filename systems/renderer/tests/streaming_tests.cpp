@@ -287,10 +287,17 @@ bool write_heightfield_container(const std::string& path, u32 page_bytes, std::s
   return geometry::write_cluster_file(path, file, &error);
 }
 
-// `renderer.sward.vertex_shade` on for a scope, then the default again.
+// `renderer.sward.card_law` (G305) on for a scope, and with `shade` the other switch that has the
+// load keep the same records (`renderer.sward.vertex_shade`), then the defaults again.
 struct ScopedVertexShade {
-  ScopedVertexShade() { REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true")); }
-  ~ScopedVertexShade() { (void)tunables::apply_overrides("renderer.sward.vertex_shade=false"); }
+  explicit ScopedVertexShade(bool shade) {
+    if (shade) REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true"));
+    REQUIRE(tunables::apply_overrides("renderer.sward.card_law=true"));
+  }
+  ~ScopedVertexShade() {
+    (void)tunables::apply_overrides("renderer.sward.vertex_shade=false");
+    (void)tunables::apply_overrides("renderer.sward.card_law=false");
+  }
   ScopedVertexShade(const ScopedVertexShade&) = delete;
   ScopedVertexShade& operator=(const ScopedVertexShade&) = delete;
 };
@@ -596,38 +603,52 @@ TEST_CASE("streaming: a scene streamed in pages draws no sward vertex's shade") 
     desc.stream = stream;
     RenderSettings settings = streamed_settings(0, 0);
     settings.stream = stream;
-    CapturedFrame shots[2];
-    for (const bool shaded : {false, true}) {
-      CAPTURE(shaded);
+    // Neither switch; the card law's alone (G305), which has the load keep the same records; both.
+    CapturedFrame shots[3];
+    for (u32 look = 0; look < 3; ++look) {
+      CAPTURE(look);
       std::optional<ScopedVertexShade> scope;
-      if (shaded) scope.emplace();
+      if (look != 0) scope.emplace(look == 2);
       Harness h;
       if (!h.build(desc, settings)) {
         MESSAGE(h.skip);
         return;
       }
       REQUIRE(h.scene.streamed() == stream);
-      // The load keeps the records by the switch alone; the scene decides what it uploads.
+      // The load keeps the records by either switch; the scene decides what it uploads.
       const bool kept = !h.data.sources[0].sward_vertices.empty();
-      CHECK(kept == shaded);
+      CHECK(kept == (look != 0));
       const bool uploaded = h.scene.sward_shade() != 0;
-      CHECK(uploaded == (shaded && !stream));
+      CHECK(uploaded == (look != 0 && !stream));
       if (stream) converge(h.renderer, h.data, 6.0f, 128);
       REQUIRE_MESSAGE(h.renderer.capture(frame_at(h.data, 6.0f, 8), {.color = true, .ids = true},
-                                         shots[shaded ? 1 : 0], &error),
+                                         shots[look], &error),
                       error);
     }
-    REQUIRE(shots[0].color.size() == shots[1].color.size());
-    REQUIRE(shots[0].ids.size() == shots[1].ids.size());
-    CHECK(std::memcmp(shots[0].ids.data(), shots[1].ids.data(),
-                      u64{shots[0].ids.size()} * sizeof(u32)) == 0);
-    u32 changed = 0;
-    for (u32 b = 0; b < shots[0].color.size(); ++b)
-      changed += shots[0].color[b] != shots[1].color[b] ? 1u : 0u;
-    if (stream) {
-      CHECK(changed == 0);
-    } else {
-      CHECK(changed > 300);  // bytes: a hundred pixels of the ground's thousand or more
+    for (u32 look = 1; look < 3; ++look) {
+      const std::string on = look == 1 ? "the card law alone" : "the shade and the card law";
+      CAPTURE(on);
+      REQUIRE(shots[0].color.size() == shots[look].color.size());
+      REQUIRE(shots[0].ids.size() == shots[look].ids.size());
+      CHECK(std::memcmp(shots[0].ids.data(), shots[look].ids.data(),
+                        u64{shots[0].ids.size()} * sizeof(u32)) == 0);
+      // Pipelines with the switches' constants against one with neither: a few bytes one apart
+      // would be the driver's arithmetic, many or large ones records read where there are none.
+      u32 changed = 0, most = 0;
+      for (u32 b = 0; b < shots[0].color.size(); ++b) {
+        const u32 was = shots[0].color[b], is = shots[look].color[b];
+        const u32 apart = was > is ? was - is : is - was;
+        changed += apart != 0u ? 1u : 0u;
+        most = std::max(most, apart);
+      }
+      MESSAGE((stream ? "streamed, " : "unstreamed, ")
+              << on << ": " << changed << " bytes of " << shots[0].color.size()
+              << " moved, the largest by " << most);
+      if (stream) {
+        CHECK(changed == 0);
+      } else if (look == 2) {
+        CHECK(changed > 300);  // bytes: a hundred pixels of the ground's thousand or more
+      }
     }
   }
 }
