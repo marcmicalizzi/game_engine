@@ -1,11 +1,11 @@
 // A detail map on a mesh material (roadmap R468; renderer.md, "A detail map"): the scene's word
 // read and refused, laid over a mesh's materials and built once however many wear it, the one
-// constant it gives a pipeline; and, on a device, the bytes a scene draws with the switch off, a colour that is
-// gone past the fade, the sun pass's answer for a tilted normal, the colour and the roughness each
-// laid alike by the resolve and the reference path tracer, and a plane whose fine bumps are the
-// detail's alone held to that path tracer from the distance they are drawn at to the one they are
-// all roughness at. Every image and mesh is written by the test. The arithmetic is domain/gfx's
-// (detail_map_tests.cpp).
+// constant it gives a pipeline; and, on a device, the bytes a scene draws with the switch off, a
+// colour that is gone past the fade, the sun pass's answer for a tilted normal, the colour and the
+// roughness each laid alike by the resolve and the reference path tracer, and a plane whose fine
+// bumps are the detail's alone held to that path tracer from the distance they are drawn at to the
+// one they are all roughness at. Every image and mesh is written by the test. The arithmetic is
+// domain/gfx's (detail_map_tests.cpp).
 #include "test_device.h"
 
 #include <core/math/math.h>
