@@ -154,7 +154,7 @@ Roadmap W374 (2026-12-20; the forest's need 208). **This mends the drawing's err
 
 #### The lobe by a flume's runs
 
-Roadmap W365 (2026-12-22, written as text: not compiled, not run, not looked at). R273's lobe takes its rms slope from a judgement, 0.015 at the critical flow and in proportion under it. The one published set of runs that was read, twelve tranquil flows in a flume, makes it 5 to 14 times that, near **0.048 whatever the Froude number: derived from the surface's height and wavelength, never measured as a slope** ([the table and the derivation](../experiments/live-water-surface-grounding.md#how-steep-a-flowing-surface-is-a-flumes-runs)). `renderer.water.live_flume_slope` (off) gives the lobe that slope instead (`water_live_flume_rms`, `water.slang`; `water_reference.h`'s `live_flume_rms`).
+Roadmap W365 (2026-12-22; built 2026-12-23, not looked at). R273's lobe takes its rms slope from a judgement, 0.015 at the critical flow and in proportion under it. The one published set of runs that was read, twelve tranquil flows in a flume, makes it 5 to 14 times that, near **0.048 whatever the Froude number: derived from the surface's height and wavelength, never measured as a slope** ([the table and the derivation](../experiments/live-water-surface-grounding.md#how-steep-a-flowing-surface-is-a-flumes-runs)). `renderer.water.live_flume_slope` (off) gives the lobe that slope instead (`water_live_flume_rms`, `water.slang`; `water_reference.h`'s `live_flume_rms`).
 
 **The speed is the surface's**, U_s, and so is the Froude number F_s; the resolve has the vertical's mean U, by Manning's law from the state's depth and the level's slope as R273 does, and takes U_s as 7/6 of it (the baked channel's `k_channel_surface_factor`). Fr is the mean's.
 
@@ -175,7 +175,7 @@ So it is continuous in the speed and in the depth, and never falls as the flow q
 
 **What it costs.** Off, nothing: the branch hangs on a specialization constant (`gfx::k_spec_water_live_flume`, 365) that no pipeline is given. On, the pipelines of the resolve's water modules in a scene with a live body carry it, and the class fold's water classes there (`water_live_slope.h`); no load and no byte a cell; its time and registers are not measured. The switch is read when the pipelines are made.
 
-**What holds it**, all written and none run: in `water_live_ground_tests.cpp`, the law by hand and at each of the runs, and on a device two streams against the reference and the off side's bytes; in `scene_pipeline_list_tests.cpp`, which pipelines carry the constant. **Held by no case**: the class fold's own call, whose rule alone is asked. **What a default needs**: the owner's eye on a medium-flow stream (10 cm at about 0.47 m/s), which **no scene holds yet**, and on the hollow.
+**What holds it** (the device's cases not run yet, 2026-12-23): in `water_live_ground_tests.cpp`, the law by hand and at each of the runs, and on a device two streams against the reference and the off side's bytes; in `scene_pipeline_list_tests.cpp`, which pipelines carry the constant. **Held by no case**: the class fold's own call, whose rule alone is asked. **What a default needs**: the owner's eye on a medium-flow stream (10 cm at about 0.47 m/s), which **no scene holds yet**, and on the hollow.
 
 #### The flow's own surface
 
