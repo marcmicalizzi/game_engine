@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R431",
+  "reason": "the bounce sample pass with its terms out: the page section that says what each rung leaves, how it misleads, what the pair with no shell rays prices and what the figures decide, the diagnostic in the settings, one constant in two pages and one word in the report table",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 1,
+    "page:docs/subsystems/renderer.md": 1161,
+    "page:docs/subsystems/apps.md": 135,
+    "page:docs/subsystems/gfx.md": 390,
+    "page:docs/experiments/frame-waits-on-the-card.md": 7128
+  }
+}

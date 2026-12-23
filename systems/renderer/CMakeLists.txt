@@ -205,6 +205,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/motion_census_tests.cpp tests/mesh_room_tests.cpp tests/mesh_texture_tests.cpp
                     # R69: indirect light from the world-space cache.
                     tests/gi_cache_tests.cpp
+                    # R431: the sample pass's terms out reach its pipeline alone; no device.
+                    tests/gi_diagnose_tests.cpp
                     # R171 leg 4: the change between displayed frames, by luma band, on the CPU.
                     tests/temporal_change_tests.cpp
                     # T146: a crown's leaf measured from its cards' own masks, on the CPU.

@@ -84,6 +84,9 @@ struct RunReport {
   // R226: the ray path drew its drawn-only instances with the rasterizer
   // (`renderer.trace.raster_drawn_only`, as resolved): which side of a pair a flight was.
   bool trace_raster_drawn_only = false;
+  // R431: the terms out of the bounce's sample pass (`renderer.gi.diagnose`, as resolved); not 0, a
+  // wrong picture by design.
+  u32 gi_diagnose = 0;
   u32 width = 0;
   u32 height = 0;
   FrameTimes frames;

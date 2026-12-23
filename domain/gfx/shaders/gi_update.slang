@@ -55,6 +55,40 @@ static const uint k_gi_stat_followed = 14u;
 static const uint k_gi_stat_guided = 15u;
 uint gi_now(ResolveParams* params) { return params->gi_frame + g_push.gi_step; }
 
+// **The sample pass with its terms out** (R431; gfx::k_spec_gi_sample_diagnose, the bits
+// gfx::k_gi_diagnose_*; docs/experiments/frame-waits-on-the-card.md §19). A measurement and a wrong
+// picture by design. 0 unless a pipeline is given it, and then every test below is a constant the
+// driver folds. The tests stand in this file, round the calls, and in no file the resolve includes.
+[vk::constant_id(431)] const uint k_gi_sample_diagnose = 0u;
+static const uint k_gi_out_shading = 1u;
+static const uint k_gi_out_material = 2u;
+static const uint k_gi_out_sun = 4u;
+static const uint k_gi_out_read = 8u;
+static const uint k_gi_out_shell = 16u;
+bool gi_term_out(uint bit) { return (k_gi_sample_diagnose & bit) != 0u; }
+
+// What a ray brings back with its shading out, in parts of the harmonics its sample is a ratio to:
+// all of them where it escapes, a half where it hits, a quarter where it hits within
+// `k_gi_open_near_m`. Three values and not one, because a program whose result does not depend on
+// the ray need not trace it: the first two keep the traversal, and the hit's distance keeps it to
+// the nearest surface, where whether it hit at all could be answered by any.
+static const float k_gi_out_escaped = 1.0;
+static const float k_gi_out_hit = 0.5;
+static const float k_gi_out_near = 0.25;
+
+// The surface every hit has with its material out: a mid grey, rough and dull, with no light of
+// its own. Not a measured surface; its one job is to keep the lighting's arithmetic alive.
+MaterialSample gi_grey_sample() {
+  MaterialSample grey;
+  grey.albedo = float3(0.5);
+  grey.roughness = 0.8;
+  grey.metallic = 0.0;
+  grey.emissive = float3(0.0);
+  grey.detail_mask = 1.0;
+  grey.normal_filter = false;
+  return grey;
+}
+
 // The environment along `dir`: what an escaped ray carries.
 float3 gi_environment(ResolveParams* params, float3 dir) {
   if (params->sky_params != 0) {
@@ -94,8 +128,9 @@ float gi_surface_crown(ResolveParams* params, ResolveMaterial material, Instance
 // more than one bounce. A hit whose cells are empty takes the bounded fallback (stage 2, below).
 // The nearest surface is found with the shadow rays' masks decided as they decide them (a masked
 // candidate by its mask at level 0, the opaque proxy's solid clusters, a caster as solid), kept
-// nearest rather than first.
-float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
+// nearest rather than first. `base` is the harmonics' luminance the sample is a ratio to, read only
+// with the shading out (R431).
+float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   RayQuery<RAY_FLAG_NONE> query;
   RayDesc ray;
   ray.Origin = origin;
@@ -147,6 +182,10 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
       query.CommitNonOpaqueTriangleHit();
     }
   }
+  if (gi_term_out(k_gi_out_shading)) {  // R431: the ray alone
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return float3(base * k_gi_out_escaped);
+    return float3(base * (query.CommittedRayT() < k_gi_open_near_m ? k_gi_out_near : k_gi_out_hit));
+  }
   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return gi_environment(params, dir);
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
@@ -164,7 +203,12 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
       surface_at(geo, instance, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y), origin);
   const ResolveMaterial material = material_of(geo, instance, entry.y);
   MaterialSample sampled;
-  bool ground = false;
+  // R431: a grey surface in place of the ground's blend, the projection and the textures. The
+  // material's record is still read above: its flags choose foliage, the crown and the specular
+  // below, which are the lighting's.
+  const bool grey = gi_term_out(k_gi_out_material);
+  if (grey) sampled = gi_grey_sample();
+  bool ground = grey;
 #ifdef MATERIAL_TERRAIN
   // **A hit on the ground takes the ground's own material** (stage 5; R129's
   // `terrain_hit_material`, terrain_material.slang: the masks' weights at the hit blending the
@@ -176,7 +220,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   // the masks are read at a coarse mip and the bounce's colour is the patch's, not a texel's.
   // Only the terrain module (gi_update_terrain.slang) has the branch; the plain one is the bytes
   // it was.
-  if ((material.flags & k_material_terrain_layers) != 0) {
+  if (!grey && (material.flags & k_material_terrain_layers) != 0) {
     const float cell =
         k_gi_cell_min_m *
         float(1u << gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale));
@@ -220,7 +264,8 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   if (optics ? brdf_foliage_lights(surface, sun_dir, transmit, spread) : dot(n, sun_dir) > 0.0) {
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const float3 side = optics ? ray_side(hit.geometric, sun_dir) : hit.geometric;
-    if (!shadow_ray_blocked(params, k_shadow_sun, hit.position + side * bias, sun_dir, 1e30)) {
+    if (gi_term_out(k_gi_out_sun) ||  // R431: the hit lit as if nothing stood before the sun
+        !shadow_ray_blocked(params, k_shadow_sun, hit.position + side * bias, sun_dir, 1e30)) {
       float3 sun = float3(params->sun.w);
       if (params->sky_params != 0) {
         SkyParams* sky = (SkyParams*)params->sky_params;
@@ -260,7 +305,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   //
   // **Stage 7: a hit on foliage reads the crown's cells and its own prior**, as a foliage pixel
   // does (`scene_ambient`): the harmonics there are the harmonics under the tree's own shade.
-  float3 ratio;
+  float3 ratio = float3(0.0);
   float3 harmonics = gi_harmonics(params, n);
   const bool fallback = (params->gi_flags & k_gi_hit_fallback) != 0u;
   const float crown = gi_surface_crown(params, material, instance, hit.position, n);
@@ -269,11 +314,14 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   float3 ambient = fallback ? harmonics * gi_openness(query.CommittedRayT()) : float3(0.0);
   const uint hit_level =
       gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale);
-  const float taken =
-      gi_read(params->gi_cells, params->gi_count, params->gi_flags, params->eye, hit.position,
-              foliage ? min(hit_level + k_gi_crown_read, k_gi_levels - 1u) : hit_level,
-              foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u), hit.normal, ratio,
-              foliage);
+  float taken = 0.0;
+  if (!gi_term_out(k_gi_out_read)) {  // R431: without it, the fallback's light alone
+    taken =
+        gi_read(params->gi_cells, params->gi_count, params->gi_flags, params->eye, hit.position,
+                foliage ? min(hit_level + k_gi_crown_read, k_gi_levels - 1u) : hit_level,
+                foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u), hit.normal, ratio,
+                foliage);
+  }
   if (taken > 0.0) {
     ambient = lerp(ambient, ratio * gi_luminance(harmonics), gi_confidence_weight(taken));
   }
@@ -465,7 +513,7 @@ uint gi_trace_and_add(ResolveParams* params, uint2 p, Surface s, InstanceDesc in
   if (!lit) {
     // Nothing to trace.
   } else if ((params->gi_flags & k_gi_bounce) != 0u) {
-    radiance = gi_bounce(params, origin, dir);
+    radiance = gi_bounce(params, origin, dir, base);
   } else if (!shadow_ray_blocked(params, k_shadow_sun, origin, dir, 1e30)) {
     radiance = gi_environment(params, dir);
   }
@@ -728,7 +776,9 @@ void gi_sample_main(uint3 id : SV_DispatchThreadID) {
       bool near = false;
       bool kept = false;
       uint rays = 0u;
-      if (t - shell_base < params->gi_shell_rays) {
+      // R431: with the term out these threads run empty and the dispatch, the windows' threads and
+      // the young half's budget are what they were; the program loses one call of the bounce.
+      if (!gi_term_out(k_gi_out_shell) && t - shell_base < params->gi_shell_rays) {
         rays = gi_shell_sample(params, t - shell_base, hit, near, kept);
       }
       const uint traced = WaveActiveSum(rays);
