@@ -5690,7 +5690,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     motion_->prepare(mf, views_, scene, places_);
   }
   write_glossy_frames(resolves_[slot], resolve_block_bytes(views, resolved_.lamp_maps), views_,
-                      resolved_, motion_, scene, frame.frame_index);  // R456
+                      resolved_, motion_, frame_passes_on ? accumulation_ : nullptr, scene,
+                      frame.frame_index);  // R456
   count_block_writes(transfer, views, ray_path, csm, cascades_.count + lamp_maps_.count, sky_on,
                      ground_detail_address != 0);
 
@@ -8290,7 +8291,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             for (const gfx::RgBuffer r : scene.water_live_reads(&graph))
               b.read(r, gfx::Access::FragmentRead);
           read_scene(b, gfx::Access::FragmentRead, true);
-          rg_before = read_glossy_frames(graph, b, rg_motion, views_, resolved_, motion_, scene);
+          rg_before = read_glossy_frames(graph, b, rg_motion, views_, resolved_, motion_,
+                                         frame_passes_on ? accumulation_ : nullptr, scene);
           if (fading) b.read(rg_fade, gfx::Access::FragmentRead);  // the shadow rays
           // A masked candidate's pair (R186 A1), and the capped pixels' count behind the list
           // (R213), which the cap's atomics read and write.

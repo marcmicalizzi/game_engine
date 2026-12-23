@@ -190,6 +190,9 @@ class AccumulationPass {
   // the frame before it: no after a reset, a resize, or a frame this pass did not draw (a debug
   // view), which `record` then starts again from (R455, sun_disc.cpp).
   bool followed() const noexcept;
+  // The same count for the frame being recorded, asked after `MotionPass::prepare` and before this
+  // pass's own `record`: what the resolve weighs a changing sample by (R456, glossy_frames.h).
+  u32 coming() const noexcept;
   // **What the frame that last used `slot` took from its history** (R194 leg 2; the frame record's
   // `history_*`): the pixels that had one to read, took one, took one with their own vectors
   // trusted, and were of an instance new to its slot, as the pass counted them; the fresh runs the

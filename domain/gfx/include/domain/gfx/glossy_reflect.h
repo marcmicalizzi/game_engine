@@ -74,7 +74,7 @@ struct GlossyHistory {
   // (`renderer.reconstruction.light_follow`, `light_moments`), which a sampled pixel's does.
   bool witnessed = false;
   u32 phases = 1;     // of the accumulation's cycle
-  u64 frames = 0;     // since the last reset, this one counted
+  u64 frames = 0;     // in the accumulation's picture, this one counted
   f32 weight = 1.0f;  // a new frame's share once the history is long
 };
 

@@ -199,10 +199,12 @@ a pixel goes from no history to one.
 
 `gfx::glossy_frame_flags` decides for the frame and `glossy_tracked` for the pixel. A sample needs all
 of: the engine's own accumulation, its share at a quarter or less, four phases or more, a view drawn
-pixel for pixel, motion written before the resolve; as many frames since the last reset as make a new
-frame's share the settled one (ten at the default); and, for the pixel, that last frame drew the same
-instance within a pixel of where the motion says this surface was. Else the middle. The plain-mean
-mode is drawn sampled from its first frame, since nobody sees a cycle before its end.
+pixel for pixel, motion written before the resolve; as many frames in the accumulation's picture as
+make a new frame's share the settled one (ten at the default), a count that starts again after a
+reset and after a debug view, which the accumulation does not draw; and, for the pixel, that
+last frame drew the same instance within a pixel of where the motion says this surface was. Else the
+middle. The plain-mean mode is drawn sampled from its first frame, since nobody sees a cycle before
+its end.
 
 **The accumulation's light witnesses turn it off.** Both (`renderer.reconstruction.light_follow` and
 `light_moments`, off by default) take a pixel whose light changed over a still surface for one whose

@@ -18,6 +18,7 @@ struct RgBuffer;
 
 namespace engine::renderer {
 
+class AccumulationPass;
 class GpuScene;
 class MotionPass;
 class ViewSet;
@@ -28,9 +29,12 @@ struct ResolvedSettings;
 u64 glossy_room(u32 views) noexcept;
 
 // What the frame just prepared (`MotionPass::prepare`) knows of its history. `motion` is null where
-// the settings ask for no inputs.
+// the settings ask for no inputs, and `accumulation` where it will not draw this frame (off, or a
+// debug view). The history's length is the accumulation's own, which starts again after a debug
+// view though the motion pass's phase runs on through it.
 gfx::GlossyHistory glossy_history(const ResolvedSettings& resolved, const ViewSet& views,
-                                  const MotionPass* motion, const GpuScene& scene) noexcept;
+                                  const MotionPass* motion, const AccumulationPass* accumulation,
+                                  const GpuScene& scene) noexcept;
 
 // Writes the frame's blocks behind the first `used` bytes of the slot's resolve buffer, and each
 // view's word to its block. After the views' resolve blocks and after `MotionPass::prepare`.
@@ -38,7 +42,8 @@ gfx::GlossyHistory glossy_history(const ResolvedSettings& resolved, const ViewSe
 // reflect: the word is then 0 and the shader draws the mirror's ray and the ambient past it.
 void write_glossy_frames(const gfx::BufferResource& resolves, u64 used, const ViewSet& views,
                          const ResolvedSettings& resolved, const MotionPass* motion,
-                         const GpuScene& scene, u64 frame_index) noexcept;
+                         const AccumulationPass* accumulation, const GpuScene& scene,
+                         u64 frame_index) noexcept;
 
 // What the resolve pass reads for them: this frame's motion and last frame's visibility, only on a
 // frame whose blocks say `gfx::k_glossy_tracked`. Returns the handle it imported last frame's
@@ -48,6 +53,6 @@ void write_glossy_frames(const gfx::BufferResource& resolves, u64 used, const Vi
 gfx::RgBuffer read_glossy_frames(gfx::RenderGraph& graph, gfx::PassBuilder& pass,
                                  gfx::RgBuffer motion_words, const ViewSet& views,
                                  const ResolvedSettings& resolved, const MotionPass* motion,
-                                 const GpuScene& scene);
+                                 const AccumulationPass* accumulation, const GpuScene& scene);
 
 }  // namespace engine::renderer

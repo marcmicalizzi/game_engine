@@ -540,9 +540,12 @@ TEST_CASE("glossy reflect: a frame with no history draws the middle and a held v
   for (const Tier& tier : tiers()) {
     CAPTURE(tier.name);
     // The first frame after a reset, in the switch's own mode and with the middle forced: the same
-    // bytes. Then thirty-two frames of a held view, which are not, since the samples came in.
+    // bytes. Then thirty-two frames of a held view, which are not, since the samples came in. Then
+    // a debug view, which the accumulation does not draw, and the shaded frame after it, whose
+    // history starts again: the same bytes once more.
     CapturedFrame first[2];
     CapturedFrame held[2];
+    CapturedFrame after[2];
     bool here = true;
     for (const char* mode : {"1", "3"}) {
       const u32 at = mode[0] == '1' ? 0u : 1u;
@@ -569,6 +572,12 @@ TEST_CASE("glossy reflect: a frame with no history draws the middle and a held v
       }
       frame.frame_index = 33;
       REQUIRE_MESSAGE(view.renderer.capture(frame, channels, held[at], &view.error), view.error);
+      frame.frame_index = 34;
+      frame.view_mode = static_cast<u32>(gfx::ResolveMode::Shadow);
+      REQUIRE_MESSAGE(view.renderer.render_offscreen(frame, &view.error), view.error);
+      frame.frame_index = 35;
+      frame.view_mode = ~u32{0};
+      REQUIRE_MESSAGE(view.renderer.capture(frame, channels, after[at], &view.error), view.error);
     }
     if (!here) {
       MESSAGE(tier.name << ": no traced reflection on this device");
@@ -576,5 +585,6 @@ TEST_CASE("glossy reflect: a frame with no history draws the middle and a held v
     }
     CHECK(first[0].color == first[1].color);
     CHECK_FALSE(held[0].color == held[1].color);
+    CHECK(after[0].color == after[1].color);
   }
 }

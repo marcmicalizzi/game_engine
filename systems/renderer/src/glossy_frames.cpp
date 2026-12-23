@@ -5,6 +5,7 @@
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/view_set.h>
 
+#include <accumulation_pass.h>
 #include <cstddef>
 #include <cstring>
 #include <glossy_frames.h>
@@ -35,10 +36,11 @@ u64 glossy_room(u32 views) noexcept {
 }
 
 gfx::GlossyHistory glossy_history(const ResolvedSettings& resolved, const ViewSet& views,
-                                  const MotionPass* motion, const GpuScene& scene) noexcept {
+                                  const MotionPass* motion, const AccumulationPass* accumulation,
+                                  const GpuScene& scene) noexcept {
   gfx::GlossyHistory history;
-  if (motion == nullptr) return history;
-  history.accumulates = resolved.accumulation != Accumulation::Off;
+  if (motion == nullptr || accumulation == nullptr) return history;
+  history.accumulates = true;
   history.mean = resolved.accumulation == Accumulation::Mean;
   history.resampled = views.resample();
   history.vectors = resolved.motion_place != MotionPlace::AfterResolve;
@@ -46,20 +48,21 @@ gfx::GlossyHistory glossy_history(const ResolvedSettings& resolved, const ViewSe
       resolved.accumulation_light_follow != 0u || resolved.accumulation_light_moments > 0.0f;
   history.phases = motion->phases();
   history.names = scene.pair_table.address != 0 && !motion->tables_changed();
-  history.frames = motion->had_history() ? motion->frames_since_reset() : 1;
+  history.frames = accumulation->coming();
   history.weight = resolved.accumulation_weight;
   return history;
 }
 
 void write_glossy_frames(const gfx::BufferResource& resolves, u64 used, const ViewSet& views,
                          const ResolvedSettings& resolved, const MotionPass* motion,
-                         const GpuScene& scene, u64 frame_index) noexcept {
+                         const AccumulationPass* accumulation, const GpuScene& scene,
+                         u64 frame_index) noexcept {
   if (!draws_glossy(resolved, scene)) return;
   const u32 count = views.size();
   const u64 offset = aligned(used);
   // The switch turned on after the load, which made no room for the blocks.
   if (resolves.size < offset + u64{count} * sizeof(gfx::GlossyFrame)) return;
-  const gfx::GlossyHistory history = glossy_history(resolved, views, motion, scene);
+  const gfx::GlossyHistory history = glossy_history(resolved, views, motion, accumulation, scene);
   const u32 flags = gfx::glossy_frame_flags(surface_glossy_mode(), history);
   auto* bytes = static_cast<u8*>(resolves.mapped);
   for (u32 v = 0; v < count; ++v) {
@@ -88,9 +91,9 @@ void write_glossy_frames(const gfx::BufferResource& resolves, u64 used, const Vi
 gfx::RgBuffer read_glossy_frames(gfx::RenderGraph& graph, gfx::PassBuilder& pass,
                                  gfx::RgBuffer motion_words, const ViewSet& views,
                                  const ResolvedSettings& resolved, const MotionPass* motion,
-                                 const GpuScene& scene) {
+                                 const AccumulationPass* accumulation, const GpuScene& scene) {
   if (!draws_glossy(resolved, scene) || !motion_words.valid()) return {};
-  const gfx::GlossyHistory history = glossy_history(resolved, views, motion, scene);
+  const gfx::GlossyHistory history = glossy_history(resolved, views, motion, accumulation, scene);
   const u32 flags = gfx::glossy_frame_flags(surface_glossy_mode(), history);
   if ((flags & gfx::k_glossy_tracked) == 0) return {};
   pass.read(motion_words, gfx::Access::FragmentRead);

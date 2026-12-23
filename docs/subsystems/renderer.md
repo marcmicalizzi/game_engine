@@ -2874,8 +2874,9 @@ nothing steps at 0.40, and at 0.10 by at most 1/256 of the ambient
 
 `gfx::glossy_frame_flags` picks for the frame: a sample needs the engine's own accumulation at a share
 of a quarter or less and four phases or more, neither of its light witnesses, a view drawn pixel for
-pixel, motion written before the resolve, and as many frames since the reset as bring a frame's share
-down to the settled one; the plain-mean mode is sampled throughout. `glossy_tracked` then asks each
+pixel, motion written before the resolve, and as many frames in the accumulation's own picture
+(`AccumulationPass::coming`: a reset and a debug view start it again) as bring a frame's share down to
+the settled one; the plain-mean mode is sampled throughout. `glossy_tracked` then asks each
 pixel whether last frame drew the same instance within a pixel of where its motion says it was. It is
 coarser than the accumulation's own test, so a pixel the accumulation restarts for another reason
 shows one frame's sample.
@@ -2906,7 +2907,8 @@ shows it matte. Without ray queries nothing changes.
 sample's worth and moments against the lobe, its mean against the BSDF's integral, the sequence, the
 form's rule) and the first two cases of `systems/renderer/tests/glossy_reflect_tests.cpp` (off marks
 and compiles nothing). On a card, the rest of that file: the glass street's honed panel, a row of
-spheres by roughness against the reference path tracer, and the first frame against a held view.
+spheres by roughness against the reference path tracer, and the first frame and the one after a debug
+view against a held view.
 
 ## Glass seen through
 
