@@ -19,14 +19,14 @@ nothing would have stopped the next one, so a lint rule now does.
 | `systems/renderer/tests`, `systems/water/tests` | `device.create(renderer_test::device_options(), &error)` (`<test_device.h>`) |
 | `systems/water_live/tests` | its own `water_live_test_device.h` |
 | anywhere else whose target links gfx | `test::open_device(device, error)` (`<test_gpu_device.h>`, in `tests/support`) |
-| a case that compares this card with the lower tier in one run | `options.overrides = gfx::test_profile_overrides("titanxp")` for the second device |
+| a case that compares this card with the lower tier in one run | `options.overrides = gfx::test_profile_overrides("titanxp")` for the second device, or those rows added to the profile's |
 
 Each fails the case, rather than skipping it, when a profile was asked for and yielded no device.
 `test::open_device` also holds the device it opened to lack every row the profile removes.
 
 A program a test *starts* reads the same variable through `gfx::test_device_overrides()`, which
 answers only under a live test run; a host that does not call it opens the card as it is, and no rule
-sees that.
+sees that. `engine-editor` does not yet (roadmap T439).
 
 ## The rule
 
@@ -52,20 +52,21 @@ A reason names what the lower tier lacks, or that the case is about the device i
 Moving these would have made them skip or test something else. Everything in the water's three files
 draws with `ShadowMode::RayTraced` and already skips on a card with no ray queries.
 
-| File | Opens | Why |
-|---|---|---|
-| `domain/gfx/tests/device_tests.cpp` | 1 | compares the device with its adapter's own report |
-| `domain/gfx/tests/requirements_tests.cpp` | 5 | builds machine profiles of its own |
-| `systems/water/tests/refract_scene_tests.cpp` | 14 | the refraction ray, and the eye under the water, by the traced module |
-| `systems/water/tests/reflect_scene_tests.cpp` | 6 | the traced reflection and the traced bounce; its foliage case takes the profile |
-| `systems/water/tests/channel_light_scene_tests.cpp` | 2 | the traced cache's share of the ambient under a roof |
+| File | Why |
+|---|---|
+| `domain/gfx/tests/device_tests.cpp` | compares the device with its adapter's own report |
+| `domain/gfx/tests/requirements_tests.cpp` | builds machine profiles of its own |
+| `systems/water/tests/refract_scene_tests.cpp` | the refraction ray, and the eye under the water, by the traced module |
+| `systems/water/tests/reflect_scene_tests.cpp` | the traced reflection and the traced bounce; its foliage case takes the profile |
+| `systems/water/tests/channel_light_scene_tests.cpp` | the traced cache's share of the ambient under a roof |
 
 ## The files the rule lists as pending
 
 Reported on every run, exit 0; an entry whose file no longer has a hit is refused, so the list only
-shrinks. The four opens in them draw pictures that have never been drawn by the untraced tier, so
-reading could not say that moving them is safe. Each needs one run under `titanxp`, and then either
-the move or a row for the fault it shows.
+shrinks. An entry covers its whole file, so a new open in one of these is reported and not refused.
+The opens in them draw pictures that have never been drawn by the untraced tier, so reading could not
+say that moving them is safe. Each needs one run under `titanxp`, and then either the move or a row
+for the fault it shows.
 
 | File | What waits |
 |---|---|
@@ -76,7 +77,8 @@ the move or a row for the fault it shows.
 
 The merge's weaker-card leg runs the renderer, the water, `water_live`, `scene_collision` and
 `engine-cli` under `titanxp` (`tools/lib/Gate.psm1`). It does not run gfx, `doc_scene`, `scatter`,
-`volumetrics` or the editor, so a change to one of those is run under the profile by its author:
+`volumetrics` or the editor (roadmap T441), so a change to one of those is run under the profile by
+its author:
 
 ```powershell
 $env:ENGINE_GFX_TEST_DEVICE = 'titanxp'
