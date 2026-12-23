@@ -13,10 +13,12 @@
 
   And the GPU chains (roadmap T394): the script CTest includes when it starts gives each test
   labelled `gpu` its chain's lock in a run with a driver and in the -SkipInvariantGpu pass, and gives
-  none in a -NoDriver run, every other lock the same in all. Read from CTest's own listing (`ctest
-  --show-only=json-v1`), which is what a run will do: over a tree written here, and over the configured tree -Tree names (CTest
-  passes its own; without it those cases are skipped, and say so). Nothing here runs a test, builds,
-  or touches a GPU or the lock.
+  none in a -NoDriver run, every other lock the same in all. Over a tree written here that is read
+  from CTest's own listing (`ctest --show-only=json-v1`), which is what a run will do. The
+  configured tree -Tree names (CTest passes its own; without it those cases are skipped, and say so)
+  is the one a run around this may be writing its log in, so no `ctest` is started there: its files
+  are read by cmake/ReadCTestFiles.cmake (roadmap T403), which a case here holds to CTest's listing
+  over the written tree. Nothing here runs a test, builds, or touches a GPU or the lock.
 
       pwsh tools/no-driver.Tests.ps1 [-Tree build/msvc-debug] [-CMakeExe <cmake>] [-CTestExe <ctest>]
 #>
@@ -55,9 +57,21 @@ function Get-ChildView {
   return ($json | ConvertFrom-Json -AsHashtable)
 }
 
-# Every test of the tree under a directory as CTest reads it when it starts, by name: its labels, the
-# GPU chains' locks it holds, and its other locks as one string. CTest inherits this process's
-# variables, so what this process has set is the run being asked about.
+# One test of a tree: its name, its labels, the GPU chains' locks it holds, and its other locks as one
+# string. A lock given twice, by the test's property and by the script, is held once, and the names are
+# in one order whoever listed them.
+function New-TestRow([string]$Name, [string[]]$Labels, [string[]]$Locks) {
+  $held = @($Locks | Where-Object { $_ } | Sort-Object -Unique)
+  [pscustomobject]@{
+    Name = $Name
+    Labels = @($Labels | Where-Object { $_ } | Sort-Object -Unique)
+    Chains = @($held | Where-Object { $_ -like 'gpu_device*' })
+    Others = @($held | Where-Object { $_ -notlike 'gpu_device*' }) -join ','
+  }
+}
+# Every test of the tree under a directory as CTest reads it when it starts, by name. CTest inherits
+# this process's variables, so what this process has set is the run being asked about. CTest opens a
+# log in the directory for a listing too, so this is for the tree written here alone.
 function Get-TestLocks([string]$Dir) {
   $text = (& $CTestExe --test-dir $Dir --show-only=json-v1) -join "`n"
   if ($LASTEXITCODE -ne 0) { throw "ctest --show-only=json-v1 over $Dir exited $LASTEXITCODE" }
@@ -65,14 +79,28 @@ function Get-TestLocks([string]$Dir) {
     $labels = @(); $locks = @()
     foreach ($p in @($t.properties)) {
       if ($p.name -eq 'LABELS') { $labels = @($p.value) }
-      if ($p.name -eq 'RESOURCE_LOCK') { $locks = @($p.value | Sort-Object) }
+      if ($p.name -eq 'RESOURCE_LOCK') { $locks = @($p.value) }
     }
-    [pscustomobject]@{
-      Name = [string]$t.name
-      Labels = $labels
-      Chains = @($locks | Where-Object { "$_" -like 'gpu_device*' })
-      Others = @($locks | Where-Object { "$_" -notlike 'gpu_device*' }) -join ','
-    }
+    New-TestRow $t.name $labels $locks
+  }
+  return @($rows | Sort-Object Name)
+}
+# The same without a `ctest`: the files CTest would read, evaluated under this process's variables by
+# the reader the build.* checks share, a line a test.
+function Get-TreeLocks([string]$Dir) {
+  $reader = (Join-Path $PSScriptRoot '../cmake/ReadCTestFiles.cmake') -replace '\\', '/'
+  $listing = "$scratch/listing.txt"
+  [IO.File]::WriteAllText("$scratch/read.cmake", (@(
+      'cmake_minimum_required(VERSION 3.28)', "include(`"$reader`")",
+      'engine_read_ctest_files(tools.no_driver "${DIR}" _tests)', 'set(_text "")', 'foreach(_test IN LISTS _tests)',
+      '  engine_ctest_property("${_test}" LABELS _labels)', '  engine_ctest_property("${_test}" RESOURCE_LOCK _locks)',
+      '  string(APPEND _text "${_test}|${_labels}|${_locks}\n")', 'endforeach()', 'file(WRITE "${OUT}" "${_text}")') -join "`n") + "`n")
+  Remove-Item -LiteralPath $listing -ErrorAction SilentlyContinue
+  $said = & $CMakeExe "-DDIR=$($Dir -replace '\\', '/')" "-DOUT=$($listing -replace '\\', '/')" -P "$scratch/read.cmake" 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { throw "reading the CTest files of $Dir exited ${LASTEXITCODE}: $said" }
+  $rows = foreach ($line in [IO.File]::ReadAllLines($listing)) {
+    $name, $labels, $locks = $line -split '\|'
+    New-TestRow $name ($labels -split ';') ($locks -split ';')
   }
   return @($rows | Sort-Object Name)
 }
@@ -207,6 +235,13 @@ try {
         "add_test([=[flora]=] $cmd)",'set_tests_properties([=[flora]=] PROPERTIES  LABELS "unit")') -join "`n") + "`n")
     [IO.File]::WriteAllText("$scratch/gpu_chains/CTestTestfile.cmake", "include(`"$at/gpu-chains.cmake`")`n")
 
+    # Before the first listing, so that a log directory here could only be the reader's.
+    $script:read = @()
+    Test-That 'the tree''s files read without a ctest show both chains'' locks, and no log is opened there' {
+      $script:read = Get-TreeLocks $scratch
+      (Format-Locks $script:read) -eq 'engine_view.1=e2e_apps+gpu_device.2 flora=+ renderer.1=+gpu_device.1' -and
+      -not (Test-Path -LiteralPath "$scratch/Testing")
+    }
     $script:rows = @()
     Test-That 'CTest reads both chains'' locks into a run with a driver, whatever directory a test is in' {
       $script:rows = Get-TestLocks $scratch
@@ -218,6 +253,12 @@ try {
       Test-That 'and none into a no-driver run, the window''s lock kept' {
         $script:rows = Get-TestLocks $scratch
         (Format-Locks $script:rows) -eq 'engine_view.1=e2e_apps+ flora=+ renderer.1=+'
+      }
+      Test-That 'and the files read without a ctest say what CTest''s listing says, labels too, in both runs' {
+        $noDriver = Get-TreeLocks $scratch
+        (Format-Locks $noDriver) -eq (Format-Locks $script:rows) -and
+        (@($noDriver | ForEach-Object { $_.Labels -join ';' }) -join ' ') -eq (@($script:rows | ForEach-Object { $_.Labels -join ';' }) -join ' ') -and
+        (@($script:read | ForEach-Object { $_.Labels -join ';' }) -join ' ') -eq 'desktop;e2e;gpu unit gpu;unit'
       }
     }
     finally { Exit-NoDriver $saved }
@@ -248,16 +289,16 @@ try {
     else {
       $script:with = @(); $script:without = @()
       Test-That 'this tree lists its tests with a driver, and gpu tests among them' {
-        $script:with = Get-TestLocks $Tree
+        $script:with = Get-TreeLocks $Tree
         @($script:with | Where-Object { $_.Labels -contains 'gpu' }).Count -gt 0
       }
       $saved = Enter-NoDriver -BuildDir $buildDir -DropChains $true -Elevated $false
-      try { Test-That 'and without one' { $script:without = Get-TestLocks $Tree; $script:without.Count -gt 0 } }
+      try { Test-That 'and without one' { $script:without = Get-TreeLocks $Tree; $script:without.Count -gt 0 } }
       finally { Exit-NoDriver $saved }
       $saved = Enter-NoDriver -BuildDir $buildDir -DropChains $false -Elevated $false
       try {
         Test-That 'and in the -SkipInvariantGpu pass every test of this tree holds what it holds with a driver' {
-          $script:with.Count -gt 0 -and (Format-Locks (Get-TestLocks $Tree)) -eq (Format-Locks $script:with)
+          $script:with.Count -gt 0 -and (Format-Locks (Get-TreeLocks $Tree)) -eq (Format-Locks $script:with)
         }
       }
       finally { Exit-NoDriver $saved }

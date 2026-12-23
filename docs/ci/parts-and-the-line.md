@@ -376,10 +376,12 @@ in a `-NoDriver` run. CTest includes the script through the directory property
   its chains.
 
 A script CTest stopped reading would cost a run with a driver its chains, silently. `tools.no_driver`
-is what makes it loud: it reads CTest's own listing of the configured tree both ways, and fails
-unless every `gpu` test holds one chain with a driver, none does without, and every other lock is the
-same in both. A bundle (`tools/package-tests.ps1`) reads the same listing, so it carries the locks
-as it did.
+is what makes it loud: it reads the configured tree both ways, and fails unless every `gpu` test holds
+one chain with a driver, none does without, and every other lock is the same in both. It starts no
+`ctest` in that tree, for [the reason the build checks start none](test-timeouts.md#the-check) (T403):
+it reads the files CTest reads, the script included, through the same `cmake/ReadCTestFiles.cmake`,
+and a small tree written in the test holds that reader to CTest's own listing with a driver and
+without. A bundle (`tools/package-tests.ps1`) reads CTest's listing, so it carries the locks as it did.
 
 **Memory.** At `-Jobs <n>` a no-driver run may now have `n` of the large test processes open at once
 where it had two. The renderer's five parts and water's four, 450 to 480 s each by the cost table

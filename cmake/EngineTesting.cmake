@@ -547,8 +547,9 @@ if(ENGINE_PWSH)
 
   # The no-driver form (tools/lib/NoDriver.psm1, `tools/dev.ps1 test -NoDriver`): its five
   # variables set together and put back, nothing without the switch; and the GPU chains' locks, which
-  # CTest's own listing of a tree shows with a driver and not without one (roadmap T394), over a
-  # tree written in the test and over this one. Listings only: no test runs, no GPU, no lock.
+  # a run has with a driver and not without one (roadmap T394): over a tree written in the test by
+  # CTest's own listing, and over this one by the files CTest reads, with no second ctest in it
+  # (T403, ReadCTestFiles.cmake). No test runs, no GPU, no lock.
   add_test(NAME tools.no_driver
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_SOURCE_DIR}/tools/no-driver.Tests.ps1"
