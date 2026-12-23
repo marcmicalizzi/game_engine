@@ -17,9 +17,16 @@
       cmake --build <scratch> > <log> 2>&1
 
   or, writing no object, every engine command of an existing directory's compile_commands.json with
-  the two flags and -fsyntax-only added (the warning is the front end's, and the log's lines are the
-  same). The second flag makes Clang name the variable a buffer is reached through, which is what
-  tells a pointer from a C array; without it every subscript lands in the `unnamed` column.
+  the two flags and -fsyntax-only added (the warning is the front end's). The compiler alone does not
+  say which source its lines belong to, so whatever runs the commands takes each source outside
+  tests/ and bench/ once and prints, before its command's output, the line Ninja would:
+
+      Building CXX object <the entry's "output">
+
+  A log with the warning and no such line of an engine source is refused, since every module without
+  a site would read as never compiled. The second flag makes Clang name the variable a buffer is
+  reached through, which is what tells a pointer from a C array; without it every subscript lands in
+  the `unnamed` column.
 
   What is counted is a place in the source, once: a header's line reported by a hundred translation
   units is one. Kinds:
@@ -163,6 +170,11 @@ foreach ($line in [IO.File]::ReadLines((Resolve-Path -LiteralPath $Log).Path)) {
 }
 if ($errors -gt 0) {
   Write-Host "unsafe-buffer-count: the log holds $errors compile error(s), and a file that did not compile is not counted; mend the build and take the log again" -ForegroundColor Red
+  exit 1
+}
+
+if ($warnings -gt 0 -and -not ($modules.Values | Where-Object { $_.Compiled })) {
+  Write-Host 'unsafe-buffer-count: the log holds the warning and no "Building CXX object <output>" line of an engine source, so no module can be said to hold none; print that line before each command''s output (see the help) and take the log again' -ForegroundColor Red
   exit 1
 }
 

@@ -231,9 +231,12 @@ $rules = @(
   #     type and a name; a local's second declarator is a name alone); or
   #   - any comma or closing parenthesis, when the line has opened the list itself: a name, `]` or
   #     `>` against a parenthesis not yet closed (`for (` has a space, by .clang-format).
-  # Not seen: an unnamed array parameter (`f32[4]`), and a list whose bounds are on the next line. A
-  # local declared `f32 a[3],` with its next declarator on a line of its own would be a false
-  # report; the tree has none. `argv` is main's.
+  # Not seen: an unnamed array parameter (`f32[4]`), a list whose bounds are on the next line or whose
+  # type or closing parenthesis stands on a line of its own, a default argument (`f32 v[4] = nullptr`),
+  # a type that begins with `::` or holds a parenthesis (`decltype(x)`, `std::array<T, sizeof(int)>`),
+  # a bound that holds a subscript, and a parameter named `argv` of a function other than main, whose
+  # name it is. False reports: a local declared `f32 a[3],` with its next declarator on a line of its
+  # own, and a macro's argument (`MACRO(f32 a[3])`). The tree has none of any of these.
   @{ Name = 'c-array-parameter'; Marker = 'allow-c-array-parameter'; Scope = 'engine'; CodeOnly = $true
      StripStrings = $true; MarkerReason = $true; CaseSensitive = $true
      Pattern = & {

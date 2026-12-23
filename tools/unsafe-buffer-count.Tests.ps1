@@ -10,8 +10,9 @@
   many translation units report it; the kind follows the variable Clang names, and a place it names
   no variable for is `unnamed`; tests, benches, third-party and generated code are left out; other
   warnings are not read; a module is called free of sites only when the log compiled a source of it, and apart from
-  one that reads a site in another module's header; a log with a compile error or with no such
-  warning at all is refused; and a log taken without the naming flag counts the same places.
+  one that reads a site in another module's header; a log with a compile error, with no such
+  warning at all or with no line naming a compiled source is refused; and a log taken without the
+  naming flag counts the same places.
 
       pwsh tools/unsafe-buffer-count.Tests.ps1 [-KeepTemp]
 #>
@@ -125,6 +126,14 @@ domain/grid/generated/grid.schema.h:3:9: warning: unsafe buffer access $flag
   $broken = Set-File 'broken.log' "../../core/bytes/src/bytes.cpp:11:3: warning: unsafe buffer access $flag`n../../domain/grid/src/grid.cpp:1:1: fatal error: 'x.h' file not found`n"
   $r = Invoke-Count $broken
   Test-That 'a log with a compile error is refused, not half counted' { $r.Code -eq 1 -and $r.Out.Contains('1 compile error') }
+
+  # A bare compiler run prints no line naming its source: the sites are there and nothing says what
+  # was compiled, so the lists of modules without a site would be wrong without a word.
+  $bare = Set-File 'bare.log' "../../core/bytes/src/bytes.cpp:11:3: warning: unsafe buffer access $flag`n"
+  $r = Invoke-Count $bare
+  Test-That 'a log that names no compiled source is refused, and prints no table' {
+    $r.Code -eq 1 -and $r.Out.Contains('no "Building CXX object <output>" line') -and -not $r.Out.Contains('No site')
+  }
 
   $quiet = Set-File 'quiet.log' "[1/1] Building CXX object domain/clean/CMakeFiles/engine_clean.dir/src/clean.cpp.o`n"
   $r = Invoke-Count $quiet
