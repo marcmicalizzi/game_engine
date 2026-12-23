@@ -72,10 +72,11 @@ add_subdirectory(apps)
 add_subdirectory(game)
 
 engine_write_shader_manifest()
-engine_finalize_modules()
-# Last, when every target that is a host tool or the CPU floor has said so: build.cpu_baseline
-# checks the build against that classification (ADR-0031, ADR-0034).
+# When every target that is a host tool or the CPU floor has said so: build.cpu_baseline checks the
+# build against that classification (ADR-0031, ADR-0034). Before the modules' finalize, which
+# writes what each test that is no module's declared it starts, this one among them (T279).
 engine_cpu_baseline_finalize()
+engine_finalize_modules()
 include(EngineStructureCheck)
 # The last directory of the tree, and it has to stay the last: CTest reads the GPU chains' locks
 # from it once it has every test they are given to (roadmap T394).

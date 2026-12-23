@@ -38,6 +38,24 @@
 #            that edge is what builds it; `tools/dev.ps1 build -Affected` and `affected` name
 #            these targets beside the tests, which adds to the build only a start named by
 #            $<TARGET_FILE:...> alone (the tree has none today).
+#
+#   engine_test_starts(<test> [<target>...])     # what a test that is no module's starts (T279)
+#
+# A test that is no module's has no test target to hang an edge on: a script's test
+# (`tools.game_sdk`, which exports and runs this build's engine-view), a check in CMake's script
+# mode, schemac's own test executable. It says what it starts where it is registered, with the call
+# above, and that is written into modules.json beside the modules' rows, in the same shape:
+#   "tests": [{"name": "<test>", "test_reach": {"starts": [<target>...]}}, ...]
+# so `tools/dev.ps1 build -Affected` builds those targets whenever the test is selected
+# (Get-AffectedTargets -Tests), and `<test>.starts` is a target that builds them and nothing else,
+# the build dependency a test has no target of its own to carry. A name that is no target of this
+# configuration is left out (a game module with the hotload capability off) and said once on the
+# status line; a host tool is left out as it is from a module's row. A call with no target is a
+# declaration too: the test is handed the build tree and starts nothing in it, which the tree
+# check in tools/affected.Tests.ps1 cannot read from a command line and so asks to be said.
+# "host_tools" beside it names the host tools (engine_host_tool), the one kind of built target a
+# test may run undeclared: every target that compiles a schema or a shader is ordered behind them,
+# so a build that made an app has made them, and a build for a tools test makes every app.
 # What a test reads at run time from the source tree (content/, tools/ scripts) is not a build
 # edge; tools/lib/Affected.psm1 finds those from the sources' text when it runs, so an edit that
 # adds a reference is seen without a configure.
@@ -306,4 +324,84 @@ function(_engine_test_reach module out_json)
   set(${out_json}
     "{\"modules\": [${_reach_modules_json}], \"files\": [${_reach_files_json}], \"dirs\": [${_reach_dirs_json}], \"starts\": [${_reach_starts_json}]}"
     PARENT_SCOPE)
+endfunction()
+
+# What a test that is no module's starts (roadmap T279); the header of this file says why. Called
+# where the test is registered, before engine_finalize_modules() writes the record: a call after
+# it would be read by nothing, so it stops the configure.
+function(engine_test_starts test)
+  get_property(_closed GLOBAL PROPERTY _ENGINE_TEST_STARTS_WRITTEN)
+  if(_closed)
+    message(FATAL_ERROR
+      "engine_test_starts(${test} ...) after engine_finalize_modules() wrote modules.json: "
+      "declare a test's starts where it is registered, before that call")
+  endif()
+  get_property(_tests GLOBAL PROPERTY ENGINE_TEST_STARTS_TESTS)
+  if(NOT "${test}" IN_LIST _tests)
+    set_property(GLOBAL APPEND PROPERTY ENGINE_TEST_STARTS_TESTS "${test}")
+  endif()
+  set_property(GLOBAL APPEND PROPERTY "ENGINE_TEST_STARTS:${test}" ${ARGN})
+endfunction()
+
+# The "tests" and "host_tools" values of modules.json, and each `<test>.starts` target. Once, from
+# engine_finalize_modules(), when every target a declaration names has been declared.
+function(_engine_test_starts_finalize out_tests_json out_host_tools_json)
+  get_property(_tests GLOBAL PROPERTY ENGINE_TEST_STARTS_TESTS)
+  if(_tests)
+    list(SORT _tests)
+  endif()
+  set(_rows "")
+  set(_absent "")
+  foreach(_test IN LISTS _tests)
+    get_property(_named GLOBAL PROPERTY "ENGINE_TEST_STARTS:${_test}")
+    set(_starts "")
+    foreach(_s IN LISTS _named)
+      if(NOT TARGET "${_s}")
+        list(APPEND _absent "${_test}:${_s}")
+        continue()
+      endif()
+      get_property(_aliased TARGET "${_s}" PROPERTY ALIASED_TARGET)
+      if(_aliased)
+        set(_s "${_aliased}")
+      endif()
+      get_property(_s_imported TARGET "${_s}" PROPERTY IMPORTED)
+      get_property(_s_role TARGET "${_s}" PROPERTY ENGINE_CPU_ROLE)
+      if(NOT _s_imported AND NOT _s_role STREQUAL "host_tool")
+        list(APPEND _starts "${_s}")
+      endif()
+    endforeach()
+    if(_starts)
+      list(REMOVE_DUPLICATES _starts)
+      list(SORT _starts)
+      add_custom_target("${_test}.starts")
+      add_dependencies("${_test}.starts" ${_starts})
+    endif()
+    set(_quoted ${_starts})
+    if(_quoted)
+      list(TRANSFORM _quoted PREPEND "\"")
+      list(TRANSFORM _quoted APPEND "\"")
+    endif()
+    list(JOIN _quoted ", " _starts_json)
+    list(APPEND _rows "    {\"name\": \"${_test}\", \"test_reach\": {\"starts\": [${_starts_json}]}}")
+  endforeach()
+  list(JOIN _rows ",\n" _rows_json)
+  if(_rows_json)
+    set(_rows_json "\n${_rows_json}\n  ")
+  endif()
+  if(_absent)
+    string(JOIN " " _absent_shown ${_absent})
+    message(STATUS "engine test starts: no such target in this configuration, so left out: ${_absent_shown}")
+  endif()
+
+  get_property(_host GLOBAL PROPERTY ENGINE_HOST_TOOL_TARGETS)
+  if(_host)
+    list(REMOVE_DUPLICATES _host)
+    list(SORT _host)
+    list(TRANSFORM _host PREPEND "\"")
+    list(TRANSFORM _host APPEND "\"")
+  endif()
+  list(JOIN _host ", " _host_json)
+  set_property(GLOBAL PROPERTY _ENGINE_TEST_STARTS_WRITTEN TRUE)
+  set(${out_tests_json} "[${_rows_json}]" PARENT_SCOPE)
+  set(${out_host_tools_json} "[${_host_json}]" PARENT_SCOPE)
 endfunction()

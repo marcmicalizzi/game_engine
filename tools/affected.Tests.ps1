@@ -9,7 +9,8 @@
   defect that reaches the merge gate unseen. It is tested as a rule over a small module graph
   written here — nothing reads git. One section reads a configured tree, when it is named (CTest
   names its own): every target a module's test runs is the module's own or one its tests declare
-  they start (roadmap T264); without -BuildDir that section says it is skipped.
+  they start (roadmap T264), and every target a test that is no module's runs is one it declares
+  where it is registered (roadmap T279); without -BuildDir that section says it is skipped.
 
       pwsh tools/affected.Tests.ps1 [-BuildDir build/<preset> -NinjaExe <ninja>]
 #>
@@ -392,14 +393,166 @@ Test-That 'the tree check fails a listing whose module tests carry no command, t
   $counted.Read -eq 2 -and $counted.WithCommand -eq 0 -and $counted.WithHelper -eq 0 -and $counted.Candidates.Count -eq 0 -and -not (Test-TreeRead $counted)
 }
 
+# T279: a test that is no module's (`tools.*`, `build.*`, `schemac`, the lint and the two checks) has
+# no test target to carry an edge, so what it starts is declared where it is registered
+# (engine_test_starts, cmake/EngineTestReach.cmake) and written into modules.json's `tests`, a row a
+# test in a module row's shape. The build list takes a selected test's starts from it (-Tests,
+# -Filter), and the tree check reads these tests too:
+#   - a built target such a test's command names is one it declares, or a host tool (modules.json's
+#     `host_tools`: every target that compiles a schema or a shader is ordered behind them, so a
+#     build that made an app has made them, and a build for a tools test makes every app);
+#   - a test whose command is handed the build tree itself runs what its script finds there, which no
+#     command line shows, so it must have a row, with no start if it starts nothing;
+#   - a start a row declares is one the command still names (a row of a test handed the tree is
+#     taken at its word), and a row is a test of the tree: otherwise the row is stale.
+# Read-OtherTests reads a listing (-Modules: the module names, whose tests it leaves to
+# Read-TreeTests); Test-OtherTests judges it against the rows (-Declared: test name to its starts)
+# with ninja's query for the aliases (-Files; $null in a fixture with none), and returns the
+# failures, each naming its test.
+function Read-OtherTests([string]$Listing, $Modules, [string[]]$Targets, [string]$BuildDir) {
+  $named = New-Object System.Collections.Generic.List[object]
+  $names = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+  $others = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+  $handed = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+  $count = 0; $withCommand = 0
+  $tree = ($BuildDir -replace '\\', '/').TrimEnd('/')
+  if ($Listing -and $Listing.Trim()) {
+    foreach ($test in @(($Listing | ConvertFrom-Json).tests)) {
+      if (-not $test) { continue }
+      $name = [string]$test.name
+      [void]$names.Add($name)
+      $module = if ($name -match '^bench\.(.+)$') { $Matches[1] } else { ($name -split '\.')[0] }
+      if ($Modules.ContainsKey($module)) { continue }
+      $count++
+      [void]$others.Add($name)
+      $words = @($test.command | Where-Object { $_ })
+      if ($words.Count -gt 0) { $withCommand++ }
+      foreach ($word in $words) {
+        $path = ("$word" -replace '\\', '/').TrimEnd('/')
+        if ($path -match '^-{1,2}[A-Za-z0-9_.-]+=(.+)$') { $path = $Matches[1].TrimEnd('/') }
+        if ($tree -and $path.Equals($tree, [StringComparison]::OrdinalIgnoreCase)) { [void]$handed.Add($name) }
+      }
+      $one = @{ kind = 'ctestInfo'; tests = @($test) } | ConvertTo-Json -Depth 32
+      foreach ($helper in @(Get-TestHelperTargets -Json $one -Filter $null -Available $Targets -BuildDir $BuildDir)) {
+        $named.Add([pscustomobject]@{ Test = $name; Helper = $helper })
+      }
+    }
+  }
+  return [pscustomobject]@{ Read = $count; WithCommand = $withCommand; Named = $named; Handed = $handed; Names = $names; Others = $others }
+}
+function Test-OtherTests($Counted, $Declared, [string[]]$HostTools, $Files) {
+  $failures = New-Object System.Collections.Generic.List[string]
+  $same = { param([string]$helper, $own) $own -contains $helper -or ($null -ne $Files -and (Test-SameTarget $Files $helper $own)) }
+  foreach ($n in $Counted.Named) {
+    $own = @(if ($Declared.ContainsKey($n.Test)) { $Declared[$n.Test] }) + @($HostTools)
+    if (-not (& $same $n.Helper $own)) {
+      $failures.Add("$($n.Test) runs $($n.Helper), which it does not declare (engine_test_starts where the test is registered) and which is no host tool")
+    }
+  }
+  foreach ($test in @($Counted.Handed | Sort-Object)) {
+    if (-not $Declared.ContainsKey($test)) {
+      $failures.Add("$test is handed the build tree and declares nothing: engine_test_starts($test [<target>...]) where it is registered, with no target if it starts none")
+    }
+  }
+  foreach ($test in @($Declared.Keys | Sort-Object)) {
+    if (-not $Counted.Names.Contains($test)) { $failures.Add("modules.json declares what $test starts, and the tree has no test of that name: a stale declaration"); continue }
+    if (-not $Counted.Others.Contains($test)) { $failures.Add("modules.json declares what $test starts, and it is a module's test: its starts are its test target's (add_dependencies)"); continue }
+    if ($Counted.Handed.Contains($test)) { continue }
+    $helpers = @($Counted.Named | Where-Object { $_.Test -ceq $test } | ForEach-Object { $_.Helper })
+    foreach ($start in @($Declared[$test])) {
+      if (@($helpers | Where-Object { & $same $_ @($start) }).Count -eq 0) {
+        $failures.Add("$test declares that it starts $start, which its command does not name: a stale declaration")
+      }
+    }
+  }
+  return , $failures
+}
+function Declared([hashtable]$rows) {
+  $d = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+  foreach ($k in $rows.Keys) { $d[[string]$k] = @($rows[$k]) }
+  return , $d
+}
+function TestRows([hashtable]$rows) {
+  @($rows.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ name = $_; test_reach = [pscustomobject]@{ starts = @($rows[$_]) } } })
+}
+
+$otherTargets = @('engine_gfx', 'engine_gfx_tests', 'engine_engine_view', 'engine-view', 'engine_game_walk', 'engine_schemac', 'engine_schemac_tests',
+                  'engine_shader_meter', 'shader-meter')
+$otherRows = @{ 'schemac' = @('engine_schemac_tests'); 'tools.game_sdk' = @('engine_engine_view', 'engine_game_walk'); 'tools.affected' = @() }
+$t = Get-AffectedTargets -Modules @('gfx') -Available $otherTargets -Tests (TestRows $otherRows) -Filter '^(gfx|tools\.game_sdk|lint\.banned_patterns)(\.|$)'
+Test-That 'a selected test that is no module''s brings the targets it declares, and one not selected brings none (T279)' {
+  ($t -join ',') -eq 'engine_engine_view,engine_game_walk,engine_gfx,engine_gfx_tests'
+}
+Test-That 'everything selected takes every declared start the tree has; no rows, or rows with no starts, add nothing (T279)' {
+  ((Get-AffectedTargets -Available $otherTargets -Tests (TestRows $otherRows) -Filter $null) -join ',') -eq 'engine_engine_view,engine_game_walk,engine_schemac_tests' -and
+  ((Get-AffectedTargets -Available @('engine_engine_view') -Tests (TestRows $otherRows) -Filter $null) -join ',') -eq 'engine_engine_view' -and
+  (Get-AffectedTargets -Available $otherTargets -Tests @() -Filter $null).Count -eq 0 -and
+  (Get-AffectedTargets -Available $otherTargets -Tests $null -Filter $null).Count -eq 0 -and
+  (Get-AffectedTargets -Available $otherTargets -Tests @([pscustomobject]@{ name = 'tools.x' }) -Filter $null).Count -eq 0
+}
+$otherListing = @{ kind = 'ctestInfo'; tests = @(
+  @{ name = 'gfx'; command = @('X:/b/bin/engine_gfx_tests.exe') },
+  @{ name = 'schemac'; command = @('X:/b/tools/schemac/engine_schemac_tests.exe') },
+  @{ name = 'tools.shader_costs'; command = @('cmake', '-DSELF_TEST=ON', '-DWORK=X:/b/Testing/Temporary', '-DMETER=X:/b/tools/shader_meter/engine_shader_meter.exe', '-P', 'X:/s/cmake/Check.cmake') },
+  @{ name = 'tools.game_sdk'; command = @('pwsh', '-File', 'X:/s/tools/export-game-sdk.Tests.ps1', '-BuildDir', 'x:\B\') },
+  @{ name = 'tools.affected'; command = @('pwsh', '-File', 'X:/s/tools/affected.Tests.ps1', '-BuildDir', 'X:/b', '-NinjaExe', 'ninja') },
+  @{ name = 'build.shader_pool'; command = @('cmake', '-DBINARY_DIR=X:/b', '-P', 'X:/s/cmake/Check.cmake') },
+  @{ name = 'tools.lint'; command = @('pwsh', '-File', 'X:/s/tools/lint.Tests.ps1') }) } | ConvertTo-Json -Depth 6
+$otherHost = @('engine_schemac', 'engine_shader_meter')
+$otherRead = Read-OtherTests -Listing $otherListing -Modules $cannedOwn -Targets $otherTargets -BuildDir 'X:/b'
+Test-That 'the tree check reads the tests that are no module''s: each with a command, the targets named (through -D<NAME>=), and which are handed the tree (T279)' {
+  $otherRead.Read -eq 6 -and $otherRead.WithCommand -eq 6 -and
+  ((@($otherRead.Named | ForEach-Object { "$($_.Test)>$($_.Helper)" }) | Sort-Object) -join ',') -eq 'schemac>engine_schemac_tests,tools.shader_costs>engine_shader_meter' -and
+  ((@($otherRead.Handed) | Sort-Object) -join ',') -eq 'build.shader_pool,tools.affected,tools.game_sdk'
+}
+$otherFull = Declared (@{ 'build.shader_pool' = @() } + $otherRows)
+Test-That 'declared starts, a host tool run undeclared and a row with no start for a test handed the tree all pass (T279)' {
+  (Test-OtherTests $otherRead $otherFull $otherHost $null).Count -eq 0
+}
+$f = Test-OtherTests $otherRead (Declared @{ 'build.shader_pool' = @(); 'tools.game_sdk' = @(); 'tools.affected' = @() }) $otherHost $null
+Test-That 'a test whose command runs a built target it does not declare fails by the test''s name (T279)' {
+  $f.Count -eq 1 -and $f[0] -match '^schemac runs engine_schemac_tests, which it does not declare'
+}
+$f = Test-OtherTests $otherRead $otherFull @('engine_schemac') $null
+Test-That 'and so does one that runs what is no host tool of this tree (T279)' { $f.Count -eq 1 -and $f[0] -match '^tools\.shader_costs runs engine_shader_meter' }
+$f = Test-OtherTests $otherRead (Declared @{ 'schemac' = @('engine_schemac_tests'); 'tools.affected' = @() }) $otherHost $null
+Test-That 'a test handed the build tree with no row fails by its name, each one (T279)' {
+  $f.Count -eq 2 -and $f[0] -match '^build\.shader_pool is handed the build tree and declares nothing' -and $f[1] -match '^tools\.game_sdk is handed the build tree'
+}
+$otherMoved = $otherListing -replace 'X:/b/tools/schemac/engine_schemac_tests\.exe', 'X:/elsewhere/schemac_tests.exe'
+$f = Test-OtherTests (Read-OtherTests -Listing $otherMoved -Modules $cannedOwn -Targets $otherTargets -BuildDir 'X:/b') $otherFull $otherHost $null
+Test-That 'a declared start taken out of the command fails as stale, by the test''s name and the start''s (T279)' {
+  $f.Count -eq 1 -and $f[0] -match '^schemac declares that it starts engine_schemac_tests, which its command does not name: a stale declaration'
+}
+$f = Test-OtherTests $otherRead (Declared (@{ 'build.shader_pool' = @(); 'tools.gone' = @('engine_engine_view'); 'gfx' = @('engine_engine_view') } + $otherRows)) $otherHost $null
+Test-That 'a row for a test the tree does not have is stale, and a row for a module''s test is refused (T279)' {
+  $f.Count -eq 2 -and (@($f | Where-Object { $_ -match 'what tools\.gone starts, and the tree has no test of that name' }).Count -eq 1) -and
+  (@($f | Where-Object { $_ -match 'what gfx starts, and it is a module''s test' }).Count -eq 1)
+}
+# An app's file is its OUTPUT name, which on Linux is a phony alias of its own: the same target by
+# ninja's query, for a start declared and for a host tool.
+$otherAlias = @{ kind = 'ctestInfo'; tests = @(
+  @{ name = 'tools.view'; command = @('pwsh', '-File', 'X:/s/tools/view.Tests.ps1', '-View', 'X:/b/bin/engine-view') },
+  @{ name = 'tools.shader_costs'; command = @('cmake', '-DMETER=X:/b/tools/shader_meter/shader-meter', '-P', 'X:/s/cmake/Check.cmake') }) } | ConvertTo-Json -Depth 6
+$otherAliasFiles = ConvertFrom-NinjaQuery -Lines @(
+  'engine-view:', '  input: phony', '    bin/engine-view', '  outputs:', 'engine_engine_view:', '  input: phony', '    bin/engine-view', '  outputs:',
+  'shader-meter:', '  input: phony', '    tools/shader_meter/shader-meter', '  outputs:',
+  'engine_shader_meter:', '  input: phony', '    tools/shader_meter/shader-meter', '  outputs:')
+$otherAliasRead = Read-OtherTests -Listing $otherAlias -Modules $cannedOwn -Targets $otherTargets -BuildDir 'X:/b'
+Test-That 'a command that names a start or a host tool by its file''s alias names that target, and without the row it is a stray (T279)' {
+  (Test-OtherTests $otherAliasRead (Declared @{ 'tools.view' = @('engine_engine_view') }) $otherHost $otherAliasFiles).Count -eq 0 -and
+  ((Test-OtherTests $otherAliasRead (Declared @{}) $otherHost $otherAliasFiles) -join '|') -match '^tools\.view runs engine-view, which it does not declare[^|]*$'
+}
+
 # The configured tree (T264): the fixture above holds the rule, and this holds the declarations.
 # Every target a test named `<m>`, `<m>.<part>` or `bench.<m>` runs, read from the tree's CTest
 # files (Get-CTestCommands: CTest's own listing leaves out an executable not built yet), is `<m>`'s
 # library, archive, tests or bench, or is in `<m>`'s `test_reach.starts`: so a module test that runs
 # an executable of its own with no add_dependencies on its test target (platform.error_mode before
-# T264) fails here, by name. A test that is no module's is not read: schemac, tools.*, build.*, the
-# lint, the docs and structure checks, Recast's `Tests`. Skipped, and saying so, only when no tree is
-# named; a tree named and not ready is a failure that says which part is missing.
+# T264) fails here, by name. A test that is no module's is read beside them (T279, above): schemac,
+# tools.*, build.*, the lint, the docs and structure checks, each against its row of modules.json's
+# `tests`. Skipped, and saying so, only when no tree is named; a tree named and not ready is a
+# failure that says which part is missing.
 Write-Host 'the configured tree: what each module''s tests run is its own or a start it declares'
 if (-not $BuildDir) {
   Write-Host '  skipped: no configured tree named (-BuildDir, -NinjaExe; CTest passes its own)'
@@ -455,6 +608,36 @@ if ($BuildDir -and $treeMissing.Count -eq 0) {
   foreach ($stray in $strays) { Write-Host "       $stray" }
   Test-That "every target the tree's $read module tests ($($treeRead.WithCommand) with a command, $($treeRead.WithHelper) naming a target) run is the module's own or a start it declares" {
     (Test-TreeRead $treeRead) -and $strays.Count -eq 0
+  }
+
+  # The tests that are no module's (T279), against modules.json's `tests` and `host_tools`.
+  $treeDeclared = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+  $treeHasRows = [bool]$tree.PSObject.Properties['tests'] -and [bool]$tree.PSObject.Properties['host_tools']
+  if ($treeHasRows) {
+    foreach ($treeTest in @($tree.tests)) { if ($treeTest -and $treeTest.name) { $treeDeclared[[string]$treeTest.name] = @($treeTest.test_reach.starts | Where-Object { $_ }) } }
+  }
+  $treeHost = @(if ($treeHasRows) { $tree.host_tools | Where-Object { $_ } })
+  Test-That 'modules.json holds the rows of the tests that are no module''s and the host tools (configured since T279)' { $treeHasRows }
+  $otherTree = Read-OtherTests -Listing $(if ($listingCode -eq 0) { $treeListing } else { '' }) -Modules $own -Targets $treeTargets -BuildDir $BuildDir
+  $otherFiles = $null
+  $otherAsk = New-Object System.Collections.Generic.SortedSet[string] ([StringComparer]::Ordinal)
+  $otherHave = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+  foreach ($treeName in $treeTargets) { [void]$otherHave.Add($treeName) }
+  foreach ($otherNamed in $otherTree.Named) {
+    [void]$otherAsk.Add($otherNamed.Helper)
+    foreach ($otherOwn in @(if ($treeDeclared.ContainsKey($otherNamed.Test)) { $treeDeclared[$otherNamed.Test] }) + $treeHost) {
+      if ($otherHave.Contains([string]$otherOwn)) { [void]$otherAsk.Add([string]$otherOwn) }
+    }
+  }
+  if ($otherAsk.Count -gt 0) {
+    $otherFiles = ConvertFrom-NinjaQuery -Lines @(& $NinjaExe -C $BuildDir -t query @($otherAsk) 2>$null)
+    $otherQueryCode = $LASTEXITCODE
+    Test-That "ninja's query answers for the $($otherAsk.Count) names the other tests' commands and rows gave it" { $otherQueryCode -eq 0 }
+  }
+  $otherFailures = Test-OtherTests $otherTree $treeDeclared $treeHost $otherFiles
+  foreach ($otherFailure in $otherFailures) { Write-Host "       $otherFailure" }
+  Test-That "every target the tree's $($otherTree.Read) tests that are no module's ($($otherTree.WithCommand) with a command, $($otherTree.Named.Count) target(s) named, $($otherTree.Handed.Count) handed the tree, $($treeDeclared.Count) declaring) run is one each declares or a host tool" {
+    $otherTree.Read -gt 0 -and $otherTree.WithCommand -eq $otherTree.Read -and $otherFailures.Count -eq 0
   }
 }
 

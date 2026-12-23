@@ -374,6 +374,7 @@ add_test(NAME build.test_timeouts
   COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
           -P "${CMAKE_SOURCE_DIR}/cmake/CheckTestTimeouts.cmake")
 set_tests_properties(build.test_timeouts PROPERTIES LABELS "build")
+engine_test_starts(build.test_timeouts)   # reads the CTest files of the tree, starts nothing (T279)
 
 # And the chains' order, read back from the same files (roadmap T398): every test in a chain costs
 # more than any test outside them can, and a chain's costs fall by its tests' seconds, longest first.
@@ -382,6 +383,7 @@ add_test(NAME build.chain_order
           "-DTABLE=${_engine_cost_file}" "-DFLOOR=${_engine_chain_cost_floor}"
           -P "${CMAKE_SOURCE_DIR}/cmake/CheckChainOrder.cmake")
 set_tests_properties(build.chain_order PROPERTIES LABELS "build")
+engine_test_starts(build.chain_order)   # the same files, and nothing started (T279)
 
 # Banned-pattern lint as a test so CI cannot forget it.
 find_program(ENGINE_PWSH NAMES pwsh powershell)
@@ -481,6 +483,10 @@ if(ENGINE_PWSH)
             -File "${CMAKE_SOURCE_DIR}/tools/generate.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.generate PROPERTIES LABELS "tools")
+  # What it reads from the build tree is the schema compiler's JSON Schema for the sidecar, written
+  # by the generated schema library's build: no program, but a built file, and with it stale the
+  # sidecar is held to an older schema (T279).
+  engine_test_starts(tools.generate engine_schemas_impl)
 
   # The E10 harness's judging and report (the STALE BINARIES caveat, the low-coverage mark) over a
   # synthetic report, and its staleness check against this tree's own binaries when they exist. No
@@ -490,6 +496,8 @@ if(ENGINE_PWSH)
             -File "${CMAKE_SOURCE_DIR}/tools/e10-harness.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.e10_harness PROPERTIES LABELS "tools")
+  # The three programs the harness asks for their build stamps, from inside its script (T279).
+  engine_test_starts(tools.e10_harness engine_engine_content engine_engine_image engine_engine_view)
 
   # The Blender wrapper (docs/content-generation.md, "Blender"), through a PowerShell stand-in for
   # Blender: the refusals, the command line and environment Blender gets, and the provenance
@@ -553,6 +561,7 @@ if(ENGINE_PWSH)
             -BuildDir "${CMAKE_BINARY_DIR}" -NinjaExe "${CMAKE_MAKE_PROGRAM}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.affected PROPERTIES LABELS "tools")
+  engine_test_starts(tools.affected)   # asks ninja about the tree and reads its files: starts nothing (T279)
 
   # The no-driver form (tools/lib/NoDriver.psm1, `tools/dev.ps1 test -NoDriver`): its five
   # variables set together and put back, nothing without the switch; and the GPU chains' locks, which
@@ -565,6 +574,7 @@ if(ENGINE_PWSH)
             -Tree "${CMAKE_BINARY_DIR}" -CMakeExe "${CMAKE_COMMAND}" -CTestExe "${CMAKE_CTEST_COMMAND}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.no_driver PROPERTIES LABELS "tools")
+  engine_test_starts(tools.no_driver)   # cmake over the tree's CTest files: starts nothing built (T279)
 
   # When a build tree is configured (tools/lib/BuildTree.psm1, roadmap T320): a cache beside a
   # build.ninja that holds a build statement, and `tools/dev.ps1 build` and `test` configuring again
@@ -594,6 +604,7 @@ if(ENGINE_PWSH)
             -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(lint.licenses PROPERTIES LABELS "lint")
+  engine_test_starts(lint.licenses)   # the licence files the configure fetched into _deps: starts nothing (T279)
 
   # And its rules, over fixture trees in a temporary directory.
   add_test(NAME tools.license_check
@@ -637,6 +648,11 @@ if(ENGINE_PWSH)
   # `desktop`, since that engine-view is engine-view, which gives it the desktop's (engine_app).
   set_tests_properties(tools.game_sdk PROPERTIES LABELS "tools;e2e;gpu;desktop"
     TIMEOUT ${_game_sdk_timeout} SKIP_RETURN_CODE 75)
+  # What tools/export-game-sdk.ps1 copies out of this build and the test then runs, none of it on
+  # the command line (T279): the four programs, the worked example's module, and the schema
+  # compiler, which as a host tool is the build's and is left out of the record.
+  engine_test_starts(tools.game_sdk engine_engine_view engine_engine_content engine_engine_host
+                     engine_engine_cli engine_game_walk_poc engine_schemac)
 
   # The cost table's writer (tools/test-costs.ps1, cmake/test-costs.txt) over CTest logs and a
   # case-to-file map written in the test, the configure's deal (cmake/EngineTestDeal.cmake) over

@@ -280,8 +280,8 @@ by them, and one that cannot be written never fails a run.
   CTest files) is the module's own or among its starts, or the same file under a phony alias Ninja
   writes for it (on Linux an app's OUTPUT name), which fails on `platform.error_mode` with the
   edge taken out, and fails a listing whose module tests carry no command rather than checking
-  none of them. It reads module tests only, not schemac, `tools.*`, `build.*`, the lint, the docs
-  and structure checks or Recast's `Tests`; T279 is where `tools.*` would come in. Behind them, **every target a selected test's command runs whose file is named after the
+  none of them. The tests that are no module's (schemac, `tools.*`, `build.*`, the lint, the docs
+  and structure checks) are read beside them against rows of their own ([below](#what-a-test-that-is-no-modules-starts), T279). Behind them, **every target a selected test's command runs whose file is named after the
   target** (roadmap T225). Those come from the CTest files the configure wrote
   (`Get-CTestCommands`, then `Get-TestHelperTargets`), which name a target's file whether it is
   built or not: every argument that is an absolute path under the build directory and whose file name is a
@@ -368,6 +368,76 @@ reported passed counts across ranges. Preserve
 the default skip policy; separately registered cases such as engine_view.frame_loop still need
 their normal run. This changes process grouping only, not assertions, the GPU lock, or its queue
 budget. Do not wrap these runs in an outer GPU lock or report a skipped range as passed.
+
+### What a test that is no module's starts
+
+A module's test has a test target, and what it starts is an `add_dependencies` on that target
+(T264, above). A test that is no module's has none: a script under `tools/`, a check in CMake's
+script mode, the schema compiler's own test executable. Until 2026-12-23 what such a test started
+was declared nowhere and the tree check did not read it (roadmap T279). Now **it says so where it
+is registered**, in one call beside its `add_test`:
+
+```cmake
+engine_test_starts(tools.game_sdk engine_engine_view engine_engine_content engine_engine_host
+                   engine_engine_cli engine_game_walk_poc engine_schemac)
+engine_test_starts(tools.affected)   # handed the build tree, and starts nothing in it
+```
+
+`cmake/EngineTestReach.cmake` writes the calls into `modules.json` as `tests`, a row a test in the
+shape a module's row has (`{"name": "tools.game_sdk", "test_reach": {"starts": [...]}}`), and makes
+`<test>.starts`, a target that builds a test's starts and nothing else: the build dependency a test
+with no target of its own can carry (`cmake --build --preset <p> --target tools.game_sdk.starts`).
+`Get-AffectedTargets -Tests` adds a row's starts to the build list whenever the selection's filter
+matches the test, so `build -Affected` builds them with it. A name that is no target of the
+configuration is left out and said once on the configure's status line (a game module with the
+hotload capability off); a call after `engine_finalize_modules()` has written the file stops the
+configure, which is why `engine_cpu_baseline_finalize()` now runs before it.
+
+**A host tool is the one built target a test may run undeclared**, as it is the one kind a
+module's row leaves out: `engine_schemac` and `engine_shader_meter` (`engine_host_tool()`;
+`modules.json`'s `host_tools`). Every target that compiles a schema or a shader is ordered behind
+them, so a build that made an app has made them, and a build for a tools test makes every app
+(`Apps`, above). A declaration that names one is true and writes nothing.
+
+`tools.affected`'s tree check reads these tests from the same CTest files and fails, by the test's
+name:
+
+- a test whose command names a built target it does not declare and that is no host tool (an
+  argument under the build directory, read through `-D<NAME>=<path>` too, whose file name is a
+  target or, by ninja's query, a target's alias);
+- **a test whose command is handed the build tree itself and has no row**: what its script runs
+  from that tree is on no command line, so the check cannot read it and asks for it to be said,
+  with no target when it starts nothing;
+- a declared start the command does not name (stale; a row of a test handed the tree is taken at
+  its word, since the check cannot look), a row for a test the tree does not have, and a row for
+  a module's test.
+
+What the check cannot see stays a reading: a script that finds a build tree without being handed
+one, and on Windows an app named by its OUTPUT file in a command, as for a module's test (above).
+
+The survey behind the rows, from `linux-clang-debug`'s 220 tests on 2026-12-23, 42 of them no
+module's. The widened check, before any row, failed on the first test below and on every test
+handed the tree, twelve lines:
+
+| Test | What it starts or reads of the build | What built that before | Its row |
+|---|---|---|---|
+| `schemac` | its own executable, `engine_schemac_tests` (which starts the compiler through its own `add_dependencies`) | T225's backstop, by the file's name | `engine_schemac_tests` |
+| `tools.game_sdk` | inside its script: engine-view, engine-content, engine-host, engine-cli, the `walk_poc` game module and schemac, exported and run (it skips off Windows and without the hotload capability) | the apps, by "every app when a tools test runs"; the module, only through engine-view's own dependencies | the four apps and `engine_game_walk_poc`; schemac is a host tool |
+| `tools.e10_harness` | inside its script: asks engine-content, engine-view and engine-image for their build stamps when all three are there, and skips that part otherwise | the same rule for apps | the three apps |
+| `tools.generate` | no program: reads the generated `provenance.schema.json`, and skips that part without it | nothing by name; an app's build wrote it on the way | `engine_schemas_impl`, whose build writes it |
+| `tools.shader_costs`, `tools.shader_cache` | `shader-meter`, through `-DMETER=`; the second runs slangc as well, which the configure fetches and no target builds | a host tool | none: the exception above |
+| `tools.affected`, `tools.no_driver`, `lint.licenses`, `build.test_paths`, `build.test_timeouts`, `build.chain_order`, `build.shader_pool`, `build.cpu_baseline` | handed the tree; they read what the configure wrote (`build.shader_pool` also the cost files beside what is built, counting a shader not built yet) and start nothing | nothing to build | a row with no start |
+| the other 28 (`lint.banned_patterns`, `docs_check`, `structure_check`, the two self-tests, `tools.shader_opt_preset` with slangc alone, and the tools tests over fixtures and stand-ins in their own scratch directories) | nothing of the build, by their registrations' words and a search of each script for a build tree's path | nothing to build | none |
+
+So the build list changes little on this tree: for a tools-only change it gains
+`engine_schemas_impl` with `tools.generate` and `engine_game_walk_poc` with `tools.game_sdk`, both
+of which an app's build already brought, and no test was found that an affected build left without
+its binary today. What the row adds is that the next one cannot arrive unseen: the edge is said
+where the test is, and a test handed the tree with nothing said fails by name. Two registrations
+exist only on Windows and were read, not configured: `tools.gate_scenarios` and
+`tools.check_no_listeners`, neither handed the tree, both over stand-ins by their own words.
+Recast's `Tests`, which the row named, is never registered (`RECASTNAVIGATION_TESTS` is off,
+`cmake/EngineNav.cmake`).
 
 ### An engine-view case in the minimal preset
 

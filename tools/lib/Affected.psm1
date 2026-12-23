@@ -59,7 +59,10 @@
 #     engine-view; the e10 harness reads this tree's binaries), and CTest records no target a
 #     test needs, so when any of them runs every app the graph declares is built with them
 #     (`Apps`): the app set comes from engine_app() through modules.json, not from a list written
-#     here.
+#     here. What each test that is no module's starts is declared too, where it is registered
+#     (engine_test_starts, modules.json's `tests`, roadmap T279): Get-AffectedTargets -Tests builds
+#     those with a selected test, which is what reaches a target that is no app (a game module, a
+#     test executable of the schema compiler's).
 # The lint, the documentation check and the structure check (the hubs' ceilings, T81) always run:
 # they are seconds, and they are the checks a change of any kind can fail — a page that grows is
 # documentation and selects no module, and it can still pass its ceiling. So does the shader pool's
@@ -947,13 +950,23 @@ function Get-AffectedTargets {
     -Helpers (Get-TestHelperTargets) adds the executables a selected test's command runs that no
     module target brings (T225), each that the tree has: the listing's backstop for a command that
     names a target no start declares.
+
+    -Tests (modules.json's "tests") adds what each selected test that is no module's starts
+    (roadmap T279): a row is a test's name and its `test_reach.starts`, declared where the test is
+    registered with engine_test_starts() (cmake/EngineTestReach.cmake), and its starts are taken
+    when -Filter, the selection's CTest regex, matches the name; -Filter $null is everything
+    selected, as it is for Get-TestHelperTargets. `tools.game_sdk` exports and runs this build's
+    engine-view, engine-content, engine-host, engine-cli and a game module from inside its script,
+    where no command line shows them.
   #>
   param(
     [AllowEmptyCollection()] [string[]]$Modules = @(),
     [AllowEmptyCollection()] [string[]]$Available = @(),
     [AllowEmptyCollection()] [string[]]$Apps = @(),
     [AllowEmptyCollection()] [string[]]$Helpers = @(),
-    [AllowEmptyCollection()] [object[]]$Graph = @()
+    [AllowEmptyCollection()] [object[]]$Graph = @(),
+    [AllowEmptyCollection()] [AllowNull()] [object[]]$Tests = @(),
+    [AllowNull()] [AllowEmptyString()] [string]$Filter = $null
   )
   $have = New-Object System.Collections.Generic.HashSet[string]
   foreach ($t in $Available) { if ($t) { [void]$have.Add($t) } }
@@ -973,6 +986,15 @@ function Get-AffectedTargets {
   }
   foreach ($a in $Apps) { if ($have.Contains("engine_$a")) { [void]$out.Add("engine_$a") } }
   foreach ($h in $Helpers) { if ($h -and $have.Contains($h)) { [void]$out.Add($h) } }
+  foreach ($row in @($Tests)) {
+    if (-not $row -or -not $row.name) { continue }
+    if ($Filter -and -not ([string]$row.name -match $Filter)) { continue }
+    $reach = $row.PSObject.Properties['test_reach']
+    if (-not $reach -or -not $reach.Value) { continue }
+    $starts = $reach.Value.PSObject.Properties['starts']
+    if (-not $starts) { continue }
+    foreach ($s in @($starts.Value)) { if ($s -and $have.Contains([string]$s)) { [void]$out.Add([string]$s) } }
+  }
   return @($out)
 }
 
@@ -995,7 +1017,9 @@ function Get-TestHelperTargets {
     Windows it is found this way never (`engine-host.exe` is the alias CMake writes, and the match
     strips `.exe`); on Linux the bare file name is an alias CMake writes, so a script test's app is
     found and named twice in the list, beside its own target, harmlessly. An app's own targets
-    (-Apps, add_dependencies) cover it either way. -BuildDir keeps only arguments that are absolute paths under the build directory,
+    (-Apps, add_dependencies) cover it either way. An argument that hands a script a value,
+    `-D<NAME>=<path>` (CMake's script mode: tools.shader_costs' `-DMETER=...`) or `--<name>=<path>`,
+    is read as the path (T279). -BuildDir keeps only arguments that are absolute paths under the build directory,
     and CMake's own phony targets (`all`, `test`, `install`, ...) are never helpers. -Filter $null
     (everything selected) takes every test's.
   #>
@@ -1018,6 +1042,7 @@ function Get-TestHelperTargets {
     if ($Filter -and -not ([string]$t.name -match $Filter)) { continue }
     foreach ($arg in @($t.command)) {
       $leaf = ("$arg" -replace '\\', '/').TrimEnd('/')
+      if ($leaf -match '^-{1,2}[A-Za-z0-9_.-]+=(.+)$') { $leaf = $Matches[1] }
       if ($under -and -not $leaf.StartsWith($under, [StringComparison]::OrdinalIgnoreCase)) { continue }
       $leaf = $leaf.Substring($leaf.LastIndexOf('/') + 1)
       if ($leaf -match '(?i)^(.+)\.exe$') { $leaf = $Matches[1] }

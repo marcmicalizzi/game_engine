@@ -501,13 +501,17 @@ function Get-AffectedBuildTargets($result) {
   $available = @(ConvertFrom-NinjaTargets -Lines @($lines))
   # What the selected modules' tests start, declared where each start is (roadmap T264:
   # modules.json's `test_reach.starts`; `platform.error_mode`'s probe is one).
-  $graph = (Get-Content -LiteralPath (Join-Path $BuildDir 'modules.json') -Raw | ConvertFrom-Json).modules
+  $tree = Get-Content -LiteralPath (Join-Path $BuildDir 'modules.json') -Raw | ConvertFrom-Json
+  $graph = $tree.modules
+  # And what a selected test that is no module's starts (roadmap T279: modules.json's `tests`,
+  # declared where the test is registered); a tree configured before it has none.
+  $declared = if ($tree.PSObject.Properties['tests']) { @($tree.tests) } else { @() }
   # And, behind it, a selected test's own executables that no start declares (roadmap T225), read
   # from the CTest files the configure wrote: CTest's own listing leaves out the command of a test
   # whose executable is not built yet, which is every helper this build has still to make (T264).
   $buildRoot = (Resolve-Path -LiteralPath $BuildDir).Path
   $helpers = @(Get-TestHelperTargets -Json (Get-CTestCommands -BuildDir $buildRoot) -Filter $result.Filter -Available $available -BuildDir $buildRoot)
-  return Get-AffectedTargets -Modules $result.Modules -Apps $result.Apps -Helpers $helpers -Graph @($graph) -Available $available
+  return Get-AffectedTargets -Modules $result.Modules -Apps $result.Apps -Helpers $helpers -Graph @($graph) -Available $available -Tests $declared -Filter $result.Filter
 }
 
 # `ctest --show-only=json-v1` over the preset's tree, once per invocation; empty without a CTest file.

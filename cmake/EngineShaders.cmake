@@ -472,6 +472,9 @@ function(_engine_shader_pool_finalize)
         COMMAND "${CMAKE_COMMAND}" "-DBINARY_DIR=${CMAKE_BINARY_DIR}"
                 -P "${CMAKE_SOURCE_DIR}/cmake/CheckShaderCosts.cmake")
       set_tests_properties(build.shader_pool PROPERTIES LABELS "build")
+      # Handed the build tree: build.ninja and the cost files beside what is built; nothing started
+      # (engine_test_starts, cmake/EngineTestReach.cmake, roadmap T279).
+      engine_test_starts(build.shader_pool)
     else()
       message(STATUS "engine shaders: build.shader_pool reads build.ninja; not registered for ${CMAKE_GENERATOR}")
     endif()
