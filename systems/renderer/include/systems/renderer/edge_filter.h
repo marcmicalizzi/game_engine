@@ -76,7 +76,8 @@ constexpr u32 edge_id(u64 word) noexcept { return static_cast<u32>(word & 0xFFFF
 // line (0 where empty or outside the view). `pitch` is the tangent a pixel along that line, `along`
 // the pair's middle's tangent along it and `across` the one across it. Read from the other end —
 // the four words turned round and `along` negated — the answer is the same with the nearer side
-// swapped, to the bit.
+// swapped, to the bit. The shader marks the depths' differences and the break's (`exact_sub`), so
+// that its compilers keep them as they are written here; this build regroups nothing.
 inline EdgeKind edge_between(u64 a_out, u64 a, u64 b, u64 b_out, f32 pitch, f32 along,
                              f32 across) noexcept {
   if (a == 0 && b == 0) return EdgeKind::None;

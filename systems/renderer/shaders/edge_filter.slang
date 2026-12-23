@@ -14,6 +14,8 @@
 #ifndef ENGINE_EDGE_FILTER_SLANG
 #define ENGINE_EDGE_FILTER_SLANG
 
+#include "../../../domain/gfx/shaders/exact.slang"
+
 // edge_filter.h's EdgeView (32 bytes).
 struct EdgeView {
   uint64_t visibility;  // 0: the view is not filtered
@@ -45,17 +47,24 @@ uint edge_between(uint64_t a_out, uint64_t a, uint64_t b, uint64_t b_out, float 
   const float da = edge_depth(a);
   const float db = edge_depth(b);
   const float unit = max(da, db) * pitch;
-  const float jump = (db - da) / unit;
-  const float slope_a = a_out != 0 ? (da - edge_depth(a_out)) / unit : 0.0;
-  const float slope_b = b_out != 0 ? (edge_depth(b_out) - db) / unit : 0.0;
-  if (abs(jump - slope_a) > k_edge_break + abs(slope_a) &&
-      abs(jump - slope_b) > k_edge_break + abs(slope_b)) {
+  // Marked, so that no compiler takes the divisor out of `jump - slope` and adds the depths in
+  // another order: that rounds at the depths' size and not their differences', and may move a break
+  // (docs/experiments/exact-arithmetic-in-shaders.md).
+  const float rise = exact_sub(db, da);
+  const float rise_a = exact_sub(da, edge_depth(a_out));
+  const float rise_b = exact_sub(edge_depth(b_out), db);
+  const float jump = rise / unit;
+  const float slope_a = a_out != 0 ? rise_a / unit : 0.0;
+  const float slope_b = b_out != 0 ? rise_b / unit : 0.0;
+  const float miss_a = exact_sub(jump, slope_a);
+  const float miss_b = exact_sub(jump, slope_b);
+  if (abs(miss_a) > k_edge_break + abs(slope_a) && abs(miss_b) > k_edge_break + abs(slope_b)) {
     return da > db ? k_edge_first_nearer : k_edge_second_nearer;
   }
   if (a_out == 0 || b_out == 0) return k_edge_none;
   if (edge_id(a_out) != edge_id(a) || edge_id(b_out) != edge_id(b)) return k_edge_none;
-  const float ga = (da - edge_depth(a_out)) / (da * pitch);
-  const float gb = (edge_depth(b_out) - db) / (db * pitch);
+  const float ga = rise_a / (da * pitch);
+  const float gb = rise_b / (db * pitch);
   const float stretch = 1.0 + across * across;
   const float cosine = (1.0 - ga * along) * (1.0 - gb * along) + ga * gb * stretch;
   const float sine = abs(ga - gb) * sqrt(stretch);

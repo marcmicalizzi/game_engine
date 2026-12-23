@@ -188,9 +188,9 @@ Vector<u64> words_of(const CapturedFrame& frame) {
 //     crease's root may err by 30 units and stay inside.
 //
 // Reassociating the sums and products as they are written keeps every term inside those products.
-// **One regrouping is not covered**: J - S with the common divisor taken out and the depths then
-// added in another order rounds at the depths' size and not their differences', some 300 u here
-// against the 32. A settled pixel that differs on a card is that before it is a fault of the rule.
+// The one regrouping that would round at the depths' size (some 300 u here against the 32), J - S
+// with its divisor taken out, the shader forbids: its differences are `exact_sub`'s
+// (domain/gfx/shaders/exact.slang), which carry SPIR-V's NoContraction.
 template <class Words>
 bool hangs(const EdgeView& view, const Words& words, EdgePixel p, EdgePixel step) {
   const EdgePixel q = p + step;
@@ -374,6 +374,10 @@ std::string doubts(const Vector<Verdict>& verdicts) {
 // (docs/experiments/exact-arithmetic-in-shaders.md, "What claims to be exact"), so only this frame
 // can be asked for the same bytes. At `Exposure`, where the filter is registered at the load: a
 // stage's passes run in the order registered, so this one runs after it.
+//
+// **What this rests on**: the driver compiling the encode's tail once for both ways into it. One
+// that compiled it twice in the one pipeline, and rounded the two copies differently, could change
+// a pixel with no edge beside it and break no rule.
 bool no_edges(const FramePassContext& context, void*, std::string*) {
   context.report->edges_address = 0;
   return true;

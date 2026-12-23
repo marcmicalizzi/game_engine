@@ -273,7 +273,9 @@ not the word's.
   set no higher than paper white, so that the curve is the identity, and light over 50 at a paper white
   of 200 nits. Left as it is.
 - **Pixels whose answer a rounding decides.** The rule compares floats in two places and two axes in a
-  third, so two devices may answer a few pixels differently. On the drawn case's view, by a calculation
+  third, so two devices may answer a few pixels differently. The shader marks the depths' differences so
+  that no compiler regroups them ([exact arithmetic](exact-arithmetic-in-shaders.md)); their rounding,
+  the divisions and the crease stay the device's. On the drawn case's view, by a calculation
   on the CPU over its hills and not from the renderer: about 315 of 57,600 pixels. In 301 the two axes
   tie, and those are held to one of the three answers a tie allows. The other 14 hang on the edge rule
   itself; the rule mixes none of them, and they are the only unmixed pixels the case excuses. The case
