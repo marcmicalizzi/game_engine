@@ -86,6 +86,34 @@ bool read_id(const JsonValue* value, Id128& out) {
   return value != nullptr && value->get_string(text) && Id128::from_hex(text, out);
 }
 
+// The override in a record's four composed properties: `values` is its start, end, state and place,
+// null where no layer sets one. Read as the entity store reads them for a held resident: a missing
+// one is its default.
+RoutineOverride override_of_values(const JsonValue* const* values) {
+  RoutineOverride out;
+  if (values[0] != nullptr) (void)values[0]->get_i64(out.from_us);
+  if (values[1] != nullptr) (void)values[1]->get_i64(out.until_us);
+  schema::ReadContext ctx;
+  ResidentState state = ResidentState::AtHome;
+  if (values[2] != nullptr && schema::from_json(state, *values[2], ctx)) out.state = state;
+  PlaceRole place = PlaceRole::Home;
+  if (values[3] != nullptr && schema::from_json(place, *values[3], ctx)) out.place = place;
+  return bounded_override(out);  // an author's times: any i64
+}
+
+// The override record `id` holds in the document now, composed over the layers that hold it.
+RoutineOverride read_override(const doc::Document& document, const Id128& id) {
+  static constexpr std::string_view k_keys[4] = {"override_from", "override_until",
+                                                 "override_state", "override_place"};
+  const JsonValue* values[4] = {};
+  document.visit_records(id, [&](u32, const doc::ObjectRecord& record) {
+    for (u32 k = 0; k < 4; ++k) {
+      if (const JsonValue* v = record.properties.find_value(k_keys[k])) values[k] = v;
+    }
+  });
+  return override_of_values(values);
+}
+
 }  // namespace
 
 NpcConfig config_from_tunables() {
@@ -328,7 +356,7 @@ sim::EntityHandle NpcSystem::materialize(const sim::EntityRecord& record, u8 tie
     if (record.source != nullptr) own->refused = false;
   } else if (c != nullptr) {
     if (value.any()) {
-      overrides_.insert_or_assign(record.entity, OverrideEntry{value, false, false, value});
+      overrides_.insert_or_assign(record.entity, OverrideEntry{value, value});
     } else if (own != nullptr) {
       overrides_.erase(record.entity);
     }
@@ -611,20 +639,24 @@ void NpcSystem::end_override(u32 i, i64 t_us) {
   // The routine answers for every time from here on whether this is done or not; it is done so a
   // record does not carry an errand that is over. That there is none now is a change the document
   // has yet to hear of, like any other: the entry goes once it has (`settle_overrides`).
-  const OverrideEntry ended{RoutineOverride{}, true, entry->refused, entry->said};
+  const OverrideEntry ended{RoutineOverride{}, entry->said, true, entry->refused};
   write_override(i, RoutineOverride{});
   overrides_.insert_or_assign(ids_[i], ended);
   ++stats_.overrides_ended;
 }
 
+bool NpcSystem::gives_way(const OverrideEntry& own, const RoutineOverride& record,
+                          i64 now) noexcept {
+  if (own.value.any() && now < own.value.until_us) return false;
+  // The record may still hold the one ours replaced, until the write-back overwrites it: only one
+  // it did not hold at the last look was written since.
+  return record.any() && now < record.until_us && !(record == own.said);
+}
+
 bool NpcSystem::still_ours(OverrideEntry& own, const RoutineOverride& record) const noexcept {
-  const i64 now = now_us();
-  const bool standing = own.value.any() && now < own.value.until_us;
-  // The record may still hold the one ours replaced, until the write-back overwrites it: only one it
-  // did not hold at the last look was written since.
-  const bool authored = record.any() && now < record.until_us && !(record == own.said);
+  const bool ours = !gives_way(own, record, now_us());
   own.said = record;
-  return standing || !authored;
+  return ours;
 }
 
 u32 NpcSystem::overrides() const noexcept {
@@ -638,7 +670,7 @@ void NpcSystem::apply_override(const Id128& resident, const RoutineOverride& val
   // One that replaces a refused one is still to be said in full: the entity store compares with the
   // refused values, and would report only where the two differ.
   const OverrideEntry* before = overrides_.find_value(resident);
-  OverrideEntry entry{value, true, false, RoutineOverride{}};
+  OverrideEntry entry{value, RoutineOverride{}, true};
   if (before != nullptr) {
     entry.refused = before->refused;
     entry.said = before->said;
@@ -692,7 +724,7 @@ void NpcSystem::note_override(const Id128& id, const RoutineOverride& value) {
   // Ours is newer, and on its way to the document.
   if (own != nullptr && own->unwritten && still_ours(*own, value)) return;
   if (value.any() && now_us() < value.until_us) {
-    overrides_.insert_or_assign(id, OverrideEntry{value, false, false, value});
+    overrides_.insert_or_assign(id, OverrideEntry{value, value});
   } else if (own != nullptr) {
     overrides_.erase(id);
   }
@@ -704,7 +736,25 @@ sim::WriteBackSource NpcSystem::writeback_source() noexcept {
   source.name = "npc";
   source.collect = &NpcSystem::collect_overrides;
   source.settled = &NpcSystem::settle_overrides;
+  source.look = &NpcSystem::look_overrides;
   return source;
+}
+
+void NpcSystem::look_overrides(void* context, const doc::Document& document) {
+  auto* self = static_cast<NpcSystem*>(context);
+  if (self->overrides_.empty()) return;
+  const i64 now = self->now_us();
+  for (u32 n = 0; n < self->overrides_.size(); ++n) {
+    OverrideEntry& entry = self->overrides_.value_at(n);
+    if (!entry.unwritten) continue;
+    const Id128& id = self->overrides_.key_at(n);
+    entry.edited = false;
+    entry.yields = false;
+    if (!document.exists(id)) continue;
+    const RoutineOverride record = read_override(document, id);
+    entry.edited = !(record == entry.said);
+    entry.yields = gives_way(entry, record, now);
+  }
 }
 
 void NpcSystem::collect_overrides(void* context, Vector<sim::WriteBackChange>& out) {
@@ -718,9 +768,10 @@ void NpcSystem::collect_overrides(void* context, Vector<sim::WriteBackChange>& o
     const OverrideEntry& entry = self->overrides_.value_at(n);
     if (!entry.unwritten) continue;
     // A held resident's is on its entity, which the target has just reported — unless the last
-    // report was refused: the target does not say a thing twice, so we do.
+    // report was refused, for the target does not say a thing twice, or the record was edited, for
+    // it compares with the record as last read: then we say it, whole.
     u32 held = 0;
-    if (!entry.refused && self->held_index(id, held)) continue;
+    if (!entry.refused && !entry.edited && self->held_index(id, held)) continue;
     // One that ended while nothing held the resident is written as none, not as an errand that is
     // over.
     NpcOverride component;
@@ -737,8 +788,11 @@ void NpcSystem::collect_overrides(void* context, Vector<sim::WriteBackChange>& o
       change.record = id;
       change.mapping = &mapping;
       change.row = row;
-      if (schema::write_mapped(field, *type->find_field(field.field), &component, change.value))
+      change.leave = entry.yields;  // the record's own stands, over the target's change as well
+      if (entry.yields ||
+          schema::write_mapped(field, *type->find_field(field.field), &component, change.value)) {
         out.push_back(std::move(change));
+      }
     }
   }
 }
@@ -965,18 +1019,7 @@ bool NpcSystem::read_scheduled(const doc::Document& document, const Id128& id, S
     if (schema::from_json(routine, *values[4], ctx)) out.routine = routine;
   }
   if (values[5] != nullptr) (void)values[5]->get_i64(out.clock_offset);
-  interrupt = RoutineOverride{};
-  if (values[7] != nullptr) {
-    // Read as the entity store reads them for a held resident: a missing one is its default.
-    if (values[6] != nullptr) (void)values[6]->get_i64(interrupt.from_us);
-    (void)values[7]->get_i64(interrupt.until_us);
-    schema::ReadContext ctx;
-    ResidentState state = ResidentState::AtHome;
-    if (values[8] != nullptr && schema::from_json(state, *values[8], ctx)) interrupt.state = state;
-    PlaceRole place = PlaceRole::Home;
-    if (values[9] != nullptr && schema::from_json(place, *values[9], ctx)) interrupt.place = place;
-    interrupt = bounded_override(interrupt);  // an author's times: any i64
-  }
+  interrupt = values[7] != nullptr ? override_of_values(&values[6]) : RoutineOverride{};
   for (u32 r = 0; r < 4; ++r) {
     Id128 place;
     if (!read_id(values[r], place) || place.is_null()) continue;

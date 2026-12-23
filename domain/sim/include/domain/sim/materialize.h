@@ -116,6 +116,9 @@ struct WriteBackChange {
   Id128 record;
   const schema::MaterializeInfo* mapping = nullptr;
   u32 row = 0;  // index into mapping->fields
+  // Set by a `WriteBackSource` alone: the document's own value of this row stands, so nothing is
+  // written to it, the target's change neither, and `value` is not read.
+  bool leave = false;
   JsonValue value;
 };
 
@@ -207,11 +210,18 @@ struct TileSource {
 // name a held record too, for the target compares with what it last reported, refused or not; a row
 // both report is written once, as the source has it. A source with no `settled` forgets in
 // `collect`, and loses what is refused.
+//
+// `look` begins the flush, before the target or any source is asked: the document as the
+// transaction will find it, which may have been edited since the world last read it. A source that
+// finds there a value newer than what it has to say answers the row with `leave` in its `collect`,
+// and the document keeps its own, also over a change of the target's to that row (roadmap S141).
+// Nothing is materialized by it: the world reads the edit at its next pass, like any other.
 struct WriteBackSource {
   void* context = nullptr;
   const char* name = nullptr;
   void (*collect)(void* context, Vector<WriteBackChange>& out) = nullptr;
   void (*settled)(void* context, bool committed) = nullptr;
+  void (*look)(void* context, const doc::Document& document) = nullptr;
 };
 
 struct MaterializeConfig {
