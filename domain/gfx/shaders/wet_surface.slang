@@ -50,6 +50,19 @@ WetSurface wet_surface_term(float3 albedo, float roughness, float metallic, floa
   return wet;
 }
 
+// The same surface **seen under water**, by a ray through a body's surface or by an eye in it:
+// `wet` is `wet_surface_term`'s answer and `roughness` the dry one it was given. Water lies on both
+// sides of where a film's top would be, so the pores keep their darkening, the film's share of the
+// albedo gives its top back (the body's own surface is the top, and is drawn), and nothing is
+// glossier than it was dry.
+WetSurface wet_surface_under_water(WetSurface wet, float roughness) {
+  WetSurface under;
+  under.albedo = wet_ground_untop(wet.albedo, wet.topped);
+  under.roughness = roughness;
+  under.topped = 0.0;
+  return under;
+}
+
 // ---- where the wetness comes from ---------------------------------------------------------------
 //
 // The scene's record is the material table's **first** entry, there only where the pipelines are made

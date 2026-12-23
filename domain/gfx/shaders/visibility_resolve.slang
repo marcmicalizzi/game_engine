@@ -2701,8 +2701,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #endif
   // W408: a surface the rain or a waterline has wet, last of what the material gives.
   if (k_scene_wet) {
-    const WetSurface wet = wet_surface_of(geo, instance, entry.y, tri, at.b, s.position, albedo,
-                                          roughness, sampled.metallic);
+    WetSurface wet = wet_surface_of(geo, instance, entry.y, tri, at.b, s.position, albedo,
+                                    roughness, sampled.metallic);
+#ifdef RESOLVE_WATER
+    // W370: from an eye in the water, what is under the level is lit as a refracted hit is.
+    if (eye_wet) wet = wet_surface_under_water(wet, roughness);
+#endif
     albedo = wet.albedo;
     roughness = wet.roughness;
   }

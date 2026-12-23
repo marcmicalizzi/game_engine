@@ -36,4 +36,13 @@ inline Wet term(const double (&albedo)[3], double roughness, double metallic, do
   return wet;
 }
 
+// `wet_surface_under_water`: the term's answer seen under water, `roughness` the dry one.
+inline Wet under_water(const Wet& wet, double roughness) {
+  Wet under;
+  for (int c = 0; c < 3; ++c)
+    under.albedo[c] = wet_reference::untop_of(wet.albedo[c], wet.topped);
+  under.roughness = roughness;
+  return under;
+}
+
 }  // namespace engine::gfx::wet_surface_reference
