@@ -837,8 +837,9 @@ TEST_CASE("bodies: what rested on a thing falls when it is deleted while either 
   }
 }
 
-// No record declares a joint, so one made by hand between two records' bodies is the maker's to make
-// again: it goes with the body a demotion takes, and the promotion makes the body alone (S154).
+// No record declares a joint, so one made by hand between two records' bodies is the maker's to
+// make again: it goes with the body a demotion takes, and the promotion makes the body alone
+// (S154).
 TEST_CASE("bodies: a demoted body loses its joints and comes back without them") {
   doc::Document d = empty_document();
   create(d, 1, ground());
@@ -873,6 +874,47 @@ TEST_CASE("bodies: a demoted body loses its joints and comes back without them")
   rig.step(5);
   CHECK_FALSE(rig.phys.contains(hinge));
   CHECK(rig.phys.constraint_count() == 0);
+}
+
+// A crate asleep on a rod is held up by the joint its demotion takes: asleep at its return, it would
+// stand in the air. Whichever of the two is demoted first.
+TEST_CASE("bodies: a crate that hung asleep from a joint comes back awake, and falls") {
+  for (const bool crate_first : {true, false}) {
+    CAPTURE(crate_first);
+    doc::Document d = empty_document();
+    create(d, 1, ground());
+    create(d, 2, box({0.0, 5.0, 0.0}, {0.5, 0.5, 0.5}, "Static"));
+    create(d, 3, crate({0.0, 3.0, 0.0}));
+    Rig rig;
+    rig.driver.materialize(d);
+    physics::DistanceConstraintDesc rod;  // a metre, from the crate's top to the block's underside
+    rod.ends.a = rig.body(3);
+    rod.ends.b = rig.body(2);
+    rod.ends.anchor_a = Vec3{0.0f, 0.5f, 0.0f};
+    rod.ends.anchor_b = Vec3{0.0f, -0.5f, 0.0f};
+    rod.min_distance = 1.0f;
+    rod.max_distance = 1.0f;
+    physics::ConstraintId joint;
+    REQUIRE(rig.phys.create_constraint(rod, joint) == physics::Status::Ok);
+    rig.step(k_settle_ticks);
+    const bool hangs = near_to(rig.position(3).y, 3.0, k_rest_m);
+    REQUIRE(hangs);
+    REQUIRE_FALSE(rig.phys.body_active(rig.body(3)));
+
+    const u64 first = crate_first ? 3u : 2u;
+    const u64 second = crate_first ? 2u : 3u;
+    rig.change_tier(first, 0, 2);
+    rig.change_tier(second, 0, 2);
+    CHECK(rig.phys.body_count() == 1);
+    rig.step(10);
+    rig.change_tier(first, 2, 0);
+    rig.change_tier(second, 2, 0);
+    REQUIRE_FALSE(rig.body(3).is_null());
+    CHECK(rig.phys.body_active(rig.body(3)));
+    rig.step(k_settle_ticks);
+    const bool on_ground = near_to(rig.position(3).y, 0.5, k_rest_m);
+    CHECK(on_ground);
+  }
 }
 
 TEST_CASE("bodies: the physics world is stepped whichever tiers are active") {

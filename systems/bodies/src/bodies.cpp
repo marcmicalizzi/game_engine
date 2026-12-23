@@ -293,8 +293,9 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
   Slot& slot = slots_[index];
   slot.tier = tier;
   // A body's first promotion makes it, awake. Every later tier change is not an event in the world:
-  // it wakes nothing and writes nothing back. What rested on the body stays asleep where it is, and
-  // the entity's transform is already the one the last read back left.
+  // it wakes nothing and writes nothing back, unless a joint held the body (docs/subsystems/
+  // bodies.md, "Joints and tiers"). What rested on the body stays asleep where it is, and the
+  // entity's transform is already the one the last read back left.
   if (!has_body_at(tier)) {
     if (slot.body.is_null()) {
       if (slot.absence == Absence::Refused) remove_body(slot);  // no longer one that should have it
@@ -302,14 +303,17 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
     }
     const bool dynamic = slot.params.motion == BodyMotion::Dynamic;
     const bool awake = dynamic && physics_->body_active(slot.body);
+    const u32 joints = physics_->constraint_count();
     remove_body(slot);
+    // Its joints went with it and do not come back, so one that slept may have hung from them.
+    const bool unheld = dynamic && physics_->constraint_count() != joints;
     slot.absence = Absence::Away;
-    slot.awake = awake;
+    slot.awake = awake || unheld;
     return;
   }
   if (!slot.body.is_null()) return;
-  // Back in reach: a body where the entity is now, asleep if it left asleep. The speed of one that
-  // left moving is not kept (docs/subsystems/bodies.md, "What a body loses").
+  // Back in reach: a body where the entity is now, asleep if it left asleep and no joint held it.
+  // The speed of one that left moving is not kept (docs/subsystems/bodies.md, "What a body loses").
   const flecs::entity e = ecs::entity_for(sim_->world(), id);
   const world::Transform* transform = e.is_valid() ? e.try_get<world::Transform>() : nullptr;
   if (transform == nullptr) return;

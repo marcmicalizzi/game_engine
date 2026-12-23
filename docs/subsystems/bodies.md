@@ -35,7 +35,7 @@ The driver hands an edited record to the hooks after the entity store has rewrit
 |---|---|
 | nothing the two components hold (its name) | nothing: it keeps its place and its speed |
 | its position or orientation | it is moved there at once, at rest |
-| its shape, size, mass, friction, restitution or motion | it is removed and made again at the entity's transform, at rest |
+| its shape, size, mass, friction, restitution or motion | it is removed and made again at the entity's transform, at rest and without its joints |
 
 The entity store rewrites every mapped field, so an edit of any kind also puts the record's position into the transform. With write-back at every tick the two are the same. **With a slower write-back an edit of a moving prop puts it back where its record last said it was**, at rest: the record is the authority and the edit is newer than what the world had not yet said.
 
@@ -47,12 +47,12 @@ The entity store rewrites every mapped field, so an edit of any kind also puts t
 
 - demoted past tier 1: the body is removed, and the entity keeps the transform the last read back gave it;
 - promoted for the first time, with no body before: the body is made at the entity's transform and starts awake, as one materialized at tier 0 does;
-- promoted back: a body is made at the entity's transform, asleep if it was asleep when it left;
+- promoted back: a body is made at the entity's transform, asleep if it was asleep when it left and no joint held it ([Joints and tiers](#joints-and-tiers));
 - between tiers 0 and 1: nothing.
 
 A kinematic body is made asleep on every one of these paths, at first sight too, and its first move wakes it: awake, it would wake what lies on it.
 
-**A body's first promotion makes it, and it starts awake; every later change of its tier is not an event in the world: it wakes nothing and writes nothing back.** The first can wake a sleeper the new body touches and write its record as it settles, and where a tile materializes far and comes near it is every prop's first approach: write-back has no tolerance, so a pose a hair from the authored one replaces it in the document. A body never simulated has nothing that says it rests; a record that may say so is roadmap S148. After the first, what rests on a demoted body stays asleep where it is, and finds its support under it when that returns. A body that left asleep comes back asleep, its support there or not, so a tile of props crossing the edge of tier 1 writes none of them to the document. A deletion or an edit is an event wherever the things are: a support deleted or edited while it is away wakes the load lying where it was, and one deleted while the load is away brings the load back awake. A body also comes back awake when it was moving as it left, and when its record or its entity's transform was changed while it was away.
+**A body's first promotion makes it, and it starts awake; every later change of its tier is not an event in the world: it wakes nothing and writes nothing back, unless a joint held it** ([Joints and tiers](#joints-and-tiers))**.** The first can wake a sleeper the new body touches and write its record as it settles, and where a tile materializes far and comes near it is every prop's first approach: write-back has no tolerance, so a pose a hair from the authored one replaces it in the document. A body never simulated has nothing that says it rests; a record that may say so is roadmap S148. After the first, what rests on a demoted body stays asleep where it is, and finds its support under it when that returns. A body that left asleep comes back asleep, its support there or not, so a tile of props crossing the edge of tier 1 writes none of them to the document. A deletion or an edit is an event wherever the things are: a support deleted or edited while it is away wakes the load lying where it was, and one deleted while the load is away brings the load back awake. A body also comes back awake when it was moving as it left, and when its record or its entity's transform was changed while it was away.
 
 It never picks a tier. The tier an entity is materialized at counts once, when it is first seen: the driver passes its own configured tier on every edit, and an entity that has been promoted since keeps the tier it was given.
 
@@ -64,7 +64,7 @@ It never picks a tier. The tier an entity is materialized at counts once, when i
 
 ### Joints and tiers
 
-**A demotion takes every joint on the body with it, and the promotion makes the body alone.** A constraint ([physics](physics.md#constraints)) cannot outlive an end, and no record declares one, so nothing here knows what to make again: a door hung on its frame by hand comes back from tier 2 lying in its frame and joined to nothing. What held the other end has gone, so that body is woken, unlike the load of a demoted support. Whoever joins the bodies of records by hand joins them again after a promotion, and can tell that it must by `physics::World::contains` on the constraint's id. This stands until a joint between record-made bodies is a record itself (S154).
+**A demotion takes every joint on the body with it, and the promotion makes the body alone.** A constraint ([physics](physics.md#constraints)) cannot outlive an end, and no record declares one, so nothing here knows what to make again: a door hung on its frame by hand comes back from tier 2 lying in its frame and joined to nothing. What held the other end has gone, so that body is woken, unlike the load of a demoted support, and is read back and may be written as any waking body is. **The demoted body itself comes back awake even if it left asleep**: a lamp asleep on its cord would otherwise return standing in the air. An edit that makes the body again ([An edited record](#an-edited-record): its shape, size, mass, friction, restitution or motion) takes its joints in the same way. Whoever joins the bodies of records by hand joins them again after a promotion or such an edit, and can tell that it must by `physics::World::contains` on the constraint's id. This stands until a joint between record-made bodies is a record itself (S154).
 
 ### What a body loses
 
@@ -91,7 +91,7 @@ A body that cannot be made is not made: the entity still exists with its compone
 - `Body`'s defaults are `physics::BodyDesc`'s, and `PhysicsProp`'s are `Body`'s.
 - A static record is never written back.
 - A resting body is neither read back nor written back.
-- After a body's first promotion, which makes it awake, a change of tier wakes no sleeping body and writes no transform.
+- After a body's first promotion, which makes it awake, a change of tier wakes no sleeping body and writes no transform, unless a joint held it.
 - The same records end on the same bytes at one worker and at four, and in whatever order they were inserted into the document.
 - A body never outlives its entity or its `Body` component, whatever removed them, nor the system.
 - After the last record is deleted the physics world holds none of this module's bodies or shapes.

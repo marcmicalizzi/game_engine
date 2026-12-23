@@ -30,8 +30,9 @@
 // **LOD policy: tiers 0 and 1** (plan 05 §5.11). Demotion past tier 1 removes the body; promotion
 // makes it again where the entity is, asleep if it was asleep when it left. **A body's first
 // promotion makes it and it starts awake; every later change of tier is not an event in the
-// world**: it wakes nothing and writes nothing back. The tier is the caller's to assign: this
-// capability follows the hooks and never picks one.
+// world**: it wakes nothing and writes nothing back, unless a joint held it: the joint goes with
+// the body and is not made again, so the body at its other end is woken and this one comes back
+// awake. The tier is the caller's to assign: this capability follows the hooks and never picks one.
 //
 // **Determinism: hashed.** Bodies are made in the order the hooks are called, which for a document
 // is parents first and then by record id (`domain/sim`), never in a hash map's order; the backend
