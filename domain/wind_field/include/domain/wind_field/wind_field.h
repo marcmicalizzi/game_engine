@@ -45,8 +45,10 @@ inline constexpr const char* k_determinism = "derived";
 /// and read back"), part of the key a tile is kept under. **A change that moves any byte of any
 /// tile adds one here and a line below**, in the same commit: a zone's form, a modulus, the solve
 /// or its tolerance, an apron or a margin, the layers' height, the encoding, the blending heights.
-/// A golden of this module that moves says one is due. A new input of the build is not a version:
-/// it goes in the build desc and in `tile_key` (src/tile_builder.cpp).
+/// A golden of this module that moves says one is due (the tile's own is in
+/// tests/tile_builder_tests.cpp, "a built tile's bytes are the version's"); one that holds proves
+/// nothing of the tiles it does not build. A new input of the build is not a version: it goes in
+/// the build desc and in `tile_key` (src/tile_builder.cpp).
 ///  1 (2026-12-23): the first, the tiles as W215 to W298 build them.
 inline constexpr u32 k_tile_version = 1;
 /// The direction sectors a response is stored for (the terrain rose's sixteen; the design page).

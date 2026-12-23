@@ -259,8 +259,8 @@ class WindPlaces {
   bool frame(f64 world_time_s, f64 wait_s, const WorldPos* eye = nullptr);
   // Asks every runner to stop: before its next tile, and a tile under way at its solve's next sweep
   // (`gfx::WindFieldBuildDesc::stop`; a city tile's solve is minutes on one thread), so a release
-  // waits for at most one sector's zones and one sweep of each runner. The destructor asks it, then
-  // waits for the runners.
+  // waits for at most one sector's zones and one sweep of each runner, or for the kept tile it is
+  // reading or writing (W216). The destructor asks it, then waits for the runners.
   void stop() noexcept;
   // A start or a build that failed: said once ("the wind field is not built"), and every frame
   // after reads the free wind without a word.

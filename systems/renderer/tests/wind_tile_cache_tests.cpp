@@ -611,30 +611,76 @@ TEST_CASE("wind tiles kept: a tile given back past the bound is read when the ey
   CHECK(same_bytes(places.view().tiles[0], first));
 }
 
-// **Two writers of one key leave one whole file** and no temporary beside it, as two processes on
-// one root do: each writes a temporary of its own and renames it.
+// **Two writers of one key leave one whole file, and a reader beside them never sees half of one**,
+// as three processes on one root do: each write is a temporary of its own and a rename. The reader
+// finds no file, the whole tile, or a file the system will not open that moment; a file read and
+// refused for its bytes is a torn write. What another program does to the folder is not judged: a
+// scanner holding a temporary may cost a first write or leave that temporary beside the entry
+// (`io::publish_file`), so the writes kept are said and only one is asked for, and a temporary's
+// name is passed over.
 TEST_CASE("wind tiles kept: two writers of one key leave one whole file") {
   const test::TempDir tmp("engine_renderer_wind_tiles");
   const std::string root = tmp.file("ddc");
   const gfx::WindFieldTile tile = hand_tile();
   constexpr u32 k_writes = 16;
   std::atomic<u32> ready{0};
+  std::atomic<u32> writing{2};
   std::atomic<u32> kept_ok{0};
-  const auto writer = [&] {
+  const auto together = [&ready] {
     ready.fetch_add(1u);
-    while (ready.load() < 2u)
+    while (ready.load() < 3u)
       std::this_thread::yield();
+  };
+  const auto writer = [&] {
+    together();
     for (u32 n = 0; n < k_writes; ++n)
       if (write_wind_tile(root, k_hand_key, tile, WindTileAccount{3, 1}) == io::Status::Ok)
         kept_ok.fetch_add(1u);
+    writing.fetch_sub(1u);
   };
-  std::thread other(writer);
+  // The reader's own, looked at once it is joined.
+  u32 hits = 0, absent = 0, unopened = 0, torn = 0, other_tile = 0;
+  std::string torn_why;
+  std::thread reader([&] {
+    together();
+    while (writing.load() > 0u) {
+      gfx::WindFieldTile seen;
+      WindTileAccount seen_account;
+      std::string seen_why;
+      switch (read_wind_tile(root, k_hand_key, hand_desc(), seen, seen_account, seen_why)) {
+        case WindTileRead::hit:
+          ++hits;
+          if (!same_bytes(seen, tile)) ++other_tile;
+          break;
+        case WindTileRead::absent: ++absent; break;
+        case WindTileRead::refused:
+          if (seen_why.starts_with("it cannot be read")) {
+            ++unopened;
+          } else {
+            ++torn;
+            torn_why = seen_why;
+          }
+          break;
+      }
+    }
+  });
+  std::thread second(writer);
   writer();
-  other.join();
-  CHECK(kept_ok.load() == 2u * k_writes);
-  const Vector<std::string> names = kept_files(root);
-  REQUIRE(names.size() == 1u);
-  CHECK(names[0] == "0123456789abcdef.wind");
+  second.join();
+  reader.join();
+  MESSAGE("of ", 2u * k_writes, " writes ", kept_ok.load(), " kept; the reader beside them: ", hits,
+          " whole, ", absent, " absent, ", unopened, " not opened");
+  CHECK_MESSAGE(torn == 0u, "a file was read and refused: ", torn_why);
+  CHECK(other_tile == 0u);
+  CHECK(kept_ok.load() > 0u);
+  u32 entries = 0;
+  for (const std::string& name : kept_files(root)) {
+    INFO(name);
+    if (name.ends_with(".tmp")) continue;
+    CHECK(name == "0123456789abcdef.wind");
+    ++entries;
+  }
+  CHECK(entries == 1u);
   gfx::WindFieldTile out;
   WindTileAccount account;
   std::string why;

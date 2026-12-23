@@ -2,6 +2,7 @@
 // "The tile's build"): registered by name, sixteen sectors resampled onto the tile's cells, a lee
 // behind a block for the wind that makes it and not for the wind across it, and an empty box list
 // the open response with nothing solved.
+#include <core/hash/hash.h>
 #include <domain/gfx/wind_place.h>
 #include <domain/wind_field/wind_field.h>
 
@@ -476,6 +477,45 @@ TEST_CASE("wind_field: a tile's key is one number on every toolchain") {
   constexpr u64 k_of_one = 0;
   CHECK_MESSAGE(of_many == k_of_many, "W216_TILE_KEY_PIN_OWED: a tile of many's key is ", of_many);
   CHECK_MESSAGE(of_one == k_of_one, "W216_TILE_KEY_PIN_OWED: the one-tile form's key is ", of_one);
+}
+
+// **A built tile's bytes, pinned**: a kept tile is found by its key alone, so a change of the build
+// that moves its bytes and not `k_tile_version` would leave every kept tile stale and unseen. A
+// small tile of two boxes, one turned: a tile of many by the line solve, and the one-tile form by
+// multigrid, so both forms and both solves are in it. **When a hash here moves, `k_tile_version`
+// goes up in the same commit**, then the pins are taken again; a hash that holds is no proof that
+// no tile moved, two boxes being two boxes. To be taken on MSVC and reproduced by GCC 13
+// (linux-gcc-release) and Clang 18 (linux-clang-debug): a root is shared between them.
+TEST_CASE("wind_field: a built tile's bytes are the version's, on every toolchain") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  REQUIRE(builder != nullptr);
+  constexpr gfx::WindFieldBox k_pair[2] = {{12.0, 12.0, 4.0, 4.0, 1.0, 0.0, 0.0, 8.0},
+                                           {23.0, 20.0, 3.0, 5.0, 0.8, 0.6, 0.0, 6.0}};
+  gfx::WindFieldBuildDesc d = reach_tile(std::span<const gfx::WindFieldBox>(k_pair, 2), 0, 8);
+  d.nz = 8;
+  const auto built_hash = [builder](const gfx::WindFieldBuildDesc& desc) {
+    gfx::WindFieldTile tile;
+    gfx::WindFieldBuildReport report;
+    std::string error;
+    REQUIRE_MESSAGE(builder->build(desc, tile, &report, &error), error);
+    CHECK(report.cells_solved > 0u);
+    REQUIRE(tile.cells.size() == 2u * 8u * 8u * gfx::k_wind_place_sectors);
+    REQUIRE(tile.blend_m.size() == 8u * 8u);
+    const u64 cells = hash_bytes(tile.cells.data(), tile.cells.size() * sizeof(gfx::WindCell));
+    return hash_bytes(tile.blend_m.data(), tile.blend_m.size(), cells);
+  };
+  const u64 of_many = built_hash(d);
+  d.reach = false;
+  d.multigrid = true;
+  const u64 of_one = built_hash(d);
+  // W216_TILE_BYTES_PIN_OWED: 0 until the builder of this row fills them; the case fails and prints
+  // the values.
+  constexpr u64 k_of_many = 0;
+  constexpr u64 k_of_one = 0;
+  CHECK_MESSAGE(of_many == k_of_many, "W216_TILE_BYTES_PIN_OWED: a tile of many's bytes hash to ",
+                of_many);
+  CHECK_MESSAGE(of_one == k_of_one, "W216_TILE_BYTES_PIN_OWED: the one-tile form's bytes hash to ",
+                of_one);
 }
 
 // **Each sector says where it is** (W277; wind_field.md, "What a city tile costs"): the report
