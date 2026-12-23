@@ -10,6 +10,7 @@
 #include <domain/doc/document_store.h>
 #include <domain/protocol/paths.h>
 #include <domain/protocol/policy.h>
+#include <domain/protocol/record_classes.h>
 #include <domain/protocol/rpc.h>
 #include <domain/protocol/session.h>
 #include <foundation/io/vfs.h>
@@ -35,10 +36,12 @@ Session* begin(Context& ctx, const std::string& session,
 // for a path the document-path rule refuses, one the roots refuse, one that leaves the document
 // through a link, and one with no readable file behind it alike. The check is the one every
 // method's paths pass (`admit_document_file`, paths.h), and the read is of the path it admitted.
+// `native` is the admitted file, for the sidecar a put reads beside it.
 bool read_under_document(Context& ctx, std::string_view dir, std::string_view path,
-                         std::string& bytes) {
+                         std::string& bytes, std::string& native) {
   io::Admitted admitted;
   if (!admit_document_file(ctx, dir, "path", path, admitted)) return false;
+  native = admitted.native;
   return io::read_file(admitted.native, bytes) == io::Status::Ok;
 }
 
@@ -53,19 +56,33 @@ bool doc_put_blob(Context& ctx, const PutBlobParams& params, BlobResult& out, Rp
     return false;
   }
   std::string bytes;
+  // What the file's own provenance sidecar declares (C63; protocol.md, "A blob's class"): a file
+  // put by path brings its class with it, read through the classes module's one reader, and a
+  // sidecar that cannot be read refuses the put, since a class that cannot be read is never `none`.
+  content_class::ContentClasses classes;
   if (!params.path.empty()) {
-    if (!read_under_document(ctx, s->dir(), params.path, bytes)) {
+    std::string native;
+    if (!read_under_document(ctx, s->dir(), params.path, bytes, native)) {
       error = make_error(codes::k_not_found,
                          "no readable file at that path under the document's directory: name it "
                          "by a path relative to the document, without '..', or send the bytes as "
                          "data_base64");
       return false;
     }
+    std::string why;
+    if (!join_sidecar_beside(s->categories(), native, classes, nullptr, why)) {
+      classes = content_class::unreadable(s->categories());
+      JsonValue data = JsonValue::object();
+      data.set("reason", JsonValue("content class"));
+      error = make_error(codes::k_invalid_argument,
+                         "the file's content class cannot be read: " + why, std::move(data));
+      return false;
+    }
   } else if (!base64_decode(params.data_base64, bytes)) {
     error = make_error(codes::k_invalid_argument, "data_base64 is not base64");
     return false;
   }
-  if (!s->put_blob(bytes, params.media, out, error)) return false;
+  if (!s->put_blob(bytes, params.media, out, error, classes)) return false;
   // The blob's place as the client may see it (paths.h): `<root>://<relative>`, never the host's.
   out.path = portable_path(ctx, out.path);
   return true;

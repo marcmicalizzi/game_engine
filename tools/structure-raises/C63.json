@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "C63",
+  "reason": "C63's section in protocol.md (a placement's class and the rule over it: where the check lives, its order, its cost, a blob's class, the cases) and the stamp's sentence in apps.md's import paragraph",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 290,
+    "page:docs/subsystems/protocol.md": 8210
+  }
+}

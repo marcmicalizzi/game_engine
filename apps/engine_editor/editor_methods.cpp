@@ -10,6 +10,7 @@
 #include <core/time/time.h>
 #include <domain/protocol/paths.h>
 #include <domain/protocol/policy.h>
+#include <domain/protocol/record_classes.h>
 #include <foundation/io/vfs.h>
 
 #include <algorithm>
@@ -123,6 +124,23 @@ bool editor_import_mesh(protocol::Context& ctx, const protocol::EditorImportMesh
   translation.push_back(JsonValue(at.y));
   translation.push_back(JsonValue(at.z));
   properties.set("translation", std::move(translation));
+  // The asset's own declared class on the record, as `doc.place_asset` writes it and through the
+  // same function (C63; domain/protocol/record_classes.h): the container's section and the sidecar
+  // beside the file the person or the client named. The sidecar itself is not copied into the
+  // document; the record carries what it said.
+  JsonValue classes;
+  if (!protocol::read_asset_classes(document.session().categories(), source, classes, why)) {
+    remove_imported(document.directory(), files);
+    JsonValue data = JsonValue::object();
+    data.set("reason", JsonValue("content class"));
+    error = protocol::make_error(protocol::codes::k_invalid_argument,
+                                 "editor.import_mesh: the file declares a content class that "
+                                 "cannot be read, so it is not imported: " +
+                                     why,
+                                 std::move(data));
+    return false;
+  }
+  if (!classes.is_null()) properties.set(protocol::k_content_classes_property, std::move(classes));
   const Id128 id = Id128::generate();
   const doc::Command create =
       doc::cmd_create(id, "engine.scene.MeshPlacement", Id128{}, std::move(properties));

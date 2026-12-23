@@ -599,7 +599,10 @@ struct Instance @version(5) {
 /// difference a document forces: it has no table of meshes to index, so the mesh is named by its
 /// path. What the editor's viewport draws (docs/subsystems/doc_scene.md): each live record of this
 /// type is one instance, and an edit to `translation` moves it in the next frame.
-struct MeshPlacement @version(1) @kind(record) {
+///
+/// Version 2 (C63): `content_classes`, what the record adds to its mesh's class. A record written
+/// before it holds none, which is unclassified, and reads as it did.
+struct MeshPlacement @version(2) @additive(2) @kind(record) {
   name: string
   /// A glTF, GLB or .clusters file, relative to the document's directory or `<root>://<relative>`,
   /// never absolute: refused when written and left out when read (docs/subsystems/protocol.md,
@@ -611,6 +614,12 @@ struct MeshPlacement @version(1) @kind(record) {
   yaw_deg: f32 = 0
   /// Absent: 1, 1, 1.
   scale: vec3?
+  /// What this placement adds to its mesh's class, by category and level name (the provenance
+  /// sidecar's schema form): it raises the class of the mesh it places and never lowers it, and
+  /// `doc.place_asset` and `editor.import_mesh` write the asset's own declared class here. Absent
+  /// is unclassified. A transaction that lowers a placement's composed value is a person's
+  /// (docs/content-classes.md, "Where a class is declared, and by whom").
+  content_classes: engine.content.ContentClasses? @since(2)
 }
 
 /// A rock ridge: a raised band along a segment, full height on the segment and falling to nothing

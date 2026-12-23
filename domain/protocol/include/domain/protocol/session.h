@@ -13,6 +13,7 @@
 #include <domain/protocol/leases.h>
 #include <domain/protocol/policy.h>
 #include <domain/protocol/proposals.h>
+#include <domain/protocol/record_classes.h>
 #include <domain/protocol/rpc.h>
 #include <domain/protocol/side_file.h>
 #include <foundation/io/roots.h>
@@ -335,7 +336,25 @@ class Session {
   // ------------------------------ docs/subsystems/protocol.md, "Blobs and checkpoints".
 
   // Bytes into the document's blob store (domain/doc/blob_store.h). Changes no document.
-  bool put_blob(std::string_view bytes, std::string_view media, BlobResult& out, RpcError& error);
+  // `classes` (C63; protocol.md, "A blob's class") is what the putter says the bytes are, against
+  // `categories()`: kept beside the blob, joined with what an earlier put of the same bytes left
+  // there and never lowered, so the same bytes put again as `none` keep the class they had.
+  bool put_blob(std::string_view bytes, std::string_view media, BlobResult& out, RpcError& error,
+                const content_class::ContentClasses& classes = {});
+  // The class kept beside blob `name`: `none` when no put gave it one. False, `out` the unreadable
+  // class, when what is kept there cannot be read.
+  bool blob_classes(std::string_view name, content_class::ContentClasses& out, RpcError& error);
+
+  // --- content classes (C63; record_classes.h; docs/content-classes.md) ------------------------
+  // The categories this session orders a class by: the engine's three, and each ladder the data
+  // it read brought (a placed container's section 54, a blob's kept class). A host is given no
+  // categories file, so a game's category it has not met is ordered by name alone.
+  content_class::Categories& categories() noexcept { return categories_; }
+  const content_class::Categories& categories() const noexcept { return categories_; }
+  // Whether any record of the document may hold a `content_classes`: false for a document that
+  // never held one, and then the fall check costs a transaction this one test and a look at each
+  // command for the property's name, and never a look in the document. It only ever turns true.
+  bool holds_classes() const noexcept { return classes_met_; }
   // Removes the blobs nothing can bring back: no layer, no journal patch and no open proposal's
   // merge base names them, and they are older than `params.min_age_s`.
   bool collect_blobs(const CollectBlobsParams& params, CollectBlobsResult& out, RpcError& error);
@@ -362,6 +381,22 @@ class Session {
 
  private:
   class Guard;
+  // The fall check over the placements a write touches (session.cpp): what `Guard` holds for every
+  // road with a caller, and what a promotion and a rejection ask before they commit anything.
+  class ClassWatch;
+  // A placement's composed class two ways: through the whole stack, and through the accepted
+  // layers alone (every layer that is not a proposal), which is what a promotion changes.
+  void class_views(doc::ObjectId id, RecordClass& whole, RecordClass& accepted) const;
+  // Sets `classes_met_` when a layer already holds a class (a load's one pass) or a command
+  // brings one.
+  void look_for_classes();
+  void note_classes(std::span<const doc::Command> commands) noexcept;
+  // A promotion's or a rejection's two patches, applied and taken back, with the fall check over
+  // every record either touches: `target_commands` into layer `target` (none for a rejection),
+  // then the proposal layer `proposal` emptied. False with 1008 when a placement's class would
+  // fall and `caller` is not a person; nothing is committed either way.
+  bool check_class_fall(u32 target, std::span<const doc::Command> target_commands, u32 proposal,
+                        const Caller& caller, RpcError& error);
   // A check-only pass of `commit_commands` for a staging call: the first `held` commands are the
   // transaction's, applied again, and the rest are the call's; nothing is committed, and the
   // indices of the call's commands that applied are appended to `accepted`.
@@ -451,6 +486,8 @@ class Session {
   // `host_mark_path`): what another host's open tells this host's live leases by.
   SideFileLock host_mark_;
   ProposalTable proposals_;
+  content_class::Categories categories_;  // the engine's three and what the data taught
+  bool classes_met_ = false;              // holds_classes
   TransactionsFile transactions_;
   Vector<TransactionHold> transaction_holds_;
   Subscriptions* events_ = nullptr;

@@ -146,6 +146,137 @@ void register_side_file_steps() {
 }
 }  // namespace
 
+// ---- ClassWatch -------------------------------------------------------------------------------
+//
+// The content-class rule of a write (record_classes.h; docs/content-classes.md, "Where a class is
+// declared, and by whom"): `before` records, for each object the write names, the class its
+// placement composes to before its first change; `finish` composes it again and refuses the write
+// when any category fell. Two compositions are held to it: the whole stack's, which is what a read
+// of the document answers, and the accepted layers' (every layer that is not a proposal), which is
+// what a promotion changes while the whole stack's stays as the proposal already made it.
+//
+// It is on only for a caller who is not a person, in a document that holds a class: off, `before`
+// is one branch a command and `finish` one a write. A deleted placement, and one retyped into
+// something else, composes to `none`, so deleting a classified placement is a fall.
+
+class Session::ClassWatch {
+ public:
+  ClassWatch(const Session& session, const Caller* caller)
+      : session_(session),
+        caller_(caller),
+        on_(caller != nullptr && caller->human_via.empty() && session.classes_met_) {}
+
+  bool on() const noexcept { return on_; }
+
+  void before(doc::ObjectId id) {
+    if (!on_ || id.is_null() || seen_.contains(id)) return;
+    seen_.insert(id);
+    // No layer holds a class for it: nothing of it can fall, whatever the write does.
+    if (session_.doc_.property(id, k_content_classes_property) == nullptr) return;
+    Watched w;
+    w.id = id;
+    session_.class_views(id, w.whole, w.accepted);
+    if (w.whole.none() && w.accepted.none()) return;
+    watched_.push_back(std::move(w));
+  }
+
+  bool finish(RpcError& error) const {
+    if (!on_) return true;
+    RecordClass whole, accepted;
+    std::string category;
+    for (const Watched& w : watched_) {
+      session_.class_views(w.id, whole, accepted);
+      if (!class_falls(session_.categories_, w.whole, whole, category) &&
+          !class_falls(session_.categories_, w.accepted, accepted, category))
+        continue;
+      JsonValue extra = JsonValue::object();
+      extra.set("object", JsonValue(hex_of(w.id)));
+      if (!category.empty()) extra.set("category", JsonValue(category));
+      error = forbidden(
+          "the content class of placement " + hex_of(w.id) + " would fall" +
+              (category.empty() ? std::string() : " in category " + category) +
+              ": a record may raise its asset's class, and only a person's role lowers one (a "
+              "delete, an undo of a raise and a rollback past one are lowerings too); nothing "
+              "was changed",
+          "content class", caller_->role != nullptr ? caller_->role->name : caller_->who.role,
+          std::move(extra));
+      return false;
+    }
+    return true;
+  }
+
+ private:
+  struct Watched {
+    doc::ObjectId id;
+    RecordClass whole;
+    RecordClass accepted;
+  };
+
+  const Session& session_;
+  const Caller* caller_;
+  bool on_;
+  Vector<Watched> watched_;
+  HashSet<doc::ObjectId> seen_;
+};
+
+void Session::class_views(doc::ObjectId id, RecordClass& whole, RecordClass& accepted) const {
+  // What `Document::compose` and `Document::property` make of the records, over two sets of
+  // layers at once: the strongest definition's type, a tombstone at or above it, and the
+  // strongest record that sets the property.
+  struct View {
+    bool defined = false;
+    bool deleted = false;
+    std::string_view type;
+    const JsonValue* value = nullptr;
+
+    void take(const doc::ObjectRecord& r) {
+      if (!r.type.empty()) {
+        defined = true;
+        deleted = r.deleted;
+        type = r.type;
+      } else if (r.deleted) {
+        deleted = true;
+      }
+      if (const JsonValue* v = r.properties.find_value(k_content_classes_property)) value = v;
+    }
+    const JsonValue* placed() const {
+      return defined && !deleted && type == k_mesh_placement_type ? value : nullptr;
+    }
+  };
+  View all, kept;
+  const doc::Document& d = doc_;
+  d.visit_records(id, [&](u32 layer, const doc::ObjectRecord& r) {
+    all.take(r);
+    const doc::Layer& l = d.layer(layer);
+    if (l.role() != doc::LayerRole::Proposal && proposals_.find(l.name()) == nullptr) kept.take(r);
+  });
+  read_record_class(all.placed(), whole);
+  read_record_class(kept.placed(), accepted);
+}
+
+void Session::look_for_classes() {
+  // One pass at the load, over what the load just read: a document with no class anywhere then
+  // pays the fall check nothing but its one test.
+  const doc::Document& d = doc_;
+  for (u32 i = 0; i < d.layer_count() && !classes_met_; ++i) {
+    for (const auto& entry : d.layer(i).records()) {
+      const JsonValue* v = entry.second.properties.find_value(k_content_classes_property);
+      if (v == nullptr || v->is_null()) continue;
+      classes_met_ = true;
+      break;
+    }
+  }
+}
+
+void Session::note_classes(std::span<const doc::Command> commands) noexcept {
+  if (classes_met_) return;
+  for (const doc::Command& c : commands) {
+    if (!carries_class(c)) continue;
+    classes_met_ = true;
+    return;
+  }
+}
+
 // ---- Guard ------------------------------------------------------------------------------------
 //
 // What a client's write into a layer is checked against (plan 06 §6.5): the proposal's owner and
@@ -161,7 +292,7 @@ void register_side_file_steps() {
 class Session::Guard {
  public:
   Guard(Session& session, const Caller* caller, i64 now_ms)
-      : session_(session), caller_(caller), now_ms_(now_ms) {}
+      : session_(session), caller_(caller), now_ms_(now_ms), classes_(session, caller) {}
 
   // `step`: an undo or redo replays a patch the journal already accepted, so the proposal's owner
   // and state are not asked again — undoing a promotion's emptying patch has to work, and the
@@ -225,6 +356,8 @@ class Session::Guard {
   }
 
   void before(doc::ObjectId id) {
+    // The content-class rule is every road's, whatever the role and the leases ask (C63).
+    classes_.before(id);
     if (!records_ || id.is_null() || seen_.contains(id)) return;
     seen_.insert(id, touched_.size());
     Touched& t = touched_.emplace_back();
@@ -234,14 +367,15 @@ class Session::Guard {
 
   // Every object `before` recorded, where it stood and where it stands.
   bool finish(RpcError& error) {
-    if (!records_) return true;
-    Place after;
-    for (const Touched& t : touched_) {
-      if (t.before.defined && !check(t.id, t.before, error)) return false;
-      place_of(session_.doc_, t.id, partition_, after);
-      if (after.defined && !check(t.id, after, error)) return false;
+    if (records_) {
+      Place after;
+      for (const Touched& t : touched_) {
+        if (t.before.defined && !check(t.id, t.before, error)) return false;
+        place_of(session_.doc_, t.id, partition_, after);
+        if (after.defined && !check(t.id, after, error)) return false;
+      }
     }
-    return true;
+    return classes_.finish(error);
   }
 
   void reserve(u32 count) {
@@ -334,6 +468,7 @@ class Session::Guard {
   bool records_ = false;
   Vector<Touched> touched_;
   HashMap<doc::ObjectId, u32> seen_;
+  ClassWatch classes_;
 };
 
 // ---- Session ---------------------------------------------------------------------------------
@@ -358,6 +493,7 @@ bool Session::load(RpcError& error) {
     error = make_error(codes::k_io_error, std::move(message));
     return false;
   }
+  look_for_classes();
   return load_side_files(error);
 }
 
@@ -592,6 +728,8 @@ bool Session::commit_commands(std::span<const doc::Command> commands, doc::Attri
   Guard guard(*this, caller, attribution.timestamp_unix_ms);
   if (!guard.begin(layer, false, error)) return false;
   guard.reserve(static_cast<u32>(commands.size()));
+  // After the guard was made: a class this write brings has nothing before it to fall from.
+  note_classes(commands);
   // The patch names the layer it edited, so undo and redo find it again; the session's own edit
   // layer is restored before anything is written, because the manifest records it.
   const u32 edit_layer = doc_.edit_layer();
@@ -728,6 +866,7 @@ bool Session::check_commands(std::span<const doc::Command> commands,
   Guard guard(*this, caller, now);
   if (guarded && !guard.begin(layer, false, error)) return false;
   if (guarded) guard.reserve(static_cast<u32>(commands.size()));
+  note_classes(commands);
   const u32 edit_layer = doc_.edit_layer();
   doc_.set_edit_layer(layer);
   doc::Transaction tx = doc_.begin(attribution);
@@ -976,6 +1115,10 @@ bool Session::step(bool backwards, u32 steps, const Caller* caller, StepResult& 
     guard.reserve(patch.forward.size());
     for (const doc::Command& c : patch.forward)
       guard.before(c.id);
+    // A step can bring a class back as a commit brings one in: a redo by its forward commands, an
+    // undo by the records its inverse restores.
+    note_classes(std::span<const doc::Command>(patch.forward.data(), patch.forward.size()));
+    note_classes(std::span<const doc::Command>(patch.inverse.data(), patch.inverse.size()));
     if (!(backwards ? doc_.undo(patch) : doc_.redo(patch))) {
       error = make_error(codes::k_document_error, std::string(backwards ? "undo" : "redo") +
                                                       " failed at patch " + std::to_string(at));
@@ -1676,6 +1819,15 @@ bool Session::promote(const PromoteParams& params, const Caller& caller, Promote
   result.ok = result.refused.empty();
   if (!result.ok || params.dry_run) return true;
 
+  // The content-class rule, against the promoter and before anything is committed (C63): the
+  // target's patch and the proposal's emptying are applied, asked and taken back, so a promotion
+  // that would lower a placement's class is refused whole. A lowering a person wrote into the
+  // proposal lands only when a person promotes it.
+  if (!check_class_fall(static_cast<u32>(t),
+                        std::span<const doc::Command>(commands.data(), commands.size()),
+                        static_cast<u32>(p), caller, error))
+    return false;
+
   // Commit: the target's patch, under the promoter, with the proposal's own reason in the
   // rationale (plan 06 §6.8: an accepted proposal records why next to the change), and then the
   // proposal's emptying patch. Neither is checked against leases: the promotion is the merge the
@@ -1744,6 +1896,8 @@ bool Session::reject(const RejectParams& params, const Caller& caller, RpcError&
                       "layer", role->name);
     return false;
   }
+  // Emptying the proposal takes away whatever raise it held: asked before anything changes (C63).
+  if (!check_class_fall(static_cast<u32>(p), {}, static_cast<u32>(p), caller, error)) return false;
   entry->info.state = ProposalState::Rejected;
   entry->info.closed_by = caller.who.actor;
   entry->info.closed_unix_ms = time::wall_unix_ms();
@@ -1760,6 +1914,42 @@ bool Session::reject(const RejectParams& params, const Caller& caller, RpcError&
   if (!save_proposals(params.proposal, error)) return false;
   publish_proposal("proposal_rejected", params.proposal, caller.who.actor, caller.connection);
   return true;
+}
+
+bool Session::check_class_fall(u32 target, std::span<const doc::Command> target_commands,
+                               u32 proposal, const Caller& caller, RpcError& error) {
+  ClassWatch watch(*this, &caller);
+  if (!watch.on()) return true;
+  Vector<doc::Command> emptying;
+  for (auto [id, record] : static_cast<const doc::Document&>(doc_).layer(proposal).records())
+    emptying.push_back(doc::cmd_remove_record(id));
+  for (const doc::Command& c : target_commands)
+    watch.before(c.id);
+  for (const doc::Command& c : emptying)
+    watch.before(c.id);
+  // Two transactions, one a layer, the second inside the first and taken back first: a
+  // transaction's inverse commands are its own layer's. The commands replay a diff, so they are
+  // applied as the commit applies them, without the composed document's preconditions.
+  const u32 edit_layer = doc_.edit_layer();
+  bool ok = true;
+  {
+    doc_.set_edit_layer(target);
+    doc::Transaction landing = doc_.begin(caller.who);
+    for (const doc::Command& c : target_commands)
+      (void)landing.apply(c, false);
+    {
+      doc_.set_edit_layer(proposal);
+      doc::Transaction cleared = doc_.begin(caller.who);
+      for (const doc::Command& c : emptying)
+        (void)cleared.apply(c, false);
+      ok = watch.finish(error);
+      cleared.rollback();
+    }
+    doc_.set_edit_layer(target);
+    landing.rollback();
+  }
+  doc_.set_edit_layer(edit_layer);
+  return ok;
 }
 
 // ---- SessionManager --------------------------------------------------------------------------

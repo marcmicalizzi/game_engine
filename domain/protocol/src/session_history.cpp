@@ -51,8 +51,16 @@ bool Session::blobs_held(const doc::Command& command, ApplyResult& result) const
   return held;
 }
 
+// Where a blob's class is kept: beside the blob, under a name that is not a blob's, so the store's
+// listing and its collection never take it for one, and a checkpoint, which commits `blobs/`
+// whole, carries it. The bytes are `content_class::encode_classes`'s record, ladders included, so
+// a host that opens the document later orders the class without being told the game's categories.
+static std::string blob_classes_path(std::string_view dir, std::string_view name) {
+  return BlobStore::path_of(dir, name) + ".classes";
+}
+
 bool Session::put_blob(std::string_view bytes, std::string_view media, BlobResult& out,
-                       RpcError& error) {
+                       RpcError& error, const content_class::ContentClasses& classes) {
   if (!check_writable(error)) return false;
   std::string message;
   if (!BlobStore::put(*vfs_, dir_, bytes, media, out.ref, &out.created, &message)) {
@@ -60,7 +68,46 @@ bool Session::put_blob(std::string_view bytes, std::string_view media, BlobResul
     return false;
   }
   out.path = BlobStore::path_of(dir_, out.ref.blob);
+  // The class: what is kept joined with what this put says, written only when that raises it. A
+  // put that says nothing reads nothing and writes nothing, which is every put there was.
+  if (content_class::is_none(classes)) return true;
+  content_class::ContentClasses kept;
+  if (!blob_classes(out.ref.blob, kept, error)) return false;
+  const content_class::ContentClasses joined = content_class::join(kept, classes);
+  if (joined == kept) return true;
+  Vector<u8> record;
+  content_class::encode_classes(categories_, joined, nullptr, record);
+  const io::Status written =
+      vfs_->write(blob_classes_path(dir_, out.ref.blob),
+                  std::string_view(reinterpret_cast<const char*>(record.data()), record.size()));
+  if (written != io::Status::Ok) {
+    error = make_error(codes::k_io_error, "blob " + out.ref.blob +
+                                              "'s content class could not be kept: " +
+                                              std::string(io::status_name(written)));
+    return false;
+  }
   return true;
+}
+
+bool Session::blob_classes(std::string_view name, content_class::ContentClasses& out,
+                           RpcError& error) {
+  out = content_class::ContentClasses{};
+  const std::string path = blob_classes_path(dir_, name);
+  if (!vfs_->exists(path)) return true;
+  std::string bytes;
+  std::string why;
+  const io::Status read = vfs_->read(path, bytes);
+  if (read == io::Status::Ok &&
+      content_class::decode_classes(
+          categories_, std::span<const u8>(reinterpret_cast<const u8*>(bytes.data()), bytes.size()),
+          out, why))
+    return true;
+  // A class that cannot be read is never `none`.
+  out = content_class::unreadable(categories_);
+  error = make_error(codes::k_io_error,
+                     "blob " + std::string(name) + "'s kept content class cannot be read: " +
+                         (read != io::Status::Ok ? std::string(io::status_name(read)) : why));
+  return false;
 }
 
 bool Session::collect_blobs(const CollectBlobsParams& params, CollectBlobsResult& out,
