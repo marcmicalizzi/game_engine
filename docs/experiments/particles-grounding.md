@@ -4,7 +4,7 @@
   for a wood fire's sparks, a ground metal's sparks and a footfall's or an impact's puff of dust
   (roadmap R474), and which it has to leave to whoever authors the emitter.
 - **Date:** 2026-12-23. **Machine state:** nothing was built, run or measured; a reading.
-- **Decision:** none of its own. The capability's page, `docs/subsystems/particles.md`, says what it
+- **Decision:** none of its own. [particles](../subsystems/particles.md) says what the capability
   takes from here.
 
 ## How to read this page
