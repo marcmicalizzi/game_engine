@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W169",
+  "reason": "what-to-run.md names the flight under a texture ceiling, engine_view.frame_loop_ceiling, among the tests that wait for the card",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": -3,
+    "page:docs/subsystems/renderer.md": -177,
+    "page:docs/subsystems/apps.md": -1,
+    "page:docs/subsystems/gfx.md": -2,
+    "page:docs/subsystems/texture.md": -7,
+    "page:docs/ci/what-to-run.md": 22
+  }
+}
