@@ -29,7 +29,7 @@ constexpr u32 k_point = static_cast<u32>(Archetype::PointTower);
 
 // The default island with the point tower's switch on: the weight the shipped downtown gives the
 // slab, beside the slab's. `lot_width_max` widens downtown's lots where a case wants wide ones.
-Params weighted_params(u64 seed, f32 radius, f32 lot_width_max = 0.0f) {
+IslandParams weighted_params_source(u64 seed, f32 radius, f32 lot_width_max = 0.0f) {
   IslandParams source = default_island_params();
   source.seed = seed;
   source.radius = radius;
@@ -41,6 +41,19 @@ Params weighted_params(u64 seed, f32 radius, f32 lot_width_max = 0.0f) {
     s.archetypes.push_back(w);
     if (lot_width_max > 0.0f) s.lot_width_max = lot_width_max;
   }
+  return source;
+}
+
+Plan plan_of(const IslandParams& source) {
+  Params p;
+  std::string error;
+  const bool ok = params_from_schema(source, p, error);
+  REQUIRE_MESSAGE(ok, error);
+  return make_plan(p);
+}
+
+Params weighted_params(u64 seed, f32 radius, f32 lot_width_max = 0.0f) {
+  const IslandParams source = weighted_params_source(seed, radius, lot_width_max);
   Params p;
   std::string error;
   const bool ok = params_from_schema(source, p, error);
@@ -285,7 +298,8 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
     // BC 3002.4: an elevator from five storeys.
     CHECK(cars >= 1);
     // BC 1007.1.1: with sprinklers, the exits at least a third of the plan's diagonal apart. The
-    // building rules' own fraction is 0.33, so the measure here allows it that hundredth.
+    // building rules' own figure is 0.33, a hair under a third, and is what holds centre to
+    // centre; the clause measures door to door, which the walk's case holds to the third.
     const f64 apart = std::hypot(f64(sx[0] - sx[1]), f64(sz[0] - sz[1]));
     CHECK(apart >= 0.33 * std::hypot(f64(w), f64(d)) - 1.0);
     // The dwellings: from the facade to the corridor at most 30 ft, New York's Multiple Dwelling
@@ -327,10 +341,12 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
 
 // Fails when a dwelling is laid out with no wall on the outside or no window in one, when the ring
 // stops joining up, or when a door ends up farther from a stair than Approved Document B vol. 1
-// allows a flat whose escape goes two ways: 30 m from its entrance door to the stair (Table 3.1).
-// Both stairs are held to it, not only the nearer.
+// allows a flat whose escape goes two ways: 30 m from its entrance door to the stair (3.27,
+// Diagram 3.8). Both stairs are held to it, not only the nearer. And when the two stairs' doors
+// come nearer each other than a third of the plate's diagonal, which is New York's Building Code
+// 1007.1.1 with sprinklers, measured between the doorways' centres as its 1007.1.1.1 says.
 TEST_CASE("city point tower: every dwelling has a window and walks to both stairs") {
-  f64 near_max = 0.0, far_max = 0.0;
+  f64 near_max = 0.0, far_max = 0.0, doors_min = 1.0;
   u32 dwellings = 0;
   for (const Building& b : towers()) {
     Vector<u8> windowed;
@@ -352,6 +368,21 @@ TEST_CASE("city point tower: every dwelling has a window and walks to both stair
     // The floors above the ground repeat, so the ground, the first and the last are walked.
     for (const u32 f : {0u, 1u, b.floors.size() - 1u}) {
       Walk walk(b, f);
+      Spot at[2];
+      u32 stair_doors = 0;
+      for (const u32 o : walk.openings) {
+        const Wall& w = b.walls[b.openings[o].wall];
+        for (const u32 s : {w.a, w.b}) {
+          if (s == k_outside || b.spaces[s].kind != SpaceKind::Stair) continue;
+          if (stair_doors < 2) at[stair_doors] = spot_of(b, b.openings[o]);
+          ++stair_doors;
+        }
+      }
+      REQUIRE(stair_doors == 2);
+      const f64 apart = std::hypot(at[0].x - at[1].x, at[0].z - at[1].z) /
+                        std::hypot(f64(b.footprint.width()), f64(b.footprint.depth()));
+      CHECK_MESSAGE(apart * 3.0 >= 1.0, "lot " << b.lot_id << " floor " << f << ": " << apart);
+      doors_min = std::min(doors_min, apart);
       for (u32 ui = 0; ui < b.units.size(); ++ui) {
         if (b.units[ui].floor != f) continue;
         REQUIRE_MESSAGE(entry[ui] != k_no_id, "lot " << b.lot_id << " unit " << ui);
@@ -380,7 +411,98 @@ TEST_CASE("city point tower: every dwelling has a window and walks to both stair
     }
   }
   MESSAGE(dwellings << " dwellings; to the nearer stair at most " << near_max / 100.0
-                    << " m, to the farther " << far_max / 100.0 << " m");
+                    << " m, to the farther " << far_max / 100.0 << " m; the stairs' doors at least "
+                    << doors_min << " of the diagonal apart");
+}
+
+// Fails when any of three limits is loosened that the town above never reaches, because another
+// binds there first: 65 per cent of the lot, 1.3 to 1, and the travel rule round half the ring.
+// Hand-made lots, in a downtown with no rear setback, under rules that ask for stairs farther
+// apart or a shorter walk, so each of the three is the one that stops a plate somewhere.
+TEST_CASE("city point tower: the coverage, the ratio and the walk each stop a plate") {
+  struct Limits {
+    f32 separation;
+    f32 travel;
+  };
+  Plan plan = weighted_plan();
+  const u32 lot = towers()[0].lot;
+  Lot& l = plan.lots[lot];
+  Style& style = plan.params.styles[k_downtown];
+  style.setback_rear_cm = 0;
+  const Rect at = l.rect;
+  const bool along_x = l.front == 1 || l.front == 3;
+  for (const Limits rules : {Limits{0.33f, 30.0f}, Limits{0.36f, 60.0f}, Limits{0.28f, 26.0f}}) {
+    plan.params.rules.stair_separation_q = to_q16(rules.separation);
+    plan.params.rules.max_travel_cm = to_cm(rules.travel);
+    Grammar grammar(plan);
+    Building b;
+    std::string error;
+    u32 built = 0, refused = 0;
+    f64 cover = 0.0, ratio = 0.0;
+    i32 half_max = 0;
+    for (i32 w = 3600; w <= 6000; w += 80) {
+      for (i32 d = 2600; d <= 6000; d += 80) {
+        l.rect = Rect{at.x0, at.z0, at.x0 + (along_x ? w : d), at.z0 + (along_x ? d : w)};
+        if (!grammar.generate(lot, Stage::Floors, b, &error)) {
+          ++refused;
+          continue;
+        }
+        ++built;
+        const i64 fw = b.footprint.width();
+        const i64 fd = b.footprint.depth();
+        Rect ring = b.footprint;
+        bool first = true;
+        for (const Space& s : b.spaces) {
+          if (s.kind != SpaceKind::Corridor) continue;
+          ring = first ? s.rect
+                       : Rect{std::min(ring.x0, s.rect.x0), std::min(ring.z0, s.rect.z0),
+                              std::max(ring.x1, s.rect.x1), std::max(ring.z1, s.rect.z1)};
+          first = false;
+        }
+        const i32 half = ring.width() + ring.depth() - 2 * b.corridor_cm;
+        CHECK(fw * fd * 100 <= i64{w} * d * 65);
+        CHECK(std::max(fw, fd) * 10 <= std::min(fw, fd) * 13);
+        CHECK(half <= plan.params.rules.max_travel_cm);
+        cover = std::max(cover, f64(fw * fd) / (f64(w) * d));
+        ratio = std::max(ratio, f64(std::max(fw, fd)) / f64(std::min(fw, fd)));
+        half_max = std::max(half_max, half);
+      }
+    }
+    MESSAGE("stairs " << rules.separation << " of the diagonal, " << rules.travel << " m: " << built
+                      << " lots built on, " << refused << " refused; to " << cover
+                      << " of the lot, " << ratio << " : 1, half the ring " << half_max << " cm");
+    CHECK(built > 0);
+    CHECK(refused > 0);
+  }
+}
+
+// Fails when a legal rule that a point tower cannot be built under deals one all the same, or when
+// a finer module takes the lobby under its least width.
+TEST_CASE(
+    "city point tower: a corridor with no room for a door deals none, and a 1 m module fits") {
+  IslandParams source = weighted_params_source(k_golden_seed, 2000.0f);
+  source.building.corridor_width = 1.18f;  // a door of 0.9 m and 0.15 m each side is 1.2
+  PlanStats st;
+  plan_stats(plan_of(source), st);
+  CHECK(st.lots_by_archetype[k_point] == 0);
+  CHECK(st.lots_by_archetype[static_cast<u32>(Archetype::ApartmentTower)] > 0);
+
+  source.building.corridor_width = 1.2f;
+  source.building.module = 1.0f;
+  const Plan fine = plan_of(source);
+  const Vector<u32> lots = towers_of(fine);
+  REQUIRE(!lots.empty());
+  Grammar grammar(fine);
+  Building b;
+  Report report;
+  std::string error;
+  for (const u32 lot : lots) {
+    REQUIRE_MESSAGE(grammar.generate(lot, Stage::Rooms, b, &error), error);
+    report.clear();
+    validate_building(fine, b, report);
+    CHECK_MESSAGE(report.passed(), "lot " << b.lot_id << ": " << rules_of(report));
+  }
+  MESSAGE(lots.size() << " towers at a 1.2 m corridor and a 1 m module");
 }
 
 // Fails when two spaces overlap or leave a gap, when a floor above the first differs from it, or
