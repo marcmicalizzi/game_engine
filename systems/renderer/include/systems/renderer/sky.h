@@ -94,6 +94,8 @@ class SkyPass {
 
   // The provider at game time `time_s`.
   void evaluate(f64 time_s, FrameSky& out) const noexcept;
+  // The provider's air, the same at every time; only while `active()` (light_reach.h, R450).
+  const scene_gen::Atmosphere& air() const noexcept { return provider_.atmosphere(); }
   // The frame's block: the air, the lights, the eye, the views, the exposure and the tables'
   // addresses.
   void fill(const FrameSky& sky, const ViewSet& views, const Camera& camera,

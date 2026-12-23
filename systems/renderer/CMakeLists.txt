@@ -70,6 +70,8 @@ engine_module(NAME renderer LAYER systems
           src/frame_step.cpp
           # R227: the bytes a frame writes for the card and copies back, by path (frame_transfer.h).
           src/frame_transfer.cpp
+          # R450: whether a sky's light can reach anything a frame shades (light_reach.h).
+          src/light_reach.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
@@ -298,6 +300,9 @@ if(TARGET engine::sky)
        tests/exposure_tests.cpp
        # R391: the white balance, off, declared and from the sky.
        tests/white_balance_tests.cpp
+       # R450: which lights of a sky reach what a frame shades, against the shaders' own test over
+       # the earth's hours and other planets, and a night drawn with the sun's queries left out.
+       tests/light_reach_tests.cpp
        # W350: a lit region's glow through the renderer, and its switch's elevation on the mirror
        # held to domain/sky's constant.
        tests/sky_glow_scene_tests.cpp

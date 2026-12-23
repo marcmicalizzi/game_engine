@@ -22,6 +22,7 @@
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/eye_shell.h>
 #include <systems/renderer/gi_preroll.h>
+#include <systems/renderer/light_reach.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
@@ -5254,8 +5255,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         resolve.half_x1 = target.width;
       }
     }
-    // The world-space cache (R69): what the sample and fold passes read from this same block, and
-    // what the resolve's ambient reads (`scene_ambient`, material.slang).
+    // The world-space cache (R69): what its passes and the ambient (`scene_ambient`) read here.
     if (gi_on) {
       resolve.gi_cells = gi_cache_.address;
       resolve.gi_flags = gi_flags;
@@ -5277,6 +5277,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if ((gi_flags & gfx::k_gi_read) != 0u && foliage_backlit_tier_tunable() == 0u)
         resolve.shadow_flags |= gfx::k_shadow_foliage_backlit_estimate;  // R177's low tier
     }
+    drop_unreaching_sun(resolve, sky_, frame_sky_, scene, frame.camera.position.y);  // R450
     std::memcpy(resolve_bytes + sizeof(gfx::ResolveParams) * v, &resolve, sizeof(resolve));
 
     // ---- the deformed-vertex pool, one block per run ------------------------------------------
