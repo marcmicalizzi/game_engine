@@ -500,6 +500,8 @@ TEST_CASE("water_live: a reach cut by a tile line settles to the uncut flow") {
     tiles.wake(1, TileWake::event);
     for (u32 k = 0; k < 1800; ++k)
       tiles.advance(k_tick_s);
+    // The tiles stepped: 1800 ticks, each at least one sub-step.
+    REQUIRE(tiles.account().substeps >= 1800u);
     f64 depth_off = 0.0;
     f64 flow_off = 0.0;
     for (u32 y = 0; y < 12; ++y) {
@@ -511,13 +513,17 @@ TEST_CASE("water_live: a reach cut by a tile line settles to the uncut flow") {
         flow_off = std::fmax(flow_off, std::fabs(tiles.momentum_x(x, y) - hu) / hu);
       }
     }
-    MESSAGE("cut at " << low << " of 12 cells: the worst cell's depth is off by " << depth_off
+    MESSAGE("cut at " << low << " of 12 cells, " << tiles.account().substeps
+                      << " sub-steps: the worst cell's depth is off by " << depth_off
                       << " of the uncut flow's and its discharge by " << flow_off);
     CHECK(depth_off <= 1e-3);
     CHECK(flow_off <= 1e-3);
     worst = std::fmax(worst, std::fmax(depth_off, flow_off));
   }
   MESSAGE("the worst cell of the three cuts is off by " << worst << " of the uncut flow");
+  // The thousandth is what the row asks. The two flows differ by rounding alone, 7e-16 when this
+  // first ran (2026-12-22, msvc-debug), so a fault far under the thousandth is caught here.
+  CHECK(worst <= 1e-13);
 }
 
 TEST_CASE("water_live: the account closes where a halo ends on an edge that is not a wall") {
