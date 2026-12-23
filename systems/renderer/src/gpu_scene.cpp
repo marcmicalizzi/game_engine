@@ -5294,8 +5294,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                             log::field("mesh", m), log::field("material", source_material_index),
                             log::field("reason", refused));
         }
-        // A body's waves and their bits (water.md, "The spectrum"; W338): a table in the entries after
-        // the material's next one, which is then always there (empty at the low tier with no map).
+        // A body's waves and their bits (water.md, "The spectrum"; W338): a table after the
+        // material's next entry, which is then always there (empty at the low tier with no map).
         gfx::ResolveMaterial wave_entries[gfx::k_water_wave_entries];
         const bool spectrum =
             water && water_material_spectrum(*data_->mesh_info[m].water, material, wave_entries);
