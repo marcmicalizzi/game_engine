@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace engine;
@@ -37,7 +38,7 @@ std::vector<Sampled> sampled_flows() {
           {"1 m at 4 m/s", flow_of(3.6, -1.75, 1.0), 3.31}};
 }
 
-double square(wref::Slope2 s) { return wref::dot2(s, s); }
+double square(const wref::Slope2& s) { return wref::dot2(s, s); }
 
 // How far `value` is from `wanted`, as a share of it. Not doctest's Approx, whose tolerance is on
 // 1 plus the value and so says nothing of a variance of a thousandth.
@@ -92,9 +93,11 @@ TEST_CASE("water reference: the flow detail's noise is as steep and as long as i
     for (const double z : {-8.45, 0.77, 5.12}) {
       const wref::ChannelNoise n = wref::channel_noise(x, z, 1700u);
       const double dx = (wref::channel_noise(x + h, z, 1700u).value -
-                         wref::channel_noise(x - h, z, 1700u).value) / (2.0 * h);
+                         wref::channel_noise(x - h, z, 1700u).value) /
+                        (2.0 * h);
       const double dz = (wref::channel_noise(x, z + h, 1700u).value -
-                         wref::channel_noise(x, z - h, 1700u).value) / (2.0 * h);
+                         wref::channel_noise(x, z - h, 1700u).value) /
+                        (2.0 * h);
       CHECK(std::abs(n.slope.x - dx) < 1.0e-6);
       CHECK(std::abs(n.slope.z - dz) < 1.0e-6);
     }
@@ -138,8 +141,8 @@ TEST_CASE("water reference: the flow detail and the lobe share one variance") {
   // The law is the one in force: a riffle's budget by W365 and by R273.
   const wref::LiveFlow riffle = flow_of(0.47, 0.0, 0.1);
   CHECK(off_by(wref::live_total(riffle, true), 0.048 * 0.048) < 1.0e-9);
-  CHECK(off_by(wref::live_total(riffle, false),
-               std::pow(0.015 * 0.47 / std::sqrt(0.981), 2.0)) < 1.0e-9);
+  CHECK(off_by(wref::live_total(riffle, false), std::pow(0.015 * 0.47 / std::sqrt(0.981), 2.0)) <
+        1.0e-9);
 }
 
 // **And the ripples are as steep as the budget says they are**: the mean square of the slope drawn,
@@ -150,7 +153,7 @@ TEST_CASE("water reference: the drawn slope has the variance the lobe gave up") 
   constexpr int k_side = 160;
   for (const Sampled& s : sampled_flows()) {
     for (const double footprint : {0.0, 0.06}) {
-      CAPTURE(s.name);
+      CAPTURE(std::string(s.name));
       CAPTURE(footprint);
       double carried = 0.0;
       double standing = 0.0;
@@ -171,8 +174,9 @@ TEST_CASE("water reference: the drawn slope has the variance the lobe gave up") 
         }
       }
       const double count = 3.0 * k_side * k_side;
-      MESSAGE(s.name << ", a pixel of " << footprint << " m: drawn " << both / count << " of "
-                     << drawn << ", standing " << standing / count << " of " << drawn_standing);
+      MESSAGE(std::string(s.name) << ", a pixel of " << footprint << " m: drawn " << both / count
+                                  << " of " << drawn << ", standing " << standing / count << " of "
+                                  << drawn_standing);
       REQUIRE(drawn > 0.0);
       CHECK(off_by(both / count, drawn) < 0.10);
       CHECK(off_by(carried / count, drawn - drawn_standing) < 0.10);
@@ -415,8 +419,7 @@ TEST_CASE("water reference: crests stand only on a current fast enough and turn 
     CHECK(wref::length2(f.left) == doctest::Approx(1.0).epsilon(1e-9));
     // One each side of the flow.
     CHECK((f.left.z * d.x - f.left.x * d.z) * (f.right.z * d.x - f.right.x * d.z) < 0.0);
-    CHECK(f.second ==
-          doctest::Approx(0.5 * std::min((froude - 1.0) / 0.2, 1.0)).epsilon(1e-9));
+    CHECK(f.second == doctest::Approx(0.5 * std::min((froude - 1.0) / 0.2, 1.0)).epsilon(1e-9));
   }
 }
 

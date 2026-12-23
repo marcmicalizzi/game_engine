@@ -19,11 +19,13 @@ struct Slope2 {
   double x = 0.0;
   double z = 0.0;
 };
-inline Slope2 operator+(Slope2 a, Slope2 b) { return {a.x + b.x, a.z + b.z}; }
-inline Slope2 operator-(Slope2 a, Slope2 b) { return {a.x - b.x, a.z - b.z}; }
-inline Slope2 operator*(Slope2 a, double k) { return {a.x * k, a.z * k}; }
-inline double dot2(Slope2 a, Slope2 b) { return a.x * b.x + a.z * b.z; }
-inline double length2(Slope2 a) { return std::sqrt(dot2(a, a)); }
+// By reference: MSVC at /O2 miscompiles a struct this size passed by value to two calls of one
+// expression in a function it inlines (compiler_canary_tests.cpp).
+inline Slope2 operator+(const Slope2& a, const Slope2& b) { return {a.x + b.x, a.z + b.z}; }
+inline Slope2 operator-(const Slope2& a, const Slope2& b) { return {a.x - b.x, a.z - b.z}; }
+inline Slope2 operator*(const Slope2& a, double k) { return {a.x * k, a.z * k}; }
+inline double dot2(const Slope2& a, const Slope2& b) { return a.x * b.x + a.z * b.z; }
+inline double length2(const Slope2& a) { return std::sqrt(dot2(a, a)); }
 
 // `water_channel_noise`: the value and its gradient a cell.
 struct ChannelNoise {
@@ -127,8 +129,8 @@ inline double live_standing_k(double surface, double depth) {
   const double u = k_live_standing_speed * surface;
   const double square = u * u;
   const double u2 =
-      0.5 * (square + std::sqrt(std::max(square * square - 4.0 * 9.81 * k_live_standing_tension,
-                                         0.0)));
+      0.5 *
+      (square + std::sqrt(std::max(square * square - 4.0 * 9.81 * k_live_standing_tension, 0.0)));
   const double y = std::max(9.81 * depth / u2, 1.0 / 0.9);
   return std::sqrt(y * y - std::exp(1.0 - y)) / depth;
 }
@@ -138,7 +140,7 @@ inline double live_stands(double surface, double surface_froude) {
          brdf_ref::clamp01((surface_froude - 0.30) / (0.41 - 0.30));
 }
 
-inline Slope2 live_crests(double x, double z, double cell, Slope2 n, u32 seed) {
+inline Slope2 live_crests(double x, double z, double cell, const Slope2& n, u32 seed) {
   const Slope2 s = channel_noise(x / cell, z / cell, seed).slope;
   const Slope2 along = n * dot2(s, n);
   return (along * std::sqrt(1.6) + (s - along) * std::sqrt(0.4)) *
@@ -167,7 +169,7 @@ struct LiveFronts {
   Slope2 right;
   double second = 0.0;
 };
-inline LiveFronts live_fronts(Slope2 d, double froude) {
+inline LiveFronts live_fronts(const Slope2& d, double froude) {
   const double c = std::min(1.0 / froude, 1.0);
   const double s = std::sqrt(std::max(1.0 - c * c, 0.0));
   LiveFronts o;
@@ -204,7 +206,7 @@ struct LivePhases {
   double weight[2] = {0.0, 0.0};
   double norm = 0.0;
 };
-inline LivePhases live_phases(Slope2 surface, double x, double z, double time) {
+inline LivePhases live_phases(const Slope2& surface, double x, double z, double time) {
   const double phase = channel_noise(x / 12.0, z / 12.0, 274u).value;
   LivePhases ph;
   for (int k = 0; k < 2; ++k) {
@@ -281,8 +283,8 @@ inline LiveDetail live_detail(const LiveFlow& f, double cell_m, double x, double
   const double surface = k_live_surface_factor * length2(f.velocity);
   const double standing =
       k_live_standing_share * live_stands(surface, surface / std::sqrt(9.81 * f.depth));
-  o.carried = live_carried_slope(f, cell_m, x, z, time, footprint, variance * (1.0 - standing),
-                                 &o.drawn);
+  o.carried =
+      live_carried_slope(f, cell_m, x, z, time, footprint, variance * (1.0 - standing), &o.drawn);
   if (standing > 0.0)
     o.standing = live_standing(f, x, z, footprint, variance * standing, &o.drawn_standing);
   o.drawn += o.drawn_standing;

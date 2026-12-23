@@ -171,6 +171,7 @@ gfx sky_glow_tests.cpp 31  # b103-msvc-debug
 gfx terrain_material_tests.cpp 31  # b103-msvc-debug
 gfx pipeline_cache_tests.cpp 18  # b103-msvc-debug
 gfx dielectric_specular_tests.cpp 12  # b103-msvc-debug
+gfx water_live_detail_tests.cpp 12  # estimate, to measure (R274): its cases with no device, msvc-debug
 gfx water_live_ground_tests.cpp 8  # b103-msvc-debug
 gfx device_memory_tests.cpp 7  # b103-msvc-debug
 gfx clas_records_tests.cpp 6  # b103-msvc-debug

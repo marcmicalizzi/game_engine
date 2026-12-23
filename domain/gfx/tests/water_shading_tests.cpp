@@ -1660,8 +1660,7 @@ static void check_live_body(double k_sun, bool low_sun,
     gfx::GraphicsPipelineDesc live_desc = resolve_desc;
     if (detailed) live_desc.specialization.set(gfx::k_spec_water_live_detail, 1u);
     gfx::PipelineHandle live_pipeline = {};
-    REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, live_desc, live_pipeline, &error),
-                    error);
+    REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, live_desc, live_pipeline, &error), error);
     block->water_live = grids.address;
     block->water_live_count = 1;
     block->water_time_s = detailed ? k_detail_time : 0.0f;
@@ -1711,9 +1710,9 @@ static void check_live_body(double k_sun, bool low_sun,
     u32 live_rippled = 0;  // pixels whose detail tilts the surface at all (R274)
     // Where the view ray through a place of the screen meets the drawn plane.
     const auto on_drawn = [&](double sx, double sy) {
-      const ref::Dvec3 dir = ref::pixel_direction(eye_d, ref::dvec3(target), ref::dvec3(view_up),
-                                                  static_cast<double>(fov_y), 1.0, k_size, k_size,
-                                                  sx, sy);
+      const ref::Dvec3 dir =
+          ref::pixel_direction(eye_d, ref::dvec3(target), ref::dvec3(view_up),
+                               static_cast<double>(fov_y), 1.0, k_size, k_size, sx, sy);
       return eye_d + dir * (ref::dot(p0 - eye_d, plane) / ref::dot(dir, plane));
     };
     for (u32 y = 0; y < k_size; ++y) {
@@ -1731,16 +1730,15 @@ static void check_live_body(double k_sun, bool low_sun,
         if (detailed) {
           const ref::Dvec3 dx = on_drawn(sx + 0.5, sy) - on_drawn(sx - 0.5, sy);
           const ref::Dvec3 dy = on_drawn(sx, sy + 0.5) - on_drawn(sx, sy - 0.5);
-          detail = wref::live_detail(wref::live_flow(grid, planes.data(), p.x, p.z),
-                                     static_cast<double>(k_cell), p.x, p.z,
-                                     static_cast<double>(k_detail_time),
-                                     std::sqrt(std::max(ref::dot(dx, dx), ref::dot(dy, dy))),
-                                     false);
+          detail = wref::live_detail(
+              wref::live_flow(grid, planes.data(), p.x, p.z), static_cast<double>(k_cell), p.x, p.z,
+              static_cast<double>(k_detail_time),
+              std::sqrt(std::max(ref::dot(dx, dx), ref::dot(dy, dy))), false);
           if (wref::length2(detail.slope()) > 0.0) ++live_rippled;
         }
         // The normal is the state's surface's own (R273, 2026-12-10), not the mesh's `n_ref`.
-        const ref::Dvec3 n_live = ref::normalize(ref::Dvec3{
-            -(a.slope_x + detail.slope().x), 1.0, -(a.slope_z + detail.slope().z)});
+        const ref::Dvec3 n_live = ref::normalize(
+            ref::Dvec3{-(a.slope_x + detail.slope().x), 1.0, -(a.slope_z + detail.slope().z)});
         const ref::Dvec3 v = ref::normalize(eye_d - p);
         const wref::Path path = wref::path(n_live, v, depth, 0.0, 0.0);
         // W164: the tier's top in its share, the live film's, and the bed's own in the rest, as

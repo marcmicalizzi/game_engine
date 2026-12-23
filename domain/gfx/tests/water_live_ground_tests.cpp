@@ -1055,8 +1055,7 @@ LobeParting lobe_parting(f32 n, f32 film = k_lobe_film, double sun = k_lobe_sun,
                          std::abs(int{ref::display(a_lit.y)} - int{ref::display(b_lit.y)}),
                          std::abs(int{ref::display(a_lit.z)} - int{ref::display(b_lit.z)})});
       };
-      const ref::Dvec3 lobe =
-          sheet(wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z, flume));
+      const ref::Dvec3 lobe = sheet(wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z, flume));
       if (apart(lobe, sheet(0.0)) > 2) ++out.parted;
       if (apart(lobe, sheet(wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z))) > 2)
         ++out.off_judged;
@@ -1343,8 +1342,7 @@ void check_flow_lobe(gfx::Device& device, f32 k_film, const f32 (&speeds)[2], do
                       (static_cast<double>(grid.manning_n) * std::sqrt(9.81));
         wref::Params w = body;
         w.roughness = wref::roughness_with(
-            w.roughness,
-            wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z, flume == 1u));
+            w.roughness, wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z, flume == 1u));
         wref::Params w0 = body;
         w0.roughness = wref::roughness_with(w0.roughness, 0.0);
         const ref::Dvec3 linear =
@@ -1547,7 +1545,7 @@ int codes_apart(const u8* drawn, const ref::Dvec3& lit) {
 TEST_CASE("water reference: the detail case's streams part from the smooth sheet") {
   const DetailScene scene;
   for (const DetailStream& s : k_detail_streams) {
-    CAPTURE(s.name);
+    CAPTURE(std::string(s.name));
     const std::vector<f32> planes =
         flow_planes(std::vector<f32>(k_cells * k_cells, s.depth), s.u, s.w);
     u32 sheeted = 0;
@@ -1572,9 +1570,10 @@ TEST_CASE("water reference: the detail case's streams part from the smooth sheet
       }
     }
     REQUIRE(sheeted > 8000);
-    MESSAGE(s.name << ": " << parted << " of " << sheeted << " pixels part; the slope variance is "
-                   << drawn / sheeted << " drawn, " << standing / sheeted
-                   << " of it standing, and " << left / sheeted << " in the lobe");
+    MESSAGE(std::string(s.name) << ": " << parted << " of " << sheeted
+                                << " pixels part; the slope variance is " << drawn / sheeted
+                                << " drawn, " << standing / sheeted << " of it standing, and "
+                                << left / sheeted << " in the lobe");
     CHECK(parted * 4 > sheeted);
     CHECK(drawn > standing);
     if (&s != &k_detail_streams[0]) CHECK(standing > 0.2 * drawn);
@@ -1610,7 +1609,7 @@ TEST_CASE("material resolve: live water's flow detail") {
   };
   std::string path;
   for (const DetailStream& s : k_detail_streams) {
-    CAPTURE(s.name);
+    CAPTURE(std::string(s.name));
     const std::vector<u8> picture = draw(scene.strip, scene.beds, s, 1u, 1u, path);
     const std::vector<f32> planes =
         flow_planes(std::vector<f32>(k_cells * k_cells, s.depth), s.u, s.w);
@@ -1628,9 +1627,9 @@ TEST_CASE("material resolve: live water's flow detail") {
         ++sheeted;
       }
     }
-    MESSAGE(s.name << ": worst " << worst << " of 255 against the reference over " << sheeted
-                   << " pixels, " << rippled << " more than 2 off the smooth sheet's (" << path
-                   << " path)");
+    MESSAGE(std::string(s.name) << ": worst " << worst << " of 255 against the reference over "
+                                << sheeted << " pixels, " << rippled
+                                << " more than 2 off the smooth sheet's (" << path << " path)");
     CHECK(sheeted > 8000);
     CHECK(worst <= 2);
     CHECK(rippled * 4 > sheeted);
