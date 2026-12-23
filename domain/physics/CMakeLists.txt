@@ -34,3 +34,9 @@ engine_module_tests(NAME physics
 engine_module_bench(NAME physics
   SOURCES bench/physics_bench.cpp bench/e19_bench.cpp
   DEPS jobs)
+
+# Roadmap C51: the lattice patch test (docs/subsystems/physics.md, "An edge's compliance from a
+# material"). tests/lattice_patch.h is its fixture, which the bench row loads too. Added to the
+# two targets here rather than in the lists above, so rows that add a file there do not meet this.
+target_sources(engine_physics_tests PRIVATE tests/edge_compliance_tests.cpp)
+target_sources(engine_physics_bench PRIVATE bench/patch_bench.cpp)

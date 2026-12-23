@@ -54,7 +54,7 @@ and the two cage builders `build_cloth_sheet` and `build_lattice_volume` with
 their `ClothSheet` and `LatticeVolume` results.
 `domain/physics/deformable.h` ([ADR-0029](../adr/0029-deformable-volume-budgets.md)): the budget
 constants `k_deformable_ambient_budget_ms` / `k_deformable_hero_budget_ms`, the cage sizing
-constants and `cage_size_verdict`, `volume_compliance_for`, and `SoftBodyBudget`. `domain/physics/physics.h`: `WorldOptions`,
+constants and `cage_size_verdict`, `volume_compliance_for`, `edge_compliance_for`, `lattice_edge_compliance_for` with `LatticeEdgeCompliance` and `edge_shear_share` (C51), and `SoftBodyBudget`. `domain/physics/physics.h`: `WorldOptions`,
 `WorldStats`, `temp_allocator_size_for`, `CompoundChild`, `HeightfieldDesc`, `BodyDesc`,
 `RayHit`, `ShapeHit`, `ContactPhase`, `ContactEvent`, and `World` itself — shape creation
 (box, sphere, capsule, convex hull, triangle mesh, heightfield, compound), what the backend holds
@@ -592,6 +592,145 @@ The sanity check that says the model is describing reality: E19 found 1e-8 by ha
 hand-picked edge compliance of 1e-4 is a Young's modulus of 175 kPa at the same cell. The
 hand-tuned fixture and the plan's authored defaults were already the same material; nothing knew
 it because nothing had written the conversion down.
+
+### An edge's compliance from a material
+
+Roadmap C51 (2026-12-23) wrote the edge counterpart of that conversion and measured it. **The
+last paragraph above is half wrong, and the measurement is what says so**: 1e-4 as "a Young's
+modulus of 175 kPa at the same cell" reads an edge as a rod of the cell's cross-section,
+`α = 1/(E·h)`, which counts a cell's three axis edges and none of its ten diagonals. Counted
+whole, 1e-4 at 5.71 cm is a mean shear modulus of 315 kPa, and with E19's 1e-8 volume compliance
+about 810 kPa of Young's modulus on the mean and 480 kPa pulled along an axis. The hand-tuned
+fixture and the plan's defaults were not the same material. (`deformable.h` keeps its older
+paragraph as it was and says the same below it; mending the sentence there and on the E19 page is
+roadmap C77's, with the callers.)
+
+**The count.** An edge of stiffness k = 1/α and rest length l₀ under a small strain ε stores
+`k·l₀²·(d·ε·d)²/2` along its direction d, so a lattice's elastic constants are a count of its
+edges. A cell of side h of the lattice `build_lattice_volume` makes owns, after sharing with its
+neighbours, three axis edges (twelve, each shared by four cells), six face diagonals (**both**
+diagonals of each face, each shared by two cells) and four body diagonals (**all four**). With
+stiffnesses kₐ, k_f and k_b for the three kinds, and K_v the bulk modulus the volume constraints
+hold (the K of `volume_compliance_for`):
+
+    C11 = (kₐ + 2·k_f + 4·k_b/3) / h + K_v
+    C12 = (     k_f + 4·k_b/3) / h + K_v
+    C44 = (     k_f + 4·k_b/3) / h
+
+The lattice is isotropic when `C11 − C12 = 2·C44`, which is `kₐ = k_f + 8·k_b/3`. So:
+
+| | compliance | what it makes |
+|---|---|---|
+| `edge_compliance_for(p, h, E)` | one number, `9 / (5·μ·h)` | the **mean** of the five independent shears is μ; the shear modulus on the axes is 1.30 μ and across the diagonals 0.56 μ (a Zener ratio of 7/3, whatever the number) |
+| `lattice_edge_compliance_for(p, h, E)` | per kind: axis `7 / (11·μ·h)`, both diagonals `7 / (3·μ·h)` | isotropic, shear modulus μ, Young's modulus E |
+
+The candidate the tissue page offered, an edge coefficient of 5μ/2, is the same rule (the edges of
+a cell sum to 15/2 of μV₀) on a different mesh: it is the axis edge of the Kuhn mesh, which has
+one diagonal a face and one a cell. This lattice has every diagonal, so its one-number coefficient
+is 5μ/9, **a factor of 9/2 smaller**; that factor is the row's answer to "is 5μ/2 the constant".
+Compliance goes as **1/h** at a fixed material, where the volume one goes as h³.
+
+**Which μ.** The authored stiffness is a Young's modulus, and the lattice's bulk modulus is the
+volume constraints' `K_v = (E/3)·p/(1−p)` *plus* the edges' own 5μ/3 (a central-force network has
+Poisson's ratio ¼ by itself; `volume_compliance_for` does not take that share off, as tissue's
+cage does with `K − 5μ/3`). So μ is the root of `E = 9Kμ/(3K + μ)` with `K = K_v + 5μ/3`, that is
+`5μ² + (3K_v − 2E)·μ − E·K_v = 0`: 2E/5 with no volume preservation, E/3 at preservation 1,
+0.354 E at the default 0.8 (`edge_shear_share`). With that μ the built lattice's Young's modulus
+is the stiffness that was authored. What the pair of conversions does **not** give is the authored
+*bulk* modulus: the lattice's is K_v + 5μ/3, 385 kPa at the defaults where `(E/3)·p/(1−p)` says
+267, and its Poisson's ratio 0.413 where the preservation alone would say 0.375. Taking the edges'
+share off the volume constraint is a change to `volume_compliance_for`, which moves every built
+body, and is C77's to decide.
+
+**The skin.** The count is per cell, so an axis edge on a face of a block carries half an interior
+one's stiffness and one on the block's own edge a quarter. The one-number builder gives every edge
+the same compliance and so leaves a skin as stiff as an interior edge's four cells, and the
+block's stiffness then depends on how many cells it was cut into. `build_lattice_volume` taking a
+`LatticeEdgeCompliance` scales each edge's compliance by the cells an interior edge of its kind is
+shared by over the cells this one is (2 or 4 for an axis edge, 2 for a face diagonal, on the
+skin); the one-number form scales nothing and builds what it always built, to the bit.
+
+**The patch test** (`tests/edge_compliance_tests.cpp`, fixture `tests/lattice_patch.h`): a 0.40 m
+block at 2, 4 and 8 cells a side, plan 07's default 200 kPa and 0.8, both conversions, pulled and
+sheared on the backend by ±1% of the stiffness and read off the least-squares affine fit of its
+particles. Both loads are self-equilibrated and nothing is pinned: the pull is on both x faces, so
+the middle plane is a held face on rollers (a pinned face would also stop the block narrowing and
+add the grip's stiffness to the material's), and the shear is the four tractions of a pure shear
+stress, which is simple shear up to a rotation the strain does not see. The same numbers came out
+of `linux-clang-debug` and `linux-gcc-release`, digit for digit as printed.
+
+| cells (h) | E measured, Pa | against 200,000 | G measured, Pa | against 70,755 | Poisson (counted 0.4133) |
+|---|---|---|---|---|---|
+| 2 (20 cm) | 199,896 | −0.05% | 70,783 | +0.04% | 0.4151 |
+| 4 (10 cm) | 199,076 | −0.46% | 70,670 | −0.12% | 0.4147 |
+| 8 (5 cm) | 198,370 | −0.82% | 70,621 | −0.19% | 0.4141 |
+
+The same material at every cell size, to under a percent. The contrast, through the one-number
+builder every built body uses today (one load at +1%, the continuum's tractions):
+
+| cells (h) | 1e-4: E, Pa | 1e-4: G, Pa | `edge_compliance_for`: E, Pa | `edge_compliance_for`: G, Pa |
+|---|---|---|---|---|
+| 2 (20 cm) | 267,364 | 142,136 | 211,409 | 111,825 |
+| 4 (10 cm) | 388,522 | 260,742 | 157,445 | 102,691 |
+| 8 (5 cm) | 639,143 | 488,255 | 133,045 | 97,152 |
+| an unbounded lattice | goes as 1/h | goes as 1/h | 114,040 | 91,719 |
+
+The fixed constant is 2.4 times the Young's modulus and 3.4 times the shear modulus at 5 cm that
+it is at 20 cm (four by the cell, less what the skin gives the coarse block). The one-number
+conversion takes the cell out and leaves the skin and the anisotropy: its block falls towards the
+unbounded lattice's 114 kPa along an axis as the skin thins, 43% under the authored stiffness,
+with the shear on the axes 30% over. **One compliance cannot represent the law on this lattice;
+the three numbers and the shared skin can**, which is why the builder gained the overload.
+
+**The bounds, and where each comes from.**
+
+- *The solve.* The backend projects its constraints one after another inside a sub-step, each
+  seeing the ones before it already applied. At rest that leaves an error of the order of
+  `β = (E/ρ)·dt²/h²`, the square of how far a sound wave gets in a sub-step over the cell. Mass is
+  the fixture's to choose (a static modulus does not depend on it), so each cell size takes the
+  density that makes β 0.02, and the cases hold every measured modulus within β of the authored
+  one and the three cell sizes within β of each other. The residue in the table is that term: at
+  4 cells, β 0.02 measures 0.995 of E and 0.999 of G, and β 0.08 measures 0.981 and 0.996 (a
+  case); at 8 cells E fell 0.8%, 1.5% and 3.0% at β 0.02, 0.04 and 0.08 (measured once, no case).
+  **This is what a cage should expect at the default tick**: at tissue's 1000 kg/m³ and 200 kPa,
+  60 Hz at two sub-steps of eight iterations is β 0.022 for a 10 cm cell, 0.087 for 5 cm and 0.35
+  for 2.5 cm, so below about 5 cm the same material at two cell sizes differs by the solve and not
+  by the conversion, softer where the cell is finer. (The lattice builder's particles all weigh
+  1 kg whatever the cell; a cage that means a density sets its own inverse masses.)
+- *The loads.* A traction is each surface particle's share of its face. **A lattice with body
+  diagonals and Kuhn tetrahedra is not in equilibrium under the continuum's tractions alone**: a
+  sheared cell's body diagonals pull two corners of each z face in and push the other two out, by
+  `k_b/(3·C44·h)` of a cell face's traction (1/7 here), and a cell's six tetrahedra put a third of
+  a face's pressure on each corner its diagonal joins and a sixth on the other two, where the
+  edges put a quarter on each. Both patterns cancel wherever cells meet and are left over at the
+  block's eight corners. The table above is under the lattice's own loads, corner loads included,
+  where the affine state is its equilibrium at any cell size (the fit's residual is under 1% of
+  the displacement). Under the continuum's tractions alone the corners warp and the block reads
+  softer: the shear modulus 67,964, 69,737 and 70,367 Pa at 2, 4 and 8 cells (−3.9%, −1.4%,
+  −0.5%; a case holds the order), the Young's modulus 198.4, 198.9 and 198.4 kPa (measured once
+  with paired loads; within a percent and not resolved from the solve's term). That −3.9% at two
+  cells is the model's and nobody's bug: a block two cells thick is mostly corner.
+- *The strain.* A spring network's stiffness changes with strain at first order (0.2% between +1%
+  and −1%), so the loads are paired and the strains averaged. Smaller strains do not measure
+  better: the backend's positions are floats, a particle 0.2 m from the block's middle resolves
+  15 nm, and a block whose step-by-step motion is a few of those stalls short of its equilibrium
+  (1% short at 8 cells and 0.4% strain).
+- *The one-number rows* are held to a bracket: the unbounded lattice's modulus by the count
+  above, and that times `(n/(n−1))²` for n particles a side, the skin counted whole.
+
+**How the fixture pulls with a known force**, since the world has no per-particle force: a
+`Spring` attachment adds `(gap/dt − v)·follow_rate·dt` to its particle's velocity a step, so an
+anchor a kilometre away along the force with a tiny rate is a constant kick, `F = m·gap·
+follow_rate/dt`, that the block's millimetres change by a part in a million (a case checks the
+acceleration on free particles). Two things about the backend follow from making that exact, and
+both would mislead the next measurement: the kick lands once a step, so the fixture steps at
+**one iteration** and 1/960 s, the default tick's own sub-step; and the backend damps a
+particle's velocity after a step's impulse or gravity is in it and before it moves the particle,
+so at rest only `(1 − damping·dt)` of a force reaches the constraints, a quarter less at the
+damping that settles the coarse block, which the fixture divides out.
+
+`bench.physics`'s `physics.patch.settle/2`, `/4` and `/8` time one default tick of the loaded
+block at tissue's density.
 
 ### What a tick spends on deformables
 

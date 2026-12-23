@@ -194,4 +194,15 @@ struct LatticeVolume {
 
 LatticeVolume build_lattice_volume(u32 n, f32 spacing, f32 edge_compliance, f32 volume_compliance);
 
+// The same lattice with one compliance per kind of edge (roadmap C51; deformable.h, "stiffness ->
+// edge compliance"): the same particles, edges, tetrahedra and faces in the same order, and each
+// edge's compliance its kind's **times the cells an interior edge of that kind is shared by over
+// the cells this one is** (an axis edge on a face of the block 2, on the block's own edge 4; a
+// face diagonal on the block's surface 2; a body diagonal always 1). That is what makes every cell
+// of the block the same material, its boundary ones included, so a block's stiffness does not
+// depend on how many cells it was cut into. `lattice_edge_compliance_for` gives the three numbers
+// from a material. The one-number form above scales nothing and builds what it always built.
+LatticeVolume build_lattice_volume(u32 n, f32 spacing, const LatticeEdgeCompliance& edge_compliance,
+                                   f32 volume_compliance);
+
 }  // namespace engine::physics
