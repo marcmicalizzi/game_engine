@@ -8,6 +8,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/view_set.h>
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_reach.h>
@@ -264,7 +265,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // the planes: in a scene with an open sea the pass writes every pixel of them.
           water_reflect_pass_specialize_class(folded.specialization, water && water_reflect_pass_,
                                               c);
-          scene_tint_specialize(folded.specialization, scene_->data().tinted);  // R261
+          // R244: on every class, where the scene holds colours; R261: where it holds a tint.
+          vertex_color_specialize(folded.specialization, scene_->data().vertex_colors.any());
+          scene_tint_specialize(folded.specialization, scene_->data().tinted);
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

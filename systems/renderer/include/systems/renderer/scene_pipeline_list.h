@@ -58,7 +58,8 @@ struct ScenePipelineFacts {
   // the renderer's, read once from `renderer.water.reflect_pass` and refused where it cannot be
   // (`SceneRenderer::water_reflect_pass_built`), so the pass and the resolve that reads it agree.
   bool water_reflect_pass = false;
-  bool tint = false;  // an instance declares a tint (`SceneData::tinted`, R261)
+  bool vertex_color = false;  // the meshes' colours are held (`SceneData::vertex_colors`, R244)
+  bool tint = false;          // an instance declares a tint (`SceneData::tinted`, R261)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 

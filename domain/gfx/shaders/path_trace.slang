@@ -481,6 +481,8 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     // a ray has no pixel footprint, and the jittered samples a reference pixel averages are the
     // filter, so a converged reference is what the resolve's fade and roughness transfer stand for.
     float3 albedo = sampled.albedo;
+    // R244: the resolve's multiply, in its place, before the ground's detail.
+    if (k_scene_vertex_color) albedo *= vertex_color_tint(geo, instance, tri, b);
     float roughness = sampled.roughness;
     if ((material.flags & k_material_ground_detail) != 0 && params->ground_detail != 0) {
       // The hit as its triangle's first corner and the rest from it, so the detail takes it from

@@ -99,7 +99,8 @@ TEST_CASE("gi diagnose: the word reaches the bounce's sample pipeline and no oth
   full.transmit = true;
   full.projection = true;
   full.masked = true;
-  full.tint = true;  // R261
+  full.vertex_color = true;  // R244
+  full.tint = true;          // R261
   ScenePipelineOptions lamps;  // the resolve's own word on as well: the two never mix
   lamps.diagnose = gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs |
                    gfx::k_resolve_diagnose_sun_pass;

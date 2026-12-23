@@ -193,6 +193,10 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
       sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
     }
     albedo = sampled.albedo;
+    // R244: as the resolve multiplies it.
+    if (k_scene_vertex_color)
+      albedo *= vertex_color_tint(
+          geo, instance, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y));
     roughness = sampled.roughness;
     metallic = sampled.metallic;
     emissive = sampled.emissive;

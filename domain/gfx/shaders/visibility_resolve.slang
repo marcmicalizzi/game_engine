@@ -2547,6 +2547,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                            : sample_material_grad(material, uv, duv_dx, duv_dy);
 #endif
   float3 albedo = sampled.albedo;
+  // R244: the mesh's vertex colour, before the wetness and the ground's detail, which darken what
+  // the surface is. White on a layered ground, whose mesh the engine makes with no colour.
+  if (k_scene_vertex_color) albedo *= vertex_color_tint(geo, instance, tri, at.b);
   // G245: the vertex's own shade, its leaf's chlorophyll and age in the albedo every light shares
   // (and so in what a blade transmits) and its share of the sky below, on the indirect light alone.
   // Folded out without the constant.

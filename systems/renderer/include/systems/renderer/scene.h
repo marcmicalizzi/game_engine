@@ -37,6 +37,7 @@
 #include <systems/renderer/fire.h>
 #include <systems/renderer/ring_forms.h>
 #include <systems/renderer/terrain.h>
+#include <systems/renderer/vertex_colors.h>
 
 #include <memory>
 #include <optional>
@@ -1289,6 +1290,9 @@ struct SceneData {
   // (`geometry::merge_paged_cluster_meshes`). Empty means the scene is uploaded whole.
   geometry::ClusterPages pages;
   Vector<SourceMesh> sources;  // parallel to `parts`
+  // The meshes' vertex colours (R244): empty with `renderer.material.vertex_color` off, on a
+  // streamed scene, and where no mesh carries one.
+  SceneVertexColors vertex_colors;
   // One per instance, in order of `first_pair`, with `world`, `mesh`, `first_pair`,
   // `scale_max`, and the uniform-scale flag filled in. `material_base` and `deform` are the GPU
   // scene's to fill, because both depend on tables it lays out.

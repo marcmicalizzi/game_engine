@@ -12,6 +12,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene_pipeline_descs.h>
+#include <systems/renderer/vertex_colors.h>
 
 #include <string>
 
@@ -66,6 +67,7 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
                         ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
                         : 0u;
   gfx::Specialization out = resolve_diagnosed(scene_fact_specialization(facts), diagnose & lamps);
+  vertex_color_specialize(out, facts.vertex_color);  // R244: the bounce's hits, as the resolve's
   // R261: the sampling pass alone shades a hit's colour; the fold and the half pass read none.
   scene_tint_specialize(out, facts.tint);
   if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
