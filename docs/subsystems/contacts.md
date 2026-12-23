@@ -1,7 +1,6 @@
 # contacts (domain, capability)
 
-Status, 2026-12-23: the first stage of roadmap S176 (the sound), **written as text and not yet
-built**: nothing on this page has been compiled or run.
+Status, 2026-12-23: the first stage of roadmap S176 (the sound), **not yet built or measured**.
 
 **Purpose.** What happens at a contact. The physics reports that two bodies touched, a clip can say
 when a foot comes down, and this module turns either into one event that says what met what, how
@@ -147,8 +146,10 @@ mask seam, `anim` for the marks. Not the ECS, and not audio: the port is two fun
 pair, the bands, the fallback's order, each refusal by field, the record in a document.
 `surfaces_tests.cpp`: the heaviest kind, ties, the base, one read a tile. `footfall_tests.cpp`: every
 mark once over tick lengths that do and do not divide the cycle, the author's record.
-`contacts_tests.cpp`: a dropped crate's band by its height, a resting stack, the repeat time, a walk
-over sand, stone and boards, a replay byte for byte, the empty table, the sound port.
+`contacts_tests.cpp`: a dropped crate's band by its height, a resting stack, the repeat time of a foot
+and of a bouncing crate, a sensor fallen through, a walk over sand, stone and boards, a replay byte
+for byte, the empty table, the sound port. The generated gait's two marks are held in `animation`'s
+`gait_tests.cpp`, on a rig made there.
 
 ## Not yet
 

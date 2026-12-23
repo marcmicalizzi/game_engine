@@ -78,6 +78,12 @@ TEST_CASE("contacts: a playhead that stands - goes back or jumps") {
   anim::Clip bare;
   bare.duration = 1.0f;
   CHECK(marks_passed(bare, 0.0, 10.0, true, out) == 0u);
+  // More cycles than can be counted one by one: nothing, and an answer.
+  CHECK(marks_passed(clip, 1.0e17, 1.0e17 + 64.0, true, out) == 0u);
+  anim::Clip instant;
+  instant.duration = 1.0e-30f;
+  REQUIRE(instant.add_mark(0, 0.0f));
+  CHECK(marks_passed(instant, 0.0, 1.0, true, out) == 0u);
 }
 
 TEST_CASE("contacts: an author's marks go on the clip by the joint's name - or are refused") {

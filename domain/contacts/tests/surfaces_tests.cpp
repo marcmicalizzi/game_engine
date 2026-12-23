@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <limits>
 #include <schemas/scene.h>
 #include <string>
 
@@ -64,6 +65,13 @@ TEST_CASE("contacts: the ground is its heaviest kind - and a tie is the earlier 
   turned.fill({128u, 0u, 128u, 0u});
   REQUIRE(surfaces.init(turned.masks(), kinds, SurfaceKind::Soil));
   CHECK(surfaces.at(WorldPos{1.0, 0.0, 1.0}).kind == SurfaceKind::Stone);
+
+  // 2^32 tiles away, whose index in 32 bits is this tile's, and no place at all: the base.
+  constexpr f64 k_wrapped = 4294967296.0 * MaskGround::k_cells + 1.0;
+  CHECK(surfaces.at(WorldPos{k_wrapped, 0.0, 1.0}).kind == SurfaceKind::Soil);
+  CHECK(surfaces.at(WorldPos{1.0, 0.0, -k_wrapped}).kind == SurfaceKind::Soil);
+  CHECK(surfaces.at(WorldPos{std::numeric_limits<f64>::quiet_NaN(), 0.0, 1.0}).kind ==
+        SurfaceKind::Soil);
 
   // No layer has any weight there, no tile is there, no level is there: the base.
   ground.fill({0u, 0u, 0u, 0u});

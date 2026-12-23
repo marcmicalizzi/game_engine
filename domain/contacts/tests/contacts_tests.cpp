@@ -116,14 +116,17 @@ struct Rig {
     bus.install(scheduler);
   }
 
-  physics::BodyId box(Vec3 half, WorldPos at, u64 user_data) {
+  physics::BodyId box(Vec3 half, WorldPos at, u64 user_data, f32 restitution = 0.0f,
+                      bool sensor = false) {
     physics::ShapeId shape;
     REQUIRE(world.create_box(half, shape) == physics::Status::Ok);
     physics::BodyDesc desc;
     desc.shape = shape;
     desc.transform.position = at;
     desc.user_data = user_data;
-    if (user_data == k_ground) {
+    desc.restitution = restitution;
+    desc.sensor = sensor;
+    if (user_data == k_ground || sensor) {
       desc.motion = physics::MotionType::Static;
       desc.layer = physics::Layer::Static;
     }
@@ -215,6 +218,47 @@ TEST_CASE("contacts: a pair is heard once inside its repeat time") {
   rig.contacts.add_step(step);
   rig.step(1);
   CHECK(rig.heard.size() == 3u);
+}
+
+TEST_CASE("contacts: a bouncing crate is heard again only past its repeat time") {
+  // Dropped from half a metre with most of its speed given back, it meets the ground several times
+  // in three seconds, half a second apart at first.
+  const auto bounce = [](f32 repeat_s, ContactStats& stats) {
+    ContactTable record = test_table();
+    record.impact_repeat_s = repeat_s;
+    Rig rig(record);
+    rig.ground();
+    rig.box(Vec3{0.5f, 0.5f, 0.5f}, WorldPos{0.0, 1.0, 0.0}, 2, 0.8f);
+    rig.step(180);
+    stats = rig.contacts.stats();
+    return rig.heard.size();
+  };
+  ContactStats brief;
+  CHECK(bounce(0.1f, brief) >= 2u);
+  ContactStats lasting;
+  CHECK(bounce(10.0f, lasting) == 1u);
+  CHECK(lasting.repeated >= 1u);
+}
+
+TEST_CASE("contacts: a sensor a crate falls through is no impact") {
+  Rig rig(test_table());
+  rig.ground();
+  // From half a metre up to one: the crate meets it at 4.4 m/s, far over the threshold.
+  rig.box(Vec3{0.5f, 0.25f, 0.5f}, WorldPos{0.0, 0.75, 0.0}, 9, 0.0f, true);
+  rig.crate(0.0, 2.0, 2);
+  u32 met = 0;
+  for (u32 i = 0; i < 90u; ++i) {
+    rig.step(1);
+    for (const physics::ContactEvent& event : rig.world.contact_events()) {
+      if (event.sensor && event.phase == physics::ContactPhase::Begin) ++met;
+    }
+  }
+  CHECK(met >= 1u);  // the world did report it
+  REQUIRE(rig.heard.size() >= 1u);
+  for (const Contact& contact : rig.heard) {
+    CHECK(contact.subject != 9u);
+    CHECK(contact.other != 9u);
+  }
 }
 
 TEST_CASE("contacts: a walk over sand - stone and boards names each step's row") {

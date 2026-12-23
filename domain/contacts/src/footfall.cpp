@@ -18,6 +18,10 @@ u32 marks_passed(const anim::Clip& clip, f64 from_s, f64 to_s, bool loop,
   f64 last_cycle = 0.0;
   if (cycles) {
     if (to_s - from > duration) from = to_s - duration;
+    // Past 2^53 cycles an f64 cannot count them one by one, and the loop below would not end.
+    constexpr f64 k_most_cycles = 4.0e15;
+    if (!(std::abs(from / duration) < k_most_cycles)) return 0;
+    if (!(std::abs(to_s / duration) < k_most_cycles)) return 0;
     // One cycle more at the front than the start lies in, for a mark whose sum below rounds up
     // onto it. The comparison decides, and both ticks beside a time make it with the same sum.
     first_cycle = std::floor(from / duration) - 1.0;
