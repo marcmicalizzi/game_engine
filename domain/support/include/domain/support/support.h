@@ -59,8 +59,10 @@ inline constexpr u32 k_none = 0xFFFFFFFFu;
 
 // ---- the defaults (ADR-0020) -------------------------------------------------------------------
 
-/// A category's default strengths, read from a published table and cited on
-/// docs/experiments/support-strengths.md. All zero: no source has been read for it yet, so the
+/// A category's default strengths, with where each came from on
+/// docs/experiments/support-strengths.md (today timber's alone: a permissively licensed library's
+/// transcription of the standard, the standard itself not opened). All zero: no source has been
+/// read for it yet, so the
 /// category defines no strength and is off by default. The two strengths are characteristic
 /// values: the 5th percentile, which 95 pieces in 100 exceed, not an average.
 struct Strength {

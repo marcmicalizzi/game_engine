@@ -53,7 +53,8 @@ bool conserves(const Built& b) {
 }  // namespace
 
 TEST_CASE("support: the defaults are the cited figures") {
-  // EN 338:2016 Table 1, C16, and Table 3, D30 (docs/experiments/support-strengths.md):
+  // EN 338:2016 Table 1, C16, and Table 3, D30 (docs/experiments/support-strengths.md), as a
+  // permissively licensed library transcribes them, the standard itself not opened:
   // compression perpendicular to the grain (not parallel, a post's), bending, both
   // characteristic, and the mean density (not the characteristic 310 and 530).
   const support::Strength soft = support::strength_of(Category::timber_softwood);
