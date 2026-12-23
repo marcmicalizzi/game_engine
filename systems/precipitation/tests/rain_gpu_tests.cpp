@@ -1,7 +1,7 @@
 // The rain on a GPU (docs/subsystems/precipitation.md, "Testing"), offscreen: a frame with rain is
 // the same bytes twice and its replay's too, the frame after the pass is gone is the frame before it
-// to the byte, the frames after the first allocate nothing, streaks stand against a dark wall, and
-// under a roof there is no rain at all.
+// to the byte, the frames after the first allocate nothing, streaks stand against a dark wall,
+// the veil against the background no surface covers, and under a roof there is no rain at all.
 
 #include <core/memory/memory.h>
 #include <domain/gfx/device.h>
@@ -258,6 +258,36 @@ TEST_CASE("precipitation: rain on a dark wall, the same bytes twice and none aft
   CapturedFrame after;
   REQUIRE_MESSAGE(shoot(rig, frame, after), rig.error);
   CHECK(after.color == bare.color);
+}
+
+TEST_CASE("precipitation: rain shows where no surface was drawn") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, false), rig.error);
+  // Away from the wall and up: every pixel is the stand-in's background, which the resolve leaves
+  // at alpha 0.
+  FrameDesc frame = at_wall(3600.25);
+  frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 6.5f, 10.0f});
+  CapturedFrame bare;
+  REQUIRE_MESSAGE(shoot(rig, frame, bare), rig.error);
+  RainPass pass;
+  REQUIRE_MESSAGE(
+      pass.create(gpu.device, rig.renderer, downpour(), std::move(rig.overhead), &rig.error),
+      rig.error);
+  CapturedFrame rained;
+  REQUIRE_MESSAGE(shoot(rig, frame, rained), rig.error);
+  REQUIRE(pass.stats().active);
+  // By hand: 2 km of a 50 mm/h rain, 2.14 a kilometre, leaves 0.014 of the background and puts the
+  // stand-in's ambient in its place, 0.35 x 0.9 in blue: from 230 codes to about 152.
+  u32 least = 255;
+  for (u32 i = 0; i < k_width * k_height; ++i)
+    least = std::min(least, code_apart(bare, i, rained, i));
+  MESSAGE("the background moved " << least << " codes at the least");
+  CHECK(least > 30);
 }
 
 TEST_CASE("precipitation: under a roof there is no rain") {

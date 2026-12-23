@@ -93,7 +93,7 @@ So a drop is close to the mean of what lies ahead of the eye past it, and bright
 | 50 | 2.14 | 4.29 | 4.29 |
 | 100 | 3.32 | 6.65 | 6.83 |
 
-The fit is the rendering study's (it prints no unit; kilometres is the one that fits). **Large spheres take twice their shadow out of a beam** (the scattering paper read here: Q → 2, half of it diffraction), so the fit and the distribution agree within 17 % over the whole range with no constant chosen here. The engine uses **once** the shadow: the diffracted half goes ahead within about λ/D, 0.03° for 1 mm, a pixel or so of a 4K frame, and never leaves the picture.
+The fit is the one the rendering study uses, taken by it from an earlier work that was not opened here (it prints no unit; kilometres is the one that fits). **Large spheres take twice their shadow out of a beam** (the scattering paper read here: Q → 2, half of it diffraction), so the fit and the distribution agree within 17 % over the whole range with no constant chosen here. The engine uses **once** the shadow: the diffracted half goes ahead within about λ/D, 0.03° for 1 mm, a pixel or so of a 4K frame, and never leaves the picture.
 
 ## What the engine takes
 
@@ -108,6 +108,8 @@ The fit is the rendering study's (it prints no unit; kilometres is the one that 
 | what a drop shows | 0.94 of a 165° field ahead, 0.06 of everything | the rendering study |
 | extinction of the undrawn drops | once their shadow | derived; the factor 2 from the scattering paper |
 
+**No source gives these, and they are the project's choices**: no drop is drawn nearer than 0.3 m, a cover counts from 0.25 m over the drop, the rain is 2 km deep against the sky, a level fills three quarters of its cells and holds eight sizes, and a scene may ask for 0 to 200 mm/h and an exposure of 0.0005 to 0.1 s.
+
 ## Waiting
 
 - Marshall and Palmer 1948, Gunn and Kinzer 1949, Atlas et al. 1973 and Garg and Nayar's papers themselves: known here through the papers that use them.
@@ -121,13 +123,13 @@ The fit is the rendering study's (it prints no unit; kilometres is the one that 
 | Source | Read | Terms, as stated | Used for |
 |---|---|---|---|
 | de Villiers et al. 2021, *Atmos. Meas. Tech.* 14, 5607 | the article's page, all but its last eighth | CC BY 4.0 | N₀, Λ and R's unit; arrivals and Poisson |
-| *Atmos. Meas. Tech.* 14, 7681, 2021 (disdrometer sampling against a rate's precision) | the article's page | CC BY 4.0 | N₀, Λ; the 6 mm cap; the small drops |
-| *Hydrol. Earth Syst. Sci.* 23, 4153, 2019 (Beijing's drop spectra) | the article's page; its tables are pictures and unread | CC BY 4.0 | the fall speed fit; the rate's integral |
-| *Hydrol. Earth Syst. Sci.* 27, 3895, 2023 (drop spectra in mountain terrain) | the article's page | CC BY 4.0 | the same fit |
+| Rees and Garrett 2021, *Atmos. Meas. Tech.* 14, 7681 (disdrometer sampling against a rate's precision) | the article's page | CC BY 4.0 | N₀, Λ; the 6 mm cap; the small drops |
+| Ma, Ni, Chandra, Tian and Chen 2019, *Hydrol. Earth Syst. Sci.* 23, 4153 (Beijing's drop spectra) | the article's page; its tables are pictures and unread | CC BY 4.0 | the fall speed fit; the rate's integral |
+| Mao, Zhang and Kou 2023, *Hydrol. Earth Syst. Sci.* 27, 3895 (drop spectra in mountain terrain) | the article's page | CC BY 4.0 | the same fit |
 | Bringi, Thurai and Baumgardner 2018, *Atmos. Meas. Tech.* 11, 1377 | the article's page | CC BY 4.0 | measured fall speeds |
 | Tremblay et al. 2020, arXiv 2009.03683 (rain rendering for evaluating robustness) | the preprint's page, all but its last eighth | arXiv's non-exclusive licence: figures cited, no text or code taken | the 165° field, 94 and 6 %, the opacity's rule, the extinction fit |
-| *PLOS ONE* 2019, 0220358 (a model of light adaptation) | the first two thirds of the page | CC BY | the critical durations |
-| arXiv 1211.0878 (light scattering on non-absorbing spheres) | the preprint's page | arXiv's non-exclusive licence: a fact cited | extinction efficiency 2 |
+| Rider, Henning and Stockman 2019, *PLOS ONE*, 0220358 (a model of light adaptation) | the first two thirds of the page | CC BY | the critical durations |
+| Louedec and Urban 2012, arXiv 1211.0878 (light scattering on non-absorbing spheres) | the preprint's page | arXiv's non-exclusive licence: a fact cited | extinction efficiency 2 |
 | NOAA JetStream glossary, "R" | the page | a United States agency's page | the 0.5 mm limit; light, moderate, heavy |
 | WMO, aviation hazards: precipitation | the page | none on the page; thresholds cited | heavy and violent rates |
 

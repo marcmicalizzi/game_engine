@@ -260,7 +260,8 @@ void rain_main(uint3 id : SV_DispatchThreadID) {
   }
   // Past the last shell every drop is the veil's.
   if (from < distance) {
-    const float near_end = min(distance, 64.0);  // the map's window ends about there
+    // The map's window ends 48 m from the eye at the least, and past it every place is open.
+    const float near_end = min(distance, 64.0);
     float path = distance - max(near_end, from);
     if (near_end > from) path += (near_end - from) * rain_open(p, dir, from, near_end, 4u);
     const float veil = 1.0 - exp(-p->shape.w * path);
@@ -268,7 +269,8 @@ void rain_main(uint3 id : SV_DispatchThreadID) {
     left *= 1.0 - veil;
   }
   if (left >= 1.0) return;  // nothing falls between the eye and what this pixel shows
-  const float4 color = g_storage_images[p->source.z][target];
-  g_storage_images[p->source.z][target] =
-      float4(color.rgb * left + light * rain_exposure(p), color.a);
+  // Alpha 1 whatever it was: a pixel the resolve left to the stand-in's background carries 0, and
+  // the encode drops one that still does (frame_pass.h).
+  const float3 behind = g_storage_images[p->source.z][target].rgb;
+  g_storage_images[p->source.z][target] = float4(behind * left + light * rain_exposure(p), 1.0);
 }

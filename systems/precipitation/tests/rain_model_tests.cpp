@@ -18,7 +18,7 @@ using namespace engine::precipitation;
 
 namespace {
 
-constexpr f64 k_pi = 3.14159265358979323846;
+constexpr f64 k_pi_d = 3.14159265358979323846;  // not `k_pi`: core/math's f32 is in scope too
 
 template <class F>
 f64 sum(f64 from, f64 to, F&& f) {
@@ -46,13 +46,14 @@ TEST_CASE("rain: the counts, the shadows and the rate are the distribution's") {
     CHECK(drop_slope(rate) == doctest::Approx(slope));
     CHECK(drops_over(rate, 1.0) == doctest::Approx(sum(1.0, 20.0, n)).epsilon(1.0e-4));
     for (const f64 from : {0.0, 1.0, 2.0}) {
-      const f64 shadow = sum(from, 30.0, [&](f64 d) { return k_pi / 4.0 * d * d * n(d); }) * 1.0e-6;
+      const f64 shadow =
+          sum(from, 30.0, [&](f64 d) { return k_pi_d / 4.0 * d * d * n(d); }) * 1.0e-6;
       CHECK(drop_shadow_per_m(rate, from) == doctest::Approx(shadow).epsilon(1.0e-4));
     }
     // The rate the drops carry down is the one asked, within what the two published fits agree to
     // (rain-grounding.md: 5 to 19 % over).
     const f64 carried = sum(0.0, 12.0, [&](f64 d) {
-                          return k_pi / 6.0 * d * d * d * 1.0e-9 * fall_speed_m_s(d) * n(d);
+                          return k_pi_d / 6.0 * d * d * d * 1.0e-9 * fall_speed_m_s(d) * n(d);
                         }) *
                         3.6e6;
     CHECK(carried > rate);
@@ -79,7 +80,7 @@ TEST_CASE("rain: drops fall as measured in natural rain") {
   for (const f64 d : {0.5, 1.0, 3.0}) {
     const f64 length = fall_speed_m_s(d) / 60.0;
     CHECK(streak_opacity(d, length) * length * d * 1.0e-3 ==
-          doctest::Approx(k_pi / 4.0 * d * d * 1.0e-6));
+          doctest::Approx(k_pi_d / 4.0 * d * d * 1.0e-6));
   }
   CHECK(streak_opacity(1.0, 0.0) <= 1.0);
 }
@@ -128,8 +129,8 @@ TEST_CASE("rain: the steps of a shell reach its end whatever way the ray looks")
   for (const Vec2 wind : {Vec2{0.0f, 0.0f}, Vec2{8.0f, 0.0f}, Vec2{-14.0f, 14.0f}}) {
     const RainFrame f = rain_frame(rain_of(10.0f), WorldPos{}, wind, 0.0);
     for (u32 i = 0; i < 400; ++i) {
-      const f64 yaw = 2.0 * k_pi * static_cast<f64>(i % 40) / 40.0;
-      const f64 pitch = k_pi * (static_cast<f64>(i / 40) / 9.0 - 0.5);
+      const f64 yaw = 2.0 * k_pi_d * static_cast<f64>(i % 40) / 40.0;
+      const f64 pitch = k_pi_d * (static_cast<f64>(i / 40) / 9.0 - 0.5);
       const f64 up = std::sin(pitch);
       const f64 flat = std::cos(pitch);
       const f64 dx = std::cos(yaw) * flat + static_cast<f64>(f.slope.x) * up;
