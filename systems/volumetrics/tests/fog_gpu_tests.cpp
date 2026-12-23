@@ -334,9 +334,9 @@ TEST_CASE("volumetrics fog: a scene that asks for none is made with none of it, 
     REQUIRE_MESSAGE(
         pass.create(rig.device, rig.renderer, rig.data, read("{}"), {}, &rig.error), rig.error);
     CHECK(gfx::buffers_created_on_thread() == buffers);  // no ground map
-    std::string why;
-    CHECK(rig.renderer.shaders().get("medium", &why) != nullptr);
-    CHECK(rig.renderer.shaders().get("medium_fog", &why) == nullptr);  // nor its shader
+    // Nor its shader: a module's includes are read when it is loaded from the build's files, so none
+    // read is a module never loaded. (`get` would load it: the build's manifest names every one.)
+    CHECK(rig.renderer.shaders().include_count("medium_fog") == 0u);
     REQUIRE_MESSAGE(shoot(rig, view, dusty), rig.error);
     CHECK_FALSE(pass.stats().fog_shader);
     CHECK(pass.stats().fog_extinction_per_m == 0.0f);
@@ -361,6 +361,10 @@ TEST_CASE("volumetrics fog: a scene that asks for none is made with none of it, 
     CHECK(first.light == second.light);
     CHECK(first.light != dusty.light);
     CHECK(pass.stats().fog_shader);
+    // The other arm of the count above: loaded now, from the build's files wherever the medium's
+    // own module is (a packaged run has neither, and both count none).
+    CHECK((rig.renderer.shaders().include_count("medium_fog") > 0u) ==
+          (rig.renderer.shaders().include_count("medium") > 0u));
     CHECK(pass.stats().fog_extinction_per_m > 0.0f);
     u32 broken = 0;
     for (const f32 v : first.light)
