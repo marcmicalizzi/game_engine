@@ -23,6 +23,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/LinuxVolumes.psm1') -Force
 $buildScript = Join-Path $PSScriptRoot 'linux-build.ps1'
 
@@ -33,7 +34,9 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $ok = $false
   $detail = $null
   try { $ok = [bool](& $condition) } catch { $detail = $_.Exception.Message }
-  $results.Add([pscustomobject]@{ What = $what; Ok = $ok; Detail = $detail })
+  $ok = Confirm-TestChild $ok
+  $child = if ($ok) { @() } else { @(Get-TestChildReport) }
+  $results.Add([pscustomobject]@{ What = $what; Ok = $ok; Detail = $detail; Child = $child })
 }
 
 function Find-Verdict([object[]]$verdicts, [string]$name) { @($verdicts | Where-Object { $_.Name -eq $name })[0] }
@@ -536,7 +539,7 @@ Set-Content -LiteralPath $argvEcho -Encoding ascii -Value '[Console]::Out.Write(
 Test-That 'T299: handed to a native program as linux-build.ps1 hands docker its arguments, quotes, backslashes and a newline arrive as one argument' {
   $PSNativeCommandArgumentPassing = 'Standard'
   $sent = 'a' + $q2 + 'b c' + $q1 + 'd\' + $q2 + 'e\\ f' + "`n" + 'g h\'
-  $back = & pwsh -NoProfile -File $argvEcho $sent
+  $back = & pwsh -NoProfile -File $argvEcho $sent  # test-child: direct, since how `&` writes the line is what the case is about
   $LASTEXITCODE -eq 0 -and [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("$back".Trim())) -ceq $sent
 }
 Remove-Item -Recurse -Force $argvDir -ErrorAction SilentlyContinue
@@ -1053,20 +1056,23 @@ $sshExe = Get-Command ssh -CommandType Application -ErrorAction SilentlyContinue
 # Starts what $start returns (a ProcessStartInfo, given the port) against a server that answers with
 # a banner and then nothing, until it exits or $deadline seconds pass; stopped then. The process's
 # exit code, whether it was still running at the deadline, its seconds, and how many connections
-# the server took.
-function Invoke-AgainstSilentServer([scriptblock]$start, [int]$deadline) {
+# the server took. With -Log, $start returns a process it has started itself, its output in that file
+# and <Log>.err (Start-TestChild).
+function Invoke-AgainstSilentServer([scriptblock]$start, [int]$deadline, [string]$Log = '') {
   $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
   $listener.Start()
   $clients = New-Object System.Collections.Generic.List[object]
   try {
-    $psi = & $start $listener.LocalEndpoint.Port
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $out = $p.StandardOutput.ReadToEndAsync()
-    $err = $p.StandardError.ReadToEndAsync()
+    if ($Log) { $p = & $start $listener.LocalEndpoint.Port } else {
+      $psi = & $start $listener.LocalEndpoint.Port
+      $psi.UseShellExecute = $false
+      $psi.RedirectStandardOutput = $true
+      $psi.RedirectStandardError = $true
+      $p = [System.Diagnostics.Process]::Start($psi)
+      $out = $p.StandardOutput.ReadToEndAsync()
+      $err = $p.StandardError.ReadToEndAsync()
+    }
     $banner = [System.Text.Encoding]::ASCII.GetBytes("SSH-2.0-OpenSSH_9.6`r`n")
     while (-not $p.HasExited -and $watch.Elapsed.TotalSeconds -lt $deadline) {
       if ($listener.Pending()) {
@@ -1080,7 +1086,8 @@ function Invoke-AgainstSilentServer([scriptblock]$start, [int]$deadline) {
     if ($hung) { try { $p.Kill($true) } catch { } }
     $p.WaitForExit()
     $seconds = $watch.Elapsed.TotalSeconds
-    $text = @((($out.Result + "`n" + $err.Result) -split "`r?`n") | Where-Object { $_.Trim() })
+    $said = if ($Log) { [IO.File]::ReadAllText($Log) + "`n" + [IO.File]::ReadAllText("$Log.err") } else { $out.Result + "`n" + $err.Result }
+    $text = @(($said -split "`r?`n") | Where-Object { $_.Trim() })
     return [pscustomobject]@{ Code = $(if ($hung) { $null } else { $p.ExitCode }); Hung = $hung; Seconds = $seconds; Accepted = $clients.Count; Lines = $text }
   } finally {
     foreach ($c in $clients) { $c.Dispose() }
@@ -1109,12 +1116,15 @@ if (-not $sshExe) {
   Test-That 'remote-build.ps1 gives a silent server up at -ReachSeconds: one line, exit 69, ssh stopped' {
     $pwshExe = (Get-Process -Id $PID).Path
     $remote = Join-Path $PSScriptRoot 'remote-build.ps1'
-    $r = Invoke-AgainstSilentServer {
-      param($port)
-      $psi = [System.Diagnostics.ProcessStartInfo]::new($pwshExe)
-      foreach ($a in @('-NoProfile', '-File', $remote, '-Host', "ssh://127.0.0.1:$port", '-ReachSeconds', '3', '-ReachAttempts', '1')) { $psi.ArgumentList.Add($a) }
-      $psi
-    } 60
+    $reachDir = Join-Path ([IO.Path]::GetTempPath()) "engine-remote-reach-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $reachDir | Out-Null
+    try {
+      $reachLog = Join-Path $reachDir 'reach.log'
+      $r = Invoke-AgainstSilentServer {
+        param($port)
+        Start-TestChild -Script $remote -ArgumentList '-Host', "ssh://127.0.0.1:$port", '-ReachSeconds', '3', '-ReachAttempts', '1' -Log $reachLog -HostPath $pwshExe
+      } 60 $reachLog
+    } finally { Remove-Item -Recurse -Force -LiteralPath $reachDir -ErrorAction SilentlyContinue }
     $last = @($r.Lines | Where-Object { $_ -match '^remote-build: ' })
     $r.Accepted -ge 1 -and -not $r.Hung -and $r.Code -eq 69 -and $r.Seconds -lt 45 -and $last.Count -eq 1 -and
       $last[0] -match 'not reachable' -and ($r.Lines -match 'no answer within 3 s') -and
@@ -1146,9 +1156,9 @@ foreach ($tool in @('ssh', 'scp')) {
 function Invoke-RemoteDryRun([string[]]$arguments) {
   $savedPath = $env:PATH
   $env:PATH = $standIns + [IO.Path]::PathSeparator + $env:PATH
-  try { $out = & pwsh -NoProfile -File $remoteScript @arguments 2>&1; $code = $LASTEXITCODE }
+  try { $r = Invoke-TestScript $remoteScript @arguments }
   finally { $env:PATH = $savedPath }
-  return [pscustomobject]@{ Code = $code; Lines = @($out | ForEach-Object { "$_" }) }
+  return [pscustomobject]@{ Code = $r.Code; Lines = $r.AllLines }
 }
 $ceilingLine = Select-String -Path (Join-Path $PSScriptRoot '../cmake/EngineShaderCosts.cmake') -Pattern '^\s*set\(ENGINE_SHADER_PEAK_CEILING_MB\s+(\d+)\)' | Select-Object -First 1
 $ceiling = if ($ceilingLine) { $ceilingLine.Matches[0].Groups[1].Value } else { 'none' }
@@ -1348,10 +1358,9 @@ Test-That 'and a version line it cannot read' { -not (Get-ClangFormatVerdict 'no
 function Invoke-Script([string[]]$arguments, [hashtable]$environment = @{}) {
   $saved = @{}
   foreach ($k in $environment.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $environment[$k]) }
-  try { $out = & pwsh -NoProfile -File $buildScript @arguments 2>&1; $code = $LASTEXITCODE }
+  try { $r = Invoke-TestScript $buildScript @arguments }
   finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
-  $lines = @($out | ForEach-Object { "$_" } | Where-Object { $_.Trim() })
-  return [pscustomobject]@{ Code = $code; Lines = $lines }
+  return [pscustomobject]@{ Code = $r.Code; Lines = @($r.AllLines | Where-Object { $_.Trim() }) }
 }
 function Test-OneLine($r) {
   # One line, no PowerShell error record: no "At ...:line", no "Line |", no CategoryInfo, no stack.
@@ -1412,7 +1421,10 @@ if (Get-PSCallStack | Where-Object { $_.Command -eq 'Invoke-Pester' }) {
 $failed = @($results | Where-Object { -not $_.Ok })
 foreach ($r in $results) {
   if ($r.Ok) { Write-Host "  ok   $($r.What)" }
-  else { Write-Host "  FAIL $($r.What)$(if ($r.Detail) { " (threw: $($r.Detail))" })" -ForegroundColor Red }
+  else {
+    Write-Host "  FAIL $($r.What)$(if ($r.Detail) { " (threw: $($r.Detail))" })" -ForegroundColor Red
+    $r.Child | ForEach-Object { Write-Host "       $_" }
+  }
 }
 Write-Host ''
 if ($failed.Count -gt 0) {
