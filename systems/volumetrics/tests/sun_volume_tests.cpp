@@ -160,6 +160,36 @@ TEST_CASE("volumetrics: the sun volume's cells stand still in the world as the e
   CHECK(sun_volume_centre(q, 0, c22).x == doctest::Approx(-2.425).epsilon(1e-5));
 }
 
+TEST_CASE("volumetrics: a world moved by whole cells asks the same rays with the same pattern") {
+  // Whole 1024ths of a metre, so that the move is exact in f64 (world_translation_tests.cpp).
+  const WorldPos here{10.3125, 1.75, -40.1875};
+  const WorldPos moved{10.3125 + 64.0 * 6548.0, 1.75 - 64.0 * 3.0, -40.1875 + 64.0 * 156250.0};
+  Spread spread;
+  for (const f32 cell_m : {0.25f, 1.0f}) {
+    const SunVolumeDesc desc = sun_volume_desc(cell_m, 64, 6, 1);
+    SunVolumeState state_here;
+    SunVolumeState state_moved;
+    const SunVolumeParams p = laid(desc, k_sun, to_eye(here), state_here);
+    const SunVolumeParams q = laid(desc, k_sun, to_eye(moved), state_moved);
+    u32 wrong = 0;
+    for (u32 l = 0; l < desc.levels; ++l) {
+      for (u32 n = 0; n < 200; ++n) {
+        const u32 c[3] = {static_cast<u32>(spread.next() * 64.0f),
+                          static_cast<u32>(spread.next() * 64.0f),
+                          static_cast<u32>(spread.next() * 32.0f)};
+        wrong += sun_volume_centre(p, l, c) == sun_volume_centre(q, l, c) ? 0u : 1u;
+        u32 a[3];
+        u32 b[3];
+        sun_volume_cell_index(p, l, c, a);
+        sun_volume_cell_index(q, l, c, b);
+        for (u32 i = 0; i < 3; ++i)
+          wrong += a[i] != b[i] ? 1u : 0u;
+      }
+    }
+    CHECK(wrong == 0u);
+  }
+}
+
 TEST_CASE("volumetrics: every cell of the sun volume has a bit of its own") {
   const SunVolumeDesc desc = sun_volume_desc(0.25f, 64, 2, 1);
   SunVolumeState state;
@@ -276,6 +306,44 @@ TEST_CASE("volumetrics: lit air reads exactly lit and shaded air exactly dark, a
     const f32 half_way = sun_volume_lit(p, dark.data(), Vec3{0.0f, 22.0f, 0.0f});
     CHECK(half_way == doctest::Approx(0.5).epsilon(1e-4));
   }
+}
+
+TEST_CASE("volumetrics: open air over flat ground is lit but for a low sun's bounded loss") {
+  // Level ground at zero, whose rays from under it are blocked and from over it are not.
+  const f32 eye_height = 1.75f;
+  const WorldEye eye = to_eye(WorldPos{10.3125, 1.75, -40.1875});
+  const SunVolumeDesc desc = sun_volume_desc(0.25f, 64, 3, 1);
+  const auto read = [&](Vec3 sun, bool low) {
+    SunVolumeState state;
+    const SunVolumeParams p = laid(desc, sun, eye, state);
+    const Vector<u32> cells = fill(p, eye, [](DVec3 x) { return x.y < 0.0; });
+    Spread spread;
+    f32 darkest = 1.0f;
+    u32 wrong = 0;
+    for (u32 i = 0; i < 4000; ++i) {
+      const f32 height = 0.01f + spread.next() * 6.0f;
+      const Vec3 x{(spread.next() * 2.0f - 1.0f) * 19.0f, height - eye_height,
+                   (spread.next() * 2.0f - 1.0f) * 19.0f};
+      const f32 lit = sun_volume_lit(p, cells.data(), x);
+      darkest = std::min(darkest, lit);
+      u32 level = 0;
+      f32 next = 0.0f;
+      const f32 r = std::max({std::fabs(x.x), std::fabs(x.y), std::fabs(x.z)});
+      REQUIRE(sun_volume_pick(p, r, level, next));
+      // The spline's two cells, of the coarser level where two are mixed.
+      const f32 two_cells = p.level[level].cell * (next > 0.0f ? 4.0f : 2.0f);
+      if (!low || height > two_cells) wrong += lit != 1.0f ? 1u : 0u;
+    }
+    CHECK(wrong == 0u);
+    return darkest;
+  };
+  // Level slices, and only those sunward of the point: nothing under the ground is read.
+  CHECK(read(k_sun, false) == 1.0f);
+  // Upright slices (the sun 15 degrees up): over two cells nothing is, and under that at most the
+  // half of the spline's weight that lies below its middle. The volume's stated limit.
+  const f32 darkest = read(normalize(Vec3{0.9f, 0.25f, 0.2f}), true);
+  CHECK(darkest < 1.0f);
+  CHECK(darkest > 0.49f);
 }
 
 TEST_CASE("volumetrics: a roof's shadow in the air lies along the sun and stays where the roof is") {

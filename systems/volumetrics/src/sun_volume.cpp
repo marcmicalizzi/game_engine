@@ -244,6 +244,15 @@ Vec3 sun_volume_centre(const SunVolumeParams& p, u32 level, const u32 c[3]) noex
   return sun_volume_from_uva(p.axis, centre_uva(p, level, c));
 }
 
+void sun_volume_cell_index(const SunVolumeParams& p, u32 level, const u32 c[3],
+                           u32 out[3]) noexcept {
+  const SunVolumeLevel& g = p.level[level];
+  for (u32 i = 0; i < 3; ++i) {
+    const u32 steps = static_cast<u32>(k_world_cell_m_f32 / (i == 2 ? g.slice : g.cell));
+    out[i] = world_index(p, level, c, i) & (steps - 1u);
+  }
+}
+
 u32 sun_volume_word(const SunVolumeParams& p, u32 level, const u32 c[3], u32& bit) noexcept {
   const u32 u = world_index(p, level, c, 0) & (p.side - 1u);
   const u32 v = world_index(p, level, c, 1) & (p.side - 1u);

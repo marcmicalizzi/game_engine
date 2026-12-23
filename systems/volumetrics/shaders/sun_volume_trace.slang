@@ -62,11 +62,11 @@ void sun_volume_tiles_main(uint3 group : SV_GroupID, uint3 id : SV_GroupThreadID
 // ---- the rays ----------------------------------------------------------------------------------
 
 // A whole number of a cell of the world's lattice, for the query's two uses of a pixel: the
-// cross-fade's pattern, which then stands still in the world, and a column inside the picture's
-// middle where the frame has one, so the solid side columns' rule is never taken
-// (`sun_casters_solid`).
-uint2 sun_volume_fade_pixel(ResolveParams* params, uint3 world, uint level) {
-  uint h = world.x * 2246822519u ^ world.y * 3266489917u ^ world.z * 668265263u ^ level * 374761393u;
+// cross-fade's pattern, which then stands still in the world and is the same in a world moved by
+// whole 64 m cells (`at` is the index inside one), and a column inside the picture's middle where
+// the frame has one, so the solid side columns' rule is never taken (`sun_casters_solid`).
+uint2 sun_volume_fade_pixel(ResolveParams* params, uint3 at, uint level) {
+  uint h = at.x * 2246822519u ^ at.y * 3266489917u ^ at.z * 668265263u ^ level * 374761393u;
   h = (h ^ (h >> 15)) * 2246822519u;
   h ^= h >> 13;
   const uint columns = params->sun_solid_x1 > params->sun_solid_x0
@@ -108,7 +108,7 @@ void sun_volume_trace_main(uint3 group : SV_GroupID, uint3 id : SV_GroupThreadID
   bool answered = known && !turn;
   if ((turn || !known) && sun_volume_needed(p, level, c)) {
     ResolveParams* params = (ResolveParams*)p->resolve;
-    g_fade_pixel = sun_volume_fade_pixel(params, sun_volume_world_index(p, level, c), level);
+    g_fade_pixel = sun_volume_fade_pixel(params, sun_volume_cell_index(p, level, c), level);
     const float3 origin = sun_volume_from_uva(p->axis, sun_volume_centre_uva(p, level, c));
     blocked = shadow_ray_blocked(params, k_shadow_sun, origin, p->sun.xyz, 1e30);
     answered = true;

@@ -136,6 +136,10 @@ void sun_volume_view(const renderer::FramePassView& view, u32 froxels_x, u32 fro
 // Where the ray of the cell at window index `c` (u, v, a) leaves from: its middle, in the frame's
 // axes, metres from the eye.
 Vec3 sun_volume_centre(const SunVolumeParams& p, u32 level, const u32 c[3]) noexcept;
+// The cell's index inside its own 64 m cell of the world: what the cross-fade's pattern is keyed on,
+// so that a scene and its eye moved by whole cells keep it (ADR-0053).
+void sun_volume_cell_index(const SunVolumeParams& p, u32 level, const u32 c[3],
+                           u32 out[3]) noexcept;
 // The word of a window's cell in the buffer, and its bit.
 u32 sun_volume_word(const SunVolumeParams& p, u32 level, const u32 c[3], u32& bit) noexcept;
 // Whether this frame's turn asks the cell: a function of its index in the world's lattice.

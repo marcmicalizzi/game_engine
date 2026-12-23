@@ -85,6 +85,15 @@ uint3 sun_volume_world_index(SunVolumeParams* p, uint level, uint3 c) {
   return uint3(p->level[level].lo) + c;
 }
 
+// The cell's index inside its own 64 m cell of the world: what a pattern fixed in the world is keyed
+// on, so that a scene and its eye moved by whole cells keep it (ADR-0053). A step divides the 64 m
+// by a power of two, so the mask is the steps less one.
+uint3 sun_volume_cell_index(SunVolumeParams* p, uint level, uint3 c) {
+  const SunVolumeLevel g = p->level[level];
+  const uint across = uint(64.0 / g.cell) - 1u;
+  return sun_volume_world_index(p, level, c) & uint3(across, across, uint(64.0 / g.slice) - 1u);
+}
+
 uint sun_volume_word(SunVolumeParams* p, uint level, uint3 c, out uint bit) {
   const uint3 w = sun_volume_world_index(p, level, c);
   const uint u = w.x & (p->side - 1u);
