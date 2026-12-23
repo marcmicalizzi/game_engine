@@ -22,13 +22,20 @@
   The deal: cmake/EngineTestDeal.cmake in script mode (`cmake -P`, -Cmake), over fixture tables:
   the costed files longest first to the least-loaded part, the uncosted ones round the parts by
   name after them, an empty table the name-order deal, a row ending in a comment read, and a
-  malformed row refused. And `-Predict` over a hand-written CTestTestfile.cmake: each part's
-  seconds as the build deals them and as the table would.
+  malformed row refused; eight parts with a file longer than an eighth of the whole, and
+  engine_view's own files by the committed table (T399). And `-Predict` over a hand-written
+  CTestTestfile.cmake: each part's seconds as the build deals them and as the table would.
 
   The GPU chains (roadmap T89): engine_deal_gpu_chains in script mode over items with seconds, one
   without and a group named for its lock, over two chains and one; and `-Whole`, a whole test's
   `Test time` less its printed lock waits as a `<test> * <seconds>` row, the other rows kept, a test
   no log ran named, the tests a build labels `gpu` that are not parts, and its usage refusal.
+
+  The chains' order (roadmap T398): engine_order_gpu_chain in script mode, the COST each of a
+  chain's tests gets, and cmake/CheckChainOrder.cmake (the test build.chain_order) over CTest
+  files written here: the tree it passes, each fault it refuses, and the no-driver run that may do
+  without its chains, by its three marks together and by no two of them. Over the same files,
+  cmake/CheckTestTimeouts.cmake (build.test_timeouts, T403): the tree it passes and each refusal.
 
   Every case writes into its own directory under the system temp directory, named by a GUID, so
   two copies of this script never share one.
@@ -141,12 +148,12 @@ $map = @'
 $files = @('tiny.cpp', 'mid2.cpp', 'x_new.cpp', 'big.cpp', 'small.cpp', 'a_new.cpp', 'mid.cpp')
 $fixtureTable = "# a fixture`nr big.cpp 100`nr mid.cpp 60`nr mid2.cpp 60`nr small.cpp 30  # a row may end in a comment`nr tiny.cpp 10`nother big.cpp 5000`n"
 
-function Invoke-Deal([string]$table, [int]$parts) {
+function Invoke-Deal([string]$table, [int]$parts, [string]$test = 'r', [string[]]$names = $files) {
   $probe = Join-Path $scratch "deal-$([guid]::NewGuid().ToString('N')).cmake"
   $script = @(
     "include(`"$(($repo -replace '\\', '/'))/cmake/EngineTestDeal.cmake`")",
     "engine_read_test_costs(`"$(($table -replace '\\', '/'))`")",
-    "engine_deal_test_files(r $parts `"$($files -join ';')`" d)",
+    "engine_deal_test_files($test $parts `"$($names -join ';')`" d)",
     "foreach(k RANGE 0 $($parts - 1))",
     '  string(JOIN "," f ${d_${k}})',
     '  message(STATUS "part|${k}|${d_load_${k}}|${f}")',
@@ -395,6 +402,38 @@ Test Passed.
     # Linux container's /tmp wrapped inside the quote), so the words are compared, not the lines.
     Test-That 'a malformed row stops the configure, quoted' { $d.Code -ne 0 -and ($d.Out -replace '\s+', ' ').Contains("'r big.cpp ten' is not") }
 
+    # ---- T399: eight parts. The fixture's seconds sum to 360, an eighth is 45, and long.cpp is
+    # twice that, so no deal makes the parts even: it must stand alone and the rest be even.
+    $eight = Join-Path $scratch 'eight-costs.txt'
+    $eightRows = [ordered]@{ 'long.cpp' = 90; 'c1.cpp' = 40; 'c2.cpp' = 38; 'c3.cpp' = 36; 'c4.cpp' = 34; 'c5.cpp' = 32; 'c6.cpp' = 30; 'c7.cpp' = 28; 'c8.cpp' = 10; 'c9.cpp' = 9; 'c10.cpp' = 8; 'c11.cpp' = 5 }
+    Write-Text $eight ((@($eightRows.Keys | ForEach-Object { "v $_ $($eightRows[$_])" }) -join "`n") + "`n")
+    $d = Invoke-Deal $eight 8 'v' (@($eightRows.Keys) + @('u3.cpp', 'u1.cpp', 'u2.cpp'))
+    Test-That 'eight parts: a file longer than an eighth of the whole is alone among the costed, the rest are even, the uncosted go round (T399)' {
+      $d.Code -eq 0 -and ($d.Parts -join ' / ') -eq ('part|0|90|long.cpp,u1.cpp / part|1|40|c1.cpp,u2.cpp / part|2|38|c2.cpp,u3.cpp / part|3|36|c3.cpp / ' +
+        'part|4|39|c4.cpp,c11.cpp / part|5|40|c5.cpp,c10.cpp / part|6|39|c6.cpp,c9.cpp / part|7|38|c7.cpp,c8.cpp')
+    } { $d.Parts -join ' / ' }
+
+    # engine_view as this tree declares it, by this tree's own table. The seconds move at every gate,
+    # so nothing here names one: what holds for any table is that every test file is in exactly one
+    # part, that no part is without a measured file, and the deal's own bound on its longest part (an
+    # even share plus the longest file).
+    $viewLists = [IO.File]::ReadAllText((Join-Path $repo 'apps/engine_view/CMakeLists.txt'))
+    $declared = [regex]::Match($viewLists, '(?m)^\s*E2E_TESTS \$\{_view_tests\} E2E_PARTS ([0-9]+)\)')
+    Test-That 'engine_view''s end-to-end tests are declared in eight parts (T399)' { $declared.Success -and [int]$declared.Groups[1].Value -eq 8 } { "'$($declared.Value.Trim())'" }
+    $viewFiles = @(Get-ChildItem -LiteralPath (Join-Path $repo 'apps/engine_view/tests') -Filter '*.cpp' -File | ForEach-Object Name | Sort-Object)
+    $d = Invoke-Deal (Join-Path $repo 'cmake/test-costs.txt') 8 'engine_view' $viewFiles
+    $dealt = @($d.Parts | ForEach-Object { ($_ -split '\|', 4)[3] -split ',' } | Where-Object { $_ })
+    $loads = @($d.Parts | ForEach-Object { [int]($_ -split '\|')[2] })
+    Test-That 'by the committed table every engine_view test file is in exactly one of the eight (T399)' {
+      $d.Code -eq 0 -and $d.Parts.Count -eq 8 -and $viewFiles.Count -gt 8 -and (@($dealt | Sort-Object) -join ',') -eq ($viewFiles -join ',')
+    } { $d.Out }
+    $longest = [int](@([IO.File]::ReadAllLines((Join-Path $repo 'cmake/test-costs.txt')) | Where-Object { $_ -match '^engine_view\s+\S+\.cpp\s+([0-9]+)' } |
+          ForEach-Object { [int]([regex]::Match($_, '^engine_view\s+\S+\s+([0-9]+)').Groups[1].Value) }) | Measure-Object -Maximum).Maximum
+    Test-That 'and none is without a measured file, nor longer than an even share and the longest file (T399)' {
+      $loads.Count -eq 8 -and $loads -notcontains 0 -and
+        ($loads | Measure-Object -Maximum).Maximum -le ($loads | Measure-Object -Sum).Sum / 8 + $longest
+    } { "loads $($loads -join ' '), longest file $longest" }
+
     # ---- -Predict, over a CTestTestfile.cmake as the configure writes one (the deal of the empty
     # table above) and the fixture table
     $build = Join-Path $scratch 'build'
@@ -500,6 +539,140 @@ Test Passed.
     Test-That 'one chain holds every item, as the single gpu_device lock did' {
       $c.Code -eq 0 -and ($c.Chains -join ' / ') -eq 'chain|0|2840|@e2e_apps,renderer.1,renderer.3,rocks,water,new_test'
     }
+
+    # ---- the order a chain's tests start in, as their COSTs (engine_order_gpu_chain, roadmap T398)
+    $order = {
+      param([string[]]$tests)
+      $probe = Join-Path $scratch "order-$([guid]::NewGuid().ToString('N')).cmake"
+      Write-Text $probe (@(
+          "include(`"$(($repo -replace '\\', '/'))/cmake/EngineTestDeal.cmake`")",
+          "engine_order_gpu_chain(`"$($tests -join ';')`" 100000 o)",
+          'string(JOIN "," o ${o})',
+          'message(STATUS "order|${o}")'
+        ) -join "`n")
+      $out = @(& $Cmake -P $probe 2>&1 | ForEach-Object { "$_" })
+      [pscustomobject]@{ Code = $LASTEXITCODE; Order = (@($out | Where-Object { $_ -like '-- order|*' } | ForEach-Object { $_.Substring(9) }) -join ' '); Out = ($out -join ' ') }
+    }
+    $o = & $order @('rocks=330', 'new_b', 'water=120', 'renderer.1=400', 'renderer.3=390', 'new_a')
+    Test-That "a chain's tests cost the floor and the chain's seconds still to run, longest first, an unmeasured one last and one second (T398)" {
+      $o.Code -eq 0 -and $o.Order -eq 'renderer.1=101242,renderer.3=100842,rocks=100452,water=100122,new_a=100002,new_b=100001'
+    } { "exit $($o.Code); $($o.Out)" }
+    $o = & $order @('b=50', 'a=50')
+    Test-That 'two tests of one cost go by name, and no two costs are equal (T398)' { $o.Code -eq 0 -and $o.Order -eq 'a=100100,b=100050' } { "exit $($o.Code); $($o.Out)" }
+    $o = & $order @()
+    Test-That 'a chain with no test has no order (T398)' { $o.Code -eq 0 -and $o.Order -eq '' -and $o.Out.Contains('order|') } { "exit $($o.Code); $($o.Out)" }
+
+    # ---- build.chain_order's refusals (cmake/CheckChainOrder.cmake, roadmap T398), over
+    # CTestTestfile.cmake files as the configure writes them, the last test's in a subdirectory. The
+    # registered test reads the real tree's.
+    $orderTable = Join-Path $scratch 'order-costs.txt'
+    Write-Text $orderTable "rocks * 330`nwater * 120`nlate * 50`n"
+    $listed = {
+      param([string]$name, [int]$cost, [int]$timeout, [string[]]$labels, [string[]]$locks)
+      $p = 'ENVIRONMENT "ENGINE_TEST_DEVICES=report"'
+      if ($cost) { $p = "COST `"$cost`" $p" }
+      $p += " LABELS `"$($labels -join ';')`""
+      if ($locks) { $p += " RESOURCE_LOCK `"$($locks -join ';')`"" }
+      $p += " TIMEOUT `"$timeout`" _BACKTRACE_TRIPLES `"C:/w/CMakeLists.txt;1;add_test;C:/w/CMakeLists.txt;0;`""
+      "add_test([=[$name]=] `"x`" `"--duration=true`" [=[--source-file=*/a.cpp,*\a.cpp]=])`nset_tests_properties([=[$name]=] PROPERTIES  $p)"
+    }
+    # $included: the text of a script the subdirectory's file includes after its test.
+    # $noDriver: ENGINE_TEST_NO_DRIVER's value.
+    $checkOrder = {
+      param([string[]]$tests, [string]$driverFiles, [string]$included, [string]$noDriver)
+      $tree = Join-Path $scratch "tree-$([guid]::NewGuid().ToString('N'))"
+      New-Item -ItemType Directory -Force -Path (Join-Path $tree 'sub') | Out-Null
+      $at = $tree -replace '\\', '/'
+      $last = $tests.Count - 1
+      Write-Text (Join-Path $tree 'CTestTestfile.cmake') ((@($tests | Select-Object -First $last) + 'subdirs("no_such_directory")' + 'subdirs("sub")') -join "`n")
+      $sub = @($tests[$last])
+      if ($included) { Write-Text (Join-Path $tree 'given.cmake') $included; $sub += "include(`"$at/given.cmake`")" }
+      Write-Text (Join-Path $tree 'sub/CTestTestfile.cmake') ($sub -join "`n")
+      # Both variables are set or removed for the child alone, whatever form this run itself has.
+      $set = @(
+        $(if ($driverFiles) { "VK_DRIVER_FILES=$driverFiles" } else { '--unset=VK_DRIVER_FILES' }),
+        $(if ($noDriver) { "ENGINE_TEST_NO_DRIVER=$noDriver" } else { '--unset=ENGINE_TEST_NO_DRIVER' }))
+      $out = @(& $Cmake -E env @set $Cmake "-DBUILD_DIR=$at" "-DTABLE=$($orderTable -replace '\\', '/')" '-DFLOOR=100000' -P "$repo/cmake/CheckChainOrder.cmake" 2>&1 | ForEach-Object { "$_" })
+      [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' '); Tree = $tree }
+    }
+    $sawOrder = { param($c) "exit $($c.Code); $($c.Out)" }
+    $outside = @((& $listed 'gpu_lock' 0 1500 @('unit', 'gpu_lock')), (& $listed 'tools.long' 0 3000 @('tools')))
+    $one = @(
+      (& $listed 'water' 100120 2400 @('unit', 'gpu', 'water') @('gpu_device.1')),
+      (& $listed 'renderer.1' 100850 2400 @('unit', 'gpu') @('gpu_device.1')),
+      (& $listed 'rocks' 100450 2400 @('e2e', 'gpu', 'desktop') @('e2e_apps', 'gpu_device.1')))
+    $two = @((& $listed 'late' 100050 2400 @('gpu') @('gpu_device.2')))
+    $c = & $checkOrder ($outside + $one + $two)
+    Test-That 'build.chain_order passes a tree whose chains cost more than any test outside them can, in the order of their remaining seconds (T398)' {
+      $c.Code -eq 0 -and $c.Out.Contains('gpu_device.1 3 tests from renderer.1 at 100850, gpu_device.2 1 tests from late at 100050') -and $c.Out.Contains('of the 2 tests outside them is 3000')
+    } { & $sawOrder $c }
+    Test-That 'and starts no ctest in that tree, which would open its run''s log again (T398)' { $c.Code -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $c.Tree 'Testing')) } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + $one + (& $listed 'late' 0 2400 @('gpu'))) '' 'set_tests_properties(late no_such_test PROPERTIES COST 100050 RESOURCE_LOCK "gpu_device.2")'
+    Test-That 'and reads a lock given by a script the CTest files include, as CTest does (T398)' { $c.Code -eq 0 -and $c.Out.Contains('gpu_device.2 1 tests from late at 100050') } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + $one + (& $listed 'late' 0 2400 @('gpu') @('gpu_device.2')))
+    Test-That 'and refuses a test in a chain with no COST, naming it (T398)' { $c.Code -ne 0 -and $c.Out.Contains('in a chain with no COST: late') } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + $one + $two + (& $listed 'dear' 200000 1500 @('unit')))
+    Test-That 'and a test outside the chains with a COST as high as theirs (T398)' { $c.Code -ne 0 -and $c.Out.Contains("dear is in no chain and its COST 200000 is not under the chains' lowest COST 100050") } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + $one + $two + (& $listed 'endless' 0 100050 @('unit')))
+    Test-That 'and one whose TIMEOUT would let its measured seconds reach theirs (T398)' { $c.Code -ne 0 -and $c.Out.Contains("endless is in no chain and its TIMEOUT 100050 is not under the chains' lowest COST 100050") } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + (& $listed 'water' 100450 2400 @('gpu') @('gpu_device.1')) + (& $listed 'rocks' 100330 2400 @('gpu') @('gpu_device.1')))
+    Test-That 'and a chain that starts a shorter test before a longer one (T398)' { $c.Code -ne 0 -and $c.Out.Contains('gpu_device.1: rocks (330 s) is placed after water (120 s)') } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + (& $listed 'rocks' 100331 2400 @('gpu') @('gpu_device.1')))
+    Test-That "and a test placed by other seconds than its row in the cost table (T398)" { $c.Code -ne 0 -and $c.Out.Contains('rocks is placed by 331 s and its row in the cost table says 330') } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + (& $listed 'x.1' 100090 2400 @('gpu') @('gpu_device.1')) + (& $listed 'x.2' 100090 2400 @('gpu') @('gpu_device.1')))
+    Test-That 'and two tests of one chain at one cost (T398)' { $c.Code -ne 0 -and $c.Out.Contains('COST 100090 is not above 100090, what follows it') } { & $sawOrder $c }
+    $noChain = $outside + (& $listed 'late' 0 2400 @('gpu'))
+    $c = & $checkOrder $noChain
+    Test-That 'and a tree whose gpu-labelled tests hold no chain at all (T398)' { $c.Code -ne 0 -and $c.Out.Contains('labelled gpu and in no chain: late') } { & $sawOrder $c }
+    # The no-driver form's three marks (T394): together they excuse it, and each one missing does not.
+    $formFile = Join-Path $scratch 'no-vulkan-driver.json'
+    $c = & $checkOrder $noChain $formFile '' '1'
+    Test-That 'but not in the no-driver run that asks to do without its chains (T394, T398)' { $c.Code -eq 0 -and $c.Out.Contains('this run has no driver and its tests no chain') } { & $sawOrder $c }
+    $presentFile = Join-Path $scratch 'present/no-vulkan-driver.json'
+    New-Item -ItemType Directory -Force -Path (Split-Path $presentFile) | Out-Null
+    Write-Text $presentFile '{}'
+    $short = [ordered]@{
+      'ENGINE_TEST_NO_DRIVER is not set, as in the gate''s driverless pass' = @($formFile, '')
+      'ENGINE_TEST_NO_DRIVER is 0'                                          = @($formFile, '0')
+      'VK_DRIVER_FILES is not set'                                          = @('', '1')
+      'VK_DRIVER_FILES names another missing file'                          = @((Join-Path $scratch 'no-such-driver.json'), '1')
+      'the file VK_DRIVER_FILES names exists'                               = @($presentFile, '1')
+    }
+    foreach ($why in $short.Keys) {
+      $c = & $checkOrder $noChain $short[$why][0] '' $short[$why][1]
+      Test-That "and refuses it still where $why (T394, T398)" { $c.Code -ne 0 -and $c.Out.Contains('labelled gpu and in no chain: late') } { & $sawOrder $c }
+    }
+    $c = & $checkOrder $outside
+    Test-That 'and a tree with no gpu-labelled test has nothing to hold (T398)' { $c.Code -eq 0 -and $c.Out.Contains('is labelled gpu, so it has no chain to order') } { & $sawOrder $c }
+
+    # ---- build.test_timeouts' refusals (cmake/CheckTestTimeouts.cmake, roadmap T324, T403), over the
+    # trees the order's cases write: the last test given is the subdirectory's. $registered: how many
+    # tests the configure says it registered, ENGINE_TEST_REGISTERED's value.
+    $checkTimeouts = {
+      param([string[]]$tests, [string]$registered)
+      $tree = (& $checkOrder $tests).Tree
+      $set = if ($registered) { "ENGINE_TEST_REGISTERED=$registered" } else { '--unset=ENGINE_TEST_REGISTERED' }
+      $out = @(& $Cmake -E env $set $Cmake "-DBUILD_DIR=$($tree -replace '\\', '/')" -P "$repo/cmake/CheckTestTimeouts.cmake" 2>&1 | ForEach-Object { "$_" })
+      [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' '); Tree = $tree }
+    }
+    $bare = { param([string]$name) (& $listed $name 0 1500 @('unit')) -replace ' TIMEOUT "\d+"', '' }
+    $c = & $checkTimeouts ($outside + (& $listed 'quick' 0 30 @('unit')))
+    Test-That 'build.test_timeouts passes a tree whose every test has a TIMEOUT, counting them, and starts no ctest there (T403)' {
+      $c.Code -eq 0 -and $c.Out.Contains('3 of 3 tests have a TIMEOUT; the shortest 30 s (quick), the longest 3000 s (tools.long)') -and -not (Test-Path -LiteralPath (Join-Path $c.Tree 'Testing'))
+    } { & $sawOrder $c }
+    $c = & $checkTimeouts ($outside + (& $bare 'late'))
+    Test-That 'and refuses a test in a subdirectory with no TIMEOUT, naming it (T403)' { $c.Code -ne 0 -and $c.Out.Contains('1 of 3 tests') -and $c.Out.Contains('in the CTest files: late.') } { & $sawOrder $c }
+    $c = & $checkTimeouts (@(& $listed 'zero' 0 0 @('unit')) + $outside)
+    Test-That 'and one whose TIMEOUT is 0 (T403)' { $c.Code -ne 0 -and $c.Out.Contains('in the CTest files: zero.') } { & $sawOrder $c }
+    $c = & $checkTimeouts ($outside + (& $listed 'twin' 0 1500 @('unit')) + (& $bare 'twin'))
+    Test-That 'and the second of two tests of one name, which CTest runs as its own (T403)' { $c.Code -ne 0 -and $c.Out.Contains('1 of 4 tests') -and $c.Out.Contains('in the CTest files: twin (2).') } { & $sawOrder $c }
+    # The count the finalize gives both checks, in the reader they share.
+    $three = $outside + (& $listed 'quick' 0 30 @('unit'))
+    $c = & $checkTimeouts $three '4'
+    Test-That 'and a tree whose files show fewer tests than the configure registered (T403)' { $c.Code -ne 0 -and $c.Out.Contains('add 3 tests and the configure registered 4') } { & $sawOrder $c }
+    $same = & $checkTimeouts $three '3'
+    $more = & $checkTimeouts $three '2'
+    Test-That 'but not one that shows as many, or one a deferred call added (T403)' { $same.Code -eq 0 -and $more.Code -eq 0 -and $more.Out.Contains('3 of 3 tests have a TIMEOUT') } { "$(& $sawOrder $same) / $(& $sawOrder $more)" }
   }
 
   # ---- -Whole: a whole test's seconds (roadmap T89)

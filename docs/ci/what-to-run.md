@@ -1012,7 +1012,8 @@ so a test registered anywhere — by a module, an app, a tool, or a file added s
   T89; [two GPU chains](#two-gpu-chains), below). Every test labelled `gpu`
   (`engine_test_waits_for_gpu`: the test or a process it starts can open a device and so wait for
   the machine-wide lock) gets one chain's `RESOURCE_LOCK`, `gpu_device.1` or `gpu_device.2`, dealt
-  by cost. Without a chain every such test would start at once and wait in the GPU lock, inside the
+  by cost, and starts before the tests outside the chains (T398).
+  Without a chain every such test would start at once and wait in the GPU lock, inside the
   half-hour budget of its own deadline, and a wait that ran out is a skip, which at the gate is a
   failure. With two, a test waits in the lock for at most the other chain's current hold, as two
   suites side by side already did. `tools.game_sdk`, which starts `engine-view`, carries the label
@@ -1055,7 +1056,7 @@ wrongly left out queues in the lock.
 
 ### Every test has a timeout
 
-Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test the listing shows without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
+Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
 
 **A case is made to fail once through CTest, never by hand.** When a mend is taken out to see its case fail, the run goes through `ctest` or `tools/dev.ps1 test -Filter`, never the test executable started bare, because a mend undone can turn a case that skips into one that waits, and only the test's `TIMEOUT` ends that (batch 93, 2026-12-12: T372's old directory-link helper, put back, handed `cmd` a `\c`, which opened an interactive shell waiting on its console; the run, started outside CTest, held a build place and the test's executable until a person ended it). **A capture made for someone to look at is flown with a release binary on a small scene**: a debug `engine-view` took 44 minutes to load `desert-erg` with an empty cache, and held the card for all of it.
 
@@ -1063,7 +1064,7 @@ Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTes
 
 `engine_module_tests(... PARTS <n>)` and now `engine_app(... E2E_PARTS <n>)` register one executable
 as `<name>.1` to `<name>.<n>`, each running its own source files' cases through doctest's
-`--source-file=` filter. `engine_view` has four parts, `gfx` two, `renderer` seven and `water` five
+`--source-file=` filter. `engine_view` has eight parts (T399), `gfx` two, `renderer` seven and `water` five
 (T416; four since T386, three since T268). Most of water's work is the driver's first compiles
 of the water resolve's pipelines, so its seconds follow what the driver's cache kept: 911 s in
 `msvc-debug` at gate b82, about 560 s of it those compiles (the traced one with terrain 286 s;
@@ -1172,13 +1173,14 @@ same 712 names in the parts before and after, and `ctest -N` the same 158 tests.
 ### The no-driver form
 
 **`tools/dev.ps1 test -NoDriver`** (T177) is how a change that needs no GPU is tested: `test
--Affected -Base <base> -NoDriver`, in any configuration. It sets four variables for the whole run
+-Affected -Base <base> -NoDriver`, in any configuration. It sets five variables for the whole run
 and puts them back when the run ends, failed or not (`tools/lib/NoDriver.psm1`, the one function
 the `-SkipInvariantGpu` pass below uses too; `tools.no_driver` tests it): `VK_DRIVER_FILES` and
 `VK_ICD_FILENAMES` at a file in the build directory that does not exist and `VK_ADD_DRIVER_FILES`
 removed, so the Vulkan loader finds no driver and every GPU case skips as on a hosted runner with
-no GPU; and `ENGINE_GPU_LOCK_ON_DEVICE=0`, so nothing in the run asks for the machine-wide GPU lock
-([gpu_lock](../subsystems/gpu_lock.md)). It prints one line saying so, and refuses any command but
+no GPU; `ENGINE_GPU_LOCK_ON_DEVICE=0`, so nothing in the run asks for the machine-wide GPU lock
+([gpu_lock](../subsystems/gpu_lock.md)); and `ENGINE_TEST_NO_DRIVER=1`, by which CTest leaves the
+two GPU chains out (T394, below). It prints one line saying so, and refuses any command but
 `test`. It cannot tell from a `-Filter` whether the tests named are wanted for their GPU cases (a
 test labelled `gpu` holds CPU cases too), so it does not refuse one: what it runs with a filter is
 those tests' CPU cases.
@@ -1192,12 +1194,19 @@ its turn in the GPU's line before it finds there is no device. On the evening of
 that set the three and not the switch had `engine_view`'s parts each wait out their half-hour
 budget, in a line 12 to 21 deep, and skip with 75: about two hours of a run spent learning there
 was no GPU. The switch at `0` alone would be wrong the other way, since a run that forgot the three
-would open devices with no lock. So the four go together, from one switch. Measured on
+would open devices with no lock. So they go together, from one switch. Measured on
 2026-11-18 in `msvc-debug` with the machine's lock held by others and 10 to 12 waiting:
 `engine_view.1` with the three alone skipped after 1,805 s (its `engine-view` seventh of ten in
 the line), and with `-NoDriver` passed in 25 s; the whole `test -Affected -NoDriver -Jobs 3` on
 this branch, which reached everything, passed 171 of 171 in 2,311 s, and no process in it waited
 for the machine's lock.
+
+**No chain either** (T394, 2026-12-22). Until then the tests labelled `gpu` still took turns, two at
+a time, at a card none of them could open: on 2026-12-21 twelve tests of 940 s took 782 s at four
+jobs, and that night's no-driver runs, replayed without the chains, come to 8,909 s of wall against
+11,643 (a prediction). Now `-Jobs <n>` runs `n` of them at once, and only the window's lock and the
+wall-clock tests still order anything. How, and what it asks of the memory:
+[no chain without a driver](parts-and-the-line.md#no-chain-without-a-driver-t394).
 
 ### The off-configurations' GPU cases
 
@@ -1207,7 +1216,7 @@ app test; what they no longer need to run is the GPU cases of a library that is 
 every configuration, which the all-on suite runs. **`tools/dev.ps1 test -SkipInvariantGpu`**, which
 the gate passes to the two Windows off-configurations: in a tree whose `modules.json` says `minimal`
 or names a disabled capability, the tests labelled `config_invariant` run first with no Vulkan driver
-to find (the four variables of [the no-driver form](#the-no-driver-form), for that pass alone), so their CPU cases run and their GPU cases skip exactly as on a hosted runner
+to find (the first four variables of [the no-driver form](#the-no-driver-form), for that pass alone, which keeps the GPU chains), so their CPU cases run and their GPU cases skip exactly as on a hosted runner
 with no GPU, and then everything else runs as usual. In an all-on tree the switch changes nothing,
 and an author's run without it is what it was. The containers have no GPU at all, so there the two
 Linux off-configurations already skip every GPU case.
@@ -1377,7 +1386,18 @@ each to the chain with the least so far, the unmeasured after them round the cha
   would hold a chain idle behind the other.
 
 The configure prints the deal, `GPU chains: 2 over 34 gpu-labelled tests (gpu_device.1 17 tests
-2247 s, gpu_device.2 17 tests 2245 s by cmake/test-costs.txt; 0 unmeasured)` on d6534963.
+2247 s, gpu_device.2 17 tests 2245 s by cmake/test-costs.txt; 0 unmeasured)` on d6534963. The locks
+are in `build/<preset>/gpu-chains.cmake`, which CTest reads when it starts, and not in the tests'
+own properties: a run with a driver holds both chains, and [a run without one](#the-no-driver-form)
+holds neither (T394).
+
+**A run with jobs starts the chains first** (T398, 2026-12-22): the finalize gives a chain's tests a
+CTest `COST` above every other test's, by the seconds the chain has still to run, and
+`build.chain_order` holds it. In the gate of 2026-12-21 the second chain began 1,992 s into
+`msvc-debug`'s 7,221 s and ran alone for the last 2,542; a replay of four gates puts the change at
+10 to 18 minutes a gate at three jobs. The rule, the replay, and what to do when the new order shows
+that two tests depend on each other (mend them, never pin the old order):
+[parts and the line](parts-and-the-line.md#a-suite-starts-its-chains-first-t398).
 
 **The desktop's lock is the desktop's alone.** Until T89 every end-to-end test held `e2e_apps`,
 "windows, GPU devices and input devices, one of each". The GPU device is the machine-wide lock's

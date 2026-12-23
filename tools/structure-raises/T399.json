@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T399",
+  "reason": "T399: engine_view's end-to-end tests are eight CTest parts, and the two pages that give the count say eight",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 2,
+    "page:docs/ci/what-to-run.md": 8
+  }
+}

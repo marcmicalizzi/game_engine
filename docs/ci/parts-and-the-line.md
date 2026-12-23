@@ -1,8 +1,9 @@
 # A part's work budget, and the line at the card
 
 What a parted test's part may cost by the cost table, how the table is kept from going stale and
-made of work rather than waits, and which line the gate's suites stand in for the card (roadmap
-T250, T273, T283, T286). How the parts are dealt is
+made of work rather than waits, which line the gate's suites stand in for the card, why a run with
+no driver stands in none, and why a suite starts its card tests first (roadmap T250, T273, T283,
+T286, T394, T398, T399). How the parts are dealt is
 [what to run](what-to-run.md#parts-dealt-by-cost); the gate is [the gate script](gate.md).
 
 ## The work budget, refused at the configure
@@ -35,9 +36,11 @@ At the base of batch 83 the table deals `renderer` 599, 599, 599 and 598 s (one 
 `water` 407, 249 and 249, `gfx` 145 and 145. By the table of 2026-12-21 (T386): `renderer` in five
 451, 451, 451, 450 and 450 s, `flora` in three 353, 353 and 352, `gfx` 152 and 152, `water` in four
 479, 478, 478 and 478, and the end-to-end suites, which are not held to it, `engine_view` 546, 546,
-545 and 545 and `engine_content` 238, 239 and 238. `engine_view` is the nearest the line, 54 s
-under. By the table of 2026-12-22 (T416): `renderer` in seven, 492 s six times and 491, `water` in
-five 453, 432, 432, 431 and 431, `gfx` 239 and 239, and the rest as they were.
+545 and 545 and `engine_content` 238, 239 and 238. `engine_view` was the nearest the line, 54 s
+under; in eight parts it is 314 s at the most by the same table
+([the viewer in eight parts](#the-viewer-in-eight-parts-t399)). By the table of 2026-12-22 (T416):
+`renderer` in seven, 492 s six times and 491, `water` in five 453, 432, 432, 431 and 431, `gfx` 239
+and 239, and the rest as they were.
 
 ## The water suite in four parts (T386)
 
@@ -86,6 +89,71 @@ unchanged at 2,179 s (four of them estimates for files not yet measured, 200, 18
 parts of 545 s, and five are 453, 432, 432, 431 and 431 s, where the 453 s is one file,
 `reflect_scene_tests.cpp`, which no count of parts divides. What this does not hold is what four
 parts did not: a deal from one gate's rows read by the next gate's cache (T329).
+
+## The viewer in eight parts (T399)
+
+`engine_view`'s end-to-end tests are `engine_view.1` to `engine_view.8` since 2026-12-22, four parts
+before that (T77). `engine_view.frame_loop` stays a test of its own. No case changed.
+
+**Why: a part's time off the card has one budget, and four parts ran out of it.** A test whose time
+off the card reaches the lock's 1,800 s exits 75, and the gate runs the whole part again, alone,
+after the wave. In five merge gates run from 2026-12-18 to 2026-12-21 that happened eight times, two
+in each gate but the first, and always to an `engine_view` part. Seconds, from the gates' kept logs
+and holds (the wait is the logged one, which leaves out the wait the part gave up in):
+
+| gate | part | preset | `Test time` | card held | waited | second look, alone |
+|---|---|---|---:|---:|---:|---:|
+| 2026-12-19 | `engine_view.4` | `msvc-no-ecs` | 1,801 | 213 | 1,469 | 865 |
+| 2026-12-19 | `engine_view.3` | `msvc-release` | 1,822 | 149 | 1,349 | 676 |
+| 2026-12-20 | `engine_view.2` | `msvc-debug` | 1,801 | 290 | 1,365 | 707 |
+| 2026-12-20 | `engine_view.3` | `msvc-release` | 1,805 | 192 | 1,126 | 694 |
+| 2026-12-21, first | `engine_view.3` | `msvc-release` | 1,890 | 191 | 1,230 | 688 |
+| 2026-12-21, first | `engine_view.4` | `msvc-no-ecs` | 1,800 | 524 | 1,120 | 862 |
+| 2026-12-21, second | `engine_view.3` | `msvc-debug` | 1,805 | 182 | 1,389 | 682 |
+| 2026-12-21, second | `engine_view.3` | `msvc-release` | 1,805 | 83 | 1,234 | 712 |
+
+The second looks were 23 to 26 minutes of each of those four gates. A part with half the files has about
+half the holds to wait for, each part has the whole budget, and a second look that is still needed
+runs half as long. The parts carry the `desktop` label, so one suite runs them one at a time however
+many there are: more parts neither lengthen a wave nor shorten it.
+
+**The kept logs dealt over eight.** The waits are not spread evenly over a part's files:
+`authored_view_tests.cpp`, alone in `engine_view.1` now, waited 1,173, 1,013 and 732 s in
+`msvc-release` on three of those gates. So the check is the logs themselves: each case with its own
+wait from the holds logs, a given-up part's missing cases from its second look, dealt over the eight.
+In 17 runs (the five gates' `msvc-release`, `msvc-no-ecs` and `msvc-minimal` device runs and the two
+`msvc-debug` suites with a give-up) the longest part is 1,736 s, its waits, its work and its time on
+the card together, so none would have given up. It keeps each case's wait as it was, and a new order
+of tests moves the waits; the next gate's logs say.
+
+**By the table** (61 files, 2,182 s, an even eighth 273 s), the longest part of four was 546 s and
+the parts of eight are 314, six of 267 and 266. `authored_view_tests.cpp` is the one
+file longer than an eighth, 314 s: the deal puts it first, alone among the measured files, and
+shares the rest evenly over the other seven. Splitting it would take 41 s off the longest part and
+nothing off a wave.
+
+**The files with no row have nothing to measure.** The deal reads the test target's whole `SOURCES`,
+and seventeen of `engine_view`'s have no row: sixteen are the app's own sources compiled into the
+tests (`fly_camera.cpp`, `walk.cpp`, `game_runner.cpp` and the like), which hold no case, and the
+seventeenth is `frame_loop_tests.cpp`, whose cases are all marked skip and run in
+`engine_view.frame_loop`. They go round the parts and add no work to one.
+
+**What eight parts do not promise.** A file's seconds follow what the driver's cache kept (T329):
+`live_water_claim_tests.cpp` was 314, 526 and 199 s in the tables of the gates of 2026-12-17,
+2026-12-18 and 2026-12-21. Dealt by one of those tables and read by another's seconds, the longest
+part of eight is 370 to 632 s, where the longest of four is 640 to 1,093. The table is
+`msvc-debug`'s, and in `msvc-no-ecs` the same file was 397, 158, 611, 695 and 509 s of work on the
+five gates above. Three of the 17 runs have a part of eight past 600 s of work, 757 s at the most.
+Nothing refuses such a part (an end-to-end test is not held to the budget) and its `TIMEOUT` is
+2,400 s, work plus queue; its waits are what the smaller part shortens.
+
+**Every part has a case in every configuration**, which the gate asks (a doctest run of no case is
+an integrity fault but for the three it names, [the gate](gate.md)). The deal puts the eight longest
+files first, one to a part, and in `msvc-minimal` those are `live_water_claim`, `live_water_view`,
+`mesh_view`, `interactive`, `game_view`, `live_water_meets`, `view` and `walk_view`, each with cases
+no capability guards. A long file whose every case is behind a capability, listed in a configuration
+without it, would break this: list such a file where its capability is, as
+`authored_view_tests.cpp` is.
 
 ## The table, written after every green gate
 
@@ -273,9 +341,161 @@ What a gate under `split` should show, to be read against the table above when i
 `renderer` parts' waits down by what the off-configurations held beside them, and wave two longer
 by about what the off-configurations' device parts take with release's beside them.
 
+## No chain without a driver (T394)
+
+A run given no driver (`tools/dev.ps1 test -NoDriver`) opens no device, so
+[the two GPU chains](what-to-run.md#two-gpu-chains) have nothing to order in it. It held them all the
+same, because a chain was a `RESOURCE_LOCK` property fixed at the configure and the switch is thrown
+when the run starts. Read from ten builders' logs of
+2026-12-21: twelve tests of 940 s took 782 s at four jobs, and the night's runs, replayed without
+the two locks, come to 8,909 s of wall against 11,643 with them. The replay is a
+prediction; a run measured is below.
+
+**The locks are given when `ctest` starts.** The configure deals the chains as before and writes
+them to `build/<preset>/gpu-chains.cmake` (`engine_write_gpu_chain_script`,
+`cmake/EngineTestDeal.cmake`): one `set_tests_properties` a test, inside an `if` that skips them all
+in a `-NoDriver` run. CTest includes the script through the directory property
+`TEST_INCLUDE_FILES`. Four choices in it:
+
+- **It adds the lock with a driver; it does not take one away without.** A second `RESOURCE_LOCK`
+  given to a test joins the first and never replaces it (CMake's own source at 3.28 and 4.3, read
+  2026-12-22; its documentation does not say), so a script could not take a chain away. Each line
+  names every lock the test holds, the window's `e2e_apps` too, so it would say the same under the
+  other rule.
+- **It hangs on the tree's last directory**, `cmake/gpu_chains`, which declares nothing else. A
+  directory's scripts are read before its own tests, and a property for a test CTest has not met is
+  dropped without a word, so on the top directory the script would do nothing.
+- **The variable is one of its own**, set with the other four by `tools/lib/NoDriver.psm1` alone.
+  The GPU lock's switch at `0` says that nobody asks for the lock, not that no device can open; a
+  run that had only that and dropped the chains would open two devices at once.
+- **The variable is not believed alone.** The script drops the chains when `ENGINE_TEST_NO_DRIVER` is
+  `1` and `VK_DRIVER_FILES` names the form's own missing file, `no-vulkan-driver.json`; the variable
+  left in somebody's shell leaves them held. And in an elevated Windows process the form does not
+  set it, because the Vulkan loader ignores its driver variables there and the run may open devices
+  after all (from memory, to be checked against the loader's documentation by T402): such a run holds
+  its chains.
+
+A script CTest stopped reading would cost a run with a driver its chains, silently. `tools.no_driver`
+is what makes it loud: it reads the configured tree both ways, and fails unless every `gpu` test holds
+one chain with a driver, none does without, and every other lock is the same in both. It starts no
+`ctest` in that tree, for [the reason the build checks start none](test-timeouts.md#the-check) (T403):
+it reads the files CTest reads, the script included, through the same `cmake/ReadCTestFiles.cmake`,
+and a small tree written in the test holds that reader to CTest's own listing with a driver and
+without. A bundle (`tools/package-tests.ps1`) reads CTest's listing, so it carries the locks as it did.
+
+**Memory.** At `-Jobs <n>` a no-driver run may now have `n` of the large test processes open at once
+where it had two. The renderer's seven parts and water's five, up to 492 and 453 s each by the cost
+table (seconds with a driver), are the longest that no other lock orders, so they are what would meet.
+Measured for the renderer's seven, below: 235 MB of private memory between the four at once, 161 MB in
+the largest. Water's have not been measured. The job count is the bound: nothing here raises it, and a
+machine short of memory passes a smaller one.
+
+**Measured on `msvc-debug`** (2026-12-22, `tools/dev.ps1 test -NoDriver -Jobs 4 -Filter
+'^renderer[.][0-9]$'`, beside other builds, 83 % of the CPU in use at the start, so an upper bound): the
+seven parts, 468 s between them, took 259 s from the first start to the last end, four at a time, six of
+them of one chain and 12 pairs of that chain overlapping. `renderer.5` alone was 220 s, so more jobs would
+not have ended it sooner. The same run with a driver, holding both chains, is owed.
+
+**The gate's driverless pass keeps both chains.** The off-configurations' first pass under
+`-SkipInvariantGpu` hides the driver with the same function and does not set the fifth variable:
+`Enter-NoDriver` sets it only for a caller that asks (`-DropChains`), which `dev.ps1` does for
+`-NoDriver`, and removes it for every other. Those halves of the gate end long before `msvc-debug`'s
+suite does, so more of their tests at once would save the gate no time and cost memory beside two
+other suites.
+
+The Linux containers have no GPU and set no variable, so they hold the chains as before.
+
+## A suite starts its chains first (T398)
+
+**What was seen.** In the merge gate of 2026-12-21 wave one was as long as `msvc-debug`'s suite,
+7,221 s at three jobs, and the suite as long as its second GPU chain. The first chain's first test
+began 871 s in and the second chain's 1,992 s in, behind tests that never use the card
+(`tools.gate_scenarios` 672 s, `water_state` 505 s, `flora`'s three parts 1,118 s, `tools.lint`
+419 s). The first chain ended at 4,676 s, and the second then ran on one test at a time for the last
+2,542 s (the renderer's five parts, `gfx`'s two and `water.1` among them), with nothing left for the
+other two job slots. The three whole gates before it
+(2026-12-18 to 12-20) met their first card test 1,090, 1,071 and 878 s in.
+
+**Why.** CTest starts the costliest test first and takes a cost from the test's `COST` property; no
+test here had one, and for such a test it uses the average of the seconds it has measured in that
+build tree (CMake's page of the property, 4.3). An average says how long a test is and nothing of
+the chain behind it: a chain's tests run one at a time, so what matters is all of the chain that is
+still to run. The averages were also not that day's seconds: `rocks` (339 s) started before
+`engine_view.4` (789 s).
+
+**The rule.** The finalize in `cmake/EngineTesting.cmake`, once it has dealt the chains, gives every
+test that holds a chain's lock a `COST`: 100,000 and the seconds its chain has still to run when it
+starts, its own included (`engine_order_gpu_chain`, `cmake/EngineTestDeal.cmake`). The seconds are
+those the chains are dealt by, from `cmake/test-costs.txt`. Within a chain the longest test goes
+first, equal ones by name, and one the table does not know goes last and counts one second. A test
+outside the chains gets no `COST`, so CTest goes on ordering those by its averages, longest first.
+100,000 is above every `TIMEOUT` in the tree, and so above any average. Which lock a test holds, how
+the chains are dealt, and every timeout are as they were. Two job slots go to the chains from the
+start and the tests outside them fill the others.
+
+**What CTest does with it**, read in its source at 3.28 and 4.3 (`cmCTestMultiProcessHandler.cxx`), since
+its page says less. A project's `COST` is never replaced by a saved average, so the rule holds in a tree
+that has run before. With jobs, the tests that failed in the tree's last run go ahead of every cost: after
+a red suite they start first, and a chain may start behind them. **A run of one test at a time follows
+`COST` too**, and uses no averages: an author's `test -Affected` runs its card tests first and then the
+others as registered, so the lint and the documentation check now come after the card tests.
+
+**What it should give back**, by a replay of four gates' logs (each test's measured stretches of
+work and of card time, the locks, one card served in order; it reads 1 to 5 % under those waves as they
+ran, so these are estimates). Wave one, seconds:
+
+| | 2026-12-18 | 2026-12-19 | 2026-12-20 | 2026-12-21 |
+|---|---:|---:|---:|---:|
+| As it ran, replayed | 6,734 | 6,033 | 8,864 | 6,898 |
+| Chains first, three jobs | 5,709 | 5,428 | 7,865 | 5,814 |
+| Four jobs alone | 6,317 | 5,692 | 8,482 | 6,575 |
+| Chains first, four jobs | 5,220 | 4,896 | 7,865 | 5,453 |
+
+That is 10 to 18 minutes a gate at three jobs and 17 to 25 at four. How many jobs a gate runs is its
+own parameter and did not move.
+
+**The check.** `build.chain_order` (`cmake/CheckChainOrder.cmake`) evaluates the `CTestTestfile.cmake`
+files the configure wrote, as CTest does, and starts no `ctest`: it runs inside a CTest run of the same
+build directory, and a second one there, even one that only lists, opens the run's own `LastTest.log`
+again. It fails naming the test when one labelled `gpu`
+has no chain or no `COST`, when a test outside the chains has a `COST` or a `TIMEOUT` as high as the
+chains' lowest cost, or when a chain's costs do not fall by its tests' seconds, longest first and as
+the table's whole-test rows say. A tree with no chain at all passes only in the no-driver run that asks
+to do without them (T394), by all three of its marks: `ENGINE_TEST_NO_DRIVER` is 1, `VK_DRIVER_FILES`
+names a `no-vulkan-driver.json`, and that file does not exist. A run that only hides the driver, as the
+gate's driverless pass does, keeps its chains and fails here without them. `tools.test_costs` holds the
+order and each refusal over fixtures.
+
+**When a test fails in the new order and passed in the old one**, or fails in a suite and passes
+alone, two tests depend on each other: one leaves something the other reads, or they share a path, a
+port or a window. The order of a suite was never promised and moves with every table. It is a fault
+of those two tests and is mended there (a scratch directory of its own, a wait for the event, the
+resource lock they really share), never by giving a test a `COST` that puts the old order back.
+`ctest --schedule-random` is CTest's own way to look for such pairs.
+
+**What stays in a build tree.** CTest keeps its averages in `Testing/Temporary/CTestCostData.txt`, and
+from a test's second run in a tree it averages the `COST` in with the seconds. A
+test that leaves the chains, or a tree taken back to before this rule, may find an average there
+that a chain's cost has raised, and start early until later runs bring it down. Only the order is
+touched; removing the file starts the averages again.
+
+**On `msvc-debug`** (2026-12-22) the chains begin with `renderer.7` at 104,607 and `renderer.1` at
+104,611, and the highest cost or `TIMEOUT` of the 184 tests outside them is 3,000; with the finalize's
+`COST` line taken out the check fails naming every test of both chains.
+
+**Not shown yet**: a suite's log with both chains begun in its first minute, in a tree that already
+holds averages and whose last run was green, is what closes T398; the wave's own length is the next
+gate's to measure.
+
 ## What is owed
 
+- T394's wall clock with a driver: the renderer's seven parts at four jobs, from their CTest log,
+  beside the 259 s without one.
+- A suite's log under T398's order, both chains begun in the first minute.
 - One gate flown with `-Line split` and read against the table (T274).
+- The eight `engine_view` parts' measured seconds, work and wait, from the first merge gate that runs
+  them, beside the four parts' above; the row closes on that gate showing no second look for a
+  give-up of one (T399).
 - End-to-end parts held to the work budget, once a few gates' `-Holds` rows show they fit (T290),
   and a child that names the test that started it, so that no wait is left unsettled (T290).
 - The renderer's parts: their rows are work, and `renderer.1` and `.3` gave up in `msvc-debug` on

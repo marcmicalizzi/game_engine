@@ -195,3 +195,59 @@ function(engine_deal_gpu_chains chains items out)
     set(${out}_load_${_k} "${_deal_load_${_k}}" PARENT_SCOPE)
   endforeach()
 endfunction()
+
+#   engine_write_gpu_chain_script(<file> <entries>)
+# Writes the script that gives the GPU chains' locks to the tests when `ctest` starts, except in a
+# -NoDriver run (roadmap T394; docs/ci/what-to-run.md, "Two GPU chains"). <entries> is a list
+# of `<test>=<lock>[,<lock>...]`: every RESOURCE_LOCK the test holds in a run with a driver, its
+# chain's and any other (the desktop's `e2e_apps`), so the line says the same thing whether CTest
+# adds a second RESOURCE_LOCK to a test's first or replaces it. It is a -NoDriver run when
+# ENGINE_TEST_NO_DRIVER is `1` and the Vulkan loader is pointed at the missing file that
+# tools/lib/NoDriver.psm1 names, which sets both; the variable alone, left in somebody's shell, is a
+# run that may open a device, and it holds the chains like every other.
+# CTest reads the file, so it uses only what a CTest script has: `if` and `set_tests_properties`.
+function(engine_write_gpu_chain_script file entries)
+  set(_text "# Written by the configure (engine_write_gpu_chain_script, cmake/EngineTestDeal.cmake).\n")
+  string(APPEND _text "if(NOT (\"\$ENV{ENGINE_TEST_NO_DRIVER}\" STREQUAL \"1\"\n")
+  string(APPEND _text "        AND \"\$ENV{VK_DRIVER_FILES}\" MATCHES \"no-vulkan-driver[.]json\$\"\n")
+  string(APPEND _text "        AND NOT EXISTS \"\$ENV{VK_DRIVER_FILES}\"))\n")
+  foreach(_entry IN LISTS entries)
+    if(NOT _entry MATCHES "^([^=]+)=([^=]+)$")
+      message(FATAL_ERROR "engine_write_gpu_chain_script: '${_entry}' is not `<test>=<lock>[,<lock>...]`")
+    endif()
+    set(_name "${CMAKE_MATCH_1}")
+    string(REPLACE "," ";" _locks "${CMAKE_MATCH_2}")
+    string(APPEND _text "  set_tests_properties([=[${_name}]=] PROPERTIES RESOURCE_LOCK \"${_locks}\")\n")
+  endforeach()
+  string(APPEND _text "endif()\n")
+  file(WRITE "${file}" "${_text}")
+endfunction()
+
+#   engine_order_gpu_chain(<tests> <floor> <out>)
+# The order one GPU chain's tests start in, as the CTest COST each gets (roadmap T398;
+# docs/ci/parts-and-the-line.md, "A suite starts its chains first"): <tests> is the chain's CTest
+# tests as `<test>=<seconds>`, or a bare `<test>` for one nobody measured, and <out> is
+# `<test>=<cost>` in the order they start. That order is the deal's own over a single chain: longest
+# first, equal ones by name, the unmeasured last by name. A test's cost is <floor> and the chain's
+# seconds still to run when it starts, its own included, so costs fall along the chain; an
+# unmeasured test counts one second, so no two of a chain are equal.
+function(engine_order_gpu_chain tests floor out)
+  if("${tests}" STREQUAL "")
+    set(${out} "" PARENT_SCOPE)
+    return()
+  endif()
+  engine_deal_gpu_chains(1 "${tests}" _one)
+  list(REVERSE _one_0)
+  set(_cost "${floor}")
+  set(_ordered "")
+  foreach(_test IN LISTS _one_0)
+    # Where engine_deal_gpu_chains has just put the item's seconds.
+    get_property(_seconds GLOBAL PROPERTY "ENGINE_TEST_COST:.gpu_chains:${_test}")
+    if("${_seconds}" STREQUAL "" OR _seconds LESS 1)
+      set(_seconds 1)
+    endif()
+    math(EXPR _cost "${_cost} + ${_seconds}")
+    list(PREPEND _ordered "${_test}=${_cost}")
+  endforeach()
+  set(${out} "${_ordered}" PARENT_SCOPE)
+endfunction()
