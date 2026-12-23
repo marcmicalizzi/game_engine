@@ -744,10 +744,38 @@ least `plunge_pool_depth_m` deep (Rand's sequent depth) the tailwater sets h_w i
 step alike, and nothing is missing. On a floor, or in a shallower pool, the real floor turns the jet
 and raises h_w to Rand's y_p; nothing in a height field turns a jet, so the step's h_w is only what
 its own balance holds, the run-out leaves near critical, and about half the toe's force is lost. At
-0.6 m³/s from a lip 2 m wide onto a floor 1 m below, 1.43 m/s where Rand's toe has 4.08. The step
-does not ask which it has (`LiveFall::deep_foot` tells a caller); the toe's branch is roadmap W377,
-and the numbers and the balance are [the grounding's](../experiments/live-falls-grounding.md#the-foot).
+0.6 m³/s from a lip 2 m wide onto a floor 1 m below, 1.43 m/s where Rand's toe has 4.08. By default
+the step does not ask which it has (`LiveFall::deep_foot` tells a caller), and the toe's branch below
+is what asks; the numbers and the balance are [the grounding's](../experiments/live-falls-grounding.md#the-foot).
 A link made with no lip width (a face's film) carries no momentum: not built.
+
+**The toe's branch** (W377, 2026-12-23, written and not yet built or run; `FootToe`, `add_foot_toe`)
+gives a foot the push its turned jet would stand water behind it for, less what the water already
+there gives the step: beside q v_b, **max(0, W − g h²/2)** a metre of lip over the density, h the live
+depth one cell back up the fall. So the wall's push is counted once, whichever of the two gives it.
+Below the depth h_s = √(2W/g) what leaves the foot is q v_b + W whatever h is, which is the toe's own
+force; from h_s up it is the balance above, and nothing is added, to the bit. The two agree at h_s, and
+the tailwater that holds h_s there is the toe's **sequent depth**, by the same balance, so a pool that
+rises through it drowns the foot without a step and one that falls gives the toe back: one steady
+state on each side, so no memory of which way it came. A tail under the sequent depth is swept off
+downstream and the jump stands where the step puts it; nothing here draws or places one.
+- **W is a setting** (`FootToe`), since Rand's fits part from one another below a d_c / H of about 0.08
+  ([the grounding](../experiments/live-falls-grounding.md#the-toes-push-and-where-his-fits-part)).
+  `jet`, the default, is W = 0 and the behaviour above it. `toe` is W = q²/y_1 + g y_1²/2 − q v_b with
+  y_1 = 0.54 H (d_c/H)^1.275 (`toe_depth_m`), so the run-out is his toe at every drop. `pool` is
+  W = g y_p²/2, y_p = H (d_c/H)^0.66, his water behind the nappe. Neither passes
+  q √(2gH + 3 v_c²) − q v_b, the run-out at the speed of the fall's whole energy, H + 1.5 d_c.
+- **H here is the wall**, the lip's bed over the foot's, a height of ground; the link's own drop is
+  between levels and sets the delay.
+- **The depth behind** (`foot_back_cells`, `foot_behind_m`): the first cell off the foot walking back up
+  the fall's direction, found once, its surface over the foot's bed; the foot's own depth where that
+  cell's bed stands over the foot's water, since a wall pushes back with what stands against it.
+- **What it does not hold.** The law is a flume's, a sheet as wide as its floor: a narrow jet on a wide
+  floor lets the water behind it out round its sides. The push is read from the tick's first depths
+  and held over its sub-steps. The scheme's face behind the foot loses about a hundredth of the toe's
+  force (*derived*). The foot still makes no foam, though a jump past it feeds W193's loss as any does.
+- **Where the water lands is unchanged**: the projectile's distance, on a floor as in a pool (the
+  grounding says why not Rand's).
 
 **A lip that is one run of a side.** A side given as runs (`Config::edge_runs`) keeps each run's
 own net sum, `Solver::edge_run_out_m3(edge)`, cleared with the ledger; a lip between two banks reads
@@ -773,8 +801,13 @@ settled in a strip with the drop's wall behind the foot, over 0.6 m of tailwater
 floor, the balance held within 1 % of the jet's force in both, the water behind the foot within 2 %
 of the balance's 0.518 m in the pool, and on the floor under 0.6 of the toe's force and half its
 speed. Measured at 0.125 m cells: 0.517 m behind the foot in the pool; on the floor 0.094 m behind
-it and a run-out 0.206 m deep at 1.46 m/s, 0.516 of the toe's force. The case prints both, and a
-toe's branch (W377) turns the floor's half round.
+it and a run-out 0.206 m deep at 1.46 m/s, 0.516 of the toe's force. That is the default, `jet`.
+**The toe's branch** is held beside it (W377, not yet run): the same strip with it on runs out within
+5 % of the toe's depth and speed and 3 % of its force over the floor and under 0.3 m of tailwater,
+and stands where the jet's does under 0.52 and 0.6 m; a tail taken from 0.3 to 0.6 m and back finds
+the first state again; the law swept over 801 depths on three falls and both forms, continuous and
+the wall's push counted once at each; no form over a d_c / H from 0.001 to 1/3 leaving with more than
+the fall's energy; the default adding nothing to the bit, and what misfits refused.
 
 **The cases** (`tests/fall_link_tests.cpp`, eleven, first run 2026-12-17; each bound's derivation is beside
 it): the table's first water, ticks and shares; a rate changed in flight and a rate of 0, every tick
@@ -865,9 +898,10 @@ prints it, and it is held on the other toolchains before it is filled in.
   bed that steps"), not held until a reconstruction keeps moving steady states (W199).
 - The ground's store draining and drying between wettings, and a water table for gaining reaches.
 - A law for the carried quantities' exchange with the bed (W178's): the hook is in, the law is not.
-- **A fall as a link, what is left** (W255): a face's film's momentum at its toe; a jet turned by a
-  foot shallower than it dives, whose run-out is too slow until then (W377); a drop that shrinks as
-  its pool rises; lips opened at run time where water first crosses a brink (ADR-0084).
+- **A fall as a link, what is left** (W255): a face's film's momentum at its toe; the toe's branch
+  on by default, so that a jet on a shallow floor runs out at its speed without being asked (W377); a
+  drop that shrinks as its pool rises; lips opened at run time where water first crosses a brink
+  (ADR-0084).
 
 ## Testing
 

@@ -18,8 +18,25 @@ constexpr f64 k_brink_over_critical = 0.715;
 // Rand's sequent depth, y_2 = 1.66 H (d_c / H)^0.81 (the same table).
 constexpr f64 k_rand_sequent = 1.66;
 constexpr f64 k_rand_sequent_power = 0.81;
+// Rand's toe and the water behind his nappe by the drop number D = q^2 / (g H^3), the powers as
+// the source gives them (stream-profile.md): y_1 = 0.54 H D^0.425, y_p = 1.00 H D^0.22.
+constexpr f64 k_rand_toe = 0.54;
+constexpr f64 k_rand_toe_power = 0.425;
+constexpr f64 k_rand_pool_power = 0.22;
 
 bool positive_finite(f64 x) noexcept { return x > 0.0 && std::isfinite(x); }
+
+// D^power, 0 for a drop number that is not positive and finite.
+f64 drop_number_power(f64 q, f64 wall, f64 g, f64 power) noexcept {
+  const f64 number = q * q / (g * wall * wall * wall);
+  return positive_finite(number) ? det::exp(power * det::log(number)) : 0.0;
+}
+
+bool foot_holds(std::span<const u32> cells, u32 cell) noexcept {
+  for (const u32 c : cells)
+    if (c == cell) return true;
+  return false;
+}
 
 // The part of `held` that lands and the part that stays, when `share` of it is due: rest =
 // fl(held - estimate), and landed = fl(held - rest) is held - rest with no rounding (when the first
@@ -99,6 +116,42 @@ f64 plunge_pool_depth_m(f64 drop_m, f64 critical_depth_m) noexcept {
   const f64 ratio = critical_depth_m / drop_m;
   if (!positive_finite(ratio)) return 0.0;
   return k_rand_sequent * drop_m * det::exp(k_rand_sequent_power * det::log(ratio));
+}
+
+f64 toe_depth_m(f64 q_m2_per_s, f64 wall_m, f64 gravity) noexcept {
+  if (!positive_finite(q_m2_per_s) || !positive_finite(wall_m) || !positive_finite(gravity))
+    return 0.0;
+  return k_rand_toe * wall_m * drop_number_power(q_m2_per_s, wall_m, gravity, k_rand_toe_power);
+}
+
+f64 wall_push_m3_per_s2(FootToe toe, f64 q_m2_per_s, f64 wall_m, f64 gravity) noexcept {
+  if (toe == FootToe::jet) return 0.0;
+  if (!positive_finite(q_m2_per_s) || !positive_finite(wall_m) || !positive_finite(gravity))
+    return 0.0;
+  const f64 brink = brink_speed_m_per_s(q_m2_per_s, gravity);
+  const f64 jet = q_m2_per_s * brink;
+  f64 push = 0.0;
+  if (toe == FootToe::toe) {
+    const f64 y = toe_depth_m(q_m2_per_s, wall_m, gravity);
+    if (!positive_finite(y)) return 0.0;
+    push = q_m2_per_s * q_m2_per_s / y + 0.5 * gravity * y * y - jet;
+  } else {
+    const f64 y = wall_m * drop_number_power(q_m2_per_s, wall_m, gravity, k_rand_pool_power);
+    push = 0.5 * gravity * y * y;
+  }
+  // The fall's energy over the floor is H + 1.5 d_c, so no water leaves the foot faster than
+  // sqrt(2 g H + 3 v_c^2), v_c^2 = g d_c the critical section's.
+  const f64 critical = k_brink_over_critical * brink;
+  const f64 most =
+      q_m2_per_s * std::sqrt(2.0 * gravity * wall_m + 3.0 * critical * critical) - jet;
+  push = push < most ? push : most;
+  return push > 0.0 && std::isfinite(push) ? push : 0.0;
+}
+
+f64 foot_behind_m(f64 foot_bed_m, f64 foot_depth_m, f64 back_bed_m, f64 back_depth_m) noexcept {
+  if (back_bed_m >= foot_bed_m + foot_depth_m) return foot_depth_m;
+  const f64 over = back_depth_m + (back_bed_m - foot_bed_m);
+  return over > 0.0 ? over : 0.0;
 }
 
 bool is_free_fall(f64 drop_m, f64 critical_depth_m) noexcept {
@@ -313,6 +366,65 @@ bool add_foot_momentum(std::span<const Foot> feet, f64 tick_s, f64 cell_area_m2,
       momentum_x_m2_per_s2[cell] += along_x;
       momentum_y_m2_per_s2[cell] += along_y;
     }
+  }
+  return true;
+}
+
+bool foot_back_cells(std::span<const u32> cells, u32 nx, u32 ny, f64 direction_x, f64 direction_y,
+                     Vector<u32>& back) {
+  back.clear();
+  const f64 along_x = std::fabs(direction_x);
+  const f64 along_y = std::fabs(direction_y);
+  const f64 major = along_x > along_y ? along_x : along_y;
+  if (!std::isfinite(along_x) || !std::isfinite(along_y) || !(major > 0.0)) return false;
+  for (const u32 cell : cells)
+    if (cell >= u64{nx} * ny) return false;
+  // A step is one cell along the direction's larger part, so the walk leaves the grid in the end.
+  const f64 step_x = direction_x / major;
+  const f64 step_y = direction_y / major;
+  for (const u32 cell : cells) {
+    const f64 from_x = static_cast<f64>(cell % nx) + 0.5;
+    const f64 from_y = static_cast<f64>(cell / nx) + 0.5;
+    u32 behind = cell;
+    for (u32 k = 1;; ++k) {
+      const f64 x = from_x - static_cast<f64>(k) * step_x;
+      const f64 y = from_y - static_cast<f64>(k) * step_y;
+      if (!(x >= 0.0) || !(y >= 0.0) || !(x < static_cast<f64>(nx)) || !(y < static_cast<f64>(ny)))
+        break;
+      const u32 at = static_cast<u32>(y) * nx + static_cast<u32>(x);
+      if (foot_holds(cells, at)) continue;
+      behind = at;
+      break;
+    }
+    back.push_back(behind);
+  }
+  return true;
+}
+
+bool add_foot_toe(const Foot& foot, const FootWall& wall, std::span<const f64> behind_m, f64 tick_s,
+                  f64 cell_area_m2, std::span<f64> momentum_x_m2_per_s2,
+                  std::span<f64> momentum_y_m2_per_s2) noexcept {
+  if (momentum_x_m2_per_s2.size() != momentum_y_m2_per_s2.size()) return false;
+  bool lands = false;
+  if (!feet_fit(std::span<const Foot>(&foot, 1), momentum_x_m2_per_s2.size(), lands)) return false;
+  if (!std::isfinite(foot.direction_x) || !std::isfinite(foot.direction_y)) return false;
+  if (!lands || wall.toe == FootToe::jet) return true;
+  if (behind_m.size() != foot.cells.size() || !positive_finite(wall.wall_m) ||
+      !positive_finite(wall.width_m) || !positive_finite(wall.gravity) ||
+      !positive_finite(tick_s) || !positive_finite(cell_area_m2))
+    return false;
+  for (const f64 h : behind_m)
+    if (!(h >= 0.0) || !std::isfinite(h)) return false;
+  const f64 push = wall_push_m3_per_s2(wall.toe, foot.volume_m3 / (tick_s * wall.width_m),
+                                       wall.wall_m, wall.gravity);
+  // A cell's share of the width over its area turns a metre's force into the cell's rate.
+  const f64 per_area = wall.width_m / (static_cast<f64>(foot.cells.size()) * cell_area_m2);
+  for (usize k = 0; k < foot.cells.size(); ++k) {
+    const f64 owed = push - 0.5 * wall.gravity * behind_m[k] * behind_m[k];
+    if (!(owed > 0.0)) continue;  // the step holds the whole push: the jet's momentum alone
+    const f64 rate = owed * per_area;
+    momentum_x_m2_per_s2[foot.cells[k]] += rate * foot.direction_x;
+    momentum_y_m2_per_s2[foot.cells[k]] += rate * foot.direction_y;
   }
   return true;
 }

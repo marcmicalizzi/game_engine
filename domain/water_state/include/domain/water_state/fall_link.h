@@ -55,6 +55,38 @@ f64 brink_speed_m_per_s(f64 q_m2_per_s, f64 gravity) noexcept;
 /// range of Rand's data is not read). 0 when either length is not positive and finite.
 f64 plunge_pool_depth_m(f64 drop_m, f64 critical_depth_m) noexcept;
 
+/// What a fall's foot is given beside the jet's own momentum (roadmap W377; water_state.md, "The
+/// toe's branch"). On a floor the real jet is turned, which stands water behind it, and that water
+/// pushes on the drop's wall: the toe leaves with the jet's momentum and that push. A height field
+/// turns no jet, so without this its foot leaves near critical. Which of Rand's fits says how large
+/// the push is, is a setting, because under d_c / H of about 0.08 they part from one another.
+enum class FootToe : u8 {
+  /// The jet's momentum alone, whatever the foot's depth (W255): the default.
+  jet = 0,
+  /// The push that makes the run-out Rand's toe, y_1 = 0.54 H (d_c / H)^1.275.
+  toe = 1,
+  /// The push of Rand's water behind the nappe, y_p = H (d_c / H)^0.66: the same within 4 % at a
+  /// d_c / H of 0.2, 1.7 times the other at 0.022, and never more than the fall's energy allows.
+  pool = 2,
+};
+
+/// Rand's toe: the depth a fall of `q` (m^2/s) over a wall `wall_m` high runs out at along a floor,
+/// 0.54 H D^0.425 with D = q^2 / (g H^3) (as stream-profile.md records it, a secondary reading).
+/// 0 when any of the three is not positive and finite.
+f64 toe_depth_m(f64 q_m2_per_s, f64 wall_m, f64 gravity) noexcept;
+
+/// The push of the water a real fall stands behind its jet on a floor, a metre of lip over the
+/// density, m^3/s^2: what its toe has beyond the jet's q v_b. By `toe`: the toe's own force less
+/// the jet's, q^2/y_1 + g y_1^2/2 - q v_b, or g y_p^2/2. Never more than sends the water along the
+/// floor at the speed of the fall's whole energy, H + 1.5 d_c: q sqrt(2 g H + 3 v_c^2) - q v_b;
+/// never negative; 0 for the jet alone and for what toe_depth_m refuses.
+f64 wall_push_m3_per_s2(FootToe toe, f64 q_m2_per_s, f64 wall_m, f64 gravity) noexcept;
+
+/// The depth of water that pushes on a foot cell from behind, over the foot's own bed: the cell
+/// behind's surface over that bed, or, where that cell's bed stands at or over the foot's surface
+/// (the drop's wall itself), the foot's own depth, which is what a wall pushes back with.
+f64 foot_behind_m(f64 foot_bed_m, f64 foot_depth_m, f64 back_bed_m, f64 back_depth_m) noexcept;
+
 /// Whether a drop is a fall the link may carry: H at least three critical depths (the grounding's
 /// test; under it the fall drowns into the step's hole, which a link does not hold). The caller
 /// asks at load; a drop that changes at run time is not followed by a link (its delay is fixed).
@@ -203,6 +235,34 @@ bool add_foot_sources(std::span<const Foot> feet, f64 tick_s, f64 cell_area_m2,
 bool add_foot_momentum(std::span<const Foot> feet, f64 tick_s, f64 cell_area_m2,
                        std::span<f64> momentum_x_m2_per_s2,
                        std::span<f64> momentum_y_m2_per_s2) noexcept;
+
+/// The wall a fall drops over, for the toe's branch (W377).
+struct FootWall {
+  FootToe toe = FootToe::jet;
+  f64 wall_m = 0.0;   // the lip's bed over the foot's: Rand's H, a height of ground
+  f64 width_m = 0.0;  // the sheet's, across the flow
+  f64 gravity = 9.81;
+};
+
+/// The cell behind each of a foot's cells, one a cell in `cells`' order: the first that is no cell
+/// of the foot, stepping back up the fall's direction from the cell's centre; the cell itself where
+/// the grid ends first. Found once, when a fall is made. False, with none, for a cell past the grid
+/// or a direction that is zero or not finite.
+bool foot_back_cells(std::span<const u32> cells, u32 nx, u32 ny, f64 direction_x, f64 direction_y,
+                     Vector<u32>& back);
+
+/// Adds the toe's branch of one foot to the pool's two momentum sources, beside add_foot_momentum's
+/// and as it adds them: to each cell the wall's push less what the water already standing behind
+/// that cell gives the step, max(0, wall_push - g h^2 / 2) a metre, h from `behind_m` (one a cell,
+/// foot_behind_m, read before the step), over the cell's share of the width. So the push is counted
+/// once, and it is nothing, to the bit, from the depth at which the step holds all of it. False,
+/// adding nothing, for what add_foot_momentum refuses of the foot's water and direction, or, for a
+/// foot that carries water and a toe that is not the jet's alone, a `behind_m` of another length
+/// than the cells or with a depth that is negative or not finite, or a wall, width, gravity, tick
+/// or area that is not positive and finite.
+bool add_foot_toe(const Foot& foot, const FootWall& wall, std::span<const f64> behind_m, f64 tick_s,
+                  f64 cell_area_m2, std::span<f64> momentum_x_m2_per_s2,
+                  std::span<f64> momentum_y_m2_per_s2) noexcept;
 
 // ---- the ring's windows alone -------------------------------------------------------------------
 
