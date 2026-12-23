@@ -808,8 +808,8 @@ it and a run-out 0.206 m deep at 1.46 m/s, 0.516 of the toe's force. That is the
 5 % of the toe's depth and speed and 3 % of its force over the floor and under 0.3 m of tailwater,
 and stands where the jet's does under 0.52 and 0.6 m; a tail taken from 0.3 to 0.6 m and back finds
 the first state again; each form's push against its own fit written out apart; the law swept over
-801 depths on three falls and both forms, continuous and the wall's push counted once at each; no form over a d_c / H from 0.001 to 1/3 leaving with more than
-the fall's energy; the default adding nothing to the bit, and what misfits refused.
+801 depths on three falls and both forms, continuous and the wall's push counted once at each; no
+form over a d_c / H from 0.001 to 1/3 leaving with more than the fall's energy; the default adding nothing to the bit, and what misfits refused.
 
 **The cases** (`tests/fall_link_tests.cpp`, eleven, first run 2026-12-17; each bound's derivation is beside
 it): the table's first water, ticks and shares; a rate changed in flight and a rate of 0, every tick
