@@ -384,6 +384,32 @@ TEST_CASE("far forest: a tinted instance keeps its tint in its far tile, and no 
     if (!own) CHECK(after.size() == before.size());
   }
   CHECK(homes == 1);
+
+  // What colours cost the far tiles: a part is a colour's, so a colour a tree cuts a tile into more
+  // clusters, and one colour over every tree cuts it as none does.
+  const auto clusters_of = [&](bool one_colour) {
+    SceneDesc all;
+    REQUIRE_MESSAGE(read_scene_file(tmp.file("scene.json"), all, error), error);
+    all.ddc = tmp.file("ddc");
+    all.cache = true;
+    all.load_jobs = 1;
+    all.authored.far_forest = true;
+    for (u32 i = 0; i < all.authored_count; ++i) {
+      const u32 own = ((i % 255u + 1u) << 16) | (((i / 255u) & 0xffu) << 24);
+      all.tints.push_back(InstanceTint{all.authored_first + i, one_colour ? code : own});
+    }
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(all, data, error), error);
+    CHECK(data.far_forest.stats.trees == was.stats.trees);
+    return data.far_forest.stats.clusters;
+  };
+  const u64 one = clusters_of(true);
+  const u64 each = clusters_of(false);
+  MESSAGE("far tiles: " << was.stats.tiles << " of " << was.stats.trees << " trees, "
+                        << was.stats.clusters << " clusters with no tint, " << one
+                        << " with one colour, " << each << " with a colour a tree");
+  CHECK(one == was.stats.clusters);
+  CHECK(each > one);
 }
 
 TEST_CASE(
