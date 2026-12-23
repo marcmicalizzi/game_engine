@@ -1,11 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W338B",
-  "reason": "W338 stage 2: the water page's paragraph on cat's paws (the gust field, what carries it and the slot's two meanings, what holds it, what it costs off) and gfx's words on the water class's bits and the gusts the live wind now drives when asked (2026-12-22)",
+  "reason": "W338 stage 2: the water page's paragraph on cat's paws (the gust field, what carries it and the slot's two meanings, what holds it, what it costs off) and gfx's words on the water class's bits and the gusts the live wind now drives when asked; two lines in gpu_scene.cpp, the material's own index and the whole of its tie to the table's place in the assert (2026-12-22)",
   "date": "2026-12-22",
   "by": "Marc Micalizzi",
   "deltas": {
+    "renderer.gpu_scene_cpp.lines": 2,
     "page:docs/subsystems/gfx.md": 219,
-    "page:docs/subsystems/water.md": 3114
+    "page:docs/subsystems/water.md": 3134
   }
 }
