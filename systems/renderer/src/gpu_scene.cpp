@@ -2410,7 +2410,7 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
                 instance_bytes + u64{listed} * sizeof(u32) + record_bytes +
                     (set.shift.empty()
                          ? 0u
-                         : u64{set.shift.size() + expand_runs_.size()} * sizeof(PairShift)));
+                         : u64{set.shift.size() + expansion.runs} * sizeof(PairShift)));
   out.shift_address = set.shift.empty() ? 0 : staging.address + shifts_at;
   out.shift_runs = set.shift.size();
   out.expand_runs_address = expansion.runs == 0 ? 0 : staging.address + expand_runs_at;
