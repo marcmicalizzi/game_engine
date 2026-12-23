@@ -87,7 +87,7 @@ struct ScenePipelineOptions {
   // the encode, and the classes' linear twins (`SceneRenderer::linear_wanted`).
   bool frame_passes = false;
   bool exposure = false;           // the eye's adaptation (`exposure_options_from_tunables`)
-  bool white_sky = false;          // the white balance from the sky (`renderer.display.white`)
+  bool white_sky = false;          // the white balance from the sky (`white_balance_reads_sky`)
   bool texture_feedback = false;   // `TextureFeedback::path_wanted` names a file
   bool texture_residency = false;  // the scene's textures have a ceiling (`texture_residency_run`)
   bool accumulation = false;       // the engine's own accumulation (`Accumulation` not off)

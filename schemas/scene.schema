@@ -90,13 +90,35 @@ struct MeshMaterialProjection @version(1) {
   tile_m: f32 = 1 @unit(m)
 }
 
+/// The scene's word on how one mesh's instances cast (T151; docs/subsystems/renderer.md, "A mesh's
+/// own caster policy"), for any mesh, imported or generated. A field left out keeps what the mesh
+/// has without it: its species' policy where a generator's container names one, else a rigid
+/// tree's (every light's rays, every cascade, the pose it is drawn in). Two things made from the
+/// mesh do not take its word: a far-forest tile its instances are merged into, which casts by
+/// `renderer.far_forest.stand_light`, and a door leaf a house hangs, which casts as any rigid mesh.
+struct MeshCasterPolicy @version(1) {
+  /// True: no light's ray meets it. It is drawn as before, throws no traced shadow, takes no part
+  /// in the bounce and is not seen in a traced reflection or refraction; a rasterized picture's
+  /// frame builds no structure for it, and a traced picture's only what the camera's rays draw.
+  /// False: every ray meets it.
+  untraced: bool?
+  /// How many of the sun's nearest shadow cascades it is drawn into: 0 none, 4 every one. More is
+  /// refused.
+  cascades: u32?
+  /// True: a cascade draws it from its rest pose, never swaying or skinned; alone, nothing for a
+  /// rigid mesh. With `untraced` it makes any mesh, a rigid one too, what the frame treats as a
+  /// sward: `renderer.sward.caster_m` lets it cast near the eye, and the contact march shades it.
+  rest_pose: bool?
+}
+
 /// One mesh a scene draws.
 ///
 /// Version 2: `texel_density` (roadmap G14; docs/subsystems/texture.md, "Sized by the asset").
 /// Version 3: `sound` (roadmap S112).
 /// Version 4: `sampling` (roadmap T150).
 /// Version 5: `projection` (roadmap R236).
-struct Mesh @version(5) @additive(3, 4, 5) {
+/// Version 6: `caster_policy` (roadmap T151).
+struct Mesh @version(6) @additive(3, 4, 5, 6) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -127,6 +149,8 @@ struct Mesh @version(5) @additive(3, 4, 5) {
   /// How its materials are projected by their surfaces' facing, in order, a later entry over an
   /// earlier one for the same material (R236). Empty: as the file says.
   projection: MeshMaterialProjection[] @since(5)
+  /// How its instances cast (T151). Absent: its species' policy, else every light and cascade.
+  caster_policy: MeshCasterPolicy? @since(6)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.
@@ -1598,6 +1622,23 @@ struct SkyGlow @version(1) {
   color: vec3? = null
 }
 
+/// **The white a scene is balanced to** (`Sky.white`; R400; docs/subsystems/renderer.md, "White
+/// balance"; docs/experiments/chromatic-adaptation-grounding.md): the light a white card in the
+/// scene is taken to be lit by, which the picture then draws as the display's own white, as a
+/// camera's white balance does. A colour and not a brightness: the exposure is `exposure`'s.
+enum SkyWhite : u8 {
+  /// No balance: the scene draws exactly what it draws without the field.
+  None = 0
+  /// The sky's own light on a white card facing up at the eye, every frame, so it follows the hour.
+  Sky = 1
+  /// A CIE illuminant: the daylights D50 and D55, D65 (the display's own white, so nothing moves),
+  /// and A, an incandescent lamp.
+  D50 = 2
+  D55 = 3
+  D65 = 4
+  A = 5
+}
+
 /// A scene's sky (docs/subsystems/sky.md, ADR-0048): a physical atmosphere lit by a sun and a moon
 /// that a sky provider places on the world's calendar at the scene's latitude, from the one clock the
 /// ground's wind reads (game time since the world's epoch, which is midnight), with stars over it.
@@ -1612,7 +1653,7 @@ struct SkyGlow @version(1) {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(5) @additive(4, 5) {
+struct Sky @version(6) @additive(4, 5, 6) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1675,6 +1716,14 @@ struct Sky @version(5) @additive(4, 5) {
   /// **A lit region's glow** (W350; `SkyGlow`): the night sky over a city. Null, the default: no
   /// glow, and the sky's tables are the bytes they were.
   glow: SkyGlow? @since(5)
+  /// **The white the scene is balanced to** (R400; `SkyWhite`). None, the default: no balance, and
+  /// the scene draws what it drew. A run that names one (`renderer.display.white`, `off` included)
+  /// wins over it; a scene that names one lets a game move it in play (a game that starts neutral
+  /// names D65), which costs the frame passes' linear image.
+  white: SkyWhite = None @since(6)
+  /// How far the balance goes, the degree of adaptation, [0, 1]: 1 takes the white wholly out, as a
+  /// camera does; 0 not at all. Read only with a `white`; refused with a sentence out of its range.
+  white_degree: f32 = 1 @since(6)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising

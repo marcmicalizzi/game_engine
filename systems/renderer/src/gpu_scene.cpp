@@ -707,8 +707,8 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
   // **The caster policy, per mesh** (renderer.md, "The caster policy"; R95): the species the
   // generator section names (a distance form keeps its source's), its catalogue row's policy as
   // InstanceDesc flag bits, ORed into every instance of the mesh — here for the load's, in
-  // `write_slots` for the tail's. A mesh with no species, or a species with the trees' defaults,
-  // has none, and its instances keep exactly the flags they had.
+  // `write_slots` for the tail's; a scene's own word goes over it (T151). A mesh with neither, or
+  // with the trees' defaults, has none, and its instances keep exactly the flags they had.
   mesh_policy_.assign(data.parts.size(), 0u);
   for (u32 m = 0; m < data.parts.size(); ++m)
     mesh_policy_[m] = mesh_caster_policy(data, m);

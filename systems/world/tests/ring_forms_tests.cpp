@@ -224,6 +224,20 @@ TEST_CASE("ring forms: a streamed placement draws its ring's form, and stands wh
   CHECK(scene.form_rigid[far] == 1u);
   CHECK(scene.parts[far].cluster_count < scene.parts[source].cluster_count);
   CHECK(table.cuts >= 1u);
+  // The same load with the mesh said to be untraced (T151; renderer.md, "A mesh's own caster
+  // policy"): the same cut, and not a static form, since no light's ray would gain by one.
+  {
+    REQUIRE(source < desc.mesh_info.size());
+    desc.mesh_info[source].caster_policy.untraced = true;
+    renderer::SceneData untraced;
+    REQUIRE_MESSAGE(renderer::load_scene(desc, untraced, error), error);
+    REQUIRE(source < untraced.ring_forms.meshes.size());
+    const u32 form = untraced.ring_forms.meshes[source].ring[2].mesh;
+    REQUIRE(form < untraced.parts.size());
+    REQUIRE(form != source);
+    CHECK(untraced.parts[form].cluster_count == scene.parts[far].cluster_count);
+    CHECK(untraced.form_rigid[form] == 0u);
+  }
 
   PlacementTilesConfig config;
   config.tile_size = 8.0f;

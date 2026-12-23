@@ -428,6 +428,15 @@ struct SceneMeshInfo {
     u32 bits = 0;
   };
   Vector<MaterialProjection> projection;
+  // **How its instances cast, declared** (schema `Mesh.caster_policy`; T151): each field the file
+  // left out is empty and keeps the mesh's species' policy, or a rigid tree's where it has none.
+  // Read by `mesh_casters` (pair_account.h) alone; a distance form copies it with its source.
+  struct CasterPolicy {
+    std::optional<bool> untraced;
+    std::optional<u32> cascades;  // the nearest `n`; gfx::k_max_shadow_cascades or more: every one
+    std::optional<bool> rest_pose;
+  };
+  CasterPolicy caster_policy;
   // A water body's (`SceneWater`): set for a mesh the scene's `water` block made, and only then.
   std::optional<SceneWater> water{};
   // **Built at one level** (W226): its generator's `scene_gen::PlacementMesh::finest_only`, which

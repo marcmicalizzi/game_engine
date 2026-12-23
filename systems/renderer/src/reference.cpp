@@ -73,8 +73,8 @@ bool reference_available(const ResolvedSettings& resolved, const gfx::Device& de
   if (resolved.white != gfx::DisplayWhite::Off) {
     if (why != nullptr) {
       *why =
-          "the white balance (renderer.display.white) is not in the path tracer's tonemap yet; "
-          "draw the reference with renderer.display.white=off";
+          "the white balance (renderer.display.white, or the scene's sky.white) is not in the path "
+          "tracer's tonemap yet; draw the reference with renderer.display.white=off";
     }
     return false;
   }

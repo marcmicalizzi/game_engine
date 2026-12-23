@@ -162,7 +162,11 @@ Proposed as open rows; the coordinator numbers them.
    `visibility_resolve_rt`, the frame's GPU median 0.494 / 0.497 / 0.494 ms before against
    0.494 / 0.494 / 0.492 ms after and the resolve's 0.174 / 0.174 / 0.173 against 0.174 / 0.173 /
    0.173 ms, and a capture at frame 120 of the path is the same PNG bytes from both.
-6. **The caster policy as data on the scene's `Mesh`**, for an imported species.
+6. **The caster policy as data on the scene's `Mesh`**, for an imported species. **Built, not
+   yet priced** (T151, 2026-12-23): `Mesh.caster_policy` with `untraced`, `cascades` and `rest_pose`,
+   each optional and laid over the species' row
+   ([renderer](../subsystems/renderer.md#a-meshs-own-caster-policy)). This world's meshes say
+   nothing, so its flags and its pairs are what they were.
 
 ## Bought foliage
 
@@ -418,7 +422,7 @@ and is the better home once it is on main.
 | An impostor chain | nothing: what would bring a bought tree's wood down to a generated one's | T147 (section 38, not started) |
 | The off-ground check, seating, water depth over the mesh ground | nothing | T149 |
 | Stochastic sampling | **asked for** since T150: a material's `extras.sampling` of `"stochastic"`, or the scene's `Mesh.sampling` for a file that cannot say it ([assets](../subsystems/assets.md#stochastic-sampling-an-imported-material-asks-for)); the static world's ground does not ask yet | T150 |
-| The caster policy | defaults | T151 |
+| The caster policy | defaults, unless the scene's `Mesh.caster_policy` says otherwise (2026-12-23) | T151 |
 | One variant of a multi-variant file | nothing: the whole row is one mesh, now with a line at import | (a row: a scene `Mesh` naming a node) |
 
 ## Real bought assets, for the owner to approve

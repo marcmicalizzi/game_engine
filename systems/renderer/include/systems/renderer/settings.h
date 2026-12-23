@@ -511,17 +511,20 @@ struct ResolvedSettings {
   // buffer, no pipeline, no pass, and the frame is the frame it always was to the byte. Never on
   // the direct path, which has no visibility buffer to read.
   bool reconstruction_inputs = false;
+  // **White balance** (R391, R400; renderer.md, "White balance"): the run's
+  // (`renderer.display.white` and `renderer.display.white_degree`, read at load) where the run
+  // names one, `off` included, and the scene's (`Sky::white` and `white_degree`) where it does not.
+  // `white_by_scene` is which: only a white the scene named is moved in play
+  // (`SceneRenderer::move_white`). Off on the direct path, which has no frame passes to carry it.
+  gfx::DisplayWhite white = gfx::DisplayWhite::Off;
+  f32 white_degree = 1.0f;
+  bool white_by_scene = false;
   // **The engine's own accumulation** (`renderer.reconstruction.accumulation`, read at load; R158;
   // renderer.md, "Sampling over time: the accumulation"): off by default, and then nothing of it
   // exists. On or mean it turns the inputs on, and the frame is a reconstructed one
   // (`Reconstruction::provider` is `Engine`). `reconstruction_phases` is the offsets a cycle holds
   // (`k_sample_phases` without the accumulation); the weight and the two clip widths are the
   // blend's (`renderer.reconstruction.weight`, `.clip_still`, `.clip_moving`).
-  // **White balance** (R391; renderer.md, "White balance"): `renderer.display.white` and
-  // `renderer.display.white_degree`, read at load. Off on the direct path, which has no frame
-  // passes to carry it.
-  gfx::DisplayWhite white = gfx::DisplayWhite::Off;
-  f32 white_degree = 1.0f;
   Accumulation accumulation = Accumulation::Off;
   u32 reconstruction_phases = 8;
   f32 accumulation_weight = 0.1f;

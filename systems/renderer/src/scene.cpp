@@ -41,6 +41,7 @@
 #include <systems/renderer/far_tile.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
+#include <systems/renderer/pair_account.h>  // mesh_casters
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
 #include <systems/renderer/scene_wind.h>
@@ -2498,8 +2499,9 @@ bool make_placement_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
     // mesh drawn nearer as itself, at its own LOD, would change at the ring's edge. A mesh its
     // caster policy leaves untraced (the litter) gains nothing from a structure built once, and its
     // forms are cut forms the cull chooses over like the mesh, which hand over with no pixel.
-    const geometry::FloraSpeciesInfo* policy = geometry::flora_species_info(own.species);
-    const u8 static_form = policy == nullptr || policy->casters.traced ? 1u : 0u;
+    const geometry::FloraCasterPolicy casts =
+        mesh_casters(&resolved.mesh_info[m], geometry::flora_species_info(own.species));
+    const u8 static_form = casts.traced ? 1u : 0u;
     // The mesh's frame as a placement places it (its fit), and how far it reaches from there.
     FitParts fit;
     const MeshFit& mf = resolved.mesh_info[m].fit;
@@ -2879,6 +2881,12 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
               "time_of_day_h, so drop the ground time (or the sky's civil fields)";
       return false;
     }
+    // Its white (R400; renderer.md, "White balance") is the renderer's and no provider's: the
+    // degree's range is held here. Written so that a NaN is refused too.
+    if (!(file.sky->white_degree >= 0.0f && file.sky->white_degree <= 1.0f)) {
+      error = path + ": sky.white_degree must be within [0, 1]";
+      return false;
+    }
     out.sky = *file.sky;
     // The scene's wind (gfx.md, "The wind a scene names"; W136), checked here so a wind nobody can
     // draw refuses the file.
@@ -3000,6 +3008,17 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
           {entry.material, geometry::material_sampling_projection(
                                projected, entry.space == scene::MeshProjectionSpace::World,
                                static_cast<u32>(tile_mm + 0.5))});
+    }
+    if (mesh.caster_policy.has_value()) {  // T151: the mesh's own word on how it casts
+      const scene::MeshCasterPolicy& casters = *mesh.caster_policy;
+      if (casters.cascades.has_value() && *casters.cascades > gfx::k_max_shadow_cascades) {
+        error = where + ": caster_policy.cascades must be 0 (none) to " +
+                std::to_string(gfx::k_max_shadow_cascades) + " (every one)";
+        return false;
+      }
+      info.caster_policy.untraced = casters.untraced;
+      info.caster_policy.cascades = casters.cascades;
+      info.caster_policy.rest_pose = casters.rest_pose;
     }
     std::string resolved =
         io::is_absolute_path(mesh.path) || dir.empty() ? mesh.path : io::join_path(dir, mesh.path);

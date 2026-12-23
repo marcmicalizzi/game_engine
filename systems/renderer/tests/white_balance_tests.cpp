@@ -17,6 +17,10 @@
 //   4. **`sky`**: the white the pass wrote is the CPU mirror's from the sky sums it read back, and
 //      the matrix the mirror's (point 5's first half); and a grey ground under open sky at noon and
 //      at a low sun is drawn neutral within two codes (its second half).
+//
+// And whose white it is (R400): a scene that names none draws the bytes of a run that says `off`,
+// one that names a white the bytes of a run that names the same, a run's word wins over either,
+// and a scene's white moved in play draws the bytes of a load that began at it, making nothing.
 
 #include "test_device.h"
 
@@ -24,6 +28,7 @@
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/pipeline_batch.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -379,6 +384,177 @@ TEST_CASE("white balance: a declared white's matrix is applied to the linear lig
   CHECK(worst <= peak / 512.0);
   CHECK(shift > peak * 0.1);
 }
+
+TEST_CASE("white balance: the run's white wins over the scene's, and the scene's over none") {
+  // R400, with no device: what `resolve_settings` takes.
+  RenderSettings settings;
+  settings.raster = RasterMode::Vertex;
+  gfx::DeviceFeatures features;
+  const auto resolve = [&](const SceneData* data) {
+    ResolvedSettings out;
+    resolve_settings(settings, features, data, out);
+    return out;
+  };
+  SceneData bare;  // no sky: nowhere to name a white
+  SceneData none;
+  none.sky = scene::Sky{};
+  SceneData named;
+  named.sky = scene::Sky{};
+  named.sky->white = scene::SkyWhite::D55;
+  named.sky->white_degree = 0.5f;
+  const ScopedTunable degree("renderer.display.white_degree", "0.25");
+  for (const SceneData* data :
+       {static_cast<const SceneData*>(nullptr), static_cast<const SceneData*>(&bare),
+        static_cast<const SceneData*>(&none)}) {
+    const ResolvedSettings r = resolve(data);
+    CHECK(r.white == gfx::DisplayWhite::Off);
+    CHECK_FALSE(r.white_by_scene);
+  }
+  const ResolvedSettings taken = resolve(&named);
+  CHECK(taken.white == gfx::DisplayWhite::D55);
+  CHECK(taken.white_degree == 0.5f);  // the scene's, not the run's 0.25
+  CHECK(taken.white_by_scene);
+  {
+    const ScopedTunable run("renderer.display.white", "off");
+    const ResolvedSettings r = resolve(&named);
+    CHECK(r.white == gfx::DisplayWhite::Off);
+    CHECK_FALSE(r.white_by_scene);
+  }
+  {
+    const ScopedTunable run("renderer.display.white", "a");
+    const ResolvedSettings r = resolve(&named);
+    CHECK(r.white == gfx::DisplayWhite::A);
+    CHECK(r.white_degree == 0.25f);  // the run's, with the run's white
+    CHECK_FALSE(r.white_by_scene);
+  }
+  features.mesh_shader = true;  // without it a direct run falls to the vertex tier, which balances
+  settings.raster = RasterMode::Direct;
+  CHECK(resolve(&named).white == gfx::DisplayWhite::Off);
+  CHECK_FALSE(resolve(&named).white_by_scene);
+}
+
+TEST_CASE("white balance: a scene naming no white draws off's bytes, and one naming it the run's") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("engine_white_scene");
+  const ScopedTunable gi("renderer.gi.mode", "off");
+  SceneDesc desc = ground_scene(tmp.native(), Vec3{0.5f, 0.4f, 0.3f}, true);
+  const FrameDesc frame = down_frame(12.0);
+  const auto draw = [&](CapturedFrame& out, u32 passes) {
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, true), rig.error);
+    CHECK(rig.renderer.frame_pass_count() == passes);
+    // Where the scene named none or the run named its own, `off` included, a game's move is refused
+    // and the picture below is the one it would have been.
+    if (!rig.resolved.white_by_scene)
+      CHECK_FALSE(rig.renderer.move_white(gfx::DisplayWhite::A, 0.5f));
+    REQUIRE_MESSAGE(capture(rig, frame, out), rig.error);
+    REQUIRE(out.color.size() > 0);
+  };
+  const auto same = [](const CapturedFrame& a, const CapturedFrame& b) {
+    return a.color.size() == b.color.size() && worst_difference(a, b) == 0;
+  };
+  CapturedFrame none, off, by_scene, by_run, silenced;
+  draw(none, 0);
+  {
+    const ScopedTunable run("renderer.display.white", "off");
+    draw(off, 0);
+  }
+  CHECK(same(none, off));
+  {
+    const ScopedTunable run("renderer.display.white", "d55");
+    draw(by_run, 1);
+  }
+  desc.sky->white = scene::SkyWhite::D55;
+  draw(by_scene, 1);
+  CHECK(same(by_scene, by_run));
+  CHECK_FALSE(same(by_scene, none));  // and it is a balance, not nothing twice
+  {
+    const ScopedTunable run("renderer.display.white", "off");
+    draw(silenced, 0);
+  }
+  CHECK(same(silenced, none));
+}
+
+TEST_CASE("white balance: a scene's white moved in play is the load's that began at it") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("engine_white_moved");
+  const ScopedTunable gi("renderer.gi.mode", "off");
+  SceneDesc desc = ground_scene(tmp.native(), Vec3{0.5f, 0.4f, 0.3f}, true);
+  const FrameDesc frame = down_frame(12.0);
+  // The loads each move is held to: no white, A at half, and the sky's.
+  CapturedFrame plain, a_half, sky;
+  {
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, true), rig.error);
+    CHECK_FALSE(rig.renderer.move_white(gfx::DisplayWhite::A, 1.0f));  // the scene named none
+    REQUIRE_MESSAGE(capture(rig, frame, plain), rig.error);
+  }
+  desc.sky->white = scene::SkyWhite::A;
+  desc.sky->white_degree = 0.5f;
+  {
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, true), rig.error);
+    REQUIRE_MESSAGE(capture(rig, frame, a_half), rig.error);
+  }
+  desc.sky->white = scene::SkyWhite::Sky;
+  desc.sky->white_degree = 1.0f;
+  {
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, true), rig.error);
+    REQUIRE_MESSAGE(capture(rig, frame, sky), rig.error);
+  }
+  {
+    const ScopedTunable run("renderer.display.white", "a");
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, true), rig.error);
+    CHECK_FALSE(rig.renderer.move_white(gfx::DisplayWhite::D50, 1.0f));  // the run named its own
+  }
+  // The scene a game would move: it names D65, the display's own white, and the game does the rest.
+  desc.sky->white = scene::SkyWhite::D65;
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, desc, true), rig.error);
+  // Three frames at each white, so every frame slot has held the one before it: a slot's stale
+  // block would be drawn on the second or the third.
+  const auto held = [&](gfx::DisplayWhite white, f32 degree, const CapturedFrame& want) {
+    i32 worst = 0;
+    CHECK(rig.renderer.move_white(white, degree));
+    for (u32 i = 0; i < 3; ++i) {
+      CapturedFrame got;
+      REQUIRE_MESSAGE(capture(rig, frame, got), rig.error);
+      REQUIRE(got.color.size() == want.color.size());
+      worst = std::max(worst, worst_difference(got, want));
+    }
+    return worst;
+  };
+  CHECK(held(gfx::DisplayWhite::D65, 1.0f, plain) <= 1);  // the linear image's half, as above
+  CHECK(held(gfx::DisplayWhite::A, 0.5f, a_half) == 0);
+  CHECK(held(gfx::DisplayWhite::Sky, 1.0f, sky) == 0);
+  CHECK(held(gfx::DisplayWhite::A, 0.5f, a_half) == 0);  // over the sky's dispatch's words
+  CHECK(held(gfx::DisplayWhite::Off, 1.0f, plain) <= 1);
+  WhiteBalanceBlock block;
+  REQUIRE(rig.renderer.white_balance_state(block));
+  CHECK(block.rows[0] == 1.0f);  // off reports the identity
+  CHECK(block.rows[1] == 0.0f);
+  CHECK(held(gfx::DisplayWhite::Sky, 1.0f, sky) == 0);
+  // A degree out of range moves nothing.
+  CHECK_FALSE(rig.renderer.move_white(gfx::DisplayWhite::A, 1.5f));
+  CHECK_FALSE(rig.renderer.move_white(gfx::DisplayWhite::A, std::nanf("")));
+  CapturedFrame still;
+  REQUIRE_MESSAGE(capture(rig, frame, still), rig.error);
+  CHECK(worst_difference(still, sky) == 0);
+  // No move made a pipeline: the sky's was the load's.
+  REQUIRE(gfx::first_frame_marked(gpu.device));
+  CHECK(gfx::pipeline_late_counts(gpu.device).after_first_frame == 0);
+}
+
 TEST_CASE("white balance: the sky's white is the CPU mirror's, and a grey ground is neutral") {
   Gpu gpu;
   if (!gpu.ok) {

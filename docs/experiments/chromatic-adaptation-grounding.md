@@ -101,6 +101,8 @@ R391's surface: a tunable `renderer.display.white` (an enum: `off`, `sky`, `d50`
 
 **The owner's answers (2026-12-14).** 1: linear Bradford. 2: `sky`. 3: complete, with the degree a parameter. 4: both, a run setting and a scene's, since "some games may want to change white balance dynamically for different scenes, other games may use the same white balance for the entire game" (roadmap R400). 5: no history in R391.
 
+**The fourth answer, written 2026-12-22 (R400)**: `engine.scene.Sky` names a `white` and a `white_degree`, the run's `renderer.display.white` wins where it is given, and a game moves the scene's white in play through the module ABI's `request_graphics` ([renderer](../subsystems/renderer.md#white-balance), [apps](../subsystems/apps.md#the-scenes-white-moved-by-a-game)). It adds no transform, no illuminant and no number: the whites are the five this page's switch was built with, and the matrix is the one `gfx::white_balance_rec709` makes. The pass's parameters are now allocated only for `sky` or for a white that may become it, so a white the run declares keeps the block's 272 bytes a frame slot (the 144 owed above).
+
 ## What is owed
 
 - **The matrices in linear Rec. 709**, from CIE D50 and CIE A to D65 by each transform, with where the Rec. 709 primaries and a saturated orange land (the gamut limit above, in numbers) and the largest difference between the transforms: a short scratch computation written for this page and refused by the harness when it was to run; R391's first CPU case computes the same and the page takes its figures then.

@@ -5216,6 +5216,17 @@ The captures, at the erg from a walker's eyes at noon, a late afternoon, a sunse
 
 **The scene's white taken to the display's** (2026-12-12, roadmap R391, off by default; `white_balance.h`, `src/white_balance_pass.h`, `shaders/white_balance.slang`; the design, the sources and the ten points in [the grounding page](../experiments/chromatic-adaptation-grounding.md#the-switch-r391s-acceptance)). `renderer.display.white` names the white — `sky`, the sky's light on an up-facing white card at the eye (`sun_ground` and `moon_ground` plus π times the sky's irradiance from its SH sums), or a CIE illuminant `d50`, `d55`, `d65`, `a` — and a frame pass of the renderer's own at `FramePassStage::Exposure` names to the encode three float4 rows (`FramePassReport::white`, `FrameEncodePush::white`), a 3×3 in linear Rec. 709 that takes that white to D65 at its own luminance by linear Bradford, at the degree `renderer.display.white_degree` (`gfx::white_balance_rec709`, `display.h`, with a double mirror in `domain/gfx/tests/display_reference.h`). The encode applies it after the exposure and before the display's curve, so the UI, composited after the curve, is never balanced. A declared white is a constant of the run made on the CPU in double and written into each slot's host-visible block (no pipeline); `sky` is one GPU thread a frame reading the frame's `SkyFrame`, since the CPU sees it frames late, and a scene with no sky holds the identity (the stand-in's lights are the working space's white). Read at load; `--raster direct` turns it off, as it does every frame pass; `--reference` with it on is refused, since the path tracer's tonemap does not carry the matrix. **Off, with no frame pass on (the default), is nothing**: no pass registered, no pipeline made, the encode not run. **Off, with another frame pass on** (the accumulation under the owner's settings, the eye's adaptation, the UI layer), the encode's push is 56 bytes where it was 48 (`FrameEncodePush::white`, held by a `static_assert` and the Slang mirror) and `frame_encode.slang` takes one uniform branch a pixel on that address, not taken, as the exposure's does; so its SPIR-V differs from before for every run, and "a capture with it off is the bytes it was" is held by construction until point 2's captures. The load logs the mode, the transform, D and the matrix. `white_balance_tests.cpp` holds off (no pass, and none added beside the eye's adaptation), `d65` within a code of the picture without it, `a` applied to the linear light (drawn as the radiance, every pixel the rows times its light without the switch within the half float's precision), and `sky`'s white and matrix the CPU mirror's from the sums the pass read within 1e-5 with a grey ground neutral within two codes at noon and at a low sun. What is owed is on the grounding page.
 
+**Whose white: the run's, then the scene's, moved by a game** (2026-12-22, roadmap R400). `engine.scene.Sky` (version 6) names a `white` (`None`, the default, `Sky`, `D50`, `D55`, `D65`, `A`) and a `white_degree` in [0, 1], refused with a sentence out of it. **This white is a colour**, the light a white card is taken to be lit by. **HDR's paper white is another quantity, a brightness** (`renderer.display.paper_white_nits`, the nits a display shows a diffuse white at; [HDR output](#hdr-output)), and neither moves the other: the balance keeps its white's luminance and is applied before the curve, paper white scales after it. `renderer.display.white` gained the choice `scene` and starts at it, so that `off` is a word a run can say against a scene. The degree always comes from whoever named the white (`resolve_white`, settings.cpp; `ResolvedSettings::white_by_scene`). Who wins, with the cases of `white_balance_tests.cpp` (W) and engine-view's `game_runner_tests.cpp` (G) that hold it:
+
+| The run: `renderer.display.white` | The scene: `Sky.white` | A game's request | What is drawn | Held by |
+|---|---|---|---|---|
+| `scene`, the default | none, or no sky | refused | no balance: no pass, no pipeline, no memory, the frame to the byte | W "the run's white wins", "naming no white"; G "who named the white" |
+| `scene` | a white | taken, from the next frame | the scene's white at the scene's degree; once a game asks, what it asked for (`off` too); after a new run, the scene's again | W "naming no white", "moved in play"; G "who named the white", "a module moves" |
+| `off` | either | refused | no balance, as in the first row | W "the run's white wins", "naming no white"; G "who named the white" |
+| `sky`, `d50`, `d55`, `d65`, `a` | either | refused | the run's white at `renderer.display.white_degree` | W "the run's white wins", "naming no white", "moved in play"; G "who named the white" |
+
+A refusal is an answer the game reads (`Unsupported`), counted and named in the session's summary; `--raster direct` balances nothing, whoever named a white. `SceneRenderer::move_white(white, degree)` moves **a white the scene named**, `Off` included, from the next frame submitted, and answers false for one the run named and for a scene that named none: the pass, the sky's pipeline and the linear image are the load's, so that a move makes nothing and waits for nothing, and a scene that will never move one never pays for them. A game that wants to start neutral has its scene name `D65`, whose matrix is the identity (the picture is then within one code of 255 of the unbalanced one, the linear image being a half float); what it pays is the frame passes' linear path and its image, eight bytes a pixel (66 MB at 3840 × 2160, a quarter of that at 1920 × 1080). A slot's block is written when its frame is recorded, never under a frame in flight, and only when it holds another white; under `Off` no block is named and the encode's branch is not taken. There is no lag: a fade is the caller's, by the degree. engine-view gives a game the call ([apps](apps.md#the-scenes-white-moved-by-a-game)). The move's case takes a white through `A` at a half, `Sky`, back and `Off`, and holds every frame slot to what a load that began there draws, with no pipeline made after the first frame.
+
 ## The output encode
 
 **The picture is quantized once, with dither, at the depth the display takes** (2026-10-04; `gfx/display.h`, `display.slang`; [ADR-0052](../adr/0052-the-picture-is-quantized-once-with-dither.md); [the experiment](../experiments/sky-banding-2026-10-04.md)). Linear radiance — exposed, and through the sky's shoulder where there is a sky — becomes the colour target's code values in one function, `display_output`, which the resolve calls for a shaded pixel and for its sky, and the reference path tracer's tonemap for its output: the transfer curve (a 1/2.2 power), then **triangular noise of one code step of the target**, added in the encoded domain, and then the rounding to the target's nearest code, which is the encode's own and not the store's (below). The ray path writes visibility and the resolve shades it, so it has no encode of its own. Debug and data views (ids, triangles, depth, normals, UVs, the sun's shadow, the albedo, the occlusion, the sand's detail) are not dithered, and nor is the stand-in sky's flat clear, which has no gradient and is the clear the pass already wrote.
@@ -8051,7 +8062,8 @@ and between swaying cuts in the wind, no pixel.
 
 ### The caster policy
 
-Also R95. **Per species: in the ray tracing chain at all, how many of the sun's nearest cascades,
+Also R95. (A scene's mesh may say its own: [below](#a-meshs-own-caster-policy), T151.)
+**Per species: in the ray tracing chain at all, how many of the sun's nearest cascades,
 and whether a cascade draws its rest pose** (`geometry::FloraCasterPolicy`). The renderer turns the
 policy into `InstanceDesc::flags` bits 2–6 per mesh at load (`GpuScene::mesh_policy_`, the species
 the generator section names, a distance form's its source's) and ORs them into every instance of
@@ -8152,6 +8164,24 @@ structures serve the camera's rays alone**, which is what R226's switch takes ba
 (`renderer.trace.raster_drawn_only`, off: the traced frame's records leave the untraced instances
 out and the mesh rasterizer draws them over the trace; [the
 section](#drawn-only-instances-by-the-rasterizer-in-a-traced-frame)).
+
+### A mesh's own caster policy
+
+Roadmap T151 (2026-12-23: built, not priced). **A scene's mesh says how it casts**, whatever
+made it: `engine.scene.Mesh.caster_policy`, with `untraced`, `cascades` and `rest_pose` each optional
+(the schema's comments say what each does). `mesh_casters` (`pair_account.h`) lays them over the
+species' row, or a rigid tree's defaults; the GPU scene's flags and the pair accounting read that one
+answer. A mesh that says nothing keeps its flags to the bit, and
+`renderer.flora.caster_policy=false` silences the species' rows, never a scene's word.
+
+`untraced` alone leaves the mesh in every cascade: that is `cascades`' word. **`untraced` with
+`rest_pose` makes any mesh, a rigid one too, what the frame treats as a sward**
+(`renderer.sward.caster_m`, the contact march); `rest_pose` alone does nothing for a rigid mesh.
+
+**Where it stops.** A far-forest tile its instances are merged into, and a door leaf a house hangs,
+do not take the mesh's word. A streamed world's own instances do, but their ring forms stay static,
+built once though no light meets them. A `Prop` or a placement generator's mesh has nowhere to write
+it (a prop that tries is refused).
 
 ### A form carries only the parts it uses
 
