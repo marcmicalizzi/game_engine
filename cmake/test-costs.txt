@@ -255,6 +255,7 @@ gfx requirements_tests.cpp 1  # b102b-msvc-debug
 gfx rt_keep_tests.cpp 1  # b102b-msvc-debug
 gfx rt_tests.cpp 1  # b102b-msvc-debug
 gfx skin_tests.cpp 1  # b102b-msvc-debug
+gfx sward_shade_tests.cpp 1  # estimate, G245 (no device), to measure
 gfx swapchain_tests.cpp 1  # b102b-msvc-debug
 gfx tangent_convention_tests.cpp 1  # b102b-msvc-debug
 gfx transmission_tests.cpp 1  # b102b-msvc-debug
