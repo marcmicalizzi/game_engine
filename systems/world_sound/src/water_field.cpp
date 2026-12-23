@@ -41,6 +41,12 @@ tunables::Bool world_surf_cull{
 tunables::Bool world_surf_stretch{
     "audio.world.surf_stretch", false,
     "Join a shore's surf into one line a stretch, across the zone (read when a scene is attached)"};
+// Where the swing a joined line loses against its rows falls to about 1 dB over a long shore
+// (world_sound.md, "Near the water the rows are kept apart"). That 1 dB is what is first heard of a
+// noise modulated at 2 to 10 Hz; the surf's own rate is slower: SOURCE-OWED, a choice for a listen.
+tunables::Float world_surf_near{
+    "audio.world.surf_near_m", 160.0, 0.0, 2000.0,
+    "A joined stretch of surf nearer than this is heard row by row (surf_stretch)"};
 
 constexpr f64 k_pi = 3.14159265358979323846;
 constexpr f64 k_rho = 998.2;  // water at 20 degC, kg/m^3
@@ -97,6 +103,7 @@ constexpr f64 k_surf_stretch_cos = 0.92387953251128674;  // cos(22.5 degrees)
 constexpr f64 k_surf_stretch_slack_m = 0.01;
 constexpr f64 k_surf_least_spread = 1e-3;
 constexpr f64 k_surf_least_across_m = 0.1;
+constexpr f64 k_surf_row_m = 16.0;  // engine-view's cell of records: how far apart rows stand
 // **A trickle is separate bubbles** (S110's table: sparse pings when the flow is small): a
 // stream's share heard as bubbles is 1 under 2 L/s and 0 over 20 L/s, linear between (choices),
 // struck at 15 a second for each L/s, at most 60 a second, on its voice's four resonators. Each is
@@ -434,10 +441,10 @@ u32 join_surf_stretches(const Surf* records, u32 count, Vector<SurfLine>& out, V
   return lines;
 }
 
-// Whether a listener is near enough to a line to hear its rows apart: within `k_surf_near_m`, over
-// the ground, of the zone's edge, taken sqrt(3) of `across_m` from the line, where a zone that
-// breaks evenly across its depth with that root mean square ends.
-bool surf_rows_apart(const Surf& line, const WorldPos& listener) noexcept {
+// How far a listener is, over the ground, from a line's zone's edge (negative inside it), the edge
+// taken sqrt(3) of `across_m` from the line, where a zone that breaks evenly across its depth with
+// that root mean square ends.
+f64 surf_edge_m(const Surf& line, const WorldPos& listener) noexcept {
   f64 ux = 1.0, uz = 0.0;
   surf_direction(line, ux, uz);
   const f64 x = listener.x - line.at.x, z = listener.z - line.at.z;
@@ -445,7 +452,22 @@ bool surf_rows_apart(const Surf& line, const WorldPos& listener) noexcept {
   const f64 along = std::clamp(x * ux + z * uz, -half, half);
   const f64 dx = x - along * ux, dz = z - along * uz;
   const f64 edge = 1.7320508075688772 * static_cast<f64>(line.across_m);
-  return std::sqrt(dx * dx + dz * dz) - edge < k_surf_near_m;
+  return std::sqrt(dx * dx + dz * dz) - edge;
+}
+
+// **What a joined line ranks by for a voice** (S128), a share of its power. It holds a whole zone's
+// power where a near stretch's rows are sent one by one, so by its power a far line takes the
+// voice of the wave breaking in front of the listener. Past the near band it therefore ranks as
+// one of the rows it stands for: its power over how many S122 lines it holds, `k_surf_join_m`
+// along the shore by a host's 16 m across it (n rows that far apart have a root mean square of 16
+// sqrt((n^2 - 1) / 12)). Through the band and as far again the share falls from one, evenly in
+// decibels, so a line that takes over from its own rows does it while its part is still small.
+f64 surf_rank(const Surf& line, const WorldPos& listener, f64 near_m) noexcept {
+  const f64 deep = static_cast<f64>(line.across_m) / k_surf_row_m;
+  const f64 rows = std::sqrt(1.0 + 12.0 * deep * deep);
+  const f64 along = std::max(static_cast<f64>(line.length_m) / k_surf_join_m, 1.0);
+  const f64 past = (surf_edge_m(line, listener) - near_m) / (2.0 * k_surf_near_band_m) + 0.25;
+  return std::pow(rows * along, -std::clamp(past, 0.0, 1.0));
 }
 
 }  // namespace
@@ -474,19 +496,30 @@ u32 join_surf(const Surf* records, u32 count, Vector<SurfLine>& lines, Vector<Su
 }
 
 void emit_surf(const SurfLine& stretch, const Vector<Surf>& rows, const WorldPos& listener,
-               f64 reach_m, const SurfSink& sink) noexcept {
-  const auto send = [&](const Surf& s) noexcept {
+               f64 reach_m, f64 near_m, const SurfSink& sink) noexcept {
+  const auto send = [&](const Surf& s, f64 share) noexcept {
     const f64 x = s.at.x - listener.x, z = s.at.z - listener.z;
-    if (std::sqrt(x * x + z * z) - 0.5 * static_cast<f64>(s.length_m) <= reach_m)
+    if (std::sqrt(x * x + z * z) - 0.5 * static_cast<f64>(s.length_m) > reach_m) return;
+    if (share == 1.0) {
       sink.emit(sink.user, s);
+      return;
+    }
+    Surf part = s;
+    part.power_w_m = static_cast<f32>(static_cast<f64>(s.power_w_m) * share);
+    sink.emit(sink.user, part);
   };
-  if (stretch.row_count == 0 || !surf_rows_apart(stretch.line, listener)) {
-    send(stretch.line);
-    return;
+  f64 line_share = 1.0;
+  if (stretch.row_count > 0) {
+    const f64 past = (surf_edge_m(stretch.line, listener) - near_m) / k_surf_near_band_m;
+    line_share = std::clamp(past + 0.5, 0.0, 1.0);
   }
+  if (line_share > 0.0) send(stretch.line, line_share);
+  if (line_share == 1.0) return;
   for (u32 k = 0; k < stretch.row_count; ++k)
-    send(rows[stretch.first_row + k]);
+    send(rows[stretch.first_row + k], 1.0 - line_share);
 }
+
+f64 world_surf_near_m() noexcept { return world_surf_near.get(); }
 
 namespace {
 
@@ -633,6 +666,7 @@ void water_config_from_tunables(FieldConfig& c) noexcept {
   c.max_water = static_cast<u32>(world_max_water.get());
   c.water_reach_m = world_water_reach.get();
   c.surf_cull = world_surf_cull.get();
+  c.surf_near_m = world_surf_near.get();
 }
 
 void WorldField::take_water(const WaterSource& s) noexcept {
@@ -823,7 +857,13 @@ u32 WorldField::screen_surf(const Surf& su, const WorldPos& listener, WaterSourc
   s.period_s = static_cast<f64>(su.period_s);
   s.arrival_s = static_cast<f64>(su.arrival_s);
   s.phase_spread = static_cast<f64>(su.phase_spread);
-  s.key = key_of(su.at, 0x5afull);
+  if (su.phase_spread > 0.0f || su.across_m > 0.0f) {
+    // A joined line (S128): its key is not that of a row which stands where it does.
+    s.rank = surf_rank(su, listener, config_.surf_near_m);
+    s.key = key_of(su.at, 0x128ull);
+  } else {
+    s.key = key_of(su.at, 0x5afull);
+  }
   // `take_water` refuses a source whose bands sum to nothing. Its bands are this power times a
   // shape whose octaves are all positive times the path's terms, none of which reaches zero within
   // any reach the tunables allow, so the sum is nothing exactly when the power is (S127).
@@ -1020,7 +1060,7 @@ void WorldField::refresh_water(const WorldPos& listener) noexcept {
         for (u32 j = 0; j < slot; ++j)
           taken = taken || next[j] == s.key;
         if (taken) continue;
-        f64 level = s.total;
+        f64 level = s.total * s.rank;  // 1 but for a joined line of surf (S128)
         for (u32 j = 0; j < want; ++j)
           if (snap_.water[kind][j] == s.key) level *= 2.0;  // 3 dB
         if (level > best) {

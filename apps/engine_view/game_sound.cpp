@@ -651,10 +651,11 @@ void GameSoundHost::visit_flow(void* user, const WorldPos& centre, f64 reach_m,
 void GameSoundHost::visit_surf(void* user, const WorldPos& centre, f64 reach_m,
                                const world_sound::SurfSink& sink) {
   const GameSoundHost& h = *static_cast<const GameSoundHost*>(user);
+  const f64 near_m = world_sound::world_surf_near_m();
   h.water_cells_walked_ +=
       visit_water(h.surf_, h.surf_cells_, centre, reach_m + h.surf_half_max_,
                   [&](const world_sound::SurfLine& s) {
-                    world_sound::emit_surf(s, h.surf_rows_, centre, reach_m, sink);
+                    world_sound::emit_surf(s, h.surf_rows_, centre, reach_m, near_m, sink);
                   });
 }
 void GameSoundHost::attach_scene(const renderer::SceneData& scene) {

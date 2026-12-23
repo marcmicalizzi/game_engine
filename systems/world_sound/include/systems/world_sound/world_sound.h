@@ -269,19 +269,24 @@ struct SurfSource {
 /// **A line and the rows it stands for** (S128; world_sound.md, "Near the water the rows are kept
 /// apart"): near it a listener hears each row break, so `join_surf` in this form also appends to
 /// `rows` what S122's join makes of the line's own records, `row_count` of them from `first_row`
-/// (0: the line is all there is, as S122's lines are and a zone one crest deep is), and
-/// `emit_surf` sends one or the other: the rows while the listener is within `k_surf_near_m` of
-/// the zone's edge, the line past it. What is out of `reach_m` is not sent. The lines are those of
-/// the form above, in its order; a host may reorder `lines`, never `rows`.
+/// (0: the line is all there is, as S122's lines are and a zone one crest deep is). `emit_surf`
+/// sends the rows while the listener is nearer the zone's edge than `near_m`
+/// (`world_surf_near_m()`), the line past it, and both over `k_surf_near_band_m` about it, their
+/// power shared by the distance. What is out of `reach_m` is not sent. The lines are those of the
+/// form above, in its order; a host may reorder `lines`, never `rows`.
 struct SurfLine {
   Surf line;
   u32 first_row = 0;
   u32 row_count = 0;
 };
-inline constexpr f64 k_surf_near_m = 160.0;
+inline constexpr f64 k_surf_near_band_m = 40.0;
 u32 join_surf(const Surf* records, u32 count, Vector<SurfLine>& lines, Vector<Surf>& rows);
 void emit_surf(const SurfLine& stretch, const Vector<Surf>& rows, const WorldPos& listener,
-               f64 reach_m, const SurfSink& sink) noexcept;
+               f64 reach_m, f64 near_m, const SurfSink& sink) noexcept;
+/// `audio.world.surf_near_m` (160): where the swing a line loses against its rows falls to about
+/// 1 dB, a choice for a listen to settle (SOURCE-OWED at the surf's slow rate). A host reads it
+/// once a visit and the stage when it opens, to rank the voices: set it before the stage opens.
+f64 world_surf_near_m() noexcept;
 
 /// `audio.world.near_m` (96): a canopy table walks its crowns one by one within this of the
 /// listener and sends farther ones merged, one crown a class a group (the capability's LOD).
