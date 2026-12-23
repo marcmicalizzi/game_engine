@@ -167,3 +167,99 @@ Batch 85's after-merge loads of the forest staging (the owner's settings, the tw
 - **The volume turns it on and off.** The same bytes copied to `C:` reached `main` at 0.25–0.27 s (0.34–0.57 s under the builds), with `CreateProcess` back in 31–80 ms, on every launch after the first; a new copy's first launch paid 1.2–1.7 s there too. On `D:` every launch pays, in proportion to the image: after their first launches, `CreateProcess` took 59–309 ms for `engine-image` (1.2 MB), 450–832 ms for `engine-cli` (4.5 MB) and 1,419–1,865 ms for `engine-view` (80.6 MB), against 31–80 ms for all three on `C:` (under the builds). That is the on-access scan of an executable's image at its creation, whose verdict `C:` keeps and `D:` does not; real-time protection is on and its engine was using two to fifteen cores through these runs, but nothing unelevated names the filter, so the scanner is inferred, not seen. Its slow mode (about five seconds) is the same scan when the scanner is busy, and it lands on whichever binary is launched.
 
 So **a startup pair compares from `main`, not from the launch** ([profiling](../subsystems/profiling.md#the-startup-trace)), and launch-to-`main` is quoted on its own with the volume the binary ran from. Every engine binary the owner starts from `D:` (the gated and interactive copies, every build tree) pays this per launch, about a second for `engine-view` on a quiet machine; an installed build whose scan verdict is kept pays it once. The staging was not loaded again for this page: nothing before `main` reads the command line, and the runs above were the staging's own command line stopped before its load; the next after-merge pair can carry the check by launching one side's copy from `C:`.
+
+## What the image holds, and what a launch of it costs (T308)
+
+Written 2026-12-23. **The method is here and the figures are owed**: every cell that says *owed* is a measurement nobody has taken, and nothing below moves a default or a byte of the image.
+
+The section above found the launch paid in proportion to the image. So the question is what the image is made of, and what a launch costs without its largest part. The pair of loads itself no longer needs the answer: since the same date it counts from `main` ([profiling](../subsystems/profiling.md#the-startup-trace)).
+
+**What the code says, before a measurement:**
+
+- **Every embedded shader module is one symbol in `.rdata`** (`k_<module>_spirv`, a translation unit each, `cmake/EmbedFile.cmake`), so the linker's map names each one's bytes exactly. The material resolve has twenty (`visibility_resolve*` in `domain/gfx/CMakeLists.txt`: sixteen variants and four class modules), and a scene draws with a few of them.
+- **A module's bytes are read from the image only when it is first asked for** (`gfx::ShaderLibrary::load`, which copies them to the heap and keeps the copy). A module no scene asks for costs a launch its share of the scan and nothing after `main`.
+- **A module already loads from a file where a shader manifest is found** (`<exe dir>/../shaders/manifest.json`, or `--shaders`), which is every run out of a build tree. The path the question asks about exists; what the image still holds beside it is what a launch pays.
+- **The apps' release link drops nothing it does not need.** They link whole since T258, but under `/debug` the linker's default is `/OPT:NOREF,NOICF` ([the release preset](../ci/what-to-run.md#the-release-presets-code-generation-t193)), so functions and data nothing refers to stay in. T193 measured `engine-view` at 62,892 KB against 43,486 KB with `/Ob2 /INCREMENTAL:NO /OPT:REF /OPT:ICF`; how much of that was the incremental padding T258 has since removed was not separated. It is the other candidate for a smaller image, and it moves no module, so the table below has it as a column.
+
+### The image, by section and by library
+
+`msvc-release`, `engine-view.exe`, by [`tools/launch-image.ps1 contents`](../../tools/launch-image.ps1). Bytes in the file; a symbol's run to the next symbol, padding included.
+
+| | as linked | with `/OPT:REF` |
+|---|---:|---:|
+| the file | owed | owed |
+| `.text` | owed | owed |
+| `.rdata` | owed | owed |
+| `.pdata` | owed | owed |
+| every other section, the headers and the rest | owed | owed |
+| **embedded shader modules** | owed | owed |
+| of them the resolve's twenty | owed | owed |
+| the three largest libraries after them | owed | owed |
+
+In a tree already built and up to date, so that the build has one link to make:
+
+```powershell
+$exe = 'build/msvc-release/bin/engine-view.exe'
+$map = "$((Get-Location).Path)\build\msvc-release\engine-view.map"
+$before = (Get-Item $exe).Length
+Remove-Item $exe
+$env:LINK = "/MAP:$map"                       # the linker reads its options from here first
+tools/dev.ps1 build -Preset msvc-release
+Remove-Item Env:LINK
+(Get-Item $exe).Length - $before              # 0: the map changed nothing in the image
+tools/launch-image.ps1 contents -Image $exe -Map $map
+```
+
+The second column is the same with `$env:LINK = "/MAP:$map /OPT:REF"`. Keep a copy of each executable for the launches, then delete the tree's and build once more with no `LINK`, which puts back the image the preset makes.
+
+### A launch, from both volumes
+
+Milliseconds, by `tools/launch-image.ps1 launch`: the parent's process creation, and the launch to `main`. The run stops at a usage error before any load, window or device, as T307's did. A copy's first launch from a volume is apart from its later ones, of which the median and the range are given. The volumes are the system volume, which keeps a file's scan verdict, and the work volume, which does not.
+
+| image | volume | first: creation / `main` | later: creation / `main` | CPU load before each |
+|---|---|---:|---:|---|
+| as linked | system | owed | owed | owed |
+| as linked | work | owed | owed | owed |
+| with `/OPT:REF` | system | owed | owed | owed |
+| with `/OPT:REF` | work | owed | owed | owed |
+| the resolve's modules out (below) | system | owed | owed | owed |
+| the resolve's modules out (below) | work | owed | owed | owed |
+| the resolve's modules read once from files | system | n/a | owed | owed |
+| the resolve's modules read once from files | work | n/a | owed | owed |
+
+```powershell
+$modules = (Get-ChildItem build/msvc-release/domain/gfx/shaders/gfx -Filter 'visibility_resolve*.spv').FullName
+tools/launch-image.ps1 launch -Image $exe -At "system=<folder>", "work=<folder>" -Launches 8 -Read $modules -Out launches.json
+```
+
+A day's figures on the shared machine are upper bounds, and the scanner's slow mode (about five seconds, above) can land on any row: a range that holds it is given whole, never trimmed.
+
+### An image without the resolve's modules, with no change to the tree
+
+**This is a scratch build tree's, never one that hands anything over**: it writes twenty-byte stand-ins over the generated sources of the twenty modules, which the build then takes as up to date (they are newer than the SPIR-V they are made from). In a developer shell, at the root of that checkout:
+
+```powershell
+$gen = "$((Get-Location).Path)/build/msvc-release/domain/gfx/shaders/gfx"
+[IO.File]::WriteAllBytes("$gen/stub.bin", [byte[]]::new(20))
+foreach ($spv in Get-ChildItem $gen -Filter 'visibility_resolve*.spv') {
+  $m = $spv.BaseName
+  cmake "-DINPUT=$gen/stub.bin" "-DOUTPUT=$gen/include/shaders/$m.spv.h" "-DSOURCE=$gen/src/$m.spv.cpp" `
+    "-DINCLUDE=shaders/$m.spv.h" "-DSYMBOL=k_${m}_spirv" -P cmake/EmbedFile.cmake
+}
+cmake --build --preset msvc-release --target engine_engine_view
+$all = Get-Content build/msvc-release/shaders/manifest.json -Raw | ConvertFrom-Json
+$all.shaders = @($all.shaders | Where-Object name -like 'visibility_resolve*')
+$all | ConvertTo-Json -Depth 6 | Set-Content resolve-only.json
+```
+
+Its image must be smaller than the full one by the resolve's bytes in the first table, or the stand-ins were written over. Its launches are the third pair of rows above. What the modules cost **on first use** needs a device: the full image and this one, each copied to a folder with no `../shaders` beside it, load one scene in turn (A B B A, a warm load each, `--offscreen --frames 3 --startup-trace`), this one with `--shaders resolve-only.json`, and `tools/startup-trace-summary.ps1 -Trace <this> -Against <full>` prints the pair from `main`. The figure is an upper bound: a manifest's load also looks at the time stamps of a module's source and of all it includes, which a shipped file would not.
+
+| from `main`, s | full image | the modules from files |
+|---|---:|---:|
+| `shader manifest` | owed | owed |
+| `renderer` | owed | owed |
+| `first_frame` | owed | owed |
+
+### What would decide it
+
+Moving the modules out is worth a row of its own when two things hold: the resolve's bytes are the largest single part of the image, still so with `/OPT:REF` beside it; and the later launches from the work volume shorten by more than the modules' first use costs. From the system volume there is little to win, since the process's creation there took 31 to 80 ms on every launch after a file's first, whatever the image's size (T307, above). If `/OPT:REF` alone takes out more, that is the smaller change: it moves no file and leaves an app one file to copy.

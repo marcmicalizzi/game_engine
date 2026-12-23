@@ -138,6 +138,18 @@ TEST_CASE(
     CHECK(ms >= last);
     last = ms;
   }
+  // The run's first stage begins where `main` did, so a pair takes its zero there (T308).
+  f64 main_ms = -1.0;
+  REQUIRE(milestones->as_array()[0].find("ms")->get_f64(main_ms));
+  const JsonValue* spans = startup->find("stages");
+  REQUIRE(spans != nullptr);
+  REQUIRE(spans->size() > 1);
+  std::string_view first_span;
+  REQUIRE(spans->as_array()[0].find("name")->get_string(first_span));
+  CHECK(first_span == "command line");
+  f64 span_ms = -1.0;
+  REQUIRE(spans->as_array()[0].find("begin_ms")->get_f64(span_ms));
+  CHECK(span_ms == main_ms);
   // The trace: Chrome trace JSON, every stage's edges pointing at an earlier stage.
   std::string trace_text;
   REQUIRE(io::read_file(trace, trace_text) == io::Status::Ok);
