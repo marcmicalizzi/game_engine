@@ -202,12 +202,14 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
     emissive = sampled.emissive;
     if (k_scene_wet) {
       // W408: wet as it is above the waterline, without a top of its own: the surface the ray came
-      // through is the top, and the water draws it. No film's gloss either, water being on both
-      // sides of where one would be.
-      const WetSurface wet = wet_surface_of(
-          geo, instance, entry.y, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
-          surf.position, albedo, roughness, metallic);
-      albedo = wet_ground_untop(wet.albedo, wet.topped);
+      // through is the top, and the water draws it.
+      const WetSurface wet = wet_surface_under_water(
+          wet_surface_of(geo, instance, entry.y, tri,
+                         float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
+                         surf.position, albedo, roughness, metallic),
+          roughness);
+      albedo = wet.albedo;
+      roughness = wet.roughness;
     }
   }
   float3 n = surf.normal;
