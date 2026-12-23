@@ -28,19 +28,17 @@ Ritt, Schwarz and Eberle measured the light scattered by seven camera lenses (25
 |---|---|---|---|---|
 | Scattered | 1.77 % | **2.12 %** | 2.47 % | 1.21, 1.34, 1.77, 2.02, 2.15, 2.41, 3.44 % |
 
-**A second witness, of size only.** A test laboratory's documentation gives the veil over a black patch on a white chart, nine set-ups at f/8: 0.29 to 0.63 %, and one filter's removal lowered it from 0.453 to 0.348 %. The law with twelve surfaces, a white field from 1° to 20° round the patch, gives about 1.1 %. The same order, two to three times higher; it is not a confirmation, and says the default is more likely too strong than too weak. That measurement says nothing of the fall-off.
-
 ## The eye
 
 The glare spread function of the eye is written as the equivalent veil over the illuminance at the eye, a steradian, with the angle θ in degrees, the age A and a pigment factor p (0 very dark, 0.5 brown, 1.0 blue-green, 1.2 blue, as McCann and Vonikakis give them from the 1999 report).
 
-**What it depends on.** Age, by the fourth power of A/70 in the formula below; pigment, by p (neither paper read says from what angle it counts); and the person: the abstract of Vos (2003) says disability glare is light scattered in the eye and varies widely between people. A patent on measuring it says that beyond 1° the spread goes about as 1/θ².
+**What it depends on.** Age, by the fourth power of A/70 in the formula below; pigment, by p (neither paper read says from what angle it counts); and the person: the abstract of Vos (2003) says disability glare is light scattered in the eye and varies widely between people.
 
 **Over what range.** The CIE's 2002 summary names three forms: an age-adjusted one for 1° to 30°, a small-angle one for 0.1° to 30° and a general one for 0.1° to 100°. It prints no constants. McCann and Vonikakis print the 1999 formula, for 0.01° to 100°:
 
 `[1 − 0.08 (A/70)⁴] · [9.2e6/(1+(θ/0.046)²)^1.5 + 1.5e5/(1+(θ/0.045)²)^1.5] + [1 + 1.6 (A/70)⁴] · {400/(1+(θ/0.1)²) + 3e-8 θ² + p [1300/(1+(θ/0.1)²)^1.5 + 0.8/(1+(θ/0.1)²)^0.5]} + 2.5e-3 p`
 
-**The first 0.046 cannot be right.** A spread function gives back at most the light it was given, so its integral over the half space ahead is at most about 1. As printed it is **37.8** at 25 years and p 0.5, and 1.76 from past 1° alone. A second paper prints the same digits, so it is no slip of this reading. With a tenth of it the integral comes to 1.03, which suggests where the point belongs; that is arithmetic, not a source, and **no figure here or in the code rests on it**. Waiting: the 1999 and 2002 documents themselves, or a paper that prints the constants and closes.
+**The first 0.046 cannot be right.** A spread function gives back at most the light it was given, so its integral over the half space ahead is at most about 1. As printed it is **37.8** at 25 years and p 0.5, and 1.76 from past 1° alone. A second paper prints the same digits, so it is no slip of this reading. With a tenth of it the integral comes to 1.03, which suggests where the point belongs; that is arithmetic, not a source, and **no figure here or in the code rests on it**. **The eye's stage waits for a source whose digits can be checked**: the 1999 or the 2002 document itself, or a paper whose printed constants integrate to about 1.
 
 ## Which one a picture stands for
 
@@ -77,10 +75,8 @@ Within about 15 % from 3 pixels to 0.7 of the widest image's width (90 pixels th
 | Source | How far it was read | Terms | What it gave |
 |---|---|---|---|
 | Ritt, Schwarz, Eberle, "Estimation of Lens Stray Light with Regard to the Incapacitation of Imaging Sensors", *Sensors* 2020, 20(21), 6308, [doi:10.3390/s20216308](https://doi.org/10.3390/s20216308) | Through the fetch tool, the full text, its tables and its appendix in four passes | CC BY 4.0 | The law, both sets of constants, the ranges and what is left out |
-| A test laboratory's documentation page on veiling glare (not named here) | Through the fetch tool, whole | No notice on the page as read | The nine set-ups and the filter; ISO 9358 and 18844 named, not read |
-| Talvala, Adams, Horowitz, Levoy, "Veiling Glare in High Dynamic Range Imaging" (2007) | The project page's abstract; **the paper not read** (PDF) | None stated | Glare is many scatterings in optics, body and sensor. Its measured spread functions are waiting |
+| Talvala, Adams, Horowitz, Levoy, "Veiling Glare in High Dynamic Range Imaging" (2007) | **As an abstract only**: the text of its project page, through the fetch tool. The paper itself was not read | None stated | No figure. That glare is many scatterings, in optics, body and sensor |
 | McCann, Vonikakis, "Calculating Retinal Contrast from Scene Content: A Program", *Frontiers in Psychology* 8:2079 (2018) | Through the fetch tool, the text and its XML | CC BY | The eye's formula as printed above |
 | Ávila and others, *Journal of Imaging* 2024, 10(4), 89 | Through the fetch tool, whole; brackets garbled | CC BY 4.0 | The same digits |
 | CIE 135 (1999) and CIE 146:2002 | **Not read**; the publisher's summary of the second | CIE copyright; nothing copied | The three forms' ranges |
-| Vos, "On the cause of disability glare" (2003), *Clinical and Experimental Optometry* 86(6) | The abstract, in its institute's repository | None stated | The cause and the spread between people |
-| US patent 7,673,991 B2 | Through the fetch tool, whole | A patent's text | About 1/θ² beyond 1° |
+| Vos, "On the cause of disability glare" (2003), *Clinical and Experimental Optometry* 86(6) | **As an abstract only**, in its institute's repository. The article itself was not read | None stated | No figure. The cause, and that people vary widely |
