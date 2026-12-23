@@ -48,7 +48,7 @@ inline constexpr const char* k_determinism = "derived";
 inline constexpr u32 k_fracture_version = 1;
 
 /// The most points the physics backend's convex hull takes, and so the default ceiling of a chunk
-/// (docs/subsystems/fracture.md, "What physics takes"; tests/physics_hull_tests.cpp holds it).
+/// (docs/subsystems/fracture.md, "What physics takes"; no case builds a hull of that many).
 inline constexpr u32 k_physics_hull_points = 256;
 
 /// The most chunks one solid may have, whatever the options say: a site's index is 14 bits of the
@@ -194,7 +194,8 @@ struct Chunk {
   u32 face_count = 0;
   u32 first_vertex = 0;  // into Fracture::chunk_vertices
   u32 vertex_count = 0;
-  /// Which laid unit, top block or spoke this is part of: a grouping a coarser form can use.
+  /// Which laid unit, top block or spoke this is part of: a grouping a coarser form can use. A
+  /// unit's chunks together need not be convex, and in a top block need not all touch.
   u32 unit = 0;
   f32 volume_m3 = 0.0f;
   Vec3 centroid_m{};
@@ -225,7 +226,10 @@ struct Fracture {
   f64 origin_m[3] = {};  // in the law's frame
   f64 frame[3][3] = {};  // rows: along, up, across, in the solid's space
   i64 metric[3] = {};    // squared distance = sum of metric[k] * delta[k]^2
-  u64 content_key = 0;   // the solid, the law, the seed, the thickness and `k_fracture_version`
+  /// The solid's positions as its triangles use them, the law, the seed, the thickness and
+  /// `k_fracture_version`. **Not its normals, UVs or materials**, which no chunk depends on: who
+  /// stores what `append_chunk_mesh` makes, or a refusal, keys on those and the ceilings too.
+  u64 content_key = 0;
 };
 
 /// What a build found and did, filled as far as it got when it refuses.

@@ -10,6 +10,7 @@
 #include <domain/fracture/fracture.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace engine::fracture {
@@ -110,6 +111,11 @@ void round_cell(const ConvexCell& cell, const Vec3i& site, Vector<Vec3i>& rounde
       ++out.slivers;
       continue;
     }
+    // The ring starts at its least corner, from both sides of a wall. Rounded corners do not quite
+    // lie in one plane, so where the fan starts moves its volume a little: from one corner, what
+    // the face gives one chunk it takes from the other exactly, and the chunks' sum is the solid's.
+    Vec3i* const ring = out.loop.data() + kept.first;
+    std::rotate(ring, std::min_element(ring, ring + kept.count), ring + kept.count);
     out.faces.push_back(kept);
   }
 }
@@ -391,6 +397,13 @@ Refusal fracture_solid(const SolidSource& source, const FractureLaw& law,
 u64 fracture_hash(const Fracture& fracture) noexcept {
   // Every element type here is plain words with no padding (tests/size_table.cpp).
   u64 key = hash_combine(k_hash_seed, fracture.content_key);
+  key = hash_combine(key, std::bit_cast<u64>(fracture.step_m));
+  for (usize r = 0; r < 3; ++r) {
+    key = hash_combine(key, std::bit_cast<u64>(fracture.origin_m[r]));
+    key = hash_combine(key, std::bit_cast<u64>(fracture.metric[r]));
+    for (usize k = 0; k < 3; ++k)
+      key = hash_combine(key, std::bit_cast<u64>(fracture.frame[r][k]));
+  }
   key = fold(key, fracture.lattice);
   key = fold(key, fracture.positions);
   key = fold(key, fracture.loops);

@@ -22,7 +22,7 @@ A **step** is the working grid's, a power of two between 1/260,096 and 1/130,048
 - **No overlap.** Every corner of a chunk is on its own side of the wall with *every* other site, to the same √3/16.
 - **One polygon, two chunks.** The face between two neighbours is the same corners in reverse order, by index into one table (`Fracture::positions`), not merely by value. Each build checks it and refuses as `inconsistent` if it is ever untrue.
 - **Closed.** Each chunk's edges are walked once each way.
-- **Volume.** The chunks' volumes, summed in integers, differ from the source's by at most three steps times the source's area. A facet's plane passes within two steps of its vertices and rounding a corner moves it √3/16, which makes 2.11 to first order; three leaves room for the second. A box whose corners are on the grid comes out exact. The bound is `FractureReport::volume_bound_m3`, and a build that broke it would be refused.
+- **Volume.** The chunks' volumes, summed in integers, differ from the source's by at most three steps times the source's area. A facet's plane passes within two steps of its vertices and rounding a corner moves it √3/16, which makes 2.11 to first order; three leaves room for the second. The walls between chunks add nothing to it: both sides fan the shared polygon from the same corner, its least, so what a wall gives one chunk it takes from the other to the last integer. A box whose corners are on the grid comes out exact. The bound is `FractureReport::volume_bound_m3`, and a build that broke it would be refused.
 - **No slivers.** Each chunk holds a ball of `min_half_thickness_m`. A site that would not leave room for one is left out and counted (`sites_left_out`).
 - **Marked.** A face the break made has `k_face_interior`; one between two bricks, blocks or spokes has `k_face_between_units` as well. A piece of the solid's own surface names its facet, and through it the source triangle whose normal, UVs and material it carries on.
 
@@ -83,7 +83,7 @@ The first row is the published average for cells about random points, each corne
 
 ### What physics takes
 
-`physics::World::create_convex_hull` takes at least four points and the backend's hull at most 256, which is where `k_physics_hull_points` comes from. It simplifies a hull to within 1 mm, and `min_half_thickness_m` defaults to that so no chunk is thinner than its own tolerance. `tests/physics_hull_tests.cpp` hands it every chunk of a wall, a barrel and a pane; it is compiled only where physics is.
+`physics::World::create_convex_hull` takes at least four points and the backend's hull at most 256, which is where `k_physics_hull_points` comes from. It simplifies a hull to within 1 mm, and `min_half_thickness_m` defaults to that so no chunk is thinner than its own tolerance. `tests/physics_hull_tests.cpp` hands it every chunk of a wall, a barrel and a pane, and checks that each is taken and that its hull reaches as far as the chunk does; the hull's volume is not checked, since the physics module does not tell it. The file is compiled only where physics is.
 
 The debris pool holds 256 bodies by default (`WorldOptions::debris_cap`), so a solid of 2,048 chunks cannot all fly at once. Which do is a run-time row's to choose, and `unit` is a grouping it can start from.
 
@@ -91,14 +91,15 @@ The debris pool holds 256 bodies by default (`WorldOptions::debris_cap`), so a s
 
 **Chunks have none.** A solid that has not broken is drawn as its own source mesh and costs what it always did. One that has is its chunks:
 
-- A wall of brick 10 m by 3 m is 98 × 44 = 4,312 half bricks, over the default ceiling, and so a caller's to split or allow. Whole, they are 51,744 triangles; with the interior left out (`surface_only`) 17,248. The unbroken wall is 12.
+- A wall of brick 10 m by 3 m is 98 × 44 = 4,312 half bricks, over the default ceiling, and so a caller's to split or allow. Whole, they are 51,744 triangles; with the interior left out (`surface_only`) 17,816: two sides of 8,624 and a rim of 568. The unbroken wall is 12.
 - At a distance none of that is worth drawing. Built as one mesh the chunks would go through the cluster hierarchy like any other; as bodies of their own they would not.
 
 What a later row does: draw what still stands as one mesh, and group fallen chunks by `unit` into coarser ones. Nothing here stops either, and nothing here does it.
 
 ## Not yet
 
-- **The content-build step.** Nothing builds chunks from an asset. It needs three things no registration point offers today: an asset's declared material and law (a schema type), a derived file for the result (a section of `.clusters`, or a file of its own beside it), and a key. The key is ready: `Fracture::content_key` covers the solid, the law, the seed and `k_fracture_version`.
+- **The content-build step.** Nothing builds chunks from an asset. It needs three things no registration point offers today: an asset's declared material and law (a schema type), a derived file for the result (a section of `.clusters`, or a file of its own beside it), and a key. Most of the key is ready: `Fracture::content_key` covers the solid's positions, the law, the seed, the least thickness and `k_fracture_version`. It does not cover normals, UVs or materials, on which no chunk depends but a stored chunk mesh and a `split_attributes` refusal do, nor the ceilings: a derived file that holds either adds them.
+- **A hierarchy.** The plan asks for a chunk *hierarchy* ([05 §5.8](../plan/05-simulation.md#58-destruction)) and this is one level with a label, `Chunk::unit`, which the law knows and a merge by area would have to guess. So a collapse (S48) can free a chunk or a whole unit and nothing between or above. A unit is not promised to be convex or, in a graded block, all in one piece, so as a body it is a compound of its chunks' hulls. Coarser levels, joined by the largest shared area, can be built over `ChunkFace::area_m2` and `twin` without touching the kernel.
 - **Solids that are not convex.** A convex decomposition in front, whose cuts would be faces of the break like any other.
 - **Six-faced pieces**, as measured rock has: a law that halves by planes.
 - **A seam within a flat face**, by cutting facets where attributes change.

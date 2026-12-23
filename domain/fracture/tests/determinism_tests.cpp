@@ -63,6 +63,12 @@ TEST_CASE("fracture: the pattern is a function of the solid, the law and the see
   CHECK(hash_of(box.source(), law, options) == first);
   options.seed = 1;
   CHECK(hash_of(box.source(), law, options) != first);
+  // The hash holds the key and the key the seed, so that alone proves nothing: the sites move too.
+  Fracture seeded;
+  Fracture unseeded;
+  REQUIRE(fracture_solid(box.source(), law, options, seeded) == Refusal::none);
+  REQUIRE(fracture_solid(box.source(), law, {}, unseeded) == Refusal::none);
+  CHECK_FALSE(seeded.sites == unseeded.sites);
 
   // A solid of another size draws another pattern, not the same one stretched.
   const TestSolid wider = make_box({0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0625f});
