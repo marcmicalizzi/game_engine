@@ -2,7 +2,7 @@
   "format": "engine.structure-raise.v1",
   "name": "W133",
   "reason": "W133: whitecaps and wind streaks on open water, their section in water.md and the constant 133 where the two pages list the resolve's constants",
-  "date": "2026-12-22",
+  "date": "2026-12-23",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/renderer.md": 242,
