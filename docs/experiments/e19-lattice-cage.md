@@ -764,33 +764,42 @@ at T0", reachable only stepped together in one world). Restated in those terms:
 machine's state sampled either side. It is the measurement this page called "the number most
 worth measuring next" and extrapolated at about 1.0 ms.
 
-**Machine state for this table, which is bad:** taken on 2026-12-23 on the four-thread cloud
-machine **while another build held all four threads** (a whole-tree static-analysis run that
-outlasted the row; the run could not be taken alone on the machine). Others' CPU was 99–100%
-either side of every row and the load average 5–8. Every figure is therefore an upper bound, and
-the ratios between rows are not clean either.
+**Machine state for this table:** taken on 2026-12-23 with nothing else building on the machine:
+others' CPU 0–2% either side of every row, load average 1.0 when the run began and 3.1 when it
+ended, which is the run's own. `linux-gcc-release` on a virtual machine with four hardware threads
+(an Intel Xeon at 2.10 GHz), so the four-worker rows are the ones with a thread a worker, and
+the eight-worker rows are eight threads on four. Sixty ticks a row.
 
 | Cages | Workers | `ambient_ms`, mean | peak | Ratio to 1.5 ms, mean | peak | Ticks over, of 60 | Per cage | Others' CPU before, after |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 1 | 1.20 ms | 7.03 ms | **0.80** | 4.69 | 6 | 1.20 ms | 100%, 100% |
-| 1 | 8 | 2.89 ms | 10.08 ms | **1.93** | 6.72 | 29 | 2.89 ms | 100%, 100% |
-| 8 | 1 | 8.29 ms | 17.09 ms | **5.52** | 11.39 | 60 | 1.04 ms | 100%, 100% |
-| 8 | 4 | 5.43 ms | 9.96 ms | **3.62** | 6.64 | 60 | 0.68 ms | 100%, 100% |
-| 8 | 8 | 6.50 ms | 11.88 ms | **4.33** | 7.92 | 60 | 0.81 ms | 100%, 100% |
-| 16 | 1 | 19.38 ms | 29.22 ms | **12.92** | 19.48 | 60 | 1.21 ms | 100%, 100% |
-| 16 | 4 | 10.75 ms | 19.97 ms | **7.17** | 13.31 | 60 | 0.67 ms | 99%, 100% |
-| 16 | 8 | 11.97 ms | 22.67 ms | **7.98** | 15.11 | 60 | 0.75 ms | 100%, 100% |
+| 1 | 1 | 0.87 ms | 1.22 ms | **0.58** | 0.82 | 0 | 0.87 ms | 0%, 0% |
+| 1 | 8 | 1.19 ms | 3.51 ms | **0.79** | 2.34 | 3 | 1.19 ms | 0%, 1% |
+| 8 | 1 | 6.72 ms | 10.61 ms | **4.48** | 7.07 | 60 | 0.84 ms | 0%, 2% |
+| 8 | 4 | 1.78 ms | 2.53 ms | **1.19** | 1.69 | 60 | 0.22 ms | 1%, 1% |
+| 8 | 8 | 2.07 ms | 2.96 ms | **1.38** | 1.97 | 60 | 0.26 ms | 0%, 0% |
+| 16 | 1 | 11.79 ms | 13.58 ms | **7.86** | 9.05 | 60 | 0.74 ms | 0%, 0% |
+| 16 | 4 | 3.97 ms | 5.79 ms | **2.65** | 3.86 | 60 | 0.25 ms | 1%, 0% |
+| 16 | 8 | 3.98 ms | 6.51 ms | **2.65** | 4.34 | 60 | 0.25 ms | 0%, 0% |
 
-What it can be read for, and no further: the row works, and the world's number is there to take.
-One cage alone on one worker reads 1.20 ms here (0.80 of the budget) where the project's machine
-measured 0.80 ms on 2026-09-18; eight cages together read 5.4–8.3 ms and sixteen 10.7–19.4 ms,
-3.6 to 12.9 times the budget, on a machine with no idle thread to step them on. Four workers were
-1.5 times faster than one at eight cages and 1.8 times at sixteen, against the 6.5 times the
-project's machine measured for eight 512-particle cages on eight real workers.
+`physics.e19.tick`, the old row, at the same cage in the same two minutes (median of five): **830
+µs** a tick on one worker at two sub-steps (spread 3.6%), which is **0.55** of the 1.5 ms, and
+1,051 µs on eight (9.2%); 463 and 559 µs at one sub-step. The project's machine measured 803 µs
+for the first of those on 2026-09-18.
+
+What this machine's run says, as comparisons inside itself:
+
+- **One cage alone is inside the budget and is the wrong thing to ask about**: 0.58 of it on one
+  worker, 0.79 on eight threads that have nothing to share.
+- **Stepped together, cages share the pool as E19 said they would.** Eight cages cost 6.72 ms on
+  one worker and 1.78 ms on four, 3.8 times less; sixteen cost 11.79 and 3.97 ms, 3.0 times less.
+  A cage's share falls from 0.74–0.84 ms to 0.22–0.25 ms.
+- **On four threads, eight default cages are 1.19 times the budget and sixteen are 2.65 times**,
+  over it on every one of the sixty ticks. Eight workers on four threads are no better than four
+  (1.38 and 2.65).
 
 **None of this is a verdict, and the table above keeps its own.** A cloud machine's microseconds
 are not the project's: this one has four hardware threads, so "eight workers" is eight threads on
-four, and it was shared while it ran. What the run is good for is that the row exists and
+four, and its cores are not the i9-10980XE's. What the run is good for is that the row exists and
 prints the world's own number as the ratio the criterion is now written in. Before the
 criterion's line in the table changes, on the project's machine with eight real workers: take
 `physics.e19.budget` with `--require-quiet`, and the verdict is whether `ratio_mean` at eight and
