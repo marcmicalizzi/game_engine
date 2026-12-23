@@ -1,8 +1,8 @@
-// The reflections' far field's probe (reflect_far_tests.cpp; roadmap R276): one ray a thread, traced
-// twice. Once as a reflection traces it, against the scene's kept top level with its origin taken
-// to the corner of the eye's cell (scene.slang, `far_field_origin`: the resolve's own function), and
-// once against a top level the test built from the eye itself, with the ray as it is. Written out so
-// that the test can hold the two to the same instance, cluster and triangle.
+// The reflections' far field's probe (reflect_far_tests.cpp; roadmap R276): one ray a thread,
+// traced twice. Once as a reflection traces it, against the scene's kept top level with its origin
+// taken to the corner of the eye's cell (scene.slang, `far_field_origin`: the resolve's own
+// function), and once against a top level the test built from the eye itself, with the ray as it
+// is. Written out so that the test can hold the two to the same instance, cluster and triangle.
 
 #include "../../../../domain/gfx/shaders/scene.slang"
 

@@ -54,7 +54,7 @@ f64 step_at(f64 v) {
 constexpr f64 k_bases[] = {0.0, -64.0, 419392.0, 1.0e7, -1.0e8};
 constexpr f64 k_offsets[] = {0.0, 0.001, 1.7, 31.999, 33.333333333, 63.9, 63.9999999, 64.1};
 
-// ---- the device's half ----------------------------------------------------------------------------
+// ---- the device's half --------------------------------------------------------------------------
 
 constexpr u32 k_width = 480;
 constexpr u32 k_height = 270;
@@ -64,8 +64,9 @@ constexpr f64 k_move_m = 8.0;               // more than the tower's 6 m, so the
 
 // The path: along the front in the eye's first cell, over its edge at z = 64, over the one at
 // x = 0, and back to where it began.
-constexpr f64 k_path[][3] = {{0.0, 1.7, 0.0},  {0.0, 1.7, 1.5},   {0.0, 1.7, 63.9}, {0.0, 1.7, 64.1},
-                             {0.0, 1.7, 66.0}, {-0.2, 1.7, 66.0}, {0.0, 1.7, 0.0}};
+constexpr f64 k_path[][3] = {{0.0, 1.7, 0.0},  {0.0, 1.7, 1.5},  {0.0, 1.7, 63.9},
+                             {0.0, 1.7, 64.1}, {0.0, 1.7, 66.0}, {-0.2, 1.7, 66.0},
+                             {0.0, 1.7, 0.0}};
 constexpr u32 k_stops = static_cast<u32>(sizeof(k_path) / sizeof(k_path[0]));
 
 WorldPos stop_at(u32 i) { return {k_path[i][0], k_path[i][1], k_path[i][2]}; }
@@ -409,7 +410,7 @@ TEST_CASE("reflect far: an instance stands where the cell's corner says, in one 
 // What a ray sees of an instance is the difference of the two: the instance from the corner less
 // the ray's origin from the corner. Held to the f64 answer within the three float steps that
 // `engine::relative` states for the base's own, at the range or two cells, whichever is larger.
-TEST_CASE("reflect far: a ray from the cell's corner finds an instance within the eye's own error") {
+TEST_CASE("reflect far: a ray from the cell's corner finds an instance within the eye's error") {
   f64 worst_steps = 0.0;
   u32 cases = 0;
   for (const f64 base : k_bases) {
