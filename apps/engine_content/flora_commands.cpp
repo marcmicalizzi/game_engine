@@ -267,6 +267,9 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
       scales.push_back(JsonValue(flora::sward_kind_drawn_width_scale(file.sward, k)));
     provenance.set("drawn_width_scales", std::move(scales));
   }
+  // G246: what a placement entry's `leaf_width_mm` asks for, so its author copies it.
+  provenance.set("drawn_leaf_width_mm",
+                 JsonValue(1000.0 * flora::sward_drawn_leaf_width_m(file.sward)));
   provenance.set("near_triangles", JsonValue(chain.leaf_index_end / 3));
   provenance.set("triangles_all_rungs", JsonValue(report.triangles));
   // G274 (flora.md, "The near sward's caster rung"): whether the recipe's caster rung was built,

@@ -311,6 +311,9 @@ since stage 2 (2026-12-20) the patch carries the block's mean as its thinning co
 ring's card a block of its own in its own frame, the whole read carries the blocks, and the
 renderer reads a read-whole scene's blocks part by part; it stays off until a streamed tile's
 blocks reach the renderer ([stage 2](../experiments/sward-brush-paint.md#stage-2-as-built)).
+`handoff_leaf_px` (G246, off) gives the entry its own near-to-card band, centred where its drawn leaf
+(`leaf_width_mm`, a cook's `drawn_leaf_width_mm`) covers that many pixels and `handoff_fade` of the
+distance wide; no placement moves ([the band](../experiments/sward-band-by-leaf-width.md)).
 The finite lattice gives collision-free nonzero u32 IDs, one a cell (the cover beneath an edge
 shares its cell's); windows exceeding that ID space are refused. **Ring 0 places each patch twice** (G136, 2026-11-08): its near form, named
 `k_handoff_near`, and after every near form its card, `k_handoff_far`, at the same place and turn

@@ -7816,6 +7816,34 @@ rests), and a streamed tail, which has no pool yet. With no block the pool is ne
 word stays 0, so a scene without one runs the instructions it ran, one test of a zero word a part
 more.
 
+### A band of a mesh's own
+
+Roadmap G246 (2026-12-23, written and not yet built;
+[the derivation and the counts](../experiments/sward-band-by-leaf-width.md)). The hand-off's band is
+the session's for every patch, 21 to 29 m, whatever stands in it. **A mesh may declare its own, by
+size**: `scene_gen::PlacementMesh::handoff` (`HandoffBand`) names `pixel_m`, the size one pixel is to
+cover at the band's centre (a feature's width over the pixels it is to cover there), and `fade`, the
+band's width as a share of that distance. The load turns it into the record's band word
+(`handoff_band.h`): the centre is `pixel_m` times the projection the load cuts its distance forms for
+(`AuthoredStreaming::proj_scale`, cot(fov_y / 2) × height / 2; `k_default_form_proj_scale` where a
+host names none).
+
+- **By mesh.** `SceneData::handoff_bands` holds a word a mesh, and is empty for a scene in which none
+  declares one, which then reads the session's band everywhere as it did. One file declared under two
+  bands is two scene meshes (`MeshKey`), and a form made in a mesh's place (a ring's, a proxy) keeps
+  its source's declaration. The load's instances and the tail's (`make_instance`) take the word where
+  they take their hand-off role; an instance with no role carries none.
+- **Never past the session's.** A word that ends at or past the session's `to` is the session's to the
+  bit (`mesh_handoff_band`): the world's near cells ([world](world.md#a-hand-off-placement-is-held-by-its-band))
+  and the inner ring's size follow the session's band, so a mesh may hand over nearer and no farther.
+- **Nothing in a frame knows.** The cull, the pool pass, the keep, the resolve's vertex shade and the
+  ray path read the band in the instance's record and always did; no shader, constant or pass changed.
+- **The near and far forms of one patch declare the same band**, which is the generator's to hold: two
+  bands leave a ring with both forms or neither.
+
+It is the load's band: a window resized or a lens changed afterwards does not move it, and a mesh
+handed with a tile (a recipe built as the world streams) keeps the session's.
+
 ### The far field at rest
 
 Roadmap R152 (2026-11-13). **Past `renderer.flora.field_rest_m` (120 m) a field does not sway, takes

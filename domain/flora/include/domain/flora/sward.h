@@ -97,6 +97,10 @@ f64 sward_height_scale_m(const Sward& params) noexcept;
 // `sward_drawn_width_scale(params)` gives), 1.. the mix's entries in order; 1 past the last kind or
 // for a recipe out of range.
 f64 sward_kind_drawn_width_scale(const Sward& params, u32 kind) noexcept;
+// G246: the mean width the recipe's leaves are drawn at, metres, its widest kind's where it names a
+// mix, so that no kind's mean leaf is handed over while it covers more than the width named: what an
+// entry's `SwardPlacements::leaf_width_mm` asks for. 0 for a recipe naming no profile.
+f64 sward_drawn_leaf_width_m(const Sward& params) noexcept;
 bool sward_in_range(const Sward& params, std::string& error);
 bool solve_sward(const Sward& params, assets::MeshData& out, TreeReport* report, std::string* error,
                  Motion* motion, TreeLevels* levels = nullptr,

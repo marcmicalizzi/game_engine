@@ -19,7 +19,10 @@ param(
   # the sward's reach: the near blades' hand-off band ends at 27 m (25 + 4 / 2) and the meadow's
   # cards end with its 64 m field (flora.md, "Near and far").
   [double]$DetailNearM = 27,
-  [double]$DetailFarM = 64
+  [double]$DetailFarM = 64,
+  # G246: the entry's own hand-off band, centred where its drawn leaf covers this many pixels
+  # (docs/experiments/sward-band-by-leaf-width.md); 0 writes nothing and keeps the session's band.
+  [ValidateRange(0,8)][double]$HandoffLeafPx = 0
 )
 $ErrorActionPreference = 'Stop'
 $swardRoot = Split-Path $PSScriptRoot
@@ -87,6 +90,11 @@ try {
 } finally { $paint.Dispose() }
 $scene = Get-Content -LiteralPath (Join-Path $swardRoot 'content/test-scenes/meadow/scene.json') -Raw | ConvertFrom-Json -AsHashtable
 $scene.placements[0].params.families=$swardFamilies
+if ($HandoffLeafPx -gt 0) {
+  $scene.placements[0].params.handoff_leaf_px = $HandoffLeafPx
+  $scene.placements[0].params.leaf_width_mm =
+    [double](Get-Content -LiteralPath (Join-Path $swardOut 'd100-v0/provenance.json') -Raw | ConvertFrom-Json).drawn_leaf_width_mm
+}
 $scene.terrain.materials.detail_near_m = $DetailNearM
 $scene.terrain.materials.detail_far_m = $DetailFarM
 # G141: the sward layer's far colour, the real canopy's, from the bake the layer names.

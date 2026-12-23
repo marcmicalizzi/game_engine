@@ -70,6 +70,8 @@ engine_module(NAME renderer LAYER systems
           src/frame_step.cpp
           # R227: the bytes a frame writes for the card and copies back, by path (frame_transfer.h).
           src/frame_transfer.cpp
+          # G246: a mesh's own hand-off band by its declared size (handoff_band.h).
+          src/handoff_band.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
@@ -140,6 +142,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # A traced frame's drawn-only instances by the rasterizer (R226).
                     tests/raster_drawn_only_tests.cpp
                     tests/handoff_tests.cpp
+                    # G246: a mesh's own band by its declared size, on the CPU and through a load.
+                    tests/handoff_band_tests.cpp
                     # The pairs the keep drops whole leave the cut and change no picture (G285).
                     tests/sward_cut_tests.cpp
                     # The steps between the sward's levels, measured (G236).
