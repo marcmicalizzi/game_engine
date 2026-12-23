@@ -36,6 +36,7 @@
 #include <cstring>
 #include <cull_instances.h>
 #include <exposure_pass.h>
+#include <kept_imports.h>
 #include <memory>
 #include <motion_pass.h>
 #include <reconstruction_pass.h>
@@ -5603,8 +5604,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     rg_vertex_records = graph.import_buffer("vertex draw records", scene.vertex_records);
     rg_vertex_indices = graph.import_buffer("vertex draw indices", scene.vertex_indices);
   }
-  const gfx::RgBuffer rg_flags[2] = {graph.import_buffer("flags0", scene.flags[0]),
-                                     graph.import_buffer("flags1", scene.flags[1])};
+  const gfx::RgBuffer rg_flags[2] = {import_flags(graph, "flags0", scene.flags[0], cur_flags == 0),
+                                     import_flags(graph, "flags1", scene.flags[1], cur_flags == 1)};
   const gfx::RgBuffer rg_sw_args = graph.import_buffer("sw_args", scene.sw_args);
   // The cascades' argument blocks and the depth atlas. The atlas is cleared every frame, so its
   // old contents are discarded; what is carried in is that the previous frame's resolve sampled
@@ -5633,8 +5634,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                                                     : gfx::PipelineStage::FragmentShader,
                            gfx::MemoryAccess::ShaderSampledRead);
   }
-  const gfx::RgBuffer rg_vis = import_kept(graph, "visibility", targets.vis, motion_ != nullptr);
-  const gfx::RgBuffer rg_hiz = hiz_on ? graph.import_buffer("hiz", targets.hiz) : gfx::RgBuffer{};
+  const gfx::RgBuffer rg_vis = import_kept(graph, "visibility", targets.vis);  // R421, R424
+  const gfx::RgBuffer rg_hiz = hiz_on ? import_hiz(graph, targets.hiz, occlusion) : gfx::RgBuffer{};
   const gfx::RgBuffer rg_stats = graph.import_buffer("stats", stat_blocks_[slot]);
   // A streamed world's table set, on the frame that brings it up to date: the changed instance
   // slots copied out of this slot's staging, then their pairs expanded from them. Every pass that
@@ -5696,11 +5697,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const bool motion_pool = motion_on && resolved_.deform_pass && motion_->has_pool();
   gfx::RgBuffer rg_motion{};
   gfx::RgBuffer rg_prev_pool{};
-  if (motion_on) rg_motion = import_kept(graph, "motion", motion_->output(), true);  // R421
+  if (motion_on) rg_motion = import_kept(graph, "motion", motion_->output());  // R421
   // The points' depths a frame ago, beside the vectors, where the accumulation asked (R194).
   gfx::RgBuffer rg_motion_depth{};
   if (motion_on && motion_->depth().buffer.valid())
-    rg_motion_depth = import_kept(graph, "motion depth", motion_->depth(), true);
+    rg_motion_depth = import_kept(graph, "motion depth", motion_->depth());
   if (motion_pool) rg_prev_pool = graph.import_buffer("deform pool before", motion_->prev_pool());
   // The terrain levels' fields: every field buffer this frame's table names, which the pool pass
   // reads, and the ones the host handed over, which this frame copies in from their staging. A

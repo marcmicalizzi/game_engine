@@ -766,7 +766,7 @@ Roadmap R152 (2026-11-12). **The frame's cluster structures are stored in chunks
 
 ### The frames in flight share the chain
 
-Roadmap R189 (batch 69, from the pass audit). **Every buffer of the chain — the records, the record-to-entry table, the counts, the cluster set's chunks and arrays, the bottom-level set, the top-level records and structure, the cache's tables and the one build scratch — is one set for every frame in flight, so each is imported into the frame's graph naming its last use: every stage the chain is used at (the builds, compute, the fragment stage) and every access** (`import_chain` in `SceneRenderer::record_frame`). Until then they were imported naming none, and the graph emits no barrier before a first write behind an import with no history, so frame N+1's first write of a buffer was ordered after frame N's last read of it only by whichever barriers happened to chain between them; the queue orders nothing between two submissions (`FrameContext::end_frame` waits on nothing from the frame before, and frames two slots apart overlap on the device). Most of the chain rode those barriers — a build's last read in frame N is followed by a build-to-compute barrier, which chains through frame N+1's compute-to-compute ones — but **a buffer last read at the fragment stage did not**: the resolve's shadow rays traverse the top-level structure, the bottom-level set and the cluster chunks and read the record-to-entry table, and in a traced frame no barrier between frame N's resolve and frame N+1's builds names the fragment stage in its source. That is a write-after-read hazard across frames, the class R171's fault was one level up, which no case has shown (a capture waits for its frame) and which a flight could show as shadows from a half-built structure or a lost device. The import naming the last use costs a barrier at each buffer's first use a frame (the counts are in [the audit](../experiments/pass-declarations-audit.md#r186-1-what-was-mended)) and makes frame N+1's chain wait for frame N's resolve, which it had to. **The scratch** (`GpuScene::rt_scratch`) is declared by all four builds ("clas cache", each "clas" chunk, "blas", "tlas"): every one starts its scratch at the same address, and between two chunks the only barrier had been the arrays' write-to-write one, whose destination named no read (R186 D1, gfx.md's rule for a declared build write). The other per-frame buffers a frame leaves for the next (the visibility buffer of a renderer without sampling over time's inputs, the visible list, the deform pool, the occlusion flags, the Hi-Z) are the audit's class (c), still imported naming nothing; the graph carrying an import's last state across frames is their row.
+Roadmap R189 (batch 69, from the pass audit). **Every buffer of the chain — the records, the record-to-entry table, the counts, the cluster set's chunks and arrays, the bottom-level set, the top-level records and structure, the cache's tables and the one build scratch — is one set for every frame in flight, so each is imported into the frame's graph naming its last use: every stage the chain is used at (the builds, compute, the fragment stage) and every access** (`import_chain` in `SceneRenderer::record_frame`). Until then they were imported naming none, and the graph emits no barrier before a first write behind an import with no history, so frame N+1's first write of a buffer was ordered after frame N's last read of it only by whichever barriers happened to chain between them; the queue orders nothing between two submissions (`FrameContext::end_frame` waits on nothing from the frame before, and frames two slots apart overlap on the device). Most of the chain rode those barriers — a build's last read in frame N is followed by a build-to-compute barrier, which chains through frame N+1's compute-to-compute ones — but **a buffer last read at the fragment stage did not**: the resolve's shadow rays traverse the top-level structure, the bottom-level set and the cluster chunks and read the record-to-entry table, and in a traced frame no barrier between frame N's resolve and frame N+1's builds names the fragment stage in its source. That is a write-after-read hazard across frames, the class R171's fault was one level up, which no case has shown (a capture waits for its frame) and which a flight could show as shadows from a half-built structure or a lost device. The import naming the last use costs a barrier at each buffer's first use a frame (the counts are in [the audit](../experiments/pass-declarations-audit.md#r186-1-what-was-mended)) and makes frame N+1's chain wait for frame N's resolve, which it had to. **The scratch** (`GpuScene::rt_scratch`) is declared by all four builds ("clas cache", each "clas" chunk, "blas", "tlas"): every one starts its scratch at the same address, and between two chunks the only barrier had been the arrays' write-to-write one, whose destination named no read (R186 D1, gfx.md's rule for a declared build write). Of the other per-frame buffers a frame leaves for the next (the audit's class (c)), the visibility buffer, the occlusion flags and the Hi-Z name their last use too (R424, below); the visible list and the deform pool are still imported naming nothing.
 
 **The buffers a frame hands the next as last frame's** (R421, 2026-12-21; decided by reading, no
 fault was shown). With sampling over time's inputs on, a frame draws into the visibility buffer
@@ -786,8 +786,8 @@ table, compute to compute, wherever the cull is on. **In a rasterized frame with
 (the cascades, or no shadows) "reset" is the frame's first pass and none of its fills has a
 history, so its fill of the visibility buffer stood behind nothing. So the three are imported
 naming their last use, the compute and fragment stages as a read (`import_kept` in
-`src/motion_pass.h`, called where `record_frame` imports "visibility", "motion" and "motion
-depth"), in a renderer with the inputs and in no other, whose imports are what they were. The cost
+`src/kept_imports.h`, called where `record_frame` imports "visibility", "motion" and "motion
+depth"); a renderer without the inputs imports its one visibility buffer so since R424. The cost
 in barriers is one in the "reset" pass of a rasterized frame without the chain, one entry more in
 the barrier "trace" already had and two more in "motion"'s (the vectors and the points' depths);
 a traced frame's "reset" already waited for more. **What that barrier makes wait is more than
@@ -805,14 +805,18 @@ p95, each pass's median and the wall time a frame. If the frame's median or the 
 by more than 0.05 ms and by more than twice the spread between rounds of one binary, the source
 narrows to the compute stage below three frames in flight: `RenderGraph::import_buffer` takes
 the stages as an argument, so that is `import_kept` handed the count and nothing in the graph.
-Narrower than a stage it cannot be: the barrier is global, and names no pass.
+**That way out is the inputs' buffers' alone.** Without the inputs there is one visibility buffer,
+the frame before's resolve read it at the fragment stage at any number of frames in flight, and
+its import (R424, below) keeps both stages. Narrower than a stage it cannot be: the barrier is
+global, and names no pass.
 `motion: the first write of a buffer the frame before read waits for that read` holds the masks
 with no device. **The reads of last frame's** ("visibility before", "motion before") need no
 history: the frame that wrote each read it itself at the compute stage ("motion" reads the
 visibility buffer, "accumulate" the motion buffer), and the barrier before that read has every
 later compute read in its second scope.
 
-**The same question for four more imports that name nothing**, from the same reading:
+**The same question for four more imports that named nothing**, from the same reading (the flags
+and the Hi-Z are mended since, R424, after the list):
 
 - **The accumulation's light samples and moments** (`AccumulationPass`'s `light_[2]` and
   `moments_`; "accumulate light", "accumulate light before", "accumulate moments"): read and
@@ -835,11 +839,34 @@ later compute read in its second scope.
   [the pass audit](../experiments/pass-declarations-audit.md#class-c-what-the-previous-frame-wrote)
   found for its plain configuration.
 
-The flags and the Hi-Z are on the default path, where a named import is a barrier in every frame
-and a cost the frame budgets have to see first; they are not changed here and stay class (c)'s,
-as the visibility buffer of a renderer without the inputs does, which the same "reset" fills
-behind the frame before's resolve. With the inputs on all three now stand behind the kept
-buffers' barrier in "reset", which is the accident described above again and not their mechanism.
+**These name their last use too** (R424), as the visibility buffer of a renderer without the
+inputs does, which the same "reset" fills behind the frame before's resolve:
+
+- **The visibility buffer** through `import_kept`, now in every renderer: the resolve reads it at
+  the fragment stage, and the compute stage is named as well because the texture feedback and a
+  host's frame passes (the fog) read it after the resolve.
+- **The flags** through `import_flags`, each of the pair for what it was. The one this frame fills
+  was last read, by the frame before's cull. The one this frame's cull reads was last written, by
+  that same cull, and is named as a write: the graph gives a read no barrier behind an import that
+  names only a read, and what made that write visible until now was, again, another buffer's barrier.
+- **The Hi-Z** through `import_hiz`, the last build's write at the compute stage, and under
+  two-pass occlusion the fragment stage beside it, where the resolve reads the coverage mask in the
+  same buffer that this frame's build writes over. Under the term's Hi-Z no resolve reads it and
+  the compute stage stands alone, so a traced frame's cull waits for no fragment work on its account.
+
+`renderer: a rasterized frame's first fills and first cull wait for the frame before` holds the
+five barriers with no device. **What it costs is not measured.** In a rasterized frame without the
+chain "reset" gains a barrier whose source is all the compute and fragment work before it, so a
+frame's first fills wait for the frame before's resolve, where the two could overlap on the card;
+the cull stood behind those fills already, so the Hi-Z's and the flags' own add entries to its
+barriers and no wait beyond that one. The Hi-Z's is on the first cull pass that reads the pyramid:
+under two-pass occlusion "cull instances" ("cull nodes" with `renderer.cull.nodes`), and "cull"
+itself without the instance passes or under the term's Hi-Z; the flags' is on "cull", which alone
+reads them. A frame with the traced chain already waited for every stage
+in "reset". The figure is a quiet, interleaved pair on the default path (rasterized, the cascades,
+the inputs off, native resolution, two frames in flight) between this and the three imports naming
+nothing, held to R421's bound, 0.05 ms and twice the rounds' spread, and beside it the frame
+budgets. It is wanted before this is called done.
 
 ### A step is made on the worker
 

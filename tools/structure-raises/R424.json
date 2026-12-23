@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R424",
+  "reason": "R424: the page says what the visibility buffer, the occlusion flags and the Hi-Z name as their last use, why, and what the barrier's cost is owed",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2161
+  }
+}
