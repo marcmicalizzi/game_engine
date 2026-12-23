@@ -27,7 +27,7 @@ void write_hex64(u64 v, char* out) noexcept {
 // Per-thread xoshiro256** seeded from std::random_device, the clock, and the thread's
 // address so threads never share a sequence.
 struct Rng {
-  u64 s[4];
+  u64 s[4] = {};
 
   Rng() noexcept {
     std::random_device rd;

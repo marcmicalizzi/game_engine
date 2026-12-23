@@ -140,7 +140,7 @@ class GameClock {
 
  private:
   i64 step_ns_;
-  i64 us_per_tick_;
+  i64 us_per_tick_ = 0;
   GameTime now_;
 };
 

@@ -9,6 +9,11 @@ option(ENGINE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 option(ENGINE_ASAN "Enable AddressSanitizer" OFF)
 option(ENGINE_UBSAN "Enable UndefinedBehaviorSanitizer (Clang/GCC only)" OFF)
 option(ENGINE_TSAN "Enable ThreadSanitizer (Clang/GCC only; not with ENGINE_ASAN)" OFF)
+# clang-tidy run by the build (roadmap T16; cmake/EngineClangTidy.cmake, docs/ci/clang-tidy.md): the
+# targets engine_module() and engine_app() make compile through the compiler's own clang-tidy, and
+# a finding is an error in the modules cmake/clang-tidy-adopted.txt names. Off in every preset: on,
+# a build takes several times as long, and most of the tree is not on the list yet.
+option(ENGINE_CLANG_TIDY "Compile engine modules and apps through clang-tidy (Clang presets only)" OFF)
 
 # Per-tag memory attribution (pointer -> tag table). On for development configurations,
 # off for shipping builds where only totals are kept.

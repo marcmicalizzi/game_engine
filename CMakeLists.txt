@@ -25,6 +25,8 @@ include(EngineFpContraction)
 # /Ob2 and the link for the engine's own targets in MSVC's RelWithDebInfo (T193).
 include(EngineReleaseCodegen)
 include(EngineWarnings)
+# clang-tidy for the targets engine_module() and engine_app() make, behind ENGINE_CLANG_TIDY (T16).
+include(EngineClangTidy)
 include(EngineModule)
 # The commit every app was built from (`--version`), refreshed on every build: engine_app links it.
 include(EngineBuildStamp)

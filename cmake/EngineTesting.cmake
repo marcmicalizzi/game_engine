@@ -366,6 +366,27 @@ cmake_language(DEFER CALL _engine_finalize_tests)
 # the rest of a target's sources compile the same in every checkout (roadmap T395).
 include(EngineTestPaths)
 
+# clang-tidy in the build (roadmap T16; cmake/EngineClangTidy.cmake, docs/ci/clang-tidy.md). The
+# adoption list's rules run over lists written in the check, in every configuration. What the
+# switch does to a target is shown by building a small project of the check's own, which needs
+# Clang and its clang-tidy: where either is missing the test is not registered, and never passes
+# unrun. Whether this build has the switch on makes no difference to either.
+add_test(NAME build.clang_tidy.self_test
+  COMMAND "${CMAKE_COMMAND}" -DSELF_TEST=ON -P "${CMAKE_SOURCE_DIR}/cmake/CheckClangTidy.cmake")
+set_tests_properties(build.clang_tidy.self_test PROPERTIES LABELS "build")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
+  string(REGEX MATCH "^[0-9]+" _engine_tidy_major "${CMAKE_CXX_COMPILER_VERSION}")
+  find_program(ENGINE_CLANG_TIDY_EXE NAMES "clang-tidy-${_engine_tidy_major}" clang-tidy
+    DOC "clang-tidy, for ENGINE_CLANG_TIDY")
+  if(ENGINE_CLANG_TIDY_EXE)
+    add_test(NAME build.clang_tidy.adopted
+      COMMAND "${CMAKE_COMMAND}" "-DWORK=${CMAKE_BINARY_DIR}/Testing/Temporary"
+              "-DCXX=${CMAKE_CXX_COMPILER}" "-DGENERATOR=${CMAKE_GENERATOR}"
+              -P "${CMAKE_SOURCE_DIR}/cmake/CheckClangTidy.cmake")
+    set_tests_properties(build.clang_tidy.adopted PROPERTIES LABELS "build")
+  endif()
+endif()
+
 # The finalize's promise, read back from the CTestTestfile.cmake files the configure wrote (roadmap
 # T324) and never through a second ctest (T403; cmake/ReadCTestFiles.cmake says why): a test
 # registered after the finalize ran (a deferred call of the top directory's), or one whose TIMEOUT
@@ -647,6 +668,13 @@ if(ENGINE_PWSH)
             -File "${CMAKE_SOURCE_DIR}/tools/test-costs.Tests.ps1" -Cmake "${CMAKE_COMMAND}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.test_costs PROPERTIES LABELS "tools")
+  # The count of a tidy build's log (tools/tidy-survey.ps1, roadmap T16; docs/ci/clang-tidy.md):
+  # a log written in the test, a header's finding counted once, the tables and the CSV read back.
+  add_test(NAME tools.tidy_survey
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/tidy-survey.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.tidy_survey PROPERTIES LABELS "tools")
 else()
   message(WARNING "pwsh not found; lint.banned_patterns, tools.lint, tools.new_capability, tools.generate, tools.e10_harness, tools.blender_run, docs_check, tools.docs_check, tools.machine_lock, tools.affected, tools.frame_budget, and tools.linux_build tests not registered")
   message(WARNING "pwsh not found; lint.banned_patterns, lint.licenses, tools.lint, tools.new_capability, tools.generate, tools.e10_harness, tools.blender_run, docs_check, tools.docs_check, tools.machine_lock, tools.affected, tools.license_check and tools.frame_budget tests not registered")

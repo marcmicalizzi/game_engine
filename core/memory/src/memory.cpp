@@ -4,6 +4,7 @@
 #include <core/memory/memory.h>
 
 #include <atomic>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -216,9 +217,9 @@ void capture_allocation(usize bytes) noexcept {
   for (u32 i = 0; i < t_site_capacity; ++i) {
     AllocationSite& site = t_sites[i];
     if (site.count == 0) {
-      std::memcpy(site.stack, stack, sizeof(stack));
+      std::memcpy(&site.stack, &stack, sizeof(stack));
       site.depth = depth;
-    } else if (site.depth != depth || std::memcmp(site.stack, stack, sizeof(stack)) != 0) {
+    } else if (site.depth != depth || std::memcmp(&site.stack, &stack, sizeof(stack)) != 0) {
       continue;
     }
     ++site.count;
@@ -274,8 +275,8 @@ AtomicStats g_tag_stats[k_max_tags];
 // wherever it happens. Sharded open addressing with linear probing and backward-shift
 // deletion. Its own storage comes straight from the backend and is never tracked.
 struct TrackEntry {
-  void* ptr;
-  usize bytes;
+  void* ptr = nullptr;
+  usize bytes = 0;
   TagId tag;
 };
 
@@ -508,8 +509,9 @@ u64 large_allocations_dropped() noexcept { return g_large_dropped.load(std::memo
 // --- tags -----------------------------------------------------------------------------------
 
 TagId register_tag(const char* name) {
-  ENGINE_VERIFY(name != nullptr && name[0] != '\0', "register_tag: name must be non-empty");
-  std::lock_guard<std::mutex> lock(g_tag_mutex);
+  ENGINE_VERIFY(name != nullptr, "register_tag: name must be non-empty");
+  ENGINE_VERIFY(name[0] != '\0', "register_tag: name must be non-empty");
+  const std::lock_guard<std::mutex> lock(g_tag_mutex);
   ensure_untagged_registered();
   const u16 count = g_tag_count.load(std::memory_order_relaxed);
   for (u16 i = 0; i < count; ++i) {
@@ -610,8 +612,7 @@ u64 end_allocation_capture() noexcept {
 // --- allocation -----------------------------------------------------------------------------
 
 void* try_allocate(usize bytes, usize align) noexcept {
-  ENGINE_ASSERT(align != 0 && (align & (align - 1)) == 0,
-                "allocate: alignment must be a power of two");
+  ENGINE_ASSERT(std::has_single_bit(align), "allocate: alignment must be a power of two");
   if (bytes == 0) bytes = 1;
   void* p = backend_allocate(bytes, align);
   if (p == nullptr) return nullptr;

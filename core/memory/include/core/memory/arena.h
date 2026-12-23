@@ -20,7 +20,7 @@ namespace engine::mem {
 
 class Arena {
  public:
-  static constexpr usize k_default_chunk_bytes = 64 * 1024;
+  static constexpr usize k_default_chunk_bytes = usize{64} * 1024;
 
   explicit Arena(usize chunk_bytes = k_default_chunk_bytes) noexcept;
   ~Arena();
@@ -30,7 +30,8 @@ class Arena {
 
   // `align` must be a power of two. Requests larger than the chunk size get a dedicated chunk.
   [[nodiscard]] void* allocate(usize bytes, usize align);
-  void deallocate(void*, usize, usize) noexcept {}  // arenas free in bulk
+  // Arenas free in bulk.
+  void deallocate(void* /*ptr*/, usize /*bytes*/, usize /*align*/) noexcept {}
 
   template <class T, class... Args>
     requires std::is_trivially_destructible_v<T>
@@ -85,8 +86,8 @@ class Arena {
 // Policy that routes a container's allocations into an arena. One pointer per container.
 struct ArenaAlloc {
   Arena* arena = nullptr;
-  void* allocate(usize bytes, usize align) { return arena->allocate(bytes, align); }
-  void deallocate(void*, usize, usize) noexcept {}
+  void* allocate(usize bytes, usize align) const { return arena->allocate(bytes, align); }
+  void deallocate(void* /*ptr*/, usize /*bytes*/, usize /*align*/) noexcept {}
   constexpr bool operator==(const ArenaAlloc&) const noexcept = default;
 };
 

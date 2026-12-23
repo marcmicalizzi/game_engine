@@ -1,6 +1,7 @@
 #include <core/base/assert.h>
 #include <core/memory/arena.h>
 
+#include <bit>
 #include <cstddef>
 
 namespace engine::mem {
@@ -47,7 +48,7 @@ Arena& Arena::operator=(Arena&& other) noexcept {
 }
 
 std::byte* Arena::data_of(Chunk* c) noexcept {
-  return static_cast<std::byte*>(static_cast<void*>(c)) + k_header_bytes;
+  return reinterpret_cast<std::byte*>(c) + k_header_bytes;
 }
 
 Arena::Chunk* Arena::new_chunk(usize capacity) {
@@ -61,8 +62,7 @@ Arena::Chunk* Arena::new_chunk(usize capacity) {
 }
 
 void* Arena::allocate(usize bytes, usize align) {
-  ENGINE_ASSERT(align != 0 && (align & (align - 1)) == 0,
-                "Arena::allocate: alignment must be a power of two");
+  ENGINE_ASSERT(std::has_single_bit(align), "Arena::allocate: alignment must be a power of two");
   if (bytes == 0) bytes = 1;
   if (current_ != nullptr) {
     const usize start = align_up(current_->used, align);

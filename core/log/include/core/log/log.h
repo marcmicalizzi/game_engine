@@ -79,8 +79,8 @@ struct Field {
   };
 
   std::string_view key;
-  Value value;
-  Kind kind;
+  Value value{};
+  Kind kind = Kind::Bool;
 
   std::string_view string() const noexcept { return {value.s.data, value.s.size}; }
 };
@@ -295,7 +295,7 @@ class RingSink final : public Sink {
   // Entry views are valid only inside the callback. Returns the number visited.
   template <class F>
   usize for_each(u64 since, F&& fn) const {
-    std::lock_guard lock(mutex_);
+    const std::lock_guard lock(mutex_);
     usize visited = 0;
     for (u32 i = 0; i < count_; ++i) {
       const Stored& s = slots_[(head_ + i) % slots_.size()];

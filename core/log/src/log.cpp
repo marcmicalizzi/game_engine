@@ -179,11 +179,9 @@ void append_json_string(std::string& out, std::string_view s) {
 
 bool needs_quotes(std::string_view s) noexcept {
   if (s.empty()) return true;
-  for (const char c : s) {
-    const auto uc = static_cast<unsigned char>(c);
-    if (uc <= 0x20 || c == '"' || c == '=' || c == '\\') return true;
-  }
-  return false;
+  return std::ranges::any_of(s, [](const char c) {
+    return static_cast<unsigned char>(c) <= 0x20 || c == '"' || c == '=' || c == '\\';
+  });
 }
 
 void append_value_text(std::string& out, const Field& f) {
@@ -254,7 +252,7 @@ void write_default_stderr(const Record& record) {
 }
 
 void assert_hook(const char* expression, const char* message, const char* file, int line) noexcept {
-  static Category category{"engine.assert"};
+  static const Category category{"engine.assert"};
   const Field fields[] = {field("expression", expression != nullptr ? expression : "")};
   emit(category, Level::Fatal, file, static_cast<u32>(line),
        message != nullptr && message[0] != '\0' ? message : "assertion failed", fields);
@@ -312,14 +310,14 @@ void set_global_min_level(Level level) noexcept {
 // ---- categories ----------------------------------------------------------------------------
 
 Category::Category(const char* name) noexcept : name_(name) {
-  std::lock_guard lock(g_registry.lock);
+  const std::lock_guard lock(g_registry.lock);
   next_ = g_registry.head;
   g_registry.head = this;
   apply_spec_to(*this);
 }
 
 Category::~Category() {
-  std::lock_guard lock(g_registry.lock);
+  const std::lock_guard lock(g_registry.lock);
   Category** link = &g_registry.head;
   while (*link != nullptr && *link != this)
     link = &(*link)->next_;
@@ -327,12 +325,12 @@ Category::~Category() {
 }
 
 Category* first_category() noexcept {
-  std::lock_guard lock(g_registry.lock);
+  const std::lock_guard lock(g_registry.lock);
   return g_registry.head;
 }
 
 Category* find_category(std::string_view name) noexcept {
-  std::lock_guard lock(g_registry.lock);
+  const std::lock_guard lock(g_registry.lock);
   for (Category* c = g_registry.head; c != nullptr; c = c->next()) {
     if (name == c->name()) return c;
   }
@@ -340,7 +338,7 @@ Category* find_category(std::string_view name) noexcept {
 }
 
 bool apply_level_spec(std::string_view spec, std::string* error) {
-  std::lock_guard lock(g_registry.lock);
+  const std::lock_guard lock(g_registry.lock);
   std::string_view rest = spec;
   while (!rest.empty()) {
     const usize comma = rest.find(',');
@@ -378,7 +376,7 @@ bool apply_level_spec(std::string_view spec, std::string* error) {
 }
 
 void reset_levels() noexcept {
-  std::lock_guard lock(g_registry.lock);
+  const std::lock_guard lock(g_registry.lock);
   g_registry.spec_size = 0;
   g_global_min_level.store(k_default_global_level, std::memory_order_relaxed);
   for (Category* c = g_registry.head; c != nullptr; c = c->next())
@@ -425,9 +423,9 @@ void format_json_line(const Record& record, std::string& out) {
   append_int(out, record.monotonic_ns);
   out.append(",\"wall\":");
   append_int(out, record.wall_unix_us);
-  out.append(",\"level\":\"");
+  out.append(R"(,"level":")");
   out.append(level_name(record.level));
-  out.append("\",\"cat\":");
+  out.append(R"(","cat":)");
   append_json_string(out, record.category != nullptr ? record.category->name() : "");
   out.append(",\"thread\":");
   append_uint(out, record.thread_index);
@@ -459,7 +457,7 @@ void format_json_line(const Record& record, std::string& out) {
 void add_sink(Sink* sink) {
   ENGINE_VERIFY(sink != nullptr, "log::add_sink: null sink");
   SinkTable& t = sinks();
-  std::unique_lock lock(t.mutex);
+  const std::unique_lock lock(t.mutex);
   for (usize i = 0; i < t.count; ++i) {
     if (t.sinks[i] == sink) return;
   }
@@ -469,7 +467,7 @@ void add_sink(Sink* sink) {
 
 void remove_sink(Sink* sink) {
   SinkTable& t = sinks();
-  std::unique_lock lock(t.mutex);
+  const std::unique_lock lock(t.mutex);
   for (usize i = 0; i < t.count; ++i) {
     if (t.sinks[i] == sink) {
       for (usize j = i + 1; j < t.count; ++j)
@@ -482,13 +480,13 @@ void remove_sink(Sink* sink) {
 
 usize sink_count() noexcept {
   SinkTable& t = sinks();
-  std::shared_lock lock(t.mutex);
+  const std::shared_lock lock(t.mutex);
   return t.count;
 }
 
 void flush() {
   SinkTable& t = sinks();
-  std::shared_lock lock(t.mutex);
+  const std::shared_lock lock(t.mutex);
   for (usize i = 0; i < t.count; ++i)
     t.sinks[i]->flush();
   if (t.count == 0) std::fflush(stderr);
@@ -508,7 +506,7 @@ void emit(const Category& category, Level level, const char* file, u32 line,
   record.level = level;
 
   SinkTable& t = sinks();
-  std::shared_lock lock(t.mutex);
+  const std::shared_lock lock(t.mutex);
   if (t.count == 0) {
     write_default_stderr(record);
     return;
@@ -570,7 +568,7 @@ RingSink::RingSink(u32 capacity) : slots_(capacity) {
 }
 
 void RingSink::write(const Record& record) {
-  std::lock_guard lock(mutex_);
+  const std::lock_guard lock(mutex_);
   Stored* slot;
   if (count_ < slots_.size()) {
     slot = &slots_[(head_ + count_) % slots_.size()];
@@ -616,22 +614,22 @@ void RingSink::write(const Record& record) {
 }
 
 usize RingSink::size() const noexcept {
-  std::lock_guard lock(mutex_);
+  const std::lock_guard lock(mutex_);
   return count_;
 }
 
 u64 RingSink::next_sequence() const noexcept {
-  std::lock_guard lock(mutex_);
+  const std::lock_guard lock(mutex_);
   return next_sequence_;
 }
 
 u64 RingSink::first_sequence() const noexcept {
-  std::lock_guard lock(mutex_);
+  const std::lock_guard lock(mutex_);
   return count_ == 0 ? next_sequence_ : slots_[head_].sequence;
 }
 
 void RingSink::clear() noexcept {
-  std::lock_guard lock(mutex_);
+  const std::lock_guard lock(mutex_);
   head_ = 0;
   count_ = 0;
 }

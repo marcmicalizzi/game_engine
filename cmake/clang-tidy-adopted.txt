@@ -1,0 +1,20 @@
+# The modules in which a clang-tidy finding is an error (roadmap T16; docs/ci/clang-tidy.md, "The
+# adoption list"; cmake/EngineClangTidy.cmake reads it at every configure).
+#
+# With ENGINE_CLANG_TIDY=ON every target engine_module() and engine_app() make is compiled through
+# clang-tidy. In a module named here a finding of any check the root's .clang-tidy turns on stops
+# the build, in the module's own sources and in the headers of every module named here; in any
+# other module it is a line in the log.
+#
+# The rules, which the configure holds (build.clang_tidy.self_test shows each refusal):
+# - One module a line, by the name its engine_module() or engine_app() declares, and nothing else
+#   on the line. A comment has `#` in its first column.
+# - Sorted, each name once, so two changes that each adopt a module meet in different lines.
+# - A name no CMakeLists.txt declares is refused: a module that is renamed or removed leaves the
+#   list in the same change.
+# - A module joins when a build with the switch on is clean for it, made so by mending the code. A
+#   line is never removed to let a finding in.
+ids
+log
+memory
+time
