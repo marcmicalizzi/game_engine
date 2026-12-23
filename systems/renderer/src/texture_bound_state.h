@@ -69,10 +69,8 @@ struct TextureBoundState {
     // W167: a move's read in flight (its image re-placed at the same top, out of a draining chunk).
     bool moving = false;
     // W170: the top a tile waiting to be drawn needs (~0u: none waits), which the reader is asked
-    // for beside `wanted_top`; and an instance that was placed needing more than is resident, whose
-    // levels the next frame brings in before it draws.
+    // for beside `wanted_top`.
     u32 awaited_top = ~0u;
-    bool arrived = false;
   };
   using User = TextureUser;  // a mesh's managed texture (texture_bound_arrivals.h)
   struct MaterialCopy {
@@ -116,15 +114,45 @@ struct TextureBoundState {
   HashMap<u64, u32> by_key;         // a key the bound holds -> its texture
   Vector<Vector<User>> mesh_users;  // per mesh of the load
   Vector<Vec4> mesh_sphere;         // per mesh of the load: mesh-space centre, radius
-  TextureArrivals arrivals;         // W170: the same of the meshes tiles brought, reserved here
+  TextureArrivals tile_meshes;      // W170: the same of the meshes tiles brought, reserved here
   // What `mesh` samples of the held textures, the load's or a tile's, and its sphere.
   std::span<const User> users_of(u32 mesh) const noexcept {
     if (mesh < mesh_users.size()) return {mesh_users[mesh].data(), mesh_users[mesh].size()};
-    return arrivals.users(mesh);
+    return tile_meshes.users(mesh);
   }
   Vec4 sphere_of(u32 mesh) const noexcept {
-    return mesh < mesh_sphere.size() ? mesh_sphere[mesh] : arrivals.sphere(mesh);
+    return mesh < mesh_sphere.size() ? mesh_sphere[mesh] : tile_meshes.sphere(mesh);
   }
+
+  // ---- the frame's thread's half that needs no device (W170) ----
+  //
+  // Members, so that a case drives them as a frame does with no scene and no device
+  // (texture_arrival_tests.cpp). None allocates, makes a buffer or reads a file: what is wanted
+  // finer than it is resident is asked of the reader, which is another thread.
+
+  // Every texture's `wanted_top` and `now_top`, from `eval` with `eval_lead` over every instance,
+  // the load's and the tail's.
+  void evaluate(std::span<const gfx::InstanceDesc> instances, f64 margin) noexcept;
+  // An instance of a tile's mesh placed since the last evaluation, measured against it as if it
+  // had stood there: its textures' tops are lowered to what it needs, and it is counted in
+  // `arrived` where a level it can read now is not resident. It is drawn from the levels that are.
+  void place(const gfx::InstanceDesc& instance, f64 margin) noexcept;
+  // Whether every level the instance could need, placed so, is resident; one that is not is asked
+  // for with the next frame's promotions (`awaited_top`).
+  bool ready_for(const gfx::InstanceDesc& instance, f64 margin) noexcept;
+  // Whether a texture is wanted finer at the observer's own place than it is resident, each counted
+  // `late` once until it is not; never at a settle, which brings them in.
+  bool count_late(bool settle) noexcept;
+  // Asks the reader for each texture that wants more than it has or has asked for; whether it asked
+  // any. `scene_texture_bytes` is what the scene's textures take, against the ceiling.
+  bool ask_promotions(u64 scene_texture_bytes);
+
+  // The mesh room's records of materials, each of which may come to name a held texture and be
+  // rewritten by its swaps (W167, W170): every list and ring sized by them is sized with the bound
+  // on as under a ceiling, and `room_records` is the one place that says how many.
+  u32 room_records = 0;
+  void take_room(u32 slots, u32 records) noexcept { room_records = slots != 0 ? records : 0u; }
+
   Vector<MaterialCopy> materials;
   // W167: the copies of records an admitted tile mesh wrote, by the material index, and the copies
   // its retirement freed for the next.
@@ -147,7 +175,7 @@ struct TextureBoundState {
   f64 eval_f = 0.0;     // its pixels a radian, and the corner's cos^2
   f64 eval_c2 = 0.0;
   f64 eval_lead = 0.0;
-  bool arrived = false;  // W170: a texture has `Texture::arrived` set
+  u32 arrived = 0;      // W170: instances `place` found coarse since the last frame
   u64 frames = 0;
   u64 eval_frame = 0;
   Vector<f64> mesh_q;      // per mesh, the room's too: log2 of the least footprint over scale, at

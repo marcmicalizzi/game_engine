@@ -1,13 +1,18 @@
 // What the texture bound knows of a tile's mesh, with no device (roadmap W170; docs/subsystems/
-// texture.md, "Stage 1: the bound, built", item 5; src/texture_bound_arrivals.h).
+// texture.md, "Stage 1: the bound, built", item 5; src/texture_bound_arrivals.h and the members of
+// src/texture_bound_state.h that need no device).
 //
 // What the cases hold: the level an instance needs is the worked numbers' from its distance, its
 // scale and its mesh's density, the same however far from the world's origin it stands, and level 0
 // wherever nothing bounds it; the table of a room's meshes, reserved once, takes every mesh of the
-// room in and out without an allocation and keeps nothing of the mesh a slot held before; and a
-// tile's mesh built with the bound on carries its images' densities and the sphere round it, and
-// built with it off carries neither. The pictures are mesh_texture_tests.cpp's.
-#include "../src/texture_bound_arrivals.h"
+// room in and out without an allocation and keeps nothing of the mesh a slot held before; the bound
+// asks the same of a mesh a tile brought, evaluated or placed since, as of one of the load's; a
+// tile that comes and goes leaves the bound as it found it; an arrival, asked about or not, only
+// asks the reader, and allocates nothing on the frame's thread; the room's records are counted with
+// the bound on as under a ceiling; and a tile's mesh built with the bound on carries its images'
+// densities and the sphere round it, and built with it off carries neither. The pictures are
+// mesh_texture_tests.cpp's.
+#include "../src/texture_bound_state.h"
 
 #include <core/containers/vector.h>
 #include <core/memory/memory.h>
@@ -18,8 +23,10 @@
 #include <test_temp_dir.h>
 
 #include <cmath>
+#include <span>
 #include <string>
 #include <tile_mesh_fixture.h>
+#include <utility>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -54,6 +61,43 @@ u32 level_of(const gfx::InstanceDesc& instance, const TextureView& view, f64 lea
   REQUIRE(reach.drawn);
   return texture_level(log2_texels_per_m, texture_log2_side(1024, 2048),
                        texture_footprint(reach, view, lead), k_margin);
+}
+
+// `count` textures of 1,024 texels a side held from level `floor_top`, as a load leaves them, after
+// a first frame seen from the world's origin with a lead of 2 m. The reader's thread is not
+// started, so what is asked of it stays in the queue; the files named are not there, so a read on
+// this thread would fail.
+void hold_textures(TextureBoundState& s, u32 count, u32 floor_top) {
+  for (u32 t = 0; t < count; ++t) {
+    TextureBoundState::Texture texture;
+    texture.key = t + 1;
+    texture.path = "no such file.tex";
+    texture.width = texture.height = 1024;
+    texture.levels = 11;
+    texture.floor_top = floor_top;
+    texture.resident_top = texture.wanted_top = texture.now_top = floor_top;
+    texture.pair = t;
+    texture.placed = true;
+    s.textures.push_back(std::move(texture));
+  }
+  s.reads.bound = texture_read_slots(count);
+  s.queue.reserve(s.reads.bound);
+  s.bound = true;
+  s.settled = true;
+  s.eval = looking_from(WorldPos{0.0, 0.0, 0.0});
+  s.eval_lead = 2.0;
+}
+
+// A mesh room from mesh 0 on, the scene having no other mesh.
+void make_room(TextureBoundState& s, u32 slots) {
+  s.tile_meshes.create(0, slots, slots);
+  s.mesh_q.assign(slots, k_texture_never);
+  s.mesh_q_now.assign(slots, k_texture_never);
+}
+
+gfx::InstanceDesc of_mesh(u32 mesh, gfx::InstanceDesc instance) {
+  instance.mesh = mesh;
+  return instance;
 }
 
 }  // namespace
@@ -134,6 +178,195 @@ TEST_CASE("texture arrivals: a room's meshes come and go in the tables the load 
   const u64 allocated = mem::allocations_on_thread() - before;
   CHECK(wrong == 0);
   CHECK(allocated == 0);
+}
+
+// The same meshes and the same instances three times: as the load's, as tiles', and as tiles'
+// placed after an evaluation that saw none of them. Whatever the eye, all three want the same.
+TEST_CASE("texture arrivals: a tile's instances ask what the load's would") {
+  constexpr u32 k_meshes = 3;
+  constexpr u32 k_textures = 4;
+  constexpr u32 k_coarsest = 10;  // a floor of one texel, so that every level can be an answer
+  struct Sampled {
+    u32 mesh;
+    u32 texture;
+    f64 repeats_per_m;  // 0: nothing bounds it
+  };
+  const Sampled sampled[] = {{0, 0, 0.5}, {0, 1, 0.25}, {1, 1, 0.5}, {1, 2, 2.0}, {2, 3, 0.0}};
+  const auto log2_of = [](f64 repeats) {
+    return repeats > 0.0 ? std::log2(repeats) : -k_texture_never;
+  };
+  const gfx::InstanceDesc instances[] = {
+      of_mesh(0, standing(Vec3i{1, 0, 0}, 36.0f, 1.0f)),   // 100 m
+      of_mesh(0, standing(Vec3i{4, 0, 0}, 44.0f, 2.0f)),   // 300 m, twice the size
+      of_mesh(1, standing(Vec3i{6, 0, 0}, 16.0f, 1.0f)),   // 400 m
+      of_mesh(2, standing(Vec3i{78, 0, 0}, 8.0f, 1.0f))};  // 5,000 m
+
+  TextureBoundState load;
+  hold_textures(load, k_textures, k_coarsest);
+  load.mesh_users.resize(k_meshes);
+  load.mesh_sphere.assign(k_meshes, k_round);
+  load.mesh_q.assign(k_meshes, k_texture_never);
+  load.mesh_q_now.assign(k_meshes, k_texture_never);
+  TextureBoundState tiles;
+  TextureBoundState placed;
+  for (TextureBoundState* s : {&tiles, &placed}) {
+    hold_textures(*s, k_textures, k_coarsest);
+    make_room(*s, k_meshes);
+    for (u32 m = 0; m < k_meshes; ++m)
+      s->tile_meshes.begin(m, m, 1, k_round);
+  }
+  for (const Sampled& one : sampled) {
+    load.mesh_users[one.mesh].push_back(TextureUser{one.texture, log2_of(one.repeats_per_m)});
+    tiles.tile_meshes.add(one.mesh, one.texture, log2_of(one.repeats_per_m));
+    placed.tile_meshes.add(one.mesh, one.texture, log2_of(one.repeats_per_m));
+  }
+
+  u32 apart = 0;
+  for (const f64 x : {0.0, 90.0, 210.0, 395.0, 2'000.0, 4'999.0}) {
+    for (TextureBoundState* s : {&load, &tiles, &placed})
+      s->eval = looking_from(WorldPos{x, 0.0, 0.0});
+    load.evaluate(instances, k_margin);
+    tiles.evaluate(instances, k_margin);
+    placed.evaluate({}, k_margin);
+    for (const gfx::InstanceDesc& instance : instances)
+      placed.place(instance, k_margin);
+    for (u32 t = 0; t < k_textures; ++t) {
+      const TextureBoundState::Texture& want = load.textures[t];
+      for (const TextureBoundState* s : {&tiles, &placed}) {
+        if (s->textures[t].wanted_top != want.wanted_top) ++apart;
+        if (s->textures[t].now_top != want.now_top) ++apart;
+      }
+    }
+    if (x == 0.0) {
+      // Two metres of lead. Texture 0: 96 m, 0.048 m a pixel, 24.6 texels, log2 4.62, less the
+      // margin 3.09. Texture 1, half as dense on the same mesh: 2.09. Texture 2: 396 m, 405
+      // texels, 8.66, 7.13. Texture 3: whole.
+      CHECK(load.textures[0].wanted_top == 3);
+      CHECK(load.textures[1].wanted_top == 2);
+      CHECK(load.textures[2].wanted_top == 7);
+      CHECK(load.textures[3].wanted_top == 0);
+    }
+  }
+  CHECK(apart == 0);
+}
+
+// Into another slot each time, near enough to want level 0, and gone again before the next.
+TEST_CASE("texture arrivals: a tile that comes and goes leaves the bound as it found it") {
+  constexpr u32 k_slots = 4;
+  constexpr u32 k_floor = 3;
+  constexpr u32 k_rounds = 100;
+  TextureBoundState s;
+  hold_textures(s, 2, k_floor);
+  make_room(s, k_slots);
+  s.evaluate({}, k_margin);
+
+  u32 wrong = 0;
+  const u64 before = mem::allocations_on_thread();
+  for (u32 round = 0; round < k_rounds; ++round) {
+    const u32 mesh = round % k_slots;
+    s.tile_meshes.begin(mesh, mesh, 1, k_round);
+    s.tile_meshes.add(mesh, 0, std::log2(0.5));
+    // 20 m: 0.008 m a pixel at the lead, 4.1 texels, less the margin 0.50: level 0.
+    const gfx::InstanceDesc here = of_mesh(mesh, standing(Vec3i{0, 0, 0}, 20.0f, 1.0f));
+    s.place(here, k_margin);
+    if (s.textures[0].wanted_top != 0 || s.textures[1].wanted_top != k_floor) ++wrong;
+    s.evaluate(std::span<const gfx::InstanceDesc>(&here, 1), k_margin);
+    if (s.textures[0].wanted_top != 0 || s.textures[1].wanted_top != k_floor) ++wrong;
+    if (!s.count_late(false)) ++wrong;
+    s.ask_promotions(0);
+
+    s.tile_meshes.forget(mesh);
+    s.evaluate({}, k_margin);
+    if (s.textures[0].wanted_top != k_floor || s.textures[0].now_top != k_floor) ++wrong;
+    if (s.count_late(false)) ++wrong;
+    for (u32 m = 0; m < k_slots; ++m)
+      if (s.tile_meshes.holds(m) || s.mesh_q[m] != k_texture_never) ++wrong;
+  }
+  const u64 allocated = mem::allocations_on_thread() - before;
+  CHECK(wrong == 0);
+  CHECK(allocated == 0);
+  CHECK(s.arrived == k_rounds);
+  CHECK(s.use.late == k_rounds);  // once an arrival
+  CHECK(s.queue.size() == 1);     // and one read asked, however often it came
+  CHECK(s.reads.in_flight == 1);
+}
+
+// **What an arrival costs the frame's thread** (texture.md, "Stage 1: the bound, built", item 5):
+// no file read, no allocation, and no buffer, since nothing it runs is given a device. The levels
+// come from the reader and land as any promotion does.
+TEST_CASE("texture arrivals: an arrival asks the reader and never reads on the frame's thread") {
+  constexpr u32 k_floor = 3;
+  TextureBoundState s;
+  hold_textures(s, 2, k_floor);
+  make_room(s, 2);
+  s.evaluate({}, k_margin);
+  const gfx::InstanceDesc first = of_mesh(0, standing(Vec3i{0, 0, 0}, 20.0f, 1.0f));
+  const gfx::InstanceDesc second = of_mesh(1, standing(Vec3i{0, 0, 0}, 20.0f, 1.0f));
+
+  const u64 before = mem::allocations_on_thread();
+  // Asked about first: not ready, the reader asked for level 0, and nothing late while it waits.
+  s.tile_meshes.begin(0, 0, 1, k_round);
+  s.tile_meshes.add(0, 0, std::log2(0.5));
+  const bool ready_at_once = s.ready_for(first, k_margin);
+  const bool asked = s.ask_promotions(0);
+  const bool late_waiting = s.count_late(false);
+  const u32 queued = s.queue.size();
+  const u32 asked_texture = queued == 1 ? s.queue[0].texture : ~0u;
+  const u32 asked_level = queued == 1 ? s.queue[0].first : ~0u;
+  // The reader's read lands, as an admission leaves the texture.
+  s.queue.clear();
+  s.reads.settle(1);
+  s.textures[0].resident_top = 0;
+  s.textures[0].asked_top = ~0u;
+  const bool ready_then = s.ready_for(first, k_margin);
+  s.place(first, k_margin);
+  const u32 coarse_when_asked = s.arrived;
+  const bool asked_again = s.ask_promotions(0);
+
+  // Nobody asked: it is drawn from the floor, counted, and the reader is asked for the rest.
+  s.tile_meshes.begin(1, 1, 1, k_round);
+  s.tile_meshes.add(1, 1, std::log2(0.5));
+  s.place(second, k_margin);
+  const u32 coarse = s.arrived;
+  const bool late = s.count_late(false);
+  const bool asked_unasked = s.ask_promotions(0);
+  const u32 unasked_texture = s.queue.size() == 1 ? s.queue[0].texture : ~0u;
+  const u32 unasked_level = s.queue.size() == 1 ? s.queue[0].first : ~0u;
+  const u64 allocated = mem::allocations_on_thread() - before;
+
+  CHECK_FALSE(ready_at_once);
+  CHECK(asked);
+  CHECK_FALSE(late_waiting);
+  CHECK(asked_texture == 0);
+  CHECK(asked_level == 0);
+  CHECK(ready_then);
+  CHECK(coarse_when_asked == 0);
+  CHECK_FALSE(asked_again);
+  CHECK(coarse == 1);
+  CHECK(late);
+  CHECK(s.use.late == 1);
+  CHECK(asked_unasked);
+  CHECK(unasked_texture == 1);
+  CHECK(unasked_level == 0);
+  CHECK(s.textures[1].resident_top == k_floor);  // the frame brought nothing in
+  CHECK_FALSE(s.textures[1].unread);             // and tried to read nothing
+  CHECK(allocated == 0);
+}
+
+// An admitted mesh's records are kept by their place in the room, and swapped and staged with the
+// load's: a list or a ring sized for them under a ceiling alone is written past with the bound on.
+TEST_CASE("texture arrivals: the bound counts the room's records whether or not a ceiling does") {
+  for (const bool bound : {false, true}) {
+    for (const u64 ceiling : {u64{0}, u64{1}}) {
+      TextureBoundState s;
+      s.bound = bound;
+      s.ceiling = ceiling;
+      s.take_room(4, 64);
+      CHECK(s.room_records == 64);
+      s.take_room(0, 64);  // no mesh room
+      CHECK(s.room_records == 0);
+    }
+  }
 }
 
 TEST_CASE("texture arrivals: a tile's mesh is measured as it is built, with the bound on alone") {

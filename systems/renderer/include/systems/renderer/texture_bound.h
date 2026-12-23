@@ -20,7 +20,8 @@ struct TextureBoundUse {
   u64 settles = 0;         // frames that brought every wanted level in before drawing (a cut)
   u64 evaluations = 0;     // times the bound was worked out (an observer moved far enough)
   // Frames on which a texture was wanted finer at the observer's own place than it was resident:
-  // the lead was outrun and those pixels read a coarser level than the whole chain gives.
+  // the lead was outrun, or a tile was placed that nobody asked about (W170), and those pixels read
+  // a coarser level than the whole chain gives.
   u64 late = 0;
   f64 worst_admit_ms = 0.0;    // the most one frame's admissions took on the recording thread
   f64 worst_settle_ms = 0.0;   // the most one settle took (reads included)
@@ -54,10 +55,11 @@ struct TextureBoundUse {
   u64 deferred_swaps = 0;  // swaps held a frame: a list at its reserve, or the staging ring busy
   u64 deferred_reads = 0;  // reads not asked in a frame: as many in flight as the lists hold
   // W170 (texture.md, "Stage 1", item 5): the meshes tiles brought, with the bound on.
-  u64 arrivals = 0;            // meshes learned: admitted sampling a texture the bound holds
-  u64 arrival_waits = 0;       // asks answered "not yet": a tile kept back for levels being read
-  u64 arrival_settles = 0;     // frames that brought levels in for an instance placed needing them
-  f64 worst_arrival_ms = 0.0;  // the most one of those took (reads included)
+  u64 arrivals = 0;       // meshes learned: admitted sampling a texture the bound holds
+  u64 arrival_waits = 0;  // asks answered "not yet": a tile kept back for levels being read
+  // Instances placed with nobody asking that a frame drew from coarser levels than they could
+  // read, until the reader's landed (`late` counts the textures).
+  u64 coarse_arrivals = 0;
 };
 
 }  // namespace engine::renderer

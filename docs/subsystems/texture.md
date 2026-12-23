@@ -974,25 +974,31 @@ ceiling and decides nothing ADR-0063 leaves open.
      (`SceneRenderer::textures_ready`, from a commit with a budget, with the tile's meshes
      resident): a level that is not in is asked of the reader beside the bound's own
      (`Texture::awaited_top`) and the tile goes on drawing what it drew
-     ([world](world.md#a-tiles-meshes-residency-by-reference)). What nobody asked about — a whole
-     commit's tile, a host that does not ask — is caught as its instance is placed
-     (`texture_bound_arrived`), and the next frame reads and admits those textures' levels before
-     it draws, as a settle does and at a settle's cost (`arrival_settles`, `worst_arrival_ms`). So
-     **no frame draws an arrival coarser than the scene read whole would**.
+     ([world](world.md#a-tiles-meshes-residency-by-reference)).
+   - **An arrival never reads on the frame's thread.** What nobody asked about — a whole commit's
+     tile, one the pair budget withheld, a ring's re-form, a host that does not ask — is caught once
+     its instance is placed (`texture_bound_placed`): it lowers what its textures want, the next
+     frame asks the reader, and until those levels land, as any promotion does and within
+     `promote_kib`, the tile **is drawn from the levels held**, never coarser than the floor (128
+     texels a side by default). `coarse_arrivals` counts the instances and `late` the textures. It is
+     a walker's ordinary frame, where a file read would be a stall; only a cut, a jump and the first
+     frame bring everything in first. A still taken after a whole commit with no cut can catch those
+     frames: `renderer.textures.bound_wait` makes it exact.
    - **A wait ends.** The answer is yes with the bound off, under a ceiling (whose feedback says
      what a texture needs), before the first frame (which settles), for a texture whose file did
      not read, and once the device has refused an image. The levels come in on recorded frames: a
      host that commits with a budget and records nothing waits until it does.
    - **What it allocates**: the bound's own tables, nothing after the load. `admit_mesh` still
-     grows each held texture's list of the records that name it (item 7 of stage 3), and an arrival
-     nobody asked about reads on the frame's thread.
+     grows each held texture's list of the records that name it (item 7 of stage 3).
    - **Under a ceiling with the bound on**, the bound is only the floor under the trim, and what
      arrived counts in it at once.
 
    The room for a swap's record copies and for the staging ring counts the mesh room's records with
    the bound on as it did under a ceiling. **Tested by** `texture_arrival_tests.cpp`, no device (the
-   level from distance, scale and density, the tables over a full room without an allocation, a
-   tile's mesh measured with the bound on and not with it off); `mesh_texture_tests.cpp`, "with the
+   level from distance, scale and density; the tables over a full room; a tile's instances asking
+   what the load's would, and leaving nothing behind when they go; an arrival's ask, which reads and
+   allocates nothing on the frame's thread; a tile's mesh measured with the bound on and not with it
+   off); `mesh_texture_tests.cpp`, "with the
    bound on a tile mesh shares the load's held texture, exactly", a device; and world's
    `tile_meshes_tests.cpp`, "a tile waits for its textures' levels, and a whole commit does not".
 

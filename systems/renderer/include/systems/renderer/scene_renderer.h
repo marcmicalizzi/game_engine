@@ -1139,8 +1139,8 @@ class SceneRenderer {
   // with `renderer.textures.bound` on, false while a texture the load holds by level lacks a level
   // an instance of a tile's mesh can need where it will stand; the level is asked of the reader,
   // and recorded frames bring it in. Asked before a tail that adds the instances is handed over;
-  // one handed over without asking is drawn exactly too, its levels read on the frame's thread.
-  // True with the bound off, under a ceiling, and before the first frame.
+  // one handed over without asking is drawn from the levels held until the reader's land. True with
+  // the bound off, under a ceiling, and before the first frame.
   bool textures_ready(std::span<const SceneInstance> instances) noexcept;
 
   // ---- one frame ------------------------------------------------------------------------------

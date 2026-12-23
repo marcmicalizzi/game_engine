@@ -1762,6 +1762,7 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
                      change.slots_written, error)) {
       return false;
     }
+    texture_bound_placed();  // W170: nothing with the bound off
   }
   {
     ENGINE_STARTUP_STAGE("tiles fit tables");
@@ -1897,7 +1898,6 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
         // and go"). Checked resident before the layout was touched.
         if (source.mesh >= data_->parts.size() && mesh_resident(source.mesh)) {
           place_instance(source, Mat4::identity(), first_pair, desc, tail_tint_of(*data_, source));
-          if (texture_bound_ != nullptr) texture_bound_arrived(desc);  // W170
         } else if (!make_instance(*data_, source, first_pair, desc, error)) {
           return false;
         }

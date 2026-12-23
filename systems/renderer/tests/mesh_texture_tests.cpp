@@ -1186,7 +1186,8 @@ TEST_CASE("mesh textures: a held texture swapped in the frame a tile's mesh arri
 //    at least 40,000 * 0.0026 = 106 m, so level 1 needs 5.8 texels in it, and one repeat of 32
 //    texels in 580 m is enough; the rock has three in 6 m. Then from the rig's camera: a jump.
 //  - tiles handed over under the rig's camera with nobody asking: the frame that first draws them
-//    brings the levels in itself, once, and no frame reads a coarser level than it needs.
+//    reads nothing and draws them from the floor, counted late; the reader's levels land in the
+//    frames after it as any promotion does, with no settle.
 //  - and asked about first, as the world asks: the frames between read the levels, and the frame
 //    that first draws the tiles brings in nothing.
 TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held texture, exactly") {
@@ -1237,7 +1238,6 @@ TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held t
     CHECK(d.ids == 0);
     CHECK(d.color == 0);
     CHECK(finest(rig) == 0);
-    CHECK(rig.scene.texture_bound_use().late == 0);
   };
 
   {
@@ -1255,9 +1255,10 @@ TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held t
       REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, scratch, &rig.error), rig.error);
     MESSAGE("from 40 km the held maps are resident from level " << finest(rig));
     CHECK(finest(rig) >= 1);
-    CHECK(rig.scene.texture_bound_use().arrival_settles == 0);
     is_whole(rig, "far, then near");
     CHECK(rig.scene.texture_bound_use().settles == 2);  // the first frame's, and the jump's
+    CHECK(rig.scene.texture_bound_use().late == 0);
+    CHECK(rig.scene.texture_bound_use().coarse_arrivals == 0);
   }
   {
     Rig rig;
@@ -1267,9 +1268,26 @@ TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held t
     CHECK(finest(rig) == 3);  // nothing placed samples them
     admit_all(rig);
     REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
+    // The frame that first draws them asks the reader after it has taken what the reader had done,
+    // so no level can land in it.
+    REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+    CHECK(finest(rig) == 3);
+    CHECK(rig.scene.texture_bound_use().promotions == 0);
+    CHECK(rig.scene.texture_bound_use().coarse_arrivals >= 1);
+    const u64 late = rig.scene.texture_bound_use().late;
+    CHECK(late >= 1);
+    // Both held maps whole, by the frames alone.
+    u32 frames = 1;
+    while (frames < 2000 && rig.scene.texture_bound_use().promotions < 2) {
+      REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      ++frames;
+    }
+    MESSAGE("the unasked tiles were drawn coarse for up to " << frames << " frames");
+    REQUIRE(frames < 2000);
     is_whole(rig, "handed over unasked");
-    CHECK(rig.scene.texture_bound_use().settles == 1);
-    CHECK(rig.scene.texture_bound_use().arrival_settles == 1);
+    CHECK(rig.scene.texture_bound_use().settles == 1);  // the first frame's alone
+    CHECK(rig.scene.texture_bound_use().late == late);
     CHECK(rig.scene.texture_bound_use().arrival_waits == 0);
     const u64 promotions = rig.scene.texture_bound_use().promotions;
     // Past the sixty frames an evaluation is due after: it sees the tail itself.
@@ -1301,7 +1319,9 @@ TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held t
     CHECK(finest(rig) == 0);
     REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
     is_whole(rig, "asked about first");
-    CHECK(rig.scene.texture_bound_use().arrival_settles == 0);
+    CHECK(rig.scene.texture_bound_use().settles == 1);
+    CHECK(rig.scene.texture_bound_use().late == 0);
+    CHECK(rig.scene.texture_bound_use().coarse_arrivals == 0);
     CHECK(rig.scene.texture_bound_use().arrival_waits >= 1);
   }
 }

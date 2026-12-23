@@ -2302,7 +2302,7 @@ class GpuScene {
   void texture_bound_retired(u32 first_material, u32 count) noexcept;
   void texture_bound_learn(u32 mesh, u32 first_material, const PlacementMeshData& data) noexcept;
   void texture_bound_forget(u32 mesh) noexcept;
-  void texture_bound_arrived(const gfx::InstanceDesc& instance) noexcept;
+  void texture_bound_placed() noexcept;  // the instances of the slots a hand-over just wrote
   u8* staged_bytes_of(gfx::BufferHandle buffer) noexcept;  // a pending copy's staging, mapped
   void texture_bound_materials(const Vector<gfx::ResolveMaterial>& table,
                                const Vector<u8>& is_material);
