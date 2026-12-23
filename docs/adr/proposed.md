@@ -43,3 +43,4 @@ This page is a snapshot; the live list is the roadmap's rows whose item begins `
 | [0079](0079-world-sound-is-synthesised-from-world-state.md) | World sound is synthesised from world state, and nothing of it flows back | S110, S111 (stage 1) | T365 | |
 | [0086](0086-the-film-push-on-a-falling-bed-capped-at-a-cell.md) | The film's push on a falling bed, the engine's own mend, capped at a cell | W260, W292, W299 | T366 | The cap's own decision (W299) |
 | [0089](0089-a-dead-holder-is-known-by-a-mark-the-system-releases.md) | A device hold keeps a mark the system releases, and a dead holder's lock is broken at once | T387 (off unless asked for) | T388 | Its trial on one suite's hold log comes first |
+| [0090](0090-the-frames-place.md) | A region a later frame reads is taken by the frame's place, never by its slot | R419, R420 (in progress) | T389 | Its two open questions: last frame's data at one frame in flight, and a fourth region for three |
