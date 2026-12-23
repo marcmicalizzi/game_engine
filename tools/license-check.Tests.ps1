@@ -17,6 +17,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'lib/LicenseCheck.psm1') -Force
 
@@ -26,7 +27,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 function Ok([string]$license, [string]$how = '') { (Test-LicenseExpression -License $license -HowObtained $how).Ok }
 
@@ -162,7 +167,7 @@ try {
 }
 
 Write-Host 'this tree'
-& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'license-check.ps1') -Root $Root *> $null
+$null = Invoke-TestScript (Join-Path $PSScriptRoot 'license-check.ps1') -Root $Root
 Test-That 'its record, declarations and vendored code pass the check' { $LASTEXITCODE -eq 0 }
 
 Write-Host ''
