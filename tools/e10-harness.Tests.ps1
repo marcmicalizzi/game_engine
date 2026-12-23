@@ -12,10 +12,13 @@
   binary stamped with HEAD must never be called stale for changes "between HEAD and HEAD", which is
   the one way the check has already been wrong.
 
-      pwsh tools/e10-harness.Tests.ps1 [-KeepTemp]
+      pwsh tools/e10-harness.Tests.ps1 [-KeepTemp] [-BuildDir <build tree>]
+
+  -BuildDir names the build tree whose binaries are checked; CTest passes its own preset's, so a run
+  never copies programs another preset's build is linking beside it (T400). Without it, the newest.
 #>
 [CmdletBinding()]
-param([switch]$KeepTemp)
+param([switch]$KeepTemp, [string]$BuildDir = '')
 
 $ErrorActionPreference = 'Stop'
 $harness = Join-Path $PSScriptRoot 'e10-harness.ps1'
@@ -40,6 +43,16 @@ function Invoke-Harness {
   } finally { Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue }
   $json = @($out | Where-Object { $_ -is [string] -and $_.TrimStart().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
   return [pscustomobject]@{ Code = $code; Out = @($out); Json = $json; Err = "$err" }
+}
+
+# The bin folder with all three of the harness's programs: the named build tree's or nothing, and with
+# none named the newest of the checkout's trees.
+function Find-HarnessBin([string]$checkout, [string]$tree) {
+  $exe = if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' } else { '' }
+  $found = if ($tree) { Get-Item -LiteralPath (Join-Path $tree "bin/engine-image$exe") -ErrorAction SilentlyContinue }
+           else { Get-ChildItem -Path (Join-Path $checkout "build/*/bin/engine-image$exe") -ErrorAction SilentlyContinue }
+  $found | Where-Object { (Test-Path (Join-Path $_.DirectoryName "engine-content$exe")) -and (Test-Path (Join-Path $_.DirectoryName "engine-view$exe")) } |
+    Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 | ForEach-Object DirectoryName
 }
 
 $root = Join-Path ([IO.Path]::GetTempPath()) "engine-e10-harness-$([guid]::NewGuid().ToString('N'))"
@@ -175,19 +188,32 @@ try {
   Test-That 'an asset with neither block is not in that table' { -not ($md -match '\| thin-tree \| — \(') }
 
   Write-Host '-CheckBinaries'
-  $exe = if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' } else { '' }
-  $bin = Get-ChildItem -Path (Join-Path $repo "build/*/bin/engine-image$exe") -ErrorAction SilentlyContinue |
-    Where-Object { (Test-Path (Join-Path $_.DirectoryName "engine-content$exe")) -and (Test-Path (Join-Path $_.DirectoryName "engine-view$exe")) } |
-    Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+  # Whose tree (T400): CTest names its own preset's, since a build of another preset may be writing the
+  # newest one beside this run.
+  $trees = Join-Path $root 'two-trees'
+  foreach ($t in 'own', 'newer') {
+    $at = Join-Path $trees "build/$t/bin"
+    New-Item -ItemType Directory -Force -Path $at | Out-Null
+    foreach ($n in 'engine-image', 'engine-content', 'engine-view') {
+      $f = Join-Path $at "$n$(if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' })"
+      [IO.File]::WriteAllText($f, 'a stand-in, never run')
+      [IO.File]::SetLastWriteTimeUtc($f, [datetime]::new($(if ($t -eq 'own') { 2025 } else { 2026 }), 1, 1, 0, 0, 0, [DateTimeKind]::Utc))
+    }
+  }
+  Test-That 'the binaries checked are the named build tree''s and never a newer one''s, the newest only when none is named, and CTest names its own (T400)' {
+    (Find-HarnessBin $trees (Join-Path $trees 'build/own')) -match '[\\/]own[\\/]bin$' -and
+      (Find-HarnessBin $trees '') -match '[\\/]newer[\\/]bin$' -and -not (Find-HarnessBin $trees (Join-Path $trees 'build/none')) -and
+      [IO.File]::ReadAllText((Join-Path $repo 'cmake/EngineTesting.cmake')) -match 'tools/e10-harness\.Tests\.ps1"\s+-BuildDir "\$\{CMAKE_BINARY_DIR\}"' }
+  $bin = Find-HarnessBin $repo $BuildDir
   if ($bin) {
-    $r = Invoke-Harness -CheckBinaries -Bin $bin.DirectoryName -Out (Join-Path $root 'check')
+    $r = Invoke-Harness -CheckBinaries -Bin $bin -Out (Join-Path $root 'check')
     $c = $r.Json | Select-Object -Last 1
     Test-That '-CheckBinaries answers with one JSON line and exit 0 or 3' { $c -and $r.Code -in 0, 3 -and @($c.binaries).Count -eq 3 }
     Test-That 'every binary says how it was judged' { @($c.binaries | Where-Object { -not $_.judged_by }).Count -eq 0 }
     Test-That 'a binary stamped with HEAD is never stale for changes between HEAD and HEAD' {
       @($c.binaries | Where-Object { $_.stamp -and $_.stamp.commit -eq $c.freshness.head -and (@($_.stale_reasons) -join ' ') -match 'changed between' }).Count -eq 0 }
   } else {
-    Write-Host '  skip -CheckBinaries: no build tree has engine-content, engine-view and engine-image'
+    Write-Host "  skip -CheckBinaries: $(if ($BuildDir) { "$BuildDir has not" } else { 'no build tree has' }) engine-content, engine-view and engine-image"
   }
 }
 finally {

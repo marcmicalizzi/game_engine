@@ -63,6 +63,12 @@ inline constexpr const char* k_env_log = "ENGINE_GPU_LOCK_LOG";
 // the device hold itself is on: its holds name a mark and its waits judge a holder that ended.
 // Anything else, and unset, is the lock as it was: the same files, the same waits.
 inline constexpr const char* k_env_alive = "ENGINE_GPU_LOCK_ALIVE";
+// The CTest test this process belongs to (roadmap T397), which the configure gives every test
+// (cmake/EngineTesting.cmake's finalize) and every process it starts inherits. The default purpose
+// ends with it (at most 80 bytes, anything but printing ASCII made `_`), so a line that names a
+// device hold says which test it was, the breaking of a lock a dead one left included. Unset
+// outside CTest, and then the purpose says nothing of a test.
+inline constexpr const char* k_env_test_name = "ENGINE_TEST_NAME";
 
 // The lease a device hold writes, and how often its keeper refreshes it: a crash blocks the GPU
 // for two minutes at most, and three refreshes can be missed before the lease runs out.
@@ -80,7 +86,9 @@ struct HoldConfig {
   bool enabled = false;  // the switch
   std::string path;      // the lock file; empty: default_path()
   Identity self;         // who takes it
-  std::string purpose;   // one line; empty: "gpu device: <executable> in <directory>"
+  // One line; empty: "gpu device: <executable> in <directory>", and ", test <name>" after it in a
+  // test's tree (k_env_test_name). tools/test-costs.ps1 reads that form out of the hold log.
+  std::string purpose;
   i64 lease_s = k_device_lease_s;
   i64 refresh_s = k_device_refresh_s;
   i64 poll_s = k_device_poll_s;           // an upper bound on a look; look_ms is the shorter

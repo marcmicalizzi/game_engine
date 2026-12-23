@@ -223,7 +223,10 @@ set(_engine_chain_cost_floor 100000)
 #     without `gpu`, so a `gfx::Device::create` anywhere in its tree ends that process with a line
 #     and a failure instead of opening a device outside the chains, and `report` with it, which the
 #     test main turns into a marker file and reports, at the end of a run that passed, a test that
-#     never tried to open one (foundation/gpu_lock/device_hold.h, tests/support/test_main.cpp).
+#     never tried to open one (foundation/gpu_lock/device_hold.h, tests/support/test_main.cpp);
+#   - every test gets its own name as ENGINE_TEST_NAME, inherited the same way (roadmap T397): a
+#     device hold writes it into the GPU lock's purpose, so the line that breaks a dead holder's
+#     lock says which test left it.
 # A RESOURCE_LOCK orders the tests of one `ctest` and nothing else: two invocations at once (the
 # gate's suites side by side) still share the card through the lock itself (ADR-0049), and so do
 # two chains of one invocation.
@@ -261,6 +264,7 @@ function(_engine_finalize_tests)
       else()
         set_property(TEST "${_test}" DIRECTORY "${_dir}" APPEND PROPERTY ENVIRONMENT "ENGINE_TEST_DEVICES=forbidden")
       endif()
+      set_property(TEST "${_test}" DIRECTORY "${_dir}" APPEND PROPERTY ENVIRONMENT "ENGINE_TEST_NAME=${_test}")
     endforeach()
   endforeach()
   message(STATUS "Test timeouts: ${_given} tests with none of their own given ${_engine_test_timeout_s} s (T324)")
@@ -466,10 +470,11 @@ if(ENGINE_PWSH)
 
   # The generator-service tool (docs/content-generation.md), offline: the ComfyUI workflow
   # conversion against a synthetic /object_info, and the provenance sidecar through the Tripo
-  # folder backend, which needs no service. Nothing here reaches a network or spends a credit.
+  # folder backend, which needs no service. Nothing here reaches a network or spends a credit. The
+  # sidecar is held to this tree's own generated schema, never the newest tree's (T400).
   add_test(NAME tools.generate
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
-            -File "${CMAKE_SOURCE_DIR}/tools/generate.Tests.ps1"
+            -File "${CMAKE_SOURCE_DIR}/tools/generate.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.generate PROPERTIES LABELS "tools")
 
@@ -478,7 +483,7 @@ if(ENGINE_PWSH)
   # GPU and no captures.
   add_test(NAME tools.e10_harness
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
-            -File "${CMAKE_SOURCE_DIR}/tools/e10-harness.Tests.ps1"
+            -File "${CMAKE_SOURCE_DIR}/tools/e10-harness.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.e10_harness PROPERTIES LABELS "tools")
 
