@@ -1311,9 +1311,12 @@ bool make_morph_ball(const geometry::MorphFixtureMesh& source, SceneData& out,
 // The morph sphere with its pose weights a step further each frame for `k_frames` frames at
 // `in_flight` frames in flight: each recording's write of the pose half lands in the region of the
 // place the renderer said it would write, and with one recording a frame that is neither of the
-// two regions before it.
-void weights_by_place(const gfx::Device& device, u32 in_flight) {
+// two regions before it. With `statics` the pose stays at zero and the instance's static weights
+// step instead, through `set_instance_morph_weights` between two frames, as a slider does (R425):
+// the change itself moves no byte of any region, and each region is told by its own recording.
+void weights_by_place(const gfx::Device& device, u32 in_flight, bool statics = false) {
   CAPTURE(in_flight);
+  CAPTURE(statics);
   ScopedTunable inputs("renderer.reconstruction.inputs", "true");
   geometry::MorphFixtureOptions options;
   options.segments = 48;
@@ -1353,13 +1356,21 @@ void weights_by_place(const gfx::Device& device, u32 in_flight) {
       pose[c] = 0.05f * static_cast<f32>(k + 1) + 0.01f * static_cast<f32>(c);
     FrameDesc frame;
     frame.camera = camera;
-    frame.morph_weights = std::span<const f32>(pose.data(), pose.size());
+    if (!statics) frame.morph_weights = std::span<const f32>(pose.data(), pose.size());
     frame.frame_index = k;
     frame.history_reset = k == 0;
     std::memcpy(before.data(), rig.scene.morph_weights.mapped, before.size());
+    std::string why;
+    if (statics) {
+      REQUIRE_MESSAGE(rig.renderer.set_instance_morph_weights(
+                          0u, std::span<const f32>(pose.data(), pose.size()), &why),
+                      why);
+      // Every region may be a frame's still on the card: none is written here. (Before R425 all
+      // three were.)
+      CHECK(regions_written(rig.scene.morph_weights, region, before) == 0u);
+    }
     const FramePlace told = rig.renderer.frame_places().write();
     const u64 commits = rig.renderer.frame_places().commits();
-    std::string why;
     REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
     recordings[k] = rig.renderer.frame_places().commits() - commits;
     REQUIRE(recordings[k] >= 1);
@@ -1384,6 +1395,118 @@ TEST_CASE("motion: no frame in flight rewrites the pose weights last frame's are
     return;
   }
   weights_by_place(gpu.device, 2);
+}
+
+// ---- R425: an instance's static weights, changed between two frames ----------------------------
+
+TEST_CASE("motion: a changed static shape is written by the recording whose place it is") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  weights_by_place(gpu.device, 2, true);
+  weights_by_place(gpu.device, 3, true);
+}
+
+namespace {
+
+// A frame step that refuses one recording, after the frame took its cache rebuilds (the steps are
+// recorded behind the morph weights in `record_frame`).
+struct RefuseOnce {
+  bool refuse = false;
+  u32 refused = 0;
+};
+
+bool refuse_once_step(const FrameStepContext&, void* user, std::string* error) {
+  RefuseOnce& step = *static_cast<RefuseOnce*>(user);
+  if (!step.refuse) return true;
+  step.refuse = false;
+  ++step.refused;
+  if (error != nullptr) *error = "the test step refused";
+  return false;
+}
+
+// The morph ball changed to `shape` after its first frames, against a ball loaded with it: the
+// pictures are the same words at every place, with the shape cached and with a budget no cache
+// fits. A place that was not told the shape draws the old one on its turn. With `refused`, the
+// recording after the change is refused behind its rebuild: the next frames still draw the shape.
+void changed_equals_loaded(const gfx::Device& device, u32 static_shape_kib, bool refused) {
+  CAPTURE(static_shape_kib);
+  CAPTURE(refused);
+  geometry::MorphFixtureOptions options;
+  options.segments = 48;
+  options.rings = 24;
+  options.channels = 4;
+  options.falloff = 0.4f;
+  options.amplitude = 0.25f;
+  geometry::MorphFixtureMesh source;
+  geometry::build_morph_sphere(options, source);
+  RenderSettings settings = plain_settings();
+  settings.static_shape_kib = static_shape_kib;
+  Rig changed;
+  REQUIRE_MESSAGE(make_morph_ball(source, changed.data, changed.error), changed.error);
+  REQUIRE_MESSAGE(changed.finish(device, settings), changed.error);
+  const f32 shape[4] = {1.0f, 0.0f, 0.75f, -0.5f};
+  settings.morph_static_weights = {1.0f, 0.0f, 0.75f, -0.5f};
+  Rig loaded;
+  REQUIRE_MESSAGE(make_morph_ball(source, loaded.data, loaded.error), loaded.error);
+  REQUIRE_MESSAGE(loaded.finish(device, settings), loaded.error);
+  REQUIRE(changed.scene.static_cached_instances() == (static_shape_kib == 1u ? 0u : 1u));
+
+  FrameDesc frame;
+  frame.camera = orbit_camera_at(changed.data.center, changed.data.radius, 6.0f, radians(90.0f),
+                                 k_orbit_pitch);
+  CaptureChannels channels;
+  channels.ids = true;
+  channels.depth = true;
+  std::string why;
+  RefuseOnce step;
+  REQUIRE_MESSAGE(
+      changed.renderer.add_frame_step(refuse_once_step, nullptr, &step, "test refuse", &why), why);
+  CapturedFrame want;
+  CapturedFrame old_shape;
+  REQUIRE_MESSAGE(loaded.renderer.capture(frame, channels, want, &why), why);
+  REQUIRE_MESSAGE(changed.renderer.capture(frame, channels, old_shape, &why), why);
+  REQUIRE(want.covered > 1000u);
+  u32 moved = 0;
+  for (u32 p = 0; p < want.ids.size(); ++p)
+    if (want.ids[p] != old_shape.ids[p]) ++moved;
+  REQUIRE(moved > 200u);  // the shape is unmistakable, or the check below says nothing
+
+  REQUIRE_MESSAGE(
+      changed.renderer.set_instance_morph_weights(0u, std::span<const f32>(shape, 4), &why), why);
+  if (refused) {
+    step.refuse = true;
+    CHECK_FALSE(changed.renderer.render_offscreen(frame, &why));
+    REQUIRE(step.refused == 1u);
+  }
+  for (u32 k = 0; k < 2 * FramePlaces::k_places; ++k) {
+    CAPTURE(k);
+    CapturedFrame got;
+    REQUIRE_MESSAGE(changed.renderer.capture(frame, channels, got, &why), why);
+    REQUIRE(got.ids.size() == want.ids.size());
+    REQUIRE(got.depth.size() == want.depth.size());
+    u32 ids = 0;
+    for (u32 p = 0; p < got.ids.size(); ++p)
+      if (got.ids[p] != want.ids[p]) ++ids;
+    CHECK(ids == 0u);
+    CHECK(std::memcmp(got.depth.data(), want.depth.data(), got.depth.size() * sizeof(f32)) == 0);
+  }
+  changed.renderer.remove_frame_step(refuse_once_step, &step);
+}
+
+}  // namespace
+
+TEST_CASE("motion: a shape changed after the load draws what a scene loaded with it draws") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  changed_equals_loaded(gpu.device, 0u, false);  // cached: one rebuild
+  changed_equals_loaded(gpu.device, 1u, false);  // no cache fits a KiB: the weights every frame
+  changed_equals_loaded(gpu.device, 0u, true);   // the rebuild's recording refused
 }
 
 #if ENGINE_RENDERER_TESTS_FLORA

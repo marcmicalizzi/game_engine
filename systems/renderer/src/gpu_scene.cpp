@@ -3180,8 +3180,8 @@ u64 GpuScene::stream_params_address(u32 slot) const noexcept {
 //     *scene's*: `merge_cluster_meshes` concatenated every mesh's channels and keyed the slices
 //     by the global cluster index, so one block serves every mesh and every view of a frame.
 //   - one weights region per frame place, `2 * channels` floats per deformed instance. The static
-//     half is written once here and again whenever the settings' weights change; the pose half is
-//     what a frame writes from `FrameDesc::morph_weights`.
+//     half is written here and again, after a change, by the frame whose place it is (R425); the
+//     pose half is what a frame writes from `FrameDesc::morph_weights`.
 //   - the static shape caches, handed out in instance order until the budget runs out. An
 //     instance that gets none keeps `DeformDesc::cache` at zero and runs its static stage every
 //     frame over the cut — the same answer for more work, which is the same graceful degradation
@@ -3270,45 +3270,9 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
       desc.cache = static_cache.address + u64{cache_offset[d]} * sizeof(gfx::DeformCacheVertex);
     }
   }
-  // The static weights, written into every slot's static half. They are the scene's, so they are
-  // written once here and again only when the caller changes them.
-  set_static_weights(resolved.settings.morph_static_weights);
-
-  // **What a morphing instance needs from the cull pass**, exactly as a skinned one does: the
-  // cluster spheres and both LOD spheres are the *rest* pose's, and a vertex a channel moves is
-  // no longer inside them. `bounds_padding` is added to all three, so the bound here is
-  // `geometry::morph_bounds_padding`'s — the sum over channels of |weight| x the channel's
-  // largest displacement, which is the triangle inequality and nothing cleverer, because the
-  // channels of a face move the same region in the same direction as often as not.
-  //
-  // The static half is known (the weights are the scene's); the **pose** half is not, so every
-  // channel is priced at weight 1, which is the range a glTF weights track lives in. That is
-  // conservative in the honest direction — a sphere too big draws a cluster that might have been
-  // culled, a sphere too small drops a limb off the screen — and it is a per-instance float, so
-  // tightening it later costs nothing to anyone.
-  static_cache_pending_.assign(deform_descs_.size(), u8{0});
-  static_cache_rebuild_.assign(deform_descs_.size(), u8{0});
-  morph_base_padding_.assign(deform_descs_.size(), 0.0f);
-  for (u32 d = 0; d < deform_descs_.size(); ++d) {
-    const gfx::DeformDesc& desc = deform_descs_[d];
-    if (desc.channel_count == 0) continue;
-    f32 padding = 0.0f;
-    for (u32 c = 0; c < desc.channel_count; ++c) {
-      const geometry::MorphChannel& channel = mesh.morph_channels[desc.first_channel + c];
-      const u32 at = desc.first_channel + c;
-      const f32 weight = at < resolved.settings.morph_static_weights.size()
-                             ? resolved.settings.morph_static_weights[at]
-                             : 0.0f;
-      const f32 magnitude = weight < 0.0f ? -weight : weight;
-      padding += (magnitude + 1.0f) * channel.max_displacement;
-    }
-    gfx::InstanceDesc& instance = instance_table_[deform_instance_[d]];
-    morph_base_padding_[d] = instance.bounds_padding;
-    instance.bounds_padding += padding;
-  }
-  // `set_static_weights` above marked every entry before the vectors were sized: mark them now.
-  for (u32 d = 0; d < deform_descs_.size(); ++d)
-    static_cache_pending_[d] = 1;
+  // The static weights into every place's region, each entry's cull padding priced from them, and
+  // every cache marked (gpu_scene_morph.cpp).
+  start_static_shapes(resolved.settings.morph_static_weights);
   // Re-upload the table now that the caches and the weights are on it. A morphed scene needs the
   // **per-frame** table even when nothing is skinned, because the pose weights live in a per-slot
   // region and the record has to point at this slot's. A skinned scene already has one; this is
@@ -3320,77 +3284,6 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
                   log::field("cached_instances", static_cached_instances_),
                   log::field("cache_bytes", static_cache_bytes_),
                   log::field("normal_pool_bytes", u64{deform_pool_vertices_} * sizeof(u32)));
-  return true;
-}
-
-void GpuScene::set_static_weights(std::span<const f32> weights) {
-  if (morph_channel_count_ == 0 || morph_weights.mapped == nullptr) return;
-  // Every slot, not just the current one: the static weights are the scene's, so a slot the frame
-  // loop has not reached yet must already hold them rather than the previous character's.
-  for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    f32* region = morph_weight_slot(place_at(slot));
-    for (u32 d = 0; d < deform_descs_.size(); ++d) {
-      const u32 first = deform_descs_[d].first_channel;
-      const u32 count = deform_descs_[d].channel_count;
-      // The static half is the first `morph_channel_count_` floats of this entry's pair of halves.
-      f32* statics = region + u64{d} * 2 * morph_channel_count_;
-      for (u32 c = 0; c < count; ++c)
-        statics[c] = first + c < weights.size() ? weights[first + c] : 0.0f;
-    }
-  }
-  for (u8& pending : static_cache_pending_)
-    pending = 1;
-  static_cache_dirty_ = true;
-}
-
-u32 GpuScene::instance_morph_channels(u32 instance) const noexcept {
-  if (morph_channel_count_ == 0 || instance >= instance_table_.size()) return 0;
-  const u32 d = instance_table_[instance].deform;
-  // The weights' regions hold the load's entries (`morph_weight_floats`); a tail's have none.
-  return d < deform_descs_.size() && d < load_deforms_ && deform_instance_[d] == instance
-             ? deform_descs_[d].channel_count
-             : 0u;
-}
-
-bool GpuScene::set_instance_static_weights(u32 instance, std::span<const f32> weights,
-                                           std::string* error) {
-  const u32 channels = instance_morph_channels(instance);
-  if (channels == 0 || morph_weights.mapped == nullptr) {
-    if (error != nullptr)
-      *error = "instance " + std::to_string(instance) + " has no morph channels";
-    return false;
-  }
-  if (weights.size() > channels) {
-    if (error != nullptr) {
-      *error = std::to_string(weights.size()) + " weights for instance " +
-               std::to_string(instance) + "'s " + std::to_string(channels) + " morph channels";
-    }
-    return false;
-  }
-  const u32 d = instance_table_[instance].deform;
-  // Every slot, as `set_static_weights` writes them: a slot the frame loop has not reached yet
-  // must already hold the new shape. Only this entry's static half; every other instance keeps its.
-  for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    f32* statics = morph_weight_slot(place_at(slot)) + u64{d} * 2 * morph_channel_count_;
-    for (u32 c = 0; c < channels; ++c)
-      statics[c] = c < weights.size() ? weights[c] : 0.0f;
-  }
-  // The cull's padding from the new static weights, priced as the load priced it: |static| + 1 (the
-  // pose half at its range) times each channel's reach, on the instance's padding before any morph.
-  const geometry::ClusterMesh& mesh = data_->lod.mesh;
-  const gfx::DeformDesc& desc = deform_descs_[d];
-  f32 padding = 0.0f;
-  for (u32 c = 0; c < channels; ++c) {
-    const f32 weight = c < weights.size() ? weights[c] : 0.0f;
-    const f32 magnitude = weight < 0.0f ? -weight : weight;
-    padding += (magnitude + 1.0f) * mesh.morph_channels[desc.first_channel + c].max_displacement;
-  }
-  if (d < morph_base_padding_.size()) {
-    instance_table_[instance].bounds_padding = morph_base_padding_[d] + padding;
-    mark_instance_written(instance);
-  }
-  if (d < static_cache_pending_.size()) static_cache_pending_[d] = 1;
-  static_cache_dirty_ = true;
   return true;
 }
 
@@ -3531,21 +3424,6 @@ void GpuScene::set_water_live_reads(const gfx::RenderGraph* graph, gfx::RgBuffer
   water_live_read_count_ = 0;
   for (const gfx::RgBuffer r : {state, bed})
     if (r.valid()) water_live_reads_[water_live_read_count_++] = r;
-}
-
-u32 GpuScene::take_static_cache_rebuilds() noexcept {
-  u32 rebuilds = 0;
-  for (u32 d = 0; d < static_cache_rebuild_.size(); ++d) {
-    const bool due = d < static_cache_pending_.size() && static_cache_pending_[d] != 0 &&
-                     d < deform_descs_.size() && deform_descs_[d].cache != 0 &&
-                     (deform_descs_[d].stages & gfx::k_deform_stage_static) != 0;  // W192: a grid
-    static_cache_rebuild_[d] = due ? u8{1} : u8{0};
-    if (due) ++rebuilds;
-  }
-  for (u8& pending : static_cache_pending_)
-    pending = 0;
-  static_cache_dirty_ = false;
-  return rebuilds;
 }
 
 // **The trees' device side** (renderer.md, "The flora stage"): the scene's motion vertex stream —
@@ -7421,9 +7299,7 @@ void GpuScene::destroy() noexcept {
   deform_mesh_clusters_.clear();
   morph_channel_count_ = static_cached_instances_ = 0;
   static_cache_bytes_ = 0;
-  static_cache_dirty_ = false;
-  static_cache_pending_.clear();
-  static_cache_rebuild_.clear();
+  shapes_.clear();
   morph_base_padding_.clear();
   device_ = nullptr;
   data_ = nullptr;

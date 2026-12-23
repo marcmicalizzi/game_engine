@@ -72,6 +72,7 @@
 #include <shaders/resolve_half_sun.spv.h>
 #include <shaders/tlas_references.spv.h>
 #include <shaders/vertex_expand.spv.h>
+#include <shape_import.h>
 #include <texture_feedback.h>
 #include <white_balance_pass.h>
 
@@ -268,17 +269,11 @@ void count_skin_writes(TransferCounter& transfer, u32 joints, usize records) noe
   transfer.add(TransferPath::Deform,
                u64{joints} * sizeof(anim::JointMatrix) + u64{records} * sizeof(gfx::DeformDesc));
 }
-// The pose weights of the load's first `weighted` entries, and the records, which a skinned scene
-// has counted already.
-void count_morph_writes(TransferCounter& transfer, std::span<const gfx::DeformDesc> records,
-                        u32 weighted, bool skinned) noexcept {
-  if (!transfer.on()) return;
-  u64 weights = 0;
-  for (u32 d = 0; d < weighted; ++d)
-    weights += records[d].channel_count;
-  transfer.add(
-      TransferPath::Deform,
-      weights * sizeof(f32) + (skinned ? u64{0} : u64{records.size()} * sizeof(gfx::DeformDesc)));
+// The morph weights the frame wrote (`GpuScene::write_morph_weights`), and the records, none where a
+// skinned scene has counted them already.
+void count_morph_writes(TransferCounter& transfer, u64 weights, usize records) noexcept {
+  transfer.add(TransferPath::Deform,
+               weights * sizeof(f32) + u64{records} * sizeof(gfx::DeformDesc));
 }
 // The light array, and its grid as `write_light_grid` just wrote it, where it wrote one.
 void count_light_writes(TransferCounter& transfer, const u8* resolve_bytes, u32 views, u32 lights,
@@ -3790,6 +3785,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   // failed above, or that the queue refused, is written again where it was.
   if (value != 0) places_.commit();
   if (value != 0) scene_->trail().committed();  // else its rows are taken again (R423)
+  if (value != 0) scene_->morph_committed();    // else its caches are rebuilt again (R425)
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
   if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (slot < slot_frame_.size()) {
@@ -4388,8 +4384,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
 
   // The **pose** morph weights, on the same contract as the joint matrices: one span in, one
   // write into this place's region, and each deformed instance's record pointed at its own run of
-  // it. The static half is the scene's and is left exactly as it was, which is the whole
-  // difference between the two stages.
+  // it. The static half is the scene's: this place's is written only where a change since its last
+  // turn left it behind (R425), so a frame after no change writes the pose half alone.
   //
   // A scene with no morph channels reaches none of this and its records keep the addresses the
   // scene uploaded, so a non-morphed frame is the instructions it always was.
@@ -4397,19 +4393,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   if (scene.morphed()) {
     const u32 channels = scene.morph_channel_count();
     const std::span<const gfx::DeformDesc> statics = scene.deform_descs();
-    f32* region = scene.morph_weight_slot(place);
-    // The load's entries carry weights; a streamed world's trees past them carry none
-    // (renderer.md, "Streamed trees sway").
     const u32 weighted = scene.load_deform_count();
-    for (u32 d = 0; d < weighted; ++d) {
-      f32* pose = region + u64{d} * 2 * channels + channels;
-      const u32 first = statics[d].first_channel;
-      for (u32 c = 0; c < statics[d].channel_count; ++c) {
-        const u32 at = first + c;
-        pose[c] = at < frame.morph_weights.size() ? frame.morph_weights[at] : 0.0f;
-      }
-    }
-    count_morph_writes(transfer, statics, weighted, scene.skinned());  // R227
+    count_morph_writes(transfer, scene.write_morph_weights(place, frame.morph_weights),
+                       scene.skinned() ? 0u : statics.size());  // R227
     // A morphed scene always has a per-frame table, because the pose weights live in a per-place
     // region and each record has to point at this place's.
     gfx::DeformDesc* table = scene.deform_frame(place);
@@ -5827,7 +5813,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     if (scene.deform_normals.buffer.valid())
       rg_normals = graph.import_buffer("deform normals", scene.deform_normals);
     if (scene.static_cache.buffer.valid())
-      rg_static_cache = graph.import_buffer("deform static cache", scene.static_cache);
+      rg_static_cache = import_shape_cache(graph, scene.static_cache);
   }
   // Sampling over time's inputs (motion_pass.h): the motion buffer, and the second pool the pool
   // pass writes from last frame's inputs.
@@ -8448,9 +8434,9 @@ bool SceneRenderer::set_instance_morph_weights(u32 instance, std::span<const f32
                                                std::string* error) {
   ENGINE_ASSERT(!recording_,
                 "SceneRenderer::set_instance_morph_weights: between begin_frame and submit_frame");
-  // Written into the static half of every frame slot at once, as the scene's static weights are;
-  // the next frame rebuilds this instance's shape cache and nothing else (renderer.md, "Morphed
-  // instances").
+  // Kept on the CPU, and written into a frame place's region by the recording whose place it is, so
+  // no frame on the card reads a region this writes (renderer.md, "A changed shape is told a place
+  // at a time"; R425); the next frame rebuilds this instance's shape cache and nothing else.
   return scene_->set_instance_static_weights(instance, weights, error);
 }
 
