@@ -58,7 +58,7 @@ So it is continuous in the speed and in the depth, and never falls as the flow q
 
 **Still water under no wind is flat.** With no momentum the budget is zero and nothing is looked up; under about 4 cm/s, and in a film under 5 mm, nothing is drawn. A tiled area's bodies hand the resolve no momenta yet, so their water draws as still.
 
-**Who reads it.** The resolve's water and ground pixels, by one function. A traced hit draws no sheet on ground and meets no live mesh. A reader with no footprint (the path tracer once it reads live water, R344) draws none and keeps the whole variance in its lobe: the same slopes, blurred; no case compares the two in light.
+**Who reads it.** The resolve's water and ground pixels, by one function. A traced hit draws no sheet on ground and meets no live mesh. A reader with no footprint (the path tracer, R344, whose pipeline takes this constant and W365's as the resolve's do) draws none and keeps the whole variance in its lobe: the same slopes, blurred; no case compares the two in light.
 
 **What it costs.** Off, nothing: every line hangs on `gfx::k_spec_water_live_detail` (274), which no pipeline is given. On, in a scene with a live body, 9 noises a pixel (11 past Fr 1) and 12 loads of the state; no byte a cell. Its time and registers are not measured. The budget is 0.15 ms at 4K; over it, the finest octave goes first.
 

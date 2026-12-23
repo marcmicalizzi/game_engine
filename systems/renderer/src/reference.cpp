@@ -11,6 +11,8 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/vertex_colors.h>
+#include <systems/renderer/water_live_detail.h>
+#include <systems/renderer/water_live_slope.h>
 #include <systems/renderer/water_reflect.h>
 
 #include <cstring>
@@ -164,6 +166,8 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   // R389: the lamps' webs, where the renderer read one; R244: the meshes' vertex colours, where the
   // scene holds them; R261: the instances' tints, where one is declared; and the shore fade the
   // resolve's water pipelines are keyed by (W373), which decides whether a live film is a sheet.
+  // A live sheet's variance is by the resolve's law too: the flume's runs (W365), and the budget of
+  // the flow's ripples (R274), which with no footprint here stays in the lobe (water_ground.slang).
   // With none of them the tracer is made with no constant, the one it was.
   gfx::Specialization spec;
   if ((renderer_->resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u)
@@ -171,6 +175,8 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   vertex_color_specialize(spec, scene_->data().vertex_colors.any());
   scene_tint_specialize(spec, scene_->data().tinted);
   water_shore_fade_specialize(spec, wet);
+  water_live_flume_specialize(spec, wet, renderer_->resolve_diagnose());
+  water_live_detail_specialize(spec, wet, renderer_->resolve_diagnose());
   const bool traced =
       spec.count != 0u
           ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
