@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G329",
+  "reason": "the experiments index gains the row of a new page, the card's law against the near form's blades",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/experiments/README.md": 379
+  }
+}

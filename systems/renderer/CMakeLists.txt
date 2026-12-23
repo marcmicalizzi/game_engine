@@ -126,6 +126,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/sward_cut_tests.cpp
                     # The steps between the sward's levels, measured (G236).
                     tests/sward_steps_tests.cpp
+                    # The near form's blades summed on the CPU beside the card's law (G329).
+                    tests/sward_blades_law_tests.cpp
                     # A sward patch's base on ground past its tilt cap: the record's shear and the
                     # pool's stand-up on the CPU (G301).
                     tests/sward_lift_tests.cpp
