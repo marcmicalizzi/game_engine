@@ -1816,6 +1816,36 @@ cell, the mesh form one cell, and the world form with stochastic sampling too, b
 differ; two walls abutting across cells -1 and 0 in the world form against one wall over both, by the pixels that differ (0 of 113 664; the mesh form, which restarts at each origin, 36 851); an asymmetric ramp (red along the image's u, green up it) on a box's four walls and roof, rising to the picture's right and up it on each (about 29 rises to a fall, the falls the tiles' edges), which a transposed or mirrored plane fails; a mesh-form projection on a deforming mesh refused and the world's kept; and the scene file's and the file's words read with no device. In `far_tile_tests.cpp` the far tile's drop of the mesh form; in `world_eye_tests.cpp` the phase's mirror over 8 400 (cell, tile) pairs and the footprint's 3.32 levels at a scale of ten, on the card. **Not yet held by a case**: a normal map's tilt direction on each plane (no view shows the shading normal after the map; the ramp holds the frame's axes the map is read in), and the footprint's level as a reflection reads it against the resolve's pixel of the same scaled surface. The reference path tracer reads the projection alike: a fifth scene of `reference: at one bounce it converges to the resolve's picture`, the emissive plane projected, agrees with the resolve as the plain one does (FLIP mean 0.0014 both) and is held to differ from it. The numbers are on
 [the roadmap's row](../roadmap.md).
 
+### An instance's tint
+
+**An instance may colour its materials** (R261, 2026-12-22; written as text, not yet built).
+`Instance.tint` is a **linear RGB factor, each channel in [0, 1], on the base colour factor** of
+every material the instance draws: the base colour is the material's factor times the tint, times
+the texture, times the mesh's vertex colour once R244 draws it. **A tinted instance is the instance
+of a material whose factor is the product**, metal, glass and all; roughness, the normal and what a
+material gives off are its own. Why it is shaped so, and what is not measured:
+[where an instance's tint lives](../experiments/instance-tint-placement.md).
+
+- **Where it lives.** On the card in the record's `band`, in the bits that hold
+  [the hand-off's distances](#the-hand-off-by-distance) where there is a role
+  (`gfx::k_band_tint_mask`), zero for none: no byte and no dependent read. On the CPU in a list
+  beside the instances (`SceneDesc::tints`, in their order), so an instance with none costs nothing;
+  a streamed instance's stays in `SceneData::tail_tints`, found by its `motion_key` when its tile's
+  block is written.
+- **Who reads it.** `tinted_material_of` (material.slang), in place of `material_of` wherever a
+  surface's colour is shaded: the resolve, traced hits, the bounce, water's ray, panes and the
+  reference. It is `material_of` unless the scene lists a tint (`gfx::k_spec_scene_tint`).
+  [A far tile](#the-far-forest) has a part a colour, whose material is the product.
+- **The limits.** **An instance with a hand-off (the sward's patches) takes no tint: a scene that
+  gives it one is refused by name.** Scatters, props, placement records and a generator's placements
+  have no field and draw their materials' colours; so do water, a layered ground and a far part that
+  names no material. A house's door leaves take its tint where it is read whole. A tint darkens and
+  never brightens, and is the load's: it does not change while a scene runs.
+
+Held by `instance_tint_tests.cpp`, and by cases in `dynamic_instances_tests.cpp`,
+`authored_scene_tests.cpp`, `far_forest_tests.cpp`, `scene_order_tests.cpp` and
+`structure_walk_tests.cpp`.
+
 ### Ground materials by place
 
 **A palette, per-tile selection and authored regions** (roadmap W72, 2026-10-24; the grounding:
@@ -5318,6 +5348,9 @@ One constant is the bounce's sample pipeline's and no resolve pipeline's: `gfx::
 | 380 | `gfx::k_spec_water_reflect_pass` | `water_reflect.slang` | the water's reflection read from a pass before the resolve, `renderer.water.reflect_pass` (off), on the traced water modules' pipelines (R380, 2026-12-22, built, not yet run on a card; [water](water.md#the-reflection-in-a-pass-of-its-own)): thirteen at most |
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
 
+**And 261, `gfx::k_spec_scene_tint`** (R261): an instance has [a tint](#an-instances-tint); also on
+the bounce's sampling pass and the reference (`scene_tint_specialize`).
+
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 
 **The water's reflection beside them** (R380, [the water's reflection in a pass](../experiments/resolve-in-passes.md#the-waters-reflection-in-a-pass)). Under `renderer.water.reflect_pass` (off) one more compute pass, "water reflect", runs after the bounce's fold and before the resolve, in the same buffer behind the mask's words: 24 bytes a pixel. The blocks and the mask keep their place there whether or not their passes run, so the planes' place is the region's alone: with neither running, 7.9 MiB of blocks and 1.0 MiB of mask stand unused at 3840×2160. The switch is read once, at the creation (`SceneRenderer::water_reflect_pass_built`), because the pass, the buffer's layout and the resolve's constant are one thing. **Its time is the zone "water reflect"**, read by that name: `gpu_half_sun` and the record's `half_sun` add it to the sun's two passes, so under the switch that bucket is not the sun's.
@@ -6467,7 +6500,7 @@ mesh (`far_forest.cpp`, `build_far_forest`): each instance's **coarsest form** �
 mesh's DAG whose parent error is terminal, which for a tree with an impostor chain is its whole-tree
 star of at most 16 planes ([flora](flora.md#the-impostor-chain)) and for any other mesh the top of
 its decimated chain — with the instance's fit and transform applied, the tile's corner its origin,
-one part per (mesh, material) and the clusters two-sided (no cone). Each far tile is a mesh after
+one part per (mesh, material, [tint](#an-instances-tint)), and the clusters two-sided (no cone). Each far tile is a mesh after
 every other mesh and **an instance after the prefix**, at its corner: the far forest is its own run
 of the prefix, laid out once, and the prefix never moves (`SceneData::far_forest`,
 `FarForestData`, one `FarForestTile` a tile, sorted by key). What it takes is ruled by two tunables:

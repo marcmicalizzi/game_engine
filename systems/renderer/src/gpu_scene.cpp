@@ -1684,6 +1684,7 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
         }
         if (!make_instance(*data_, source, 0, probe, error)) return false;
       }
+      if (!check_tail_tint(*data_, source, error)) return false;  // R261
       // **A deformed tail instance** — skinned, or of a mesh with morph channels, which deforms
       // whatever the flags say — is the next stage (renderer.md, "The pool and the chain over
       // the tail"): the deform table is laid out once, for the load's instances, so a tail
@@ -1878,7 +1879,7 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
         // A mesh of the room is placed as it was built: no fit (renderer.md, "Meshes that come
         // and go"). Checked resident before the layout was touched.
         if (source.mesh >= data_->parts.size() && mesh_resident(source.mesh)) {
-          place_instance(source, Mat4::identity(), first_pair, desc);
+          place_instance(source, Mat4::identity(), first_pair, desc, tail_tint_of(*data_, source));
         } else if (!make_instance(*data_, source, first_pair, desc, error)) {
           return false;
         }

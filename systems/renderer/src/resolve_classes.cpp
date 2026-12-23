@@ -264,6 +264,7 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // the planes: in a scene with an open sea the pass writes every pixel of them.
           water_reflect_pass_specialize_class(folded.specialization, water && water_reflect_pass_,
                                               c);
+          scene_tint_specialize(folded.specialization, scene_->data().tinted);  // R261
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

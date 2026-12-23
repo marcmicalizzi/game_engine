@@ -66,7 +66,9 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
                         ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
                         : 0u;
   gfx::Specialization out = resolve_diagnosed(scene_fact_specialization(facts), diagnose & lamps);
-  if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431
+  // R261: the sampling pass alone shades a hit's colour; the fold and the half pass read none.
+  scene_tint_specialize(out, facts.tint);
+  if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
   return out;
 }
 

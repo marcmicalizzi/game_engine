@@ -1025,7 +1025,8 @@ struct InstanceDesc {
   // (`pack_handoff_band`), bit 10 the painted edge (G278, `k_band_edge`), and in bits 11-15 the
   // density share's thinning code (G272, `k_band_thin_mask`); 0 for everything with no role and no
   // share. It took the record's last spare word (what the 4x4 world matrix's fourth row left over
-  // once the cell took 12 bytes); the record is still 96 bytes.
+  // once the cell took 12 bytes); the record is still 96 bytes. **In an instance with no role** the
+  // bits the role's distances would take hold its tint instead (R261, `k_band_tint_mask` below).
   u32 band = 0;
 };
 static_assert(sizeof(InstanceDesc) == 96);
@@ -1139,6 +1140,45 @@ inline void set_instance_handoff(InstanceDesc& instance, u32 role, u32 band, u32
                    ((stamp & k_instance_stamp_mask) << k_instance_stamp_shift);
   instance.band =
       (role & k_instance_handoff_mask) == 0 ? (band & (k_band_thin_mask | k_band_edge)) : band;
+}
+// **An instance's tint** (R261; renderer.md, "An instance's tint"): a linear RGB factor, each
+// channel in [0, 1], on its material's base colour factor. It lives in `band`'s bits of an instance
+// with **no hand-off role**: the distances (bits 0-9 and 16-31) mean nothing there, so a tint takes
+// no byte of the record and no read a shader does not already make. Red in bits 16-23, green in
+// 24-31, blue in 0-7; bits 8 and 9 stay spare, and bits 10-15 (the edge, the thinning) are the
+// sward's with a role or without. An instance with a role has no room for one.
+//
+// Each byte is the **complement** of the factor's square root, `f = ((255 - c) / 255)^2`: zero bits
+// are exactly 1, so an instance that declares none is the record it was, and the root spends the
+// eight bits where a dark colour's steps are seen (as `pack_stochastic_means` does).
+inline constexpr u32 k_band_tint_mask = 0xffff00ffu;
+// The code of a factor, 0 for white. The caller refuses a value outside [0, 1]; clamped here.
+inline u32 pack_instance_tint(Vec3 factor) noexcept {
+  const auto code = [](f32 v) -> u32 {
+    const f32 clamped = v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f;  // a NaN reads 0
+    return 255u - static_cast<u32>(std::sqrt(clamped) * 255.0f + 0.5f);
+  };
+  return (code(factor.x) << 16) | (code(factor.y) << 24) | code(factor.z);
+}
+// The factor a code stands for: material.slang's `tinted_material_of`, operation for operation.
+inline Vec3 unpack_instance_tint(u32 code) noexcept {
+  const auto factor = [](u32 c) {
+    const f32 root = static_cast<f32>(255u - (c & 0xffu)) * (1.0f / 255.0f);
+    return root * root;
+  };
+  return Vec3{factor(code >> 16), factor(code >> 24), factor(code)};
+}
+// The code an instance carries, 0 for none and for one with a hand-off role, whose bits are its
+// distances (scene.slang's `instance_tint_code`).
+inline u32 instance_tint_code(const InstanceDesc& instance) noexcept {
+  return (instance.flags & k_instance_handoff_mask) != 0 ? 0u : instance.band & k_band_tint_mask;
+}
+// Gives `instance` the tint, keeping its thinning and its edge, or refuses (false, nothing changed)
+// one with a hand-off role. Call it after `set_instance_handoff`, which writes the whole word.
+inline bool set_instance_tint(InstanceDesc& instance, u32 code) noexcept {
+  if ((instance.flags & k_instance_handoff_mask) != 0) return false;
+  instance.band = (instance.band & ~k_band_tint_mask) | (code & k_band_tint_mask);
+  return true;
 }
 // Frames since `stamp` at the clock `tick`, both modulo 2^22; a stamp of 0 is settled.
 inline u32 handoff_age(u32 stamp, u32 tick) noexcept {

@@ -283,6 +283,7 @@ renderer atlas_lod_tests.cpp 9  # b103-msvc-debug
 renderer surface_reflect_tests.cpp 9  # b103-msvc-debug
 renderer untraced_tests.cpp 9  # b103-msvc-debug
 renderer frame_step_tests.cpp 7  # b103-msvc-debug
+renderer instance_tint_tests.cpp 6  # a guess before its first run (R261)
 renderer sun_region_tests.cpp 6  # b103-msvc-debug
 renderer trail_tests.cpp 6  # b103-msvc-debug
 renderer ground_motion_tests.cpp 5  # b103-msvc-debug

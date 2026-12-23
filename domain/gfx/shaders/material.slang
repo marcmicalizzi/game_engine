@@ -1010,6 +1010,46 @@ float3 apply_normal_map_grad(ResolveMaterial material, float2 uv, float2 duv_dx,
 }
 #endif  // MATERIAL_STOCHASTIC
 
+// ---- an instance's tint (R261) ------------------------------------------------------------------
+//
+// **A linear factor an instance puts on its material's base colour factor** (renderer.md, "An
+// instance's tint"; gfx::k_band_tint_mask). Applied to the row as it is read, so everything made
+// from the base colour follows it with no line of its own: the albedo map's product, a metal's F0,
+// a pane's colour, a projected material's three planes, the stochastic blend, whose means carry the
+// factor and are scaled with it. Emissive, roughness, metallic and the normal are the material's.
+//
+// **Every reader that shades a surface's colour takes its row from here** (the resolve, a traced
+// hit, the bounce, the ray through water, the pane's tint, the reference path tracer), so the
+// picture and what reflects it cannot differ; a reader that asks the row for its flags alone keeps
+// `material_of`. A water material's and a terrain root's `albedo` are not a base colour (their
+// own classes read them), so neither takes a tint.
+//
+// `k_scene_tint` (gfx::k_spec_scene_tint) is set true only where an instance of the scene declares
+// one: every other pipeline is `material_of` and nothing else.
+[vk::constant_id(261)] const bool k_scene_tint = false;
+ResolveMaterial tinted_material_of(SceneGeometry geo, InstanceDesc instance, uint cluster_index) {
+  ResolveMaterial material = material_of(geo, instance, cluster_index);
+  if (!k_scene_tint) return material;
+  const uint code = instance_tint_code(instance);
+  if (code == 0u || (material.flags & (k_material_water | 512u)) != 0u) return material;
+  // gfx::unpack_instance_tint, operation for operation.
+  const float3 root = float3(float(255u - ((code >> 16) & 0xffu)), float(255u - (code >> 24)),
+                             float(255u - (code & 0xffu))) *
+                      (1.0 / 255.0);
+  material.albedo.rgb *= root * root;
+#ifdef MATERIAL_STOCHASTIC
+  // The means are the square roots of the mean colour, factor included
+  // (gfx::pack_stochastic_means), so they scale by the tint's root; the top byte is a roughness.
+  if (material_stochastic(material)) {
+    const uint w = asuint(material.uv_offset.z);
+    const uint3 mean = uint3(
+        float3(float(w & 0xffu), float((w >> 8) & 0xffu), float((w >> 16) & 0xffu)) * root + 0.5);
+    material.uv_offset.z = asfloat(mean.x | (mean.y << 8) | (mean.z << 16) | (w & 0xff000000u));
+  }
+#endif
+  return material;
+}
+
 // ---- a material mapped by its surface's own facing (R236) ----------------------------------------
 //
 // **Three planes by the normal** (docs/subsystems/renderer.md, "A material mapped by its surface's

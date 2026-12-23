@@ -98,6 +98,7 @@ bool row_tile(void* state, scene_gen::TileCoord t, const scene_gen::Context& con
   g_log += row.name + " " + coord(t) + ";";
   scene_gen::Placement p;
   p.mesh = 0;
+  p.id = 2;  // the second of the instances its entry names, for an entry that names any (R261)
   const f64 size = static_cast<f64>(context.tile_size);
   p.position =
       WorldPos{(static_cast<f64>(t.x) + 0.5) * size, 0.0, (static_cast<f64>(t.z) + 0.5) * size};
@@ -215,6 +216,33 @@ TEST_CASE("world order: a scene with no ground tiles or no placements registers 
   World empty(one_tile());
   add_scene_consumers(empty, &none, nullptr);
   CHECK(empty.consumer_count() == 0);
+}
+
+// R261 (renderer.md, "An instance's tint"): an entry whose ids name the scene's instances gives a
+// placement its instance's place in the whole read in every ring, which is what its tint is found
+// by; an entry whose ids name none gives none.
+TEST_CASE("world placements: a placement carries the key its instance's tint is found by") {
+  renderer::SceneData scene = scene_of("a", "b");
+  scene.streamed[0].motion_key_base = 7;  // the row's placements are id 2: place 8 of the read
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 2;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  const TileConsumer consumer = placements.consumer();
+  TileEvent here;
+  here.tile = {1, -1};
+  for (const u8 ring : {u8{0}, u8{1}}) {
+    CAPTURE(static_cast<u32>(ring));
+    here.to = ring;
+    REQUIRE((ring == 0 ? consumer.activate(consumer.context, here)
+                       : consumer.change_ring(consumer.context, here)));
+    consumer.commit(consumer.context);
+    const std::span<const renderer::SceneInstance> held = placements.tile_instances(here.tile);
+    REQUIRE(held.size() == 2);
+    CHECK(held[0].motion_key == 8u);
+    CHECK(held[1].motion_key == renderer::k_motion_key_load);
+  }
 }
 
 TEST_CASE("world placements: finite tile storage survives arrivals, rebuilds and departures") {
