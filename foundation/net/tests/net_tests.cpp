@@ -97,6 +97,17 @@ TEST_CASE("net: an HTTP request head parses, and malformed ones do not") {
   CHECK_FALSE(parse_http_request("GET / HTTP/1.1\r\nA: b\r\n folded\r\n", r));
 }
 
+// The 303 that sends a page on once its ticket is spent said "HTTP/1.1 303 Unknown".
+TEST_CASE("net: a status line names its status") {
+  CHECK(http_status_text(303) == "See Other");
+  HttpResponse sent_on;
+  sent_on.status = 303;
+  sent_on.headers.push_back({"Location", "/"});
+  CHECK(format_http_response(sent_on).starts_with("HTTP/1.1 303 See Other\r\n"));
+  CHECK(http_status_text(200) == "OK");
+  CHECK(http_status_text(799) == "Unknown");
+}
+
 TEST_CASE("net: a static path never leaves its directory") {
   CHECK(safe_relative_path("index.html"));
   CHECK(safe_relative_path("js/main.js"));

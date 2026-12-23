@@ -374,6 +374,7 @@ TEST_CASE("listener: a credential binds who a connection is; the shell's ticket 
     const std::string target = shell.substr(shell.find('/', 7));  // "/?ticket=...&session=s1"
     const HttpReply first = http_get(port, target + "&embedded=1");
     CHECK(first.status == 303);
+    CHECK(first.head.starts_with("HTTP/1.1 303 See Other\r\n"));
     CHECK(first.head.find("Location: /?session=s1&embedded=1") != std::string::npos);
     CHECK(first.head.find("ticket") == std::string::npos);
     // Named for the port (ADR-0069 decision 6): two hosts' shells in one browser keep a cookie
