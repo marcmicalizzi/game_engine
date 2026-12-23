@@ -9,9 +9,12 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <random>
+#include <span>
 #include <vector>
 
 using namespace engine;
@@ -65,6 +68,49 @@ u32 check_point(const std::vector<ResolveLight>& lights, const LightGrid& grid,
     CHECK(has_bit(grid, cells, cell, i));
   }
   return reached;
+}
+
+// What a reader sums at a point: each light's colour by its attenuation, in f32, over the lights
+// its walk visits in the array's order (material.slang, `light_walk_begin` and `light_walk_next`).
+// With no grid that is the whole array; with one, the leading lights and then the bits of the
+// point's cell, none outside the box. A light whose attenuation is zero is passed over, as
+// `light_sample` returning false is by every reader.
+struct Summed {
+  Vec3 light{};
+  std::vector<u32> reaching;  // the lights that added a term, in the order they did
+  u32 visited = 0;
+  u32 not_clear = 0;  // lights the grid left out whose (d/r)^2 was not over 1 by 0.005
+};
+Summed sum_at(const std::vector<ResolveLight>& lights, const LightGrid* grid,
+              const std::vector<u32>& cells, Vec3 p) {
+  Summed s;
+  u32 cell = 0;
+  const bool inside = grid != nullptr && light_grid_cell(*grid, p, cell);
+  for (u32 i = 0; i < lights.size(); ++i) {
+    const ResolveLight& light = lights[i];
+    const Vec3 at = light.position_radius.xyz();
+    const f32 r = light.position_radius.w;
+    if (grid != nullptr && i >= grid->first && !(inside && has_bit(*grid, cells, cell, i))) {
+      const Vec3 d{at.x - p.x, at.y - p.y, at.z - p.z};
+      const f32 ratio = (d.x * d.x + d.y * d.y + d.z * d.z) / std::max(r * r, 1e-8f);
+      s.not_clear += ratio > 1.005f ? 0u : 1u;
+      continue;
+    }
+    ++s.visited;
+    const f32 a = light.direction_type.w >= 1.5f ? 1.0f : attenuation(at, r, p);
+    if (a <= 0.0f) continue;
+    const f32 scale = light.color_intensity.w * a;
+    s.light.x += light.color_intensity.x * scale;
+    s.light.y += light.color_intensity.y * scale;
+    s.light.z += light.color_intensity.z * scale;
+    s.reaching.push_back(i);
+  }
+  return s;
+}
+bool same_bits(Vec3 a, Vec3 b) {
+  return std::bit_cast<u32>(a.x) == std::bit_cast<u32>(b.x) &&
+         std::bit_cast<u32>(a.y) == std::bit_cast<u32>(b.y) &&
+         std::bit_cast<u32>(a.z) == std::bit_cast<u32>(b.z);
 }
 
 }  // namespace
@@ -387,4 +433,163 @@ TEST_CASE("light grid: lights that all reach a point are a grid that culls nothi
   }
   CHECK(yes > 20);
   CHECK(no > 20);
+}
+
+// R214: the frame's build decides from the cells as chosen what `light_grid_culls_at` read off them
+// once filled, so it keeps exactly the grids that were kept, bit for bit, and fills no other: over
+// scenes whose lights stand anywhere, and scenes of a ring round the eye whose reaches fall just
+// short of it or just past, where a light that does not reach the eye is still in its cell.
+TEST_CASE("light grid: a frame's grid is built where it culls at the eye and nowhere else") {
+  std::mt19937 rng(214);
+  // From mt19937's own words, each in its own statement (R217's case above says why).
+  const auto uniform = [&rng](f32 lo, f32 hi) {
+    return lo + (hi - lo) * (static_cast<f32>(rng() >> 8) * (1.0f / 16777216.0f));
+  };
+  std::vector<u32> built_cells(k_light_grid_words);
+  std::vector<u32> cells(k_light_grid_words);
+  u32 kept = 0;
+  u32 dropped = 0;   // a grid was filled to be thrown away before R214
+  u32 reaching = 0;  // R217's: every light reaches the eye, and no cell is chosen
+  u32 wrong = 0;
+  for (u32 trial = 0; trial < 600; ++trial) {
+    std::vector<ResolveLight> lights;
+    if (trial % 3 == 0) lights.push_back(moon());
+    const u32 n = 2 + trial % 7;
+    for (u32 i = 0; i < n; ++i) {
+      if (trial % 2 == 0) {
+        const f32 x = uniform(-200.0f, 200.0f);
+        const f32 y = uniform(-20.0f, 20.0f);
+        const f32 z = uniform(-200.0f, 200.0f);
+        const f32 r = uniform(1.0f, 400.0f);
+        lights.push_back(point({x, y, z}, r));
+      } else {
+        const f32 turn = uniform(0.0f, 6.28f);
+        const f32 d = uniform(80.0f, 120.0f);
+        const f32 r = d * uniform(0.93f, 1.05f);
+        lights.push_back(point({d * std::cos(turn), 0.0f, d * std::sin(turn)}, r));
+      }
+    }
+    LightGrid built;
+    REQUIRE(build_light_grid(lights, built_cells, built));
+    const bool culls = light_grid_culls_at(built, built_cells, Vec3{});
+    cells[0] = 0xdeadbeefu;
+    LightGrid grid;
+    const bool said = build_light_grid_at(lights, Vec3{}, cells, grid);
+    wrong += said == culls ? 0u : 1u;
+    if (!said) {
+      const bool untouched =
+          cells[0] == 0xdeadbeefu && grid.cells == 0 && grid.words == 0 && grid.count == 0;
+      wrong += untouched ? 0u : 1u;
+      (light_grid_reaches_all(lights, Vec3{}) ? reaching : dropped) += 1;
+      continue;
+    }
+    ++kept;
+    const u64 bytes = light_grid_bytes(built);
+    REQUIRE(light_grid_bytes(grid) == bytes);
+    const bool same = std::memcmp(&grid, &built, sizeof(grid)) == 0 &&
+                      std::memcmp(cells.data(), built_cells.data(), bytes - sizeof(grid)) == 0;
+    wrong += same ? 0u : 1u;
+  }
+  CHECK(wrong == 0);
+  CHECK(kept > 50);
+  CHECK(dropped > 20);
+  CHECK(reaching > 20);
+}
+
+// R214, and the promise the skipped build rests on: at every point of a frame without its grid, not
+// only at the eye, the whole array sums to the light the grid's walk summed, bit for bit, from the
+// same lights in the same order. The grid is built here as it was before the skip and read beside
+// the array, at points all over the scene and either side of each light's reach. `spared` counts
+// the points where that grid left out a light the eye's cell holds, which is where the skip could
+// have shown. The same lights in the same order is also what the shadow rays' cap ranks and what a
+// traced hit's choice of one lamp steps by, so neither moves.
+TEST_CASE("light grid: a frame without its grid sums the light the grid summed") {
+  std::mt19937 rng(2140);
+  const auto uniform = [&rng](f32 lo, f32 hi) {
+    return lo + (hi - lo) * (static_cast<f32>(rng() >> 8) * (1.0f / 16777216.0f));
+  };
+  std::vector<u32> built_cells(k_light_grid_words);
+  std::vector<u32> cells(k_light_grid_words);
+  const std::vector<u32> none;
+  u32 of_one = 0;   // scenes of one light with a reach
+  u32 of_more = 0;  // scenes whose eye's cell would hold every light
+  u32 wrong = 0;
+  u32 not_clear = 0;
+  u32 spared = 0;
+  u32 lit = 0;
+  for (u32 trial = 0; trial < 300; ++trial) {
+    std::vector<ResolveLight> lights;
+    if (trial % 4 == 0) lights.push_back(moon());
+    const u32 n = 1 + trial % 6;
+    for (u32 i = 0; i < n; ++i) {
+      const f32 turn = uniform(0.0f, 6.28f);
+      const f32 d = uniform(20.0f, 120.0f);
+      const f32 y = uniform(-4.0f, 8.0f);
+      const f32 r = d * uniform(0.97f, 1.4f);
+      ResolveLight light = point({d * std::cos(turn), y, d * std::sin(turn)}, r);
+      light.color_intensity.x = uniform(0.2f, 1.0f);
+      light.color_intensity.y = uniform(0.2f, 1.0f);
+      light.color_intensity.z = uniform(0.2f, 1.0f);
+      light.color_intensity.w = uniform(0.1f, 250.0f);
+      lights.push_back(light);
+    }
+    LightGrid grid;
+    if (build_light_grid_at(lights, Vec3{}, cells, grid)) continue;  // the grid is read as it was
+    (n == 1 ? of_one : of_more) += 1;
+    LightGrid built;
+    REQUIRE(build_light_grid(lights, built_cells, built));
+    std::vector<Vec3> points;
+    for (u32 k = 0; k < 200; ++k) {
+      const f32 x = uniform(-260.0f, 260.0f);
+      const f32 y = uniform(-10.0f, 10.0f);
+      const f32 z = uniform(-260.0f, 260.0f);
+      points.push_back(Vec3{x, y, z});
+    }
+    for (const ResolveLight& light : lights) {
+      if (light.direction_type.w >= 1.5f) continue;
+      for (u32 k = 0; k < 16; ++k) {
+        const f32 turn = uniform(0.0f, 6.28f);
+        const f32 s = light.position_radius.w * uniform(0.98f, 1.02f);
+        points.push_back(Vec3{light.position_radius.x + s * std::cos(turn),
+                              light.position_radius.y,
+                              light.position_radius.z + s * std::sin(turn)});
+      }
+    }
+    for (const Vec3& p : points) {
+      const Summed whole = sum_at(lights, nullptr, none, p);
+      const Summed by_grid = sum_at(lights, &built, built_cells, p);
+      const bool same =
+          same_bits(whole.light, by_grid.light) && whole.reaching == by_grid.reaching;
+      wrong += same && whole.visited == lights.size() ? 0u : 1u;
+      not_clear += by_grid.not_clear;
+      spared += by_grid.visited < whole.visited ? 1u : 0u;
+      lit += whole.reaching.size() > built.first ? 1u : 0u;  // by a light with a reach
+    }
+  }
+  CHECK(wrong == 0);
+  CHECK(not_clear == 0);
+  CHECK(of_one == 50);  // every scene of one light, wherever its reach ends
+  CHECK(of_more > 60);
+  CHECK(spared > 10000);
+  CHECK(lit > 2000);
+}
+
+// R214: one light with a reach is no grid, near the eye or far, behind a moon or alone.
+TEST_CASE("light grid: a frame of one light with a reach walks its array") {
+  std::vector<u32> cells(k_light_grid_words, 0xdeadbeefu);
+  LightGrid grid;
+  const ResolveLight fire = point({30.0f, 0.0f, 0.0f}, 82.0f);
+  const ResolveLight far_lamp = point({300.0f, 0.0f, 0.0f}, 8.0f);
+  for (const ResolveLight& light : {fire, far_lamp}) {
+    const std::vector<ResolveLight> alone = {light};
+    const std::vector<ResolveLight> behind_a_moon = {moon(), light};
+    CHECK_FALSE(build_light_grid_at(alone, Vec3{}, cells, grid));
+    CHECK_FALSE(build_light_grid_at(behind_a_moon, Vec3{}, cells, grid));
+  }
+  CHECK_FALSE(build_light_grid_at(std::vector<ResolveLight>{moon()}, Vec3{}, cells, grid));
+  CHECK_FALSE(build_light_grid_at(std::span<const ResolveLight>{}, Vec3{}, cells, grid));
+  CHECK(cells[0] == 0xdeadbeefu);  // nothing was written to learn it
+  const std::vector<ResolveLight> two = {moon(), fire, far_lamp};
+  CHECK(build_light_grid_at(two, Vec3{}, cells, grid));
+  CHECK(grid.count == 3);
 }

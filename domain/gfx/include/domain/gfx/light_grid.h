@@ -81,25 +81,53 @@ inline f64 light_grid_margin(f64 reach, f64 edge) noexcept {
 bool build_light_grid(std::span<const ResolveLight> lights, std::span<u32> cells,
                       LightGrid& header) noexcept;
 
+// The fewest lights with a reach a frame's grid is built over (R214). A reader of the whole array
+// reads that one light and tests its distance; a reader of a grid over it reads the grid's header
+// and, inside the box, its cell, and then the light where the cell holds it. That is a count of
+// reads and not a time. Where the light is far from the picture the grid's reader stops at the
+// header, and the grid may be the cheaper: the forest staging's one campfire, seen from its
+// standing pose, is such a frame, and it is not measured
+// (lights-by-reach.md, "The fires, measured").
+inline constexpr u32 k_light_grid_least_lights = 2;
+
+// **The frame's grid, built only where it culls** (R214): `build_light_grid` for a frame whose eye
+// is at `eye`, or false, with nothing written to `cells` and the header empty, where the readers
+// are to walk the whole array: fewer than `k_light_grid_least_lights` lights with a reach; every
+// light reaching the eye (`light_grid_reaches_all`); or the eye's cell holding every light
+// (`light_grid_culls_at` false), which is asked of the cells as chosen, before one is filled. Where
+// it is true the grid is `build_light_grid`'s, bit for bit.
+//
+// **The picture is the same bytes either way, elsewhere than the eye too.** A grid not built may
+// have left a light out of cells far from the eye, and a point there now visits it. Such a point is
+// past the light's reach by the margin above, so (d/r)^2 is over 1 by more than a 128th, the
+// falloff clamps it to exactly 1 (a device's division, a few units in the last place off, cannot
+// bring it under) and its window is exactly 0: `light_sample` returns false and every reader passes
+// over the light before a term, a ray or a rank. So what is decided here is a cost, never a byte.
+// (For a reach that is not negative and a point that is a finite number, as every reader's are: the
+// falloff squares the reach, and a grid's reader passes over a point that is not a number.)
+bool build_light_grid_at(std::span<const ResolveLight> lights, Vec3 eye, std::span<u32> cells,
+                         LightGrid& header) noexcept;
+
 // The cell a reader finds for `position`, by the shader's own f32 arithmetic
 // (material.slang, `light_walk_begin`); false outside the grid's box.
 bool light_grid_cell(const LightGrid& grid, Vec3 position, u32& cell) noexcept;
 
 // Whether the grid leaves any light out of the walk at `position`: false when `position`'s cell
 // holds every light past `first`, so a reader there walks what the whole array walks and pays the
-// lookup on top. The renderer asks it at the eye and walks the whole array when it is false (R87's
-// mend): lantern-street's four fires, whose 71 to 82 m reaches cover the street, cost the resolve
-// 0.04 ms more through the grid than through main's loop. Either walk is the same picture, so the
-// choice moves a cost and never a byte.
+// lookup on top. The renderer walks the whole array when it is false at the eye (R87's mend), which
+// `build_light_grid_at` decides without the cells and this reads off them: lantern-street's four
+// fires, whose 71 to 82 m reaches cover the street, cost the resolve 0.04 ms more through the grid
+// than through main's loop.
 bool light_grid_culls_at(const LightGrid& grid, std::span<const u32> cells, Vec3 position) noexcept;
 
 // Whether every light past the leading directional ones reaches `position` by its own reach,
 // before any margin: then the cell holding `position` holds every one of them in any grid
 // `build_light_grid` makes, so `light_grid_culls_at` there is false and the grid would be thrown
-// away. The renderer asks it at the eye before building (R217): the stand-in's two point lights,
-// whose reach is four times the scene's radius, reach every eye, and building their grid only to
-// drop it was 8 microseconds of every frame on the desert overlook. False when there is no light
-// with a reach, or a position or a reach that is not a finite number (the build decides those).
+// away. `build_light_grid_at` asks it at the eye before it chooses a cell (R217): the stand-in's
+// two point lights, whose reach is four times the scene's radius, reach every eye, and building
+// their grid only to drop it was 8 microseconds of every frame on the desert overlook. False when
+// there is no light with a reach, or a position or a reach that is not a finite number (the build
+// decides those).
 bool light_grid_reaches_all(std::span<const ResolveLight> lights, Vec3 position) noexcept;
 
 }  // namespace engine::gfx
