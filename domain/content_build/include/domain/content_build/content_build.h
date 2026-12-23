@@ -554,11 +554,11 @@ void run_mesh_tasks(std::span<MeshTask> tasks, jobs::JobSystem& pool);
 // decoded once into the mix format (docs/subsystems/audio.md, "Built clips") — attaches here as a
 // table of functions rather than by being linked into this module: this module is not a
 // capability and must build, and build the same meshes, with every capability switched off, and a
-// capability is declared after it. So the host that has the capability (engine-content, in a
-// configuration with audio) hands the step to the build, and the build runs it over the manifest's
-// entries for it with the rules meshes get: the key a function of the source's bytes and never of
-// a path or a timestamp, an output that records this source and this key skipped, one job per
-// entry, and results read in manifest order.
+// capability is declared after it. So the capability registers its step here from its own source
+// (`DerivedStepRegistrar`, below), a host that links the capability has the step and one that does
+// not has none, and the build runs it over the manifest's entries for it with the rules meshes get:
+// the key a function of the source's bytes and never of a path or a timestamp, an output that
+// records this source and this key skipped, one job per entry, and results read in manifest order.
 
 struct DerivedStep {
   const char* name = "";            // the step, as a build line names it: "audio"
@@ -578,6 +578,55 @@ struct DerivedStep {
   bool (*build)(std::span<const u8> source, u64 source_hash, u64 build_key,
                 const std::string& output, JsonValue& report, std::string& error) = nullptr;
 };
+
+// Every derived step this executable carries: the descriptors themselves, constant-initialized in
+// their capabilities' sources and never copied. Filled before `main` by `DerivedStepRegistrar`s,
+// read from `main` on.
+class DerivedStepRegistry {
+ public:
+  DerivedStepRegistry() = default;
+  DerivedStepRegistry(const DerivedStepRegistry&) = delete;
+  DerivedStepRegistry& operator=(const DerivedStepRegistry&) = delete;
+
+  static DerivedStepRegistry& global();
+
+  // False, and nothing changes, for a step with no name, no array or a function missing, for the
+  // array "meshes", and for a second step under a name or an array another holds: which of two
+  // built a manifest's entries would depend on link order. The same descriptor again is true.
+  bool add(const DerivedStep& step) noexcept;
+  // Sorted by name: the same list whatever order the registrars ran in.
+  std::span<const DerivedStep* const> steps() const noexcept {
+    return {steps_.data(), steps_.size()};
+  }
+
+ private:
+  Vector<const DerivedStep*> steps_;
+};
+
+// The steps of `DerivedStepRegistry::global()`, in the order a host asks them whether they take a
+// source and answers a manifest's outputs in.
+std::span<const DerivedStep* const> derived_steps() noexcept;
+
+// A capability's registration, at namespace scope in its own source beside the step it adds:
+//
+//   constexpr content_build::DerivedStep k_clip_step{.name = "audio", ...};
+//   const content_build::DerivedStepRegistrar k_clip_step_registrar{k_clip_step};
+//
+// A module holding one is `WHOLE_ARCHIVE`, or the linker drops the object nothing references and
+// the registration with it. A step the registry refuses stops the program with a message.
+struct DerivedStepRegistrar {
+  explicit DerivedStepRegistrar(const DerivedStep& step) noexcept;
+};
+
+// An array of a manifest that no step of this build reads.
+inline constexpr const char* k_rule_step_not_built = "derived.step_not_built";
+
+// A warning for each top-level array of `manifest` that has entries and that nothing here builds:
+// not "meshes", and no registered step's `manifest_array`. It is how a host says that a manifest
+// asks for a capability this build lacks, or spells an array wrongly, rather than pass the entries
+// over in silence. In the order the parsed document holds its keys; none for a file that is not a
+// JSON object, which `read_manifest` refuses with its own sentence.
+Vector<Diagnostic> unbuilt_step_arrays(const std::string& manifest);
 
 // A derived step's build failed: the source was not one it takes, or the output was not written.
 inline constexpr const char* k_rule_derived_build = "derived.build";

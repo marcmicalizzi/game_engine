@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T84",
+  "reason": "T84: content.build runs a manifest's clips, so protocol.md says how they are built, admitted and answered, and apps.md that the audio module registers the step and the warning a build without audio gives; audio.md drops the item from what is left and names the registration",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 312,
+    "page:docs/subsystems/audio.md": -30,
+    "page:docs/subsystems/protocol.md": 1345
+  }
+}
