@@ -257,37 +257,114 @@ TEST_CASE("static shapes: a rebuild taken by a recording that failed is taken ag
   CHECK_FALSE(shapes.taken(0));
 }
 
-// The padding a shape is culled by goes up in the instance's record with the recording after the
-// change, and the renderer's list of records to write is emptied as they are staged. A recording
-// that was refused staged them for nobody, so the entries stay unsent, refusal after refusal, until
-// one is accepted. Clear them in `take` or in `drop_marks` and a count below falls to 0.
-TEST_CASE("static shapes: a padding priced for a recording that failed is owed to the next") {
+namespace {
+
+constexpr u32 k_most_sets = 3;
+constexpr u32 k_set_frames = 5;
+
+// A streamed world's table sets, as `GpuScene::prepare_tables` keeps them: a record written is
+// owed to every set; a recording with anything changed flips to the next set and takes what that
+// set is owed, whether it is then accepted or not; one with nothing changed draws from the set the
+// last recording left. Frame r is preceded by a padding that grows where bit r of `grows` is set
+// and by a tile arriving where bit r of `tiles` is, and is refused where bit r of `fails` is.
+// Returns the records an accepted frame culled by that were not the newest.
+//
+// With `lately`, not `StaticShapes`' rule but the one it is not: a refusal puts back the records
+// changed since a recording was last accepted.
+u32 stale_paddings(StaticShapes& shapes, u32 sets, u32 grows, u32 tiles, u32 fails, bool lately) {
+  shapes.reset(k_entries, k_channels);
+  u32 newest[k_entries] = {};
+  u32 card[k_most_sets][k_entries] = {};
+  bool owed[k_most_sets][k_entries] = {};
+  bool recent[k_entries] = {};
+  u32 current = 0;
+  bool changed = false;
+  const auto write_record = [&](u32 e) {
+    for (u32 s = 0; s < sets; ++s)
+      owed[s][e] = true;
+    changed = true;
+  };
+  u32 stale = 0;
+  for (u32 r = 0; r < k_set_frames; ++r) {
+    if (((grows >> r) & 1u) != 0) {
+      const u32 e = r % k_entries;
+      ++newest[e];
+      recent[e] = true;
+      write_record(e);
+    }
+    if (((tiles >> r) & 1u) != 0) changed = true;
+    const bool accepted = ((fails >> r) & 1u) == 0;
+    if (!lately && shapes.resend()) {
+      for (u32 e = 0; e < k_entries; ++e)
+        write_record(e);
+    }
+    if (changed) {
+      changed = false;
+      current = (current + 1) % sets;
+      for (u32 e = 0; e < k_entries; ++e) {
+        if (owed[current][e] && accepted) card[current][e] = newest[e];
+        owed[current][e] = false;
+      }
+    }
+    if (!accepted) {
+      shapes.refused();
+      for (u32 e = 0; e < k_entries; ++e)
+        if (lately && recent[e]) write_record(e);
+      continue;
+    }
+    shapes.committed();
+    for (u32 e = 0; e < k_entries; ++e) {
+      recent[e] = false;
+      if (card[current][e] != newest[e]) ++stale;
+    }
+  }
+  return stale;
+}
+
+}  // namespace
+
+// **No accepted frame culls a shape by an old padding**, whatever was refused, with two table sets
+// and with three. The rule that puts back only what changed since the last accepted frame has the
+// hole the first check walks: a padding grows and a frame is accepted on one set, a tile's frame
+// flips to the other, which is owed it still, and is refused, and the frame after draws from there.
+// Leave `refused` empty and the second check fails too.
+TEST_CASE("static shapes: after a refusal no table set is left with an old padding") {
+  StaticShapes shapes;  // one, so that its room is made once
+  CHECK(stale_paddings(shapes, 2, 0x1u, 0x2u, 0x2u, true) > 0u);
+  CHECK(stale_paddings(shapes, 2, 0x1u, 0x2u, 0x2u, false) == 0u);
+  constexpr u32 k_masks = 1u << k_set_frames;
+  for (u32 sets = 2; sets <= k_most_sets; ++sets) {
+    CAPTURE(sets);
+    u32 kept = 0;
+    u32 lately = 0;
+    for (u32 grows = 0; grows < k_masks; ++grows) {
+      for (u32 tiles = 0; tiles < k_masks; ++tiles) {
+        for (u32 fails = 0; fails < k_masks; ++fails) {
+          kept += stale_paddings(shapes, sets, grows, tiles, fails, false);
+          lately += stale_paddings(shapes, sets, grows, tiles, fails, true);
+        }
+      }
+    }
+    CHECK(kept == 0u);
+    CHECK(lately > 0u);
+  }
+}
+
+// A refusal is made good once, by the next recording that gets as far as asking, however many were
+// refused before it, so the list the records wait on does not grow a refusal at a time.
+TEST_CASE("static shapes: refusals in a row are made good once") {
   StaticShapes shapes;
   shapes.reset(k_entries, k_channels);
-  const auto unsent = [&shapes] {
-    u32 bits = 0;
-    shapes.unsent([&bits](u32 e) { bits |= 1u << e; });
-    return bits;
-  };
-  const auto cached = [](u32) { return true; };
-  CHECK(unsent() == 0u);  // the load's paddings are in the table it uploads
-  shapes.price(1);
-  shapes.price(1);
-  CHECK(unsent() == 2u);
-  (void)shapes.take(cached);
-  CHECK(unsent() == 2u);  // refused
-  shapes.price(2);
-  shapes.drop_marks();
-  (void)shapes.take(cached);
-  CHECK(unsent() == 6u);  // and again, with what was priced between the two
-  shapes.committed();
-  CHECK(unsent() == 0u);
-  shapes.price(k_entries);  // nobody's
-  CHECK(unsent() == 0u);
-  shapes.price(0);
-  CHECK(unsent() == 1u);
+  CHECK_FALSE(shapes.resend());
+  shapes.refused();
+  shapes.refused();
+  shapes.drop_marks();  // the caches' account is another
+  (void)shapes.take([](u32) { return true; });
+  CHECK(shapes.resend());
+  CHECK_FALSE(shapes.resend());
+  shapes.refused();
   shapes.clear();
-  CHECK(unsent() == 0u);
+  CHECK_FALSE(shapes.resend());
 }
 
 // The cache is one buffer the frames in flight share, so the frame that writes a changed shape

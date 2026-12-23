@@ -166,11 +166,10 @@ void GpuScene::shape_cache_frame(const WorldEye& eye) {
 }
 
 // The recording was accepted, or refused: what it rebuilt and the records it carried are on the
-// card, or they are the next one's again. The records a refused recording took are gone from the
-// pending list (`prepare_records`), so the priced ones are put back on it.
+// card, or they are the next one's again (`morph_padding_frame` writes the records).
 void GpuScene::morph_submitted(bool accepted) {
   if (!accepted) {
-    shapes_.unsent([this](u32 d) { mark_instance_written(deform_instance_[d]); });
+    shapes_.refused();
     return;
   }
   shapes_.committed();
@@ -181,14 +180,22 @@ void GpuScene::price_morph_padding(u32 d) {
   const u32 instance = deform_instance_[d];
   instance_table_[instance].bounds_padding = morph_base_padding_[d] + morph_padding(d);
   mark_instance_written(instance);
-  shapes_.price(d);
 }
 
 // The frame's pose weights into the reaches, and the instances of a channel whose reach moved
 // priced again. Called before the frame's record upload is made, so the frame that plays the
 // weights culls by the padding they need.
+//
+// First, after a refused recording, every morphed instance's record: that recording emptied the
+// list `prepare_records` reads, or in a streamed world the runs of the one table set it flipped to
+// (`prepare_tables`), which may have owed a padding since before the last accepted frame (R425; the
+// other records it lost are R452's).
 void GpuScene::morph_padding_frame(std::span<const f32> pose) {
   if (morph_channel_count_ == 0) return;
+  if (shapes_.resend()) {
+    for (u32 d = 0; d < shapes_.entries(); ++d)
+      if (deform_descs_[d].channel_count != 0) mark_instance_written(deform_instance_[d]);
+  }
   if (!pose_reach_.update(pose, pose_bound.get() ? 0.0f : k_pose_reach_unit)) return;
   for (u32 d = 0; d < shapes_.entries(); ++d) {
     const gfx::DeformDesc& desc = deform_descs_[d];

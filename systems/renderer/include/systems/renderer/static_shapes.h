@@ -20,9 +20,11 @@
 // takes it, so a recording that failed after taking it rebuilt nothing. What a recording took is
 // therefore owed until `committed` says the queue accepted it, as the trail's rows are (R423).
 //
-// **And the padding a shape is culled by**: its instance record goes up with the recording after
-// the change, so a recording that failed left the card's record at the old padding, and nothing
-// writes that record again. What was priced is owed until `committed` too.
+// **And the padding a shape is culled by**: it is in the instance's record, and a recording takes
+// the records to be written off their list before it can fail, so one that failed left the card's
+// record at an old padding for good. After a refusal every entry's record is written again, not
+// those changed lately: a streamed world keeps several table sets and an accepted recording writes
+// one of them, so a set may still be owed a change that every later recording was accepted after.
 //
 // No device, no clock, and nothing allocated after `reset`.
 
@@ -82,19 +84,18 @@ class StaticShapes {
   }
   // Whether the last take took `entry`.
   bool taken(u32 entry) const noexcept { return entry < taken_.size() && taken_[entry] != 0; }
-  // Entry `entry`'s padding was priced again, so its instance record goes up with the next
-  // recording. Neither `take` nor `drop_marks` touches this.
-  void price(u32 entry) noexcept;
-  // The entries priced since a recording was last accepted: what a refused one took with it, for
-  // its caller to put back among the records to be written.
-  template <class Each>
-  void unsent(Each each) const {
-    if (!repriced_) return;
-    for (u32 e = 0; e < priced_.size(); ++e)
-      if (priced_[e] != 0) each(e);
+  // The queue accepted the recording: what it took is rebuilt.
+  void committed() noexcept { open_ = false; }
+
+  // A recording was refused, and the instance records it had taken are on no card.
+  void refused() noexcept { resend_ = true; }
+  // Whether the recording that asks is to write every entry's record again. Asked once a recording,
+  // before its records are taken: recordings refused before that ask nothing and add nothing.
+  bool resend() noexcept {
+    const bool all = resend_;
+    resend_ = false;
+    return all;
   }
-  // The queue accepted the recording: what it took is rebuilt, and what was priced is on the card.
-  void committed() noexcept;
 
   u32 entries() const noexcept { return owed_.size(); }
 
@@ -110,12 +111,11 @@ class StaticShapes {
   Vector<u8> owed_;      // an entry's places not yet told
   Vector<u8> marks_;     // an entry's cache to rebuild
   Vector<u8> taken_;     // and the last take's set
-  Vector<u8> priced_;    // an entry whose record no accepted recording has carried
   u32 channels_ = 0;
   u32 owing_[FramePlaces::k_places] = {};  // entries a place is owed
   bool marked_ = false;
-  bool open_ = false;      // a take whose recording has not been accepted
-  bool repriced_ = false;  // any of `priced_`
+  bool open_ = false;    // a take whose recording has not been accepted
+  bool resend_ = false;  // a refusal no recording has made good
 };
 
 }  // namespace engine::renderer
