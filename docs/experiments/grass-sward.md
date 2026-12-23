@@ -1715,8 +1715,9 @@ with a meadow of several patches beside it, since one repeated patch makes the r
 
 ## The card's law (G305)
 
-2026-12-22, roadmaps G305 and G247. Built in `msvc-debug`, its cases with no device green; not
-yet drawn on a card. The form the section above asks for: behind `renderer.sward.card_law`,
+2026-12-22, roadmaps G305 and G247. Built in `msvc-debug`, its cases with no device green; the
+step drawn on a graphics card on 2026-12-23 (the measure, below), the cost and the looks owed.
+The form the section above asks for: behind `renderer.sward.card_law`,
 **off** by default, a pixel of a sward's card is shaded as the mean of the blades the card stands for, whatever way its plane or its baked normal
 faces, so its tone does not turn with its patch. Off, no pipeline carries the constant and no load
 keeps a record for it: the frame is today's.
@@ -1897,7 +1898,7 @@ so where a kind has dead blades the near form's mean stands above the cards' by 
 4.7 L* at a dead share of 0.03, 0.1 and 0.25. The mend is in the cook (a card's record carrying its
 kind's mean age), which moves cooked bytes, and is G312's.
 
-**The measure**, owed: `sward_steps_tests.cpp`'s case of this name, a line a sun and tier. Its two
+**The measure**: `sward_steps_tests.cpp`'s case of the card's law, a line a sun and tier. Its two
 strips of square and of diagonal patches stand 13.75 degrees off the walk, so their uprights' ratio
 with the law off is 1.14 with the sun behind, not the 1.41 of patches straight ahead. Whether the
 step H2 closes is not asserted: the line `CARD STEP` prints it signed. The case's suns are behind
@@ -1905,14 +1906,28 @@ the eye or ahead, never to the side. The patches' spread is read on a fourth str
 turned patches 8 m out: at 25 m a patch's card holds about 56 pixels on the ray path and 15 under
 the maps at 1,080 rows, under the hundred a patch's own mean asks.
 
+Taken on 2026-12-23 at commit `044fbd755`, `msvc-debug`, an RTX 5090, 1920 x 1080. The graphics
+card was otherwise idle and the machine was not quiet; these are lightnesses of a picture and no
+times. H2 is the mean L* of the turned strip's own pixels, near form -> cards, and in brackets the
+step, cards less near form, so a negative one is a card too dark. The spread is the standard
+deviation of the patches' mean L*, over all eight in every line.
+
 | Configuration | H2 L* off | H2 L* on | ΔE off / on | square − diagonal L*, off / on | patches' spread L*, off / on |
 |---|---|---|---|---|---|
-| traced, 60° | `____` | `____` | `____` | `____` | `____` |
-| traced, 10° behind | `____` | `____` | `____` | `____` | `____` |
-| traced, 10° ahead | `____` | `____` | `____` | `____` | `____` |
-| maps, 60° | `____` | `____` | `____` | `____` | `____` |
-| maps, 10° behind | `____` | `____` | `____` | `____` | `____` |
-| maps, 10° ahead | `____` | `____` | `____` | `____` | `____` |
+| traced, 60° | 24.4794 -> 21.1916 (-3.28786) | 24.4794 -> 21.819 (-2.66046) | 3.43058 / 3.28387 | -0.530346 / 0.0943829 | 2.4625 / 0.123963 |
+| traced, 10° behind | 25.9866 -> 20.155 (-5.83156) | 25.9866 -> 24.5519 (-1.43463) | 6.49204 / 2.14903 | 1.37791 / 0.104594 | 1.35272 / 0.283384 |
+| traced, 10° ahead | 18.5162 -> 23.9575 (5.44134) | 18.5162 -> 15.5134 (-3.00273) | 6.44561 / 3.07126 | -9.99437 / 0.0668947 | 3.77663 / 0.063016 |
+| maps, 60° | 24.0906 -> 21.8475 (-2.24303) | 24.0906 -> 22.273 (-1.81752) | 2.24764 / 2.0894 | 0.66451 / 0.152592 | 2.01343 / 0.162039 |
+| maps, 10° behind | 25.4784 -> 21.3099 (-4.16845) | 25.4784 -> 25.4918 (0.0134309) | 4.45257 / 0.392457 | 1.79787 / 0.0871898 | 1.42587 / 0.271781 |
+| maps, 10° ahead | 18.4865 -> 21.3469 (2.8604) | 18.4865 -> 16.6366 (-1.84988) | 3.22617 / 1.87416 | -8.53297 / 0.0199218 | 2.47704 / 0.0403311 |
+
+**The turn is gone and the step is not.** Under the law the square and the diagonal strips agree, and
+the turned patches with each other, at every sun on both tiers. The step is smaller in every line, but
+only the maps with a low sun behind come within the bound of about 1 L*; the other five leave the
+cards dark, and with the sun ahead the step changes sign, from too light to too dark. How much of
+what is left is the one inclination's, the shadow term's or the missing straw's, the case does not
+separate. With the law off and the sun behind the eye the square strip is the lighter, as the 1.14
+says, but not on the ray path at 60°, where it is the darker by 0.530346; that is not explained.
 
 The cases with no device (`sward_card_tests.cpp`) hold the f32 form to the summed leaves, the tone to
 a patch turned by any angle, the law to 6 % of the blades with the sun behind the eye or low ahead,

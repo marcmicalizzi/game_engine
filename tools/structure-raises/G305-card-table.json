@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G305-card-table",
+  "reason": "G305: the card law's measured table on grass-sward.md, six configurations with the step, the strips' difference and the patches' spread, what it was taken on and what it says",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/grass-sward.md": 1711
+  }
+}
