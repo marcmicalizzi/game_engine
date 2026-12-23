@@ -1,6 +1,6 @@
 #pragma once
 
-// **A live body's flow drawn on its surface, in double** (roadmap R274; docs/subsystems/water.md,
+// **A live body's flow drawn on its surface, in double** (roadmap R274; docs/water-shading.md,
 // "The flow's own surface"): water_live_detail.slang and the part of water.slang it stands on
 // (`water_live_flow`, `water_live_total`, `water_channel_noise`), name for name and step for step.
 // Which of its numbers are derived, a source's or the engine's own is said beside the shader's.

@@ -1887,11 +1887,11 @@ f64 cliff(const void*, i64 x_mm, i64) noexcept {
 
 }  // namespace
 
-// **A grid body's map holds all of its ground** (R265, 2026-11-29; water.md, "How a live body is
-// shaded"): the resolve lifts the map to the live surface, so ground clipped at a still body's 2 m
-// bank would read as metres of water under a film. Every texel answers the ground within one step
-// of the 16 bits; a circle over the same ground keeps its 2 m bank; past 655.35 m of range the bank
-// is clipped where a step is a centimetre.
+// **A grid body's map holds all of its ground** (R265, 2026-11-29; water-shading.md, "How a live
+// body is shaded"): the resolve lifts the map to the live surface, so ground clipped at a still
+// body's 2 m bank would read as metres of water under a film. Every texel answers the ground within
+// one step of the 16 bits; a circle over the same ground keeps its 2 m bank; past 655.35 m of range
+// the bank is clipped where a step is a centimetre.
 TEST_CASE("water: a grid body's depth map holds its ground however high it stands over the level") {
   scene::WaterBody block;
   block.name = "slope";

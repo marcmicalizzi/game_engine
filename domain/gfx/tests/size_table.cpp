@@ -342,11 +342,11 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // contact shadow in the grass (G249 candidate c), a row of its own after R260's (the two rows
 // were written apart on one base and laid in the order batch 80's join carried them).
 // 672, not 656: thin live water on the ground — this frame's live grids' address and their count
-// (R273; water.md, "Thin live water on the ground"), a row of its own that only the water modules
-// read. 688, not 672: the canopy's own attenuation (G250) — the motion stream's address, the
-// canopy's leaf area over Campbell's denominator, and the stream's record count — a row of its own,
-// joined after R273's (batch 98) but laid before it, at 656, so that R273's row, which only the
-// water modules declare, stays the block's last. 704 since W370's row after R273's: the host's
+// (R273; water-shading.md, "Thin live water on the ground"), a row of its own that only the water
+// modules read. 688, not 672: the canopy's own attenuation (G250) — the motion stream's address,
+// the canopy's leaf area over Campbell's denominator, and the stream's record count — a row of its
+// own, joined after R273's (batch 98) but laid before it, at 656, so that R273's row, which only
+// the water modules declare, stays the block's last. 704 since W370's row after R273's: the host's
 // answer at the eye (its flags and depth, two pad words), which only the water modules declare.
 // 720, not 704: the sward vertex's own shade (G245) — the records' address and their count, a pad
 // word — a row of its own that every module declares, laid at 672 before the water modules' rows.

@@ -223,8 +223,8 @@ TEST_CASE("renderer: a sward vertex's neutral word is the container's default re
   CHECK(word == gfx::k_sward_shade_neutral);
 }
 
-// W365 (`renderer.water.live_flume_slope`; water.md, "The lobe by a flume's runs"): off, its
-// default, no pipeline's word carries its constant; on, the water modules' pipelines of a scene
+// W365 (`renderer.water.live_flume_slope`; water-shading.md, "The lobe by a flume's runs"): off,
+// its default, no pipeline's word carries its constant; on, the water modules' pipelines of a scene
 // with a live body carry it, one entry more than off, and no other pipeline does.
 TEST_CASE("renderer: a live body's lobe by a flume's runs keys its water pipelines alone") {
   struct Held {
@@ -282,9 +282,10 @@ TEST_CASE("renderer: a live body's lobe by a flume's runs keys its water pipelin
   }
 }
 
-// R274 (`renderer.water.live_detail`; water.md, "The flow's own surface"): off, its default, no
-// pipeline's word carries its constant and the word is the one without it; on, the water modules'
-// pipelines of a scene with a live body carry it, one entry more, and no other pipeline does.
+// R274 (`renderer.water.live_detail`; water-shading.md, "The flow's own surface"): off, its
+// default, no pipeline's word carries its constant and the word is the one without it; on, the
+// water modules' pipelines of a scene with a live body carry it, one entry more, and no other
+// pipeline does.
 TEST_CASE("renderer: a live body's flow detail keys its water pipelines alone") {
   struct Held {
     tunables::Tunable* tunable = tunables::find("renderer.water.live_detail");

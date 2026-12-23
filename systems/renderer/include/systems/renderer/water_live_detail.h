@@ -1,6 +1,6 @@
 #pragma once
 
-// **A live body's flow, drawn, on the renderer's side** (roadmap R274; docs/subsystems/water.md,
+// **A live body's flow, drawn, on the renderer's side** (roadmap R274; docs/water-shading.md,
 // "The flow's own surface"): the switch and the specialization constant it sets on the water
 // modules' pipelines. What is drawn is water_live_detail.slang's.
 

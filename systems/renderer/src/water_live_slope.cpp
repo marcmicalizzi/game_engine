@@ -11,8 +11,8 @@ tunables::Bool water_live_flume{
     "renderer.water.live_flume_slope", false,
     "A look, off until the owner has judged it: running live water is as rough as a flume's runs "
     "say (an rms slope of 0.048 in tranquil flow, where the default gives 0.005 to 0.008), so a "
-    "riffle's mirror is softer. Read when the resolve's pipelines are made (water.md, The lobe by "
-    "a flume's runs; W365)"};
+    "riffle's mirror is softer. Read when the resolve's pipelines are made (water-shading.md, The "
+    "lobe by a flume's runs; W365)"};
 
 }  // namespace
 
