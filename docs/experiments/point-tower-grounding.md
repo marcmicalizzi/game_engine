@@ -21,7 +21,7 @@ That is Approved Document B, above; the licence's text was read on the [National
 
 - **ZR**: the page (HTML) of each section named, 62-343, 87-323, 23-435, 23-371, 131-434, 93-566, 117-344 and 125-34, saved and read with its markup taken off. The last two were first answered with a gateway timeout (504), not a refusal, and came when the same request was made again, 117-344 on the third and 125-34 on the fourth; their final addresses were not recorded. The site's Disclaimer page was fetched, saved and read the same way.
 - **MDL**: the page (HTML) of section 30, saved and read with its markup taken off, on the first request. The site's policies page the same way.
-- **ADB**: the PDF of volume 1, fetched from the government's own publishing host, `assets.publishing.service.gov.uk`, at the address the page named in the table links, saved, and read by text extraction, so its tables were read as extracted text and its drawings were not looked at. Its final address was not recorded.
+- **ADB**: the publication's landing page on `www.gov.uk` (HTML), saved on the first request and read with its markup taken off, for the editions it lists and the PDF's address. No figure is from that page. Then the PDF of volume 1, fetched from the government's own publishing host, `assets.publishing.service.gov.uk`, at the address the page named in the table links, saved, and read by text extraction, so its tables were read as extracted text and its drawings were not looked at. Its final address was not recorded.
 - **The Open Government Licence**, version 3.0: the National Archives' page (HTML), saved and read with its markup taken off, on the first request.
 
 **BC** is not in the list, because it was refused and stays WAITING.
