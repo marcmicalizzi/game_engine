@@ -382,8 +382,9 @@ the same from the far lip to the end. Three things follow that a game has to kno
 - **The default mover is the engine's walker at a sprint, not a person.** 4.08 m of air is what
   the walker's numbers give, and the walker is not this row's to change. A reader of the row
   relays that an ordinary adult's safe standing jump is about 1.2 m and a fit adult's about 1.8 m,
-  their own judgement on two national fitness datasets (mean less two standard deviations):
-  **the reader's figures, relayed, not read here.** A game whose people should jump like people
+  their own judgement on two national fitness datasets (mean less two standard deviations) that
+  this page does not name: **the reader's figures, relayed, not read here, and no default or test
+  bound rests on them** ("Grounding", below). A game whose people should jump like people
   sets `max_jump_distance`, or `run_speed` to the speed its movers jump at; at the walker's own
   walk the arc gives 1.22 m.
 - **The mesh's step is not the walker's.** `NavBuildParams::agent_max_climb` is 0.4 m by default
@@ -394,27 +395,52 @@ the same from the far lip to the end. Three things follow that a game has to kno
   it is the caller's `PathFilter::area_cost` for that area, a multiplier on the link's length
   (1.5 by default, and older than this row). The same reader relays energy figures by which a jump
   costs about a fixed 25 m of level walking plus its length, and a climb at least 13 m of walking
-  for each metre climbed, derived from one paper: **relayed, not read here, and not applied.**
+  for each metre climbed, derived, the reader says, from one paper this page does not name:
+  **relayed, not read here, and not applied.**
   They are an energy cost, not a time, and a fixed term cannot be said with a multiplier on a
   length, so there is no constant here to carry them; when a link gets a cost of its own it is a
   named tunable described as energy.
 
 **Grounding: what was read, and what was not.** The row asks for published figures for human
 standing and running jump reach and for a safe drop height beside the defaults. **None was read.**
-The work was done where the hosts that serve the literature were refused by the network, so no
-paper's text or table was opened, and no figure from one is used or cited here. What a search's
-summaries named, for whoever reads them next, and nothing more than named: drop-landing studies of
-trained and untrained landers from a quarter and a half of body height (Standing and Maulder,
-2015, *Journal of Sports Science and Medicine*) and of landing techniques (Puddle and Maulder,
-2013, the same journal); standing-long-jump reference values for schoolchildren and a validity
-study in adults, with no adult mean in any summary; and trauma cohorts that band falls at under
-1 m, 1 to 2.9 m, 3 to 5.9 m and 6 m or more. So:
+In this stage's work (landed 2026-12-21, roadmap S31) two open-access articles were asked for and
+both were refused, the host not resolving from the machine, so neither was opened:
+`https://pmc.ncbi.nlm.nih.gov/articles/PMC4657414/`, asked for the drop heights it used, and
+`https://pmc.ncbi.nlm.nih.gov/articles/PMC7385687`, asked for standing long jump distances. Their
+titles are not on record here, nor which of the papers named below either address is. Four web
+searches followed: for adults' standing long jump norms, for drop-landing height and ground
+reaction force, for young adults' standing broad jump means, and for the fall height at which
+adults are seriously hurt. The search engine's excerpts are all the row saw of any outside
+source; no page behind one was opened. **An excerpt is a pointer, not a read**: every outside
+figure on this page is relayed and unread, none is used, no constant, default or test bound rests
+on one, and each waits for someone who can open its source. Figure by figure:
+
+- **Drops from a quarter and a half of body height**: a search excerpt of Standing and Maulder
+  (2015, *Journal of Sports Science and Medicine*), on trained and untrained landers. Relayed
+  from the excerpt, unread.
+- **Landing techniques**: a search excerpt of Puddle and Maulder (2013, the same journal). The
+  excerpt gave no figure.
+- **Standing long jump**: search excerpts, sources not recorded, of reference values for
+  schoolchildren and of a validity study in adults. No excerpt gave an adult mean, so there is no
+  figure.
+- **Falls banded at under 1 m, 1 to 2.9 m, 3 to 5.9 m and 6 m or more**: search excerpts of
+  trauma cohorts, sources not recorded. Relayed from the excerpts, unread.
+- **1.2 m and 1.8 m of standing jump, 25 m of walking a jump and 13 m a metre climbed** ("Who a
+  link is for"): relayed by a reader of the row and not from these searches; what the reader
+  opened is not on record. Unread here, and in the same class.
+
+Everything else on this page is the engine's own. Read from its code: the walker's 4.0 m/s,
+9.81 m/s² and 5.0 m/s, its 1.5 m/s walk, and the 0.4 m and 0.35 m steps. Arithmetic on those: the
+0.82 m, the 0.82 s, the 4.08 m, the 1.22 m, the 0.96 m and the setbacks. Choices: the 2.0 m drop,
+the 1.0 m reach, the sampling. The tests' 1.2 m and 0.8 m limits are a fixture's, either side of
+what its one-metre gap needs; whether 1.2 m was picked with the reader's figure in mind is not on
+record, and no case asserts anything about people. So:
 
 | Default | Value | Where it comes from |
 |---|---|---|
 | `jump_speed`, `gravity`, `run_speed` | 4.0, 9.81, 5.0 | `physics::CharacterConfig`, read; the reach is arithmetic on them |
 | `max_jump_distance` | 0 (none) | the arc is the limit until a game states a physical one |
-| `max_drop_height` | 2.0 m | **a choice, unverified**: about a standing agent's own height, no source read |
+| `max_drop_height` | 2.0 m | **a choice, unverified**: about a standing agent's own height; no source read, and it rests on no excerpt above |
 | `drop_reach` | 1.0 m | a choice: what a 1.5 m/s walk (`walk_speed`) covers while falling 2 m, 0.96 m |
 | `sample_step`, `link_spacing` | 0.5 m, 4 m | sampling choices, not facts about people |
 
