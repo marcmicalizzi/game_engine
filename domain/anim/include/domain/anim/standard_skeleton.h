@@ -138,10 +138,14 @@ void retarget_pose(const Retarget& retarget, const Pose& source_pose, Pose& out)
 // Every one of these is a deliberate omission rather than an oversight, and the next person to
 // work on the standard skeleton should start here.
 //
-//  * **No IK, so no foot or hand locking.** A retargeted walk on a character with different leg
-//    proportions slides, because scaling the hip translation corrects the stride but not the
-//    contact. Foot IK is the fix ([05 §5.11], [05 §5.15]'s "Procedural animation and IK" row),
-//    and it needs a contact channel on the clip that nothing authors yet.
+//  * **No foot or hand locking, though the solver it needs exists.** A retargeted walk on a
+//    character with different leg proportions slides, because scaling the hip translation
+//    corrects the stride but not the contact. `domain/anim/ik.h` (roadmap S34's first stage) is
+//    the analytic two-bone solve that puts an ankle or a wrist on a point, by chain or by role
+//    (`solve_limb`). What is still missing is everything that tells it where and when: a contact
+//    channel on the clip that nothing authors yet, the planted point held over the ticks a foot
+//    is down, and the pass that runs it ([05 §5.11], [05 §5.15]'s "Procedural animation and IK"
+//    row; docs/subsystems/anim.md, "What is left for foot locking").
 //  * **No bone-length compensation on the limbs.** Only the root's translation deviation is
 //    scaled; a joint that is not the root takes the source's translation deviation as-is, which
 //    is right for a rig whose limbs translate only at the root (nearly all of them) and wrong for
@@ -149,7 +153,8 @@ void retarget_pose(const Retarget& retarget, const Pose& source_pose, Pose& out)
 //  * **No twist distribution**, so a forearm-twist joint on the target that the source does not
 //    have keeps its bind rotation and the wrist shears.
 //  * **No joint limits and no pose validation.** A mapping that pairs a hinge with a ball joint
-//    produces whatever the arithmetic gives.
+//    produces whatever the arithmetic gives. The IK solver has none either: it will fold a knee
+//    forward if the pole says so.
 //  * **Name matching only**, with no authored mapping file and no pose-based inference; the
 //    canonical set has no fingers, no toe joints past the base, and no face.
 //  * **The offsets are rotations and translations, not a full basis change.** Two rigs whose

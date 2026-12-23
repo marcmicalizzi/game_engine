@@ -8,10 +8,10 @@
 # record here to avoid a same-layer dependency would be a copy that can drift.
 engine_module(NAME anim LAYER domain
   DEPS base containers math time log geometry
-  SOURCES src/skeleton.cpp src/clip.cpp src/standard_skeleton.cpp)
+  SOURCES src/skeleton.cpp src/clip.cpp src/standard_skeleton.cpp src/ik.cpp)
 
 engine_module_tests(NAME anim
-  SOURCES tests/anim_tests.cpp tests/retarget_tests.cpp tests/size_table.cpp)
+  SOURCES tests/anim_tests.cpp tests/retarget_tests.cpp tests/ik_tests.cpp tests/size_table.cpp)
 
 # The matrix kernels on their own, with no ECS, no pose pool and no world above them: ADR-0031
 # found `local_to_model` + `skinning_matrices` 42% slower at x86-64-v3 by subtracting two tick

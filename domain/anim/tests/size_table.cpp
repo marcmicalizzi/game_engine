@@ -2,6 +2,7 @@
 // already pins; what is pinned here is what crosses a boundary.
 #include <core/base/size_table.h>
 #include <domain/anim/clip.h>
+#include <domain/anim/ik.h>
 #include <domain/anim/skeleton.h>
 #include <domain/anim/standard_skeleton.h>
 
@@ -27,3 +28,12 @@ ENGINE_EXPECT_SIZE(24, 4, anim::WeightTrack);
 // The per-joint offsets of a retarget, one per target joint: a source index, the source's bind
 // rotation inverse and translation, and the target's own bind transform.
 ENGINE_EXPECT_SIZE(72, 4, anim::RetargetJoint);
+
+// Two-bone IK (S34's first stage), kept per limb and walked per limb per character per tick by
+// the batch solve. A chain is three joint indices and the end rule, 16 bytes; a target is a
+// position and a pole, 24, six floats with nothing between; a result is the shortfall, the
+// status and the pole-fallback flag in 8, with its two spare bytes named so the struct has no
+// padding a hash of results could read.
+ENGINE_EXPECT_SIZE(16, 4, anim::TwoBoneChain);
+ENGINE_EXPECT_SIZE(24, 4, anim::TwoBoneTarget);
+ENGINE_EXPECT_SIZE(8, 4, anim::TwoBoneResult);
