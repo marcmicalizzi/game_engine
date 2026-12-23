@@ -752,3 +752,235 @@ TEST_CASE(
     CHECK(a.stats.clip_builds == a.stats.activated);
   }
 }
+
+namespace {
+
+// Every held tile's pieces as their bits — where each piece stands, its turn, its vertices and its
+// indices — by tile.
+struct TileBits {
+  i32 x = 0;
+  i32 z = 0;
+  Vector<u32> words;
+};
+
+Vector<TileBits> held_bits(const SceneCollision& collision) {
+  Vector<TileBits> out;
+  for (u32 t = 0; t < collision.held_tiles(); ++t) {
+    HeldTile tile;
+    REQUIRE(collision.held_tile(t, tile));
+    TileBits bits;
+    bits.x = tile.coord.x;
+    bits.z = tile.coord.z;
+    bits.words.push_back(tile.pieces);
+    for (u32 p = 0; p < tile.pieces; ++p) {
+      HeldPiece piece;
+      REQUIRE(collision.held_piece(t, p, piece));
+      for (const f32 f : {piece.offset.x, piece.offset.y, piece.offset.z, piece.rotation.x,
+                          piece.rotation.y, piece.rotation.z, piece.rotation.w})
+        bits.words.push_back(std::bit_cast<u32>(f));
+      bits.words.push_back(static_cast<u32>(piece.vertices.size()));
+      for (const Vec3 v : piece.vertices)
+        for (const f32 f : {v.x, v.y, v.z})
+          bits.words.push_back(std::bit_cast<u32>(f));
+      for (const u32 i : piece.indices)
+        bits.words.push_back(i);
+    }
+    out.push_back(std::move(bits));
+  }
+  return out;
+}
+
+// The same tiles holding the same bits, in whatever order the consumer holds them (the order they
+// were taken in, which a release and a build change).
+bool same_tiles(const Vector<TileBits>& a, const Vector<TileBits>& b) {
+  if (a.size() != b.size()) return false;
+  for (const TileBits& ta : a) {
+    bool found = false;
+    for (const TileBits& tb : b)
+      found = found || (ta.x == tb.x && ta.z == tb.z && ta.words == tb.words);
+    if (!found) return false;
+  }
+  return true;
+}
+
+// What a release must give back and a build take again: the counts and bytes the consumer and the
+// backend hold now.
+struct Resident {
+  u32 tiles = 0;
+  u32 bodies = 0;
+  u32 placements = 0;
+  u32 proxies = 0;
+  u32 proxy_triangles = 0;
+  u32 clip_proxies = 0;
+  u32 clip_triangles = 0;
+  u64 proxy_bytes = 0;
+  u64 compound_bytes = 0;
+  u32 world_bodies = 0;
+  bool operator==(const Resident&) const = default;
+};
+
+Resident resident(const SceneCollision& collision, const physics::World& physics) {
+  const Stats s = collision.stats();
+  Resident r;
+  r.tiles = s.tiles;
+  r.bodies = s.bodies;
+  r.placements = s.placements;
+  r.proxies = s.proxies;
+  r.proxy_triangles = s.proxy_triangles;
+  r.clip_proxies = s.clip_proxies;
+  r.clip_triangles = s.clip_triangles;
+  r.proxy_bytes = s.proxy_bytes;
+  r.compound_bytes = s.compound_bytes;
+  r.world_bodies = physics.body_count();
+  return r;
+}
+
+}  // namespace
+
+// **A tile released and built again within one frame** (W286, item 4; docs: "A triangle has one
+// tile"). A tile's cut of a wide mesh is kept by the tiles that hold it and let go with the last
+// (`clip_proxy_for`, `release_tile_proxies`), so a ring that lets a tile go and takes it again
+// between two steps of the walker — a teleport out and back, a ring made anew — frees the cut's
+// shape and builds it again while the walker's last contacts still name the freed body. Here the
+// ring round a walker standing on a tile's edge (four tiles held) is moved away and back with no
+// step between, sixty times: a tile to the east (the two western tiles let go and built again,
+// the two under the walker's east side kept), and two kilometres off (all four). After every round:
+// **the result is the first build's** — every held tile's pieces the same bits, place, turn,
+// vertices and indices; **the reservation is not leaked** — the cuts resident, their triangles, the
+// proxies' and compounds' bytes, the pieces and the bodies, the consumer's and the physics world's,
+// are what they were, and the cuts built over the rounds are exactly the tiles taken again; and
+// **nothing reads the released tile's shapes** — the walker, whose contacts were with the bodies
+// let go, steps on and stays where it stood to the micron, on the ground, with the contacts it had,
+// and a ray down beside it lands on the sheet at the height it did.
+//
+// What makes it fail: a cut's reference kept by a tile that let it go (the residents grow), a cut
+// freed while a tile still names it (the pieces differ, or the walker falls), a build that reads
+// the cut it replaced, or a walker stepped against a body that is gone. The second and the last
+// are a read of freed memory, which this case shows only where it changes an answer: the
+// sanitizer preset is where it would show as itself.
+TEST_CASE("scene_collision: a tile released and built again within one frame is the first build") {
+  const Plate plate;
+  renderer::SceneData scene;
+  plate_scene(plate, Placing{}, scene);
+  Config config = hold_config(Hold::cut);
+  config.keep_shapes = true;
+  physics::World physics;
+  REQUIRE(physics.init(seam_physics()) == physics::Status::Ok);
+  SceneCollision collision;
+  std::string error;
+  REQUIRE_MESSAGE(collision.create(physics, scene, nullptr, config, &error), error);
+  // No budget, so a ring change is whole at once, and no band a tile is kept through past the
+  // radius, so the ring moved a tile east lets the two western tiles go.
+  world::RingParams ring = seam_ring(config.tile_size, 0);
+  ring.hysteresis = 0.0f;
+  world::World world(ring);
+  world.add_consumer(collision.consumer());
+  // On the tile edge x = 1056, 2 m from the corner where four tiles meet: its capsule over two
+  // tiles' cuts.
+  const WorldPos home{1056.0, plate_height(plate, 16.0, 14.0) + 0.3, 1054.0};
+  const WorldPos east{home.x + 32.0, home.y, home.z};
+  const WorldPos far{home.x + 2048.0, home.y, home.z};
+  sim::ObserverSet at;
+  const auto ring_round = [&](WorldPos p, u64 tick) {
+    at.clear();
+    at.add(p, 1.0f);
+    world.update(at, tick, true);
+  };
+  ring_round(home, 0);
+  physics::CharacterBody body;
+  physics::CharacterConfig c;
+  c.step_hz = 240;
+  c.walk_speed = 5.0f;
+  REQUIRE(body.create(physics, c, home) == physics::Status::Ok);
+  u64 tick = 0;
+  const auto stand = [&](u32 steps) {
+    for (u32 k = 0; k < steps; ++k) {
+      ++tick;
+      ring_round(body.feet(), tick);
+      (void)collision.follow(body);
+      REQUIRE(body.step(physics::CharacterInput{}) == physics::Status::Ok);
+    }
+  };
+  const auto ground_under = [&](f64 dx) {
+    physics::RayHit hit;
+    const WorldPos from{home.x + dx, home.y + 5.0, home.z};
+    REQUIRE(physics.cast_ray(from, Vec3{0.0f, -10.0f, 0.0f}, hit));
+    return hit.position.y;
+  };
+  stand(120);
+  REQUIRE(body.state().ground == physics::Ground::OnGround);
+  const Vector<TileBits> first = held_bits(collision);
+  u32 first_triangles = 0;
+  for (const TileBits& t : first)
+    first_triangles += t.words[0];
+  const Resident held = resident(collision, physics);
+  const WorldPos stood = body.feet();
+  const u32 contacts = body.contact_count();
+  const f64 west_y = ground_under(-0.5);
+  const f64 east_y = ground_under(0.5);
+  // On an edge the ring of 1.5 tiles holds the four tiles round the corner beside it (the next
+  // row's middles are 48.7 m off).
+  REQUIRE(held.tiles == 4);
+  REQUIRE(first.size() == 4);
+  CHECK(first_triangles == 4);  // a piece a tile: the sheet's cut
+  CHECK(held.clip_proxies == 4);
+  CHECK(contacts >= 1);
+  const u64 built = collision.stats().clip_builds;
+  const u64 activated = collision.stats().activated;
+
+  u32 differing = 0;
+  u32 leaked = 0;
+  u32 off_ground = 0;
+  u32 contacts_differ = 0;
+  f64 moved = 0.0;
+  f64 ray_moved = 0.0;
+  u64 built_away_east = 0;
+  for (u32 round = 0; round < 60; ++round) {
+    const bool all = (round % 2) != 0;
+    // Away and back with no step of the walker between: one frame's two ring changes.
+    const u64 built_before = collision.stats().clip_builds;
+    ring_round(all ? far : east, tick);
+    const Stats away = collision.stats();
+    if (all) {
+      CHECK(away.clip_proxies == 0);
+      CHECK(away.clip_triangles == 0);
+    } else {
+      // A tile east the ring holds four tiles again: the two it shares, their cuts kept, and two
+      // new ones, their cuts built.
+      CHECK(away.clip_proxies == 4);
+      built_away_east += away.clip_builds - built_before;
+    }
+    ring_round(home, tick);
+    differing += same_tiles(held_bits(collision), first) ? 0u : 1u;
+    leaked += resident(collision, physics) == held ? 0u : 1u;
+    stand(4);
+    off_ground += body.state().ground == physics::Ground::OnGround ? 0u : 1u;
+    contacts_differ += body.contact_count() == contacts ? 0u : 1u;
+    const DVec3 d = body.feet() - stood;
+    moved = std::max(moved, std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z));
+    ray_moved = std::max(ray_moved, std::fabs(ground_under(-0.5) - west_y));
+    ray_moved = std::max(ray_moved, std::fabs(ground_under(0.5) - east_y));
+  }
+  const Stats after = collision.stats();
+  MESSAGE("sixty rounds away and back in a frame: "
+          << after.clip_builds - built << " cuts built again over " << after.activated - activated
+          << " tiles taken (" << built_away_east << " of the cuts for the ring a tile east); "
+          << differing << " rounds held other pieces, " << leaked
+          << " left other counts or bytes resident (" << held.clip_proxies << " cuts of "
+          << held.clip_triangles << " triangles, " << held.proxy_bytes << " proxy bytes, "
+          << held.compound_bytes << " compound bytes, " << held.world_bodies
+          << " bodies); the walker moved at most " << moved * 1.0e6 << " um, " << off_ground
+          << " rounds off the ground, " << contacts_differ << " with other contacts than its "
+          << contacts << "; a ray's ground moved at most " << ray_moved * 1.0e6 << " um");
+  CHECK(differing == 0);
+  CHECK(leaked == 0);
+  // A round east: two tiles taken there and their cuts built, two let go at home and built again.
+  // A round far off: four tiles taken there, where no sheet is, and the four at home built again.
+  CHECK(built_away_east == 30 * 2);
+  CHECK(after.clip_builds - built == 30 * 4 + 30 * 4);
+  CHECK(after.activated - activated == 30 * 4 + 30 * 8);
+  CHECK(off_ground == 0);
+  CHECK(contacts_differ == 0);
+  CHECK(moved < 1.0e-6);
+  CHECK(ray_moved == 0.0);
+}
