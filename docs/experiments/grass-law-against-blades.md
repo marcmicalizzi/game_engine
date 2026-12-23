@@ -17,7 +17,7 @@ graphics card**; the captured figures it is held against are G305's (RTX 5090, `
 ## The answer
 
 1. **The reconstruction holds.** All six captured near forms, three suns by rays and by maps, come
-   back within 0.04 L\*. What follows about the near form is a sum over the blades the captures drew.
+   back to about 0.04 L\*. What follows about the near form is a sum over the blades the captures drew.
 2. **The law's leaves do not stand for them.** The blades the eye sees lie at 64 degrees in the mean,
    not 73, with a tenth of them under 30. The law is 2 to 5 % dark at a high sun, 18 to 19 % bright at
    a low sun behind the eye, and gives nothing at all with a low sun ahead, where the blades give a
@@ -161,7 +161,8 @@ shortfall at the high sun and a third to two fifths with the sun ahead (noisy).
 written and **has never been run**; it is skipped unless asked for. For the three suns by rays and by maps
 it prints, near form and cards under the law: the pixels, the linear picture's luminance, its ambient
 (worked out from the captured normal and albedo) and what is left for the sun, the share the shadow query
-lets through, and the albedo as sampled. It settles
+lets through, and the albedo as sampled. Its first line says how many such lines to expect, 12 where the
+device traces rays and 6 where it has the maps alone, and it fails when fewer were measured. It settles
 
 - the atlas: the cards' albedo by rays, 0.89 of the blade's if the filter is as here, 0.80 if the rest
   of the step is its;

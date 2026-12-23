@@ -619,8 +619,8 @@ TEST_CASE("sward blades: the summing fed the law's own leaves gives the law") {
     CAPTURE(sun.name);
     const Dvec3 light = ref::dvec3(sun_direction(sun.azimuth, sun.elevation));
     const Sent law = law_of(s, up, light);
-    const Dvec3 summed = sum_facets(many, s, light, false, &far).diffuse *
-                         (1.0 / sum_facets(many, s, light, false, &far).weight);
+    const Sum turn = sum_facets(many, s, light, false, &far);
+    const Dvec3 summed = turn.diffuse * (1.0 / turn.weight);
     const Sum lobe = sum_facets(six, s, light, false, &far);
     // The same leaves by the reference's own loop, in double: every sun to a millionth of itself.
     const leaves::Sums loop =
@@ -1057,11 +1057,6 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
 TEST_CASE("sward blades: the flight that takes sun, shadow, ambient and albedo apart" *
           doctest::skip()) {
   using engine::renderer::shadow_fixture::Gpu;
-  Gpu gpu;
-  if (!gpu.ok) {
-    MESSAGE("renderer unavailable here: " << gpu.why);
-    return;
-  }
   const test::TempDir tmp("renderer_sward_blades_flight");
   REQUIRE(tmp.ok());
   const std::string patch = slashes(tmp.file("patch.flora.json"));
@@ -1113,6 +1108,34 @@ TEST_CASE("sward blades: the flight that takes sun, shadow, ambient and albedo a
   std::string error;
   REQUIRE_MESSAGE(load_scene(desc, data, error), error);
   const Eye eye = eye_of(Dvec3{0.0, -k_eye_m, -30.0}, wide(k_fov_y), k_width, k_height);
+  // Below the cook: a device open here holds the card's lock, and nothing above asks for one.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  // What the device can draw is asked before anything is drawn, so a flight that measured half of
+  // it fails and says so: by the maps wherever the fixture opens, by rays where it can trace.
+  u32 tiers = 0;
+  std::string by, lacking;
+  for (const bool traced : {true, false}) {
+    RenderSettings settings;
+    settings.raster = traced ? RasterMode::RayTrace : RasterMode::Hardware;
+    settings.shadows = traced ? ShadowMode::RayTraced : ShadowMode::Cascaded;
+    ResolvedSettings resolved;
+    resolve_settings(settings, gpu.device.features(), &data, resolved);
+    const RenderAvailability here = check_availability(resolved, gpu.device.features());
+    if (here != RenderAvailability::Ok) {
+      lacking += std::string("; not ") + (traced ? "rays: " : "maps: ") +
+                 unavailable_reason(here, gpu.device);
+      continue;
+    }
+    by += std::string(tiers > 0 ? " and " : "") + (traced ? "rays" : "maps");
+    ++tiers;
+  }
+  const u32 expected = tiers * static_cast<u32>(std::size(k_suns));
+  say(text("flight | expect %u FLIGHT lines: by %s, three suns, near form and cards%s",
+           expected * 2, tiers > 0 ? by.c_str() : "nothing", lacking.c_str()));
   constexpr gfx::ResolveMode k_modes[4] = {gfx::ResolveMode::Shaded, gfx::ResolveMode::Shadow,
                                            gfx::ResolveMode::Albedo, gfx::ResolveMode::Normals};
   u32 measured = 0;
@@ -1204,6 +1227,9 @@ TEST_CASE("sward blades: the flight that takes sun, shadow, ambient and albedo a
     }
   }
   CHECK(measured > 0);
+  CHECK_MESSAGE(measured == expected, "G329 | flight | by " << by << ": " << measured
+                                                            << " configurations measured of "
+                                                            << expected << lacking);
 }
 
 #endif  // ENGINE_RENDERER_TESTS_FLORA
