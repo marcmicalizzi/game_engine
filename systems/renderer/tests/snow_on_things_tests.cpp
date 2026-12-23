@@ -333,8 +333,10 @@ u32 constant_of(const gfx::Specialization& spec) {
 
 }  // namespace
 
-// Turns red with `scene_snow_specialize` setting a 0 where there is no snow, or with any of the four
-// makers left without the call.
+// Turns red with `scene_snow_specialize` setting a 0 where there is no snow, or with the call left
+// out of the resolve's choice or of the word the sun passes and the bounce share. The queue's sun
+// passes take that word (`SceneRenderer::fact_specialization`). Two makers need a device and are not
+// asked here: the class folds and the reference path tracer.
 TEST_CASE("snow on things: a scene that lays none gives no pipeline the constant") {
   for (const bool shadows : {false, true}) {
     CAPTURE(shadows);
@@ -353,29 +355,34 @@ TEST_CASE("snow on things: a scene that lays none gives no pipeline the constant
     CHECK(on.specialization.count == off.specialization.count + 1u);
     CHECK(bounce_on.count == bounce_off.count + 1u);
   }
-  // Over the whole list, the same pipelines either way; with it, the resolve's, the half pass's and
-  // the bounce's alone carry the word.
+  // Over the whole list, the same pipelines either way, and with it both sun passes carry the word.
   ResolvedSettings resolved;
   resolved.shadows = true;
   ScenePipelineFacts facts;
   facts.terrain = true;
+  CHECK(constant_of(scene_fact_specialization(facts)) == ~0u);
+  ScenePipelineOptions options;
+  options.diagnose = gfx::k_resolve_diagnose_sun_pass;  // the list describes the sun pass too
   const auto described = [&] {
-    return describe_scene_pipelines(facts, resolved, ScenePipelineOptions{},
-                                    gfx::Format::R8G8B8A8Unorm);
+    return describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
   };
   const Vector<ScenePipelineDesc> without = described();
   facts.snow = true;
+  CHECK(constant_of(scene_fact_specialization(facts)) == 1u);
   const Vector<ScenePipelineDesc> with = described();
   REQUIRE(without.size() == with.size());
   bool half = false;
+  bool sun = false;
   for (u32 i = 0; i < with.size(); ++i) {
     CHECK(with[i].slot == without[i].slot);
     CHECK(constant_of(without[i].specialization) == ~0u);
     const bool told = constant_of(with[i].specialization) == 1u;
     CHECK(with[i].specialization.count == without[i].specialization.count + (told ? 1u : 0u));
     half = half || (told && with[i].slot == ScenePipelineSlot::half_sun);
+    sun = sun || (told && with[i].slot == ScenePipelineSlot::sun_pass);
   }
   CHECK(half);
+  CHECK(sun);
 }
 
 // Turns red with the early prediction left out: a snowy scene's first pipeline is then thrown away.
@@ -533,8 +540,8 @@ TEST_CASE("snow on things: a block's top is the ground's colour, its sides and a
     const Seen side = seen(shot, k_block, false);
     const Seen flue_top = seen(shot, k_flue, true);
     const Seen flue_side = seen(shot, k_flue, false);
-    // From 3 m up and 5.5 m back the block's top is about 45 pixels by 11 of the 240 by 160, its
-    // front about 50 by 47.
+    // From 3 m up and 5.5 m back, 55 degrees high, the block's top is about 41 pixels by 11 of the
+    // 240 by 160, its front about 44 by 40.
     REQUIRE(ground.pixels > 5000u);
     REQUIRE(top.pixels > 200u);
     REQUIRE(side.pixels > 1000u);
