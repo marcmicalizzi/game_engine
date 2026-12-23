@@ -20,6 +20,7 @@
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/dispatch.h>
 #include <domain/gfx/frame.h>
 #include <domain/gfx/render_graph.h>
 #include <domain/gfx/rt_keep.h>
@@ -1760,6 +1761,384 @@ TEST_CASE(
   gfx::destroy_compute_pipeline(device, pass);
   gfx::destroy_shader_module(device, module);
   for (gfx::BufferResource* b : {&instance_buffer, &record_buffer, &address_buffer})
+    gfx::destroy_buffer(device, *b);
+  device.destroy();
+}
+
+// ---- the cache's indirect dispatches, folded (T165) --------------------------------------------
+//
+// gfx.md, "A dispatch that grows with the scene". The resident cluster structure cache's four
+// passes are dispatched from arguments the emit pass writes: over the slots (the scan, the
+// eviction), the misses and the pending references, a workgroup every 64. A row of them is
+// 2,097,152 references in one frame, more than a test's scene can draw, so the passes are driven
+// here by themselves over tables made by hand, with no acceleration structure built: the shader
+// only writes addresses.
+
+namespace {
+
+// A device-local buffer's bytes, as `T`s.
+template <class T>
+void read_back(const gfx::Device& device, const gfx::BufferResource& from, Vector<T>& out) {
+  std::string error;
+  gfx::BufferResource host;
+  REQUIRE_MESSAGE(
+      gfx::create_buffer(device, from.size, gfx::BufferUsage::TransferDst, true, host, &error),
+      error);
+  const bool copied = gfx::submit_immediate(
+      device,
+      [&](gfx::CommandList cb) {
+        full_barrier(cb);
+        cb.copy_buffer(from.buffer, host.buffer, gfx::BufferCopy{0, 0, from.size});
+      },
+      &error);
+  if (copied) {
+    out.resize(static_cast<u32>(from.size / sizeof(T)));
+    std::memcpy(out.data(), host.mapped, static_cast<usize>(from.size));
+  }
+  gfx::destroy_buffer(device, host);
+  REQUIRE_MESSAGE(copied, error);
+}
+
+}  // namespace
+
+TEST_CASE("clas records: the cache's four indirect passes fold past 65,535 workgroups") {
+  // One frame of a cold cache: 4,195,304 references, each of a key of its own, so every one is a
+  // miss and pending, and 4,196,871 slots. In groups of 64 that is 65,552 and 65,577 workgroups,
+  // both past the 65,535 Vulkan guarantees on x and both in a third row of 32,768. The entries are
+  // cheap: 1,025 rigid instances of as many meshes, which all name the same 4,096 clusters but
+  // have keys of their own.
+  constexpr u32 k_clusters = 4096;
+  constexpr u32 k_whole = 1024;  // the instances that draw all 4,096; one more draws the rest
+  constexpr u32 k_rest = 1000;
+  constexpr u32 k_meshes = k_whole + 1;
+  constexpr u32 k_entries = k_whole * k_clusters + k_rest;
+  constexpr u32 k_slots = 65536 * 64 + 2567;
+  constexpr u32 k_entry_groups = (k_entries + 63) / 64;
+  constexpr u32 k_slot_groups = (k_slots + 63) / 64;
+  static_assert(gfx::k_cluster_cache_workgroup == 64 && gfx::k_cluster_records_workgroup == 64);
+  static_assert(k_entry_groups > gfx::k_workgroup_count);
+  static_assert(k_slot_groups > gfx::k_workgroup_count);
+  // The slots before the frame: one in 1,021 free, one in 1,021 last drawn some frames ago (the
+  // eviction takes them all, since the misses outnumber them), the rest drawn this frame.
+  constexpr u32 k_period = 1021;
+  constexpr u32 k_free_at = 5;
+  constexpr u32 k_old_at = 9;
+  constexpr u32 k_frame = 100;
+  constexpr u32 k_held_owner = 2;  // a key of a form nothing here draws
+  // The frame's own set: ten records the ranges kept, and room for 3,000 misses past the slots.
+  constexpr u32 k_built = 10;
+  constexpr u32 k_room = 3000;
+  // Addresses the passes only write down.
+  constexpr u64 k_slot_base = 0x0000100000000000ull;
+  constexpr u32 k_slot_stride = 6144;
+  constexpr u64 k_frame_base = 0x0000200000000000ull;
+
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  std::string error;
+
+  Vector<gfx::InstanceDesc> instances(k_meshes);
+  Vector<gfx::MeshDesc> meshes(k_meshes);
+  Vector<u32> bases(k_meshes);
+  Vector<u32> counts(static_cast<u32>(gfx::cluster_instance_count_words(k_meshes)));
+  for (u32 i = 0; i < k_meshes; ++i) {
+    const u32 drawn = i < k_whole ? k_clusters : k_rest;
+    instances[i].mesh = i;
+    instances[i].first_pair = i * k_clusters;
+    instances[i].deform = gfx::k_invalid_deform;
+    meshes[i].cluster_count = drawn;
+    bases[i] = i * k_clusters;
+    counts[i] = drawn;                          // drawn entries kept
+    counts[k_meshes + i] = 0;                   // casters
+    counts[2 * k_meshes + i] = i * k_clusters;  // the first reference
+  }
+  Vector<geometry::ClusterDesc> clusters(k_clusters);
+  Vector<u32> visible(k_clusters * 2);
+  for (u32 c = 0; c < k_clusters; ++c) {
+    clusters[c].vertex_offset = c * 3;
+    clusters[c].triangle_offset = c;
+    clusters[c].vertex_count = 3;
+    clusters[c].triangle_count = 1;
+    visible[c * 2 + 1] = c;
+  }
+  Vector<u32> pair_slots(k_entries);
+  for (u32 e = 0; e < k_entries; ++e)
+    pair_slots[e] = e % k_clusters;
+  // Entry `e`'s key is the opaque drawn form's of cluster `e % 4,096` of mesh `e / 4,096`: 4 e.
+  constexpr u32 k_forms = gfx::k_cluster_cache_forms;
+  Vector<u32> keys(u64{k_entries} * k_forms, gfx::k_cluster_cache_empty);
+  Vector<u32> owners(u64{k_slots}, k_held_owner);
+  Vector<u32> stamps(u64{k_slots}, k_frame);
+  owners[0] = gfx::k_cluster_cache_claim;  // slot 0, the inactive structure
+  u32 free_slots = 0;
+  u32 old_slots = 0;
+  u32 third_row = 0;  // of both kinds, in the slot passes' third row
+  for (u32 s = 1; s < k_slots; ++s) {
+    const u32 at = s % k_period;
+    if (at != k_free_at && at != k_old_at) continue;
+    third_row += s / 64 >= 2 * gfx::k_dispatch_pitch ? 1u : 0u;
+    if (at == k_free_at) {
+      owners[s] = gfx::k_cluster_cache_empty;
+      ++free_slots;
+    } else {
+      const u32 key = (s / k_period) * k_forms + 1;  // the alpha-tested form, which nothing draws
+      owners[s] = key;
+      keys[key] = s;
+      stamps[s] = k_frame - 2 - s % 50;
+      ++old_slots;
+    }
+  }
+  REQUIRE(third_row > 0);
+  const u32 takes = free_slots + old_slots;  // the misses that get a slot
+  REQUIRE(u64{takes} + k_room < k_entries);
+  Vector<u64> frame_addresses(k_built + k_room);
+  for (u32 i = 0; i < k_built + k_room; ++i)
+    frame_addresses[i] = k_frame_base + u64{i} * 0x100u;
+  Vector<u32> scratch(u64{gfx::k_cluster_cache_scratch_words}, 0u);
+  Vector<u32> args(u64{gfx::k_cluster_cache_args_words}, 1u);  // {0, 1, 1} a pass, 0 pending
+  for (u32 w = 0; w < gfx::k_cluster_cache_args_words; w += 3)
+    args[w] = 0;
+  Vector<u32> words(u64{gfx::k_cluster_record_count_words}, 0u);
+  words[0] = k_built;
+  words[1] = k_built;
+
+  // Everything the passes write is device-local and read back after: their counters take an atomic
+  // add a thread, which across the bus would be most of the case's time.
+  constexpr gfx::BufferUsage k_usage = gfx::BufferUsage::Storage |
+                                       gfx::BufferUsage::ShaderDeviceAddress |
+                                       gfx::BufferUsage::TransferSrc;
+  gfx::BufferResource instance_buffer, mesh_buffer, base_buffer, count_buffer, cluster_buffer,
+      visible_buffer, pair_slot_buffer, key_buffer, owner_buffer, stamp_buffer, address_buffer,
+      scratch_buffer, args_buffer, word_buffer, table_buffer;
+  const auto upload = [&](const auto& from, gfx::BufferUsage usage, gfx::BufferResource& to) {
+    REQUIRE_MESSAGE(gfx::upload_buffer(device, from.data(), u64{from.size()} * sizeof(from[0]),
+                                       usage, to, &error),
+                    error);
+  };
+  upload(instances, k_usage, instance_buffer);
+  upload(meshes, k_usage, mesh_buffer);
+  upload(bases, k_usage, base_buffer);
+  upload(counts, k_usage, count_buffer);
+  upload(clusters, k_usage, cluster_buffer);
+  upload(visible, k_usage, visible_buffer);
+  upload(pair_slots, k_usage, pair_slot_buffer);
+  upload(keys, k_usage, key_buffer);
+  upload(owners, k_usage, owner_buffer);
+  upload(stamps, k_usage, stamp_buffer);
+  upload(frame_addresses, k_usage, address_buffer);
+  upload(scratch, k_usage, scratch_buffer);
+  upload(args, k_usage | gfx::BufferUsage::Indirect, args_buffer);
+  upload(words, k_usage, word_buffer);
+  gfx::BufferResource free_buffer, miss_buffer, miss_record_buffer, destination_buffer,
+      reference_buffer, reference_key_buffer, record_buffer;
+  const auto make = [&](u64 bytes, gfx::BufferResource& to) {
+    REQUIRE_MESSAGE(gfx::create_buffer(device, bytes, k_usage, false, to, &error), error);
+  };
+  make(u64{k_slots} * sizeof(u32), free_buffer);
+  make(u64{k_entries} * gfx::k_cluster_cache_miss_bytes, miss_buffer);
+  make(u64{takes} * gfx::k_cluster_build_record_bytes, miss_record_buffer);
+  make(u64{takes} * sizeof(u64), destination_buffer);
+  make(u64{k_entries} * sizeof(u64), reference_buffer);
+  make(u64{k_entries} * sizeof(u32), reference_key_buffer);
+  make(u64{k_built + k_room} * gfx::k_cluster_build_record_bytes, record_buffer);
+
+  Vector<gfx::ClusterCacheTables> tables(1);
+  tables[0].bases = base_buffer.address;
+  tables[0].keys = key_buffer.address;
+  tables[0].owners = owner_buffer.address;
+  tables[0].stamps = stamp_buffer.address;
+  tables[0].free_list = free_buffer.address;
+  tables[0].misses = miss_buffer.address;
+  tables[0].miss_records = miss_record_buffer.address;
+  tables[0].miss_destinations = destination_buffer.address;
+  tables[0].references = reference_buffer.address;
+  tables[0].reference_keys = reference_key_buffer.address;
+  tables[0].scratch = scratch_buffer.address;
+  tables[0].slot_base = k_slot_base;
+  tables[0].args = args_buffer.address;
+  tables[0].slot_stride = k_slot_stride;
+  tables[0].slot_count = k_slots;
+  tables[0].mesh_count = k_meshes;
+  tables[0].reference_capacity = k_entries;
+  upload(tables, k_usage, table_buffer);
+  gfx::ClusterRecordParams params{};
+  params.clusters = cluster_buffer.address;
+  params.vertices = k_fake_addresses;
+  params.indices8 = k_fake_addresses;
+  params.instances = instance_buffer.address;
+  params.meshes = mesh_buffer.address;
+  params.visible = visible_buffer.address;
+  params.slots = pair_slot_buffer.address;
+  params.instance_counts = count_buffer.address;
+  params.records = record_buffer.address;
+  params.record_count = word_buffer.address;
+  params.clas_addresses = address_buffer.address;
+  params.instance_count = k_meshes;
+  params.pair_count = k_entries;
+  params.mode = gfx::cluster_records_mode(1, false);
+  params.capacity = k_built + k_room;
+  params.cache = table_buffer.address;
+  params.frame = k_frame;
+
+  gfx::ShaderModuleHandle module = gfx::create_shader_module(
+      device, shaders::k_clas_records_spirv, shaders::k_clas_records_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  constexpr u32 k_passes = 5;
+  const char* const entries[k_passes] = {"emit_cached_main", "cache_scan_main", "cache_evict_main",
+                                         "cache_assign_main", "cache_references_main"};
+  constexpr u32 k_pass_args[k_passes] = {
+      0, gfx::k_cluster_cache_args_scan, gfx::k_cluster_cache_args_evict,
+      gfx::k_cluster_cache_args_assign, gfx::k_cluster_cache_args_references};
+  gfx::ComputePipeline passes[k_passes];
+  for (u32 p = 0; p < k_passes; ++p) {
+    REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, entries[p], {}, sizeof(params),
+                                                 passes[p], &error),
+                    error);
+  }
+  // As the renderer records them: the emit pass folded by the CPU, then the four from the words it
+  // grew. The builds between them touch none of these tables.
+  REQUIRE_MESSAGE(gfx::submit_immediate(
+                      device,
+                      [&](gfx::CommandList cb) {
+                        for (u32 p = 0; p < k_passes; ++p) {
+                          full_barrier(cb);
+                          cb.bind_pipeline(gfx::BindPoint::Compute, passes[p].pipeline);
+                          cb.push_constants(passes[p].layout, gfx::ShaderStage::Compute, 0,
+                                            sizeof(params), &params);
+                          if (p == 0) {
+                            gfx::dispatch_folded(cb, k_entry_groups, device.caps());
+                          } else {
+                            cb.dispatch_indirect(args_buffer.buffer,
+                                                 u64{k_pass_args[p]} * sizeof(u32));
+                          }
+                        }
+                      },
+                      &error),
+                  error);
+
+  // The arguments: inside the guarantee on both dimensions, and `fold_dispatch`'s own.
+  read_back(device, args_buffer, args);
+  for (u32 p = 1; p < k_passes; ++p) {
+    const u32* got = args.data() + k_pass_args[p];
+    const gfx::DispatchGroups want =
+        gfx::fold_dispatch(p < 3 ? k_slot_groups : k_entry_groups, device.caps());
+    MESSAGE(std::string(entries[p]) << ": " << (p < 3 ? k_slot_groups : k_entry_groups)
+                                    << " workgroups dispatched as {" << got[0] << ", " << got[1]
+                                    << ", " << got[2] << "}");
+    CHECK(got[0] <= gfx::k_workgroup_count);
+    CHECK(got[1] <= gfx::k_workgroup_count);
+    CHECK(got[0] == want.x);
+    CHECK(got[1] == want.y);
+    CHECK(got[2] == 1);
+  }
+  CHECK(args[gfx::k_cluster_cache_args_pending] == k_entries);
+
+  // The frame's counts.
+  read_back(device, word_buffer, words);
+  const u32 past_slots = k_entries - takes;
+  CHECK(words[0] == k_built + k_room);      // built: the ranges' and the misses with room
+  CHECK(words[1] == k_built + past_slots);  // wanted
+  CHECK(words[6] == k_entries);             // misses
+  CHECK(words[7] == takes);                 // ... given a slot
+  CHECK(words[8] == past_slots);            // ... past the slots
+  CHECK(words[9] == old_slots);             // evicted
+  CHECK(words[10] == k_slots - 1);          // occupied after the frame
+  CHECK(words[11] == past_slots - k_room);  // misses past the frame's room too
+
+  // Every key ends in a slot of its own, in a record of the frame's of its own, or refused, and
+  // every reference is the address its key's end says. A row a pass never ran leaves keys claimed
+  // or references holding their key.
+  Vector<u32> records, miss_records;
+  Vector<u64> references, destinations;
+  read_back(device, key_buffer, keys);
+  read_back(device, owner_buffer, owners);
+  read_back(device, reference_buffer, references);
+  read_back(device, record_buffer, records);
+  read_back(device, miss_record_buffer, miss_records);
+  read_back(device, destination_buffer, destinations);
+  constexpr u32 k_record_words = static_cast<u32>(gfx::k_cluster_build_record_bytes / sizeof(u32));
+  Vector<u8> record_taken(u64{k_built + k_room}, u8{0});
+  u32 in_slots = 0;
+  u32 in_frame = 0;
+  u32 refused = 0;
+  u32 unplaced = 0;     // a key still claimed, or empty
+  u32 misplaced = 0;    // a slot another key owns, or a frame record taken twice or not the key's
+  u32 unaddressed = 0;  // a reference that is not its key's address
+  for (u32 e = 0; e < k_entries; ++e) {
+    const u32 value = keys[e * k_forms];
+    const u32 name = (e % k_clusters) | gfx::k_cluster_cache_geometry;
+    u64 address = k_slot_base;
+    if (value < gfx::k_cluster_cache_frame) {
+      ++in_slots;
+      address += u64{value} * k_slot_stride;
+      if (value == 0 || value >= k_slots || owners[value] != e * k_forms) ++misplaced;
+    } else if (value < gfx::k_cluster_cache_overflow) {
+      ++in_frame;
+      const u32 record = value - gfx::k_cluster_cache_frame;
+      if (record < k_built || record >= k_built + k_room) {
+        ++misplaced;
+        continue;
+      }
+      address = frame_addresses[record];
+      if (record_taken[record] != 0 || records[record * k_record_words] != name) ++misplaced;
+      record_taken[record] = 1;
+    } else if (value == gfx::k_cluster_cache_overflow) {
+      ++refused;
+    } else {
+      ++unplaced;
+    }
+    unaddressed += references[e] != address ? 1u : 0u;
+  }
+  MESSAGE(k_entries << " misses: " << in_slots << " in slots, " << in_frame
+                    << " in the frame's set, " << refused << " refused, " << unplaced
+                    << " unplaced, " << misplaced << " misplaced; " << unaddressed
+                    << " references not their key's address");
+  CHECK(in_slots == takes);
+  CHECK(in_frame == k_room);
+  CHECK(refused == past_slots - k_room);
+  CHECK(unplaced == 0);
+  CHECK(misplaced == 0);
+  CHECK(unaddressed == 0);
+
+  // The slots: the free and the old ones taken, the old ones' keys emptied, the rest as they were.
+  u32 slots_wrong = 0;
+  for (u32 s = 1; s < k_slots; ++s) {
+    const u32 at = s % k_period;
+    if (at == k_free_at || at == k_old_at) {
+      const u32 owner = owners[s];
+      const bool drawn = owner < k_entries * k_forms && owner % k_forms == 0;
+      if (!drawn || keys[owner] != s) ++slots_wrong;
+      if (at == k_old_at && keys[(s / k_period) * k_forms + 1] != gfx::k_cluster_cache_empty)
+        ++slots_wrong;
+    } else if (owners[s] != k_held_owner) {
+      ++slots_wrong;
+    }
+  }
+  CHECK(slots_wrong == 0);
+  // The builds of the misses with a slot: each destination a slot, its record that slot's cluster.
+  u32 builds_wrong = 0;
+  for (u32 i = 0; i < takes; ++i) {
+    const u64 offset = destinations[i] - k_slot_base;
+    const u64 slot = offset / k_slot_stride;
+    if (offset % k_slot_stride != 0 || slot == 0 || slot >= k_slots) {
+      ++builds_wrong;
+      continue;
+    }
+    const u32 entry = owners[static_cast<u32>(slot)] / k_forms;
+    const u32 name = (entry % k_clusters) | gfx::k_cluster_cache_geometry;
+    if (miss_records[i * k_record_words] != name) ++builds_wrong;
+  }
+  CHECK(builds_wrong == 0);
+
+  for (gfx::ComputePipeline& pass : passes)
+    gfx::destroy_compute_pipeline(device, pass);
+  gfx::destroy_shader_module(device, module);
+  for (gfx::BufferResource* b :
+       {&instance_buffer, &mesh_buffer, &base_buffer, &count_buffer, &cluster_buffer,
+        &visible_buffer, &pair_slot_buffer, &key_buffer, &owner_buffer, &stamp_buffer,
+        &address_buffer, &scratch_buffer, &args_buffer, &word_buffer, &table_buffer, &free_buffer,
+        &miss_buffer, &miss_record_buffer, &destination_buffer, &reference_buffer,
+        &reference_key_buffer, &record_buffer})
     gfx::destroy_buffer(device, *b);
   device.destroy();
 }
