@@ -657,7 +657,7 @@ function Invoke-Occupancy {
   try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     # With -BudgetPrevious, a flight over its limits is flown again as a pair against the binary the
-    # last merge kept (T327; docs/ci/gate.md, "An over judged by a pair"), the folder the budgets pair against.
+    # last merge kept (T327; docs/ci/gate-occupancy.md, "An over judged by a pair"), the folder the budgets pair against.
     $stepArgs = @('gate', '-Out', $out, '-Preset', 'msvc-release') + $(if ($BudgetPrevious) { @('-Previous', $BudgetPrevious) } else { @() })
     $code = Start-GateProcess -Script $tool -Arguments $stepArgs -Log (Join-Path $Logs "$Batch-occupancy.log") -WorkingDirectory $Root
     $seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
