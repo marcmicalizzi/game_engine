@@ -66,8 +66,10 @@
 // whose parts lie in many packs reads one. A merge writes the merged pack beside the others and
 // renames it in, as every store does, and **removes nothing**: the packs it took are then
 // superseded — every part of theirs is in a pack before them in the store's order — and a later
-// load reads their headers and no more. Nothing here deletes them, because no load can know that
-// another process, which listed the folder before the merge, will not open one yet.
+// load reads their headers and no more. No load deletes them, because none can know that another
+// process, which listed the folder before the merge, will not open one yet. A person can, who knows
+// that nothing is loading: `remove_superseded_micromaps` (R432), which `engine-content
+// prune-micromaps` runs and nothing else calls.
 
 #include <core/base/types.h>
 #include <core/containers/hash_map.h>
@@ -509,5 +511,41 @@ void prune_micromap_store(std::string_view ddc_root, u64 generation,
                           MicromapPruneReport& out);
 // Rewrites `<generation dir>/used`, which the pruning orders generations by.
 void touch_micromap_generation(std::string_view ddc_root, u64 generation);
+
+// **The packs a merge left behind, removed by hand** (R432; docs/subsystems/renderer.md,
+// "Superseded packs are removed by hand"). Not the pruning above, which every storing load runs and
+// which goes by generations: this takes, in every generation's folder under `<ddc_root>/micromaps`,
+// the packs `open_micromap_store` marks `superseded`, and no other file. No generation is the
+// current one here (naming it takes the device and the shader), so each is judged by its own packs
+// alone, and `used` is neither read nor written: which generations a store keeps does not move.
+//
+// The mark is made from headers, and a header can be sound over spoiled sections. So before a
+// superseded pack goes, **every pack that holds one of its parts for the loads is read whole and
+// checked**, once each and one in memory at a time; when one does not read, the superseded pack may
+// be the only good copy, and both are left and named. Nothing goes by a file's time.
+//
+// The packs that stay keep their order and every part keeps its pack (a superseded pack is by
+// definition the first holder of none), so a load after it finds what a load before it found.
+struct MicromapPackNote {
+  std::string pack;  // "<generation>/<file>", under the store's own folder
+  u64 bytes = 0;     // the file's length, 0 when it was not read
+  std::string why;   // why it was left; empty for a pack removed
+};
+struct MicromapSupersededReport {
+  u32 generations = 0;               // the generations' folders looked in
+  u32 kept = 0;                      // packs that are not superseded, and read as far as was asked
+  Vector<MicromapPackNote> removed;  // superseded and removed; with `dry_run`, what would be
+  // Left where they are, each with its reason: a pack that does not read, a superseded one whose
+  // parts' other holder does not read or that could not be removed, and a generation's folder that
+  // is a link, whose packs are not under this root.
+  Vector<MicromapPackNote> left;
+  u64 bytes = 0;   // of the packs in `removed`
+  u32 failed = 0;  // of `left`, the superseded packs whose removal the system refused
+};
+// With `dry_run` nothing is written or removed. A root with no store in it is a report of zeros.
+// False with the reason, and nothing touched, when `ddc_root` is no directory or its `micromaps` is
+// a link or no directory.
+bool remove_superseded_micromaps(std::string_view ddc_root, bool dry_run,
+                                 MicromapSupersededReport& out, std::string* error = nullptr);
 
 }  // namespace engine::renderer

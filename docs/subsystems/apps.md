@@ -268,6 +268,7 @@ engine-content terrain-tiles <heightfield.json> [<out dir>] [--ddc <root>] [--ce
 engine-content terrain-masks <scene.json> [<out dir>] [--ddc <root>] [--force] [--jobs <n>] [--write-priors <dir>]
 engine-content masks check <scene.json> [--ddc <root>]
 engine-content facts <scene.json> [--ddc <root>] [--world]
+engine-content prune-micromaps --ddc <root> [--dry-run]
 engine-content ground sample <scene.json> (--point <x,z[,radius]> ... | --points <file.jsonl>) [--skirt <m>] [--uncut] [--placements] [--ddc <root>]
 engine-content flow solve <scene.json> <out.json> [--ddc <dir>] [--entry <i>] [--lattice <m>] [--resistance jarrett|manning] [--manning-n <n>] [--reach <m>] [--jobs <n>] [--scene-out <scene.json>] [--under-water <list.json>] [--line-stats <lines.json>]
 engine-content flow fixture <dir>
@@ -411,6 +412,12 @@ engine-content terrain-tiles mountain.json --ddc ddc
 ## engine-content facts
 
 **A scene's facts record at the content build** (R378, 2026-12-14, first built and run 2026-12-15; [renderer](renderer.md), "The scene's facts at the content build"; [ADR-0087](../adr/0087-a-scenes-pipelines-are-made-before-its-first-frame.md) decision 2): `engine-content facts <scene.json> [--ddc <root>] [--world]` reads the scene as engine-view reads it (`--world` as engine-view's), reads each mesh file it names once, and writes `<ddc>/scene-facts/<key>.json`, the record a load's early compile then reads instead of parsing the mesh files (it still reads each file's identity for the key), with each region's facts for a world that streams its own instances. It prints one line: `facts` (the union's names), `key` (16 hex digits), `meshes`, `opened` (the files read), `record` (the path), `regions` (how many hold a fact) and `written` (false when the same bytes were already there). `--ddc` is the host's root; without it, the one above the executable, as a load finds it. The key is the scene's description under these options, so a load with others (an overlay, no world instances) keys a record of its own and writes it on its first start; that the record this command writes for the default options is the one engine-view's default load reads (`load.early.facts` `"read"`) is shown by a flight, owed (roadmap R378). Exit 1 for a scene that does not read, a mesh file whose identity cannot be read, or a record that cannot be written; 2 for usage. `tests/facts_tests.cpp` writes the committed `content/test-scenes/scene-facts/` scene's record under a scratch root and holds its union, its two regions and a second run's same bytes and no write.
+
+## engine-content prune-micromaps
+
+**The micromap packs a merge left behind, removed by hand** (R432, 2026-12-23, written and not yet built; what it takes, what it leaves and what a load beside it sees: [renderer](renderer.md#the-bake-is-read-back), "Superseded packs are removed by hand"). `engine-content prune-micromaps --ddc <root> [--dry-run]`, **run while nothing loads from that root**. Run it with `--dry-run` first: that prints what would go and changes nothing. `--ddc` is required, unlike the other commands': this one deletes, and an installed binary has no repository above it to find a root from. It opens no device, so it cannot tell which generation is the machine's own and treats every generation's folder alike.
+
+It prints one line: `removed` (each pack as `<generation>/<file>` with its `bytes`; with `--dry-run`, what would be), `bytes_freed` (their sum), `kept` (how many packs are not superseded), `left` (each pack left for another reason, with `why`: it does not read, the pack holding its parts does not, the system refused the removal, or a generation's folder is a link), `generations` (the folders looked in) and `dry_run`. A root with no store prints zeros. Exit 1 for a root that is no directory, a store that is a link, or a removal refused (the line is still printed); 2 for usage. Tests: `apps/engine_content/tests/micromaps_tests.cpp`, and the rule's own in `systems/renderer/tests/micromap_cache_tests.cpp`.
 
 ## engine-content ground sample
 

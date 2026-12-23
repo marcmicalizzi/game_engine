@@ -4,17 +4,20 @@
 // bytes pinned, a pack refused by its header and by its tables before anything is copied, the
 // assembly the same micromap whichever parts were stored, a bake with no store shared by its bytes
 // (R212), a pack read by the parts a load holds, its cap decided before any states are read, a pack
-// of the layout before still read, packs merged (R211), and the folder's pruning. No device: the
-// read back itself and the picture are alpha_mask_tests.cpp's.
+// of the layout before still read, packs merged (R211), the folder's pruning, and the superseded
+// packs removed by hand (R432). No device: the read back itself and the picture are
+// alpha_mask_tests.cpp's.
 
 #include "../src/micromap_assembly.h"
 
 #include <core/hash/hash.h>
+#include <foundation/io/vfs.h>
 #include <systems/renderer/micromap_cache.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
@@ -1231,4 +1234,270 @@ TEST_CASE("micromap cache: a store keeps two generations and leaves no dead stor
   CHECK(report.swept == 3);
   CHECK(report.packs == 5);  // the damaged pack, old's two, older's and R207's file
   CHECK(report.generations == 1);
+}
+
+namespace {
+
+// Every file under `root`, by its path, its length and when it was last written: what a command
+// that touched nothing leaves the same.
+Vector<std::string> files_under(const std::string& root) {
+  namespace fs = std::filesystem;
+  Vector<std::string> out;
+  for (const fs::directory_entry& e : fs::recursive_directory_iterator(fs::path(root))) {
+    if (!e.is_regular_file()) continue;
+    const auto written = std::chrono::duration_cast<std::chrono::microseconds>(
+        e.last_write_time().time_since_epoch());
+    out.push_back(fs::relative(e.path(), fs::path(root)).generic_string() + " " +
+                  std::to_string(e.file_size()) + " " + std::to_string(written.count()));
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// "<generation>/<file>", as the report names a pack: two generations may hold the same file name.
+std::string note_of(const std::string& path) {
+  const std::filesystem::path p(path);
+  return p.parent_path().filename().string() + "/" + p.filename().string();
+}
+
+}  // namespace
+
+// **The packs a merge left behind, removed by hand** (R432): the ones the store marks superseded in
+// every generation's folder and no other file; a dry run names the same ones and touches nothing;
+// and a load after it reads the same parts from the same pack into the same micromap, with nothing
+// left to bake and no superseded header to read.
+TEST_CASE("micromap cache: superseded packs are removed by hand and nothing is baked again") {
+  test::TempDir dir{"omm_superseded"};
+  namespace fs = std::filesystem;
+  const std::string& root = dir.path();
+  const u64 generation = 0x4321;
+  const u64 second = 0x4322;
+  constexpr u32 k_packs = k_micromap_packs_max + 1;
+  Vector<std::string> gone;
+  for (u32 i = 0; i < k_packs; ++i)
+    gone.push_back(store_made(root, generation, {2 * i, 2 * i + 1}));
+  Vector<u32> plan;
+  const MicromapStore piled = open_made(root, generation);
+  plan_micromap_merge(piled, plan);
+  REQUIRE(plan.size() == k_packs);
+  MicromapMergeReport merged;
+  REQUIRE_MESSAGE(merge_micromap_packs(root, piled, std::span<const u32>(plan.data(), plan.size()),
+                                       merged),
+                  merged.error);
+  // A pack stored after the merge, whose part is in no other.
+  const std::string later = store_made(root, generation, {2 * k_packs});
+  // Another generation's folder is judged by its own packs: parts 0 and 1 are in the merged pack
+  // above, and that supersedes nothing here. Its copy in the older layout is superseded, here.
+  const std::string alone = store_made(root, second, {0, 1});
+  const std::string older = micromap_generation_dir(root, second) + "/0123456789abcdef.omm";
+  write_all(older, whole_layout(second, made_pack({0, 1}).view()));
+  gone.push_back(older);
+  // What is no pack of a generation's folder is not this command's.
+  touch_micromap_generation(root, generation);
+  write_all(later + ".1.ff.tmp", "x");
+  write_all(root + "/micromaps/00c0ffee00c0ffee.omm", "x");
+  fs::create_directories(root + "/micromaps/notes");
+  fs::copy_file(fs::path(gone[0]), fs::path(root + "/micromaps/notes/a.omp"));
+
+  const Vector<u32> scene = {2 * k_packs, 2 * k_packs - 1, 4, 17, 0};
+  MicromapStore before = open_made(root, generation);
+  const StoreLoad had = load_made(before, scene);
+  REQUIRE(had.found == scene.size());
+  u64 bytes = 0;
+  for (const std::string& path : gone)
+    bytes += fs::file_size(fs::path(path));
+
+  const Vector<std::string> files = files_under(root);
+  MicromapSupersededReport dry;
+  std::string error;
+  REQUIRE_MESSAGE(remove_superseded_micromaps(root, true, dry, &error), error);
+  CHECK((files_under(root) == files));
+  CHECK(dry.generations == 2);
+  CHECK(dry.kept == 3);  // the merged pack, the later one and the second generation's
+  CHECK(dry.removed.size() == gone.size());
+  CHECK(dry.left.empty());
+  CHECK(dry.bytes == bytes);
+
+  MicromapSupersededReport wet;
+  REQUIRE_MESSAGE(remove_superseded_micromaps(root, false, wet, &error), error);
+  CHECK(wet.kept == dry.kept);
+  CHECK(wet.bytes == bytes);
+  CHECK(wet.left.empty());
+  CHECK(wet.failed == 0);
+  REQUIRE(wet.removed.size() == dry.removed.size());
+  for (u32 i = 0; i < wet.removed.size(); ++i)
+    CHECK(wet.removed[i].pack == dry.removed[i].pack);
+  // Exactly those files are gone, and every other is as it was.
+  Vector<std::string> rest;
+  for (const std::string& file : files) {
+    bool taken = false;
+    for (const std::string& path : gone)
+      taken = taken || file.find("micromaps/" + note_of(path) + " ") != std::string::npos;
+    if (!taken) rest.push_back(file);
+  }
+  CHECK(rest.size() + gone.size() == files.size());
+  CHECK((files_under(root) == rest));
+  CHECK(fs::exists(fs::path(alone)));
+
+  MicromapStore after = open_made(root, generation);
+  REQUIRE(after.packs.size() == 2);
+  CHECK(after.packs[0].path == merged.path);
+  CHECK(after.superseded[0] == 0);
+  CHECK(after.superseded[1] == 0);
+  CHECK(after.parts.size() == before.parts.size());
+  const StoreLoad has = load_made(after, scene);
+  REQUIRE(has.found == scene.size());
+  CHECK(has.report.packs_refused == 0);
+  CHECK(has.report.packs_read == had.report.packs_read);
+  CHECK(has.report.read_bytes == had.report.read_bytes);
+  CHECK(same_micromap(has.micromap, had.micromap));
+  CHECK(same_micromap(has.micromap, made_pack(scene)));
+
+  MicromapSupersededReport again;
+  REQUIRE_MESSAGE(remove_superseded_micromaps(root, false, again, &error), error);
+  CHECK(again.removed.empty());
+  CHECK(again.bytes == 0);
+  CHECK(again.kept == dry.kept);
+}
+
+// **What it leaves** (R432): a pack that does not read, and the superseded pack whose parts that
+// one holds. A header can be sound over spoiled sections, and then the store's mark would take the
+// only good copy: the load that finds the damage removes the spoiled pack, and the next reads the
+// copy that stayed.
+TEST_CASE("micromap cache: a superseded pack is left while the pack holding its parts is spoiled") {
+  test::TempDir dir{"omm_superseded_left"};
+  namespace fs = std::filesystem;
+  const std::string& root = dir.path();
+  const u64 generation = 0x4323;
+  const std::string spoiled = store_made(root, generation, {1, 2, 3});
+  const std::string good = store_made(root, generation, {1, 2});
+  store_made(root, generation, {4, 5});
+  const std::string copy = store_made(root, generation, {5});
+  std::string bytes = read_all(spoiled);
+  bytes[bytes.size() - 1] ^= 0x01;  // a state: its header still reads
+  write_all(spoiled, bytes);
+  const std::string junk = micromap_generation_dir(root, generation) + "/junk.omp";
+  write_all(junk, "x");
+
+  MicromapSupersededReport report;
+  std::string error;
+  REQUIRE_MESSAGE(remove_superseded_micromaps(root, false, report, &error), error);
+  CHECK(report.kept == 1);
+  CHECK(report.failed == 0);  // nothing the system refused
+  REQUIRE(report.removed.size() == 1);
+  CHECK(report.removed[0].pack == note_of(copy));
+  CHECK_FALSE(fs::exists(fs::path(copy)));
+  REQUIRE(report.left.size() == 3);
+  CHECK(report.left[0].pack == "0000000000004323/junk.omp");
+  CHECK(report.left[0].why.find("shorter than a pack's header") != std::string::npos);
+  CHECK(report.left[1].pack == note_of(spoiled));
+  CHECK(report.left[1].why.find("content hash") != std::string::npos);
+  CHECK(report.left[2].pack == note_of(good));
+  CHECK(report.left[2].why.find("superseded") != std::string::npos);
+  for (const std::string& path : {spoiled, good, junk})
+    CHECK(fs::exists(fs::path(path)));
+
+  // The load that asks for the damage, at its store: the spoiled pack goes, and the copy is read.
+  const std::string damaged[2] = {spoiled, junk};
+  MicromapPruneReport pruned;
+  prune_micromap_store(root, generation, damaged, 0, pruned);
+  CHECK(pruned.packs == 2);
+  MicromapStore store = open_made(root, generation);
+  const Vector<u32> scene = {2, 1};
+  const StoreLoad load = load_made(store, scene);
+  REQUIRE(load.found == scene.size());
+  CHECK(same_micromap(load.micromap, made_pack(scene)));
+}
+
+// **A pack another process has open** (R432). The engine's own reader shares deletion, so the file
+// leaves the folder and the reader's handle reads on to its end; a holder that shares none (MSVC's
+// `ifstream`, as F30's case has it) stops the removal on Windows, which is said and not retried.
+TEST_CASE("micromap cache: a superseded pack in use is read to its end, or left and said") {
+  test::TempDir dir{"omm_superseded_held"};
+  namespace fs = std::filesystem;
+  const std::string& root = dir.path();
+  const u64 generation = 0x4324;
+  store_made(root, generation, {1, 2, 3});
+  MicromapSupersededReport report;
+  std::string error;
+  {
+    const std::string copy = store_made(root, generation, {1});
+    const std::string bytes = read_all(copy);
+    io::FileHandle reader;
+    REQUIRE(reader.open(copy) == io::Status::Ok);
+    REQUIRE_MESSAGE(remove_superseded_micromaps(root, false, report, &error), error);
+    CHECK(report.removed.size() == 1);
+    CHECK(report.failed == 0);
+    std::string still(bytes.size(), '\0');
+    u64 read = 0;
+    CHECK(reader.read_at(0, still.data(), still.size(), read) == io::Status::Ok);
+    CHECK(read == bytes.size());
+    CHECK(still == bytes);
+    reader.close();
+    CHECK_FALSE(fs::exists(fs::path(copy)));
+  }
+  const std::string held = store_made(root, generation, {2});
+  {
+    std::ifstream holder(held, std::ios::binary);
+    REQUIRE(holder.is_open());
+    REQUIRE_MESSAGE(remove_superseded_micromaps(root, false, report, &error), error);
+#if defined(_WIN32)
+    CHECK(report.failed == 1);
+    CHECK(report.removed.empty());
+    CHECK(report.bytes == 0);
+    REQUIRE(report.left.size() == 1);
+    CHECK(report.left[0].why.find("not removed") != std::string::npos);
+    CHECK(fs::exists(fs::path(held)));
+#else
+    CHECK(report.failed == 0);
+    CHECK(report.removed.size() == 1);
+#endif
+  }
+  REQUIRE_MESSAGE(remove_superseded_micromaps(root, false, report, &error), error);
+  CHECK(report.failed == 0);
+  CHECK(report.left.empty());
+  CHECK(report.kept == 1);
+  CHECK_FALSE(fs::exists(fs::path(held)));
+}
+
+// **Nothing outside the root it was given** (R432): a generation's folder that is a link is left
+// and said, a store's folder that is one is refused, and a root with no store is a report of zeros.
+TEST_CASE("micromap cache: removing superseded packs follows no link out of its root") {
+  test::TempDir dir{"omm_superseded_links"};
+  namespace fs = std::filesystem;
+  const u64 generation = 0x4325;
+  const std::string elsewhere = dir.file("elsewhere");
+  store_made(elsewhere, generation, {1, 2});
+  const std::string copy = store_made(elsewhere, generation, {1});
+  const std::string root = dir.file("ddc");
+  MicromapSupersededReport report;
+  std::string error;
+  CHECK_FALSE(remove_superseded_micromaps(root, false, report, &error));
+  CHECK(error.find("not a directory") != std::string::npos);
+  fs::create_directories(fs::path(root));
+  REQUIRE_MESSAGE(remove_superseded_micromaps(root, false, report, &error), error);
+  CHECK(report.generations == 0);
+  CHECK(report.kept == 0);
+
+  std::error_code ec;
+  fs::create_directory_symlink(fs::path(elsewhere + "/micromaps"), fs::path(root + "/micromaps"),
+                               ec);
+  if (ec) {
+    MESSAGE("no link was made, so none was tested: " << ec.message());
+    return;
+  }
+  CHECK_FALSE(remove_superseded_micromaps(root, false, report, &error));
+  CHECK(error.find("link") != std::string::npos);
+  CHECK(fs::exists(fs::path(copy)));
+  fs::remove(fs::path(root + "/micromaps"));
+  fs::create_directories(fs::path(root + "/micromaps"));
+  fs::create_directory_symlink(fs::path(micromap_generation_dir(elsewhere, generation)),
+                               fs::path(micromap_generation_dir(root, generation)), ec);
+  REQUIRE_MESSAGE(!ec, ec.message());
+  REQUIRE_MESSAGE(remove_superseded_micromaps(root, false, report, &error), error);
+  CHECK(report.generations == 0);
+  CHECK(report.removed.empty());
+  REQUIRE(report.left.size() == 1);
+  CHECK(report.left[0].pack == "0000000000004325");
+  CHECK(fs::exists(fs::path(copy)));
 }

@@ -1593,6 +1593,29 @@ TEST_CASE("alpha mask: a second start reads the parts the first stored and bakes
   CHECK(third.cache.baked == 0);
   CHECK(third.cache.packs_read == 2);
   CHECK_FALSE(third.cache.stored);
+  // The two merged and then removed as superseded (R432): the start after that reads both parts
+  // from the one pack left, bakes nothing and draws the same bytes.
+  MicromapStore store;
+  MicromapCacheReport listed;
+  Vector<std::string> damaged;
+  open_micromap_store(ddc, third.cache.generation, store, listed, damaged);
+  REQUIRE(store.packs.size() == 2);
+  const u32 both[2] = {0, 1};
+  MicromapMergeReport merged;
+  REQUIRE_MESSAGE(merge_micromap_packs(ddc, store, both, merged), merged.error);
+  MicromapSupersededReport removed;
+  std::string error;
+  REQUIRE_MESSAGE(remove_superseded_micromaps(ddc, false, removed, &error), error);
+  CHECK(removed.removed.size() == 2);
+  CHECK(removed.kept == 1);
+  const MicromapShot fourth = shoot_micromaps(fx.masked, rays, view, false, ddc, fx.caster_masked);
+  CHECK(fourth.cache.packs == 1);
+  CHECK(fourth.cache.superseded_packs == 0);
+  CHECK(fourth.cache.read == 2);
+  CHECK(fourth.cache.baked == 0);
+  CHECK(fourth.cache.packs_read == 1);
+  CHECK_FALSE(fourth.cache.stored);
+  CHECK(differing_pixels(third.frame, fourth.frame) == 0);
 }
 
 // **A scene over its budget is read back at the lowered cap** (R208-M1; renderer.md, "The bake is
