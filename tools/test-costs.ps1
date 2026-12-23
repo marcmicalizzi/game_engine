@@ -68,7 +68,7 @@
   its tree called gfx::Device::create (`engine-test: labelled gpu and opened no device`, roadmap
   T170; docs/ci/what-to-run.md, "Tests that open no device") from a gate's logs, so a label that is
   no longer needed shows up without anyone reading them. It writes nothing; it prints one row a
-  test (a part's runs counted under its test, `renderer.1` to `renderer.5` under `renderer`) that
+  test (a part's runs counted under its test, `renderer.1` to `renderer.7` under `renderer`) that
   reported it at least once, with how many of its passing runs did, in which logs, and a verdict:
   `label can come off` when every passing run of every part in every log reported it, `mixed` when
   some did (a part that holds only CPU cases, or a weaker machine whose skips end a case before it
