@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -366,8 +367,8 @@ TEST_CASE("water_live: a bore crosses a coarse tile and stands where the all-fin
   // front's speed is the jump's (mass and momentum across it), which a conservative seam cannot
   // change; its width is the scheme's, some cells, and wider on coarse cells. So the place where
   // the surface passes halfway up the bore may differ by the width's asymmetry and no more: four
-  // fine cells, two coarse, are asked, 16 m and more past the tile. (The fan's reflection from the west
-  // wall runs at most 0.7 m/s faster than the bore and starts 30 m behind it: it is still far
+  // fine cells, two coarse, are asked, 16 m and more past the tile. (The fan's reflection from the
+  // west wall runs at most 0.7 m/s faster than the bore and starts 30 m behind it: it is still far
   // behind at 24 s.)
   DomainDesc d = area_of(k_row, 2, 0);
   for (u32 i = 0; i < d.bed_m.size(); ++i)

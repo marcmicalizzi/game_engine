@@ -551,8 +551,10 @@ void TiledArea::load_grid(u32 tile) {
       const u32 ax = t.gx0 + x;
       const u32 ay = t.gy0 + y;
       const u32 owner = tile_of(ax, ay);
-      if (owner != tile && !tiles_[owner].awake) {
-        // A halo's corner over a sleeping diagonal tile: read by no cell of this tile.
+      if (owner != tile && (!tiles_[owner].awake || tiles_[owner].coarse)) {
+        // A halo's corner over a sleeping diagonal tile: read by no cell of this tile. Over a
+        // coarse tile the page is older than its cells inside an advance (W195): a corner stays
+        // dry, so no sub-step is held to it, and a side is laid by lay_coarse_halo below.
         h[k] = 0.0;
         hu[k] = 0.0;
         hv[k] = 0.0;
