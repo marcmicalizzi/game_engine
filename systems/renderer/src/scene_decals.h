@@ -3,14 +3,17 @@
 // The scene file's `decals` (engine.scene.Decal; decals.h, renderer.md "Projected decals"; R467),
 // read by `read_scene_file` once its props are, and where a frame keeps their block.
 
+#include <core/containers/vector.h>
 #include <domain/gfx/ground_detail.h>
 #include <domain/gfx/light_grid.h>
 #include <domain/gfx/sky.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/decals.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/scene.h>
 
 #include <schemas/scene.h>
+#include <span>
 #include <string>
 
 namespace engine::renderer {
@@ -20,6 +23,13 @@ namespace engine::renderer {
 // they name.
 bool read_scene_decals(const scene::Scene& file, const std::string& path, SceneDesc& out,
                        std::string& error);
+
+// **A decal goes with its prop** (renderer.md, "Content classes at load"): one whose prop the
+// scene's policy refused is left out, whether the policy omits or puts a box, since the box's one
+// grey material stands for a mesh and is no picture to lay on a wall. `proxy_of` is
+// `LoadAdmission::proxy_of`, a mesh's own index where the mesh itself is its box. The rest keep
+// their order.
+void drop_refused_decals(Vector<DecalDesc>& decals, std::span<const u32> proxy_of);
 
 // From a frame's lights to the block, in a slot's resolve buffer: behind the lights, the shadow
 // maps' block, the ground's detail, the sky's block and the light grid's room. A pipeline is made

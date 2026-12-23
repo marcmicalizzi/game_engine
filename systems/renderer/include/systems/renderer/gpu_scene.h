@@ -639,8 +639,8 @@ class GpuScene {
   // slot is where the layout says: what the cull pass's binary search needs. For the tests.
   bool validate_tables(std::string* why = nullptr) const;
   u32 material_count() const noexcept { return material_count_; }
-  // The table's row of a loaded mesh's first material, its file's others behind it in its order
-  // (R467's decals); `gfx::k_no_texture` for no such mesh.
+  // The table's row of a loaded mesh's first material, a prop's others behind it in its file's
+  // order (R467; a water body's have entries between); `gfx::k_no_texture` for no such mesh.
   u32 mesh_material_base(u32 mesh) const noexcept {
     return mesh < mesh_material_base_.size() ? mesh_material_base_[mesh] : gfx::k_no_texture;
   }

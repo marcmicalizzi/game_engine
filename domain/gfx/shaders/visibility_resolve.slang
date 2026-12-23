@@ -2690,7 +2690,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     albedo = decal.albedo;
     roughness = decal.roughness;
     metallic = decal.metallic;
-    shading_normal = decal.normal;
+    // Turned to the surface's side by the rule its own normal was, above.
+    shading_normal = dot(decal.normal, s.geometric) < 0.0 ? -decal.normal : decal.normal;
     filter_share = decal.normal_filter;
     filtered = filter_share > 0.0;
   }

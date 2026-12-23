@@ -38,7 +38,7 @@ enum class TransferPath : u8 {
   Motion,      // the moved and fresh tables, the motion pass's blocks
   Records,     // instance and mesh records, top-level records, the numbering's runs
   Params,      // the passes' parameter blocks, and what the command buffer carries inline
-  Lights,      // the light array and its grid
+  Lights,      // the light array, its grid and the decals behind them (R467)
   Streamed,    // meshes, textures and geometry pages staged for the frame's copies
   Fields,      // a moving ground's fields, evaluated on the workers
   Statistics,  // the frame's counters, the sky's sums, the bounce's counts

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <renderer_log.h>
 #include <scene_decals.h>
 #include <span>
 #include <string>
@@ -78,6 +79,20 @@ bool read_scene_decals(const scene::Scene& file, const std::string& path, SceneD
     out.decals.push_back(std::move(decal));
   }
   return true;
+}
+
+void drop_refused_decals(Vector<DecalDesc>& decals, std::span<const u32> proxy_of) {
+  u32 kept = 0;
+  for (u32 i = 0; i < decals.size(); ++i) {
+    const u32 mesh = decals[i].mesh;
+    if (mesh < proxy_of.size() && proxy_of[mesh] == mesh) continue;
+    if (kept != i) decals[kept] = std::move(decals[i]);
+    ++kept;
+  }
+  if (kept == decals.size()) return;
+  ENGINE_LOG_INFO(log_renderer, "decals left out by the scene's policy",
+                  log::field("decals", decals.size() - kept));
+  decals.resize(kept);
 }
 
 bool SceneDecals::reset(const SceneData& data, const GpuScene& scene, std::string* error) {

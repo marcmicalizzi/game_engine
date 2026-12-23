@@ -592,7 +592,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       albedo = decal.albedo;
       roughness = decal.roughness;
       metallic = decal.metallic;
-      shading_normal = decal.normal;
+      shading_normal = dot(decal.normal, s.geometric) < 0.0 ? -decal.normal : decal.normal;
     }
     if ((material.flags & k_material_ground_detail) != 0 && params->ground_detail != 0) {
       // The hit as its triangle's first corner and the rest from it, so the detail takes it from

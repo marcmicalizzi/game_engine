@@ -4079,6 +4079,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // mesh nothing admitted draws leaves as its proxy box, its images with it. Free when nothing in
   // the scene is classified.
   admission_after_meshes(resolved, out, admission, dags, tables);
+  drop_refused_decals(resolved.decals,  // R467: a decal goes with its prop
+                      std::span<const u32>(admission.proxy_of.data(), admission.proxy_of.size()));
   // Every mesh's textures at once: one identity per distinct image, a built one trusted from its
   // header, the rest built on the same pool (`prepare_scene_textures`). Before the authored forms
   // below copy the records, so a form carries its mesh's keys. The caps a scene's density asks of
