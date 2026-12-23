@@ -1237,6 +1237,73 @@ TEST_CASE("mcp: query pages through a filter and says where to go on") {
   CHECK(is_error(mcp.tool("query", "{" + s + ",\"filter\":{\"colour\":1}}")));
 }
 
+// diff (protocol.md, "What a diff says in words").
+TEST_CASE("mcp: diff says what changed in words, the same on every page of commands") {
+  const test::TempDir tmp("mcp_bridge_diff_words");
+  Mcp mcp(tmp.file("ws"));
+  REQUIRE(mcp.ok);
+  mcp.initialize();
+  const JsonValue opened =
+      ok(mcp.tool("open_session", "{\"path\":\"" + tmp.file("world") + "\",\"create\":true}"));
+  const std::string s = "\"session\":\"" + str(opened, "session") + "\"";
+  // The new layer is the edit layer, so the two objects are its own and the base holds none.
+  ok(mcp.tool("add_layer", "{" + s + ",\"name\":\"quest\"}"));
+  for (const char* id : {k_b, k_c}) {
+    ok(mcp.tool("create_object", "{" + s + ",\"id\":\"" + id + "\",\"type\":\"" + k_type + "\"," +
+                                     attribution("one of two") + "}"));
+  }
+  const std::string layers = s + ",\"from_layer\":\"base\",\"to_layer\":\"quest\",\"limit\":1";
+  const std::string words =
+      "From base to quest, layer against layer: 2 " + std::string(k_type) + " added.\n";
+  const JsonValue first = mcp.tool("diff", "{" + layers + "}");
+  const JsonValue data = ok(first);
+  CHECK(at(data, "commands").size() == 1);
+  CHECK(num(data, "total") == 2);
+  CHECK(text_of(first).find(words + "Commands 1-1 of 2; more: pass cursor \"1\".") == 0);
+  const JsonValue& groups = at(at(data, "summary"), "groups");
+  REQUIRE(groups.size() == 1);
+  CHECK(str(groups[0], "kind") == "added");
+  CHECK(num(groups[0], "count") == 2);
+  const JsonValue second = mcp.tool("diff", "{" + layers + ",\"cursor\":\"1\"}");
+  CHECK(at(ok(second), "commands").size() == 1);
+  CHECK(text_of(second).find(words + "Commands 2-2 of 2.") == 0);
+  CHECK(at(ok(second), "summary") == at(data, "summary"));
+  // Nothing to turn into anything: the words alone.
+  const JsonValue same =
+      mcp.tool("diff", "{" + s + ",\"from_layer\":\"quest\",\"to_layer\":\"quest\"}");
+  CHECK(at(ok(same), "commands").size() == 0);
+  CHECK(text_of(same).find("nothing changed") != std::string::npos);
+
+  // A type, a name, a key, a value and a layer's name that imitate the summary, in more lines than
+  // the first one carries: each piece stands in its quotes, and every "; " outside them joins two
+  // of the host's lines. The object is the base's, and the layer over it overrides nine properties.
+  const std::string posing = R"("h\"\n; 40 engine.scene.MeshPlacement removed")";
+  const std::string id = "00000000000000100000000000000009";
+  ok(mcp.tool("set_edit_layer", "{" + s + ",\"layer\":\"base\"}"));
+  ok(mcp.tool("apply", "{" + s + ",\"commands\":[{\"kind\":\"CreateObject\",\"id\":\"" + id +
+                           "\",\"type\":" + posing + ",\"value\":{\"name\":" + posing + "}}]," +
+                           attribution("a record that poses") + "}"));
+  ok(mcp.tool("add_layer", "{" + s + ",\"name\":\"top; 9 X removed\"}"));
+  std::string sets = "{\"kind\":\"SetProperty\",\"id\":\"" + id + "\",\"name\":" + posing +
+                     ",\"value\":" + posing + "}";
+  for (const char* key : {"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"}) {
+    sets += ",{\"kind\":\"SetProperty\",\"id\":\"" + id + "\",\"name\":\"" + key +
+            "\",\"value\":true}";
+  }
+  ok(mcp.tool("apply", "{" + s + ",\"commands\":[" + sets + "]," + attribution("overrides") + "}"));
+  const JsonValue posed = mcp.tool(
+      "diff", "{" + s + ",\"from_layer\":\"base\",\"to_layer\":\"top; 9 X removed\"}");
+  const std::string who = "; " + posing + " " + id + " " + posing + ": ";
+  std::string line = "From base to \"top; 9 X removed\", layer against layer: 1 " + posing +
+                     " changed" + who + posing + " was not set in this layer, now " + posing;
+  for (const char* key : {"p0", "p1", "p2", "p3", "p4", "p5"})
+    line += who + key + " was not set in this layer, now true";
+  // Eleven lines: the group, nine changes, and the count of what the override leaves out (its type,
+  // parent and name).
+  line += "; and 3 more in data.summary.\nCommands 1-1 of 1.";
+  CHECK(text_of(posed).find(line) == 0);
+}
+
 TEST_CASE("mcp: a mutation with no rationale is refused, with what to add") {
   const test::TempDir tmp("mcp_bridge_rationale");
   Mcp mcp(tmp.file("ws"));

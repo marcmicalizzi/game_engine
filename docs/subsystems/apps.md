@@ -1956,7 +1956,7 @@ engine-mcp --help | --version
 | `apply` | `doc.apply` | the whole command batch, `atomic` by default. |
 | `undo`, `redo` | `doc.undo`, `doc.redo` | "nothing to undo" said as such. |
 | `journal` | `doc.journal` | cursor paging; each patch numbered; `detail: "summary"` (the default) gives command counts instead of the commands. |
-| `diff` | `doc.diff` | the bridge pages the commands (100 a page by default), since the protocol returns them whole. |
+| `diff` | `doc.diff` | the bridge pages the commands (100 a page by default), since the protocol returns them whole. The first line is the host's [summary in words](protocol.md#what-a-diff-says-in-words), its first eight lines joined by `; `, and `data.summary` its groups and changes; both are the same on every page. A record counts under each kind that applies, and an author's words are in quotes there unless plain. |
 | `merge_layers` | `doc.merge` | the host records its own attribution for a merge. |
 | `validate` | `doc.validate` | the diagnostics paged by the bridge. |
 | `describe` | `schema.describe`, `engine.methods` | `type` for a schema type, or `method` for a protocol method with its params and result types described. |

@@ -1007,12 +1007,12 @@ function Format-OccupancyLines {
   }
 }
 
-# **The occupancy's chains of pairs ride in the budgets' map** (T327; docs/ci/gate.md, "An over judged
-# by a pair"): as `occupancy:<id>` in `budgets.pair_chains`, so tools/after-gate.ps1 keeps them in
+# **The occupancy's chains of pairs ride in the budgets' map** (T327; docs/ci/gate-occupancy.md, "An over
+# judged by a pair"): as `occupancy:<id>` in `budgets.pair_chains`, so tools/after-gate.ps1 keeps them in
 # kept.json beside the budgets' own and Read-KeptBinary gives them back to the next gate's pair. Every
 # `occupancy:` key the map holds (a carried verdict's) is dropped and the step's own written. A chain
 # is taken only for a flight whose entry says its pair read `paired` and left the column green: a quiet
-# over stays red whatever its pair (docs/ci/gate.md, "An over judged by a pair"), and its pair never
+# over stays red whatever its pair (docs/ci/gate-occupancy.md, "An over judged by a pair"), and its pair never
 # lengthens a chain, whatever the step's own map says. Returns $null when there is nothing to write or
 # drop, so a gate that paired nothing leaves the map as it was.
 function Merge-OccupancyPairChains {
@@ -1032,8 +1032,8 @@ function Merge-OccupancyPairChains {
 
 # Why the occupancy column is red, for the gate's `OCCUPANCY RED:` line (T327): a steady pair that says
 # a pass costs the tip more; a quiet over whose pair read `pass` or `paired`, which stays red (a quiet
-# over is never turned green by a pair until the owner chooses so; docs/ci/gate.md, "What the owner
-# decides about the pair", point 1); or a quiet over with no pair, or one its pair could not settle.
+# over is never turned green by a pair until the owner chooses so; docs/ci/gate-occupancy.md, "What the
+# owner decides about the pair", point 1); or a quiet over with no pair, or one its pair could not settle.
 function Get-OccupancyRedWhy {
   param($Occupancy)
   $all = if ($null -ne $Occupancy -and $Occupancy.PSObject.Properties['entries']) { @($Occupancy.entries) } else { @() }

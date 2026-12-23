@@ -235,8 +235,66 @@ struct DiffParams @version(1) {
   to_layer: string
 }
 
-struct DiffResult @version(1) {
+/// One line of a `doc.diff` summary: how many records of one type, in one tile, changed one way
+/// (docs/subsystems/protocol.md, "What a diff says in words").
+struct DiffGroup @version(1) {
+  /// What happened to the records, as the layers hold them: "added" and "removed" (`to_layer` alone
+  /// or `from_layer` alone has a record), "deleted" and "undeleted" (the record's tombstone set or
+  /// taken off), "retyped" (both name a type, and not the same), "reparented" (`to_layer`'s sets
+  /// another parent), "changed" (properties, or a type or parent that a record leaves out, as an
+  /// override does). A record counts once under each that applies to it.
+  kind: string
+  /// `from_layer`'s record's type, or `to_layer`'s when that names none; written as a key is
+  /// (`DiffChange.property`). Empty when both are overrides: the composed type is not read.
+  type: string
+  /// The records are in tile (`tile_x`, `tile_y`) of the partition of the layer that holds them:
+  /// `to_layer`, or `from_layer` for "removed". False when that layer has no partition or the
+  /// record sets no position there.
+  tiled: bool = false
+  tile_x: i32 = 0
+  tile_y: i32 = 0
+  /// Records in the group.
+  count: u32 = 0
+}
+
+/// One value a record holds in one layer and not in the other.
+struct DiffChange @version(1) {
+  id: id128
+  /// As `DiffGroup.type`.
+  type: string
+  /// The record's `name` property in `to_layer`, or in `from_layer` when `to_layer` sets none, as a
+  /// JSON string; empty when neither sets a string.
+  name: string
+  /// "$type", "$parent", "$deleted" (own fields) or a key: JSON string unless [A-Za-z0-9_.]{1,96}.
+  property: string
+  /// The value in `from_layer`, as compact JSON. A long one is a JSON string of its first bytes,
+  /// then, past the quote, `... (cut: N bytes in all)`. The bare `not set in this layer` when the
+  /// layer's record does not hold it: another layer or the type's default may still give one.
+  from: string
+  /// The same for `to_layer`.
+  to: string
+}
+
+/// What differs between two layers, bounded: at most 64 groups and 32 changes, each list with the
+/// number it left out, and every type, name, property and value cut at 96 bytes. The same two
+/// layers give the same bytes.
+struct DiffSummary @version(1) {
+  /// In order of kind (as `DiffGroup.kind` lists them), then type, then tile (x, then y; records in
+  /// no tile last).
+  groups: DiffGroup[]
+  groups_left_out: u32 = 0
+  /// By group, then record id, then property name; none for "added" and "removed". What an override
+  /// leaves out of the record that defines the object is counted in `changes_left_out` alone.
+  changes: DiffChange[]
+  changes_left_out: u32 = 0
+  /// The above in words, made from it: a line a group, then a line a change.
+  text: string
+}
+
+struct DiffResult @version(2) @additive(2) {
   commands: engine.doc.Command[]
+  /// What the commands do, in a size a reader can take in.
+  summary: DiffSummary @since(2)
 }
 
 /// Which side `doc.merge` resolves a conflict toward (domain/doc/merge.h).
