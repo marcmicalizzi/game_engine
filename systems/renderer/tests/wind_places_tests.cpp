@@ -1934,11 +1934,30 @@ TEST_CASE("wind places: in slices the padding has read a place's scale before an
     SliceField f;
     REQUIRE(f.start(four_tiles("queued"), 40, take));
     Vec2 to = unit_deg(10.0);
+    // The last two turns, over all four tiles: to the direction whose largest place is the
+    // smallest, and from it to the one whose is the largest. The turns before them raise the scale
+    // of no settled tree, and only such a turn tells a scale raised in time from a late one.
+    f64 low_deg = 0.0, high_deg = 0.0;
+    f32 low = 1e9f, high = 0.0f;
     f32 seen = 1.0f, worst = 0.0f;
-    for (u32 n = 0; n < 260; ++n) {
+    for (u32 n = 0; n < 420; ++n) {
       if (n == 0 || n == 3 || n == 60 || n == 80) f.arrive();
       if (n == 5 || n == 30 || n == 62 || n == 90 || n == 91 || n == 160)
         to = unit_deg(10.0 + 7.0 * n);
+      if (n == 260) {
+        Vector<FloraPlace> all;
+        for (u32 d = 0; d < 36; ++d) {
+          const f32 most = f.whole(unit_deg(10.0 * d), all);
+          if (most < low) low = most, low_deg = 10.0 * d;
+          if (most > high) high = most, high_deg = 10.0 * d;
+        }
+        REQUIRE(high > low * 1.01f);
+        to = unit_deg(low_deg);
+      }
+      if (n == 340) {
+        CHECK(f.places.trees_most == low);
+        to = unit_deg(high_deg);
+      }
       const f64 now = 0.05 * n;
       REQUIRE(f.places.frame(now, 0.0));
       const f32 padded = f.places.trees_most;
