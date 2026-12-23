@@ -2638,9 +2638,8 @@ and 5,357 change as the camera turns; the page has the approaches, their cost an
 **Past the shell, a far field** (R260, `reflect_far.h`, behind `renderer.reflect.far`, off): every
 rigid instance at one coarse cut, built once at load, which a ray that met nothing inside the shell
 is traced on against; [the far field](../experiments/reflection-reach.md#the-far-field). Its top
-level is measured from the corner of the eye's cell and **kept** until the eye enters another or an
-instance it holds is written (R276, 2026-12-23, not yet run;
-[why and when](../experiments/reflection-reach.md#the-top-level-is-kept)).
+level, from the corner of the eye's cell, is **kept** until the eye enters another or an instance it
+holds is written ([R276, not yet run](../experiments/reflection-reach.md#the-top-level-is-kept)).
 
 **A scene with no smooth surface pays nothing.** Every line sits behind a specialization constant,
 `k_scene_reflect` (`gfx::k_spec_scene_reflect`, 71), **false unless a pipeline sets it**, which the
