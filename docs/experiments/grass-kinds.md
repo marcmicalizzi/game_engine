@@ -1354,8 +1354,8 @@ turf surface past the blades (G239), and the lawn on a mesh (G229).
 
 ## 10. The vertex's own shade (G245)
 
-Roadmap G245 (2026-12-22), **written, not yet compiled, run or looked at**: no number below is a
-measurement of a picture. The cook has stored a sward vertex's occlusion, hue and age since G90
+Roadmap G245 (2026-12-22), **built, its cases with no device green, not yet drawn or looked at**: no
+number below is a measurement of a picture. The cook has stored a sward vertex's occlusion, hue and age since G90
 (section 41, four bytes a vertex, the thickness the fourth) and no shader read them, so every blade
 of a kind was one flat tone, its base as bright under the sky as its tip. Behind
 `renderer.sward.vertex_shade` (off) the resolve reads the three.

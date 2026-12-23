@@ -49,7 +49,7 @@ inline double sky(double open, double distance, double from, double to) {
 // ellipsoid at `chi`, canopy_reference.h). What the cooked byte is compared with.
 inline double diffuse_share(double lai, double chi, double above) {
   constexpr int k_steps = 2000;
-  constexpr double k_quarter_turn = 1.57079632679489661923;  // not engine::k_half_pi, an f32
+  constexpr double k_quarter_turn = 1.57079632679489661923;
   double sum = 0.0;
   for (int i = 0; i < k_steps; ++i) {
     const double beta = (i + 0.5) / k_steps * k_quarter_turn;
