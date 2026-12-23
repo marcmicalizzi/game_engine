@@ -5428,6 +5428,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                            material_table[gfx::snow_cover_row(wet_surfaces_held(*data_))], error))
       return false;
   }
+  upload_detail_maps(mesh_material_base, material_table, table_material);  // R468
   // The pairs of bindless slots the textures of meshes admitted later take, reserved now while the
   // set has freed nothing and its next slots are consecutive (gpu_scene_textures.cpp).
   if (!lay_out_texture_room(error)) return false;

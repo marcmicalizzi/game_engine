@@ -174,11 +174,11 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   // renderer throws one; and the shore fade the resolve's water
   // pipelines are keyed by (W373), which decides whether a live film is a sheet. A live sheet's
   // variance is by the resolve's law too: the flume's runs (W365), and the budget of the flow's
-  // ripples (R274), which with no footprint here stays in the lobe (water_ground.slang). With none
-  // of them, nor W408's wet surfaces, W409's standing water or W410's snow on things, the tracer is
-  // made with no constant, the one it was. R464's is one of them: a lamp that casts no shadow, where
-  // the frame lights one, whatever the renderer's own shadows, since the tracer always traces its
-  // lamps.
+  // ripples (R274), which with no footprint here stays in the lobe (water_ground.slang). R468: the
+  // detail maps, where a material wears one. With none of them, nor W408's wet surfaces, W409's
+  // standing water, W410's snow on things or R467's decals, the tracer is made with no constant, the
+  // one it was. R464's is one of them: a lamp that casts no shadow, where the frame lights one,
+  // whatever the renderer's own shadows, since the tracer always traces its lamps.
   gfx::Specialization spec;
   if ((renderer_->resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u)
     spec.set(gfx::k_spec_scene_webs, 1u);
@@ -197,6 +197,7 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   // R467: the decals' block is behind this file's own copy of the lights, not the resolve's.
   if (renderer_->decals().any())
     spec.set(gfx::k_spec_scene_decals, static_cast<u32>(k_reference_decals_offset));
+  detail_map_specialize(spec, scene_->has_detail_maps());
   const bool traced =
       spec.count != 0u
           ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,

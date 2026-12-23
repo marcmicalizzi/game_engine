@@ -287,6 +287,7 @@ A body of still water may state `wall_wet_m`: how high a wall that stands in it 
   client names (T103), and `RenderSceneInfo.materials` says which it used; but `render.load` has no
   `materials` field yet, so a client cannot name another one.
 - **A set that asks for a projection by its surface's facing** (R236): an imported mesh's material asks through its glTF `extras.projection` or the scene's `Mesh.projection` ([renderer](renderer.md#a-material-mapped-by-its-surfaces-facing)), but a set has no `projection` key beside its `sampling` one yet, so a generated mesh's role cannot ask; a building kit's walls would be the first to want it.
+- **A set that carries a detail map** (R468): a scene lays one on any mesh's material ([renderer](renderer.md#a-detail-map)), but a set names none beside its maps, so a role cannot bring its own.
 - **Per-role keys**: the pack's key is over the whole manifest, so changing one role rebuilds every
   generated mesh (a second each, and the textures are keyed by their bytes, so none of them
   rebuild).

@@ -214,7 +214,11 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           tests/standing_water_tests.cpp
           # The ground's snow on a boulder, a roof and a log, by its reference in double
           # (snow_cover_reference.h, W410); no device.
-          tests/snow_cover_tests.cpp)
+          tests/snow_cover_tests.cpp
+          # A detail map's fade against its mirror in double: what it draws and what it hands to the
+          # roughness sum to the map's mean at every footprint (detail_map_reference.h, R468); no
+          # device.
+          tests/detail_map_tests.cpp)
 
 # Shaders used by the RHI's own tests: the first .slang through the toolchain.
 engine_shaders(NAME gfx_tests
@@ -230,6 +234,8 @@ engine_shaders(NAME gfx_tests
           shaders/standing_water_probe.slang  # W409
           # W410: snow_cover.slang's arithmetic alone, held to its reference in double.
           shaders/snow_cover_probe.slang
+          # R468: the detail map's share, slope and roughness, the shader's own functions.
+          shaders/detail_map_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
           # R190: the structure cache's overflow kept by a key of the scene, with its two instance
@@ -284,7 +290,8 @@ if(TARGET engine_gfx_tests)
                                           tests/stochastic_material_tests.cpp
                                           tests/formation_tests.cpp
                                           # R462: the depth march on a card against its mirror.
-                                          tests/depth_march_probe_tests.cpp)
+                                          tests/depth_march_probe_tests.cpp
+                                          tests/detail_map_shading_tests.cpp)
   # ENGINE_SOURCE_DIR is where the morph test looks for the Khronos samples tools/fetch-samples.ps1
   # fetches into content/samples (through tests/support/test_paths.h, so a bundle made with
   # -WithSamples finds its own copy); without them that case says so and passes.

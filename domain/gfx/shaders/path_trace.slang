@@ -48,6 +48,7 @@
 #include "alpha_mask.slang"
 #include "brdf.slang"
 #include "decal.slang"
+#include "detail_map.slang"
 #include "display.slang"
 #include "ground_detail.slang"
 #include "material.slang"
@@ -567,6 +568,16 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
         shading_normal = apply_normal_map(material, uv, s.normal, tangent, bitangent);
       }
     }
+    // R468: the detail map, the resolve's function at no footprint: the whole of it, the jittered
+    // samples its filter. Its normal goes on here and its colour and roughness below, in the
+    // resolve's order.
+    const bool detail_mapped = material_detail_map(material);
+    DetailMap detail_map = (DetailMap)0;
+    if (detail_mapped) {
+      detail_map = detail_map_at(geo, instance, material, tri, b, s.normal, projected, projection,
+                                 uv, float2(0.0, 0.0), float2(0.0, 0.0));
+      shading_normal = detail_map_normal(detail_map, shading_normal, s.normal);
+    }
     // A shading normal that ended up behind the surface is turned to the side the ray came from:
     // a path must not be swallowed by an interpolated normal. The resolve turns it the same way
     // (since 2026-09-25; it used to let the BSDF return nothing and keep only its ambient), so the
@@ -582,6 +593,10 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     if (k_scene_vertex_color) albedo *= vertex_color_tint(geo, instance, tri, b);
     float roughness = sampled.roughness;
     float metallic = sampled.metallic;
+    if (detail_mapped) {
+      albedo = detail_map_colour(detail_map, albedo);
+      roughness = detail_map_roughness(detail_map, roughness, true);
+    }
     // R467: the scene's decals, the resolve's call in its place at level 0, as every read here; the
     // resolve's geometric filter has no part in it, since the samples of a pixel are the filter.
     if (k_scene_decals != 0u && (material.flags & k_material_water) == 0u) {

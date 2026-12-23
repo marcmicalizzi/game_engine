@@ -2469,7 +2469,8 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .wet = wet_surfaces_held(scene_->data()),            // W408
                     .standing_water = standing_water_stated(scene_->data().terrain),  // W409
                     .snow = scene_->has_snow_cover(),                    // W410
-                    .decals = decals_.any()};                            // R467
+                    .decals = decals_.any(),                             // R467
+                    .detail_map = scene_->has_detail_maps()};            // R468
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -3041,6 +3042,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.standing_water = standing_water_stated(scene_->data().terrain);  // W409
   facts.snow = scene_->has_snow_cover();
   facts.decals = decals_.any();
+  facts.detail_map = scene_->has_detail_maps();
   return facts;
 }
 

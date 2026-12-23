@@ -532,6 +532,15 @@ ENGINE_EXPECT_SIZE(32, 4, gfx::StandingWaterParams);
 ENGINE_EXPECT_SIZE(128, 8, gfx::SnowCover);
 ENGINE_EXPECT_SIZE(16, 4, gfx::SnowHold);
 static_assert(offsetof(gfx::SnowCover, holds) == 48);
+// A detail map's record (renderer.md, "A detail map"; R468, 2026-12-23): one material-table entry no
+// cluster names, bit-cast into the table and read by detail_map.slang as its own struct. The word at
+// a material's `flags` is kept zero, the inverse means are the row at 64 and the levels' mean
+// squares the three from 80, which the shader reads as float4s.
+ENGINE_EXPECT_SIZE(128, 4, gfx::DetailMapRecord);
+static_assert(offsetof(gfx::DetailMapRecord, zero) == 44);
+static_assert(offsetof(gfx::DetailMapRecord, slope_square) == 48);
+static_assert(offsetof(gfx::DetailMapRecord, inverse_mean) == 64);
+static_assert(offsetof(gfx::DetailMapRecord, level_square) == 80);
 // The world formation's block (formation.h, W85), GPU-mirrored by formation.slang: one per scene,
 // read per banded pixel. 98,624 bytes (W94; 928 as W85 left it): a 192-byte head — the origin and
 // the two directions as int64 (the precision argument), the folds, the two lateral fields and the

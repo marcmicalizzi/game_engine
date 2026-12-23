@@ -84,6 +84,9 @@ struct ResolveVariant {
   bool standing_water = false;
   bool snow = false;  // the ground's snow lies on things (W410, `scene_snow_on`): the file's to say
   bool decals = false;  // the file lists a decal (R467, `SceneDesc::decals`)
+  // A mesh declares a detail map (R468, `Mesh.detail`) and the switch is on. A guess where every one
+  // of them is refused (an alpha-tested material, an image that is not there).
+  bool detail_map = false;
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -316,6 +319,7 @@ struct ResolveKey {
   bool standing_water = false;      // W409's (`gfx::k_spec_scene_standing_water`)
   bool snow = false;                // W410's (`gfx::k_spec_scene_snow`)
   bool decals = false;  // R467's (`gfx::k_spec_scene_decals`)
+  bool detail_map = false;          // R468's (`gfx::k_spec_scene_detail_map`)
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

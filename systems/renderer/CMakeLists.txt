@@ -67,6 +67,8 @@ engine_module(NAME renderer LAYER systems
           src/snow_cover.cpp
           # R467: a scene's projected decals, read, checked and written behind a frame's lights.
           src/scene_decals.cpp
+          # R468: a detail map on a mesh material: its declaration and its images, and its records.
+          src/material_detail.cpp src/gpu_scene_detail.cpp
           # W133: whitecaps and wind streaks on open water: the switch and the pipelines' constant.
           src/water_caps.cpp
           # W387: the baked channels' wave held to a flume's table, a switch on the water modules.
@@ -176,6 +178,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/snow_on_things_tests.cpp
                     # R467: projected decals, read, refused, and drawn alike by every reader.
                     tests/decal_scene_tests.cpp
+                    # R468: a detail map on a mesh material, declared, loaded and drawn.
+                    tests/material_detail_tests.cpp
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp tests/lamp_shadow_map_tests.cpp
                     # R389: a lamp's photometric web, read, carried and drawn.
                     tests/lamp_web_tests.cpp

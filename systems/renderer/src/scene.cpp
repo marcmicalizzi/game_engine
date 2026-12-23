@@ -3079,6 +3079,29 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     if (!read_mesh_wetting(mesh.wetting, where, info.wetting, error)) return false;  // W408
     // W410: how its materials hold snow.
     if (!read_mesh_snow(mesh, where, info, error)) return false;
+    for (const scene::MeshMaterialDetail& entry : mesh.detail) {  // R468
+      const auto beside = [&dir](const std::string& image) {
+        return image.empty() || io::is_absolute_path(image) || dir.empty()
+                   ? image
+                   : io::join_path(dir, image);
+      };
+      MaterialDetail detail;
+      detail.material = entry.material;
+      detail.base_color = beside(entry.base_color);
+      detail.normal = beside(entry.normal);
+      detail.roughness = beside(entry.roughness);
+      detail.repeats = entry.repeats;
+      detail.normal_scale = entry.normal_scale;
+      detail.colour_strength = entry.colour_strength;
+      detail.roughness_strength = entry.roughness_strength;
+      detail.fade_start = entry.fade_start;
+      detail.fade_end = entry.fade_end;
+      if (const char* refused = check_material_detail(detail)) {
+        error = where + ": detail." + refused;
+        return false;
+      }
+      info.detail.push_back(std::move(detail));
+    }
     if (mesh.caster_policy.has_value()) {  // T151: the mesh's own word on how it casts
       const scene::MeshCasterPolicy& casters = *mesh.caster_policy;
       if (casters.cascades.has_value() && *casters.cascades > gfx::k_max_shadow_cascades) {
@@ -4074,6 +4097,14 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       return false;
     }
   }
+  // R468: and its word on a second set of maps over them (`Mesh.detail`; material_detail.h).
+  for (u32 m = 0; described && m < resolved.meshes.size(); ++m) {
+    if (admission.load[m] == 0) continue;
+    if (!assign_detail_maps(resolved.mesh_info[m].detail, out.sources[m], out, error)) {
+      error = resolved.mesh_info[m].name + ": " + error;
+      return false;
+    }
+  }
   out.load.meshes_ms = static_cast<f64>(time::monotonic_ns() - meshes_start_ns) / 1.0e6;
   // **Every instance through the one door** (C64), before a texture is read or a mesh merged: a
   // mesh nothing admitted draws leaves as its proxy box, its images with it. Free when nothing in
@@ -4090,6 +4121,17 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   bound_scene_textures(resolved, {dags.data(), dags.size()}, out.sources);  // R172
   prepare_scene_textures(resolved, out.sources, identities, &*pool, out.load, &admission.image_hash,
                          &out.categories);
+  // R468: the detail maps' images, by the same pass and into the same cache, counted apart: the
+  // load's report is of its meshes' own textures. Nothing with none held.
+  {
+    Vector<SourceMesh> detail_images;
+    detail_map_carrier(resolved, out, detail_images);
+    if (!detail_images.empty()) {
+      SceneLoadReport detail_report;
+      prepare_scene_textures(resolved, detail_images, identities, &*pool, detail_report);
+      finish_detail_maps(resolved, detail_images, out);
+    }
+  }
   // The ground the hemisphere ambient's lower half carries: the mean of what the terrain draws
   // (R185; `terrain_ground_albedo`), or the neutral grey without one (renderer.md, "The ground's
   // albedo is a scene value"). Once, here, from what the scene already holds — **before the release

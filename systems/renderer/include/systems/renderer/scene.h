@@ -37,6 +37,7 @@
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/fire.h>
 #include <systems/renderer/lamp_picture.h>
+#include <systems/renderer/material_detail.h>
 #include <systems/renderer/ring_forms.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/vertex_colors.h>
@@ -466,6 +467,10 @@ struct SceneMeshInfo {
     std::optional<f32> slide_deg;
   };
   Vector<MaterialSnow> snow;
+  // **The detail maps laid over its materials, declared** (schema `Mesh.detail`; R468,
+  // material_detail.h): in order, a later entry over an earlier one for the same material. Drawn
+  // only with `renderer.material.detail_map` on when the scene is loaded. Empty: none.
+  Vector<MaterialDetail> detail;
   // **How its instances cast, declared** (schema `Mesh.caster_policy`; T151): each field the file
   // left out is empty and keeps the mesh's species' policy, or a rigid tree's where it has none.
   // Read by `mesh_casters` (pair_account.h) alone; a distance form copies it with its source.
@@ -1108,6 +1113,9 @@ struct SourceMesh {
   // `extras.sampling` and then the scene's `Mesh.sampling`. **These flags are the authority**;
   // `data.materials[k].stochastic` is kept equal to them (T150).
   Vector<u32> material_sampling_flags;
+  // Parallel to `data.materials` or shorter, empty where the scene lays no detail map on this mesh
+  // (R468): which of `SceneData::detail_maps` each material wears, ~0u for none.
+  Vector<u32> material_detail;
   // How many of `data.materials` are the file's own (T150): a glTF's `materials`, which a cache
   // hit's container follows with the default the builders append for a primitive with none, so the
   // scene's `Mesh.sampling` is bounded by, and its -1 reaches, these and never that default. A
@@ -1363,6 +1371,9 @@ struct SceneData {
   // The meshes' vertex colours (R244): empty with `renderer.material.vertex_color` off, on a
   // streamed scene, and where no mesh carries one.
   SceneVertexColors vertex_colors;
+  // The detail maps its meshes' materials wear, each description once (R468): empty with
+  // `renderer.material.detail_map` off and where no mesh declares one.
+  Vector<SceneDetailMap> detail_maps;
   // One per instance, in order of `first_pair`, with `world`, `mesh`, `first_pair`,
   // `scale_max`, and the uniform-scale flag filled in. `material_base` and `deform` are the GPU
   // scene's to fill, because both depend on tables it lays out.

@@ -56,6 +56,7 @@
 #include "brdf.slang"
 #include "canopy.slang"
 #include "decal.slang"
+#include "detail_map.slang"
 #include "display.slang"
 #include "ground_detail.slang"
 #include "highlight_occlusion.slang"
@@ -2479,6 +2480,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // R287's rung: the material's layers out, a measurement's wrong picture.
   if (diagnosed(k_diagnose_layers)) {
     material.flags &= ~(512u | k_material_ground_detail | k_material_mipped | k_material_projected);
+    if (k_scene_detail_map) material.flags &= ~k_material_detail_map;  // R468: a layer too
     material.albedo_texture = k_no_texture;
     material.metallic_roughness_texture = k_no_texture;
     material.normal_texture = k_no_texture;
@@ -2629,6 +2631,24 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     albedo = sward_shade_albedo(albedo, shade.chlorophyll, shade.age);
     vertex_sky = shade.sky;
   }
+  // R468: the material's detail map (detail_map.slang), its colour here, its normal and its
+  // roughness where the base's are made below. The footprint is the base mapping's own; a base
+  // read at level 0 has not asked for its derivatives, so they are asked for here. Without the
+  // scene's constant none of it is compiled.
+  const bool detail_mapped = material_detail_map(material);
+  DetailMap detail_map = (DetailMap)0;
+  if (detail_mapped) {
+    float2 detail_dx = duv_dx;
+    float2 detail_dy = duv_dy;
+    if (!projected && (material.flags & k_material_mipped) == 0) {
+      screen_uv_gradients_at(geo, tri, at, detail_dx, detail_dy);
+      detail_dx = material_duv(material, detail_dx * material.uv_scale);
+      detail_dy = material_duv(material, detail_dy * material.uv_scale);
+    }
+    detail_map = detail_map_at(geo, instance, material, tri, at.b, s.normal, projected, projection,
+                               uv, detail_dx, detail_dy);
+    albedo = detail_map_colour(detail_map, albedo);
+  }
 #ifdef MATERIAL_TERRAIN
   // W410: where the scene lays snow on things, the Albedo view is after it, below.
   if (params->mode == 7 && !k_scene_snow) return float4(display_encode(albedo), 1.0);
@@ -2648,6 +2668,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
           apply_normal_map_grad(material, uv, duv_dx, duv_dy, s.normal, tangent, bitangent);
     }
   }
+  if (detail_mapped) shading_normal = detail_map_normal(detail_map, shading_normal, s.normal);
   // A shading normal that ended up behind the surface — the far side of thin two-sided geometry,
   // whose vertex normals are the near side's — is turned to the camera's side, as the reference
   // path tracer turns it to the side its ray came from. It matters more since `brdf_eval` clamps
@@ -2673,6 +2694,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // carries it, and only when the frame hands over its block; everything else reads what it read.
   float roughness = sampled.roughness;
   float metallic = sampled.metallic;
+  // R468: the detail's own roughness and the slope its fade took from the normal, a part of the
+  // material as the base's texels are, so before anything laid over it and the mesh's own spread.
+  if (detail_mapped) roughness = detail_map_roughness(detail_map, roughness, params->mode != 12);
   bool filtered = sampled.normal_filter;
   float filter_share = 1.0;
   // **The scene's decals** (R467; decal.slang) over the surface's own material and under

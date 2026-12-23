@@ -12,6 +12,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
+#include <systems/renderer/material_detail.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/snow_cover.h>
 #include <systems/renderer/standing_water.h>
@@ -125,6 +126,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   scene_standing_water_specialize(out.specialization, facts.standing_water);  // W409
   scene_snow_specialize(out.specialization, facts.snow);  // W410
   decals_specialize(out.specialization, facts.decals);    // R467: on every module, with a decal
+  detail_map_specialize(out.specialization, facts.detail_map);  // R468: on every module
   return out;
 }
 

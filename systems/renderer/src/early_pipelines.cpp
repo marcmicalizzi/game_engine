@@ -924,7 +924,9 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   v.wet = wet_surfaces_held(desc);  // W408: the load's own question
   v.snow = scene_snow_on(desc.terrain);  // W410: the upload asks the same function
   v.decals = !desc.decals.empty();  // R467: the list the load carries
+  const bool detailed = detail_map_tunable();  // R468, as the load will read it
   for (const SceneMeshInfo& info : desc.mesh_info) {
+    if (detailed && !info.detail.empty()) v.detail_map = true;
     if (info.water.has_value()) v.water = true;
     // R273: a body drawn from a live grid keys the resolve as the renderer will, by the grid's own
     // test in `GpuScene::make_water_live` (two cells a side at least, a cell of some size). The
@@ -1073,12 +1075,13 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // are laid out: then the keys differ and the renderer makes its own.
   stats_.key.water_reflect_pass =
       variant.water && variant.shadows && water_reflect_pass_tunable();
-  stats_.key.tint = variant.tint;                    // R261
+  stats_.key.tint = variant.tint;                  // R261
   stats_.key.lamp_pictures = variant.lamp_pictures;  // R459
   stats_.key.wet = variant.wet;    // W408
   stats_.key.standing_water = variant.standing_water;  // W409
   stats_.key.snow = variant.snow;  // W410
   stats_.key.decals = variant.decals;  // R467
+  stats_.key.detail_map = variant.detail_map;  // R468
   // W133: a guess as R330's is; a scene whose water is all closed or calm holds no whitecaps, and
   // with the switch on its early pipeline is made again.
   stats_.key.whitecaps = variant.water && water_whitecaps_tunable();
@@ -1149,6 +1152,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.wet_reach = stats_.key.wet_reach;
     facts.water_reflect_pass = stats_.key.water_reflect_pass;
     facts.tint = stats_.key.tint;
+    facts.detail_map = stats_.key.detail_map;
     facts.whitecaps = stats_.key.whitecaps;
     facts.unshadowed_lamps = stats_.key.unshadowed;  // R464
     facts.lamp_pictures = stats_.key.lamp_pictures;
@@ -1286,6 +1290,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.standing_water != stats_.key.standing_water) add("standing_water");  // W409
       if (key.snow != stats_.key.snow) add("snow");  // W410
       if (key.decals != stats_.key.decals) add("decals");  // R467
+      if (key.detail_map != stats_.key.detail_map) add("detail_map");  // R468
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

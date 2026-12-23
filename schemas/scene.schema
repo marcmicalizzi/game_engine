@@ -90,6 +90,36 @@ struct MeshMaterialProjection @version(1) {
   tile_m: f32 = 1 @unit(m)
 }
 
+/// A detail map laid on one of a mesh's materials (R468; docs/subsystems/renderer.md, "A detail
+/// map"): a second set of maps, tiled over the material's own mapping at a scale of its own, that
+/// comes in as the eye nears. For any mesh, imported or generated. Drawn with
+/// `renderer.material.detail_map` on when the scene is loaded; off, a material draws as without it.
+/// Each map is an image beside the scene, read relative to its file; at least one is given.
+struct MeshMaterialDetail @version(1) {
+  /// The material's index in the file's `materials`. -1: every material of the mesh. An index past
+  /// the file's materials refuses the load.
+  material: i32 = -1
+  /// A colour, sRGB. The base's colour is multiplied by it over its own mean, so the mean stays.
+  base_color: string
+  /// A tangent-space normal map, x and y read.
+  normal: string
+  /// A roughness in G, linear. The base's roughness is multiplied by it over its own mean.
+  roughness: string
+  /// How many times the detail repeats in one repeat of the material's own maps: above 0 to 1024. A
+  /// world-projected material takes a whole number.
+  repeats: f32 = 8
+  /// The normal map's strength, a factor on its slopes: 0 to 8.
+  normal_scale: f32 = 1
+  /// How much of the colour's and of the roughness's variation is drawn: 0 to 1.
+  colour_strength: f32 = 1
+  roughness_strength: f32 = 1
+  /// The detail is whole while a pixel covers this part of one repeat of it or less, and gone from
+  /// `fade_end`, where its lost slope is all in the roughness and no map is read:
+  /// 0 <= start < end <= 1.
+  fade_start: f32 = 0.0078125
+  fade_end: f32 = 0.03125
+}
+
 /// The scene's word on how one mesh's instances cast (T151; docs/subsystems/renderer.md, "A mesh's
 /// own caster policy"), for any mesh, imported or generated. A field left out keeps what the mesh
 /// has without it: its species' policy where a generator's container names one, else a rigid
@@ -177,7 +207,8 @@ struct MeshMaterialSnow @version(1) {
 /// Version 6: `caster_policy` (roadmap T151).
 /// Version 7: `wetting` (roadmap W408).
 /// Version 8: `snow` (roadmap W410).
-struct Mesh @version(8) @additive(3, 4, 5, 6, 7, 8) {
+/// Version R468_MESH_VERSION_OWED: `detail` (roadmap R468).
+struct Mesh @version(R468_MESH_VERSION_OWED) @additive(3, 4, 5, 6, 7, 8, R468_MESH_VERSION_OWED) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -216,6 +247,9 @@ struct Mesh @version(8) @additive(3, 4, 5, 6, 7, 8) {
   /// How its materials hold snow, in order, a later entry over an earlier one for the same material
   /// (W410). Empty: as the ground does.
   snow: MeshMaterialSnow[] @since(8)
+  /// The detail maps laid over its materials, in order, a later entry over an earlier one for the
+  /// same material (R468). Empty: none.
+  detail: MeshMaterialDetail[] @since(R468_MESH_VERSION_OWED)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.

@@ -1961,6 +1961,48 @@ Held by `instance_tint_tests.cpp`, and by cases in `dynamic_instances_tests.cpp`
 `authored_scene_tests.cpp`, `far_forest_tests.cpp`, `scene_order_tests.cpp` and
 `structure_walk_tests.cpp`.
 
+### A detail map
+
+**A second set of maps over a mesh material, at a scale of its own** (R468, 2026-12-23, a first
+stage; written, not yet compiled or run). A mesh has one set at one scale, so at half a metre a wall
+is a magnified texel. `Mesh.detail` lays a tiled normal, colour and roughness, any of them, over a
+material's own mapping, `repeats` times a repeat of it, on any mesh, imported or generated.
+**`renderer.material.detail_map` is off**, and is read once, when a scene is loaded.
+
+- **What it does to the surface.** The colour and the roughness are factors, the map over its own
+  mean, so the surface's mean is its material's. The normal's slopes are added to the base's. It
+  is the material's own: after the base's maps, the vertex colour and the sward's shade, and before
+  the ground's detail and the wetting.
+- **It fades by the pixel's footprint**, counted in repeats of the detail: whole while a pixel covers
+  1/128 of one (`fade_start`), gone from 1/32 (`fade_end`), a smoothstep between. A repeat and
+  not a texel, so a finer image of the same pattern fades at the same distance. Inside the fade each
+  map is read once a mapping at the footprint's own level; past it none is. For a repeat of 0.25 m in
+  a 60° view 2160 pixels high, that is whole to 3.7 m and gone from 15 m, by arithmetic.
+- **What leaves the normal goes to the roughness**, by [the material filter](../experiments/normal-filtering.md#a-second-set-over-the-first)'s
+  own function, whether a coarser level or the fade took it. The mean squared slope of every level
+  is found at the load and kept in the record, so no variance chain is read. The base's own lost
+  slope is in its roughness already, and the squared widths add. `renderer.material.normal_filter` does not turn
+  this part off: a fade without it would be the step it is there to prevent.
+- **Who reads it.** The resolve and the reference path tracer, through one function
+  (`detail_map.slang`). A reflection, the view through water and the bounce read the base alone,
+  which is the detail's mean in colour and roughness; they miss its lost slope.
+- **A projected material** reads its detail on its own planes, up to three reads a plane
+  ([above](#a-material-mapped-by-its-surfaces-facing)). In the world's form `repeats` is a whole
+  number, since the phase is known modulo one tile. A stochastic material's detail is tiled plainly.
+- **Refused, and logged**: water, a layered ground, foliage, an alpha-tested material and a pane (the
+  record's index is in the word they use). An image with a content class, or a load with no derived
+  data, leaves the set out whole. A mesh that arrives with a tile after the load, and a far
+  tile's bake, carry none.
+- **Off, or with none declared**, no image is read or built, no row or record is written, no
+  pipeline is given the constant, and the compiler folds the lines out. What stays is a test of the
+  switch and of each mesh's entry list at the load. A scene's entries are checked either way.
+- **Its place on a surface is as fine as the coordinates are**: a vertex's are half floats, which
+  between 1 and 2 step by a 1024th of a base repeat, so eight repeats move by up to a 256th of one.
+
+**Not measured**: its cost, and how it looks. Held by `detail_map_tests.cpp` (the sum of drawn and
+lost at every footprint, the fade, the refusals) and `detail_map_shading_tests.cpp` in `domain/gfx`,
+and `material_detail_tests.cpp` here.
+
 ### Ground materials by place
 
 **A palette, per-tile selection and authored regions** (roadmap W72, 2026-10-24; the grounding:
@@ -5832,6 +5874,8 @@ R456 adds 456, `gfx::k_spec_scene_glossy`, read in `glossy_reflect.slang`: set b
 `gfx::k_spec_scene_snow` (410, `material.slang`) joins them where the scene lays [snow on things](#snow-on-things), on the pipelines 244 goes on and on the half and the sun pass: the sun pass turns a pixel away by its vertex normal, which snow replaces; the half pass, made from the same word, reads nothing of it (W410).
 
 R467's `gfx::k_spec_scene_decals` (467, `decal.slang`'s `k_scene_decals`, a number and not a switch: the bytes from the frame's lights to the decals' block) is one more on every resolve pipeline and class, the sun's pass, the bounce's sample and the reference, only in a scene that lists [a decal](#projected-decals).
+
+And 468, `gfx::k_spec_scene_detail_map` (`detail_map.slang`): a material draws [a detail map](#a-detail-map), `renderer.material.detail_map` (off), on every resolve pipeline and class and the reference, and not the bounce's sample (R468).
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 
