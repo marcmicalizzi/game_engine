@@ -420,3 +420,207 @@ TEST_CASE("scene_collision: a surface on a seam between two cuts is met once") {
     CHECK(a.stats.clip_builds == a.stats.activated);
   }
 }
+
+namespace {
+
+// What the held tiles hold of the sheet, read in the world: the triangles (as `held_triangles`
+// names them, corners in the proxy's order), how many face down (the normal of the corners as
+// wound, turned into the world, with y below zero), and how many have their centre inside the
+// square the held tiles cover.
+struct HeldWorld {
+  Vector<TriangleKey> keys;
+  u32 facing_down = 0;
+  u32 centred = 0;
+};
+
+HeldWorld held_world(const SceneCollision& collision, bool first_tile_only) {
+  HeldWorld out;
+  f64 x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+  for (u32 t = 0; t < collision.held_tiles(); ++t) {
+    HeldTile tile;
+    REQUIRE(collision.held_tile(t, tile));
+    x0 = std::min(x0, tile.corner.x);
+    x1 = std::max(x1, tile.corner.x + 32.0);
+    z0 = std::min(z0, tile.corner.z);
+    z1 = std::max(z1, tile.corner.z + 32.0);
+  }
+  for (u32 t = 0; t < collision.held_tiles(); ++t) {
+    HeldTile tile;
+    REQUIRE(collision.held_tile(t, tile));
+    for (u32 p = 0; p < tile.pieces; ++p) {
+      HeldPiece piece;
+      REQUIRE(collision.held_piece(t, p, piece));
+      for (u32 i = 0; i + 2 < piece.indices.size(); i += 3) {
+        TriangleKey key{};
+        Vec3 v[3];
+        for (u32 k = 0; k < 3; ++k) {
+          v[k] = piece.vertices[piece.indices[i + k]];
+          key[3 * k] = std::bit_cast<u32>(v[k].x);
+          key[3 * k + 1] = std::bit_cast<u32>(v[k].y);
+          key[3 * k + 2] = std::bit_cast<u32>(v[k].z);
+        }
+        const Vec3 normal = rotate(piece.rotation, cross(v[1] - v[0], v[2] - v[0]));
+        out.facing_down += normal.y > 0.0f ? 0u : 1u;
+        const Vec3 centre = (v[0] + v[1] + v[2]) * (1.0f / 3.0f);
+        const WorldPos at =
+            tile.corner + DVec3{piece.offset} + DVec3{rotate(piece.rotation, centre)};
+        const bool in = at.x >= x0 && at.x < x1 && at.z >= z0 && at.z < z1;
+        out.centred += in ? 1u : 0u;
+        if (in || !first_tile_only) out.keys.push_back(key);
+      }
+    }
+    if (first_tile_only) break;
+  }
+  std::sort(out.keys.begin(), out.keys.end());
+  return out;
+}
+
+}  // namespace
+
+// **A cut mesh turned, stretched unevenly and mirrored** (W286, item 2; docs: "A triangle has one
+// tile"). The 400 m sheet placed with a turn of 30 degrees, a
+// stretch of 0.8 by 0.6 and its x axis negative — a mirror, which reverses every triangle's
+// winding — and the same with a stretch of 1.5 by 0.75, whose triangles (15 by 7.5 m) are past
+// `k_own_reach_m` and so are kept by every tile they reach. For each: the nine tiles' cuts hold
+// exactly the whole proxy's triangles whose centre stands in the nine tiles (every one once under
+// the reach, none missing past it), **wound as the whole proxy winds them** (the cut puts a
+// mirror's winding back, as the whole proxy's cut does: the same corners in the same order, every
+// face up), and a walk over three tile edges meets the same surface as the sheet whole in every
+// tile: the feet within W272's millimetre at every step, and the cut walk the same states twice.
+//
+// What makes it fail: a cut that reads the mirror's sign, the turn or the stretch differently
+// from the whole proxy's (a triangle facing down, a key the whole proxy has not, a count off), a
+// tile's test made in a frame the placement was not carried into (a triangle missing or twice),
+// or a seam the walker's feet leave the whole's walk at.
+TEST_CASE(
+    "scene_collision: a cut mesh turned, stretched unevenly and mirrored walks as it does whole") {
+  struct Laid {
+    const char* name;
+    Vec3 stretch;
+    bool owned;  // its triangles are within `k_own_reach_m`
+  };
+  const Laid laid[] = {{"0.8 by 0.6, mirrored", Vec3{-0.8f, 1.0f, 0.6f}, true},
+                       {"1.5 by 0.75, mirrored", Vec3{-1.5f, 1.0f, 0.75f}, false}};
+  for (const Laid& l : laid) {
+    const Plate plate;
+    Placing placing;
+    placing.turn = 0.5235988f;
+    placing.stretch = l.stretch;
+    renderer::SceneData scene;
+    plate_scene(plate, placing, scene);
+
+    std::string error;
+    CollisionView cut;
+    CollisionView whole;
+    REQUIRE_MESSAGE(cut.create(scene, nullptr, hold_config(Hold::cut), 1.5f, &error), error);
+    REQUIRE_MESSAGE(whole.create(scene, nullptr, hold_config(Hold::whole), 1.5f, &error), error);
+    CHECK(cut.collision().stats().clipped_instances == 1);
+    CHECK(whole.collision().stats().clipped_instances == 0);
+    CHECK(whole.collision().stats().refused_instances == 0);
+    const WorldPos middle{1040.0, 0.0, 1040.0};
+    cut.update(middle);
+    whole.update(middle);
+    REQUIRE(cut.collision().held_tiles() == 9);
+    REQUIRE(whole.collision().held_tiles() == 9);
+    const HeldWorld got = held_world(cut.collision(), false);
+    const HeldWorld want = held_world(whole.collision(), true);
+    u32 copies = 0;
+    Vector<TriangleKey> distinct;
+    for (u32 k = 0; k < got.keys.size(); ++k) {
+      if (k > 0 && got.keys[k] == got.keys[k - 1])
+        ++copies;
+      else
+        distinct.push_back(got.keys[k]);
+    }
+    // Every key the cuts hold is one of the whole proxy's, corners in its order.
+    Vector<TriangleKey> whole_keys;
+    {
+      HeldTile tile;
+      REQUIRE(whole.collision().held_tile(0, tile));
+      for (u32 p = 0; p < tile.pieces; ++p) {
+        HeldPiece piece;
+        REQUIRE(whole.collision().held_piece(0, p, piece));
+        CHECK(piece.indices.size() / 3 == plate_triangles(plate));
+        for (u32 i = 0; i + 2 < piece.indices.size(); i += 3) {
+          TriangleKey key{};
+          for (u32 k = 0; k < 3; ++k) {
+            const Vec3 v = piece.vertices[piece.indices[i + k]];
+            key[3 * k] = std::bit_cast<u32>(v.x);
+            key[3 * k + 1] = std::bit_cast<u32>(v.y);
+            key[3 * k + 2] = std::bit_cast<u32>(v.z);
+          }
+          whole_keys.push_back(key);
+        }
+      }
+      std::sort(whole_keys.begin(), whole_keys.end());
+    }
+    u32 unknown = 0;
+    for (const TriangleKey& key : distinct)
+      unknown += std::binary_search(whole_keys.begin(), whole_keys.end(), key) ? 0u : 1u;
+    // And every triangle of the whole proxy whose centre stands in the nine tiles is held.
+    u32 missing = 0;
+    for (const TriangleKey& key : want.keys)
+      missing += std::binary_search(distinct.begin(), distinct.end(), key) ? 0u : 1u;
+    MESSAGE(std::string(l.name) << ": the nine tiles' cuts hold " << got.keys.size()
+                                << " triangles, " << copies << " a copy of another tile's, "
+                                << got.facing_down << " facing down, " << unknown
+                                << " not the whole proxy's; of the whole proxy's "
+                                << want.keys.size() << " with their centre in the nine tiles, "
+                                << missing << " missing (" << want.facing_down
+                                << " of the whole proxy's face down)");
+    CHECK(got.facing_down == 0);
+    CHECK(want.facing_down == 0);
+    CHECK(unknown == 0);
+    CHECK(missing == 0);
+    CHECK(want.keys.size() > 100);
+    if (l.owned) {
+      CHECK(copies == 0);
+      CHECK(distinct.size() == want.keys.size());
+    } else {
+      CHECK(copies > 0);  // past the reach: every tile a triangle reaches keeps it
+      CHECK(distinct.size() >= want.keys.size());
+    }
+
+    // East over an edge, south over another, then back north-west over a corner's tile.
+    const Leg legs[] = {{Vec3{}, 60},
+                        {Vec3{1.0f, 0.0f, 0.0f}, 1500},
+                        {Vec3{0.0f, 0.0f, 1.0f}, 1500},
+                        {Vec3{-0.7071068f, 0.0f, -0.7071068f}, 1500}};
+    const WorldPos start{1044.0, 0.7, 1047.0};
+    const SeamWalk a = seam_walk(scene, Hold::cut, start, legs);
+    const SeamWalk again = seam_walk(scene, Hold::cut, start, legs);
+    const SeamWalk w = seam_walk(scene, Hold::whole, start, legs);
+    const SeamWalk one = seam_walk(scene, Hold::one_body, start, legs);
+    const ContactSum s_cut = contact_sum(a, one);
+    u32 off_ground = 0;
+    u32 off_ground_whole = 0;
+    for (u32 k = 60; k < a.grounded.size(); ++k) {
+      off_ground += a.grounded[k] != 0 ? 0u : 1u;
+      off_ground_whole += w.grounded[k] != 0 ? 0u : 1u;
+    }
+    const WorldPos end = a.path[a.path.size() - 1];
+    MESSAGE(
+        std::string(l.name) << ": " << a.path.size() << " steps, " << a.stats.activated
+                            << " tiles activated; the cut's feet at most "
+                            << most_apart(a, w) * 1000.0 << " mm from the whole's and "
+                            << most_apart(a, one) * 1000.0 << " mm from the one body's; contacts "
+                            << s_cut.sum << " against the one body's " << contact_sum(one, one).sum
+                            << " (" << s_cut.over << " steps over, " << s_cut.under << " under); "
+                            << off_ground << " steps off the ground (whole " << off_ground_whole
+                            << "); it ends at (" << end.x << ", " << end.y << ", " << end.z
+                            << "); run again, " << states_differing(a, again) << " states differ");
+    CHECK(most_apart(a, w) < 0.001);
+    CHECK(most_apart(a, one) < 0.001);
+    CHECK(states_differing(a, again) == 0);
+    CHECK(off_ground == off_ground_whole);
+    CHECK(a.stats.activated == w.stats.activated);
+    CHECK(a.stats.activated > 9);  // the walk crossed tiles' edges
+    CHECK(a.stats.clip_builds == a.stats.activated);
+    CHECK(end.y > -0.05);
+    CHECK(end.y < 0.45);  // on the sheet, whose corners stand up to 0.3 m
+    if (l.owned) {
+      CHECK(s_cut.over == 0);
+      CHECK(s_cut.under == 0);
+    }
+  }
+}
