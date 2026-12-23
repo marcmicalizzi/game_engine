@@ -135,10 +135,8 @@ struct Rules {
   // Minimum clear width (the smaller side) and depth per space kind; zero where there is none.
   i32 min_width_cm[k_space_kinds] = {};
   i32 min_depth_cm[k_space_kinds] = {};
-  // Empty from every parameter file: `BuildingRules` has no field for them yet, so a caller gives
-  // them to `params_from_schema` (docs/subsystems/city.md, "The point tower's limits"). They are in
-  // no authored parameter, so `plan_key` does not see them: a plan made with any is not to be
-  // cached by its key.
+  // `BuildingRules::tower`, the named example under it (docs/subsystems/city.md, "The point tower's
+  // limits").
   TowerLimits tower;
 };
 
@@ -205,16 +203,19 @@ bool point_tower_example(std::string_view name, PointTowerLimits& out);
 // goes to the stricter. False with a sentence naming the field when a number is out of range, or
 // when one of a group is given without the others.
 bool convert_tower_limits(const PointTowerLimits& source, TowerLimits& out, std::string& error);
+// Puts the set `rules.tower_example` names under what `rules.tower` gives, field by field, and
+// leaves the whole in `rules.tower`, so the key and a plan file hold the figures and not a name
+// alone. False, listing the names there are, for a name that is not one.
+bool fill_tower_limits(BuildingRules& rules, std::string& error);
 // Whether every district style that weighs the point tower has limits that size its stair in
 // `Rules::tower`. False with a sentence naming the district and the limits that are missing.
 // `params_from_schema` and `generate_plan` both ask it.
 bool check_tower_limits(const Params& params, std::string& error);
 
 // Converts and checks. False with a sentence naming the field when a number is out of range, a
-// table names the same kind twice, or a style weighs the point tower and `tower` does not size its
-// stair. `tower` is the point tower's limits, which no parameter file can give yet; null is none.
-bool params_from_schema(const IslandParams& source, Params& out, std::string& error,
-                        const PointTowerLimits* tower = nullptr);
+// table names the same kind twice, or a style weighs the point tower and `building.tower` does not
+// size its stair.
+bool params_from_schema(const IslandParams& source, Params& out, std::string& error);
 bool read_params_file(const std::string& path, Params& out, std::string& error);
 bool write_params_file(const std::string& path, const IslandParams& params, std::string* error);
 

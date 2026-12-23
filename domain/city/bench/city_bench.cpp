@@ -104,9 +104,8 @@ const Plan& towers_plan() {
     Params p;
     Plan out;
     std::string error;
-    PointTowerLimits limits;  // a named example: a weight without limits is refused
-    (void)point_tower_example("new_york_city", limits);
-    (void)params_from_schema(source, p, error, &limits);
+    source.building.tower_example = "new_york_city";  // a weight without limits is refused
+    (void)params_from_schema(source, p, error);
     (void)generate_plan(p, out, error);
     return out;
   }();

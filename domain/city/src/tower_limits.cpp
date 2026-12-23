@@ -5,6 +5,7 @@
 #include <domain/city/params.h>
 
 #include <cmath>
+#include <iterator>
 
 namespace engine::city {
 
@@ -51,6 +52,39 @@ bool point_tower_example(std::string_view name, PointTowerLimits& out) {
   } else {
     return false;
   }
+  return true;
+}
+
+bool fill_tower_limits(BuildingRules& rules, std::string& error) {
+  if (!rules.tower_example) return true;
+  PointTowerLimits whole;
+  if (!point_tower_example(*rules.tower_example, whole)) {
+    error = "building.tower_example is '" + *rules.tower_example + "', not one of ";
+    for (usize i = 0; i < std::size(k_examples); ++i)
+      error += std::string(i == 0 ? "" : ", ") + k_examples[i];
+    return false;
+  }
+  if (rules.tower) {
+    const PointTowerLimits& given = *rules.tower;
+    auto over = [&](auto PointTowerLimits::*field) {
+      if (given.*field) whole.*field = given.*field;
+    };
+    over(&PointTowerLimits::storey_area_max);
+    over(&PointTowerLimits::short_side_max);
+    over(&PointTowerLimits::long_side_max);
+    over(&PointTowerLimits::side_ratio_max);
+    over(&PointTowerLimits::side_clearance);
+    over(&PointTowerLimits::coverage_max);
+    over(&PointTowerLimits::tall_coverage_max);
+    over(&PointTowerLimits::tall_height);
+    over(&PointTowerLimits::travel_max);
+    over(&PointTowerLimits::riser_max);
+    over(&PointTowerLimits::tread_min);
+    over(&PointTowerLimits::flight_width);
+    over(&PointTowerLimits::dwelling_depth_max);
+    over(&PointTowerLimits::cars_per_hoistway);
+  }
+  rules.tower = whole;
   return true;
 }
 
@@ -139,7 +173,7 @@ bool check_tower_limits(const Params& params, std::string& error) {
   need(t.flight_width, "flight_width");
   if (missing.empty()) return true;
   error = std::string("styles[") + district + "]: archetypes gives PointTower a weight, and the " +
-          "point tower limits its stair is drawn from are missing: " + missing;
+          "limits its stair is drawn from are missing from building.tower: " + missing;
   return false;
 }
 

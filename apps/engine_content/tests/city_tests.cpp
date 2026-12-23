@@ -177,8 +177,8 @@ TEST_CASE("engine-content city: refusals") {
   write_text(tmp.file("bad.json"), "{\"radius\": 5}\n");
   const Output bad = run({"city", "plan", tmp.file("bad.json"), "--no-write"});
   CHECK(bad.exit_code == 1);
-  // A point tower's weight, which no parameter file can give limits for yet: refused by name, by
-  // the command that makes the plan and with nothing written.
+  // A point tower's weight with no limits picked: refused by name, by the command that makes the
+  // plan and with nothing written.
   REQUIRE(run({"city", "params", tmp.file("tower.json")}).exit_code == 0);
   std::string island = read_text(tmp.file("tower.json"));
   const std::string_view list = "\"archetypes\": [";
@@ -193,6 +193,38 @@ TEST_CASE("engine-content city: refusals") {
   CHECK_MESSAGE(tower.text.find("riser_max, tread_min, flight_width") != std::string::npos,
                 tower.text);
   CHECK(!std::filesystem::exists(tmp.native_file("tower") / "plan.json"));
+  // The same file with an example named makes the plan, and finds it cached under a key of its own.
+  const std::string_view unset = "\"tower_example\": null";
+  const usize name = island.find(unset);
+  REQUIRE(name != std::string::npos);
+  // Seed 2026's downtown has lots that take one; the default seed's has none.
+  const std::string_view seed = "\"seed\": 1,";
+  std::string picked = island;
+  picked.replace(name, unset.size(), "\"tower_example\": \"new_york_city\"");
+  const usize seeded = picked.find(seed);
+  REQUIRE(seeded != std::string::npos);
+  picked.replace(seeded, seed.size(), "\"seed\": 2026,");
+  write_text(tmp.file("picked.json"), picked);
+  const JsonValue first =
+      line(run({"city", "plan", tmp.file("picked.json"), "--cache", "--ddc", tmp.file("ddc")}));
+  const JsonValue again =
+      line(run({"city", "plan", tmp.file("picked.json"), "--cache", "--ddc", tmp.file("ddc")}));
+  CHECK(first.find("cached")->as_bool() == false);
+  CHECK(again.find("cached")->as_bool() == true);
+  CHECK(text_of(first, "key") == text_of(again, "key"));
+  CHECK(text_of(first, "hash") == text_of(again, "hash"));
+  const JsonValue* dealt = first.find("archetypes");
+  REQUIRE(dealt != nullptr);
+  CHECK(number(*dealt, "point_tower") == 11);
+  // And one that names no example is refused with the names there are.
+  picked = island;
+  picked.replace(name, unset.size(), "\"tower_example\": \"nowhere\"");
+  write_text(tmp.file("nowhere.json"), picked);
+  const Output nowhere = run({"city", "plan", tmp.file("nowhere.json"), "--no-write"}, true);
+  CHECK(nowhere.exit_code == 1);
+  CHECK_MESSAGE(
+      nowhere.text.find("'nowhere', not one of new_york_city, england") != std::string::npos,
+      nowhere.text);
   REQUIRE(run({"city", "plan", tmp.file("small.json"), "--out", tmp.file("plan")}).exit_code == 0);
   CHECK(run({"city", "building", "--plan", tmp.file("plan"), "--lot", "7"}).exit_code == 1);
   CHECK(run({"city", "fragment", "--plan", tmp.file("plan"), "--tile", "0,0", "--district", "0",
