@@ -323,9 +323,9 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
 
     const bool traced = rig.resolved.hybrid;
 #if defined(ENGINE_FRAME_PASS_TESTS_SKY)
-    constexpr bool k_sky = true;
+    constexpr bool k_with_sky = true;
 #else
-    constexpr bool k_sky = false;
+    constexpr bool k_with_sky = false;
 #endif
     Wanted wanted[] = {{"cull", true},
                        {"cull nodes", true},
@@ -339,7 +339,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
                        {"accumulate head", true},
                        {"accumulate", true},
                        {"exposure", true},
-                       {"white balance", k_sky},
+                       {"white balance", k_with_sky},
                        {"table copy", true},
                        {"shadow cull", rig.resolved.csm},
                        {"shadow cull nodes", rig.resolved.csm},
@@ -349,7 +349,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
                        {"half sun", traced},
                        {"gi sample", traced},
                        {"gi fold", traced},
-                       {"sky", k_sky}};
+                       {"sky", k_with_sky}};
     // Each frame's counts come back `frames_in_flight` frames later, at the fold in `begin_frame`.
     constexpr u32 k_frames = 12;
     std::string names;
