@@ -499,16 +499,22 @@ particles. No lifetime or count is given. Chentanez and Müller (2010) turn what
 hold into spray, splash and foam particles exchanging mass and momentum with the grid (abstract, as a
 search summary gives it).
 
-**Where the energy goes.** In a shock-capturing solver the loss is the bore's: per unit width, the jump's
-head loss (h₂ − h₁)³ / (4 h₁ h₂) times the flux through it ([below](#in-a-stream)). A large share of it goes
+**Where the energy goes.** In a shock-capturing solver the loss is the bore's: per unit width, ρ g q times
+the jump's head loss (h₂ − h₁)³ / (4 h₁ h₂) ([below](#in-a-stream)). **q is the discharge through the front
+in the front's own frame**, √(g h₁ h₂ (h₁ + h₂) / 2): the stream's own for a jump that stands, h₁ |u₁ − c| for
+a bore running at c, and never h₁ u₁, which is zero in still water. A share of it goes
 into entraining air against buoyancy — 30 to 50 % in Melville, Loewen and Lamarre's 1992 review, as a
-search summary gives it: **not read**. The whitecap's foam cover is proportional to the dissipation
-([§5](#5-foam-as-a-consequence)).
+search summary gives it: **not read** (tried again on 2026-12-22 for W193: the review is closed, and
+Lamarre and Melville's 1994 paper is a scan whose text did not come out and whose abstract does not
+state the share), and mostly less in later work ([the foam's numbers](#the-foams-numbers)). The whitecap's
+foam cover is proportional to the dissipation ([§5](#5-foam-as-a-consequence)).
 
 ### In a stream
 
 **Hydraulic jumps against the Froude number** ([the encyclopaedia's article](https://en.wikipedia.org/wiki/Hydraulic_jump),
-read): Bélanger's sequent depth h₂/h₁ = ½(√(1 + 8 Fr₁²) − 1) and the head loss (h₂ − h₁)³ / (4 h₁ h₂):
+read; Ponce's textbook pages, read 2026-12-22, give the same two): Bélanger's sequent depth
+h₂/h₁ = ½(√(1 + 8 Fr₁²) − 1) and the head loss (h₂ − h₁)³ / (4 h₁ h₂), in metres, Fr₁ and the loss's q
+(§4 above) in the frame the jump stands in:
 
 | Fr₁ | h₂/h₁ | jump | energy dissipated |
 |---|---|---|---|
@@ -555,8 +561,10 @@ decay times.
 longer for larger patches (Callaghan et al. 2012, [white-water](white-water.md#what-white-water-is)'s
 reading). The plume under it loses most of its air within the first wave period (Lamarre 1993's thesis, 95
 % of the entrained volume as a search summary gives it: **not read**). Fresh water's bubbles merge and
-burst within about a second and a stream's white clears over V d / u_r, a plume's depth d carried at the
-speed V while its bubbles rise at u_r ≈ 0.25 m/s (white-water's reading, recalled there).
+burst within about a second (recalled) and a stream's white clears over V d / u_r, a plume's depth d
+carried at the speed V while its bubbles rise at u_r ≈ 0.25 m/s (white-water's reading, recalled there).
+**Measured, fresh water's foam lasts longer than that second**: laboratory whitecaps faded by e in 2.54 s
+in fresh water and 3.85 s in salt (Monahan and Zietlow 1969, a secondary reading).
 
 **How foam is carried.** A surface concentration φ (the share of the surface white, or foam's area density)
 riding the surface's velocity **u**_s obeys ∂φ/∂t + ∇·(φ **u**_s) = S − φ / τ (*derived*: conservation
@@ -571,6 +579,70 @@ divergence zones between them are clear
 ([the encyclopaedia's article](https://en.wikipedia.org/wiki/Langmuir_circulation), read). S is the breaking's: proportional to the dissipation
 (Callaghan) and gated by the speed that entrains air (Chanson); τ is fresh water's second or the sea's
 seconds. The same equation serves a stream's white downstream of a step and a beach's foam behind a bore.
+
+### The foam's numbers
+
+(W193, 2026-12-22.) What `water_state::foam_config` holds, and how far each number's source was read.
+The carried amount is **a volume of air an area of water (m)**, so its concentration is metres of air a
+metre of water; how much white that is belongs to the drawing.
+
+| number | value | from | how firm |
+|---|---|---|---|
+| air a joule holds | 0.2 / (ρ g d) m³/J, d the plume's depth | *derived*: keeping a volume V of air at a depth d takes ρ g V d; the form is Callaghan's (2018, abstract read, above), cover proportional to the dissipation and inverse in the plume's depth | the form firm |
+| the share | 0.2 (2026-12-23; first written 0.4) | **the engine's own, unread**: the middle of 0.17 to 0.22, what the surf zone's studies give (Hoque 2002, below), a secondary reading. The 0.4 was recalled, the middle of the 30 to 50 % a search summary gives for breaking waves (§4) and near the top of the published 0.04 to 0.5 | no source read; still over what a jump's air gives (below) |
+| the speed that takes air in | 1.0 m/s | **the engine's own, unread**: within [white-water](white-water.md#what-white-water-is)'s inception, 0.74 to 1.58 m/s; a search summary of Chanson (1995, gas transfer at hydraulic jumps) gives 0.8 to 1 m/s for jumps and plunging jets alike, one of 2009 gives 0.5 to 2 m/s for turbulent flows | the range agrees across them, the value is the engine's; the papers' own texts refused the fetch |
+| fresh water's decay | d / 0.25 m/s | the rise of 0.25 m/s is **the engine's own, unread**; a plume clears as its bubbles rise (white-water's u_r, recalled there; "within about a second" above): one second for d = 0.25 m | the engine's form; short against the 2.54 s of fresh foam (below) |
+| salt water's decay | 2.6 s | Callaghan et al. (2012), "Observed variation in the decay time of oceanic whitecap foam", abstract read as OpenAlex's record gives it: 552 breakers, 0.2 to 10.4 s an event, the area-weighted mean of four periods 1.4 to 4.8 s; 2.6 is those two's geometric mean (*derived*) | the range read, the choice the engine's |
+| the plume's depth d | the caller's; a live domain's default 0.25 m | none: a stream's and a small bore's depth, the engine's | a guess, stated |
+| the rise that marks breaking | 0.65 √(g h) | Kennedy's onset, ADR-0080's gate, as FUNWAVE-TVD's documentation gives it (§4) | read there; the paper itself not |
+
+**What the literature gives for them** (a second search, 2026-12-22). Every row is a **secondary
+reading**: *extract*, a figure the search returned from the paper's indexed text or abstract, the page
+round it not seen; *through*, another text reports it. The papers' own pages refused the fetch or came
+as undecoded PDFs, so **"unread" stands above, and only the share has moved**. Citations are in
+[the list](#the-sources-and-how-far-each-was-read).
+
+| number | range | conditions | source | secondary reading |
+|---|---|---|---|---|
+| share, breakers | 0.30–0.50 | laboratory, deep water, void-fraction probes | Lamarre 1993; Melville et al. 1992 | extract |
+| | 0.17–0.22 | **surf-zone waves** in a channel, by a bubble model; spilling 0.18–0.22, plunging 0.17–0.19 | Hoque 2002 | extract |
+| | 0.04–0.09, or 0.065–0.14 with the splash | laboratory, optical probes; each called a minimum | Blenkinsopp 2007; Blenkinsopp and Chaplin 2007 | extract; through Rojas and Loewen 2010 |
+| | 0.10–0.35 | plunging, simulated in two dimensions | Iafrati 2011 | through later papers' summaries |
+| share, a jump | 0.05–0.07; 0.07–0.14 by a larger flux | *derived* below: no source states one | Rajaratnam 1967; Chanson's group (a flux of 0.30, Fr₁ 5.1–10, seen once and not found again) | through a publisher's topic page; extract |
+| inception | 0.66–1.41 m/s | hydraulic jump, channel 0.3 m wide | Chanson 1993 | through the same topic page |
+| | 1–2 m/s | hydraulic jump, turbulent inflow | Chanson, report CH57/05 | extract |
+| | 0.74–1.58; 0.9–1.1; about 0.8 m/s | plunging jets | Chanson and co-authors; Bertola et al. 2018; Cummings and Chanson 1999 | extract |
+| rise | 0.22 m/s | bubbles over 1 mm | Maxworthy et al. 1996 | through Dev et al. 2024, itself read |
+| | 0.30, 0.24, 0.26 m/s at 2, 5, 10 mm | *derived* from Comolet's formula (1979), still water; turbulence slows it, by how much not found | Chanson | extract |
+| fresh foam's decay | **2.54 s**, salt 3.85 s beside it | laboratory whitecaps, water dropped into a tank | Monahan and Zietlow 1969 | through Wu 2000, an extract |
+| | the plume's own clearing, about one to one | clean sea water in a laboratory; surfactants outlast it | Callaghan et al. 2017 | extract |
+
+*The share.* The breakers' figures differ tenfold at their ends and nothing found settles them; Hoque's
+is the one for a surf zone, which a bore on this grid stands for. **For a jump** what is measured is the
+air drawn in over the water's discharge, β = 0.018 (Fr₁ − 1)^1.245 in an open rectangular channel, Fr₁
+2.4 to 8.7 (Rajaratnam; the exponent garbled in the page, to be confirmed in print). Holding a flux β q
+at a mean depth d takes ρ g β q d and the jump loses ρ g q ΔE, so the share is β d / ΔE (*derived*):
+0.05 to 0.07 over that whole range with d = h₂ / 2, which is assumed, and twice that at d = h₂. So the
+literature bears out the form, air in proportion to the loss, and not the number: for the reference's
+standing jump (a Froude number of 3.2) 0.2 would give, were its whole loss fed, 0.27 m³ of air a cubic
+metre of water against the correlation's 0.047 (fits for closed conduits, Wisner 1965 and Kalinske and
+Robertson 1943 through the same page, come to 0.041 and 0.019 there). **The readings suggest 0.2 for a sea's breaker and a surf
+bore and 0.1 for a stream's jump**. The constant is the first; a jump's own share is owed, with the
+drawing and once ADR-0091 is accepted (roadmap W193, T391). One thing pulls the other
+way: what is seen is the air present and not the flux, and over that jump's roller, 3.6 m long, 0.2 holds
+a mean air content of about 0.1 and 0.1 about 0.05 (*derived*), where natural jumps have about 0.25
+([white-water](white-water.md#what-was-read-and-how-far)'s Valle and Pasternack, an abstract). A white
+that looks too thin at a lower share wants a longer life or the drawing's scale, not the share.
+
+*The inception speed* of 1.0 is inside the range measured on jumps. It decides only where the shallow
+side is under 0.10 m deep: past that a front's w ≥ √(g h_a) is over 1 m/s already. No figure for a
+sea's breaker was found.
+
+*The decays.* d / u_r is the plume's clearing (stirred evenly and leaving at its top, the air held falls
+as exp(−t u_r / d), *derived*), which clean water's foam follows by Callaghan et al. (2017). At the default
+d it is 1 s, so **a stream's white may clear too soon against the 2.54 s measured on fresh foam**; d =
+0.64 m would give 2.5 s, but d divides the air made as well. Salt's 2.6 s is inside the field's 1.4 to
+4.8 s, under the laboratory's 3.85 s. No decay measured in a stream was found.
 
 ## 6. What interactive graphics has shipped or published
 
@@ -830,7 +902,13 @@ take, switched off by name here and W184's to tie separately.
 | Caviedes-Voullième et al. (2023), SERGHEI-SWE v1.0, *GMD* 16, 977 | first-order augmented Roe scheme, well-balanced and positive with wet/dry, CFL ≤ 0.5, double precision; Malpasset speed-ups A100 6.5, V100 3.4, RTX 3070 2.2 against a CPU node; dry valleys balance badly | read (the HTML article, the parts named) |
 | Villalobos, Caviedes-Voullième, Rizzi, Meneses (2025), arXiv 2511.01001 | SERGHEI's kernels memory-bound on A100, H100, MI250X, Intel Max; flux kernels about 40 % of the time | read (the HTML rendering) |
 | Callaghan (2018), *J. Phys. Oceanogr.* 48, 2609–2626 | whitecap cover ∝ dissipation, ∝ 1 / plume depth; dissipation ≈ wind input above 12 m/s | abstract |
-| Callaghan, Deane, Stokes (2012, 2024) | foam decay 0.2–10.4 s (2012, white-water's reading); lab and field alike (2024) | 2012 as white-water read it; 2024 search summary only |
+| Callaghan, Deane, Stokes (2012, 2024) | foam decay 0.2–10.4 s an event, 1.4–4.8 s a period's mean (2012); lab and field alike (2024) | 2012's abstract, from OpenAlex's record (2026-12-22, no licence recorded there); 2024 search summary only |
+| Chanson (1995), gas transfer at hydraulic jumps; Chanson (2009), dynamic similarity | the speed that takes air in, 0.8 to 1 m/s and 0.5 to 2 m/s | search summaries only (2026-12-22); the texts refused the fetch |
+| Lamarre (1993), thesis, MIT and WHOI; Melville, Loewen, Lamarre (1992), in *Breaking Waves*, Springer; Hoque (2002), University of Queensland; Blenkinsopp (2007), thesis, Southampton; Blenkinsopp, Chaplin (2007), *Proc. R. Soc. A* 463, 3151–3170; Rojas, Loewen (2010), *J. Geophys. Res.*, doi 10.1029/2009JC005614; Iafrati (2011), *J. Geophys. Res.* 116, C07024 | the share of a breaker's loss that holds air down | secondary readings only (2026-12-22): search extracts, or through a later paper |
+| Rajaratnam (1967) and Chanson (1993), as a publisher's topic page on air entrainment excerpts them; Chanson, report CH57/05, University of Queensland; Bertola, Wang, Chanson (2018), *J. Fluids Eng.*; Cummings, Chanson (1999), *Trans. IChemE* | a jump's air flux; the inception speed | secondary readings only (2026-12-22) |
+| Maxworthy et al. (1996), through Dev, Soundar Jerome, Scolan, Matas (2024), *J. Fluid Mech.* 978, A23; Comolet (1979), through Chanson | a bubble's rise | secondary: Dev et al. read (2026-12-22), Comolet's formula a search extract |
+| Monahan, Zietlow (1969), *J. Geophys. Res.* 74(28), 6961–6966, through Wu (2000), *J. Phys. Oceanogr.* 30; Callaghan, Deane, Stokes (2017), *J. Geophys. Res. Oceans*, doi 10.1002/2017JC012809 | foam's decay, fresh against salt; foam against its plume | secondary readings only (2026-12-22): search extracts |
+| Ponce (2014), *Fundamentals of Open-Channel Hydraulics*, chapter 3, and his jump calculator's page | the sequent depths (eq. 3-54); the head loss | read (2026-12-22) |
 | Chanson, self-aeration on chute and stepped spillways (UQ page) | inception where the boundary layer meets the surface; C_e = 0.9 sin θ; drag reduction table | read |
 | Chentanez, Müller (2010), SCA | full shallow water on terrain with wet/dry, particles for what it cannot hold | search summary of the abstract; the page refused the fetch, the PDF did not parse |
 | CivilGEO, HEC-RAS 2D equation sets | nothing now: the first pass's reading of it (the diffusion wave for dam-break inundation) is corrected by the manual | read (secondary); superseded by the manual |

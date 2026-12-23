@@ -1476,7 +1476,7 @@ JsonValue live_water_summary() {
     const u32 nx = s.grid.nx;
     const u32 ny = s.grid.ny;
     Vector<f32> planes;
-    planes.resize(water_live::k_state_planes * nx * ny, 0.0f);
+    planes.resize(s.water.step().state_planes() * nx * ny, 0.0f);
     if (s.water.step().read_state_bits({planes.data(), planes.size()}, &error)) {
       // The deepest water in each edge's row of cells: on a wall, water standing against it; on an
       // open edge, water crossing it as the run ends (`edges`' `out_m3` is what crossed in all).

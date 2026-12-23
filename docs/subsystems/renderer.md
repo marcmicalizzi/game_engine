@@ -8851,7 +8851,8 @@ a type of its own (`FramePlace`): nothing converts an integer into one, so
 for code that walks every region (a creation loop, a record written into every copy, a test). A
 new per-frame table that a later frame will read takes three regions and the place; one that only
 its own frame reads may keep the slot (the cull, resolve and statistics blocks, the motion pass's
-own blocks and moved table, the terrain levels' table, the sway caps).
+own blocks and moved table, the terrain levels' table, the sway caps). Why one index serves
+them all, and what was decided against: [ADR-0090](../adr/0090-the-frames-place.md), proposed.
 
 **Why the slot was wrong for these.** `FrameContext::begin_frame` waits only for the frame that
 last had the slot, so with N frames in flight the N-1 frames before the one being recorded may
