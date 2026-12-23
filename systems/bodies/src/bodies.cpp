@@ -293,9 +293,9 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
   Slot& slot = slots_[index];
   slot.tier = tier;
   // A body's first promotion makes it, awake. Every later tier change is not an event in the world:
-  // it wakes nothing and writes nothing back, unless a joint held the body (docs/subsystems/
-  // bodies.md, "Joints and tiers"). What rested on the body stays asleep where it is, and the
-  // entity's transform is already the one the last read back left.
+  // it wakes nothing and writes nothing back, unless a joint held the body
+  // (docs/subsystems/bodies.md, "Joints and tiers"). What rested on the body stays asleep where it
+  // is, and the entity's transform is already the one the last read back left.
   if (!has_body_at(tier)) {
     if (slot.body.is_null()) {
       if (slot.absence == Absence::Refused) remove_body(slot);  // no longer one that should have it

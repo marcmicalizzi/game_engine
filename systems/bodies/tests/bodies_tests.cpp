@@ -876,8 +876,8 @@ TEST_CASE("bodies: a demoted body loses its joints and comes back without them")
   CHECK(rig.phys.constraint_count() == 0);
 }
 
-// A crate asleep on a rod is held up by the joint its demotion takes: asleep at its return, it would
-// stand in the air. Whichever of the two is demoted first.
+// A crate asleep on a rod is held up by the joint its demotion takes: asleep at its return, it
+// would stand in the air. Whichever of the two is demoted first.
 TEST_CASE("bodies: a crate that hung asleep from a joint comes back awake, and falls") {
   for (const bool crate_first : {true, false}) {
     CAPTURE(crate_first);
