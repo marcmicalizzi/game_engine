@@ -174,6 +174,12 @@ side nearer. At an end the boundary continues one row up, one row down, or neith
 For a line whose steps are all n pixels, n at most 8, that is exactly the area a line of that
 slope cuts from each pixel, with the line's place known to 1/(2n) of a pixel.
 
+**Whose this is.** That a stair's shape is read from how it turns at its two ends, and that coverage
+follows from it, is the published method as Jimenez et al. 2012 describe it. The wedge's area is
+plane geometry worked out here, and a case holds it against a line's exact coverage. The reach of
+8, the cap of ½ on a pixel's sum, and the even split where two axes tie are this page's choices
+and have no source: the reach bounds what a pixel reads, the cap keeps a pixel mostly its own.
+
 **Three properties one would ask of such a filter, and what is true of them:**
 
 - *The weight on an edge through a pixel's centre is one half.* It is one half in the limit: beside
@@ -185,8 +191,10 @@ slope cuts from each pixel, with the line's place known to 1/(2n) of a pixel.
 - *A blend keeps the mean of its two pixels.* **Not pair by pair, and it should not.** The area under a
   line that passes a pixel's centre is ½ in that pixel and 0 in the next, so an exact filter does not
   keep a pair's mean either. What is kept is the step's: a step's two wedges are equal, so what its
-  upper row gains its lower row loses. Between a line's steps of different length the picture's sum is moved by an
-  eighth of the difference of the two lengths, in pixels of the two colours' difference.
+  upper row gains its lower row loses, whatever the lengths of the steps beside it. A *row* is not kept
+  where its two steps differ in length: it moves by an eighth of the difference. The picture's sum moves
+  in three places: a boundary of n pixels with one turning end only (n/8 of the two colours'
+  difference), a pair whose two pixels choose different axes, and a pixel at the cap.
 
 **A line one pixel wide is kept.** A straight one is not touched at all. A slanted one is two edges
 back to back: at a step's end the pixel takes from the background on one side and the pixel beside it takes
@@ -211,7 +219,8 @@ measured. It may be that the filter earns its cost on buildings alone, which is 
 
 **In the encode, on the light the display shows, before the transfer.** The centre pixel and each neighbour
 the filter takes from are exposed, balanced and passed through the display's curve, then mixed; the UI is
-composited over the mix; the transfer, the dither and the one quantization follow.
+composited over the mix; the transfer, the dither and the one quantization follow. A neighbour that is
+the stand-in sky's flat clear is taken as the target shows it, neither exposed nor balanced.
 
 - *Why after the curve.* A blend stands for light that reaches the eye through one pixel, and that is light
   after the curve. Mixed before it, a dark branch against a bright sky takes a share of a radiance the
@@ -264,7 +273,10 @@ accumulation off ([ADR-0064](../adr/0064-every-measurement-is-native.md)):
    large part of the distance to the reference there, and hardly on the crowns.
 3. **Text on a sign.** The tree has no sign with letters. A quad with a text image, face on and at 45
    degrees, its capitals 8, 12, 16 and 24 pixels high, inside a frame that stands off the wall. The letters'
-   pixels must be the same bytes with and without the filter; only the frame's outline may move.
+   pixels must be the same bytes with and without the filter; only the frame's outline may move. **The
+   arm without it is drawn through the linear image and the encode too**, by registering a frame pass
+   that draws nothing. Against the default frame, which the resolve encodes itself, a few pixels
+   differ by a code for the half float in between, and that is the frame passes' and not the filter's.
 4. **The cost pair** at 3840 × 2160 under traced primaries and shadows with the bounce on: the frame with the
    filter off and on, on the forest and on the village, from a quiet machine. The encode's zone holds the
    filter's own time; the frame's total holds the linear image as well.

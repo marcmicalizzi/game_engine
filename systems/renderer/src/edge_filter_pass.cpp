@@ -54,8 +54,11 @@ bool EdgeFilterPass::record(const FramePassContext& context, std::string* error)
   }
   const gfx::BufferResource& block = blocks_[context.slot];
   EdgeView views[k_max_views];
-  for (u32 v = 0; v < context.view_count; ++v)
+  for (u32 v = 0; v < context.view_count; ++v) {
     views[v] = edge_view_of(context.views[v]);
+    filtered_ = filtered_ || views[v].visibility != 0;
+  }
+  if (!filtered_) return true;  // no view to filter: the encode is named no block and reads no word
   // Host memory the CPU alone writes, before the submission that reads it, like the frame's own
   // parameters: no barrier of the graph's. The words it names are the visibility buffer's, whose
   // read the encode declares.

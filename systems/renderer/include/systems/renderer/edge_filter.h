@@ -34,7 +34,8 @@ struct EdgeView {
 };
 static_assert(sizeof(EdgeView) == 32, "edge_filter.slang's EdgeView");
 
-// The pixels a boundary is followed each way: the walk's cap, whatever the picture.
+// The pixels a boundary is followed each way: the walk's cap, whatever the picture. This engine's
+// choice too, for the words it bounds.
 inline constexpr i32 k_edge_reach = 8;
 // How far a step in depth must miss what each side's slope makes of it, in footprints of the nearer
 // surface, to be a break. A choice of this engine's (the grounding page), not a source's.

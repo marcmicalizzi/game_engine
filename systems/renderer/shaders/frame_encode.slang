@@ -106,7 +106,11 @@ float3 encode_under_ui(float3 exposed, float4 ui, float knee, uint2 pixel, Displ
 // two places. **The one function a change of the curve has to reach for the filter**: a tap is
 // toned here and never untoned, so the curve needs no inverse.
 float3 edge_tap(int2 pixel, float knee, DisplayTarget target) {
-  float3 light = g_textures[g_push.texture].Load(int3(pixel, 0)).rgb;
+  const float4 held = g_textures[g_push.texture].Load(int3(pixel, 0));
+  // Alpha 0 is the stand-in sky's clear, which the target keeps as it is where `fs_encode` discards:
+  // neither exposed nor balanced, and below every knee. A tap of it is the light shown beside it.
+  if (held.a == 0.0) return held.rgb;
+  float3 light = held.rgb;
   if (g_push.exposure != 0) light *= ((float*)g_push.exposure)[0];
   if (g_push.white != 0) {
     float4* m = (float4*)g_push.white;
@@ -155,7 +159,7 @@ float4 fs_encode(EncodeOut in) : SV_Target {
   // filter, bit for bit. One with something is mixed as light and then given the UI over it, if the
   // layer touched it, the transfer and the dither: `encode_under_ui` with the mix as a layer that
   // covers all, whose curve sees 0. An alpha-0 pixel's colour is the clear's light, so a horizon
-  // against the stand-in sky is mixed from both sides.
+  // against the stand-in sky is mixed from both sides, the sky's as it is shown (`edge_tap`).
   if (g_push.edges != 0) {
     const EdgeView view = ((EdgeView*)g_push.edges)[0];
     const float4 w = view.visibility != 0 ? edge_weights(view, int2(noise_pixel)) : float4(0.0);

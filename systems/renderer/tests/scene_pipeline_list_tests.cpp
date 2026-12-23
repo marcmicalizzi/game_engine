@@ -142,6 +142,56 @@ TEST_CASE("renderer: a scene's pipeline list follows its facts and its settings"
   CHECK(count_of(scene_pipeline_list(plain, edges, options), "frame_encode_edges") == 0);
 }
 
+// The edge filter and a display look each draw the encode with a module of their own, and there is
+// one encode: with both on, its module has to be one that does both (R478).
+TEST_CASE("renderer: the edge filter and a display look share the encode") {
+  tunables::Tunable* filter = tunables::find("renderer.edge_filter");
+  REQUIRE(filter != nullptr);
+  tunables::Tunable* look = tunables::find("renderer.display.look");
+  if (look == nullptr) {
+    MESSAGE("nothing to ask: this build has no renderer.display.look");
+    return;
+  }
+  gfx::DeviceFeatures features;
+  features.mesh_shader = true;
+  features.buffer_int64_atomics = true;
+  ScenePipelineOptions passes;
+  passes.frame_passes = true;
+  // The encode's one entry with these switches, as module and stage.
+  const auto encode = [&](const char* edges, const char* looked, bool& filtered) {
+    REQUIRE(filter->set_from_text(edges));
+    REQUIRE(look->set_from_text(looked));
+    RenderSettings asked;
+    asked.raster = RasterMode::Hardware;
+    asked.shadows = ShadowMode::Off;
+    ResolvedSettings resolved;
+    resolve_settings(asked, features, nullptr, resolved);
+    filter->reset();
+    look->reset();
+    filtered = resolved.edge_filter;
+    std::string found;
+    u32 entries = 0;
+    for (const ScenePipeline& p : scene_pipeline_list(ScenePipelineFacts{}, resolved, passes)) {
+      if (p.shader.find("frame_encode") == std::string::npos) continue;
+      found = p.shader + ":" + p.entry;
+      ++entries;
+    }
+    CHECK(entries == 1);
+    return found;
+  };
+  bool filtered = false;
+  const std::string both = encode("true", "on", filtered);
+  CHECK(filtered);
+  const std::string look_alone = encode("false", "on", filtered);
+  CHECK_FALSE(filtered);
+  const std::string filter_alone = encode("true", "off", filtered);
+  CHECK(filtered);
+  CAPTURE(both);
+  CHECK(both.find("edges") != std::string::npos);
+  CHECK(both != look_alone);
+  CHECK(both != filter_alone);
+}
+
 TEST_CASE("renderer: the resolve is chosen in one place") {
   ScenePipelineFacts facts;
   const ResolvePipelineChoice plain = resolve_pipeline_choice(facts, false, 0);

@@ -37,12 +37,19 @@ class EdgeFilterPass {
 
   u64 device_bytes() const noexcept;
 
+  // Whether the frame last recorded was filtered: the pass ran in it and a view of it had words. A
+  // debug view is drawn without frame passes and a Panini view is left alone, and a capture of
+  // either must not say it was filtered. `begin_frame` at each frame's start.
+  void begin_frame() noexcept { filtered_ = false; }
+  bool filtered() const noexcept { return filtered_; }
+
  private:
   bool record(const FramePassContext& context, std::string* error);
 
   const gfx::Device* device_ = nullptr;
   // Per frame slot: `k_max_views` EdgeViews, host-visible, written while the slot is this frame's.
   Vector<gfx::BufferResource> blocks_;
+  bool filtered_ = false;
 };
 
 }  // namespace engine::renderer

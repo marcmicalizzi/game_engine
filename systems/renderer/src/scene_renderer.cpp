@@ -3783,6 +3783,7 @@ void SceneRenderer::begin_frame() {
   // No string here: a debug build's heap proxy would make every frame after a change allocate.
   if (swap_ != nullptr) adopt_settings_swap();
   if (switch_ != nullptr) adopt_accumulation_switch();  // R496: the same for a game's own switch
+  if (edge_filter_ != nullptr) edge_filter_->begin_frame();  // R478: not filtered until it is
   commands_ = frames_.begin_frame();
   // The slot's last frame has completed: the chain's buffers retired while it was recorded go to
   // the worker (R128), as the slot's deferred frees did in `begin_frame` above.
@@ -9107,7 +9108,7 @@ bool SceneRenderer::read_color(const CaptureChannels& channels, CapturedFrame& o
     }
     out.width = shot.width;
     out.height = shot.height;
-    out.edge_filter = resolved_.edge_filter;
+    out.edge_filter = edge_filter_ != nullptr && edge_filter_->filtered();
   }
   return true;
 }

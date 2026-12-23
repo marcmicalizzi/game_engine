@@ -7,7 +7,8 @@
 //      and the encode without the filter, dither and all.
 //   3. **A pixel it mixes is the CPU's mix** (edge_filter.h over the words the capture read back)
 //      of the unfiltered linear picture's pixels, to a half float's precision: the shader's rule is
-//      the CPU's.
+//      the CPU's, against the stand-in sky's clear too, which no white balances.
+//   4. **A display look and the filter are both drawn**, in a build that has a look.
 //
 // The scene is hills under the stand-in sky, whose ridges against the sky and each other are the
 // staircases; the case fails if none of them is one.
@@ -18,6 +19,7 @@
 #include <core/math/math.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/edge_filter.h>
@@ -169,6 +171,29 @@ bool shoot(Rig& rig, bool linear, CapturedFrame& out) {
   return rig.renderer.capture(looking(), channels, out, &rig.error);
 }
 
+// Two pictures by what the rule does at each pixel.
+struct Difference {
+  u32 mixed = 0;  // pixels the rule mixes
+  u32 moved = 0;  // of those, the ones of another code
+  u32 stray = 0;  // left alone by the rule, and not the same bytes
+};
+Difference difference(const Vector<EdgeWeights>& weights, const CapturedFrame& a,
+                      const CapturedFrame& b) {
+  REQUIRE(a.color.size() == usize{k_width} * k_height * 4);
+  REQUIRE(b.color.size() == a.color.size());
+  Difference out;
+  for (u32 p = 0; p < weights.size(); ++p) {
+    bool same = true;
+    for (u32 c = 0; c < 4; ++c)
+      same = same && a.color[p * 4 + c] == b.color[p * 4 + c];
+    const bool mixes = weights[p].sum() > 0.0f;
+    out.mixed += mixes ? 1u : 0u;
+    out.moved += mixes && !same ? 1u : 0u;
+    out.stray += !mixes && !same ? 1u : 0u;
+  }
+  return out;
+}
+
 }  // namespace
 
 TEST_CASE("edge filter: drawn, it changes the pixels its rule mixes and no other byte") {
@@ -198,34 +223,63 @@ TEST_CASE("edge filter: drawn, it changes the pixels its rule mixes and no other
     CHECK(rig.renderer.frame_pass_count() == 1);
     REQUIRE_MESSAGE(shoot(rig, false, on), rig.error);
     CHECK(on.edge_filter);
+    // A debug view is drawn without frame passes: the switch is on and the frame is not filtered.
+    FrameDesc normals = looking();
+    normals.view_mode = static_cast<u32>(gfx::ResolveMode::Normals);
+    CaptureChannels channels;
+    channels.color = true;
+    CapturedFrame debug;
+    REQUIRE_MESSAGE(rig.renderer.capture(normals, channels, debug, &rig.error), rig.error);
+    CHECK_FALSE(debug.edge_filter);
   }
   CHECK(on.ids == off.ids);
   CHECK(on.depth == off.depth);
-  REQUIRE(on.color.size() == off.color.size());
-  REQUIRE(on.color.size() == usize{k_width} * k_height * 4);
 
   const Vector<EdgeWeights> weights = weights_of(off);
-  u32 mixed = 0;
-  u32 moved = 0;
-  u32 stray = 0;  // left alone by the rule, and not the same bytes
-  for (u32 p = 0; p < weights.size(); ++p) {
-    bool same = true;
-    for (u32 c = 0; c < 4; ++c)
-      same = same && on.color[p * 4 + c] == off.color[p * 4 + c];
-    if (weights[p].sum() > 0.0f) {
-      ++mixed;
-      if (!same) ++moved;
-    } else if (!same) {
-      ++stray;
-    }
-  }
-  MESSAGE("mixed " << mixed << " of " << weights.size() << " pixels, " << moved
-                   << " of them another code; " << stray << " stray");
-  REQUIRE(mixed > 0);
-  CHECK(moved > 0);
+  const Difference d = difference(weights, on, off);
+  MESSAGE("mixed " << d.mixed << " of " << weights.size() << " pixels, " << d.moved
+                   << " of them another code; " << d.stray << " stray");
+  REQUIRE(d.mixed > 0);
+  CHECK(d.moved > 0);
   // The device's division is not the CPU's to the last bit, so an edge at a threshold may fall the
   // other way; one pixel in a thousand is room for that and for nothing else.
-  CHECK(stray * 1000 <= weights.size());
+  CHECK(d.stray * 1000 <= weights.size());
+}
+
+// A display look draws the encode with a module of its own, in the place the filter's takes: with
+// both on, each still has to do its work.
+TEST_CASE("edge filter: with a display look on, both are drawn") {
+  if (tunables::find("renderer.display.look") == nullptr) {
+    MESSAGE("nothing to draw: this build has no renderer.display.look");
+    return;
+  }
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const auto draw = [&gpu](bool edges, const char* look, CapturedFrame& out) {
+    const ScopedTunable looked("renderer.display.look", look);
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, edges, false), rig.error);
+    REQUIRE_MESSAGE(shoot(rig, false, out), rig.error);
+    CHECK(out.edge_filter == edges);
+  };
+  CapturedFrame look_alone;
+  CapturedFrame filter_alone;
+  CapturedFrame both;
+  draw(false, "on", look_alone);
+  draw(true, "off", filter_alone);
+  draw(true, "on", both);
+  const Vector<EdgeWeights> weights = weights_of(look_alone);
+  const Difference filter = difference(weights, both, look_alone);
+  const Difference look = difference(weights, both, filter_alone);
+  MESSAGE("the filter moved " << filter.moved << " of " << filter.mixed << " mixed pixels and "
+                              << filter.stray << " others; the look " << look.stray << " others");
+  REQUIRE(filter.mixed > 0);
+  CHECK(filter.moved > 0);
+  CHECK(filter.stray * 1000 <= weights.size());
+  CHECK(look.stray > 0);  // where the filter does nothing, so the look's alone
 }
 
 TEST_CASE("edge filter: the shader's mix is the CPU's, in the linear radiance") {
@@ -234,48 +288,67 @@ TEST_CASE("edge filter: the shader's mix is the CPU's, in the linear radiance") 
     MESSAGE("skipped: " << gpu.why);
     return;
   }
-  CapturedFrame off;
-  CapturedFrame on;
-  {
-    Rig rig;
-    REQUIRE_MESSAGE(rig.build(gpu.device, false, true), rig.error);
-    REQUIRE_MESSAGE(shoot(rig, true, off), rig.error);
-  }
-  {
-    Rig rig;
-    REQUIRE_MESSAGE(rig.build(gpu.device, true, true), rig.error);
-    REQUIRE_MESSAGE(shoot(rig, true, on), rig.error);
-    CHECK(on.edge_filter);
-  }
-  REQUIRE(off.light.size() == usize{k_width} * k_height * 3);
-  REQUIRE(on.light.size() == off.light.size());
-
-  const Vector<EdgeWeights> weights = weights_of(off);
-  u32 mixed = 0;
-  u32 wrong = 0;
-  f64 worst = 0.0;
-  for (u32 p = 0; p < weights.size(); ++p) {
-    const EdgeWeights& w = weights[p];
-    if (w.sum() > 0.0f) ++mixed;
-    bool within = true;
-    for (u32 c = 0; c < 3; ++c) {
-      const auto light = [&](u32 pixel) { return static_cast<f64>(off.light[pixel * 3 + c]); };
-      f64 want = light(p) * (1.0 - static_cast<f64>(w.sum()));
-      if (w.above > 0.0f) want += static_cast<f64>(w.above) * light(p - k_width);
-      if (w.below > 0.0f) want += static_cast<f64>(w.below) * light(p + k_width);
-      if (w.left > 0.0f) want += static_cast<f64>(w.left) * light(p - 1);
-      if (w.right > 0.0f) want += static_cast<f64>(w.right) * light(p + 1);
-      const f64 error = std::fabs(static_cast<f64>(on.light[p * 3 + c]) - want);
-      // A half rounds to one part in 2,048; twice that, and a floor for the smallest values.
-      if (error > want / 1024.0 + 1e-5) {
-        within = false;
-        worst = error > worst ? error : worst;
-      }
+  // With no white, and with one: the encode balances what was drawn and not the stand-in sky's
+  // clear, so a silhouette against it is mixed from one side balanced and one side not.
+  for (const char* white : {"off", "a"}) {
+    CAPTURE(white);
+    const ScopedTunable declared("renderer.display.white", white);
+    CapturedFrame off;
+    CapturedFrame on;
+    {
+      Rig rig;
+      REQUIRE_MESSAGE(rig.build(gpu.device, false, true), rig.error);
+      REQUIRE_MESSAGE(shoot(rig, true, off), rig.error);
     }
-    if (!within) ++wrong;
+    {
+      Rig rig;
+      REQUIRE_MESSAGE(rig.build(gpu.device, true, true), rig.error);
+      REQUIRE_MESSAGE(shoot(rig, true, on), rig.error);
+      CHECK(on.edge_filter);
+    }
+    REQUIRE(off.light.size() == usize{k_width} * k_height * 3);
+    REQUIRE(on.light.size() == off.light.size());
+
+    const Vector<EdgeWeights> weights = weights_of(off);
+    const auto empty = [&off](u32 p) { return off.ids[p * k_id_words + 1] == k_no_id; };
+    u32 mixed = 0;
+    u32 wrong = 0;
+    u32 horizon = 0;        // mixed from a surface and the clear
+    u32 horizon_wrong = 0;  // of those, the ones off the CPU's mix
+    f64 worst = 0.0;
+    for (u32 p = 0; p < weights.size(); ++p) {
+      const EdgeWeights& w = weights[p];
+      if (w.sum() > 0.0f) ++mixed;
+      const bool against = (w.above > 0.0f && empty(p - k_width) != empty(p)) ||
+                           (w.below > 0.0f && empty(p + k_width) != empty(p)) ||
+                           (w.left > 0.0f && empty(p - 1) != empty(p)) ||
+                           (w.right > 0.0f && empty(p + 1) != empty(p));
+      bool within = true;
+      for (u32 c = 0; c < 3; ++c) {
+        const auto light = [&](u32 pixel) { return static_cast<f64>(off.light[pixel * 3 + c]); };
+        f64 want = light(p) * (1.0 - static_cast<f64>(w.sum()));
+        if (w.above > 0.0f) want += static_cast<f64>(w.above) * light(p - k_width);
+        if (w.below > 0.0f) want += static_cast<f64>(w.below) * light(p + k_width);
+        if (w.left > 0.0f) want += static_cast<f64>(w.left) * light(p - 1);
+        if (w.right > 0.0f) want += static_cast<f64>(w.right) * light(p + 1);
+        const f64 error = std::fabs(static_cast<f64>(on.light[p * 3 + c]) - want);
+        // A half rounds to one part in 2,048; twice that, and a floor for the smallest values.
+        if (error > want / 1024.0 + 1e-5) {
+          within = false;
+          worst = error > worst ? error : worst;
+        }
+      }
+      if (!within) ++wrong;
+      if (against) ++horizon;
+      if (against && !within) ++horizon_wrong;
+    }
+    MESSAGE("white " << white << ": mixed " << mixed << " of " << weights.size() << " pixels; "
+                     << wrong << " off the CPU's mix, worst by " << worst << "; " << horizon
+                     << " against the sky, " << horizon_wrong << " of them off");
+    REQUIRE(mixed > 0);
+    CHECK(wrong * 1000 <= weights.size());  // edges at a threshold, as above
+    // The horizon alone is too few pixels for the line above to see it wrong.
+    REQUIRE(horizon > 0);
+    CHECK(horizon_wrong * 10 <= horizon);
   }
-  MESSAGE("mixed " << mixed << " of " << weights.size() << " pixels; " << wrong
-                   << " off the CPU's mix, worst by " << worst);
-  REQUIRE(mixed > 0);
-  CHECK(wrong * 1000 <= weights.size());  // edges at a threshold, as above
 }
