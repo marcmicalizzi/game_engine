@@ -15,7 +15,8 @@
 //     its surface, so every vertex of the mesh is in a kept cell, to within one step of the
 //     integer grid the cut is decided on (the longest side over 2^20), except on a part with no
 //     thickness that lies exactly in a grid plane: a sheet and its back, or a fin thinner than a
-//     step that rounds to one. No cell's inside meets that, and the vertices left out are counted
+//     step that rounds to one, and on a vertex that only a collapsed triangle uses. No cell's
+//     inside meets those, and the vertices left out are counted
 //     (`LatticeCageReport::unheld_vertices`), with the status still `Ok`.
 //   - **Inside is decided in integers.** Positions are put on that grid once, and every sign after
 //     it is an exact integer's, with a stated rule where one is zero. No answer depends on a
@@ -99,7 +100,8 @@ struct LatticeCageReport {
   f64 missed_area_m2 = 0.0;
   f64 worst_gap_m = 0.0;
   // Vertices in no kept cell, on the cut's grid, one a distinct position. 0 but for a part with no
-  // thickness that lies in a grid plane; a mesh with any cannot be bound to the cage whole. It
+  // thickness that lies in a grid plane and a vertex that only a collapsed triangle uses; a mesh
+  // with any cannot be bound to the cage whole. It
   // counts vertices and not area: such a sheet between two held edges is outside the cage and
   // counts none.
   u32 unheld_vertices = 0;

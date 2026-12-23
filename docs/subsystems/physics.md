@@ -511,16 +511,18 @@ centre is inside, or the surface passes through its inside. Every vertex of the 
 kept cell and can be bound, to within half a step of the grid the cut is decided on (the longest
 side over 2^20, 1 µm on a metre) and the rounding of a cage corner to a float, **except on a part
 with no thickness that lies exactly in a grid plane** (a sheet and its back, or a fin thinner than a
-step that rounds to one): it is in no cell's inside and has no solid behind it. A cell that is only
-touched is not kept, which is why a box on the grid comes out as itself.
+step that rounds to one): it is in no cell's inside and has no solid behind it. A vertex that only a
+collapsed triangle uses can be left out the same way. A cell that is only touched is not kept, which is why
+a box on the grid comes out as itself.
 `LatticeCageCell::centre_inside` says which cells the solid fills by their centre and which are
 there for containment alone.
 
 `LatticeCageReport::unheld_vertices` counts the vertices in no kept cell. It is 0 but for such a
-part, and the status stays `Ok`, because the cage of the rest is sound: whatever binds a mesh reads
-the count first. A flap of no thickness in the plane of a unit cube's bottom has 2, its far corners,
-with `worst_gap_m` at 0, since surface outside the cage is at no depth in it. The count is of
-vertices: such a sheet stretched between two held edges is outside the cage and counts none.
+part or such a vertex, and the status stays `Ok`, because the cage of the rest is sound: whatever
+binds a mesh reads the count and `cell_groups` first, since two bodies joined only by a part of no
+thickness can come out as two groups with a count of 0. A flap of no thickness in the plane of a unit
+cube's bottom has 2, its far corners, with `worst_gap_m` at 0, since surface outside the cage is at no
+depth in it. The count is of vertices: such a sheet stretched between two held edges is outside the cage and counts none.
 
 **Inside is decided in integers.** Positions are rounded to that grid once; every sign after that is
 an exact `i64`'s, and where one is 0 a stated rule decides, the same for every triangle, so a ray
@@ -534,7 +536,9 @@ not closed (`open_edges`), one whose triangles disagree about which way is out
 windings cancel), a bad index, a position or a cage corner that no `f32` holds, and a mesh in
 several pieces whose cells fall into separate groups, which is several cages and not one. Corners at
 exactly the same position are one corner, so a mesh split along its texture seams is closed. A
-repeated triangle and one collapsed to an edge are dropped and counted, and change nothing.
+repeated triangle and one collapsed to an edge are dropped and counted, and change nothing, unless a
+collapsed one alone reaches a vertex: that vertex still widens the bounds the grid is laid over, and
+is counted in `unheld_vertices` where no kept cell holds it.
 
 **The cell comes from the budget.** `target_elements` counts particles, as `cage_size_verdict` does,
 and the result is the nearest count any whole number of cells along the longest side gives, the
