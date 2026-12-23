@@ -88,7 +88,7 @@ with ccache on and warm from earlier worktrees:
 | Step | Time |
 |---|---|
 | `tools/dev.ps1 configure -Preset msvc-debug`, fresh worktree | 211 s |
-| `build -Preset msvc-debug -Affected -Base <sha>` after a one-line change to `systems/volumetrics/tests/cloud_tests.cpp` (1,403 ninja steps for the 19 targets its dependents reach, most of them upstream modules a fresh tree has to build first), fresh worktree | 304 s (ninja's log: 1,140 objects, 673 s of compiler time, nearly all of it ccache hits) |
+| `build -Preset msvc-debug -Affected -Base <sha>` after a one-line change to `systems/volumetrics/tests/cloud_tests.cpp` (1,403 ninja steps for the 19 targets its dependents reach, most of them upstream modules a fresh tree has to build first), fresh worktree | 304 s (ninja's log: 1,140 objects, 673 s of compiler time, nearly all ccache hits; [tests' cost](test-paths.md)) |
 | of that, the shader step (`engine_shaders()`'s slangc compiles, not cached: about 40 SPIR-V outputs, about 350 s of slangc time, the four `visibility_resolve_*water*` variants alone 33 to 77 s each) | about 110 s of wall time with four jobs, over a third of the build |
 | the same build again after another one-line change to the same file, same worktree | 12 s: one object, one link, no shader |
 | an incremental release build of a one-commit change in a warm slot (coordinator, 2026-11-08) | 15 s |
@@ -142,6 +142,15 @@ renames into place once the file is whole, so a configure that is stopped leaves
 not a short one; and 2 bytes is exactly a line ending, which is what PowerShell's `Set-Content` or
 `Out-File` writes for an empty string. So the likelier cause is a script or a hand that wrote to the
 path, not CMake; whichever it was, the build now says so instead of passing.
+
+### What a run writes down
+
+A build and a test run leave three records for a reader (T401, [run records](run-records.md)): an
+`edge: ` line with the time and the seconds when a configure, a build, a link repair or the tests end;
+one `ccache: ` line of what the compiler cache answered in that build; and one line of JSON a test run
+in `build/<preset>/test-ledger.jsonl`, with the commit, the selection, the counts and the failed
+tests. `Select-String '^(edge|ccache): ' <log>` splits a night's log into its parts. Nothing decides
+by them, and one that cannot be written never fails a run.
 
 ## What "affected" means
 

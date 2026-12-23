@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T395",
+  "reason": "T395: what-to-run.md's row for an affected build in a fresh worktree says what was measured with a test's paths given to the sources that read them",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/ci/what-to-run.md": 24
+  }
+}

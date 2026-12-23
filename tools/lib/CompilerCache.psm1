@@ -208,6 +208,98 @@ function Read-CachedLauncher([string]$BuildDir) {
   return ''
 }
 
+# --- what the cache answered in one build (roadmap T401) ------------------------------------------
+#
+# The containers print the difference of ccache's counters across their build
+# (tools/lib/LinuxVolumes.psm1, ccache_report), which is that build's own since one container builds
+# at a time. On Windows several checkouts build at once into this one cache, so the same difference
+# counts everybody's compiles. ccache keeps the results of single invocations too, in the file
+# CCACHE_STATSLOG names; `tools/dev.ps1 build` names one in the build tree for the length of the
+# build, and the line it prints is that file's counts in the containers' words, with the machine's
+# counters before and after behind them (docs/ci/run-records.md).
+
+function ConvertFrom-CcacheStatistics([string[]]$Lines) {
+  # `ccache --print-stats` and `--print-log-stats`: a counter's name, a tab and its value a line.
+  # A hashtable of them, or $null when no line is one (another format is not a row of zeros).
+  $counters = @{}
+  foreach ($line in @($Lines)) {
+    if ("$line" -match '^([a-z_]+)\t(\d+)\s*$') { $counters[$Matches[1]] = [long]$Matches[2] }
+  }
+  if ($counters.Count -eq 0) { return $null }
+  return $counters
+}
+
+function Get-CcacheStatistics {
+  <#
+  .SYNOPSIS
+    The counters of a plan's cache (Get-CcachePlan's, enabled), or with -StatsLog the counts of the
+    invocations that file recorded. $null when ccache gives none. A stats log that does not exist is
+    a build in which ccache never ran: every count is zero.
+  #>
+  param([Parameter(Mandatory)][object]$Plan, [AllowEmptyString()][string]$StatsLog)
+  if (-not $StatsLog) {
+    $lines = @(& $Plan.Exe --dir $Plan.CacheDir --print-stats 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    return ConvertFrom-CcacheStatistics $lines
+  }
+  if (-not (Test-Path -LiteralPath $StatsLog)) { return @{ cache_miss = [long]0 } }
+  $saved = $env:CCACHE_STATSLOG
+  $env:CCACHE_STATSLOG = $StatsLog
+  try {
+    $lines = @(& $Plan.Exe --dir $Plan.CacheDir --print-log-stats 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $null }
+  } finally { $env:CCACHE_STATSLOG = $saved }
+  return ConvertFrom-CcacheStatistics $lines
+}
+
+function Measure-CcacheUse([hashtable]$Counters, [hashtable]$Since = @{}) {
+  # Hits (Direct and Preprocessed), Compiled and NotCacheable between two readings, sorted as the
+  # containers' ccache_report sorts them: what is neither a hit, a miss nor one of the bookkeeping
+  # counters is a compile ccache would not cache. Both print options also give two of the cache's
+  # settings, max_cache_size_kibibyte and max_files_in_cache. A difference of two readings cancels
+  # them; a stats log's counts stand alone, and the size limit would read as millions of compiles.
+  $use = [pscustomobject]@{ Direct = [long]0; Preprocessed = [long]0; Hits = [long]0; Compiled = [long]0; NotCacheable = [long]0 }
+  foreach ($id in $Counters.Keys) {
+    $n = [long]$Counters[$id]
+    if ($Since.ContainsKey($id)) { $n -= [long]$Since[$id] }
+    if ($id -eq 'direct_cache_hit') { $use.Direct = $n }
+    elseif ($id -eq 'preprocessed_cache_hit') { $use.Preprocessed = $n }
+    elseif ($id -eq 'cache_miss') { $use.Compiled = $n }
+    elseif ($n -gt 0 -and $id -notmatch '^(direct_cache_miss|preprocessed_cache_miss|cache_size_kibibyte|files_in_cache|max_cache_size_kibibyte|max_files_in_cache|cleanups_performed|recache|stats_.*|local_storage_.*|remote_storage_.*)$') { $use.NotCacheable += $n }
+  }
+  $use.Hits = $use.Direct + $use.Preprocessed
+  return $use
+}
+
+function Format-CcacheUse([object]$Use) {
+  # The containers' line without its `ccache: `.
+  $total = $Use.Hits + $Use.Compiled
+  if ($total -eq 0 -and $Use.NotCacheable -eq 0) { return 'nothing was compiled' }
+  $share = if ($total -gt 0) { 100.0 * $Use.Hits / $total } else { 0.0 }
+  return ('{0} of {1} compiles from the cache ({2:F1}%: {3} direct, {4} preprocessed), {5} compiled, {6} not cacheable' -f
+          $Use.Hits, $total, $share, $Use.Direct, $Use.Preprocessed, $Use.Compiled, $Use.NotCacheable)
+}
+
+function Format-CcacheReport {
+  <#
+  .SYNOPSIS
+    The one line a build prints: this build's own counts (-Own), then the machine's counters -Before
+    and -After it. Any of the three may be $null, not read, and the line then says so rather than
+    printing a zero.
+  #>
+  param([AllowNull()][hashtable]$Own, [AllowNull()][hashtable]$Before, [AllowNull()][hashtable]$After)
+  $machine = 'the machine''s counters were not read'
+  $between = ''
+  if ($null -ne $Before -and $null -ne $After) {
+    $b = Measure-CcacheUse $Before
+    $a = Measure-CcacheUse $After
+    $machine = "the machine's counters $($b.Hits) hits, $($b.Compiled) misses before and $($a.Hits), $($a.Compiled) after"
+    $between = "; every checkout's compiles between those: $(Format-CcacheUse (Measure-CcacheUse $After $Before))"
+  }
+  if ($null -eq $Own) { return "ccache: this build's own counts were not read; $machine$between" }
+  return "ccache: $(Format-CcacheUse (Measure-CcacheUse $Own)); $machine"
+}
+
 # --- the shader compile cache (roadmap T76) -----------------------------------------------------
 #
 # slangc is not a compiler ccache wraps, so the shaders have a cache of their own
@@ -680,5 +772,6 @@ function Format-KeptObject([string]$Name, $Finding) {
 Export-ModuleMember -Function Get-CheckoutKind, ConvertFrom-CcacheVersion, Find-Ccache, Get-CcachePlan, Get-CcacheConfigureArgs,
   Test-CcacheReconfigure, Read-CachedLauncher, Find-CorruptObjectError, ConvertFrom-NinjaQueryInput, Resolve-LinkedLibrary,
   Get-CorruptObjectRepair, Get-ShaderCachePlan, Get-ShaderCacheConfigureArgs, Test-ShaderCacheReconfigure,
-  Read-CachedShaderCacheDir, ConvertTo-NinjaPath, ConvertFrom-NinjaQueryOutput, Get-LinkResult, Get-LoneLinkRetry,
+  Read-CachedShaderCacheDir, ConvertFrom-CcacheStatistics, Get-CcacheStatistics, Format-CcacheReport,
+  ConvertTo-NinjaPath, ConvertFrom-NinjaQueryOutput, Get-LinkResult, Get-LoneLinkRetry,
   Test-WholeLink, Test-LinkedBefore, Read-CoffFacts, Find-LibraryMember, Compare-StreamBytes, Compare-KeptObject, Format-KeptObject
