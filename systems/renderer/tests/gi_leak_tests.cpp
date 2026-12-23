@@ -17,7 +17,7 @@
 // **The picture is held at 6 m, and in a closed room** whose every cell is wider than the partition
 // while A is seen by no eye, so that A has no cell and nothing can be shared. **At 70 and 450 m the
 // key says the lamp's light crosses**, which nobody has yet seen on a card: the two views are held
-// here to the cells they stand at, with no device, and their pictures close the row that mends the
+// here to the cells they stand at, with no device, and their pictures close R487, which mends the
 // key or the read (renderer.md has the prediction).
 //
 // The measure is the lamp's own light: the picture with the lamp less the picture with it turned

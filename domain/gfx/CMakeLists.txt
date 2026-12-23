@@ -211,6 +211,7 @@ engine_shaders(NAME gfx_tests
           shaders/formation_probe.slang shaders/exact_probe.slang
           # R462: the depth march over a made-up buffer.
           shaders/depth_march_probe.slang
+          shaders/gi_key_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
           # R190: the structure cache's overflow kept by a key of the scene, with its two instance
@@ -260,6 +261,9 @@ if(TARGET engine_gfx_tests)
                                           tests/ground_detail_preview_tests.cpp
                                           tests/sky_tests.cpp tests/reconstruct_tests.cpp
                                           tests/world_eye_tests.cpp
+                                          # R463: the bounce cache's key, the shader's against
+                                          # gi_cache.h's by value.
+                                          tests/gi_key_probe_tests.cpp
                                           tests/water_shading_tests.cpp tests/terrain_material_tests.cpp
                                           tests/water_live_ground_tests.cpp
                                           tests/wet_ground_tests.cpp

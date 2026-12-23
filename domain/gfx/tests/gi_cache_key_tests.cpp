@@ -1,7 +1,8 @@
 // The world-space cache's key (gi_cache.h; R69; docs/subsystems/renderer.md, "Indirect light: the
 // world-space cache"): no device. The shader's key is the same functions operation for operation
-// (gi_cache.slang), and `gi cache: a scene moved by whole cells draws the same bytes with the cache
-// on` (systems/renderer) holds the two together on the GPU.
+// (gi_cache.slang), and gi_key_probe_tests.cpp holds the two together by value on the GPU. `gi
+// cache: a scene moved by whole cells draws the same bytes with the cache on` (systems/renderer)
+// compares the shader's pictures with each other.
 
 #include <domain/gfx/crown_prior.h>
 #include <domain/gfx/gi_cache.h>

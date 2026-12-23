@@ -763,7 +763,7 @@ these are what its next rows start from.
   exercised. That is R463's fixture, three plain rooms and one lamp (`gi_leak_tests.cpp`, written
   2026-12-23 and not yet run): by the cache's key a wall's own two sides are apart, and the floors
   either side of a wall 0.2 m thick should share light past 25 m from the eye, where both rooms are
-  seen and the bounce's hits are lit by lamps: a prediction, not seen on a card
+  seen and the bounce's hits are lit by lamps: a prediction, not seen on a card, and R487's to mend
   ([renderer](renderer.md#r463-two-rooms-and-one-key)).
 
 ## Testing
