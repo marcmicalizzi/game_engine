@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R400",
+  "reason": "a scene's own white: the renderer's page says who names the white and holds the table of the three voices, the apps page says how a game moves it, and engine-view's main hands the runner the session's white and the renderer the game's, two calls",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 2,
+    "page:docs/subsystems/renderer.md": 3299,
+    "page:docs/subsystems/apps.md": 2124
+  }
+}
