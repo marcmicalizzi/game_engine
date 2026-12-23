@@ -248,8 +248,8 @@ struct DiffGroup @version(1) {
   /// (`DiffChange.property`). Empty when both are overrides: the composed type is not read.
   type: string
   /// The records are in tile (`tile_x`, `tile_y`) of the partition of the layer that holds them:
-  /// `to_layer`, or `from_layer` for "removed". False when that layer has no partition or the
-  /// record sets no position there.
+  /// `to_layer`, or `from_layer` for "removed". False when that layer has no partition, the record
+  /// sets no position there, or it is an override under a partition that names no property.
   tiled: bool = false
   tile_x: i32 = 0
   tile_y: i32 = 0
