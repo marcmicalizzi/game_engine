@@ -52,6 +52,7 @@
 param([switch]$KeepTemp, [ValidateSet('all', 'unit', 'scenarios')][string]$Part = 'all')
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/Gate.psm1') -Force
 $gateScript = Join-Path $PSScriptRoot 'gate.ps1'
 $afterScript = Join-Path $PSScriptRoot 'after-gate.ps1'
@@ -69,9 +70,11 @@ function Test-That([string]$what, [scriptblock]$condition, [scriptblock]$Seen = 
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false; Write-Host "       ($($_.Exception.Message))" }
+  $ok = Confirm-TestChild $ok
   if ($ok) { Write-Host "  ok   $what" } else {
     Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
     if ($Seen) { try { @(& $Seen) | ForEach-Object { Write-Host "       saw: $_" } } catch { Write-Host "       (what it saw does not print: $($_.Exception.Message))" } }
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
   }
 }
 
@@ -389,7 +392,7 @@ function Invoke-Gate([string]$name, [hashtable]$scenario, [string[]]$extra = @()
   # Each scenario's suites keep logs of their own: the last scenario's are not this one's.
   foreach ($d in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs', 'msvc-release') { Remove-Item -LiteralPath (Join-Path $script:repo "build/$d/Testing") -Recurse -Force -ErrorAction SilentlyContinue }
   $logs = Join-Path $base "logs-$(if ($logsName) { $logsName } else { $name })"
-  $out = (& pwsh -NoProfile -File $gateScript -Root $script:repo -Batch $name -Logs $logs -MemoryWaitMinutes 0 @extra *>&1 | Out-String)
+  $out = (Invoke-TestScript $gateScript -Root $script:repo -Batch $name -Logs $logs -MemoryWaitMinutes 0 @extra).Out
   $code = $LASTEXITCODE
   $vf = Join-Path $logs "$name-gate.verdict.json"
   [pscustomobject]@{
@@ -401,7 +404,7 @@ function Invoke-Gate([string]$name, [hashtable]$scenario, [string[]]$extra = @()
 
 function Invoke-GateRaw([string]$batchName, [string]$logs, [string[]]$extra = @()) {
   # A run whose refusal comes before any step: its code and its words.
-  $out = (& pwsh -NoProfile -File $gateScript -Root $script:repo -Batch $batchName -Logs $logs -MemoryWaitMinutes 0 @extra *>&1 | Out-String)
+  $out = (Invoke-TestScript $gateScript -Root $script:repo -Batch $batchName -Logs $logs -MemoryWaitMinutes 0 @extra).Out
   [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
 }
 
@@ -532,6 +535,7 @@ try {
     Write-Text $launch ("Import-Module '$(Join-Path $PSScriptRoot 'lib/Gate.psm1')' -Force`n" +
       "`$p = Start-GateProcess -Script '$stub' -Log '$(Join-Path $fx 'sleeper.log')' -WorkingDirectory '$fx' -Detached`n" +
       "`"leg `$(`$p.Id)`"`n")
+    # test-child: direct, since when its output ends is what the case is about.
     $psi = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path, "-NoProfile -File `"$launch`"")
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
     $launcher = [Diagnostics.Process]::Start($psi)
@@ -559,7 +563,7 @@ try {
     }
   }
   Test-That 'an unknown -Skip name is refused with exit 2' {
-    $o = (& pwsh -NoProfile -File $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'skip-logs') -Skip 'linux,budget' *>&1 | Out-String)
+    $o = (Invoke-TestScript $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'skip-logs') -Skip 'linux,budget').Out
     $LASTEXITCODE -eq 2 -and $o -match 'not budget' -and -not (Test-Path -LiteralPath (Join-Path $base 'skip-logs'))
   }
   # ---- T220: the budgets' three states and the follow-up's plan ---------------------------------
@@ -613,11 +617,11 @@ try {
       (Get-OpenStepsText ([ordered]@{ checks = 'green'; linux = 'skipped' })) -eq ''
   }
   Test-That '-Completes takes no -Reach' {
-    $o = (& pwsh -NoProfile -File $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'completes-logs') -Completes 'v.json' -Reach 'x' *>&1 | Out-String)
+    $o = (Invoke-TestScript $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'completes-logs') -Completes 'v.json' -Reach 'x').Out
     $LASTEXITCODE -eq 2 -and $o -match 'takes no -Reach' -and -not (Test-Path -LiteralPath (Join-Path $base 'completes-logs'))
   }
   Test-That 'a reach in a regex CTest does not have is refused with exit 2, before anything is made (T270)' {
-    $o = (& pwsh -NoProfile -File $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'reach-logs') -Reach 'water\.\d|tools\..*' *>&1 | Out-String)
+    $o = (Invoke-TestScript $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'reach-logs') -Reach 'water\.\d|tools\..*').Out
     $LASTEXITCODE -eq 2 -and $o -match 'CTest''s regex does not have' -and -not (Test-Path -LiteralPath (Join-Path $base 'reach-logs')) -and
       (Get-ReachFault 'water\.[0-9]+|tools\..*|docs_check') -eq '' -and (Get-ReachFault '') -eq '' -and (Get-ReachFault 'a\w+') -match 'holds \\w'
   }
@@ -730,7 +734,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     $c.Fallback -match 'past the 20 one suite is given' -and $was -eq 24000
   }
   Test-That 'a -Line the gate does not know is refused before anything is made (T286)' {
-    $o = (& pwsh -NoProfile -File $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'line-logs') -Line 'sideways' *>&1 | Out-String)
+    $o = (Invoke-TestScript $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'line-logs') -Line 'sideways').Out
     $LASTEXITCODE -eq 2 -and $o -match '-Line takes whole or split; not sideways' -and -not (Test-Path -LiteralPath (Join-Path $base 'line-logs'))
   }
   # ---- T292: a run's pipeline cache: what the directory holds, and the refusals ----------------------
@@ -749,8 +753,8 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
   } { Get-PipelineCacheRecord -Directory (Join-Path $fx 'pipeline-cache'); Get-ChildItem -LiteralPath (Join-Path $fx 'pipeline-cache') -Recurse -File | ForEach-Object { $_.Name } }
   Test-That 'a -PipelineCacheFrom that is not there is refused by its name, and one without -PipelineCache is refused, before anything is made (T292)' {
     $no = Join-Path $base 'no-such-run-cache'
-    $o = (& pwsh -NoProfile -File $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'cache-logs') -PipelineCache -PipelineCacheFrom $no *>&1 | Out-String); $c = $LASTEXITCODE
-    $p = (& pwsh -NoProfile -File $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'cache-logs') -PipelineCacheFrom $fx *>&1 | Out-String); $cp = $LASTEXITCODE
+    $o = (Invoke-TestScript $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'cache-logs') -PipelineCache -PipelineCacheFrom $no).Out; $c = $LASTEXITCODE
+    $p = (Invoke-TestScript $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'cache-logs') -PipelineCacheFrom $fx).Out; $cp = $LASTEXITCODE
     $c -eq 2 -and $o.Contains($no) -and $o -match 'there is no directory' -and $cp -eq 2 -and $p -match 'needs -PipelineCache beside it' -and
       -not (Test-Path -LiteralPath $no) -and -not (Test-Path -LiteralPath (Join-Path $base 'cache-logs'))
   }
@@ -1544,7 +1548,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
       $h.Out -match 'GATE batchH exit 4'
   }
   Test-That 'after-gate refuses an inconclusive verdict and names what is open' {
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $repo -Main $repo -Verdict (Join-Path $h.Logs 'batchH-gate.verdict.json') -CopyTo (Join-Path $base 'h-copy') *>&1 | Out-String)
+    $o = (Invoke-TestScript $afterScript -Gate $repo -Main $repo -Verdict (Join-Path $h.Logs 'batchH-gate.verdict.json') -CopyTo (Join-Path $base 'h-copy')).Out
     $LASTEXITCODE -eq 2 -and $o -match 'inconclusive: budgets'
   }
   $hVerdict = Join-Path $h.Logs 'batchH-gate.verdict.json'
@@ -1563,7 +1567,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     Write-Text (Join-Path $repo 'build/msvc-release/bin/engine-view.exe') 'bytes'
     $mainI = Join-Path $base 'main-i'
     & git clone -q $repo $mainI 2>$null
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $repo -Main $mainI -Verdict (Join-Path $i.Logs 'batchI-gate.verdict.json') -CopyTo (Join-Path $base 'i-copy') -Install (Join-Path $base 'i-install') -Sdk (Join-Path $base 'i-sdk') *>&1 | Out-String)
+    $o = (Invoke-TestScript $afterScript -Gate $repo -Main $mainI -Verdict (Join-Path $i.Logs 'batchI-gate.verdict.json') -CopyTo (Join-Path $base 'i-copy') -Install (Join-Path $base 'i-install') -Sdk (Join-Path $base 'i-sdk')).Out
     $LASTEXITCODE -eq 0 -and $o -match 'batchI completes .*budgets from batchI' -and $o -match 'MAIN already holds' -and (Test-Path -LiteralPath (Join-Path $base 'i-install/engine-view.exe'))
   }
   $j = Invoke-Gate 'batchJ' ($busyGreen + @{ budgets = @(@{ exit = 1 }) }) @('-Skip', 'linux')
@@ -1657,7 +1661,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
   }
   $m = Invoke-Gate 'batchM' @{ budgets = 1 } @('-Skip', 'linux', '-Completes', $hVerdict)
   Test-That 'a follow-up whose own budgets come back over on a quiet machine is red (exit 1), and after-gate refuses it (T220-L6)' {
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $repo -Main $repo -Verdict (Join-Path $m.Logs 'batchM-gate.verdict.json') -CopyTo (Join-Path $base 'm-copy') *>&1 | Out-String)
+    $o = (Invoke-TestScript $afterScript -Gate $repo -Main $repo -Verdict (Join-Path $m.Logs 'batchM-gate.verdict.json') -CopyTo (Join-Path $base 'm-copy')).Out
     $LASTEXITCODE -eq 2 -and $o -match 'not green \(red: budgets; steps red: budgets' -and -not (Test-Path -LiteralPath (Join-Path $base 'm-copy')) -and
       $m.Code -eq 1 -and -not $m.Verdict.green -and ($m.Verdict.red -contains 'budgets') -and $m.Verdict.states.budgets -eq 'red' -and
       $m.Verdict.sources.budgets[0].batch -eq 'batchM' -and ($m.Calls -match 'frame-budget').Count -eq 1
@@ -1724,7 +1728,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
       ($s.Calls -match 'ctest --test-dir .*msvc-minimal -N -R \^\(nosuch\)\$').Count -eq 1
   }
   Test-That 'a follow-up''s verdict records the tests each suite ran beside its filter, and after-gate says them and the reach''s counts as it starts (T271)' {
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $repo -Main $repo -Verdict (Join-Path $s.Logs 'batchS-gate.verdict.json') -CopyTo (Join-Path $base 's-copy') *>&1 | Out-String)
+    $o = (Invoke-TestScript $afterScript -Gate $repo -Main $repo -Verdict (Join-Path $s.Logs 'batchS-gate.verdict.json') -CopyTo (Join-Path $base 's-copy')).Out
     $rS = Get-Content -LiteralPath (Join-Path $base 'logs-batchR/batchR-gate.verdict.json') -Raw | ConvertFrom-Json
     $LASTEXITCODE -eq 2 -and $o -match "batchS is a follow-up under -Reach 'a\|nosuch'; tests its suites ran: msvc-debug no suite" -and
       $o -match "'nosuch' selected 0 in msvc-debug, 0 in msvc-minimal, 0 in msvc-no-ecs" -and
@@ -1824,7 +1828,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
   Test-That 'after-gate says a carried step''s source (T252)' {
     $mainT6 = Join-Path $base 'main-t6'
     & git clone -q $repo $mainT6 2>$null
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $repo -Main $mainT6 -Verdict (Join-Path $t6.Logs 'batchT6-gate.verdict.json') -CopyTo (Join-Path $base 't6-copy') -Install (Join-Path $base 't6-install') -Sdk (Join-Path $base 't6-sdk') *>&1 | Out-String)
+    $o = (Invoke-TestScript $afterScript -Gate $repo -Main $mainT6 -Verdict (Join-Path $t6.Logs 'batchT6-gate.verdict.json') -CopyTo (Join-Path $base 't6-copy') -Install (Join-Path $base 't6-install') -Sdk (Join-Path $base 't6-sdk')).Out
     $o -match "batchT6's budgets were carried from .*batchT4-gate\.verdict\.json \(batchT4\)"
   }
   # A red from a run that did not measure, then a gate of the same bytes in the same -Logs.
@@ -1854,6 +1858,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
 param([string]$Action, [int]$Minutes, [int]$TimeoutMinutes = 240, [string]$Purpose, [string]$Exec)
 # `lockbusy`: a card someone else keeps past the wait the step asked for, so the wrapper never runs.
 if ($Exec -match 'lockbusy') { "gpu-lock: gave up after $TimeoutMinutes minutes; the card is held"; exit 1 }
+# test-child: direct, since this is the stand-in lock tool's own text.
 & pwsh -NoProfile -File (($Exec -replace '^pwsh -NoProfile -File ', '').Trim("'"))
 exit $LASTEXITCODE
 '@
@@ -2040,7 +2045,7 @@ exit 0
   # is what a running engine-view is to an install; elsewhere a lock is advisory and the case is not made.
   $held = if ($IsWindows) { [IO.File]::Open((Join-Path $install 'engine-cli.exe'), 'Open', 'Read', 'None') } else { $null }
   try {
-    $a = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk -Trailer 'Co-Authored-By: t' *>&1 | Out-String)
+    $a = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk -Trailer 'Co-Authored-By: t').Out
     $acode = $LASTEXITCODE
   } finally { if ($held) { $held.Dispose() } }
   $mainLog = @((Invoke-TGit $main @('log', '--format=%H %P %s', '-3')) -split "`n")
@@ -2084,7 +2089,7 @@ exit 0
   Write-Text $lookLog (Format-CTestLog @('x.2:passed', 'y.2:passed'))
   $beforeOver = Invoke-TGit $main @('rev-parse', 'HEAD')
   $originBefore = & git -C $origin rev-parse main
-  $ao = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk -Push *>&1 | Out-String); $aoCode = $LASTEXITCODE
+  $ao = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk -Push).Out; $aoCode = $LASTEXITCODE
   $originAfter = & git -C $origin rev-parse main
   # The later -Push cases need origin behind main again.
   & git -C $origin update-ref refs/heads/main $originBefore
@@ -2100,7 +2105,7 @@ exit 0
   Set-Scenario 'after-costs-dirty' @{} | Out-Null
   $tablePath = Join-Path $main 'cmake/test-costs.txt'
   Write-Text $tablePath ([IO.File]::ReadAllText($tablePath) + "local mine.cpp 9`n")
-  $ad = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $adCode = $LASTEXITCODE
+  $ad = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk).Out; $adCode = $LASTEXITCODE
   Test-That 'a table main holds a change of its own to is refused and left as it is, nothing committed (T250)' {
     $rows = @(Get-Content -LiteralPath $tablePath)
     $adCode -eq 1 -and $ad -match "COSTS refused: main's cmake/test-costs\.txt has a change of its own" -and (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $beforeOver -and
@@ -2111,7 +2116,7 @@ exit 0
   $hooks = Join-Path $base 'refusing-hooks'
   Write-Text (Join-Path $hooks 'pre-commit') "#!/bin/sh`nexit 1`n"
   Invoke-TGit $main @('config', 'core.hooksPath', $hooks) | Out-Null
-  $ah = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $ahCode = $LASTEXITCODE
+  $ah = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk).Out; $ahCode = $LASTEXITCODE
   Invoke-TGit $main @('config', '--unset', 'core.hooksPath') | Out-Null
   Test-That 'a cost commit the repository refuses leaves main''s table as HEAD has it, not the new one uncommitted (T250)' {
     $ahCode -eq 1 -and $ah -match "COSTS not committed: .*main's table put back as HEAD has it" -and (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $beforeOver -and
@@ -2123,33 +2128,33 @@ exit 0
     Write-Text (Join-Path $av 'red-gate.verdict.json') (@{ batch = 'red'; tip = $gtip; green = $false; red = @('suite msvc-debug') } | ConvertTo-Json)
     Write-Text (Join-Path $av 'old-gate.verdict.json') (@{ batch = 'old'; tip = '0000000000000000000000000000000000000000'; green = $true; red = @() } | ConvertTo-Json)
     $before = Invoke-TGit $main @('rev-parse', 'HEAD')
-    $o1 = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict (Join-Path $av 'red-gate.verdict.json') -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $c1 = $LASTEXITCODE
-    $o2 = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict (Join-Path $av 'old-gate.verdict.json') -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $c2 = $LASTEXITCODE
+    $o1 = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict (Join-Path $av 'red-gate.verdict.json') -CopyTo $copy -Install $install -Sdk $sdk).Out; $c1 = $LASTEXITCODE
+    $o2 = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict (Join-Path $av 'old-gate.verdict.json') -CopyTo $copy -Install $install -Sdk $sdk).Out; $c2 = $LASTEXITCODE
     $c1 -eq 2 -and $o1 -match 'was not green' -and $c2 -eq 2 -and $o2 -match 'the verdict is for' -and (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $before
   }
   Test-That 'after-gate refuses a gate worktree that is not clean at the gated commit' {
     Write-Text (Join-Path $gateTree 'feature.txt') 'changed after the gate'
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $c = $LASTEXITCODE
+    $o = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk).Out; $c = $LASTEXITCODE
     Invoke-TGit $gateTree @('checkout', '--', 'feature.txt') | Out-Null
     $c -eq 2 -and $o -match 'is not clean at its HEAD' -and $o -match 'feature\.txt'
   }
   Test-That 'with -Push, after-gate does not push when an earlier step failed (a -CopyTo it did not make is refused and left as it was)' {
     $foreign = Join-Path $base 'foreign'
     Write-Text (Join-Path $foreign 'keep.txt') 'someone else''s'
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $foreign -Install $install -Sdk $sdk -Push *>&1 | Out-String); $c = $LASTEXITCODE
+    $o = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $foreign -Install $install -Sdk $sdk -Push).Out; $c = $LASTEXITCODE
     $c -eq 1 -and $o -match 'COPY failed: .*not a copy this script made' -and $o -match 'PUSH not taken: an earlier step' -and
       (& git -C $origin rev-parse main) -ne (Invoke-TGit $main @('rev-parse', 'HEAD')) -and (Test-Path -LiteralPath (Join-Path $foreign 'keep.txt')) -and
       @(Get-ChildItem -LiteralPath $foreign -Force).Count -eq 1
   }
   Test-That 'with -Push, after-gate clears its own last copy and pushes main (here to a bare repository in the scratch directory)' {
     Write-Text (Join-Path $copy 'stale-from-an-earlier-batch.txt') 'old'
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk -Push *>&1 | Out-String)
+    $o = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk -Push).Out
     $LASTEXITCODE -eq 0 -and $o -match 'PUSH main to origin' -and (& git -C $origin rev-parse main) -eq (Invoke-TGit $main @('rev-parse', 'HEAD')) -and
       -not (Test-Path -LiteralPath (Join-Path $copy 'stale-from-an-earlier-batch.txt')) -and (Test-Path -LiteralPath (Join-Path $copy 'schemac.exe'))
   }
   Test-That 'after-gate refuses a main checkout that is not on main' {
     Invoke-TGit $main @('switch', '-q', '-c', 'side') | Out-Null
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $c = $LASTEXITCODE
+    $o = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk).Out; $c = $LASTEXITCODE
     Invoke-TGit $main @('switch', '-q', 'main') | Out-Null
     $c -eq 2 -and $o -match "is on 'side', not main"
   }
@@ -2164,7 +2169,7 @@ exit 0
     $vb = Join-Path $av 'bB-gate.verdict.json'
     Write-Text $vb (@{ batch = 'bB'; tip = $tip2; green = $true; red = @() } | ConvertTo-Json)
     $before = Invoke-TGit $main @('rev-parse', 'HEAD')
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $vb -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $c = $LASTEXITCODE
+    $o = (Invoke-TestScript $afterScript -Gate $gateTree -Main $main -Verdict $vb -CopyTo $copy -Install $install -Sdk $sdk).Out; $c = $LASTEXITCODE
     $c -eq 2 -and $o -match 'main is not an ancestor' -and (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $before
   }
   [void]$afterState
