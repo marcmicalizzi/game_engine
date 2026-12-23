@@ -10,25 +10,25 @@ So three things decide whether one shows:
 
 - **How much air is lit**, against how much light comes from elsewhere. The sky's light and the light scattered more than once fill the shade, and the shaft's contrast is the direct sun's share of the whole. In the medium's model that share is `phase × V` beside `k_dust_multiple / 4π` and the ambient.
 - **The angle to the sun.** The haze's phase function (Henyey and Greenstein's with g 0.75, as the subsystem page grounds it) scatters towards the sun's side: 0.065 per steradian at 53° from the sun and 0.0116 at 110°, the arithmetic of its closed form. The same shaft is nearly six times as bright looking up-sun.
-- **The optical depth across the shaft**: with a few hundredths of an extinction length across it there is nothing to see.
+- **The optical depth across the shaft**: by the sum above, a few hundredths of an extinction length scatter at most a few hundredths of the light that crosses them, and there is little to see.
 
-**The edge has a width.** The sun is a disc: 1,919 seconds of arc at one astronomical unit, 1,887 to 1,952 over the year [1], which is 0.533°, or 9.3 thousandths of a radian. A straight edge's shadow goes from full sun to none over about `distance / 107`: 9 cm ten metres below a branch, 28 cm thirty metres below a crown. A gap smaller than that lets through a dimmed image of the disc and not its own shape. Smith, Knapp and Reiners measured what this does under plant canopies [2, the abstract's findings only]: with a gap's diameter under a hundredth of its distance, full sun is under a tenth of the exposure and the spot covers nearly six times the gap's area; at a twentieth it is about 1.2 times, with over four fifths of the exposure full sun; past that the penumbra hardly matters.
+**The edge has a width.** The sun is a disc: 1,919 seconds of arc at one astronomical unit, 1,887 to 1,952 over the year [1], which is 0.533°, or 9.3 thousandths of a radian. A straight edge's shadow goes from full sun to none over about `distance / 107`: 9 cm ten metres below a branch, 28 cm thirty metres below a crown. A gap narrower than that width never shows the whole disc, so no point behind it has full sun. The widths and the gap's rule are this page's own geometry from the disc's angle; no measured penumbra is cited.
 
-**What that means for a lattice.** A lattice of 0.25 m resolves the shafts whose widths are metres (a gap in a crown, a street's end, a doorway) and none of the finest leaf-gap streaks close to their leaves, and its own blur stands where the true penumbra would at about 25 m from the occluder. Nearer than that the shaft's edge is softer than the real one.
+**What that means for a lattice**, by the same geometry. A lattice of 0.25 m resolves the shafts whose widths are metres (a gap in a crown, a street's end, a doorway) and none of the finest leaf-gap streaks close to their leaves, and its own blur stands where the true penumbra would at about 25 m from the occluder. Nearer than that the shaft's edge is softer than the real one.
 
 ## The published ways
 
 | Way | What it does | Why it is not the form here |
 |---|---|---|
 | A ray (or a shadow-map read) at every froxel | exact at the froxel's centre | 160 × 90 × 64 is 921,600 rays a view a frame, and the froxels turn with the view, so their centres slide over the shadow's edges in a slow turn |
-| Fewer samples along the view ray, chosen in epipolar space: the light in the air varies slowly along the lines that point to the sun in the picture and sharply across them [3, 4] | few samples a picture | per view and per frame, tied to the picture; the lines move with every turn |
-| A shadow map turned into epipolar rows and a tree or a min-max pyramid over each, whose lit segments are found at once [4, 5] | exact for a height field seen from the light | a second description of the scene beside the frame's own structures, for each view. The project page of [5] lists a patent on its technique, so nothing of it is used |
+| Fewer samples along the view ray, chosen in epipolar space: the light in the air varies slowly along the lines that point to the sun in the picture and sharply across them [2] | few samples a picture | per view and per frame, tied to the picture; the lines move with every turn |
+| Visibility laid out in epipolar coordinates and a tree of partial sums over it [3] | each view ray's whole integral from the tree, not sample by sample | a second description of the scene's visibility beside the frame's own structures, for each view |
 | A share of the froxels a frame, and the last frames' reused | cuts the rays by the share | what is reused is a view's froxel, resampled as the view turns; the row asks for nothing that crawls |
 | A coarse volume of visibility kept in the world | the points do not move with the view, any number of views reads one | **the form chosen** |
 
-A 2023 paper on a world-space shadow grid shared by froxels [6] is by its title and the search engine's one sentence the nearest to the last row. Its server refused the page, so it is **not read**, and nothing here is taken from it.
+A row with no number cites nothing: it is this page's own description, and its counts are the arithmetic below. The form chosen is one of them.
 
-The nesting is the geometry clipmap's idea: regular grids of one size about the viewer, each twice the spacing of the last, refilled at the rim as the viewpoint moves [7].
+The nesting is the geometry clipmap's idea: regular grids about the viewer, one inside the next, refilled a part at a time as the viewpoint moves [4]. That every level has as many points as the last at twice the spacing is this page's choice.
 
 ## The form
 
@@ -93,11 +93,8 @@ An example, in single precision, at the first level (0.25 m, 64 a side) along x,
 ## Sources
 
 1. NASA, *Sun Fact Sheet* (nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html), opened 2026-12-23: the apparent diameters. The page states no terms.
-2. W. K. Smith, A. K. Knapp, W. A. Reiners, "Penumbral Effects on Sunlight Penetration in Plant Communities", *Ecology* 70(6), 1989, 1603–1609, doi 10.2307/1938093. **Not opened**: the abstract's findings as the search tool quoted them.
-3. T. Engelhardt, C. Dachsbacher, "Epipolar Sampling for Shadows and Crepuscular Rays in Participating Media with Single Scattering", I3D 2010, 119–125, doi 10.1145/1730804.1730823. **Not opened**: the abstract's idea as the search tool gave it.
-4. I. Baran, J. Chen, J. Ragan-Kelley, F. Durand, J. Lehtinen, "A Hierarchical Volumetric Shadow Algorithm for Single Scattering", 2010, the authors' page (groups.csail.mit.edu/graphics/volumeshadows/), opened: the method in outline and its erratum on timings. No terms stated; no code opened.
-5. J. Chen, I. Baran, F. Durand, W. Jarosz, "Real-Time Volumetric Shadows using 1D Min-Max Mipmaps", I3D 2011, doi 10.1145/1944745.1944752, the authors' page (wojtek.cs.dartmouth.edu/publications/chen11realtime.html), opened: the method in outline. The authors' and the publisher's copyright, for personal use; a patent on the technique is listed there. Nothing of it is used.
-6. A High-Performance Graphics 2023 paper on a shared world-space shadow grid for froxels (diglib7.eg.org, hpg20231136). **Not read**: the server refused the request.
-7. F. Losasso, H. Hoppe, "Geometry Clipmaps: Terrain Rendering Using Nested Regular Grids", 2004, the author's page (hhoppe.com/proj/geomclipmap/), opened: the nested grids and their refilling. Wrapped addressing is not on that page and is this tree's own arithmetic here.
+2. T. Engelhardt, C. Dachsbacher, "Epipolar Sampling for Shadows and Crepuscular Rays in Participating Media with Single Scattering", I3D 2010, 119–125, doi 10.1145/1730804.1730823. **Not opened**: the abstract's idea as the search tool gave it.
+3. I. Baran, J. Chen, J. Ragan-Kelley, F. Durand, J. Lehtinen, "A Hierarchical Volumetric Shadow Algorithm for Single Scattering", 2010, the authors' page (groups.csail.mit.edu/graphics/volumeshadows/), opened: the method in outline and its erratum on timings. No terms stated; no code opened.
+4. F. Losasso, H. Hoppe, "Geometry Clipmaps: Terrain Rendering Using Nested Regular Grids", 2004, the author's page (hhoppe.com/proj/geomclipmap/), opened: the nested grids and their refilling. Wrapped addressing is not on that page and is this tree's own arithmetic here.
 
 The spline's weights are the textbook uniform cubic B-spline's; the sum above is worked out here, since the two pages tried for it did not have it.
