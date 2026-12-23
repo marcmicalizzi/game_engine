@@ -1131,7 +1131,7 @@ Not a quiet machine: other processes took 37.6 to 100 % of the CPU by the harnes
 - **Nothing is built ahead under a time-lapse, or over a provider's own grid** ([The ground built ahead of the ring](#the-ground-built-ahead-of-the-ring)): the erg's ruins under moving dunes still gather, cut and build their placements on the activation's tick. Their shapes do not depend on the time, so they could; what keeps them on the tick is the ground a generator is handed, which a worker may read only where it is a tile source's.
 - **The character rig's contribution** — bone capsules against the bodies, foot placement, footprints stamped into the sand's deformation — is a layer over the capsule and these bodies, not a change to them.
 - **Streamed ground tiles are not used**: the ground's heights are the provider's, sampled here, not the world's ground consumer's tiles with their deformation overlays ([world](world.md#the-consumers)); a footprint in the overlay does not dent the collision yet.
-- **Nothing moves**: every body is static. A door, a platform or a falling block would be a kinematic or dynamic body of the physics world beside these.
+- **Nothing falls or is pushed**: a door and a box prop that has moved are kinematic boxes, the rest static, and this world is never stepped.
 - **The rings' and the tiles' finer drawn ground** (`--terrain-rings` or `--terrain-tiles`, 0.5 m round the camera) is followed in time but sampled at the collision's own spacing, so the drawn ground near the walker can be finer than the collision's: on the erg's tiles that is what the walker's 10 cm ground error is.
 - **No overlap query or character-against-character** collision (physics.md, "What is not wrapped yet").
 
