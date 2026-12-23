@@ -1,6 +1,6 @@
 # Where an instance's tint lives (R261, 2026-12-22)
 
-**Status: built (2026-12-23), not yet run on a card.** Every figure below is arithmetic from the sizes of the types, but for the far tiles' clusters, which are counted; no cost in milliseconds is claimed. What a reader of the engine needs (what a tint is, its limits, who reads it) is [renderer](../subsystems/renderer.md#an-instances-tint); this page is why it is shaped that way.
+**Status: built, its cases green on a card (2026-12-23).** Every figure below is arithmetic from the sizes of the types, but for the far tiles' clusters, which are counted; no cost in milliseconds is claimed. What a reader of the engine needs (what a tint is, its limits, who reads it) is [renderer](../subsystems/renderer.md#an-instances-tint); this page is why it is shaped that way.
 
 **The question.** The scene placed a mesh with a transform alone, so one building whose stone is darker than its class's needed a material of its own, and a colour a building across a city would have been a material a building (the Toronto proof of concept's gap G-T67). Where does a colour an instance live, on the card and in the host's memory, so that a scene with none pays nothing and a scene of a million coloured instances pays little?
 
@@ -67,4 +67,4 @@ In [a far tile](../subsystems/renderer.md#the-far-forest) instances are merged a
 - The time of the test, the square and the product, and of the compile of the resolve's pipelines with the constant given. Pairs in one build: a scene's copy with a near-white tint on every instance against the scene, under traced primaries and shadows with the bounce at 4K, with watts beside the times.
 - The clusters a far tile of a **city** gains from a colour a building. Counted on the renderer's own fixture (2026-12-23, `far_forest_tests.cpp`: 25 far tiles of 120 trees, about five a tile, every level): 214 clusters with no tint, 214 with one colour over every tree, 240 with a colour a tree. So the gain is the colours' and not the tint's, 12 % there, and a tile of many small parts, each less than a cluster, is where it would be more.
 - `sizeof(SceneInstance)`: 144 is the count by hand; `content_class_load_tests.cpp` pins that it did not grow.
-- Whether a card contracts the products so that a tinted instance and its product material differ by more than one code of the picture.
+- Whether a card contracts the products so that a tinted instance and its product material differ by more than one code of the picture. An RTX 5090 does not: 0 codes apart in the cases (2026-12-23); no other card has run them.

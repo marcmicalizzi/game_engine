@@ -1,6 +1,6 @@
 # Kept structures out of the traced lists: who reads an entry (R435, 2026-12-22)
 
-**In three lines.** Under traced primaries the cull lists the clusters it keeps of an instance whose structure is kept between frames, and by reading, no pass that makes the picture needs one of those entries. One word written beside an entry, the cross-fade's, is read by the rays, and for a kept instance its flag answers instead (R438). The switch is built and its cases with no device are green (2026-12-23); nothing here has run on a card or been measured: this page is the reading the switch rests on, and what a flight has to say before its default moves.
+**In three lines.** Under traced primaries the cull lists the clusters it keeps of an instance whose structure is kept between frames, and by reading, no pass that makes the picture needs one of those entries. One word written beside an entry, the cross-fade's, is read by the rays, and for a kept instance its flag answers instead (R438). The switch is built and its cases are green with no device and on a card, where it moved no pixel (2026-12-23); nothing here has been measured: this page is the reading the switch rests on, and what a flight has to say before its default moves.
 
 The switch and what it does are on [renderer](../subsystems/renderer.md#a-kept-structures-instance-leaves-the-traced-lists).
 

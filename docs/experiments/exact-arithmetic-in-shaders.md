@@ -1,6 +1,6 @@
 # Exact arithmetic in shaders
 
-Roadmap R237, 2026-12-22, its modules compiled and read 2026-12-23 (no device: what a driver does with them is the card's cases' to say). The rule that follows from it is in [gfx](../subsystems/gfx.md), "Exact arithmetic".
+Roadmap R237, 2026-12-22, its modules compiled and read 2026-12-23 (no device: what a driver does with them is the card's cases' to say; the keep key's is green on an RTX 5090, the same day). The rule that follows from it is in [gfx](../subsystems/gfx.md), "Exact arithmetic".
 
 Some computations have to come out the same in two places: in two shaders, or in a shader and its CPU mirror. This page says what a compiled shader can promise about that, how the tree asks for it, and which computations claim it.
 

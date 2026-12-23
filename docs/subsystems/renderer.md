@@ -968,7 +968,7 @@ Roadmap R435 (2026-12-22, off by default, not measured). Under traced primaries 
 
 **What moves.** The visible pairs, casters and cull items count what is *listed*, so they do not compare across the switch, and a census is taken with it off. The [runs](#the-visible-lists-runs-are-sized-by-the-frame) shrink with them and lose the slack those entries gave: many instances returning at once can fill one, which `runs.drops_total` counts. `RtCapacity` never counted a kept instance.
 
-**What holds it** (on a card, neither run yet): `fade word: a kept form left out of the traced lists draws as it does in them`, over a table filled beforehand; `engine-view: a kept structure's instance out of the traced lists moves no pixel`; and with no device two `renderer: the kept-structure ...` cases and `distance forms: at a kept form's fixed cut the fade word keeps every pixel`.
+**What holds it** (on a card, green 2026-12-23): `fade word: a kept form left out of the traced lists draws as it does in them`, over a table filled beforehand; `engine-view: a kept structure's instance out of the traced lists moves no pixel`; and with no device two `renderer: the kept-structure ...` cases and `distance forms: at a kept form's fixed cut the fade word keeps every pixel`.
 
 ### The resident cluster structure cache
 
@@ -1409,7 +1409,7 @@ loaded to the spawn's neighbourhood.
 
 **An imported asset's own vertex streams** (roadmap G2, 2026-11-18; [gfx](gfx.md), "The author's tangent frame"; [assets](assets.md#what-g2-reads)). A mesh whose source stated tangents, a second UV set or colours carries `ClusterMesh::extra`; a scene of that one mesh keeps it parallel to the vertices (a merge of several drops it, and they draw the derived frame), so `GpuScene` uploads it once as `extra` (12 bytes a scene vertex, `extra_vertices` of them) beside the attributes, and the resolve and the reference path tracer read the author's tangent frame from it. A scene none of whose meshes carries a stream uploads nothing and draws the bytes it drew; a streamed scene (pages) and a tile's mesh in the mesh room upload none yet (R204), and a terrain ring's slot vertices lie past the stream and read "none" — all of them draw the frame derived from the UVs, which since R202 has the author's handedness ([one tangent-space convention](../experiments/tangent-space-convention.md)), so the same asset shows the same relief whichever way it arrived. `renderer: an imported tangent frame draws the same picture on every raster path` (`imported_streams_tests.cpp`) holds the vertex, mesh and ray paths to one picture on a glTF quad written in the test, and `renderer: an asset draws one relief whether its tangents reach the scene or not` a curved patch loaded whole and streamed to 2 codes (measured 1). The ground's layers read their maps through fixed frames of the same handedness (`terrain_material.slang`: the bitangent -z on the ground, -y on a side), and `renderer: one normal map lights the same flank on a mesh and on the ground` holds a mesh and the ground under one map and one light to the same relief.
 
-**A mesh's vertex colour** (roadmap R244, 2026-12-23, not yet run on a card; `renderer.material.vertex_color`, off): an imported mesh's `COLOR_0` multiplies its material's base colour. What is collected, what it costs, who reads it and who draws without: [assets](assets.md#what-g2-reads). Off, or with no coloured mesh, nothing is uploaded and no pipeline takes the constant. The early compile does not predict it, so a coloured scene makes its resolve at creation. `vertex_color_tests.cpp` holds it, and the water's `refract_scene_tests.cpp` a hit under water.
+**A mesh's vertex colour** (roadmap R244, 2026-12-23, cases green on a card; `renderer.material.vertex_color`, off): an imported mesh's `COLOR_0` multiplies its material's base colour. What is collected, what it costs, who reads it and who draws without: [assets](assets.md#what-g2-reads). Off, or with no coloured mesh, nothing is uploaded and no pipeline takes the constant. The early compile does not predict it, so a coloured scene makes its resolve at creation. `vertex_color_tests.cpp` holds it, and the water's `refract_scene_tests.cpp` a hit under water.
 
 ### Native authored terrain materials
 
@@ -1834,7 +1834,7 @@ differ; two walls abutting across cells -1 and 0 in the world form against one w
 
 ### An instance's tint
 
-**An instance may colour its materials** (R261, 2026-12-23; not yet run on a card).
+**An instance may colour its materials** (R261, 2026-12-23; cases green on a card).
 `Instance.tint` is a **linear RGB factor, each channel in [0, 1], on the base colour factor** of
 every material the instance draws: the base colour is the material's factor times the tint, times
 the texture, times [the mesh's vertex colour](#materials). **A tinted instance is the instance
