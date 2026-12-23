@@ -10,7 +10,8 @@ part of the step is theirs?
 1920 x 1080) rebuilt on the CPU, blade by blade: the engine's own load, its own cut, the wind's pose,
 a picture, the sun's rays, and the resolve's shading in double precision. **Nothing here was run on a
 graphics card**; the captured figures it is held against are G305's (RTX 5090, `msvc-debug`,
-2026-12-23), and every other figure is from `linux-clang-debug`. The cases are
+2026-12-23), and every other figure is from `linux-clang-debug`, printed the same by
+`linux-gcc-release`. The cases are
 `systems/renderer/tests/sward_blades_law_tests.cpp`, their lines begin `G329 |`.
 
 ## The answer

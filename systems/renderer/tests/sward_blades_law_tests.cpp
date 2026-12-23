@@ -814,10 +814,10 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
                  pose.c_str(), sun.name,
                  crossings(
                      [&](f64 degrees) {
-                       const leaves::Sums one =
+                       const leaves::Sums tilted =
                            leaves::leaves(middle, up, light, std::cos(degrees * k_pi_d / 180.0),
                                           180, 0.5, true, true);
-                       return ref::luminance(one.light) / one.area;
+                       return ref::luminance(tilted.light) / tilted.area;
                      },
                      y_b, 0.0, 90.0, 45)
                      .c_str(),
