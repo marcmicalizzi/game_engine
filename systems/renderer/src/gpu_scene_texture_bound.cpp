@@ -113,7 +113,9 @@ tunables::Int residency_device_budget_mib{
     "alone). Read once per load"};
 
 // W385 (texture.md, "Stage 3", item 8): four turns of the world's admission allowance
-// (`world.meshes.admission_kib`, 4 MiB a commit), which is how long a staged byte is held.
+// (`world.meshes.admission_kib`, 4 MiB a commit), which is how long a staged byte is held. No bound
+// on what arrives: a mesh or a texture larger than the allowance goes alone, and a 2,048-texel BC7
+// map is 5.3 MiB with its levels. Past this an arrival may make a buffer, which is counted.
 tunables::Int residency_admit_ring_mib{
     "renderer.textures.admit_ring", 16, 0, 1'024,
     "Under a texture ceiling in a scene whose tiles bring meshes: MiB of the staging ring a "
@@ -587,8 +589,6 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
   }
   if (arrive) {
     mesh_texture_keys_.resize_exact(mesh_room_.materials * k_mesh_textures_a_material);
-    // Each mesh's first material, which grows with the highest slot a mesh has taken.
-    mesh_material_base_.reserve(mesh_room_.first_mesh + mesh_room_.slots);
     {
       std::lock_guard<std::mutex> lock(texture_keys_mutex_);
       texture_keys_.reserve(load_textures_.size() + texture_room_.pairs);
