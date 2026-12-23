@@ -18,23 +18,41 @@ On 2026-12-21, from ten checkouts' build logs of one night on Windows, ccache on
 
 So a library's object is served to the next checkout and a test's is compiled again in each.
 
-## The cause, to be proven
+## The cause, proven
 
-**Measured: where the misses are. Not yet proven: why.** The definitions were set on whole test
-targets, so every source of a target had the checkout's path on its compile line whether it read it
-or not. ccache's `base_dir` rewrites the paths of sources and include directories and not the inside
-of a `-D` value, so the line differs in every checkout and ccache's *direct* mode, which hashes the
-compiler's options, cannot match.
+The definitions were set on whole test targets, so every source of a target had the checkout's path
+on its compile line whether it read it or not. ccache's `base_dir` rewrites the paths of sources and
+include directories and not the inside of a `-D` value, so the line differs in every checkout and
+ccache's *direct* mode, which hashes the compiler's options, cannot match.
 
-That alone does not explain a miss. ccache then falls back to its *preprocessor* mode, whose key
-leaves `-D` out, because a definition that matters shows in the preprocessed text (ccache 4.14.1's
-manual, "The preprocessor mode"). On the Linux GPU server it does exactly that: a source that does
-not expand the macro misses the direct mode and hits the preprocessed one, 122 of 1,521 compiles
-([remote Linux](remote-linux.md#the-compiler-cache), 2026-10-20). On Windows the same sources missed
-both. Something in the preprocessor mode's key therefore differs between two checkouts under
-`cl.exe`, and it is not known what.
+**The proof was to take the definition off and look** (2026-12-22, ccache 4.14.1, `msvc-debug`). Two
+checkouts at one commit compiled each source below in turn, in cache namespaces of their own, and
+ccache's own record of each compile (`CCACHE_DEBUG=1`, `CCACHE_STATSLOG`) said what the second got:
 
-**What indicates the definition**, from the same night's Ninja logs. They hold times and no hits, so
+| Source | As the build compiled it | With the path's `-D` taken off |
+|---|---|---|
+| `systems/renderer/tests/accumulation_tests.cpp`, names no path macro | miss | direct hit |
+| `foundation/input/tests/input_tests.cpp`, names no path macro | miss | direct hit |
+| `core/math/tests/math_tests.cpp`, a test target with no path | direct hit | |
+| `foundation/input/src/action_map.cpp`, a library's source | direct hit | |
+
+In what was hashed for the direct mode the two misses differ in one argument,
+`-DENGINE_SOURCE_DIR="<checkout>"`, and in nothing else. With the paths given to their readers, below,
+the same four compiled as the build has them were four direct hits in the second checkout, and nothing
+differed. A whole target's hits and misses in a second checkout, by ccache's counters, are still owed.
+
+**Why the *preprocessor* mode did not serve them either.** ccache falls back to it, and its key leaves
+`-D` out, because a definition that matters shows in the preprocessed text (ccache 4.14.1's manual,
+"The preprocessor mode"). In one checkout it does work under `cl.exe`: the input test compiled with the
+definition and then without it was a preprocessed hit. Between two checkouts the preprocessed text
+itself differs: `ENGINE_ASSERT` and doctest's macros expand `__FILE__`, and in what `cl.exe` wrote for
+the hash a header's is its full path. All 60 differing lines of the input test and all 104 of the
+renderer's are such literals. So on Windows a source that includes a header with an assertion is
+served to another checkout by the direct mode or not at all, and one word that differs on its line
+costs a compile. On the Linux GPU server the fallback does serve some, 122 of 1,521 compiles
+([remote Linux](remote-linux.md#the-compiler-cache), 2026-10-20).
+
+**What had indicated it**, from the same night's Ninja logs. They hold times and no hits, so
 "served" here means a compile step of 2 s or less:
 
 - 27 app sources are compiled twice in a checkout: into the app, with no path on the line, and into
@@ -45,13 +63,6 @@ both. Something in the preprocessor mode's key therefore differs between two che
   its use of `__FILE__` is not what sets them apart.
 - A checkout that rebuilt at its own path was served both copies, so nothing in these compiles is
   uncacheable: what defeats them differs by checkout.
-
-**The proof is to take the definition off and look.** Two checkouts at one commit compile one test
-source that names no path, as it is and then with the path-carrying `-D` removed by hand. The cause
-holds if the second checkout misses the first way and has a direct hit the second. ccache's own record
-of what it hashed (`CCACHE_DEBUG=1`, a `.ccache-input-text` file for each compile) then says, by its
-"PREPROCESSOR MODE" section, why that mode did not serve it either. If the second checkout misses both
-ways the cause is another one, the same record names it, and moving the paths would not mend it.
 
 ## Which sources get a path
 

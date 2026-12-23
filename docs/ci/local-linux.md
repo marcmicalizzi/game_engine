@@ -581,7 +581,7 @@ A test that needs the source tree takes it from the build — `ENGINE_SOURCE_DIR
 definition on its test target, through `test::data_path` in `tests/support/test_paths.h`, which a
 test bundle overrides — exactly as the tests reading `content/` already did. This page called
 the cost small until 2026-12-22. It is not: 2,495 of one night's 3,258 misses (28,633 s of compiling,
-2026-12-21) were in sources that name no such macro. The cause indicated, still to be proven, is the
+2026-12-21) were in sources that name no such macro. The cause, proven on 2026-12-22, is the
 path in every source's `-D`, which only the sources that read it now have:
 [the paths a test is compiled with](test-paths.md) (T395).
 The GPU server's builds go through a cache of their own, with a `base_dir` because its checkouts
