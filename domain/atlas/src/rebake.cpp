@@ -13,6 +13,7 @@
 
 #include <core/jobs/job_system.h>
 #include <domain/atlas/repack.h>
+#include <domain/texture/texture_build.h>
 
 #include <algorithm>
 #include <cmath>
@@ -68,31 +69,27 @@ D3 to_d(Vec3 v) noexcept {
 
 // ---- sRGB -----------------------------------------------------------------------------------
 
-struct SrgbTables {
-  f32 to_linear[256] = {};
-  // Linear light quantized to 16 bits, to the nearest 8-bit sRGB code. 64 KiB, exact to the code.
+// The two tables are `domain/texture`'s, not a second copy and not the C library's `pow`, whose
+// last bit is the platform's (roadmap G7; docs/subsystems/atlas.md "Determinism"). To linear is its
+// 256-entry decode table itself. From linear is 65,536 codes, one per 16-bit linear value, each
+// the texture module's threshold search at that value: 64 KiB, so a texel's encode stays one
+// lookup. Every step that makes them is IEEE arithmetic and a comparison, so they are the same
+// bytes from every toolchain, and they are the bytes the `pow` tables held wherever `pow` rounds
+// correctly (all 256 and all 65,536 checked against glibc 2.39's, 2026-12-23).
+struct SrgbEncodeTable {
   u8 from_linear[65536] = {};
 };
 
-SrgbTables make_srgb_tables() {
-  SrgbTables t;
-  for (u32 i = 0; i < 256; ++i) {
-    const f64 c = static_cast<f64>(i) / 255.0;
-    const f64 l = c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
-    t.to_linear[i] = static_cast<f32>(l);
-  }
-  for (u32 i = 0; i < 65536; ++i) {
-    const f64 l = static_cast<f64>(i) / 65535.0;
-    const f64 c = l <= 0.0031308 ? l * 12.92 : 1.055 * std::pow(l, 1.0 / 2.4) - 0.055;
-    const f64 code = std::floor(std::clamp(c, 0.0, 1.0) * 255.0 + 0.5);
-    t.from_linear[i] = static_cast<u8>(code);
-  }
+SrgbEncodeTable make_srgb_encode_table() {
+  SrgbEncodeTable t;
+  for (u32 i = 0; i < 65536; ++i)
+    t.from_linear[i] = texture::linear_to_srgb8(static_cast<f32>(static_cast<f64>(i) / 65535.0));
   return t;
 }
 
-const SrgbTables& srgb_tables() {
-  static const SrgbTables tables = make_srgb_tables();  // magic static: thread-safe
-  return tables;
+const SrgbEncodeTable& srgb_encode_table() {
+  static const SrgbEncodeTable table = make_srgb_encode_table();  // magic static: thread-safe
+  return table;
 }
 
 u8 encode_unit(f32 v) noexcept {
@@ -102,7 +99,7 @@ u8 encode_unit(f32 v) noexcept {
 
 u8 encode_srgb(f32 linear) noexcept {
   const f32 c = std::clamp(linear, 0.0f, 1.0f);
-  return srgb_tables().from_linear[static_cast<u32>(std::floor(c * 65535.0f + 0.5f))];
+  return srgb_encode_table().from_linear[static_cast<u32>(std::floor(c * 65535.0f + 0.5f))];
 }
 
 // ---- sampling -------------------------------------------------------------------------------
@@ -137,7 +134,7 @@ void sample_bilinear(const image::Image& image, D2 uv, bool linearize, f32 out[4
   const i64 ys[2] = {wrap(y0, h), wrap(y0 + 1, h)};
   const f32 wx[2] = {1.0f - tx, tx};
   const f32 wy[2] = {1.0f - ty, ty};
-  const SrgbTables& srgb = srgb_tables();
+  const f32* to_linear = texture::srgb_decode_table().data();
   for (u32 c = 0; c < 4; ++c)
     out[c] = 0.0f;
   for (u32 j = 0; j < 2; ++j) {
@@ -147,7 +144,7 @@ void sample_bilinear(const image::Image& image, D2 uv, bool linearize, f32 out[4
           image.pixels.data() +
           (static_cast<usize>(ys[j]) * static_cast<usize>(w) + static_cast<usize>(xs[i])) * 4u;
       for (u32 c = 0; c < 3; ++c)
-        out[c] += weight * (linearize ? srgb.to_linear[p[c]] : static_cast<f32>(p[c]) / 255.0f);
+        out[c] += weight * (linearize ? to_linear[p[c]] : static_cast<f32>(p[c]) / 255.0f);
       out[3] += weight * (static_cast<f32>(p[3]) / 255.0f);
     }
   }
@@ -330,6 +327,10 @@ bool fail(std::string* error, const char* message) {
 }
 
 }  // namespace
+
+std::span<const u8> rebake_srgb_encode_table() noexcept {
+  return std::span<const u8>(srgb_encode_table().from_linear);
+}
 
 // ---- coverage -------------------------------------------------------------------------------
 
@@ -594,7 +595,8 @@ RebakeError measure_rebake(const image::Image& source, const image::Image& rebak
       const D3 na = decode_normal(va, normal_scale, pos, old_uv, n);
       const D3 nb = decode_normal(vb, normal_scale, pos, new_uv, n);
       const f64 c = std::clamp(dot3(na, nb), -1.0, 1.0);
-      e = std::acos(c) * (180.0 / 3.14159265358979323846);
+      const f64 radians = std::acos(c);  // engine-lint: allow-libm a report's angle, no built byte
+      e = radians * (180.0 / 3.14159265358979323846);
     } else {
       for (u32 c = 0; c < 4; ++c)
         e = std::max(e, std::fabs(static_cast<f64>(va[c]) - static_cast<f64>(vb[c])) * 255.0);

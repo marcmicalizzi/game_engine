@@ -242,6 +242,11 @@ bool rebake_image(const image::Image& source, TextureSpace space, NormalMapMode 
                   u32 dilation, jobs::JobSystem* pool, image::Image& out,
                   std::string* error = nullptr);
 
+// The rebake's sRGB encode table, public because the test pins its bytes: the 8-bit sRGB code of
+// each 16-bit linear value i / 65535, taken from `texture::linear_to_srgb8`, so no C library call
+// makes it (roadmap G7). The decode side is `texture::srgb_decode_table()` itself.
+std::span<const u8> rebake_srgb_encode_table() noexcept;  // 65,536 entries
+
 // The error `RebakeError` describes, over at most `max_samples` points at a fixed stride.
 RebakeError measure_rebake(const image::Image& source, const image::Image& rebaked,
                            TextureSpace space, f32 normal_scale, const RebakeTriangles& triangles,

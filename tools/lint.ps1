@@ -183,7 +183,9 @@ $rules = @(
   # in the last bit, and a last bit can move a decision. A golden only records the bytes three
   # toolchains agree on: with std::pow and std::log put back, the wind field's did not move on
   # MSVC. So the call itself is refused on these three modules' engine code (their tests and
-  # benches make inputs and references, and are not read). The way out is core/math's
+  # benches make inputs and references, and are not read), and since roadmap G7 on domain/atlas's,
+  # whose rebake made its sRGB tables with std::pow (xatlas's own calls are not this rule's to
+  # see: roadmap G328). The way out is core/math's
   # deterministic ports (engine::det, <core/math/deterministic.h>: the same bits everywhere), sqrt,
   # which IEEE rounds correctly, or a reviewed marker on a use that decides no byte (a measurement
   # a report prints, a validator's slack), and this marker must say why. A wrapper elsewhere that
@@ -191,7 +193,7 @@ $rules = @(
   # builders call none today. Comments are not read, and the names are matched case-sensitively
   # (`Log(`, `Exp(` would be the engine's own).
   @{ Name = 'libm'; Marker = 'allow-libm'; Scope = 'engine'; CodeOnly = $true; MarkerReason = $true; CaseSensitive = $true
-     PathPattern = '^domain/(geometry|texture|wind_field)/'
+     PathPattern = '^domain/(atlas|geometry|texture|wind_field)/'
      Pattern = '(?:(?<![\w:.>])|(?<=\bstd::)|(?<=(?<![\w>])::))(?:a?sinh?|a?cosh?|a?tanh?|atan2|sincos|pow|exp|exp2|expm1|log|log2|log10|log1p|hypot|cbrt|erfc?|tgamma|lgamma)[fl]?\s*\('
      # The Loop limit operator's masks (seven lines) are a build output through the C library's
      # cos, sin and tan. Enumerated against engine::det over every valence to 65,536 (the fans to

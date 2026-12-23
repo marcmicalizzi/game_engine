@@ -706,6 +706,18 @@ double sines(double x) { return explode(x) + cosine(x) + sincos_table[0] + Log(x
   Set-FixtureFile $root 'domain/texture/src/mips.cpp' "#include <cmath>`ndouble decode(double c) { return std::pow((c + 0.055) / 1.055, 2.4); }`n"
   Test-Reports 'a texture builder is held to it' $root 'domain/texture/src/mips.cpp:2: [libm]'
 
+  # Roadmap G7: the atlas step's engine code is held to it too, as the rebake's two table builders
+  # stood until then, and a table taken from the texture module passes.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/atlas/src/rebake.cpp' "#include <cmath>`nnamespace engine::atlas {`ndouble decode(double c) { return std::pow((c + 0.055) / 1.055, 2.4); }`ndouble encode(double l) { return 1.055 * std::pow(l, 1.0 / 2.4) - 0.055; }`n}`n"
+  Test-Reports 'the atlas rebake''s sRGB decode is held to it' $root 'domain/atlas/src/rebake.cpp:3: [libm]'
+  Test-Reports 'and its encode' $root 'domain/atlas/src/rebake.cpp:4: [libm]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/atlas/src/rebake.cpp' "#include <domain/texture/texture_build.h>`nnamespace engine::atlas {`nunsigned char encode(float l) { return texture::linear_to_srgb8(l); }`n}`n"
+  Set-FixtureFile $root 'domain/atlas/tests/rebake_tests.cpp' "#include <cmath>`ndouble reference(double l) { return std::pow(l, 1.0 / 2.4); }`n"
+  Test-That 'the texture module''s tables in the rebake, and pow in its test, pass the libm rule' { (Invoke-Lint $root).Code -eq 0 }
+
   $root = New-Fixture
   Set-FixtureFile $root 'domain/wind_field/include/domain/wind_field/profile.h' "#pragma once`n#include <cmath>`ninline double profile(double y) { return std::log(y) + std::expm1(y) + std::hypot(y, y) + std::cbrt(y); }`n"
   Test-Reports 'a public header of the wind field is held to it' $root 'domain/wind_field/include/domain/wind_field/profile.h:3: [libm]'

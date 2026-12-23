@@ -1561,9 +1561,8 @@ occlusion slots and the transform's rotation are held to the CPU reference in
 - **Emissive surfaces as lights.** Radiance only in both integrators ("Emissive"); next-event
   estimation towards emissive triangles belongs with area lights.
 - **A KTX2 exporter** ([ADR-0036](../adr/0036-built-textures-in-the-engines-own-container.md)).
-- **`domain/atlas`'s rebake** still uses `std::pow` for its sRGB tables, which is one reason a
-  repacked container is not yet the same bytes everywhere ([atlas](atlas.md#determinism)); these
-  tables are the fix waiting for it.
+- **`domain/atlas`'s rebake** reads these tables since roadmap G7 (2026-12-23), where it called
+  `std::pow`, so a change to one steps `k_repack_version` too ([atlas](atlas.md#determinism)).
 
 A cached mesh may carry embedded source images and texture keys from an older
 builder. Scene cache preparation derives the current key from each embedded source

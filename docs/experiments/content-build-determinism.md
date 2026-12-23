@@ -125,9 +125,77 @@ That the content build's output is a function of its input on every toolchain th
 ## Follow-ups
 
 1. **The tests' and the renderer's procedural terrains** (`make_terrain` in eight gfx test files and two geometry ones, `systems/renderer/src/scene.cpp`'s heightfield) are made with `std::sin`, so they are different inputs on MSVC and on glibc, and cross-machine comparisons of their counts and of E1's workload stay approximate. Integer bumps, as the determinism fixtures use, or a sine written out as a polynomial, would make them the same mesh everywhere; that belongs to whoever owns those files.
-2. **`--atlas repack` is not covered yet.** Three Tripo E10 props (well-bucket, wooden bucket, wooden crate) repacked by `msvc-release` and by `linux-gcc-release` without contraction differed in every geometry section. One cause was a sort: the LSCM solve in `domain/atlas/src/proxy_charts.cpp` summed a matrix entry's duplicate triplets in the order `std::sort` left equal keys, which is the library's choice and not the same in MSVC's and libstdc++; it is a `std::stable_sort` now (`k_repack_version` 2). After it, two of the three build the same clusters, vertices and triangles on both and differ only in `attributes` (the UVs) and the rebaked images; the crate (2,673 clusters on MSVC, 2,681 on GCC) still differs throughout. The remaining suspects are the C library's: xatlas calls `acosf`, `sinf`, `cosf` and `atan2f` while it charts, packs and parameterizes, and the rebake's sRGB tables call `std::pow`. Correctly rounded replacements for the first and constant tables for the second would close it; until then the repack's cache entries are per C library in fact while the key says otherwise ([atlas](../subsystems/atlas.md#determinism)).
+2. **`--atlas repack` is not covered yet.** Three Tripo E10 props (well-bucket, wooden bucket, wooden crate) repacked by `msvc-release` and by `linux-gcc-release` without contraction differed in every geometry section. One cause was a sort: the LSCM solve in `domain/atlas/src/proxy_charts.cpp` summed a matrix entry's duplicate triplets in the order `std::sort` left equal keys, which is the library's choice and not the same in MSVC's and libstdc++; it is a `std::stable_sort` now (`k_repack_version` 2). After it, two of the three build the same clusters, vertices and triangles on both and differ only in `attributes` (the UVs) and the rebaked images; the crate (2,673 clusters on MSVC, 2,681 on GCC) still differs throughout. The remaining suspects are the C library's: xatlas calls `acosf`, `sinf`, `cosf` and `atan2f` while it charts, packs and parameterizes, and the rebake's sRGB tables call `std::pow`. Correctly rounded replacements for the first and constant tables for the second would close it; until then the repack's cache entries are per C library in fact while the key says otherwise ([atlas](../subsystems/atlas.md#determinism)). **2026-12-23 (roadmap G7, first stage): the tables are done, xatlas is surveyed, and the row stays open on it**; [below](#the-repacks-two-suspects-2026-12-23).
 3. **Kernels that want fusion back** — the math and anim rows above — can have it explicitly: `_mm_fmadd_ps` or `std::fma` under `ENGINE_CPU_BASELINE_V3`. That makes every v3 build agree with every other v3 build (MSVC's included, which would get faster too) and differ from v2 builds, which is a baseline difference and can be recorded as one.
 4. **clang-cl** (`clangcl-debug`) takes the flag as `/clang:-ffp-contract=off`; no clang-cl is installed on the desktop, so that spelling is untested here.
+
+## The repack's two suspects, 2026-12-23
+
+Roadmap G7's first stage, on follow-up 2. **Machine:** a four-core Linux virtual machine, Ubuntu 24.04, Clang 18.1.3 and GCC 13.3.0, glibc 2.39; no Windows and no MSVC. What is compared is bytes, which load does not move. **Both builds here share one C library, so nothing below shows two libraries agreeing**: what was built is the removal of one library call and a pin for the build that has another library.
+
+### The rebake's tables: off the C library, and no entry moved
+
+`rebake.cpp` made two tables with `std::pow`: 256 `f32` from an sRGB code to linear light, and 65,536 `u8` from a 16-bit linear value to the nearest code. They are [texture](../subsystems/texture.md#determinism)'s now, which `atlas` depends on since: the decode table is `texture::srgb_decode_table()` itself, and each encode entry is `texture::linear_to_srgb8` at `i / 65535`, a search over that module's 255 committed thresholds. Division, a conversion to `f32` and comparisons make them, so they are the same bytes wherever IEEE arithmetic is.
+
+How far they are from what `pow` made, counted three ways over every entry (exact arithmetic to 80 digits for the references):
+
+| Compared with | decode, of 256 | encode, of 65,536 |
+|---|---|---|
+| the old code run against glibc 2.39's `pow` | 0 differ | 0 differ |
+| the old code's own chain of doubles with a correctly rounded `pow` | 0 | 0 |
+| the real transfer function at the entry's exact argument, rounded once | 0 | 0 |
+
+So on glibc a rebaked image is byte for byte what it was, and the new tables are what a correctly rounded `pow` gives. Whether MSVC's `pow` gave these entries too is not known here: the tables' case counts the entries that differ from the running library's `pow` and prints the count, so the first MSVC run says (0 and 0 on glibc). `k_repack_version` is 4 all the same, because a library that rounded one entry the other way baked other bytes under 3, and the key could not tell.
+
+**Pins**, both presets (`linux-clang-debug`, `linux-gcc-release`) agreeing on every word, which is the compiler half and not the library's: the decode table's bytes hash to `0x1a0ebe3a13e6ce9b` and the encode table's to `0x907e97374ebfa124` (`hash_bytes`); held on every toolchain. The repacked fixture (`repack_tests.cpp`'s shredded torus, 4,096 triangles, charted on a proxy), by section, held where the C library is glibc and printed elsewhere, since the fixture's torus is made with `std::sin` and xatlas is still the library's:
+
+| Section | `hash_bytes` |
+|---|---|
+| source positions | `0xefe7728d01e82439` |
+| source normals | `0x18454ae753b719cf` |
+| source uvs | `0x82f30ee1f28f8c07` |
+| source indices | `0x9540bc470ad6c339` |
+| positions | `0xd60635b0797a8cbd` |
+| normals | `0xf094a0996283b221` |
+| uvs | `0x05069ce83c892f28` |
+| indices | `0x0a6b6d1f8e907c73` |
+| vertex_ids | `0x9ca066f1a4ab2eea` |
+| image (PNG bytes) | `0x481d032f6c26cdc4` |
+
+An MSVC run that prints other `source` words started from another torus and says nothing about the repack; one that prints these four and other words below them has shown xatlas's half on this mesh.
+
+**The lint holds it**: `domain/atlas`'s engine code is under the `libm` rule ([geometry](../subsystems/geometry.md#the-same-bytes-from-every-toolchain)). With the rule widened and the code as it stood, it reported three lines of `rebake.cpp`: the two `std::pow` and the `std::acos` of `measure_rebake`, which turns a dot product into the degrees a report prints, decides no byte and carries the marker. `repack.cpp` and `proxy_charts.cpp` call none.
+
+### xatlas's calls, surveyed
+
+The fetched source at the pin (`f700c779`, 2022-07-26; `source/xatlas/xatlas.cpp`, 10,044 lines; `xatlas.h` calls none). Ten calls on nine lines, of four functions, all `float`:
+
+| Line | Call | In | What it feeds | Reached from the atlas step |
+|---|---|---|---|---|
+| 3506 | `acosf` | `Triangulator::triangulatePolygon` | a corner's angle; the smallest picks the ear to clip, so the triangle order | no: only for a face of more than three vertices, and the step declares triangles (`faceVertexCount` unset) |
+| 6414 | `acosf` | `vec_angle`, for `triangle_angles`, for `setup_abf_relations` | two of a triangle's angles, the third by subtraction; a zero refuses the triangle | yes |
+| 6433, 6434, 6435 | `sinf` | `setup_abf_relations` | compared with each other to choose which corner leads (three swaps), then their ratio | yes |
+| 6451 | `cosf` | `setup_abf_relations` | with the ratio, the coefficients of the conformal map's least-squares rows | yes |
+| 6821 | `atan2f`, twice | `PiecewiseParam::addCandidateFace` | the angle between a patch edge and a face's edge | yes |
+| 6828, 6829 | `cosf`, `sinf` | `PiecewiseParam::addCandidateFace` | the rotation that lays a face's two free corners beside the patch: stored UVs, then an orientation test and a stretch bound that accept or refuse the face | yes |
+
+`setup_abf_relations` is under `computeLeastSquaresConformalMap`, which `ComputeCharts` runs for every chart that is neither planar nor good enough as an orthogonal projection (the step sets no `paramFunc`); the piecewise path is what xatlas falls back to for a chart whose conformal map folds or crosses itself. Both are under `AddMesh` then `ComputeCharts`, which the step calls for the proxy (`proxy_charts.cpp`) and for a mesh charted directly (`repack.cpp`); the `AddUvMesh` pass that packs reaches neither, and the packer calls none.
+
+**Nine of the ten can decide an output byte, and none only feeds a tolerance.** Each reachable one ends in a stored coordinate or a discrete choice: the solve's coefficients become the chart's UVs, which a directly charted mesh keeps and the proxy's transfer reads, and whose folds and crossings decide whether the chart is cut again; the sines' comparison is a branch; the piecewise rotation is a coordinate and then two tests. The tenth would decide (which ear) and is not reached. The rest of what xatlas calls from `<math.h>` is `sqrtf` and `sqrt`, `fabsf` and `fabs`, `floorf` and `ceilf`, which are correctly rounded or exact everywhere.
+
+`engine::det` has `sin` and `cos` today and **no `acos` and no `atan2`**; fdlibm's, ported as the others were, are part of any of the ways below. A `float` result is the double port's, rounded: not always the correctly rounded float, and the same float everywhere, which is what is wanted.
+
+**Three ways to take the calls off the C library**, none built:
+
+| Way | What it is | What it costs to keep |
+|---|---|---|
+| A forced include | `cmake/EngineAtlas.cmake` compiles `xatlas.cpp` with one header put in front (`-include`, MSVC's `/FI`) that includes `<math.h>` and then defines the four names as the engine's functions. The fetched source and the pin are untouched | a header of four lines and two compile options; `core/math`'s include directory on a third-party target, the one such edge; and a guard, since a macro is silent: a check over the fetched source that its transcendental calls are exactly these nine lines, so a moved pin that adds a fifth name stops the configure instead of going back to the library |
+| A patch step | the fetch applies a committed patch that rewrites the nine lines | the patch is remade at every move of the pin; the fetched tree is shared by every checkout through the fetch cache and a patch step must be safe to run twice on it; and the source compiled is no longer the commit `third_party/LICENSES.md` names |
+| A fork, or the two files vendored | the engine keeps its own copy with the calls changed | every later upstream change is merged by hand, for good; upstream is quiet (the pin, of 2022-07-26, is the newest commit on any branch of the clone fetched on 2026-12-23), so the merges would be rare and the ownership is not |
+
+**Recommended: the forced include, with the guard**, and `det::acos` and `det::atan2` first. It changes how a fetched library is compiled, which is the decision this stage was asked to propose and not take; it is the only way that leaves the bytes compiled from the pinned commit's own lines; and its one hazard, a macro that stops covering the source after a pin moves, is the kind a mechanical check closes. It moves the repack's bytes on every platform, so it steps `k_repack_version` and retakes the fixture's pins, and it is finished only when the three props of follow-up 2 are repacked by MSVC and by GCC and compared section by section (roadmap G328).
+
+**Not verified here:** anything on MSVC. The tables' pin and the fixture's words are glibc's from two compilers; the claim that the tables are one value on every C library rests on the code calling none, which the lint holds, and on IEEE arithmetic, not on a second library having been run.
 
 ## Caveats
 

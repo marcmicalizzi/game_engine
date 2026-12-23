@@ -3,6 +3,7 @@
 // across, the same bytes at any thread count, the materials it leaves alone, and the per-vertex
 // streams that have to follow a vertex into every copy of it.
 
+#include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <domain/assets/gltf.h>
 #include <domain/atlas/repack.h>
@@ -13,7 +14,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <string>
 
 using namespace engine;
 using namespace engine::atlas;
@@ -226,6 +229,53 @@ TEST_CASE("atlas: the repack is the same bytes on any number of threads") {
     REQUIRE(repack_atlas(parallel, "", RepackOptions{}, &pool, parallel_report));
     CHECK(same_mesh(serial, parallel));
     CHECK(parallel_report.charts == report.charts);
+  }
+}
+
+// Roadmap G7: the repacked fixture, section by section, so that one C library's bytes can be laid
+// beside another's. **These are glibc's words** (2.39; Clang 18 at -O0 and GCC 13 at -O2 agree on
+// every one, 2026-12-23, which is the compiler half of the promise and not the C library's). They
+// are held where the C library is glibc and only printed elsewhere, because two things here are
+// still the library's: the fixture itself, whose torus is made with `std::sin` and `std::cos`
+// (the four `source` words say whether a build started from the same mesh), and xatlas's own
+// `acosf`, `sinf`, `cosf` and `atan2f` (roadmap G328). A build with another library that prints
+// the same ten words has shown the repack of this mesh agrees; one that does not has shown where.
+TEST_CASE("atlas: the repacked fixture's sections hash to glibc's values") {
+  u32 islands = 0;
+  u32 seams = 0;
+  const assets::MeshData source = shredded_mesh(islands, seams);
+  assets::MeshData mesh = source;
+  RepackReport report;
+  std::string error;
+  REQUIRE_MESSAGE(repack_atlas(mesh, "", RepackOptions{}, nullptr, report, &error), error);
+  REQUIRE(mesh.images.size() == 1);
+  const auto h = [](const auto& v) { return hash_bytes(v.data(), v.size() * sizeof(v[0])); };
+  struct Section {
+    const char* name;
+    u64 hash;
+    u64 glibc;
+  };
+  const Section sections[] = {
+      {"source positions", h(source.positions), 0xefe7728d01e82439ull},
+      {"source normals", h(source.normals), 0x18454ae753b719cfull},
+      {"source uvs", h(source.uvs), 0x82f30ee1f28f8c07ull},
+      {"source indices", h(source.indices), 0x9540bc470ad6c339ull},
+      {"positions", h(mesh.positions), 0xd60635b0797a8cbdull},
+      {"normals", h(mesh.normals), 0xf094a0996283b221ull},
+      {"uvs", h(mesh.uvs), 0x05069ce83c892f28ull},
+      {"indices", h(mesh.indices), 0x0a6b6d1f8e907c73ull},
+      {"vertex_ids", h(mesh.vertex_ids), 0x9ca066f1a4ab2eeaull},
+      {"image png", h(mesh.images[0].bytes), 0x481d032f6c26cdc4ull},
+  };
+  for (const Section& s : sections) {
+    char word[24];
+    std::snprintf(word, sizeof(word), "0x%016llx", static_cast<unsigned long long>(s.hash));
+    MESSAGE("repacked fixture: " << std::string(s.name) << " " << std::string(word));
+#if defined(__GLIBC__)
+    CHECK_MESSAGE(s.hash == s.glibc, std::string(s.name));
+#else
+    WARN_MESSAGE(s.hash == s.glibc, std::string(s.name));
+#endif
   }
 }
 

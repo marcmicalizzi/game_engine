@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G7",
+  "reason": "roadmap G7: domain/atlas joins the libm rule's modules, named on the rule's page and on the entry page",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/geometry.md": 90,
+    "page:AGENTS.md": 16,
+    "page:docs/subsystems/texture.md": -38
+  }
+}
