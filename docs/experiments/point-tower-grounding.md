@@ -17,6 +17,15 @@ Contains public sector information licensed under the Open Government Licence v3
 
 That is Approved Document B, above; the licence's text was read on the [National Archives' page for version 3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) on 2026-12-23.
 
+**How each publisher's text was read, 2026-12-23.** Every one was fetched by a command-line client from the publisher's own address, saved to a file, and read from that saved copy as text; the fetches would have followed a redirect, and where the final address was recorded it was the one asked for. None of the addresses in this list refused.
+
+- **ZR**: the page (HTML) of each section named, 62-343, 87-323, 23-435, 23-371, 131-434, 93-566, 117-344 and 125-34, saved and read with its markup taken off. The last two were first answered with a gateway timeout (504), not a refusal, and came when the same request was made again, 117-344 on the third and 125-34 on the fourth; their final addresses were not recorded. The site's Disclaimer page was fetched, saved and read the same way.
+- **MDL**: the page (HTML) of section 30, saved and read with its markup taken off, on the first request. The site's policies page the same way.
+- **ADB**: the PDF of volume 1, fetched from the government's own publishing host, `assets.publishing.service.gov.uk`, at the address the page named in the table links, saved, and read by text extraction, so its tables were read as extracted text and its drawings were not looked at. Its final address was not recorded.
+- **The Open Government Licence**, version 3.0: the National Archives' page (HTML), saved and read with its markup taken off, on the first request.
+
+**BC** is not in the list, because it was refused and stays WAITING.
+
 **Where each was first read.** Two public repositories, from each of which figures were taken by clause and nothing else, then checked against the publisher where the table says so:
 
 - `plloppii/nyc-zr` at `43a76379`: ZR, BC and MDL. Its licence is MIT for its code and **excludes the Zoning Resolution's text** by name; it says nothing of the other two laws' text. By its own account it took ZR from `zr.planning.nyc.gov`, BC from the Department of Buildings' PDFs, and MDL from the `nysenate.gov` text as read through a third site, `newyork.public.law`, whose terms were never read.
