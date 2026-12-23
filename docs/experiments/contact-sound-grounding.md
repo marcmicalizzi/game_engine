@@ -4,7 +4,7 @@ Roadmap S176 (2026-12-23): a contact is to become a sound, and later a puff of d
 
 ## How each source was read
 
-Through the fetch and search tools only. Several publishers refused, and a PDF came back as bytes; a refused or unreadable source is not cited below as if it had been read. The marks:
+Through the fetch and search tools only. Several publishers refused. Of the PDFs the fetch tool saved as bytes, two were then opened and read as text, Qu and James's and He and Wettlaufer's; no other was read. A refused or unreadable source is not cited below as if it had been read. The marks:
 
 | Mark | Meaning |
 |---|---|
@@ -16,8 +16,8 @@ Through the fetch and search tools only. Several publishers refused, and a PDF c
 
 | Source | Read | Terms, as its own page states them |
 |---|---|---|
-| Qu and James 2019, "On the Impact of Ground Sound", arXiv:1909.09235 | [F], the record and an HTML rendering of the text | CC BY 4.0 on the record; the text itself says CC BY 3.0 |
-| He and Wettlaufer 2013, "Hertz Beyond Belief" (its second version's text is headed "Hertz beyond expectations"), arXiv:1306.4952 | [F], the record and an HTML rendering | arXiv's non-exclusive licence to distribute |
+| Qu and James 2019, "On the Impact of Ground Sound", arXiv:1909.09235 | [F], the record, an HTML rendering, and the paper's own text from its PDF | CC BY 4.0 on the record; the text itself says CC BY 3.0 |
+| He and Wettlaufer 2013, "Hertz Beyond Belief" (its second version's text is headed "Hertz beyond expectations"), arXiv:1306.4952 | [F], the record, an HTML rendering, and the paper's own text from its PDF | arXiv's non-exclusive licence to distribute |
 | King, White, Maxwell and Menon 2002, a sphere's inelastic impact on a plane, arXiv:cond-mat/0209490 | [A] | arXiv's assumed licence, 1991 to 2003 |
 | Clarke and others 2023, "RealImpact", arXiv:2306.09944 | [F], the record and the HTML text; the recordings were not opened | arXiv's non-exclusive licence to distribute |
 | Owens and others 2015, "Visually Indicated Sounds", arXiv:1512.08512 | [F], the record and an HTML rendering | arXiv's non-exclusive licence to distribute |
