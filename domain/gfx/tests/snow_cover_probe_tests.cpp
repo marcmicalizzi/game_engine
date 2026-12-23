@@ -3,6 +3,7 @@
 // out, where a rule that formed a world height would be metres wrong.
 #include "snow_cover_reference.h"
 
+#include <core/containers/vector.h>
 #include <core/math/math.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/device.h>
