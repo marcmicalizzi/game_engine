@@ -1192,7 +1192,14 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   }
   const float3 bottom = local + path.t * path.length;
   float3 albedo = w.shallow;
+#ifdef RESOLVE_WATER_REFLECT_PASS
+  // R380: the pass asks the bed for the film's mirror alone (its normal there, `n_b`), so not where
+  // the tier's top is whole or the bed dry, which is where that mirror weighs nothing. The
+  // resolve's line stands apart as it was, so the modules that trace nothing keep their source.
+  if (top < 1.0 && wet_s > 0.0 && o.ground != k_water_no_ground) {
+#else
   if (o.ground != k_water_no_ground) {
+#endif
     const float2 uv = o.ground_uv + bottom.xz * o.ground_uv_per_m;
     albedo = water_ground_albedo(materials[o.ground], uv, dp_dx.xz * o.ground_uv_per_m,
                                  dp_dy.xz * o.ground_uv_per_m);
@@ -1222,6 +1229,13 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   } else if (wet_s > 0.0) {
     albedo = wet_ground_film_top(albedo, bed_film, cos_bed);
   }
+#ifdef RESOLVE_WATER_REFLECT_PASS
+  // R380: the two rays the loop below traces, by its own conditions, said and not traced; the rest
+  // of the tier (the sun's queries, the ambient, the volume, the refraction) is the resolve's.
+  if (top > 0.0) water_reflect_ask(s, ray_bias, 0u, water_reflected(n, view));
+  if (bed_film * (1.0 - top) > 0.0) water_reflect_ask(s, ray_bias, 1u, reflect(-view, n_b));
+  return float3(0.0);
+#else
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
   float3 sun = float3(0.0);
@@ -1270,16 +1284,23 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   const float3 film_r = reflect(-view, n_b);
   float3 film_reflected = float3(0.0);
   if (mirror > 0.0) film_reflected = wet_film_sky(params, sky, has_sky, film_r);
-  const uint first_ray = top > 0.0 ? 0u : 1u;
-  const uint end_ray = mirror > 0.0 ? 2u : 1u;
-  [loop] for (uint which = first_ray; which < end_ray; ++which) {
-    const bool own = which == 0u;
-    const float3 met = water_reflection(params, s, own ? r : film_r, ray_bias,
-                                        own ? reflected : film_reflected, own);
-    if (own) {
-      reflected = met;
-    } else {
-      film_reflected = met;
+  if (k_water_reflect_pass) {
+    // R380 (`renderer.water.reflect_pass`, off): both rays were asked by a pass before this one,
+    // which left what they met; a constant of the pipeline, for the driver to fold to one branch.
+    if (top > 0.0) reflected = water_reflect_read(params, 0u, reflected);
+    if (mirror > 0.0) film_reflected = water_reflect_read(params, 1u, film_reflected);
+  } else {
+    const uint first_ray = top > 0.0 ? 0u : 1u;
+    const uint end_ray = mirror > 0.0 ? 2u : 1u;
+    [loop] for (uint which = first_ray; which < end_ray; ++which) {
+      const bool own = which == 0u;
+      const float3 met = water_reflection(params, s, own ? r : film_r, ray_bias,
+                                          own ? reflected : film_reflected, own);
+      if (own) {
+        reflected = met;
+      } else {
+        film_reflected = met;
+      }
     }
   }
 #endif
@@ -1311,6 +1332,7 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
 #endif
   }
   return water_foam_over(radiance, foam, sun * sun_surface, params->sun.xyz, ambient);
+#endif  // RESOLVE_WATER_REFLECT_PASS
 }
 
 // The low tier's surface: the sun's glitter through the shadow query on the flat surface, the
@@ -1318,6 +1340,10 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
 // by `depth`, the shore by `edge`.
 float3 water_pixel_low(ResolveParams* params, Surface s, float3 n, float3 view, WaterParams w,
                        float ray_bias, float depth, float edge, float foam) {
+#ifdef RESOLVE_WATER_REFLECT_PASS
+  water_reflect_ask(s, ray_bias, 0u, water_reflected(n, view));  // R380, as the volume tier's
+  return float3(0.0);
+#else
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
   float3 sun = float3(0.0);
@@ -1343,12 +1369,17 @@ float3 water_pixel_low(ResolveParams* params, Surface s, float3 n, float3 view, 
   }
   ambient = water_scene_ambient(params, s, s.normal, ambient);  // W161
 #ifdef RESOLVE_RAY_SHADOWS
-  // R129: the scene, or the sky
-  reflected = water_reflection(params, s, r, ray_bias, reflected, true);
+  // R129: the scene, or the sky; under R380's switch as its pass found it
+  if (k_water_reflect_pass) {
+    reflected = water_reflect_read(params, 0u, reflected);
+  } else {
+    reflected = water_reflection(params, s, r, ray_bias, reflected, true);
+  }
 #endif
   const float3 radiance =
       water_radiance(w, n, view, float2(edge, depth), params->sun.xyz, sun, ambient, reflected);
   return water_foam_over(radiance, foam, sun, params->sun.xyz, ambient);
+#endif  // RESOLVE_WATER_REFLECT_PASS
 }
 
 // How far past its terminator the top tier's white is lit (W139; a wrap of the cosine, a choice).
@@ -1817,9 +1848,11 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
       color = water_pixel_low(params, s, n, view, w, ray_bias, depth, edge, foam);
     }
   }
+#ifndef RESOLVE_WATER_REFLECT_PASS  // R380: the white traces the sun and reflects nothing
   if (white > 0.0)
     color = lerp(color, water_white_water(params, s, white_plane, ray_bias, white_shade, white_wrap),
                  white);
+#endif
   // The low tier draws the bottom as the body's shallow tint, so a bared pixel is that tint's
   // Lekner and Dorf darkening (S99: no longer a fixed sand's 0.35).
   if ((material.flags & k_material_water_volume) == 0 && bared_wet >= 0.0)

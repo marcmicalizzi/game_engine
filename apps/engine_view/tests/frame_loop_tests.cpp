@@ -113,6 +113,8 @@ struct Flown {
   // flight's records allocated (the summary's `measured[].record_allocations`; ~0 when absent).
   u32 zone_records = 0;
   u32 transfer_records = 0;  // R227: the same of `gpu_frame.transfer`
+  // The zones' names over the flights, each once, in the order they were first timed.
+  std::vector<std::string> zone_names;
   u64 record_allocations = ~u64{0};
   JsonValue summary;
 };
@@ -175,6 +177,11 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
     const JsonValue* moved = gpu != nullptr && gpu->is_object() ? gpu->find("transfer") : nullptr;
     if (moved != nullptr && moved->is_object() && number(value, "repeat") == k_repeats - 1)
       ++out.transfer_records;
+    // A name is written once a file, in the record of the frame that first timed it (`added`).
+    const JsonValue* added =
+        zones != nullptr && zones->is_object() ? zones->find("added") : nullptr;
+    for (usize n = 0; added != nullptr && n < added->size(); ++n)
+      out.zone_names.emplace_back((*added)[n].as_string());
     const u64 a = number(value, "allocations");
     const u64 b = number(value, "buffers");
     REQUIRE_MESSAGE(a != ~u64{0}, "a record without `allocations`: " << line.substr(0, 200));
@@ -408,6 +415,46 @@ TEST_CASE("frame loop: the desert overlook with the sun pass allocates nothing i
                           {"--shadows", "rt", "--tunable", "renderer.shadow.sun_pass=true"});
   if (!flown.ran) return;
   REQUIRE(number(flown.summary, "resolve_diagnose") == 8u);  // gfx::k_resolve_diagnose_sun_pass
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
+
+// Whether this engine-view reads a scene with water: defined for this target, 0 or 1
+// (CMakeLists.txt).
+constexpr bool k_view_has_water = ENGINE_VIEW_WATER != 0;
+
+// Roadmap R380 (resolve-in-passes.md, "The water's reflection in a pass"): as the sun pass's flight
+// above, over the oasis pool, because the pass is refused where a scene has no water. Its planes
+// are made by the first frame that records it and every later frame dispatches into them. The
+// switch is no bit of the resolve's word, so the premise is the pass's own zone in the records.
+// Tier: a device with ray queries; elsewhere engine-view refuses the rays and nothing is judged.
+TEST_CASE(
+    "frame loop: the oasis pool with the water's reflection in a pass allocates nothing in "
+    "its second flight" *
+    doctest::skip()) {
+  if constexpr (!k_view_has_water) {
+    MESSAGE("this engine-view was built without water");
+    return;
+  }
+  const std::string dir = committed_dir("oasis-pool");
+  if (!test::path_exists(dir + "/scene.json")) {
+    MESSAGE("the oasis pool is not in this bundle");
+    return;
+  }
+  const test::TempDir tmp("engine_view_frame_loop_water_reflect");
+  const Flown flown =
+      fly(tmp, "oasis-pool water reflect", dir + "/scene.json", dir + "/camera-path.json",
+          {"--shadows", "rt", "--tunable", "renderer.water.reflect_pass=true", "--tunable",
+           "renderer.frame.zones=true"});
+  if (!flown.ran) return;
+  if (flown.zone_records == 0) {
+    MESSAGE("no zones on this device, so the pass is not known to have run");
+  } else {
+    bool passed = false;
+    for (const std::string& zone : flown.zone_names)
+      passed = passed || zone == "water reflect";
+    REQUIRE(passed);
+  }
   CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
   CHECK(flown.buffers == 0);
 }

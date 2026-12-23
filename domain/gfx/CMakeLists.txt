@@ -65,7 +65,13 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/visibility_resolve_rt_terrain_stochastic_sky.slang
                              shaders/visibility_resolve_rt_terrain_stochastic_ground.slang
                              shaders/visibility_resolve_rt_water_sky.slang
-                             shaders/visibility_resolve_rt_water_ground.slang)
+                             shaders/visibility_resolve_rt_water_ground.slang
+                             # R380: the water's reflection as a compute pass, over the resolve's own
+                             # source; drawn only under renderer.water.reflect_pass. One module for
+                             # each traced water variant of the resolve.
+                             shaders/water_reflect_pass.slang shaders/water_reflect_pass_terrain.slang
+                             shaders/water_reflect_pass_stochastic.slang
+                             shaders/water_reflect_pass_terrain_stochastic.slang)
 engine_module(NAME gfx LAYER domain
   DEPS base containers memory hash json log math platform schemas io gpu_lock time jobs tunables
   SOURCES src/adapter.cpp src/device.cpp src/device_memory.cpp src/device_caps.cpp

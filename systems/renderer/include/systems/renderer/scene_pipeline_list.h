@@ -54,6 +54,10 @@ struct ScenePipelineFacts {
   bool sky_adapted = false;  // that sky asks for the eye's adaptation (`SkyExposure::Adapted`)
   bool sky_glow = false;     // that sky declares a lit region's glow (`SkyPass::has_glow`, W350)
   bool wet_reach = false;    // the wet ground's reach table is held (`GpuScene::water_reach`, R330)
+  // The renderer draws the water's reflection in a pass of its own (R380): not the scene's word but
+  // the renderer's, read once from `renderer.water.reflect_pass` and refused where it cannot be
+  // (`SceneRenderer::water_reflect_pass_built`), so the pass and the resolve that reads it agree.
+  bool water_reflect_pass = false;
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 
@@ -64,6 +68,12 @@ struct ResolvePipelineChoice {
 };
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
                                               u32 diagnose) noexcept;
+// Whether these facts and shadows make the water's reflection pass (R380), and the pass's module
+// and specialization: the resolve's own word without the constant that makes it read the pass, so
+// a hit is shaded by the terms the resolve would have shaded it by.
+bool water_reflect_pass_made(const ScenePipelineFacts& facts, bool shadows) noexcept;
+ResolvePipelineChoice water_reflect_pass_choice(const ScenePipelineFacts& facts,
+                                                u32 diagnose) noexcept;
 
 // The settings read at the load that choose pipelines beyond the resolved settings.
 struct ScenePipelineOptions {
