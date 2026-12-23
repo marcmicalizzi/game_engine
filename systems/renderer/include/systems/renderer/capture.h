@@ -80,7 +80,9 @@ struct CapturedFrame {
       0.0f;  // the nits of `light`'s 1.0 for an HDR picture (paper white); 0 if unknown
   // The edge filter ran in this frame (`ResolvedSettings::edge_filter`, R478), which it does not in
   // a debug view or a Panini one whatever the setting: set with `color` or `light`, and written
-  // into `<stem>.codes.json` when true. The other channels are never filtered.
+  // into `<stem>.codes.json` when true. The other channels are never filtered. A capture of the
+  // `color` alone writes no such file, so there only this member says it; who reads the picture
+  // back without the renderer sets it from `SceneRenderer::edge_filtered`.
   bool edge_filter = false;
 };
 

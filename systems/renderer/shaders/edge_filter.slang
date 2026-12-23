@@ -6,6 +6,10 @@
 // No bindings and no entry points: frame_encode.slang includes it for the module that filters
 // (frame_encode_edges.slang) and for no other. It reads the visibility buffer's words and nothing
 // else of the scene.
+//
+// Where the shares are used: the exposure, the white balance, the display's curve and its clip,
+// **the edge filter**, the interface (an HDR target's), the transfer, the dither, the one
+// quantization.
 
 #ifndef ENGINE_EDGE_FILTER_SLANG
 #define ENGINE_EDGE_FILTER_SLANG

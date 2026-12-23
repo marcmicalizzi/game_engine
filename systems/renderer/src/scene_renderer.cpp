@@ -9108,9 +9108,13 @@ bool SceneRenderer::read_color(const CaptureChannels& channels, CapturedFrame& o
     }
     out.width = shot.width;
     out.height = shot.height;
-    out.edge_filter = edge_filter_ != nullptr && edge_filter_->filtered();
+    out.edge_filter = edge_filtered();
   }
   return true;
+}
+
+bool SceneRenderer::edge_filtered() const noexcept {
+  return edge_filter_ != nullptr && edge_filter_->filtered();
 }
 
 // The visibility buffer holds `depth << 32 | (pair << 8 | triangle)`, and the pair is the scene's

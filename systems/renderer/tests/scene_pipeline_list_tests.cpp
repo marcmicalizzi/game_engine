@@ -187,7 +187,14 @@ TEST_CASE("renderer: the edge filter and a display look share the encode") {
   const std::string filter_alone = encode("true", "off", filtered);
   CHECK(filtered);
   CAPTURE(both);
-  CHECK(both.find("edges") != std::string::npos);
+  // The fragment stage's module is what draws, the last of a list name's two ("vertex+fragment").
+  // The vertex stage from the filter's module and the fragment's from the look's would name both
+  // and filter nothing, so the one module has to carry both names.
+  const std::string modules = both.substr(0, both.find(':'));
+  const std::string drawn = modules.substr(modules.rfind('+') + 1);  // the whole name without a '+'
+  CAPTURE(drawn);
+  CHECK(drawn.find("edges") != std::string::npos);
+  CHECK(drawn.find("look") != std::string::npos);
   CHECK(both != look_alone);
   CHECK(both != filter_alone);
 }

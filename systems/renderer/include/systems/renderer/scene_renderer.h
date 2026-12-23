@@ -1347,6 +1347,9 @@ class SceneRenderer {
   u64 sun_alternate_bytes() const noexcept;
   const gfx::BufferResource* sun_alternate_history() const noexcept;
   bool sun_alternate_carries() const noexcept;
+  // Whether the edge filter ran in the frame last begun (R478), not whether its setting is on: a
+  // debug view and a Panini one are not filtered. For a caller that reads the picture back itself.
+  bool edge_filtered() const noexcept;
   // Whether the water's reflection is a pass of its own in this renderer (R380): the switch as its
   // creation read it, where nothing refused it, and the pass's pipeline made.
   bool water_reflect_pass_built() const noexcept {

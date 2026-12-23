@@ -51,13 +51,16 @@ reached from the word through the scene's tables, as the resolve does.
 
 | Source | How it was read, and its terms |
 |---|---|
-| Jorge Jimenez, Jose I. Echevarria, Tiago Sousa, Diego Gutierrez, "SMAA: Enhanced Subpixel Morphological Antialiasing", *Computer Graphics Forum* 31(2), 2012, 355–364 | Whole, the authors' copy at their university. © 2012 the authors and the publishers; its ideas are described here in this page's words. The program published beside it was not opened |
-| Matthäus G. Chajdas, Morgan McGuire, David Luebke, "Subpixel Reconstruction Antialiasing for Deferred Shading", *I3D* 2011 | Whole, the copy at the authors' institution, which states no licence. It prints a listing; nothing was copied from it |
-| Zhong, Huo, Wang, "Morphological Anti-Aliasing Method for Boundary Slope Prediction", arXiv:2203.03870, 2022 | The abstract and a web rendering of the text; arXiv's non-exclusive distribution licence |
+| Jorge Jimenez, Jose I. Echevarria, Tiago Sousa, Diego Gutierrez, "SMAA: Enhanced Subpixel Morphological Antialiasing", *Computer Graphics Forum* 31(2), 2012, 355–364 | Whole: the paper's own text, from the copy the fetch tool saved of the authors' group page. © 2012 the authors and the publishers; its ideas are described here in this page's words. The program published beside it was not opened |
+| Matthäus G. Chajdas, Morgan McGuire, David Luebke, "Subpixel Reconstruction Antialiasing for Deferred Shading", *I3D* 2011 | Whole: the paper's own text, from the copy the fetch tool saved of the authors' institution's, which states no licence. It prints a listing; nothing was copied from it |
+| Zhong, Huo, Wang, "Morphological Anti-Aliasing Method for Boundary Slope Prediction", arXiv:2203.03870, 2022 | The abstract and a web rendering, as fetched, and the paper's own text, from the copy the fetch tool saved; arXiv's non-exclusive distribution licence |
 | Alexander Reshetov, "Morphological Antialiasing", *High Performance Graphics* 2009, 109–116 | **Not read**: the publisher's library refused the fetch. Its method is described from Jimenez et al. 2012, which builds on it |
-| Jimenez et al., "Practical Morphological Anti-Aliasing", *GPU Pro 2*, 2011; "Filtering Approaches for Real-Time Anti-Aliasing", SIGGRAPH 2011 course | **Not read**: the copies found held no text that could be read |
+| Jimenez et al., "Practical Morphological Anti-Aliasing", *GPU Pro 2*, 2011; "Filtering Approaches for Real-Time Anti-Aliasing", SIGGRAPH 2011 course | **Not read**: the copies found, one of them a copy the fetch tool saved of the same group page, held no text that could be read; nothing here is from them |
 | Iourcha, Yang, Pomianowski, "A Directionally Adaptive Edge Anti-Aliasing Filter", *High Performance Graphics* 2009 | **Not read** |
 | The luminance-contrast filter and the two geometric post-processes (a stored distance to a triangle's edge; an edge found again from its geometry) | **Not read at their sources**; described from Jimenez et al. 2012, sections 2 and 5 |
+
+The saved copies were read as documents and nothing in them was run. The sources' times and counts below
+are from the two papers read whole; they are quoted for the reader and pin nothing here or in the code.
 
 ## The three families
 
@@ -118,6 +121,14 @@ encode.** Three choices, each with what it gives up.
 flat sign, a painted line or a texture can be touched, **and text on a sign stays readable by
 construction**, not by a threshold. It gives up the edges that are only shading: a shadow's border
 and a highlight's rim stay stepped.
+
+**What "untouched" is measured against.** With the filter off the frame is the default frame, to the
+byte. With it on, a pixel with no edge beside it has the bytes of **the same frame drawn through the
+linear image with the filter off**, and *not* those of the default frame, which has no linear image:
+the resolve encodes that one itself, without the rounding to a half float in between. The two differ
+by one code at most, in 0.6 % of the channels under the stand-in sky and 1.6 % under a sky, as
+`frame_pass_tests.cpp` records for any frame pass. Being exact against the default frame would take a
+linear image of 32-bit floats while the filter is on, 16 bytes a pixel and not 8; it is not written.
 
 **The staircase, not the triangle's corners.** The word names a triangle whose corners could be read,
 and an edge's place would then be exact on a silhouette. But on foliage, which is measured first,
@@ -217,15 +228,26 @@ measured. It may be that the filter earns its cost on buildings alone, which is 
 
 ### Where it stands in the frame
 
-**In the encode, on the light the display shows, before the transfer.** The centre pixel and each neighbour
-the filter takes from are exposed, balanced and passed through the display's curve, then mixed; the UI is
-composited over the mix; the transfer, the dither and the one quantization follow. A neighbour that is
-the stand-in sky's flat clear is taken as the target shows it, neither exposed nor balanced.
+**In the encode, on the light the display shows, before the transfer.** The order is: the exposure, the
+white balance, the display's curve and its clip, **the edge filter**, the interface (an HDR target's),
+the transfer, the dither, the one quantization. The centre pixel and each neighbour the filter takes
+from go through the first three, each by itself, and are then mixed. The clip is part of it: with no
+sky the curve is the identity, and an SDR display still shows no more than its white. A neighbour that
+is the stand-in sky's flat clear is taken as the target shows it, neither exposed nor balanced.
 
 - *Why after the curve.* A blend stands for light that reaches the eye through one pixel, and that is light
-  after the curve. Mixed before it, a dark branch against a bright sky takes a share of a radiance the
-  display never shows, and the step stays. It is also the space the reference of the two figures is
-  averaged in.
+  after the curve. It is also what the reference of the two figures is: frames averaged in linear light
+  decoded from the display's codes. One edge, a lamp of 16 beside a night sky of 0.01, on an SDR display
+  whose curve rolls off from 0.6 (0.6 + 0.4 (1 − exp(−(x − 0.6) / 0.4)) above it) and whose transfer is a
+  1/2.2 power; the bare sky is code 31 and the bare lamp 255:
+
+  | The lamp's share | Mixed after the curve | Mixed before it |
+  |---|---|---|
+  | ½ | (1.0 + 0.01) / 2 = 0.505, code **187** | 8.0, toned 1.0, code **255** |
+  | ⅛ | 0.125 + 0.875 × 0.01 = 0.134, code **102** | 2.01, toned 0.988, code **254** |
+
+  Before the curve every share of the lamp is as good as white, so the staircase is only moved out by a
+  pixel and stays a staircase. After it the codes are a ramp.
 - *Why no pass of its own.* A pass before the encode would write a second image and the encode would
   read it, 8 bytes a pixel each way, and after the encode the picture is quantized.
 - *On an HDR target* it is the same place: linear light in units of paper white, up to the display's

@@ -6,6 +6,10 @@
 // commit. No device here and none needed: every function takes the visibility buffer as `words`, a
 // callable from a pixel of the view to its word, so a case draws its own picture of words.
 //
+// **Where the shares are used** (`edge_tap`, `edge_blend` in shaders/frame_encode.slang): the
+// exposure, the white balance, the display's curve and its clip, **the edge filter**, the interface
+// (an HDR target's), the transfer, the dither, the one quantization.
+//
 // A word is the visibility buffer's: reversed-Z depth bits in the high 32, `pair << 8 | triangle`
 // in the low 32, 0 where nothing was drawn. The depth is the near plane over the distance along the
 // view's axis, so over one plane it is linear across the picture, and that is all the geometry the

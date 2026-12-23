@@ -101,6 +101,11 @@ float3 encode_under_ui(float3 exposed, float4 ui, float knee, uint2 pixel, Displ
 }
 
 #ifdef ENCODE_EDGE_FILTER
+// **The order**: the exposure, the white balance, the display's curve and its clip, **the edge
+// filter**, the interface (an HDR target's), the transfer, the dither, the one quantization. After
+// the curve because the mean of what two pixels show is wanted: a lamp of 16 beside a sky of 0.01,
+// half of each, is code 187 mixed here and 255 mixed before the curve, where the step stays.
+//
 // One pixel of the picture as light the display shows, in units of its white, before the transfer:
 // exposed, balanced and through the display's curve, as `fs_encode` and `display_output` do it in
 // two places. **The one function a change of the curve has to reach for the filter**: a tap is
@@ -118,10 +123,14 @@ float3 edge_tap(int2 pixel, float knee, DisplayTarget target) {
   }
   light = max(light, 0.0);
   if (target.encoding == k_display_linear) return min(light, 65504.0);
-  const float ceiling =
-      target.encoding == k_display_sdr
-          ? 1.0
-          : max(target.peak_nits / max(target.paper_white_nits, 1e-6), 1.0);
+  if (target.encoding == k_display_sdr) {
+    // Clipped at the display's white, which `display_output` leaves to its quantizer: with no sky
+    // the curve is the identity, and light over white mixed whole would keep the step it smooths.
+    return min(float3(display_tone1(light.x, knee, 1.0), display_tone1(light.y, knee, 1.0),
+                      display_tone1(light.z, knee, 1.0)),
+               1.0);
+  }
+  const float ceiling = max(target.peak_nits / max(target.paper_white_nits, 1e-6), 1.0);
   return float3(display_tone1(light.x, knee, ceiling), display_tone1(light.y, knee, ceiling),
                 display_tone1(light.z, knee, ceiling));
 }
@@ -162,7 +171,8 @@ float4 fs_encode(EncodeOut in) : SV_Target {
   // against the stand-in sky is mixed from both sides, the sky's as it is shown (`edge_tap`).
   if (g_push.edges != 0) {
     const EdgeView view = ((EdgeView*)g_push.edges)[0];
-    const float4 w = view.visibility != 0 ? edge_weights(view, int2(noise_pixel)) : float4(0.0);
+    float4 w = float4(0.0);
+    if (view.visibility != 0) w = edge_weights(view, int2(noise_pixel));
     if (any(w > 0.0)) {
       float3 light = edge_blend(int2(pixel), w, g_push.knee, target);
       if (g_push.ui_texture != k_no_ui) {
