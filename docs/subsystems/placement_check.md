@@ -1,6 +1,6 @@
 # placement_check
 
-Layer: domain. Status (2026-12-23): the library is built and its cases pass with MSVC in a debug build, not yet with Clang or GCC nor in a release build (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the protocol method and the reader that makes boxes of a scene's placements are the next piece of work.
+Layer: domain. Status (2026-12-23): the library is built and its cases pass with MSVC in a debug build, not yet with Clang or GCC nor in a release build (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the reader that makes boxes of a scene's placements is the next piece of work, and the protocol method comes later ([below](#not-yet)).
 
 ## Purpose
 
@@ -81,8 +81,9 @@ Not measured. The bench is four rows, over flat ground. `placement_check.square_
 
 ## Not yet
 
-- A search for neighbours bounded by the boxes and the pairs that truly overlap (roadmap G319), before the next.
-- The protocol method, and the reader that makes a `PlacedBox` of a scene's placements.
+- The reader that makes a `PlacedBox` of a scene's placements (roadmap G19). It waits for nothing below.
+- A search for neighbours bounded by the boxes and the pairs that truly overlap (roadmap G319).
+- The protocol method that hands the check boxes an agent wrote: `validate`'s (roadmap A17), after G319, since such boxes can take any of the three shapes.
 - The rest of §7.4's placement line: landmarks hidden from view, and the style guide.
 - Meshes instead of boxes, for the arch and the crown.
 - The scene reader has a check of its own that a prop's base is within a metre of the ground (`systems/renderer/src/scene.cpp`, `k_off_ground_m`); it stays, as a line in the load's log.
