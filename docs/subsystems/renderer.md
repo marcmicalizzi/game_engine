@@ -8147,7 +8147,7 @@ section](#drawn-only-instances-by-the-rasterizer-in-a-traced-frame)).
 
 ### A mesh's own caster policy
 
-Roadmap T151 (2026-12-22: written, not yet built). **A scene's mesh says how it casts**, whatever
+Roadmap T151 (2026-12-23: built, not priced). **A scene's mesh says how it casts**, whatever
 made it: `engine.scene.Mesh.caster_policy`, with `untraced`, `cascades` and `rest_pose` each optional
 (the schema's comments say what each does). `mesh_casters` (`pair_account.h`) lays them over the
 species' row, or a rigid tree's defaults; the GPU scene's flags and the pair accounting read that one

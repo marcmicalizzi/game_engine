@@ -291,6 +291,7 @@ renderer raster_drawn_only_tests.cpp 4  # b103-msvc-debug
 renderer reference_lamps_tests.cpp 4  # b103-msvc-debug
 renderer authored_scene_tests.cpp 3  # b103-msvc-debug
 renderer ground_detail_tests.cpp 3  # b103-msvc-debug
+renderer mesh_caster_policy_tests.cpp 3  # estimate, T151 (2026-12-23), to measure: six small captures, by the hardware path and the traced one
 renderer mesh_room_tests.cpp 3  # b103-msvc-debug
 renderer scene_facts_tests.cpp 3  # b103-msvc-debug
 renderer scene_pipeline_list_tests.cpp 3  # b103-msvc-debug
