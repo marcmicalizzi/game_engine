@@ -243,6 +243,8 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
                                       sizeof(u64), spec, set.made.half_sun, error)) {
       return false;
     }
+    // One creation for both modules (R162), as `describe_scene_pipelines` has one description:
+    // whatever specializes the sun pass specializes the alternating one.
     if ((resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u &&
         !gfx::create_compute_pipeline(
             device, set.sun_alternate != nullptr ? set.sun_alternate->module : set.half->module,

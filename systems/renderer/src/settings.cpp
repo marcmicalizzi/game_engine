@@ -1437,7 +1437,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
     else if (out.accumulation == Accumulation::Mean)
       refused = "renderer.reconstruction.accumulation is mean, the reference: it has every ray";
     else if (out.accumulation != Accumulation::On)
-      refused = "renderer.reconstruction.accumulation is off";
+      refused = "the accumulation is off, or a named provider stands in its place";
     else if (out.accumulation_light_moments > 0.0f)
       refused = "renderer.reconstruction.light_moments is on, and reads a carried answer as change";
     out.sun_alternate = refused == nullptr;

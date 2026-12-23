@@ -9526,11 +9526,9 @@ frame n where x + y + n is even (`sun_alternate_turn`). The offsets are the same
 order (`paired_phase`), because a pixel that saw every other offset of the Halton order would only
 see one side of itself. **The picture settles on something else than the full form's**: over an even
 cycle a pixel's own rays only ever take half the offsets, eight of sixteen, so where a shadow's edge
-crosses it, it settles on those eight's coverage. By arithmetic of straight edges, not a picture,
-the two halves' plain means stand 0.063 rms of the lit-to-shadowed contrast from the whole cycle's,
-and the blend about 0.09 with its own ripple in it, against 0.03 with every pixel tracing
-([the figures](../experiments/temporal-sampling.md#the-suns-ray-on-alternating-pixels-as-written)).
-Off an edge every offset has the same answer and so does the picture.
+crosses it, it settles on those eight's coverage ([by how
+much](../experiments/temporal-sampling.md#the-suns-ray-on-alternating-pixels-as-written)). Off an
+edge every offset has the same answer and so does the picture.
 
 **What a pixel out of its turn may take** (`sun_carried`): the bit at the pixel nearest where its
 motion vector says its point was, or at that pixel's neighbour towards the point where the nearest

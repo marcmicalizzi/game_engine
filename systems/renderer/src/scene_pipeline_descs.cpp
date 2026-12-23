@@ -176,7 +176,9 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
       ScenePipelineDesc sun = half;
       sun.slot = Slot::sun_pass;
       sun.entry = "sun_pass_main";
-      if (resolved.sun_alternate) {  // R162: the same slot, push constant and constants
+      // R162: another module in the same slot, with the same push constant. The constants are set
+      // below for both: whatever specializes the sun pass specializes the alternating one.
+      if (resolved.sun_alternate) {
         sun.module = "sun_alternate";
         sun.entry = "sun_alternate_main";
       }

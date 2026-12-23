@@ -280,7 +280,8 @@ f64 edge_error(const Vector<EdgePixel>& edges, const Vector<f32>& light,
                const Vector<f32>& converged) {
   f64 sum = 0.0;
   for (const EdgePixel& edge : edges) {
-    const f64 d = static_cast<f64>(light[edge.p] - converged[edge.p]) / edge.contrast;
+    const f64 d = static_cast<f64>(light[edge.p] - converged[edge.p]) /
+                  static_cast<f64>(edge.contrast);
     sum += d * d;
   }
   return edges.empty() ? 0.0 : std::sqrt(sum / static_cast<f64>(edges.size()));
@@ -502,6 +503,7 @@ TEST_CASE("sun alternate: a held view asks half its rays and replays to the byte
 // 32 as built, and **0.262 and 0.276 with the offsets left in the sequence's own order**, whose
 // even frames all sample one side of the pixel. 0.15 lies between: 1.8 times the one, and the other
 // is 1.7 times it. It is not the bound the accumulation was accepted at, which is leaf-cards'.
+// A pass that never alternated would pass here; the held view's count of rays is what fails it.
 TEST_CASE("sun alternate: a shadow's edges settle near the converged picture's") {
   fixture::Gpu gpu;
   if (!gpu.ok) {
@@ -523,11 +525,17 @@ TEST_CASE("sun alternate: a shadow's edges settle near the converged picture's")
     REQUIRE_MESSAGE(built, rig.error);
     CapturedFrame shot;
     REQUIRE_MESSAGE(rig.shoot(frame_under_bars(), shot), rig.error);
-    // The premise of `edge_pixels`: one instance, the ground, fills the picture.
+    // The premises of `edge_pixels`: one instance, the ground, fills the picture, and none of it is
+    // clipped at white, which would shorten the contrast an error is a share of.
     u32 other = 0;
-    for (u32 p = 0; p < k_count; ++p)
+    u32 clipped = 0;
+    for (u32 p = 0; p < k_count; ++p) {
       other += shot.ids[p * k_id_words] != shot.ids[0] ? 1u : 0u;
+      for (u32 c = 0; c < 3; ++c)
+        clipped += shot.color[p * 4 + c] == 255 ? 1u : 0u;
+    }
     REQUIRE(other == 0);
+    REQUIRE(clipped == 0);
     converged = light_of(shot);
   }
   Vector<EdgePixel> edges;
