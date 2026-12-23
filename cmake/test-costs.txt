@@ -253,6 +253,7 @@ renderer rt_capacity_tests.cpp 46  # b103-msvc-debug
 renderer ground_detail_rings_tests.cpp 44  # b103-msvc-debug
 renderer dynamic_instances_tests.cpp 42  # b103-msvc-debug
 renderer streaming_tests.cpp 41  # b103-msvc-debug
+renderer sward_blades_law_tests.cpp 40  # estimate, G329 (2026-12-23, no device), to measure: 15 to 39 s in linux-clang-debug on a loaded machine
 renderer sky_scene_tests.cpp 35  # b103-msvc-debug
 renderer field_rest_tests.cpp 34  # b103-msvc-debug
 renderer resolve_class_tests.cpp 34  # b103-msvc-debug

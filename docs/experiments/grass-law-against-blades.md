@@ -22,11 +22,13 @@ graphics card**; the captured figures it is held against are G305's (RTX 5090, `
    not 73, with a tenth of them under 30. The law is 2 to 5 % dark at a high sun, 18 to 19 % bright at
    a low sun behind the eye, and gives nothing at all with a low sun ahead, where the blades give a
    tenth of their light.
-3. **The atlas is the other half, and always darkens.** Its covered texels are the blade's own albedo to
-   0.1 %; what a pixel at 25 m reads is 11 % darker by rays and 5 % by maps, because the filter takes in
-   the texels behind the blades, which hold a third of the albedo.
+3. **The atlas is another part, and always darkens; 0.8 to 1.1 L\* by rays is unaccounted for.** Its
+   covered texels are the blade's own albedo to 0.1 %; what a pixel at 25 m reads is 11 % darker by rays
+   and 5 % by maps (read on 555 pixels where the capture kept 237), because the filter takes in the
+   texels behind the blades, which hold a third of the albedo.
 4. **The two cancel with a low sun behind the eye.** The +0.013 L\* measured there by maps is not a law
-   that fits: it is a law too bright on an atlas too dark. A mend of either alone opens that step.
+   that fits: it is a law too bright on an atlas too dark, with 0.3 L\* besides that is unaccounted for.
+   A mend of either alone opens that step.
 
 ## The table
 
@@ -52,17 +54,19 @@ The blades themselves, weighted as in (b):
 | what the eye sees | 0.006 | 0.028 | 0.072 | 0.054 | 0.048 | 0.111 | 0.209 | 0.243 | 0.230 | 63.9 |
 | every blade, as (a) | 0.004 | 0.017 | 0.034 | 0.066 | 0.058 | 0.081 | 0.239 | 0.279 | 0.222 | 66.0 |
 
-What would reproduce (b), and what the published spread gives (`near_form_direct`):
+What would reproduce (b) at four times the rows (at the captures' own rows in brackets), and what the
+published spread gives (`near_form_direct`) over the same finer (b):
 
 | Sun | the one inclination | the χ | spread over blades at χ 0.5 | at 0.75 | at 1.0 |
 |---|---:|---:|---:|---:|---:|
-| 60°, behind | 63.4° | 0.74 | 0.988 | 1.033 | 1.073 |
-| 10°, behind | 59.7° | 1.06 | 1.146 | 1.083 | 1.026 |
-| 10°, ahead | 34.5° | 1.04 | 0.094 | 0.273 | 0.571 |
+| 60°, behind | 67.1° (63.4°) | 0.57 (0.74) | 0.988 | 1.033 | 1.073 |
+| 10°, behind | 58.7° (59.7°) | 1.12 (1.06) | 1.146 | 1.083 | 1.026 |
+| 10°, ahead (noisy) | 30.9° (34.5°) | 1.25 (1.04) | 0.094 | 0.273 | 0.571 |
 
-The first two columns are fits to (b) at 1080 rows, the last three are over (b) at four times them.
-**No one inclination serves**: the low sun ahead wants 35 degrees and the others 60 and 63.
-One χ near 1 serves the low suns and costs 7 % at the high one.
+**No one inclination serves, and no one χ**: the high sun wants nearly the law's own 0.5, the low sun
+behind the eye twice that, and with the sun ahead a χ of 1 still gives only 0.57 of the blades' light.
+The sun-ahead fits rest on the few bright pixels above and are good to no more than their two figures'
+distance.
 
 **The step taken apart**, whole pixels in L\* (sun, ambient and the display's curve), law on:
 
@@ -87,13 +91,11 @@ off the few blades flat enough to turn a face to a sun 10 degrees up on the far 
 degrees have none. It is not the six azimuths the law takes its lobe at: round the whole turn the
 lobe gives 2 % of the blades' light there. With a low sun behind the eye the steep leaves face the
 sun too squarely. The table of G305 had this last row as "nothing against nothing" because it held
-the law against χ 0.5; against the blades it is nothing against a tenth of the tone. That page also
-notes that a young, short wheat was measured at χ 1.14 to 2.07 where the tall one is 0.5; the blades
-drawn here stand nearer the short one.
+the law against χ 0.5; against the blades it is nothing against a tenth of the tone.
 
 **What the eye sees of a blade: ruled out as a cause of its size.** The eye sees flatter parts
 (63.9 against 66.0 degrees) and higher ones (53 mm above the ground against 45), and that moves the
-sun's share by 4 % behind the eye and 8 % ahead, (a) against (b) at four times the rows. Neither the
+sun's share by 4 % behind the eye and 8 % ahead (noisy), (a) against (b) at four times the rows. Neither the
 interpolated normals (within 1 % of the triangles' own planes behind the eye) nor a preferred azimuth
 (the same inclinations turned every way give 1.02 to 1.03 of (b)) adds to it. With the sun ahead both
 of those last two are inside the sampling's noise.
@@ -102,8 +104,8 @@ of those last two are inside the sampling's noise.
 meets a sward, near form or card, so by rays every blade is lit: the captures agree with (b) and not with
 (c). By the maps a sward is drawn into the first cascade alone and the strip reads the second, where only
 the ground casts; the filter's footprint reaches it from a blade a few centimetres up. That takes 15,
-8 and 3 % of the sun from the blades that face it, and gives the captured near forms to 0.03 L\*. The
-cards lose 17, 7 and 7 %, so between the forms it is worth little. That blades would shade each other of
+8 and 3 % of the sun from the blades that face it (the 3 % noisy, 15 pixels), and gives the
+captured near forms to 0.03 L\*. The cards lose 17, 7 and 7 %, so between the forms it is worth little. That blades would shade each other of
 7 to 15 % of their light if they cast is true, and missing from both forms alike.
 
 **The atlas' albedo: ruled in, its size by rays not settled.** Covered texels 0.0557, 0.1195, 0.0356
@@ -117,7 +119,7 @@ filter was not reached here.
 
 **The ambient: ruled in, small.** The law's is 0.94 of the blades' at every sun, from the same
 steepness: flatter blades look more at the sky. It is −0.0014 of luminance, two thirds of the law's
-shortfall at the high sun and two fifths with the sun ahead.
+shortfall at the high sun and a third to two fifths with the sun ahead (noisy).
 
 ## The two traps
 
@@ -133,7 +135,10 @@ shortfall at the high sun and two fifths with the sun ahead.
 - **Checks that are asserted.** The same summing fed the law's leaves gives the reference's own loop to
   1e-6 of itself and the closed form to 1e-6 of a leaf square to the sun; with the sun ahead the closed
   form is an f32 difference near nothing (4.7336e-07 against 4.7361e-07) and is held to no more. The cards'
-  picture has 935 pixels where the captures had 904, inside 5 %. (c) never passes (b).
+  picture has 935 pixels where the captures had 904, inside 5 %. (c) never passes (b). The flight's arithmetic, fed this
+  picture's own pixels as the resolve's views would hold them, gives back the ambient and the sun of the
+  sums above to 1e-6; the normals view is the vertices' own, and 421 of the 894 pixels need it turned to
+  the eye's side.
 - **The 904 is the cards', not the near form's.** The comment in `sward_steps_tests.cpp` counts "a
   patch's card". The near form's own count was printed nowhere; here it is 894.
 - **The near form of the captures is two levels.** `lod_px` 0.5 at 25 m is the DAG's hand-over from the
@@ -145,8 +150,10 @@ shortfall at the high sun and two fifths with the sun ahead.
   part of the match.
 - **Not reached**: the cards' count by maps, 237 captured against 555 here, so the alpha test on a
   graphics card keeps fewer pixels than this one and the cards' rows by maps are read on other pixels than
-  the captures'. No shift of the level explains it. The case's three other strips are left out; none stands
-  before this one.
+  the captures'. Read −2, −1, 0, 1 and 2 levels coarser the alpha test here keeps 214, 345, 555, 645 and
+  575: a level nearly two finer would give the captures' count, where the colour by rays wants three
+  quarters of one coarser. No one shift does both, and neither is shown to be the card's. The case's three
+  other strips are left out; none stands before this one.
 
 ## The flight that would settle the rest
 
@@ -158,10 +165,11 @@ lets through, and the albedo as sampled. It settles
 
 - the atlas: the cards' albedo by rays, 0.89 of the blade's if the filter is as here, 0.80 if the rest
   of the step is its;
-- the shadow: 1.000 by rays for both forms, 0.85, 0.93 and 0.97 by maps for the near form;
+- the shadow: 1.000 by rays for both forms, 0.85, 0.93 and 0.97 (15 pixels, noisy) by maps for the near
+  form;
 - the law: the sun's share of the cards over the near form's, each over its own albedo, against the first
   table; and the cards' pixels by maps, 237 or not.
 
 ```
-engine_renderer_tests --no-skip -tc="sward blades: the flight*"
+build/msvc-debug/systems/renderer/engine_renderer_tests.exe -tc="sward blades: the flight*" --no-skip
 ```
