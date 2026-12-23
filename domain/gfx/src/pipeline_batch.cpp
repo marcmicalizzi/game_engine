@@ -351,10 +351,9 @@ void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bo
   const PipelineKeyText key = pipeline_key_text(c.key);
   ENGINE_LOG_INFO(log_pipelines, "pipeline created", log::field("shader", c.shader),
                   log::field("entry", c.entry), log::field("kind", pipeline_kind_name(c.kind)),
-                  log::field("key", key.view()),
-                  log::field("spirv_bytes", c.spirv_bytes), log::field("ms", c.seconds * 1.0e3),
-                  log::field("batched", batched), log::field("ok", c.ok),
-                  log::field("from_cache", c.from_cache),
+                  log::field("key", key.view()), log::field("spirv_bytes", c.spirv_bytes),
+                  log::field("ms", c.seconds * 1.0e3), log::field("batched", batched),
+                  log::field("ok", c.ok), log::field("from_cache", c.from_cache),
                   log::field("after_first_frame", c.after_first_frame),
                   log::field("reloaded", c.reloaded), log::field("queued", c.queued));
   // A creation in play is a target missed (the design's target 4): said where a log reader looks.
