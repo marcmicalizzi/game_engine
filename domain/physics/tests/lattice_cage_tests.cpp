@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <iomanip>
 #include <limits>
 #include <string>
 
@@ -267,6 +268,7 @@ TEST_CASE("physics: a cage cut from a box on the grid is build_lattice_volume's 
     CHECK(cage.report.surface_cells == 0);
     CHECK(cage.report.missed_area_m2 == 0.0);
     CHECK(cage.report.worst_gap_m == 0.0);
+    CHECK(cage.report.cage_to_mesh_volume == 1.0);
 
     REQUIRE(cage.lattice.vertices.size() == fixture.vertices.size());
     u32 moved = 0;
@@ -350,53 +352,66 @@ TEST_CASE("physics: the cut's inside test is exact where a ray meets corners and
 }
 
 TEST_CASE("physics: a cut cage contains its sphere or capsule and its volume closes on it (C47)") {
-  // A cell is kept only if it meets the solid, so the cage lies within a cell's diagonal, sqrt(3)
-  // h, of it, and the solid dilated by that is its volume's bound (Steiner's formula, exact for a
-  // sphere and a capsule). The bound shrinks with the cell; the excess need not at
-  // every step (it depends on where the grid falls), and is held to be less at the finest than at
-  // the coarsest. Fails if a cell
-  // that misses the solid is kept, if one that holds a vertex is lost, or if the centre test is
-  // wrong: the cells with their centres inside are held to the same dilation inwards and outwards
-  // by half a diagonal.
+  // The ratio of the cage's volume to the mesh's is held to the measured figure itself, bit for
+  // bit: it is a quotient of whole numbers, two rounded products and one rounded division, the same
+  // on every compiler, so any cell gained or lost moves it. These are the figures the grounding
+  // page tables. Beside it stands what geometry allows, which is no measure of the cut: a cell is
+  // kept only if it meets the solid, so the cage lies within a cell's diagonal, sqrt(3) h, of it,
+  // and inside the solid dilated by that (Steiner's formula, exact for a sphere and a capsule).
+  // That shrinks with the cell; the ratio need not at every step. Fails if a cell that misses the
+  // solid is kept, if one that holds a vertex is lost, or if the centre test is wrong: the cells
+  // with their centres inside are held to the same dilation inwards and outwards by half a
+  // diagonal.
   constexpr f64 k_radius = 0.3;
   const auto volume = [](f64 r, f64 half) {
     return 4.0 / 3.0 * k_pi_d * r * r * r + k_pi_d * r * r * 2.0 * half;
   };
+  struct Measured {
+    u32 target;
+    u32 elements;
+    f64 ratio;
+  };
+  constexpr Measured k_sphere[] = {
+      {64, 64, 1.9199459510948029}, {256, 208, 1.7970694102247355}, {800, 613, 1.529956929778671}};
+  constexpr Measured k_capsule[] = {
+      {64, 45, 1.7725825318244646}, {256, 225, 1.7725825318244646}, {800, 654, 1.4070932797004398}};
   for (const f64 half : {0.0, 0.35}) {
     CAPTURE(half);
     const TestMesh mesh = make_capsule(32, 48, 0.3f, static_cast<f32>(half));
     f64 last_bound = std::numeric_limits<f64>::infinity();
-    f64 coarsest = 0.0;
     f32 last_cell = std::numeric_limits<f32>::infinity();
-    for (const u32 target : {64u, 256u, 800u}) {
+    for (const Measured& measured : half > 0.0 ? k_capsule : k_sphere) {
+      const u32 target = measured.target;
       CAPTURE(target);
       LatticeCage cage;
       REQUIRE(cut(mesh, aim(target, target > 256), cage) == LatticeCageStatus::Ok);
       const f64 h = wide(cage.cell_size);
       const f64 solid = volume(k_radius, half);
-      const f64 excess = cage_volume(cage) / solid - 1.0;
-      const f64 bound = volume(k_radius + std::sqrt(3.0) * h, half) / solid - 1.0;
+      const f64 ratio = cage.report.cage_to_mesh_volume;
+      const f64 bound = volume(k_radius + std::sqrt(3.0) * h, half) / cage.report.mesh_volume_m3;
       const f64 centred = cage.report.centre_cells * h * h * h;
       MESSAGE("half " << half << " target " << target << ": elements " << cage.report.elements
                       << ", resolution " << cage.report.resolution << ", cell " << h << " m, cells "
                       << cage.report.centre_cells << " + " << cage.report.surface_cells
-                      << ", centred/solid " << centred / solid << ", excess " << excess
-                      << " of a bound of " << bound << ", missed "
+                      << ", centred/solid " << centred / solid << ", cage/mesh "
+                      << std::setprecision(17) << ratio << std::setprecision(6)
+                      << " where geometry allows " << bound << ", missed "
                       << cage.report.missed_area_m2 / cage.report.mesh_area_m2 << ", worst gap "
                       << cage.report.worst_gap_m);
-      CHECK(cage.report.elements <= (target > 256 ? k_cage_elements_max : 256u));
+      CHECK(cage.report.elements == measured.elements);
+      CHECK(ratio == measured.ratio);
+      // The field is what it says: the cells' own volume over the mesh's, the cell's size a float.
+      CHECK(ratio == doctest::Approx(cage_volume(cage) / cage.report.mesh_volume_m3).epsilon(1e-6));
       CHECK(cage.report.verdict == CageSizeVerdict::Ok);
       CHECK(cage.report.elements == cage.lattice.vertices.size());
       CHECK(cage.cells.size() == cage.report.centre_cells + cage.report.surface_cells);
       CHECK(cage_volume(cage) >= cage.report.mesh_volume_m3);
-      CHECK(excess < bound);
+      CHECK(ratio < bound);
       CHECK(centred < volume(k_radius + std::sqrt(0.75) * h, half));
       CHECK(centred > volume(k_radius - std::sqrt(0.75) * h, half));
       CHECK(bound < last_bound);
       CHECK(cage.cell_size < last_cell);
       last_bound = bound;
-      if (target == 64) coarsest = excess;
-      if (target == 800) CHECK(excess < coarsest);
       last_cell = cage.cell_size;
       // The mesh is inscribed in the solid, so its volume is just under the closed form's.
       CHECK(cage.report.mesh_volume_m3 < solid);
@@ -442,7 +457,7 @@ TEST_CASE("physics: a cut's count is the nearest any resolution gives (C47)") {
     for (u32 target = 8; target <= 256; target += 4) {
       LatticeCage cage;
       REQUIRE(cut(mesh, aim(target), cage) == LatticeCageStatus::Ok);
-      CHECK(cage.report.elements <= 256);
+      CHECK(cage.report.verdict != CageSizeVerdict::Refused);
       answers.push_back(cage.report.elements);
       bool known = false;
       for (const Found& f : found)
@@ -471,6 +486,41 @@ TEST_CASE("physics: a cut's count is the nearest any resolution gives (C47)") {
   REQUIRE(cut(wheel, aim(160), cage) == LatticeCageStatus::Ok);
   CHECK(cage.report.resolution == 7);
   CHECK(cage.report.elements == 152);
+}
+
+TEST_CASE("physics: a cut's count is limited by cage_size_verdict's refusal alone (C47)") {
+  // ADR-0029: over one solve group is a warning on an ambient volume and past the most is refused
+  // on any. Fails if the default target is a cap, if a wide cage is refused or comes back without
+  // its warning, if the hero flag moves a cell, or if a refused count is built.
+  const TestMesh ring = make_torus(24, 12, 0.3f, 0.08f);
+  LatticeCage cage;
+  // 216 particles at 8 cells and 276 at 9: the nearer to the default target is the wide one.
+  REQUIRE(cut(ring, LatticeCageOptions{}, cage) == LatticeCageStatus::Ok);
+  CHECK(cage.report.resolution == 9);
+  CHECK(cage.report.elements == 276);
+  CHECK(cage.report.verdict == CageSizeVerdict::Wide);
+  const TestMesh sphere = make_sphere(32, 48, 0.3f);
+  for (const TestMesh& mesh : {ring, sphere}) {
+    for (const u32 target : {k_cage_elements_default, k_cage_elements_max}) {
+      CAPTURE(target);
+      LatticeCage ambient;
+      LatticeCage hero;
+      REQUIRE(cut(mesh, aim(target, false), ambient) == LatticeCageStatus::Ok);
+      REQUIRE(cut(mesh, aim(target, true), hero) == LatticeCageStatus::Ok);
+      CHECK(cage_hash(ambient) == cage_hash(hero));
+      CHECK(ambient.report.verdict == cage_size_verdict(ambient.report.elements, false));
+      CHECK(hero.report.verdict == CageSizeVerdict::Ok);
+    }
+  }
+  // A box twice as long as it is wide has 637 particles at 12 cells and 896 at 13, which is nearer
+  // to 800 and refused.
+  TestMesh box;
+  add_box(box, Vec3(0, 0, 0), Vec3(2, 1, 1));
+  for (const bool hero : {false, true}) {
+    REQUIRE(cut(box, aim(k_cage_elements_max, hero), cage) == LatticeCageStatus::Ok);
+    CHECK(cage.report.elements == 637);
+    CHECK(cut(box, aim(k_cage_elements_max + 1, hero), cage) == LatticeCageStatus::TargetRefused);
+  }
 }
 
 TEST_CASE("physics: a cell the surface only touches is not in the cage (C47)") {
@@ -510,7 +560,9 @@ TEST_CASE("physics: a flap with no thickness in a grid plane is counted, not hel
   mesh.quad(1, 8, 9, 3);
   mesh.quad(1, 3, 9, 8);
   LatticeCage cage;
-  REQUIRE(cut(mesh, aim(256), cage) == LatticeCageStatus::Ok);
+  // Ten cells put the bottom in a grid plane. Nine (264 particles, which a target of 256 takes)
+  // leave slack under it, and the flap is then inside a layer and held.
+  REQUIRE(cut(mesh, aim(216), cage) == LatticeCageStatus::Ok);
   CHECK(cage.report.resolution == 10);
   CHECK(cage.report.elements == 216);
   CHECK(cage.cells.size() == 125);
@@ -518,6 +570,10 @@ TEST_CASE("physics: a flap with no thickness in a grid plane is counted, not hel
   CHECK(vertices_outside(mesh, cage) == 2);
   // The distance to the cage's surface does not see it.
   CHECK(cage.report.worst_gap_m == 0.0);
+  REQUIRE(cut(mesh, aim(256), cage) == LatticeCageStatus::Ok);
+  CHECK(cage.report.resolution == 9);
+  CHECK(cage.report.elements == 264);
+  CHECK(vertices_outside(mesh, cage) == 0);
 
   // Turned up out of the plane, the same flap is held.
   mesh.positions[8].z = 0.25f;
@@ -645,6 +701,7 @@ TEST_CASE("physics: a mesh no cage can be cut from is refused by name (C47)") {
     CHECK(got == status);
     CHECK(cage.lattice.vertices.empty());
     CHECK(cage.cells.empty());
+    CHECK(cage.report.cage_to_mesh_volume == 0.0);
   };
   TestMesh box;
   add_box(box, Vec3(-1, -1, -1), Vec3(1, 1, 1));
@@ -725,6 +782,8 @@ TEST_CASE("physics: a mesh no cage can be cut from is refused by name (C47)") {
   CHECK(cage.report.cell_groups == 1);
   CHECK(cage.report.surface_cells + cage.report.centre_cells ==
         cage.dims[0] * cage.dims[1] * cage.dims[2]);
+  // The cage fills the union, 16 m3, and the signed sum has the overlap twice, 18.
+  CHECK(cage.report.cage_to_mesh_volume == 16.0 / 18.0);
 
   LatticeCageOptions options;
   options.target_elements = 0;

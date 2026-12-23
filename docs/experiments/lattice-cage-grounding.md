@@ -27,24 +27,24 @@ The uniform cage [physics](../subsystems/physics.md#a-lattice-cage-from-a-closed
 
 **The generalized winding number was not used**, although the tree has one ([tissue](../subsystems/tissue.md), private to that module, a sum of arctangents): it answers for meshes that are not closed, which are refused here, and it does so by a threshold on a float that the C library helps to compute.
 
-**The search is not a bisection.** The particle count does not always grow with the resolution. A thin wheel on an axle, 1 m long, has 93 particles at four cells and 88 at five, 183 at six and 152 at seven, because an even number of cells puts the wheel across a grid plane and in two layers. So every resolution that could be the nearest is cut, and two bounds that only rise say when to stop. The first, that R cells along the longest side are R + 1 planes of at least four particles, holds for a mesh in one piece, whose cells are then in every layer; for pieces with a gap between them, or a part of no thickness that no cell holds, a layer may be empty and the bound is not proved, so a finer resolution that comes nearer could be passed over. Pieces whose cells separate are refused.
+**The search is not a bisection.** The particle count does not always grow with the resolution. A thin wheel on an axle, 1 m long, has 93 particles at four cells and 88 at five, 183 at six and 152 at seven, because an even number of cells puts the wheel across a grid plane and in two layers. So every resolution that could be the nearest is cut. What is looked for is the count nearest the target, over or under, among those `cage_size_verdict` does not refuse, so the limit on a count is the most that verdict takes on the volume, or, once there is a best, the last count that would still be nearer; the generator has no number of its own. Two bounds that only rise say when no finer resolution can be within that limit, and neither depends on what the limit is. The first, that R cells along the longest side are R + 1 planes of at least four particles, holds for a mesh in one piece, whose cells are then in every layer; for pieces with a gap between them, or a part of no thickness that no cell holds, a layer may be empty and the bound is not proved, so a finer resolution that comes nearer could be passed over. Pieces whose cells separate are refused.
 
 ## What the first cages measured
 
-Counts, volumes and gaps, the same from Clang 18 (`linux-clang-debug`) and GCC 13 (`linux-gcc-release`), 2026-12-23. The sphere is 0.3 m in radius and the capsule the same with 0.7 m between its ends' centres. "Excess" is the kept cells' volume over the solid's closed form, less one; "missed" is the part of the mesh's area farther than `min_feature`, 2 cm, from the cage's own surface.
+Counts, volumes and gaps, the same from Clang 18 (`linux-clang-debug`) and GCC 13 (`linux-gcc-release`), 2026-12-23. The sphere is 0.3 m in radius and the capsule the same with 0.7 m between its ends' centres. "Cage / mesh" is the kept cells' volume over the mesh's own (`cage_to_mesh_volume` in the report); "missed" is the part of the mesh's area farther than `min_feature`, 2 cm, from the cage's own surface.
 
-| Shape | Target | Particles | Cells along | Cell | Cells: centre inside + surface only | Excess | Bound | Missed | Worst gap |
+| Shape | Target | Particles | Cells along | Cell | Cells: centre inside + surface only | Cage / mesh | Geometry allows | Missed | Worst gap |
 |---|---|---|---|---|---|---|---|---|---|
-| sphere | 64 | 64 | 3 | 20 cm | 19 + 8 | 0.91 | 9.0 | 79% | 12.1 cm |
-| sphere | 256 | 208 | 5 | 12 cm | 81 + 36 | 0.79 | 3.9 | 80% | 9.3 cm |
-| sphere | 800, hero | 613 | 8 | 7.5 cm | 280 + 128 | 0.52 | 1.9 | 78% | 6.2 cm |
-| capsule | 64 | 45 | 4 | 32.5 cm | 16 + 0 | 0.77 | 12.9 | 96% | 13.8 cm |
-| capsule | 256 | 225 | 8 | 16.3 cm | 80 + 48 | 0.77 | 4.0 | 96% | 14.0 cm |
-| capsule | 800, hero | 654 | 13 | 10 cm | 360 + 76 | 0.40 | 2.0 | 63% | 8.8 cm |
-| plate, 1 m × 1 m × 2 cm | 256 | 242 | 10 | 10 cm | 100 + 0 | – | – | 90% | 4.0 cm |
+| sphere | 64 | 64 | 3 | 20 cm | 19 + 8 | 1.92 | 10.1 | 79% | 12.1 cm |
+| sphere | 256 | 208 | 5 | 12 cm | 81 + 36 | 1.80 | 4.9 | 80% | 9.3 cm |
+| sphere | 800 | 613 | 8 | 7.5 cm | 280 + 128 | 1.53 | 3.0 | 78% | 6.2 cm |
+| capsule | 64 | 45 | 4 | 32.5 cm | 16 + 0 | 1.77 | 14.0 | 96% | 13.8 cm |
+| capsule | 256 | 225 | 8 | 16.3 cm | 80 + 48 | 1.77 | 5.1 | 96% | 14.0 cm |
+| capsule | 800 | 654 | 13 | 10 cm | 360 + 76 | 1.41 | 3.0 | 63% | 8.8 cm |
+| plate, 1 m × 1 m × 2 cm | 256 | 242 | 10 | 10 cm | 100 + 0 | 5.00 | – | 90% | 4.0 cm |
 
-The bound is the solid dilated by a cell's diagonal, √3 h: a kept cell meets the solid, so none of it is farther than that.
+The sphere's and the capsule's cage / mesh are held by the committed case to the measured figure to the last bit (it is a quotient of whole numbers, rounded the same way on both compilers), so the table is what the cut gives and not a limit it stays under. "Geometry allows" is only the most that keeping cells that meet the solid could give, the solid dilated by a cell's diagonal, √3 h, over the mesh. The hero flag moves no cell: at 800 a hero and an ambient volume get the same cage, the ambient one with `cage_size_verdict`'s warning.
 
-**What to take from it.** At the default budget a uniform cage that contains a round body is about four fifths larger than the body, because most of its outer cells are mostly empty. The particles there carry mass and are what touches the floor, so a body on such a cage rests on the cage's corners and not on its own surface, by the worst gap at most. The cells whose centres are inside, alone, come within a quarter of a sphere's volume at the default and 5% at 800, but do not contain it. The adaptive stage is judged by the last two columns.
+**What to take from it.** At the default target a uniform cage that contains a round body has 1.80 times the sphere's volume and 1.77 times the capsule's, and at 800 it has 1.53 and 1.41 times, because most of its outer cells are mostly empty. **Nothing may take the cage's volume as the body's: mass stays the mesh's.** Whatever sets the masses takes the density times the mesh's volume and shares it over the particles; the ratio is how many times too heavy a body weighed from its cells would be. This stage sets no body's mass (every particle's is 1). The outer particles are also what touches the floor, so a body on such a cage rests on the cage's corners and not on its own surface, by the worst gap at most. The cells whose centres are inside, alone, come within a quarter of a sphere's volume at the default and 5% at 800, but do not contain it. The adaptive stage is judged by the last two columns.
 
 **Not measured**: the picture of a mesh bound to such a cage, which needs the binding, and any cost on a quiet machine.

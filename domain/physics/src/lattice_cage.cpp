@@ -791,8 +791,10 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
       !usable(options.edge_compliance) || !usable(options.volume_preservation) ||
       !usable(options.stiffness_pa))
     return LatticeCageStatus::InvalidOptions;
-  const CageSizeVerdict wanted = cage_size_verdict(options.target_elements, options.hero);
-  if (wanted == CageSizeVerdict::Refused) return LatticeCageStatus::TargetRefused;
+  const auto refused = [&options](u32 elements) {
+    return cage_size_verdict(elements, options.hero) == CageSizeVerdict::Refused;
+  };
+  if (refused(options.target_elements)) return LatticeCageStatus::TargetRefused;
 
   Mesh mesh;
   if (const LatticeCageStatus status = read_mesh(positions, indices, mesh, report);
@@ -813,9 +815,9 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
   report.mesh_volume_m3 =
       std::abs(six) / 6.0 / (grid.steps_per_m * grid.steps_per_m * grid.steps_per_m);
 
-  // The most particles whose verdict is no worse than the target's own.
+  // The most particles the verdict does not refuse. A `Wide` count is not refused.
   u32 ceiling = options.target_elements;
-  while (cage_size_verdict(ceiling + 1, options.hero) == wanted)
+  while (!refused(ceiling + 1))
     ++ceiling;
 
   // The resolution whose count is nearest the target, the coarser of two as near. **Every
@@ -858,7 +860,7 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
     best_count = count;
     best_distance = distance(count);
   }
-  // One cell is eight particles and every ceiling is at least one solve group, so one was found.
+  // One cell is eight particles and every verdict takes a solve group, so one was found.
   ENGINE_ASSERT(best != 0, "lattice cage: no resolution fits the ceiling");
   const u32 count = cut(mesh, bounds, best, best_count, grid, nodes);
   ENGINE_ASSERT(count == best_count, "lattice cage: a second cut differs from the first");
@@ -878,6 +880,12 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
   Frame frame;
   if (!frame_of(grid, bounds, frame)) return LatticeCageStatus::NotFinite;
   measure_gap(mesh, grid, options.min_feature, report);
+  // Both volumes in cells: the mesh's six volumes were taken with one cell of 2^20 steps along the
+  // longest side, and there are `best` along it now. Every factor of the first is exact.
+  const f64 cells_in_one = static_cast<f64>(best) * static_cast<f64>(best) * static_cast<f64>(best);
+  const f64 steps = static_cast<f64>(k_side_steps);
+  report.cage_to_mesh_volume =
+      6.0 * static_cast<f64>(grid.kept) * (steps * steps * steps) / (cells_in_one * std::abs(six));
   write_lattice(grid, nodes, frame, options, out);
   return LatticeCageStatus::Ok;
 }

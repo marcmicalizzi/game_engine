@@ -23,6 +23,12 @@
 //     rounding, so the cage is the same bytes from every compiler.
 //   - **A mesh that is not closed is refused** with the count of its open edges, never guessed at.
 //
+// One they may not: **the cage's volume is not the body's**. A uniform cage that contains a sphere
+// has 1.80 times its volume at the default target and 1.53 times at 800
+// (`LatticeCageReport::cage_to_mesh_volume`), and mass stays the mesh's. This sets every inverse
+// mass to 1, as `build_lattice_volume` does, and no body's mass: whatever sets it shares the
+// density times `mesh_volume_m3` out over the particles.
+//
 // It is content-build code: it allocates, it is serial, and it holds no global state, so any
 // number of cages may be built at once on a job pool. It binds no render vertex and knows no
 // World; the adaptive refinement is roadmap C78 and the content build's step C79.
@@ -39,15 +45,17 @@ namespace engine::physics {
 
 struct LatticeCageOptions {
   // How many particles to aim at (plan 07 §7.10 `cage.target_elements`; an element is a particle,
-  // as `cage_size_verdict` counts them). The count never passes into a worse verdict than the
-  // target's own: a target of 256 on an ambient volume is a ceiling, one of 200 may come out at
-  // 210.
+  // as `cage_size_verdict` counts them). The cage has the count nearest to it, over or under, that
+  // `cage_size_verdict` does not refuse. The default is a target and not a cap: a count that is
+  // `Wide` for the volume is built, and `LatticeCageReport::verdict` says so.
   u32 target_elements = k_cage_elements_default;
   // Plan 07 §7.10 `cage.min_feature`, in metres. A uniform cage has one cell size and the budget
   // sets it, so this moves nothing here: it is what `LatticeCageReport::missed_area` is measured
   // against.
   f32 min_feature = 0.02f;
-  bool hero = false;  // the volume draws on the hero allowance (ADR-0029), which widens the ceiling
+  // The volume draws on the hero allowance (ADR-0029): `cage_size_verdict`'s other argument, which
+  // changes the verdict and no cell.
+  bool hero = false;
   f32 edge_compliance = 1.0e-4f;   // E19's working point
   f32 volume_preservation = 0.8f;  // turned into a compliance with the cell size found
   f32 stiffness_pa = k_default_stiffness_pa;
@@ -56,7 +64,7 @@ struct LatticeCageOptions {
 enum class LatticeCageStatus : u8 {
   Ok,
   InvalidOptions,       // a zero target, or an option that is negative or not finite
-  TargetRefused,        // the target itself is past `k_cage_elements_max`
+  TargetRefused,        // `cage_size_verdict` refuses the target itself, on any volume
   EmptyMesh,            // no triangle, or none left once the collapsed ones are dropped
   InvalidIndex,         // indices not in threes, or one past the positions
   NotFinite,            // a position, or a corner the cage would have, that no f32 holds
@@ -87,6 +95,8 @@ struct LatticeCageReport {
   // --- the cage
   u32 resolution = 0;  // cells along the mesh's longest side
   u32 elements = 0;    // particles
+  // `cage_size_verdict` of that count and `hero`. `Wide` is its warning, and the status is still
+  // `Ok`: a status other than `Ok` means there is no cage. Never `Refused` with a cage.
   CageSizeVerdict verdict = CageSizeVerdict::Ok;
   u32 centre_cells = 0;   // cells whose centre is inside the solid
   u32 surface_cells = 0;  // cells kept only because the surface passes through them
@@ -105,6 +115,13 @@ struct LatticeCageReport {
   // counts vertices and not area: such a sheet between two held edges is outside the cage and
   // counts none.
   u32 unheld_vertices = 0;
+  // The kept cells' volume over `mesh_volume_m3`; 0 unless the status is `Ok`. **The cage's volume
+  // is not the body's**: mass stays the mesh's, so what sets the particles' masses makes them sum
+  // to the density times `mesh_volume_m3`, and a mass taken from the cells is this many times too
+  // large. It is as sound as its divisor: where pieces overlap, or a surface crosses itself, the
+  // signed sum counts the overlap twice and this is too small, and may be under 1; where windings
+  // cancel in the sum it is too large, without limit.
+  f64 cage_to_mesh_volume = 0.0;
 };
 
 // A kept cell: where it is on the grid, and why it was kept. `volumes` holds six tetrahedra a cell

@@ -512,17 +512,17 @@ kept cell and can be bound, to within half a step of the grid the cut is decided
 side over 2^20, 1 µm on a metre) and the rounding of a cage corner to a float, **except on a part
 with no thickness that lies exactly in a grid plane** (a sheet and its back, or a fin thinner than a
 step that rounds to one): it is in no cell's inside and has no solid behind it. A vertex that only a
-collapsed triangle uses can be left out the same way. A cell that is only touched is not kept, which is why
-a box on the grid comes out as itself.
-`LatticeCageCell::centre_inside` says which cells the solid fills by their centre and which are
-there for containment alone.
+collapsed triangle uses can be left out the same way. A cell that is only touched is not kept, which
+is why a box on the grid comes out as itself. `LatticeCageCell::centre_inside` says which cells the
+solid fills by their centre and which are there for containment alone.
 
 `LatticeCageReport::unheld_vertices` counts the vertices in no kept cell. It is 0 but for such a
 part or such a vertex, and the status stays `Ok`, because the cage of the rest is sound: whatever
 binds a mesh reads the count and `cell_groups` first, since two bodies joined only by a part of no
-thickness can come out as two groups with a count of 0. A flap of no thickness in the plane of a unit
-cube's bottom has 2, its far corners, with `worst_gap_m` at 0, since surface outside the cage is at no
-depth in it. The count is of vertices: such a sheet stretched between two held edges is outside the cage and counts none.
+thickness can come out as two groups with a count of 0. On ten cells a flap of no thickness in the
+plane of a unit cube's bottom has 2, its far corners, with `worst_gap_m` at 0, since surface outside
+the cage is at no depth in it. The count is of vertices: such a sheet stretched between two held
+edges is outside the cage and counts none.
 
 **Inside is decided in integers.** Positions are rounded to that grid once; every sign after that is
 an exact `i64`'s, and where one is 0 a stated rule decides, the same for every triangle, so a ray
@@ -542,14 +542,18 @@ is counted in `unheld_vertices` where no kept cell holds it.
 
 **The cell comes from the budget.** `target_elements` counts particles, as `cage_size_verdict` does,
 and the result is the nearest count any whole number of cells along the longest side gives, the
-coarser of two as near, never in a worse verdict than the target's own: 256 on an ambient volume is
-a ceiling, because 257 is a second solve group. That is narrower than the plan's rule, which only
-warns above 256 and refuses above 800: a count a little past 256 would pass there with a warning,
-and here one comes only from a target past 256 or on a hero volume, whose ceiling is 800. The search
-cuts every resolution that could win and is not a bisection, because the count does not always grow
-with the resolution (a thin part across a grid plane is in two layers, and in one at the next). The
-shorter sides take the cells they need, with the mesh in the middle of them. The volume compliance
-is `volume_compliance_for` at the cell found, as
+coarser of two as near, among the counts `cage_size_verdict` does not refuse. The generator has no
+limit of its own: a target that verdict refuses is refused (`TargetRefused`), and no cage past it is
+built. The default target, `k_cage_elements_default`, is a target and not a cap. A count over one
+solve group on an ambient volume is built with the status `Ok` and the verdict's warning in the
+report (`verdict` is `Wide`), whether the target was over it or the nearest count to a smaller
+target is: at the default a ring of 24 by 12 sides, 0.3 m in radius and 0.08 m from there to its
+surface, comes out at 276 particles, nearer than the 216 of the next coarser grid. Whoever wants one
+solve group reads the verdict and asks for less. The hero flag changes the verdict and no cell. The
+search cuts every resolution that could win and is not a bisection, because the count does not
+always grow with the resolution (a thin part across a grid plane is in two layers, and in one at the
+next). The shorter sides take the cells they need, with the mesh in the middle of them. The volume
+compliance is `volume_compliance_for` at the cell found, as
 [ADR-0029](../adr/0029-deformable-volume-budgets.md) requires.
 
 **What the cage misses.** `min_feature` changes nothing in a uniform cage; the report answers it.
@@ -565,10 +569,22 @@ adaptive stage has to bring down.
 masses and compliances are `build_lattice_volume`'s for the same n and spacing, element for element;
 the outer faces are the same quads with the same corners, listed cell by cell where the fixture
 lists them side by side. In general everything is in grid order, so tetrahedron t is cell t / 6's,
-and `lattice.n` is 0, since `index()` has no meaning on a cage that is not a cube. Masses are all 1,
-as the fixture's are, and a density is the caller's to apply. It is a limit of this stage: an outer
-cell the solid barely enters weighs as much as a full one, so the body is heavier at its rim than
-the shape is.
+and `lattice.n` is 0, since `index()` has no meaning on a cage that is not a cube.
+
+**The cage's volume is not the body's.** A cage that contains a round body is much larger than it:
+1.80 times a sphere's volume and 1.77 times a capsule's at the default target, 1.53 and 1.41 times
+at 800 ([the shapes and the
+table](../experiments/lattice-cage-grounding.md#what-the-first-cages-measured)).
+`LatticeCageReport::cage_to_mesh_volume` carries the ratio, the kept cells' volume over
+`mesh_volume_m3`. Nothing may take the cage's volume as the body's: **mass stays the mesh's**, so
+whatever sets the masses takes the density times `mesh_volume_m3` as the sum and shares it over the
+particles, and a caller that weighs the cells divides by the ratio. The ratio is as sound as the
+mesh's volume, which is a signed sum: where closed pieces overlap, or a surface crosses itself, it
+is too small and may be under 1, and where windings cancel in the sum it is too large.
+
+This stage sets no body's mass. Every inverse mass is 1, as the fixture's are, so as built the body
+weighs its particle count, and an outer cell the solid barely enters weighs as much as a full one:
+sharing the mass out evenly leaves the body heavier at its rim than the shape is.
 
 **Determinism.** The cut is serial, keeps no state and never calls the C library beyond `sqrt`, so
 its bytes are a function of its input on every thread and compiler; a content build runs many at once.
@@ -997,19 +1013,20 @@ base is amplified all the way up — and a test that asserted otherwise would be
 Ten towers of ten is the shape a game builds anyway, and it puts ten islands in front of the
 solver instead of one.
 
-The cage generator adds fourteen, in `tests/lattice_cage_tests.cpp`, none of which needs a device: a
+The cage generator adds fifteen, in `tests/lattice_cage_tests.cpp`, none of which needs a device: a
 box on the grid is `build_lattice_volume`'s cage at seven sizes; an octahedron, whose corners and
 edges lie on the rays from the cell centres, matches its closed form cell by cell; a sphere and a
-capsule at three targets contain every vertex and stay inside the solid dilated by a cell's
-diagonal; no other resolution comes nearer a target, and a wheel on an axle has fewer particles at a
-finer one; a cell touched along an edge is left out; a flap of no thickness in a grid plane has its
-two far vertices counted as unheld; two boxes joined at an edge are one mesh and two groups of
-cells; a centre exactly on a sloping face is in the solid on its +y side, then +z; a ring keeps its
-hole (the cage's surface has Euler characteristic 0); a thin plate is one layer and says what it
-misses; each refusal by its name; meshes with harmless faults cut to the same bytes; the pinned
-hashes, alone and sixteen at once on four workers; and a sphere's cage at the default budget rests
-on a plane for five seconds, its lowest particle never under its own radius and its volume 0.998 of
-rest.
+capsule at three targets contain every vertex, stay inside the solid dilated by a cell's diagonal,
+and have the measured ratio of volumes to the last bit; the default target builds a wide cage with
+its warning, and only a refused count is out of reach; no other resolution comes nearer a target,
+and a wheel on an axle has fewer particles at a finer one; a cell touched along an edge is left out;
+a flap of no thickness in a grid plane has its two far vertices counted as unheld; two boxes joined
+at an edge are one mesh and two groups of cells; a centre exactly on a sloping face is in the solid
+on its +y side, then +z; a ring keeps its hole (the cage's surface has Euler characteristic 0); a
+thin plate is one layer and says what it misses; each refusal by its name; meshes with harmless
+faults cut to the same bytes; the pinned hashes, alone and sixteen at once on four workers; and a
+sphere's cage at the default budget rests on a plane for five seconds, its lowest particle never
+under its own radius and its volume 0.998 of rest.
 
 The size table pins `LatticeCageCell` at 8 bytes, `BodyId`/`ShapeId`/`SoftBodyId` at 8 bytes,
 `ContactEvent` at 80 (64, one
