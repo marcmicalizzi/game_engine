@@ -95,7 +95,9 @@ nothing. `tools.test_costs` holds each refusal over fixtures.
 ### On Linux
 
 **`cmake/ReadCTestFiles.cmake` sees every test CTest lists** (T403, 2026-12-23; Ubuntu 24.04, CMake
-3.28.3, Ninja 1.11.1). One tree a preset, configured and with no target built:
+3.28.3, Ninja 1.11.1, Clang 18.1.3 for the two Clang presets and GCC 13.3.0 for the other; taken
+natively on a machine with no driver, not in the project's container). One tree a preset, configured
+and with no target built:
 
 | Preset | registered by the configure | read by `build.test_timeouts` | listed by `ctest -N` |
 |---|---|---|---|
