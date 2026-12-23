@@ -2,9 +2,11 @@
 
 Roadmap R386, first stage (written 2026-12-22; built, run and fitted 2026-12-23). **A closed form of
 19 numbers meets the ruled bound**: at most 1.55 display codes over its integral for lamps and 1.57
-for the sky, on dielectrics of every reflectance judged, F0 0 to 0.04, and never under it by more
-than the integral's own error. Clang and GCC on Linux print the same digits; MSVC has not run it. It
-follows [brdf energy grounding](brdf-energy-grounding.md) (R238), which found where the surface model gains
+for the sky, on dielectrics of every reflectance judged, F0 0 to 0.04. It is under its integral in
+places, by at most 3.7·10⁻⁴ of albedo where the limit is the integral's stated error, 5·10⁻⁴; on the
+darkest reflections, F0 0, that is up to 0.96 of a display code, and no limit in codes is held on
+that side. Clang and GCC on Linux print the same digits; MSVC has not run it. It follows
+[brdf energy grounding](brdf-energy-grounding.md) (R238), which found where the surface model gains
 and loses light and which remedies are published. This page is the one number pair every remedy
 needs: how much of the light that reaches it the engine's **own** lobe returns.
 
@@ -70,8 +72,8 @@ s = (roughness/0.065)⁴: 0.58 at 0.05, 0.76 at 0.055, 0.92 at 0.06. The earlier
 out before it was evaluated and did not see it.
 
 The fit is made to the **whole** lobe, the larger of the two, so it stays one-sided for the drawn
-one. A case holds the hand figure (0.4069 integrated, 0.4069 by hand). Whether the floor should be lower is a question about the lighting
-model, which this stage does not touch: it is roadmap R437.
+one. A case holds the hand figure (0.4069 integrated, 0.4069 by hand). Whether the floor should be
+lower is a question about the lighting model, which this stage does not touch: it is roadmap R437.
 
 ## The form
 
@@ -149,9 +151,9 @@ counted as one, for E1 and B together:
 | The earlier page's 35-term form | about 75 | 35 | 0 |
 | The 32 × 32 table | about 8 | 0 | 1, dependent |
 
-So the form kept is the cheapest of the four and the only one that meets the bound; for the lamps the
-second and third are half a code nearer. The table is not needed: it would have cost a dependent read
-on every pixel. The average adds nothing: no shading reads it.
+So the form kept is the cheapest of the four and, as fitted here, the only one that meets the bound;
+for the lamps the second and third are half a code nearer. The table is not needed: it would have
+cost a dependent read on every pixel. The average adds nothing: no shading reads it.
 
 ### What each form reached
 
@@ -176,17 +178,24 @@ the fit above its integral, in display codes, which is what the bound holds.
 | Third | 3.5·10⁻⁴ | 2.1·10⁻⁴ | 0.054 | 1.28, F0 0, roughness 1, n·v 0.82 |
 | **Fourth** | 3.7·10⁻⁴ | 2.3·10⁻⁴ | 0.054 | 0.96, F0 0, roughness 0.28, n·v 0.94 |
 
-At F0 0 a share of 2·10⁻⁴ under can be most of a code, because the reflection there is itself only
-some 10⁻⁴. It is still within the integral's error, which is the limit on that side.
+**The fit is under its integral in places, and at F0 0 by up to 0.96 of a display code.** That is
+the fourth form at roughness 0.28, n·v 0.94, where the integral is 3.4·10⁻⁵ and the fit about
+2.3·10⁻⁵ less: two thirds of a very dark reflection, and about a twentieth of the limit. The limit
+on this side is 5·10⁻⁴ of albedo, the integral's stated error, at each of the four reflectances.
+**No limit in codes is held on the under side.** Nor is it new: as fitted at F0 0.04 alone the form
+was 0.84 of a code under at F0 0, those coefficients read by this judge. An independent reader's own integral gives 0.966 of a code at
+roughness 0.284, n·v 0.949, and 0.257, 0.204 and 0.152 at F0 0.01, 0.02 and 0.04, and 0.092 for the
+lamps (the reader's figures, not a committed case's). Whether the ruling's "never under its
+integral" wants a limit in codes on this side is asked of the ruling's owner and not answered here.
 
 **What the low reflectances changed.** At F0 0 the reflection is B alone, with no E1 to lean on, and
 it falls to nothing face on, where the display's curve is steepest. Fitted at F0 0.04 alone the fourth
 form had read 1.24 codes there and 2.08 at F0 0 (roughness 1, n·v 0.255); fitted against all four it
-reads 1.42 and 1.57. What moved is W only: E1 is fitted first and is the same to the digit, and so are
-the lamps. B may now come as near as 2.3·10⁻⁴ under where it had kept to 1.2·10⁻⁴. The third form had
-met the bound at 0.04 and does not meet it on the whole grid **as this fitter leaves it**: the fitter
-is a weighted least squares and not a search for the least worst error, so a miss of a quarter code
-is a reading of the fit found and not a proof about the form.
+reads 1.42 and 1.57. What moved is W only: E1 is fitted first and is the same to the digit, and so
+are the lamps. B is now under by up to 2.3·10⁻⁴ where it had been by 1.2·10⁻⁴. The third form had
+met the bound at 0.04 and does not meet it on the whole grid **as this fitter leaves it**: the
+fitter is a weighted least squares and not a search for the least worst error, so a miss of a
+quarter code is a reading of the fit found and not a proof about the form.
 
 ### What the second lacked
 
@@ -205,8 +214,9 @@ Its error for the sky, the most over of the four reflectances, at every fourth l
 | 1 | 2.16 | 2.54 | 1.88 | 1.04 | 0.61 | 0.78 | 1.48 | 2.52 | 4.05 |
 
 It is off in three places: smooth surfaces at grazing (3.75 at roughness 0.10, n·v 0.005, F0 0.01),
-middling ones at grazing, and rough ones face on, the worst of these at F0 0. The first was its worst
-when it was judged at F0 0.04 alone, 2.36 at roughness 0.075, n·v 0.0017, and it named the term. The lamps, which read E1 alone, are 1.03 off at worst, so what is missing is in W, B's fifth
+middling ones at grazing, and rough ones face on, the worst of these at F0 0. The first was its
+worst when it was judged at F0 0.04 alone, 2.36 at roughness 0.075, n·v 0.0017, and it named the
+term. The lamps, which read E1 alone, are 1.03 off at worst, so what is missing is in W, B's fifth
 root, and not in E1.
 
 In the corner where x and y are both small 1 − W is y times a function of t = x/y, as the loss is. The
@@ -235,11 +245,11 @@ a positive definite form in 1, a and r.
 
 **The margin.** 0.45 code for the lamps and 0.43 for the sky. At thrice the grid's density, 97 × 97,
 the same coefficients read 1.55 and 1.58 codes over and 3.7·10⁻⁴ (E1) and 2.3·10⁻⁴ (B) under, so the
-bound holds between the points too. The one-sided check is the nearer: 1.3·10⁻⁴ of its 5·10⁻⁴ is left,
-and that is about a thousand times the last digit of a 32-bit float at 1, in which the fit is read. An
-independent reader with an integral and an evaluator of its own read E1's coefficients, which have
-not changed since, at 1.54 codes over at worst on 193 × 193 and 60,000 random points; B's are new
-since that reading.
+bound holds between the points too. The one-sided check is the nearer: 1.3·10⁻⁴ of its 5·10⁻⁴ is
+left, and that is about a thousand times the last digit of a 32-bit float at 1, in which the fit is
+read. An independent reader, with an integral and an evaluator of its own, read these same
+coefficients on 193 × 193 and 60,000 random points: at worst 1.536 codes over for the lamps, and for
+the sky 1.585 over and 0.97 under, both at F0 0 (the reader's figures, not a committed case's).
 
 ### The average
 
@@ -258,11 +268,25 @@ be made again.
    40 times, dividing each time by the last denominator. For B it is W that is fitted, its error
    weighed by what it is worth in B and by the slope of the display's curve there, the mean of the
    slopes at the four reflectances the sky is judged at.
-3. From the sixth round, points where the last fit is under the integral weigh more and more, and so,
-   more slowly, do those near the bound over it, at the worst of the four. That makes the fit one-sided where it has to be and
-   evens its largest errors out. Lifting it everywhere by its largest error, as the earlier page did,
-   costs a white dielectric a few per cent at every angle. A point under by less than a quarter of the
-   integral's own error is left alone: pressing one the form cannot lift drives a denominator to zero.
+
+   **That weighting was chosen after several were compared**, together with other settings of step 3
+   and other counts of rounds, by a throwaway program outside the tree. The fourth form's worst
+   reading for the sky ran from about 1.57 to 2.4 across them, mostly 1.6 to 1.8. The mean of the
+   four slopes gave the least on the judging grid with step 3 and the 40 rounds left as they were,
+   though others came within a hundredth of a code of it. The third form read about 1.9 under some,
+   so its miss belongs to the settings kept here and not to the form.
+
+   An independent reader checked how much hangs on it (the reader's figures, not a committed
+   case's). Refitted with the slope taken at one F0 alone, 0, 0.01, 0.02 or 0.04, in place of the
+   mean of four, the fourth form reads 1.80, 1.63, 1.67 and 1.70 and the third 2.14, 2.63, 2.81 and
+   3.09. So the fourth meets the bound under all five, and its pass does not hang on the choice.
+
+3. From the sixth round, points where the last fit is under the integral weigh more and more, and
+   so, more slowly, do those near the bound over it, at the worst of the four. That makes the fit
+   one-sided where it has to be and evens its largest errors out. Lifting it everywhere by its
+   largest error, as the earlier page did, costs a white dielectric a few per cent at every angle. A
+   point under by less than a quarter of the integral's own error is left alone: pressing one the
+   form cannot lift drives a denominator to zero.
 4. Of all rounds, the best that is one-sided and has no pole on a 257 × 257 grid is kept, and printed
    for all four forms ready to paste, each with whether it meets the bound and a map of where it is
    off.
@@ -294,7 +318,9 @@ against them all. Above 0.04 E1's share grows, until at 1 it is all there is. Th
 
 A fixed 0.01 or 0.02 of albedo, proposed first, would be 4 to 7 codes on a rough white metal.
 
-Under the integral the fit may be by the integral's own error and no more.
+Under the integral the fit may be by the integral's own error, 5·10⁻⁴ of albedo, and no more. That
+side is held in albedo and not in codes, and what it comes to in codes is under "What each form
+reached".
 
 ## Nothing returns more than it receives
 
