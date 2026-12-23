@@ -68,6 +68,7 @@ One page per module, created in the same change that creates the module. Templat
 | audio (capability) | domain | [audio.md](audio.md) |
 | scene_gen | domain | [scene_gen.md](scene_gen.md) |
 | mesh_ground | domain | [mesh_ground.md](mesh_ground.md) |
+| placement_check | domain | [placement_check.md](placement_check.md) |
 | ruins (capability) | domain | [ruins.md](ruins.md) |
 | terrain (capability) | domain | [terrain.md](terrain.md) |
 | tileset (capability) | domain | [tileset.md](tileset.md) |

@@ -35,6 +35,7 @@ add_subdirectory(audio)
 # and the world ring look them up in (ADR-0046).
 add_subdirectory(scene_gen)
 add_subdirectory(mesh_ground)
+add_subdirectory(placement_check)  # after nav and scene_gen, which its tests link
 add_subdirectory(ruins)
 add_subdirectory(terrain)
 add_subdirectory(tileset)
