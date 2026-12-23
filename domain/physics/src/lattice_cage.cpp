@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <utility>
 
 namespace engine::physics {
@@ -397,7 +398,9 @@ void mark_centres(const Mesh& mesh, Grid& grid) {
         if (side_of_edge(b, c, centre.v[1], centre.v[2]) != out) continue;
         if (side_of_edge(c, a, centre.v[1], centre.v[2]) != out) continue;
         // The ray's line crosses the triangle; the crossing is ahead of the centres on its near
-        // side. On the plane itself the same vanishing step decides, with (e^3 in x) last.
+        // side. On the plane itself the same vanishing step decides, with (e^3 in x) last: so a
+        // centre exactly on a sloping face belongs to the solid on that face's +y side, then +z,
+        // and of two solids that share the face it is in one.
         i64 height = dot(n, centre - a);
         const u32 row = grid.at(0, static_cast<u32>(y), static_cast<u32>(z));
         for (u32 x = 0; x < grid.dims[0]; ++x, height += n.v[0] * side) {
@@ -607,25 +610,63 @@ u32 count_groups(const Grid& grid) {
   return groups;
 }
 
+// The mesh's corners that no kept cell holds, a cell's own faces counted as in it. A corner in a
+// grid plane is on more than one cell, and any of them will do.
+u32 count_unheld(const Grid& grid) noexcept {
+  u32 unheld = 0;
+  for (const Int3& q : grid.points) {
+    bool held = false;
+    for (u32 k = 0; k < 8 && !held; ++k) {
+      i64 c[3];
+      bool on = true;  // whether this side's cell touches the corner at all
+      for (u32 a = 0; a < 3; ++a) {
+        const bool back = ((k >> a) & 1) != 0;
+        on = on && (!back || q.v[a] % grid.cell_steps == 0);
+        c[a] = q.v[a] / grid.cell_steps - (back ? 1 : 0);
+      }
+      held = on && grid.has(c[0], c[1], c[2]);
+    }
+    if (!held) ++unheld;
+  }
+  return unheld;
+}
+
 // --- the structure
 // --------------------------------------------------------------------------------
+
+// The grid in metres, as the particles are written from it.
+struct Frame {
+  f32 spacing = 0.0f;
+  f32 origin[3] = {0.0f, 0.0f, 0.0f};
+};
+
+// False when a corner of the grid is past what an f32 holds. `bounds.longest` is not.
+bool frame_of(const Grid& grid, const Bounds& bounds, Frame& frame) noexcept {
+  const f64 metres_per_step = 1.0 / grid.steps_per_m;
+  frame.spacing = static_cast<f32>(bounds.longest / static_cast<f64>(grid.resolution));
+  for (u32 a = 0; a < 3; ++a) {
+    const f64 origin = static_cast<f64>(axis_of(bounds.low, a)) -
+                       static_cast<f64>(grid.slack[a]) * metres_per_step;
+    if (std::abs(origin) > static_cast<f64>(std::numeric_limits<f32>::max())) return false;
+    frame.origin[a] = static_cast<f32>(origin);
+    if (!std::isfinite(frame.origin[a] + static_cast<f32>(grid.dims[a]) * frame.spacing))
+      return false;
+  }
+  return true;
+}
 
 // Writes the kept cells as `build_lattice_volume` writes a cube: the same loops over the same grid
 // points, each edge emitted when a kept cell holds both its ends. For a whole cube every test here
 // passes and the particles, edges and tetrahedra come out in that function's own order.
-void write_lattice(const Grid& grid, const Vector<u32>& nodes, const Bounds& bounds,
+void write_lattice(const Grid& grid, const Vector<u32>& nodes, const Frame& frame,
                    const LatticeCageOptions& options, LatticeCage& out) {
   const u32 nx = grid.dims[0] + 1;
   const u32 ny = grid.dims[1] + 1;
   const u32 nz = grid.dims[2] + 1;
-  const f64 metres_per_step = 1.0 / grid.steps_per_m;
-  const f32 spacing = static_cast<f32>(bounds.longest / static_cast<f64>(grid.resolution));
-  f32 origin[3];
-  for (u32 a = 0; a < 3; ++a) {
+  const f32 spacing = frame.spacing;
+  const f32(&origin)[3] = frame.origin;
+  for (u32 a = 0; a < 3; ++a)
     out.dims[a] = grid.dims[a];
-    origin[a] = static_cast<f32>(static_cast<f64>(axis_of(bounds.low, a)) -
-                                 static_cast<f64>(grid.slack[a]) * metres_per_step);
-  }
   out.cell_size = spacing;
   out.origin = Vec3(origin[0], origin[1], origin[2]);
 
@@ -758,7 +799,10 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
       status != LatticeCageStatus::Ok)
     return status;
   const Bounds bounds = bounds_of(mesh);
-  if (!std::isfinite(bounds.longest) || !(bounds.longest > 0.0)) return LatticeCageStatus::NoVolume;
+  if (!(bounds.longest > 0.0)) return LatticeCageStatus::NoVolume;
+  // `frame_of` would refuse it too; here the cast to a cell size is never made.
+  if (bounds.longest > static_cast<f64>(std::numeric_limits<f32>::max()))
+    return LatticeCageStatus::NotFinite;
 
   Grid grid;
   Vector<u32> nodes;
@@ -781,7 +825,9 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
   // past what could still win, and the walk stops at whichever comes first of two bounds that only
   // rise: a piece reaches across every layer of its longest side, so R cells along it are R + 1
   // planes of at least four particles; and the cells of an earlier cut that no surface enters are
-  // solid through, a volume that takes at least as many cells again as they are smaller.
+  // solid through, a volume that takes at least as many cells again as they are smaller. The first
+  // is proved for one piece with no part of `unheld_vertices`' kind; elsewhere a layer may be
+  // empty, and a finer resolution that is nearer could be passed over.
   u32 best = 0;
   u32 best_count = 0;
   u32 best_distance = ~0u;
@@ -827,9 +873,12 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
       ++report.surface_cells;
   }
   report.cell_groups = count_groups(grid);
+  report.unheld_vertices = count_unheld(grid);
   if (report.mesh_pieces > 1 && report.cell_groups > 1) return LatticeCageStatus::SeparatePieces;
+  Frame frame;
+  if (!frame_of(grid, bounds, frame)) return LatticeCageStatus::NotFinite;
   measure_gap(mesh, grid, options.min_feature, report);
-  write_lattice(grid, nodes, bounds, options, out);
+  write_lattice(grid, nodes, frame, options, out);
   return LatticeCageStatus::Ok;
 }
 

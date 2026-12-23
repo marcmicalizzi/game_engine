@@ -11,9 +11,12 @@
 //
 // Three properties the rest of the engine may rest on:
 //
-//   - **The cage contains the mesh.** A kept cell is one whose open interior meets the solid or
+//   - **The cage contains the solid.** A kept cell is one whose open interior meets the solid or
 //     its surface, so every vertex of the mesh is in a kept cell, to within one step of the
-//     integer grid the cut is decided on (the longest side over 2^20).
+//     integer grid the cut is decided on (the longest side over 2^20), except on a part with no
+//     thickness that lies exactly in a grid plane: a sheet and its back, or a fin thinner than a
+//     step that rounds to one. No cell's inside meets that, and the vertices left out are counted
+//     (`LatticeCageReport::unheld_vertices`), with the status still `Ok`.
 //   - **Inside is decided in integers.** Positions are put on that grid once, and every sign after
 //     it is an exact integer's, with a stated rule where one is zero. No answer depends on a
 //     rounding, so the cage is the same bytes from every compiler.
@@ -55,10 +58,10 @@ enum class LatticeCageStatus : u8 {
   TargetRefused,        // the target itself is past `k_cage_elements_max`
   EmptyMesh,            // no triangle, or none left once the collapsed ones are dropped
   InvalidIndex,         // indices not in threes, or one past the positions
-  NotFinite,            // a position that is infinite or not a number
+  NotFinite,            // a position, or a corner the cage would have, that no f32 holds
   OpenMesh,             // `open_edges` edges have an odd number of triangles
   InconsistentWinding,  // `misoriented_edges` edges are run the same way by both their triangles
-  NoVolume,             // closed, and encloses nothing
+  NoVolume,             // closed, and its signed volume is 0 (`mesh_volume_m3`)
   SeparatePieces,       // `mesh_pieces` pieces whose cells fall into `cell_groups` groups
   Count,
 };
@@ -75,6 +78,9 @@ struct LatticeCageReport {
   u32 misoriented_edges = 0;
   u32 mesh_pieces = 0;      // connected through shared corners
   bool inside_out = false;  // wound inwards; the cage is the same
+  // The size of the signed sum over the triangles: pieces that overlap count twice where they do,
+  // and pieces wound opposite ways cancel. It is the solid's volume only where neither happens, and
+  // a mesh whose sum is exactly 0 is refused as `NoVolume` whatever it encloses.
   f64 mesh_volume_m3 = 0.0;
   f64 mesh_area_m2 = 0.0;
   // --- the cage
@@ -87,9 +93,16 @@ struct LatticeCageReport {
   // --- how near the cage's own surface comes to the mesh's
   // The mesh's area farther than `min_feature` from the outside of the cage, and the farthest any
   // of it is. This is what a uniform cell costs where the shape is thinner than it, and the figure
-  // the adaptive stage has to bring down: 0 for a box on the grid.
+  // the adaptive stage has to bring down: 0 for a box on the grid. All of the mesh's surface is
+  // counted, so where pieces overlap the parts buried inside the union are in both figures, and
+  // surface that is in no kept cell is at distance 0 and shows in neither.
   f64 missed_area_m2 = 0.0;
   f64 worst_gap_m = 0.0;
+  // Vertices in no kept cell, on the cut's grid, one a distinct position. 0 but for a part with no
+  // thickness that lies in a grid plane; a mesh with any cannot be bound to the cage whole. It
+  // counts vertices and not area: such a sheet between two held edges is outside the cage and
+  // counts none.
+  u32 unheld_vertices = 0;
 };
 
 // A kept cell: where it is on the grid, and why it was kept. `volumes` holds six tetrahedra a cell

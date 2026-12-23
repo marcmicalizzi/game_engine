@@ -178,6 +178,7 @@ u32 vertices_outside(const TestMesh& mesh, const LatticeCage& cage) {
   u32 outside = 0;
   for (const Vec3 p : mesh.positions)
     if (!holds(cage, p, cut_step(cage))) ++outside;
+  CHECK(cage.report.unheld_vertices == outside);  // the report's own count is the same
   return outside;
 }
 
@@ -497,6 +498,79 @@ TEST_CASE("physics: a cell the surface only touches is not in the cage (C47)") {
   CHECK(vertices_outside(mesh, cage) == 0);
 }
 
+TEST_CASE("physics: a flap with no thickness in a grid plane is counted, not held (C47)") {
+  // The one way a mesh gets out of its cage: a sheet and its back, in the plane of the box's
+  // bottom, are inside no cell and have no solid behind them. Fails if the vertices left out are
+  // not reported, or if one a kept cell touches is.
+  TestMesh mesh;
+  add_box(mesh, Vec3(0, 0, 0), Vec3(1, 1, 1));
+  // From the edge (1, 0, 0)-(1, 1, 0), corners 1 and 3, out to x = 2.
+  mesh.positions.push_back(Vec3(2, 0, 0));
+  mesh.positions.push_back(Vec3(2, 1, 0));
+  mesh.quad(1, 8, 9, 3);
+  mesh.quad(1, 3, 9, 8);
+  LatticeCage cage;
+  REQUIRE(cut(mesh, aim(256), cage) == LatticeCageStatus::Ok);
+  CHECK(cage.report.resolution == 10);
+  CHECK(cage.report.elements == 216);
+  CHECK(cage.cells.size() == 125);
+  CHECK(cage.report.unheld_vertices == 2);
+  CHECK(vertices_outside(mesh, cage) == 2);
+  // The distance to the cage's surface does not see it.
+  CHECK(cage.report.worst_gap_m == 0.0);
+
+  // Turned up out of the plane, the same flap is held.
+  mesh.positions[8].z = 0.25f;
+  mesh.positions[9].z = 0.25f;
+  REQUIRE(cut(mesh, aim(256), cage) == LatticeCageStatus::Ok);
+  CHECK(vertices_outside(mesh, cage) == 0);
+}
+
+TEST_CASE("physics: boxes joined at an edge are one mesh and two groups of cells (C47)") {
+  // One piece through its shared corners, so it is one cage and not refused, though no face joins
+  // the cells. Fails if the groups are not reported or the piece is split.
+  TestMesh mesh;
+  add_box(mesh, Vec3(0, 0, 0), Vec3(1, 1, 1));
+  add_box(mesh, Vec3(1, 1, 0), Vec3(2, 2, 1));
+  LatticeCage cage;
+  REQUIRE(cut(mesh, aim(256), cage) == LatticeCageStatus::Ok);
+  CHECK(cage.report.mesh_pieces == 1);
+  CHECK(cage.report.cell_groups == 2);
+  CHECK(vertices_outside(mesh, cage) == 0);
+}
+
+TEST_CASE("physics: a centre on a sloping face is in the solid on its +y side, then +z (C47)") {
+  // The two halves of a flat 2 m square on cells of 1 m, cut corner to corner, so that the face
+  // between them runs through the centres of the two cells on the diagonal. The stated step goes
+  // to +y first and +z second, both before +x, so those centres are the upper half's and not the
+  // lower's. Fails if either step is dropped: +x then decides, the other way.
+  for (const bool in_z : {false, true}) {
+    for (const bool upper : {false, true}) {
+      CAPTURE(in_z);
+      CAPTURE(upper);
+      // Corners in (x, height), the third the half's own.
+      const f32 corner[3][2] = {{0, 0}, {2, 2}, {upper ? 0.0f : 2.0f, upper ? 2.0f : 0.0f}};
+      TestMesh mesh;
+      for (const f32 depth : {0.0f, 0.5f})
+        for (const auto& c : corner)
+          mesh.positions.push_back(in_z ? Vec3(c[0], depth, c[1]) : Vec3(c[0], c[1], depth));
+      mesh.triangle(0, 2, 1);
+      mesh.triangle(3, 4, 5);
+      for (u32 k = 0; k < 3; ++k)
+        mesh.quad(k, (k + 1) % 3, 3 + (k + 1) % 3, 3 + k);
+      LatticeCage cage;
+      REQUIRE(cut(mesh, aim(16), cage) == LatticeCageStatus::Ok);
+      REQUIRE(cage.report.resolution == 2);
+      REQUIRE(cage.cells.size() == 3);
+      CHECK(cage.report.centre_cells == (upper ? 3u : 1u));
+      for (const LatticeCageCell& c : cage.cells) {
+        const bool diagonal = c.x == (in_z ? c.z : c.y);
+        CHECK((c.centre_inside != 0) == (upper || !diagonal));
+      }
+    }
+  }
+}
+
 TEST_CASE("physics: a cut cage keeps a ring's hole open (C47)") {
   // Fails if the crossings along a ray that passes the tube twice are miscounted, or if cells that
   // miss the solid are kept: the surface of the cage is then not a ring's.
@@ -606,6 +680,25 @@ TEST_CASE("physics: a mesh no cage can be cut from is refused by name (C47)") {
   refused(bad, LatticeCageStatus::NotFinite);
   bad.positions[3].y = std::numeric_limits<f32>::infinity();
   refused(bad, LatticeCageStatus::NotFinite);
+
+  // Finite, but not the cage: a box whose side is past an f32, and one whose layers stand past it
+  // once the mesh is in the middle of them (a cell of 1.5e38 m round a slab at -3.4e38). Fails if
+  // an infinite cell or particle comes back as `Ok`.
+  for (const u32 target : {8u, 256u}) {
+    TestMesh vast;
+    add_box(vast, Vec3(-3e38f, -3e38f, -3e38f), Vec3(3e38f, 3e38f, 3e38f));
+    CHECK(cut(vast, aim(target), cage) == LatticeCageStatus::NotFinite);
+    CHECK(cage.cells.empty());
+  }
+  TestMesh edge;
+  add_box(edge, Vec3(-3.4e38f, 0, 0), Vec3(-3.3e38f, 1.5e38f, 1.5e38f));
+  CHECK(cut(edge, aim(8), cage) == LatticeCageStatus::NotFinite);
+  CHECK(cage.cells.empty());
+  TestMesh large;
+  add_box(large, Vec3(-1e38f, -1e38f, -1e38f), Vec3(1e38f, 1e38f, 1e38f));
+  REQUIRE(cut(large, aim(8), cage) == LatticeCageStatus::Ok);
+  for (const Vec3 p : cage.lattice.vertices)
+    CHECK((std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)));
 
   // Closed round nothing: one triangle and its back, and a mesh that is a single point.
   TestMesh flat;
