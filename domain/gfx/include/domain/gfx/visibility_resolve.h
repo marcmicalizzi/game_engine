@@ -174,6 +174,13 @@ inline constexpr u32 k_water_reflect_workgroup = 8u;
 // What a plane's first float holds where the pixel's ray was not asked or met nothing: the resolve
 // keeps its own sky there. Mirrored by water_reflect.slang.
 inline constexpr f32 k_water_reflect_none = -1.0f;
+// **A live body's lobe by a flume's runs** (roadmap W365; water.md, "The lobe by a flume's runs";
+// `renderer.water.live_flume_slope`, off). The specialization constant water.slang's
+// `k_water_live_flume` is: 1 where the switch is on, and then the rms slope a flow gives its lobe
+// is `water_live_flume_rms`'s and not R273's judgement. Unset, it is false, so a pipeline made
+// without it is the one made before W365; set only with the switch on, on the water modules'
+// pipelines of a scene with a live body.
+inline constexpr u32 k_spec_water_live_flume = 365u;
 
 // The maps' share of a hybrid pixel's visibility at `distance` from the eye: 0 nearer than
 // `ray_distance` (the ray's answer alone), 1 past `ray_distance + band` (the maps' alone), linear

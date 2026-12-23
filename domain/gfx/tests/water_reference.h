@@ -628,7 +628,7 @@ inline double live_film_to(double depth, double knee) {
                               : live_film(depth);
 }
 // `water_live_slope_rms` and `water_live_dropped` (R273, 2026-12-16): the flow's slope variance
-// from Manning's speed and its Froude number, the policy a judgement call until W365 grounds it.
+// from Manning's speed and its Froude number, the policy a judgement call (W365's is below).
 inline double live_slope_rms(double froude) {
   constexpr double calm = 0.015;
   constexpr double broken = 0.25;
@@ -636,12 +636,35 @@ inline double live_slope_rms(double froude) {
   if (froude <= 1.0) return calm * froude;
   return calm + (broken - calm) * brdf_ref::clamp01(froude - 1.0);
 }
+// `water_live_flume_rms` (W365, 2026-12-22; `renderer.water.live_flume_slope`): the rms slope by
+// the depth's mean speed and the depth, from a flume's runs where they reach. Which of its numbers
+// are the source's and which the engine's own is said beside water.slang's constants.
+inline constexpr double k_live_surface_factor = 7.0 / 6.0;
+inline double live_flume_rms(double speed, double depth) {
+  if (!(speed > 0.0) || !(depth > 0.0)) return 0.0;
+  const double froude = speed / std::sqrt(9.81 * depth);
+  const double surface = k_live_surface_factor * speed;
+  const double slow = std::min(surface, 0.23) / 0.19;
+  const double carried = 0.007 * slow * slow;
+  const double stands =
+      brdf_ref::clamp01((surface - 0.23) / (0.30 - 0.23)) *
+      brdf_ref::clamp01((k_live_surface_factor * froude - 0.30) / (0.41 - 0.30));
+  const double tranquil = carried + (0.048 - carried) * stands;
+  const double flume = tranquil + (0.25 - tranquil) * brdf_ref::clamp01(froude - 1.0);
+  const double judged = live_slope_rms(froude);
+  return judged + (flume - judged) * brdf_ref::clamp01((depth - 0.02) / (0.04 - 0.02));
+}
+// `flume` is the shader's `k_water_live_flume`.
 inline double live_dropped(const gfx::WaterLiveGrid& g, double depth, double slope_x,
-                           double slope_z) {
+                           double slope_z, bool flume = false) {
   const double n = static_cast<double>(g.manning_n);
   if (!(n > 0.0) || !(depth > 0.0)) return 0.0;
   const double speed =
       std::sqrt(std::sqrt(slope_x * slope_x + slope_z * slope_z)) * std::cbrt(depth * depth) / n;
+  if (flume) {
+    const double rms = live_flume_rms(speed, depth);
+    return rms * rms;
+  }
   const double sigma = live_slope_rms(speed / std::sqrt(9.81 * depth));
   return sigma * sigma;
 }

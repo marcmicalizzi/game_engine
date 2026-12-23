@@ -48,6 +48,8 @@ engine_module(NAME renderer LAYER systems
           # W370: what an eye under a body's surface sees, its switch and its constant.
           src/water_eye.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
+          # W365: a live body's lobe by a flume's runs, its switch and its constant.
+          src/water_live_slope.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
           # R391: the white balance, a frame pass under renderer.display.white.
