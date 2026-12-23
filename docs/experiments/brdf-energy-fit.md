@@ -1,7 +1,9 @@
 # What the engine's specular lobe returns, and a fit of it
 
-Roadmap R386, first stage (2026-12-22). **Written as text: nothing here has been built or run, and
-the fit's coefficients are owed** (`R386_FIT_OWED`). It follows
+Roadmap R386, first stage (written 2026-12-22; built, run and fitted 2026-12-23). **A closed form of
+19 numbers meets the ruled bound**: at most 1.55 display codes over its integral for lamps and 1.24
+for the sky, and never under it by more than the integral's own error. Clang and GCC on Linux print
+the same digits; MSVC has not run it. It follows
 [brdf energy grounding](brdf-energy-grounding.md) (R238), which found where the surface model gains
 and loses light and which remedies are published. This page is the one number pair every remedy
 needs: how much of the light that reaches it the engine's **own** lobe returns.
@@ -31,8 +33,9 @@ turns that density into the cosine's, 2z dz in the stretched height z. Against i
 z = w² puts samples where a smooth lobe seen at grazing changes. The table's grid is 128 heights by
 64 turns over half a circle.
 
-**Its stated error is 5·10⁻⁴** (`k_integral_error`), chosen by argument and not yet run. Cases require
-it three ways:
+**Its stated error is 5·10⁻⁴** (`k_integral_error`), chosen by argument. Cases require it three ways,
+and it holds: the closed form is met to 3.2·10⁻⁴ and doubling the grid moves no cell by more than
+2.2·10⁻⁴.
 
 1. **Closed forms at roughness 1.** There D is the constant 1/π and V is 0.5/(n·l + n·v), so
    E1(x) = ∫₀¹ l/(l + x) dl = **1 − x ln((1 + x)/x)**, and Eavg = **4/3 (1 − ln 2)** = 0.4091. Face on
@@ -52,7 +55,7 @@ integrate when they run, so no byte of this depends on a toolchain.
   earlier table has 0.949 and 0.851. Its grid is uniform in the density's own variable, where the
   1/(n·h) growth converges slowly. The other six columns of that row agree to the third decimal.
 - **The average at roughness 0.1.** The earlier page says 0.998. The trapezoid over its own row of
-  E1 gives 0.9994. The case prints the new one.
+  E1 gives 0.9994.
 
 Neither moves a conclusion of that page.
 
@@ -67,7 +70,7 @@ s = (roughness/0.065)⁴: 0.58 at 0.05, 0.76 at 0.055, 0.92 at 0.06. The earlier
 out before it was evaluated and did not see it.
 
 The fit is made to the **whole** lobe, the larger of the two, so it stays one-sided for the drawn
-one. A case holds the hand figure. Whether the floor should be lower is a question about the lighting
+one. A case holds the hand figure (0.4069 integrated, 0.4069 by hand). Whether the floor should be lower is a question about the lighting
 model, which this stage does not touch: it is roadmap R437.
 
 ## The form
@@ -75,15 +78,19 @@ model, which this stage does not touch: it is roadmap R437.
 With y = α = r², r the roughness and a = √x:
 
 - 1 − E1 = x y² P / (x³ + y² Q)
-- B = E1 W⁵, W = ((1 − x) V + y² N) / (V + y² D), V = y + v x
+- B = E1 W⁵, W = ((1 − x) V + y² N) / (V + y² D), V = y + v x + u a r
 - 1 − Eavg = y² (c0 + c1 r + c2 y) / (1 + g0 r + g1 y)
 
-| | First form | Added by the second |
-|---|---|---|
-| P | 1, x, y, a y, y², a y² | x y, x y² |
-| Q | y, y², a r, a r y, x y | x, x a r |
-| N and D, each | 1, x, y, x y | r |
-| Numbers a pixel | 20, with v | 26 |
+Four choices of terms were fitted. **The fourth is the one kept** (`k_fit`):
+
+| | First | Second | Third | Fourth, kept |
+|---|---|---|---|---|
+| P | 1, x, y, a y, y², a y² | those and x y, x y² | as the second | 1, y, a y, y², a y², x y |
+| Q | y, y², a r, a r y, x y | those and x, x a r | as the second | y, a r y, x |
+| N | 1, x, y, x y | those and r | 1, x, y, a, a y | 1, y, r, a r |
+| D | 1, x, y, x y | those and r | 1, x, y, a, a y | 1, x, y, a r |
+| u a r in V | no | no | yes | yes |
+| Numbers a pixel | 20 | 26 | 27 | 19 |
 
 **Why this shape.** What the integral does at its edges is built in, so no coefficient has to find it:
 
@@ -136,24 +143,77 @@ counted as one, for E1 and B together:
 | The fit drawn today (`brdf_env_fit`) | about 12, an exponential in them | 11 | 0 |
 | The first form | about 40, two divides and a square root in them | 20 | 0 |
 | The second form | about 46, the same | 26 | 0 |
+| The third form | about 47, the same | 27 | 0 |
+| **The fourth form, kept** | about 37, the same | 19 | 0 |
 | A ratio of two full quadratics | about 45 | 34 | 0 |
 | The earlier page's 35-term form | about 75 | 35 | 0 |
 | The 32 × 32 table | about 8 | 0 | 1, dependent |
 
-So the second form is the dearer of the two and is taken only for its accuracy. The average adds
-nothing: no shading reads it.
+So the form kept is the cheapest of the four, and the nearest for the sky; for the lamps the third is
+half a code nearer, at eight more numbers. The table is not needed: it would have cost a dependent
+read on every pixel. The average adds nothing: no shading reads it.
 
-**Whether either form meets the bound below is not known.** A trial by hand, the integral on a coarse
-grid and the fit at 108 points of it, left the first form about 3.4 codes over on E1 and 3.6 on B, and
-the second about 0.9 and 1.7. That says to expect the second. It is not a result: the case's own
-reading is. If the second misses too, the fallback is the 32 × 32 table, which costs a dependent
-read, and the row holds for a decision first.
+### What each form reached
+
+Taken 2026-12-23 from the skipped case below, on the 33 × 33 grid the fit is judged on. Clang 18 in
+`linux-clang-debug` and GCC 13 in `linux-gcc-release` print these to the same nine digits. "Over" is
+the fit above its integral, which is what the bound holds; "under" is the other side, where the
+integral's own error, 5·10⁻⁴ of albedo, is the limit.
+
+| Form | Lamps, most over | Sky, most over | Lamps, most under | Sky, most under | Under, albedo (E1, B) | |
+|---|---|---|---|---|---|---|
+| First | 6.91 at roughness 0.88, n·v 1 | 6.50 at 0.075, 0.0106 | 0.054 at 1, 0.88 | 0.148 at 1, 0.0001 | 3.6·10⁻⁴, 3.5·10⁻⁴ | misses |
+| Second | 1.03 at 0.46, 0.477 | **2.36** at 0.075, 0.0017 | 0.054 at 1, 1 | 0.115 at 0.25, 0.71 | 3.5·10⁻⁴, 1.8·10⁻⁴ | misses |
+| Third | 1.03 at 0.46, 0.477 | 1.82 at 0.075, 0.0001 | 0.054 at 1, 1 | 0.073 at 0.16, 0.57 | 3.5·10⁻⁴, 2.9·10⁻⁴ | meets |
+| **Fourth** | **1.55** at 0.58, 1 | **1.24** at 0.075, 0.0001 | 0.054 at 0.73, 0.66 | 0.049 at 0.13, 0.48 | 3.7·10⁻⁴, 1.2·10⁻⁴ | **meets** |
+
+### What the second lacked
+
+Its error for the sky, in codes over, at every fourth line of the grid:
+
+| roughness \ n·v | 0.0001 | 0.018 | 0.066 | 0.145 | 0.255 | 0.395 | 0.566 | 0.768 | 1 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.045 | 1.41 | 0.04 | 0.01 | 0.01 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 |
+| 0.164 | 0.14 | 1.41 | 0.05 | 0.12 | 0.25 | 0.12 | −0.06 | −0.04 | 0.00 |
+| 0.284 | 0.84 | 1.60 | 1.14 | 0.80 | 1.27 | 1.03 | 0.22 | −0.11 | 0.00 |
+| 0.403 | 2.23 | 2.15 | 1.96 | 1.40 | 1.56 | 1.78 | 0.98 | 0.06 | −0.01 |
+| 0.523 | 1.89 | 1.60 | 1.20 | 0.77 | 0.63 | 0.96 | 1.03 | 0.44 | 0.02 |
+| 0.642 | 0.80 | 0.65 | 0.34 | 0.06 | −0.02 | 0.20 | 0.55 | 0.54 | 0.18 |
+| 0.761 | 0.08 | 0.27 | 0.27 | 0.26 | 0.23 | 0.31 | 0.45 | 0.49 | 0.35 |
+| 0.881 | −0.05 | 0.51 | 0.85 | 1.01 | 0.93 | 0.85 | 0.73 | 0.57 | 0.38 |
+| 1 | 0.15 | 1.04 | 1.62 | 1.77 | 1.55 | 1.21 | 0.94 | 0.69 | 0.30 |
+
+The 2.36 is on a smooth surface at grazing, roughness 0.075 and n·v 0.0017, in the corner where x and
+y are both small, and a second hump of 2.2 stands at grazing round roughness 0.4. The lamps, which read
+E1 alone, are 1.03 off at worst, so what is missing is in W, B's fifth root, and not in E1.
+
+In the corner 1 − W is y times a function of t = x/y, as the loss is. The second form leaves that
+function as t + k/(1 + v t): one number v to bend it, and no √t, though E1's own ratio has one (the
+a r in Q). The term it lacks is therefore the one that is √t in the corner: **a r = y √t, added to V**.
+The third form is the second with that, and with a and a y in place of x y and r in N and D, so
+that √x can serve along the grazing edge as well. It meets the bound at 1.82.
+
+**The fourth** asks which of the terms are needed once V has its a r. Subsets of the terms were
+fitted, E1's and W's apart, by a throwaway program outside the tree that called this header's
+integral; its figures are not quoted, and the choice rests on the committed case alone. Six of E1's
+fifteen numbers buy half a code between them, and N and D do better with different terms than with
+the same ones. Its N and D are not a part of the third's (they take r and a r where the third takes a
+and a y), so being nearer for the sky with fewer numbers is no contradiction.
+
+**Its denominators cannot reach zero**, which the forms before it could only be checked for. E1's has
+every coefficient of Q positive. W's V has u² = 0.19 under 4 v = 4.7, and D's one negative term is
+64.0 a r = 64.0 √(x y), under 2 √(19.8 · 78.3) √(x y) = 78.7 √(x y), which its x and y terms give.
+
+**The margin.** 0.45 code for the lamps and 0.76 for the sky. At thrice the grid's density, 97 × 97,
+the same coefficients read 1.55 and 1.30 codes over and 3.7·10⁻⁴ and 1.5·10⁻⁴ under, so the bound
+holds between the points too. The one-sided check is the nearer: 1.3·10⁻⁴ of its 5·10⁻⁴ is left, and
+that is about a thousand times the last digit of a 32-bit float at 1, in which the fit is read.
 
 ### The average
 
 The multiplier R386 draws (below) needs E1 at the view and nothing else, so the average is not on any
 pixel's path. It is here because the reciprocal alternative, a second lobe after Kulla and Conty,
-divides by 1 − Eavg, and a comparison of the two forms needs it.
+divides by 1 − Eavg, and a comparison of the two forms needs it. Its fit is at most 0.03 of a code off.
 
 ## How the fit is made
 
@@ -171,16 +231,17 @@ be made again.
    costs a white dielectric a few per cent at every angle. A point under by less than a quarter of the
    integral's own error is left alone: pressing one the form cannot lift drives a denominator to zero.
 4. Of all rounds, the best that is one-sided and has no pole on a 257 × 257 grid is kept, and printed
-   for both forms ready to paste, each with whether it meets the bound.
+   for all four forms ready to paste, each with whether it meets the bound and a map of where it is
+   off.
 
-It is judged on another grid, 33 × 33, which has only the corners in common with the first.
+It is judged on another grid, 33 × 33, which has only the corners in common with the first. The
+pasted set is then read again by the cases that run every time, which is what holds it.
 
 ## How near the fit has to be
 
 **Ruled 2026-12-22.** The bound is **two display codes of 255 of returned energy, everywhere on the
 grid**, the tolerance the shading tests hold the GPU to, taken where each use of the fit shows most.
-It is never widened to pass: if neither form meets it, the best each reached is written here and the
-row holds for a ruling.
+It is never widened to pass, and it was not: the first two forms miss it and are not used.
 
 - **Lamps.** The specular lobe is multiplied by 1 + F0 (1/E1′ − 1), E1′ the fit. A white metal then
   returns E1/E1′ of the light, so an error e of the fit costs **e/E1** of the lobe: at roughness 1
@@ -206,7 +267,9 @@ Primes are the fit. c = 1/E1′ − 1 is never negative.
 A partial metal that also declares an F90 under 1 is **not** covered by that argument. The case holds
 the sum at every point of the table over seven reflectances, three F90, four bases and five metallic
 values, that corner by a check of its own, and prints the least a white metal and a white dielectric
-return. The slack it allows is 0.002: the integral's error over 0.307.
+return. The slack it allows is 0.002: the integral's error over 0.307. With the fourth form the most
+returned is 1.0005 (1.0003 in that corner), a white metal returns at least 0.987 and a white
+dielectric at least 0.990.
 
 It is a furnace by arithmetic: both corrections depend on the view alone, so they come out of the
 integral over the light. The furnace over the drawn `eval` belongs to the stage that changes it.
@@ -234,8 +297,11 @@ before the page of the model itself is final: read at first hand, or said there 
 
 ## What is owed
 
-- The coefficients, and with them every figure of the fit's error (`R386_FIT_OWED`). Until they are
-  pasted, the five cases that read them fail and name the marker.
-- The test's seconds. By arithmetic the file evaluates the lobe about 14 million times; at 100 to
-  200 ns each in a debug build that is 1.5 to 3 seconds.
+- **MSVC.** The coefficients in `k_fit` were made on Linux. The five cases that read them have to
+  pass there too, and the skipped fitter case has to print the fourth form's again. What it printed
+  here, to be met: lamps 1.54809804 and sky 1.23902941 codes over, 0.000365874409 (E1) and
+  0.000117560639 (B) under, on the judging grid. A difference in the last digits is a finding about
+  the C library's `cos` and `pow` and not a failure, as long as the cases pass; `k_fit` is then left.
+- The test's seconds on the machine that keeps `cmake/test-costs.txt` (`R386_PIN_OWED` there). Here,
+  beside other builds, the cases that run every time take about half a second in a debug build.
 - Everything about the drawn model: its cost, its registers, its pictures.

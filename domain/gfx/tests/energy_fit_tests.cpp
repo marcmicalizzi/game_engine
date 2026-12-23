@@ -3,13 +3,12 @@
 //
 // The first three cases hold the **integral** and pass with no coefficient filled in: against two
 // closed forms at roughness 1, against a second quadrature, and against itself at twice the
-// resolution both ways. The rest hold the **fit** to that integral, and every one of them stops at
-// its first line, naming R386_FIT_OWED, until the builder has run the last case, which is skipped
-// because it makes the numbers and holds nothing, and prints the coefficients:
+// resolution both ways. The rest hold the **fit**, `k_fit`, to that integral. The last case makes
+// the numbers and holds nothing, so it is skipped; it prints each form's coefficients, what each
+// reaches and where, ready to paste over `k_fit`:
 //
 //   engine_gfx_tests --no-skip --test-case="brdf energy: the fitter prints its coefficients"
 //
-// The five that stop are owed work and not a regression. The row does not join while they do.
 // One table of the integral, 33 roughnesses by 33 views, is made once and shared.
 
 #include "energy_fit.h"
@@ -26,11 +25,15 @@ using namespace engine::energy_fit;
 
 namespace {
 
-// What a case says when it has no fit to read.
-constexpr const char* k_owed =
-    "R386_FIT_OWED: the fit's coefficients are not written yet. Run engine_gfx_tests --no-skip "
-    "--test-case=\"brdf energy: the fitter prints its coefficients\" and paste what it prints over "
-    "k_fit in energy_fit.h";
+// What a case says when it has no fit to read. A string and not a bare pointer, which doctest
+// prints as an address.
+const std::string& no_fit() {
+  static const std::string text =
+      "a coefficient of the fit is not a number. Run engine_gfx_tests --no-skip "
+      "--test-case=\"brdf energy: the fitter prints its coefficients\" and paste what it prints "
+      "for the form it says to over k_fit in energy_fit.h";
+  return text;
+}
 
 const std::vector<Cell>& check_table() {
   static const std::vector<Cell> cells = integrate_grid(k_check_intervals);
@@ -50,21 +53,51 @@ std::string place(const Cell& cell) {
 template <std::size_t N>
 std::string braced(const double (&values)[N]) {
   std::string text = "{";
-  for (std::size_t i = 0; i < N; ++i) text += (i == 0 ? "" : ", ") + number(values[i]);
+  for (std::size_t i = 0; i < N; ++i)
+    text += (i == 0 ? "" : ", ") + number(values[i]);
   return text + "}";
 }
 
 std::string braced(const Coefficients& c) {
   return "{\n    " + braced(c.p) + ",\n    " + braced(c.q) + ",\n    " + number(c.v) + ",\n    " +
-         braced(c.n) + ",\n    " + braced(c.d) + ",\n    " + braced(c.c) + ",\n    " + braced(c.g) +
-         "};";
+         number(c.u) + ",\n    " + braced(c.n) + ",\n    " + braced(c.d) + ",\n    " + braced(c.c) +
+         ",\n    " + braced(c.g) + "};";
 }
 
 std::string described(const Reading& reading) {
   return "under the integral by at most " + number(reading.under_e1) + " (E1) and " +
          number(reading.under_b) + " (B); lamps on a white metal " + number(reading.lights) +
          " codes dark at " + place(reading.worst_lights) + "; the sky on a black dielectric " +
-         number(reading.sky) + " codes bright at " + place(reading.worst_sky);
+         number(reading.sky) + " codes bright at " + place(reading.worst_sky) +
+         "; on the other side the lamps at most " + number(reading.lights_under) +
+         " codes bright at " + place(reading.worst_lights_under) + ", the sky " +
+         number(reading.sky_under) + " codes dark at " + place(reading.worst_sky_under);
+}
+
+// Where a form is off: the codes over (or, negative, under) at every fourth roughness, a row each,
+// and every fourth view of the grid it is judged on, for the lamps or for the sky.
+std::string map_of(const Coefficients& c, bool sky) {
+  constexpr u32 k_side = k_check_intervals + 1;
+  const std::vector<Cell>& cells = check_table();
+  std::string text = "\n  roughness \\ n.v";
+  char field[32];
+  for (u32 j = 0; j < k_side; j += 4) {
+    std::snprintf(field, sizeof(field), " %7.4f", cells[j].n_dot_v);
+    text += field;
+  }
+  for (u32 i = 0; i < k_side; i += 4) {
+    std::snprintf(field, sizeof(field), "\n  %15.4f", cells[i * k_side].roughness);
+    text += field;
+    for (u32 j = 0; j < k_side; j += 4) {
+      const Cell& cell = cells[i * k_side + j];
+      const Fitted<double> fit = evaluate(c, cell.roughness, cell.n_dot_v);
+      const double codes = sky ? codes_gained_from_sky(cell.truth, fit.e1, fit.b)
+                               : codes_lost_by_lights(cell.truth.e1, fit.e1);
+      std::snprintf(field, sizeof(field), " %7.2f", codes);
+      text += field;
+    }
+  }
+  return text;
 }
 
 }  // namespace
@@ -107,8 +140,7 @@ TEST_CASE("brdf energy: the integral has converged on the table's grid") {
     for (const double x : {1e-4, 0.002, 0.01, 0.1, 1.0}) {
       const Albedo coarse = integrate_albedo(roughness, x);
       const Albedo fine = integrate_albedo(roughness, x, 2 * k_heights, 2 * k_turns);
-      const double change =
-          std::fmax(std::abs(coarse.e1 - fine.e1), std::abs(coarse.b - fine.b));
+      const double change = std::fmax(std::abs(coarse.e1 - fine.e1), std::abs(coarse.b - fine.b));
       if (change > worst) {
         worst = change;
         where.roughness = roughness;
@@ -140,8 +172,8 @@ TEST_CASE("brdf energy: the integral is of the reference's lobe, but for the flo
   // elementary: the part of the density outside the cut, and a disc of constant D inside it. The
   // fit is made to the whole lobe, which is the larger, so it stays one-sided for the drawn one.
   const double a2 = std::pow(brdf_ref::k_min_roughness, 4.0);
-  const double cut = std::sqrt(1e-9 / brdf_ref::k_pi);      // of 1 - (n.h)^2 (1 - a2)
-  const double sin2 = (cut - a2) / (1.0 - a2);              // where the cut ends
+  const double cut = std::sqrt(1e-9 / brdf_ref::k_pi);  // of 1 - (n.h)^2 (1 - a2)
+  const double sin2 = (cut - a2) / (1.0 - a2);          // where the cut ends
   const double expected = (1.0 - sin2 / cut) + brdf_ref::k_pi * sin2 * a2 / 1e-9;
   const Albedo whole = integrate_albedo(brdf_ref::k_min_roughness, 1.0);
   const Albedo drawn = integrate_albedo(brdf_ref::k_min_roughness, 1.0, k_heights, k_turns, true);
@@ -165,7 +197,7 @@ TEST_CASE("brdf energy: the integral is of the reference's lobe, but for the flo
 }
 
 TEST_CASE("brdf energy: the fit is exact where the lobe loses nothing, and has no pole") {
-  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
+  REQUIRE_MESSAGE(is_filled(k_fit), no_fit());
   // Roughness zero, under the clamp a surface meets: a mirror, whatever the coefficients are.
   for (const double x : {1e-4, 0.01, 0.3, 1.0}) {
     const Fitted<double> mirror = evaluate_unclamped(k_fit, 0.0, x);
@@ -189,7 +221,7 @@ TEST_CASE("brdf energy: the fit is exact where the lobe loses nothing, and has n
 }
 
 TEST_CASE("brdf energy: the fit is never under the integral and within two display codes of it") {
-  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
+  REQUIRE_MESSAGE(is_filled(k_fit), no_fit());
   const Reading reading = read_fit(k_fit, check_table());
   MESSAGE(described(reading));
   CHECK(reading.under_e1 <= k_integral_error);
@@ -199,7 +231,7 @@ TEST_CASE("brdf energy: the fit is never under the integral and within two displ
 }
 
 TEST_CASE("brdf energy: the fit falls with roughness where the integral does") {
-  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
+  REQUIRE_MESSAGE(is_filled(k_fit), no_fit());
   // From n.v 0.25 up, a rougher white metal returns less, all the way. Nearer grazing neither does:
   // the integral falls and rises again. What is held is the largest climb over the least so far.
   double truth_climb = 0.0;
@@ -228,7 +260,7 @@ TEST_CASE("brdf energy: the fit falls with roughness where the integral does") {
 }
 
 TEST_CASE("brdf energy: a surface compensated by the fit returns no more than it receives") {
-  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
+  REQUIRE_MESSAGE(is_filled(k_fit), no_fit());
   // The white furnace of the model the later stage draws, by arithmetic on the integrals: both
   // corrections are functions of the view alone, so they come out of the integral over the light.
   //
@@ -238,8 +270,8 @@ TEST_CASE("brdf energy: a surface compensated by the fit returns no more than it
   //
   // with Fd, F90d the dielectric's reflectance and F0, F90 its blend with the base a by the
   // metallic m. A white metal is a = m = 1; a white dielectric a = 1, m = 0.
-  double most = 0.0;             // everything but the corner below
-  double most_in_corner = 0.0;   // a partial metal that declares an F90 under 1
+  double most = 0.0;            // everything but the corner below
+  double most_in_corner = 0.0;  // a partial metal that declares an F90 under 1
   double least_metal = 1.0;
   double least_dielectric = 1.0;
   Cell where;
@@ -276,12 +308,11 @@ TEST_CASE("brdf energy: a surface compensated by the fit returns no more than it
       }
     }
   }
-  MESSAGE("returned of what arrives: at most " << most << " at " << place(where) << " ("
-                                               << most_in_corner
-                                               << " for a partial metal with an F90 under 1); a "
-                                                  "white metal at least "
-                                               << least_metal << ", a white dielectric at least "
-                                               << least_dielectric);
+  MESSAGE("returned of what arrives: at most "
+          << most << " at " << place(where) << " (" << most_in_corner
+          << " for a partial metal with an F90 under 1); a "
+             "white metal at least "
+          << least_metal << ", a white dielectric at least " << least_dielectric);
   // The integral's own error, over the least a white metal returns (0.307), is 0.0016: nothing
   // finer can be said of a sum made with it. The uncompensated model reaches 1.856 and falls to
   // 0.307 (docs/experiments/brdf-energy-grounding.md).
@@ -296,7 +327,7 @@ TEST_CASE("brdf energy: a surface compensated by the fit returns no more than it
 }
 
 TEST_CASE("brdf energy: the fit of the hemisphere average") {
-  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
+  REQUIRE_MESSAGE(is_filled(k_fit), no_fit());
   double worst = 0.0;
   for (u32 i = 0; i <= 8; ++i) {
     const double s = static_cast<double>(i) / 8.0;
@@ -313,25 +344,37 @@ TEST_CASE("brdf energy: the fit of the hemisphere average") {
 
 TEST_CASE("brdf energy: the fitter prints its coefficients" * doctest::skip()) {
   const std::vector<Cell> cells = integrate_grid(k_fit_intervals);
+  // Between the judging grid's points, at thrice its density: read, and held by nothing.
+  const std::vector<Cell> between = integrate_grid(3 * k_check_intervals);
   const struct {
     const char* name;
-    Form form;
-  } forms[] = {{"first", k_first_form}, {"second", k_second_form}};
+    const Form& form;
+  } forms[] = {{"first", k_first_form},
+               {"second", k_second_form},
+               {"third", k_third_form},
+               {"fourth", k_fourth_form}};
   for (const auto& entry : forms) {
     Coefficients c{};
     const bool one_sided = fit_all(cells, entry.form, c);
-    // What the cases above will ask of it, so what is printed says whether to paste it. If neither
-    // form meets the bound, these lines are the report of the best each reached.
+    // What the cases above will ask of it, so what is printed says whether to paste it. If no form
+    // meets the bound, these lines are the report of the best each reached.
     const Reading judged = read_fit(c, check_table());
     const bool meets = one_sided && judged.under_e1 <= k_integral_error &&
                        judged.under_b <= k_integral_error && judged.lights <= k_bound_codes &&
                        judged.sky <= k_bound_codes && poles_of(c) == 0;
-    MESSAGE("the " << entry.name << " form "
-                   << (meets ? "MEETS the bound" : "MISSES the bound: do not paste it")
-                   << (one_sided ? "" : " (no round was one-sided and without a pole)")
-                   << "\ninline constexpr Coefficients k_fit = " << braced(c)
-                   << "\non the grid it was fitted on: " << described(read_fit(c, cells))
-                   << "\non the grid it is judged on: " << described(judged));
+    const std::size_t numbers = taken(entry.form.p) + taken(entry.form.q) + taken(entry.form.n) +
+                                taken(entry.form.d) + (entry.form.u ? 2 : 1);
+    // Strings, because doctest prints a bare `const char*` as an address.
+    const std::string verdict = std::string("the ") + entry.name + " form, " +
+                                std::to_string(numbers) + " numbers, " +
+                                (meets ? "MEETS the bound" : "MISSES the bound: do not paste it") +
+                                (one_sided ? "" : " (no round was one-sided and without a pole)");
+    MESSAGE(verdict << "\ninline constexpr Coefficients k_fit = " << braced(c)
+                    << "\non the grid it was fitted on: " << described(read_fit(c, cells))
+                    << "\non the grid it is judged on: " << described(judged)
+                    << "\nand between its points: " << described(read_fit(c, between))
+                    << "\nthe lamps, codes over:" << map_of(c, false)
+                    << "\nthe sky, codes over:" << map_of(c, true));
     CHECK(is_filled(c));
   }
 }
