@@ -492,7 +492,7 @@ while to recognise because it looks like a solver explosion rather than a topolo
 first stage of [07 §7.10](../plan/07-content-pipeline.md#710-deformable-volume-assets)'s cage
 generation (roadmap C47): a **uniform** grid of cubic cells over a closed triangle mesh, cut down to
 the cells the solid is in, as the `LatticeVolume` everything here already takes. It follows Müller,
-Teschner and Gross 2004; that source, the ones still owed, the argument for each choice below and
+Teschner and Gross 2004; that source, how much of it was read, the argument for each choice below and
 the first cages' figures are on
 [the grounding page](../experiments/lattice-cage-grounding.md).
 
