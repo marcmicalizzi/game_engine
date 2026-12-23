@@ -246,7 +246,7 @@ tiles lands again. `add_link` over an id already held removes the old link the s
 joins the new one's regions: where they are the same two, the edge comes back at once, but with the
 new link's crossing in place of the doorway's or the other link's, until one of their tiles lands
 again. So an estimate taken in between depends on when the tiles landed. It is a fault found while
-building S152 and is roadmap S161's to mend.
+building S152 and is roadmap S151's to mend.
 
 Its resident cost is `TileRegionInfo` (44 B) and `TilePortal` (24 B) per region and per portal,
 plus a `RegionNode` (52 B) and its edges. At four regions and ten portals a tile, a 10,000-tile
@@ -447,6 +447,15 @@ the first form, 13,593 before S152) and 624,945 over 1,024 (444,295 and 267,636)
 than the first form. By time it is 1.7 µs against 1.3 and 114 against 77 (medians of fifteen
 interleaved rounds, 2026-12-23, load averages of 9.7 to 10.0). An entry moves at most once, so what
 it costs grows with the number tied as the first form's does, not with its square.
+
+**Neither form costs nothing when costs differ, which is what was asked of the row.** In the
+ordinary world, where next to nothing ties, an estimate still executes 7.3 and 7.1 % more
+instructions than before S152 with the present form, and executed 18.6 and 24.1 % more with the
+first: the look at the next entry's cost and the test for two equal ways are made whether or not
+anything ties. **What the row still owes** is a time. The counts above are instructions, and the
+times were taken beside other builds, so the row is not accepted on them: its first Windows build
+takes a release bench pair of the route search (`nav.graph.estimate`, `nav.graph.estimate_tied` and
+`nav.graph.estimate_all_tied`), before S152 and after, with the machine's state beside it.
 
 Three things the build tables say. **Cost is quadratic in the tile's side** at a fixed cell size — 4.5×
 and 4.1× for each doubling — so tile size is the budget's main lever and it costs latency, not

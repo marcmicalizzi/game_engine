@@ -96,7 +96,7 @@ class RegionGraph {
   // Detour. The answer is a function of the tiles and links the graph holds and not of the order
   // the tiles arrived in: ties are settled by place (docs/subsystems/nav.md, "The region graph").
   // One exception: removing or replacing a link also drops a doorway or another link between the
-  // same two regions until one of their tiles lands again (roadmap S161).
+  // same two regions until one of their tiles lands again (roadmap S151).
   bool estimate_distance(Vec3 from, Vec3 to, f32& out) const;
   bool connected(Vec3 from, Vec3 to) const;
 
