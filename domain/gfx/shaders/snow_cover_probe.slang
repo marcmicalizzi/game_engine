@@ -27,8 +27,10 @@ void probe_main(uint3 id : SV_DispatchThreadID) {
   cover.blend_m = 8.0;
   cover.aspect_m = 6.0;
   cover.pole = float2(0.0, -1.0);
-  cover.sluff_lo = tan(radians(52.0));
-  cover.sluff_hi = tan(radians(58.0));
+  // The tangents of 52 and 58 degrees, and below of 27 and 33: written out, since the renderer finds
+  // them on the CPU and a device's own tan() is no part of what is asked here.
+  cover.sluff_lo = 1.279941632;
+  cover.sluff_hi = 1.600334529;
   FrameEye eye = (FrameEye)0;
   eye.cell = int3(-6548, 31, 1562500);
   eye.local = float3(1.0, 40.0, 2.0);
@@ -40,8 +42,8 @@ void probe_main(uint3 id : SV_DispatchThreadID) {
   own.pad = 0.0;
   SnowHold slides = own;
   slides.hold = 0.5;
-  slides.sluff_lo = tan(radians(27.0));
-  slides.sluff_hi = tan(radians(33.0));
+  slides.sluff_lo = 0.509525449;
+  slides.sluff_hi = 0.649407593;
   float4* output = (float4*)g_probe.output;
   output[3 * id.x] = float4(
       snow_weight(cover, own, eye, point, p.normal_height.xyz),

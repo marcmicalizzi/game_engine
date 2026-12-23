@@ -91,8 +91,8 @@ TEST_CASE("gfx: the shader's snow is the reference's (W410)") {
   const auto* values = static_cast<const Vec4*>(output.mapped);
   u32 partial = 0;
   // Single precision over tangents to 1.6 (a step's inner slope is 1.5 over 0.32) and heights to a
-  // hundred metres (7.6e-6 a unit, 1.5 over 8 m): under 2e-5; the bound leaves the tangent's own
-  // error in the driver a factor of ten.
+  // hundred metres (7.6e-6 a unit, 1.5 over 8 m): under 2e-5; the bound leaves a device's division
+  // and root, a few units in the last place each, a factor of ten.
   constexpr double k_bound = 2e-4;
   for (u32 i = 0; i < k_count; ++i) {
     const Probe& p = probes[i];
