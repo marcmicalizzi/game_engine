@@ -21,7 +21,6 @@ Through the fetch and search tools only. Several publishers refused, and a PDF c
 | King, White, Maxwell and Menon 2002, a sphere's inelastic impact on a plane, arXiv:cond-mat/0209490 | [A] | arXiv's assumed licence, 1991 to 2003 |
 | Clarke and others 2023, "RealImpact", arXiv:2306.09944 | [F], the record and the HTML text; the recordings were not opened | arXiv's non-exclusive licence to distribute |
 | Owens and others 2015, "Visually Indicated Sounds", arXiv:1512.08512 | [F], the record and an HTML rendering | arXiv's non-exclusive licence to distribute |
-| Liu and Ando 2016, "Metal Sounds Stiffer than Drums for Ears, but Not Always for Hands", PLOS ONE, [10.1371/journal.pone.0167023](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0167023) | [F] | CC BY 4.0 |
 | Giordano and others 2014, "The Production and Perception of Emotionally Expressive Walking Sounds", PLOS ONE, [10.1371/journal.pone.0115587](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0115587) | [F]; its tables' values did not come through | CC BY |
 | Visell and others 2011, "Vibration Influences Haptic Perception of Surface Compliance During Walking", PLOS ONE, [10.1371/journal.pone.0017697](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0017697) | [F], all but the last twentieth | CC BY |
 | Stanton and Spence 2020, "The Influence of Auditory Cues on Bodily and Movement Perception", Frontiers in Psychology, [10.3389/fpsyg.2019.03001](https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2019.03001/full) | [F], its first third and its licence | CC BY |
@@ -38,7 +37,7 @@ Through the fetch and search tools only. Several publishers refused, and a PDF c
 
 with m the mass, R the radius of curvature at the contact, v the normal speed at which they meet, and E* the pair's stiffness, 1/E* = (1 − ν₁²)/E₁ + (1 − ν₂²)/E₂ (Qu and James, He and Wettlaufer, who write 2.8683 **[F]**; the pair's stiffness is the standard form of the same theory). He and Wettlaufer find the time well predicted even where some 40 % of the energy is lost, because it depends so weakly on the speed **[F]**, and an excerpt of King and others' measurement on spheres and a plate gives the same power of the speed **[S]** (their abstract, which was read, speaks of the restitution).
 
-**What that does to the sound.** A shorter push holds higher frequencies, so the contact's time bounds the top of the spectrum the blow can excite. Liu and Ando cite the same: a stiffer hammer or a stiffer object shortens the contact, and the mean of the spectrum's centre of gravity is the strongest predictor of how hard a mallet sounds **[F]**. RealImpact's authors saw it with a steel tip and a vinyl cap on one ceramic bowl: the cap's push is longer and its peak much lower **[F]**.
+**What that does to the sound.** A shorter push holds higher frequencies, so the contact's time bounds the top of the spectrum the blow can excite. RealImpact's authors saw it with a steel tip and a vinyl cap on one ceramic bowl: the cap's push is longer and its peak much lower **[F]**.
 
 Derived here, a steel ball of 10 mm radius (33 g) on the grounds Qu and James tabulate, with their moduli:
 
@@ -62,7 +61,7 @@ Three things a table can rest on follow, all derived here:
 
 **The ground sounds too, on soft ground.** In Qu and James's model of a small steel ball the ground's own sound stands 19 dB *above* the ball's on soil, 4 above on plastic, and 6 below on wood, 12 below on concrete, 19 below on granite and 30 below on steel; they take about −13 dB as the point at which it can be heard at all **[F]**. For a wooden ball the same row reads −1.5 on soil and −32 on concrete. So on soil, sand or snow (the last two are not in their table) the *ground* is what is heard, and on stone and metal the *object* is: both kinds matter, and a table keyed by the ground alone would give a crate and an anvil one sound.
 
-**How long it rings** is the bodies' damping, and it is what a listener names a material by: metal and wood sounds were told apart from a drum's by frequency and decay, and shorter decay and higher frequency were both judged stiffer (Liu and Ando **[F]**). A recording carries this; the table does not have to.
+**How long it rings** is the bodies' damping. What a listener makes of it is **not grounded on this page**, and nothing here rests on it: a recording carries the ring, and the table does not have to.
 
 ## A footstep
 
