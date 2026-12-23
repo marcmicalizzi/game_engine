@@ -80,7 +80,7 @@ gfx::Specialization SceneRenderer::fact_specialization(const ScenePipelineFacts&
 gfx::Specialization SceneRenderer::gi_sample_specialization(const ScenePipelineFacts& facts) const {
   ScenePipelineFacts capped = facts;
   capped.light_cap = light_cap_;
-  return scene_gi_sample_specialization(capped, resolve_diagnose_);
+  return scene_gi_sample_specialization(capped, resolve_diagnose_, resolved_.gi_diagnose);
 }
 
 // At the load, after its own list: only with the tunable on and a mesh room (the one way a fact

@@ -60,12 +60,14 @@ gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) n
                                 facts.projection);
 }
 
-gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts,
-                                                   u32 diagnose) noexcept {
+gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
+                                                   u32 gi_diagnose) noexcept {
   const u32 lamps = (diagnose & gfx::k_resolve_diagnose_hit_lamps) != 0u
                         ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
                         : 0u;
-  return resolve_diagnosed(scene_fact_specialization(facts), diagnose & lamps);
+  gfx::Specialization out = resolve_diagnosed(scene_fact_specialization(facts), diagnose & lamps);
+  if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431
+  return out;
 }
 
 Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& facts,
@@ -185,7 +187,8 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
     ScenePipelineDesc sample =
         compute(Slot::gi_sample, gi, "gi_sample_main", sizeof(gfx::GiStepPush));
     sample.bindless_set = true;
-    sample.specialization = scene_gi_sample_specialization(facts, options.diagnose);
+    sample.specialization =
+        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_diagnose);
     out.push_back(sample);
     ScenePipelineDesc fold = compute(Slot::gi_fold, gi, "gi_fold_main", sizeof(gfx::GiStepPush));
     fold.bindless_set = true;

@@ -16,6 +16,7 @@
 
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/io/vfs.h>
@@ -1126,6 +1127,70 @@ TEST_CASE(
         if (s.executable == t.executable && s.name == t.name && s.value != t.value) {
           MESSAGE(entry << " " << s.name << ": " << t.value << " off, "
                         << s.value << " with the lamps at its hits");
+        }
+      }
+    }
+  }
+}
+
+// R431 (`renderer.gi.diagnose`; frame-waits-on-the-card.md §20), here for the statistics' helpers
+// above: each term out is another program of the bounce's sample to the driver, or its rung would
+// time the pass against itself, and the fold and the resolve are the programs they were. Prints
+// the sample's figures a word on this small room; the forest's are the page's.
+TEST_CASE("gi diagnose: each term out is another sample program and no other pipeline's") {
+  gfx::Device device;
+  bool opened = false;
+  {
+    const StatisticsSwitchRestore restore;
+    set_statistics_switch("1");
+    opened = open_device(device, true);
+  }
+  if (!opened) return;
+  const test::TempDir dir("renderer_gi_diagnose_statistics");
+  std::string room;
+  REQUIRE(write_mirror_room(dir, true, room));
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const u32 words[] = {0u,
+                       gfx::k_gi_diagnose_shading,
+                       gfx::k_gi_diagnose_material,
+                       gfx::k_gi_diagnose_sun,
+                       gfx::k_gi_diagnose_read,
+                       gfx::k_gi_diagnose_shell};
+  Vector<gfx::PipelineCreation> creations;
+  Vector<size_t> from;
+  for (const u32 word : words) {
+    gfx::pipeline_creations(device, creations);
+    from.push_back(creations.size());
+    const std::string text = std::to_string(word);
+    const ScopedTunable terms("renderer.gi.diagnose", text.c_str());
+    Rig rig;
+    if (!rig.build(device, room, ShadowMode::RayTraced, nullptr)) {
+      REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
+      MESSAGE("skipped: " << rig.error);
+      return;
+    }
+  }
+  gfx::pipeline_creations(device, creations);
+  for (const char* entry : {"gi_sample_main", "gi_fold_main", "fs_resolve"}) {
+    const Vector<gfx::PipelineStatistic>* whole = statistics_of(creations, from[0], entry);
+    REQUIRE_MESSAGE(whole != nullptr, entry);
+    if (whole->empty()) {
+      MESSAGE("the driver reports no statistics (no VK_KHR_pipeline_executable_properties)");
+      return;
+    }
+    const bool sample = std::string(entry) == "gi_sample_main";
+    for (u32 i = 1; i < from.size(); ++i) {
+      INFO(std::string(entry) << ", word " << words[i]);
+      const Vector<gfx::PipelineStatistic>* out = statistics_of(creations, from[i], entry);
+      REQUIRE(out != nullptr);
+      CHECK(same_statistics(*out, *whole) == !sample);
+      if (!sample) continue;
+      for (const gfx::PipelineStatistic& s : *out) {
+        for (const gfx::PipelineStatistic& t : *whole) {
+          if (s.executable == t.executable && s.name == t.name && s.value != t.value) {
+            MESSAGE("word " << words[i] << ", " << s.name << ": " << t.value << " whole, "
+                            << s.value << " without the term");
+          }
         }
       }
     }

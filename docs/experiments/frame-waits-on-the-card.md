@@ -879,3 +879,69 @@ The unit case now fails at 1,024 bytes a steady record of sixty, and prints both
 **What makes the row a failure**: an id on the held pose that differs anywhere but on a drawn-only instance's silhouette, along an alpha-tested one's cut edges (the rasterizer's mask level against the ray's level 0, which nothing bounds) or within the two writers' depth difference of a traced surface (about 1e-7 of the distance for a posed instance, and √3/2 of its mesh's grid step more for one drawn off its grid; [the derivation](../subsystems/renderer.md#drawn-only-instances-by-the-rasterizer-in-a-traced-frame)); a walk not at least 1 ms shorter at that picture; a standing pose more than 0.1 ms dearer. A failure is written here as measured, and the switch stays off either way until the owner says whether a traced frame that rasterizes its sward counts as the traced setting.
 
 **How it scales down** (to be read off the same records): the chain's MB with the switch on against off is the figure for a card with less memory, before the milliseconds.
+
+## 20. The bounce's sample pass with its terms out (R431, 2026-12-22)
+
+**Built; the cases that need no device pass (2026-12-22). Not yet run on a card, and not flown.** This section says what the instrument takes out, how it can mislead and what its figures decide; its tables are empty.
+
+**The question.** `gi sample` stands in the frame with the resolve's own signature: 0.81 ms standing at 15 % issue, 36 % of its warps, the RT core at 16 % and 45 % instruction requests, where the resolve reads 15, 21, 16 and 44 ([the ladder](resolve-build-up-ladder.md)'s counters, accumulation on). Its pipeline is a large one: 96 registers, 128 B of local memory, a binary of 648,064 bytes (2026-12-02's, [the cache's read](gi-cache-read.md)). The published case against one large program on a card ([the resolve in passes](resolve-in-passes.md) has the source, of which the abstract alone was read) would explain both, and so would rays that wait on the RT core and on memory. Counters over the whole pass cannot tell the two apart. Taking a term out can: its bytes leave with it, and its work.
+
+**The instrument**: `renderer.gi.diagnose` (0), a specialization constant of the sample pipeline alone, so the driver compiles the program without the term. The bits add.
+
+| bit | out | left |
+|---:|---|---|
+| 1 | everything after the ray commits | the ray with its masks, the guide, the cells' inserts and writes; the sample is a constant by whether and how near it hit |
+| 2 | the hit's ground, projection and textures | a grey surface, lit; the material's record is still read, since its flags choose the lighting's branches |
+| 4 | the sun's ray at the hit | the hit lit by the sun as if nothing stood before it |
+| 8 | the hit's own read of the cache | the fallback light (`renderer.gi.hit_fallback`) |
+| 16 | the samples round the eye | the picture's own pixels; the shell's threads run empty |
+
+Bits 1 to 8 act on a hit's shading, so they do nothing under `renderer.gi.mode=sky`. The lamps at a hit (R347) go only with bit 1; the forest's flights pass `--no-lights`, which folds them out of every rung.
+
+**How it can mislead, and what is done about each.**
+
+- **The driver removes what nothing uses.** With the shading out, a constant for every ray would let it drop the ray, and a constant by hit or miss would let it stop at any hit. So the constant depends on the hit's distance as well: 1, ½ or ¼ of the harmonics, the last within a metre. The case `gi cache: with a term out the bounce's rays still find what is over them` holds that the ray is still traced, by drawing one view with and without a roof the camera cannot see, after dark, when nothing but the cache's rays can tell the two apart. That it is traced to the nearest surface rests on the constant's form, not on a case. **The record's `rays` cannot hold it**: that word counts the threads that meant to trace, not the queries the card ran, and it would read the same with the ray gone.
+- **A changed bounce changes the next frame.** A cell's key does not depend on its light, so at one pose the same cells are asked for in every rung. What can move is what learns from the light: the memory lets go by it (`renderer.gi.memory`) and the guide draws its directions by it (`renderer.gi.guide`), and a guided direction under the surface counts as a ray though none is traced. So every rung states `rays`, `dropped` and `cells` from the record's `gi` (R327), and the milliseconds are compared **per million rays**. Bit 16 takes up to two rays a direction out of the count, so it can be read no other way.
+- **`rays` leaves out the sun's rays at the hits**, before and after. Bit 4's milliseconds per counted ray therefore hold a second ray's worth of traversal, not only a term's bytes.
+- **The resolve reads the changed cells.** Its time may move with the picture. The figure is the pass's own zone, never the frame.
+- **The pass runs at two levels** (§12). Each rung states the share of its frames at each, and is compared with the flights at 0 at the same level.
+- **A term out takes its work with its bytes**, so no rung alone says which of the two was paid for. One pair holds the work still: bit 16 against 0, both with `renderer.gi.shell_rays=0`. Neither traces round the eye and the counts are the same, but the second is compiled with the code for it, a call of the bounce among it, which no thread enters. So the pair prices code that is **compiled and never run**: the registers and the local memory a warp is given for the whole program, and where the driver lays the rest. It does not price the fetching of instructions, since neither side fetches that code. No difference therefore says only that unused code is free; the bytes a thread does run are read from the instruction requests beside the milliseconds, in a capture of words 0 and 1.
+
+**The programs** (one load a rung, `ENGINE_PIPELINE_STATISTICS=1`; owed). Word 0 must equal the binary before the change, by every figure the driver gives; a row that differs there has made the default path pay.
+
+| word | registers | local memory | binary | compile |
+|---:|---|---|---|---|
+| before the change | | | | |
+| 0 | | | | |
+| 1 | | | | |
+| 2 | | | | |
+| 4 | | | | |
+| 8 | | | | |
+| 16 | | | | |
+
+**The flights** (owed; the quiet card, one device user): the forest at 3840×2160, `--raster rt --shadows rt`, the bounce on, no accumulation and no upscaler, `--no-lights`, `renderer.frame.zones=true`, standing and walking. One flight a word between two flights at 0, then the pair above. `ENGINE_PIPELINE_STATISTICS` unset, since a run that captures statistics is not a timing.
+
+| word | pose | `gi sample` ms, low level (share) | high level (share) | Mrays | ms per Mray against 0 | dropped | cells | W |
+|---:|---|---|---|---|---|---|---|---|
+| 0, first | | | | | | | | |
+| 1 | | | | | | | | |
+| 2 | | | | | | | | |
+| 4 | | | | | | | | |
+| 8 | | | | | | | | |
+| 16 | | | | | | | | |
+| 0, last | | | | | | | | |
+| 0, no shell rays | | | | | | | | |
+| 16, no shell rays | | | | | | | | |
+
+**What it decides.**
+
+| read | then |
+|---|---|
+| bit 1 takes half or more of the time per ray | a row that keeps the ray here and shades its hits in a pass of their own, with this figure as the ceiling of what it can return: the rung drops the shading's work, the sun's ray included, and a division only moves it |
+| most of that is bit 2's | divide by what was hit, the layered ground apart from the meshes, as R380 divides the water |
+| most of it is bit 8's | the read's own rows come first; they pay here as they do in the resolve |
+| bit 1 takes little | the pass waits on its rays; dividing it is closed, and this page says so |
+| the time falls and the instruction requests do not (a capture of words 0 and 1) | the program's size is not the cause, and the ladder's page is told |
+| the pair with no shell rays differs | code that never runs is paid for; the programs' table says whether in registers. If it does not differ, unused code is free, and nothing is said of the code that runs |
+
+**What makes it a failure**: every rung inside the spread of the two flights at 0. Then the pass is not divided on this evidence, and the table is kept as the reason.

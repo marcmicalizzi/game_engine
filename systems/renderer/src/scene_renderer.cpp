@@ -852,6 +852,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                     "field kinds out of the drawn structures: a wrong picture by design",
                     log::field("switch", "renderer.trace.field_out"));
   }
+  if (resolved.gi_diagnose != 0u) {  // R431: said once, as the word is
+    ENGINE_LOG_WARN(log_renderer, "terms out of the bounce's sample pass: a wrong picture by design",
+                    log::field("renderer.gi.diagnose", resolved.gi_diagnose));
+  }
   height_ = desc.height;
   // R283 S2: a Panini view samples its source off the pixel's centre, which the pass cannot know,
   // so the switch is refused under one (below, once the views are built).

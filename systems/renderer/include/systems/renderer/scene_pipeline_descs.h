@@ -119,9 +119,11 @@ struct ScenePipelineDesc {
 // R283, R69): the foliage and light-cap words, the declared reflectance and the projection.
 gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept;
 // The bounce's sample (R347, R389): the one bit of the resolve's word it reads, the lamps at its
-// hits and their webs, only where its hits are lit by lamps at all.
-gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts,
-                                                   u32 diagnose) noexcept;
+// hits and their webs, only where its hits are lit by lamps at all. `gi_diagnose` (R431,
+// `ResolvedSettings::gi_diagnose`): the terms out of this pipeline alone; 0 adds no constant, so
+// the pipeline is described as it was without it. No default, so that no caller leaves it out.
+gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
+                                                   u32 gi_diagnose) noexcept;
 
 // What `create_pipelines` creates for these facts and settings, in the order it records them.
 // `options.diagnose` and `options.classes` are read (the resolve's word, and whether it is one
