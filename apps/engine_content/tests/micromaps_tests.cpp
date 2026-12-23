@@ -1,5 +1,5 @@
-// engine-content prune-micromaps end to end (roadmap R432; docs/subsystems/apps.md,
-// "engine-content prune-micromaps"): a dry run that names the superseded pack and removes nothing,
+// engine-content micromaps prune end to end (roadmap R432; docs/subsystems/apps.md,
+// "engine-content micromaps prune"): a dry run that names the superseded pack and removes nothing,
 // the run that removes it alone, the run after that finds none, a root with no store, and the
 // refusals. What the store's rule marks, and what a load reads before and after, are the renderer's
 // cases (systems/renderer/tests/micromap_cache_tests.cpp). Opens no device.
@@ -104,7 +104,7 @@ bool there(const std::string& path) { return std::filesystem::exists(std::filesy
 
 }  // namespace
 
-TEST_CASE("engine-content prune-micromaps: names the superseded pack, then removes it alone") {
+TEST_CASE("engine-content micromaps prune: names the superseded pack, then removes it alone") {
   const test::TempDir tmp{"engine_content_micromaps"};
   const std::string ddc = tmp.file("ddc");
   constexpr u64 k_generation = 0x4320;
@@ -115,7 +115,7 @@ TEST_CASE("engine-content prune-micromaps: names the superseded pack, then remov
       "0000000000004320/" + std::filesystem::path(one).filename().string();
   const i64 bytes = static_cast<i64>(std::filesystem::file_size(std::filesystem::path(one)));
 
-  const Output dry = run({"prune-micromaps", "--ddc", ddc, "--dry-run"});
+  const Output dry = run({"micromaps", "prune", "--ddc", ddc, "--dry-run"});
   REQUIRE_MESSAGE(dry.exit_code == 0, dry.text);
   const JsonValue would = last_object(dry.text);
   CHECK(packs(would, "removed") == named);
@@ -128,7 +128,7 @@ TEST_CASE("engine-content prune-micromaps: names the superseded pack, then remov
   CHECK((flag->is_bool() && flag->as_bool()));
   CHECK(there(one));
 
-  const Output wet = run({"prune-micromaps", "--ddc", ddc});
+  const Output wet = run({"micromaps", "prune", "--ddc", ddc});
   REQUIRE_MESSAGE(wet.exit_code == 0, wet.text);
   const JsonValue did = last_object(wet.text);
   CHECK(packs(did, "removed") == named);
@@ -138,7 +138,7 @@ TEST_CASE("engine-content prune-micromaps: names the superseded pack, then remov
   CHECK(there(both));
   CHECK(there(other));
 
-  const Output again = run({"prune-micromaps", "--ddc", ddc});
+  const Output again = run({"micromaps", "prune", "--ddc", ddc});
   REQUIRE_MESSAGE(again.exit_code == 0, again.text);
   const JsonValue none = last_object(again.text);
   CHECK(packs(none, "removed").empty());
@@ -146,17 +146,27 @@ TEST_CASE("engine-content prune-micromaps: names the superseded pack, then remov
   CHECK(integer(none, "kept") == 2);
 }
 
-TEST_CASE("engine-content prune-micromaps: a root is named, and is one") {
+TEST_CASE("engine-content micromaps prune: a root is named, and is one") {
   const test::TempDir tmp{"engine_content_micromaps_usage"};
-  CHECK(run({"prune-micromaps"}).exit_code == 2);
-  CHECK(run({"prune-micromaps", "--dry-run"}).exit_code == 2);
-  CHECK(run({"prune-micromaps", "--ddc"}).exit_code == 2);
-  CHECK(run({"prune-micromaps", "--ddc", tmp.path(), "--force"}).exit_code == 2);
-  CHECK(run({"prune-micromaps", "--ddc", tmp.file("nowhere")}).exit_code == 1);
+  CHECK(run({"micromaps", "prune"}).exit_code == 2);
+  CHECK(run({"micromaps", "prune", "--dry-run"}).exit_code == 2);
+  CHECK(run({"micromaps", "prune", "--ddc"}).exit_code == 2);
+  CHECK(run({"micromaps", "prune", "--ddc", tmp.path(), "--force"}).exit_code == 2);
+  CHECK(run({"micromaps"}).exit_code == 2);
+  CHECK(run({"micromaps", "--ddc", tmp.path()}).exit_code == 2);
+  // A root that is not there: the line is printed all the same, with why and nothing removed.
+  const Output wrong = run({"micromaps", "prune", "--ddc", tmp.file("nowhere")});
+  CHECK(wrong.exit_code == 1);
+  const JsonValue refused = last_object(wrong.text);
+  CHECK(refused.find("error") != nullptr);
+  CHECK(integer(refused, "generations") == 0);
+  CHECK(integer(refused, "bytes_freed") == 0);
+  CHECK(packs(refused, "removed").empty());
   // A root no load stored a micromap under: nothing to do, and the line says no folder was found.
-  const Output empty = run({"prune-micromaps", "--ddc", tmp.path()});
+  const Output empty = run({"micromaps", "prune", "--ddc", tmp.path()});
   REQUIRE_MESSAGE(empty.exit_code == 0, empty.text);
   const JsonValue line = last_object(empty.text);
+  CHECK(line.find("error") == nullptr);
   CHECK(integer(line, "generations") == 0);
   CHECK(integer(line, "kept") == 0);
   CHECK(packs(line, "removed").empty());

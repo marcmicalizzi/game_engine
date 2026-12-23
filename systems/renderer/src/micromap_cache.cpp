@@ -1553,16 +1553,25 @@ void remove_superseded_of(std::string_view ddc_root, const std::string& name, bo
   MicromapStore store;
   MicromapCacheReport listed;
   Vector<std::string> damaged;  // a load's to remove, never this command's
+  // Listed here first, because the store's own listing says nothing of a folder it cannot list.
+  const std::string dir = micromap_generation_dir(ddc_root, generation);
+  Vector<io::DirEntry> entries;
+  const io::Status status = io::list_directory(dir, entries);
+  if (status != io::Status::Ok) {
+    out.left.push_back(
+        MicromapPackNote{name, 0, std::string("it did not list: ") + io::status_name(status)});
+    return;
+  }
   open_micromap_store(ddc_root, generation, store, listed, damaged);
   auto leave = [&](const std::string& path, u64 bytes, const std::string& why) {
     out.left.push_back(MicromapPackNote{name + "/" + std::string(io::file_name(path)), bytes, why});
   };
+  auto linked = [](const std::string& path) {
+    return type_at(path) == std::filesystem::file_type::symlink;
+  };
 
   // The packs the listing refused, each by its own reason: they are in no list of the store's.
   if (listed.packs_refused > 0) {
-    const std::string dir = micromap_generation_dir(ddc_root, generation);
-    Vector<io::DirEntry> entries;
-    (void)io::list_directory(dir, entries);
     for (const io::DirEntry& e : entries) {
       if (e.is_directory || !is_pack_name(e.name)) continue;
       const std::string path = io::join_path(dir, e.name);
@@ -1578,14 +1587,19 @@ void remove_superseded_of(std::string_view ddc_root, const std::string& name, bo
   }
 
   const u32 count = static_cast<u32>(store.packs.size());
-  // Per pack that holds a superseded pack's part: read whole, once.
+  // Per pack that holds a superseded pack's part: read whole, once. One that is a link is not: the
+  // bytes it leads to are not under this root, and are no reason to remove the ones that are.
   enum : u8 { k_not_asked, k_sound, k_spoiled };
   Vector<u8> holders(count, u8{k_not_asked});
   auto holds = [&](u32 p) {
     if (holders[p] == k_not_asked) {
       MicromapPackData whole;
       std::string why;
-      const bool sound = read_micromap_pack(store.packs[p], whole, &why);
+      bool sound = false;
+      if (linked(store.packs[p].path))
+        why = "a link: its bytes are not under this root";
+      else
+        sound = read_micromap_pack(store.packs[p], whole, &why);
       holders[p] = sound ? k_sound : k_spoiled;
       if (!sound) leave(store.packs[p].path, store.packs[p].file_bytes, why);
     }
@@ -1594,22 +1608,28 @@ void remove_superseded_of(std::string_view ddc_root, const std::string& name, bo
   for (u32 p = 0; p < count; ++p) {
     if (store.superseded[p] == 0) continue;
     const MicromapPackIndex& pack = store.packs[p];
+    if (linked(pack.path)) {
+      leave(pack.path, pack.file_bytes,
+            "superseded, but a link: its bytes are not under this root");
+      continue;
+    }
     bool held = true;
     for (u32 i = 0; i < pack.parts.size() && held; ++i) {
       const u64* at = store.parts.find_value(pack.parts[i].key);
       held = at != nullptr && holds(static_cast<u32>(*at >> 32));
     }
     if (!held) {
-      leave(pack.path, pack.file_bytes, "superseded, but a pack holding its parts does not read");
+      leave(pack.path, pack.file_bytes,
+            "superseded, but a pack holding its parts does not read or is a link");
       continue;
     }
     if (!dry_run) {
-      const io::Status status = io::remove_file(pack.path);
-      if (status != io::Status::Ok) {
+      const io::Status removed = io::remove_file(pack.path);
+      if (removed != io::Status::Ok) {
         // One that is gone was another process's to remove; anything else is a file in use.
-        if (status != io::Status::NotFound) ++out.failed;
+        if (removed != io::Status::NotFound) ++out.failed;
         leave(pack.path, pack.file_bytes,
-              std::string("superseded, but not removed: ") + io::status_name(status));
+              std::string("superseded, but not removed: ") + io::status_name(removed));
         continue;
       }
     }

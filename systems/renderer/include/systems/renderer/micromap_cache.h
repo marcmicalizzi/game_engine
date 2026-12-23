@@ -68,8 +68,8 @@
 // superseded — every part of theirs is in a pack before them in the store's order — and a later
 // load reads their headers and no more. No load deletes them, because none can know that another
 // process, which listed the folder before the merge, will not open one yet. A person can, who knows
-// that nothing is loading: `remove_superseded_micromaps` (R432), which `engine-content
-// prune-micromaps` runs and nothing else calls.
+// that nothing is loading: `remove_superseded_micromaps` (R432), which
+// `engine-content micromaps prune` runs and nothing else calls.
 
 #include <core/base/types.h>
 #include <core/containers/hash_map.h>
@@ -524,6 +524,10 @@ void touch_micromap_generation(std::string_view ddc_root, u64 generation);
 // checked**, once each and one in memory at a time; when one does not read, the superseded pack may
 // be the only good copy, and both are left and named. Nothing goes by a file's time.
 //
+// No link is followed out of the root. The store's folder being one is refused, a generation's is
+// left, and so is a pack's own file: its header is read, as every load reads it, but it holds
+// nothing for a pack under this root, and it is not removed.
+//
 // The packs that stay keep their order and every part keeps its pack (a superseded pack is by
 // definition the first holder of none), so a load after it finds what a load before it found.
 struct MicromapPackNote {
@@ -533,11 +537,11 @@ struct MicromapPackNote {
 };
 struct MicromapSupersededReport {
   u32 generations = 0;               // the generations' folders looked in
-  u32 kept = 0;                      // packs that are not superseded, and read as far as was asked
+  u32 kept = 0;                      // packs neither in `removed` nor in `left`: none superseded
   Vector<MicromapPackNote> removed;  // superseded and removed; with `dry_run`, what would be
-  // Left where they are, each with its reason: a pack that does not read, a superseded one whose
-  // parts' other holder does not read or that could not be removed, and a generation's folder that
-  // is a link, whose packs are not under this root.
+  // Left as they were found, each with its reason: a pack that does not read; a superseded one
+  // whose parts' other holder does not read or is a link, that is a link itself or that was not
+  // removed; and a generation's folder that is a link or does not list.
   Vector<MicromapPackNote> left;
   u64 bytes = 0;   // of the packs in `removed`
   u32 failed = 0;  // of `left`, the superseded packs whose removal the system refused

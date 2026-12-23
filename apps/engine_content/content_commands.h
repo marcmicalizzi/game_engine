@@ -90,8 +90,8 @@ int ground_command(int argc, char** argv);
 // Present in every configuration.
 int facts_command(int argc, char** argv);
 // The micromap packs a merge superseded, removed by hand (micromaps_commands.cpp; R432):
-// `prune-micromaps --ddc <dir> [--dry-run]`. Present in every configuration.
-int prune_micromaps_command(int argc, char** argv);
+// `micromaps prune --ddc <dir> [--dry-run]`. Present in every configuration.
+int micromaps_command(int argc, char** argv);
 int city_command(int argc, char** argv);
 int npcs_command(int argc, char** argv);
 int flora_command(int argc, char** argv);
