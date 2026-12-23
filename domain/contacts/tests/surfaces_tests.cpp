@@ -97,7 +97,8 @@ TEST_CASE("contacts: a place outside the level is the base's - whatever range it
   CHECK(surfaces.at(WorldPos{2.0 - k_turn, 0.0, 1.0}).kind == SurfaceKind::Soil);
   CHECK(surfaces.at(WorldPos{1.0, 0.0, k_turn + 1.0}).kind == SurfaceKind::Soil);
   CHECK(surfaces.at(WorldPos{1.0, 0.0, 2.0 - k_turn}).kind == SurfaceKind::Soil);
-  // No place at all.
+  // No place at all. These state the answer and do not hold the guard: without it the cast is
+  // undefined, x64 still answers the base, and only a sanitizer build reports it.
   CHECK(surfaces.at(WorldPos{std::numeric_limits<f64>::quiet_NaN(), 0.0, 1.0}).kind ==
         SurfaceKind::Soil);
   CHECK(surfaces.at(WorldPos{1.0, 0.0, std::numeric_limits<f64>::infinity()}).kind ==
@@ -113,8 +114,10 @@ TEST_CASE("contacts: a place outside the level is the base's - whatever range it
   CHECK(surfaces.at(WorldPos{k_end + 1.0, 0.0, 1.0}).kind == SurfaceKind::Soil);
   CHECK(surfaces.at(WorldPos{-k_end - 6.0, 0.0, 1.0}).kind == SurfaceKind::Soil);
 
-  // A tile wider than an i64 of millimetres, so a place inside its range is past the integer.
-  ground.info.tile_min_x = 0;
+  // A tile wider than an i64 of millimetres, so a place inside its range is past the integer. The
+  // tile before it is in the level too, because that is where x64's answer to the cast falls.
+  ground.info.tile_min_x = -1;
+  ground.info.tile_min_z = -1;
   ground.info.tile_max_x = 0;
   ground.info.spacing_mm = 2'000'000'000'000'000'000;
   REQUIRE(surfaces.init(ground.masks(), kinds, SurfaceKind::Soil));

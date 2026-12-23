@@ -24,8 +24,8 @@ namespace engine::contacts {
 ///
 /// A playhead that stands or goes back passes nothing. One that jumps more than a cycle passes the
 /// last cycle's marks: a seek is not a run of steps. One further than 4e15 cycles from zero, where
-/// an f64 is near the end of counting them one by one, passes nothing. No
-/// mark of a clip whose duration is not finite is passed; one of zero or less is not looped.
+/// an f64 is near the end of counting them one by one, passes nothing. No mark of a clip
+/// whose duration is not finite is passed; one of zero or less is not looped.
 u32 marks_passed(const anim::Clip& clip, f64 from_s, f64 to_s, bool loop,
                  std::span<u32> out) noexcept;
 
