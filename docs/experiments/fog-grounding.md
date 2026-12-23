@@ -48,14 +48,14 @@ Visibility is ln(1 / ε) / σ for a contrast threshold ε. The tree has used ε 
 
 ## How much water, how large the droplets
 
-- **Continental radiation fog** (S1, 42 events at one site over three winters): water content typically 0.01–0.5 g/m³ in the studies it reviews, event medians 0.002–0.096 (the page prints g cm⁻³ there, which cannot be meant); droplet number typically 10–500 per cm³, medians 5–200; effective diameter typically 10–20 µm, medians 8–22 µm; the size distribution has one mode near 11 µm or, in 13 of the 42, two at about 11 and 22 µm. Visibility falls from 1,000 to 200 m in about 30 minutes as one forms.
+- **Continental radiation fog** (S1, 42 events): water content typically 0.01–0.5 g/m³ in the studies it reviews, event medians 0.002–0.096 (the page prints g cm⁻³ there, which cannot be meant); droplet number typically 10–500 per cm³, medians 5–200; effective diameter typically 10–20 µm, medians 8–22 µm; the size distribution has one mode near 11 µm or, in 13 of the 42, two at about 11 and 22 µm. Visibility falls from 1,000 to 200 m in about 30 minutes as one forms.
 - **Thin fog** (S1): a median of 0.010 g/m³ and about 37 droplets per cm³.
 - **Sea fog** (S10, one Yellow Sea event): water content 0.057 g/m³ in the mean, 0.172 at most; number 64 per cm³ in the mean; mean radius 4.0 µm (1.9–6.7). Droplets over 5 µm carry about 93% of the water and 76% of the extinction.
-- **Radiation fog by radiometer** (S9): effective radius about 10 µm by day, water path about 22 g/m² in the median, optical depth 3.1–3.3 in the mean and 5 at most, over layers about 80 m deep.
+- **Radiation fog by radiometer** (S9): effective radius about 10 µm by day, water path about 22 g/m² in the median, optical depth 3.1–3.3 in the mean, over layers about 80 m deep in the mean.
 
 ## How it is stacked
 
-**Two shapes, and they are opposites** (S3, tethered-balloon profiles):
+**Two shapes, and they are opposites** (S3, profiles through fog layers):
 
 - **A thin, stable fog** — typically 10–50 m deep, tops seen at 30 and 45–75 m — has **its most water at the ground, 0.1–0.2 g/m³, falling with height**. An exponential of height is a fair picture of it.
 - **A developed, well-mixed fog** — tops at 100–255 m — has **water rising with height**, near the rate a rising parcel condenses it, then falling sharply over the last metres (one event rose to 215 m under a top at 255). S2's conceptual model is this shape, W linear in height over its adiabatic layer.
@@ -67,9 +67,9 @@ The engine draws the first. For the second it has a layer of constant density (`
 | Kind | Depth | From |
 |---|---|---|
 | Thin radiation fog | 10–50 m; 15, 50 and 60 m in a shallow valley 10 km across with hills 30–40 m high | S3, S11 |
-| Developed radiation fog | 100–255 m; about 200 m in one modelled case | S3, S2 |
+| Developed radiation fog | 100–255 m; about 200 m in another study's case | S3, S2 |
 | Fog and cold air in a basin | a cold pool 200–300 m deep, the basin's deep fog about 300 m, radiation fog in it a few tens of metres | S6 |
-| Sea (advection) fog | grew from 20 to 380 m in a simulation whose observed cloud tops stood near 300 and 400 m; about 200 m at an island sounding in another | S12, S13 |
+| Sea (advection) fog | grew from 20 to 380 m in a simulation whose observed cloud tops stood near 300 and 400 m; about 200 m observed, and over 300 m simulated, in another | S12, S13 |
 
 **Why a fog pools.** Cold air drains downslope in a sheet metres to tens of metres deep and collects (S6), and the fog forms in what collected. Its top is then set by the pool and not by the ground under it: a hill inside the pool stands out of it. That is the property the engine keys on — how far a place stands above the low ground round it — and it needs only the terrain's heights.
 
@@ -100,9 +100,9 @@ How far each was read, and its terms as its page states them.
 | S5 | *Atmos. Meas. Tech.* 19, 935 (2026) | Section 2.2 | CC BY 4.0 |
 | S6 | *Atmosphere* 2021, 12, 712 (fog and topography in the Pannonian Basin) | the text | CC BY 4.0 |
 | S7 | *Atmosphere* 2021, 12, 89 (parametrizations of cloud optical properties) | the text; its figures were not read | CC BY 4.0 |
-| S8 | *Climate* 2022, 10, 61 (aerosols and fog through solar radiation) | the text and its appendices | CC BY 4.0 |
+| S8 | *Climate* 2022, 10, 61 (its Appendix A has the optical depth) | the text and its appendices | CC BY 4.0 |
 | S9 | *Remote Sensing* 2026, 18, 3306 (water path and optical depth of radiation fog) | the first half | CC BY |
 | S10 | *Atmosphere* 2020, 11, 413 (a Yellow Sea fog) | the text | CC BY 4.0 |
 | S11 | *Atmosphere* 2020, 11, 240 (thermal imagery of fog) | the text | CC BY 4.0 |
-| S12 | *Atmos. Chem. Phys.* 24, 6809 (2024; a sea fog's life in simulation) | the text | CC BY 4.0 |
+| S12 | *Atmos. Chem. Phys.* 24, 6809 (2024; a sea fog's life in simulation) | the text but its last part | CC BY 4.0 |
 | S13 | *Remote Sensing* 2021, 13, 1480 (a Yellow Sea fog in simulation) | the text | CC BY 4.0 |
