@@ -255,9 +255,10 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
-          // W133: the same, where an open body carries whitecaps.
-          water_whitecaps_specialize_class(folded.specialization,
-                                           water_whitecaps_held(scene_->data()), c);
+          // W133: on every class, where an open body carries whitecaps: past the sea's mesh its
+          // plane is drawn by the sky's class, and has to show the white the mesh does.
+          water_whitecaps_specialize(folded.specialization,
+                                     water && water_whitecaps_held(scene_->data()));
           // W370: on every class of a scene with water, the sky's and the ground's included.
           water_underwater_specialize(folded.specialization, water);
           sward_shade_specialize(folded.specialization);     // G245: on every class

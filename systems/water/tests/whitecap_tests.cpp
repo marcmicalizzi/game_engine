@@ -412,7 +412,7 @@ TEST_CASE("whitecaps: the switch is off, and off no byte and no pipeline moves")
   }
 
   // The pipelines follow the bodies: the constant is set where the scene holds a record, whatever
-  // the switch says by then, and on the water's modules and classes alone.
+  // the switch says by then, and on the water's modules alone.
   for (const bool shadows : {true, false}) {
     CAPTURE(shadows);
     ScenePipelineFacts facts;
@@ -429,15 +429,14 @@ TEST_CASE("whitecaps: the switch is off, and off no byte and no pipeline moves")
     const ResolvePipelineChoice dry = resolve_pipeline_choice(facts, shadows, 0);
     CHECK(spec_value(dry.specialization, gfx::k_spec_water_whitecaps) == ~0u);
   }
-  for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
-    CAPTURE(c);
-    gfx::Specialization spec;
-    water_whitecaps_specialize_class(spec, false, c);
-    CHECK(spec.count == 0u);
-    water_whitecaps_specialize_class(spec, true, c);
-    const bool water = (gfx::k_resolve_class_water_mask & (1u << c)) != 0u;
-    CHECK(spec.count == (water ? 1u : 0u));
-  }
+  // What the class fold calls for every class of a scene with water, the sky's with the open sea's
+  // plane in it included. That it calls it for every class is read, not run: it needs a device.
+  gfx::Specialization spec;
+  water_whitecaps_specialize(spec, false);
+  CHECK(spec.count == 0u);
+  water_whitecaps_specialize(spec, true);
+  CHECK(spec.count == 1u);
+  CHECK(spec_value(spec, gfx::k_spec_water_whitecaps) == 1u);
 }
 
 // **A live body never takes the wind's cover** (ADR-0080, decision 6: inside an awake tile foam is

@@ -37,12 +37,10 @@ bool water_whitecaps_on(const SceneWater& water) noexcept;
 bool water_whitecaps_held(const SceneData& data) noexcept;
 
 // Sets `gfx::k_spec_water_whitecaps` on `spec` where the scene holds a record, and leaves `spec` as
-// it was otherwise, so with the switch off every pipeline's word is the one before W133.
+// it was otherwise, so with the switch off every pipeline's word is the one before W133. The class
+// fold sets it on **every** class's pipeline and not the water classes' alone: the open sea's plane
+// past its mesh is a pixel of the sky's class, and without the constant the white would end in a
+// line at the outline.
 void water_whitecaps_specialize(gfx::Specialization& spec, bool held) noexcept;
-
-// The same for the class fold's pipeline of `resolve_class`: set on the classes whose pixels may
-// run the water module (`gfx::k_resolve_class_water_mask`).
-void water_whitecaps_specialize_class(gfx::Specialization& spec, bool held,
-                                      u32 resolve_class) noexcept;
 
 }  // namespace engine::renderer

@@ -1,4 +1,3 @@
-#include <domain/gfx/resolve_classes.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/water_caps.h>
 
@@ -35,12 +34,6 @@ bool water_whitecaps_held(const SceneData& data) noexcept {
 
 void water_whitecaps_specialize(gfx::Specialization& spec, bool held) noexcept {
   if (held) spec.set(gfx::k_spec_water_whitecaps, 1u);
-}
-
-void water_whitecaps_specialize_class(gfx::Specialization& spec, bool held,
-                                      u32 resolve_class) noexcept {
-  water_whitecaps_specialize(
-      spec, held && (gfx::k_resolve_class_water_mask & (1u << resolve_class)) != 0);
 }
 
 }  // namespace engine::renderer
