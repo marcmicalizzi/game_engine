@@ -172,11 +172,13 @@ Three things make it stand for a lobe rather than a mirror:
   is the cache's own at that distance from the eye; with no cache the term is 0.
 
 **What the row proposed, and what stands in its way.** The candidate was to read the hit's radiance
-from the cache's cells *at the lobe's width*, as a prefiltered store. The cells do not hold that. A
-cell exists only at the level its own distance from the eye gives it, so there is no coarser cell at a
-hit to read; and it holds the light *arriving*, by direction, not the light leaving. The first is a
-build of the cache at more than one level and the second a store of outgoing light: a stage of its own
-if the comparison below says the middle ray is not enough. The published form of the idea (Stachowiak
+from the cache's cells *at the lobe's width*, as a prefiltered store. The cells do not hold that. They
+hold the light *arriving* at a surface, by the way it faces and as a ratio to the open sky's, not the
+light leaving it: neither the hit's colour nor its sunlight is in them, which are most of what a
+reflection shows. And their widths follow the distance from the eye: a sample is added to its own level
+there and the three coarser, so a hit's arriving light can be read up to eight of its cells wide and
+no wider, whatever the lobe is. What the candidate needs is a store of outgoing light at widths the lobe
+chooses: a stage of its own if the comparison below says the middle ray is not enough. The published form of the idea (Stachowiak
 and Uludag 2015) reads a pyramid of last frame's *screen* at a level chosen from roughness and hit
 distance; what is off the screen is not in it, and the tree's rays exist for what is off the screen.
 
