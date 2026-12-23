@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <initializer_list>
 #include <schemas/bodies_ecs.h>
 #include <schemas/world_ecs.h>
 
@@ -78,6 +79,32 @@ physics::BodyTransform pose_of(const world::Transform& transform) noexcept {
   out.position = transform.position;
   out.rotation = normalize(transform.orientation);
   return out;
+}
+
+// What `Body::rest_place` holds: the 32-bit FNV-1a of a place and a turn, by their bits, the lowest
+// byte first. Records keep it, so it is spelled out here and is not `core/hash`'s, which may be
+// replaced: another function would wake every settled prop once. A zero counts as one value
+// whatever its sign, which a tool that writes JSON need not keep. Never 0, which names no place.
+u32 rest_place_of(const world::Transform& transform) noexcept {
+  u32 hash = 0x811C9DC5u;
+  const auto take = [&hash](u64 bits, u32 bytes) {
+    for (u32 i = 0; i < bytes; ++i)
+      hash = (hash ^ static_cast<u32>((bits >> (8u * i)) & 0xFFu)) * 0x01000193u;
+  };
+  const WorldPos& at = transform.position;
+  const Quat& turn = transform.orientation;
+  for (const f64 value : {at.x, at.y, at.z})
+    take(std::bit_cast<u64>(value == 0.0 ? 0.0 : value), 8);
+  for (const f32 value : {turn.x, turn.y, turn.z, turn.w})
+    take(std::bit_cast<u32>(value == 0.0f ? 0.0f : value), 4);
+  return hash != 0 ? hash : 1u;
+}
+
+// The mark was written of another place than this one. Whoever moved the prop, and by whatever
+// road, it says nothing of how the prop lies here. An author's names no place and is never this.
+bool moved_since_rest(const Body& body, const world::Transform& transform) noexcept {
+  return body.motion == BodyMotion::Dynamic && body.resting && body.rest_place != 0 &&
+         body.rest_place != rest_place_of(transform);
 }
 
 physics::Layer layer_of(BodyMotion motion) noexcept {
@@ -157,7 +184,7 @@ void BodySystem::install(ecs::SimWorld& sim, sim::SimScheduler& scheduler,
   push.name = "bodies.push";
   push.phase = sim::TickPhase::Physics;
   push.reads = ecs::mask_of<Body, world::Transform>(world);
-  push.writes = ecs::mask_of<Body>(world);  // its `resting` alone, as the read-back does
+  push.writes = ecs::mask_of<Body>(world);  // the mark alone, as the read-back does
   push.writes_resources = sim::resource_mask(k_world_resource);
   push.tiers = k_every_tier;
   push.determinism = sim::Determinism::Hashed;
@@ -276,6 +303,9 @@ void BodySystem::follow(const Id128& id, u8 tier) {
     return;
   }
 
+  // A first body whose record rested somewhere else starts awake, and the mark is put right now,
+  // whether the body is made now or when the entity comes near.
+  const bool moved_since = moved_since_rest(*body, *transform);
   u32 index = k_no_slot;
   if (const u32* held = by_id_.find_value(id)) {
     index = *held;
@@ -283,6 +313,8 @@ void BodySystem::follow(const Id128& id, u8 tier) {
     // What its record says of its rest is for a body not made yet: an edit of that alone leaves the
     // one there is, and the mark is put right again.
     slot.params.resting = body->resting;
+    slot.params.rest_place = body->rest_place;
+    if (slot.body.is_null() && moved_since) slot.awake = true;
     if (slot.params == *body) {
       // An edit of something else (its name): the body keeps its place and its speed. The store has
       // put the record's mark back all the same, and the record may be behind the world.
@@ -310,6 +342,7 @@ void BodySystem::follow(const Id128& id, u8 tier) {
     slot = Slot{};
     slot.id = id;
     slot.tier = tier;
+    slot.awake = moved_since;
     by_id_.insert(id, index);
   }
   Slot& slot = slots_[index];
@@ -494,20 +527,27 @@ bool BodySystem::write_transform(Slot& slot, const physics::BodyTransform& pose)
 
 // `Body::resting` says whether the body rests, or, with no body, whether the next one starts at
 // rest; write-back carries it to the record beside the place, so a world loaded from the record
-// starts the body as this one left it. Called wherever `awake` was decided, and it writes only when
-// the two differ: a body that lies still is not marked twice. One never made that nothing has
-// happened to is as its record has it, which is how an author's word is kept.
+// starts the body as this one left it. `Body::rest_place` says where, so that a record moved since
+// is not taken to rest where it was moved to. Called wherever `awake` was decided, once `seen` is
+// the place, and it writes only when the two differ: a body that lies still is not marked twice.
+// One never made that nothing has happened to is as its record has it, which is how an author's
+// word is kept.
 void BodySystem::mark_rest(Slot& slot) {
   if (slot.params.motion != BodyMotion::Dynamic) return;
   if (slot.body.is_null() && !slot.awake && slot.absence != Absence::Away) return;
   const bool resting = !slot.awake;
-  if (slot.params.resting == resting) return;
+  const u32 place = resting ? rest_place_of(slot.seen) : 0u;
+  // A true mark that names no place is its author's, and true of this body: it stays as written.
+  const bool named = slot.params.rest_place == place || slot.params.rest_place == 0;
+  if (slot.params.resting == resting && named) return;
   const flecs::entity e = ecs::entity_for(sim_->world(), slot.id);
   Body* body = e.is_valid() ? e.try_get_mut<Body>() : nullptr;
   if (body == nullptr) return;
   body->resting = resting;
+  body->rest_place = place;
   e.modified<Body>();
   slot.params.resting = resting;
+  slot.params.rest_place = place;
 }
 
 // ---- shapes ------------------------------------------------------------------------------------
@@ -694,11 +734,12 @@ void BodySystem::read_back() {
     if (!active && !slot.awake) continue;
     slot.awake = active;
     if (active) any_awake_ = true;
-    mark_rest(slot);
     physics::BodyTransform pose;
-    if (!physics_->body_transform(slot.body, pose)) continue;
-    ++stats_.read;
-    if (write_transform(slot, pose)) ++stats_.written;
+    if (physics_->body_transform(slot.body, pose)) {
+      ++stats_.read;
+      if (write_transform(slot, pose)) ++stats_.written;
+    }
+    mark_rest(slot);  // after the place, which the mark of one that fell asleep names
   }
 }
 

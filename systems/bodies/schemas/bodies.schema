@@ -45,6 +45,9 @@ struct Body @version(S148_VERSION_OWED) @additive(S148_VERSION_OWED) @kind(compo
   /// Without it the body starts awake and finds its own rest. From then on it says what the body
   /// does: the body system clears it when the body wakes and sets it when it falls asleep.
   resting: bool = false @since(S148_VERSION_OWED)
+  /// Where the body system set `resting`: a fingerprint of the transform, 0 for none. A first body
+  /// at a transform of another fingerprint starts awake.
+  rest_place: u32 = 0 @since(S148_VERSION_OWED)
 }
 
 /// A thing with a size that physics moves: a crate, a ball, a barrel, a slab other things rest on.
@@ -65,9 +68,13 @@ struct PhysicsProp @version(S148_VERSION_OWED) @additive(S148_VERSION_OWED) @kin
   motion: BodyMotion = Dynamic
   /// It lies at rest where the record puts it, so it starts asleep there and nothing is written
   /// back until something wakes it. An author may say it of a prop no world has simulated yet; the
-  /// world then keeps it true, off while the prop moves and on once it has settled. Whoever moves a
-  /// settled prop in the document while no world holds it clears this too, or it hangs there.
+  /// world then keeps it true, off while the prop moves and on once it has settled.
   resting: bool = false @since(S148_VERSION_OWED)
+  /// The world's: a fingerprint of the position and orientation the prop settled at, written with
+  /// `resting`. When the record has been moved or turned since, `resting` does not count and the
+  /// prop falls from where it now is, so whoever moves a prop has nothing else to edit. 0, which an
+  /// author leaves it at, names no place, and `resting` then holds wherever the record puts it.
+  rest_place: u32 = 0 @since(S148_VERSION_OWED)
 }
 
 /// A prop is a transform and a body. Where it has got to and whether it rests there is what the
@@ -84,5 +91,6 @@ materialize PhysicsProp {
   Body.shape = shape
   Body.motion = motion
   Body.resting = resting @writeback
+  Body.rest_place = rest_place @writeback
   parent = ChildOf
 }

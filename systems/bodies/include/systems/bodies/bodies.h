@@ -38,7 +38,8 @@
 //
 // **The world keeps `Body::resting` true to its body**, off when the body wakes and on when it
 // falls asleep, and write-back saves it with the place: a world loaded from the records has what
-// had settled asleep and what was in the air awake.
+// had settled asleep and what was in the air awake. `Body::rest_place` names the place it was
+// written at, so a prop whose record was moved since starts awake where it was moved to.
 //
 // **Determinism: hashed.** Bodies are made in the order the hooks are called, which for a document
 // is parents first and then by record id (`domain/sim`), never in a hash map's order; the backend
@@ -162,7 +163,7 @@ class BodySystem {
     world::Transform seen;  // the transform the entity and its body last agreed on
     Id128 id;
     physics::BodyId body;  // null when it has none: its tier, or a refusal
-    Body params;           // what the body was made from; `resting` as the entity's `Body` has it
+    Body params;           // what the body was made from, and the entity's mark and its place
     u8 tier = 0;
     Absence absence = Absence::None;
     // Dynamic: active after the last step, or set moving since. Read back until it has been read
@@ -207,7 +208,7 @@ class BodySystem {
   void place(Slot& slot, const world::Transform& transform);
   void refuse(Slot& slot, Refusal refusal);
   bool write_transform(Slot& slot, const physics::BodyTransform& pose);
-  void mark_rest(Slot& slot);  // `Body::resting` from `awake`, where the two differ
+  void mark_rest(Slot& slot);  // `resting` and `rest_place` from `awake` and `seen`
 
   physics::Status acquire_shape(const Body& body, physics::ShapeId& out);
   void release_shape(const Body& body);

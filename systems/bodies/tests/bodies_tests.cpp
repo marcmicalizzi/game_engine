@@ -7,6 +7,7 @@
 #include <core/log/log.h>
 #include <core/math/world.h>
 #include <domain/doc/document.h>
+#include <domain/doc/merge.h>
 #include <domain/ecs/identity.h>
 #include <domain/ecs/materialize.h>
 #include <domain/ecs/scheduled_tick.h>
@@ -26,6 +27,7 @@
 #include <memory>
 #include <schemas/bodies.h>
 #include <schemas/world.h>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -196,6 +198,8 @@ TEST_CASE("bodies: a component's defaults are the physics module's") {
   // Neither says it rests: a body starts awake, as the module's does.
   CHECK_FALSE(prop.resting);
   CHECK_FALSE(body.resting);
+  CHECK(prop.rest_place == 0);
+  CHECK(body.rest_place == 0);
   CHECK(desc.start_active);
 }
 
@@ -1512,14 +1516,154 @@ TEST_CASE("bodies: a settled prop says it moves when its next body is to start a
   }
 }
 
-// The mark is about the place it was written with, and only a world that runs can see the place
-// change: an edit made while none does has to say both.
-TEST_CASE("bodies: a settled prop lifted while no world runs falls if its mark is cleared too") {
-  for (const bool cleared : {true, false}) {
-    CAPTURE(cleared);
+namespace {
+
+// The fingerprint of the place a record's mark was written at; 0 where it names none.
+u64 rest_place_in(const doc::Document& d, u64 n) {
+  const JsonValue* value = d.property(rid(n), "rest_place");
+  u64 place = 0;
+  if (value != nullptr) REQUIRE(value->get_u64(place));
+  return place;
+}
+
+}  // namespace
+
+// The edit is of the place alone. No world holds the prop when it is made: none runs, or one runs
+// and the prop's tile is let go.
+TEST_CASE("bodies: a settled prop lifted while no world holds it falls when one does") {
+  enum class Next : u8 { World, WorldFarOff, TileReturns };
+  for (const Next next : {Next::World, Next::WorldFarOff, Next::TileReturns}) {
+    CAPTURE(static_cast<u32>(next));
+    doc::Document d = empty_document();
+    doc::LayerPartition partition;
+    partition.tile_size = 10.0;
+    d.set_layer_partition(0, partition);
+    create(d, 1, box({15.0, -0.5, 5.0}, {20.0, 0.5, 20.0}, "Static"));
+    create(d, 2, crate({5.0, 0.6, 5.0}));
+    auto rig = std::make_unique<Rig>();
+    rig->write_back_to(d);
+    rig->driver.materialize(d, k_east);
+    rig->driver.materialize(d, k_west);
+    REQUIRE(rig->driver.live() == 2);
+    rig->step(k_settle_ticks);
+    REQUIRE(rest_of(d, 2) == "rests");
+    REQUIRE(rest_place_in(d, 2) != 0);
+
+    const bool far_off = next == Next::WorldFarOff;
+    if (next == Next::TileReturns) {
+      REQUIRE(rig->driver.dematerialize(k_west) == 1);
+    } else {
+      rig.reset();
+      RigOptions options;
+      options.tier = far_off ? 2 : 0;
+      rig = std::make_unique<Rig>(options);
+      rig->write_back_to(d);
+      rig->driver.materialize(d, k_east);
+    }
+    set(d, 2, "position", numbers({5.0, 2.0, 5.0}));
+    CHECK(rest_of(d, 2) == "rests");  // the edit leaves the mark, which no longer counts
+
+    rig->driver.materialize(d, k_west);
+    if (far_off) {
+      REQUIRE(rig->body(2).is_null());
+      rig->step(1);
+      CHECK(rest_of(d, 2) == "moves");  // put right though it has no body yet
+      rig->change_tier(1, 2, 0);
+      rig->change_tier(2, 2, 0);
+    }
+    REQUIRE_FALSE(rig->body(2).is_null());
+    CHECK(rig->phys.body_active(rig->body(2)));
+    CHECK(rig->position(2) == WorldPos{5.0, 2.0, 5.0});
+    rig->step(1);
+    CHECK(rest_of(d, 2) == "moves");
+    CHECK(rest_place_in(d, 2) == 0);
+    rig->step(k_settle_ticks);
+    CHECK(near_to(rig->position(2).y, 0.5, k_rest_m));
+    CHECK(rest_of(d, 2) == "rests");
+    CHECK(rest_place_in(d, 2) != 0);
+  }
+}
+
+// Turned where it stands, a crate no longer lies on its face. An author's own mark names no place,
+// so it goes with the record wherever the author puts it.
+TEST_CASE("bodies: a turn wakes a settled prop, and an author's mark moves with its record") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 0.6, 0.0}));
+  create(d, 3, resting_crate({10.0, 4.0, 0.0}));
+  {
+    Rig rig;
+    rig.write_back_to(d);
+    rig.driver.materialize(d);
+    rig.step(k_settle_ticks);
+    REQUIRE(rest_of(d, 2) == "rests");
+    CHECK(rest_place_in(d, 3) == 0);
+  }
+  set(d, 2, "orientation", numbers({0.0, 0.0, 0.38268343, 0.92387953}));
+  set(d, 3, "position", numbers({11.0, 5.0, 0.0}));
+
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  REQUIRE_FALSE(rig.body(2).is_null());
+  REQUIRE_FALSE(rig.body(3).is_null());
+  CHECK(rig.phys.body_active(rig.body(2)));
+  CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+  rig.step(k_settle_ticks);
+  CHECK(rig.sink.wrote(rid(2)));
+  CHECK_FALSE(rig.sink.wrote(rid(3)));
+  CHECK(rig.position(3) == WorldPos{11.0, 5.0, 0.0});
+}
+
+TEST_CASE("bodies: a prop's mark and the place it names are written in one transaction") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 1.0, 0.0}));
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  rig.step(k_settle_ticks);
+  REQUIRE(rest_of(d, 2) == "rests");
+  const u32 settled = d.journal().size();
+  REQUIRE(rig.phys.activate_body(rig.body(2)));
+  rig.step(1);
+  REQUIRE(rest_of(d, 2) == "moves");
+
+  u32 marks = 0;
+  u32 first_mark = 0;
+  u32 last_move = 0;
+  for (u32 i = 0; i < d.journal().size(); ++i) {
+    bool marked = false;
+    bool named = false;
+    for (const doc::Command& command : d.journal()[i].forward) {
+      if (!(command.id == rid(2))) continue;
+      if (command.name == "resting") marked = true;
+      if (command.name == "rest_place") named = true;
+      const bool moved = command.name == "position" || command.name == "orientation";
+      if (moved && i < settled) last_move = i;
+    }
+    CHECK(marked == named);
+    if (marked && marks++ == 0) first_mark = i;
+  }
+  CHECK(marks == 2);  // at rest, and awake again
+  CHECK(first_mark < settled);
+  CHECK(last_move > 0);
+  CHECK(last_move <= first_mark);  // the place it names is the last one written
+}
+
+// One side lifted a crate, and the other side's world let it settle. Both changed the place, so the
+// merge reports a conflict and keeps one: the mark is taken from the side that wrote it either way.
+TEST_CASE("bodies: a crate one side moved and the other settled rests only where it settled") {
+  for (const bool keep_move : {true, false}) {
+    CAPTURE(keep_move);
     doc::Document d = empty_document();
     create(d, 1, ground());
     create(d, 2, crate({0.0, 0.6, 0.0}));
+    const doc::Layer base = std::as_const(d).layer(0);
+    doc::Layer moved = base;
+    doc::ObjectRecord* record = moved.find(rid(2));
+    REQUIRE(record != nullptr);
+    record->properties.insert_or_assign("position", numbers({0.0, 3.0, 0.0}));
     {
       Rig rig;
       rig.write_back_to(d);
@@ -1527,20 +1671,26 @@ TEST_CASE("bodies: a settled prop lifted while no world runs falls if its mark i
       rig.step(k_settle_ticks);
       REQUIRE(rest_of(d, 2) == "rests");
     }
-    set(d, 2, "position", numbers({0.0, 2.0, 0.0}));
-    if (cleared) set(d, 2, "resting", JsonValue(false));
+    const doc::Layer settled = std::as_const(d).layer(0);
+
+    doc::MergeOptions options;
+    options.prefer_on_conflict = keep_move ? doc::MergeOptions::Ours : doc::MergeOptions::Theirs;
+    doc::MergeResult result;
+    REQUIRE(doc::merge_layers(base, moved, settled, options, result, nullptr));
+    REQUIRE(result.conflicts.size() == 1);
+    doc::Document merged;
+    merged.add_layer(std::move(result.merged));
+    REQUIRE(rest_of(merged, 2) == "rests");
+    CHECK(rest_place_in(merged, 2) == rest_place_in(d, 2));
 
     Rig rig;
-    rig.write_back_to(d);
-    rig.driver.materialize(d);
+    rig.write_back_to(merged);
+    rig.driver.materialize(merged);
     REQUIRE_FALSE(rig.body(2).is_null());
-    CHECK(rig.phys.body_active(rig.body(2)) == cleared);
+    CHECK(rig.phys.body_active(rig.body(2)) == keep_move);
     rig.step(k_settle_ticks);
-    if (cleared) {
-      CHECK(near_to(rig.position(2).y, 0.5, k_rest_m));
-    } else {
-      CHECK(rig.position(2) == WorldPos{0.0, 2.0, 0.0});
-    }
+    CHECK(near_to(rig.position(2).y, 0.5, k_rest_m));
+    CHECK(rig.sink.wrote(rid(2)) == keep_move);
   }
 }
 
@@ -1591,8 +1741,37 @@ TEST_CASE("bodies: two runs mark the same props at the same flushes, whatever th
     for (u64 n = 1; n <= k_pile; ++n) {
       CAPTURE(n);
       CHECK(rest_of(other->document, n) == rest_of(one.document, n));
+      CHECK(rest_place_in(other->document, n) == rest_place_in(one.document, n));
       const bool same_place = place_of(other->document, n) == place_of(one.document, n);
       CHECK(same_place);
     }
   }
+}
+
+// Boxes, balls and capsules lying at every angle, through the text a save writes: a place that lost
+// a bit on the way would wake its prop.
+TEST_CASE("bodies: a settled heap read back from its text is asleep where it settled") {
+  const WrittenPile run = write_pile(nullptr, 0);
+  REQUIRE(run.rest > 0);
+  const std::string text = run.document.layer(0).to_json_text();
+  doc::Layer read("", doc::LayerRole::Base);
+  schema::ReadContext context;
+  REQUIRE(doc::Layer::from_json_text(text, read, context));
+  doc::Document d;
+  d.add_layer(std::move(read));
+
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  u32 asleep = 0;
+  for (u64 n = 1; n <= k_pile; ++n) {
+    CAPTURE(n);
+    REQUIRE_FALSE(rig.body(n).is_null());
+    if (rest_of(d, n) != "rests") continue;
+    CHECK_FALSE(rig.phys.body_active(rig.body(n)));
+    ++asleep;
+  }
+  CHECK(asleep == run.rest);
+  // And nothing of it is a change.
+  CHECK(rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time()) == 0);
 }

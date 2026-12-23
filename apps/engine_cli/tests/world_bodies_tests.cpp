@@ -403,6 +403,29 @@ TEST_CASE("world bodies: a settled crate lies still after a load, and one caught
   }
 }
 
+// What an editor does before anyone presses play: the place is set and nothing else.
+TEST_CASE("world bodies: a settled crate lifted before a session's first run falls in it") {
+  const test::TempDir tmp("world_bodies_lifted");
+  REQUIRE(tmp.ok());
+  const std::string dir = tmp.file("yard");
+  {
+    World world(dir);
+    world.apply(yard());
+    CHECK(number(at(world.run("10"), "bodies"), "active") == 0);
+    REQUIRE(says_it_rests(world, k_crate));
+  }
+  World world(dir);
+  world.apply(std::string("{\"kind\":\"SetProperty\",\"id\":\"") + k_crate +
+              "\",\"name\":\"position\",\"value\":[0,2,0]}");
+  const JsonValue lifted = world.run("0.1");
+  CHECK(number(at(lifted, "bodies"), "active") == 1);
+  CHECK(height(world, k_crate) < 1.97);
+  CHECK_FALSE(says_it_rests(world, k_crate));
+  CHECK(number(at(world.run("5"), "bodies"), "active") == 0);
+  CHECK(std::abs(height(world, k_crate) - 0.5) < k_rest_m);
+  CHECK(says_it_rests(world, k_crate));
+}
+
 #else
 
 TEST_CASE("world bodies: a host without the capability says what a prop's record is to it") {
