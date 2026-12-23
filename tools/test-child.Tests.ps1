@@ -10,7 +10,8 @@
   the script, one whose script is not there, and one that outlives its timeout and leaves no process;
   that the script sees what `pwsh -File` gives it (its arguments, its directory, its exit code when it
   runs off its end or throws); a child started beside the test; that a fault fails the next check
-  whatever it asked, once, with the machine's state in the message.
+  whatever it asked, once, with the machine's state in the message; and that no tools test starts a
+  child pwsh another way without saying why.
 
       pwsh tools/test-child.Tests.ps1 [-KeepTemp]
 #>
@@ -192,6 +193,23 @@ Test-That 'a wrong answer' { `$r.Code -eq 1 }
   $after = Confirm-TestChild $true
   $told = @(Get-TestChildReport) -join "`n"
   Test-That 'one whose host died is a fault at the next check, with what its logs hold' { $ended -and -not $after -and $told -match '^the child never ran \(exit ' -and $told -match 'it said: Failed to create CoreCLR' } { $told }
+
+  Write-Host 'the tools tests'
+  # A test that starts a pwsh another way says why on that line or the one above.
+  $starts = '&\s+(pwsh|\$pwsh\w*)\s|Start-Process\s+(-FilePath\s+)?(pwsh|\$pwsh\w*|\$held)\s|ProcessStartInfo\]::new\((\(Get-Process -Id \$PID\)\.Path|\$pwsh\w*)'
+  $bare = @()
+  $looked = 0
+  foreach ($file in Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -File -Filter '*.Tests.ps1') {
+    if ($file.FullName -eq $PSCommandPath) { continue }
+    $looked++
+    $lines = @([IO.File]::ReadAllLines($file.FullName))
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      if ($lines[$i] -match '^\s*#' -or $lines[$i] -notmatch $starts) { continue }
+      if ($lines[$i] -match '# test-child: direct, \S' -or ($i -gt 0 -and $lines[$i - 1] -match '^\s*# test-child: direct, \S')) { continue }
+      $bare += "$($file.Name):$($i + 1): $($lines[$i].Trim())"
+    }
+  }
+  Test-That 'every other one starts its child pwsh through this module, or says why not (`# test-child: direct, <reason>`)' { $looked -ge 25 -and $bare.Count -eq 0 } { "$looked files"; $bare }
 } finally {
   if ($KeepTemp) { Write-Host "kept $scratch" } else { Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue }
 }
