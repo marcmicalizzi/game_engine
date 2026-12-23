@@ -1951,3 +1951,9 @@ worst is **1 of 255 against a tolerance of 2**. So the open step is not a fault 
 shades one card from its own blades. It says no more than that: the blades summed are the law's own
 leaves, all of one inclination, on a test square with no atlas and no shadow, so whether they stand for the near form's
 blades is not in it, and the step's cause is still not known. The vertex path's figure is owed.
+Against blades of the whole spread of inclinations the canopy law stands for (χ 0.5, a deep canopy,
+every leaf lit), `sward_card_tests.cpp` prints the law's luminance over their sum, on the CPU,
+`msvc-debug`, 2026-12-23, from an eye 3.9 degrees down with the sun 60 degrees up: 0.992804 opaque
+and 0.969099 transmitting (share 0.8) with the sun behind the eye, 0.966428 and 0.949869 with it 45
+degrees round. So there the law is at most about 5 % dark of that spread, which is itself a model and
+not the near form's modelled blades: whether it stands for those is not shown, and is G329's to measure.
