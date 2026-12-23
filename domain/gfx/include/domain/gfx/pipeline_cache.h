@@ -59,7 +59,8 @@ std::string pipeline_list_cache_file(std::string_view dir, const PipelineCacheId
 
 // The directory every host gives `DeviceOptions::pipeline_cache_dir`: `<ddc>/pipeline-cache`
 // beside the derived data the load reads, so engine-view, engine-host and engine-editor on one
-// root share one file (gfx.md, "The pipeline cache"; T239). Empty for an empty root: no cache.
+// root share one file (gfx.md, "The pipeline cache"; T239), unless a host's device keeps a cache a
+// list, whose files are beside it. Empty for an empty root: no cache.
 std::string pipeline_cache_dir(std::string_view ddc_root);
 
 // **The switch and a run's directory** (gfx.md, "The pipeline cache"; T269): the directory a device

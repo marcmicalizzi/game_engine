@@ -52,7 +52,7 @@ TEST_CASE("renderer: a pipeline cache a list is off unless it is asked for") {
 TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines alone") {
   const test::TempDir tmp{"renderer_list_key"};
   REQUIRE(tmp.ok());
-  const ResolvedSettings resolved;
+  const ResolvedSettings resolved{};
   const SceneDesc hills = plain_hills(tmp);
   const u64 key = scene_pipeline_list_key(hills, resolved, k_target);
   CHECK(key != 0);

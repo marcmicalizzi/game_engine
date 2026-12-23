@@ -1385,12 +1385,78 @@ TEST_CASE("pipeline cache by list: a stranger's file is ignored, and two devices
     REQUIRE(first.save_pipeline_cache());
     REQUIRE(second.save_pipeline_cache());  // merges the first's file before it writes
   }
-  gfx::Device third;
-  REQUIRE(gfx_test::open_device(third, options));
-  REQUIRE(third.open_pipeline_list(k_list_a));
-  CHECK(third.pipeline_cache().loaded);
-  CHECK_MESSAGE(fill_pipeline(third, 1).from_cache, "the first device's pipeline was dropped");
-  CHECK_MESSAGE(fill_pipeline(third, 2).from_cache, "the second device's pipeline was not written");
+  {
+    gfx::Device third;
+    REQUIRE(gfx_test::open_device(third, options));
+    REQUIRE(third.open_pipeline_list(k_list_a));
+    CHECK(third.pipeline_cache().loaded);
+    CHECK_MESSAGE(fill_pipeline(third, 1).from_cache, "the first device's pipeline was dropped");
+    CHECK_MESSAGE(fill_pipeline(third, 2).from_cache,
+                  "the second device's pipeline was not written");
+  }
+
+  // A whole cache under another device's header (one byte of the UUID changed): not read, and not
+  // merged into what replaces it.
+  std::string bytes = bytes_of(path);
+  REQUIRE(bytes.size() > gfx::k_pipeline_cache_header_bytes);
+  bytes[20] = static_cast<char>(bytes[20] ^ 0x5a);
+  REQUIRE(gfx::write_pipeline_cache_file(path, bytes));
+  {
+    gfx::Device fourth;
+    REQUIRE(gfx_test::open_device(fourth, options));
+    REQUIRE(fourth.open_pipeline_list(k_list_a));
+    CHECK_FALSE(fourth.pipeline_cache().loaded);
+    CHECK(fourth.pipeline_cache().ignored == "another device's or driver's header");
+    CHECK_FALSE_MESSAGE(fill_pipeline(fourth, 1).from_cache, "a stranger's file was read");
+  }
+  gfx::Device fifth;
+  REQUIRE(gfx_test::open_device(fifth, options));
+  REQUIRE(fifth.open_pipeline_list(k_list_a));
+  CHECK_MESSAGE(fifth.pipeline_cache().loaded, "the stranger's file was not replaced");
+  CHECK(fill_pipeline(fifth, 1).from_cache);
+  CHECK_FALSE_MESSAGE(fill_pipeline(fifth, 2).from_cache, "a stranger's file was merged");
+}
+
+// The renderer names a list before it knows the whole of it (scene_pipeline_cache.h), so a file is
+// what the loads that named it made and never a claim to be complete: a pipeline the file lacks is
+// made, joins it beside what it held, and is there for the next device that names the list.
+TEST_CASE("pipeline cache by list: a pipeline the list did not foresee joins its file") {
+  const test::TempDir tmp("gfx_pipeline_cache_list_grows");
+  REQUIRE(tmp.ok());
+  gfx::DeviceOptions options;
+  options.pipeline_cache_dir = tmp.file("pipeline-cache");
+  options.pipeline_cache_by_list = true;
+  const test::ScopedEnv cache_on(test::k_pipeline_cache_env, "1");
+  std::string path;
+  {
+    gfx::Device device;
+    if (!gfx_test::open_device(device, options)) return;
+    REQUIRE(device.open_pipeline_list(k_list_a));
+    path = device.pipeline_cache().path;
+    if (!fill_pipeline(device, 1).feedback) {
+      MESSAGE(
+          "the driver gives no creation feedback: whether a pipeline came from the cache is "
+          "not said here");
+      return;
+    }
+  }
+  {
+    gfx::Device device;
+    REQUIRE(gfx_test::open_device(device, options));
+    REQUIRE(device.open_pipeline_list(k_list_a));
+    CHECK(device.pipeline_cache().loaded);
+    CHECK(fill_pipeline(device, 1).from_cache);
+    CHECK_FALSE(fill_pipeline(device, 2).from_cache);  // not in the file
+    // The device's end writes the list again, which has grown past the file it read.
+  }
+  gfx::Device next;
+  REQUIRE(gfx_test::open_device(next, options));
+  REQUIRE(next.open_pipeline_list(k_list_a));
+  CHECK_MESSAGE(fill_pipeline(next, 1).from_cache, "what the file held was lost as it grew");
+  CHECK_MESSAGE(fill_pipeline(next, 2).from_cache, "the pipeline not foreseen was not kept");
+  Vector<io::DirEntry> entries;
+  REQUIRE(io::list_directory(io::parent_path(path), entries) == io::Status::Ok);
+  CHECK(entries.size() == 1);  // the one list's file
 }
 
 // A run's directory is one file written once a process (T272), whatever the option asks: the

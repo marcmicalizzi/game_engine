@@ -106,8 +106,8 @@ struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/reference.h>
 #include <systems/renderer/request.h>
-#include <systems/renderer/scene_pipeline_cache.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_pipeline_cache.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/temporal_change.h>
