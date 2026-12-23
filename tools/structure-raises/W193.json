@@ -2,7 +2,7 @@
   "format": "engine.structure-raise.v1",
   "name": "W193",
   "reason": "A new carried quantity in the water step, its front test, its gate and the proposed standing term, its numbers with where each was read, and its cases on the two pages that own the step",
-  "date": "2026-12-22",
+  "date": "2026-12-23",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/water_live.md": 4630,
