@@ -1652,7 +1652,7 @@ Desert Survival first, Island City second ([ADR-0022](adr/0022-consumer-game-ord
 | P27 | City kits and a facade far tier | open | G42, G43 | L | design | [city](subsystems/city.md#what-is-left-open) |
 | P28 | Point towers, courtyards, L footprints, a station | open | P22 | M | design | [city](subsystems/city.md#what-is-left-open) |
 | P29 | Island mountain, wilderness and ocean | open | G36, S63 | L | design | [13 §13.2](plan/13-reference-consumer-games.md#mountain-wilderness-and-ocean) |
-| P30 | Interior cells: unloaded, coarse, active | open | P22 | L | design | [13 §13.2](plan/13-reference-consumer-games.md#persistent-interior-identity-streaming-and-materialization) |
+| P30 | Interior cells: unloaded, coarse, active | in progress (2026-12-23: written as text, not built: one floor's rooms made alone from the building's shell, the three states and what stands in for a floor in each, a policy the caller may replace, a counted budget over all buildings, built by jobs; no world calls it yet) | P22 | L | design | [13 §13.2](plan/13-reference-consumer-games.md#persistent-interior-identity-streaming-and-materialization), [city](subsystems/city.md#interior-cells) |
 | P31 | Windows and partial interior visibility | open | P27, P30 | L | research | [13 §13.2](plan/13-reference-consumer-games.md#windows-and-partial-interior-visibility) |
 | P32 | Elevators and vertical streaming | open | P30 | L | design | [13 §13.2](plan/13-reference-consumer-games.md#elevators-and-vertical-streaming) |
 | P33 | Residents housed by the city's occupancy | open | P30, S13 | M | design | [13 §13.2](plan/13-reference-consumer-games.md#dense-npc-simulation) |

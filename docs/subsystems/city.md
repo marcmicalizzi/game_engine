@@ -179,6 +179,50 @@ Per unit (`BuildingUnit` in the file): its id, floor, kind, rectangle, entry, be
 
 `stage_for_distance(distance in tiles)`: **rooms** within 1.5 tiles, **floors** within 6, **massing** beyond. The stages are prefixes of one another — the massing is the same at every stage, and the cores, units and occupancy fixed at `Floors` are the ones `Rooms` fills (a test asserts it per archetype) — so a tile moving between rings refines or coarsens its buildings without changing them. A far tile pays for a footprint and a height; the rooms, walls and openings, which are nearly all of a building's cost ([Performance notes](#performance-notes)), only near.
 
+## Interior cells
+
+P30, first stage, 2026-12-23: a tower's rooms can be made **a floor at a time**, near an observer, instead of all at once ([13 §13.4](../plan/13-reference-consumer-games.md#134-requirements-the-consumers-add-or-sharpen) item 10; `interior.h`, `interior_cells.h`). **Nothing calls it yet, and that is its off switch**: the generator and `tile_proxies` make every building whole as before, and a session that never makes an `InteriorCells` makes no list, no job and no floor.
+
+**What is paid without it.** A tile in the inner ring asks for each building that touches it at `rooms`, whole, and once for every tile it touches, since each tile keeps the proxies anchored in it. Of a building's arrays, `floors`, `units`, `spaces`, `walls`, `openings`, `zones` and `links` grow with its floors and `cores` does not. They live in one reused `Building` for as long as the tile is being made; what stays resident is the proxies, an instance and a scene pair each, twelve triangles a box, plus the renderer's tables' share. Per building of N floors, C cores, S spaces and W walls:
+
+| stage | boxes |
+|---|---|
+| `massing` | 1 |
+| `floors` | at most 9N + 1 + C: a slab, four facade walls and up to four bands a floor, the roof, the cores |
+| `rooms` | N + 1 + C + W + its windows |
+
+A floor is tiled by rectangles, so Euler's formula gives its walls from its spaces: 3S + 1, less one for each point where four walls meet. By hand, for the widest slab the default downtown allows — five 6 m bays, 40 floors, some 28 to 33 spaces a floor — that is 85 to 100 walls a floor and three and a half to four thousand a building, against at most about 370 boxes at `floors`. That is arithmetic on a hypothetical tower and not a measurement; `interior_tests.cpp` prints the counts of the default island's tallest one. No collision, navigation or sound is made per room, so none of those is a cost here.
+
+**A floor is a function of the shell and its index.** The **shell** is the building at `floors`, where every draw is already made: a floor's units draw from the lot's seed, a purpose and an index holding the floor's number, and nothing past that stage draws at all. `Grammar::generate_floor` puts one floor's circulation and units in a building with every `Floor` record and core and nothing on any other floor, and runs the same function over it as the whole building's stage does (`lay_rooms`), so one cannot drift from the other. No draw was re-keyed and no pinned building moved. A unit's number in the building is its number on its floor plus the units below, which is how a flat keeps its name however its floor was made. A floor alone holds no `links` and no `occupancy`: both are the building's, and the shell has them. **A cell** is one floor where units stand on one (`splits_by_floor`: the slabs, the mid-rises, the offices, the civic shells), and the whole building where they do not: a house, whose one unit spans its two or three floors, and a warehouse.
+
+**The states**, and what stands in for a floor whose rooms are not made:
+
+| `FloorState` | 13 §13.4 | what it holds | what is drawn of it |
+|---|---|---|---|
+| `Proxy` | unloaded | nothing | the facade the `floors` stage draws, from the shell |
+| `Planned` | coarse | its outside: exterior walls and windows, 32 bytes a box | those |
+| `Built` | active | the floor's description, its outside and its inside walls | all of them |
+
+The slabs, the roof and the cores belong to the building and are drawn whatever its cells are. **Making or letting go of rooms changes nothing seen from the street**: `Planned` and `Built` have the same outside, box for box. A window is an opaque box standing 2 cm proud of a wall with no hole in it, so nothing of the inside is seen through one today, and P31, which gives windows glass, must give `Planned` something to show behind it. What does change to the eye is `Proxy` to `Planned`, a band of glass becoming windows, which is the change the inner ring makes to a whole building today and at the same distance, now a floor at a time. Every cell `Proxy` is the building's proxies at `floors`, and every cell `Built` its proxies at `rooms`, box for box.
+
+**The policy is a function the caller may replace** (`FloorPolicy`): it is handed one building, the observers, the state each cell was last given and the distances, and answers a state and a score per cell. The context pointer is where a door, a lift's destination or a window's view comes in without this module knowing. The default, `nearest_floors`, takes the observers the world's tiles stream around ([sim](sim.md), `ObserverSet`'s positions and weights, passed as spans so this module does not depend on it) and measures to the floor's box in three dimensions, over the observer's weight. The tile ring's ground distance would score every floor of a tower alike. A cell keeps a state until a fraction past its distance, so standing on the line moves nothing.
+
+| Tunable | Default | |
+|---|---|---|
+| `city.interiors.built_m` | 12 m | rooms within this: three or four storeys either way |
+| `city.interiors.planned_m` | 96 m | its own windows within this: where the ring makes rooms today, one and a half 64 m tiles |
+| `city.interiors.hysteresis` | 0.15 | how far past a distance a state is kept: the tile ring's figure |
+| `city.interiors.max_built` | 64 | floors with rooms, over every building; 0 for no limit |
+| `city.interiors.floors_per_job` | 8 | floors one job makes; 0 for every one due |
+
+They are choices and not findings; E16 (P37) is what measures them. `interior_tunables` reads them once into an `InteriorParams`.
+
+**The budget is over all the buildings, for any policy.** `InteriorCells` ranks the cells the policy gave rooms by score and keeps the nearest `max_built`; the rest are `Planned`, counted in `stats().refused` and never dropped in silence. A floor that has its place ranks as if it were nearer by the hysteresis, so two floors at the budget's edge are not traded back and forth, and the floor stood on, at distance zero, always comes first.
+
+**Who moves a floor.** `update`, once a frame on one thread, asks the policy, installs what the last job made by swapping arrays, lets go of what is not wanted, and starts at most one job on the efficiency pool for the nearest cells due; the shape is the world's for its tiles ([world](world.md#builds-off-the-frames-thread)). What was let go is freed by the next job, so a frame neither makes nor frees a floor, and an update that moves nothing allocates nothing. While a job runs, an update does nothing and counts itself (`waited`). A floor being made when its observer leaves is finished and then thrown away, counted (`discarded`); a building removed while its floors are being made is kept until the job is done with its shell; the destructor waits. With no job system the floors are made where `update` is called, and `settle` runs until nothing is due.
+
+**What a default needs.** The streaming that would call this: a tile hands its shells to an `InteriorCells`, each cell's boxes go to the tile they are anchored in, and a tile's run is rewritten when a cell's `version` moves. With that, a flight past a street of towers and a climb of one, before and after, for the resident instances, the build time and the pictures at the change from bands to windows.
+
 ## Determinism
 
 `city::k_determinism` = `derived`: the plan and every building are content made from the parameters, never state the simulation ticks; what happens to a building afterwards is the persistent store's. And bit for bit on every toolchain: `plan_tests.cpp` pins the default island at seed 2026 (`0x0a734487921d1072`), `building_tests.cpp` one building per archetype on it, and `apps/engine_content/tests/determinism_tests.cpp` a 1.2 km island's plan on one thread and three, a district's proxy fragment and E18's yield over 70 of its buildings on one thread and three. Taken on Clang 18 (`linux-clang-debug`) and reproduced by GCC 13 (`linux-gcc-release`) on 2026-09-25; the owner's MSVC run is the third toolchain, and until it has passed the numbers are two compilers' agreement, not three.
@@ -201,6 +245,7 @@ Each is a test in `tests/` unless it says otherwise.
 - Each LOD stage is a prefix of the next; a floor's spaces tile its footprint; every wall parts two different spaces and an exterior wall lies on a facade; openings lie in their walls and zones in their rooms; the footprint lies in its lot.
 - The occupancy summary counts the units' homes and jobs, and only dwellings have residents.
 - Every validator passes a building as generated and fails the same building with what it guards taken away (`validate_tests.cpp`); every plan rule fails on a fixture that breaks it.
+- A floor made alone is that floor of the building made whole, and a building put together from its floors, made in any order, has the whole one's hash; its cells' proxies are the building's at `floors` and at `rooms`; `Planned` and `Built` have the same outside; an update that moves nothing allocates nothing, and cells let go leave nothing held (`interior_tests.cpp`, written as text on 2026-12-23 and not yet run).
 - The default island's 200 E18 buildings all pass, and the table is the same on any thread count; a limit the grammar does not read when it decides (a 7 m span, a 1.5 m bed clearance) is caught by the validator that guards it.
 
 ## Public API
@@ -210,14 +255,16 @@ Each is a test in `tests/` unless it says otherwise.
 - `domain/city/building.h` — `Building` and its records (`Floor`, `Core`, `Space`, `Unit`, `Wall`, `Opening`, `Zone`, `Link`, `OccupancySummary`), `Grammar`, `generate_buildings`, `stage_for_distance`, `to_plan`, `footprint_on_plan`, `hash_building`, `building_to_schema`.
 - `domain/city/validate.h` — `Finding`, `Report`, `Validator`, `validator_of`, `validator_name`, `validate_plan`, `validate_building`, `choose_yield_lots`, `YieldRow`, `YieldTable`, `measure_yield`.
 - `domain/city/fragment.h` — `ProxyMesh`, `Proxy`, `append_building_proxies`, `append_ground_proxies`, `append_district_ground_proxies`, `tile_proxies`, `proxy_position` (the place in f64, what the generator places), `proxy_translation` (the float32 the fragment writes into a scene file's `translation`, an absolute float32 and marked as an ADR-0053 seam until that field is a `worldpos`), `proxy_scale`, `proxy_mesh_path`, `sort_proxies`, `hash_proxies`, `write_proxy_meshes`, `make_fragment`, `write_fragment`.
+- `domain/city/interior.h` ([Interior cells](#interior-cells)) — `FloorState`, `FloorRooms`, `InteriorParams`, `interior_tunables`, `cell_count`, `make_cell`, `append_frame_proxies`, `append_cell_proxies`, `FloorQuery`, `FloorWant`, `FloorPolicy`, `nearest_floors`; with `Grammar::generate_floor` and `splits_by_floor` in `building.h`.
+- `domain/city/interior_cells.h` — `InteriorCells`, `InteriorStats`, `CellRecord`.
 - `domain/city/scene_generator.h` — the placement generator `city` ([Where it attaches](#where-it-attaches)): `k_placement_generator`; its parameters are `engine.city.CityEntry` in `city.schema`.
 - `domain/city/city.h` — all of the above, the capability checklist, and `k_determinism`.
 
-**Depends on.** `base`, `containers`, `math`, `hash`, `json`, `schema`, `schemas` (the fragment is an `engine.scene.Scene`), `io`, `log`, `jobs`, its own `city_schemas`, and `scene_gen` (the registry the generator registers into). **Depended on by** no module: `engine-content` links it where this capability is configured, and engine-view and engine-host for the generator's registrar; the renderer's scene reader and the world's placements consumer find it by name.
+**Depends on.** `base`, `containers`, `math`, `hash`, `json`, `schema`, `schemas` (the fragment is an `engine.scene.Scene`), `io`, `log`, `jobs`, `tunables` (the interior cells'), its own `city_schemas`, and `scene_gen` (the registry the generator registers into). **Depended on by** no module: `engine-content` links it where this capability is configured, and engine-view and engine-host for the generator's registrar; the renderer's scene reader and the world's placements consumer find it by name.
 
 ## Testing
 
-`tools/dev.ps1 test -Filter city` runs `tests/plan_tests.cpp`, `tests/building_tests.cpp`, `tests/validate_tests.cpp` and `tests/scene_generator_tests.cpp` (the generator through the registry, the plan written into a `TempDir`; no device, no files but the plan file's round trip in a `TempDir`; the islands in `tests/city_fixtures.h`, the default one at seed 2026 and a 900 m one), `engine-content`'s `city_tests.cpp` (the commands end to end into the test's scratch directory, the cache hit, the refusals) and the city row of its `determinism_tests.cpp`. Benchmarks: `tools/dev.ps1 bench -Filter 'city.*'`.
+`tools/dev.ps1 test -Filter city` runs `tests/plan_tests.cpp`, `tests/building_tests.cpp`, `tests/validate_tests.cpp`, `tests/interior_tests.cpp` (the floors, the policy, the budget and the jobs) and `tests/scene_generator_tests.cpp` (the generator through the registry, the plan written into a `TempDir`; no device, no files but the plan file's round trip in a `TempDir`; the islands in `tests/city_fixtures.h`, the default one at seed 2026 and a 900 m one), `engine-content`'s `city_tests.cpp` (the commands end to end into the test's scratch directory, the cache hit, the refusals) and the city row of its `determinism_tests.cpp`. Benchmarks: `tools/dev.ps1 bench -Filter 'city.*'`.
 
 ## Performance notes
 
@@ -242,7 +289,7 @@ Measured 2026-09-25 in this change's cloud session — **not** the development m
 - **Point towers, courtyards, L-shaped footprints.** A tower is a slab (a bar at most twice as wide as it is deep); a perimeter block's courtyard is the space between lots, not a building's own; footprints are rectangles.
 - **The station** is the civic shell's bar of departments with a transport workplace kind, not a concourse.
 - **Terrain.** The plan reads the coastline and a mountain axis, not a heightfield; everything stands at y = 0. The island's terrain is the next generator's, and the building bases will ask it for heights the way the ruins ask theirs.
-- **Interiors streamed by the tile.** A streamed tile in the inner ring generates its buildings at `rooms` on activation, 127 µs a building ([Performance notes](#performance-notes)); a tile of towers is where the per-floor interior cells of 13 §13.4 item 10 will pay, and nothing measures a ring of the city yet.
+- **Interiors streamed by the tile.** A streamed tile in the inner ring generates its buildings at `rooms` on activation, 127 µs a building ([Performance notes](#performance-notes)); a tile of towers is where the per-floor [interior cells](#interior-cells) will pay. They exist and no world calls them yet, and nothing measures a ring of the city yet.
 
 ## Capability contract (ADR-0027)
 
@@ -255,12 +302,12 @@ Measured 2026-09-25 in this change's cloud session — **not** the development m
 | Scene generators | the placement generator `city` in `scene_gen`'s registry (`src/scene_generator.cpp`; [ADR-0046](../adr/0046-scene-generators-register-themselves.md)): a scene names it with a plan, and the world ring streams a tile's proxies through its per-tile query | done |
 | Content-build derived step | `engine-content city plan --cache` writes `ddc/city/<key>/plan.json`; `building`, `fragment` and `yield` read it | done, as a command; a manifest step with the parameters as a document object is next |
 | Protocol methods | none yet | not needed |
-| Tunables | none: every parameter is the island's, and the island is content | not needed |
-| LOD policy | `stage_for_distance`: rooms within 1.5 tiles, floors within 6, massing beyond | done |
+| Tunables | `city.interiors.*` ([Interior cells](#interior-cells)); every other parameter is the island's, and the island is content | written, not yet built |
+| LOD policy | `stage_for_distance`: rooms within 1.5 tiles, floors within 6, massing beyond; `nearest_floors`, a floor at a time, which no world calls yet | done; the second written, not yet built |
 | Determinism | `city::k_determinism` = `derived`, and bit for bit on every toolchain | done |
 | Zero cost when unused | nothing calls the module unless `engine-content city` does or a scene names `city`; switched off, it is not linked | done |
-| Tests and size table | `tests/plan_tests.cpp`, `tests/building_tests.cpp`, `tests/validate_tests.cpp`, `tests/scene_generator_tests.cpp`, `tests/size_table.cpp` (`Lot` 36 bytes, `Block` 72, `Street` 32, `Space` 28, `Wall` 32, `Opening` 20, `Proxy` 32, …) | done |
-| Bench | `bench/city_bench.cpp`: `city.plan`, `city.building`, `city.validate`, `city.fragment.district` | done |
+| Tests and size table | `tests/plan_tests.cpp`, `tests/building_tests.cpp`, `tests/validate_tests.cpp`, `tests/interior_tests.cpp`, `tests/scene_generator_tests.cpp`, `tests/size_table.cpp` (`Lot` 36 bytes, `Block` 72, `Street` 32, `Space` 28, `Wall` 32, `Opening` 20, `Proxy` 32, `CellRecord` 12, …) | done; the interior cells' written, not yet built |
+| Bench | `bench/city_bench.cpp`: `city.plan`, `city.building`, `city.validate`, `city.fragment.district`; `bench/interior_bench.cpp`: `city.interiors.floor`, `city.interiors.update` | done; the second file written, not yet built |
 | Removal proof | `ENGINE_WITH_CITY`, off in the minimal build | works |
 
 **Removing it.** `cmake --preset linux-clang-minimal` (or `-DENGINE_WITH_CITY=OFF`) drops the module, its schema library, its tests and its bench; it disappears from `build/<preset>/modules.json` and is listed there under `disabled_capabilities`, and `engine-content city` says the build has no city capability.

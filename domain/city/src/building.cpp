@@ -742,6 +742,13 @@ struct Maker {
     if (stage == Stage::Massing) return true;
     occupancy();
     if (stage == Stage::Floors) return true;
+    return lay_rooms();
+  }
+
+  // Everything past the floors stage, over whatever units `b` holds: the whole building's (`run`),
+  // or one floor's (`Grammar::generate_floor`, P30). One function, so a floor made alone cannot
+  // drift from the same floor of the whole.
+  bool lay_rooms() {
     if (is_bar(lot.archetype)) {
       // Rooms unit by unit, then each floor's spaces in floor order: the units' rooms were appended
       // after every floor's circulation, so the spaces are regrouped by floor here.
@@ -868,6 +875,68 @@ bool Grammar::generate(u32 lot_index, Stage stage, Building& out, std::string* e
   }
   scratch_.clear();
   return ok;
+}
+
+bool splits_by_floor(Archetype archetype) noexcept { return is_bar(archetype); }
+
+bool Grammar::generate_floor(const Building& shell, u32 floor, Building& out, std::string* error) {
+  ENGINE_ASSERT(&shell != &out, "a floor is made beside its shell, not over it");
+  out.clear();
+  const char* why = nullptr;
+  if (shell.lot >= plan_.lots.size()) {
+    why = "the building is not one of this plan's";
+  } else if (!splits_by_floor(shell.archetype)) {
+    why = "this archetype is made whole";
+  } else if (shell.stage != Stage::Floors) {
+    why = "a floor is made from the building at the floors stage";
+  } else if (floor >= shell.floors.size()) {
+    why = "the building has no such floor";
+  }
+  if (why != nullptr) {
+    if (error != nullptr) {
+      *error = "lot " + std::to_string(shell.lot_id) + ", floor " + std::to_string(floor) + ": ";
+      *error += why;
+    }
+    return false;
+  }
+  const Lot& lot = plan_.lots[shell.lot];
+  out.lot = shell.lot;
+  out.lot_id = shell.lot_id;
+  out.seed = shell.seed;
+  out.archetype = shell.archetype;
+  out.civic = shell.civic;
+  out.stage = Stage::Rooms;
+  out.front = shell.front;
+  out.origin_x = shell.origin_x;
+  out.origin_z = shell.origin_z;
+  out.footprint = shell.footprint;
+  out.lot_rect = shell.lot_rect;
+  out.bay_x_cm = shell.bay_x_cm;
+  out.bay_z_cm = shell.bay_z_cm;
+  out.corridor_cm = shell.corridor_cm;
+  for (u32 k = 0; k < 4; ++k)
+    out.exposed[k] = shell.exposed[k];
+  // Every floor's record, so a wall's `floor` still names its elevation, and nothing on any floor
+  // but this one: the walls, the doors and the windows then find no space, wall or unit there and
+  // make none.
+  out.floors = shell.floors;
+  for (Floor& f : out.floors) {
+    f.first_space = f.space_count = 0;
+    f.first_wall = f.wall_count = 0;
+  }
+  out.cores = shell.cores;
+  const Floor& own = shell.floors[floor];
+  for (u32 s = own.first_space; s < own.first_space + own.space_count; ++s)
+    out.spaces.push_back(shell.spaces[s]);
+  // The units stand in floor order.
+  const Unit* unit = std::lower_bound(shell.units.begin(), shell.units.end(), floor,
+                                      [](const Unit& u, u32 f) { return u.floor < f; });
+  for (; unit != shell.units.end() && unit->floor == floor; ++unit)
+    out.units.push_back(*unit);
+  const Params& p = plan_.params;
+  const Style& style = p.styles[static_cast<u32>(plan_.districts[lot.district].kind)];
+  Maker maker{plan_, p, p.rules, lot, style, out, Stage::Rooms, error, {}};
+  return maker.lay_rooms();
 }
 
 bool generate_buildings(const Plan& plan, std::span<const u32> lots, Stage stage,
