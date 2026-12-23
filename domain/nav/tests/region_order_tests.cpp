@@ -48,6 +48,7 @@ struct Ties {
   u32 by_tile = 0;       // comparisons of the queue settled by the tile
   u32 by_component = 0;  // and by the component within one tile
   u32 equal_ways = 0;    // a region reached again at the same cost by another crossing
+  u32 dropped = 0;       // pushed below the cost just taken while others waited at it
 };
 
 struct RegionGraphTestPeek {
@@ -97,8 +98,10 @@ struct RegionGraphTestPeek {
     push(distance(from, graph.nodes_[start].centroid), start);
     while (!heap.empty()) {
       std::pop_heap(heap.begin(), heap.end(), later);
-      const u32 current = static_cast<u32>(heap.back());
+      const u64 taken = heap.back();
+      const u32 current = static_cast<u32>(taken);
       heap.pop_back();
+      const bool others = !heap.empty() && (heap[0] >> 32) == (taken >> 32);
       Walk::Reach& here = walk.regions[current];
       if (here.expanded) continue;
       here.expanded = true;
@@ -122,7 +125,9 @@ struct RegionGraphTestPeek {
         }
         there = {true, false, cost, edge.point};
         came_from[edge.node] = current;
-        push(cost + distance(edge.point, to), edge.node);
+        const f32 f = cost + distance(edge.point, to);
+        if (others && std::bit_cast<u32>(f) < static_cast<u32>(taken >> 32)) ++ties.dropped;
+        push(f, edge.node);
       }
     }
     return walk;
@@ -729,12 +734,22 @@ TEST_CASE("nav: the search takes the reference's route wherever costs tie") {
   CHECK(routes_differ == 0);
   CHECK(estimates_differ == 0);
   CHECK(searches_differ == 0);
+  // `by_tile` and `by_component` count comparisons the standard library's heap chose to make, so
+  // their size is the library's and only "some" is asked of them (libstdc++ made thousands). The
+  // other two are counted along the walk, which is the same on every toolchain.
+  u32 dropped = 0;
   for (const Ties& met : ties) {
-    CHECK(met.by_tile > 1000);
+    CHECK(met.by_tile > 0);
     CHECK(met.equal_ways > 100);
+    dropped += met.dropped;
+    MESSAGE("ties by tile " << met.by_tile << ", by component " << met.by_component
+                            << ", equal ways " << met.equal_ways << ", dropped " << met.dropped);
   }
-  CHECK(ties[k_lattice].by_component > 10);
-  CHECK(ties[k_linked].by_component > 10);
+  CHECK(ties[k_lattice].by_component > 0);
+  CHECK(ties[k_linked].by_component > 0);
+  // A float's rounding along a straight way can put an entry just below the cost others wait at:
+  // the search must take it before them, so the worlds here must meet that.
+  CHECK(dropped > 0);
 }
 
 // Very many ties at once, which the case above seldom meets. The tiles stand in one row and the
@@ -792,6 +807,6 @@ TEST_CASE("nav: very many regions tied at once are taken in the reference's orde
   }
   CHECK(found == k_worlds * k_trips);
   CHECK(differ == 0);
-  CHECK(ties.by_tile > 10000);
-  CHECK(ties.by_component > 100);
+  CHECK(ties.by_tile > 0);  // the heap's own comparisons: how many is the library's
+  CHECK(ties.by_component > 0);
 }

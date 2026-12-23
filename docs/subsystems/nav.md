@@ -361,12 +361,12 @@ rebuild in place, where two doorways or a doorway and a link join the same two r
 seeded worlds handed over in shuffles, and the shorter of two unequal ways is given; its search
 takes the reference search's route, region for region, over 3,200 seeded graphs built to tie and
 over rows where nearly every region ties at once; the queue coalesces a doubly-requested tile into
-one build with the second input, runs builds off the calling
-thread and applies on it, works with no job system at all, applies nine tiles in tile order, serves
-the nearest observer first, evicts at the pending cap, drains under the starvation guard, removes a
-tile whose floor was destroyed, and refuses a bad request before copying anything; and crowd agents
-walk to a target, walk around a wall, respect their cap, fail every call on a stale handle, refuse a
-target with no mesh near it, and refuse to start without one.
+one build with the second input, runs builds off the calling thread and applies on it, works with no
+job system at all, applies nine tiles in tile order, serves the nearest observer first, evicts at
+the pending cap, drains under the starvation guard, removes a tile whose floor was destroyed, and
+refuses a bad request before copying anything; and crowd agents walk to a target, walk around a
+wall, respect their cap, fail every call on a stale handle, refuse a target with no mesh near it,
+and refuse to start without one.
 
 The size table pins `TileCoord` and the two handles at 8 bytes, `PathFilter` at 28, `NavPoint` at
 24, `PathResult` at 12, `RaycastHit` at 32, `TileRegionInfo` at 44 and `TilePortal` at 24 (the
@@ -408,7 +408,7 @@ the ordinary world.
 
 The instructions executed inside `estimate_distance` over the sixty-four estimates, `callgrind`'s
 count with collection toggled on that function and the bench's check of its trips left out, preset
-`linux-gcc-release`, 2026-12-22; the machine was shared, which a count does not depend on:
+`linux-gcc-release`, 2026-12-22 UTC; the machine was shared, which a count does not depend on:
 
 | benchmark | instructions before S152 | after | rise |
 |---|---|---|---|
@@ -417,9 +417,9 @@ count with collection toggled on that function and the bench's check of its trip
 | tied, 16 x 16 tiles | 909,570 | 988,554 | 8.7 % |
 | tied, 64 x 64 tiles | 14,216,727 | 15,324,547 | 7.8 % |
 
-The times for the same sixty-four, same preset, 2026-12-23, on a shared four-core machine **with
-other builds running** at load averages of 9.9 to 10.1, so they are upper bounds: fifteen
-interleaved rounds, the median of the medians and the least.
+The times for the same sixty-four, same preset, the same night past midnight and so 2026-12-23 UTC,
+on a shared four-core machine **with other builds running** at load averages of 9.9 to 10.1, so they
+are upper bounds: fifteen interleaved rounds, the median of the medians and the least.
 
 | benchmark | before S152, µs | after, µs |
 |---|---|---|
@@ -437,16 +437,17 @@ estimate that differs between two runs of one world breaks the simulation's dete
 
 **The queue settles a tie as an entry leaves it, not at every comparison.** Its heap compares whole
 integers; when the least cost is shared, every entry of that cost moves to a second heap ordered by
-place, and one pushed later at that cost joins them before the next is taken. S152 first had the
-rule in the comparison itself, which gave the same routes for a rise of 18.6, 24.1, 19.0 and 24.3 %
-in the first table's order. That form is kept in `region_order_tests.cpp` as the reference the
-search must match. **The present one is the dearer where nearly everything ties**, since an entry
-then goes through two heaps: `nav.graph.estimate_all_tied` links one region to every other of a row,
-all at one cost, and an estimate there executes 28,493 instructions over 64 regions (19,985 with
-the first form, 13,593 before S152) and 624,945 over 1,024 (444,295 and 267,636), 41 to 43 % more
-than the first form. By time it is 1.7 µs against 1.3 and 114 against 77 (medians of fifteen
-interleaved rounds, 2026-12-23, load averages of 9.7 to 10.0). An entry moves at most once, so what
-it costs grows with the number tied as the first form's does, not with its square.
+place, and one pushed later at that cost or below joins them before the next is taken (a float's
+rounding along a straight way can put one just below). S152 first had the rule in the comparison
+itself, which gave the same routes for a rise of 18.6, 24.1, 19.0 and 24.3 % in the first table's
+order. That form is kept in `region_order_tests.cpp` as the reference the search must match. **The
+present one is the dearer where nearly everything ties**, since an entry then goes through two
+heaps: `nav.graph.estimate_all_tied` links one region to every other of a row, all at one cost, and
+an estimate there executes 28,493 instructions over 64 regions (19,985 with the first form, 13,593
+before S152) and 624,945 over 1,024 (444,295 and 267,636), 41 to 43 % more than the first form. By
+time it is 1.7 µs against 1.3 and 114 against 77 (medians of fifteen interleaved rounds, 2026-12-23
+UTC, load averages of 9.7 to 10.0). An entry moves at most once, so what it costs grows with the
+number tied as the first form's does, not with its square.
 
 **Neither form costs nothing when costs differ, which is what was asked of the row.** In the
 ordinary world, where next to nothing ties, an estimate still executes 7.3 and 7.1 % more
