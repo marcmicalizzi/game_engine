@@ -6,7 +6,7 @@
 .DESCRIPTION
   Builds a small repository and two slot worktrees in a fresh GUID directory under the system temp
   directory (two copies of this script never share one), then drives every subcommand through
-  `pwsh -File tools/slot.ps1 ... -SlotsDir <fixture>` and asserts the exit code *and* the message:
+  `pwsh -File tools/slot.ps1 ... -SlotsDir <fixture>` (tools/lib/TestChild.psm1) and asserts the exit code *and* the message:
   list shows the head, branch or detached state, dirty count, build directories with their size
   and file count, the owner and the pool's total; add makes a detached worktree at the commit and
   refuses a slot that exists and an unknown commit; reset
@@ -20,6 +20,7 @@
 param([switch]$KeepTemp)
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $slotScript = Join-Path $PSScriptRoot 'slot.ps1'
 $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
@@ -29,26 +30,20 @@ function Test-That([string]$what, [scriptblock]$condition, [scriptblock]$Seen = 
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false; Write-Host "       ($($_.Exception.Message))" }
+  $ok = Confirm-TestChild $ok
   if ($ok) { Write-Host "  ok   $what" } else {
     Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
     # -Seen: what a check on a table looked at (docs/ci/tool-output.md).
     if ($Seen) { try { @(& $Seen) | ForEach-Object { Write-Host "       saw: $_" } } catch { Write-Host "       (what it saw does not print: $($_.Exception.Message))" } }
-    # A check that fails once in many runs has to name itself: what the last call of slot.ps1
-    # returned. (2026-12-04: "claim without -Owner is a usage error (2)" failed once in the minimal
-    # Linux container and passed in the debug one on the same tree; its path can only exit 2, so the
-    # child pwsh itself is the suspect, and the log held neither its code nor its output.)
-    if ($script:last_call) {
-      $text = "$($script:last_call.Out)".Trim()
-      if ($text.Length -gt 600) { $text = $text.Substring(0, 600) + ' ...' }
-      Write-Host "       last slot.ps1 call: exit $($script:last_call.Code): $text"
-    }
+    # What the last child answered, or that it never ran (T297). A check that fails once in many runs
+    # has to name itself: "claim without -Owner is a usage error (2)" failed once in a Linux container
+    # (2026-12-04) on a path that can only exit 2, and the log held neither the code nor the output.
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
   }
 }
 
 function Invoke-Slot([string[]]$slotArgs) {
-  $out = (& pwsh -NoProfile -File $slotScript @slotArgs -SlotsDir $slots *>&1 | Out-String)
-  $script:last_call = [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
-  $script:last_call
+  Invoke-TestScript $slotScript @slotArgs -SlotsDir $slots
 }
 
 function Invoke-TGit([string]$dir, [string[]]$gitArgs) {
@@ -90,7 +85,7 @@ try {
   Test-That "list ends with the pool's total" { $r.Out.Contains("pool: 2 slots, build trees $('{0:N0} MB' -f ($treeBytes / 1e6)) in 2 files") }
 
   # add makes a slot: a detached worktree of the repository at the commit, no build yet.
-  $r = (& pwsh -NoProfile -File $slotScript add -Slot 3 -To $first -SlotsDir $slots -Repo $repo *>&1 | Out-String)
+  $r = (Invoke-TestScript $slotScript add -Slot 3 -To $first -SlotsDir $slots -Repo $repo).Out
   $code = $LASTEXITCODE
   $s3 = Join-Path $slots 'slot-3'
   Test-That 'add makes slot-3 detached at the commit' {
@@ -99,9 +94,9 @@ try {
   }
   $r = Invoke-Slot @('list')
   Test-That 'list takes the new slot, with no build' { $r.Out -match '(?s)slot-3 .*head [0-9a-f]{8} \(detached\).*builds: none' -and $r.Out.Contains('pool: 3 slots') }
-  $r = (& pwsh -NoProfile -File $slotScript add -Slot 1 -SlotsDir $slots -Repo $repo *>&1 | Out-String)
+  $r = (Invoke-TestScript $slotScript add -Slot 1 -SlotsDir $slots -Repo $repo).Out
   Test-That 'add refuses a slot that exists' { $LASTEXITCODE -eq 1 -and $r.Contains('slot-1 already exists') }
-  $r = (& pwsh -NoProfile -File $slotScript add -Slot 4 -To no-such-ref -SlotsDir $slots -Repo $repo *>&1 | Out-String)
+  $r = (Invoke-TestScript $slotScript add -Slot 4 -To no-such-ref -SlotsDir $slots -Repo $repo).Out
   Test-That 'add refuses an unknown commit and makes nothing' { $LASTEXITCODE -eq 1 -and $r.Contains('is not a commit') -and -not (Test-Path (Join-Path $slots 'slot-4')) }
   $r = Invoke-Slot @('add')
   Test-That 'add without -Slot is a usage error (2)' { $r.Code -eq 2 }
@@ -206,6 +201,7 @@ try {
     # Path read once, as slot.ps1 reads it: a second read of a process that has just exited is null.
     $prefix = $s2.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     $under = { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $exe = $_.Path; $exe -and $exe.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count }
+    # test-child: direct, since the child gives no answer and the wait below sees it run.
     $proc = Start-Process -FilePath $held -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 300' -PassThru
     $until = [DateTime]::UtcNow.AddSeconds(120)
     while ((& $under) -eq 0 -and -not $proc.HasExited -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
