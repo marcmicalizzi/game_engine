@@ -747,7 +747,7 @@ inline constexpr u32 k_gi_step_bounce_mask = 8u;
 inline constexpr u32 k_gi_memory_hold_frames = 48;
 
 // **The sample pass with its terms out** (R431; `renderer.gi.diagnose`;
-// docs/experiments/frame-waits-on-the-card.md §19). A measurement and a wrong picture by design:
+// docs/experiments/frame-waits-on-the-card.md §20). A measurement and a wrong picture by design:
 // the specialization constant of gi_update.slang's sample entry alone, 0 in the module and set by
 // no pipeline whose word is 0. Each bit takes one term out of the program and leaves what the
 // second half of its line names. The bits but the last act on a ray's hit, so in the `bounce` mode.

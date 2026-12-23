@@ -792,7 +792,7 @@ tunables::Int gi_shell_refresh{
     "Frames between the bounces of a direction round the eye whose surface's cells are already "
     "whole: between them it stops at the eye's ray and stamps its cells (1: a bounce every frame; "
     "0: never) (renderer.md, Indirect light, Stage 8; read at load)"};
-// A measurement (R431; frame-waits-on-the-card.md §19): the sample pass timed with its terms out,
+// A measurement (R431; frame-waits-on-the-card.md §20): the sample pass timed with its terms out,
 // which says what part of its program the card waits in. The word is the sample pipeline's
 // specialization constant and no other's; 0 gives the pipeline no value at all.
 tunables::Int gi_diagnose{
@@ -800,7 +800,7 @@ tunables::Int gi_diagnose{
     "Measurement only, a wrong picture by design: terms out of the cache's sample pass, added: 1 "
     "everything after the ray, 2 the hit's material, 4 the sun's ray at the hit, 8 the hit's read "
     "of the cache, 16 the samples round the eye; 1 to 8 act under renderer.gi.mode=bounce; 0, the "
-    "default, none (frame-waits-on-the-card.md section 19; read at load)"};
+    "default, none (frame-waits-on-the-card.md section 20; read at load)"};
 tunables::Bool reconstruction_inputs{
     "renderer.reconstruction.inputs", false,
     "Draw every frame at a sub-pixel offset (Halton 2,3 over eight frames), write the motion "

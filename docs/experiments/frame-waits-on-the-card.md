@@ -880,7 +880,7 @@ The unit case now fails at 1,024 bytes a steady record of sixty, and prints both
 
 **How it scales down** (to be read off the same records): the chain's MB with the switch on against off is the figure for a card with less memory, before the milliseconds.
 
-## 19. The bounce's sample pass with its terms out (R431, 2026-12-22)
+## 20. The bounce's sample pass with its terms out (R431, 2026-12-22)
 
 **Written, not yet compiled, run or flown.** This section says what the instrument takes out, how it can mislead and what its figures decide; its tables are empty.
 

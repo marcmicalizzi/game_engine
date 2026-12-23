@@ -1445,7 +1445,7 @@ TEST_CASE("gi cache: every place of the motion pass draws the same bytes, frame 
   CHECK(changed > 0);
 }
 
-// R431 (`renderer.gi.diagnose`; frame-waits-on-the-card.md §19). A term taken out of the sample
+// R431 (`renderer.gi.diagnose`; frame-waits-on-the-card.md §20). A term taken out of the sample
 // pass must leave the ray, or the rung times nothing: a program whose result does not depend on
 // its ray need not trace it. The record's count of rays cannot see that, since it counts threads
 // and not queries. A roof can: over the field, out of the frame, twelve hours on, when the sun is

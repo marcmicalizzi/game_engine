@@ -56,7 +56,7 @@ static const uint k_gi_stat_guided = 15u;
 uint gi_now(ResolveParams* params) { return params->gi_frame + g_push.gi_step; }
 
 // **The sample pass with its terms out** (R431; gfx::k_spec_gi_sample_diagnose, the bits
-// gfx::k_gi_diagnose_*; docs/experiments/frame-waits-on-the-card.md §19). A measurement and a wrong
+// gfx::k_gi_diagnose_*; docs/experiments/frame-waits-on-the-card.md §20). A measurement and a wrong
 // picture by design. 0 unless a pipeline is given it, and then every test below is a constant the
 // driver folds. The tests stand in this file, round the calls, and in no file the resolve includes.
 [vk::constant_id(431)] const uint k_gi_sample_diagnose = 0u;
@@ -202,12 +202,12 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   const Surface hit =
       surface_at(geo, instance, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y), origin);
   const ResolveMaterial material = material_of(geo, instance, entry.y);
-  MaterialSample sampled;
   // R431: a grey surface in place of the ground's blend, the projection and the textures. The
   // material's record is still read above: its flags choose foliage, the crown and the specular
-  // below, which are the lighting's.
+  // below, which are the lighting's. The grey is the declaration's own value, so no path can read
+  // the surface unwritten; with the term in, the ground or the textures below write over all of it.
   const bool grey = gi_term_out(k_gi_out_material);
-  if (grey) sampled = gi_grey_sample();
+  MaterialSample sampled = gi_grey_sample();
   bool ground = grey;
 #ifdef MATERIAL_TERRAIN
   // **A hit on the ground takes the ground's own material** (stage 5; R129's

@@ -1,5 +1,5 @@
 // The bounce's sample pass with its terms out (roadmap R431; docs/experiments/
-// frame-waits-on-the-card.md §19). `renderer.gi.diagnose` is a measurement that draws a wrong
+// frame-waits-on-the-card.md §20). `renderer.gi.diagnose` is a measurement that draws a wrong
 // picture by design, so what matters off a card is where it cannot reach. Nothing here opens a
 // device: the first case holds that the word arrives in the sample pipeline's description and
 // changes no other pipeline's, and that 0 describes the list it described before; the second, that

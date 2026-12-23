@@ -16,6 +16,7 @@
 
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/io/vfs.h>
@@ -1132,7 +1133,7 @@ TEST_CASE(
   }
 }
 
-// R431 (`renderer.gi.diagnose`; frame-waits-on-the-card.md §19), here for the statistics' helpers
+// R431 (`renderer.gi.diagnose`; frame-waits-on-the-card.md §20), here for the statistics' helpers
 // above: each term out is another program of the bounce's sample to the driver, or its rung would
 // time the pass against itself, and the fold and the resolve are the programs they were. Prints
 // the sample's figures a word on this small room; the forest's are the page's.
