@@ -254,12 +254,16 @@ TEST_CASE("timer capacity: the summary carries the most a frame opened and lost 
 
 // ---- on a device -------------------------------------------------------------------------------
 
-// **What holds the renderer's sum** (`SceneRenderer::create`): every feature this module's tests
-// can switch on together, for one view — traced shadows near and the cascades far, the bounce, the
-// sun's own pass, a sky, the exposure, the white balance, the accumulation and its inputs, the resolve by
-// class, a medium's four zones, four frame steps, a swaying scene and a tail that changes every
-// frame — and no zone lost. Flown with the frame's zones published, which gives the timer a class's
-// draw each and names what ran, and without, which is the room a player's frame has.
+// **What holds the renderer's sum** (`SceneRenderer::create`): the features that add a frame its
+// zones, together, for one view — traced shadows near and the cascades far, the bounce, the sun's
+// own pass beside the half-rate one, a sky, the exposure, the white balance, the accumulation, its
+// head and its inputs, the resolve by class, the cull by nodes, the occlusion term's Hi-Z, a
+// medium's four zones, four frame steps, a swaying scene and a tail that changes every frame — and
+// no zone lost. On the vertex path, whose index expansion is a zone more for the picture and one
+// for the cascades than the mesh path has. Flown with the frame's zones published, which gives the
+// timer a class's draw each and names what ran, and without, which is the room a player's frame
+// has. Not here: live water and its reflection, the reflections' far field, a moving terrain's
+// upload and the textures' feedback and residency, which want scenes of their own.
 //
 // A red here after a pass is added is the sum's to answer: add the pass's zones to it.
 TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
@@ -270,6 +274,8 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
   }
   const ScopedTunable gi("renderer.gi.mode", "bounce");
   const ScopedTunable sun("renderer.shadow.sun_pass", "true");
+  const ScopedTunable half("renderer.resolve.half_rate_centre", "true");
+  const ScopedTunable occluded("renderer.lod.occluded_scale", "4");
   const ScopedTunable nodes("renderer.cull.nodes", "true");
   const ScopedTunable classes("renderer.resolve.classes", "draws");
   const ScopedTunable exposure("renderer.exposure.adapt", "true");
@@ -282,7 +288,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
   SceneData data;
   REQUIRE_MESSAGE(fullest_scene(data, error), error);
   RenderSettings settings;
-  settings.raster = RasterMode::Hardware;
+  settings.raster = RasterMode::Vertex;
   settings.shadows = ShadowMode::Hybrid;  // the maps alone on a device that traces nothing
   SceneInstance tail[2];
   for (u32 t = 0; t < 2; ++t) {
@@ -322,18 +328,25 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
     constexpr bool k_sky = false;
 #endif
     Wanted wanted[] = {{"cull", true},
+                       {"cull nodes", true},
+                       {"hiz", true},
+                       {"resolve classify", true},
                        {"resolve", true},
                        {"frame encode", true},
                        {"medium", true},
                        {"test step 3", true},
                        {"motion", true},
+                       {"accumulate head", true},
                        {"accumulate", true},
                        {"exposure", true},
                        {"white balance", k_sky},
                        {"table copy", true},
                        {"shadow cull", rig.resolved.csm},
+                       {"shadow cull nodes", rig.resolved.csm},
                        {"deform", rig.resolved.deform_pass},
+                       {"motion pool", rig.resolved.deform_pass},
                        {"tlas", traced},
+                       {"half sun", traced},
                        {"gi sample", traced},
                        {"gi fold", traced},
                        {"sky", k_sky}};
