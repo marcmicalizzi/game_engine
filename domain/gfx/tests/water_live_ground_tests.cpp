@@ -1462,20 +1462,29 @@ TEST_CASE("material resolve: live water's lobe by a flume's runs") {
 // ---- the flow's own ripples on the ground's sheet (R274) ----------------------------------------
 namespace {
 
-// A uniform flow over the lobe case's plane: its depth, its depth-mean velocity, and its sun.
+// A uniform flow over the lobe case's plane: its depth, its depth-mean velocity, its sun, and what
+// the pipeline gives W365's constant (the reference takes the flume's law where that is 1).
 struct DetailStream {
   const char* name;
   f32 depth;
   f32 u;
   f32 w;
   double sun;
+  u32 flume = 1u;
 };
 // Inside the flume's range at 10 cm, where this eye's pixel (0.08 m) holds the carried pattern and
 // not the crests, a tenth of a metre long; at 40 cm by the same surface Froude number, whose crests
-// it holds; and 10 cm at twice the critical speed, past the cap, with both sets of fronts.
-constexpr DetailStream k_detail_streams[] = {{"10 cm at 0.47 m/s", 0.10f, -0.42f, 0.21f, 0.3},
-                                             {"40 cm at 0.94 m/s", 0.40f, -0.84f, -0.42f, 0.3},
-                                             {"10 cm at 2.0 m/s", 0.10f, -1.79f, 0.89f, 3.0}};
+// it holds; and 10 cm at twice the critical speed, past the cap, with both sets of fronts. The last
+// is the first by R273's law, W365 off, whose lobe is some six times narrower and so far brighter
+// at the sun's mirror, where this plane stands. Its sun is a thirtieth of the first's, under which
+// every pixel is past white with the ripples and without, and keeps the strip under 150 of 255: a
+// lobe this narrow is up to 3 % off the reference in the resolve's 32-bit floats, with the detail
+// off as with it on (measured 2026-12-23), which is 2 codes there and 3 at 230.
+constexpr DetailStream k_detail_streams[] = {
+    {"10 cm at 0.47 m/s", 0.10f, -0.42f, 0.21f, 0.3},
+    {"40 cm at 0.94 m/s", 0.40f, -0.84f, -0.42f, 0.3},
+    {"10 cm at 2.0 m/s", 0.10f, -1.79f, 0.89f, 3.0},
+    {"10 cm at 0.47 m/s, W365 off", 0.10f, -0.42f, 0.21f, 0.01, k_flume_unset}};
 constexpr f32 k_detail_time = 0.37f;
 
 // The plane, its materials and beds, and a pixel's colour by the reference in double: the sheet
@@ -1510,15 +1519,16 @@ struct DetailScene {
     const ref::Dvec3 dy = (strip.point(x, y + 1) - strip.point(x, y - 1)) * 0.5;
     return std::sqrt(std::max(ref::dot(dx, dx), ref::dot(dy, dy)));
   }
-  wref::LiveDetail detail(const std::vector<f32>& planes, ref::Dvec3 p, double pixel) const {
+  wref::LiveDetail detail(const DetailStream& s, const std::vector<f32>& planes, ref::Dvec3 p,
+                          double pixel) const {
     return wref::live_detail(wref::live_flow(grid, planes.data(), p.x, p.z),
                              static_cast<double>(grid.cell_m), p.x, p.z,
-                             static_cast<double>(k_detail_time), pixel, true);
+                             static_cast<double>(k_detail_time), pixel, s.flume == 1u);
   }
   ref::Dvec3 colour(const DetailStream& s, const std::vector<f32>& planes, ref::Dvec3 p,
                     double pixel, bool rippled) const {
     const wref::LiveSample a = wref::live_sample(grid, planes.data(), beds.data(), p.x, p.z);
-    const wref::LiveDetail d = detail(planes, p, pixel);
+    const wref::LiveDetail d = detail(s, planes, p, pixel);
     const wref::Slope2 slope = rippled ? d.slope() : wref::Slope2{};
     wref::Params w = wref::params_of(materials.table[1]);
     w.roughness = wref::roughness_with(w.roughness, rippled ? d.dropped : d.dropped + d.drawn);
@@ -1540,8 +1550,11 @@ int codes_apart(const u8* drawn, const ref::Dvec3& lit) {
 // **The device case's streams show the detail, by the references alone** (R274), so that the case
 // below cannot pass on a switch that does nothing: over a quarter of the strip and more the picture
 // with ripples parts from the one without by more than the 2 of 255 a drawn one is held to (by hand
-// about 0.6 of it in the faintest, the first, whose drawn slope is 0.014 under a lobe of 0.048);
-// the pixel holds the carried pattern in all three streams, the crests in the second and third.
+// about 0.6 of it in the first, whose drawn slope is 0.014 under a lobe of 0.048); the pixel holds
+// the carried pattern in every stream, the crests in the second and third. **And why the stream
+// with W365 off has a sun of its own**: under the first's, 0.3, both of its pictures are white at
+// every pixel of the strip, so on a device the switch would change no byte there (2026-12-23, the
+// first run on a card, which asked for one).
 TEST_CASE("water reference: the detail case's streams part from the smooth sheet") {
   const DetailScene scene;
   for (const DetailStream& s : k_detail_streams) {
@@ -1558,7 +1571,7 @@ TEST_CASE("water reference: the detail case's streams part from the smooth sheet
         const ref::Dvec3 p = scene.strip.point(x, y);
         if (!DetailScene::inside(p)) continue;
         const double pixel = scene.footprint(x, y);
-        const wref::LiveDetail d = scene.detail(planes, p, pixel);
+        const wref::LiveDetail d = scene.detail(s, planes, p, pixel);
         drawn += d.drawn;
         standing += d.drawn_standing;
         left += d.dropped;
@@ -1576,15 +1589,38 @@ TEST_CASE("water reference: the detail case's streams part from the smooth sheet
                                 << left / sheeted << " in the lobe");
     CHECK(parted * 4 > sheeted);
     CHECK(drawn > standing);
-    if (&s != &k_detail_streams[0]) CHECK(standing > 0.2 * drawn);
+    if (&s == &k_detail_streams[1] || &s == &k_detail_streams[2]) CHECK(standing > 0.2 * drawn);
   }
+
+  DetailStream bright = k_detail_streams[3];
+  bright.sun = k_detail_streams[0].sun;
+  const std::vector<f32> planes =
+      flow_planes(std::vector<f32>(k_cells * k_cells, bright.depth), bright.u, bright.w);
+  const u8 white[3] = {255, 255, 255};
+  u32 sheeted = 0;
+  u32 clipped = 0;
+  for (u32 y = 1; y + 1 < k_frame; ++y) {
+    for (u32 x = 1; x + 1 < k_frame; ++x) {
+      const ref::Dvec3 p = scene.strip.point(x, y);
+      if (!DetailScene::inside(p)) continue;
+      const double pixel = scene.footprint(x, y);
+      if (codes_apart(white, scene.colour(bright, planes, p, pixel, false)) == 0 &&
+          codes_apart(white, scene.colour(bright, planes, p, pixel, true)) == 0)
+        ++clipped;
+      ++sheeted;
+    }
+  }
+  MESSAGE("W365 off under the first stream's sun: "
+          << clipped << " of " << sheeted << " pixels white with the ripples and without");
+  CHECK(clipped == sheeted);
 }
 
 // **A live body's flow drawn on the ground's sheet** (R274; `renderer.water.live_detail`): each of
-// the three streams, its momenta behind its depths, 0.37 s into the water's clock, is the reference
+// the four streams, its momenta behind its depths, 0.37 s into the water's clock, is the reference
 // in double within 2 of 255 over the strip, the ripples in the normal and what they draw out of the
-// lobe, by the footprint the resolve finds. Then what the switch leaves alone, as bytes: the
-// constant given as 0 draws the pipeline given nothing, on running water; and **still water under
+// lobe, by the footprint the resolve finds. Then what the switch leaves alone, as bytes, with W365
+// on and off, each under the sun its ripples show in: the constant given as 0 draws the pipeline
+// given nothing, on running water, and given as 1 does not; and **still water under
 // no wind is flat**: a level sheet with no momenta draws the same bytes with the switch on.
 TEST_CASE("material resolve: live water's flow detail") {
   gfx::Device device;
@@ -1610,7 +1646,7 @@ TEST_CASE("material resolve: live water's flow detail") {
   std::string path;
   for (const DetailStream& s : k_detail_streams) {
     CAPTURE(std::string(s.name));
-    const std::vector<u8> picture = draw(scene.strip, scene.beds, s, 1u, 1u, path);
+    const std::vector<u8> picture = draw(scene.strip, scene.beds, s, s.flume, 1u, path);
     const std::vector<f32> planes =
         flow_planes(std::vector<f32>(k_cells * k_cells, s.depth), s.u, s.w);
     int worst = 0;
@@ -1635,12 +1671,11 @@ TEST_CASE("material resolve: live water's flow detail") {
     CHECK(rippled * 4 > sheeted);
   }
 
-  const DetailStream& running = k_detail_streams[0];
-  for (const u32 flume : {k_flume_unset, 1u}) {
-    const std::vector<u8> unset =
-        draw(scene.strip, scene.beds, running, flume, k_flume_unset, path);
-    const bool off = draw(scene.strip, scene.beds, running, flume, 0u, path) == unset;
-    const bool on = draw(scene.strip, scene.beds, running, flume, 1u, path) == unset;
+  for (const DetailStream* s : {&k_detail_streams[0], &k_detail_streams[3]}) {
+    CAPTURE(std::string(s->name));
+    const std::vector<u8> unset = draw(scene.strip, scene.beds, *s, s->flume, k_flume_unset, path);
+    const bool off = draw(scene.strip, scene.beds, *s, s->flume, 0u, path) == unset;
+    const bool on = draw(scene.strip, scene.beds, *s, s->flume, 1u, path) == unset;
     CHECK(off);
     CHECK_FALSE(on);
   }
