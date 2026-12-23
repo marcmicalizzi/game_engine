@@ -249,7 +249,7 @@ bool hit_pane_tint(ResolveParams* params, RayDesc ray, SceneHit hit, out float3 
   const uint2 entry = hit_pair(params->visible, params->instances, params->mesh, visible_index,
                                hit.instance_id, is_static);
   const InstanceDesc instance = instances[entry.x];
-  const ResolveMaterial material = material_of(geo, instance, entry.y);
+  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   const float t = surface_transmission(params, material);
   if (!(t > 0.0)) return false;
   float metallic = material.emissive.w;

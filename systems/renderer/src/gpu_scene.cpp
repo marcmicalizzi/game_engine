@@ -1695,6 +1695,7 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
         }
         if (!make_instance(*data_, source, 0, probe, error)) return false;
       }
+      if (!check_tail_tint(*data_, source, error)) return false;  // R261
       // **A deformed tail instance** — skinned, or of a mesh with morph channels, which deforms
       // whatever the flags say — is the next stage (renderer.md, "The pool and the chain over
       // the tail"): the deform table is laid out once, for the load's instances, so a tail
@@ -1895,7 +1896,7 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
         // A mesh of the room is placed as it was built: no fit (renderer.md, "Meshes that come
         // and go"). Checked resident before the layout was touched.
         if (source.mesh >= data_->parts.size() && mesh_resident(source.mesh)) {
-          place_instance(source, Mat4::identity(), first_pair, desc);
+          place_instance(source, Mat4::identity(), first_pair, desc, tail_tint_of(*data_, source));
         } else if (!make_instance(*data_, source, first_pair, desc, error)) {
           return false;
         }
@@ -3108,11 +3109,9 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
   // An imported asset's tangents, second UV set and colours (G2; gfx.md, "The author's tangent
   // frame"): scene-wide like the skin stream and only when some mesh carries one, so a scene of
   // meshes without them uploads nothing. A terrain ring's slot vertices lie past it and read none.
-  extra_vertices = static_cast<u32>(lod.mesh.extra.size());
-  if (extra_vertices != 0 &&
-      !gfx::upload_buffer(device, lod.mesh.extra.data(),
-                          u64{extra_vertices} * sizeof(geometry::VertexExtra), k_storage, extra,
-                          error)) {
+  // Behind it, the colours a material is multiplied by, where the load collected any (R244).
+  if (!upload_vertex_streams(device, lod.mesh, data_->vertex_colors, k_storage, extra,
+                             extra_vertices, error)) {
     return false;
   }
   return upload_room(device, lod.mesh.attributes.data(),

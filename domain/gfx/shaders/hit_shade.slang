@@ -278,7 +278,7 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   const Surface surf = surface_at(geo, instance, tri,
                                   float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
                                   ray.Origin);
-  const ResolveMaterial material = material_of(geo, instance, entry.y);
+  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   float3 albedo = float3(0.0);
   float roughness = 1.0;
   float metallic = 0.0;
@@ -340,6 +340,10 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
       sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
     }
     albedo = sampled.albedo;
+    // R244: as the resolve multiplies it.
+    if (k_scene_vertex_color)
+      albedo *= vertex_color_tint(
+          geo, instance, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y));
     roughness = sampled.roughness;
     metallic = sampled.metallic;
     emissive = sampled.emissive;

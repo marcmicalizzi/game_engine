@@ -57,7 +57,9 @@ std::string scene_text(bool world) {
       R"("meshes":[{"name":"oak","path":"oak.flora.json"},{"name":"spruce","path":"spruce.flora.json"}],)"
       R"("instances":[{"mesh":0,"translation":[3,0,4],"ground":true,)"
       // W206: the first oak collides by a declared box, which a streamed read carries to its tile.
-      R"("collision":{"shape":"Box","half_extents":[0.5,4,0.5],"center":[0,4,0]}},)"
+      R"("collision":{"shape":"Box","half_extents":[0.5,4,0.5],"center":[0,4,0]},)"
+      // R261: and is tinted, which its placement carries in every ring.
+      R"("tint":[1,0.5,0.25]},)"
       R"({"mesh":0,"name":"giant","translation":[40,0,-30],"ground":true,"scale":[6,6,6]},)"
       R"({"mesh":0,"name":"walker","translation":[-20,0,10],"ground":true,"animation":{}}],)"
       R"("scatters":[{"mesh":0,"center":[0,0,0],"radius_min":5,"radius_max":80,"count":60,"seed":11,)"
@@ -324,6 +326,22 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
   u32 matched = 0;
   u32 boxed = 0;  // placements carrying the first oak's declared box to their tile (W206)
   CHECK(streamed.data.colliders.size() == 1);
+  // The first oak's tint (R261): the scene's flag either way, the loaded record's word read whole,
+  // and streamed, one entry by its place in the whole read, which its placement's id gives in every
+  // ring (scene_order_tests.cpp in systems/world has the key the world's consumer makes of it).
+  u32 tinted = 0;
+  CHECK(whole.data.tinted);
+  CHECK(streamed.data.tinted);
+  const u32 code = gfx::pack_instance_tint(Vec3{1.0f, 0.5f, 0.25f});
+  CHECK(gfx::instance_tint_code(whole.data.instances[whole.desc.authored_first]) == code);
+  CHECK(whole.data.tail_tints.empty());
+  REQUIRE(streamed.data.tail_tints.size() == 1);
+  CHECK(streamed.data.tail_tints[0].instance == whole.desc.authored_first);
+  CHECK(streamed.data.tail_tints[0].tint == code);
+  for (const gfx::InstanceDesc& kept : streamed.data.instances)
+    CHECK(gfx::instance_tint_code(kept) == 0u);
+  const std::span<const InstanceTint> tail(streamed.data.tail_tints.data(),
+                                           streamed.data.tail_tints.size());
   for (i32 z = -6; z <= 6; ++z) {
     for (i32 x = -6; x <= 6; ++x) {
       scene_gen::Placements tile;
@@ -340,6 +358,9 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
         CHECK(p.scale.x == w.transform.scale.x);
         CHECK(p.collider == w.collider);
         boxed += p.collider != 0 ? 1u : 0u;
+        const u32 found = instance_tint_of(tail, entry.motion_key_base + p.id - 1);
+        CHECK(found == (p.id == 1 ? code : 0u));
+        tinted += found != 0 ? 1u : 0u;
         ++matched;
       }
       // Farther rings draw the forms, and the ring past the last the last one's.
@@ -350,12 +371,14 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
       for (u32 i = 0; i < outer.instances.size(); ++i) {
         const u32 drawn = entry.meshes[outer.instances[i].mesh];
         CHECK(streamed.data.form_source[drawn] == entry.meshes[tile.instances[i].mesh]);
+        CHECK(outer.instances[i].id == tile.instances[i].id);
       }
     }
   }
   g->close(state);
   CHECK(matched == 121);
   CHECK(boxed == 1);
+  CHECK(tinted == 1);
   u32 set_boxed = 0;
   for (const scene::AuthoredInstance& a : set.instances)
     set_boxed += a.collision == 1 ? 1u : 0u;

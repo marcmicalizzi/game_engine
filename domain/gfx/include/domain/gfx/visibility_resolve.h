@@ -694,6 +694,11 @@ inline const char* set_projection(ResolveMaterial& material, bool world, u32 til
 inline bool material_projected(const ResolveMaterial& material) noexcept {
   return material_surface_class(material.flags) && (material.flags & k_material_projected) != 0u;
 }
+// The specialization constant material.slang's `k_scene_tint` is (R261; renderer.md, "An instance's
+// tint"; cluster_cull.h, `k_band_tint_mask`): given, true, to the resolve's, the bounce's and the
+// reference path tracer's pipelines where an instance of the scene declares a tint, and to no
+// pipeline otherwise, so a scene with none compiles what it compiled. Unset, it is false.
+inline constexpr u32 k_spec_scene_tint = 261u;
 // The world form's phase on one axis: (cell x 64000) modulo the tile, in [0, tile), whole
 // millimetres. **Operation for operation material.slang's `projection_phase_mm`**, the CPU's mirror
 // that world_eye_tests.cpp holds the card's to, bit for bit, and both to the exact remainder: the

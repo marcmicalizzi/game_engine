@@ -7,6 +7,8 @@
 #include <foundation/io/vfs.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/reference.h>
+#include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/vertex_colors.h>
 
 #include <cstring>
 #include <renderer_log.h>
@@ -145,15 +147,20 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   const gfx::DescriptorSetLayoutHandle set_layout = scene_->bindless().layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
   gfx::PipelineBatch batch(*device_);  // the two side by side (pipeline_batch.h)
-  // R389: the lamps' webs, where the renderer read one; unset, the tracer is the one it was.
+  // R389: the lamps' webs, where the renderer read one; R244: the meshes' vertex colours, where the
+  // scene holds them; R261: the instances' tints, where one is declared. With none of them the
+  // tracer is made with no constant, the one it was.
   gfx::Specialization spec;
-  spec.set(gfx::k_spec_scene_webs, 1u);
-  const bool webs = (renderer_->resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u;
+  if ((renderer_->resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u)
+    spec.set(gfx::k_spec_scene_webs, 1u);
+  vertex_color_specialize(spec, scene_->data().vertex_colors.any());
+  scene_tint_specialize(spec, scene_->data().tinted);
   const bool traced =
-      webs ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
-                                          sizeof(u64), spec, trace_, error)
-           : gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
-                                          sizeof(u64), trace_, error);
+      spec.count != 0u
+          ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
+                                         sizeof(u64), spec, trace_, error)
+          : gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
+                                         sizeof(u64), trace_, error);
   return traced &&
          gfx::create_compute_pipeline(*device_, shader->module, "tonemap_main", layouts,
                                       sizeof(u64), tonemap_, error) &&

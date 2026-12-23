@@ -498,12 +498,18 @@ TEST_CASE(
   house.transform = Transform3{Vec3{}, turn, Vec3::one()};
   house.origin = origin;
   desc.instances.push_back(house);
+  desc.tints.push_back(renderer::InstanceTint{0, 0x40302010u});
   std::string error;
   REQUIRE_MESSAGE(renderer::hang_scene_leaves(desc, error), error);
   REQUIRE(desc.leaves.size() == 5);
   CHECK(desc.meshes.size() == 6);  // the house's and one a leaf
   CHECK(desc.instances.size() == 6);
   CHECK(desc.instances[0].mesh == 0);  // the house keeps its place
+  REQUIRE(desc.tints.size() == 6);     // and its leaves have its tint, in their order (R261)
+  for (u32 i = 0; i < 6; ++i) {
+    CHECK(desc.tints[i].instance == i);
+    CHECK(desc.tints[i].tint == 0x40302010u);
+  }
 
   scene_gen::Placements tile;
   tile.meshes.push_back(

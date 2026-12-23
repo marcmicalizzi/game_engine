@@ -39,6 +39,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -228,7 +229,8 @@ void put(std::vector<u8>& out, T value) {
 }
 
 // A closed box from (-hx, 0, -hz) to (hx, h, hz) of one colour, as a glTF with its buffer inline.
-std::string box_gltf(f32 hx, f32 h, f32 hz, const char* color) {
+// R244: with `vertex_color`, every vertex carries it as `COLOR_0`.
+std::string box_gltf(f32 hx, f32 h, f32 hz, const char* color, const Vec3* vertex_color = nullptr) {
   const f32 x0 = -hx, x1 = hx, y0 = 0.0f, y1 = h, z0 = -hz, z1 = hz;
   struct Face {
     f32 n[3];
@@ -258,27 +260,37 @@ std::string box_gltf(f32 hx, f32 h, f32 hz, const char* color) {
     for (const u16 i : tri)
       put(bin, i);
   }
+  const bool colored = vertex_color != nullptr;
+  for (u32 v = 0; colored && v < 24; ++v) {  // from byte 648, on a 4-byte boundary
+    put(bin, vertex_color->x);
+    put(bin, vertex_color->y);
+    put(bin, vertex_color->z);
+  }
   char text[4096];
   std::snprintf(text, sizeof(text), R"({
   "asset": {"version": "2.0"},
   "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
   "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [%s, 1],
                  "metallicFactor": 0, "roughnessFactor": 1}}],
-  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2,
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1%s}, "indices": 2,
                               "material": 0}]}],
   "buffers": [{"byteLength": %u, "uri": "data:application/octet-stream;base64,%s"}],
   "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 288},
                   {"buffer": 0, "byteOffset": 288, "byteLength": 288},
-                  {"buffer": 0, "byteOffset": 576, "byteLength": 72}],
+                  {"buffer": 0, "byteOffset": 576, "byteLength": 72}%s],
   "accessors": [
     {"bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3",
      "min": [%g, 0, %g], "max": [%g, %g, %g]},
     {"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"},
-    {"bufferView": 2, "componentType": 5123, "count": 36, "type": "SCALAR"}]
+    {"bufferView": 2, "componentType": 5123, "count": 36, "type": "SCALAR"}%s]
 })",
-                color, static_cast<u32>(bin.size()), base64(bin).c_str(), static_cast<f64>(x0),
-                static_cast<f64>(z0), static_cast<f64>(x1), static_cast<f64>(y1),
-                static_cast<f64>(z1));
+                color, colored ? R"(, "COLOR_0": 3)" : "", static_cast<u32>(bin.size()),
+                base64(bin).c_str(),
+                colored ? R"(, {"buffer": 0, "byteOffset": 648, "byteLength": 288})" : "",
+                static_cast<f64>(x0), static_cast<f64>(z0), static_cast<f64>(x1),
+                static_cast<f64>(y1), static_cast<f64>(z1),
+                colored ? R"(, {"bufferView": 3, "componentType": 5126, "count": 24, "type": "VEC3"})"
+                        : "");
   return text;
 }
 
@@ -357,6 +369,7 @@ struct Restore {
     (void)tunables::apply_overrides("renderer.water.refract_objects=true");  // the default
     (void)tunables::apply_overrides("renderer.resolve.diagnose=0");
     (void)tunables::apply_overrides("renderer.water.underwater=false");  // W370, the default
+    (void)tunables::apply_overrides("renderer.material.vertex_color=false");  // R244, the default
   }
 };
 
@@ -383,6 +396,9 @@ struct ShotDesc {
   bool underwater = false;  // W370: `renderer.water.underwater`
   bool name_body = false;   // W370: and the body's instance in `eye_water`, the scene's one body
   bool low = false;         // W370: the water's low tier (`WaterQuality::Low`)
+  // R244: the `log` mesh's `COLOR_0`, null for none, and `renderer.material.vertex_color`.
+  const Vec3* log_vertex_color = nullptr;
+  bool vertex_color = false;
   u32 width = 480;
   u32 height = 320;
 };
@@ -390,22 +406,13 @@ struct ShotDesc {
 void shoot_scene(const gfx::Device& device, const ShotDesc& d, const SceneData& data,
                  const ResolvedSettings& resolved, u64 state, u64 bed, u32 shots, Shot* out);
 
-// Draws `desc.scene` `shots` times, each after a frame that fills the one-frame-late counts.
-void shoot(const gfx::Device& device, const test::TempDir& tmp, const ShotDesc& d, u32 shots,
-           Shot* out) {
-  REQUIRE(tunables::apply_overrides(d.refract ? "renderer.water.refract=1"
-                                              : "renderer.water.refract=0"));
-  REQUIRE(tunables::apply_overrides(d.volume ? "renderer.water.refract_volume=true"
-                                             : "renderer.water.refract_volume=false"));
-  REQUIRE(tunables::apply_overrides(d.objects ? "renderer.water.refract_objects=true"
-                                              : "renderer.water.refract_objects=false"));
-  const std::string diagnose = "renderer.resolve.diagnose=" + std::to_string(d.diagnose);
-  REQUIRE(tunables::apply_overrides(diagnose));
-  REQUIRE(tunables::apply_overrides(d.underwater ? "renderer.water.underwater=true"
-                                                 : "renderer.water.underwater=false"));
+// Writes the shot's meshes and scene under `tmp` and loads them, with no device.
+void load_shot(const test::TempDir& tmp, const ShotDesc& d, SceneData& data) {
+  REQUIRE(tunables::apply_overrides(d.vertex_color ? "renderer.material.vertex_color=true"
+                                                   : "renderer.material.vertex_color=false"));
   {
     std::ofstream file(tmp.file("log.gltf"), std::ios::binary);
-    file << box_gltf(d.log_hx, d.log_h, d.log_hz, d.log_color);
+    file << box_gltf(d.log_hx, d.log_h, d.log_hz, d.log_color, d.log_vertex_color);
   }
   {
     std::ofstream file(tmp.file("plate.gltf"), std::ios::binary);
@@ -420,8 +427,25 @@ void shoot(const gfx::Device& device, const test::TempDir& tmp, const ShotDesc& 
   std::string error;
   REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
   desc.ddc = tmp.file("ddc");
-  SceneData data;
   REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+}
+
+// Draws `desc.scene` `shots` times, each after a frame that fills the one-frame-late counts.
+void shoot(const gfx::Device& device, const test::TempDir& tmp, const ShotDesc& d, u32 shots,
+           Shot* out) {
+  REQUIRE(tunables::apply_overrides(d.refract ? "renderer.water.refract=1"
+                                              : "renderer.water.refract=0"));
+  REQUIRE(tunables::apply_overrides(d.volume ? "renderer.water.refract_volume=true"
+                                             : "renderer.water.refract_volume=false"));
+  REQUIRE(tunables::apply_overrides(d.objects ? "renderer.water.refract_objects=true"
+                                              : "renderer.water.refract_objects=false"));
+  const std::string diagnose = "renderer.resolve.diagnose=" + std::to_string(d.diagnose);
+  REQUIRE(tunables::apply_overrides(diagnose));
+  REQUIRE(tunables::apply_overrides(d.underwater ? "renderer.water.underwater=true"
+                                                 : "renderer.water.underwater=false"));
+  std::string error;
+  SceneData data;
+  load_shot(tmp, d, data);
   RenderSettings settings;
   settings.shadows = ShadowMode::RayTraced;
   settings.off_frustum_casters = d.light_volumes;
@@ -723,6 +747,78 @@ TEST_CASE("water refract: a stone 6 cm tall on the bed is seen through the surfa
   CHECK(today[0].frame.ids == whole[0].frame.ids);       // shading: no surface moves
   CHECK(c.off_water == 0u);
   CHECK(seen > 100u);
+}
+
+// R244, the hit under the water. A bed of slabs 3 m square and 0.3 m thick stands in for the pool's
+// bed under 4 m of still water, seen as the log above is: one whose mesh carries a colour, one
+// whose base colour is the product, and one with neither. The ray through the surface shades the
+// first as the second, to the byte's rounding the renderer's own cases allow (the two base colours
+// are about 1e-6 apart), and the third is another picture. Its floor is by arithmetic: the slab's
+// top is seen through the surface 66 degrees from the vertical over 9 m^2 x 0.129 x 0.085 rad^2 a
+// square metre, about 7,500 of the picture's pixels at 277 pixels a radian, and a quarter is asked.
+TEST_CASE("vertex colour: a coloured bed under still water is the product's bed") {
+  const test::TempDir tmp("water_refract_vertex_color");
+  Restore restore;
+  const std::string scene =
+      pool_scene(R"({"mesh": 0, "translation": [0, 0, 0], "ground": true})", true,
+                 R"(, "absorption": [0.12, 0.05, 0.04], "scattering": [0.01, 0.012, 0.015])");
+  // Bytes hold it exactly, so the product below is the file's to the float's rounding.
+  const Vec3 tint{1.0f, 128.0f / 255.0f, 64.0f / 255.0f};
+  char product[96];
+  std::snprintf(product, sizeof(product), "0.8, %.9g, %.9g", 0.8 * 128.0 / 255.0,
+                0.8 * 64.0 / 255.0);
+  ShotDesc d;
+  d.scene = scene.c_str();
+  d.eye = WorldPos{-5.0, -0.5, -5.0};
+  d.target = WorldPos{0.0, -5.8, 0.0};
+  d.objects = true;  // the default
+  d.vertex_color = true;
+  d.log_hx = 1.5f;
+  d.log_h = 0.3f;
+  d.log_hz = 1.5f;
+  d.log_color = "0.8, 0.8, 0.8";
+  d.log_vertex_color = &tint;
+  {
+    SceneData data;  // no device: the load holds the slab's colours, and nothing for the rest
+    load_shot(tmp, d, data);
+    REQUIRE(data.vertex_colors.any());
+    CHECK(data.vertex_colors.runs[0].vertex_count >= 24u);
+    CHECK(data.vertex_colors.colors.size() == data.vertex_colors.runs[0].vertex_count);
+  }
+  if (!gpu_here()) return;
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  Shot colored[1], baked[1], white[1];
+  shoot(device, tmp, d, 1, colored);
+  d.log_vertex_color = nullptr;
+  shoot(device, tmp, d, 1, white);
+  d.log_color = product;
+  shoot(device, tmp, d, 1, baked);
+  device.destroy();
+  REQUIRE(colored[0].stats.water_refract);
+  REQUIRE(colored[0].water_instance != ~0u);
+  CHECK(colored[0].frame.ids == baked[0].frame.ids);
+  CHECK(colored[0].frame.ids == white[0].frame.ids);
+  const auto apart = [](const CapturedFrame& a, const CapturedFrame& b, u32 p) {
+    i32 most = 0;
+    for (u32 c = 0; c < 3; ++c) {
+      const i32 step = i32{a.color[p * 4 + c]} - i32{b.color[p * 4 + c]};
+      most = std::max(most, step < 0 ? -step : step);
+    }
+    return most;
+  };
+  u32 seen = 0;  // water pixels the slab's colour is plain in
+  i32 worst = 0;
+  for (u32 p = 0; p < d.width * d.height; ++p) {
+    if (!is_water(colored[0].frame, p, colored[0].water_instance)) continue;
+    if (apart(baked[0].frame, white[0].frame, p) >= 8) ++seen;
+    worst = std::max(worst, apart(colored[0].frame, baked[0].frame, p));
+  }
+  MESSAGE("the coloured bed: " << seen << " water pixels show its colour, worst " << worst
+                               << " of 255 from the product's");
+  REQUIRE(seen > 1900u);
+  CHECK(worst <= 1);
 }
 
 // W369, the skip. A red post 0.6 m square and 3 m tall standing through the middle of a bowl only

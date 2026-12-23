@@ -133,7 +133,7 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
   const Surface surf = surface_at(geo, instance, tri,
                                   float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
                                   ray.Origin);
-  const ResolveMaterial material = material_of(geo, instance, entry.y);
+  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   // W369: with the switch, the ground by what it is; anything else is what stands in the water,
   // seen to its last centimetre over the bed.
   if (k_water_refract_objects && water_refract_is_ground(params, material.flags, instance))
@@ -193,6 +193,10 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
       sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
     }
     albedo = sampled.albedo;
+    // R244: as the resolve multiplies it.
+    if (k_scene_vertex_color)
+      albedo *= vertex_color_tint(
+          geo, instance, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y));
     roughness = sampled.roughness;
     metallic = sampled.metallic;
     emissive = sampled.emissive;

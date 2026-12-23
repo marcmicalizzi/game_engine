@@ -2133,9 +2133,11 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .reflect = scene_->has_reflective_materials(),
                     .transmit = scene_->has_transmitting_materials(),
                     .projection = scene_->has_projected_materials(),
-                    .diagnose = resolve_diagnose_,                   // R283
-                    .wet_reach = scene_->water_reach().width != 0u,  // R330
-                    .water_reflect_pass = water_reflect_pass_};      // R380
+                    .diagnose = resolve_diagnose_,                       // R283
+                    .wet_reach = scene_->water_reach().width != 0u,      // R330
+                    .water_reflect_pass = water_reflect_pass_,           // R380
+                    .vertex_color = scene_->data().vertex_colors.any(),  // R244
+                    .tint = scene_->data().tinted};                      // R261
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -2653,6 +2655,8 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.sky_glow = sky_.active() && sky_.has_glow();
   facts.wet_reach = scene_->water_reach().width != 0u;
   facts.water_reflect_pass = water_reflect_pass_;
+  facts.vertex_color = scene_->data().vertex_colors.any();
+  facts.tint = scene_->data().tinted;
   return facts;
 }
 

@@ -436,7 +436,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float3 b = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
     Surface s = surface_at(geo, instance, tri, b, origin);
 
-    const ResolveMaterial material = material_of(geo, instance, entry.y);
+    const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
     // A world tile's UVs are from its corner: the resolve's offset puts them back in the grid's frame.
     const float2 surface_uv =
         s.uv + terrain_uv_offset(instance, params->terrain_uv_x0_mm, params->terrain_uv_z0_mm,
@@ -481,6 +481,8 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     // a ray has no pixel footprint, and the jittered samples a reference pixel averages are the
     // filter, so a converged reference is what the resolve's fade and roughness transfer stand for.
     float3 albedo = sampled.albedo;
+    // R244: the resolve's multiply, in its place, before the ground's detail.
+    if (k_scene_vertex_color) albedo *= vertex_color_tint(geo, instance, tri, b);
     float roughness = sampled.roughness;
     if ((material.flags & k_material_ground_detail) != 0 && params->ground_detail != 0) {
       // The hit as its triangle's first corner and the rest from it, so the detail takes it from

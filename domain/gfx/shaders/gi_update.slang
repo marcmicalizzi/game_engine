@@ -201,7 +201,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   const float2 bary = query.CommittedTriangleBarycentrics();
   const Surface hit =
       surface_at(geo, instance, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y), origin);
-  const ResolveMaterial material = material_of(geo, instance, entry.y);
+  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   // R431: a grey surface in place of the ground's blend, the projection and the textures. The
   // material's record is still read above: its flags choose foliage, the crown and the specular
   // below, which are the lighting's. The grey is the declaration's own value, so no path can read
@@ -240,6 +240,10 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
                                         float3(1.0 - bary.x - bary.y, bary.x, bary.y), hit.normal),
                         false)
                   : sample_material(material, material_uv(material, surface_uv * material.uv_scale));
+    // R244: as the resolve multiplies it, so a coloured wall bounces its colour.
+    if (k_scene_vertex_color)
+      sampled.albedo *= vertex_color_tint(geo, instance, tri,
+                                          float3(1.0 - bary.x - bary.y, bary.x, bary.y));
   }
   float3 n = hit.normal;
   if (dot(n, hit.geometric) < 0.0) n = -n;
