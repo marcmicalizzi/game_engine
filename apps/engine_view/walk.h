@@ -383,8 +383,9 @@ class Walker {
              const scene_collision::ProxySource* proxies = nullptr);
   bool available() const noexcept;
   // **Whether there is a player to wait for** (apps.md, "--startup-trace"): `available()` over a
-  // terrain, and on a scene with no terrain while the walker is put down — from a drop that found
-  // ground to a drop refused (W310) — so a session there that only flies is ready as it always was.
+  // terrain, but for a drop refused in a declared space until the next that finds ground (W323),
+  // and on a scene with no terrain while the walker is put down — from a drop that found ground to
+  // a drop refused (W310) — so a session there that only flies is ready as it always was.
   bool player() const noexcept;
   // "physics" or "ground-follow" (or "none" before `start` or with nothing to walk on), and the
   // sentence saying why a walker is not the physical one.

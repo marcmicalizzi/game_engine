@@ -1429,6 +1429,7 @@ TEST_CASE("walk: a drop in a declared space with nothing under it is refused, na
   REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
   REQUIRE(walker.available());
   CHECK(std::string(walker.collision()) == k_collision);
+  CHECK(walker.player());  // over a terrain there is one to wait for before its first drop
   // Put down outside it first: on the street over it, and beside it at its own height.
   for (const WorldPos outside : {WorldPos{2.0, 20.0, 3.0}, WorldPos{20.0, -11.5, 3.0}}) {
     (void)walker.drop(outside);
@@ -1460,6 +1461,10 @@ TEST_CASE("walk: a drop in a declared space with nothing under it is refused, na
   // Refused is not stopped: the next drop that finds ground stands on it.
   (void)walker.drop(WorldPos{2.0, 20.0, 3.0});
   CHECK_FALSE(walker.refused());
+  CHECK(walker.player());
+  // A teleport refused leaves the walker standing where it stood, a player still.
+  (void)walker.teleport(inside);
+  CHECK(walker.refused());
   CHECK(walker.player());
 }
 

@@ -1080,7 +1080,9 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
 
 bool Walker::available() const noexcept { return impl_->walkable; }
 bool Walker::player() const noexcept {
-  return impl_->walkable && (impl_->ground != nullptr || impl_->placed);
+  // Over a terrain before its first drop too, but not after one a space refused (W323).
+  const Impl& w = *impl_;
+  return w.walkable && (w.placed || (w.ground != nullptr && !w.refused));
 }
 const char* Walker::collision() const noexcept { return impl_->collision; }
 const std::string& Walker::why() const noexcept { return impl_->why; }
@@ -1541,8 +1543,8 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
     }
     if (!stay) {
       // **A refused drop leaves nobody standing** (W310): the session flies on, so `player()`
-      // says no player, as before a first drop, even where an earlier drop had put one down; the
-      // body stays where it stood, and the next drop that finds ground moves it there.
+      // says no player, over a terrain too, even where an earlier drop had put one down; the body
+      // stays where it stood, and the next drop that finds ground moves it there.
       w.placed = false;
       return camera;
     }
