@@ -210,7 +210,7 @@ Remove-Item Env:LINK
 tools/launch-image.ps1 contents -Image $exe -Map $map
 ```
 
-The second column is the same with `$env:LINK = "/MAP:$map /OPT:REF"`. Keep a copy of each executable for the launches, then delete the tree's and build once more with no `LINK`, which puts back the image the preset makes.
+The second column is the same with `$env:LINK = "/MAP:$map /OPT:REF,NOICF"`: folding is named off, so the column is what dropping alone takes out, and the map gives no function's bytes to a library whose twin was folded into it. Keep a copy of each executable for the launches, then delete the tree's and build once more with no `LINK`, which puts back the image the preset makes.
 
 ### A launch, from both volumes
 

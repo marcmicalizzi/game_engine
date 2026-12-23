@@ -150,7 +150,8 @@ function Show-Contents {
 # The CPU's load now, in percent, or null where the system does not say.
 function Get-CpuLoad {
   if (-not $IsWindows) { return $null }
-  try { [double](Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average } catch { $null }
+  try { $average = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average } catch { return $null }
+  if ($null -eq $average) { $null } else { [double]$average }   # a null cast to a number would read 0%
 }
 
 # One launch, stopped before its load: the creation's milliseconds and `main`'s from the launch.
@@ -211,7 +212,11 @@ function Show-Launches {
     }
   }
   finally {
-    foreach ($p in $places) { Remove-Item -Recurse -Force -LiteralPath $p.Folder -ErrorAction SilentlyContinue }
+    foreach ($p in $places) {
+      Remove-Item -Recurse -Force -LiteralPath $p.Folder -ErrorAction SilentlyContinue
+      # A scanner may still hold the image: a copy left behind is said, never silent.
+      if (Test-Path -LiteralPath $p.Folder) { Write-Warning "launch-image: $($p.Folder) could not be removed" }
+    }
   }
   '{0}: {1:N0} bytes, {2} launches a place' -f (Split-Path $Image -Leaf), (Get-Item -LiteralPath $Image).Length, $Launches
   '--- ms: the parent''s creation, the launch to main; the CPU''s load before each'
