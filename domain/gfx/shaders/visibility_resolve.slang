@@ -3127,6 +3127,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         params->light_grid != 0 && !lights_out ? params->lights + uint64_t(params->light_grid)
                                                : uint64_t(0),
         light_count, s.position);
+    // R459: the pixel's step over the surface, which a lamp's picture is filtered by; nothing else
+    // reads it, and with no picture in the scene it is not worked out.
+    float3 light_dp_dx = float3(0.0);
+    float3 light_dp_dy = float3(0.0);
+    if (k_scene_lamp_pictures) screen_position_gradients_at(tri, at, light_dp_dx, light_dp_dy);
     uint i;
     // **A cap on the shadow rays a pixel traces** (renderer.md; R213, after Ward's adaptive shadow
     // testing, 1991, with the pixel's own tests for his history): where more finite lights reach
@@ -3171,7 +3176,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         float3 light_dir;
         float3 radiance;
         float light_distance;
-        if (!light_sample(lights[i], s.position, light_dir, radiance, light_distance)) continue;
+        if (!light_sample(lights[i], light_ask(params->lights, i, light_dp_dx, light_dp_dy),
+                          s.position, light_dir, radiance, light_distance)) {
+          continue;
+        }
         if (!(card_law || (foliage ? foliage_lights(material, surface, light_dir)
                                    : dot(surface.normal, light_dir) > 0.0))) {
           continue;
@@ -3214,7 +3222,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       float3 light_dir;
       float3 radiance;
       float light_distance;
-      if (!light_sample(lights[i], s.position, light_dir, radiance, light_distance)) continue;
+      if (!light_sample(lights[i], light_ask(params->lights, i, light_dp_dx, light_dp_dy),
+                        s.position, light_dir, radiance, light_distance)) {
+        continue;
+      }
       if (has_sky && lights[i].direction_type.w >= 1.5) {
         radiance = sky_light_at(sky, s.position, light_dir, radiance);
       }

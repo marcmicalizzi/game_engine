@@ -5,6 +5,7 @@
 // branch, so a pipeline added there and not here fails a case rather than a frame.
 #include "resolve_classes.h"
 
+#include <domain/gfx/lamp_picture.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/flora_motion.h>
@@ -50,6 +51,10 @@ void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept {
 
 void scene_unshadowed_specialize(gfx::Specialization& spec, bool unshadowed) noexcept {
   if (unshadowed) spec.set(gfx::k_spec_scene_unshadowed_lamps, 1u);
+}
+
+void scene_lamp_pictures_specialize(gfx::Specialization& spec, bool pictured) noexcept {
+  if (pictured) spec.set(gfx::k_spec_scene_lamp_pictures, 1u);
 }
 
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
@@ -110,6 +115,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // W387 (`renderer.water.channel_flume`, off): on every water module's pipeline, only while on.
   water_channel_flume_specialize(out.specialization, facts.water);
   scene_coat_specialize(out.specialization, facts.coat);  // R469 (`renderer.material.clear_coat`)
+  scene_lamp_pictures_specialize(out.specialization, facts.lamp_pictures);  // R459
   return out;
 }
 

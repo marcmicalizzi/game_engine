@@ -298,8 +298,10 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u ^
                                      asuint(dir.x) ^ hit_lamps_hash(asuint(dir.z)));
+    // R459: a lamp's picture over a twentieth of the ray's length, the patch a cosine ray stands for
+    // as the terrain's masks are read above.
     light += hit_lamps(params, surface, coat, hit.position, hit.geometric, optics, transmit, spread,
-                       bias, true, seed);
+                       bias, true, seed, 0.05 * query.CommittedRayT());
   }
   // The cache at the hit, and **nothing** where its cells are empty: only the picture's pixels
   // sample, so a surface out of every view (the wall behind the eye, a trunk's far side) has no

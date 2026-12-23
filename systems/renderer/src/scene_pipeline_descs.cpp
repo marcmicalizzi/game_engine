@@ -76,6 +76,7 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   scene_unshadowed_specialize(out, lamps != 0u && facts.unshadowed_lamps);
   if (facts.pane_share) out.set(gfx::k_spec_transmit_share, 1u);  // R270: at the bounce's hits
   scene_coat_specialize(out, facts.coat);                         // R469: the same
+  scene_lamp_pictures_specialize(out, facts.lamp_pictures);  // R459: the lamps lighting that hit
   if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
   return out;
 }

@@ -35,6 +35,7 @@
 #include <systems/renderer/admission.h>
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/fire.h>
+#include <systems/renderer/lamp_picture.h>
 #include <systems/renderer/ring_forms.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/vertex_colors.h>
@@ -920,6 +921,11 @@ struct SceneDesc {
   // The photometric webs the file's lamps and its props' lamps name (R389), each once; a lamp's
   // `FireDesc::web` is its index here plus one. Empty: no lamp names a profile.
   Vector<LampWeb> lamp_webs;
+  // The pictures those lamps throw (R459, lamp_picture.h), one a lamp that names one
+  // (`FireDesc::picture` is its index here plus one), and the images the pictures name, each once,
+  // read and probed but not yet built. Empty: no lamp names a picture.
+  Vector<LampPictureDesc> lamp_pictures;
+  Vector<LampSlide> lamp_slides;
   // Where on the Earth the scene is (`engine.scene.Georeference`, W186; scene_gen's
   // georeference.h), its form checked and nothing in it read. Null: the file says nothing of it.
   std::optional<scene::Georeference> georeference;
@@ -1493,6 +1499,8 @@ struct SceneData {
   Vector<FireDesc> fires;
   Vector<FireDesc> lamps;
   Vector<LampWeb> lamp_webs;  // R389: the webs they name, uploaded by `SceneRenderer::create`
+  Vector<LampPictureDesc> lamp_pictures;  // R459: the pictures they throw
+  Vector<LampSlide> lamp_slides;          // and those pictures' images, built; uploaded there too
   // Carried from the `SceneDesc`: where on the Earth the scene is (W186), for `render.scenes` and
   // tools; the picture never reads it.
   std::optional<scene::Georeference> georeference;

@@ -263,13 +263,18 @@ bool occluded(PathTraceParams* params, float3 origin, float3 direction, float t_
 // answer): a reference traces what it adds.
 
 // One lamp's unshadowed term at the vertex; false where it adds nothing (past its reach, outside
-// its cone, facing away), which spends no ray.
-bool lamp_term(ResolveLight lamp, BrdfSurface surface, BrdfCoat coat, float3 position, bool foliage,
-               float transmit, float spread, out float3 term, out float3 light_dir,
-               out float light_distance) {
+// its cone, facing away), which spends no ray. A lamp's picture (R459) is read at the point itself,
+// with no width, since the samples of a pixel are its filter.
+bool lamp_term(PathTraceParams* params, uint index, BrdfSurface surface, BrdfCoat coat,
+               float3 position, bool foliage, float transmit, float spread, out float3 term,
+               out float3 light_dir, out float light_distance) {
+  ResolveLight* lamps = (ResolveLight*)params->lamps;
   float3 radiance;
   term = float3(0.0);
-  if (!light_sample(lamp, position, light_dir, radiance, light_distance)) return false;
+  if (!light_sample(lamps[index], light_ask(params->lamps, index, float3(0.0), float3(0.0)),
+                    position, light_dir, radiance, light_distance)) {
+    return false;
+  }
   if (foliage ? !brdf_foliage_lights(surface, light_dir, transmit, spread)
               : dot(surface.normal, light_dir) <= 0.0) {
     return false;
@@ -302,7 +307,7 @@ float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat,
       float3 term;
       float3 light_dir;
       float light_distance;
-      if (!lamp_term(lamps[i], surface, coat, position, foliage, transmit, spread, term, light_dir,
+      if (!lamp_term(params, i, surface, coat, position, foliage, transmit, spread, term, light_dir,
                      light_distance)) {
         continue;
       }
@@ -327,7 +332,7 @@ float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat,
     float3 term;
     float3 light_dir;
     float light_distance;
-    if (!lamp_term(lamps[i], surface, coat, position, foliage, transmit, spread, term, light_dir,
+    if (!lamp_term(params, i, surface, coat, position, foliage, transmit, spread, term, light_dir,
                    light_distance)) {
       continue;
     }
@@ -399,7 +404,10 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat, f
     float3 light_dir;
     float3 radiance;
     float light_distance;
-    if (!light_sample(lights[i], position, light_dir, radiance, light_distance)) continue;
+    if (!light_sample(lights[i], light_ask(params->lights, i, float3(0.0), float3(0.0)), position,
+                      light_dir, radiance, light_distance)) {
+      continue;
+    }
     if (foliage ? !brdf_foliage_lights(surface, light_dir, transmit, spread)
                 : dot(surface.normal, light_dir) <= 0.0) {
       continue;

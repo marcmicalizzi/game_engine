@@ -1819,6 +1819,51 @@ struct Fire @version(1) {
   seed: u32 = 1
 }
 
+/// The patterns a lamp's picture can be with no file (R459; `LampPicture.pattern`).
+enum LampPattern : u8 {
+  /// No pattern: the picture is `image`.
+  None = 0
+  /// Lit stripes that repeat across the picture's width and run its whole height.
+  Bars = 1
+  /// Lit squares that repeat both ways, with dark lines between them: a window's panes.
+  Grid = 2
+}
+
+/// **What a lamp's light is thrown through** (roadmap R459; renderer.md, "A lamp's picture"): a flat
+/// slide across the light's axis, as a projector's gate holds one, so a surface square to the axis
+/// shows the picture undistorted at any distance and a slanted one shows it stretched. An image's
+/// colour tints the light and a grey image shapes it alone; a pattern shapes it. It only takes light
+/// away: white is the lamp as it is without one. The lamp's cone, or its photometric web, still
+/// bounds the light, and nothing outside it is lit.
+struct LampPicture @version(1) {
+  /// An image file (PNG, JPEG, TGA or BMP; sRGB), relative to the scene file. One of `image` and
+  /// `pattern` is given and never both. Its top row is thrown towards the top of the picture, and it
+  /// reads the right way round to an eye looking the way the light goes. Its alpha is not read.
+  image: string
+  pattern: LampPattern = None
+  /// One stripe or square with the dark beside it, as a share of the picture's width, [0.001, 1].
+  /// Read only with a `pattern`.
+  period: f32 = 0.125
+  /// The lit share of a period along each axis the pattern repeats on, (0, 1]. A lit stripe or
+  /// square is centred on the light's axis while the picture has not moved.
+  open: f32 = 0.5
+  /// How far the picture moves in a second of the world's clock, in picture widths, x across it and
+  /// y down it, each within 100. An image that moves has to repeat.
+  drift: vec2
+  /// The image is tiled over the whole plane instead of standing alone with dark around it. Read
+  /// only with an `image`; a pattern always repeats.
+  repeat: bool = false
+  /// The half-angle from the axis the picture's width reaches, degrees, (0, 80]. 0: the lamp's
+  /// `outer_cone_deg`, so the picture is as wide as the cone. A lamp with a `profile` has no cone of
+  /// its own and has to say it, and so has a cone wider than 80 degrees.
+  half_angle_deg: f32 = 0 @unit(deg)
+  /// The way the picture's width runs, left to right, perpendicular to the lamp's `direction` within
+  /// a degree (then made exactly so), any length; in the same frame as `direction`. Absent (all
+  /// zero): level, so the picture stands upright, and the frame's +x for a lamp pointed straight up
+  /// or down.
+  u_axis: vec3
+}
+
 /// **A steady lamp** (roadmap R86; renderer.md, "Lamps"; plan 14 §14.3, "Globe lanterns"): a point
 /// light of a colour, an intensity and a reach in the frame's lights, placed and lit as a fire's
 /// light is but with no flame, no smoke and no flicker. Its globe is a mesh's: the lantern's
@@ -1829,7 +1874,8 @@ struct Fire @version(1) {
 /// light down and along the street and none upward. Version 3 (R389) gave it a fixture's
 /// photometric web: the candela a real head throws each way, read from an LM-63 or EULUMDAT file.
 /// Version 4 (R464) gave it a temperature beside its colour, and a word for one casting no shadow.
-struct Lamp @version(4) @additive(2, 3, 4) {
+/// The version R459 brings gave it a picture its light is thrown through.
+struct Lamp @version(R459_LAMP_VERSION_OWED) @additive(2, 3, 4, R459_LAMP_VERSION_OWED) {
   name: string
   /// The light's centre (the globe's).
   position: worldpos @unit(m)
@@ -1890,6 +1936,10 @@ struct Lamp @version(4) @additive(2, 3, 4) {
   /// fill light's, which an author keeps inside its room by `reach_m` or a cone. `radius_m` is then
   /// not read.
   shadow: bool = true @since(4)
+  /// **A picture the light is thrown through** (R459; renderer.md, "A lamp's picture"): an image or a
+  /// pattern, still or moving with the world's clock. Read only with a `direction` or a `profile`: a
+  /// point lamp has no axis to throw it along and is refused one. Absent: the lamp as before.
+  picture: LampPicture? @since(R459_LAMP_VERSION_OWED)
 }
 
 /// A mesh a scene loads and places nowhere, so that a game module running over the scene

@@ -12,6 +12,7 @@
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/display.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/lamp_picture.h>
 #include <domain/gfx/light_grid.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/water_swash.h>
@@ -22,6 +23,7 @@
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/eye_shell.h>
 #include <systems/renderer/gi_preroll.h>
+#include <systems/renderer/lamp_picture.h>
 #include <systems/renderer/light_reach.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/scene_pipeline_descs.h>
@@ -83,6 +85,10 @@
 #include <white_balance_pass.h>
 
 namespace engine::renderer {
+
+namespace detail {
+gfx::Format built_texture_format(const texture::TextureData& t) noexcept;  // gpu_scene.cpp's
+}  // namespace detail
 
 namespace {
 
@@ -245,12 +251,31 @@ constexpr u64 shadow_maps_offset(u32 views, u32 lamp_maps) noexcept {
   if (lamp_maps != 0) return (light_grid_offset(views) + k_light_grid_room + 15) & ~u64{15};
   return sizeof(gfx::ResolveParams) * views + k_view_lights * sizeof(gfx::ResolveLight);
 }
-// The bytes of a slot's resolve buffer, and the end behind which the glossy reflections' blocks
-// stand where the load made room for them (R456; glossy_frames.h).
+// The bytes of a slot's resolve buffer before the lamps' pictures.
 constexpr u64 resolve_block_bytes(u32 views, u32 lamp_maps) noexcept {
   if (lamp_maps == 0) return light_grid_offset(views) + k_light_grid_room;
   return shadow_maps_offset(views, lamp_maps) + sizeof(gfx::ShadowMapParams) +
          sizeof(gfx::LampMapParams);
+}
+// Where a slot's lamps' pictures are (gfx/lamp_picture.h; R459): behind the grid and the lamps'
+// maps, a whole number of lights past the light array's head, since a light says where its record
+// is in steps of one. The room is a record a lamp, and is there only in a scene whose lamps throw
+// pictures.
+constexpr u64 lamp_picture_steps_to(u32 views, u32 lamp_maps) noexcept {
+  const u64 lights = sizeof(gfx::ResolveParams) * u64{views};
+  const u64 behind = resolve_block_bytes(views, lamp_maps) - lights;
+  return (behind + sizeof(gfx::ResolveLight) - 1) / sizeof(gfx::ResolveLight);
+}
+constexpr u64 lamp_picture_offset(u32 views, u32 lamp_maps) noexcept {
+  return sizeof(gfx::ResolveParams) * u64{views} +
+         lamp_picture_steps_to(views, lamp_maps) * sizeof(gfx::ResolveLight);
+}
+// The bytes of a slot's resolve buffer with them, and the end behind which the glossy reflections'
+// blocks stand where the load made room for those (R456; glossy_frames.h).
+constexpr u64 resolve_slot_bytes(u32 views, u32 lamp_maps, bool pictured) noexcept {
+  return pictured ? lamp_picture_offset(views, lamp_maps) +
+                        u64{k_max_lamps} * sizeof(gfx::LampPicture)
+                  : resolve_block_bytes(views, lamp_maps);
 }
 // **Lamps in the maps** (R461; lamp_shadow_maps.h): this frame's maps fit to the last `lamps` of
 // `lighting`'s array, and their block written behind `block`, where the caller writes `maps`. With
@@ -606,6 +631,14 @@ SceneLightBits light_bits(const ResolvedSettings& resolved, std::span<const Fire
   }
   bits.webs = lit && webbed ? gfx::k_resolve_diagnose_webs : 0u;
   bits.unshadowed = lit && unshadowed;
+
+  // R459: a lamp's picture, read alike from the two forms for the same reason.
+  bool pictured = false;
+  for (const FireDesc& lamp : lamps)
+    pictured = pictured || lamp.picture != 0u;
+  for (const SceneProp& prop : props)
+    pictured = pictured || (prop.lamp.has_value() && prop.lamp->picture != 0u);
+  bits.pictures = lit && pictured;
   return bits;
 }
 }  // namespace
@@ -941,12 +974,14 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   fires_.reset(scene.data());
   // R389: the lamps' webs as images, and the fire set's lamps bound to their slots.
   if (!create_lamp_webs(error)) return false;
+  if (!create_lamp_slides(error)) return false;  // R459: the pictures' images, the same way
   // R213 and R347: the cap and the hits' lamp walk compiled into the resolve or not, from the
   // lights the frame will load (R361), by the reading the early compile predicts
   // (`scene_light_bits`)
   const SceneLightBits lights_read = scene_light_bits(resolved, scene.data());
   light_cap_ = lights_read.light_cap;
   unshadowed_lamps_ = lights_read.unshadowed;  // R464
+  lamp_pictures_ = lights_read.pictures;  // R459
   far_forest_.reset(&scene.data().far_forest);
   frame_fires_.clear();
   frame_fires_.reserve(k_max_fires);
@@ -1223,7 +1258,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                                 u64{views} * gfx::k_hidden_words * sizeof(u32),
                             k_address, true, params_[slot], error) &&
          gfx::create_buffer(device,
-                            resolve_block_bytes(views, resolved_.lamp_maps) + glossy_room(views),
+                            resolve_slot_bytes(views, resolved_.lamp_maps, lamp_pictures_) +
+                                glossy_room(views),
                             k_address, true, resolves_[slot], error) &&
          gfx::create_buffer(device, stat_bytes, gfx::BufferUsage::TransferDst, true,
                             stat_blocks_[slot], error);
@@ -1748,6 +1784,115 @@ void SceneRenderer::destroy_lamp_webs() noexcept {
   }
   lamp_web_images_.clear();
   lamp_web_slots_.clear();
+}
+
+// **The images the lamps throw** (R459; renderer.md, "A lamp's picture"): one sampled image a slide
+// of the scene's `lamp_slides`, its whole mip chain, and a sampler for each of the two ways a slide
+// ends at its border, made only where one is read. Nothing in flight reads them.
+bool SceneRenderer::create_lamp_slides(std::string* error) {
+  destroy_lamp_slides();
+  const Vector<LampSlide>& slides = scene_->data().lamp_slides;
+  if (slides.empty()) return true;
+  gfx::BindlessSet& bindless = scene_->bindless();
+  lamp_slide_images_.reserve(slides.size());
+  lamp_slide_slots_.reserve(slides.size());
+  for (const LampSlide& slide : slides) {
+    const u32 levels = slide.texture.levels.size();
+    if (levels == 0) {
+      if (error != nullptr) *error = "picture.image: " + slide.path + ": was not built at the load";
+      destroy_lamp_slides();
+      return false;
+    }
+    LampSampler& sampler = lamp_slide_samplers_[slide.repeat ? 1 : 0];
+    if (sampler.slot == gfx::BindlessSet::k_invalid_slot) {
+      gfx::SamplerDesc how;
+      how.address_u = slide.repeat ? gfx::SamplerAddressMode::Repeat
+                                   : gfx::SamplerAddressMode::ClampToEdge;
+      how.address_v = how.address_u;
+      if (!gfx::create_sampler(*device_, how, sampler.sampler, error)) {
+        destroy_lamp_slides();
+        return false;
+      }
+      sampler.slot = bindless.add_sampler(sampler.sampler);
+    }
+    Vector<gfx::ImageLevelData> chain;
+    chain.reserve(levels);
+    for (u32 level = 0; level < levels; ++level) {
+      const std::span<const u8> bytes = slide.texture.level_bytes(level);
+      chain.push_back(gfx::ImageLevelData{bytes.data(), bytes.size()});
+    }
+    lamp_slide_images_.push_back(LampWebImage{});
+    LampWebImage& made = lamp_slide_images_.back();
+    if (!gfx::upload_image_2d_levels(
+            *device_, slide.texture.width, slide.texture.height,
+            detail::built_texture_format(slide.texture),
+            std::span<const gfx::ImageLevelData>(chain.data(), chain.size()), made.image, error) ||
+        !gfx::create_image_view(*device_, made.image, made.view, error)) {
+      destroy_lamp_slides();
+      return false;
+    }
+    made.slot = bindless.add_sampled_image(made.view, gfx::ImageLayout::ShaderReadOnly);
+    if (made.slot == gfx::BindlessSet::k_invalid_slot ||
+        sampler.slot == gfx::BindlessSet::k_invalid_slot) {
+      if (error != nullptr)
+        *error = "picture.image: " + slide.path + ": no bindless slot for a lamp's picture";
+      destroy_lamp_slides();
+      return false;
+    }
+    lamp_slide_slots_.push_back(LampSlideSlots{made.slot, sampler.slot});
+  }
+  return true;
+}
+
+// Every caller has waited for the device, or no frame read the slides.
+void SceneRenderer::destroy_lamp_slides() noexcept {
+  if (device_ != nullptr) {
+    const bool bound = scene_ != nullptr && scene_->valid();
+    bool released = false;
+    for (LampWebImage& made : lamp_slide_images_) {
+      if (made.slot != gfx::BindlessSet::k_invalid_slot && bound) {
+        scene_->bindless().release_sampled_image(made.slot, 0);
+        released = true;
+      }
+      gfx::destroy_image_view(*device_, made.view);
+      if (made.image.image.valid()) gfx::destroy_image(*device_, made.image);
+    }
+    for (LampSampler& made : lamp_slide_samplers_) {
+      if (made.slot != gfx::BindlessSet::k_invalid_slot && bound) {
+        scene_->bindless().release_sampler(made.slot, 0);
+        released = true;
+      }
+      gfx::destroy_sampler(*device_, made.sampler);
+    }
+    if (released) scene_->bindless().recycle(0);
+  }
+  for (LampSampler& made : lamp_slide_samplers_)
+    made = LampSampler{};
+  lamp_slide_images_.clear();
+  lamp_slide_slots_.clear();
+}
+
+// The frame's lamps into the light array (`add_lamp_lights`), and behind the array's grid the
+// records of the pictures they throw at the world's clock (R459). Without a pictured lamp in the
+// scene it is the one call it was, and the slot has no room behind the grid to write.
+u32 SceneRenderer::light_lamps(const FrameDesc& frame, FrameLighting& lighting, u8* resolve_bytes,
+                               u32 views) noexcept {
+  const u32 first = lighting.light_count;
+  const u32 added = add_lamp_lights(frame_lamps_, frame.camera.position, lighting);
+  if (!lamp_pictures_ || added == 0u) return added;
+  const SceneData& data = scene_->data();
+  void* behind = resolve_bytes + lamp_picture_offset(views, resolved_.lamp_maps);
+  auto* records = static_cast<gfx::LampPicture*>(behind);
+  const u32 written = write_lamp_pictures(
+      std::span<const FrameFire>(frame_lamps_.data(), frame_lamps_.size()),
+      std::span<const LampPictureDesc>(data.lamp_pictures.data(), data.lamp_pictures.size()),
+      std::span<const LampSlide>(data.lamp_slides.data(), data.lamp_slides.size()),
+      std::span<const LampSlideSlots>(lamp_slide_slots_.data(), lamp_slide_slots_.size()),
+      frame.world_time_s, first,
+      static_cast<u32>(lamp_picture_steps_to(views, resolved_.lamp_maps)), lighting,
+      std::span<gfx::LampPicture>(records, k_max_lamps));
+  scene_->transfer().add(TransferPath::Lights, u64{written} * sizeof(gfx::LampPicture));
+  return added;
 }
 
 // The first HDR frame with an overlay makes what its composite needs: the UI layer, and the frame
@@ -2283,7 +2428,8 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .tint = scene_->data().tinted,                       // R261
                     .whitecaps = water_whitecaps_held(scene_->data()),   // W133
                     .coat = scene_->has_coated_materials(),              // R469
-                    .unshadowed = resolved_.shadows && unshadowed_lamps_};  // R464
+                    .unshadowed = resolved_.shadows && unshadowed_lamps_,   // R464
+                    .lamp_pictures = lamp_pictures_};                    // R459
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -2390,7 +2536,8 @@ void SceneRenderer::destroy() noexcept {
     graph_ = nullptr;
   }
   destroy_ui_layer();
-  destroy_lamp_webs();  // R389
+  destroy_lamp_webs();    // R389
+  destroy_lamp_slides();  // R459
   destroy_linear_target();
   accumulation_refusal_ = linear_refusal_ = MemoryRefusal{};  // R495: a load asks again
   accumulation_fit_ = AccumulationFit{};
@@ -2844,6 +2991,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.water_reflect_pass = water_reflect_pass_;
   facts.vertex_color = scene_->data().vertex_colors.any();
   facts.tint = scene_->data().tinted;
+  facts.lamp_pictures = lamp_pictures_;  // R459
   facts.whitecaps = water_whitecaps_held(scene_->data());
   facts.live_fit = live_fit_bodies(*scene_, nullptr, nullptr) != 0u;
   facts.coat = scene_->has_coated_materials();  // R469
@@ -4808,7 +4956,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   stats_.fire_lights = lit ? add_fire_lights(frame_fires_, frame.camera.position, lighting) : 0;
   // **The lamps** (R86, renderer.md "Lamps"): steady, every one behind the fires.
   fires_.burn_lamps(sky_on ? 1.0f / gfx::k_sky_sun_lux : 1.0f, frame_lamps_);
-  stats_.lamp_lights = lit ? add_lamp_lights(frame_lamps_, frame.camera.position, lighting) : 0;
+  stats_.lamp_lights = lit ? light_lamps(frame, lighting, resolve_bytes, views) : 0;
   stats_.lamps_refused = fires_.lamps_refused();
   frame_lamps_address_ =
       lights_address + sizeof(gfx::ResolveLight) *  // R346: R347's first light
@@ -5699,7 +5847,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     if (write_tables && !tables_.whole) mf.fresh = tables_.fresh;  // R194 leg 2
     motion_->prepare(mf, views_, scene, places_);
   }
-  write_glossy_frames(resolves_[slot], resolve_block_bytes(views, resolved_.lamp_maps), views_,
+  write_glossy_frames(resolves_[slot],
+                      resolve_slot_bytes(views, resolved_.lamp_maps, lamp_pictures_), views_,
                       resolved_, motion_, frame_passes_on ? accumulation_ : nullptr, scene,
                       frame.frame_index);  // R456
   count_block_writes(transfer, views, ray_path, csm, cascades_.count + lamp_maps_.count, sky_on,

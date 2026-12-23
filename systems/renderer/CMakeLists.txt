@@ -53,6 +53,8 @@ engine_module(NAME renderer LAYER systems
           src/sun_disc.cpp
           # R456: the glossy reflections' blocks, one a view a frame, behind the resolve's.
           src/glossy_frames.cpp
+          # R459: the picture a lamp throws, read from the scene, its image built, its record written.
+          src/lamp_picture.cpp
           # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
           src/water_reach.cpp
           # W370: what an eye under a body's surface sees, its switch and its constant.
@@ -165,6 +167,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/lamp_web_tests.cpp
                     # R464: a lamp's temperature, and one that casts no shadow; no device.
                     tests/lamp_kelvin_shadow_tests.cpp
+                    # R459: a lamp's picture, read, carried and drawn.
+                    tests/lamp_picture_tests.cpp
                     # R347: the lamps at the bounce's and the reflection's hits.
                     tests/hit_lamps_tests.cpp
                     # R346: the reference path tracer lights the frame's lamps.

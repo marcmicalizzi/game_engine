@@ -65,6 +65,7 @@ struct ScenePipelineFacts {
   bool live_fit = false;   // a live body's levels are fitted to its state (live_fit.h, W241)
   bool coat = false;       // a clear coat (`has_coated_materials`, R469)
   bool unshadowed_lamps = false;  // a lamp the frame lights casts no shadow (R464)
+  bool lamp_pictures = false;  // a lamp the frame lights throws a picture (`scene_light_bits`, R459)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 
@@ -94,6 +95,9 @@ void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept;
 // resolve's class folds take it only where they trace, since no map and no unshadowed tier asks a
 // ray toward a lamp; the bounce's sampling pass and the path tracer trace whenever they run.
 void scene_unshadowed_specialize(gfx::Specialization& spec, bool unshadowed) noexcept;
+// R459: `gfx::k_spec_scene_lamp_pictures` where a lamp the frame lights throws a picture, and `spec`
+// as it was otherwise; taken in the same four places, since each reads a lamp's light.
+void scene_lamp_pictures_specialize(gfx::Specialization& spec, bool pictured) noexcept;
 
 // The settings read at the load that choose pipelines beyond the resolved settings.
 struct ScenePipelineOptions {

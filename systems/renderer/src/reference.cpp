@@ -165,7 +165,8 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   gfx::PipelineBatch batch(*device_);  // the two side by side (pipeline_batch.h)
   // R389: the lamps' webs, where the renderer read one; R244: the meshes' vertex colours, where the
   // scene holds them; R261: the instances' tints, where one is declared; R270: the panes' share,
-  // where the load took it; R469: the clear coats, the same; and the shore fade the resolve's water
+  // where the load took it; R469: the clear coats, the same; R459: the lamps' pictures, where the
+  // renderer throws one; and the shore fade the resolve's water
   // pipelines are keyed by (W373), which decides whether a live film is a sheet. A live sheet's
   // variance is by the resolve's law too: the flume's runs (W365), and the budget of the flow's
   // ripples (R274), which with no footprint here stays in the lobe (water_ground.slang). With none
@@ -183,6 +184,7 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   water_live_flume_specialize(spec, wet, renderer_->resolve_diagnose());
   water_live_detail_specialize(spec, wet, renderer_->resolve_diagnose());
   scene_coat_specialize(spec, scene_->has_coated_materials());
+  scene_lamp_pictures_specialize(spec, renderer_->lamp_pictures());
   const bool traced =
       spec.count != 0u
           ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,

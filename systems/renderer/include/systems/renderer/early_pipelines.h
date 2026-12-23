@@ -74,6 +74,7 @@ struct ResolveVariant {
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
   bool tint = false;  // an instance declares a tint (R261, `SceneDesc::tints`): the file's to say
   bool unshadowed = false;  // R464: `SceneLightBits::unshadowed`, set where the resolve traces
+  bool lamp_pictures = false;  // a lamp throws a picture (R459, `SceneLightBits::pictures`): the same
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -123,6 +124,9 @@ struct SceneLightBits {
   // prop's), whatever the shadows: the reference path tracer traces its own. The resolve's
   // pipelines take it only where they trace (`resolve_pipeline_choice`).
   bool unshadowed = false;
+  // R459: a lamp the frame will light names a picture. A constant of its own and no bit of the
+  // diagnostic word (`gfx::k_spec_scene_lamp_pictures`).
+  bool pictures = false;
 };
 SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneDesc& desc) noexcept;
 SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneData& data) noexcept;
@@ -297,6 +301,7 @@ struct ResolveKey {
   // `renderer.material.clear_coat` makes its resolve at creation.
   bool coat = false;
   bool unshadowed = false;  // R464's (`gfx::k_spec_scene_unshadowed_lamps`), only where it traces
+  bool lamp_pictures = false;  // R459's (`gfx::k_spec_scene_lamp_pictures`)
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

@@ -985,6 +985,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   v.diagnose |= lit_bits.hit_lamps;
   v.diagnose |= lit_bits.webs;  // R389: the lamps' webs, read from the file as the renderer reads
   v.unshadowed = v.shadows && lit_bits.unshadowed;  // R464
+  v.lamp_pictures = lit_bits.pictures;  // R459: and the pictures they throw
   // R267, both ways round: a world's placement entry generates only where its tiles hand meshes or
   // one of its resident meshes is made at the load (a recipe, a generator's file); one that places
   // built containers (the meadow's sward families) generates nothing, and the worker reads those
@@ -1065,6 +1066,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   stats_.key.water_reflect_pass =
       variant.water && variant.shadows && water_reflect_pass_tunable();
   stats_.key.tint = variant.tint;  // R261
+  stats_.key.lamp_pictures = variant.lamp_pictures;  // R459
   // W133: a guess as R330's is; a scene whose water is all closed or calm holds no whitecaps, and
   // with the switch on its early pipeline is made again.
   stats_.key.whitecaps = variant.water && water_whitecaps_tunable();
@@ -1133,6 +1135,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.tint = stats_.key.tint;
     facts.whitecaps = stats_.key.whitecaps;
     facts.unshadowed_lamps = stats_.key.unshadowed;  // R464
+    facts.lamp_pictures = stats_.key.lamp_pictures;
     const ResolvePipelineChoice choice =
         resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
@@ -1256,6 +1259,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.whitecaps != stats_.key.whitecaps) add("whitecaps");
       if (key.coat != stats_.key.coat) add("coat");  // R469
       if (key.unshadowed != stats_.key.unshadowed) add("unshadowed");  // R464
+      if (key.lamp_pictures != stats_.key.lamp_pictures) add("lamp_pictures");  // R459
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

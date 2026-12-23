@@ -227,9 +227,11 @@ uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
 // The measurement sweep's light-shadow term (R316, `stop_skips`) leaves this ray out as the
 // resolve's own lamp rays: the sum is then the unshadowed one.
 // `coat` is the clear coat over the hit's surface (R469), `brdf_coat_none` where it has none.
+// `footprint_m` is how wide the ray stands at the hit, metres: a lamp's picture (R459) is filtered
+// over that much of the surface both ways, and nothing else reads it.
 float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, float3 position,
                  float3 geometric, bool foliage, float transmit, float spread, float bias,
-                 bool trace, uint seed) {
+                 bool trace, uint seed, float footprint_m) {
   const uint word = params->light_cap_rays;
   if ((word & k_hit_lamps_on) == 0u) return float3(0.0);
   const uint first = (word >> 16u) & 255u;
@@ -248,13 +250,23 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, floa
   float3 chosen_lit = float3(0.0);
   float3 chosen_dir = float3(0.0, 1.0, 0.0);
   float chosen_t = 0.0;
+  float3 across = float3(0.0);
+  float3 along = float3(0.0);
+  if (k_scene_lamp_pictures) {  // R459: two steps of the footprint on the surface's plane
+    web_axis_basis(geometric, across, along);
+    across *= footprint_m;
+    along *= footprint_m;
+  }
   uint i;
   while (light_walk_next(walk, i)) {
     if (i < first || lights[i].direction_type.w >= 1.5) continue;
     float3 dir;
     float3 radiance;
     float dist;
-    if (!light_sample(lights[i], position, dir, radiance, dist)) continue;
+    if (!light_sample(lights[i], light_ask(params->lights, i, across, along), position, dir,
+                      radiance, dist)) {
+      continue;
+    }
     if (foliage ? !brdf_foliage_lights(surface, dir, transmit, spread)
                 : dot(surface.normal, dir) <= 0.0) {
       continue;
@@ -459,7 +471,7 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u);
     light += hit_lamps(params, surface, coat, surf.position, surf.geometric, foliage, transmit,
-                       spread, bias, shadow && !hit.far, seed);
+                       spread, bias, shadow && !hit.far, seed, footprint_m);
   }
   // The ambient the resolve would give this surface: the sky's harmonics (or the stand-in's
   // hemisphere), through the world-space cache where the frame reads one.

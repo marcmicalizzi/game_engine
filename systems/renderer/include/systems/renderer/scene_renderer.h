@@ -1122,6 +1122,8 @@ class SceneRenderer {
   // traced hit is lit by (R347) and what the reference path tracer lights with (R346). Valid, like
   // the sky's block, until that frame's slot is recorded again.
   u64 frame_lamps_address() const noexcept { return frame_lamps_address_; }
+  // R459: whether those lamps throw pictures, so that who reads them is made to read the pictures.
+  bool lamp_pictures() const noexcept { return lamp_pictures_; }
 
   // Screen-sized resources for a new size. The GPU must be idle (the renderer waits).
   bool resize(u32 width, u32 height, std::string* error = nullptr);
@@ -2041,6 +2043,9 @@ class SceneRenderer {
   // R213: the resolve's pipelines were made with the capped walk compiled in (`scene_light_cap`).
   bool light_cap_ = false;
   bool unshadowed_lamps_ = false;  // R464: as `light_cap_`, `SceneLightBits::unshadowed`
+  // R459: the scene's lamps throw pictures and the frame lights them (`SceneLightBits::pictures`):
+  // the pipelines were made to read them and each slot's buffer has room for their records.
+  bool lamp_pictures_ = false;
   // R347: the frame's word for `gfx::ResolveParams::light_cap_rays`' upper half (renderer.md, "What
   // a traced hit is lit by"), 0 unless `renderer.lights.hits` is on and the pipelines carry its
   // bit.
@@ -2114,6 +2119,20 @@ class SceneRenderer {
   Vector<u32> lamp_web_slots_;
   bool create_lamp_webs(std::string* error);
   void destroy_lamp_webs() noexcept;
+  // **The images the lamps throw** (R459; renderer.md, "A lamp's picture"): one a slide of the
+  // scene's `lamp_slides`, and the clamped and the repeating sampler, each where a slide wants it.
+  struct LampSampler {
+    gfx::SamplerHandle sampler;
+    u32 slot = gfx::BindlessSet::k_invalid_slot;
+  };
+  Vector<LampWebImage> lamp_slide_images_;
+  Vector<LampSlideSlots> lamp_slide_slots_;
+  LampSampler lamp_slide_samplers_[2];
+  bool create_lamp_slides(std::string* error);
+  void destroy_lamp_slides() noexcept;
+  // The frame's lamps into `lighting`, and their pictures' records into the slot's buffer.
+  u32 light_lamps(const FrameDesc& frame, FrameLighting& lighting, u8* resolve_bytes,
+                  u32 views) noexcept;
   // Whether the linear image is wanted: a frame pass is registered, or the UI layer exists.
   bool linear_wanted() const noexcept { return frame_pass_count_ > 0 || ui_layer_.image.valid(); }
   bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one

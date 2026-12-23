@@ -3152,7 +3152,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       FireDesc lamp;
       std::string why;
       if (!read_lamp(*prop.lamp, lamp, &why) ||
-          !read_lamp_web(*prop.lamp, dir, out.lamp_webs, lamp, &why)) {  // R389
+          !read_lamp_web(*prop.lamp, dir, out.lamp_webs, lamp, &why) ||  // R389
+          !read_lamp_picture(*prop.lamp, dir, out.lamp_pictures, out.lamp_slides, lamp, &why)) {
         error = where + " (\"" + prop.name + "\"): lamp: " + why;
         return false;
       }
@@ -3874,6 +3875,11 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     return false;
   }
   if (!check_scene_tints(resolved, error)) return false;
+  // R459: the images the lamps throw, before any geometry is read, since one that does not decode
+  // refuses the scene.
+  for (LampSlide& slide : resolved.lamp_slides) {
+    if (!build_lamp_slide(slide, resolved.ddc, resolved.cache, &error)) return false;
+  }
   out.tinted = !resolved.tints.empty();  // R261: as the early compile read it, before any is taken
   out.tail_tints.clear();
   // **Content classes, before any geometry is read** (C64; renderer.md, "Content classes at
@@ -4404,7 +4410,9 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.props = resolved.props;
   out.fires = resolved.fires;
   out.lamps = resolved.lamps;
-  out.lamp_webs = resolved.lamp_webs;  // R389
+  out.lamp_webs = resolved.lamp_webs;          // R389
+  out.lamp_pictures = resolved.lamp_pictures;  // R459
+  out.lamp_slides = std::move(resolved.lamp_slides);
   out.georeference = resolved.georeference;
   out.live_water = resolved.live_water;
   out.live_water_start = resolved.live_water_start;      // R266

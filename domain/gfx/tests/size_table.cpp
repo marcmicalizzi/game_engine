@@ -16,6 +16,7 @@
 #include <domain/gfx/lamp_shadow_map.h>
 #include <domain/gfx/light_grid.h>
 #include <domain/gfx/ground_detail.h>
+#include <domain/gfx/lamp_picture.h>
 #include <domain/gfx/motion.h>
 #include <domain/gfx/overhead.h>
 #include <domain/gfx/path_trace.h>
@@ -563,6 +564,17 @@ static_assert(offsetof(gfx::OverheadParams, eye_cell) == 8);
 static_assert(offsetof(gfx::OverheadParams, first) == 16);
 static_assert(offsetof(gfx::OverheadParams, base) == 24);
 static_assert(offsetof(gfx::OverheadParams, cells) == 32);
+// A lamp's picture (lamp_picture.h, R459), mirrored in material.slang: the light array's own step,
+// which is how a light finds its record, and four rows of 16 bytes as the shader reads them.
+ENGINE_EXPECT_SIZE(64, 4, gfx::LampPicture);
+static_assert(offsetof(gfx::LampPicture, widths_a_slope) == 12);
+static_assert(offsetof(gfx::LampPicture, v_axis) == 16);
+static_assert(offsetof(gfx::LampPicture, scale) == 32);
+static_assert(offsetof(gfx::LampPicture, offset) == 40);
+static_assert(offsetof(gfx::LampPicture, open) == 48);
+static_assert(offsetof(gfx::LampPicture, kind) == 52);
+static_assert(offsetof(gfx::LampPicture, image) == 56);
+static_assert(offsetof(gfx::LampPicture, sampler_slot) == 60);
 
 // The RHI's own vocabulary (rhi.h, docs/subsystems/gfx.md "The RHI surface and the backend
 // surface"). A handle carries the bits of the Vulkan handle it replaced, so it is that handle's 8
