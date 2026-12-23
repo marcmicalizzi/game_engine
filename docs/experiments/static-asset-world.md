@@ -151,9 +151,9 @@ Proposed as open rows; the coordinator numbers them.
    cards; and the flora baker's atlas pass, run over arbitrary masked geometry, writes section 38.
 4. **A mesh ground the reader can query.** A scene `Mesh` (or instance) marked as ground, sampled by a
    ray down through its clusters, so `instances off the ground` checks a hand-placed world, a seat
-   can be applied, and a water body over it finds its bottom. **The query is written** (T149,
-   2026-12-22, [mesh_ground](../subsystems/mesh_ground.md)), over triangles rather than clusters; no
-   reader uses it yet.
+   can be applied, and a water body over it finds its bottom. **The query is built and tested**
+   (T149, 2026-12-23, [mesh_ground](../subsystems/mesh_ground.md)), over triangles rather than
+   clusters; no reader uses it yet.
 5. **Stochastic sampling an imported material can ask for.** A per-material flag a glTF can carry
    (`extras`) or the scene's `Mesh` names, so a large imported surface stops tiling. **Done** (T150,
    2026-11-26): `extras.sampling` and `Mesh.sampling`, the scene's word winning
