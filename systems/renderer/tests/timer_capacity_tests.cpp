@@ -254,9 +254,9 @@ TEST_CASE("timer capacity: the summary carries the most a frame opened and lost 
 
 // ---- on a device -------------------------------------------------------------------------------
 
-// **What holds the renderer's sum** (`SceneRenderer::create`): every feature this module's tests can
-// switch on together, for one view — traced shadows near and the cascades far, the bounce, the sun's
-// own pass, a sky, the exposure, the white balance, the accumulation and its inputs, the resolve by
+// **What holds the renderer's sum** (`SceneRenderer::create`): every feature this module's tests
+// can switch on together, for one view — traced shadows near and the cascades far, the bounce, the
+// sun's own pass, a sky, the exposure, the white balance, the accumulation and its inputs, the resolve by
 // class, a medium's four zones, four frame steps, a swaying scene and a tail that changes every
 // frame — and no zone lost. Flown with the frame's zones published, which gives the timer a class's
 // draw each and names what ran, and without, which is the room a player's frame has.

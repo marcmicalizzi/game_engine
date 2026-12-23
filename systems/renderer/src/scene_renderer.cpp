@@ -1078,10 +1078,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   }
   // **The room the timer has for a frame's zones** (T448; renderer.md, "The timer says when it is
   // full"). A row that adds a timed pass adds its zones here in the same commit: a zone past the
-  // room is timed by nobody, counted in `FrameGpu::timer_zones_lost`, and `timer_capacity_tests.cpp`
-  // draws the fullest frame the module's tests can make and requires none lost, which is what holds
-  // this sum. It was last counted by hand on 2026-11-18, before several of the passes that stand
-  // now. The terms:
+  // room is timed by nobody and counted in `FrameGpu::timer_zones_lost`. What holds this sum is
+  // `timer_capacity_tests.cpp`, which draws the fullest frame the module's tests can make and
+  // requires none lost. It was last counted by hand on 2026-11-18, before several of the passes
+  // that stand now. The terms:
   // - 63, the first view and what a frame has once. 28 for the view: two cull passes, two hardware
   //   draws, two Hi-Z builds, three pool passes and their three allocations, the software raster,
   //   six acceleration structure zones, the trace, the resolve, and room to spare. 12 for the
