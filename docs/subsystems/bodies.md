@@ -62,6 +62,10 @@ It never picks a tier. The tier an entity is materialized at counts once, when i
 
 **A tile let go is a deletion, to this module.** The driver dematerializes a deleted record and one whose tile a host let go through the same hook, which does not say which, so a load in the next tile that rested on something in the tile wakes and falls, and one that is away itself comes back awake. This stands until a tile let go has a road of its own through the driver (roadmap S147).
 
+### Joints and tiers
+
+**A demotion takes every joint on the body with it, and the promotion makes the body alone.** A constraint ([physics](physics.md#constraints)) cannot outlive an end, and no record declares one, so nothing here knows what to make again: a door hung on its frame by hand comes back from tier 2 lying in its frame and joined to nothing. What held the other end has gone, so that body is woken, unlike the load of a demoted support. Whoever joins the bodies of records by hand joins them again after a promotion, and can tell that it must by `physics::World::contains` on the constraint's id. This stands until a joint between record-made bodies is a record itself (S154).
+
 ### What a body loses
 
 **Its velocity**, when it is demoted and when the world is saved. A crate that is falling when every observer leaves hangs where it was until one comes back, and falls from there, at rest. Neither the component nor the record has a field for it, so a run saved while something moves and loaded again is not the run left unbroken ([05 §5.10](../plan/05-simulation.md#510-determinism-and-replay)). A stack demoted and promoted while it sleeps comes back as it lay.
@@ -96,7 +100,7 @@ A body that cannot be made is not made: the entity still exists with its compone
 
 **Depends on.** `base`, `containers`, `math`, `log`, `ids`, `sim`, `ecs`, `physics`, `schema`, `schemas`, `bodies_schemas`.
 
-**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted, near or while either is away, and the step under a narrowed tier mask. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
+**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, a demotion that takes a joint, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted, near or while either is away, and the step under a narrowed tier mask. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
 
 **Performance notes.** `bodies.tick_resting`, `bodies.tick_one_awake` and `bodies.tick_falling` tick the whole scheduler over 100, 1,000 and 10,000 boxes: all asleep, all but one asleep, all awake; not measured yet. Waking is the product of the bodies that went and the sleepers left, so removing a thousand from among a thousand is a million distance checks, once.
 

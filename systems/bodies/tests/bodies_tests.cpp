@@ -837,6 +837,44 @@ TEST_CASE("bodies: what rested on a thing falls when it is deleted while either 
   }
 }
 
+// No record declares a joint, so one made by hand between two records' bodies is the maker's to make
+// again: it goes with the body a demotion takes, and the promotion makes the body alone (S154).
+TEST_CASE("bodies: a demoted body loses its joints and comes back without them") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({-1.0, 0.5, 0.0}));
+  create(d, 3, crate({1.0, 0.5, 0.0}));
+  Rig rig;
+  rig.driver.materialize(d);
+  physics::HingeConstraintDesc desc;  // about y, midway between the two
+  desc.ends.a = rig.body(2);
+  desc.ends.b = rig.body(3);
+  desc.ends.anchor_a = Vec3{1.0f, 0.0f, 0.0f};
+  desc.ends.anchor_b = Vec3{-1.0f, 0.0f, 0.0f};
+  physics::ConstraintId hinge;
+  REQUIRE(rig.phys.create_constraint(desc, hinge) == physics::Status::Ok);
+  rig.step(k_settle_ticks);
+  CHECK_FALSE(rig.phys.body_active(rig.body(2)));
+
+  // Between the two tiers that have a body, the joint stays with it.
+  rig.change_tier(3, 0, 1);
+  CHECK(rig.phys.contains(hinge));
+  CHECK(rig.phys.constraint_count() == 1);
+
+  rig.change_tier(3, 1, 2);
+  REQUIRE(rig.body(3).is_null());
+  CHECK_FALSE(rig.phys.contains(hinge));
+  CHECK(rig.phys.constraint_count() == 0);
+  // What held the other end has gone, so that body is woken, asleep or not.
+  CHECK(rig.phys.body_active(rig.body(2)));
+
+  rig.change_tier(3, 2, 0);
+  REQUIRE_FALSE(rig.body(3).is_null());
+  rig.step(5);
+  CHECK_FALSE(rig.phys.contains(hinge));
+  CHECK(rig.phys.constraint_count() == 0);
+}
+
 TEST_CASE("bodies: the physics world is stepped whichever tiers are active") {
   doc::Document d = empty_document();
   create(d, 1, crate({0.0, 50.0, 0.0}));

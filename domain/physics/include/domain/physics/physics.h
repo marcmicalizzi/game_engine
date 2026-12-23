@@ -318,7 +318,8 @@ class World {
 
   // --- bodies
   Status create_body(const BodyDesc& desc, BodyId& out);
-  // Destroys the body's constraints first, in the order of their handles.
+  // Destroys the body's constraints first, in the order of their handles: `contains` is false for
+  // their ids from then on, and making the body again does not make them.
   bool destroy_body(BodyId body);
   bool contains(BodyId body) const noexcept;
   u32 body_count() const noexcept;

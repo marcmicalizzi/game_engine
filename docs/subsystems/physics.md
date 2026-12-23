@@ -167,7 +167,9 @@ instead, whose position is a double. It is outside the body table and the broadp
 place in `max_bodies`, changes no other body's id, and nothing can meet it.
 
 **What destroying does.** Destroying a body destroys its constraints first, in the order of their
-handles, whichever end it was; so does the debris pool when it recycles a piece. Each body has a
+handles, whichever end it was; so does the debris pool when it recycles a piece. `contains` answers
+false for their ids from then on, and nothing makes them again when the body is made again: that is
+its maker's to do ([bodies](bodies.md#joints-and-tiers) has the case of a tier). Each body has a
 list threaded through its own constraints, so this reads those and no others, and making one costs a
 walk along the two bodies' lists. The lists' heads are an array of their own, by the body's slot,
 and not a field of the body's 32-byte entry, which `read_transforms` reads for every body it is
