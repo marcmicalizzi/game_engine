@@ -214,7 +214,10 @@ endfunction()
 #     without `gpu`, so a `gfx::Device::create` anywhere in its tree ends that process with a line
 #     and a failure instead of opening a device outside the chains, and `report` with it, which the
 #     test main turns into a marker file and reports, at the end of a run that passed, a test that
-#     never tried to open one (foundation/gpu_lock/device_hold.h, tests/support/test_main.cpp).
+#     never tried to open one (foundation/gpu_lock/device_hold.h, tests/support/test_main.cpp);
+#   - every test gets its own name as ENGINE_TEST_NAME, inherited the same way (roadmap T397): a
+#     device hold writes it into the GPU lock's purpose, so the line that breaks a dead holder's
+#     lock says which test left it.
 # A RESOURCE_LOCK orders the tests of one `ctest` and nothing else: two invocations at once (the
 # gate's suites side by side) still share the card through the lock itself (ADR-0049), and so do
 # two chains of one invocation.
@@ -250,6 +253,7 @@ function(_engine_finalize_tests)
       else()
         set_property(TEST "${_test}" DIRECTORY "${_dir}" APPEND PROPERTY ENVIRONMENT "ENGINE_TEST_DEVICES=forbidden")
       endif()
+      set_property(TEST "${_test}" DIRECTORY "${_dir}" APPEND PROPERTY ENVIRONMENT "ENGINE_TEST_NAME=${_test}")
     endforeach()
   endforeach()
   message(STATUS "Test timeouts: ${_given} tests with none of their own given ${_engine_test_timeout_s} s (T324)")

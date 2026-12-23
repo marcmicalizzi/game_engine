@@ -232,7 +232,8 @@ function Get-ChildWaits([string[]]$logs, [string[]]$holdFiles) {
       # counted: its wait stays in the rows, which errs long, and the table's refresh still runs.
       $e = try { $line | ConvertFrom-Json -ErrorAction Stop } catch { $null }
       if ($null -eq $e -or $e -isnot [pscustomobject]) { $out.Unreadable++; continue }
-      if ("$($e.event)" -notin 'hold', 'gave_up' -or "$($e.purpose)" -notmatch '^gpu device: \S+ in (.+)$') { continue }
+      # The directory, without the CTest test's name a hold in a test's tree ends its purpose with (T397).
+      if ("$($e.event)" -notin 'hold', 'gave_up' -or "$($e.purpose)" -notmatch '^gpu device: \S+ in (.+?)(?:, test \S+)?$') { continue }
       $dir = ($Matches[1] -replace '\\', '/').TrimEnd('/').ToLowerInvariant()
       $ev = try {
         if (-not ($e.PSObject.Properties['end_unix_ms'] -and $e.PSObject.Properties['waited_ms'] -and [long]$e.end_unix_ms -gt 0)) { throw 'no end or wait' }
