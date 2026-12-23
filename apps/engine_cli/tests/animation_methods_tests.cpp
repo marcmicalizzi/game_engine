@@ -86,12 +86,13 @@ std::string text_of(const JsonValue& o, std::string_view key) {
   return at(o, key).get_string(text) ? std::string(text) : std::string();
 }
 
-std::string quoted(std::string_view text) { return write_json(JsonValue(text)); }
+// A JSON string literal of `text` (not `quoted`, which ADL would find in std for a std::string).
+std::string json_quoted(std::string_view text) { return write_json(JsonValue(text)); }
 
 const char* const k_yard = "00000000000000200000000000000011";
 
 std::string open_params(const std::string& dir) {
-  return "{\"path\":" + quoted(dir) + ",\"create\":true,\"name\":\"Clips\"}";
+  return "{\"path\":" + json_quoted(dir) + ",\"create\":true,\"name\":\"Clips\"}";
 }
 
 }  // namespace
@@ -199,7 +200,7 @@ bool write_rig(const std::string& path, const std::string& buffer_uri = {}, f32 
       R"({"bufferView":7,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[2]},)"
       R"({"bufferView":8,"componentType":5126,"count":2,"type":"VEC3"}],"bufferViews":[)";
   json += views + "],\"buffers\":[{\"byteLength\":" + std::to_string(bin.size());
-  if (!buffer_uri.empty()) json += ",\"uri\":" + quoted(buffer_uri);
+  if (!buffer_uri.empty()) json += ",\"uri\":" + json_quoted(buffer_uri);
   json += "}]}";
   while (json.size() % 4 != 0)
     json += ' ';
@@ -222,7 +223,7 @@ bool write_rig(const std::string& path, const std::string& buffer_uri = {}, f32 
 // A document with two placed nodes in it, opened: the start of every call's params.
 std::string open_yard(Host& host, const std::string& dir) {
   const JsonValue opened = host.call("session.open", open_params(dir));
-  const std::string session = "{\"session\":" + quoted(text_of(result_of(opened), "session"));
+  const std::string session = "{\"session\":" + json_quoted(text_of(result_of(opened), "session"));
   const auto node = [](const char* id) {
     return std::string("{\"kind\":\"CreateObject\",\"id\":\"") + id +
            "\",\"type\":\"engine.world.Node\",\"value\":{\"name\":\"n\",\"position\":[0,0,0]}}";
@@ -252,7 +253,7 @@ TEST_CASE("animation methods: a clip is attached, played, faded and stepped thro
   CHECK(at(result_of(none), "skeletons").size() == 0);
   CHECK(at(result_of(none), "clips").size() == 0);
   const std::string attach =
-      s + object(k_yard) + ",\"source\":" + quoted(rig) + ",\"clip\":\"hero/walk\"}";
+      s + object(k_yard) + ",\"source\":" + json_quoted(rig) + ",\"clip\":\"hero/walk\"}";
   const JsonValue early = host.call("animation.attach", attach);
   CHECK(code_of(early) == k_not_found);
   CHECK(says(early, "session.materialize"));
@@ -285,7 +286,7 @@ TEST_CASE("animation methods: a clip is attached, played, faded and stepped thro
   // The same file for the second node is the library's already, and no clip is the rest pose. The
   // skeleton is the source's only one.
   const JsonValue second =
-      host.call("animation.attach", s + object(k_gate) + ",\"source\":" + quoted(rig) + "}");
+      host.call("animation.attach", s + object(k_gate) + ",\"source\":" + json_quoted(rig) + "}");
   CHECK(at(result_of(second), "loaded") == JsonValue(false));
   CHECK(text_of(at(result_of(second), "state"), "skeleton") == "hero/bar_skin");
   CHECK(text_of(at(result_of(second), "state"), "clip").empty());
@@ -368,23 +369,23 @@ TEST_CASE("animation methods: what cannot be attached or played is refused by na
   CHECK(says(bare, "animation.attach"));
   CHECK(says(attach(""), "holds no skeleton"));
   CHECK(says(attach(",\"prefix\":\"x\""), "no source"));
-  CHECK(code_of(attach(",\"source\":" + quoted(tmp.file("absent.glb")))) == k_not_found);
+  CHECK(code_of(attach(",\"source\":" + json_quoted(tmp.file("absent.glb")))) == k_not_found);
   for (const std::string& path : {split, other}) {
-    const JsonValue refused = attach(",\"source\":" + quoted(path));
+    const JsonValue refused = attach(",\"source\":" + json_quoted(path));
     CHECK(code_of(refused) == k_invalid_argument);
     CHECK_MESSAGE(says(refused, "in another file"), message_of(refused));
   }
 
   // A clip the source lacks: the file is loaded, the object is still free, and the next call
   // attaches it.
-  CHECK(says(attach(",\"source\":" + quoted(rig) + ",\"clip\":\"hero/run\""), "'hero/run'"));
+  CHECK(says(attach(",\"source\":" + json_quoted(rig) + ",\"clip\":\"hero/run\""), "'hero/run'"));
   REQUIRE(code_of(attach(",\"clip\":\"hero/walk\"")) == 0);
   CHECK(says(attach(",\"clip\":\"hero/walk\""), "already rides skeleton 'hero/bar_skin'"));
 
   // The same content under another prefix is another skeleton, whose clips are not the yard's;
   // other content under a prefix that is taken is refused rather than put in its place.
   const std::string on_gate = s + object(k_gate);
-  REQUIRE(code_of(host.call("animation.attach", on_gate + ",\"source\":" + quoted(rig) +
+  REQUIRE(code_of(host.call("animation.attach", on_gate + ",\"source\":" + json_quoted(rig) +
                                                     ",\"prefix\":\"twin\"}")) == 0);
   const JsonValue crossed = play(",\"clip\":\"twin/walk\"");
   CHECK(code_of(crossed) == k_invalid_argument);
@@ -406,10 +407,10 @@ TEST_CASE("animation methods: other content under a taken name is refused, not p
   const std::string s = open_yard(host, tmp.file("yard"));
   REQUIRE(code_of(host.call("session.materialize", s + "}")) == 0);
   REQUIRE(code_of(host.call("animation.attach",
-                            s + object(k_yard) + ",\"source\":" + quoted(rig) + "}")) == 0);
+                            s + object(k_yard) + ",\"source\":" + json_quoted(rig) + "}")) == 0);
   // The same names over another clip: the file as an artist exports it again.
   REQUIRE(write_rig(rig, {}, 5));
-  const std::string again = s + object(k_gate) + ",\"source\":" + quoted(rig);
+  const std::string again = s + object(k_gate) + ",\"source\":" + json_quoted(rig);
   const JsonValue refused = host.call("animation.attach", again + "}");
   CHECK(code_of(refused) == k_invalid_argument);
   CHECK_MESSAGE(says(refused, "pass another prefix"), message_of(refused));
@@ -429,7 +430,7 @@ TEST_CASE("animation methods: attach and play are writes a role must name; the l
   Host host({"--roles", roles, "--role", "looker"});
   REQUIRE(host.ok);
   const JsonValue opened = host.call("session.open", open_params(tmp.file("yard")));
-  const std::string s = "{\"session\":" + quoted(text_of(result_of(opened), "session"));
+  const std::string s = "{\"session\":" + json_quoted(text_of(result_of(opened), "session"));
   CHECK(code_of(host.call("animation.library", s + "}")) == 0);
   CHECK(code_of(host.call("animation.attach", s + object(k_yard) + "}")) == k_forbidden);
   CHECK(code_of(host.call("animation.play", s + object(k_yard) + "}")) == k_forbidden);
@@ -443,7 +444,7 @@ TEST_CASE("animation methods: without the capability each says so with 1006") {
   Host host;
   REQUIRE(host.ok);
   const JsonValue opened = host.call("session.open", open_params(tmp.file("yard")));
-  const std::string s = "{\"session\":" + quoted(text_of(result_of(opened), "session"));
+  const std::string s = "{\"session\":" + json_quoted(text_of(result_of(opened), "session"));
   const std::string on = s + ",\"object\":\"" + k_yard + "\"}";
   const JsonValue library = host.call("animation.library", s + "}");
   CHECK(code_of(library) == 1006);

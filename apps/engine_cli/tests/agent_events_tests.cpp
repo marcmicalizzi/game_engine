@@ -84,7 +84,8 @@ std::string text_of(const JsonValue& o, std::string_view key) {
   return at(o, key).get_string(text) ? std::string(text) : std::string();
 }
 
-std::string quoted(std::string_view text) { return write_json(JsonValue(text)); }
+// A JSON string literal of `text` (not `quoted`, which ADL would find in std for a std::string).
+std::string json_quoted(std::string_view text) { return write_json(JsonValue(text)); }
 
 const char* const k_yard = "00000000000000200000000000000035";
 const char* const k_switch_on = R"({"name":"host.log_agent_edits","value":true})";
@@ -92,8 +93,8 @@ const char* const k_switch_on = R"({"name":"host.log_agent_edits","value":true})
 // Opens a new document: the start of every call's params.
 std::string open_new(Host& host, const std::string& dir) {
   const JsonValue opened =
-      host.result("session.open", "{\"path\":" + quoted(dir) + ",\"create\":true}");
-  return "{\"session\":" + quoted(text_of(opened, "session"));
+      host.result("session.open", "{\"path\":" + json_quoted(dir) + ",\"create\":true}");
+  return "{\"session\":" + json_quoted(text_of(opened, "session"));
 }
 
 // One transaction; `commands` is the array's text.
@@ -103,7 +104,7 @@ void apply(Host& host, const std::string& s, const std::string& commands,
       "doc.apply", s + ",\"commands\":" + commands +
                        ",\"attribution\":{\"actor\":\"builder-7\",\"role\":\"environment\","
                        "\"task\":\"t35\",\"rationale\":" +
-                       quoted(rationale) + "}}");
+                       json_quoted(rationale) + "}}");
   REQUIRE(at(done, "committed") == JsonValue(true));
 }
 
