@@ -272,8 +272,9 @@ struct SurfSource {
 /// (0: the line is all there is, as S122's lines are and a zone one crest deep is). `emit_surf`
 /// sends the rows while the listener is nearer the zone's edge than `near_m`
 /// (`world_surf_near_m()`), the line past it, and both over `k_surf_near_band_m` about it, their
-/// power shared by the distance. What is out of `reach_m` is not sent. The lines are those of the
-/// form above, in its order; a host may reorder `lines`, never `rows`.
+/// power shared by the distance (the band's 40 m is a design value, for a listen to settle). What
+/// is out of `reach_m` is not sent. The lines are those of the form above, in its order; a host may
+/// reorder `lines`, never `rows`.
 struct SurfLine {
   Surf line;
   u32 first_row = 0;

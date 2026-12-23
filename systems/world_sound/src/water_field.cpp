@@ -461,7 +461,8 @@ f64 surf_edge_m(const Surf& line, const WorldPos& listener) noexcept {
 // one of the rows it stands for: its power over how many S122 lines it holds, `k_surf_join_m`
 // along the shore by a host's 16 m across it (n rows that far apart have a root mean square of 16
 // sqrt((n^2 - 1) / 12)). Through the band and as far again the share falls from one, evenly in
-// decibels, so a line that takes over from its own rows does it while its part is still small.
+// decibels, so a line that takes over from its own rows does it while its part is still small. The
+// fall's span, twice the band, is a design value picked by the page's sums, for a listen to settle.
 f64 surf_rank(const Surf& line, const WorldPos& listener, f64 near_m) noexcept {
   const f64 deep = static_cast<f64>(line.across_m) / k_surf_row_m;
   const f64 rows = std::sqrt(1.0 + 12.0 * deep * deep);
