@@ -60,7 +60,7 @@ TEST_CASE("sun disc: a frame with no history keeps the middle and the disc opens
   CHECK(share_of(sun_disc_word(frame_at(402), state)) == 16u);
 }
 
-// No step at any speed: half a pixel more of a turn takes at most a thirty-second of the disc away.
+// No threshold: half a pixel more of a turn takes at most a thirty-second of the disc away.
 TEST_CASE("sun disc: a turn closes the disc by degrees and does not start it again") {
   SunDiscState state;
   for (u64 i = 0; i < 40; ++i)

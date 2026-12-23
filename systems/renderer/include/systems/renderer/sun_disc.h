@@ -67,8 +67,10 @@ struct SunDiscState {
 // - The frames after it **open the disc**: every pixel has its whole turn of the sequence at once,
 //   and its point is drawn in towards the middle by a share that grows evenly, to 1 after a cycle.
 // - A turning view closes it by the same share, from 1 at `k_sun_disc_open_turn_px` to none at
-//   `k_sun_disc_closed_turn_px`, so a turn that hovers changes a penumbra's width a little and
-//   never snaps it. A turn does not start the opening again.
+//   `k_sun_disc_closed_turn_px`, so a turn that hovers changes a penumbra's width a little. The
+//   share is this frame's turn's alone: a turn that starts or stops between two frames changes it
+//   at once, the whole way, and the edge still keeps its place. A turn does not start the opening
+//   again.
 // The share is of the radius and never of the pixels' turn: with a small turn every pixel asks
 // nearly one point, and the accumulation, which holds a moving pixel's history to its neighbours
 // this frame, would then move the whole edge about its band from frame to frame.

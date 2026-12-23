@@ -254,9 +254,14 @@ TEST_CASE("sun disc: the moon's points are its lit part's") {
       }
     }
     CHECK(dark == 0u);
-    // Closed, the disc is its middle, as the word 0 is.
+    // Closed, the disc is its middle, as the word 0 is. By distance and not by cosine, which a
+    // point on the limb moves by 1e-5 alone: this point stands at least 0.52 of the radius out,
+    // 2.4e-3, and one step of the word's share of it is 9e-6. The bound is under that by
+    // thousands, and over what rounding could leave of a unit vector (1e-15) by a million; the
+    // arithmetic leaves none.
     const sref::Dvec3 closed = dref::moon_direction(moon, sun, sky.moon_radius, {0.3, 0.7}, 0.0);
-    CHECK(brdf_ref::dot(closed, moon) == doctest::Approx(1.0));
+    const sref::Dvec3 off = closed - moon;
+    CHECK(std::sqrt(brdf_ref::dot(off, off)) < 1.0e-9);
     const double middle = 4.0 * (1.0 + c) / (3.0 * dref::k_pi);
     CHECK(std::fabs(x / (k_side * k_side) - middle) < 1.0e-3);
     CHECK(std::fabs(y / (k_side * k_side)) < 1.0e-3);

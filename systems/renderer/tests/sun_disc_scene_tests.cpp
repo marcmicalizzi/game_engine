@@ -364,23 +364,23 @@ TEST_CASE("sun disc scene: a reset draws the hard edge and a replay the same byt
   constexpr u32 k_frames = 24;
   const Restore restore{};
   REQUIRE(tunables::apply_overrides("renderer.reconstruction.accumulation=on"));
-  CapturedFrame off_first, off_last;
+  CapturedFrame off_first, off_second, off_last;
   {
     Rig rig;
     REQUIRE_MESSAGE(rig.build(gpu.device, light, ShadowMode::RayTraced), rig.error);
     for (u32 i = 0; i < k_frames; ++i) {
       frame.history_reset = i == 0;
-      rig.shoot(frame, i == 0 ? off_first : off_last);
+      rig.shoot(frame, i == 0 ? off_first : (i == 1 ? off_second : off_last));
     }
   }
   REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=on"));
   Rig rig;
   REQUIRE_MESSAGE(rig.build(gpu.device, light, ShadowMode::RayTraced), rig.error);
-  CapturedFrame first[2], last[2];
+  CapturedFrame first[2], second, last[2];
   for (u32 run = 0; run < 2; ++run) {
     for (u32 i = 0; i < k_frames; ++i) {
       frame.history_reset = i == 0;
-      rig.shoot(frame, i == 0 ? first[run] : last[run]);
+      rig.shoot(frame, i == 0 ? first[run] : (i == 1 ? second : last[run]));
     }
   }
   CHECK(bytes_apart(first[0], off_first) == 0u);
@@ -389,6 +389,12 @@ TEST_CASE("sun disc scene: a reset draws the hard edge and a replay the same byt
   // The premise: a cycle and a half in, the edge is no longer the hard one. The penumbra is some
   // 20 columns by most of 144 rows; a tenth of that is asked.
   CHECK(bytes_apart(last[0], off_last) > 300u);
+  // One frame on, a sixteenth of the radius is open: far fewer bytes than at the end. This is what
+  // holds the shader's own share, since the settled pictures are the whole disc's. In a band of two
+  // radii a point is 0.40 of a radius from the middle in the mean, so that frame differs from the
+  // hard edge in about 0.013 of the band's pixels, and would in 0.2 with the disc whole; the last
+  // differs nearly everywhere in it. A sixteenth stands between the two.
+  CHECK(bytes_apart(second, off_second) * 16u < bytes_apart(last[0], off_last));
 }
 
 // Where nothing settles the sample the switch draws its off side, byte for byte: frames with the
