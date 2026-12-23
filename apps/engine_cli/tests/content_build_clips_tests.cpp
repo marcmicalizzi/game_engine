@@ -289,16 +289,21 @@ struct TwoRoots {
 TEST_CASE("content build clips: build-all and content.build give one manifest the same bytes") {
   const test::TempDir tmp("cli_content_clips");
   REQUIRE(tmp.ok());
-  for (const char* side : {"cli", "host"}) {
-    const std::string dir = tmp.file(side);
-    REQUIRE(std::filesystem::create_directories(dir));
-    REQUIRE(write_grid(dir));
-    REQUIRE(write_text(dir + "/tone.wav", tone(4800, 109)));
-    REQUIRE(write_text(dir + "/content.json",
-                       R"({"meshes":[{"source":"grid.gltf","output":"grid.clusters"}],)"
-                       R"("clips":[{"source":"tone.wav","output":"tone.clip"}]})"));
+  // One grid and one tone for both, each host's outputs in a directory of its own: a container
+  // records its source's path. The tool records it as it was given and the host as the roots
+  // resolved it, so the tool is given the directory resolved.
+  const std::string dir = std::filesystem::canonical(tmp.native()).generic_string();
+  REQUIRE(write_grid(dir));
+  REQUIRE(write_text(dir + "/tone.wav", tone(4800, 109)));
+  for (const char* name : {"cli", "host"}) {
+    const std::string side(name);
+    REQUIRE(std::filesystem::create_directories(dir + "/" + side));
+    REQUIRE(write_text(dir + "/" + side + ".json",
+                       R"({"meshes":[{"source":"grid.gltf","output":")" + side +
+                           R"(/grid.clusters"}],"clips":[{"source":"tone.wav","output":")" + side +
+                           R"(/tone.clip"}]})"));
   }
-  const Run by_tool = build_all(tmp.file("cli/content.json"));
+  const Run by_tool = build_all(dir + "/cli.json");
   REQUIRE_MESSAGE(by_tool.exit_code == 0, by_tool.out);
   const std::vector<JsonValue> lines = json_lines(by_tool.out);
   REQUIRE(lines.size() == 3);  // the mesh, the clip and the summary
@@ -311,8 +316,7 @@ TEST_CASE("content build clips: build-all and content.build give one manifest th
   }
 
   const std::vector<std::string> roots = {test::scratch_root_spec()};
-  const std::string named = "{\"manifest\":" + json_string(tmp.file("host/content.json")) +
-                            ",\"stats\":false";
+  const std::string named = "{\"manifest\":" + json_string(dir + "/host.json") + ",\"stats\":false";
   const JsonValue first = content_build(roots, named + "}");
   const JsonValue& built = result_of(first);
   CHECK(is_true(built, "ok"));
@@ -328,7 +332,7 @@ TEST_CASE("content build clips: build-all and content.build give one manifest th
   CHECK(text(clip, "path").ends_with("/tone.clip"));
   // The source by a root's name and a path under it, as a mesh's is.
   CHECK(text(clip, "source").rfind("tests://", 0) == 0);
-  CHECK(text(clip, "source").ends_with("/host/tone.wav"));
+  CHECK(text(clip, "source").ends_with("/tone.wav"));
   CHECK(at(clip, "cached") == JsonValue(false));
   // The tool's line for the clip says the same of it.
   CHECK(number(clip, "source_hash") == number(tool_clip, "source_hash"));
