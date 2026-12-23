@@ -2101,7 +2101,13 @@ class HeldBuilds {
 // the renderer's own room refuses it (`GpuScene::admit_mesh`). So a mesh the table hands over into
 // room it had given to another changes that other's bytes here, instead of being caught below the
 // table. Enough for meshes that come in and stay; nothing is packed after a retirement.
+//
+// It also counts how often it is asked for room. A taking that leaves the reservation where it was
+// is offered again at once, for ever, on the committing thread; past `k_most_asks` the room says
+// no, which ends that loop, and the case reads it (`asked_out`). A case here makes eight commits at
+// most, over two tiles that ask a few times each: some tens of asks.
 struct RecordRoom : Recorder {
+  static constexpr u32 k_most_asks = 4096;
   struct Run {
     u32 mesh = 0;
     u32 first = 0;  // its first byte
@@ -2109,6 +2115,17 @@ struct RecordRoom : Recorder {
   };
   Vector<u8> records;
   Vector<Run> runs_in;
+  u32 asks = 0;
+
+  bool asked_out() const { return asks > k_most_asks; }
+  static bool fits_counted(void* context, u32 mesh_clusters, u32 mesh_materials,
+                           u64 reserved_clusters, u64 reserved_materials) {
+    auto* self = static_cast<RecordRoom*>(static_cast<Recorder*>(context));
+    ++self->asks;
+    if (self->asked_out()) return false;
+    return Recorder::fits(context, mesh_clusters, mesh_materials, reserved_clusters,
+                          reserved_materials);
+  }
 
   static bool admit_records(void* context, u32 mesh, const renderer::PlacementMeshData& data,
                             std::string* error) {
@@ -2140,6 +2157,7 @@ struct RecordRoom : Recorder {
   }
   TileMeshSink record_sink() {
     TileMeshSink with = sink();
+    with.fits = &RecordRoom::fits_counted;
     with.admit = &RecordRoom::admit_records;
     return with;
   }
@@ -2167,12 +2185,22 @@ struct HeldWorld {
     std::string error;
     REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
     placements.set_meshes(room(32, 1u << 20, 0), told.record_sink(), &pool);
-    placements.set_run_sink(&Recorder::runs, &told);
+    placements.set_run_sink(&Recorder::runs, static_cast<Recorder*>(&told));
     add_scene_consumers(world, nullptr, &placements);
   }
   void commit(f64 x, u32 budget = 64) { step(world, placements, at(x, 0), tick++, budget); }
   const TileMeshStats& stats() { return placements.meshes().stats(); }
   bool draws(i32 x) { return placements.tile_instances(TileCoord{x, 0}).size() == 2; }
+  // What the stand-ins caught, whatever the table's counts say. Read before anything a wrong
+  // admission or a loop would make the case stop at.
+  void check_room() {
+    CHECK_MESSAGE(told.intact(), "a mesh was written into room another mesh holds");
+    CHECK_MESSAGE(!told.asked_out(), "the room was asked more than "
+                                         << RecordRoom::k_most_asks
+                                         << " times: a taking that gives no room is repeated");
+    CHECK_MESSAGE(!builds.gave_up(), "a held build was never let go by its case");
+    CHECK(told.violations == 0);
+  }
 };
 
 // The accounts once the nearer rock, (1, 0)'s, is in the room and the farther one's result, whose
@@ -2181,13 +2209,11 @@ struct HeldWorld {
 // the farther rock comes in after all, beside the nearer one's records: shelved is not lost.
 void check_landed_and_shelved(HeldWorld& w, const RockSizes& sizes) {
   const TileMeshStats& s = w.stats();
-  REQUIRE(w.told.held.size() == 1);
-  CHECK(w.told.held[0].path.find("rock_1_0") != std::string::npos);
+  w.check_room();
   CHECK(w.told.admissions == 1);
-  CHECK(w.told.intact());
   CHECK(s.known == 2);
   CHECK(s.resident == 1);
-  CHECK(s.clusters == w.told.held[0].clusters);
+  CHECK(s.failures == 0);
   CHECK(s.shelved == 1);
   CHECK(s.building == 0);
   CHECK(s.waiting == 0);
@@ -2201,6 +2227,9 @@ void check_landed_and_shelved(HeldWorld& w, const RockSizes& sizes) {
   CHECK(w.placements.stats().mesh_yielded == 0);
   CHECK(w.draws(1));
   CHECK_FALSE(w.draws(0));
+  REQUIRE(w.told.held.size() == 1);  // last: every account above is read whatever the room holds
+  CHECK(w.told.held[0].path.find("rock_1_0") != std::string::npos);
+  CHECK(s.clusters == w.told.held[0].clusters);
 
   w.told.room = 2 * sizes.most;
   w.builds.hold(0, 0);
@@ -2208,8 +2237,8 @@ void check_landed_and_shelved(HeldWorld& w, const RockSizes& sizes) {
   REQUIRE(w.builds.in_flight(0, 0));
   REQUIRE(w.builds.land(0, 0));
   w.commit(0.6);
+  w.check_room();
   CHECK(w.told.held.size() == 2);
-  CHECK(w.told.intact());
   CHECK(s.resident == 2);
   CHECK(s.shelved == 0);
   CHECK(s.waiting == 0);
@@ -2217,8 +2246,6 @@ void check_landed_and_shelved(HeldWorld& w, const RockSizes& sizes) {
   CHECK(w.draws(0));
   CHECK(w.draws(1));
   CHECK(s.failures == 0);
-  CHECK(w.told.violations == 0);
-  CHECK_FALSE(w.builds.gave_up());
 }
 
 }  // namespace
@@ -2234,8 +2261,9 @@ void check_landed_and_shelved(HeldWorld& w, const RockSizes& sizes) {
 // `PlacementTiles::admit_meshes`) the nearer rock never goes in; if the taking shelved a mesh
 // still building (its test for a collected, built mesh gone) the counts read one shelved, with
 // its build in flight; if a built mesh went to the sink without the room being asked (`room_for`
-// before the admission in `TileMeshes::admit`) the landed rock's records are written over the
-// nearer one's; and if the refused one were not withheld its streams would wait in host memory.
+// before the admission in `TileMeshes::admit`) the nearer rock goes in with nothing taken, and the
+// landed one's records are then written over its own; and if the refused one were not withheld its
+// streams would wait in host memory.
 TEST_CASE("tile meshes: a build whose room was taken and filled lands, and is shelved") {
   test::TempDir tmp{"engine_world_tile_meshes_held_after"};
   const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
@@ -2261,6 +2289,7 @@ TEST_CASE("tile meshes: a build whose room was taken and filled lands, and is sh
   REQUIRE(w.builds.in_flight(0, 0));  // on the one worker: the nearer rock's build is over
 
   w.commit(0.6);  // the nearer rock takes the reservation and the room, the farther one in flight
+  w.check_room();
   CHECK(s.reservations_taken == 1);
   CHECK(s.reserved_clusters == 0);
   CHECK(s.building == 1);  // it keeps its build, and loses only the room
@@ -2283,9 +2312,9 @@ TEST_CASE("tile meshes: a build whose room was taken and filled lands, and is sh
 // at all: the room is the nearer rock's, which is still being built, and the landed one stays out
 // of it.
 //
-// What makes it fail: the same taking out of the loop; and `TileMeshes::room_for` asking for a
-// mesh without the other reservations, which lets the farther rock into the empty room, where the
-// nearer one's build then finds none.
+// What makes it fail: the same taking out of the loop; and a built mesh going to the sink without
+// the room being asked (`room_for` before the admission in `TileMeshes::admit`), which lets the
+// landed rock into the empty room, and the nearer one's records then over its own.
 TEST_CASE("tile meshes: a build whose room was taken lands before it is filled, and is shelved") {
   test::TempDir tmp{"engine_world_tile_meshes_held_before"};
   const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
@@ -2307,12 +2336,13 @@ TEST_CASE("tile meshes: a build whose room was taken lands before it is filled, 
   REQUIRE(w.builds.in_flight(0, 0));
 
   w.commit(0.6);  // the nearer rock takes the reservation, and is built again under its own
+  w.check_room();
   CHECK(s.reservations_taken == 1);
-  CHECK(s.rebuilds == 2);
   CHECK(s.building == 2);
   CHECK(s.shelved == 0);
   const u64 reserved = s.reserved_clusters;
   CHECK(reserved != 0);
+  REQUIRE(s.rebuilds == 2);  // else the wait below is for a build nobody started
 
   w.builds.open(0, 0);
   REQUIRE(w.builds.in_flight(1, 0));  // on the one worker: the farther rock's build is over
@@ -2331,7 +2361,6 @@ TEST_CASE("tile meshes: a build whose room was taken lands before it is filled, 
   REQUIRE(w.builds.land(1, 0));
   w.commit(0.6);
   CHECK(s.builds == 4);
-  REQUIRE(w.told.held.size() == 1);
-  CHECK(w.told.held[0].clusters == reserved);  // the room it had been given
+  CHECK(s.clusters == reserved);  // the room the nearer rock had been given, and no more
   check_landed_and_shelved(w, sizes);
 }
