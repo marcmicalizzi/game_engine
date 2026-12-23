@@ -882,7 +882,7 @@ The unit case now fails at 1,024 bytes a steady record of sixty, and prints both
 
 ## 20. The bounce's sample pass with its terms out (R431, 2026-12-22)
 
-**Written, not yet compiled, run or flown.** This section says what the instrument takes out, how it can mislead and what its figures decide; its tables are empty.
+**Built; the cases that need no device pass (2026-12-22). Not yet run on a card, and not flown.** This section says what the instrument takes out, how it can mislead and what its figures decide; its tables are empty.
 
 **The question.** `gi sample` stands in the frame with the resolve's own signature: 0.81 ms standing at 15 % issue, 36 % of its warps, the RT core at 16 % and 45 % instruction requests, where the resolve reads 15, 21, 16 and 44 ([the ladder](resolve-build-up-ladder.md)'s counters, accumulation on). Its pipeline is a large one: 96 registers, 128 B of local memory, a binary of 648,064 bytes (2026-12-02's, [the cache's read](gi-cache-read.md)). The published case against one large program on a card ([the resolve in passes](resolve-in-passes.md) has the source, of which the abstract alone was read) would explain both, and so would rays that wait on the RT core and on memory. Counters over the whole pass cannot tell the two apart. Taking a term out can: its bytes leave with it, and its work.
 
