@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F35",
+  "reason": "protocol.md: which sentences of content.build, session.events, the saves and engine.run_tests now name a file by its root, the cases that hold them and the two places an absolute path still crosses, and rule 9 held again once links are followed; what-to-run.md: the configure check behind CONFIG_INVARIANT reads commands in any case, with the test that holds it",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/protocol.md": 1426,
+    "page:docs/ci/what-to-run.md": 289
+  }
+}
