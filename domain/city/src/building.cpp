@@ -510,6 +510,8 @@ struct Maker {
   }
 
   bool point_tower() {
+    if (!sizes_point_tower(r))
+      return fail("the building rules pick no limits that size a point tower's stair");
     PointTowerPlate plate;
     if (!fit_point_tower(r, style, b.lot_rect.width(), b.lot_rect.depth(), plate))
       return fail("the lot leaves no room for a point tower");
@@ -524,11 +526,15 @@ struct Maker {
     n = std::max<u32>(1, std::min(n, floors_under(r, plate.height_max_cm)));
 
     // The core's two rows: a stair and then the main cars and the shaft in the first, the other
-    // cars and then the other stair in the second, at most four cars to a hoistway (BC 3002.2).
+    // cars and then the other stair in the second, at most as many cars to a hoistway as the limits
+    // allow.
     const i32 length = plate.along_z ? plate.core.depth() : plate.core.width();
-    const u32 fit_main =
-        static_cast<u32>(std::clamp((length - r.stair_cm - r.shaft_cm) / r.elevator_cm, 0, 4));
-    const u32 fit_other = static_cast<u32>(std::clamp((length - r.stair_cm) / r.elevator_cm, 0, 4));
+    auto fit = [&](i32 room) {
+      const u32 n_fit = static_cast<u32>(std::max(room, 0) / r.elevator_cm);
+      return r.tower.cars_per_hoistway > 0 ? std::min(n_fit, r.tower.cars_per_hoistway) : n_fit;
+    };
+    const u32 fit_main = fit(length - r.stair_cm - r.shaft_cm);
+    const u32 fit_other = fit(length - r.stair_cm);
     // Cars: the rules' one per so many dwellings above the ground, and never fewer than two, so
     // one can be out of service. The floors come down until they fit; the dwellings are counted
     // only where a floor of nothing but studios could ask for more than the core holds.

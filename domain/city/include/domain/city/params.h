@@ -11,6 +11,7 @@
 #include <core/containers/vector.h>
 
 #include <schemas/city.h>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -71,6 +72,25 @@ struct Style {
   i32 unit_mix_q[4] = {};
 };
 
+// A point tower's limits, converted: centimetres, a stair's in tenths of a millimetre, shares and
+// ratios in ten-thousandths. Zero is a limit nobody set, and limits nothing.
+struct TowerLimits {
+  i64 storey_area_max_cm2 = 0;
+  i32 short_side_max_cm = 0;
+  i32 long_side_max_cm = 0;
+  i32 side_ratio_max = 0;
+  i32 side_clearance_cm = 0;
+  i32 coverage_max = 0;
+  i32 tall_coverage_max = 0;
+  i32 tall_height_cm = 0;
+  i32 travel_max_cm = 0;
+  i32 riser_max = 0;
+  i32 tread_min = 0;
+  i32 flight_width = 0;
+  i32 dwelling_depth_max_cm = 0;
+  u32 cars_per_hoistway = 0;
+};
+
 // The building rules, converted.
 struct Rules {
   i32 module_cm = 200;
@@ -113,6 +133,9 @@ struct Rules {
   // Minimum clear width (the smaller side) and depth per space kind; zero where there is none.
   i32 min_width_cm[k_space_kinds] = {};
   i32 min_depth_cm[k_space_kinds] = {};
+  // Empty from every parameter file: `BuildingRules` has no field for them yet, so a caller sets
+  // them (docs/subsystems/city.md, "The point tower's limits").
+  TowerLimits tower;
 };
 
 struct Hours {
@@ -168,6 +191,15 @@ struct Params {
 IslandParams default_island_params();
 DistrictStyle default_style(DistrictKind kind);
 BuildingRules default_building_rules();
+
+// The named examples of a point tower's limits, each one place's regulations and nothing from
+// another's (docs/experiments/point-tower-grounding.md has the clauses). None is a default. False,
+// with `out` as it was, for a name that is not one.
+std::span<const char* const> point_tower_examples() noexcept;
+bool point_tower_example(std::string_view name, PointTowerLimits& out);
+// Converts and checks one set of limits, into `Rules::tower`. False with a sentence naming the
+// field when a number is out of range, or when one of a group is given without the others.
+bool convert_tower_limits(const PointTowerLimits& source, TowerLimits& out, std::string& error);
 
 // Converts and checks. False with a sentence naming the field when a number is out of range or a
 // table names the same kind twice.

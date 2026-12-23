@@ -410,6 +410,37 @@ struct BuildingRules @version(1) {
   minimums: RoomMinimum[]
 }
 
+/// What a point tower is held to beside the building rules (docs/subsystems/city.md, "The point
+/// tower's limits"). A limit left out limits nothing: none has a default, because each is some
+/// place's regulation or somebody's choice. The three of the stair are what the core is sized by,
+/// so rules without them build no point tower.
+struct PointTowerLimits @version(1) {
+  /// A storey's largest area, square metres.
+  storey_area_max: f32?
+  /// The plate's shorter side and its longer one at most, and the longer over the shorter.
+  short_side_max: f32? @unit(m)
+  long_side_max: f32? @unit(m)
+  side_ratio_max: f32? @unit(ratio)
+  /// Kept clear at each side line of the lot, where the district's setback is less.
+  side_clearance: f32? @unit(m)
+  /// The share of the lot the plate covers at most; and the share over which the tower stands no
+  /// higher than `tall_height`. The last two go together.
+  coverage_max: f32? @unit(ratio)
+  tall_coverage_max: f32? @unit(ratio)
+  tall_height: f32? @unit(m)
+  /// From a dwelling's door to either stair, along the corridor.
+  travel_max: f32? @unit(m)
+  /// A stair's tallest riser, its shortest tread, and the width of a flight, which its landings
+  /// have too. All three or none.
+  riser_max: f32? @unit(m)
+  tread_min: f32? @unit(m)
+  flight_width: f32? @unit(m)
+  /// A dwelling's depth from the facade to the corridor.
+  dwelling_depth_max: f32? @unit(m)
+  /// Elevators in one hoistway.
+  cars_per_hoistway: u32?
+}
+
 /// One authored pin: an id of the plan, and what it is pinned to. Everything not pinned is
 /// generated (docs/subsystems/city.md, "Authored overrides").
 enum OverrideKind : u8 {

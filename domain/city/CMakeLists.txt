@@ -25,7 +25,7 @@ engine_schema_library(NAME city_schemas SCHEMAS schemas/city.schema CAPABILITY c
 engine_module(NAME city LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR placement:city
   DEPS base containers math hash json schema schemas io log jobs city_schemas scene_gen
   SOURCES src/params.cpp src/plan.cpp src/plan_io.cpp src/building.cpp src/walls.cpp
-          src/point_tower.cpp
+          src/point_tower.cpp src/tower_limits.cpp
           src/validate.cpp src/fragment.cpp src/scene_generator.cpp)
 
 engine_module_tests(NAME city
