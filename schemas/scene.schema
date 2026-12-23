@@ -114,7 +114,8 @@ struct MeshCasterPolicy @version(1) {
 /// What a mesh material is made of, as water finds it (W408; docs/subsystems/materials.md, "A wet
 /// surface"): a name for a porosity somebody measured (docs/experiments/wet-surfaces-grounding.md),
 /// so an author who knows the stuff and not the number has the number. A kind is a word of the
-/// scene's; nothing guesses it from a mesh's name or its maker.
+/// scene's; nothing guesses it from a mesh's name or its maker. How much darker the porosity makes
+/// it is measured for brick alone; for the other kinds the ground's rule by it is a choice.
 enum WetKind : u8 {
   /// The entry's own `porosity`.
   Stated = 0

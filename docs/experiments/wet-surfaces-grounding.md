@@ -109,4 +109,4 @@ A wall standing in water is wet above it, because its pores lift the water until
 - A wet-to-dry ratio for sandstone, limestone, wood and cloth in visible light, on samples whose dry colour is printed too.
 - A gloss or a roughness, dry and wet, of any of them.
 - The time from the end of a shower to a dry-looking face, by material and air.
-- Whether a brick's spread (0.41 to 0.95) follows its porosity: the 23 bricks' porosities were not printed.
+- Whether the bricks' spread (0.41 to 1.33) follows their porosity: the 23 bricks' porosities were not printed.

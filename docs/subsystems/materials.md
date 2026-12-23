@@ -232,7 +232,7 @@ pipe, not a sandstone.
 
 ## A wet surface
 
-**Written and not yet built or run** (2026-12-23, roadmap W408): no case below has been compiled, and nothing is measured.
+**Written and not yet built or run** (2026-12-23, roadmap W408): none of it has been compiled, and nothing is measured.
 
 A scene may say how wet the rain has left it and which of its materials take water. `Sky.surface_wetness` is one number for the whole scene, [0, 1], the share of a surface's pores that hold water; it is constant while the scene runs. `Mesh.wetting` says what a mesh's materials are made of, by a **kind** (`Brick`, `Sandstone`, `Limestone`, `Travertine`, `Granite`, `Softwood`, `Hardwood`, `Cotton`, `Sealed`) or by an open porosity of the author's own, a later entry over an earlier one. The kinds' numbers are `wet_kind_porosity`'s (`systems/renderer/wet_surfaces.h`), each with its source in [the grounding](../experiments/wet-surfaces-grounding.md). **A material nobody described is drawn the same wet or dry**: no mesh is guessed from its name.
 
@@ -246,7 +246,9 @@ A scene may say how wet the rain has left it and which of its materials take wat
 
 The ground weighs the damp smoothing by the saturation alone. A wall weighs it by its pores too, so a tight stone is barely smoothed and the rule runs into a sealed surface's without a step; from a porosity of 0.3 the two are the same numbers.
 
-**Who reads it.** The resolve, the bounce's hits, a reflection's hits, what is seen through water, and the reference path tracer, each last of what the material gives and before the lighting. Through water the surface keeps its darkening and loses its film: the water's own surface is the top, and is counted once. A film takes a wall under the roughness at which the resolve traces a mirror ray ([renderer](renderer.md), "Which pixels trace"), so the upload marks those materials as ones that may reflect.
+**What is measured here and what is a choice.** Measured: that the ground's factor meets the mean of 23 wetted bricks and, less closely, four concrete pavers, and the porosity of each kind. Chosen, because no source read gives a figure: the same factor on sandstone, limestone, travertine, granite, wood and cotton, and the gloss of every wet surface, which is the ground's 0.7 and 0.05 taken as they stand. A scene that states a wetness takes those choices; none is on by default.
+
+**Who reads it.** The resolve, the bounce's hits, a reflection's hits, what is seen through water, and the reference path tracer, each last of what the material gives and before the lighting. Through water, and from [an eye under it](water.md#an-eye-under-the-water), the surface keeps its darkening and loses its film (`wet_surface_under_water`): the water's own surface is the top, and is counted once. A film takes a wall under the roughness at which the resolve traces a mirror ray ([renderer](renderer.md), "Which pixels trace"), so the upload marks those materials as ones that may reflect.
 
 **What a dry scene pays: nothing.** The read is behind `gfx::k_spec_scene_wet` (408), given to a pipeline only where the scene has both a wetness and a material that takes it (`wet_surfaces_held`). Then the material table opens with a record (`gfx::WetSurfaceRecord`), and carries behind its materials a word a row and an entry a band; no word of any frame block is taken. A wet scene pays one read of the table for every surface pixel and hit, and the term where the row has a word.
 
