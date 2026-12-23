@@ -28,6 +28,7 @@
 #include <domain/gfx/water_swash.h>
 #include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wet_reach.h>
+#include <domain/gfx/wet_surface.h>
 #include <domain/gfx/wind.h>
 
 #include <cstddef>
@@ -371,6 +372,11 @@ ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
 // The wet ground's reach table's header (R330), after the last shore record, mirrored by
 // wet_reach.slang's `WetReach`: a multiple of 16, so the cells after it stay aligned with it.
 ENGINE_EXPECT_SIZE(48, 4, gfx::WetReach);
+// The wet surfaces' record, words and bands (W408), mirrored by wet_surface.slang: each one entry of
+// the material table, so each is a `ResolveMaterial`'s 128 bytes.
+ENGINE_EXPECT_SIZE(128, 4, gfx::WetSurfaceRecord);
+ENGINE_EXPECT_SIZE(128, 4, gfx::WetSurfaceWords);
+ENGINE_EXPECT_SIZE(128, 4, gfx::WetSurfaceBand);
 // One mesh's vertex colours (R244), behind the imported stream, read as four words by
 // material.slang's `vertex_color_tint`.
 ENGINE_EXPECT_SIZE(16, 4, gfx::VertexColorRun);

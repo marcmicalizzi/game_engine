@@ -347,6 +347,13 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
     roughness = sampled.roughness;
     metallic = sampled.metallic;
     emissive = sampled.emissive;
+    if (k_scene_wet) {  // W408: as the resolve wets it
+      const WetSurface wet = wet_surface_of(
+          geo, instance, entry.y, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
+          surf.position, albedo, roughness, metallic);
+      albedo = wet.albedo;
+      roughness = wet.roughness;
+    }
   }
   float3 n = surf.normal;
   if (dot(n, surf.geometric) < 0.0) n = -n;

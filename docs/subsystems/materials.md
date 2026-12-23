@@ -230,6 +230,39 @@ normal map well (cracks and pits over the bedding bands) but its base colour is 
 yellow**: set A is the lab's raw, ungraded output, unlike the palm picks, and is a stand-in for the
 pipe, not a sandstone.
 
+## A wet surface
+
+**Written and not yet built or run** (2026-12-23, roadmap W408): no case below has been compiled, and nothing is measured.
+
+A scene may say how wet the rain has left it and which of its materials take water. `Sky.surface_wetness` is one number for the whole scene, [0, 1], the share of a surface's pores that hold water; it is constant while the scene runs. `Mesh.wetting` says what a mesh's materials are made of, by a **kind** (`Brick`, `Sandstone`, `Limestone`, `Travertine`, `Granite`, `Softwood`, `Hardwood`, `Cotton`, `Sealed`) or by an open porosity of the author's own, a later entry over an earlier one. The kinds' numbers are `wet_kind_porosity`'s (`systems/renderer/wet_surfaces.h`), each with its source in [the grounding](../experiments/wet-surfaces-grounding.md). **A material nobody described is drawn the same wet or dry**: no mesh is guessed from its name.
+
+**One model.** The darkening and the gloss are the wet ground's functions ([terrain](terrain.md#wet-ground), `wet_ground.slang`), unchanged; `wet_surface.slang`'s `wet_surface_term` says which of them a surface takes:
+
+| Surface | Colour | Roughness |
+|---|---|---|
+| Porous | the ground's factor, by saturation times porosity over 0.3, whole where water stands (past 0.85) | the ground's damp 0.7, by the same share of grains, then the film's 0.05 |
+| Sealed (porosity 0) | its own | its own, then the film's 0.05 |
+| Metal | its own | its own |
+
+The ground weighs the damp smoothing by the saturation alone. A wall weighs it by its pores too, so a tight stone is barely smoothed and the rule runs into a sealed surface's without a step; from a porosity of 0.3 the two are the same numbers.
+
+**Who reads it.** The resolve, the bounce's hits, a reflection's hits, what is seen through water, and the reference path tracer, each last of what the material gives and before the lighting. Through water the surface keeps its darkening and loses its film: the water's own surface is the top, and is counted once. A film takes a wall under the roughness at which the resolve traces a mirror ray ([renderer](renderer.md), "Which pixels trace"), so the upload marks those materials as ones that may reflect.
+
+**What a dry scene pays: nothing.** The read is behind `gfx::k_spec_scene_wet` (408), given to a pipeline only where the scene has both a wetness and a material that takes it (`wet_surfaces_held`). Then the material table opens with a record (`gfx::WetSurfaceRecord`), and carries behind its materials a word a row and an entry a band; no word of any frame block is taken. A wet scene pays one read of the table for every surface pixel and hit, and the term where the row has a word.
+
+### Above a waterline
+
+A body of still water may state `wall_wet_m`: how high a wall that stands in it is wet. The band is whole at the level and falls to dry at that height by the ground's fringe curve, on the materials `Mesh.wetting` names, and the larger of it and the rain's wetness is drawn. **There is no default**: like walls measured differ by as much as the height itself. The band reaches everything in the box round the body's outline, in x and z, so a wall behind the shore and lower than the band's top is wet too. A body with a tide or a live state is refused one, since its level moves and the band is laid once.
+
+### What it does not do
+
+- **Nothing dries.** No source read says how long a wall looks wet after a shower, so the wetness is a constant.
+- **Nothing shelters.** `wet_surface_shelter` answers 1 everywhere; it is the one place a map of what stands overhead is to be asked.
+- **A mesh a streamed tile hands over, and a far forest's merged tile, stay dry**: their materials come after the words are laid.
+- Water does not gather in hollows or run down a face, and no drop stands on a metal or a wax.
+- A film's top is the material's one specular lobe at F0 0.04, not water's 0.02, and the surface's normals are not smoothed under it. Its way in is the diffuse mean and not each light's angle. A metal is drawn dry.
+- A pane's own tint, foliage, water and a layered ground take no word.
+
 ## Not yet
 
 - **The sets themselves**: the oak's, the spruce's, the leaf and needle cards' and the four rocks'

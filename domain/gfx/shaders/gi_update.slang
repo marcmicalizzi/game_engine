@@ -244,6 +244,13 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
     if (k_scene_vertex_color)
       sampled.albedo *= vertex_color_tint(geo, instance, tri,
                                           float3(1.0 - bary.x - bary.y, bary.x, bary.y));
+    if (k_scene_wet) {  // W408: a wet wall bounces its wet colour
+      const WetSurface wet =
+          wet_surface_of(geo, instance, entry.y, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y),
+                         hit.position, sampled.albedo, sampled.roughness, sampled.metallic);
+      sampled.albedo = wet.albedo;
+      sampled.roughness = wet.roughness;
+    }
   }
   float3 n = hit.normal;
   if (dot(n, hit.geometric) < 0.0) n = -n;

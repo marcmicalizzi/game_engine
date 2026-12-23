@@ -27,6 +27,7 @@
 #endif
 #include "scene.slang"
 #include "gi_cache.slang"
+#include "wet_surface.slang"  // W408: a surface the rain has wet
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_textures[];
 [[vk::binding(2, 0)]] SamplerState g_samplers[];
@@ -1079,6 +1080,30 @@ ResolveMaterial tinted_material_of(SceneGeometry geo, InstanceDesc instance, uin
   }
 #endif
   return material;
+}
+
+// ---- a surface the rain has wet (W408) ----------------------------------------------------------
+//
+// `k_scene_wet` (gfx::k_spec_scene_wet) is set true only where the scene states a wetness and a
+// material that takes it (docs/subsystems/materials.md, "A wet surface"): every other pipeline has
+// none of these reads. **Every reader that shades a surface's colour asks here**, last of what the
+// material gives and before the lighting, so a picture and what reflects it are wet alike. The
+// ground is not asked: its own wetness is terrain_material.slang's, by the same rule.
+[vk::constant_id(408)] const bool k_scene_wet = false;
+WetSurface wet_surface_of(SceneGeometry geo, InstanceDesc instance, uint cluster_index,
+                          TriangleFetch tri, float3 b, float3 from_eye, float3 albedo,
+                          float roughness, float metallic) {
+  WetSurface dry;
+  dry.albedo = albedo;
+  dry.roughness = roughness;
+  dry.topped = 0.0;
+  const uint row = ((uint*)geo.cluster_materials)[cluster_index] + instance.material_base;
+  const float porosity = wet_surface_porosity(geo.materials, row);
+  if (porosity < 0.0) return dry;
+  const float3 in_mesh = b.x * tri.in_mesh[0] + b.y * tri.in_mesh[1] + b.z * tri.in_mesh[2];
+  return wet_surface_term(albedo, roughness, metallic,
+                          wet_surface_saturation(geo.materials, instance, in_mesh, from_eye),
+                          porosity);
 }
 
 // ---- a material mapped by its surface's own facing (R236) ----------------------------------------

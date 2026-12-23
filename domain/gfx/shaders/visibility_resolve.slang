@@ -2699,6 +2699,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     albedo = wet_ground_film_top(albedo, film_light, film_cos_view);
   }
 #endif
+  // W408: a surface the rain or a waterline has wet, last of what the material gives.
+  if (k_scene_wet) {
+    const WetSurface wet = wet_surface_of(geo, instance, entry.y, tri, at.b, s.position, albedo,
+                                          roughness, sampled.metallic);
+    albedo = wet.albedo;
+    roughness = wet.roughness;
+  }
   // Everything the material gave, so none of it is left out of the stage's time.
   if (g_stop == k_stop_material) {
     return float4(lerp(albedo, shading_normal * 0.5 + 0.5, 0.25) + sampled.emissive,

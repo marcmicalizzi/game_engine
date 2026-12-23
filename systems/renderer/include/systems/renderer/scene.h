@@ -462,6 +462,14 @@ struct SceneMeshInfo {
   // **Built at one level** (W226): its generator's `scene_gen::PlacementMesh::finest_only`, which
   // the load's cluster build of a glTF honours (`geometry::ClusterLodOptions::finest_only`).
   bool finest_only = false;
+  // **How its materials take water, declared** (schema `Mesh.wetting`; W408): in order, each a
+  // material index (-1 for all) and its open porosity, a kind's already looked up; a later entry
+  // wins (`apply_mesh_wetting`, wet_surfaces.h). Empty: the mesh is drawn the same wet or dry.
+  struct MaterialWetting {
+    i32 material = -1;
+    f32 porosity = 0.0f;
+  };
+  Vector<MaterialWetting> wetting;
 };
 
 // **The scene's word over a mesh's materials, the one rule** (T150; `SceneMeshInfo::sampling`):
@@ -890,6 +898,9 @@ struct SceneDesc {
   // provider found in the registry when the file was read. Empty: the stand-in sky and sun, exactly
   // as before the field existed.
   std::optional<scene::Sky> sky;
+  // How wet the rain has left its surfaces (`Sky.surface_wetness`; W408), [0, 1]. 0: dry. Its own
+  // number and not the sky's, so a scene made in code needs no sky for it.
+  f32 surface_wetness = 0.0f;
   // The scene's wind (`Sky.wind`; gfx.md, "The wind a scene names"; W136), read and checked: kind
   // none when the sky names none, and every reader draws what it drew.
   gfx::WindDesc wind{};
@@ -1445,6 +1456,7 @@ struct SceneData {
   Vector<u32> loaded_of_read;
   // Carried from the `SceneDesc`: the sky the renderer draws (sky.h), or the stand-in without one.
   std::optional<scene::Sky> sky;
+  f32 surface_wetness = 0.0f;  // carried from the `SceneDesc` (W408; wet_surfaces.h)
   // Carried from the `SceneDesc`: the scene's wind (gfx.md, "The wind a scene names"; W136), kind
   // none without one.
   gfx::WindDesc wind{};

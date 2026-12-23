@@ -17,6 +17,7 @@
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <cstring>
 #include <shaders/visibility_resolve_rt_terrain_stochastic_ground.spv.h>
@@ -279,6 +280,7 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R244: on every class, where the scene holds colours; R261: where it holds a tint.
           vertex_color_specialize(folded.specialization, scene_->data().vertex_colors.any());
           scene_tint_specialize(folded.specialization, scene_->data().tinted);
+          scene_wet_specialize(folded.specialization, wet_surfaces_held(scene_->data()));  // W408
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

@@ -32,6 +32,7 @@
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
 #include <systems/renderer/water_refract.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <algorithm>
 #include <atomic>
@@ -4993,6 +4994,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
          ++i)
       if (data_->instance_joints[i] > 0 && data_->instances[i].mesh < mesh_deforms.size())
         mesh_deforms[data_->instances[i].mesh] = 1;
+    seat_wet_surfaces(*data_, material_table, table_material);  // W408: a wet scene's entry 0
     for (u32 m = 0; m < data_->sources.size(); ++m) {
       const SourceMesh& source_mesh = data_->sources[m];
       const assets::MeshData& mesh_data = source_mesh.data;
@@ -5464,6 +5466,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
           coverage_words[part.first_cluster + i] = source_mesh.lod_coverage[i];
       }
     }
+    fill_wet_surfaces(*data_, mesh_material_base, material_table, table_material);  // W408
     // The load's built textures by key, for a scene whose tiles hand meshes: a mesh that arrives
     // naming one of them shares it and uploads nothing (gpu_scene_textures.cpp). Pinned: the load's
     // textures are the scene's for its life.
@@ -5609,8 +5612,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   if (reflective != 0)  // R71: which scenes compile the reflection, said by the load
     ENGINE_LOG_INFO(log_renderer, "materials that may reflect",
                     log::field("materials", reflective));
-  // R263: and recorded, so that the next load's early compile predicts it (early_pipelines.h).
-  if (reflective != 0)
+  // R263: and recorded, so that the next load's early compile predicts it (early_pipelines.h); not
+  // a wet scene's (W408), whose surfaces may reflect by the scene's water and not by their files.
+  if (reflective != 0 && !wet_surfaces_held(*data_))
     record_reflecting_mesh(*data_, mesh_material_base, material_table, table_material);
   // The masked pipelines are chosen before any tile is, from `tile_meshes_masked`. A scene with a
   // mesh room keeps the foliage lines whatever was declared, since a tile may hand a foliage

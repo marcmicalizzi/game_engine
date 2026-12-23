@@ -48,6 +48,7 @@
 #include <systems/renderer/sway_forms.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/wet_surfaces.h>
 #include <systems/renderer/wind_places.h>
 
 #include <algorithm>
@@ -2951,6 +2952,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   if (!read_scene_fires(file, path, out, error)) return false;
   // The lamps (`engine.scene.Lamp`, R86): steady lights placed and lit as the fires' are.
   if (!read_scene_lamps(file, path, out, error)) return false;
+  if (!read_wet_surfaces(file, path, out, error)) return false;  // W408: the rain's wetness
   // Where on the Earth it is (`engine.scene.Georeference`, W186): its form checked, carried for
   // tools, and never read by anything that draws.
   if (file.georeference.has_value()) {
@@ -3054,6 +3056,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
                                projected, entry.space == scene::MeshProjectionSpace::World,
                                static_cast<u32>(tile_mm + 0.5))});
     }
+    if (!read_mesh_wetting(mesh.wetting, where, info.wetting, error)) return false;  // W408
     if (mesh.caster_policy.has_value()) {  // T151: the mesh's own word on how it casts
       const scene::MeshCasterPolicy& casters = *mesh.caster_policy;
       if (casters.cascades.has_value() && *casters.cascades > gfx::k_max_shadow_cascades) {
@@ -3982,6 +3985,19 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
           flags[k] & geometry::k_material_sampling_projection_mask;
     }
   }
+  // Its word on how they take water (W408; schema `Mesh.wetting`), held to the file's own materials
+  // here and laid by the upload (`fill_wet_surfaces`).
+  for (u32 m = 0; described && m < resolved.meshes.size(); ++m) {
+    if (resolved.mesh_info[m].wetting.empty() || admission.load[m] == 0) continue;
+    const SourceMesh& source = out.sources[m];
+    Vector<f32> porosity;
+    porosity.resize(std::min<u32>(source.file_materials, source.data.materials.size()), -1.0f);
+    std::string why;
+    if (!apply_mesh_wetting(resolved.mesh_info[m].wetting, porosity, why)) {
+      error = resolved.mesh_info[m].name + ": " + why;
+      return false;
+    }
+  }
   out.load.meshes_ms = static_cast<f64>(time::monotonic_ns() - meshes_start_ns) / 1.0e6;
   // **Every instance through the one door** (C64), before a texture is read or a mesh merged: a
   // mesh nothing admitted draws leaves as its proxy box, its images with it. Free when nothing in
@@ -4352,6 +4368,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   }
   out.dynamic = world_is_dynamic(resolved.world, !out.streamed.empty());
   out.sky = resolved.sky;
+  out.surface_wetness = resolved.surface_wetness;
   out.wind = resolved.wind;
   out.medium = resolved.medium;
   out.props = resolved.props;

@@ -73,6 +73,10 @@ struct ResolveVariant {
   u32 diagnose = 0;
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
   bool tint = false;  // an instance declares a tint (R261, `SceneDesc::tints`): the file's to say
+  // A surface the rain has wet (W408, `wet_surfaces_held`): the file's to say too. That a film makes
+  // such a surface one that may reflect is not guessed, so a scene that reflects by its water alone
+  // makes its resolve at creation.
+  bool wet = false;
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -285,6 +289,7 @@ struct ResolveKey {
   bool vertex_color = false;
   bool tint = false;  // R261's (`gfx::k_spec_scene_tint`)
   bool whitecaps = false;           // W133's: an open body of the scene carries whitecaps
+  bool wet = false;                 // W408's (`gfx::k_spec_scene_wet`)
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

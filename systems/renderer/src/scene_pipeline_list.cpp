@@ -17,6 +17,7 @@
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <string>
 #include <utility>
@@ -74,6 +75,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R244: on every module, where the scene holds colours (`renderer.material.vertex_color`, off).
   vertex_color_specialize(out.specialization, facts.vertex_color);
   scene_tint_specialize(out.specialization, facts.tint);  // R261
+  scene_wet_specialize(out.specialization, facts.wet);    // W408
   return out;
 }
 

@@ -495,6 +495,12 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       albedo = ground.albedo;
       roughness = ground.roughness;
     }
+    if (k_scene_wet) {  // W408: as the resolve wets it, in its place
+      const WetSurface wet = wet_surface_of(geo, instance, entry.y, tri, b, s.position, albedo,
+                                            roughness, sampled.metallic);
+      albedo = wet.albedo;
+      roughness = wet.roughness;
+    }
 
     radiance += throughput * sampled.emissive;
 

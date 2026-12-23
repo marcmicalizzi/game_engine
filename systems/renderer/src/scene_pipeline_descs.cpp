@@ -13,6 +13,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/vertex_colors.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <string>
 
@@ -70,6 +71,7 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   vertex_color_specialize(out, facts.vertex_color);  // R244: the bounce's hits, as the resolve's
   // R261: the sampling pass alone shades a hit's colour; the fold and the half pass read none.
   scene_tint_specialize(out, facts.tint);
+  scene_wet_specialize(out, facts.wet);  // W408: a wet wall bounces its wet colour
   if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
   return out;
 }

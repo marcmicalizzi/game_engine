@@ -472,6 +472,8 @@ And R244's `gfx::k_spec_scene_vertex_color` (244), `material.slang`'s `k_scene_v
 
 `gfx::k_spec_scene_tint` (261, R261): `k_scene_tint`, true where an instance has [a tint](renderer.md#an-instances-tint).
 
+`gfx::k_spec_scene_wet` (408, W408): `k_scene_wet`, true where the scene has [a wet surface](materials.md#a-wet-surface).
+
 W133's `gfx::k_spec_water_whitecaps` (133, `water_whitecaps.slang`'s `k_water_whitecaps`, false unless set) is on every water module's pipelines where an open body of the scene carries a whitecap record (`renderer.water.whitecaps`, off; [water](water.md#whitecaps-and-wind-streaks)).
 
 ## The frame's origin

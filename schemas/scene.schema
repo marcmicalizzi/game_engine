@@ -111,6 +111,46 @@ struct MeshCasterPolicy @version(1) {
   rest_pose: bool?
 }
 
+/// What a mesh material is made of, as water finds it (W408; docs/subsystems/materials.md, "A wet
+/// surface"): a name for a porosity somebody measured (docs/experiments/wet-surfaces-grounding.md),
+/// so an author who knows the stuff and not the number has the number. A kind is a word of the
+/// scene's; nothing guesses it from a mesh's name or its maker.
+enum WetKind : u8 {
+  /// The entry's own `porosity`.
+  Stated = 0
+  /// No pores water enters: glaze, glass, a metal, sound paint, a polished stone. Water lies on it
+  /// and does not darken it.
+  Sealed = 1
+  /// Fired clay brick, 0.326.
+  Brick = 2
+  /// 0.29.
+  Sandstone = 3
+  /// A porous building limestone, 0.352.
+  Limestone = 4
+  /// 0.0391.
+  Travertine = 5
+  /// 0.017.
+  Granite = 6
+  /// Spruce, bare: 0.714.
+  Softwood = 7
+  /// Beech, bare: 0.547.
+  Hardwood = 8
+  /// Woven cotton, 0.63.
+  Cotton = 9
+}
+
+/// The scene's word on how one of a mesh's materials takes water (W408): with none, the surface is
+/// drawn the same wet or dry.
+struct MeshMaterialWetting @version(1) {
+  /// The material's index in the file's `materials`. -1: every material of the mesh. An index past
+  /// the file's materials refuses the load.
+  material: i32 = -1
+  kind: WetKind = Stated
+  /// The share of the material's volume that is open pore, [0, 1]. Given with `Stated` and with no
+  /// other kind, whose number is its own.
+  porosity: f32?
+}
+
 /// One mesh a scene draws.
 ///
 /// Version 2: `texel_density` (roadmap G14; docs/subsystems/texture.md, "Sized by the asset").
@@ -118,7 +158,8 @@ struct MeshCasterPolicy @version(1) {
 /// Version 4: `sampling` (roadmap T150).
 /// Version 5: `projection` (roadmap R236).
 /// Version 6: `caster_policy` (roadmap T151).
-struct Mesh @version(6) @additive(3, 4, 5, 6) {
+/// The version after it: `wetting` (roadmap W408).
+struct Mesh @version(6) @additive(3, 4, 5, 6) @W408_MESH_VERSION_OWED(version, additive) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -151,6 +192,9 @@ struct Mesh @version(6) @additive(3, 4, 5, 6) {
   projection: MeshMaterialProjection[] @since(5)
   /// How its instances cast (T151). Absent: its species' policy, else every light and cascade.
   caster_policy: MeshCasterPolicy? @since(6)
+  /// How its materials take water, in order, a later entry over an earlier one for the same
+  /// material (W408). Empty: the mesh is drawn the same wet or dry.
+  wetting: MeshMaterialWetting[] @W408_MESH_VERSION_OWED(since)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.
@@ -1662,7 +1706,7 @@ enum SkyWhite : u8 {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(6) @additive(4, 5, 6) {
+struct Sky @version(6) @additive(4, 5, 6) @W408_SKY_VERSION_OWED(version, additive) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1733,6 +1777,12 @@ struct Sky @version(6) @additive(4, 5, 6) {
   /// How far the balance goes, the degree of adaptation, [0, 1]: 1 takes the white wholly out, as a
   /// camera does; 0 not at all. Read only with a `white`; refused with a sentence out of its range.
   white_degree: f32 = 1 @since(6)
+  /// **How wet the rain has left the scene's surfaces** (W408; docs/subsystems/materials.md, "A wet
+  /// surface"), [0, 1]: the share of their pores that hold water, one number for the whole scene and
+  /// for as long as it runs. Past 0.85 water stands on them as a film. Drawn only on the materials
+  /// `Mesh.wetting` names; the ground's wetness is its shores'. 0: dry, and the scene draws what it
+  /// drew. Refused with a sentence out of its range.
+  surface_wetness: f32 = 0 @W408_SKY_VERSION_OWED(since)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising
@@ -1918,7 +1968,7 @@ struct WaterShape @version(3) {
 /// mesh carries under each vertex (the level less the ground there, zero where the ground stands
 /// above the water). The walker wades in it and stops at the chest. Append-only: a field added
 /// later has a default that draws what the block drew before it.
-struct WaterBody @version(6) {
+struct WaterBody @version(6) @W408_WATER_VERSION_OWED(version) {
   name: string
   /// The surface's height, a world y, metres.
   level_m: f64 = 0 @unit(m)
@@ -2024,6 +2074,14 @@ struct WaterBody @version(6) {
   swell_period_s: f32 = 0 @since(6) @unit(s)
   /// Degrees about +y from +x towards +z: the way the swell travels over deep water.
   swell_direction_deg: f32 = 0 @since(6) @unit(deg)
+  /// **How high a wall that stands in it is wet**, metres above `level_m` (W408;
+  /// docs/subsystems/materials.md, "Above a waterline"): what the pores of a wall, a post or a quay
+  /// lift, whole at the level and fading to dry at this height, inside the outline's box and on the
+  /// materials `Mesh.wetting` names alone (the ground's band is `wet_m`). Measured walls stand
+  /// between 0.08 and 0.32 and like walls differ by as much, so there is no default: absent, no
+  /// band. More than 0 and at most 10. A body whose level moves (a tide, a live state's `grid`) is
+  /// refused one.
+  wall_wet_m: f32? @W408_WATER_VERSION_OWED(since) @unit(m)
 }
 
 /// **A channel of flowing water, solved** (docs/subsystems/channels.md, "The water's description";
