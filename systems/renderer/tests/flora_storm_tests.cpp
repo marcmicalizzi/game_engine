@@ -775,7 +775,7 @@ TEST_CASE("flora storm: a held sky still gusts the trees, on the world's clock (
     const f32 later_world = strength_at(1000.0, 1001.5);         // 1.5 s on the world alone
     const gfx::WindSample mean = gfx::wind_at(scene, 1000.0);
     const auto expected = [&](f64 world_s) {
-      return static_cast<f32>(gfx::wind_gust(scene, mean, Vec2{0.0f, 0.0f}, world_s) /
+      return static_cast<f32>(gfx::wind_gust(scene, mean, WorldPos::origin(), world_s) /
                               k_flora_wind_mean_m_s);
     };
     MESSAGE("strength " << a << "; the sky an hour on " << later_sky << "; the world 1.5 s on "

@@ -578,7 +578,7 @@ bool scene_flora_wind(const gfx::WindDesc& wind, f64 sky_time_s, f64 world_time_
     const f64 forced = gfx::wind_live_speed(live, held.roughness_m) - live.mean_m_s;
     to = mean.to;
     strength =
-        static_cast<f32>((gfx::wind_gust(held, mean, Vec2{0.0f, 0.0f}, world_time_s) + forced) /
+        static_cast<f32>((gfx::wind_gust(held, mean, WorldPos::origin(), world_time_s) + forced) /
                          k_flora_wind_mean_m_s);
     return true;
   }
@@ -586,7 +586,7 @@ bool scene_flora_wind(const gfx::WindDesc& wind, f64 sky_time_s, f64 world_time_
   if (used.kind == gfx::WindKind::none) return false;
   const gfx::WindSample mean = gfx::wind_at(used, sky_time_s);
   to = mean.to;
-  strength = static_cast<f32>(gfx::wind_gust(used, mean, Vec2{0.0f, 0.0f}, world_time_s) /
+  strength = static_cast<f32>(gfx::wind_gust(used, mean, WorldPos::origin(), world_time_s) /
                               k_flora_wind_mean_m_s);
   return true;
 }

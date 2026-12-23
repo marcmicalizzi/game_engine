@@ -37,6 +37,7 @@
 #include <core/base/types.h>
 #include <core/containers/vector.h>
 #include <core/math/math.h>
+#include <core/math/world.h>
 #include <domain/gfx/water_spectrum.h>
 
 #include <algorithm>
@@ -285,16 +286,23 @@ inline constexpr u32 k_wind_gust_sines = 8;
 inline constexpr f64 k_wind_gust_f_low = 0.004;  // Hz: a four-minute lull, inside the spectral gap
 inline constexpr f64 k_wind_gust_f_high = 0.5;   // Hz: a two-second gust
 
-// **The gust**: the instantaneous wind speed at `place` (x, z) and time `time_s`, for a wind whose
+// **The gust**: the instantaneous wind speed at `place` and time `time_s`, for a wind whose
 // mean there is `mean`: the mean plus Kaimal's turbulence frozen into the flow and carried down the
 // wind at the mean speed. Never below zero. `time_s` is the world's clock (S118: a medium that moves
 // is on world time); the mean is the caller's, taken at the sky's hour.
-inline f64 wind_gust(const WindDesc& w, const WindSample& mean, Vec2 place, f64 time_s) noexcept {
+//
+// The place is a `WorldPos` (R232, ADR-0053), whose x and z are read: the gust is one height's. An
+// f32 pair steps by a metre 10,000 km out, so two places in one metre heard one gust and a walker
+// heard it in steps. The travel down the wind stays one f64 sum, never a cell and a local apart:
+// the sines have no period in the grid's cells, so a phase taken from the local alone would tear at
+// every cell's edge.
+inline f64 wind_gust(const WindDesc& w, const WindSample& mean, WorldPos place,
+                     f64 time_s) noexcept {
   const f64 u = mean.speed_m_s;
   if (!(u > 0.0)) return 0.0;
   const f64 sigma = wind_turbulence(w.roughness_m) * u;
-  const f64 along = static_cast<f64>(place.x) * static_cast<f64>(mean.to.x) +
-                    static_cast<f64>(place.y) * static_cast<f64>(mean.to.y);
+  const f64 along =
+      place.x * static_cast<f64>(mean.to.x) + place.z * static_cast<f64>(mean.to.y);
   const f64 tau = time_s - along / std::max(u, 1.0);
   const f64 ratio = std::log(k_wind_gust_f_high / k_wind_gust_f_low);
   const u32 seed = w.kind == WindKind::climate ? w.climate.seed : 1u;
