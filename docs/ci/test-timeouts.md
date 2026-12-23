@@ -76,12 +76,13 @@ tree of 2026-12-09 the configure printed `Test timeouts: 168 tests with none of 
 of 206 tests have a TIMEOUT; the shortest 30.0 s (platform.error_mode), the longest 3000.0 s
 (tools.gate_scenarios)`.
 
-**It starts no `ctest`** (T403, 2026-12-22, written and not yet run). Until then it read `ctest
+**It starts no `ctest`** (T403, 2026-12-22; its first run on `msvc-debug` read 221 of 221 tests, the
+number `ctest -N` gives there, in under a second). Until then it read `ctest
 --show-only=json-v1`, which took it 1 to 32 s. It runs inside a CTest run of the same build directory,
 and CTest opens a log for a listing too: it writes `LastTest.log.tmp`, removing one that is there, and
 renames it to `LastTest.log` when it closes. The run around it is still writing a file of that name. No
 damaged log was seen on Windows; by CMake's source (3.28), a run on Linux would lose its log to the
-listing's. Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` shares, evaluates
+listing's. Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` and `tools.no_driver` share, evaluates
 the files as CTest does: subdirectories, included scripts, a property for every test of its name.
 The seconds print as the files hold them, `30 s` and not `30.0 s`.
 

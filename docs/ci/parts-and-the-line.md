@@ -349,7 +349,7 @@ same, because a chain was a `RESOURCE_LOCK` property fixed at the configure and 
 when the run starts. Read from ten builders' logs of
 2026-12-21: twelve tests of 940 s took 782 s at four jobs, and the night's runs, replayed without
 the two locks, come to 8,909 s of wall against 11,643 with them. The replay is a
-prediction; the wall clock of a run is owed (below).
+prediction; a run measured is below.
 
 **The locks are given when `ctest` starts.** The configure deals the chains as before and writes
 them to `build/<preset>/gpu-chains.cmake` (`engine_write_gpu_chain_script`,
@@ -384,11 +384,17 @@ and a small tree written in the test holds that reader to CTest's own listing wi
 without. A bundle (`tools/package-tests.ps1`) reads CTest's listing, so it carries the locks as it did.
 
 **Memory.** At `-Jobs <n>` a no-driver run may now have `n` of the large test processes open at once
-where it had two. The renderer's five parts and water's four, 450 to 480 s each by the cost table
-(seconds with a driver), are the longest that no other lock orders, so they are what would meet.
-What each holds with no device has not been measured, and the table keeps seconds only, so the job
-count is the bound: nothing here raises it, and a machine short of memory passes a smaller
-one.
+where it had two. The renderer's seven parts and water's five, up to 492 and 453 s each by the cost
+table (seconds with a driver), are the longest that no other lock orders, so they are what would meet.
+Measured for the renderer's seven, below: 235 MB of private memory between the four at once, 161 MB in
+the largest. Water's have not been measured. The job count is the bound: nothing here raises it, and a
+machine short of memory passes a smaller one.
+
+**Measured on `msvc-debug`** (2026-12-22, `tools/dev.ps1 test -NoDriver -Jobs 4 -Filter
+'^renderer[.][0-9]$'`, beside other builds, 83 % of the CPU in use at the start, so an upper bound): the
+seven parts, 468 s between them, took 259 s from the first start to the last end, four at a time, six of
+them of one chain and 12 pairs of that chain overlapping. `renderer.5` alone was 220 s, so more jobs would
+not have ended it sooner. The same run with a driver, holding both chains, is owed.
 
 **The gate's driverless pass keeps both chains.** The off-configurations' first pass under
 `-SkipInvariantGpu` hides the driver with the same function and does not set the fifth variable:
@@ -473,14 +479,18 @@ test that leaves the chains, or a tree taken back to before this rule, may find 
 that a chain's cost has raised, and start early until later runs bring it down. Only the order is
 touched; removing the file starts the averages again.
 
-**Not shown yet** (2026-12-22): this was written without a build. A suite's log with both chains begun
-in its first minute, in a tree that already holds averages and whose last run was green, is what closes
-T398; the wave's own length is the next gate's to measure.
+**On `msvc-debug`** (2026-12-22) the chains begin with `renderer.7` at 104,607 and `renderer.1` at
+104,611, and the highest cost or `TIMEOUT` of the 184 tests outside them is 3,000; with the finalize's
+`COST` line taken out the check fails naming every test of both chains.
+
+**Not shown yet**: a suite's log with both chains begun in its first minute, in a tree that already
+holds averages and whose last run was green, is what closes T398; the wave's own length is the next
+gate's to measure.
 
 ## What is owed
 
-- T394's wall clock and peak memory: the renderer's five parts at four jobs with `-NoDriver` and
-  with a driver, from their CTest logs.
+- T394's wall clock with a driver: the renderer's seven parts at four jobs, from their CTest log,
+  beside the 259 s without one.
 - A suite's log under T398's order, both chains begun in the first minute.
 - One gate flown with `-Line split` and read against the table (T274).
 - The eight `engine_view` parts' measured seconds, work and wait, from the first merge gate that runs
