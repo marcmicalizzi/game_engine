@@ -1695,6 +1695,248 @@ TEST_CASE("npc: an override written after one that ended outranks the end not ye
   }
 }
 
+namespace {
+
+// A world that follows its document as engine-host does — a pass over the live tiles between
+// flushes, a settle after each — with two residents an override can be given: one it holds, whose
+// place of leisure is in a live tile, and one it does not, whose place of leisure is in none. The
+// cases below make every pass and every flush themselves, to put an author's edit between two.
+struct EditedWorld {
+  doc::Document d;
+  RefusingSink sink;
+  Rig rig;
+  Id128 held;
+  Id128 record;
+
+  static constexpr u32 k_count = 150;
+  static GeneratorParams params() {
+    GeneratorParams p = small_world(k_count, k_morning);
+    p.leisure = 8;  // in live tiles and outside them; 150 residents alone make one
+    return p;
+  }
+
+  EditedWorld() : d(make_document(params())), rig(k_morning) {
+    sink.inner.document = &d;
+    rig.driver.set_writeback_sink(sim::WriteBackSink{&sink, &RefusingSink::commit});
+    rig.driver.add_tile_source(rig.npc.tile_source());
+    rig.driver.add_writeback_source(rig.npc.writeback_source());
+    rig.npc.refresh_places(d);
+    for (const doc::TileCoord& t : occupied(d)) {
+      if (t.x < 1) rig.driver.materialize(d, sim::MaterializeScope::of_tile(t));
+    }
+    for (u32 i = 0; i < k_count; ++i) {
+      const Id128 id = resident_id(k_seed, i);
+      const Reading r = read_resident(d, rig.npc.places(), id);
+      // One whose routine leaves it where it is for the seconds a case runs.
+      const RoutinePoint p = routine_at(draw_variation(r.routine, k_seed, id), k_morning);
+      if (!r.tiled[3] || p.end_us < k_morning + k_us_per_minute) continue;
+      const bool live = rig.driver.tile_live(r.tiles[3]);
+      if (rig.driver.holds(id) && live && held.is_null()) held = id;
+      if (!rig.driver.holds(id) && !live && record.is_null()) record = id;
+    }
+    REQUIRE_FALSE(held.is_null());
+    REQUIRE_FALSE(record.is_null());
+  }
+
+  i64 now() const { return rig.scheduler.game_time().us; }
+  void pass() {
+    rig.npc.refresh_places(d);
+    rig.driver.materialize(d, sim::MaterializeScope::live());
+    settle(rig, d);
+  }
+  u32 flush() {
+    const u32 fields = rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+    settle(rig, d);
+    return fields;
+  }
+  // An author's override of both, at their places of leisure, as `doc.apply` would set it.
+  void author(const RoutineOverride& o) {
+    for (const Id128& id : {held, record}) {
+      REQUIRE(d.apply(doc::cmd_set(id, "override_from", JsonValue(o.from_us)), nullptr, nullptr));
+      REQUIRE(d.apply(doc::cmd_set(id, "override_until", JsonValue(o.until_us)), nullptr, nullptr));
+      REQUIRE(d.apply(doc::cmd_set(id, "override_state", JsonValue("Leisure")), nullptr, nullptr));
+      REQUIRE(d.apply(doc::cmd_set(id, "override_place", JsonValue("Leisure")), nullptr, nullptr));
+    }
+  }
+  // The override the record of `id` holds, all four properties.
+  RoutineOverride written(const Id128& id) const {
+    RoutineOverride o;
+    o.from_us = integer(d, id, "override_from");
+    o.until_us = integer(d, id, "override_until");
+    schema::ReadContext ctx;
+    if (const JsonValue* v = d.property(id, "override_state"))
+      CHECK(schema::from_json(o.state, *v, ctx));
+    if (const JsonValue* v = d.property(id, "override_place"))
+      CHECK(schema::from_json(o.place, *v, ctx));
+    return o;
+  }
+};
+
+}  // namespace
+
+TEST_CASE("npc: an author's override stands whichever side of a pass and its flush it arrives on") {
+  // Roadmap S141. The world's own override has ended, or was cleared, and the document has yet to
+  // hear of it. An author gives the resident another before the pass that reads the document, after
+  // it and before the flush, or after the flush; or nobody does, or one whose time is over by the
+  // flush, and the end is written.
+  enum class When : u8 { BeforeThePass, BeforeTheFlush, AfterTheFlush, Never, OverByTheFlush };
+  for (const bool cleared : {false, true}) {
+    // Whether the document heard of the world's override while it was in force.
+    for (const bool told : {false, true}) {
+      for (const When when : {When::BeforeThePass, When::BeforeTheFlush, When::AfterTheFlush,
+                              When::Never, When::OverByTheFlush}) {
+        CAPTURE(cleared);
+        CAPTURE(told);
+        const u32 window = static_cast<u32>(when);
+        CAPTURE(window);
+        EditedWorld w;
+        const i64 start = w.now();
+        const RoutineOverride ours = errand(start, start + (cleared ? 5 * k_hour : i64{1'000'000}),
+                                            ResidentState::AtHome, PlaceRole::Leisure);
+        REQUIRE(w.rig.npc.set_override(w.held, ours) == OverrideResult::Set);
+        REQUIRE(w.rig.npc.set_override(w.record, ours) == OverrideResult::Set);
+        if (told) {
+          CHECK(w.flush() > 0);
+          REQUIRE(w.written(w.held) == ours);
+          REQUIRE(w.written(w.record) == ours);
+        }
+        w.rig.run(1);  // the brief one is over
+        if (cleared) {
+          REQUIRE(w.rig.npc.clear_override(w.held) == OverrideResult::Cleared);
+          REQUIRE(w.rig.npc.clear_override(w.record) == OverrideResult::Cleared);
+        }
+        REQUIRE(w.rig.npc.overrides() == (cleared ? 0u : 1u));  // the record's, over and unvisited
+        const i64 now = w.now();
+        const RoutineOverride authored =
+            errand(now, now + 5 * k_hour, ResidentState::Leisure, PlaceRole::Leisure);
+        const RoutineOverride over =
+            errand(start, now, ResidentState::Leisure, PlaceRole::Leisure);
+
+        if (when == When::BeforeThePass) w.author(authored);
+        w.pass();
+        if (when == When::BeforeTheFlush) w.author(authored);
+        if (when == When::OverByTheFlush) w.author(over);
+        w.flush();
+        // The flush leaves the author's in the record and reads nothing into the world.
+        if (when == When::BeforeTheFlush) CHECK(w.rig.npc.override_of(w.held) == RoutineOverride{});
+        if (when == When::AfterTheFlush) w.author(authored);
+
+        if (when == When::Never || when == When::OverByTheFlush) {
+          CHECK(w.written(w.held) == RoutineOverride{});
+          // The end of a record's is nobody's to notice: one the document was told of has nothing
+          // left to say, and what the record holds stays in it, over, and counts for nothing.
+          const RoutineOverride& left = when == When::Never ? ours : over;
+          CHECK(w.written(w.record) == (told && !cleared ? left : RoutineOverride{}));
+          CHECK(w.rig.npc.overrides() == 0);
+          continue;
+        }
+        CHECK(w.written(w.held) == authored);
+        CHECK(w.written(w.record) == authored);
+
+        // The world follows it from its next pass on, and has nothing to say against it.
+        w.pass();
+        REQUIRE(w.rig.driver.holds(w.held));
+        REQUIRE_FALSE(w.rig.driver.holds(w.record));
+        CHECK(w.rig.npc.override_of(w.held) == authored);
+        CHECK(w.rig.npc.override_of(w.record) == authored);
+        check_override(w.rig, w.held, authored, now);
+        w.flush();
+        CHECK(w.written(w.held) == authored);
+        CHECK(w.written(w.record) == authored);
+        CHECK(w.rig.npc.overrides() == 2);
+      }
+    }
+  }
+}
+
+TEST_CASE("npc: an end the document refused is not said over an author's override either") {
+  // Said again whole after a refusal, held or not, unless the record has been given another since.
+  EditedWorld w;
+  const i64 start = w.now();
+  const RoutineOverride ours =
+      errand(start, start + 5 * k_hour, ResidentState::AtHome, PlaceRole::Leisure);
+  REQUIRE(w.rig.npc.set_override(w.held, ours) == OverrideResult::Set);
+  REQUIRE(w.rig.npc.set_override(w.record, ours) == OverrideResult::Set);
+  CHECK(w.flush() > 0);
+  w.rig.run(1);
+  REQUIRE(w.rig.npc.clear_override(w.held) == OverrideResult::Cleared);
+  REQUIRE(w.rig.npc.clear_override(w.record) == OverrideResult::Cleared);
+  w.sink.refuse = true;
+  CHECK(w.flush() == 0);
+  REQUIRE(w.rig.driver.stats().writeback_refused == 1);
+  REQUIRE(w.written(w.held) == ours);
+  REQUIRE(w.written(w.record) == ours);
+
+  const i64 now = w.now();
+  const RoutineOverride authored =
+      errand(now, now + 3 * k_hour, ResidentState::Leisure, PlaceRole::Leisure);
+  w.author(authored);
+  w.sink.refuse = false;
+  w.flush();
+  CHECK(w.rig.driver.stats().writeback_refused == 1);
+  CHECK(w.written(w.held) == authored);
+  CHECK(w.written(w.record) == authored);
+  w.pass();
+  CHECK(w.rig.npc.override_of(w.held) == authored);
+  CHECK(w.rig.npc.override_of(w.record) == authored);
+}
+
+TEST_CASE("npc: an author's override in a flush the document refused outranks the end after it") {
+  // The author writes first and the refusal comes after: the flush that looked at the author's
+  // override wrote nothing, so the end is still to be said when the world reads the record. The
+  // look is no read: the pass has to find the author's new, or the next flush writes the end.
+  EditedWorld w;
+  const i64 start = w.now();
+  const RoutineOverride ours =
+      errand(start, start + 5 * k_hour, ResidentState::AtHome, PlaceRole::Leisure);
+  REQUIRE(w.rig.npc.set_override(w.held, ours) == OverrideResult::Set);
+  REQUIRE(w.rig.npc.set_override(w.record, ours) == OverrideResult::Set);
+  CHECK(w.flush() > 0);
+  REQUIRE(w.written(w.held) == ours);
+  REQUIRE(w.written(w.record) == ours);
+  w.rig.run(1);
+  REQUIRE(w.rig.npc.clear_override(w.held) == OverrideResult::Cleared);
+  REQUIRE(w.rig.npc.clear_override(w.record) == OverrideResult::Cleared);
+
+  const i64 now = w.now();
+  const RoutineOverride authored =
+      errand(now, now + 3 * k_hour, ResidentState::Leisure, PlaceRole::Leisure);
+  w.author(authored);
+  // The overrides' rows are left, but the held resident is back on its routine: its state's rows
+  // make a transaction, which the sink refuses.
+  w.sink.refuse = true;
+  CHECK(w.flush() == 0);
+  REQUIRE(w.rig.driver.stats().writeback_refused == 1);
+  REQUIRE(w.written(w.held) == authored);
+  REQUIRE(w.written(w.record) == authored);
+
+  w.pass();
+  w.sink.refuse = false;
+  CHECK(w.flush() > 0);  // the held resident's state under the author's override
+  CHECK(w.rig.driver.stats().writeback_refused == 1);
+  for (const Id128& id : {w.held, w.record}) {
+    CHECK(w.written(id) == authored);
+    CHECK(w.rig.npc.override_of(id) == authored);
+  }
+}
+
+TEST_CASE("npc: an override set over an author's the world has not read is written whole") {
+  // The world's outranks the document's until it is written. The entity store compares a held
+  // resident's with the record as last read, which had none, so of an override at home it would
+  // report the two times alone, and leave them beside the author's state and place.
+  EditedWorld w;
+  w.rig.run(1);
+  const i64 now = w.now();
+  w.author(errand(now, now + 5 * k_hour, ResidentState::Leisure, PlaceRole::Leisure));
+  const RoutineOverride ours =
+      errand(now, now + 2 * k_hour, ResidentState::AtHome, PlaceRole::Home);
+  REQUIRE(w.rig.npc.set_override(w.held, ours) == OverrideResult::Set);
+  REQUIRE(w.rig.npc.set_override(w.record, ours) == OverrideResult::Set);
+  CHECK(w.flush() > 0);
+  CHECK(w.written(w.held) == ours);
+  CHECK(w.written(w.record) == ours);
+}
+
 TEST_CASE("npc: an override sends a resident nothing holds into a live tile, and away again") {
   // A day worker at work in a tile nobody simulates, called home for an hour: the schedule index
   // has it in the live tile at the next settle, and gone from it when the hour is over.

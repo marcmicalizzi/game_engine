@@ -290,8 +290,10 @@ class NpcSystem {
   // `tile_source()`. It reports those of residents that are not held, and hears at every flush
   // that is made whether the document took them and the held ones': one it refused is kept and said
   // again at the next one made, which comes half as often while the document goes on refusing
-  // (`sim::MaterializeConfig::writeback_every`). Without it the first are never saved, and an
-  // override set here outlives any later edit of the document's.
+  // (`sim::MaterializeConfig::writeback_every`). It reads the document at every flush too, so an
+  // end or a clear is not written over an override an author gave the resident since the world last
+  // read the record. Without it the first are never saved, an override set here outlives any later
+  // edit of the document's, and such an author's override is lost.
   sim::WriteBackSource writeback_source() noexcept;
 
   void set_world_seed(u64 seed) noexcept { config_.world_seed = seed; }
@@ -353,18 +355,26 @@ class NpcSystem {
   // with `unwritten` is one that was cleared, kept until the write-back has said so.
   struct OverrideEntry {
     RoutineOverride value;
+    // What the document held when the world last read or wrote it: a record whose override differs
+    // from this has been edited since.
+    RoutineOverride said;
     bool unwritten = false;
     // The document refused a write-back that held it, so the entity store, which compares with what
     // it last reported, will not say it again: this capability does, held or not.
     bool refused = false;
-    // What the document held when it was last read or written: a record whose override differs from
-    // this has been edited since.
-    RoutineOverride said;
+    // Found by `look_overrides`, for the flush it begins and no longer. `edited`: the record's
+    // differs from `said`, so the entity store, which compares with the record as last read, would
+    // say only a part of ours, and this capability says it whole. `yields`: ours gives way to the
+    // record's, and the flush leaves the record's four properties alone.
+    bool edited = false;
+    bool yields = false;
   };
-  // Whether an unwritten entry outranks the record's override, as read now. One in force or to come
-  // does; a none, or one that is over, gives way to an override written in the record since.
-  // Asked where the record is read and not at a flush, so one that comes first writes the end over
-  // the author's.
+  // Whether an unwritten entry gives way to the record's override `record` at `now`. One in force
+  // or to come does not; a none, or one that is over, does to an override in force or to come that
+  // was written in the record since the world last read it. Asked at a flush and at a read.
+  static bool gives_way(const OverrideEntry& own, const RoutineOverride& record, i64 now) noexcept;
+  // The same the other way round, where the world reads the record: whether ours outranks it, and
+  // `record` is what the document held when last read from here on.
   bool still_ours(OverrideEntry& own, const RoutineOverride& record) const noexcept;
   // Now, as an override counts it: the tick's time, or the wheel's where it runs ahead of it.
   i64 now_us() const noexcept;
@@ -379,6 +389,10 @@ class NpcSystem {
   void end_override(u32 i, i64 t_us);
   // The document's override of a resident that is not held, unless ours has yet to reach it.
   void note_override(const Id128& id, const RoutineOverride& value);
+  // A flush begins: what the document holds now of the residents whose override it has yet to hear
+  // of. `said` stays as it is, because this is no read of the record by the world: the next one
+  // still has to find the author's override new.
+  static void look_overrides(void* context, const doc::Document& document);
   static void collect_overrides(void* context, Vector<sim::WriteBackChange>& out);
   static void settle_overrides(void* context, bool committed);
 

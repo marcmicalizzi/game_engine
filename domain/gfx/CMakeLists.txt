@@ -176,6 +176,9 @@ if(TARGET engine_gfx_tests)
   target_sources(engine_gfx_tests PRIVATE tests/compute_tests.cpp tests/frame_tests.cpp
                                           tests/device_memory_tests.cpp tests/image_chunks_tests.cpp
                                           tests/pipeline_cache_tests.cpp
+                                          # T417: a creation's key with no device, and on one the
+                                          # log's line and the record of slow creations.
+                                          tests/pipeline_key_tests.cpp tests/pipeline_log_tests.cpp
                                           tests/render_graph_tests.cpp tests/bindless_tests.cpp
                                           tests/raster_tests.cpp tests/mesh_shader_tests.cpp
                                           tests/capture_tests.cpp tests/swapchain_tests.cpp

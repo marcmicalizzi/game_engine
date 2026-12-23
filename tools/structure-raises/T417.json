@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T417",
+  "reason": "The creation log line gains a key and slow creations a record beside the hold log: two paragraphs where the page describes the creation log, what each covers and what it does not",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": 2794
+  }
+}

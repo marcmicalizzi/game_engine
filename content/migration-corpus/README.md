@@ -34,26 +34,30 @@ Every save so far holds the same world, the one the replay test runs ([world](..
 
 ### The resident save
 
-The npc capability's record types (`engine.npc.Resident`, `engine.npc.Place`, [npc](../../docs/subsystems/npc.md)) are in the corpus through a save of their own, `v4-residents` (roadmap D23, 2026-11-17): the save format `v4` is written in, holding a world of 400 generated residents and their places on 64 m tiles, streamed round the replay test's walking and still observers and saved at tick 300, 61 files and 367 KB. It was written by `apps/engine_cli/tests/npc_replay_tests.cpp`'s helper, "save corpus: write the resident save when asked", which does nothing unless `ENGINE_SAVE_CORPUS_NPC_OUT` names the directory:
+The npc capability's record types (`engine.npc.Resident`, `engine.npc.Place`, [npc](../../docs/subsystems/npc.md)) are in the corpus through a save of their own, `v4-residents` (roadmap D23, 2026-11-17): the save format `v4` is written in, holding a world of 400 generated residents and their places on 64 m tiles, streamed round the replay test's walking and still observers and saved at tick 300, 61 files and 367 KB. It was written by `apps/engine_cli/tests/npc_replay_tests.cpp`'s helper, "save corpus: write the resident save when asked", which does nothing unless `ENGINE_SAVE_CORPUS_NPC_OUT` names the directory. Since 2026-12-22 (roadmap S53) the helper also sends one of the residents to eat from 2 s until 5.5 s of game time, through `doc.apply`, so what it writes holds an override in force at the save; it no longer writes `v4-residents`' world. These lines write the current version's save, from the repository's root, and copy it here as `v<N>-residents`, `N` the save format's version:
 
 ```powershell
-$env:ENGINE_SAVE_CORPUS_NPC_OUT = "content/migration-corpus/saves/v4-residents"
+$out = [IO.Path]::GetTempPath().Replace('\', '/') + 'engine-tests/corpus-residents'
+$env:ENGINE_SAVE_CORPUS_NPC_OUT = $out
 build/msvc-debug/apps/engine_cli/engine_engine_cli_tests.exe -tc="save corpus: write the resident*"
+Remove-Item Env:ENGINE_SAVE_CORPUS_NPC_OUT
+Copy-Item -Recurse $out content/migration-corpus/saves/v<N>-residents
 ```
 
-It was meant to be `v2-residents` when the capability was built (in an environment that could not build engine-host or the store); by the time a machine that could wrote it, the format was `v4`'s, so it is named for that. It has no player, so it continues one second on its own. A build without the npc capability refuses it naming the first of its types the build does not have, which is `engine.npc.Place` and not `engine.npc.Resident` (measured in `msvc-no-ecs`, 2026-11-18), so the test lists both of the capability's types (`CorpusSave::needs`) and asks for one of them, as one without kinematics refuses the others naming `engine.kinematics.Mover`.
+`v4-residents` was meant to be `v2-residents` when the capability was built (in an environment that could not build engine-host or the store); by the time a machine that could wrote it, the format was `v4`'s, so it is named for that. It has no player, so it continues one second on its own. A build without the npc capability refuses it naming the first of its types the build does not have, which is `engine.npc.Place` and not `engine.npc.Resident` (measured in `msvc-no-ecs`, 2026-11-18), so the test lists both of the capability's types (`CorpusSave::needs`) and asks for one of them, as one without kinematics refuses the others naming `engine.kinematics.Mover`.
 
 | Save | Written by | Formats it names | Loaded tick | Hash in its manifest | Hash once loaded | Migrations | Hash after one more second |
 |---|---|---|---|---|---|---|---|
 | `v4-residents` | `engine-host 0.0.1`, 2026-11-17 | as `v4`, with `engine.npc.Resident`, `Place` and `NpcState` 2 in place of the carts and places | 300 | `30fe42fed65a7a18` | `30fe42fed65a7a18` | `engine.doc.Patch 1 -> 2`, `engine.npc.Resident 2 -> 3` | `31278070c16babc9` |
+| `v5-residents` | `engine-host 0.0.1`, S53_FILL date | as `v5`, with `engine.npc.Resident` 3 and `engine.npc.Place` 2 in place of the carts and places | 300 | S53_FILL saved | S53_FILL loaded | none | S53_FILL continued |
 
-Its numbers were measured on MSVC; the Linux container's are in the hand-back of the change that added it.
+`v4-residents`' numbers were measured on MSVC; the Linux container's are in the hand-back of the change that added it. `v5-residents`' were measured S53_FILL toolchains.
 
-**`Resident` version 3 (roadmap S53) adds four properties no saved resident sets** — an override of its routine ([npc](../../docs/subsystems/npc.md#an-override)) — so its residents read as having none and are where their routines have them, as before the version. It is one more step for this save, rewrites nothing, and is expected to move neither of its hashes; its document saves with the type at 3 in its layers' type tables and is the same otherwise, which the document case below holds. **The save at `Resident` version 3 is owed by S53**: by the rule of "Adding a version" below it is added before that row closes and before `Resident` takes another step.
+**`Resident` version 3 (roadmap S53) adds four properties no resident of `v4-residents` sets** — an override of its routine ([npc](../../docs/subsystems/npc.md#an-override)) — so its residents read as having none and are where their routines have them, as before the version. It is one more step for that save, rewrites nothing, and is expected to move neither of its hashes; its document saves with the type at 3 in its layers' type tables and is the same otherwise, which the document case below holds. **`v5-residents` is the save version 3 writes**: the same world in `v5`'s formats, with one resident, `6e70632d72657369b456bcfc00000000`, sent to eat at its service place from 2 s until 5.5 s. The save, at 5 s, holds that override in force, and the second after it holds its end: the resident back where its routine has it and the four properties saying none.
 
 ## The documents
 
-The corpus's documents are the saves' own (roadmap D24, 2026-11-17): every save holds the document directory its version wrote, and `save_tests.cpp`'s case "document corpus: every save's document opens and saves to what this version writes" opens each **on its own**, as a session opens any document and not through a load, and saves it — [plan 03 §3.8](../../docs/plan/03-data-model.md#38-schema-evolution)'s "documents migrated on open and rewritten on the next checkpoint". A second save writes nothing new, and the first is held to what this version writes: `v3`'s document, written before a layer file named its record types' versions ([doc](../../docs/subsystems/doc.md#a-layer-says-which-versions-it-holds)), saves to `v4`'s committed document byte for byte, manifest and every layer file; `v1`'s, whose carts moved in float32, saves to what `v2`'s saves to; `v4`'s and `v5`'s save to themselves, and `v4-residents`' to itself but for `engine.npc.Resident`'s version in the type tables. The journal is left out of the comparison: it is the history of the run, not the document's content. Copies of these directories under a `documents/` of their own would hold the same bytes twice, so a document that is not a save's — one at a record-type version no save holds — gets a directory here when there is one to commit.
+The corpus's documents are the saves' own (roadmap D24, 2026-11-17): every save holds the document directory its version wrote, and `save_tests.cpp`'s case "document corpus: every save's document opens and saves to what this version writes" opens each **on its own**, as a session opens any document and not through a load, and saves it — [plan 03 §3.8](../../docs/plan/03-data-model.md#38-schema-evolution)'s "documents migrated on open and rewritten on the next checkpoint". A second save writes nothing new, and the first is held to what this version writes: `v3`'s document, written before a layer file named its record types' versions ([doc](../../docs/subsystems/doc.md#a-layer-says-which-versions-it-holds)), saves to `v4`'s committed document byte for byte, manifest and every layer file; `v1`'s, whose carts moved in float32, saves to what `v2`'s saves to; `v4`'s, `v5`'s and `v5-residents`' save to themselves, and `v4-residents`' to itself but for `engine.npc.Resident`'s version in the type tables. The journal is left out of the comparison: it is the history of the run, not the document's content. Copies of these directories under a `documents/` of their own would hold the same bytes twice, so a document that is not a save's — one at a record-type version no save holds — gets a directory here when there is one to commit.
 
 ### `documents/renamed/` — a document written before a rename
 
@@ -72,11 +76,14 @@ Its bytes were taken on MSVC; the Linux containers check them at the merge.
 
 When a change bumps a version a save names — a field added to the manifest's types, a store table migration, a record type's `@version` — the change also adds the save the new version writes, and the older saves stay:
 
-1. Build, and write the current version's save with the test's own helper, which writes nothing without the variable:
+1. Build, and write the current version's save with the test's own helper, which writes nothing without the variable. The variable names a new directory under the tests' scratch root, `<system temp>/engine-tests/`, the only place the engine-host the helper starts may write ([the host's file roots](../../docs/subsystems/protocol.md#the-hosts-file-roots), 2026-11-18): a path into this directory is refused with code 1003. Copy what it wrote here, whole, as `saves/v<N>`. A version of the npc capability's record types is written by the residents' helper instead ("The resident save", above):
 
    ```powershell
-   $env:ENGINE_SAVE_CORPUS_OUT = "content/migration-corpus/saves/v<N>"
-   build/msvc-debug/apps/engine_cli/engine_engine_cli_tests.exe -tc="save corpus: write*"
+   $out = [IO.Path]::GetTempPath().Replace('\', '/') + 'engine-tests/corpus-v<N>'
+   $env:ENGINE_SAVE_CORPUS_OUT = $out
+   build/msvc-debug/apps/engine_cli/engine_engine_cli_tests.exe -tc="save corpus: write the current*"
+   Remove-Item Env:ENGINE_SAVE_CORPUS_OUT
+   Copy-Item -Recurse $out content/migration-corpus/saves/v<N>
    ```
 
 2. Run the corpus test and take the new save's numbers, and the older saves' new "once loaded" and "after one more second" hashes when the change moved them (a migration that adds a column moves the store's hash of every older save it migrates, and says so as a step).
