@@ -906,10 +906,15 @@ The fit scales one width for the patch until 30° agrees, so the first leaf's bl
 the near leaves level, 1.12 at 22° and 0.47 from above: taller and fuller at a walker's eye, as was
 seen.
 
+**The mean axis there is the leaves' mean rise with their mean reach**, headed as the first leaf is.
+A vector mean of a crown's axes would be worse: the ranks stand opposite and the shoots turn freely,
+so its reach all but cancels and it would show almost nothing from above.
+
 **The lever.** Of the row's, the blade's axis: it adds no triangle to an uncut stand (in a mown one a
-blade has two or one as its leaf is cut or not) and no blade to any. The row names the mean axis. Its area is right level and from above, but its tip stands at 0.61 of the leaf's length
-where the stand's tallest reach 0.92, so past the band the grass would drop by a third. The blade
-stands instead on **one of the leaves it stands for, drawn with a chance in proportion to its width**.
+blade has two or one as its leaf is cut or not) and no blade to any. The row names the mean axis. Its
+area is right level and from above, but its tip stands at 0.61 of the leaf's length where the stand's
+tallest reach 0.92, so past the band the grass would drop by a third. The blade stands
+instead on **one of the leaves it stands for, drawn with a chance in proportion to its width**.
 A blade's area across a view is its width times a factor of its axis, so over the draw the mean is the
 sum over the leaves at every elevation, and tips stand at every height the near ones do. The price is
 the draw's spread, about 1.4 % of a square metre's area at 1,130 blades, and a crown here and there
@@ -921,8 +926,8 @@ ends flat as it does.
 and the refusal, the near leaves unmoved, each blade ending at the tip of its part's own leaf, the
 ranks drawn alike, the top within a tenth, the shown area within 6 % at six elevations (4 % for a
 blade a shoot, 10 % for a mown stand) where the first leaf's is over 1.35 level and under 0.7 from
-above, and a crown of one leaf the same bytes. The fitted cover at 6° to 60° is a long case beside
-G256's.
+above, a shoot's blade on its first leaf with the field off, and a crown of one leaf unmoved. The
+fitted cover at 6° to 60° is a long case beside G256's.
 
 **What is still to show.** The step on a card, by [G236's measure](grass-sward.md#the-measure): the
 strip at the first hand-off's distance with the near rung and then the coarse one, for its coverage

@@ -483,8 +483,23 @@ TEST_CASE("sward cover: coarse blades on drawn leaves show what the near leaves 
   }
   CHECK(coarse_over_near(first, 0) > 1.35);
   CHECK(coarse_over_near(first, 90) < .7);
-  // A blade a shoot, four times as many: the same rule.
+  // A blade a shoot, four times as many: off, each on its shoot's first leaf; on, the same rule.
   p.coarse_crown = false;
+  p.coarse_drawn_axis = false;
+  solve_with_parts(p, first);
+  const Vector<u32>& shoots = first.levels.levels[0].indices;
+  REQUIRE(shoots.size() == 4096u * 3u);
+  u32 elsewhere = 0;
+  for (u32 b = 0; b < 4096u; ++b) {
+    const u32 tip = shoots[b * 3 + 2];
+    const Vec3 at = first.mesh.positions[tip];
+    const Vec3 own = first.mesh.positions[first.mesh.indices[b * 4 * 3 + 2]];
+    const bool on_first = first.motion.vertex_part[tip] == b * 4 && at.x == own.x &&
+                          at.y == own.y && at.z == own.z;
+    elsewhere += on_first ? 0u : 1u;
+  }
+  CHECK(elsewhere == 0);
+  p.coarse_drawn_axis = true;
   solve_with_parts(p, drawn);
   CHECK(drawn.levels.levels[0].indices.size() / 3 == 4096);
   for (const f64 elevation : {0.0, 30.0, 90.0})
@@ -499,7 +514,7 @@ TEST_CASE("sward cover: coarse blades on drawn leaves show what the near leaves 
   REQUIRE(drawn.levels.leaf_index_end < 2 * 16384u * 3u);  // and some not
   for (const f64 elevation : {0.0, 90.0})
     CHECK(std::abs(coarse_over_near(drawn, elevation) - 1) < .1);
-  // A blade that stands for one leaf is that leaf: every byte as it was.
+  // A blade that stands for one leaf is that leaf: every position as it was.
   p = ceiling_recipe("red_fescue");
   p.sliver = true;
   p.coarse_crown = true;
