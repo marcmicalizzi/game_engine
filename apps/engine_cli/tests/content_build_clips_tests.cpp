@@ -407,6 +407,8 @@ TEST_CASE("content build clips: a manifest of clips alone keeps its order at one
       CHECK(path.find("/clips/") != std::string::npos);
       CHECK(std::filesystem::exists(path));
       // The key says which entry stands here, the file's own hash that its bytes are the same.
+      // Both are there, or two that are missing would compare equal.
+      REQUIRE(derived[i].find("build_key") != nullptr);
       const u64 key = number(derived[i], "build_key");
       REQUIRE(at(derived[i], "report").find("hash") != nullptr);
       const u64 hash = number(at(derived[i], "report"), "hash");
