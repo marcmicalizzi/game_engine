@@ -235,9 +235,11 @@ arrived and nothing about where it is. Three choices used to rest on that and no
   needed no tie between routes.
 
 `region_order_tests.cpp` hands one world over in every order, or in seeded shuffles with some tiles
-handed twice, and asks for the same bits. What stays the caller's: the order **links** are added in
-decides which of two links between the same two regions is the crossing, and node indices and
-`neighbour` slots are still handed out by arrival, so nothing kept or compared may be built on them.
+handed twice, and asks for the same bits; and it holds the search to a reference that has the rule
+in its queue's own comparison, route for route, over a few thousand seeded graphs where costs tie.
+What stays the caller's: the order **links** are added in decides which of two links between the
+same two regions is the crossing, and node indices and `neighbour` slots are still handed out by
+arrival, so nothing kept or compared may be built on them.
 **The exception is a link removed or replaced.** `remove_link` drops the edge between the two
 regions even where a doorway or another link also joins them, and it stays gone until one of their
 tiles lands again. `add_link` over an id already held removes the old link the same way and then
@@ -333,7 +335,7 @@ area marking (convex volumes, cylinders) after a tile is built; and per-agent qu
 crowd, which today shares one. None of them needs the public surface to change shape; each is an
 addition.
 
-**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. Forty-eight cases across six
+**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. Fifty cases across six
 files: a tile builds from a floor and spans exactly its grid square; a wall splits a tile into two
 regions, with border portals when the geometry reaches past the tile and none when it stops at it;
 the same input builds byte-identical bytes twice and survives a round trip through `from_bytes`
@@ -356,8 +358,10 @@ in step and removing one leaves nothing dangling, and it can be fed from the byt
 already holds; whatever order the tiles land in, its estimate is the same to the bit where two ways
 into a region are equal, where two regions tie in the queue, by tile and by component and after a
 rebuild in place, where two doorways or a doorway and a link join the same two regions, and over
-seeded worlds handed over in shuffles, and the shorter of two unequal ways is given; the queue
-coalesces a doubly-requested tile into one build with the second input, runs builds off the calling
+seeded worlds handed over in shuffles, and the shorter of two unequal ways is given; its search
+takes the reference search's route, region for region, over 3,200 seeded graphs built to tie and
+over rows where nearly every region ties at once; the queue coalesces a doubly-requested tile into
+one build with the second input, runs builds off the calling
 thread and applies on it, works with no job system at all, applies nine tiles in tile order, serves
 the nearest observer first, evicts at the pending cap, drains under the starvation guard, removes a
 tile whose floor was destroyed, and refuses a bad request before copying anything; and crowd agents
@@ -398,8 +402,9 @@ a tile, each region joined to four others (three at the world's edge, two at a c
 iteration is sixty-four estimates between scattered region centres, and the bench stops if a trip
 has no way, because a search that fails floods what it can reach and costs something else. An
 estimate expands about 40 regions of the 512 in 16 x 16 tiles and about 580 of the 8,192 in 64 x 64.
-The tied world has its doorways on a lattice: there one comparison of the queue in 200 ties at 16
-tiles a side and one in 550 at 64, against one in 23,000 and one in 8,700 in the ordinary world.
+The tied world has its doorways on a lattice: there one region in 30 leaves the queue sharing its
+cost with another at 16 tiles a side and one in 145 at 64, against one in 1,400 and one in 480 in
+the ordinary world.
 
 The instructions executed inside `estimate_distance` over the sixty-four estimates, `callgrind`'s
 count with collection toggled on that function and the bench's check of its trips left out, preset
@@ -407,34 +412,41 @@ count with collection toggled on that function and the bench's check of its trip
 
 | benchmark | instructions before S152 | after | rise |
 |---|---|---|---|
-| estimate, 16 x 16 tiles | 901,755 | 1,069,052 | 18.6 % |
-| estimate, 64 x 64 tiles | 14,301,255 | 17,751,296 | 24.1 % |
-| tied, 16 x 16 tiles | 909,570 | 1,082,429 | 19.0 % |
-| tied, 64 x 64 tiles | 14,216,727 | 17,667,774 | 24.3 % |
+| estimate, 16 x 16 tiles | 901,755 | 967,498 | 7.3 % |
+| estimate, 64 x 64 tiles | 14,301,255 | 15,319,034 | 7.1 % |
+| tied, 16 x 16 tiles | 909,570 | 988,554 | 8.7 % |
+| tied, 64 x 64 tiles | 14,216,727 | 15,324,547 | 7.8 % |
 
-The times for the same sixty-four, same preset and date, on a shared four-core machine **with other
-builds running** at load averages of 8.0 to 14.6, so they are upper bounds: fifteen interleaved
-rounds, the median of the medians and the least.
+The times for the same sixty-four, same preset, 2026-12-23, on a shared four-core machine **with
+other builds running** at load averages of 9.9 to 10.1, so they are upper bounds: fifteen
+interleaved rounds, the median of the medians and the least.
 
 | benchmark | before S152, µs | after, µs |
 |---|---|---|
-| estimate, 16 x 16 tiles | 282 (least 151) | 301 (least 213) |
-| estimate, 64 x 64 tiles | 5,646 (least 3,345) | 7,117 (least 3,616) |
-| tied, 16 x 16 tiles | 256 (least 139) | 309 (least 168) |
-| tied, 64 x 64 tiles | 5,649 (least 3,927) | 6,321 (least 3,379) |
+| estimate, 16 x 16 tiles | 231 (least 180) | 223 (least 203) |
+| estimate, 64 x 64 tiles | 4,647 (least 3,464) | 4,600 (least 3,484) |
+| tied, 16 x 16 tiles | 216 (least 176) | 207 (least 159) |
+| tied, 64 x 64 tiles | 4,274 (least 3,897) | 4,145 (least 3,245) |
 
-The medians rise 7 to 26 %, and the leasts show how far the load moves them: one of the four fell.
-For one estimate that is about 16,700 instructions and 4.7 µs over 16 x 16 tiles (14,100 and 4.4 µs
-before), and about 277,000 and 111 µs over 64 x 64 (223,000 and 88 µs before). Nine tenths of the
-rise is the test for a tie, which runs at every comparison of the queue, about seven instructions
-each, whether or not anything ties; the rest is the test for two equal ways into a region, on the
-edges the search looks at. A search that arrives keeps a wide frontier, so its queue makes nine to
-thirteen comparisons for each region it takes, which is why the figure grows with the world. It is
-paid because an estimate that differs between two runs of one world breaks the simulation's
-determinism. **Settling ties only as an entry leaves the queue is cheaper by the same count**: 5.8
-and 5.9 % more than before S152 on the ordinary world and 12.4 and 14.6 % on the tied one (the
-test for two equal ways stays). It is not what is built, and it is the first thing to try if the
-estimate shows in a profile.
+The medians after are 1 to 4 % the lower and the leasts go both ways, so the rise is less than the
+load moves the times. For one estimate it is about 15,100 instructions over 16 x 16 tiles (14,100
+before) and about 239,000 over 64 x 64 (223,000 before). Between 35 and 42 % of the rise is the test
+for two equal ways, made on each edge to a region already reached and not yet expanded; the rest is
+the queue's, one look as an entry leaves at whether the next costs the same. It is paid because an
+estimate that differs between two runs of one world breaks the simulation's determinism.
+
+**The queue settles a tie as an entry leaves it, not at every comparison.** Its heap compares whole
+integers; when the least cost is shared, every entry of that cost moves to a second heap ordered by
+place, and one pushed later at that cost joins them before the next is taken. S152 first had the
+rule in the comparison itself, which gave the same routes for a rise of 18.6, 24.1, 19.0 and 24.3 %
+in the first table's order. That form is kept in `region_order_tests.cpp` as the reference the
+search must match. **The present one is the dearer where nearly everything ties**, since an entry
+then goes through two heaps: `nav.graph.estimate_all_tied` links one region to every other of a row,
+all at one cost, and an estimate there executes 28,493 instructions over 64 regions (19,985 with
+the first form, 13,593 before S152) and 624,945 over 1,024 (444,295 and 267,636), 41 to 43 % more
+than the first form. By time it is 1.7 µs against 1.3 and 114 against 77 (medians of fifteen
+interleaved rounds, 2026-12-23, load averages of 9.7 to 10.0). An entry moves at most once, so what
+it costs grows with the number tied as the first form's does, not with its square.
 
 Three things the build tables say. **Cost is quadratic in the tile's side** at a fixed cell size — 4.5×
 and 4.1× for each doubling — so tile size is the budget's main lever and it costs latency, not
@@ -455,9 +467,9 @@ place, because the arrays are `u16` and `f32` views of a `Vector<u8>` and readin
 would be an aliasing and alignment bet against a pipeline that costs milliseconds; the A* scratch
 in `RegionGraph` is reused across queries with an epoch stamp, so an estimate allocates nothing in
 steady state and its priority queue is a `u64` heap of `(float bits << 32 | node)` compared as one
-integer unless the two costs tie; `NavMesh` keeps one `dtNavMeshQuery` and one polygon-corridor
-buffer sized at `init`, so a query allocates nothing; and `Crowd::read_positions` is one pass over
-the caller's id array.
+integer, with a second heap for the entries that tie; `NavMesh` keeps one `dtNavMeshQuery` and one
+polygon-corridor buffer sized at `init`, so a query allocates nothing; and `Crowd::read_positions`
+is one pass over the caller's id array.
 
 `NavMesh` and `RegionGraph` are **not thread-safe**, and neither is a `dtNavMeshQuery`: one mesh
 has one query object, so concurrent path queries need several, which is not wrapped yet. The

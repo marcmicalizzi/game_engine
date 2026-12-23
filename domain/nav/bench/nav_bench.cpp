@@ -210,6 +210,20 @@ ENGINE_BENCH_ARGS(nav_queue_tiles, "nav.queue.tiles", 1, 4, 8) {
 
 namespace {
 
+// Hands `graph` one tile written by hand: the caller's regions and portals under a header.
+void set_hand_tile(RegionGraph& graph, TileCoord coord, f32 tile_size, detail::TileMesh& mesh) {
+  mesh.header.tile_x = coord.x;
+  mesh.header.tile_y = coord.y;
+  mesh.header.grid_tile_size = tile_size;
+  mesh.header.walkable_climb = 0.4f;
+  mesh.header.nvp = 6;
+  mesh.header.region_count = mesh.regions.size();
+  mesh.header.portal_count = mesh.portals.size();
+  Vector<u8> bytes;
+  detail::encode_tile(mesh, bytes);
+  graph.set_tile_bytes(std::span<const u8>(bytes.data(), bytes.size()));
+}
+
 // A coarse world of `side` x `side` tiles of 64 m, two regions a tile: a region is joined to its
 // neighbours on both sides across x, to the next tile's region across z and to its own tile's other
 // region by a link, so four neighbours each away from the world's edge, which is a town's streets
@@ -252,16 +266,7 @@ void make_graph(RegionGraph& graph, u32 side, bool lattice) {
       }
       door(1, 1, corner.x + along(y + 1, x, 0), corner.z + k_tile);
       door(3, 0, corner.x + along(y, x, 0), corner.z);
-      mesh.header.tile_x = static_cast<i32>(x);
-      mesh.header.tile_y = static_cast<i32>(y);
-      mesh.header.grid_tile_size = k_tile;
-      mesh.header.walkable_climb = 0.4f;
-      mesh.header.nvp = 6;
-      mesh.header.region_count = mesh.regions.size();
-      mesh.header.portal_count = mesh.portals.size();
-      Vector<u8> bytes;
-      detail::encode_tile(mesh, bytes);
-      graph.set_tile_bytes(std::span<const u8>(bytes.data(), bytes.size()));
+      set_hand_tile(graph, TileCoord{static_cast<i32>(x), static_cast<i32>(y)}, k_tile, mesh);
     }
   }
   // A tile's two regions share no border portal, so a link joins them. After every tile, because
@@ -300,12 +305,49 @@ void run_estimates(bench::State& state, bool lattice) {
   state.set_items(k_trips);
 }
 
+// One estimate where the whole queue ties: a row of tiles, the first linked to every other, asked
+// from it to the last. Each link's crossing lies on the straight line between the two, so every
+// region costs the same to the bit, and the goal, the last by place, is taken after all of them.
+// No world is like this; it is here to show settling ties at its dearest.
+void run_all_tied(bench::State& state) {
+  constexpr f32 k_tile = 64.0f;
+  const u32 tiles = static_cast<u32>(state.arg());
+  const auto centre = [](u32 x) {
+    return Vec3((static_cast<f32>(x) + 0.5f) * k_tile, 0.0f, k_tile * 0.5f);
+  };
+  RegionGraph graph;
+  for (u32 x = 0; x < tiles; ++x) {
+    detail::TileMesh mesh;
+    TileRegionInfo info;
+    info.bounds.expand(centre(x) - Vec3(k_tile * 0.5f, 1.0f, k_tile * 0.5f));
+    info.bounds.expand(centre(x) + Vec3(k_tile * 0.5f, 1.0f, k_tile * 0.5f));
+    info.centroid = centre(x);
+    info.area = k_tile * k_tile;
+    mesh.regions.push_back(info);
+    set_hand_tile(graph, TileCoord{static_cast<i32>(x), 0}, k_tile, mesh);
+  }
+  for (u32 x = 1; x < tiles; ++x)
+    graph.add_link(x, centre(0), centre(x));
+  ENGINE_VERIFY(graph.connected(centre(0), centre(tiles - 1)), "nav bench: a trip has no way");
+
+  while (state.keep_running()) {
+    f32 estimate = 0.0f;
+    graph.estimate_distance(centre(0), centre(tiles - 1), estimate);
+    bench::keep(estimate);
+  }
+  state.set_items(1);
+}
+
 }  // namespace
 
 // What one coarse estimate costs, by the world's side in tiles: the ordinary world, where next to
-// nothing ties, and the lattice, where the queue settles one comparison in 200 by place at 16 tiles
-// a side and one in 550 at 64.
+// nothing ties, and the lattice, where one region in 30 leaves the queue sharing its cost with
+// another at 16 tiles a side and one in 145 at 64.
 ENGINE_BENCH_ARGS(nav_graph_estimate, "nav.graph.estimate", 16, 64) { run_estimates(state, false); }
 ENGINE_BENCH_ARGS(nav_graph_estimate_tied, "nav.graph.estimate_tied", 16, 64) {
   run_estimates(state, true);
+}
+// The same where everything ties, by the number of regions in the row.
+ENGINE_BENCH_ARGS(nav_graph_estimate_all_tied, "nav.graph.estimate_all_tied", 64, 1024) {
+  run_all_tied(state);
 }

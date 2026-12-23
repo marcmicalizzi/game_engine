@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 
 namespace engine::nav {
 namespace {
@@ -377,6 +378,7 @@ bool RegionGraph::estimate_distance(Vec3 from, Vec3 to, f32& out) const {
   }
   ++visit_epoch_;
   heap_.clear();
+  tied_.clear();
 
   g_score_[start] = 0.0f;
   entry_point_[start] = from;
@@ -384,33 +386,58 @@ bool RegionGraph::estimate_distance(Vec3 from, Vec3 to, f32& out) const {
 
   // The heap holds (f as float bits) << 32 | node. Every f is finite and non-negative, so its
   // IEEE-754 bit pattern orders the same way the number does and one integer comparison settles
-  // any two entries that differ in f — no pair, no allocation. Two that tie are taken by their
-  // tile (`TileCoord`'s own order) and then their component, never by the node's index, which says
-  // only when the region arrived (S152). That order is total over the live nodes, so the walk, and
-  // the estimate, are a function of the world. The nodes are read on a tie alone.
+  // any two entries: no pair, no allocation. Among entries that tie in f that comparison goes by
+  // the node's index, which says only when the region arrived, so it is not the last word:
+  // `take_least` settles those by place as they leave (S152).
+  const auto push = [this](f32 f_score, u32 node_index) {
+    u32 bits = 0;
+    std::memcpy(&bits, &f_score, sizeof(bits));
+    heap_.push_back((static_cast<u64>(bits) << 32) | node_index);
+    std::push_heap(heap_.begin(), heap_.end(), std::greater<u64>{});
+  };
+  const auto pop = [this]() {
+    std::pop_heap(heap_.begin(), heap_.end(), std::greater<u64>{});
+    const u64 entry = heap_.back();
+    heap_.pop_back();
+    return entry;
+  };
+
+  // The rule: the least f, then the region's tile (`TileCoord`'s own order), then its component.
+  // It is total over the live nodes, so the walk, and the estimate, are a function of the world.
   const RegionNode* const nodes = nodes_.data();
   const auto later = [nodes](u64 a, u64 b) noexcept {
-    if (((a ^ b) >> 32) != 0) [[likely]]
-      return a > b;
+    if (((a ^ b) >> 32) != 0) return a > b;
     const RegionNode& node_a = nodes[static_cast<u32>(a)];
     const RegionNode& node_b = nodes[static_cast<u32>(b)];
     if (node_a.coord != node_b.coord) return node_a.coord > node_b.coord;
     return node_a.component > node_b.component;
   };
-  auto push = [&](f32 f_score, u32 node_index) {
-    u32 bits = 0;
-    std::memcpy(&bits, &f_score, sizeof(bits));
-    heap_.push_back((static_cast<u64>(bits) << 32) | node_index);
-    std::push_heap(heap_.begin(), heap_.end(), later);
+  // Takes the least entry by that rule. One whose f nothing in the heap shares is the least as it
+  // stands. Otherwise every entry of the least f moves to `tied_`, a heap by the rule itself, and
+  // the first of that is taken; the rest wait there, and an entry pushed since at their f or below
+  // joins them before the next is taken. So `tied_` holds every entry of the least f whenever it
+  // is popped, and an entry moves at most once, however many tie.
+  const auto take_least = [&]() {
+    if (tied_.empty()) {
+      const u64 entry = pop();
+      if (heap_.empty() || ((heap_[0] ^ entry) >> 32) != 0) [[likely]]
+        return entry;
+      tied_.push_back(entry);
+    }
+    while (!heap_.empty() && (heap_[0] >> 32) <= (tied_[0] >> 32)) {
+      tied_.push_back(pop());
+      std::push_heap(tied_.begin(), tied_.end(), later);
+    }
+    std::pop_heap(tied_.begin(), tied_.end(), later);
+    const u64 entry = tied_.back();
+    tied_.pop_back();
+    return entry;
   };
 
   push(distance(from, nodes_[start].centroid), start);
 
-  while (!heap_.empty()) {
-    std::pop_heap(heap_.begin(), heap_.end(), later);
-    const u64 top = heap_.back();
-    heap_.pop_back();
-    const u32 current = static_cast<u32>(top & 0xFFFFFFFFu);
+  while (!heap_.empty() || !tied_.empty()) {
+    const u32 current = static_cast<u32>(take_least());
     // A node can sit in the heap more than once, because a cheaper way in is found after it was
     // pushed. The stamp is the "already expanded" mark that keeps the second copy free.
     if (closed_stamp_[current] == visit_epoch_) continue;

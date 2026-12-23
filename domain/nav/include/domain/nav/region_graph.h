@@ -103,6 +103,8 @@ class RegionGraph {
   RegionGraphStats stats() const noexcept;
 
  private:
+  friend struct RegionGraphTestPeek;  // reads the last search in tests/region_order_tests.cpp
+
   // A portal edge: the neighbour node and the world point a traveller crosses at. The cost is
   // not stored because it depends on where the traveller entered the region — which is the
   // difference between a corridor estimate and a centroid-to-centroid one.
@@ -154,7 +156,8 @@ class RegionGraph {
   mutable Vector<Vec3> entry_point_;
   mutable Vector<u64> visit_stamp_;
   mutable Vector<u64> closed_stamp_;
-  mutable Vector<u64> heap_;  // (f32 bits << 32 | node); a tie in f goes by the node's place
+  mutable Vector<u64> heap_;  // (f32 bits << 32 | node), least f first
+  mutable Vector<u64> tied_;  // entries of the least f, where several tie: least place first
   mutable u64 visit_epoch_ = 0;
 };
 
