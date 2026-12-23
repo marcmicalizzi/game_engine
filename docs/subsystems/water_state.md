@@ -756,7 +756,8 @@ that is to be the same bytes on every card would therefore have to:
 - replace the **cube root and the decay's `exp`** by fixed polynomials in `+ − ×` over a range
   reduction done with integer operations, as `core/math/deterministic.h` does in `double`;
 - forbid **contraction**: a SPIR-V compiler may fuse `a × b + c` unless the result is decorated
-  `NoContraction` (Slang's `precise`), so every arithmetic the bytes depend on carries it;
+  `NoContraction` (slangc's `-fp-mode precise`; the keyword `precise` alone marks nothing), so every
+  arithmetic the bytes depend on carries it;
 - fix **denormals** and **the order of every sum**: flushing a denormal to zero is a device's choice
   unless the float-controls feature that preserves it is required, and a reduction must stay in a
   fixed order (no atomics in a sum), as the rows' sums here are.
