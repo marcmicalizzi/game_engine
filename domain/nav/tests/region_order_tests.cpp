@@ -484,10 +484,13 @@ TEST_CASE("nav: a doorway and a link between the same regions give one estimate 
     do {
       RegionGraph graph;
       for (const u32 i : order) {
-        if (i == k_link)
-          graph.add_link(1, Vec3(48.0f, 0.0f, along), Vec3(80.0f, 0.0f, along));
-        else
+        if (i != k_link) {
           graph.set_tile(tiles[i]);
+          continue;
+        }
+        // Live at once where both its tiles are in, and kept for them where one is still to land.
+        const bool live = graph.add_link(1, Vec3(48.0f, 0.0f, along), Vec3(80.0f, 0.0f, along));
+        CHECK(live == (order[2] == k_link));
       }
       CHECK(graph.link_count() == 1);  // held in every order, before its tiles or after
       CHECK(graph.neighbour_count(graph.find_region(Vec3(32.0f, 0.0f, 32.0f))) == 1);
