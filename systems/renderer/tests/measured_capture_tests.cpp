@@ -7,9 +7,9 @@
 // every rasterizer and the ray path must give the same distance and the same point to two
 // millimetres. Bricks and not one slab: the software rasterizer leaves out a triangle whose box is
 // over 64 x 64 pixels in area, so one slab would be a wall with nothing drawn on it. Two
-// millimetres is the hardware's: it snaps a vertex to a 256th of a pixel, and on the wall's far end, 13 m
-// off and seen 60 degrees from square, a pixel is up to 0.13 m of depth, so a snapped corner moves
-// the plane by about half a millimetre.
+// millimetres is the hardware's: it snaps a vertex to a 256th of a pixel, and on the wall's far
+// end, 13 m off and seen 60 degrees from square, a pixel is up to 0.13 m of depth, so a snapped
+// corner moves the plane by about half a millimetre.
 //
 // The rest needs no device: the point from a depth and a view alone, in every layout and with the
 // sub-pixel offset in it, and the files on disk, with every file a capture wrote before these two
