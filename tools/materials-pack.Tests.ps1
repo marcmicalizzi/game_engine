@@ -26,6 +26,7 @@
 param([switch]$KeepTemp)
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $pack = Join-Path $PSScriptRoot 'pack-materials.ps1'
 $fetch = Join-Path $PSScriptRoot 'fetch-materials.ps1'
 $pwshPath = [Environment]::ProcessPath
@@ -36,18 +37,17 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 function Invoke-Script([string]$script) {
-  $errFile = [IO.Path]::GetTempFileName()
-  try {
-    $out = & $pwshPath -NoProfile -NonInteractive -File $script @args 2> $errFile
-    $code = $LASTEXITCODE
-    $err = Get-Content -Raw -LiteralPath $errFile
-  } finally { Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue }
-  $json = @($out | Where-Object { $_ -is [string] -and $_.TrimStart().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
-  return [pscustomobject]@{ Code = $code; Json = $json; Err = "$err" }
+  $r = Invoke-TestChild -Script $script -Arguments $args -HostPath $pwshPath -HostArguments '-NonInteractive'
+  $json = @($r.Lines | Where-Object { $_ -is [string] -and $_.TrimStart().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
+  return [pscustomobject]@{ Code = $r.Code; Json = $json; Err = $r.Err }
 }
 
 # A PNG header of the given size, and a tail that makes each file's bytes its own.
