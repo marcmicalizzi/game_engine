@@ -3,7 +3,11 @@
 #include <core/json/json.h>
 #include <core/platform/cpu_baseline.h>
 #include <core/platform/cpu_features.h>
+#include <core/schema/json_reflect.h>
 #include <foundation/io/vfs.h>
+#include <systems/renderer/flythrough.h>
+#include <systems/renderer/request.h>
+#include <systems/renderer/scene_renderer.h>
 
 #include <engine_build_stamp.h>
 
@@ -90,10 +94,16 @@ std::string os_version() {
 #endif
 }
 
+const JsonValue& RunReport::note_renderer(const renderer::Stats& stats) {
+  runs = renderer::runs_summary(stats);
+  timer = schema::to_json(renderer::timer_block(stats.timer));
+  return runs;
+}
+
 JsonValue report_json(const RunReport& report) {
   JsonValue out = JsonValue::object();
   out.set("format", "engine.view.report");
-  out.set("version", static_cast<u32>(5));
+  out.set("version", static_cast<u32>(6));
 
   JsonValue exit = JsonValue::object();
   exit.set("code", static_cast<i64>(report.exit_code));
@@ -143,6 +153,7 @@ JsonValue report_json(const RunReport& report) {
   out.set("device_lost", report.device_lost);  // version 2 (T212): null unless the device was lost
   out.set("crashed", report.crashed);          // version 4 (T216): null unless the process faulted
   out.set("runs", report.runs);                // version 4 (T216): the visible list's runs
+  out.set("timer", report.timer);              // version 6 (T448): the GPU timer's room
 
   // The summary as the run printed it: parsed, so a field the summary gains reaches the report
   // with no change here; null for a run that ended before it had one.

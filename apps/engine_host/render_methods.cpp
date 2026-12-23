@@ -1393,7 +1393,7 @@ bool render_benchmark(protocol::Context& ctx, const protocol::RenderBenchmarkPar
     if (const gfx::Device* device = host->open_device(); device != nullptr) {
       summary.device = device->adapter().name;
     }
-    renderer::summarize_rt(scene->view->stats().rt, summary.rt);
+    renderer::summarize_stats(scene->view->stats(), summary);
     summary.pair_breakdown = scene->gpu->pair_summary();
     renderer::summarize_textures(*scene->gpu, summary.textures);
     JsonValue machine = JsonValue::object();

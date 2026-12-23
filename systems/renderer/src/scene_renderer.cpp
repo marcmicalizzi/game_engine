@@ -1076,32 +1076,37 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     rt_guess_estimate_ = scene.rt_frame_estimate() + scene.rt_reference_estimate();
     note_rt_bytes();
   }
+  // **The room the timer has for a frame's zones** (T448; renderer.md, "The timer says when it is
+  // full"). A row that adds a timed pass adds its zones here in the same commit: a zone past the
+  // room is timed by nobody, counted in `FrameGpu::timer_zones_lost`, and `timer_capacity_tests.cpp`
+  // draws the fullest frame the module's tests can make and requires none lost, which is what holds
+  // this sum. It was last counted by hand on 2026-11-18, before several of the passes that stand
+  // now. The terms:
+  // - 63, the first view and what a frame has once. 28 for the view: two cull passes, two hardware
+  //   draws, two Hi-Z builds, three pool passes and their three allocations, the software raster,
+  //   six acceleration structure zones, the trace, the resolve, and room to spare. 12 for the
+  //   shadow cascades: their cull and their index expansion, pool pass, allocation and depth
+  //   raster. 2 for a streamed world's table update, 4 for a sky's tables, view, air and sums, 8
+  //   for the frame passes (frame_pass.h: the medium's four, the exposure, the accumulation and the
+  //   hosts' own) and 1 for the encode after them, 6 for the cluster cache's passes and its build,
+  //   1 for the chain's cut past its capacity ("ranges drop"), 1 spare. R173's instance passes (the
+  //   mesh bounds, two a cull pass, two with the cascades) were counted into the spare room.
+  // - 16 a further view: its own cull, raster, Hi-Z, pool, trace and resolve zones.
+  // - 4 with sampling over time's inputs: the motion pass and the pool's second write, once a run.
+  // - `k_max_frame_steps`: a zone a frame step (frame_step.h).
+  // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
+  const u32 timer_zones = desc.timer_zones != 0
+                              ? desc.timer_zones
+                              : 63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
+                                    k_max_frame_steps +
+                                    (frame_zones_ ? gfx::k_resolve_classes * views : 0u);
   if (!frames_.create(device, desc.frames_in_flight, error) ||
-      // Every view records its own cull, raster, Hi-Z and resolve zones, so the pool grows with
-      // the layout; one view asks for exactly the 24 it always did.
-      // 28 per view: the two cull passes, the two hardware draws, the two Hi-Z builds, the three
-      // pool passes and the three allocations, the software raster, the six acceleration
-      // structure zones, the trace and the resolve, with room to spare. The shadow cascades add
-      // one cull zone and at most two per cascade plus two (index expansion, pool pass and its
-      // allocation, the depth raster), twelve; a streamed world's table update two more; a sky's
-      // tables, sky-view, air and sums four more; the frame passes eight (frame_pass.h), the encode
-      // after them one; the cluster cache's five passes and its build six; the chain's walk past
-      // its capacity one (R130, "ranges drop").
-      // And with sampling over time's inputs the motion pass one and the pool's second write three
-      // (the accumulation's zone is one of the frame passes' eight).
-      // Counted again on 2026-11-18 (batch 68, review A's open question): R173's instance passes
-      // add five (the mesh bounds, two a cull pass) and two with the cascades; R168's exposure is
-      // one of the frame passes' eight, beside the volumetrics' four, the collision's and the
-      // accumulation's. One view with every feature on and four cascades opens about 57 of the 67;
-      // not raised. R406: and with the frame's zones, a zone a class's draw a view.
-      !timer_.create(device, desc.frames_in_flight,
-                     63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
-                         k_max_frame_steps +  // a zone a frame step (frame_step.h)
-                         (frame_zones_ ? gfx::k_resolve_classes * views : 0u),
-                     error)) {
+      !timer_.create(device, desc.frames_in_flight, timer_zones, error)) {
     destroy();
     return false;
   }
+  stats_.timer = TimerStats{};
+  stats_.timer.capacity = timer_zones;
   const u32 cascades = resolved.csm ? scene.shadow_cascades() : 0u;
   params_.resize(desc.frames_in_flight);
   resolves_.resize(desc.frames_in_flight);
@@ -2318,7 +2323,9 @@ void SceneRenderer::destroy() noexcept {
 // visible counts of the last one — which is how a benchmark of a 640x480 scene came back with
 // the 320x240 capture's minimum.
 void SceneRenderer::reset_stats() noexcept {
+  const TimerStats timer = stats_.timer;  // T448: since the renderer was made, not the reset
   stats_ = Stats{};
+  stats_.timer = timer;
   streamer_.reset_stats();
   stats_.stream = streamer_.stats();
   note_rt_bytes();  // what the chain holds is state, not a count: it survives a reset
@@ -3137,6 +3144,11 @@ void SceneRenderer::collect_slot(u32 slot) {
   last.visibility_m = slot < slot_visibility_.size() ? slot_visibility_[slot] : -1.0f;
   last.gi = frame_gi(slot);  // R327: the bounce's counts, the same frame's as its zones
   if (slot < slot_transfer_.size()) last.gpu.transfer = slot_transfer_[slot];  // R227
+  // T448: what the frame asked of the timer, counted whether or not its timestamps came back.
+  last.gpu.timer_zones = timer_.zones_opened();
+  last.gpu.timer_zones_lost = timer_.zones_dropped();
+  stats_.timer.most_zones = std::max(stats_.timer.most_zones, last.gpu.timer_zones);
+  stats_.timer.most_lost = std::max(stats_.timer.most_lost, last.gpu.timer_zones_lost);
   stats_.terrain_upload_bytes += last.terrain_upload_bytes;
   if (!timer_.results().empty()) {
     for (u32 v = 0; v < view_count(); ++v) {
