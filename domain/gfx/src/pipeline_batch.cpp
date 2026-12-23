@@ -2,10 +2,12 @@
 // created in parallel"). The Vulkan calls themselves are device.cpp's (`make_pipeline`).
 #include "pipeline_recorder.h"
 
+#include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <core/log/log.h>
 #include <core/time/time.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <foundation/gpu_lock/hold_log.h>
 #include <foundation/tunables/tunables.h>
 
 #include <algorithm>
@@ -59,6 +61,59 @@ void append_entry(std::string& out, const std::string& entry, bool present) {
   out += entry;
 }
 
+// The key's parts (T417; `pipeline_request_key`). A stage the pipeline has not is one word whatever
+// its description's entry point says, since the driver is given neither.
+u64 key_stage(u64 key, bool present, u64 spirv, const std::string& entry) noexcept {
+  key = hash_combine(key, present ? 1u : 0u);
+  if (!present) return key;
+  key = hash_combine(key, spirv);
+  return hash_bytes(entry.data(), entry.size(), key);
+}
+
+// The pairs as they are handed over, in their order: a constant the module does not declare changes
+// no code and still another key in a driver's cache (device.cpp, `k_micromap_key_id`).
+u64 key_constants(u64 key, const Specialization& constants) noexcept {
+  key = hash_combine(key, constants.count);
+  for (u32 i = 0; i < constants.count; ++i)
+    key = hash_combine(key, (u64{constants.ids[i]} << 32) | constants.values[i]);
+  return key;
+}
+
+// The state a graphics and a mesh pipeline's descriptions share.
+template <class Desc>
+u64 key_raster_state(u64 key, const Desc& desc) noexcept {
+  key = hash_combine(key, static_cast<u64>(desc.color_format));
+  key = hash_combine(key, static_cast<u64>(desc.depth_format));
+  key = hash_combine(key, static_cast<u64>(desc.cull));
+  key = hash_combine(key, (desc.depth_test ? 1u : 0u) | (desc.depth_write ? 2u : 0u));
+  return hash_combine(key, static_cast<u64>(desc.depth_compare));
+}
+
+// The SPIR-V's hash of a module the device made; 0 for none, and for one it does not know.
+u64 spirv_hash_of(const detail::PipelineRecorder& recorder, ShaderModuleHandle module) noexcept {
+  if (!module) return 0;
+  for (const detail::ModuleName& m : recorder.modules) {
+    if (m.module == module.bits()) return m.spirv_hash;
+  }
+  return 0;
+}
+
+// What a bindless table's pipeline layout is made of; 0 for a layout that is no table's.
+u64 pipeline_layout_hash_of(const detail::PipelineRecorder& recorder,
+                            PipelineLayoutHandle layout) noexcept {
+  for (const detail::BindlessLayout& l : recorder.layouts) {
+    if (l.pipeline_layout == layout.bits()) return l.hash;
+  }
+  return 0;
+}
+
+// Whether anything would say a creation's key: its log line at the level in force, or the record of
+// slow creations. Asked as the pipeline is asked for, so a line let through only after a batch was
+// recorded and before its end says 0.
+bool key_wanted(const detail::PipelineRecorder& recorder) noexcept {
+  return log_pipelines.enabled(log::Level::Info) || !recorder.slow_record.empty();
+}
+
 // `PipelineReloadScope`s open on this thread (R377): a reload is the act of its own thread.
 thread_local u32 t_reload_depth = 0;
 
@@ -92,19 +147,84 @@ const char* pipeline_kind_name(PipelineKind kind) noexcept {
   return "?";
 }
 
+PipelineKeyText pipeline_key_text(u64 key) noexcept {
+  constexpr const char* k_hex = "0123456789abcdef";
+  PipelineKeyText out;
+  for (u32 i = 0; i < PipelineKeyText::k_digits; ++i)
+    out.text[i] = k_hex[(key >> (60u - 4u * i)) & 0xfu];
+  return out;
+}
+
+void set_slow_pipeline_seconds(const Device& device, f64 seconds) noexcept {
+  detail::PipelineRecorder* recorder = recorder_of(device);
+  if (recorder != nullptr) recorder->slow_seconds.store(seconds, std::memory_order_relaxed);
+}
+
 namespace detail {
 
-void register_module(PipelineRecorder& recorder, ShaderModuleHandle module, u64 spirv_bytes) {
+u64 pipeline_request_key(const PipelineRequest& request, const u64 (&spirv)[3],
+                         u32 device_bits) noexcept {
+  u64 key = hash_combine(k_hash_seed, static_cast<u64>(request.kind));
+  key = hash_combine(key, device_bits);
+  key = hash_combine(key, request.layout_hash);
+  switch (request.kind) {
+    case PipelineKind::Compute:
+      key = key_stage(key, true, spirv[0], request.entries[0]);
+      key = key_constants(key, request.specialization);
+      key = hash_combine(key, request.push_constant_bytes);
+      break;
+    case PipelineKind::Graphics:
+      key = key_stage(key, true, spirv[0], request.entries[0]);
+      key = key_stage(key, request.graphics.fragment.valid(), spirv[1], request.entries[1]);
+      key = key_constants(key, request.graphics.specialization);
+      key = key_raster_state(key, request.graphics);
+      key = hash_combine(key, static_cast<u64>(request.graphics.blend));
+      break;
+    case PipelineKind::Mesh:
+      key = key_stage(key, request.mesh.task.valid(), spirv[0], request.entries[0]);
+      key = key_stage(key, true, spirv[1], request.entries[1]);
+      key = key_stage(key, request.mesh.fragment.valid(), spirv[2], request.entries[2]);
+      key = key_raster_state(key, request.mesh);
+      break;
+  }
+  return key;
+}
+
+namespace {
+
+// One line of the record of slow creations (T417; gfx.md, "Which compile it was"): the program and
+// the process as the hold log names them, so a line is found in its hold.
+void append_slow_creation(const PipelineRecorder& recorder, const PipelineRequest& made,
+                          const PipelineCreation& creation, std::string_view key) {
+  const i64 since_begin_ms = (time::monotonic_ns() - made.begin_ns) / 1'000'000;
+  JsonValue line = gpu_lock::log_event("pipeline_created");
+  line.set("shader", creation.shader);
+  line.set("entry", creation.entry);
+  line.set("kind", pipeline_kind_name(creation.kind));
+  line.set("key", key);
+  line.set("ms", creation.seconds * 1.0e3);
+  line.set("ok", creation.ok);
+  line.set("from_cache", creation.from_cache);
+  line.set("start_unix_ms", time::wall_unix_ms() - since_begin_ms);
+  gpu_lock::append_log_event(recorder.slow_record, line);
+}
+
+}  // namespace
+
+void register_module(PipelineRecorder& recorder, ShaderModuleHandle module, u64 spirv_bytes,
+                     u64 spirv_hash) {
   const std::lock_guard<std::mutex> lock(recorder.mutex);
   for (ModuleName& m : recorder.modules) {
     if (m.module != module.bits()) continue;
     m.spirv_bytes = spirv_bytes;
+    m.spirv_hash = spirv_hash;
     m.name.clear();
     return;
   }
   ModuleName m;
   m.module = module.bits();
   m.spirv_bytes = spirv_bytes;
+  m.spirv_hash = spirv_hash;
   recorder.modules.push_back(std::move(m));
 }
 
@@ -116,6 +236,36 @@ void forget_module(PipelineRecorder& recorder, ShaderModuleHandle module) {
     recorder.modules.pop_back();
     return;
   }
+}
+
+void register_layout(PipelineRecorder& recorder, const BindlessLayout& layout) {
+  const std::lock_guard<std::mutex> lock(recorder.mutex);
+  recorder.layouts.push_back(layout);
+}
+
+void forget_layout(PipelineRecorder& recorder, DescriptorSetLayoutHandle set_layout) {
+  const std::lock_guard<std::mutex> lock(recorder.mutex);
+  for (u32 i = 0; i < recorder.layouts.size(); ++i) {
+    if (recorder.layouts[i].set_layout != set_layout.bits()) continue;
+    recorder.layouts[i] = recorder.layouts[recorder.layouts.size() - 1];
+    recorder.layouts.pop_back();
+    return;
+  }
+}
+
+u64 set_layouts_hash(PipelineRecorder& recorder,
+                     std::span<const DescriptorSetLayoutHandle> set_layouts) {
+  if (!key_wanted(recorder)) return 0;
+  const std::lock_guard<std::mutex> lock(recorder.mutex);
+  u64 hash = hash_combine(k_hash_seed, set_layouts.size());
+  for (const DescriptorSetLayoutHandle set_layout : set_layouts) {
+    u64 made_of = 0;
+    for (const BindlessLayout& l : recorder.layouts) {
+      if (l.set_layout == set_layout.bits()) made_of = l.hash;
+    }
+    hash = hash_combine(hash, made_of);
+  }
+  return hash;
 }
 
 void describe_request(PipelineRecorder& recorder, PipelineRequest& request) {
@@ -150,6 +300,24 @@ void describe_request(PipelineRecorder& recorder, PipelineRequest& request) {
       append_entry(request.entry, request.entries[2], request.mesh.fragment.valid());
       break;
   }
+  request.key = 0;
+  if (!key_wanted(recorder)) return;
+  u64 spirv[3] = {};  // T417: each stage's, in the order of `entries`
+  switch (request.kind) {
+    case PipelineKind::Compute: spirv[0] = spirv_hash_of(recorder, request.module); break;
+    case PipelineKind::Graphics:
+      spirv[0] = spirv_hash_of(recorder, request.graphics.vertex);
+      spirv[1] = spirv_hash_of(recorder, request.graphics.fragment);
+      request.layout_hash = pipeline_layout_hash_of(recorder, request.graphics.layout);
+      break;
+    case PipelineKind::Mesh:
+      spirv[0] = spirv_hash_of(recorder, request.mesh.task);
+      spirv[1] = spirv_hash_of(recorder, request.mesh.mesh);
+      spirv[2] = spirv_hash_of(recorder, request.mesh.fragment);
+      request.layout_hash = pipeline_layout_hash_of(recorder, request.mesh.layout);
+      break;
+  }
+  request.key = pipeline_request_key(request, spirv, recorder.key_bits);
 }
 
 bool record_if_batched(PipelineRecorder& recorder, PipelineRequest& request) {
@@ -179,8 +347,11 @@ void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bo
   c.after_first_frame = made.after_first_frame;
   c.reloaded = made.reloaded;
   c.queued = made.queued;
+  c.key = made.key;
+  const PipelineKeyText key = pipeline_key_text(c.key);
   ENGINE_LOG_INFO(log_pipelines, "pipeline created", log::field("shader", c.shader),
                   log::field("entry", c.entry), log::field("kind", pipeline_kind_name(c.kind)),
+                  log::field("key", key.view()),
                   log::field("spirv_bytes", c.spirv_bytes), log::field("ms", c.seconds * 1.0e3),
                   log::field("batched", batched), log::field("ok", c.ok),
                   log::field("from_cache", c.from_cache),
@@ -191,6 +362,11 @@ void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bo
     ENGINE_LOG_WARN(log_pipelines, "pipeline created after the first frame",
                     log::field("shader", c.shader), log::field("entry", c.entry),
                     log::field("ms", c.seconds * 1.0e3));
+  }
+  // T417: a slow creation of a run that logs its holds, in a file whoever keeps that log keeps too.
+  if (!recorder.slow_record.empty() &&
+      c.seconds >= recorder.slow_seconds.load(std::memory_order_relaxed)) {
+    append_slow_creation(recorder, made, c, key.view());
   }
   const std::lock_guard<std::mutex> lock(recorder.mutex);
   recorder.creations.push_back(std::move(c));

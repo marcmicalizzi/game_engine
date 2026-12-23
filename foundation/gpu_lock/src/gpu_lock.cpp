@@ -249,8 +249,8 @@ bool remove_file(const std::string& path) {
   return false;
 }
 
-void append_line(const std::string& path, std::string_view line) {
-  if (path.empty()) return;
+bool append_line(const std::string& path, std::string_view line) {
+  if (path.empty()) return false;
   std::string text(line);
   text.push_back('\n');
   std::FILE* f = nullptr;
@@ -259,9 +259,10 @@ void append_line(const std::string& path, std::string_view line) {
 #else
   f = std::fopen(path.c_str(), "ab");
 #endif
-  if (f == nullptr) return;  // best effort: a log that cannot be written never stops a device
+  if (f == nullptr) return false;  // best effort: an unwritable log never stops a device
   (void)std::fwrite(text.data(), 1, text.size(), f);
   std::fclose(f);
+  return true;
 }
 
 ParsedLock parse_lock(std::string_view text) {

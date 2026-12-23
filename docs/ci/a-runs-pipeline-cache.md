@@ -326,6 +326,43 @@ machine, other rows' builds, and could not see the test process (a process short
 samples); the case's own count is about 2.8 GB (the nine cut writes, 528 MB, and five whole files:
 the two copies in, the two device ends' writes and the process end's).
 
+## A first compile, or a lost one
+
+Roadmap T417 (2026-12-22). A creation of minutes in a gate's log is one of two things: a pipeline
+whose shader changed, which somebody has to compile once, or one the driver had and removed ("Why the
+driver's cache did not answer"), which the run's cache is for. The log could not say which: the
+module's name and size are the same for every specialization of it. On the merge gate of 2026-12-22
+the seconds of four engine-view cases had to be inferred against earlier gates, since CTest keeps no
+log of a process a test starts.
+
+Two things say it now ([gfx](../subsystems/gfx.md#pipelines-created-in-parallel)):
+
+- **The `key`** of every `pipeline created` line: one hash of the module's bytes, the constants, the
+  layout and the state, the same in every process and every run.
+- **The record**: every creation of a second or more by any process of a suite, engine-view under a
+  test included, is a line of `<...>-holds-pipelines.jsonl`, beside the suite's hold log
+  (`<...>-holds.jsonl`) in the gate's logs and kept with it. `pid` and `exe` find the hold it was made
+  in, and `start_unix_ms` with `ms` say where in it.
+
+Read a line by its `exe` and `key` together, because the driver keeps its cache by the executable's
+name:
+
+| the pair in an earlier record or log, on this driver | what the line is |
+|---|---|
+| nowhere | a first compile for that executable: a changed module, a new constant, layout or state, or a new case |
+| there | a lost one: the driver had compiled it and no longer holds it |
+| the key there under another `exe` | a first compile for this one, which a cache shared by content would have answered |
+
+`from_cache` is the engine's cache alone (the run's, when it has one): `false` with a short `ms` is the
+driver's own cache answering, and such a line is only in the test's own log, being under a second. So
+**a key absent from every record is not proof of a first compile**: the earlier run may have been
+answered in milliseconds; look in that run's `LastTest.log` for a test's own creations, and for an
+engine-view's there is nothing to look in. A driver's update loses everything at once and is not told
+apart here; the driver's version is in the device's log lines.
+
+Nothing about the cache changed with it: which compiles a gate pays is what it was. No gate has been
+read this way yet.
+
 ## The gate's lines
 
 **The mechanism landed in batch 83 and the gate's lines in T272's hand-back**: the two runs above
