@@ -47,7 +47,7 @@ The angles for the real grains are in a figure that did not come as text: **wait
 
 So one angle for "a roof" does not exist: the range is most of the quarter circle, and it belongs to the material. The engine takes it as **a material's own field with no value of its own**, and a material that states none keeps snow to the ground's angle.
 
-**The reduction of a roof's load with its pitch.** Building codes state one, as a function of the pitch. Croce, Formichi and Landi (2021) test the European code's against nearly 1,300 loads measured on more than 200 Norwegian buildings, and find that it takes some load off roofs of 25° to 30° and more off roofs of 40° to 45°, there with a yearly chance of 0.08 to 0.4 that the real load is greater. The function itself is not in their text, and no code's own text was opened. **None is taken.** It would not have been the cover's in any case: it is a load for design, and a roof carrying half the load is still white.
+**The reduction of a roof's load with its pitch.** Building codes state one, as a function of the pitch. Croce, Formichi and Landi (2021) test the European code's against nearly 1,300 loads measured on more than 200 Norwegian buildings, and find that it takes some load off roofs of 25° to 30° and more off roofs of 40° to 45°, there with a yearly chance of 0.08 to 0.4 that the real load is greater. The function itself is not in their text, and the one code whose own text was opened, an American state's of 1997, reserves all rights, so nothing in it is given here. **None is taken.** It would not have been the cover's in any case: it is a load for design, and a roof carrying half the load is still white.
 
 ## On a branch
 
@@ -56,6 +56,7 @@ Forest hydrology measures what a crown keeps out of a fall (its interception), b
 - **How much of a fall.** Helbig et al. (2020): as much as 60 % of a winter's snowfall may be held in evergreen conifer forest, citing three earlier papers; their own sites' means are 42 % (spruce, Swiss Alps), 33 % (spruce and fir, Utah) and 66 % (spruce, French Alps), single measurements running from 0 to 100 %.
 - **How it builds and stops.** The same page: the share kept rises at first, as snow bridges the gaps between needles and twigs, to a greatest value, then falls as the branches bend under the load.
 - **How much in all.** Two models in use take the greatest load as proportional to the leaf area: 6.3 and 4.4 kg/m² per unit of leaf area index (Mazzotti et al. 2026, citing Boone et al. 2017 and an earlier paper of their own).
+- **How far a branch bends.** Miller (1964) reports Watanabe and Ōzeki's weighed trees, two varieties of one Japanese conifer, by the branches' angle from the vertical and the load as water over the crown. The stiff one stood at 53° bare, 77° under 7 mm and 96° under 14 mm. The other stood at 76° bare, passed the horizontal at over 3 mm, and hung at 110° to 120° under 11 mm, its crown's area smaller by as much as a third. The engine's branches do not bend under snow, so a crown drawn white keeps its bare shape.
 - **What takes it off.** Warmth and wind. The same paper: one model starts to unload where the canopy is warmer than 270.15 K (−3 °C); the other lets cold snow go over 10 days and melting snow over 2.4 hours.
 
 None of these is a share of a branch's upper side that is white, and none is turned into one here. How much of a needle shoot or a bough is covered after a fall: **waiting**. The engine gives a material a field for it (`hold`, a share from 0 to 1) whose value, unless the scene states one, is 1: the cover the face's own angle gives, unreduced.
@@ -79,7 +80,7 @@ None of these is a share of a branch's upper side that is white, and none is tur
 
 ## Sources
 
-Every one below was read as the text its own page returned, in part where the page was longer than one reading, and is under the Creative Commons Attribution licence as its own page states it.
+Every one below but the last was read as the text its own page returned, in part where the page was longer than one reading, and is under the Creative Commons Attribution licence as its own page states it. The last is a paper of the United States Forest Service, by an author it names as doing the work with the service, and prints no notice of copyright and no terms.
 
 - V. Vionnet, C. B. Marsh, B. Menounos, S. Gascoin, N. E. Wayand, J. Shea, K. Mukherjee and J. W. Pomeroy, [*Multi-scale snowdrift-permitting modelling of mountain snowpack*](https://tc.copernicus.org/articles/15/743/2021/), The Cryosphere 15, 743–769, 2021. The holding depths, from its section 2.2.2. Bernhardt and Schulz (2010), whose scheme it is, was not opened.
 - Sommer, Lehning and Mott, [on snow in a steep rock face of the Swiss Alps](https://www.frontiersin.org/articles/10.3389/feart.2015.00073/full), Frontiers in Earth Science 3, 73, 2015.
@@ -90,3 +91,4 @@ Every one below was read as the text its own page returned, in part where the pa
 - G. Mazzotti, F. Vaccaro, A. Courteaud, M. Fructus, J. Magnusson, I. Gouttevin, J.-P. Nousu and M. Lafaysse, [*Assessing spatially distributed snow simulations with MEB-Crocus in subalpine forests through modelling experiments*](https://hess.copernicus.org/articles/30/7895/2026/), Hydrology and Earth System Sciences 30, 2026.
 - [*How does a warm and low-snow winter impact the snow cover dynamics in a humid and discontinuous boreal forest?*](https://hess.copernicus.org/articles/28/2745/2024/), Hydrology and Earth System Sciences 28, 2745–2765, 2024.
 - [*Tree canopy and snow depth relationships at fine scales with terrestrial laser scanning*](https://tc.copernicus.org/articles/15/2187/2021/), The Cryosphere 15, 2187, 2021.
+- D. H. Miller, [*Interception Processes During Snowstorms*](https://research.fs.usda.gov/download/treesearch/28710.pdf), U.S. Forest Service Research Paper PSW-18, 1964. Read as the paper's own text, from the copy the fetch tool saved, and only its passages on loaded branches. Watanabe and Ōzeki (1964), whose measurements they are, was not opened.
