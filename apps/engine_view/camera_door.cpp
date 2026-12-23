@@ -111,8 +111,11 @@ bool write_camera(protocol::Context& ctx, const CameraWrite& write, protocol::Vi
   CameraAnswer answer;
   if (door.wait_answer(number, k_answer_wait_ms, answer) && answer.number == number) {
     if (answer.outcome != WriteOutcome::applied) {
-      return refused(error, protocol::codes::k_unavailable,
-                     write_refusal_at(answer.outcome, write.position));
+      // A write something newer took the place of is no refusal of this host's (W354).
+      const i32 code = answer.outcome == WriteOutcome::refused_replaced
+                           ? protocol::codes::k_superseded
+                           : protocol::codes::k_unavailable;
+      return refused(error, code, write_refusal_at(answer.outcome, write.position));
     }
     out.camera = framed(answer.camera);
     out.frame = answer.frame;

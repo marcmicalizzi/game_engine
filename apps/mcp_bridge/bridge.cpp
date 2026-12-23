@@ -165,6 +165,7 @@ const char* code_name(i32 code) noexcept {
     case 1008: return "Forbidden";
     case 1009: return "LeaseConflict";
     case 1010: return "LeaseRequired";
+    case 1011: return "Superseded";
     default: return "Error";
   }
 }
@@ -238,6 +239,9 @@ std::string hint_for(std::string_view method, i32 code, std::string_view message
     case 1010:
       return "This document requires a lease before an edit: acquire_lease the tiles (or the "
              "object types) on the layer the message names, then call again.";
+    case 1011:
+      return "Something newer took this call's place before it had its effect; call again if it is "
+             "still wanted.";
     default: return "get_logs may say more about what the host was doing.";
   }
 }

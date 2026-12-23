@@ -343,13 +343,29 @@ TEST_CASE("camera door: the methods through a dispatcher, their gates and their 
   CHECK(taken.position == WorldPos{1.0, 2.0, 3.0});
   CHECK(taken.yaw == radians(90.0f));
 
+  // How a refusal reaches the client: a write something newer replaced is 1011 Superseded, any
+  // other refusal of the frame's 1006 (W354). The answer is left before the write is posted, under
+  // the number it will get, so the handler finds it at its first look and no second thread is
+  // needed.
+  view::CameraAnswer refusal;
+  refusal.number = door.posted() + 1u;
+  refusal.outcome = view::WriteOutcome::refused_replaced;
+  door.answer(refusal);
+  CHECK(code_of(call(d, "camera.set", camera_role)) == protocol::codes::k_superseded);
+  CHECK(protocol::codes::k_superseded == 1011);
+  refusal.number = door.posted() + 1u;
+  refusal.outcome = view::WriteOutcome::refused_walking;
+  door.answer(refusal);
+  CHECK(code_of(call(d, "camera.set", camera_role)) == protocol::codes::k_unavailable);
+  CHECK(door.posted() == 3u);
+
   // A camera path holds the camera: both writes refused, 1006, and nothing posted.
   door.configure(true, true);
   CHECK(code_of(call(d, "camera.set", R"({"position":[0,0,1]})")) ==
         protocol::codes::k_unavailable);
   CHECK(code_of(call(d, "camera.teleport", R"({"position":[0,0,1]})")) ==
         protocol::codes::k_unavailable);
-  CHECK(door.posted() == 1u);
+  CHECK(door.posted() == 3u);
 }
 
 TEST_CASE("camera door: no --listen makes no listener, and --listen refuses what it must") {
