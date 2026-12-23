@@ -9,10 +9,11 @@
 | World | What runs | What is held |
 |---|---|---|
 | built without it (`ENGINE_WITH_PARTICLES=OFF`, the minimal build, a build with no ECS) | nothing | nothing |
-| the setting on, no emitter | one system whose query matches no table, once a tick | no pool |
+| the setting on, never an emitter | nothing: flecs leaves out a system whose query has matched no table | no pool |
+| the setting on, the last emitter gone and its last particle dead | the system over the tables emitters stood in, now empty, once a tick; the pool is not walked | the pool |
 | emitters, the setting off (the default) | the same system stepping over the emitters' tables without reading a row | no pool; the components are the entities' own |
 
-`particles_tests.cpp` counts a tick's allocations in both worlds against the same world without the system, and finds no pool in either. The first tick that has an emitter with the setting on makes the pool, which is then kept, because a footfall's puff is an emitter that comes and goes; turning the setting off gives it back.
+`particles_tests.cpp` counts a tick's allocations in both worlds against the same world without the system, and finds no pool in either. The first tick that has an emitter with the setting on makes the pool, which is then kept, because a footfall's puff is an emitter that comes and goes; turning the setting off gives it back. Particles outlive their emitter, so the pool is stepped until the last of them dies and then stands. An emitter that stays but throws nothing, one whose burst is long over, keeps it walked every tick: remove the component when it is done.
 
 ## The emitter
 

@@ -205,6 +205,17 @@ TEST_CASE("particles: sparks outlive the emitter that threw them") {
   for (int i = 0; i < 61; ++i)
     sim.step();
   CHECK(system.ledger().stats().alive == 0);
+  // Then the pool stands, unstepped: the next emitter's tick does not follow the ledger's last.
+  for (int i = 0; i < 5; ++i)
+    sim.step();
+  CHECK(system.ledger().stats().retired == 0);
+  CHECK(system.field().states().size() == 256);
+  e.set<Emitter>(ember_emitter());
+  sim.step();
+  CHECK(system.ledger().restarted());
+  CHECK(system.ledger().stats().alive == system.ledger().stats().born);
+  sim.step();
+  CHECK_FALSE(system.ledger().restarted());
 }
 
 TEST_CASE("particles: a ParticleEmitter record throws, its angle and sizes in SI units") {

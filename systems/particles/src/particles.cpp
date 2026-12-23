@@ -76,9 +76,13 @@ void ParticleSystem::install(ecs::SimWorld& sim) {
 }
 
 void ParticleSystem::tick(u64 now, f64 tick_seconds) {
-  // The pool is made on the first tick that has an emitter, and kept: a footfall's puff is an
-  // emitter that comes and goes, and its pool should not.
-  if (emitters_.empty() && !ledger_.configured()) return;
+  // With no emitter and nothing in the air there is nothing to walk the pool for. One tick runs
+  // after the last particle's, so the account left standing is of nothing. The pool itself is kept:
+  // a footfall's puff is an emitter that comes and goes, and its pool should not. The tick that
+  // next has an emitter does not follow the ledger's last, so it starts the empty pool again.
+  const LedgerStats& last = ledger_.stats();
+  if (emitters_.empty() && last.alive == 0 && last.retired == 0 && last.emitters_refused == 0)
+    return;
   const u32 capacity = static_cast<u32>(particles_capacity.get());
   const u32 substeps = static_cast<u32>(particles_substeps.get());
   const LedgerConfig& held = ledger_.config();
