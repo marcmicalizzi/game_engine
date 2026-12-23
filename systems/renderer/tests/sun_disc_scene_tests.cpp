@@ -2,8 +2,8 @@
 // docs/experiments/sun-disc-shadows.md, "How it is judged"): a wall's top edge under a sky whose
 // discs are drawn twenty times their size, so that the penumbra is tens of pixels wide in a small
 // picture. The settled penumbra is the closed form's and the reference path tracer's; the first
-// frame after a reset is the hard edge the switch's off side draws, byte for byte; a replay is the
-// same bytes; and the cascaded maps draw what they drew.
+// frame after a reset is the hard edge the switch's off side draws, byte for byte, and so is every
+// frame nothing settles; a replay is the same bytes; and the cascaded maps draw what they drew.
 //
 // Compiled where the sky capability is: the disc's size is the sky's, and a scene that names none
 // keeps its hard edge. Each case skips with a message where the device has no ray queries.
@@ -13,6 +13,7 @@
 #include <core/math/world.h>
 #include <domain/gfx/display.h>
 #include <domain/gfx/sun_disc.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/sky.h>
 #include <foundation/tunables/tunables.h>
@@ -388,6 +389,50 @@ TEST_CASE("sun disc scene: a reset draws the hard edge and a replay the same byt
   // The premise: a cycle and a half in, the edge is no longer the hard one. The penumbra is some
   // 20 columns by most of 144 rows; a tenth of that is asked.
   CHECK(bytes_apart(last[0], off_last) > 300u);
+}
+
+// Where nothing settles the sample the switch draws its off side, byte for byte: frames with the
+// accumulation off; and with it on, a debug view, which it does not draw, and the shaded frame
+// after that view, whose history starts again.
+TEST_CASE("sun disc scene: a frame nothing settles is the hard edge") {
+  fixture::Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().ray_query) {
+    MESSAGE("skipped: no ray queries on " << gpu.device.adapter().name);
+    return;
+  }
+  const Light light = find_light(false);
+  FrameDesc frame;
+  frame.camera = side_view(light).camera;
+  frame.sky_time_s = light.time_s;
+  const Restore restore{};
+  for (const bool accumulates : {false, true}) {
+    CAPTURE(accumulates);
+    REQUIRE(tunables::apply_overrides(accumulates ? "renderer.reconstruction.accumulation=on"
+                                                  : "renderer.reconstruction.accumulation=off"));
+    CapturedFrame before[2], view[2], after[2];
+    for (u32 on = 0; on < 2; ++on) {
+      REQUIRE(tunables::apply_overrides(on == 1 ? "renderer.shadow.sun_disc=on"
+                                                : "renderer.shadow.sun_disc=off"));
+      Rig rig;
+      REQUIRE_MESSAGE(rig.build(gpu.device, light, ShadowMode::RayTraced), rig.error);
+      for (u32 i = 0; i < 4; ++i) {
+        frame.history_reset = i == 0;
+        rig.shoot(frame, before[on]);
+      }
+      frame.view_mode = static_cast<u32>(gfx::ResolveMode::Shadow);
+      rig.shoot(frame, view[on]);
+      frame.view_mode = ~u32{0};
+      rig.shoot(frame, after[on]);
+    }
+    // The premise of the second half: before the view the sample was drawn.
+    CHECK((bytes_apart(before[0], before[1]) == 0u) == !accumulates);
+    CHECK(bytes_apart(view[0], view[1]) == 0u);
+    CHECK(bytes_apart(after[0], after[1]) == 0u);
+  }
 }
 
 // The cascaded maps have no ray to aim: the switch on or off, the same bytes over the same frames.

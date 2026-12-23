@@ -75,12 +75,12 @@ Only the ray's direction changes. The point it leaves from, the side of a leaf i
 
 | reader | this stage |
 |---|---|
-| the resolve's sun ray: opaque, foliage, specular, the water's surface, bed and eye rays (`shadow_visibility`) | aimed, `disc_aimed` |
+| the resolve's sun ray: opaque, foliage, specular, the water's surface, bed and eye rays, and the sun at what a refracted ray meets under water (`shadow_visibility`) | aimed, `disc_aimed` |
 | the half-rate sun pass and the whole-rate one (`resolve_half_sun.slang`) | aimed, the same point for the same pixel |
 | the moon, as the array's directional light under a sky | aimed, its lit part |
 | the reference path tracer | **did not sample the disc; does now** with `ReferenceSettings::sun_disc`, from its own random stream |
 | the bounce: the sun at its hits, and its ray to the open sky (`gi_update.slang`) | left at the middle |
-| what a mirror, a glass or the water shows (`hit_shade.slang`) | left at the middle |
+| what a mirror, a glass or the water's reflection shows (`hit_shade.slang`) | left at the middle |
 | the far field's sun ray | left at the middle |
 | lamps and fires | not this row's: their size is their own |
 | the grass's contact march | left at the middle |
@@ -92,15 +92,17 @@ What the ones left sharp look like where they meet:
 - **The bounce** remembers its own frames. The rule of [the sampling page](temporal-sampling.md) is one history per signal, so its rays are not made noisy for a second one.
 - **The far field**'s shadows stay hard, a mountain's at sunset among them, whose band from 5 km is 46 m wide.
 
+**At the picture's border.** What stands outside the view and may shadow it is found by sweeping the view along the light's middle direction. A ray to the disc's edge leaves that sweep by up to its length times the disc's radius, 0.47 m at 100 m (computed), so a caster just past the sweep's side can be missing for part of the disc, and a penumbra at the border is then too light. Not mended in this stage: a wider sweep keeps more casters every frame.
+
 ## A frame with no history
 
-**The rule: a frame with no frame before it draws today's hard edge, to the disc's middle.** The first frame, a cut, a resize, and any run with the accumulation off are such frames. Never bare grain.
+**The rule: a frame with no frame before it draws today's hard edge, to the disc's middle.** The first frame, a cut, a resize, a fast turn, a debug view and the shaded frame after one, and any run with the accumulation off are such frames. So no **whole frame** without a history is bare grain. **A single pixel can be**: one uncovered while the view is steady (below, "What this leaves open").
 
 The choice is made **per frame, not per pixel**. The accumulation finds that a pixel has no history after the resolve has drawn it, so the resolve cannot ask. What the frame does know is how many frames have passed since the last reset, and how fast the view turns. From those the CPU makes one word:
 
 1. **No frame before this one: 0**, and every ray goes to the middle.
 2. **The frames after it** take the frame's own point of the disc, and add each pixel's turn a sixteenth stronger each frame, whole after one cycle. While the turn is small, all pixels ask about nearly the same point, so one frame alone is an **edge**, moved within its penumbra, and not grain.
-3. **A fast turn** (more than 16 pixels a frame: 24° a second at 60 frames a second, 55° and 2,160 rows) sets the turn's strength back to nothing. What the turn uncovers shows an edge; what it carries over keeps its settled mean, since the frame's points still cover the disc over the cycle.
+3. **A fast turn** (more than 16 pixels a frame: 24° a second at 60 frames a second, 55° and 2,160 rows; a chosen number, with no source) is the middle again, and the growth starts over after it. What the turn uncovers shows an edge, and a soft shadow turns hard while the view turns fast. One moved point for every pixel was drafted here and refused: the clip described below would have pulled each pixel to that frame's edge, which jumps about the band from frame to frame.
 
 What it buys (computed, on a wide penumbra, both as shares of the light: the spread between pixels, which is the grain, and the rms error from the truth):
 
@@ -117,9 +119,15 @@ The grain never passes its settled level by much, where a whole turn from the se
 
 **What a viewer sees after a cut**: a hard edge, which softens over about a quarter of a second.
 
-**What this leaves open.** With the view steady or turning slowly, a pixel uncovered this frame (behind a trunk one walks past, at the picture's border in a slow pan, behind a moving leaf) has no history and the pixels' turns are whole. If it lies in a penumbra it shows one raw sample, for a frame, and settles as the accumulation does. Only pixels both uncovered and in a penumbra do this. A test per pixel needs the resolve to know last frame's answer, which R162's alternating sun brings; it is the natural next stage if the pictures show it.
+**What this leaves open.** With the view steady or turning slowly, a pixel uncovered this frame (behind a trunk one walks past, at the picture's border in a slow pan, behind a moving leaf) has no history and the pixels' turns are whole. If it lies in a penumbra it shows **one raw sample, black or white, and that sample then fades slowly**. The accumulation's weight is the frame's and not the pixel's, so the raw sample becomes the pixel's history and each later frame takes a tenth of what is left away: 35 % of it stands after 10 frames, 12 % after 20, and it takes 22 to fall under a tenth, over a third of a second (computed). The fast turn's rule does not catch it, since it asks how the view turns and not how it moves: walking at 1.4 m/s past a trunk 3 m away uncovers some 18 pixels a frame at 2,160 rows (computed), a strip of grain that follows the trunk wherever the ground behind it is in a penumbra. Only pixels both uncovered and in a penumbra do this. A test per pixel needs the resolve to know last frame's answer, which R162's alternating sun brings; it is the next stage, and a default waits for it unless the pictures show it is not seen.
 
-**What refuses the sample.** With the accumulation off, with a provider of another reconstruction in its place, with a cycle under four phases, or with either of the accumulation's two light witnesses on, the switch draws the hard edge and logs once why. The witnesses take a pixel whose light changed for one whose history is stale; here the light of a penumbra changes every frame.
+**While the view moves.** A pixel whose surface moved more than a quarter of a pixel has its history clipped to its 3 × 3 neighbours' mean, give or take 1.25 standard deviations (`renderer.reconstruction.clip_moving`). Where all nine samples agree, the clip leaves nothing of the history but their answer. Near a band's ends they often do: where nine tenths of the light arrives, all nine agree in 39 frames of a hundred (0.9⁹ + 0.1⁹, computed for independent samples). So in motion the band's ends are expected to snap to lit or dark and flicker, and the band to look narrower than it is; in the first frames after a cut, while the turns are small and the neighbours agree, the edge moves with the frame's point. The settled errors above are a still view's. None of this has been measured.
+
+**On water** the accumulation always clips and gives the new frame at least a quarter, so a penumbra on its surface or its bed settles over fewer frames and keeps more grain, even in a still view.
+
+**The mean mode** weighs a cycle's frames alike and takes the whole turn from its first frame: its picture is right at the cycle's end, which is where a capture reads it, and grain before that.
+
+**What refuses the sample.** The switch draws the hard edge and logs once why with the accumulation off, with a provider of another reconstruction in its place, with a cycle under four phases, or with either of the accumulation's two light witnesses on. The witnesses take a pixel whose light changed for one whose history is stale; here the light of a penumbra changes every frame. Outside the mean mode it also refuses a view resampled from a wider source (Panini), which the accumulation gives no history, and a `renderer.reconstruction.weight` over 0.25, at which the settled picture keeps more than a seventh of one frame's variance. A debug view is not accumulated and draws the hard edge with no message.
 
 ## The two reconciliations
 
@@ -140,7 +148,7 @@ The grain never passes its settled level by much, where a whole turn from the se
 
 `sun disc: …` cases need no device: the points lie on the disc, a cycle's mean, moments and edge shares are the disc's, a pixel and a frame give a pinned point, the moon's points are on its lit part, and the frame's word follows the rules above.
 
-`sun disc scene: …` cases need a card and **have not run**. A wall under a sky whose discs are drawn at the largest `disc_scale`, 20, has a penumbra some 30 pixels wide at 256 × 144. The settled picture's profile across it is held to the reference path tracer's within 0.05 of the light, for the sun and the moon, and both are held to the closed form of a straight edge across the darkened disc for the sun. The first frame after a reset is held to the switch's off side byte for byte, and a replay to itself. The shader is held to its double-precision mirror only through that profile; there is no case that reads the shader's points back one by one.
+`sun disc scene: …` cases need a card and **have not run**. A wall under a sky whose discs are drawn at the largest `disc_scale`, 20, has a penumbra some 30 pixels wide at 256 × 144. The settled picture's profile across it is held to the reference path tracer's within 0.05 of the light, for the sun and the moon, and both are held to the closed form of a straight edge across the darkened disc for the sun. The first frame after a reset, a run with the accumulation off, a debug view and the frame after it are held to the switch's off side byte for byte, and a replay to itself. The shader is held to its double-precision mirror only through that profile; there is no case that reads the shader's points back one by one. The reference path tracer draws its points through the same functions of `sun_disc.slang` as the resolve, from its own random numbers, so an error in those functions would be in both: the sun's closed form is the judge apart from them, and the moon has none on a card.
 
 Pictures, none taken: a tower's shadow at 10, 100 and 300 m beside the reference; a forest floor at noon; the frames 1, 2, 4 and 16 after a cut; a fast turn; a slow pan along a tree line; a walk past a trunk with a penumbra behind it; leaves moving in a wind; a puddle beside a soft edge; a night with a half moon.
 

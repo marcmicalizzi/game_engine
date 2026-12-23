@@ -186,6 +186,10 @@ class AccumulationPass {
   // Frames accumulated into the picture the last recorded frame left, that frame included: 1 for a
   // frame with no history.
   u32 accumulated() const noexcept { return count_; }
+  // Whether the frame being filled (before `MotionPass::prepare`) will find this pass's picture of
+  // the frame before it: no after a reset, a resize, or a frame this pass did not draw (a debug
+  // view), which `record` then starts again from (R455, sun_disc.cpp).
+  bool followed() const noexcept;
   // **What the frame that last used `slot` took from its history** (R194 leg 2; the frame record's
   // `history_*`): the pixels that had one to read, took one, took one with their own vectors
   // trusted, and were of an instance new to its slot, as the pass counted them; the fresh runs the

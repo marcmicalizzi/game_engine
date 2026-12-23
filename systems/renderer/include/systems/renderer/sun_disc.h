@@ -24,11 +24,17 @@ SunDisc sun_disc_tunable() noexcept;
 // R455. Read when the pipelines are made, so the switch is set before the renderer is.
 void sun_disc_specialize(gfx::Specialization& spec, bool traced_shadows) noexcept;
 
+// A new frame's share of the blend past which it settles nothing: at a share w the settled picture
+// keeps w / (2 - w) of one frame's variance, a nineteenth at the default 0.1 and a seventh here.
+inline constexpr f32 k_sun_disc_most_weight = 0.25f;
+
 // Whether a renderer of these settings settles the sample under `On`: the engine's accumulation is
 // on or in its mean mode, no provider stands in for it, its cycle has at least four offsets, and
 // neither of its light witnesses is on (both take a pixel whose light changed for one whose history
-// is stale, and here the light of a penumbra changes every frame).
-bool sun_disc_settles(const ResolvedSettings& resolved) noexcept;
+// is stale, and here the light of a penumbra changes every frame). Outside the mean mode also a
+// share of at most `k_sun_disc_most_weight`, and views that are not `resampled` from a wider source
+// (`ViewSet::resample`), which the accumulation gives no history.
+bool sun_disc_settles(const ResolvedSettings& resolved, bool resampled) noexcept;
 
 // What a frame knows when its word is chosen.
 struct SunDiscFrame {
@@ -51,14 +57,17 @@ struct SunDiscState {
   bool warned = false;
 };
 
-// **The frame's word** (gfx::pack_sun_disc) under `On`, never bare grain:
-// - A frame with no frame before it (the first, a cut, a resize): 0, the disc's middle, the hard
-//   edge every frame had before R455.
+// **The frame's word** (gfx::pack_sun_disc) under `On`. No **whole frame** without a history is
+// bare grain; a single pixel uncovered while the view is steady is one raw sample, which this rule
+// cannot see (docs/experiments/sun-disc-shadows.md, "A frame with no history"):
+// - A frame with no frame before it (the first, a cut, a resize, the first after a debug view): 0,
+//   the disc's middle, the hard edge every frame had before R455.
 // - The frames after it take the frame's own point of the disc, the same for every pixel at first,
 //   so what a pixel with no history shows is an edge, moved within its penumbra; each pixel's own
 //   turn of the sequence grows with the frames, to the whole of it after one cycle.
-// - A fast turn sets that growth back to nothing: what the turn uncovers is an edge again, and what
-//   it carries stays the mean it was.
+// - A fast turn is 0 as well, and the growth starts again after it. One moved point for every pixel
+//   would not do: the accumulation holds a moving pixel's history to its neighbours this frame,
+//   which would all agree, so the edge would jump about its band from frame to frame.
 u32 sun_disc_word(const SunDiscFrame& frame, SunDiscState& state) noexcept;
 
 // The word where every frame of the cycle weighs the same or nothing settles it (the mean mode;

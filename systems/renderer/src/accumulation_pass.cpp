@@ -214,6 +214,10 @@ bool AccumulationPass::record_thunk(const FramePassContext& context, void* user,
   return static_cast<AccumulationPass*>(user)->record(context, error);
 }
 
+bool AccumulationPass::followed() const noexcept {
+  return written_ && motion_->frames_since_reset() > 0 && written_serial_ == motion_->serial();
+}
+
 bool AccumulationPass::record(const FramePassContext& context, std::string* error) {
   if (!context.motion.valid()) {
     if (error != nullptr) *error = "the accumulation was given no motion buffer";

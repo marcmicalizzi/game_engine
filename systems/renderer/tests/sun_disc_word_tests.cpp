@@ -1,8 +1,8 @@
 // The frame's word of the sun's disc (roadmap R455; systems/renderer/sun_disc.h;
 // docs/experiments/sun-disc-shadows.md, "A frame with no history"), with no device: a frame with no
 // frame before it keeps the disc's middle, the pixels' own turns grow over one cycle after it, a
-// fast turn takes them back to one point for every pixel and never to raw grain, only a renderer
-// that settles the sample may have it, and the switch moves a pipeline's word only when on.
+// fast turn is the middle again, only a renderer that settles the sample may have it, and the
+// switch moves a pipeline's word only when on.
 #include <domain/gfx/sun_disc.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/settings.h>
@@ -60,17 +60,14 @@ TEST_CASE("sun disc: a frame with no history keeps the middle and the sample gro
   CHECK(turn_share(sun_disc_word(frame_at(1), state)) == 15u);
 }
 
-TEST_CASE("sun disc: a fast turn gives every pixel the frame's one point") {
+TEST_CASE("sun disc: a fast turn draws the hard edge and the growth starts again") {
   SunDiscState state;
   for (u64 i = 0; i < 40; ++i)
     (void)sun_disc_word(frame_at(i), state);
-  // At the line and below it nothing changes; past it the word is a point, not the middle.
+  // At the line and below it nothing changes; past it the word is the middle.
   CHECK(turn_share(sun_disc_word(frame_at(40, k_sun_disc_fast_turn_px), state)) == 255u);
-  for (u64 i = 41; i < 45; ++i) {
-    const u32 word = sun_disc_word(frame_at(i, k_sun_disc_fast_turn_px + 1.0f), state);
-    CHECK(word != 0u);
-    CHECK(turn_share(word) == 0u);
-  }
+  for (u64 i = 41; i < 45; ++i)
+    CHECK(sun_disc_word(frame_at(i, k_sun_disc_fast_turn_px + 1.0f), state) == 0u);
   CHECK(turn_share(sun_disc_word(frame_at(45), state)) == 15u);
 }
 
@@ -89,22 +86,43 @@ TEST_CASE("sun disc: only the engine's own accumulation settles the sample") {
   ResolvedSettings r;
   r.reconstruction_phases = 16;
   r.accumulation = Accumulation::Off;
-  CHECK_FALSE(sun_disc_settles(r));
+  CHECK_FALSE(sun_disc_settles(r, false));
   r.accumulation = Accumulation::On;
+  r.accumulation_weight = 0.1f;
   r.accumulation_light_follow = 0;
-  r.accumulation_light_moments = 0;
-  CHECK(sun_disc_settles(r));
+  r.accumulation_light_moments = 0.0f;
+  CHECK(sun_disc_settles(r, false));
   r.accumulation = Accumulation::Mean;
-  CHECK(sun_disc_settles(r));
+  CHECK(sun_disc_settles(r, false));
   r.reconstruction_phases = 2;
-  CHECK_FALSE(sun_disc_settles(r));
+  CHECK_FALSE(sun_disc_settles(r, false));
   r.reconstruction_phases = 4;
-  CHECK(sun_disc_settles(r));
+  CHECK(sun_disc_settles(r, false));
   r.accumulation_light_follow = 1;
-  CHECK_FALSE(sun_disc_settles(r));
+  CHECK_FALSE(sun_disc_settles(r, false));
   r.accumulation_light_follow = 0;
-  r.accumulation_light_moments = 1;
-  CHECK_FALSE(sun_disc_settles(r));
+  r.accumulation_light_moments = 1.0f;
+  CHECK_FALSE(sun_disc_settles(r, false));
+}
+
+// The blend settles nothing where a new frame is most of the picture, nor in a view resampled from
+// a wider source, which the accumulation gives no history; the mean of a cycle settles both.
+TEST_CASE("sun disc: a heavy new frame and a resampled view settle nothing") {
+  ResolvedSettings r;
+  r.reconstruction_phases = 16;
+  r.accumulation_light_follow = 0;
+  r.accumulation_light_moments = 0.0f;
+  for (const Accumulation accumulation : {Accumulation::On, Accumulation::Mean}) {
+    const bool mean = accumulation == Accumulation::Mean;
+    CAPTURE(mean);
+    r.accumulation = accumulation;
+    r.accumulation_weight = 0.1f;
+    CHECK(sun_disc_settles(r, true) == mean);
+    r.accumulation_weight = k_sun_disc_most_weight;
+    CHECK(sun_disc_settles(r, false));
+    r.accumulation_weight = 1.0f;
+    CHECK(sun_disc_settles(r, false) == mean);
+  }
 }
 
 TEST_CASE("sun disc: the switch is off and sets the constant only where rays are traced") {
