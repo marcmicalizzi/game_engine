@@ -8,6 +8,7 @@
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <domain/city/city.h>
+#include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -31,7 +32,9 @@ constexpr u32 k_downtown = static_cast<u32>(DistrictKind::Downtown);
 constexpr u32 k_point = static_cast<u32>(Archetype::PointTower);
 
 // The limits the first point towers were built to, every one set and written out here apart from
-// the named examples: the pins below are theirs. The ratio is this set's own choice, no source's.
+// the named examples: the pins below are theirs. The ratio and the dwelling's depth are this set's
+// own. The stair's three and the cars a hoistway are the Building Code's, not yet compared with its
+// publisher's page.
 PointTowerLimits first_limits() {
   PointTowerLimits l;
   l.storey_area_max = 929.0304f;
@@ -368,13 +371,13 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
     // BC 3002.4, not yet compared: an elevator from five storeys.
     CHECK(cars >= 1);
     // BC 1007.1.1, not yet compared: with sprinklers, the exits at least a third of the plan's
-    // diagonal apart. The
-    // building rules' own figure is 0.33, a hair under a third, and is what holds centre to
-    // centre; the clause measures door to door, which the walk's case holds to the third.
+    // diagonal apart. The building rules' own figure is 0.33, a hair under a third, and is what
+    // holds centre to centre; the clause measures door to door, which the walk's case holds to the
+    // third.
     const f64 apart = std::hypot(f64(sx[0] - sx[1]), f64(sz[0] - sz[1]));
     CHECK(apart >= 0.33 * std::hypot(f64(w), f64(d)) - 1.0);
-    // The dwellings: from the facade to the corridor at most the 9.14 m of `first_limits`, that
-    // set's own figure and no source's here.
+    // The dwellings: from the facade to the corridor at most 30 ft, New York's Multiple Dwelling
+    // Law 30(3) for a room lit from the street or a yard. `first_limits` sets its own 9.14 m.
     u32 per = 0;
     i64 core = 0;
     for (const Unit& u : b.units) {
@@ -731,6 +734,8 @@ TEST_CASE("city point tower: a weight with no limits picked is refused by name")
   }
   error.clear();
   refused_by_name(params_from_schema(source, p, error), error);
+  // With the limits it is taken, and gets no lots.
+  CHECK(towers_of(plan_of(source)).empty());
 }
 
 TEST_CASE("city point tower: england alone sizes no stair, so its weight is refused by name") {
@@ -805,9 +810,7 @@ TEST_CASE("city point tower: a plan made with limits is not written to a file") 
   CHECK(!write_plan_file(path, plan, &error));
   CHECK_MESSAGE(error.find("limits") != std::string::npos, error);
   CHECK(!write_plan_file(path, plan, nullptr));
-  std::FILE* made = std::fopen(path.c_str(), "rb");
-  CHECK(made == nullptr);
-  if (made != nullptr) std::fclose(made);
+  CHECK(!io::exists(path));
 }
 
 // Fails when a figure between two units is taken to the looser one, or when a figure that is a
@@ -840,7 +843,7 @@ TEST_CASE("city point tower: a limit between two units goes to the stricter") {
   CHECK(t.riser_max == 1778);
   CHECK(t.tread_min == 2794);
   CHECK(t.flight_width == 11176);
-  CHECK(t.dwelling_depth_max_cm == 0);
+  CHECK(t.dwelling_depth_max_cm == 914);
 }
 
 // Fails when an example gains or loses a figure that changes what it builds, when a building can be
