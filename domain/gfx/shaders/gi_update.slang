@@ -58,7 +58,7 @@ uint gi_now(ResolveParams* params) { return params->gi_frame + g_push.gi_step; }
 // **What says that the frame traces** (R450): either light's bit, for a frame whose sun reaches
 // nothing asks no ray of it (`k_shadow_sun` clear) and still has a sky and lamps to bounce. The
 // renderer sets both or neither before that. The sky's own visibility ray asks with the two
-// together, and is answered as the sun's was (`shadow_ray_blocked`).
+// together, which `shadow_ray_blocked` takes for the sun's in this file's modules alone.
 static const uint k_gi_traced = k_shadow_sun | k_shadow_lights;
 
 // **The sample pass with its terms out** (R431; gfx::k_spec_gi_sample_diagnose, the bits

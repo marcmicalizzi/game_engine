@@ -676,12 +676,16 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
   if ((params->shadow_flags & bit) == 0 || params->scene == k_no_scene || t_max <= 0.0) {
     return false;
   }
+#ifdef RESOLVE_GI_STEP
+  // R450: the bounce's open-sky ray asks with either light's bit (gi_update.slang, `k_gi_traced`)
+  // and is the sun's ray from here on. In the cache's modules alone: the resolve's have no such line.
+  if (bit == (k_shadow_sun | k_shadow_lights)) bit = k_shadow_sun;
+#endif
   // R283's diagnostic mask (above): a consumer's rays taken away, lit, at the driver's compile.
-  // `bit` may be the sun's and the lights' together (gi_update.slang, `k_gi_traced`): the sun's ray.
-  if ((bit & k_shadow_sun) != 0u && diagnosed(k_diagnose_sun)) return false;
+  if (bit == k_shadow_sun && diagnosed(k_diagnose_sun)) return false;
   if (bit == k_shadow_lights && diagnosed(k_diagnose_lights)) return false;
   // The half pass's answer for this pixel's block (above): the same question, asked once a block.
-  if ((bit & k_shadow_sun) != 0u && g_sun_block != k_half_none) return g_sun_block != 0u;
+  if (bit == k_shadow_sun && g_sun_block != k_half_none) return g_sun_block != 0u;
   const uint flags = RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
   RayDesc ray;
   ray.Origin = origin;
@@ -714,8 +718,7 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
         RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH |
         ((params->shadow_flags & k_shadow_micromap_2state) != 0 ? k_ray_flag_force_omm_2_state
                                                                 : 0u) |
-        ((bit & k_shadow_sun) != 0u && sun_casters_solid(params, origin) ? RAY_FLAG_FORCE_OPAQUE
-                                                                         : 0u);
+        (bit == k_shadow_sun && sun_casters_solid(params, origin) ? RAY_FLAG_FORCE_OPAQUE : 0u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> masked;
     masked.TraceRayInline(g_scenes[params->scene], masked_flags,
                           k_ray_mask_caster, ray);
