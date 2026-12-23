@@ -16,6 +16,16 @@
 // whose map hashes differently is refused rather than silently reinterpreted: the same
 // scancode means a different action, so the replay would diverge from the session it came from.
 //
+// A write that came from outside the session's own devices (roadmap T316: a tool that places the
+// camera of a running viewer) is a line of its own, an object with one key, before the events of
+// the tick the session took it at, in a log whose header says version 3:
+//
+//     {"outside":[4,1,[1.5,-0.1,2.25]]}
+//
+// the tick, a kind the recording application defines, and up to `k_outside_write_values` numbers
+// (`OutsideWrite`, below). Like the session block, this module stores them and hands them back
+// and never reads what they mean.
+//
 // A header may also carry a `session`: one JSON object the *recording application* owns — what
 // it was drawing, where its camera started, the tick rate, the version of whatever it computes
 // from the events — which this module stores and hands back without reading. It is how
@@ -49,16 +59,32 @@ namespace engine::input {
 
 // Bumped when the line format changes. A log from a newer version is refused. Version 2 (T216) is
 // a journal's (`InputLogJournal`): version 1's lines and `{"through":<tick>}` lines between them.
-// `save` still writes version 1, so a log saved whole is the bytes it always was.
+// Version 3 (T316, 2026-12-23) is a log that holds an **outside write** (`OutsideWrite`): versions
+// 1 and 2's lines and `{"outside":[...]}` lines among them, and in its header `"journal":true`
+// when it is a journal, since the version no longer says which of the two it is.
+// `save` still writes version 1 for a log that holds no outside write, so a log saved whole is
+// the bytes it always was, and a journal opened for a session that takes none is version 2's.
 //
 // **What a bump owes the save** (T216's review, L3): `k_log_version` is what the loader reads and
 // `k_saved_log_version` what `save` writes (the save corpus pins the second). A change to the
 // lines `save` writes bumps `k_saved_log_version` too, with a migration row in the save table; a
 // change to the journal's lines alone (through lines and what follows them) bumps this one only.
-inline constexpr u32 k_log_version = 2;
+//
+// **Why version 3 did not move the saved version** (T316): `save` writes the new line, and
+// version 3 in the header with it, only for a log that holds an outside write; a log with none
+// is written by the code and to the bytes it was, which `outside_write_tests.cpp` pins against
+// the committed recordings. Nothing records an outside write into a save's player log today. The
+// row that first does owes the save table its row: a save's manifest names
+// `k_saved_log_version` for a log it holds, and would be naming the wrong one.
+inline constexpr u32 k_log_version = 3;
 inline constexpr u32 k_saved_log_version = 1;
+inline constexpr u32 k_journal_log_version = 2;        // a journal with no outside write (T216)
+inline constexpr u32 k_outside_write_log_version = 3;  // the first that holds an outside write
 static_assert(k_saved_log_version <= k_log_version,
               "input log: a save may not write a version the loader refuses");
+static_assert(k_journal_log_version <= k_log_version &&
+                  k_outside_write_log_version <= k_log_version,
+              "input log: a journal may not write a version the loader refuses");
 inline constexpr const char* k_log_type = "engine.input.log";
 
 // The most ticks from a loaded log's first event to its last (T190): seven days at the 240 Hz a
@@ -66,6 +92,40 @@ inline constexpr const char* k_log_type = "engine.input.log";
 // empty ones too, so the span is work a file chooses; `load` refuses a longer one by name. The
 // committed recordings span under 600.
 inline constexpr u64 k_max_log_tick_span = 145'152'000;
+
+// **A write that came from outside** (roadmap T316; docs/subsystems/input.md, "A write from
+// outside"): something other than a device changed the session at a tick's boundary, and a replay
+// has to make the same change at the same tick or it is not the session. The first is a tool
+// placing a running viewer's camera (`camera.set` and `camera.teleport`, docs/subsystems/apps.md).
+// `kind` is the recording application's own number and `values` its own numbers, `count` of them;
+// this module orders the entry by its tick, writes it, reads it back to the same bits and never
+// learns what it means, as with the header's session block.
+//
+// **Why twelve numbers, and why doubles.** The largest write the viewer takes is a camera's: a
+// position and a look-at target, each three f64 (a world position is f64 on the processor,
+// ADR-0053), a yaw, a pitch, a field of view and a near plane (f32, each exact as a double), and a
+// flag for whether the target is given: eleven. Twelve is that with one to spare, and makes the
+// entry 112 bytes with no padding. A double holds every one of them exactly; a write that needs
+// more is two entries at one tick, which replay in the order they were recorded.
+//
+// **Within a tick an outside write comes before the tick's events**: the session takes it at a
+// frame's boundary, before it feeds the ticks of that frame, so the entry is stamped with the
+// first tick fed after it and a replay hands it over before that tick begins. Two at one tick are
+// handed over in the order they were recorded.
+inline constexpr u32 k_outside_write_values = 12;
+struct OutsideWrite {
+  SimTick tick{0};
+  u32 kind = 0;   // the recording application's; any 32-bit number
+  u32 count = 0;  // how many of `values` the entry holds, at most k_outside_write_values
+  f64 values[k_outside_write_values] = {};  // finite; zero past `count`
+
+  bool operator==(const OutsideWrite&) const = default;
+};
+
+// What `record_outside` and a journal's append hold an entry to: `count` within the payload and
+// every value of it finite (a NaN or an infinity has no spelling the loader takes, and one such
+// line would make the whole log unloadable).
+bool outside_write_valid(const OutsideWrite& write) noexcept;
 
 // Called after every tick of a replay, with the state the tick ended in. Declared at namespace
 // scope because a nested struct's default member initializers cannot serve as a default argument
@@ -90,6 +150,27 @@ struct ReplayOptions {
 u32 feed_ticks(InputState& state, std::span<const RawEvent> events, u32 cursor, SimTick from,
                SimTick to, const ReplayOptions& options = {});
 
+// **The same loop over a log that holds outside writes** (T316). Before each tick begins, every
+// entry of `outside` stamped with that tick is handed to `visitor.on_write`, in recorded order;
+// then the tick runs as above. Both spans are in tick order and each has its own cursor; entries
+// and events stamped before `from` are skipped, and the return value is the pair of cursors for
+// the next call. With no `on_write` the entries are passed over and the states are those of the
+// call above. Nothing is kept: the function pointer and its context are the call's, there is no
+// listener and no thread, and the caller applies the write (the camera, the teleport) itself.
+using OutsideWriteFn = void (*)(void* user, const OutsideWrite& write);
+struct OutsideVisitor {
+  OutsideWriteFn on_write = nullptr;
+  void* user = nullptr;
+};
+struct ReplayCursor {
+  u32 event = 0;
+  u32 outside = 0;
+};
+ReplayCursor feed_ticks(InputState& state, std::span<const RawEvent> events,
+                        std::span<const OutsideWrite> outside, ReplayCursor cursor, SimTick from,
+                        SimTick to, const OutsideVisitor& visitor,
+                        const ReplayOptions& options = {});
+
 class InputLog {
  public:
   InputLog() = default;
@@ -111,11 +192,23 @@ class InputLog {
 
   // Appends. Ticks must not go backwards; replay walks the events with a single cursor.
   void record(const RawEvent& event);
+  // Appends an outside write (T316; `OutsideWrite`, above), stamped by the caller with the tick
+  // the session took it at. False, and nothing appended, for an entry `outside_write_valid`
+  // refuses: its numbers came through a socket, so that is a refusal and never an assert. Ticks
+  // must not go backwards among the outside writes; the events' ticks are their own run, and the
+  // two are merged by tick when the log is saved or replayed. The values past `count` are stored
+  // as zero.
+  [[nodiscard]] bool record_outside(const OutsideWrite& write);
+  // Events and outside writes both.
   void clear() noexcept;
   std::span<const RawEvent> events() const noexcept { return {events_.data(), events_.size()}; }
+  std::span<const OutsideWrite> outside_writes() const noexcept {
+    return {outside_.data(), outside_.size()};
+  }
+  // The events' count and whether there are none; an outside write is not an event.
   u32 size() const noexcept { return events_.size(); }
   bool empty() const noexcept { return events_.empty(); }
-  // The range of ticks the log covers; from > to when it is empty.
+  // The range of ticks the log covers, events and outside writes; from > to when it has neither.
   SimTick first_tick() const noexcept;
   SimTick last_tick() const noexcept;
   // A journal's last `through` line: the tick its recorder had reached when it last wrote, past
@@ -136,6 +229,7 @@ class InputLog {
     SimTick through{0};  // the last whole through tick (zero with none), where a replay stops
     u64 events = 0;      // whole events after it, dropped
     u64 bytes = 0;       // the bytes after that line, dropped
+    u64 outside = 0;     // whole outside writes after it, dropped (T316)
   };
   const DroppedTail& dropped_tail() const noexcept { return dropped_; }
 
@@ -150,11 +244,16 @@ class InputLog {
   // False, with a message, when the state has no map or its map hashes differently.
   bool replay(InputState& state, SimTick from, SimTick to, const ReplayOptions& options = {},
               std::string* error = nullptr) const;
+  // The same, with the log's outside writes handed to `visitor` before the tick each is stamped
+  // with begins (`feed_ticks`' second form).
+  bool replay(InputState& state, SimTick from, SimTick to, const OutsideVisitor& visitor,
+              const ReplayOptions& options = {}, std::string* error = nullptr) const;
 
  private:
   void forget() noexcept;
 
   Vector<RawEvent> events_;
+  Vector<OutsideWrite> outside_;
   u64 map_hash_ = 0;
   JsonValue session_;
   SimTick through_{0};
@@ -176,6 +275,9 @@ class InputLog {
 //     [252,"key",26,0.0,0]
 //     {"through":480}
 //
+// A journal opened for a session that can take a write from outside is version 3, its header
+// carrying `"journal":true`, with `{"outside":[...]}` lines among the events (T316).
+//
 // **What an append costs.** No allocation: each line is formatted into a stack buffer and written
 // through the file the journal holds open, then flushed to the OS, so a process that dies after
 // `append` returns loses none of it (the OS's cache holds it; a machine that loses power may). The
@@ -189,10 +291,21 @@ class InputLogJournal {
   ENGINE_NON_COPYABLE(InputLogJournal);
 
   // Creates (or truncates) the file and writes the header: the map's hash and the recording
-  // application's session block, as `InputLog::save` writes them, at version 2.
-  io::Status open(std::string_view native_path, u64 map_hash, const JsonValue& session);
+  // application's session block, as `InputLog::save` writes them, at version 2. With
+  // `outside_writes` (T316: the session can take a write from outside, which its host knows when
+  // it starts) the header is version 3 and says `"journal":true`, so a build from before outside
+  // writes refuses the file by its version instead of misreading a line; without it the journal
+  // is the bytes it always was, and an append that carries an outside write is refused.
+  io::Status open(std::string_view native_path, u64 map_hash, const JsonValue& session,
+                  bool outside_writes = false);
   // Writes `events` (in tick order, ticks not before the last append's) and a through line.
   io::Status append(std::span<const RawEvent> events, SimTick through) noexcept;
+  // The same with the outside writes taken since the last append (in tick order): the two runs
+  // are written merged by tick, a tick's outside writes before its events, as `save` writes them.
+  // An entry `outside_write_valid` refuses, or any entry in a journal opened without
+  // `outside_writes`, refuses the append before a byte of it is written; the journal stays good.
+  io::Status append(std::span<const RawEvent> events, std::span<const OutsideWrite> outside,
+                    SimTick through) noexcept;
   void close() noexcept;
   // **Taken by a session's end** (T216's review, H1): closes the journal for good. `open` refuses
   // from then on, so a recorder that steps once more cannot reopen the path — an open truncates —
@@ -203,15 +316,18 @@ class InputLogJournal {
   bool is_open() const noexcept { return file_ != nullptr; }
   // What has been written: events and through lines, and the last tick a through line named.
   u64 events_written() const noexcept { return events_written_; }
+  u64 outside_written() const noexcept { return outside_written_; }
   u64 appends() const noexcept { return appends_; }
   SimTick through() const noexcept { return through_; }
 
  private:
   void* file_ = nullptr;  // a std::FILE*
   u64 events_written_ = 0;
+  u64 outside_written_ = 0;
   u64 appends_ = 0;
   SimTick through_{0};
   bool failed_ = false;
+  bool outside_writes_ = false;
   std::atomic<bool> taken_{false};
 };
 

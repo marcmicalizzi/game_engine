@@ -664,8 +664,10 @@ TEST_CASE("input log journal: a through line is a journal's alone, and never goe
                          "\n";
   const std::string v2 = R"({"columns":[],"map":1,"type":"engine.input.log","version":2})"
                          "\n";
-  const std::string v3 = R"({"columns":[],"map":1,"type":"engine.input.log","version":3})"
-                         "\n";
+  // The version after the newest this build reads (3 since T316, which made 3 a version it
+  // reads: outside_write_tests.cpp).
+  const std::string newer = "{\"columns\":[],\"map\":1,\"type\":\"engine.input.log\",\"version\":" +
+                            std::to_string(k_log_version + 1) + "}\n";
   std::string error;
   CHECK(load("v1.jsonl", v1 + "{\"through\":4}\n", error) == io::Status::IoError);
   CHECK(load("back.jsonl", v2 + "{\"through\":4}\n{\"through\":3}\n", error) ==
@@ -674,7 +676,8 @@ TEST_CASE("input log journal: a through line is a journal's alone, and never goe
   CHECK(load("before.jsonl", v2 + "[5,\"key\",26,1.0,0]\n{\"through\":4}\n", error) ==
         io::Status::IoError);
   CHECK(load("extra.jsonl", v2 + "{\"through\":4,\"x\":1}\n", error) == io::Status::IoError);
-  CHECK(load("v3.jsonl", v3, error) == io::Status::IoError);
+  CHECK(load("newer.jsonl", newer, error) == io::Status::IoError);
+  CHECK(error.find("is newer than") != std::string::npos);
   CHECK_MESSAGE(
       load("ok.jsonl", v2 + "[1,\"key\",26,1.0,0]\n{\"through\":4}\n", error) == io::Status::Ok,
       error);
