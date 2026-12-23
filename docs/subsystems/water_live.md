@@ -314,9 +314,9 @@ goes, and nothing else:
 The first end to wake fills the ring with the solved discharge's water in the air; when both have
 slept for one delay of state time everything live has landed, and the link puts what is left down as
 the baked answer's (`rested_m3`). A lip over several tiles is their sum, a sleeping tile giving its
-share of the solved discharge; a foot half awake lands that half and counts the rest. A lip's side
-has walls at each tile's halo cells, so no crossing is counted by two tiles; an area with no lip
-builds the grids it built. The accounts are `LiveFallAccount`'s: what the ring was given is live plus
+share of the solved discharge; a foot half awake lands that half and counts the rest. A tile's
+lip is its own cells' alone ([W378](../experiments/water-tiles.md#seams)), so no crossing is counted
+by two tiles. The accounts are `LiveFallAccount`'s: what the ring was given is live plus
 solved, what landed is awake plus asleep.
 
 **The sleeping end's rule is a policy** (`water_state::SleepingEnd`; the tunable
