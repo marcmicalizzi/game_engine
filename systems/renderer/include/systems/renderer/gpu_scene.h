@@ -2063,15 +2063,14 @@ class GpuScene {
   void number_first_pairs(u32& renumbered);
   // **The CPU's table catches up when it is read** (T154): the numberings it has not applied yet,
   // as runs (a pass over 349,000 records of 96 bytes is 3.7 to 5.8 ms of the frame's thread). Slots
-  // a change writes are taken out; a run of slots a table set copies is settled first, and the
-  // whole table before a set is written whole; `table_first_pair` reads through what is pending.
+  // a change writes are taken out; the slots a table set copies are settled first, in whole chunks
+  // (R210); `table_first_pair` reads through what is pending.
   Vector<PairShift> change_shifts_;
   Vector<PairShift> cpu_shift_;
   Vector<PairShift> shift_scratch_;
-  Vector<PairShift> expand_runs_;
-  void settle_first_pairs(u32 begin, u32 end);
-  // Every list of runs above, each set's and the carry's, given room for the tail's slots where its
-  // capacity is set (T215, `shift_run_bound`), so no frame grows one.
+  void settle_first_pairs(std::span<const InstanceRange> copied);
+  // Every list of runs above, each set's and the carry's, given its bound where the tail's capacity
+  // is set or its blocks declared (T215, R210: `shift_run_bound`), so no frame grows one.
   void reserve_shift_lists();
   // What a live tail slot was made from, to tell a block that came back unchanged.
   struct InstanceKey {
@@ -2640,6 +2639,7 @@ class GpuScene {
   TableRoom<InstanceKey> keys_room_;
   Vector<TileLayout::Request> requests_;  // a change's scratch
   Vector<SlotWrite> writes_;              // and the layout's answer
+  Vector<u32> write_order_;               // its writes by slot, for the lists' sweeps (R210)
   u32 declared_tiles_ = 0;                // the caller's most blocks a hand-over (F37), 0 none
   bool over_declared_said_ = false;       // its one warning
   HashMap<u64, BlockStamp> stamps_kept_;  // the ages' pruning's other half, reserved beside them

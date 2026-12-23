@@ -962,7 +962,7 @@ try {
     $lnText -eq 'the frame/ms=4.6 resolve/ms=2.1! resolve/issue=18! resolve/warps=20 trace/ms=0.72 trace/issue=10 trace/warps=49'
   } { $lnText }
   # A pair settles a busy over's inconclusive; a quiet over's red stays red whatever the pair reads
-  # (ADR-0085 decision 2; gate.md, "What the owner decides about the pair", point 1).
+  # (ADR-0085 decision 2; gate-occupancy.md, "What the owner decides about the pair", point 1).
   $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 1.95), (& $t 2.11)) -Floor $floor
   $fromBusy = Resolve-OccupancyPairState -Before 'inconclusive' -Verdict $j.verdict; $fromQuiet = Resolve-OccupancyPairState -Before 'red' -Verdict $j.verdict
   Test-That 'a line under its limit in either tip flight of the pair is under it: pass, the column green from a busy over, still red from a quiet one (T327)' {
