@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R261",
+  "reason": "An instance's tint has a section of its own in renderer.md, a sentence with its bits and its constant in gfx.md, and a row for its design page in the experiments index",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": -1,
+    "page:docs/subsystems/renderer.md": 2433,
+    "page:docs/subsystems/gfx.md": 420,
+    "page:docs/subsystems/geometry.md": -7,
+    "page:docs/experiments/README.md": 457
+  }
+}
