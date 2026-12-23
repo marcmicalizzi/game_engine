@@ -75,6 +75,27 @@ try {
   $s = Get-BuildTreeState -BuildDir (New-Tree 'loop' $true "include build.ninja`n")
   Test-That 'a build.ninja that includes itself ends, and is ninja-empty' { $s.State -eq 'ninja-empty' }
 
+  # The path macros an error names (T395), over each compiler's message.
+  $paths = "name|ENGINE_APP_PATH`nname|ENGINE_SOURCE_DIR`nreader|engine_a_tests|/tree/a.cpp|ENGINE_APP_PATH`n"
+  $tree = New-Tree 'paths' $true $real @{ 'test_paths.txt' = $paths }
+  $cl = "a.cpp(12): error C2065: 'ENGINE_SOURCE_DIR': undeclared identifier"
+  Test-That 'an error naming a path macro is found, from cl, GCC and Clang' {
+    (@(Find-MissingTestPath -Lines @('[1/2] x', $cl) -BuildDir $tree) -join ',') -eq 'ENGINE_SOURCE_DIR' -and
+    (@(Find-MissingTestPath -Lines @("a.cpp:12:3: error: 'ENGINE_APP_PATH' was not declared in this scope") -BuildDir $tree) -join ',') -eq 'ENGINE_APP_PATH' -and
+    (@(Find-MissingTestPath -Lines @("a.cpp:12:3: error: use of undeclared identifier 'ENGINE_APP_PATH'") -BuildDir $tree) -join ',') -eq 'ENGINE_APP_PATH'
+  }
+  Test-That 'the word a source that does not read one has for it is found as that macro' {
+    (@(Find-MissingTestPath -Lines @("a.cpp(12): error C2065: 'ENGINE_APP_PATH_not_given_configure_again': undeclared identifier") -BuildDir $tree) -join ',') -eq 'ENGINE_APP_PATH'
+  }
+  Test-That 'a compile command that holds one, another identifier and a longer name are not' {
+    @(Find-MissingTestPath -Lines @('cl -DENGINE_APP_PATH=ENGINE_APP_PATH_not_given_configure_again -Werror -c a.cpp', "a.cpp(3): error C2065: 'y': undeclared identifier",
+        "a.cpp(3): error C2065: 'ENGINE_APP_PATHS': undeclared identifier", '') -BuildDir $tree).Count -eq 0
+  }
+  Test-That 'a tree with no list, and a build with no output, name none' {
+    @(Find-MissingTestPath -Lines @($cl) -BuildDir (New-Tree 'no-paths' $true $real)).Count -eq 0 -and
+    @(Find-MissingTestPath -Lines @() -BuildDir $tree).Count -eq 0
+  }
+
   # dev.ps1 itself, copied with its library into a scratch root that is not a git checkout (so no
   # compiler or shader cache is decided), against a stand-in cmake first on PATH.
   $devRoot = Join-Path $root 'repo'
@@ -86,9 +107,16 @@ try {
   $stubLog = Join-Path $root 'cmake-calls.txt'
   # The stand-in: one line per call; a configure (`--preset <name>`) writes a real build.ninja (and a
   # cache where there was none) when
-  # STUB_CONFIGURE is 'mend' and leaves the tree alone when it is 'leave'; a build does nothing.
+  # STUB_CONFIGURE is 'mend' and leaves the tree alone when it is 'leave'; a build does nothing, or,
+  # with STUB_BUILD_ERROR, prints that line and fails until a configure has run (with
+  # STUB_BUILD_ALWAYS_FAILS as well, after one too).
   [IO.File]::WriteAllText((Join-Path $stub 'cmake.ps1'), @'
 Add-Content -LiteralPath $env:STUB_CMAKE_LOG -Value ($args -join ' ')
+if ($args[0] -eq '--build' -and $env:STUB_BUILD_ERROR -and ($env:STUB_BUILD_ALWAYS_FAILS -or
+    -not (Select-String -LiteralPath $env:STUB_CMAKE_LOG -Pattern '^--preset' -Quiet))) {
+  Write-Output $env:STUB_BUILD_ERROR
+  exit 1
+}
 if ($args[0] -eq '--preset' -and $env:STUB_CONFIGURE -eq 'mend') {
   $dir = Join-Path (Get-Location) "build/$($args[1])"
   [IO.File]::WriteAllText((Join-Path $dir 'build.ninja'), "build all: phony`n")
@@ -108,16 +136,19 @@ exit 0
   $buildDir = Join-Path $devRoot "build/$preset"
 
   # One run of the copied dev.ps1: the tree set up as asked, its output, exit code and the calls.
-  function Invoke-Dev([string]$command, [bool]$cache, $ninja, [string]$configure) {
+  # $buildError is the line a build fails with until the tree is configured, beside a test_paths.txt.
+  function Invoke-Dev([string]$command, [bool]$cache, $ninja, [string]$configure, [string]$buildError = '') {
     if (Test-Path -LiteralPath $buildDir) { Remove-Item -LiteralPath $buildDir -Recurse -Force }
     [void](New-Item -ItemType Directory -Force -Path $buildDir)
     if ($cache) { [IO.File]::WriteAllText((Join-Path $buildDir 'CMakeCache.txt'), "CMAKE_MAKE_PROGRAM:FILEPATH=ninja`n") }
     if ($null -ne $ninja) { [IO.File]::WriteAllText((Join-Path $buildDir 'build.ninja'), $ninja) }
+    if ($buildError) { [IO.File]::WriteAllText((Join-Path $buildDir 'test_paths.txt'), $paths) }
     if (Test-Path -LiteralPath $stubLog) { Remove-Item -LiteralPath $stubLog -Force }
     $saved = @{}
     $set = @{
       PATH = "$stub$([IO.Path]::PathSeparator)$env:PATH"; VSCMD_VER = 'stub'; ENGINE_CCACHE = '0'
       ENGINE_SHADER_CACHE = '0'; STUB_CMAKE_LOG = $stubLog; STUB_CONFIGURE = $configure
+      STUB_BUILD_ERROR = $buildError
     }
     foreach ($k in $set.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $set[$k]) }
     try {
@@ -154,6 +185,21 @@ exit 0
   $r = Invoke-Dev 'test' $true $emptyish 'leave'
   Test-That 'dev.ps1 test: the same tree is refused before any test runs' {
     $r.Code -ne 0 -and $r.Kinds -eq 'configure' -and $r.Out -match 'holds no build statement' -and $r.Out -match 'not configured after a configure'
+  }
+  $r = Invoke-Dev 'build' $true $real 'mend' $cl
+  Test-That 'dev.ps1 build: an error naming a path macro is configured for and built once more (T395)' {
+    $r.Code -eq 0 -and $r.Kinds -eq 'build,configure,build' -and $r.Out -match 'an error names ENGINE_SOURCE_DIR'
+  }
+  $r = Invoke-Dev 'build' $true $real 'mend' "a.cpp(3): error C2065: 'y': undeclared identifier"
+  Test-That 'dev.ps1 build: any other compile error fails at once, not configured again' {
+    $r.Code -ne 0 -and $r.Kinds -eq 'build' -and $r.Out -match 'build failed'
+  }
+  # A tree this build configured itself: the list of readers is new, so the error is the source's own.
+  # The stand-in writes no test_paths.txt, so the one Invoke-Dev put there is the configure's.
+  $env:STUB_BUILD_ALWAYS_FAILS = '1'
+  try { $r = Invoke-Dev 'build' $true $emptyish 'mend' $cl } finally { $env:STUB_BUILD_ALWAYS_FAILS = $null }
+  Test-That 'dev.ps1 build: a path macro named in a tree this build has just configured is not configured for again' {
+    $r.Code -ne 0 -and $r.Kinds -eq 'configure,build' -and $r.Out -match 'build failed'
   }
 }
 finally {

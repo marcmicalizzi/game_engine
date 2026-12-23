@@ -35,6 +35,9 @@
                 kept files are goes in a line and in found.json beside them, and a second refusal of
                 an object that has just linked elsewhere is linked once more alone before the build
                 fails (docs/ci/local-linux.md, "A corrupt object at the link").
+                A test source that does not compile because it started to read a path macro
+                (ENGINE_SOURCE_DIR and its kin) since the last configure is configured for and
+                built once more (docs/ci/test-paths.md, roadmap T395).
     test       Run CTest for the preset. -Filter is a regex on test names. Tests take the
                 machine-wide GPU lock themselves, per GPU device, so do not wrap this in
                 tools/gpu-lock.ps1 run: that still works, and holds the GPU for the whole
@@ -241,7 +244,8 @@ function Invoke-Build {
   $plan = Get-CcacheSetup   # first: it imports the module the next line calls
   $relaunch = $configured -and (Test-CcacheReconfigure -Plan $plan -CachedLauncher (Read-CachedLauncher $BuildDir))
   $relaunch = $relaunch -or ($configured -and (Test-ShaderCacheReconfigure -Plan (Get-ShaderCacheSetup) -CachedDir (Read-CachedShaderCacheDir $BuildDir)))
-  if ($Fresh -or -not $configured -or $relaunch) {
+  $configuredNow = $Fresh -or -not $configured -or $relaunch
+  if ($configuredNow) {
     Invoke-Configure
     $tree = Get-BuildTreeState -BuildDir $BuildDir
     if (-not $tree.Configured) {
@@ -265,6 +269,17 @@ function Invoke-Build {
   $started = [DateTime]::UtcNow
   $built = Invoke-CMakeBuild $buildArgs
   if ($built.Code -eq 0) { return }
+  # A path macro is given to the sources that read it, found at configure (cmake/EngineTestPaths.cmake,
+  # T395): an error that names one may be a source that reads it since. Configured and built once more,
+  # unless this build has just configured: its list of readers is then as new as the sources.
+  $unread = @(Find-MissingTestPath -Lines $built.Lines -BuildDir $BuildDir)
+  if ($unread.Count -gt 0 -and -not $configuredNow) {
+    Write-Host "build: an error names $($unread -join ', '), which a source is given at configure; configuring again and building once more" -ForegroundColor Yellow
+    Invoke-Configure
+    $started = [DateTime]::UtcNow
+    $built = Invoke-CMakeBuild $buildArgs
+    if ($built.Code -eq 0) { return }
+  }
   # An object refused at the link (LNK1236; docs/ci/local-linux.md, "A corrupt object at the link"):
   # the object and its library are removed, that target is rebuilt once with the cache told to
   # compile and store again, and the build runs once more. The object is likely not at fault, and

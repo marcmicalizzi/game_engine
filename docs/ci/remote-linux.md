@@ -545,7 +545,9 @@ What it misses on purpose: a source that *uses* a checkout's absolute path from 
 rewrites path arguments and not the insides of a definition. In the warm run 201 of the 1576
 compiles carried one; a source that does not expand the macro misses ccache's direct mode and hits
 its preprocessed one (the output is the same text), and one that does is compiled once per
-checkout: most, by that count, of the warm run's 97.
+checkout: most, by that count, of the warm run's 97. Since T395 only a source that reads such a
+macro is compiled with it ([the paths a test is compiled with](test-paths.md)), so the others should
+hit the direct mode here too; not measured again.
 
 Measured 2026-10-20, `-Preset linux-server -Test -Filter "tools|docs|lint"` (the filter selects one
 test there, since the PowerShell ones do not exist on that machine), each from a checkout the server
