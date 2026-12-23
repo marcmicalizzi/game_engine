@@ -678,7 +678,7 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
   }
 #ifdef RESOLVE_GI_STEP
   // R450: the bounce's open-sky ray asks with either light's bit (gi_update.slang, `k_gi_traced`)
-  // and is the sun's ray from here on. In the cache's modules alone: the resolve's have no such line.
+  // and is the sun's ray from here on. In the cache's modules alone: the resolve's have no test.
   if (bit == (k_shadow_sun | k_shadow_lights)) bit = k_shadow_sun;
 #endif
   // R283's diagnostic mask (above): a consumer's rays taken away, lit, at the driver's compile.
