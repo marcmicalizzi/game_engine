@@ -1,6 +1,6 @@
 # placement_check
 
-Layer: domain. Status (2026-12-22): the library and its tests are written, not compiled or run (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the protocol method and the reader that makes boxes of a scene's placements are the next piece of work.
+Layer: domain. Status (2026-12-23): the library is built and its cases pass with MSVC in a debug build, not yet with Clang or GCC nor in a release build (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the protocol method and the reader that makes boxes of a scene's placements are the next piece of work.
 
 ## Purpose
 
