@@ -21,6 +21,7 @@
 #include <cstring>
 #include <span>
 #include <string>
+#include <utility>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -74,17 +75,19 @@ Vector<Record> whole_stream(const SceneData& data) {
   return stream;
 }
 
-// The procedural grid laid out in pages as a container, with a record a vertex or with none.
-void write_grid(const std::string& path, u32 grid, bool records) {
+// The procedural grid as a container, with a record a vertex or with none; laid out in pages with
+// their table, or as it was built and with no table, as the sward's cook writes its far cards.
+void write_grid(const std::string& path, u32 grid, bool records, bool paged = true) {
   std::string error;
   SceneDesc desc;
   desc.meshes.push_back("");
   desc.heightfield_grid = grid;
   desc.cache = false;
-  desc.stream = true;
+  desc.stream = paged;
   desc.page_bytes = 16 * 1024;
   SceneData made;
   REQUIRE_MESSAGE(load_scene(desc, made, error), error);
+  REQUIRE(made.paged() == paged);
   geometry::ClusterFileData file;
   file.mesh = std::move(made.lod);
   file.pages = std::move(made.pages);
@@ -231,6 +234,58 @@ TEST_CASE("page sward: the pages of a streamed scene hold the records the whole 
     records += word_of(r) != k_neutral ? 1u : 0u;
   CHECK(records == paged.sources[1].sward_vertices.size());
   CHECK(records > 1000u);
+}
+
+TEST_CASE("page sward: a container with no page table keeps its records when the load pages it") {
+  // A sward's far cards (`distance.clusters`): the cook writes no page table, so a streamed load
+  // lays the mesh out itself and its vertices move. A record names the vertex it was written for,
+  // so each is held to that vertex of the file: its place in space, and that each is there once.
+  const test::TempDir tmp("renderer_page_sward_bare");
+  REQUIRE(tmp.ok());
+  const std::string path = tmp.file("distance.clusters");
+  write_grid(path, 65, true, false);
+  geometry::ClusterFileData file;
+  std::string error;
+  REQUIRE_MESSAGE(geometry::read_cluster_file(path, file, &error), error);
+  REQUIRE(file.pages.pages.empty());
+  const Vector<Vec3>& written = file.mesh.mesh.vertices;
+  REQUIRE(file.sward_vertices.size() == written.size());
+
+  const ScopedCardLaw on;
+  SceneDesc desc;
+  desc.meshes.push_back(path);
+  desc.cache = false;
+  desc.stream = true;
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  REQUIRE(data.paged());
+  const Vector<Vec3>& laid_out = data.lod.mesh.vertices;
+  REQUIRE(laid_out.size() == written.size());
+  REQUIRE(data.sources.size() == 1u);
+  REQUIRE(data.sources[0].sward_vertices.size() == written.size());
+
+  Vector<u8> seen(written.size(), u8{0});
+  u32 moved = 0;
+  u32 wrong = 0;
+  for (const geometry::ClusterPageDesc& page : data.pages.pages) {
+    Vector<Record> records;
+    copy_range(data.parts, data.sources, page.first_vertex, page.vertex_count, records);
+    for (u32 v = 0; v < page.vertex_count; ++v) {
+      const Record& r = records[v];
+      const u32 from = u32{r.ao} | (u32{r.thickness} << 8) | ((u32{r.hue} - 1u) << 16);
+      if (from >= written.size() || word_of(r) != word_of(record_of(from)) || seen[from] != 0) {
+        ++wrong;
+        continue;
+      }
+      seen[from] = 1;
+      moved += from != page.first_vertex + v ? 1u : 0u;
+      wrong += std::memcmp(&laid_out[page.first_vertex + v], &written[from], sizeof(Vec3)) == 0
+                   ? 0u
+                   : 1u;
+    }
+  }
+  CHECK(wrong == 0u);
+  CHECK(moved > 0u);  // or the layout moved nothing, and records left in place would pass too
 }
 
 TEST_CASE("page sward: a slot holds its page's records whatever it held before") {

@@ -1877,7 +1877,7 @@ in pages has its records in them (G313). Not told is a card
 - under `renderer.flora.caster_policy=false`, which gives no instance the field kind's flags;
 - of a copy the far offering makes of a mesh (`far_offered.cpp`), whose records it clears;
 - whose vertices lie past the records' stream, as the world tiles' arena does;
-- of a container without section 41, or, streamed, without a page table.
+- of a container cooked without section 41.
 
 **What off still carries.** The switch off sets no constant and the driver folds the law out, but the
 build has one more tunable and a larger SPIR-V in every module that includes the resolve: its

@@ -24,6 +24,14 @@ namespace engine::renderer {
 // takes a byte.
 bool has_sward_records(std::span<const SourceMesh> sources) noexcept;
 
+// Moves a mesh's records with its vertices when the load lays the mesh out in pages, as it does a
+// container's that has no page table: `before` are its clusters as they were, and
+// `source_of_cluster` the old index of each new one (`geometry::build_cluster_pages`, which moves
+// each cluster's vertices as one run, in the new order). A mesh with no records is left with none.
+void move_sward_records(std::span<const geometry::ClusterDesc> before,
+                        std::span<const u32> source_of_cluster,
+                        Vector<geometry::ClusterFileSwardVertex>& records);
+
 // The records of the merged scene's vertices `[first_vertex, first_vertex + count)`, one each, into
 // `out`: a mesh's own where it has one, and the neutral record everywhere else (a mesh without
 // records, a vertex past them). Every one of the `count` is written, so a slot that is filled again

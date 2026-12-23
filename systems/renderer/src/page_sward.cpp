@@ -12,6 +12,7 @@
 #include <systems/renderer/page_sward.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace engine::renderer {
 
@@ -19,6 +20,22 @@ bool has_sward_records(std::span<const SourceMesh> sources) noexcept {
   for (const SourceMesh& mesh : sources)
     if (!mesh.sward_vertices.empty()) return true;
   return false;
+}
+
+void move_sward_records(std::span<const geometry::ClusterDesc> before,
+                        std::span<const u32> source_of_cluster,
+                        Vector<geometry::ClusterFileSwardVertex>& records) {
+  if (records.empty()) return;
+  Vector<geometry::ClusterFileSwardVertex> moved;
+  moved.reserve(records.size());
+  for (const u32 source : source_of_cluster) {
+    const geometry::ClusterDesc& cluster = before[source];
+    for (u32 v = 0; v < cluster.vertex_count; ++v)
+      moved.push_back(records[cluster.vertex_offset + v]);
+  }
+  // The layout refuses a mesh whose clusters do not tile its vertices, so none is lost.
+  ENGINE_ASSERT(moved.size() == records.size(), "a vertex's record was lost in the page layout");
+  records = std::move(moved);
 }
 
 void copy_sward_records(std::span<const geometry::ClusterMeshPart> parts,

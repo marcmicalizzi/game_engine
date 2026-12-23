@@ -4711,7 +4711,7 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   if (page_slots_ == 0) page_slots_ = 1;
   if (page_slots_ > page_count_) page_slots_ = page_count_;
 
-  // With the sward's records in its tail (G313); before any page's layout, which has their block.
+  // Every tail of it, each from the last one's end (G313); before any page's layout is asked for.
   const u64 attribute_bytes = lay_out_page_sward(u64{page_slots_} * slot_vertices_ *
                                                  sizeof(geometry::VertexAttributes));
   u64 largest_payload = 0;

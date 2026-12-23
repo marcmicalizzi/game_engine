@@ -600,9 +600,9 @@ TEST_CASE("streaming: residency stays ancestor-closed and never drops a pinned p
 TEST_CASE("streaming: a scene streamed in pages draws its sward vertices' shade") {
   // G313 (docs/subsystems/renderer.md, "A page carries its vertices' shade"): a resident cluster's
   // vertices are its page slot's, so a streamed scene's records arrive with their pages, laid out
-  // by pool vertex. The same container unstreamed is the measure: no two neighbouring vertices have
-  // the same record, so a record read at any other vertex is another colour, and the two pictures
-  // are the same bytes only where every pixel read its own.
+  // by pool vertex. The same container unstreamed is the measure: neighbouring vertices have other
+  // hues and ages, so records read at another vertex show in the colour. The colours come round
+  // every 128 vertices; the case below holds the records themselves, byte for byte.
   const test::TempDir tmp("engine_renderer_pageshade");
   const std::string container = tmp.file("terrain.clusters");
   std::string error;
@@ -664,7 +664,7 @@ TEST_CASE("streaming: a scene streamed in pages draws its sward vertices' shade"
         changed += apart != 0u ? 1u : 0u;
         most = std::max(most, apart);
       }
-      MESSAGE((stream ? "streamed, " : "unstreamed, ")
+      MESSAGE(std::string(stream ? "streamed, " : "unstreamed, ")
               << on << ": " << changed << " bytes of " << shots[0].color.size()
               << " moved, the largest by " << most);
       if (look == 2) {
@@ -738,7 +738,7 @@ TEST_CASE("streaming: a page's sward records are its own, under a budget that ev
       REQUIRE_MESSAGE(h.renderer.render_offscreen(frame_at(h.data, distance, f), &error), error);
     }
     const StreamStats& stats = h.renderer.streamer().stats();
-    MESSAGE((from_file ? "from the container: " : "from the host: ")
+    MESSAGE(std::string(from_file ? "from the container: " : "from the host: ")
             << stats.uploads << " uploads, " << stats.evictions << " evictions, "
             << stats.pages_resident << " of " << stats.pages_total << " pages resident");
     REQUIRE(stats.uploads > h.scene.page_slots());  // a slot was filled a second time

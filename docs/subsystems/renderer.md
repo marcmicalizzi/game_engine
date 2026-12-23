@@ -5764,9 +5764,10 @@ So when reads take longer than frames, the eight load slots (`k_page_loads`) fil
 - **Where they come from**: the host's `SourceMesh::sward_vertices`, whichever source the page's other bytes came from. A page read from its container takes no fifth read, and the host keeps four bytes a vertex of the meshes that have records, which `attach_page_source` does not release.
 - **Off**, the default for both switches, the load keeps no record: no tail, no block, the upload budget's floor and every copy the ones they were. On, nothing is allocated when a page arrives: the tail, the ring and the file source's buffers are sized at `create`.
 
-**What it does not reach**: a container with no page table, whose vertices are laid out in pages at the load and whose records are dropped there.
+- **A container with no page table**, which is how the sward's cook writes its far cards (`distance.clusters`), is laid out in pages at the load, and its records are moved with their vertices there (`move_sward_records`). Its motion records are still dropped.
+- **The page budget does not count them**: `ClusterPageDesc::bytes` is the container's figure. The upload budget does, since the block is staged.
 
-**What holds it**: `page_sward_tests.cpp` with no device (a page's block against the stream a whole scene uploads, and a pool of three slots filled in two orders); `streaming_tests.cpp`, "a scene streamed in pages draws its sward vertices' shade" (the streamed picture is the unstreamed one's, to the byte) and "a page's sward records are its own" (the pool read back under a budget that evicts, from the host and from the container).
+**What holds it**: `page_sward_tests.cpp` with no device (a page's block against the stream a whole scene uploads, a container with no page table, and a pool of three slots filled in two orders); `streaming_tests.cpp`, "a scene streamed in pages draws its sward vertices' shade" (the streamed picture is the unstreamed one's, to the byte) and "a page's sward records are its own" (the pool read back under a budget that evicts, from the host and from the container).
 
 ### A page's 8-bit indices are its own
 
