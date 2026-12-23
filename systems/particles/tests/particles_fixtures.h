@@ -11,10 +11,10 @@
 
 namespace engine::particles_test {
 
-inline constexpr f64 k_steel_kg_m3 = 7874.0;   // the page: iron's
-inline constexpr f64 k_wood_kg_m3 = 513.0;     // the page: a firebrand's
+inline constexpr f64 k_steel_kg_m3 = 7874.0;     // the page: iron's
+inline constexpr f64 k_wood_kg_m3 = 513.0;       // the page: a firebrand's
 inline constexpr f64 k_steel_melts_k = 1673.15;  // the page: about 1,400 C
-inline constexpr f64 k_ember_k = 1180.0;       // the page: a glowing twig's surface
+inline constexpr f64 k_ember_k = 1180.0;         // the page: a glowing twig's surface
 inline constexpr f64 k_tick = 1.0 / 60.0;
 
 inline particles::Range one(f64 value) { return {value, value, value}; }
@@ -30,9 +30,9 @@ inline particles::EmitterDesc grinder(u64 n) {
   particles::EmitterDesc e;
   e.id = Id128::from_parts(0x5A, n);
   e.position = WorldPos{10.0, 1.0, -3.0};
-  e.rate_per_s = 600.0;                         // fixture
+  e.rate_per_s = 600.0;                             // fixture
   e.speed_m_s = particles::Range{5.0, 12.0, 25.0};  // fixture: no source gives a leaving speed
-  e.spread_rad = 0.2;                           // fixture
+  e.spread_rad = 0.2;                               // fixture
   e.diameter_m = particles::Range{10e-6, 30e-6, 70e-6};
   e.density_kg_m3 = k_steel_kg_m3;
   e.life_s = particles::Range{0.1, 0.3, 0.8};  // fixture

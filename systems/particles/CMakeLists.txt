@@ -34,6 +34,10 @@ engine_module_tests(NAME particles
     tests/device_particles_tests.cpp tests/size_table.cpp
   DEPS doc memory
   DEVICE_FILES device_particles_tests.cpp)
+# kernel_tests.cpp reads the embedded module for a fused or an undecorated operation.
+if(TARGET engine_particles_tests AND TARGET engine_shaders_particles)
+  target_link_libraries(engine_particles_tests PRIVATE engine_shaders_particles)
+endif()
 
 # The step over 2^12 to 2^18 particles, and a ledger's tick at its budget.
 engine_module_bench(NAME particles

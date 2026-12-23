@@ -8,9 +8,13 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <shaders/particle_step.spv.h>
 #include <string>
+#include <string_view>
+#include <vector>
 
 using namespace engine;
 using namespace engine::particles;
@@ -280,4 +284,43 @@ TEST_CASE("particles: the fixed reciprocal and root are the numbers they stand f
   CHECK(still(-1.0e-6f) == -1.0e-6f);
   CHECK(signed_unit(0u) == -1.0f);
   CHECK(signed_unit(0xffffffffu) < 1.0f);
+}
+
+TEST_CASE("particles: the shader's operations may not be fused, and none is a division or a root") {
+  // What the byte case on a card stands on, read from the embedded SPIR-V: every float operation
+  // carries NoContraction, and nothing in the module is one a device may round loosely.
+  const usize words = shaders::k_particle_step_spirv_size / 4;
+  const auto word = [](usize i) {
+    u32 w = 0;
+    std::memcpy(&w, shaders::k_particle_step_spirv + 4 * i, 4);
+    return w;
+  };
+  REQUIRE(words > 5);
+  REQUIRE(word(0) == 0x07230203u);
+  std::vector<u32> decorated;
+  std::vector<u32> results;
+  u32 loose = 0;
+  usize at = 5;
+  while (at < words) {
+    const u32 op = word(at) & 0xffffu;
+    const u32 count = word(at) >> 16;
+    if (count == 0 || at + count > words) break;
+    // OpDecorate <id> NoContraction
+    if (op == 71 && count >= 3 && word(at + 2) == 42) decorated.push_back(word(at + 1));
+    // OpFAdd, OpFSub, OpFMul, and OpVectorTimesScalar, OpDot, which are products and sums too.
+    if ((op == 129 || op == 131 || op == 133 || op == 142 || op == 148) && count >= 3)
+      results.push_back(word(at + 2));
+    // OpFDiv, OpFRem, OpFMod, and OpExtInst: the kernel calls no function of the extended set,
+    // whose Fma fuses on purpose and whose roots are the device's.
+    if (op == 136 || op == 140 || op == 141 || op == 12) ++loose;
+    at += count;
+  }
+  CHECK(at == words);
+  CHECK(loose == 0);
+  CHECK(results.size() > 0);
+  std::sort(decorated.begin(), decorated.end());
+  u32 undecorated = 0;
+  for (const u32 id : results)
+    undecorated += std::binary_search(decorated.begin(), decorated.end(), id) ? 0u : 1u;
+  CHECK(undecorated == 0);
 }

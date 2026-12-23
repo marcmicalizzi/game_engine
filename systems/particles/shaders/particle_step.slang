@@ -8,9 +8,10 @@
 //                   alone, so no order between them shows
 //   particle_place  the tick's births into their slots, a thread a birth; no two share a slot
 //
-// Compiled with `-fp-mode precise`, as water_step.slang is and for its reason: every operation
-// below is one IEEE 754 rounds one way, and only while none is fused is the result the CPU's to the
-// bit.
+// Compiled with `-fp-mode precise`, as water_step.slang is and for its reason: it forbids a driver
+// to fuse or reorder the operations below, each of which a device must round correctly. Which way
+// it rounds is still the device's, so that the result is the CPU's to the bit is what
+// tests/device_particles_tests.cpp asks of a card, and not something this file can promise.
 
 // Mirrored by particles::ParticleState.
 struct ParticleState {

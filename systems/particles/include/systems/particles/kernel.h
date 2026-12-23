@@ -59,7 +59,12 @@ constexpr bool alive(const ParticleState& state, const ParticleBirth& birth) noe
   return state.age_ticks < birth.life_ticks;
 }
 
-// ---- the arithmetic: exact on both sides, so built from operations IEEE 754 rounds one way ------
+// ---- the arithmetic ----------------------------------------------------------------------------
+//
+// Add, subtract and multiply are the operations a device must round correctly; a division and a
+// root are not, so both are built here from the three and an estimate made in integers. That fixes
+// what is computed and in which order. The rounding's direction stays the device's own, so equal
+// bits are a fact about a card, which its case holds.
 
 /// Zero for a speed under 2^-40 m/s, where a square would near the smallest normal float: a card
 /// may flush what lies past it and the CPU does not.

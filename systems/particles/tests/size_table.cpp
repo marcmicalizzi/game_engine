@@ -20,6 +20,9 @@ ENGINE_EXPECT_SIZE(64, 8, particles::DeviceParams);
 ENGINE_EXPECT_SIZE(32, 4, particles::StepConstants);
 // One a slot on the host, read when the pool is full.
 ENGINE_EXPECT_SIZE(32, 8, particles::ParticleLedger::Occupant);
+// What an entity that throws carries, read every tick: a start in f64 seconds, nineteen words
+// beside it, the byte that says what the temperature does, and eleven of padding round the f64.
+ENGINE_EXPECT_SIZE(96, 8, particles::Emitter);
 
 static_assert(offsetof(particles::ParticleState, velocity) == 16);
 static_assert(offsetof(particles::ParticleState, age_ticks) == 28);
