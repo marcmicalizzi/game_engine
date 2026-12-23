@@ -176,7 +176,9 @@ Picture draw(const gfx::Device& device, const Options& options) {
                         : static_cast<u32>(data.lod.mesh.vertices.size());
     geometry::ClusterFileSwardVertex record;
     static_assert(sizeof(record) == sizeof(options.shade_record));
-    std::memcpy(&record, &options.shade_record, sizeof(record));
+    // Through void*: the record has member initializers, and GCC refuses a memcpy into such a type
+    // from anything but bytes (-Wclass-memaccess).
+    std::memcpy(static_cast<void*>(&record), &options.shade_record, sizeof(record));
     data.sources[k_cube].sward_vertices.resize(end - first, record);
   }
   if (options.shade_by_place) {
