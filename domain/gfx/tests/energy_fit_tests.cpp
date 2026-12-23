@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -68,14 +69,16 @@ std::string described(const Reading& reading) {
   return "under the integral by at most " + number(reading.under_e1) + " (E1) and " +
          number(reading.under_b) + " (B); lamps on a white metal " + number(reading.lights) +
          " codes dark at " + place(reading.worst_lights) + "; the sky on a black dielectric " +
-         number(reading.sky) + " codes bright at " + place(reading.worst_sky) +
-         "; on the other side the lamps at most " + number(reading.lights_under) +
-         " codes bright at " + place(reading.worst_lights_under) + ", the sky " +
-         number(reading.sky_under) + " codes dark at " + place(reading.worst_sky_under);
+         number(reading.sky) + " codes bright at F0 " + number(reading.worst_sky_f0) + ", " +
+         place(reading.worst_sky) + "; on the other side the lamps at most " +
+         number(reading.lights_under) + " codes bright at " + place(reading.worst_lights_under) +
+         ", the sky " + number(reading.sky_under) + " codes dark at F0 " +
+         number(reading.worst_sky_under_f0) + ", " + place(reading.worst_sky_under);
 }
 
 // Where a form is off: the codes over (or, negative, under) at every fourth roughness, a row each,
-// and every fourth view of the grid it is judged on, for the lamps or for the sky.
+// and every fourth view of the grid it is judged on, for the lamps or for the sky, whose number is
+// the most over of the reflectances it is judged at.
 std::string map_of(const Coefficients& c, bool sky) {
   constexpr u32 k_side = k_check_intervals + 1;
   const std::vector<Cell>& cells = check_table();
@@ -91,8 +94,13 @@ std::string map_of(const Coefficients& c, bool sky) {
     for (u32 j = 0; j < k_side; j += 4) {
       const Cell& cell = cells[i * k_side + j];
       const Fitted<double> fit = evaluate(c, cell.roughness, cell.n_dot_v);
-      const double codes = sky ? codes_gained_from_sky(cell.truth, fit.e1, fit.b)
-                               : codes_lost_by_lights(cell.truth.e1, fit.e1);
+      double codes = codes_lost_by_lights(cell.truth.e1, fit.e1);
+      if (sky) {
+        codes = -std::numeric_limits<double>::infinity();
+        for (const double f0 : k_judged_f0) {
+          codes = std::fmax(codes, codes_gained_from_sky(f0, cell.truth, fit.e1, fit.b));
+        }
+      }
       std::snprintf(field, sizeof(field), " %7.2f", codes);
       text += field;
     }
@@ -100,20 +108,29 @@ std::string map_of(const Coefficients& c, bool sky) {
   return text;
 }
 
-// The sky's reading at reflectances up to the one the bound is read at, F90 1 throughout, on the
-// grid it is judged on and in `f32` as `read_fit` reads it. Printed, and held by nothing.
-std::string sweep_of(const Coefficients& c) {
+// The sky's reading at each reflectance it is judged at: the four that the bound holds.
+std::string judged_f0_of(const Reading& reading) {
   std::string text;
-  for (const double f0 : {0.0, 0.01, 0.02, 0.04}) {
+  for (std::size_t i = 0; i < k_judged_f0_count; ++i) {
+    text += "\n  F0 " + number(k_judged_f0[i]) + ": " + number(reading.sky_at[i]) +
+            " codes over at " + place(reading.worst_sky_at[i]) + ", under by at most " +
+            number(reading.under_sky_at[i]);
+  }
+  return text;
+}
+
+// And above them, F90 1 still, where E1's share grows. Printed, and held by nothing: at 1 it is E1
+// alone, which the lamps' reading holds, and the form kept reads its worst at the four.
+std::string higher_f0_of(const Coefficients& c) {
+  std::string text;
+  for (const double f0 : {0.08, 0.2, 0.5, 1.0}) {
     double most = 0.0;
     Cell where;
     for (const Cell& cell : check_table()) {
       const Fitted<f32> fit =
           evaluate<f32>(c, static_cast<f32>(cell.roughness), static_cast<f32>(cell.n_dot_v));
-      const double fitted =
-          f0 * static_cast<double>(fit.e1) + (1.0 - f0) * static_cast<double>(fit.b);
-      const double truth = f0 * cell.truth.e1 + (1.0 - f0) * cell.truth.b;
-      const double codes = display_codes(fitted) - display_codes(truth);
+      const double codes = codes_gained_from_sky(f0, cell.truth, static_cast<double>(fit.e1),
+                                                 static_cast<double>(fit.b));
       if (codes > most) {
         most = codes;
         where = cell;
@@ -247,10 +264,17 @@ TEST_CASE("brdf energy: the fit is exact where the lobe loses nothing, and has n
 TEST_CASE("brdf energy: the fit is never under the integral and within two display codes of it") {
   REQUIRE_MESSAGE(is_filled(k_fit), no_fit());
   const Reading reading = read_fit(k_fit, check_table());
-  MESSAGE(described(reading));
+  MESSAGE(described(reading) << "\nthe sky by the dielectric's F0, F90 1:"
+                             << judged_f0_of(reading));
   CHECK(reading.under_e1 <= k_integral_error);
   CHECK(reading.under_b <= k_integral_error);
   CHECK(reading.lights <= k_bound_codes);
+  // The sky at every reflectance it is judged at, from an index of refraction of 1 up.
+  for (std::size_t i = 0; i < k_judged_f0_count; ++i) {
+    CAPTURE(k_judged_f0[i]);
+    CHECK(reading.sky_at[i] <= k_bound_codes);
+    CHECK(reading.under_sky_at[i] <= k_integral_error);
+  }
   CHECK(reading.sky <= k_bound_codes);
 }
 
@@ -383,23 +407,31 @@ TEST_CASE("brdf energy: the fitter prints its coefficients" * doctest::skip()) {
     // What the cases above will ask of it, so what is printed says whether to paste it. If no form
     // meets the bound, these lines are the report of the best each reached.
     const Reading judged = read_fit(c, check_table());
+    // `sky` is the worst of the four reflectances. What each is under by needs no line here: it is
+    // F0 of what E1 is under by and 1 - F0 of what B is.
     const bool meets = one_sided && judged.under_e1 <= k_integral_error &&
                        judged.under_b <= k_integral_error && judged.lights <= k_bound_codes &&
                        judged.sky <= k_bound_codes && poles_of(c) == 0;
     const std::size_t numbers = taken(entry.form.p) + taken(entry.form.q) + taken(entry.form.n) +
                                 taken(entry.form.d) + (entry.form.u ? 2 : 1);
     // Strings, because doctest prints a bare `const char*` as an address.
-    const std::string verdict = std::string("the ") + entry.name + " form, " +
-                                std::to_string(numbers) + " numbers, " +
-                                (meets ? "MEETS the bound" : "MISSES the bound: do not paste it") +
-                                (one_sided ? "" : " (no round was one-sided and without a pole)");
+    const std::string verdict =
+        std::string("the ") + entry.name + " form, " + std::to_string(numbers) + " numbers, " +
+        (meets ? "MEETS the bound" : "MISSES the bound: do not paste it") +
+        (one_sided ? "" : " (no round was one-sided and without a pole)") +
+        "; its worst reading is " +
+        (judged.sky > judged.lights
+             ? number(judged.sky) + " codes over, the sky at F0 " + number(judged.worst_sky_f0) +
+                   ", " + place(judged.worst_sky)
+             : number(judged.lights) + " codes over, the lamps at " + place(judged.worst_lights));
     MESSAGE(verdict << "\ninline constexpr Coefficients k_fit = " << braced(c)
                     << "\non the grid it was fitted on: " << described(read_fit(c, cells))
                     << "\non the grid it is judged on: " << described(judged)
                     << "\nand between its points: " << described(read_fit(c, between))
                     << "\nthe lamps, codes over:" << map_of(c, false)
                     << "\nthe sky, codes over:" << map_of(c, true)
-                    << "\nthe sky by the dielectric's F0, F90 1, most over:" << sweep_of(c));
+                    << "\nthe sky by the dielectric's F0, F90 1, judged:" << judged_f0_of(judged)
+                    << "\nand above, held by nothing:" << higher_f0_of(c));
     CHECK(is_filled(c));
   }
 }
