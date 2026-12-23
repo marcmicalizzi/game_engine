@@ -430,7 +430,7 @@ struct SceneMeshInfo {
   Vector<MaterialProjection> projection;
   // **How its instances cast, declared** (schema `Mesh.caster_policy`; T151): each field the file
   // left out is empty and keeps the mesh's species' policy, or a rigid tree's where it has none.
-  // Read by `mesh_casters` (pair_account.h) alone; a distance form copies it with its source's info.
+  // Read by `mesh_casters` (pair_account.h) alone; a distance form copies it with its source.
   struct CasterPolicy {
     std::optional<bool> untraced;
     std::optional<u32> cascades;  // the nearest `n`; gfx::k_max_shadow_cascades or more: every one

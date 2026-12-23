@@ -9,11 +9,10 @@
 #include <domain/geometry/flora_species.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
-
-#include <foundation/tunables/tunables.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -202,17 +201,15 @@ TEST_CASE("renderer: a scene file's caster policy reaches an imported mesh's fla
   SceneData silent;
   REQUIRE_MESSAGE(load(tmp, {"", "", "", ""}, silent, error), error);
   SceneData empty;
-  REQUIRE_MESSAGE(load(tmp, {R"("caster_policy":{})", "", R"("caster_policy":null)", ""}, empty,
-                       error),
-                  error);
-  SceneData asked;
   REQUIRE_MESSAGE(
-      load(tmp,
-           {"", R"("caster_policy":{"untraced":true})",
-            R"("caster_policy":{"cascades":1,"rest_pose":true})",
-            R"("caster_policy":{"untraced":true,"cascades":0})"},
-           asked, error),
-      error);
+      load(tmp, {R"("caster_policy":{})", "", R"("caster_policy":null)", ""}, empty, error), error);
+  SceneData asked;
+  REQUIRE_MESSAGE(load(tmp,
+                       {"", R"("caster_policy":{"untraced":true})",
+                        R"("caster_policy":{"cascades":1,"rest_pose":true})",
+                        R"("caster_policy":{"untraced":true,"cascades":0})"},
+                       asked, error),
+                  error);
   REQUIRE(silent.parts.size() == 4);
   REQUIRE(empty.parts.size() == 4);
   REQUIRE(asked.parts.size() == 4);
