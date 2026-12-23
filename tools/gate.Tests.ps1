@@ -32,6 +32,9 @@
       card red when it fails, the server leg never holding the verdict, and a file left at the gate
       worktree's root (Sunday's `$null`) or a tracked file changed during the run failing the gate;
     - every build attempt in the verdict, a pass on a retry named, a build failing every attempt red;
+    - -EarlySuites (T400): each wave-one suite started when its own build is done and not before, a
+      later build's failure red with the suite already begun waited for; and without the switch every
+      build before any suite, the console and the verdict with nothing of it;
     - a gate worktree that is not clean (a tracked change, an untracked file, an unfinished merge) is
       refused, and the last verdict of the batch is set aside first;
     - after-gate: a fast-forward and never a merge commit, binaries copied (the copy cleared first)
@@ -161,6 +164,21 @@ switch ($me) {
       # 'build-fails': { preset: n } fails the first n attempts of that preset's build.
       $k = Next "build-$preset"
       $fails = if ($sc.ContainsKey('build-fails') -and $sc['build-fails'].ContainsKey($preset)) { [int]$sc['build-fails'][$preset] } else { 0 }
+      # 'build-waits': { preset: [presets] }, named by the scenarios of -EarlySuites alone (T400), holds
+      # that preset's build until the suites named have started: a gate that started no suite before its
+      # builds were done would hang here, as at the wave's barrier below and with the same one way out.
+      # In such a scenario a build also logs its end, and a failed attempt k leaves the mark
+      # `build-failed-<preset>@k`, which a suite's barrier can name.
+      if ($sc.ContainsKey('build-waits')) {
+        $for = if ($sc['build-waits'].ContainsKey($preset)) { @($sc['build-waits'][$preset]) } else { @() }
+        $owner = [int]"0$env:GATE_STANDIN_OWNER"
+        while (@($for | Where-Object { -not (Test-Path -LiteralPath (Join-Path $state "started-$_")) }).Count) {
+          if ($owner -and -not (Get-Process -Id $owner -ErrorAction SilentlyContinue)) { Log "barrier-abandoned build-$preset"; break }
+          Start-Sleep -Milliseconds 50
+        }
+        Log "build-end $preset $k"
+        if ($k -lt $fails) { Set-Content -LiteralPath (Join-Path $state "begun-build-failed-$preset@$k") '' }
+      }
       if ($k -lt $fails) { Log "build-failed $preset $k"; exit 1 }
       exit 0
     }
@@ -628,6 +646,20 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios
       'water_live.gpu' -match $w -and 'scene_collision.gpu' -match $w -and 'water_live' -notmatch $w -and
       'scene_collision' -notmatch $w -and 'water_live.gpux' -notmatch $w -and 'water_liveXgpu' -notmatch $w
   }
+  # ---- T400: a gate that stops part-way waits for what it had running, and ends nothing -------------
+  # Stand-in processes with the four members the wait reads: no process is started and no clock read.
+  $newRun = { param([string]$name, [bool]$over)
+    $p = [pscustomobject]@{ Id = 7; HasExited = $over; ExitCode = 3; Waits = 0 }
+    $p | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { $this.Waits++; $this.HasExited = $true }
+    [pscustomobject]@{ Name = $name; Process = $p } }
+  $left = @((& $newRun 'msvc-debug (suite)' $false), (& $newRun 'msvc-minimal (suite)' $true), (& $newRun 'the linux leg' $false))
+  $said = @(Wait-GateLeftovers -Runs $left 6>&1 | ForEach-Object { "$_" })
+  Test-That 'a gate that stops part-way waits for each run still going, says so, and passes by one already over (T400)' {
+    (@($left | ForEach-Object { $_.Process.Waits }) -join ',') -eq '1,0,1' -and $said.Count -eq 4 -and
+      $said[0] -match '^the gate stopped early with msvc-debug \(suite\) running \(7\): waited for, not ended ' -and
+      $said[1] -match '^msvc-debug \(suite\) ran out, exit 3 .*; no verdict is written$' -and $said[2] -match 'the linux leg running' -and
+      @(Wait-GateLeftovers -Runs @() 6>&1).Count -eq 0
+  } { $said }
   # ---- T286: the split line's halves, from a build tree's own lists --------------------------------
   $splb = Join-Path $fx 'split-build'
   Write-Text (Join-Path $fx 'ctest-split.ps1') @'
@@ -1195,6 +1227,149 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     $b.Code -eq 1 -and -not $m.ok -and @($m.attempts).Count -eq 3 -and ($b.Verdict.red -contains 'build msvc-minimal') -and
       $b.Out -match 'SUITES not run' -and ($b.Calls -match 'dev test').Count -eq 0
   }
+
+  # ---- T400: -EarlySuites, off by default --------------------------------------------------------
+  # Every scenario above and below that does not name the switch runs without it, as written before it
+  # existed: batchF, just above, is red with no suite run, which the new order would have begun.
+  Test-That 'without -EarlySuites every build comes before any suite, and neither the console nor the verdict holds anything of the switch''s (T400)' {
+    $names = { param($o) @($o.PSObject.Properties | ForEach-Object { $_.Name }) -join ',' }
+    (Get-CallTime $g.Calls 'dev test -Preset') -gt (Get-CallTime $g.Calls 'dev build -Preset msvc-no-ecs ') -and
+      $g.Out -notmatch 'EarlySuites|MEMORY-SETTLE|then enough|SUITE \S+ started' -and -not $g.Verdict.PSObject.Properties['memory_checks'] -and
+      @($g.Verdict.suites.PSObject.Properties | Where-Object { (& $names $_.Value) -ne 'ok,filter,tests,exits,logs,reruns,rerun_logs,failed,gave_up,incomplete' }).Count -eq 0 -and
+      @($g.Verdict.steps.builds.PSObject.Properties | Where-Object { (& $names $_.Value) -ne 'ok,configure,attempts,passed_on_retry' }).Count -eq 0
+  } { $g.Calls; $g.Verdict.steps.builds, $g.Verdict.suites | ConvertTo-Json -Depth 4 }
+  # The old order itself, over the same run: the console's markers in sequence and the verdict's fields
+  # by name and place. Both lists are read from the script as it stood before the switch.
+  $mark = '(?m)^(server leg started|linux leg started|waiting for the linux leg|(?:DOCS|LINT|BUDGETS|LISTENERS) exit|OCCUPANCY done|BUILD \S+ OK|SUITE \S+ OK|RERUN \S+ \S+ alone|WAVE \d (?:start|end)|WEAKER CARD (?:start|end)|---- integrity|GATE \S+ exit \d)'
+  $said = @([regex]::Matches($g.Out, $mark) | ForEach-Object { $_.Groups[1].Value })
+  Test-That 'without -EarlySuites the console''s markers and the verdict''s fields are the old order''s, in their old sequence (T400)' {
+    ($said -join ',') -eq (@('server leg started', 'DOCS exit', 'LINT exit', 'BUILD msvc-release OK', 'BUDGETS exit', 'OCCUPANCY done', 'linux leg started',
+        'BUILD msvc-debug OK', 'BUILD msvc-minimal OK', 'BUILD msvc-no-ecs OK',
+        'WAVE 1 start', 'RERUN msvc-debug engine_view.3 alone', 'SUITE msvc-debug OK', 'SUITE msvc-minimal OK', 'RERUN msvc-no-ecs engine_editor alone', 'SUITE msvc-no-ecs OK', 'WAVE 1 end',
+        'WAVE 2 start', 'SUITE msvc-release OK', 'WAVE 2 end', 'LISTENERS exit', 'WEAKER CARD start', 'SUITE msvc-debug OK', 'WEAKER CARD end',
+        'waiting for the linux leg', '---- integrity', 'GATE batchA exit 0') -join ',') -and
+      (@($g.Verdict.PSObject.Properties | ForEach-Object { $_.Name }) -join ',') -eq ('batch,tip,reach,skip,started,green,steps,suites,no_verdict,litter,tree_changed,retried_builds,' +
+        'memory_wait_timeouts,states,sources,inconclusive,budgets,occupancy,line,weaker_card,linux,integrity,server,red,ended') -and
+      (@($g.Verdict.steps.PSObject.Properties | ForEach-Object { $_.Name }) -join ',') -eq 'docs,lint,budgets,builds,listeners'
+  } { $said -join ','; @($g.Verdict.PSObject.Properties | ForEach-Object { $_.Name }) -join ',' }
+  # The order of starts with the switch. That a suite starts beside the later builds is held by the
+  # builds, each of which waits for the suite before it (a gate that built everything first would hang,
+  # as at the barrier); that none starts before its own build is read from the calls, which the gate
+  # sequences. A suite's settle time of half a second is waited twice, the suites at their barrier.
+  $nextWaits = @{ 'msvc-minimal' = @('msvc-debug'); 'msvc-no-ecs' = @('msvc-minimal') }
+  $notEarned = 'linux,listeners,budgets,weaker-card'
+  $ae = Invoke-Gate 'batchAE' @{
+    test = @{
+      'msvc-debug'   = @(@{ barrier = $wave; records = @('a:passed') })
+      'msvc-minimal' = @(@{ barrier = $wave; records = @('b:passed') })
+      'msvc-no-ecs'  = @(@{ barrier = $wave; records = @('c:passed') })
+      'msvc-release' = $suiteGreen['msvc-release']
+    }
+    'build-waits' = $nextWaits
+  } @('-EarlySuites', '-SuiteSettleSeconds', '0.5', '-Skip', $notEarned)
+  Test-That 'with -EarlySuites each wave-one suite starts when its own build is done, not before it and not after the builds to come, and release once they have all ended (T400)' {
+    $after = @('msvc-debug', 'msvc-minimal', 'msvc-no-ecs' | Where-Object { (Get-CallTime $ae.Calls "test-start $_ 0`$") -gt (Get-CallTime $ae.Calls "build-end $_ 0`$") })
+    $ae.Code -eq 0 -and $ae.Verdict.green -and @($ae.Verdict.suites.PSObject.Properties).Count -eq 4 -and
+      $after.Count -eq 3 -and ($ae.Calls -match 'barrier-abandoned').Count -eq 0 -and
+      (Get-CallTime $ae.Calls 'test-start msvc-debug 0$') -le (Get-CallTime $ae.Calls 'build-end msvc-minimal 0$') -and
+      (Get-CallTime $ae.Calls 'test-start msvc-minimal 0$') -le (Get-CallTime $ae.Calls 'build-end msvc-no-ecs 0$') -and
+      (Get-CallTime $ae.Calls 'test-start msvc-release 0$') -gt (Get-CallTime $ae.Calls 'test-end msvc-(debug|minimal|no-ecs) 0$' -Last) -and
+      (@([regex]::Matches($ae.Out, '(?m)^SUITE (msvc-\S+) started \(\d+\) \d\d:\d\d:\d\d: its own build is done') | ForEach-Object { $_.Groups[1].Value }) -join ',') -eq 'msvc-debug,msvc-minimal,msvc-no-ecs'
+  } { $ae.Out; $ae.Calls }
+  Test-That 'its verdict gains when each build ended and each suite started, and wave one''s line is stamped with its first suite''s start (T400)' {
+    $d = $ae.Verdict.suites.'msvc-debug'
+    $d.started -ge $ae.Verdict.steps.builds.'msvc-debug'.ended -and $d.started -le $ae.Verdict.steps.builds.'msvc-minimal'.ended -and
+      $ae.Out -match "(?m)^WAVE 1 start $([regex]::Escape(([datetime]$d.started).ToString('HH:mm:ss'))): msvc-debug, msvc-minimal, msvc-no-ecs"
+  } { $ae.Verdict.steps.builds, $ae.Verdict.suites | ConvertTo-Json -Depth 4 }
+  if ($IsWindows) {
+    Test-That 'with -EarlySuites the memory check runs before each build attempt, a suite running or not, and the verdict holds each (T400)' {
+      $checks = @($ae.Verdict.memory_checks | Where-Object { $_.before -like 'build *' })
+      $order = @('msvc-release', 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs')
+      (@($checks | ForEach-Object { $_.before }) -join ',') -eq (@($order | ForEach-Object { "build $_ attempt 1" }) -join ',') -and
+        @(0..3 | Where-Object { [datetime]::ParseExact($checks[$_].at, 'HH:mm:ss.fff', $null) -gt (Get-CallTime $ae.Calls "dev build -Preset $($order[$_]) ") }).Count -eq 0
+    } { $ae.Verdict.memory_checks | ConvertTo-Json -Depth 3 }
+    # The order suite started, settle, check, build. All three suites wait at their barrier until the
+    # last build is done, so one is running at both later checks; the check before each build is the
+    # case above. The script's own figure is read from its text, since no case waits it out.
+    Test-That 'a build''s memory check right after a suite''s start is taken once that suite has run its settle time, and says how long it had run (T400)' {
+      $ran = @{}; foreach ($c in $ae.Verdict.memory_checks) { $ran[$c.before] = $c.suite_running_s }
+      $ran.ContainsKey('build msvc-debug attempt 1') -and $null -eq $ran['build msvc-release attempt 1'] -and $null -eq $ran['build msvc-debug attempt 1'] -and
+        $ran['build msvc-minimal attempt 1'] -ge 0.5 -and $ran['build msvc-no-ecs attempt 1'] -ge 0.5 -and
+        $ae.Out -match '(?s)SUITE msvc-debug started .*BUILD msvc-minimal OK .*SUITE msvc-minimal started .*BUILD msvc-no-ecs OK ' -and
+        [IO.File]::ReadAllText($gateScript) -match '\[double\]\$SuiteSettleSeconds = 120,'
+    } { $ae.Verdict.memory_checks | ConvertTo-Json -Depth 3 }
+  }
+  # A follow-up that completes a verdict this order wrote (the one above skipped every earned step),
+  # itself given the switch: it runs no suite, so nothing of the switch's is done or written, and the
+  # earlier verdict's own fields are folded with their records.
+  $ce = Invoke-Gate 'batchCE' @{ budgets = 0 } @('-EarlySuites', '-Skip', 'linux,listeners,weaker-card', '-Completes', (Join-Path $ae.Logs 'batchAE-gate.verdict.json'))
+  Test-That 'a verdict -EarlySuites wrote is completed as any other, and with -Completes the switch changes nothing and says so (T220, T400)' {
+    $ce.Code -eq 0 -and $ce.Verdict.green -and $ce.Out -match '-EarlySuites changes nothing here: -Completes runs no suite' -and
+      ($ce.Calls -match 'dev (docs|lint|test)|dev build -Preset (?!msvc-release)').Count -eq 0 -and ($ce.Calls -match 'frame-budget').Count -eq 1 -and
+      $ce.Verdict.states.suites -eq 'green' -and $ce.Verdict.states.budgets -eq 'green' -and
+      $ce.Verdict.suites.'msvc-debug'.started -eq $ae.Verdict.suites.'msvc-debug'.started -and
+      -not $ce.Verdict.PSObject.Properties['memory_checks'] -and -not $ce.Verdict.steps.follow_up_build.PSObject.Properties['ended']
+  } { $ce.Out; $ce.Calls }
+  # The split line with the switch: each preset's halves are listed from its own build tree as it is
+  # done, so a first half too starts beside the build after it, and the device half waits for wave two.
+  $splitEarly = $split.Clone(); $splitEarly['build-waits'] = $nextWaits
+  $se = Invoke-Gate 'lineSplitE' $splitEarly @('-Line', 'split', '-EarlySuites', '-SuiteSettleSeconds', '0', '-Skip', $notEarned)
+  Test-That 'on the split line -EarlySuites starts a first half at its own build''s end and its device half beside release in wave two, one record over both that began with the first (T400)' {
+    $m = $se.Verdict.suites.'msvc-minimal'
+    $se.Code -eq 0 -and $se.Verdict.green -and $se.Verdict.line -eq 'split' -and
+      $se.Verdict.split.'msvc-minimal'.first -eq 3 -and $se.Verdict.split.'msvc-minimal'.second -eq 2 -and $se.Verdict.split.'msvc-no-ecs'.fallback -match 'could not be listed' -and
+      (Get-CallTime $se.Calls 'test-start msvc-minimal 0$') -le (Get-CallTime $se.Calls 'build-end msvc-no-ecs 0$') -and
+      (Get-CallTime $se.Calls 'test-start msvc-minimal 1$') -gt (Get-CallTime $se.Calls 'test-end msvc-(debug|no-ecs|minimal) 0$' -Last) -and
+      $se.Out -match '(?m)^WAVE 2 start \d\d:\d\d:\d\d: msvc-release, msvc-minimal \(device\)' -and
+      $m.ok -and $m.tests -eq 5 -and @($m.exits).Count -eq 3 -and $m.started -le $se.Verdict.steps.builds.'msvc-no-ecs'.ended
+  } { $se.Out }
+  # A build that fails before any suite has begun: no suite runs under the new order either.
+  $fe = Invoke-Gate 'batchFE' @{ 'build-fails' = @{ 'msvc-debug' = 1; 'msvc-release' = 3 }; test = @{} } @('-EarlySuites', '-SuiteSettleSeconds', '0', '-Skip', 'linux')
+  Test-That 'with -EarlySuites a build that fails all three attempts before any suite has begun is red, and no suite runs, whatever builds after it (T400)' {
+    $m = $fe.Verdict.steps.builds.'msvc-release'
+    $fe.Code -eq 1 -and -not $m.ok -and @($m.attempts).Count -eq 3 -and ($fe.Verdict.red -contains 'build msvc-release') -and
+      $fe.Verdict.steps.builds.'msvc-debug'.passed_on_retry -and $fe.Verdict.steps.builds.'msvc-no-ecs'.ok -and
+      $fe.Out -match 'SUITES not run: a check or a build failed' -and ($fe.Calls -match 'dev test').Count -eq 0
+  } { $fe.Out }
+  # msvc-minimal's build fails while msvc-debug's suite runs: the suite's stand-in ends only once the
+  # third attempt has failed, so it was running then and the gate had to wait for it.
+  $late = @{
+    test = @{ 'msvc-debug' = @(@{ barrier = @('build-failed-msvc-minimal@2'); records = @('a:passed') }) }
+    'build-fails' = @{ 'msvc-minimal' = 3 }; 'build-waits' = @{ 'msvc-minimal' = @('msvc-debug') }
+  }
+  $fl = Invoke-Gate 'batchFL' $late @('-EarlySuites', '-SuiteSettleSeconds', '0', '-Skip', 'linux')
+  Test-That 'a later build that fails is red by its name, the suite already begun is waited for and keeps its verdict, and no other suite starts (T400)' {
+    $fl.Code -eq 1 -and -not $fl.Verdict.green -and (@($fl.Verdict.red) -join ',') -eq 'build msvc-minimal' -and
+      @($fl.Verdict.steps.builds.'msvc-minimal'.attempts).Count -eq 3 -and
+      (Get-CallTime $fl.Calls 'test-end msvc-debug 0$') -ge (Get-CallTime $fl.Calls 'build-end msvc-minimal 2$') -and
+      $fl.Verdict.suites.'msvc-debug'.ok -and @($fl.Verdict.suites.PSObject.Properties).Count -eq 1 -and ($fl.Calls -match 'dev test').Count -eq 1 -and
+      $fl.Out -match 'SUITES not run but msvc-debug, begun before a build failed: waited for, and nothing more is started' -and $fl.Out -match 'SUITE msvc-debug OK'
+  } { $fl.Out }
+  Test-That 'after it the builds left are still made, the states read as a failed build always did, and nothing earned runs (T400)' {
+    $fl.Verdict.steps.builds.'msvc-no-ecs'.ok -and $fl.Verdict.states.builds -eq 'red' -and $fl.Verdict.states.suites -eq 'not run' -and
+      $fl.Verdict.states.listeners -eq 'not run' -and ($fl.Calls -match 'check-no-listeners').Count -eq 0
+  } { $fl.Verdict.states | ConvertTo-Json }
+  # The same on the split line: the third build fails once two suites have begun. msvc-minimal's first half
+  # is kept and its device half never starts, so its record is not a green suite's.
+  $lateSplit = @{
+    test = @{ 'msvc-debug' = $suiteGreen['msvc-debug']; 'msvc-minimal' = @(@{ records = @('b:passed', 'tools.lint:passed', 'renderer.1:passed') }) }
+    ctest = $split.ctest; 'build-fails' = @{ 'msvc-no-ecs' = 3 }
+  }
+  $fs = Invoke-Gate 'lineSplitFL' $lateSplit @('-Line', 'split', '-EarlySuites', '-SuiteSettleSeconds', '0', '-Skip', 'linux,budgets')
+  Test-That 'on the split line a last build that fails leaves a first half with no device half: that suite is not ok and the gate says so, and the failed preset''s suite never starts (T400)' {
+    $m = $fs.Verdict.suites.'msvc-minimal'
+    $fs.Code -eq 1 -and (@($fs.Verdict.red) -join ',') -eq 'build msvc-no-ecs' -and $fs.Verdict.states.suites -eq 'not run' -and
+      -not $m.ok -and $m.device_half -eq 'not run' -and $m.tests -eq 3 -and $fs.Verdict.suites.'msvc-debug'.ok -and
+      @($fs.Verdict.suites.PSObject.Properties).Count -eq 2 -and ($fs.Calls -match 'dev test').Count -eq 2 -and
+      $fs.Out -match 'SUITES msvc-minimal ran its first half only'
+  } { $fs.Out }
+  $re = Invoke-Gate 'batchRE' @{ test = $suiteGreen; 'build-waits' = @{} } @('-EarlySuites', '-Reach', 'a', '-Skip', $notEarned)
+  Test-That 'under -Reach the switch changes nothing and says so: every build and the reach''s count come before any suite, and the verdict gains no field (T271, T400)' {
+    $re.Code -eq 0 -and $re.Out -match '-EarlySuites changes nothing here: under -Reach' -and $re.Out -notmatch 'its own build is done' -and
+      (Get-CallTime $re.Calls 'dev test -Preset') -gt (Get-CallTime $re.Calls 'build-end msvc-no-ecs 0$') -and
+      (Get-CallTime $re.Calls 'dev test -Preset') -gt (Get-CallTime $re.Calls 'ctest --test-dir .*msvc-no-ecs' -Last) -and
+      -not $re.Verdict.PSObject.Properties['memory_checks'] -and -not $re.Verdict.suites.'msvc-debug'.PSObject.Properties['started']
+  } { $re.Out; $re.Calls }
 
   # ---- what only green suites earn, red when it fails ---------------------------------------------
   $after = @{

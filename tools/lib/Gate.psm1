@@ -1095,9 +1095,30 @@ function Start-GateProcess {
   $proc.ExitCode
 }
 
+function Wait-GateLeftovers {
+  <#
+  .SYNOPSIS
+    What a gate under -EarlySuites that ends part-way (an error of the script, Ctrl+C) had running,
+    waited for one by one and ended by nobody (T400): with a suite beside the builds, a gate can stop
+    with one going, and the gate ends no process. A run that is already over is passed by in silence.
+    A gate without the switch never calls it.
+    Each line goes to the host: a stopped pipeline takes no more output, and its `finally` is where
+    this is called.
+  .PARAMETER Runs
+    Objects of { Name; Process }.
+  #>
+  param([object[]]$Runs = @())
+  foreach ($r in @($Runs | Where-Object { $null -ne $_ })) {
+    if ($r.Process.HasExited) { continue }
+    Write-Host "the gate stopped early with $($r.Name) running ($($r.Process.Id)): waited for, not ended $((Get-Date).ToString('HH:mm:ss'))"
+    $r.Process.WaitForExit()
+    Write-Host "$($r.Name) ran out, exit $($r.Process.ExitCode) $((Get-Date).ToString('HH:mm:ss')); no verdict is written"
+  }
+}
+
 Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, Split-ReachAlternatives, Get-CTestCommand,
   Get-CTestList, Get-ReachSelection, Get-ReachAdded, ConvertTo-NameFilter, Get-SplitPlan, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
-  Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
+  Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Wait-GateLeftovers, Get-GateSteps, Get-BudgetStepState,
   Read-BudgetBusyRuns, Read-BudgetPairedRuns, Read-BudgetPairLines, Get-BudgetRedWhy, Get-BinaryDigest, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
   Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines, Merge-OccupancyPairChains, Get-OccupancyRedWhy
