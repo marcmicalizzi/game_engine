@@ -30,6 +30,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/NoDriver.psm1') -Force
 if (-not $CMakeExe) { $CMakeExe = "$((Get-Command cmake -ErrorAction SilentlyContinue | Select-Object -First 1).Source)" }
 if (-not $CTestExe) { $CTestExe = "$((Get-Command ctest -ErrorAction SilentlyContinue | Select-Object -First 1).Source)" }
@@ -40,7 +41,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 $names = @('VK_DRIVER_FILES', 'VK_ICD_FILENAMES', 'VK_ADD_DRIVER_FILES', 'ENGINE_GPU_LOCK_ON_DEVICE', 'ENGINE_TEST_NO_DRIVER')
@@ -52,9 +57,9 @@ $pwsh = (Get-Process -Id $PID).Path
 function Get-ChildView {
   $script = '$o = [ordered]@{}; foreach ($n in @(' + (($names | ForEach-Object { "'$_'" }) -join ',') +
             ')) { $v = [Environment]::GetEnvironmentVariable($n); $o[$n] = if ($null -eq $v) { ''<absent>'' } else { $v } }; $o | ConvertTo-Json -Compress'
-  $json = & $pwsh -NoProfile -NonInteractive -Command $script
-  if ($LASTEXITCODE -ne 0) { throw "the child exited $LASTEXITCODE" }
-  return ($json | ConvertFrom-Json -AsHashtable)
+  $r = Invoke-TestChild -Command $script -HostPath $pwsh -HostArguments '-NonInteractive'
+  if ($r.Code -ne 0) { throw "the child exited $($r.Code)" }
+  return ($r.Lines | ConvertFrom-Json -AsHashtable)
 }
 
 # One test of a tree: its name, its labels, the GPU chains' locks it holds, and its other locks as one
@@ -187,8 +192,9 @@ try {
   Test-That 'the -SkipInvariantGpu pass uses the same function, drops the chains only under -NoDriver, and spells none of the five itself' {
     $dev -match 'Enter-NoDriver -BuildDir \$BuildDir -DropChains \(\[bool\]\$NoDriver\)\r?\n' -and -not ($dev -match 'VK_DRIVER_FILES|ENGINE_GPU_LOCK_ON_DEVICE|ENGINE_TEST_NO_DRIVER')
   }
-  $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'dev.ps1') lint -NoDriver 2>&1 | Out-String
-  $code = $LASTEXITCODE
+  $r = Invoke-TestChild -Script (Join-Path $PSScriptRoot 'dev.ps1') -Arguments @('lint', '-NoDriver') -HostPath $pwsh -HostArguments '-NonInteractive'
+  $out = $r.Out
+  $code = $r.Code
   Test-That 'dev.ps1 refuses -NoDriver on anything but a test run, before it does anything' {
     $code -ne 0 -and $out -match "-NoDriver is a test run's switch"
   }
