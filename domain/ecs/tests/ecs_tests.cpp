@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+#include <atomic>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -439,6 +440,115 @@ TEST_CASE("ecs: a tick computes the same thing at every worker count") {
     }
     CHECK(identical);
   }
+}
+
+namespace {
+
+// A world that grows as it ticks: a system makes a parent and eight children every step, and each
+// parent is an archetype of its own for its children, so every step allocates tables, columns and
+// deferred commands. Every fourth step an old parent goes, its children with it, so it frees too.
+struct GrowingWorld {
+  static constexpr u32 k_steps = 200;
+  static constexpr u32 k_children = 8;
+
+  SimWorld sim;
+  Vector<flecs::entity_t> parents;
+  u32 made = 0;
+  u32 removed = 0;
+
+  GrowingWorld() {
+    sim.world().system("grow").kind(sim.phase(TickPhase::Systems)).run([this](flecs::iter& it) {
+      flecs::world world = it.world();
+      const flecs::entity parent = world.entity();
+      parents.push_back(parent.id());
+      for (u32 i = 0; i < k_children; ++i) {
+        world.entity().child_of(parent).set<Position>(
+            Position{static_cast<f32>(made), static_cast<f32>(i)});
+      }
+      if (++made % 4 == 0) world.entity(parents[removed++]).destruct();
+    });
+    sim.world().system<Position>("drift").kind(sim.phase(TickPhase::Lod)).each([](Position& p) {
+      p.x += 0.25f;
+    });
+  }
+
+  // No assertion in here: one of the runs is on a thread that is not the test's.
+  void run() {
+    for (u32 i = 0; i < k_steps; ++i)
+      sim.step();
+  }
+
+  Vector<Position> positions() {
+    Vector<Position> out;
+    for (u32 i = removed; i < parents.size(); ++i) {
+      sim.world().entity(parents[i]).children([&out](flecs::entity child) {
+        out.push_back(child.get<Position>());
+      });
+    }
+    return out;
+  }
+};
+
+}  // namespace
+
+TEST_CASE("ecs: two worlds that grow on two threads share nothing") {
+  // Roadmap T435. flecs counts allocations in process-wide plain integers, which two worlds
+  // allocating at once both write: a data race, seen by linux-clang-tsan, unless flecs is built
+  // with its counters off (cmake/EngineEcs.cmake).
+  const auto counted = [] {
+    return ecs_os_api_malloc_count + ecs_os_api_calloc_count + ecs_os_api_realloc_count +
+           ecs_os_api_free_count;
+  };
+  const i64 counted_before = counted();
+
+  // Made, stepped once and destroyed on this thread: flecs counts its live worlds, and gives a
+  // C++ type its index, in process-wide state of its own.
+  GrowingWorld a;
+  GrowingWorld b;
+  GrowingWorld alone;
+  for (GrowingWorld* world : {&a, &b, &alone})
+    world->sim.step();
+
+  std::atomic<u32> ready{0};
+  const auto start_together = [&ready] {
+    ready.fetch_add(1);
+    while (ready.load() < 2)
+      std::this_thread::yield();
+  };
+  // Nothing between the start and the join can assert.
+  std::thread other([&] {
+    start_together();
+    b.run();
+  });
+  start_together();
+  a.run();
+  other.join();
+  alone.run();
+
+  const Vector<Position> expected = alone.positions();
+  const u32 kept = alone.made - alone.removed;
+  CHECK(alone.made == GrowingWorld::k_steps + 1);
+  CHECK(alone.removed == alone.made / 4);
+  REQUIRE(expected.size() == kept * GrowingWorld::k_children);
+  // It grew: a table for each parent that is left.
+  CHECK(alone.sim.world().get_info()->table_count > static_cast<i64>(kept));
+  for (GrowingWorld* world : {&a, &b}) {
+    CHECK(world->sim.world().get_info()->table_count == alone.sim.world().get_info()->table_count);
+    const Vector<Position> got = world->positions();
+    REQUIRE(got.size() == expected.size());
+    bool identical = true;
+    for (u32 i = 0; i < got.size(); ++i)
+      identical = identical && got[i].x == expected[i].x && got[i].y == expected[i].y;
+    CHECK(identical);
+  }
+
+  // The same thing without a sanitizer: the engine's flecs counts no allocation. The explorer
+  // build is the one that keeps the counters, its statistics pages being what shows them.
+#ifdef FLECS_NO_REST
+  CHECK(counted() == counted_before);
+#else
+  CHECK(counted() > counted_before);
+#endif
 }
 
 TEST_CASE("ecs: relationships and queries are flecs' own, unwrapped") {
