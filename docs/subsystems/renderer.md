@@ -966,7 +966,7 @@ Roadmap R435 (2026-12-22, off by default, not measured). Under traced primaries 
 
 **What moves.** The visible pairs, casters and cull items count what is *listed*, so they do not compare across the switch, and a census is taken with it off. The [runs](#the-visible-lists-runs-are-sized-by-the-frame) shrink with them and lose the slack those entries gave: many instances returning at once can fill one, which `runs.drops_total` counts. `RtCapacity` never counted a kept instance.
 
-**What holds it** (none run yet): `fade word: a kept form left out of the traced lists draws as it does in them`, over a table filled beforehand; `engine-view: a kept structure's instance out of the traced lists moves no pixel`; and with no device two `renderer: the kept-structure ...` cases and `distance forms: at a kept form's fixed cut the fade word keeps every pixel`.
+**What holds it** (on a card, neither run yet): `fade word: a kept form left out of the traced lists draws as it does in them`, over a table filled beforehand; `engine-view: a kept structure's instance out of the traced lists moves no pixel`; and with no device two `renderer: the kept-structure ...` cases and `distance forms: at a kept form's fixed cut the fade word keeps every pixel`.
 
 ### The resident cluster structure cache
 
