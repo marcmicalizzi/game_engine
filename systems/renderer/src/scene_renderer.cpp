@@ -2045,8 +2045,8 @@ bool SceneRenderer::create_motion(std::string* error) {
       return false;
     }
   }
-  // **Glare** (glare_pass.h; renderer.md, "Glare"; R473): the last frame pass whatever is registered
-  // after it, by its stage, and nothing at all where `renderer.display.glare` is off.
+  // **Glare** (glare_pass.h; renderer.md, "Glare"; R473): the last frame pass whatever is
+  // registered after it, by its stage, and nothing at all where `renderer.display.glare` is off.
   if (resolved_.glare != Glare::Off) {
     glare_ = new GlarePass;
     if (!glare_->create(*device_, *scene_, shaders_, views_, desc_.frames_in_flight,
