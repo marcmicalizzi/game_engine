@@ -311,7 +311,7 @@ TEST_CASE("content build clips: build-all and content.build give one manifest th
   REQUIRE(text(tool_clip, "step") == "audio");
   // Present, so that no comparison below is between two keys that are both missing.
   for (const char* key : {"source_hash", "build_key", "bytes", "frames", "hash"}) {
-    CAPTURE(key);
+    CAPTURE(std::string(key));
     REQUIRE(tool_clip.find(key) != nullptr);
   }
 
@@ -486,7 +486,7 @@ TEST_CASE("content build clips: a clip's output in a read-only root refuses the 
   const TwoRoots roots("cli_content_clips_output");
   // Beside its source, in the root the host may only read; then under no root at all.
   for (const char* output : {"copy.clip", "../beyond.clip"}) {
-    CAPTURE(output);
+    CAPTURE(std::string(output));
     const JsonValue refused =
         roots.build(std::string(R"({"source":"tone.wav","output":")") + output + "\"}");
     CHECK_MESSAGE(error_code(refused) == k_not_found, write_json(refused));
