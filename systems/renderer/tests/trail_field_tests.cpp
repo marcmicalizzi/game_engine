@@ -1090,12 +1090,16 @@ TEST_CASE("renderer: the frame after a failed recording draws the trail laid bef
 
   CapturedFrame after[FramePlaces::k_places];
   bool from_failed = false;
+  u32 single = 0;  // captures of one recording: the ones whose copied bytes are one take's
   for (u32 k = 0; k < FramePlaces::k_places; ++k) {
     CAPTURE(k);
     const u64 commits = places.commits();
     REQUIRE_MESSAGE(renderer.capture(frame, channels, after[k], &error), error);
     // Each region takes the same rows, the failed recording's with the first of them.
-    if (places.commits() == commits + 1) CHECK(scene.trail().copied_bytes() == lost);
+    if (places.commits() == commits + 1) {
+      CHECK(scene.trail().copied_bytes() == lost);
+      ++single;
+    }
     FramePlace drawn;
     REQUIRE(places.previous(drawn));
     from_failed = from_failed || drawn == failed;
@@ -1110,7 +1114,9 @@ TEST_CASE("renderer: the frame after a failed recording draws the trail laid bef
   MESSAGE("the trail after a failure: " << lost << " bytes taken again, " << laid << " of "
                                         << pixels << " pixels laid; the first two frames differ "
                                         << "from the last by " << differ[0] << " and "
-                                        << differ[1]);
+                                        << differ[1] << "; " << single << " of "
+                                        << FramePlaces::k_places
+                                        << " captures were one recording");
   CHECK(pixels > 100u);
   CHECK(laid * 10 > pixels);  // the second line is in the picture
   CHECK(differ[0] == 0u);
