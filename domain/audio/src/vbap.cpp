@@ -64,6 +64,12 @@ constexpr u32 k_state_floats = k_elapsed + 1u;
 // the plane of the ears.
 constexpr f32 k_silent = 1e-5f;
 
+// A gain on its way to zero this small has arrived (200 dB down). A source that moves again before
+// its ramp ends restarts every ramp from where it had got to, so without this the speakers it has
+// left would only ever approach zero, be written all the while, and end as denormals. Whether the
+// calling thread flushes those is its caller's affair, and nothing here counts on it.
+constexpr f32 k_gone = 1e-10f;
+
 bool positioned(const LayoutInfo& layout, u32 channel) noexcept {
   return layout.speakers[channel] != Speaker::LowFrequency;
 }
@@ -359,8 +365,10 @@ void vbap_decode(const DecodeInput& in, const LayoutInfo& layout, f32* state, f3
     }
     elapsed = ramp;
   } else if (moved) {
+    // A 2D source keeps the stereo panner's bytes, so its gains are left as that ramps them.
     for (u32 g = 0; g < k_gains; ++g) {
-      start[g] = ramp_gain(start[g], target[g], elapsed, ramp);
+      const f32 now = ramp_gain(start[g], target[g], elapsed, ramp);
+      start[g] = t[g] == 0.0f && now < k_gone && !in.two_d ? 0.0f : now;
       target[g] = t[g];
     }
     elapsed = 0;

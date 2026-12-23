@@ -307,20 +307,26 @@ TEST_CASE("vbap: a source between two neighbours feeds those two, at constant po
 // At any distance, not only the unit ones above: a direction made by dividing by a length rounds,
 // and about three in ten of these have a level part a hair under one. Fails when that rounding is
 // read as pointing off the plane, which on a flat layout gives every speaker of the ring a gain of
-// about 1e-8 and so a write a frame.
+// about 1e-8 and so a write a frame. A stereo clip's direction is turned 30 degrees first, which
+// rounds again, so its left channel is asked too, with nothing on its right.
 TEST_CASE("vbap: a source at ear height feeds two speakers at most, however far away it is") {
   for (const ChannelLayout declared : k_wide) {
     CAPTURE(layout_name(declared));
     Probe probe(declared);
-    u32 most_speakers = 0;
+    Probe left_only(declared, 2, k_level, 0.0f);
+    u32 most_mono = 0;
+    u32 most_left = 0;
     for (u32 i = 1; i <= 40; ++i) {
       for (u32 j = 1; j <= 40; ++j) {
-        const Gains got =
-            probe.at(Vec3{0.1f * static_cast<f32>(i), 0.0f, 0.13f * static_cast<f32>(j)});
-        most_speakers = got.sounding() > most_speakers ? got.sounding() : most_speakers;
+        const Vec3 where{0.1f * static_cast<f32>(i), 0.0f, 0.13f * static_cast<f32>(j)};
+        const u32 mono = probe.at(where).sounding();
+        const u32 left = left_only.at(where).sounding();
+        most_mono = mono > most_mono ? mono : most_mono;
+        most_left = left > most_left ? left : most_left;
       }
     }
-    CHECK(most_speakers == 2u);
+    CHECK(most_mono == 2u);
+    CHECK(most_left == 2u);
   }
 }
 
@@ -504,6 +510,44 @@ TEST_CASE("vbap: straight up, straight down and on the listener have their state
   }
 }
 
+// Between the plane of the ears and straight up or down, over front left: with h the cosine of the
+// elevation, h of that speaker and 1 - h of the ring alike, back at unit power. Fails when the
+// blend goes by anything but h (by h squared, front left is 0.17 lower at 60 degrees on quad), or
+// when it is not brought back to unit power.
+//
+// The power's bound is counted, a rounding being 2^-24: the panner's sum of the squares of a ring
+// of at most seven has seven, its root, reciprocal and multiply two each once squared, and the sum
+// taken here seven more: twenty. The gains' own is 1e-5, as everywhere here: the direction and the
+// solve round by about 1e-7.
+TEST_CASE("vbap: off the plane the pair gives way to the ring by how far off it is") {
+  constexpr f32 k_power_bound = 20.0f / 16777216.0f;
+  for (const ChannelLayout declared : k_wide) {
+    const LayoutInfo& info = layout_info(declared);
+    CAPTURE(info.name);
+    Probe probe(declared);
+    const u32 own = static_cast<u32>(info.front_left);
+    u32 ring = 0;
+    for (u32 c = 0; c < info.channels; ++c)
+      ring += !is_lfe(info, c) && info.elevation[c] == 0.0f ? 1u : 0u;
+    const f64 share = 1.0 / std::sqrt(static_cast<f64>(ring));
+    for (const f64 elevation : {15.0, 30.0, 45.0, 60.0, 75.0, -15.0, -30.0, -45.0, -60.0, -75.0}) {
+      // Above the ears the layout with heights has spans.
+      if (declared == ChannelLayout::Surround714 && elevation > 0.0) continue;
+      CAPTURE(elevation);
+      const f64 h = std::cos(elevation * k_degree);
+      const f64 unit = std::sqrt(h * h + 2.0 * h * (1.0 - h) * share + (1.0 - h) * (1.0 - h));
+      const Gains got = probe.at(toward(static_cast<f64>(info.azimuth[own]), elevation));
+      for (u32 c = 0; c < info.channels; ++c) {
+        CAPTURE(c);
+        const bool low = !is_lfe(info, c) && info.elevation[c] == 0.0f;
+        const f64 expected = ((c == own ? h : 0.0) + (low ? (1.0 - h) * share : 0.0)) / unit;
+        CHECK(std::fabs(static_cast<f64>(got.g[c]) - expected) < 1e-5);
+      }
+      CHECK(std::fabs(got.power() - 1.0f) <= k_power_bound);
+    }
+  }
+}
+
 // Spread runs from the point source to every positioned speaker alike, as the stereo panner's runs
 // to its two alike. Fails when full spread leaves any speaker out or reaches the LFE, or when a
 // wider source is more on its own speaker than a narrower one.
@@ -651,6 +695,41 @@ TEST_CASE("vbap: a source that crosses to other speakers ramps on both, over the
   CHECK(std::fabs(out[239u * channels + 7u] - 0.5f * k_level) < 1e-5f);
   CHECK(std::fabs(last[0] - k_level) < 1e-5f);
   CHECK(last[1] == 0.0f);
+}
+
+// A source that moves every third of a ramp. Fails when a gain left behind only ever approaches
+// zero: each move restarts its ramp from two thirds of where the last one started, so after a
+// hundred moves it is near 1e-18 and still written.
+TEST_CASE("vbap: a speaker a source has left goes silent though the source never stops moving") {
+  constexpr u32 k_frames = 160;
+  ClipStore clips;
+  MixerConfig config = Probe::configure(ChannelLayout::Quad);
+  config.ramp_frames = 3u * k_frames;
+  Mixer mixer(clips, config);
+  const Vector<f32> flat_signal(4800, k_level);
+  PlayParams play;
+  play.clip = clips.add_pcm(Id128{45, 1}, flat_signal, 1);
+  play.loop = true;
+  play.source.distance_model = DistanceModel::None;
+  play.source.position = Vec3{0.0f, 0.0f, 2.0f};  // behind: channels 2 and 3
+  const VoiceHandle voice = mixer.play(play);
+  REQUIRE_FALSE(voice.is_null());
+  const u32 channels = mixer.channels();
+  Vector<f32> out(k_frames * channels, 0.0f);
+  mixer.render(out.data(), k_frames);
+  CHECK(out[2] > 0.1f);
+  CHECK(out[3] > 0.1f);
+  for (u32 b = 0; b < 100; ++b) {
+    play.source.position = Vec3{b % 2u == 0 ? 0.2f : -0.2f, 0.0f, -2.0f};  // ahead, to and fro
+    REQUIRE(mixer.set_source(voice, play.source));
+    mixer.render(out.data(), k_frames);
+  }
+  f32 behind = 0.0f;
+  for (u32 i = 0; i < k_frames; ++i)
+    behind += std::fabs(out[i * channels + 2u]) + std::fabs(out[i * channels + 3u]);
+  CHECK(behind == 0.0f);
+  CHECK(out[0] > 0.1f);
+  CHECK(out[1] > 0.1f);
 }
 
 namespace {
