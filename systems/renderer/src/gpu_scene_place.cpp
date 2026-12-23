@@ -108,15 +108,15 @@ bool GpuScene::create_sward_shade(std::string* error) {
   if (streamed_) return true;
   u32 end = 0;
   for (u32 m = 0; m < data_->sources.size() && m < data_->parts.size(); ++m) {
-    const u32 records = static_cast<u32>(data_->sources[m].sward_vertices.size());
-    if (records != 0u) end = std::max(end, data_->parts[m].first_vertex + records);
+    const u32 count = static_cast<u32>(data_->sources[m].sward_vertices.size());
+    if (count != 0u) end = std::max(end, data_->parts[m].first_vertex + count);
   }
   if (end == 0u) return true;
   Vector<geometry::ClusterFileSwardVertex> stream(end, geometry::ClusterFileSwardVertex{});
   for (u32 m = 0; m < data_->sources.size() && m < data_->parts.size(); ++m) {
-    const Vector<geometry::ClusterFileSwardVertex>& records = data_->sources[m].sward_vertices;
-    for (u32 v = 0; v < records.size(); ++v)
-      stream[data_->parts[m].first_vertex + v] = records[v];
+    const Vector<geometry::ClusterFileSwardVertex>& shades = data_->sources[m].sward_vertices;
+    for (u32 v = 0; v < shades.size(); ++v)
+      stream[data_->parts[m].first_vertex + v] = shades[v];
   }
   const u64 bytes = u64{stream.size()} * sizeof(geometry::ClusterFileSwardVertex);
   ENGINE_LOG_INFO(log_renderer, "sward vertex shade", log::field("vertices", end),
