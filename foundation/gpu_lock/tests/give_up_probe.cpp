@@ -133,14 +133,15 @@ TEST_CASE("waits for a child that gives up") {
   outlived("a child's wait ran out");
 }
 
-// What an end-to-end case that talks to its child does: asks for a line and asserts that it came.
-// The failed REQUIRE would be the give-up's shadow and not a failure of the case's own.
+// What an end-to-end case that talks to its child does: asks for a line. This one and the next do
+// not assert that it came, so that `Process`'s own look is what ends them, and not the assert's
+// ("loses the answer ...", below).
 TEST_CASE("reads from a child that gives up") {
   const Child child;
   platform::Process p;
   REQUIRE(p.spawn(child.argv));
   std::string line;
-  REQUIRE(p.read_line(line));
+  (void)p.read_line(line);
   outlived("reading from a child whose wait ran out");
 }
 
@@ -157,7 +158,6 @@ TEST_CASE("writes to a child that gives up") {
     written = p.write("x\n");
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-  REQUIRE(written);
   outlived("writing to a child whose wait ran out");
 }
 
