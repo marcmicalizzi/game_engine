@@ -771,7 +771,8 @@ chooses, and the frame's modules hold one (`GI_CORNERS_WIDTHS`, gi_cache.slang; 
 | no form | 7,248,084 | |
 | 4 | 8,446,252 | 1.20 MB |
 | 8 | 9,185,672 | 1.94 MB |
-| both | 12,055,704 | 4.81 MB |
+| both, as first written (one function, a test inside it) | 12,055,704 | 4.81 MB |
+| both, a function each | 10,228,976 | 2.98 MB |
 
 It is 4 until the bench has spoken, as the smaller text and half the held words. Should the bench
 favour 8, that is three lines: the shader's define, the constant, and the setting's choice, which a
