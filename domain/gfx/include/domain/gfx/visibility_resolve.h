@@ -655,10 +655,12 @@ inline constexpr bool material_surface_class(u32 flags) noexcept {
 }
 // `least_roughness` is the least the roughness map's G can give at the bound's level (1 without a
 // map; 0 for a map whose bound is unknown, which keeps the variant rather than lose a reflection).
-inline void set_may_reflect(ResolveMaterial& material, f32 least_roughness) noexcept {
+// `end`: the roughness under which a pixel may trace, the mirror's unless a load draws the glossy
+// band past it (R456; glossy_reflect.h's `k_glossy_end`).
+inline void set_may_reflect(ResolveMaterial& material, f32 least_roughness,
+                            f32 end = k_reflect_roughness_end) noexcept {
   material.flags &= ~k_material_may_reflect;
-  if (material_surface_class(material.flags) &&
-      material.albedo.w * least_roughness < k_reflect_roughness_end)
+  if (material_surface_class(material.flags) && material.albedo.w * least_roughness < end)
     material.flags |= k_material_may_reflect;
 }
 // Whether a material row may trace a reflection: the surface class with the bit.
@@ -1535,7 +1537,7 @@ inline constexpr u32 k_resolve_stops = 8;
 // pixel — straight into the target's codes, for a capture to count. A measurement, never a picture.
 inline constexpr u32 k_resolve_count_rays = 0x100u;
 
-// Mirrors ResolveParams in visibility_resolve.slang. 720 bytes.
+// Mirrors ResolveParams in visibility_resolve.slang. 736 bytes.
 struct ResolveParams {
   Vec4 sky{};  // rgb shown for empty pixels, and the hemisphere ambient's upper half
   Vec4 sun{};  // xyz normalized direction towards the light, w intensity
@@ -1885,15 +1887,24 @@ struct ResolveParams {
   // row's pad word until then: 0, the default, is the disc's middle. Read only by a pipeline made
   // with `k_spec_sun_disc`.
   u32 sun_disc_word = 0;
+  // **Where this view's glossy block is** (R456; glossy_reflect.h; renderer.md, "Glossy reflections
+  // between a mirror and a matte"): bytes from `lights` to the view's `gfx::GlossyFrame`, and 0,
+  // the default, for none. Read only by a pipeline made with `k_spec_scene_glossy`. The other three
+  // words are pad. A new 16-byte row at 688, which every module declares, so it is laid before
+  // R273's as G245's is: the block grew from 720 to 736 bytes.
+  u32 glossy_frame = 0;
+  u32 glossy_pad0 = 0;
+  u32 glossy_pad1 = 0;
+  u32 glossy_pad2 = 0;
   // **Thin live water on the ground** (R273; water-shading.md, "Thin live water on the ground"):
   // this frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its
   // last words the body's instance, its water material and the scene's terrain mesh) and their
   // count; 0 and 0 for none. Read only by the resolve's water modules under the diagnose word's
   // `k_resolve_diagnose_water_live`, and by the classify pass. A new 16-byte row: the block grew
-  // from 656 to 672 bytes, and the row sits at 688 since G250's and G245's. `water_live_flags`
-  // (the row's last word, its pad until 2026-12-16): `k_water_live_relief` where the scene's
-  // terrain layers carry a relief (R273, behind `renderer.water.live_relief_mm`, off), so a ground
-  // pixel's film takes its knee there; 0 reads no layer.
+  // from 656 to 672 bytes, and the row sits at 704 since G250's, G245's and R456's.
+  // `water_live_flags` (the row's last word, its pad until 2026-12-16): `k_water_live_relief` where
+  // the scene's terrain layers carry a relief (R273, behind `renderer.water.live_relief_mm`, off),
+  // so a ground pixel's film takes its knee there; 0 reads no layer.
   u64 water_live = 0;
   u32 water_live_count = 0;
   u32 water_live_flags = 0;
@@ -1954,7 +1965,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 720);
+static_assert(sizeof(ResolveParams) == 736);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's

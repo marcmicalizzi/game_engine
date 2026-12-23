@@ -203,7 +203,10 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           tests/pipeline_swap_tests.cpp
           # A live body's flow drawn on its surface, by its reference in double
           # (water_live_detail_reference.h, R274); no device.
-          tests/water_live_detail_tests.cpp)
+          tests/water_live_detail_tests.cpp
+          # Glossy reflections: the band's weights, the lobe's sample and its sequence, by their
+          # reference in double (glossy_reference.h, R456); no device.
+          tests/glossy_tests.cpp)
 
 # Shaders used by the RHI's own tests: the first .slang through the toolchain.
 engine_shaders(NAME gfx_tests

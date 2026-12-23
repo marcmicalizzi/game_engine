@@ -78,7 +78,7 @@
 // the visibility buffer. A **Panini** view goes one step further: its region holds a wider
 // rectilinear picture, and `panini_x`/`source_x`/`panini_d` map each output pixel back into it.
 //
-// Read through a device address; mirrors gfx::ResolveParams (608 bytes).
+// Read through a device address; mirrors gfx::ResolveParams (736 bytes).
 struct ResolveParams {
   float4 sky;     // rgb, shown for empty pixels and the hemisphere ambient's upper half
   float4 sun;     // xyz normalized direction towards the light, w intensity
@@ -253,6 +253,12 @@ struct ResolveParams {
   uint sward_shade_vertices;
   // The frame's point of the sun's and the moon's disc (gfx::ResolveParams::sun_disc_word; R455).
   uint sun_disc_word;
+  // Bytes from `lights` to the view's GlossyFrame (gfx::ResolveParams::glossy_frame; R456), 0 none.
+  // Every module names the row, so it stands before R273's.
+  uint glossy_frame;
+  uint glossy_pad0;
+  uint glossy_pad1;
+  uint glossy_pad2;
 #ifdef RESOLVE_WATER
   // Thin live water on the ground (gfx::ResolveParams::water_live; R273): this frame's copy of the
   // live bodies' grids (water.slang, `WaterLiveRecord`) and their count. Only the water modules
@@ -2187,6 +2193,7 @@ BrdfSurface wet_lit(BrdfSurface surface, float film_light, float cos_view, float
 #ifndef RESOLVE_HALF_PASS
 #ifdef RESOLVE_RAY_SHADOWS
 #include "surface_reflect.slang"  // R71: a smooth surface reflects the scene
+#include "glossy_reflect.slang"   // R456: and one between a mirror and a matte
 #endif
 #include "resolve_class.slang"
 
@@ -2936,13 +2943,21 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       // declared reflectance's where a material states one (R234; brdf.slang), as below.
       float3 reflected = ambient;
       const float3 share = brdf_env_specular_of(surface, n_dot_v);
+      float left = 0.0;  // R456: the share a glossy pixel leaves the ambient, under the map with it
       if (k_scene_reflect && surface_reflect_material(material)) {
-        reflected = surface_reflection(params, s, surface, share, ray_bias, along_lobe, traced);
+        // `along_lobe`, the light the highlight takes: `ambient` itself but under R458's switch.
+        if (k_scene_glossy) {
+          reflected =
+              glossy_reflection(params, s, surface, share, ray_bias, along_lobe, left, traced);
+        } else {
+          reflected = surface_reflection(params, s, surface, share, ray_bias, along_lobe, traced);
+        }
       }
       if (traced) {
         // The traced share is added after the occlusion map, which darkens what the ambient
         // brings and not what the ray saw (below).
         indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic));
+        if (k_scene_glossy) indirect += ambient * share * left;
         traced_specular = reflected * share;
       } else
 #endif

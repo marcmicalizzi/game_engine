@@ -51,6 +51,8 @@ engine_module(NAME renderer LAYER systems
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
           # R455: the sun's shadow by a point of its disc, its switch and the frame's word.
           src/sun_disc.cpp
+          # R456: the glossy reflections' blocks, one a view a frame, behind the resolve's.
+          src/glossy_frames.cpp
           # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
           src/water_reach.cpp
           # W370: what an eye under a body's surface sees, its switch and its constant.
@@ -171,6 +173,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/surface_reflect_tests.cpp
                     # R253: the mirror cut's switch, and the least of an image; no device.
                     tests/reflect_switch_tests.cpp
+                    # R456: and one between a mirror and a matte (the switch; the band on a card).
+                    tests/glossy_reflect_tests.cpp
                     # R257: what a reflection can see when the eye cannot (content/test-scenes/glass-reach).
                     tests/reflect_reach_tests.cpp
                     # R276: the far field's top level kept from frame to frame, from a cell's corner.

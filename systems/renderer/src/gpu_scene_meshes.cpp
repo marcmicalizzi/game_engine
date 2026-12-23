@@ -34,6 +34,7 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene_facts.h>
+#include <systems/renderer/surface_reflect.h>
 
 #include <algorithm>
 #include <cstring>
@@ -358,7 +359,8 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
                       log::field("reason",
                                  "no material of the load is under the reflection's roughness, "
                                  "and the resolve was chosen from the load's"));
-      undeclared |= k_scene_fact_reflect;
+      // Not under the glossy band (R456), whose bound is wider than a load without it marks by.
+      if (!surface_glossy_enabled()) undeclared |= k_scene_fact_reflect;
     }
     // A projection by the surface's facing (R236) where the file asked for it and the scene's
     // resolve was made with the projection's lines, which is chosen from the load's materials as

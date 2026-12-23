@@ -41,6 +41,7 @@
 #include <cull_instances.h>
 #include <exposure_pass.h>
 #include <geometry_copies.h>
+#include <glossy_frames.h>
 #include <memory>
 #include <motion_pass.h>
 #include <reconstruction_pass.h>
@@ -248,7 +249,8 @@ constexpr u64 shadow_maps_offset(u32 views, u32 lamp_maps) noexcept {
   if (lamp_maps != 0) return (light_grid_offset(views) + k_light_grid_room + 15) & ~u64{15};
   return sizeof(gfx::ResolveParams) * views + k_view_lights * sizeof(gfx::ResolveLight);
 }
-// The bytes of a slot's resolve buffer.
+// The bytes of a slot's resolve buffer, and the end behind which the glossy reflections' blocks
+// stand where the load made room for them (R456; glossy_frames.h).
 constexpr u64 resolve_block_bytes(u32 views, u32 lamp_maps) noexcept {
   if (lamp_maps == 0) return light_grid_offset(views) + k_light_grid_room;
   return shadow_maps_offset(views, lamp_maps) + sizeof(gfx::ShadowMapParams) +
@@ -526,6 +528,7 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
   if (!light_cap) spec.set(gfx::k_spec_scene_light_cap, 0u);  // R213
   if (!specular) spec.set(gfx::k_spec_scene_specular, 0u);    // R234
   if (reflect) spec.set(gfx::k_spec_scene_reflect, 1u);        // R71
+  if (reflect && surface_glossy_enabled()) spec.set(gfx::k_spec_scene_glossy, 1u);  // R456
   if (transmit) spec.set(gfx::k_spec_scene_transmit, 1u);      // R235
   if (!projection) spec.set(gfx::k_spec_scene_projection, 0u);  // R236
   return spec;
@@ -1221,8 +1224,9 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                             sizeof(gfx::CullParams) * (2 * views + cascades) +
                                 u64{views} * gfx::k_hidden_words * sizeof(u32),
                             k_address, true, params_[slot], error) &&
-         gfx::create_buffer(device, resolve_block_bytes(views, resolved_.lamp_maps), k_address,
-                            true, resolves_[slot], error) &&
+         gfx::create_buffer(device,
+                            resolve_block_bytes(views, resolved_.lamp_maps) + glossy_room(views),
+                            k_address, true, resolves_[slot], error) &&
          gfx::create_buffer(device, stat_bytes, gfx::BufferUsage::TransferDst, true,
                             stat_blocks_[slot], error);
     if (ok) std::memset(stat_blocks_[slot].mapped, 0, stat_bytes);
@@ -5685,6 +5689,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     if (write_tables && !tables_.whole) mf.fresh = tables_.fresh;  // R194 leg 2
     motion_->prepare(mf, views_, scene, places_);
   }
+  write_glossy_frames(resolves_[slot], resolve_block_bytes(views, resolved_.lamp_maps), views_,
+                      resolved_, motion_, scene, frame.frame_index);  // R456
   count_block_writes(transfer, views, ray_path, csm, cascades_.count + lamp_maps_.count, sky_on,
                      ground_detail_address != 0);
 
@@ -8283,6 +8289,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             for (const gfx::RgBuffer r : scene.water_live_reads(&graph))
               b.read(r, gfx::Access::FragmentRead);
           read_scene(b, gfx::Access::FragmentRead, true);
+          read_glossy_frames(graph, b, rg_motion, views_, resolved_, motion_, scene);  // R456
           if (fading) b.read(rg_fade, gfx::Access::FragmentRead);  // the shadow rays
           // A masked candidate's pair (R186 A1), and the capped pixels' count behind the list
           // (R213), which the cap's atomics read and write.

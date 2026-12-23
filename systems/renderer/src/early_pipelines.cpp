@@ -782,6 +782,9 @@ bool mesh_file_identity(const std::string& path, u64& identity) {
 void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
                             const Vector<gfx::ResolveMaterial>& table,
                             const Vector<u8>& table_material) {
+  // A load that draws the glossy band (R456) marks by a wider bound than the next load may, so what
+  // it marked says nothing of a load with the switch off, and is not recorded.
+  if (surface_glossy_enabled()) return;
   const u32 meshes = std::min<u32>(data.sources.size(), mesh_base.size());
   for (u32 m = 0; m < meshes; ++m) {
     const SourceMesh& source = data.sources[m];

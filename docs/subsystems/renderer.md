@@ -2829,10 +2829,78 @@ about 0.4 — needs either several rays a pixel along a fixed (not random) set o
 whose cost grows with the count and whose pattern a frame with no temporal pass shows as aliasing,
 or one ray against a **prefiltered** hit (the hit's radiance read at a mip of a scene radiance
 cache, R69's cells, by the cone's width at the hit), which is the cheaper and the one the cache
-already half-holds. Not built. No point lights, normal maps or ground detail on the hit (the
+already half-holds. Drafted 2026-12-23 as a third form, off
+([below](#glossy-reflections-between-a-mirror-and-a-matte)). No point lights, normal maps or ground detail on the hit (the
 water's `shade_hit`), no reflection of a reflection, no refraction (R235 attaches to
 `surface_trace`), and what stands farther than the shell outside every frustum and every caster
 volume is not in a pane.
+
+## Glossy reflections between a mirror and a matte
+
+Roadmap R456, first stage, **drafted 2026-12-23 and not yet compiled, run or seen**; off. The sources,
+the lobe's numbers, the choices and the recipes for judging it are
+[its grounding page](../experiments/glossy-reflections.md). The mirror ray above stops at roughness
+0.20; satin metal, worn stone, varnish and damp paving stand past it and took the average light round
+them. With `renderer.reflect.glossy` on, one ray a pixel reaches to **0.40** (rougher is R458's).
+
+**The switch**, `renderer.reflect.glossy`, read at the load: **0 off, the default**; 1 on; 2 the
+changing ray at every pixel of every frame, which is grain on a screen and the form the cost is flown
+in; 3 the middle ray at every pixel. Off, `surface_reflect_roughness_end` is the mirror's 0.20, so no
+material is marked past it; `resolve_specialization` sets no constant 456, so the driver folds every
+line of `glossy_reflect.slang` out; and the resolve's buffer, its blocks and the pass's reads are what
+they were (`glossy_frames.h`). Turned off after a load, the next frame's word is 0 and the pixels past
+0.20 take the ambient at once; turned on, it waits for a load, as the glass's switch does. A load with
+it on records nothing for the early compile, whose record is of the mirror's bound; its first compile
+may therefore be of the other variant.
+
+**The band.** To 0.10 the pixel is `surface_reflection`'s, untouched. From there to 0.20 the lobe
+opens from a point to its own width (`glossy_spread`), so a sample begins as the mirror's ray; from
+0.30 to 0.40 the ambient takes its place (`glossy_traced_weight`); the reflected share's floor is the
+mirror's. The ambient's part of a pixel is added under its occlusion map and the ray's past it, so
+nothing steps at either end.
+
+**Two forms of the one ray.**
+
+- **A sample** where the pixel has a history: a direction drawn from the visible normals
+  (`glossy_lobe.slang`, by `sampling.slang`'s own draw, the reference path tracer's), by the pixel and
+  the accumulation's phase, worth F G2 / G1, never over one. The accumulation's mean of it is the
+  BSDF's specular lobe integrated over the scene. The two numbers are `pixel_sequence.slang`'s: **one
+  sequence for every term that settles this way, a pair of its dimensions each**.
+- **The lobe's middle** where it has none: the mirror's direction, the hit's texture read at the
+  lobe's width there, weighted against the ambient by roughness, or whole where the lobe lands inside
+  one cell of the bounce's cache. No random number: a first frame, a cut, a turn's edge and a frame
+  with no accumulation show no grain, and the same frame twice is the same bytes.
+
+`gfx::glossy_frame_flags` picks for the frame: a sample needs the engine's own accumulation at a share
+of a quarter or less and four phases or more, neither of its light witnesses, a view drawn pixel for
+pixel, motion written before the resolve, and as many frames since the reset as bring a frame's share
+down to the settled one; the plain-mean mode is sampled throughout. `glossy_tracked` then asks each
+pixel whether last frame drew the same instance within a pixel of where its motion says it was. It is
+coarser than the accumulation's own test, so a pixel the accumulation restarts for another reason
+shows one frame's sample.
+
+**Where its rays go.** Where the mirror's go, and by the same functions: `trace_scene_hit` against the
+frame's structures with the eye's shell, `surface_far` for the far field, the resolve's own offset off
+the surface, `shade_hit` through `surface_seen_at` (which `surface_seen` is now a call of). They are
+counted in `Stats::surface_reflect_rays`. A direction under the geometric plane is brought up to graze
+it, as the mirror's is; one under the shading surface with the whole lobe is worth nothing and sends
+no ray.
+
+**What a frame carries.** One `gfx::GlossyFrame` (32 bytes) a view behind the light grid's room in the
+slot's resolve buffer: the motion buffer's and last frame's visibility's addresses, the phase, the
+form, the pair count. `ResolveParams::glossy_frame` is its place in bytes from the lights, 0 for none.
+The resolve pass reads the two buffers only on a frame that asks them.
+
+**What it does not do.** Sixteen directions a pixel settle to sixteen directions, so a rough surface
+before a sharp contrast keeps a fine still grain; a filter over neighbours is a later stage. The hit
+is lit as the mirror's is, by one light and the cache or the sky. A reflection of a glossy surface
+shows it matte. Without ray queries nothing changes.
+
+**How to test it.** With no device: `domain/gfx/tests/glossy_tests.cpp` (the weights' continuity, the
+sample's worth and moments against the lobe, its mean against the BSDF's integral, the sequence, the
+form's rule) and the first two cases of `systems/renderer/tests/glossy_reflect_tests.cpp` (off marks
+and compiles nothing). On a card, the rest of that file: the glass street's honed panel, a row of
+spheres by roughness against the reference path tracer, and the first frame against a held view.
 
 ## Glass seen through
 
@@ -5660,6 +5728,8 @@ R464's `gfx::k_spec_scene_unshadowed_lamps` (464) is one more on the traced reso
 | 462 | `gfx::k_spec_water_march` | `water_march.slang` | the steps and the thickness of the water's walk through the frame's depth, `renderer.water.march_steps` (0, off), on the untraced `_march` modules' pipelines alone (R462, 2026-12-24, not yet drawn on a card) |
 | 464 | `gfx::k_spec_scene_unshadowed_lamps` | `material.slang` | a lamp that casts no shadow, where the scene lights one and the pipeline traces (R464, 2026-12-25, compiled, not yet drawn on a card; [above](#a-lamp-that-casts-no-shadow)) |
 | 469 | `gfx::k_spec_scene_coat` | `material.slang` | a coated material, `renderer.material.clear_coat` (off), on the pipelines 270 goes on (R469) |
+
+R456 adds 456, `gfx::k_spec_scene_glossy`, read in `glossy_reflect.slang`: set beside 71 where `renderer.reflect.glossy` (off) is on ([below 0.40](#glossy-reflections-between-a-mirror-and-a-matte); drafted 2026-12-23, not compiled).
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

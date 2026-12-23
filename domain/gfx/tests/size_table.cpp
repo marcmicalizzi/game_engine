@@ -11,6 +11,7 @@
 #include <domain/gfx/flora_motion.h>
 #include <domain/gfx/formation.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/glossy_reflect.h>
 #include <domain/gfx/lamp_shadow_map.h>
 #include <domain/gfx/light_grid.h>
 #include <domain/gfx/ground_detail.h>
@@ -356,7 +357,12 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // answer at the eye (its flags and depth, two pad words), which only the water modules declare.
 // 720, not 704: the sward vertex's own shade (G245) — the records' address and their count, then
 // R455's `sun_disc_word` — a row that every module declares, at 672 before the water modules' rows.
-ENGINE_EXPECT_SIZE(720, 8, gfx::ResolveParams);
+// 736, not 720: where a view's glossy block is (R456) — its offset from the lights and three pad
+// words — a row of its own that every module declares, laid at 688 before the water modules' rows.
+ENGINE_EXPECT_SIZE(736, 8, gfx::ResolveParams);
+// One per view of a frame that draws glossy reflections (R456; glossy_reflect.slang mirrors it):
+// this frame's motion and last frame's visibility, the phase, the form and the pairs' bound.
+ENGINE_EXPECT_SIZE(32, 8, gfx::GlossyFrame);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).
 ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);
