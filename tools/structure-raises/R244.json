@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R244",
+  "reason": "A mesh's vertex colour has a paragraph in renderer.md and one in gfx.md, and its constant is one more on both pages' lists",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 784,
+    "page:docs/subsystems/gfx.md": 924
+  }
+}
