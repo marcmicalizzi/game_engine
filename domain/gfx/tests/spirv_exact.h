@@ -15,12 +15,12 @@
 namespace engine::spirv_exact {
 
 struct ArithmeticCount {
-  bool ok = false;         // the module parsed, and it has the entry point asked for
-  u32 functions = 0;       // functions read; past one, a value's way through a call is not followed
-  u32 arithmetic = 0;      // float operations that round: add to divide, remainders, products, dots
-  u32 exact = 0;           // ... decorated NoContraction
-  u32 inexact_feeds = 0;   // ... undecorated (or a Fma) whose result an exact one takes
-  u32 inexact_takes = 0;   // ... undecorated (or a Fma) that take an exact one's result
+  bool ok = false;        // the module parsed, and it has the entry point asked for
+  u32 functions = 0;      // functions read; past one, a value's way through a call is not followed
+  u32 arithmetic = 0;     // float operations that round: add to divide, remainders, products, dots
+  u32 exact = 0;          // ... decorated NoContraction
+  u32 inexact_feeds = 0;  // ... undecorated (or a Fma) whose result an exact one takes
+  u32 inexact_takes = 0;  // ... undecorated (or a Fma) that take an exact one's result
   bool float_controls2 = false;  // the module declares SPV_KHR_float_controls2
 };
 
@@ -216,7 +216,8 @@ inline ArithmeticCount count_arithmetic(std::span<const u32> words, std::string_
           }
         } else if (passes_on(words[from] & 0xffffu)) {
           const u32 end = values_end(words, from);
-          for (u32 w = from + 3; w < end; ++w) follow.push_back(words[w]);
+          for (u32 w = from + 3; w < end; ++w)
+            follow.push_back(words[w]);
         }
       }
     }

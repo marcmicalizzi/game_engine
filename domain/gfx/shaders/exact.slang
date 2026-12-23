@@ -20,8 +20,8 @@
 // There is no division, square root or dot here: Vulkan does not round the first two correctly, so
 // the decoration would not make them agree, and a dot is written out as products and sums.
 //
-// SOURCE-OWED: Slang's guide shows a block's own `%name`, and its issue 11113 an OpDecorate on a
-// `$value`; no page shows an OpDecorate on a `%name`. The probe's case is what shows it
+// No page of Slang's shows an OpDecorate on a block's own `%name`. The pinned release takes it and
+// writes the decoration among the module's others (read 2026-12-23), and the probe's case holds it
 // (tests/exact_arithmetic_tests.cpp, which reads the compiled modules).
 
 #ifndef ENGINE_EXACT_SLANG

@@ -117,7 +117,7 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
   SOURCES tests/adapter_tests.cpp tests/device_tests.cpp tests/requirements_tests.cpp
           tests/opacity_micromap_tests.cpp
           tests/size_table.cpp
-          # NoContraction read from the compiled modules that claim exact arithmetic (R237); no device.
+          # NoContraction read from the modules that claim exact arithmetic (R237); no device.
           tests/exact_arithmetic_tests.cpp
           # The output encode's CPU side (display.h): steps, the noise, the dither's ends, and a
           # 10-bit capture's reduction to 8 bits; no device.

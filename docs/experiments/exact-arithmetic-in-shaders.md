@@ -1,6 +1,6 @@
 # Exact arithmetic in shaders
 
-Roadmap R237, 2026-12-22. Read from sources and from this tree; nothing here has been compiled or run yet. The rule that follows from it is in [gfx](../subsystems/gfx.md), "Exact arithmetic".
+Roadmap R237, 2026-12-22, its modules compiled and read 2026-12-23 (no device: what a driver does with them is the card's cases' to say). The rule that follows from it is in [gfx](../subsystems/gfx.md), "Exact arithmetic".
 
 Some computations have to come out the same in two places: in two shaders, or in a shader and its CPU mirror. This page says what a compiled shader can promise about that, how the tree asks for it, and which computations claim it.
 
@@ -31,7 +31,7 @@ The keyword is honoured from a later release on, for values inside one function 
 
 Not the mode for the whole tree, nor for a resolve module: it would refuse the driver every fused multiply-add of a shading model that nothing compares to the bit. That cost is not measured.
 
-Inline SPIR-V is what Slang calls an internal compiler feature, open to change between releases. Its guide shows a block's own `%name`, and an issue shows an `OpDecorate` on a Slang value; no page shows the two together. The probe's case in `exact_arithmetic_tests.cpp` is what shows it.
+Inline SPIR-V is what Slang calls an internal compiler feature, open to change between releases. Its guide shows a block's own `%name`, and an issue shows an `OpDecorate` on a Slang value; no page shows the two together. The pinned release takes them together: the probe's six operations each come out decorated, through `-O2`, and its two operations under the bare keyword do not. The probe's case in `exact_arithmetic_tests.cpp` holds it.
 
 ## What claims to be exact
 

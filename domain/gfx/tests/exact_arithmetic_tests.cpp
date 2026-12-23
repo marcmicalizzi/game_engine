@@ -47,8 +47,9 @@ std::vector<u32> module_of(std::span<const std::vector<u32>> body, std::span<con
     words.insert(words.end(), operands.begin(), operands.end());
   };
   push(15, std::vector<u32>{5u, 1u, 0x6e69616du, 0u});  // OpEntryPoint GLCompute %1 "main"
-  for (const u32 id : exact) push(71, std::vector<u32>{id, 42u});  // OpDecorate NoContraction
-  push(54, std::vector<u32>{2u, 1u, 0u, 3u});                      // OpFunction
+  for (const u32 id : exact)
+    push(71, std::vector<u32>{id, 42u});       // OpDecorate NoContraction
+  push(54, std::vector<u32>{2u, 1u, 0u, 3u});  // OpFunction
   for (const std::vector<u32>& instruction : body) {
     push(instruction[0], std::span<const u32>(instruction).subspan(1));
   }

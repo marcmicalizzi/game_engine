@@ -12,10 +12,10 @@
 //
 // `rt_keep_key` is the shader's key operation for operation: the sphere's centre through the
 // instance's 3x4 by an explicit fixed-order expansion (each product and sum rounded on its own;
-// the shader's are exact.slang's, and the tree compiles with contraction off), measured from the eye
-// by `engine::relative_axis`. **The sphere is the GPU's** (`CullParams::mesh_bounds`, written by
-// `mesh_bounds_main` through `length()`, which the GPU does not round correctly): pass the bits the
-// device wrote, never a sphere computed here.
+// the shader's are exact.slang's, and the tree compiles with contraction off), measured from the
+// eye by `engine::relative_axis`. **The sphere is the GPU's** (`CullParams::mesh_bounds`, written
+// by `mesh_bounds_main` through `length()`, which the GPU does not round correctly): pass the bits
+// the device wrote, never a sphere computed here.
 
 #include <core/base/types.h>
 #include <core/math/math.h>
