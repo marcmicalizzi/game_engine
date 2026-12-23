@@ -383,6 +383,14 @@ add_test(NAME build.chain_order
           -P "${CMAKE_SOURCE_DIR}/cmake/CheckChainOrder.cmake")
 set_tests_properties(build.chain_order PROPERTIES LABELS "build")
 
+# What a module's declaration is held to at configure time, over small projects configured by this
+# build's cmake (roadmap F35): a rule here that stopped answering would be missed by every configure
+# of the tree itself, which declares nothing it refuses.
+add_test(NAME build.module_rules
+  COMMAND "${CMAKE_COMMAND}" "-DWORK=${CMAKE_BINARY_DIR}/Testing/Temporary"
+          -P "${CMAKE_SOURCE_DIR}/cmake/CheckModuleRules.cmake")
+set_tests_properties(build.module_rules PROPERTIES LABELS "build")
+
 # Banned-pattern lint as a test so CI cannot forget it.
 find_program(ENGINE_PWSH NAMES pwsh powershell)
 if(ENGINE_PWSH)

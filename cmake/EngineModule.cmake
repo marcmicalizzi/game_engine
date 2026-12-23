@@ -75,14 +75,20 @@ set_property(GLOBAL PROPERTY ENGINE_DISABLED_CAPABILITIES "")
 #
 # What it deliberately does not do is turn the required capability *on*. A switch the user set is
 # never overridden, because `ENGINE_MINIMAL=ON` has to mean what it says.
+#
+# A capability is one name in any case, as its switch is: physics declares itself `PHYSICS`. The
+# edges are kept and looked up under the lower-cased name, so `engine_capability_requires(cloth ecs)`
+# holds for `engine_module(... CAPABILITY CLOTH)`; under the name as written that edge was dropped
+# without a word (roadmap F35; `build.module_rules`). A message says a name as it was written.
 function(engine_capability_requires capability)
   if(NOT ARGN)
     message(FATAL_ERROR "engine_capability_requires(${capability}): name at least one capability")
   endif()
-  get_property(_already GLOBAL PROPERTY ENGINE_CAPABILITY_REQUIRES_${capability})
+  string(TOLOWER "${capability}" _key)
+  get_property(_already GLOBAL PROPERTY ENGINE_CAPABILITY_REQUIRES_${_key})
   list(APPEND _already ${ARGN})
   list(REMOVE_DUPLICATES _already)
-  set_property(GLOBAL PROPERTY ENGINE_CAPABILITY_REQUIRES_${capability} "${_already}")
+  set_property(GLOBAL PROPERTY ENGINE_CAPABILITY_REQUIRES_${_key} "${_already}")
 endfunction()
 
 # Every capability `capability` requires, directly or through another, lower-cased: what a
@@ -90,7 +96,7 @@ endfunction()
 # acyclic (the switch resolution refuses a cycle) and a handful of edges deep.
 function(_engine_capability_requires_closure capability out_var)
   set(_closure "")
-  set(_todo "${capability}")
+  string(TOLOWER "${capability}" _todo)
   while(_todo)
     list(POP_FRONT _todo _next)
     get_property(_requires GLOBAL PROPERTY ENGINE_CAPABILITY_REQUIRES_${_next})
@@ -98,7 +104,7 @@ function(_engine_capability_requires_closure capability out_var)
       string(TOLOWER "${_req}" _req_lower)
       if(NOT _req_lower IN_LIST _closure)
         list(APPEND _closure "${_req_lower}")
-        list(APPEND _todo "${_req}")
+        list(APPEND _todo "${_req_lower}")
       endif()
     endforeach()
   endwhile()
@@ -128,15 +134,16 @@ function(_engine_capability_option capability out_var out_reason)
   # is a handful of edges deep at most; the stack is carried so a cycle is a named error instead
   # of a CMake that never returns.
   if(_enabled)
+    string(TOLOWER "${capability}" _key)
     get_property(_stack GLOBAL PROPERTY ENGINE_CAPABILITY_STACK)
-    if("${capability}" IN_LIST _stack)
+    if("${_key}" IN_LIST _stack)
       message(FATAL_ERROR
         "engine capability graph: '${capability}' requires itself through ${_stack}. "
         "A capability that needs another one is a dependency, and dependencies do not form cycles.")
     endif()
-    get_property(_requires GLOBAL PROPERTY ENGINE_CAPABILITY_REQUIRES_${capability})
+    get_property(_requires GLOBAL PROPERTY ENGINE_CAPABILITY_REQUIRES_${_key})
     if(_requires)
-      set_property(GLOBAL PROPERTY ENGINE_CAPABILITY_STACK "${_stack};${capability}")
+      set_property(GLOBAL PROPERTY ENGINE_CAPABILITY_STACK "${_stack};${_key}")
       foreach(_req IN LISTS _requires)
         _engine_capability_option("${_req}" _req_enabled _req_why)
         if(NOT _req_enabled)
