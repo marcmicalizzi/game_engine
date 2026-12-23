@@ -81,8 +81,8 @@ number `ctest -N` gives there, in under a second). Until then it read `ctest
 --show-only=json-v1`, which took it 1 to 32 s. It runs inside a CTest run of the same build directory,
 and CTest opens a log for a listing too: it writes `LastTest.log.tmp`, removing one that is there, and
 renames it to `LastTest.log` when it closes. The run around it is still writing a file of that name. No
-damaged log was seen on Windows; by CMake's source (3.28), a run on Linux would lose its log to the
-listing's. Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` and `tools.no_driver` share, evaluates
+damaged log was seen on Windows; on Linux a run loses its log to the listing's ([below](#on-linux)).
+Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` and `tools.no_driver` share, evaluates
 the files as CTest does: subdirectories, included scripts, a property for every test of its name.
 The seconds print as the files hold them, `30 s` and not `30.0 s`.
 
@@ -91,6 +91,40 @@ list and gives both checks the number (`ENGINE_TEST_REGISTERED`, in their enviro
 fewer fail: `add <n> tests and the configure registered <m>`. More is right, since
 `tools.gate_scenarios` is registered after the count. Run by hand, without the variable, a check compares
 nothing. `tools.test_costs` holds each refusal over fixtures.
+
+### On Linux
+
+**The reader sees every test CTest lists** (T403, 2026-12-23; Ubuntu 24.04, CMake 3.28.3, Ninja
+1.11.1). One tree a preset, configured and with no target built:
+
+| Preset | registered by the configure | read by `build.test_timeouts` | listed by `ctest -N` |
+|---|---|---|---|
+| `linux-clang-debug` | 220 | 220 | 220 |
+| `linux-gcc-release` | 220 | 220 | 220 |
+| `linux-clang-asan` | 220 | 220 | 220 |
+
+The names agree too, not only the counts. `build.chain_order` reads the same tests: 38 in the two
+chains and 182 outside them. All 220 are registered before the finalize counts, because
+`tools.gate_scenarios`, the one a deferred call adds, is `msvc-debug`'s alone. The three commands, the
+last one only while no `ctest` runs in that tree, since it replaces the tree's log:
+
+```
+grep -o 'ENGINE_TEST_REGISTERED=[0-9]*' build/<preset>/CTestTestfile.cmake
+ctest --test-dir build/<preset> -R '^build\.(test_timeouts|chain_order)$' -V
+ctest --test-dir build/<preset> -N
+```
+
+The trees were configured natively, not in the containers of `tools/linux-build.ps1`. The files are a
+function of the tree, the generator and the CMake version, so the counts should carry over; the same
+commands in a container confirm it.
+
+**A run keeps its log, and with a listing inside it would not.** Shown on `linux-clang-debug` the same
+day: a whole `ctest -j 2` run, with 176 tests not run and 4 failed for want of the binaries nothing had
+built, left a `LastTest.log` of 5,985 lines that names all 220 tests, `build.test_timeouts` with its
+count among them. The checks run by hand over the three trees wrote no file in any, nor a `Testing`
+directory where they were started. A scratch project of three tests, the middle one `ctest
+--show-only=json-v1` over its own build directory, shows what T403 took away: all three passed, and
+`LastTest.log` held three lines and none of the tests, the listing's.
 
 **The demonstration** that settled the default (2026-12-09, a scratch project, never the tree):
 `DART_TESTING_TIMEOUT` set to 5 before `include(CTest)`, and three tests, one with `TIMEOUT 5`, one
