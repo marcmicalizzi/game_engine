@@ -180,6 +180,7 @@ gfx foliage_reference_tests.cpp 4  # b103-msvc-debug
 gfx reconstruct_tests.cpp 4  # b103-msvc-debug
 gfx deform_tests.cpp 3  # b103-msvc-debug
 gfx light_grid_tests.cpp 3  # b103-msvc-debug
+gfx exact_arithmetic_tests.cpp 2  # estimate, R237 (2026-12-23), to measure: no device, every gfx module's SPIR-V read
 gfx occlusion_lod_tests.cpp 3  # b103-msvc-debug
 gfx rt_cluster_tests.cpp 3  # b103-msvc-debug
 gfx sampling_tests.cpp 3  # b103-msvc-debug

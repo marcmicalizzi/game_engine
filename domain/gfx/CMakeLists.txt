@@ -117,6 +117,8 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
   SOURCES tests/adapter_tests.cpp tests/device_tests.cpp tests/requirements_tests.cpp
           tests/opacity_micromap_tests.cpp
           tests/size_table.cpp
+          # NoContraction read from the modules that claim exact arithmetic (R237); no device.
+          tests/exact_arithmetic_tests.cpp
           # The output encode's CPU side (display.h): steps, the noise, the dither's ends, and a
           # 10-bit capture's reduction to 8 bits; no device.
           tests/display_tests.cpp
@@ -169,7 +171,7 @@ engine_shaders(NAME gfx_tests
           shaders/triangle.slang shaders/sky_probe.slang shaders/reconstruct_probe.slang
           shaders/world_eye_probe.slang shaders/terrain_material_probe.slang shaders/micromap_probe.slang
           shaders/terrain_mask_probe.slang shaders/deform_alloc_reference.slang
-          shaders/formation_probe.slang
+          shaders/formation_probe.slang shaders/exact_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
   # R384: the layered ground's parts as measurement folds, a resolve module no engine binary

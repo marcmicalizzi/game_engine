@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R237",
+  "reason": "Which computations claim exact arithmetic and what holds them: a paragraph of gfx.md and its two corrected sentences, a row of the index, and the two pages that name the keep key and the water's mode",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 121,
+    "page:docs/subsystems/gfx.md": 1031,
+    "page:docs/experiments/README.md": 270,
+    "page:docs/subsystems/water_state.md": 55
+  }
+}
