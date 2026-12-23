@@ -32,6 +32,12 @@
   declares has a compiled tests/size_table.cpp with at least one entry, or a line with its reason in
   tools/size-table-exemptions.txt.
 
+  One rule reads how a test opens its device (`test-device-profile`): options made in a file under a
+  tests/ directory carry the run's device profile (docs/ci/test-device-profile.md). Its marker, on
+  the line, the line above or in the file's first five lines, the reason required:
+
+      // engine-lint: allow-test-device-profile <reason>
+
   One rule reads the browser shell rather than C++ (`shell-html-sink`): every .js and .html file of
   apps/engine_shell/ puts other clients' text on the page as text and names no HTML sink.
 
@@ -456,6 +462,101 @@ foreach ($dir in $scanRoots) {
   }
 }
 
+# `test-device-profile` (roadmap T317; docs/ci/test-device-profile.md). `ENGINE_GFX_TEST_DEVICE`
+# opens a test's device without what a weaker card lacks, and it reaches a case only where the case
+# asks for it. A case that made options of its own ran on the card as it is while the run said it
+# was the lower tier's, so a file under a tests/ directory that makes `gfx::DeviceOptions` without
+# the profile is reported (a bench measures the card and is not read). A lint cannot follow a value,
+# so the rule reads what it can, per C++ file, comments dropped and the lines joined:
+#   - options made with braces, `gfx::DeviceOptions{...}`, `gfx::DeviceOptions o{...}` or `= {...}`,
+#     a default argument among them, whose braces name no profile;
+#   - options declared bare, `gfx::DeviceOptions o;`, when nothing before the next declaration of
+#     that name gives them one: `o.overrides = ` from gfx::test_device_overrides() or
+#     gfx::test_profile_overrides(...), or `o` handed to gfx_test::open_device or
+#     gfx_test::device_options, which add it;
+#   - `create({...})` on a name the file declares a `Device`.
+# `gfx::DeviceOptions{}.field` reads a default and is not reported. Not seen: options from a helper
+# of another file, a name given by `auto` or an alias, and an `overrides` assigned over afterwards.
+# The home, raster_path.h, whose default arguments go through the profile, is not read. A case about
+# the device itself, or one that needs what the lower tier lacks, says so with
+# `engine-lint: allow-test-device-profile <reason>` on its line, the line above, or in the file's
+# first five lines, the reason required. `Pending` lists the files not moved yet: reported, exit 0,
+# and only ever shorter (T317's page says what each one waits for).
+$profileRule = @{
+  Name = 'test-device-profile'
+  Pending = @('systems/water/tests/channel_relief_tests.cpp',
+              'systems/water/tests/resolve_class_water_tests.cpp')
+}
+$profileHome = @('domain/gfx/tests/raster_path.h')
+$profileSource = '\btest_(?:device|profile)_overrides\s*\('
+# Braces up to three deep, their inside captured; a lambda's `-> gfx::DeviceOptions {` is a body.
+$profileMade = '(?<!->\s*(?:engine::)?(?:gfx::)?)\bDeviceOptions\s*&?\s*(?:\w+\s*)?(?:=\s*)?\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}(?!\s*\.)'
+$profileBare = '\bDeviceOptions\s+(\w+)\s*;'
+$profileDevice = '\bDevice\s*&?\s*(\w+)\s*[;,)]'
+$profileMarker = 'engine-lint:[ \t]*allow-test-device-profile\b(.*)$'
+$profileMessage = 'a test opens its device as the run''s device profile asks (ENGINE_GFX_TEST_DEVICE), or a run as the weaker card tests the stronger one: test::open_device (<test_gpu_device.h>), gfx_test::open_device in gfx''s tests, renderer_test::device_options() in the renderer''s and the water''s; a case about the device itself, or one that needs what the lower tier lacks, says so with // engine-lint: allow-test-device-profile <reason>, see docs/ci/test-device-profile.md'
+foreach ($dir in $scanRoots) {
+  $sources = Get-ChildItem -Path $dir -Recurse -Include *.h, *.hpp, *.cpp, *.inl -File |
+    Where-Object { $_.FullName -notmatch '[\\/](third_party|build|_deps)[\\/]' }
+  foreach ($file in $sources) {
+    $rel = ([IO.Path]::GetRelativePath($Root, $file.FullName)) -replace '\\', '/'
+    if ($rel -notmatch '(^|/)tests/' -or $rel -in $profileHome) { continue }
+    $raw = [IO.File]::ReadAllText($file.FullName)
+    if (-not $raw.Contains('Device')) { continue }
+    $lines = $raw.Replace("`r`n", "`n") -split "`n"
+    if (@($lines | Select-Object -First 5) -match 'engine-lint:[ \t]*allow-test-device-profile[ \t]+\S') { continue }
+    $code = @(foreach ($line in $lines) {
+      $c = $line -replace '/\*.*?\*/', '' -replace '//.*$', ''
+      if ($c -match '^\s*(\*|/\*)') { '' } else { $c }
+    })
+    $joined = $code -join "`n"
+    $starts = [System.Collections.Generic.List[int]]::new()
+    foreach ($m in [regex]::Matches($joined, $profileMade)) {
+      if ($m.Groups[1].Value -cnotmatch $profileSource) { $starts.Add($m.Index) }
+    }
+    $bare = @([regex]::Matches($joined, $profileBare))
+    for ($b = 0; $b -lt $bare.Count; $b++) {
+      $name = $bare[$b].Groups[1].Value
+      $end = $joined.Length
+      for ($n = $b + 1; $n -lt $bare.Count; $n++) {
+        if ($bare[$n].Groups[1].Value -ceq $name) { $end = $bare[$n].Index; break }
+      }
+      $region = $joined.Substring($bare[$b].Index, $end - $bare[$b].Index)
+      $given = "\b$name\.overrides\s*=[^;]*$profileSource|\bgfx_test::(?:open_device|device_options)\s*\([^;]*\b$name\b"
+      if ($region -cnotmatch $given) { $starts.Add($bare[$b].Index) }
+    }
+    $devices = @([regex]::Matches($joined, $profileDevice) | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique -CaseSensitive)
+    if ($devices.Count -gt 0) {
+      $braced = '\b(?:' + ($devices -join '|') + ')\s*(?:\.|->)\s*create\s*\(\s*\{([^;]*)'
+      foreach ($m in [regex]::Matches($joined, $braced)) {
+        if ($m.Groups[1].Value -cnotmatch $profileSource) { $starts.Add($m.Index) }
+      }
+    }
+    $hitLines = [System.Collections.Generic.SortedSet[int]]::new()
+    foreach ($start in $starts) {
+      [void]$hitLines.Add(([regex]::Matches($joined.Substring(0, $start), "`n")).Count)
+    }
+    foreach ($i in $hitLines) {
+      $marked = $null
+      if ($lines[$i] -match $profileMarker) { $marked = $Matches[1] }
+      elseif ($i -gt 0 -and $lines[$i - 1] -match $profileMarker) { $marked = $Matches[1] }
+      if ($null -ne $marked) {
+        if ($marked.Trim() -eq '') {
+          $violations.Add(("{0}:{1}: [test-device-profile] an allow-test-device-profile marker says why: engine-lint: allow-test-device-profile <reason>`n    {2}" -f $rel, ($i + 1), $lines[$i].Trim()))
+        }
+        continue
+      }
+      $report = "{0}:{1}: [test-device-profile] {2}`n    {3}" -f $rel, ($i + 1), $profileMessage, $lines[$i].Trim()
+      if ($rel -in $profileRule.Pending) {
+        $pending.Add($report)
+        $pendingHits["$($profileRule.Name)|$rel"] = $true
+      } else {
+        $violations.Add($report)
+      }
+    }
+  }
+}
+
 # `machine-path` (docs/ci/machine-paths.md; roadmap T175). The repository is public and outlives
 # every checkout, so no tracked text file names a path of the machine it was written on: a user's
 # profile (`<drive>:\Users\<name>`, `/home/<name>`, `/Users/<name>`, and their Git Bash and WSL
@@ -736,7 +837,7 @@ if (Test-Path -LiteralPath $toolsDir) {
 # says nothing about the list.
 $ownRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\', '/')
 $checkGone = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') -eq $ownRoot
-foreach ($rule in $rules) {
+foreach ($rule in @($rules) + @($profileRule)) {
   foreach ($entry in @($rule.Pending)) {
     if (-not $entry -or $pendingHits.ContainsKey("$($rule.Name)|$entry")) { continue }
     $there = Test-Path -LiteralPath (Join-Path $Root $entry)

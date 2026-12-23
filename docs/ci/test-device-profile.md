@@ -1,0 +1,87 @@
+# The test device profile
+
+`ENGINE_GFX_TEST_DEVICE` makes a run test a weaker card than the one it has. The device each case
+opens lacks what the profile removes, so the renderer resolves its settings, builds its pipelines
+and refuses what it refuses as it would on that card. What the profiles are, and what gfx's own suite
+does under each, is in [gfx](../subsystems/gfx.md); the table is `gfx::test_profile_overrides`
+(`domain/gfx/test_profile.h`) and nowhere else.
+
+It reaches a case only where the case asks for it. A case that made `gfx::DeviceOptions{}` of its own
+ran on the card as it is, and the run called the result the lower tier's. That was the state of 85
+places in 25 test files on 2026-12-23, `systems/water`'s pictures most of them (roadmap T317), and
+nothing would have stopped the next one, so a lint rule now does.
+
+## How a test opens its device
+
+| Where the test is | It opens with |
+|---|---|
+| `domain/gfx/tests` | `gfx_test::open_device(device)`, or with options of the case's: `gfx_test::open_device(device, options)` (`raster_path.h`) |
+| `systems/renderer/tests`, `systems/water/tests` | `device.create(renderer_test::device_options(), &error)` (`<test_device.h>`) |
+| `systems/water_live/tests` | its own `water_live_test_device.h` |
+| anywhere else whose target links gfx | `test::open_device(device, error)` (`<test_gpu_device.h>`, in `tests/support`) |
+| a case that compares this card with the lower tier in one run | `options.overrides = gfx::test_profile_overrides("titanxp")` for the second device |
+
+Each fails the case, rather than skipping it, when a profile was asked for and yielded no device.
+`test::open_device` also holds the device it opened to lack every row the profile removes.
+
+A program a test *starts* reads the same variable through `gfx::test_device_overrides()`, which
+answers only under a live test run; a host that does not call it opens the card as it is, and no rule
+sees that.
+
+## The rule
+
+`tools/lint.ps1`'s `test-device-profile` reads every C++ file under a `tests/` directory; a bench
+measures the card and is not read. It reports options made with braces that name no profile (a default
+argument among them), options declared bare and never given one before the next declaration of the
+same name, and `create({...})` on a device. It does not follow a value: options that arrive from a
+helper in another file, a name given by `auto` or an alias, and an `overrides` assigned over after the
+profile was put in are not seen.
+
+A case that must have the card as it is says so on the line, the line above, or in the file's first
+five lines, and the reason is required:
+
+```cpp
+// engine-lint: allow-test-device-profile the traced reflection is the case's subject
+```
+
+A reason names what the lower tier lacks, or that the case is about the device itself. "It fails under
+`titanxp`" is not one: that is what the profile is for, and it is reported.
+
+## The cases that keep the card's own tier
+
+Moving these would have made them skip or test something else. Everything in the water's three files
+draws with `ShadowMode::RayTraced` and already skips on a card with no ray queries.
+
+| File | Opens | Why |
+|---|---|---|
+| `domain/gfx/tests/device_tests.cpp` | 1 | compares the device with its adapter's own report |
+| `domain/gfx/tests/requirements_tests.cpp` | 5 | builds machine profiles of its own |
+| `systems/water/tests/refract_scene_tests.cpp` | 14 | the refraction ray, and the eye under the water, by the traced module |
+| `systems/water/tests/reflect_scene_tests.cpp` | 6 | the traced reflection and the traced bounce; its foliage case takes the profile |
+| `systems/water/tests/channel_light_scene_tests.cpp` | 2 | the traced cache's share of the ambient under a roof |
+
+## The files the rule lists as pending
+
+Reported on every run, exit 0; an entry whose file no longer has a hit is refused, so the list only
+shrinks. The four opens in them draw pictures that have never been drawn by the untraced tier, so
+reading could not say that moving them is safe. Each needs one run under `titanxp`, and then either
+the move or a row for the fault it shows.
+
+| File | What waits |
+|---|---|
+| `systems/water/tests/channel_relief_tests.cpp` | the picture case, "a bed's clasts break the riffle's surface and nothing else", and the probe that decides whether it runs; the file's two shader cases take the profile |
+| `systems/water/tests/resolve_class_water_tests.cpp` | "a basin's ground by the module without water is the one draw's" and "under the water every class is seen through it" |
+
+## Which runs use it
+
+The merge's weaker-card leg runs the renderer, the water, `water_live`, `scene_collision` and
+`engine-cli` under `titanxp` (`tools/lib/Gate.psm1`). It does not run gfx, `doc_scene`, `scatter`,
+`volumetrics` or the editor, so a change to one of those is run under the profile by its author:
+
+```powershell
+$env:ENGINE_GFX_TEST_DEVICE = 'titanxp'
+tools/dev.ps1 test -Preset msvc-debug -Filter '^volumetrics'
+```
+
+The profile removes features. It does not make the card slower or its memory smaller, and it does not
+change the driver, so it finds a missing fallback and not a missing budget.
