@@ -398,7 +398,10 @@ TEST_CASE("npc: residents that cross the simulated edge, streamed, saved, loaded
 // the variable it does nothing, so the suite never writes into the repository.
 TEST_CASE("save corpus: write the resident save when asked") {
   const std::string out = test::detail::environment("ENGINE_SAVE_CORPUS_NPC_OUT");
-  if (out.empty()) return;
+  if (out.empty()) {
+    MESSAGE("ENGINE_SAVE_CORPUS_NPC_OUT is not set: no save written");
+    return;
+  }
   const test::TempDir tmp("cli_npc_corpus_write");
   REQUIRE(tmp.ok());
   const std::string doc = tmp.file("doc");

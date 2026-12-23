@@ -809,7 +809,12 @@ TEST_CASE("document corpus: every save's document opens and saves to what this v
     host.call("session.close", "{\"session\":\"" + session + "\"}");
     // A build without the capability a record type is a capability's keeps its records as data
     // and leaves the type out of the layer's table, so its bytes are not the corpus's.
-    if (can_load(save)) saved[save.name] = once;
+    if (can_load(save)) {
+      saved[save.name] = once;
+    } else {
+      MESSAGE(name << ": this build has no " << save.needs.front()
+                   << ", so its saved bytes are not compared with the corpus's");
+    }
   }
   const auto committed = [&](const char* name) {
     return document_files(root + "/" + name + "/document");
