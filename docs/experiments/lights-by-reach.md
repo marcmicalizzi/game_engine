@@ -225,15 +225,15 @@ and the campfire). So the tip builds a grid of one light there, of a reach about
 flicker's peak, and the +0.04 ms pays for that grid's cells and the walk over them as well as for
 the walk's code in the module (every pixel's leading-light loop asked through `light_walk_next`).
 The flight did not record `Stats::light_grid_cells`; a frame record of the forest would.
-*(2026-12-22, R214, written and not yet built or flown: a frame of one light with a reach builds no
-grid. Whether that is cheaper here is not known. The standing pose is 153 m from the fire and looks
-away from it, so no pixel in view is inside the grid's box: with the grid a pixel reads its 48-byte
-header and is done, without it the pixel reads the 64-byte light and tests its distance; the
-processor's build and copy of the cells go, and the walk's code stays. The pair is
+*(2026-12-23, R214: a frame of one light with a reach still builds its grid where the light does not
+reach the eye, as here. Whether it should is not known. The standing pose is 153 m from the fire and
+looks away from it, so no pixel in view is inside the grid's box: with the grid a pixel reads its
+48-byte header and is done, without it the pixel would read the 64-byte light and test its distance;
+the processor's build and copy of the cells would go, and the walk's code would stay. The pair is
 `renderer.lights.grid` on against off in one binary, since off draws a one-light frame by the walk
-R214 gives it: the settings above with the fire lit (`--no-lights` puts it out since R239), 300
-frames, A B B A, the resolve's median and `cpu.passes`; and again from a pose past the fire's reach
-that looks at it.)*
+`gfx::k_light_grid_least_lights` of 2 would give it: the settings above with the fire lit
+(`--no-lights` puts it out since R239), 300 frames, A B B A, the resolve's median and `cpu.passes`;
+and again from a pose past the fire's reach that looks at it.)*
 
 **The modules' size** (`fs_resolve`'s instructions, counted by walking each module's SPIR-V from
 `OpFunction` to `OpFunctionEnd`, as [resolve-cold-compile](resolve-cold-compile.md) counts them):

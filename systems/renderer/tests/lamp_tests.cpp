@@ -218,11 +218,11 @@ TEST_CASE("lamp: no light grid where every light reaches the eye, and one where 
     const std::span<const gfx::ResolveLight> lit(lighting.lights, lighting.light_count);
     CHECK_FALSE(gfx::light_grid_reaches_all(lit, Vec3{}));
     gfx::LightGrid grid;
-    REQUIRE(gfx::build_light_grid_at(lit, Vec3{}, std::span<u32>(cells.data(), cells.size()),
-                                     grid));
+    REQUIRE(
+        gfx::build_light_grid_at(lit, Vec3{}, std::span<u32>(cells.data(), cells.size()), grid));
     CHECK(gfx::light_grid_culls_at(grid, std::span<const u32>(cells.data(), cells.size()), Vec3{}));
     // That lamp with the stand-in's lights off, the frame's one light with a reach (R214): a grid
-    // over it culls at the eye, so one was built and kept every frame, and now none is.
+    // over it culls at the eye, so the frame has it, the one `build_light_grid` makes.
     LightingOptions lamp_only;
     lamp_only.lights = false;
     FrameLighting single;
@@ -234,8 +234,12 @@ TEST_CASE("lamp: no light grid where every light reaches the eye, and one where 
     REQUIRE(gfx::build_light_grid(alone, std::span<u32>(cells.data(), cells.size()), over_one));
     CHECK(gfx::light_grid_culls_at(over_one, std::span<const u32>(cells.data(), cells.size()),
                                    Vec3{}));
-    CHECK_FALSE(gfx::build_light_grid_at(alone, Vec3{}, std::span<u32>(cells.data(), cells.size()),
-                                         over_one));
+    gfx::LightGrid framed;
+    REQUIRE(gfx::build_light_grid_at(alone, Vec3{}, std::span<u32>(cells.data(), cells.size()),
+                                     framed));
+    CHECK(framed.count == 1);
+    CHECK(framed.cells == over_one.cells);
+    CHECK(framed.refs == over_one.refs);
   }
 }
 

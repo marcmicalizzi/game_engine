@@ -81,14 +81,15 @@ inline f64 light_grid_margin(f64 reach, f64 edge) noexcept {
 bool build_light_grid(std::span<const ResolveLight> lights, std::span<u32> cells,
                       LightGrid& header) noexcept;
 
-// The fewest lights with a reach a frame's grid is built over (R214). A reader of the whole array
-// reads that one light and tests its distance; a reader of a grid over it reads the grid's header
-// and, inside the box, its cell, and then the light where the cell holds it. That is a count of
-// reads and not a time. Where the light is far from the picture the grid's reader stops at the
-// header, and the grid may be the cheaper: the forest staging's one campfire, seen from its
-// standing pose, is such a frame, and it is not measured
+// The fewest lights with a reach a frame's grid is built over (R214): one, so a frame of a single
+// light out of the eye's reach has its grid as it had. Over one light the two walks trade reads:
+// the whole array's reads the light and tests its distance; a grid's reads the grid's header and,
+// inside the box, its cell, and then the light where the cell holds it. That is a count of reads
+// and not a time, and where the light is far from the picture the grid's reader stops at the
+// header, so the grid may be the cheaper: the forest staging's one campfire, seen from its standing
+// pose, is such a frame. Two is the value to take if the pair says otherwise; it is not flown
 // (lights-by-reach.md, "The fires, measured").
-inline constexpr u32 k_light_grid_least_lights = 2;
+inline constexpr u32 k_light_grid_least_lights = 1;
 
 // **The frame's grid, built only where it culls** (R214): `build_light_grid` for a frame whose eye
 // is at `eye`, or false, with nothing written to `cells` and the header empty, where the readers

@@ -448,13 +448,14 @@ TEST_CASE("light grid: a frame's grid is built where it culls at the eye and now
   std::vector<u32> built_cells(k_light_grid_words);
   std::vector<u32> cells(k_light_grid_words);
   u32 kept = 0;
+  u32 kept_of_one = 0;
   u32 dropped = 0;   // a grid was filled to be thrown away before R214
   u32 reaching = 0;  // R217's: every light reaches the eye, and no cell is chosen
   u32 wrong = 0;
   for (u32 trial = 0; trial < 600; ++trial) {
     std::vector<ResolveLight> lights;
     if (trial % 3 == 0) lights.push_back(moon());
-    const u32 n = 2 + trial % 7;
+    const u32 n = 1 + trial % 7;
     for (u32 i = 0; i < n; ++i) {
       if (trial % 2 == 0) {
         const f32 x = uniform(-200.0f, 200.0f);
@@ -484,14 +485,18 @@ TEST_CASE("light grid: a frame's grid is built where it culls at the eye and now
       continue;
     }
     ++kept;
+    kept_of_one += n == 1 ? 1u : 0u;
     const u64 bytes = light_grid_bytes(built);
     REQUIRE(light_grid_bytes(grid) == bytes);
     const bool same = std::memcmp(&grid, &built, sizeof(grid)) == 0 &&
                       std::memcmp(cells.data(), built_cells.data(), bytes - sizeof(grid)) == 0;
     wrong += same ? 0u : 1u;
   }
+  MESSAGE("kept " << kept << " (" << kept_of_one << " of one light), dropped " << dropped
+                  << ", reaching " << reaching);
   CHECK(wrong == 0);
   CHECK(kept > 50);
+  CHECK(kept_of_one > 0);  // a single light out of the eye's reach keeps its grid
   CHECK(dropped > 20);
   CHECK(reaching > 20);
 }
@@ -511,8 +516,9 @@ TEST_CASE("light grid: a frame without its grid sums the light the grid summed")
   std::vector<u32> built_cells(k_light_grid_words);
   std::vector<u32> cells(k_light_grid_words);
   const std::vector<u32> none;
-  u32 of_one = 0;   // scenes of one light with a reach
-  u32 of_more = 0;  // scenes whose eye's cell would hold every light
+  u32 one_kept = 0;  // scenes of one light whose grid culls at the eye, and is built
+  u32 of_one = 0;    // scenes of one light, which the eye's cell holds: no grid
+  u32 of_more = 0;   // scenes of more whose eye's cell would hold every light
   u32 wrong = 0;
   u32 not_clear = 0;
   u32 spared = 0;
@@ -534,7 +540,10 @@ TEST_CASE("light grid: a frame without its grid sums the light the grid summed")
       lights.push_back(light);
     }
     LightGrid grid;
-    if (build_light_grid_at(lights, Vec3{}, cells, grid)) continue;  // the grid is read as it was
+    if (build_light_grid_at(lights, Vec3{}, cells, grid)) {  // the grid is read as it was
+      one_kept += n == 1 ? 1u : 0u;
+      continue;
+    }
     (n == 1 ? of_one : of_more) += 1;
     LightGrid built;
     REQUIRE(build_light_grid(lights, built_cells, built));
@@ -550,45 +559,58 @@ TEST_CASE("light grid: a frame without its grid sums the light the grid summed")
       for (u32 k = 0; k < 16; ++k) {
         const f32 turn = uniform(0.0f, 6.28f);
         const f32 s = light.position_radius.w * uniform(0.98f, 1.02f);
-        points.push_back(Vec3{light.position_radius.x + s * std::cos(turn),
-                              light.position_radius.y,
+        points.push_back(Vec3{light.position_radius.x + s * std::cos(turn), light.position_radius.y,
                               light.position_radius.z + s * std::sin(turn)});
       }
     }
     for (const Vec3& p : points) {
       const Summed whole = sum_at(lights, nullptr, none, p);
       const Summed by_grid = sum_at(lights, &built, built_cells, p);
-      const bool same =
-          same_bits(whole.light, by_grid.light) && whole.reaching == by_grid.reaching;
+      const bool same = same_bits(whole.light, by_grid.light) && whole.reaching == by_grid.reaching;
       wrong += same && whole.visited == lights.size() ? 0u : 1u;
       not_clear += by_grid.not_clear;
       spared += by_grid.visited < whole.visited ? 1u : 0u;
       lit += whole.reaching.size() > built.first ? 1u : 0u;  // by a light with a reach
     }
   }
+  MESSAGE("of one " << of_one << " (" << one_kept << " more kept their grid), of more " << of_more
+                    << ", spared " << spared << ", lit " << lit);
   CHECK(wrong == 0);
   CHECK(not_clear == 0);
-  CHECK(of_one == 50);  // every scene of one light, wherever its reach ends
+  CHECK(of_one + one_kept == 50);  // every scene of one light
+  CHECK(of_one > 0);
   CHECK(of_more > 60);
   CHECK(spared > 10000);
   CHECK(lit > 2000);
 }
 
-// R214: one light with a reach is no grid, near the eye or far, behind a moon or alone.
-TEST_CASE("light grid: a frame of one light with a reach walks its array") {
+// R214: one light with a reach is no grid where it reaches the eye, and `build_light_grid`'s where
+// it does not, behind a moon or alone. The far one is what `k_light_grid_least_lights` of 2 would
+// drop.
+TEST_CASE(
+    "light grid: a frame of one light with a reach walks its array where it reaches the eye") {
   std::vector<u32> cells(k_light_grid_words, 0xdeadbeefu);
   LightGrid grid;
   const ResolveLight fire = point({30.0f, 0.0f, 0.0f}, 82.0f);
   const ResolveLight far_lamp = point({300.0f, 0.0f, 0.0f}, 8.0f);
-  for (const ResolveLight& light : {fire, far_lamp}) {
-    const std::vector<ResolveLight> alone = {light};
-    const std::vector<ResolveLight> behind_a_moon = {moon(), light};
-    CHECK_FALSE(build_light_grid_at(alone, Vec3{}, cells, grid));
-    CHECK_FALSE(build_light_grid_at(behind_a_moon, Vec3{}, cells, grid));
-  }
+  CHECK_FALSE(build_light_grid_at(std::vector<ResolveLight>{fire}, Vec3{}, cells, grid));
+  CHECK_FALSE(build_light_grid_at(std::vector<ResolveLight>{moon(), fire}, Vec3{}, cells, grid));
   CHECK_FALSE(build_light_grid_at(std::vector<ResolveLight>{moon()}, Vec3{}, cells, grid));
   CHECK_FALSE(build_light_grid_at(std::span<const ResolveLight>{}, Vec3{}, cells, grid));
   CHECK(cells[0] == 0xdeadbeefu);  // nothing was written to learn it
+  std::vector<u32> built_cells(k_light_grid_words);
+  for (const bool behind_a_moon : {false, true}) {
+    CAPTURE(behind_a_moon);
+    std::vector<ResolveLight> lights;
+    if (behind_a_moon) lights.push_back(moon());
+    lights.push_back(far_lamp);
+    LightGrid built;
+    REQUIRE(build_light_grid(lights, built_cells, built));
+    REQUIRE(build_light_grid_at(lights, Vec3{}, cells, grid));
+    CHECK(std::memcmp(&grid, &built, sizeof(grid)) == 0);
+    CHECK(std::memcmp(cells.data(), built_cells.data(), light_grid_bytes(built) - sizeof(built)) ==
+          0);
+  }
   const std::vector<ResolveLight> two = {moon(), fire, far_lamp};
   CHECK(build_light_grid_at(two, Vec3{}, cells, grid));
   CHECK(grid.count == 3);
