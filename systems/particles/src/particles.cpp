@@ -17,8 +17,9 @@ tunables::Bool particles_enabled{
     "made (docs/subsystems/particles.md)."};
 tunables::Int particles_capacity{
     "particles.capacity", 4096, 1, 1 << 20,
-    "The most particles that fly at once, 80 bytes each. A change empties the pool. When births "
-    "want more, the particle that has lived the largest share of its life goes first."};
+    "The most particles that fly at once, 220 bytes each on the host once an emitter throws. A "
+    "change empties the pool. When births want more, the particle that has lived the largest share "
+    "of its life goes first."};
 tunables::Int particles_substeps{
     "particles.substeps", 1, 1, 16,
     "How many steps a particle's flight takes in one tick. A change empties the pool. One stops a "

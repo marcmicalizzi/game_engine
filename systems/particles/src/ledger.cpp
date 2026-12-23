@@ -179,7 +179,7 @@ void make_particle(const EmitterDesc& e, const Air& air, u64 tick, u32 index, f6
   const f64 rim = det::cos(std::min(e.spread_rad, k_half_turn));
   const f64 up = 1.0 - draws.unit(k_draw_tilt) * (1.0 - rim);
   const f64 out = std::sqrt(std::max(0.0, 1.0 - up * up));
-  const f64 turn = 2.0 * k_half_turn *draws.unit(k_draw_turn);
+  const f64 turn = 2.0 * k_half_turn * draws.unit(k_draw_turn);
   const Vec3 leaving{static_cast<f32>(out * det::cos(turn)), static_cast<f32>(up),
                      static_cast<f32>(out * det::sin(turn))};
   const f32 speed = static_cast<f32>(draw(e.speed_m_s, draws.unit(k_draw_speed)));
@@ -219,6 +219,7 @@ bool ParticleLedger::configure(const LedgerConfig& config, std::string* error) {
   ends_.assign(config.capacity, u64{0});
   occupants_.assign(config.capacity, Occupant{});
   candidates_.reserve(config.capacity);
+  spawns_.reserve(config.capacity);
   return true;
 }
 
@@ -227,7 +228,7 @@ void ParticleLedger::release() noexcept {
   ends_ = Vector<u64>{};
   occupants_ = Vector<Occupant>{};
   order_ = Vector<u32>{};
-  births_ = Vector<Birth>{};
+  counts_ = Vector<u32>{};
   candidates_ = Vector<u32>{};
   spawns_ = Vector<Spawn>{};
   stats_ = LedgerStats{};
@@ -254,6 +255,37 @@ void ParticleLedger::make_room(u32 wanted, u64 tick) {
   }
   for (u32 i = 0; i < wanted; ++i)
     ends_[candidates_[i]] = 0;
+}
+
+// Cuts counts_, which sum to more than the pool has slots, to what the budget's order keeps of a
+// crowd of births: the lowest indices of every emitter, and at the index the slots run out at, the
+// smaller emitter ids. That is one level for all of them and one more each for the first few.
+void ParticleLedger::share_slots() {
+  const auto up_to = [this](u32 most) {
+    u64 sum = 0;
+    for (const u32 count : counts_)
+      sum += std::min(count, most);
+    return sum;
+  };
+  // The highest level that fits. The capacity itself does not: no count is past it, so there the
+  // sum is the whole crowd.
+  u32 level = 0;
+  u32 over = config_.capacity;
+  while (over - level > 1) {
+    const u32 middle = level + (over - level) / 2;
+    if (up_to(middle) <= config_.capacity)
+      level = middle;
+    else
+      over = middle;
+  }
+  u64 left = config_.capacity - up_to(level);
+  for (u32& count : counts_) {
+    if (count <= level) continue;
+    count = level;
+    if (left == 0) continue;
+    ++count;
+    --left;
+  }
 }
 
 void ParticleLedger::advance(u64 tick, std::span<const EmitterDesc> emitters) {
@@ -289,8 +321,9 @@ void ParticleLedger::advance(u64 tick, std::span<const EmitterDesc> emitters) {
   std::sort(order_.begin(), order_.end(),
             [emitters](u32 a, u32 b) { return emitters[a].id < emitters[b].id; });
 
-  births_.clear();
+  counts_.clear();
   u64 thrown = 0;
+  u64 wanted = 0;
   for (u32 at = 0; at < order_.size(); ++at) {
     const Id128 id = emitters[order_[at]].id;
     const bool twin = (at > 0 && emitters[order_[at - 1]].id == id) ||
@@ -298,28 +331,20 @@ void ParticleLedger::advance(u64 tick, std::span<const EmitterDesc> emitters) {
     if (twin) {
       refusal_ = "particles: two emitters share an id";
       ++stats_.emitters_refused;
+      counts_.push_back(0);
       continue;
     }
     const u64 count = births_on_tick(emitters[order_[at]], tick, config_.tick_seconds);
     thrown += count;
     // Past `capacity` births of one emitter the rest are always the first the rule drops.
-    const u32 kept = static_cast<u32>(std::min<u64>(count, capacity));
-    for (u32 index = 0; index < kept; ++index)
-      births_.push_back(Birth{at, index});
+    counts_.push_back(static_cast<u32>(std::min<u64>(count, capacity)));
+    wanted += counts_.back();
   }
 
   // More births than slots: everything in flight has lived some share of its life and a birth none,
   // so all of it goes, and then the births by the same rule, whose shares and ticks are equal.
-  if (births_.size() > capacity) {
-    std::sort(births_.begin(), births_.end(), [](const Birth& a, const Birth& b) {
-      return a.index != b.index ? a.index < b.index : a.emitter < b.emitter;
-    });
-    births_.resize(capacity);
-    std::sort(births_.begin(), births_.end(), [](const Birth& a, const Birth& b) {
-      return a.emitter != b.emitter ? a.emitter < b.emitter : a.index < b.index;
-    });
-  }
-  const u32 born = static_cast<u32>(births_.size());
+  if (wanted > capacity) share_slots();
+  const u32 born = static_cast<u32>(std::min<u64>(wanted, capacity));
   stats_.born = born;
   stats_.refused = thrown - born;
   const u32 room = capacity - flying;
@@ -331,17 +356,19 @@ void ParticleLedger::advance(u64 tick, std::span<const EmitterDesc> emitters) {
 
   // Births by emitter and index into the free slots in ascending order.
   u32 slot = 0;
-  for (const Birth& b : births_) {
-    while (ends_[slot] != 0)
-      ++slot;
-    const EmitterDesc& e = emitters[order_[b.emitter]];
-    Spawn spawn;
-    make_particle(e, config_.air, tick, b.index, config_.tick_seconds, config_.substeps,
-                  spawn.state, spawn.birth);
-    spawn.slot = slot;
-    ends_[slot] = tick + spawn.birth.life_ticks;
-    occupants_[slot] = Occupant{e.id, tick, spawn.birth.life_ticks, b.index};
-    spawns_.push_back(spawn);
+  for (u32 at = 0; at < order_.size(); ++at) {
+    const EmitterDesc& e = emitters[order_[at]];
+    for (u32 index = 0; index < counts_[at]; ++index) {
+      while (ends_[slot] != 0)
+        ++slot;
+      Spawn spawn;
+      make_particle(e, config_.air, tick, index, config_.tick_seconds, config_.substeps,
+                    spawn.state, spawn.birth);
+      spawn.slot = slot;
+      ends_[slot] = tick + spawn.birth.life_ticks;
+      occupants_[slot] = Occupant{e.id, tick, spawn.birth.life_ticks, index};
+      spawns_.push_back(spawn);
+    }
   }
 }
 

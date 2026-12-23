@@ -74,14 +74,14 @@ TEST_CASE("particles: an emitter throws its rate's whole particles and its burst
     e.rate_per_s = rate;
     e.burst = 0;
     u64 sum = 0;
-    bool near = true;
+    bool kept_up = true;
     for (u64 t = 7; t < 7 + 600; ++t) {
       sum += births_on_tick(e, t, k_tick);
       // Never a whole particle behind the rate, nor ahead of it.
       const f64 owed = rate * static_cast<f64>(t - 6) * k_tick;
-      near = near && std::fabs(static_cast<f64>(sum) - owed) <= 1.0;
+      kept_up = kept_up && std::fabs(static_cast<f64>(sum) - owed) <= 1.0;
     }
-    CHECK(near);
+    CHECK(kept_up);
   }
   e.rate_per_s = 60.0;
   e.duration_ticks = 30;
@@ -245,6 +245,19 @@ TEST_CASE("particles: a crowd of births is dropped evenly from every emitter") {
   CHECK(pool.ledger.stats().refused == 192);
   CHECK(kept(pool.ledger, a.id) == std::vector<u32>{0, 1, 2, 3});
   CHECK(kept(pool.ledger, b.id) == std::vector<u32>{0, 1, 2, 3});
+
+  // One that asks for less than its part keeps all of it, and the slot that is left after an even
+  // cut goes to the smaller id.
+  Pool uneven(config(9));
+  const EmitterDesc few = puff(1, 2, 0);
+  const EmitterDesc many = puff(2, 100, 0);
+  const EmitterDesc more = puff(3, 100, 0);
+  uneven.tick(0, {more, few, many});
+  CHECK(uneven.ledger.stats().born == 9);
+  CHECK(uneven.ledger.stats().refused == 193);
+  CHECK(kept(uneven.ledger, few.id) == std::vector<u32>{0, 1});
+  CHECK(kept(uneven.ledger, many.id) == std::vector<u32>{0, 1, 2, 3});
+  CHECK(kept(uneven.ledger, more.id) == std::vector<u32>{0, 1, 2});
 }
 
 TEST_CASE("particles: the pool holds its bounds, and the ledger knows who flies without asking") {
@@ -358,6 +371,21 @@ TEST_CASE("particles: a full pool's tick allocates nothing") {
   for (u64 t = 120; t < 240; ++t)
     steady.tick(t, all);
   CHECK(mem::allocations_on_thread() == allocations);
+}
+
+TEST_CASE("particles: the first burst past the pool allocates nothing, however late it comes") {
+  Pool pool(config(64));
+  const std::vector<EmitterDesc> all = {grinder(1), puff(1, 500, 90)};
+  for (u64 t = 0; t < 60; ++t)
+    pool.tick(t, all);
+  const u64 allocations = mem::allocations_on_thread();
+  u32 most = 0;
+  for (u64 t = 60; t < 120; ++t) {
+    pool.tick(t, all);
+    most = std::max(most, pool.ledger.stats().born);
+  }
+  CHECK(mem::allocations_on_thread() == allocations);
+  CHECK(most == 64);
 }
 
 TEST_CASE("particles: a pool of nothing is refused and holds nothing") {

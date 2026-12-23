@@ -38,6 +38,8 @@ Behaviour is the record's and never the code's. The fields are in `schemas/parti
 
 The pool is `particles.capacity` slots, 4,096 by default, and never grows. **When births want more slots than are free, the particle that has lived the largest share of its life goes first.** Between equal shares goes the one thrown later within its emitter's tick, then the one born earlier, then the larger emitter id. The order is total, so the same particles go on every machine. A birth has lived nothing, so none is refused while anything older flies, and a tick with more births than the pool has slots keeps the same number from every emitter. `LedgerStats` counts what was evicted in flight and what was refused at birth.
 
+Everything a tick needs is made with the pool, 220 bytes a slot on the host: 80 of particle, 40 of who holds the slot and until when, and 100 of room for a tick in which every slot is born. So a burst past the whole pool allocates no more than a quiet tick, however many emitters it comes from. What grows is a list of the emitters themselves, to the most there have been.
+
 The pool is one for the world, so a fire a long way off can cost a near one its last sparks. Choosing by distance needs an eye, and the simulation may not depend on one.
 
 ## The flight
@@ -87,7 +89,7 @@ Every tier's emitters throw, and the pool bounds them. An emitter whose record i
 - No slot past the capacity is named, and the ledger's count of who flies is the number of live particles in the field, every tick.
 - A dead slot's bytes do not change.
 - The same emitters give the same bytes, whatever order they come in.
-- A full pool's tick allocates nothing.
+- A tick allocates nothing for a particle: not a full pool's, and not the first burst past it.
 
 ## Public API
 

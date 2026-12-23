@@ -117,8 +117,10 @@ struct LedgerStats {
 
 class ParticleLedger {
  public:
-  /// Makes the slots: the only allocation that follows the capacity. False, with a sentence and
-  /// nothing held, for a capacity, a substep count or a tick of nothing.
+  /// Makes the slots and the room a tick of the most births needs, 140 bytes a slot: no later tick
+  /// allocates for a particle. What a tick keeps of the emitters, two words each, grows to the most
+  /// there have been. False, with a sentence and nothing held, for a capacity, a substep count or a
+  /// tick of nothing.
   bool configure(const LedgerConfig& config, std::string* error = nullptr);
   /// Back to nothing held, memory included.
   void release() noexcept;
@@ -155,17 +157,14 @@ class ParticleLedger {
   const Occupant& occupant(u32 slot) const noexcept { return occupants_[slot]; }
 
  private:
-  struct Birth {
-    u32 emitter = 0;  // in order_
-    u32 index = 0;
-  };
   void make_room(u32 wanted, u64 tick);
+  void share_slots();
 
   LedgerConfig config_;
   Vector<u64> ends_;  // the tick a slot frees on; 0 is free
   Vector<Occupant> occupants_;
-  Vector<u32> order_;    // the emitters that may throw, by id
-  Vector<Birth> births_;
+  Vector<u32> order_;       // the emitters that may throw, by id
+  Vector<u32> counts_;      // the tick's births of each, in order_'s order
   Vector<u32> candidates_;  // make_room's
   Vector<Spawn> spawns_;
   LedgerStats stats_;
