@@ -843,6 +843,167 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
   if (t == 0u) ghosts[1] = float4(s_ga[0], s_gb[0], 0.0, 0.0);
 }
 
+// ---- the wet workgroups (W403) ------------------------------------------------------------------
+//
+// Compiled only into shaders/water_step_wet.slang's module, which defines WATER_WET_GROUPS and
+// includes this file: StepOptions::wet_groups runs that module, and without the define nothing of
+// this is in the text the plain module is compiled from (docs/subsystems/water_live.md, "Only the
+// wet workgroups"). mark_main, one workgroup before each update, lists the workgroups the update
+// must run and update_main is dispatched over the list. A workgroup left out holds zero bits in
+// every plane of both copies of the state and would have written zero again.
+#ifdef WATER_WET_GROUPS
+
+// state_in is the state's second copy (DeviceStep::params): which occupancy is whose.
+static const uint k_flag_second_copy = 512u;
+
+// A workgroup's occupancy in one copy of the state: any bit set in any plane of any of its cells,
+// and a depth with any bit set in the column or the row that faces a neighbour. Mirrored by
+// wet_groups.h.
+static const uint k_wet_any = 1u;
+static const uint k_wet_west = 2u;
+static const uint k_wet_east = 4u;
+static const uint k_wet_south = 8u;
+static const uint k_wet_north = 16u;
+
+// The buffer at faces_x, which this form never uses for faces: a word a workgroup, four times over:
+// the first copy's occupancy, the second's, the inputs (k_flag_source where a source is not zero or
+// less, k_flag_feet where a fall lands; the host's), and the list mark_main writes. At faces_y, the
+// indirect dispatch's three words.
+uint* wet_words() { return (uint*)g_step.faces_x; }
+
+uint group_total() {
+  return g_step.groups_x * ((g_step.ny + k_group_side - 1u) / k_group_side);
+}
+
+uint copy_in() { return (g_step.flags & k_flag_second_copy) != 0u ? 1u : 0u; }
+
+groupshared uint s_wet;
+
+// The occupancy bits cell (x, y) of `state` gives its workgroup. A cell with a wave speed has a
+// depth, so only a cell without one is read back; it is read from the copy just written, because a
+// plane the step did not write (the remainder, without k_flag_compensate) keeps what it held.
+uint cell_bits(float* state, uint x, uint y, float2 speeds) {
+  uint depth = 1u;
+  if (!(speeds.x > 0.0)) {
+    const uint cells = g_step.nx * g_step.ny;
+    const uint i = y * g_step.nx + x;
+    const uint planes = k_carried != 0u ? k_first_carried + k_carried + 1u : k_first_carried;
+    depth = asuint(state[i]);
+    uint held = depth;
+    for (uint p = 1u; p < planes; ++p)
+      held |= asuint(state[p * cells + i]);
+    if (held == 0u) return 0u;
+  }
+  uint bits = k_wet_any;
+  if (depth != 0u) {
+    const uint lx = x % k_group_side;
+    const uint ly = y % k_group_side;
+    if (lx == 0u) bits |= k_wet_west;
+    if (lx == k_group_side - 1u) bits |= k_wet_east;
+    if (ly == 0u) bits |= k_wet_south;
+    if (ly == k_group_side - 1u) bits |= k_wet_north;
+  }
+  return bits;
+}
+
+// After write_partial, whose barriers stand between thread 0's clearing of s_wet and this. The OR
+// is the same in any order.
+void store_occupancy(uint local, uint group, uint copy, uint bits) {
+  if (bits != 0u) InterlockedOr(s_wet, bits);
+  GroupMemoryBarrierWithGroupSync();
+  if (local == 0u) wet_words()[copy * group_total() + group] = s_wet;
+}
+
+// Whether a ghost beside workgroup (gx, gy) holds water: any bit of a ghost's depth along the
+// workgroup's part of a side that has ghosts (edges_main has written this step's).
+bool ghost_water(uint gx, uint gy) {
+  const uint nx = g_step.nx;
+  const uint ny = g_step.ny;
+  const uint groups_y = (ny + k_group_side - 1u) / k_group_side;
+  uint held = 0u;
+  for (uint e = 0u; e < k_edge_count; ++e) {
+    if (edge_kind(e) < k_edge_flux) continue;
+    const bool beside = e == 0u   ? gx == 0u
+                        : e == 1u ? gx + 1u == g_step.groups_x
+                        : e == 2u ? gy == 0u
+                                  : gy + 1u == groups_y;
+    if (!beside) continue;
+    const uint from = (e < 2u ? gy : gx) * k_group_side;
+    const uint to = min(from + k_group_side, e < 2u ? ny : nx);
+    for (uint k = from; k < to; ++k) {
+      if (cell_kind(e, k) < k_edge_flux) continue;  // edges_main writes a split side's wall no ghost
+      held |= asuint(((float4*)g_step.ghosts)[ghost_slot(e, k)].x);
+    }
+  }
+  return held != 0u;
+}
+
+// The rule. A cell reads itself and its four neighbours, so a workgroup must run if either copy
+// holds a bit in it (its own water, or an older state to be written over), if water comes to it from
+// a source, a fall or a ghost, or if a neighbour's cells against it hold a depth. A corner is no
+// neighbour. Mirrored by wet_groups.h's group_runs, operand for operand.
+bool group_runs(uint here, uint before, uint input, uint west, uint east, uint south, uint north,
+                bool ghost) {
+  return ((here | before) & k_wet_any) != 0u || input != 0u || (west & k_wet_east) != 0u ||
+         (east & k_wet_west) != 0u || (south & k_wet_north) != 0u || (north & k_wet_south) != 0u ||
+         ghost;
+}
+
+bool group_due(uint group) {
+  uint* words = wet_words();
+  const uint total = group_total();
+  const uint across = g_step.groups_x;
+  const uint gx = group % across;
+  const uint gy = group / across;
+  uint* here = words + copy_in() * total;
+  uint* before = words + (1u - copy_in()) * total;
+  const uint input = words[2u * total + group] & g_step.flags;
+  const uint west = gx > 0u ? here[group - 1u] : 0u;
+  const uint east = gx + 1u < across ? here[group + 1u] : 0u;
+  const uint south = gy > 0u ? here[group - across] : 0u;
+  const uint north = group + across < total ? here[group + across] : 0u;
+  return group_runs(here[group], before[group], input, west, east, south, north,
+                    ghost_water(gx, gy));
+}
+
+groupshared uint s_due[k_group_cells];
+
+// One workgroup: each thread counts the due workgroups of its own run of the grid's, then writes
+// them behind those of the threads before it, so the list is in the grid's order with no atomic.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void mark_main(uint3 lid : SV_GroupThreadID) {
+  const uint t = lid.x;
+  const uint total = group_total();
+  const uint share = (total + k_group_cells - 1u) / k_group_cells;
+  const uint first = min(t * share, total);
+  const uint last = min(first + share, total);
+  uint mine = 0u;
+  for (uint g = first; g < last; ++g)
+    if (group_due(g)) ++mine;
+  s_due[t] = mine;
+  GroupMemoryBarrierWithGroupSync();
+  uint at = 0u;
+  uint due = 0u;
+  for (uint k = 0u; k < k_group_cells; ++k) {
+    if (k < t) at += s_due[k];
+    due += s_due[k];
+  }
+  uint* list = wet_words() + 3u * total;
+  for (uint g = first; g < last; ++g) {
+    if (!group_due(g)) continue;
+    list[at] = g;
+    ++at;
+  }
+  if (t != 0u) return;
+  uint* args = (uint*)g_step.faces_y;
+  args[0] = due;
+  args[1] = 1u;
+  args[2] = 1u;
+}
+
+#endif  // WATER_WET_GROUPS
+
 // ---- a workgroup's record ---------------------------------------------------------------------
 
 groupshared float s_speed_x[k_group_cells];
@@ -901,7 +1062,16 @@ void prime_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 li
     float* state = (float*)g_step.state_in;
     speeds = cell_speeds(state[i], state[cells + i], state[2u * cells + i]);
   }
+#ifdef WATER_WET_GROUPS
+  if (local == 0u) s_wet = 0u;
+#endif
   write_partial(local, group, speeds, 0.0, float4(0.0, 0.0, 0.0, 0.0), 0.0);
+#ifdef WATER_WET_GROUPS
+  uint bits = 0u;
+  if (id.x < g_step.nx && id.y < g_step.ny)
+    bits = cell_bits((float*)g_step.state_in, id.x, id.y, speeds);
+  store_occupancy(local, group, copy_in(), bits);
+#endif
 }
 
 // ---- the step's length and the ledger ---------------------------------------------------------
@@ -1199,7 +1369,15 @@ void write_carried(uint x, uint y, float dt, float lam, float loss, bool breaks,
 [numthreads(16, 16, 1)]
 void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
   const uint local = lid.y * k_group_side + lid.x;
+#ifdef WATER_WET_GROUPS
+  // The dispatch is over mark_main's list: the workgroup and its cells are the list's.
+  const uint group = wet_words()[3u * group_total() + gid.x];
+  id = uint3((group % g_step.groups_x) * k_group_side + lid.x,
+             (group / g_step.groups_x) * k_group_side + lid.y, 0u);
+  if (local == 0u) s_wet = 0u;
+#else
   const uint group = gid.y * g_step.groups_x + gid.x;
+#endif
   const uint nx = g_step.nx;
   const uint ny = g_step.ny;
   float2 speeds = float2(0.0, 0.0);
@@ -1424,4 +1602,9 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
     }
   }
   write_partial(local, group, speeds, cell_source, cell_open, cell_roundoff);
+#ifdef WATER_WET_GROUPS
+  uint bits = 0u;
+  if (id.x < nx && id.y < ny) bits = cell_bits((float*)g_step.state_out, id.x, id.y, speeds);
+  store_occupancy(local, group, 1u - copy_in(), bits);
+#endif
 }

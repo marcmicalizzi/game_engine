@@ -10,6 +10,7 @@
 #include <cstring>
 #include <shaders/water_fall.spv.h>
 #include <shaders/water_step.spv.h>
+#include <shaders/water_step_wet.spv.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -149,6 +150,12 @@ static void check_no_contraction(const unsigned char* spirv, usize bytes, const 
 TEST_CASE("water_live: the step's SPIR-V forbids contraction and asks for no fused multiply-add") {
   check_no_contraction(shaders::k_water_step_spirv, shaders::k_water_step_spirv_size,
                        "water_step.spv");
+}
+
+TEST_CASE("water_live: the wet workgroups' SPIR-V forbids contraction as the step's does") {
+  // The step's lines again in a module of their own (W403), under the same flag.
+  check_no_contraction(shaders::k_water_step_wet_spirv, shaders::k_water_step_wet_spirv_size,
+                       "water_step_wet.spv");
 }
 
 TEST_CASE("water_live: the fall ring's SPIR-V forbids contraction as the step's does") {

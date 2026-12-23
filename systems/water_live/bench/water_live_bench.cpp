@@ -79,6 +79,25 @@ Case make_case(Kind kind, u32 n) {
   return c;
 }
 
+// W403: how much of a flat grid stands under still water a metre deep, whole columns of workgroups
+// from the west between closed sides, in percent (0: every cell is wet, the lake): the share the
+// wet workgroups' form is paid by. Set by a bench before run_case and put back by it.
+u32 g_wet_percent = 0;
+
+void dry_the_rest(Case& c) {
+  if (g_wet_percent == 0) return;
+  const u32 n = c.config.nx;
+  const u32 columns = n / water_live::k_group_side;
+  const u32 wet = std::max(columns * g_wet_percent / 100, 1u) * water_live::k_group_side;
+  for (u32 y = 0; y < n; ++y) {
+    for (u32 x = wet; x < n; ++x) {
+      const usize i = usize{y} * n + x;
+      c.h[i] = 0.0;
+      c.bed[i] = 2.0;  // a bank a metre over the water: it stands
+    }
+  }
+}
+
 f64 percentile(std::vector<f64> v, f64 p) {
   if (v.empty()) return 0.0;
   std::sort(v.begin(), v.end());
@@ -110,6 +129,7 @@ void run_case(bench::State& state, Kind kind, water_live::StepOptions options, c
   }
   {
     Case c = make_case(kind, n);
+    dry_the_rest(c);
     if (foam) {  // one carried quantity, the foam's (W193): its plane, the dissipation's, the work
       c.config.carried = 1;
       c.config.carried_config[0] =
@@ -122,6 +142,7 @@ void run_case(bench::State& state, Kind kind, water_live::StepOptions options, c
               step.write_state(c.h, c.hu, c.hv, &error) &&
               timer.create(device, 1, 4 * k_batch, &error);
     std::vector<f64> step_ms, dt_ms, faces_ms, update_ms, span_ms;
+    std::vector<f64> mark_ms;  // the wet workgroups' list (W403), in step_ms with the rest
     f64 time_s = 0.0;
     u64 steps = 0;
     u32 batches = 0;
@@ -137,7 +158,10 @@ void run_case(bench::State& state, Kind kind, water_live::StepOptions options, c
           dt_ms.push_back(z.ms);
         } else {
           current += z.ms;
-          (std::strcmp(z.name, "water.faces") == 0 ? faces_ms : update_ms).push_back(z.ms);
+          if (std::strcmp(z.name, "water.mark") == 0)
+            mark_ms.push_back(z.ms);
+          else
+            (std::strcmp(z.name, "water.faces") == 0 ? faces_ms : update_ms).push_back(z.ms);
         }
       }
       if (current >= 0.0) step_ms.push_back(current);
@@ -207,6 +231,11 @@ void run_case(bench::State& state, Kind kind, water_live::StepOptions options, c
           form, kind_name(kind), n, median, percentile(step_ms, 0.95), percentile(dt_ms, 0.5),
           percentile(faces_ms, 0.5), percentile(update_ms, 0.5), percentile(span_ms, 0.5),
           cells / (median * 1e3), median / (cells * 1e-6), mean_dt, substeps, step_ms.size());
+      u32 ran = 0;
+      std::vector<u32> words(usize{step.group_count()} * water_live::k_wet_words_a_group);
+      if (step.runs_wet_groups() && step.read_wet_groups(words, ran, &error))
+        std::printf("water_live.%s.%s/%u: mark %.4f ms, %u of %u workgroups ran\n", form,
+                    kind_name(kind), n, percentile(mark_ms, 0.5), ran, step.group_count());
     }
     state.set_items(u64{k_batch} * n * n);
   }
@@ -223,6 +252,15 @@ water_live::StepOptions stored() {
   water_live::StepOptions o;
   o.stored_faces = true;
   return o;
+}
+
+// W403: the lake over `percent` of the grid's columns, every cell stepped or the wet workgroups.
+void run_part(bench::State& state, u32 percent, bool wet_groups, const char* form) {
+  water_live::StepOptions o;
+  o.wet_groups = wet_groups;
+  g_wet_percent = percent;
+  run_case(state, Kind::lake, o, form);
+  g_wet_percent = 0;
 }
 
 }  // namespace
@@ -245,6 +283,24 @@ ENGINE_BENCH_ARGS(water_live_foam_lake, "water_live.foam.lake", 256, 1024) {
 }
 ENGINE_BENCH_ARGS(water_live_foam_beach, "water_live.foam.beach", 256, 1024) {
   run_case(state, Kind::beach, native(), "foam", true);
+}
+// The wet workgroups' form beside the whole grid's over one grid a tenth and half under water, and
+// beside step.lake over one all under it (W403): what it saves, and what it costs where there is
+// nothing to save.
+ENGINE_BENCH_ARGS(water_live_whole_tenth, "water_live.whole.lake_tenth", 256, 1024, 2048) {
+  run_part(state, 10, false, "whole.tenth");
+}
+ENGINE_BENCH_ARGS(water_live_wet_tenth, "water_live.wet.lake_tenth", 256, 1024, 2048) {
+  run_part(state, 10, true, "wet.tenth");
+}
+ENGINE_BENCH_ARGS(water_live_whole_half, "water_live.whole.lake_half", 256, 1024, 2048) {
+  run_part(state, 50, false, "whole.half");
+}
+ENGINE_BENCH_ARGS(water_live_wet_half, "water_live.wet.lake_half", 256, 1024, 2048) {
+  run_part(state, 50, true, "wet.half");
+}
+ENGINE_BENCH_ARGS(water_live_wet_full, "water_live.wet.lake_full", 512, 1024, 2048) {
+  run_part(state, 100, true, "wet.full");
 }
 ENGINE_BENCH_ARGS(water_live_fixed_lake, "water_live.fixed.lake", 512, 1024, 2048) {
   run_case(state, Kind::lake, fixed(), "fixed");
