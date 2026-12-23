@@ -4106,6 +4106,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // The trees' padding ladder (W154-2): its records ride this frame's record upload below.
   scene.flora_padding_frame(frame.flora, scene.epoch_s() + frame.sky_time_s, frame.wind,
                             frame.world_time_s);
+  scene.morph_padding_frame(frame.morph_weights);  // the morphs' likewise (R25)
   // A streamed world's tables, before anything reads their addresses: after a change the frame
   // flips `scene.instances` and `scene.pair_table` to the next table set, which no frame in flight
   // reads, and stages that set's changed slots in this slot's staging for the passes below to copy

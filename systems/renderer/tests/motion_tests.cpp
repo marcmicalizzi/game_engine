@@ -1509,6 +1509,52 @@ TEST_CASE("motion: a shape changed after the load draws what a scene loaded with
   changed_equals_loaded(gpu.device, 0u, true);   // the rebuild's recording refused
 }
 
+// The cull's padding on the frame that plays a weight (morph_bound.h; R25): the record the frame
+// uploads holds the bound at its own weights, not the frame before's. By default it is the load's
+// until a weight passes 1; under `renderer.deform.pose_bound` it is what the weights need.
+TEST_CASE("motion: the frame that plays a morph weight pads its spheres for it") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  geometry::MorphFixtureOptions options;
+  options.channels = 2;
+  options.falloff = 0.4f;
+  options.amplitude = 0.25f;
+  geometry::MorphFixtureMesh source;
+  geometry::build_morph_sphere(options, source);
+  Rig rig;
+  REQUIRE_MESSAGE(make_morph_ball(source, rig.data, rig.error), rig.error);
+  REQUIRE_MESSAGE(rig.finish(gpu.device, plain_settings()), rig.error);
+  const Vector<geometry::MorphChannel>& channels = rig.data.lod.mesh.morph_channels;
+  REQUIRE(channels.size() == 2u);
+  const f32 a = channels[0].max_displacement;
+  const f32 b = channels[1].max_displacement;
+  FrameDesc frame;
+  frame.camera =
+      orbit_camera_at(rig.data.center, rig.data.radius, 6.0f, radians(90.0f), k_orbit_pitch);
+  std::string why;
+  const auto padding_of = [&](f32 first, f32 second) {
+    const f32 pose[2] = {first, second};
+    frame.morph_weights = std::span<const f32>(pose, 2);
+    REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
+    frame.morph_weights = {};
+    const gfx::InstanceDesc* record = rig.scene.instance_record(0);
+    REQUIRE(record != nullptr);
+    return record->bounds_padding;
+  };
+  const f32 load = a + b;
+  CHECK(padding_of(0.0f, 0.0f) == load);
+  CHECK(padding_of(1.0f, -1.0f) == load);
+  CHECK(padding_of(3.0f, 0.5f) == 3.0f * a + b);
+  CHECK(padding_of(0.0f, 0.0f) == load);
+  const ScopedTunable follow("renderer.deform.pose_bound", "true");
+  CHECK(padding_of(0.0f, 0.0f) == 0.0f);
+  CHECK(padding_of(0.5f, 0.0f) == doctest::Approx(0.5f * a));
+  CHECK(padding_of(0.5f, 0.0f) >= 0.5f * a);
+}
+
 #if ENGINE_RENDERER_TESTS_FLORA
 // A young palm in a wind of 1.5 from +x, its sway's clock a quarter second on each frame under a
 // still camera: every pixel of it follows its part's two poses. The poses are the poser's own

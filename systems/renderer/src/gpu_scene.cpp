@@ -7300,6 +7300,7 @@ void GpuScene::destroy() noexcept {
   morph_channel_count_ = static_cached_instances_ = 0;
   static_cache_bytes_ = 0;
   shapes_.clear();
+  pose_reach_.clear();
   morph_base_padding_.clear();
   device_ = nullptr;
   data_ = nullptr;

@@ -48,6 +48,7 @@
 #include <systems/renderer/frame_places.h>
 #include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/micromap_cache.h>
+#include <systems/renderer/morph_bound.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/place_bytes.h>
 #include <systems/renderer/reflect_far.h>
@@ -1602,7 +1603,9 @@ class GpuScene {
   // One frame place's weights region: `2 * morph_channel_count()` floats per deform entry, the
   // static half first. `write_morph_weights` is a frame's one write of it: the pose half from
   // `FrameDesc::morph_weights`, and the static halves this place is owed (static_shapes.h; R425).
-  // Returns the floats written.
+  // Returns the floats written. `morph_padding_frame`, before the frame's record upload, pads the
+  // spheres for what the pose half will play (morph_bound.h; R25).
+  void morph_padding_frame(std::span<const f32> pose);
   u64 write_morph_weights(FramePlace place, std::span<const f32> pose) noexcept;
   f32* morph_weight_slot(FramePlace place) noexcept {
     return static_cast<f32*>(morph_weights.mapped) + u64{place.index()} * morph_weight_floats();
@@ -1617,17 +1620,14 @@ class GpuScene {
   u32 deform_mesh_clusters(u32 d) const noexcept {
     return d < deform_mesh_clusters_.size() ? deform_mesh_clusters_[d] : 0u;
   }
-  // Every instance's static weights, its padding priced again and its cache marked. The caller's
-  // array is indexed by the **scene's** channel, and each instance takes its mesh's run of it,
-  // which is what lets one array drive a scene of several rigs.
+  // Every instance's static weights, its padding priced again and its cache marked: one array by
+  // the **scene's** channel, each instance taking its mesh's run of it.
   void set_static_weights(std::span<const f32> weights);
   // **One instance's static weights** (renderer.md, "Morphed instances"; roadmap P52's creator):
-  // `weights[c]` for channel c of the instance's own mesh, the channels past the span at 0. Kept on
-  // the CPU: each frame place's region takes them from the recording that writes it (R425). Only
-  // that entry's cache is marked for a rebuild (one `deform_cache_main` dispatch over its mesh on
-  // the next frame), and the instance's cull padding is priced again from the new weights, so a
-  // shape pushed past the load's padding is never culled away. False, with `error`, for an instance
-  // that is not the scene's, has no morph channels, or more weights than its channels.
+  // `weights[c]` for channel c of the instance's own mesh, the channels past the span at 0. Only
+  // that entry's cache is marked for a rebuild, and its cull padding is priced again, so a shape
+  // pushed past the load's is never culled away. False, with `error`, for an instance that is not
+  // the scene's, has no morph channels, or more weights than its channels.
   bool set_instance_static_weights(u32 instance, std::span<const f32> weights, std::string* error);
   // The morph channels instance `instance`'s mesh has (0: none, or not an instance).
   u32 instance_morph_channels(u32 instance) const noexcept;
@@ -2795,6 +2795,7 @@ class GpuScene {
   // Per deform entry of the load: its static weights and what is owed of them, and the instance's
   // padding before the morph's was added, which a change prices again from.
   StaticShapes shapes_;
+  PoseReach pose_reach_;  // and what the pose half is priced at, a scene channel (R25)
   Vector<f32> morph_base_padding_;
   void start_static_shapes(std::span<const f32> weights);
   f32 morph_padding(u32 d) const noexcept;
