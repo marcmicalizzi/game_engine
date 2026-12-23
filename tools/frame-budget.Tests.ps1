@@ -22,6 +22,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
 
@@ -31,7 +32,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 # A session's budget set: the total and the cull, the frame thread, and who set it.
@@ -486,6 +491,7 @@ if ($IsWindows) {
   # alive when it was let go, since the one failure seen printed nothing and its cause was not
   # shown: a thread of the child that ended while the tool chose one failed the pin as well, until
   # the tool looked again (T405).
+  # test-child: direct, since the child gives no answer: the pin is what the case reads.
   $pinChildStart = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
   foreach ($word in '-NoProfile', '-Command', '$null = [Console]::In.ReadLine()') { $pinChildStart.ArgumentList.Add($word) }
   $pinChildStart.UseShellExecute = $false
@@ -746,17 +752,17 @@ try {
   }
   $within = Join-Path $scratch 'within'
   Write-Run $within (New-Summary)
-  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $within *> $null
+  $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $within
   Test-That 'a run within budget exits 0 and writes its report' { $LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $within 'report.md')) }
   $overDir = Join-Path $scratch 'over'
   Write-Run $overDir (New-Summary -cull 0.9)
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $overDir 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $overDir).Out
   Test-That 'a run over budget exits 1 and names the pass' { $LASTEXITCODE -eq 1 -and $said -match 'over: gpu_ms\.cull median' }
-  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $overDir -Rebaseline *> $null
+  $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $overDir -Rebaseline
   Test-That 'a re-baseline without a reason is refused and leaves the file alone' {
     $LASTEXITCODE -ne 0 -and (Read-FrameBudget -Path $budgetFile).runs[0].budgets.locked.gpu_ms.cull.median -eq 0.3
   }
-  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $overDir -Rebaseline -Reason 'the cull does more now' -By 'tester' *> $null
+  $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $overDir -Rebaseline -Reason 'the cull does more now' -By 'tester'
   $now = Read-FrameBudget -Path $budgetFile
   Test-That 'one with a reason writes the measured numbers and the record' {
     $LASTEXITCODE -eq 0 -and $now.runs[0].budgets.locked.gpu_ms.cull.median -eq 0.9 -and $now.runs[0].budgets.locked.baseline.by -eq 'tester' -and $now.runs[0].budgets.locked.baseline.reason -eq 'the cull does more now'
@@ -768,27 +774,27 @@ try {
   # held to the locked numbers.
   $unlockedDir = Join-Path $scratch 'unlocked'
   Write-Run $unlockedDir (New-Summary -session 'unlocked' -total 0.8 -totalP99 1.5 -cull 0.04)
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $unlockedDir 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $unlockedDir).Out
   Test-That 'an unlocked flight against a locked budget only exits 6 and says there is no unlocked baseline' {
     $LASTEXITCODE -eq 6 -and $said -match 'nobaseline' -and $said -match 'no unlocked baseline' -and $said -match 'INCONCLUSIVE'
   }
   $changedDir = Join-Path $scratch 'changed'
   Write-Run $changedDir (New-Summary -session 'changed')
-  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $changedDir -Rebaseline -Reason 'mixed' -By 'tester' *> $null
+  $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $changedDir -Rebaseline -Reason 'mixed' -By 'tester'
   Test-That 'a re-baseline from a flight whose session changed is refused and writes nothing' {
     $LASTEXITCODE -ne 0 -and $null -eq (Read-FrameBudget -Path $budgetFile).runs[0].budgets.PSObject.Properties['unlocked']
   }
-  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $unlockedDir -Rebaseline -Reason 'the state a player is in' -By 'tester' *> $null
+  $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $unlockedDir -Rebaseline -Reason 'the state a player is in' -By 'tester'
   $now = Read-FrameBudget -Path $budgetFile
   Test-That 'a re-baseline unlocked stores the unlocked set beside the locked one' {
     $LASTEXITCODE -eq 0 -and $now.runs[0].budgets.unlocked.gpu_ms.total.median -eq 0.8 -and $now.runs[0].budgets.unlocked.baseline.session -eq 'unlocked' -and
     $now.runs[0].budgets.locked.gpu_ms.cull.median -eq 0.9
   }
-  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $unlockedDir *> $null
+  $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $unlockedDir
   Test-That 'after which the unlocked flight passes' { $LASTEXITCODE -eq 0 }
   $lockedSlow = Join-Path $scratch 'locked-slow'
   Write-Run $lockedSlow (New-Summary -session 'locked' -cull 1.5)
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $lockedSlow 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $lockedSlow).Out
   Test-That 'and a locked flight is still held to the locked numbers' { $LASTEXITCODE -eq 1 -and $said -match 'over: gpu_ms\.cull median' -and $said -match 'the locked baseline' }
 
   # The frame thread's modes through the script (T221), with the records beside the summary as
@@ -803,7 +809,7 @@ try {
   Write-Records $kept (New-Frames 0.5 0.53)
   Test-That 'Read-FrameCpu reads every frame record and leaves the summary out' { (Read-FrameCpu -Path (Join-Path $kept 'scene-1080p.jsonl')).Count -eq 2000 }
   $reportDir = Join-Path $scratch 'kept-slow-report'
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out $reportDir 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out $reportDir).Out
   Test-That 'a kept flight whose whole median sits in the slow mode is over by it, says the share, and is reported elsewhere' {
     $LASTEXITCODE -eq 1 -and $said -match 'over: cpu_ms median' -and $said -match 'slow share 5[23]\.\d%' -and
     (Test-Path (Join-Path $reportDir 'report.md')) -and -not (Test-Path (Join-Path $kept 'report.md'))
@@ -814,7 +820,7 @@ try {
   }
   $calm = Join-Path $scratch 'kept-calm'
   Write-Records $calm (New-Frames 0.5 0.0)
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $calm -Out (Join-Path $scratch 'kept-calm-report') 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $calm -Out (Join-Path $scratch 'kept-calm-report')).Out
   Test-That 'one with no slow frame passes and says a share of none' { $LASTEXITCODE -eq 0 -and $said -match 'slow share 0\.0%' }
 
   # A pair through the script (T253): a kept pair's four records re-read where they are, against a
@@ -838,24 +844,24 @@ try {
   }
   $pairWithin = Join-Path $scratch 'pair-within'
   Write-Pair $pairWithin @(2.40, 2.41, 2.44, 2.42)
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $pairBudget -FromSummaries $pairWithin -Out (Join-Path $scratch 'pair-within-report') 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $pairBudget -FromSummaries $pairWithin -Out (Join-Path $scratch 'pair-within-report')).Out
   Test-That 'a kept pair within its floor is re-read as paired, exit 0, with its rows side by side' {
     $LASTEXITCODE -eq 0 -and $said -match 'scene-1080p: paired' -and $said -match 'pair: gpu_ms\.total median previous 2\.400, 2\.420; tip 2\.410, 2\.440' -and
     (Get-Content (Join-Path $scratch 'pair-within-report/report.md') -Raw) -match '\| within \|'
   }
   $pairDearer = Join-Path $scratch 'pair-dearer'
   Write-Pair $pairDearer @(2.40, 2.60, 2.62, 2.42)
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $pairBudget -FromSummaries $pairDearer -Out (Join-Path $scratch 'pair-dearer-report') 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $pairBudget -FromSummaries $pairDearer -Out (Join-Path $scratch 'pair-dearer-report')).Out
   Test-That 'and one a steady pair finds dearer exits 1, saying so' { $LASTEXITCODE -eq 1 -and $said -match 'scene-1080p: pair-over' -and $said -match ': dearer' }
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $pairBudget -Exe (Join-Path $scratch 'pair-budgets.json') -Previous $scratch -Rebaseline -Reason 'x' -AnyDevice 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $pairBudget -Exe (Join-Path $scratch 'pair-budgets.json') -Previous $scratch -Rebaseline -Reason 'x' -AnyDevice).Out
   Test-That 'a pair never re-baselines' { $LASTEXITCODE -ne 0 -and $said -match 'never sets a budget' }
 
   # The measurement rule through the scripts (ADR-0064). The budget file is the re-baselined one.
   $recon = Join-Path $scratch 'reconstructed'
   Write-Run $recon (Move-Times (Add-Block (New-Summary -total 0.1 -cull 0.01) -provider 'engine'))
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $recon 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $recon).Out
   Test-That 'frame-budget.ps1 refuses a reconstructed summary with exit 5 and says why' { $LASTEXITCODE -eq 5 -and $said -match 'refused: reconstructed \(engine' -and $said -match 'REFUSED' }
-  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $recon -Rebaseline -Reason 'it looked fast' -By 'tester' *> $null
+  $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $recon -Rebaseline -Reason 'it looked fast' -By 'tester'
   Test-That 'and never re-baselines from it' { $LASTEXITCODE -ne 0 -and (Read-FrameBudget -Path $budgetFile).runs[0].budgets.locked.gpu_ms.cull.median -eq 0.9 }
 
   # tools/flythrough.ps1 over a stand-in for engine-view that prints one summary line: the matrix
@@ -865,19 +871,20 @@ try {
   $nativeLine = & $line (Add-Block (New-Summary))
   $reconLine = & $line (Move-Times (Add-Block (New-Summary) -provider 'engine'))
   @("if (`$env:ENGINE_TEST_STUB_RECONSTRUCTED -eq '1') { @'", $reconLine, "'@ } else { @'", $nativeLine, "'@ }", 'exit 0') | Set-Content $stub
-  $flyArgs = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'flythrough.ps1'), '-Exe', $stub, '-Resolutions', '640x360', '-Occlusion', 'on', '-WaitQuiet', '0')
+  $fly = Join-Path $PSScriptRoot 'flythrough.ps1'
+  $flyArgs = @('-Exe', $stub, '-Resolutions', '640x360', '-Occlusion', 'on', '-WaitQuiet', '0')
   $env:ENGINE_TEST_STUB_RECONSTRUCTED = '0'
   # Hermetic: no real nvidia-smi beside these stand-in flights (the sampler is flythrough.ps1's
   # default; tools/board-power.Tests.ps1 tests it with a stand-in of its own).
   $savedPower = $env:ENGINE_BOARD_POWER
   $env:ENGINE_BOARD_POWER = '0'
   $nativeOut = Join-Path $scratch 'fly-native'
-  & pwsh @flyArgs -Out $nativeOut *> $null
+  $null = Invoke-TestScript $fly @flyArgs -Out $nativeOut
   Test-That 'flythrough.ps1 tabulates a native run' { $LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $nativeOut 'summary.md') -Raw) -match '\| 2\.000 \|' }
   Test-That 'and starts no sampler beside a stand-in' { @(Get-Content (Join-Path $nativeOut 'summary.json') -Raw | ConvertFrom-Json)[0].board_power.absent -match 'ENGINE_BOARD_POWER=0' }
   $env:ENGINE_TEST_STUB_RECONSTRUCTED = '1'
   $reconOut = Join-Path $scratch 'fly-reconstructed'
-  & pwsh @flyArgs -Out $reconOut *> $null
+  $null = Invoke-TestScript $fly @flyArgs -Out $reconOut
   $table = Get-Content (Join-Path $reconOut 'summary.md') -Raw
   Test-That 'flythrough.ps1 refuses a reconstructed run: exit 1, a row that says refused, and no number of it' { $LASTEXITCODE -eq 1 -and $table -match 'refused: reconstructed \(engine' -and $table -notmatch '\| 2\.000 \|' }
   Remove-Item Env:ENGINE_TEST_STUB_RECONSTRUCTED -ErrorAction SilentlyContinue
