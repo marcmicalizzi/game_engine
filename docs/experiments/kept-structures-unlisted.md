@@ -26,7 +26,7 @@ Read from the shaders outward: every shader that takes the visible list, the pai
 | the deformed-vertex pool (`deform_alloc.slang`, `deform.slang`) | loaded and dropped: a form is rigid and asks for no block |
 | the drawn-only rasterizer (`cluster_mesh_drawn_only.slang`, `renderer.trace.raster_drawn_only`, off) | draws from the camera's run into the traced picture, but takes only untraced instances with no kept structure (`drawn_only_instance`): **safe while that test excludes the flag** |
 | a hit of the primary rays and their second look, a shadow ray, the bounce, a reflection, a refraction, the path tracer (`hit_visible_entry`, `hit_pair`) | none: the flag is asked first and the hit names the cluster within its mesh |
-| the resolve, the half and sun passes, the classes, the motion pass | none: a pixel's pair through the scene's pair table, which a dynamic scene always has; an entry only for a deformed instance's block |
+| the resolve, the half and sun passes, the classes, the water's reflection pass (`water_reflect_pass.slang`, R380, off), the motion pass | none: a pixel's pair through the scene's pair table, which a dynamic scene always has; an entry only for a deformed instance's block |
 | the captures (color, ids, depth, normals) | none: from the pixel's pair |
 | occlusion's second pass and its flags, the Hi-Z, the pages' marks | not run or not written in a frame that keeps structures |
 | **the cross-fade's word of the pair** (`ray_fade_keeps`: the primary, shadow, bounce and hit loops over alpha-tested clusters) | none, since R438: the flag is asked first. The word is not an entry, but the cull writes it on the thread that lists the entry, so with the switch on nobody writes it |
