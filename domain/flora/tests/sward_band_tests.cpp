@@ -153,6 +153,30 @@ TEST_CASE("sward band: a named band is on every near form and card, and moves no
   }
 }
 
+TEST_CASE("sward band: every sward mesh of an entry with a community has it, and no plant has") {
+  flora::SwardPlacements p;
+  p.handoff_leaf_px = 1;
+  p.leaf_width_mm = 5;
+  flora::MeadowSpecies clover;  // authored near and far, so that nothing is written or read
+  clover.species = "trifolium_pratense";
+  clover.mesh = "clover.clusters";
+  clover.far = "clover.far.clusters";
+  p.community.push_back(clover);
+  BandMeadow meadow(p, 255);
+  REQUIRE_MESSAGE(meadow.state != nullptr, meadow.error);
+  const auto meshes = meadow.meshes();
+  u32 swards = 0;
+  for (const scene_gen::PlacementMesh& mesh : meshes) {
+    CAPTURE(mesh.path);
+    const bool sward = mesh.name == "sward";
+    swards += sward ? 1u : 0u;
+    CHECK((mesh.handoff == scene_gen::HandoffBand{}) == !sward);
+    if (sward) CHECK(mesh.handoff == meshes[0].handoff);
+  }
+  CHECK(swards == 8u);  // two families of two near forms and two cards
+  CHECK(meshes.size() == swards + 2u);
+}
+
 TEST_CASE("sward band: a number out of its range is refused by the field's name") {
   const auto refused = [](const flora::SwardPlacements& p, const char* field) {
     BandMeadow meadow(p, 255);

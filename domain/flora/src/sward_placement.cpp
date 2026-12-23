@@ -1128,10 +1128,12 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
     }
   }
   if (!open_forms(*entry, context, error)) return false;
-  if (!declare_band(*entry, error)) return false;
   scene_gen::GroundMasks masks;
   if (!context.ground.masks(masks, error)) return false;
   if (!masks.valid()) return fail(error, "requires the cooked terrain mask level");
+  // Last, so that whatever this function opens before it is in the list: a mesh pushed after it
+  // would hand over in the session's band beside a patch that hands over in the entry's.
+  if (!declare_band(*entry, error)) return false;
   *state = entry.release();
   return true;
 }

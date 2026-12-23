@@ -215,7 +215,8 @@ inline constexpr u8 k_no_ring = 0xFFu;
 // The host turns it into metres with its projection. `pixel_m` 0, the default, is the host's own
 // band. It is a property of the mesh and of no kind of thing, so any generator may declare it; a
 // patch's near and far forms must declare the same one, or the two would leave a gap or a double
-// cover between them. It is read for the placements that carry a hand-off role.
+// cover between them. It is read for the placements that carry a hand-off role. One file declared
+// under two bands is two scene meshes; a recipe is one mesh however many hand it, in the first's.
 struct HandoffBand {
   f32 pixel_m = 0.0f;
   f32 fade = 0.0f;

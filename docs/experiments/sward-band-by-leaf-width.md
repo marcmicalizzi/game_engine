@@ -20,11 +20,12 @@ detail is measured by too). An entry names `n`, the pixels its leaf is to cover 
 
     centre = w · f / n          band = [centre (1 − s / 2), centre (1 + s / 2))
 
-`s` is the band's width as a share of its centre's distance. `H` is the picture's own height, at native
-resolution: no reconstruction from fewer pixels is assumed, and a picture drawn at fewer pixels has the
-band of the pixels it draws. Distance is taken straight, not along the view's axis, as the hand-off
-measures it; at the edge of a wide picture a leaf covers more pixels than the rule says, by the
-projection's stretch, so the rule is the picture's centre's.
+`s` is the band's width as a share of its centre's distance. `H` is the output's height, which is the
+picture's own at native resolution, where every figure here is worked. A frame reconstructed from fewer
+lines keeps the output's band, so its blades run farther than `n` of the pixels it draws. Distance is
+taken straight, not along the view's axis, as the hand-off measures it; at the edge of a wide picture a
+leaf covers more pixels than the rule says, by the projection's stretch, so the rule is the picture's
+centre's.
 
 At `n = 1` and `s = 0.32`, worked for the two floors the engine draws a sward's leaf to
 ([8 mm, and 5 mm where the sward is short](sward-leaf-floor.md)) and the finest floor a recipe may
@@ -59,13 +60,16 @@ the width that decides when a drawn leaf falls under a pixel is the drawn one.
   mesh knows its vertices and not which of them span a leaf.
 - **`handoff_fade`** (0.32): `s`, 0.05 to 1.
 
-**Where the defaults come from.** 8 mm is the engine's drawn floor (`k_sward_leaf_floor_m`, the
-owner's, 2026-12-16), a game's scale and not a grass's; no species' width is used or needed. 0.32 is
-the session band's own share, 8 m at 25, so an entry's band is as steep for its distance as the one it
-replaces. One pixel, the value to try first, is only where a leaf stops being resolved: it is **a
-starting value**, and whether the hand-over may come there, nearer or farther is the pictures' to say.
-A species' own leaf, should an author want the plant's scale, is the profile's range in `sward.cpp`
-with its sources; an entry whose recipe says `species_width` gets it from its cook.
+**Where the defaults come from.** 8 mm is the engine's drawn floor (`k_sward_leaf_floor_m` in
+`domain/flora/include/domain/flora/sward.h`, the owner's,
+[2026-12-15](sward-leaf-floor.md#the-owners-decision-8-mm)), a game's scale and not a grass's; no
+species' width is used or needed. 0.32 is the session band's own share, 8 m at 25 (the defaults of
+`sward_fade_m` and `sward_near_m` in `systems/renderer/src/flora_motion.cpp`), so an entry's band is as
+steep for its distance as the one it replaces. One pixel, the value to try first, is only where a leaf
+stops being resolved: it is **a starting value**, and whether the hand-over may come there, nearer or
+farther is the pictures' to say. A species' own leaf, should an author want the plant's scale, is the
+profile's range in `sward.cpp` with its sources; an entry whose recipe says `species_width`
+gets it from its cook.
 
 **It is a property of a mesh and names no kind of thing.** The generator turns the two sizes into
 `scene_gen::HandoffBand` (`pixel_m = w / n`, `fade = s`) on the meshes it hands, near forms and cards
@@ -123,7 +127,8 @@ and the chain's work and no memory held by capacity.
   complementary shares of its parts by one stable hash: the near form `(to − d) / (to − from)`, the card
   the rest ([renderer](../subsystems/renderer.md#the-hand-off-by-distance)). Both forms of a patch must
   read one band, or a ring of ground would have neither or both, so the declaration is made for every
-  mesh of the entry in one place and the case holds that it is the same on all of them. A family drawn
+  sward mesh of the entry in one place, the last step of opening it, and the cases hold that it is the
+  same on all of them and on none of its community's plants, which have no role. A family drawn
   under two bands is two scene meshes, so two entries sharing a file cannot lend each other a band.
 - **A short band is a steeper change**: the 5 mm entry hands over in 3.3 m of walking where the session
   takes 8. In distance's own terms (the share of a leaf's size on screen) the two are the same, which is
@@ -175,7 +180,8 @@ and the flora case the declarations.
 - **The near cells and the pair budget keep the session's reach**, so what they hold past the entry's
   band is held and not drawn.
 - **A mesh handed with a tile** (a recipe the world builds as it streams) keeps the session's band; the
-  sward's meshes are all resident.
+  sward's meshes are all resident. A recipe is one mesh whoever hands it, so entries that hand one
+  recipe under two bands draw it in the first's; a file under two bands is two meshes.
 - **It draws no denser lawn.** The other half of the row, single-triangle blades at a lawn's real leaf
   area near the eye, is not begun. This half is what makes room for it: at 13,000 single triangles a
   square metre the session's band holds about 26 million in a full circle, the 5 mm entry's 4.4
