@@ -237,8 +237,8 @@ class TiledArea {
   bool can_coarsen(u32 tile) const noexcept;
   /// Takes an awake tile to twice the cell, or back, its water and momentum kept
   /// (water_state::coarsen, refine). begin_tick does this by TileRanges::coarse_m; the cases do it
-  /// by hand. It allocates, as a wake does. False, changing nothing, for a sleeping tile or one that
-  /// may not.
+  /// by hand. It allocates, as a wake does. False, changing nothing, for a sleeping tile or one
+  /// that may not.
   bool set_coarse(u32 tile, bool to_coarse);
 
   /// The awake tiles stepped by `duration_s` of state time, every sub-step one length for all.

@@ -504,7 +504,7 @@ TEST_CASE("water_live: a uniform reach runs through a coarse tile without a step
   CHECK(most <= bound);
 }
 
-TEST_CASE("water_live: a flux edge a coarse tile shares with a fine one lets in its discharge") {
+TEST_CASE("water_live: a flux edge shared by a coarse tile and a fine one feeds each its half") {
   // A flat, frictionless floor 32 cells long and two tiles across, half a metre of water running
   // east at 0.4 m/s: fed over its whole west side, 32 m, and held at its level in the east. The flow
   // is uniform, so each edge's ghost is the cell beside it and passes the flow's own flux, to
