@@ -421,6 +421,14 @@ u32 PlacementTiles::count_pairs(const TileBlock& block) const noexcept {
   return pairs > renderer::k_max_pairs ? renderer::k_max_pairs + 1u : static_cast<u32>(pairs);
 }
 
+// Whether the tile's last build can be drawn exactly now (W170; `TileMeshSink::textures_ready`): a
+// tile that names no mesh of its own is not asked about, and a whole commit asks nothing.
+bool PlacementTiles::textures_ready(const TileBlock& block) const {
+  if (build_budget_ == 0 || block.tickets.empty()) return true;
+  return meshes_.textures_ready(
+      std::span<const renderer::SceneInstance>(block.instances.data(), block.instances.size()));
+}
+
 // The tile's last build is what it draws from here: every mesh it names is resident (or it names
 // none). What it drew before goes, with its meshes' references; a new version, never one a tile
 // held before (W81), tells the renderer the tile changed without it reading an instance.
@@ -798,6 +806,7 @@ bool PlacementTiles::install(TileBlock& block, Generated& built) {
   bool wait = false;
   for (const u32 slot : block.tickets)
     wait = wait || !meshes_.resident(slot);
+  wait = wait || !textures_ready(block);  // W170: resident meshes whose textures lack a level
   if (wait) {
     if (!block.waiting) block.waiting_since = mesh_commits_;  // R223: from its first wait
     block.waiting = true;
@@ -1516,7 +1525,7 @@ void PlacementTiles::admit_meshes() {
       ready = ready && result == TileMeshes::Admit::done;
       ++t;
     }
-    if (ready) {
+    if (ready && textures_ready(block)) {
       finalize(block);
       if (holds_nothing(block)) emptied_.push_back(rank.key);
       continue;

@@ -574,6 +574,7 @@ class PlacementTiles {
   void stage(TileBlock& block);     // before a build: what it draws now is kept as `held_*`
   void finalize(TileBlock& block);  // its build is what it draws from here
   u32 count_pairs(const TileBlock& block) const noexcept;
+  bool textures_ready(const TileBlock& block) const;  // W170: the sink's answer, for its build
   void admit_meshes();
   void release_tickets(Vector<u32>& tickets) noexcept;
 
