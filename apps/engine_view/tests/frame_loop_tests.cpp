@@ -28,8 +28,9 @@
 // (apps/engine_view/CMakeLists.txt): the three flights take about 220 s in `msvc-debug` and 60 s in
 // `msvc-release`, which inside `engine_view` would double its run and bring it near its timeout. So
 // they are marked `doctest::skip()`, which the `engine_view` run honours, and
-// `engine_view.frame_loop` runs the same executable with `--no-skip` and these cases alone. The
-// flight under a texture ceiling at the end is a second such test (W169).
+// `engine_view.frame_loop` runs the same executable with `--no-skip` and these cases alone. Two
+// flights are such tests of their own, each its one case: `engine_view.frame_transfer` (R227) and,
+// under a texture ceiling, `engine_view.frame_loop_ceiling` (W169).
 #include "view_process.h"
 
 #include <core/json/json.h>
