@@ -107,8 +107,8 @@ float3 encode_under_ui(float3 exposed, float4 ui, float knee, uint2 pixel, Displ
 // toned here and never untoned, so the curve needs no inverse.
 float3 edge_tap(int2 pixel, float knee, DisplayTarget target) {
   const float4 held = g_textures[g_push.texture].Load(int3(pixel, 0));
-  // Alpha 0 is the stand-in sky's clear, which the target keeps as it is where `fs_encode` discards:
-  // neither exposed nor balanced, and below every knee. A tap of it is the light shown beside it.
+  // Alpha 0 is the stand-in sky's clear, which the target keeps where `fs_encode` discards: neither
+  // exposed nor balanced, and with no curve. A tap of it is the light shown beside it.
   if (held.a == 0.0) return held.rgb;
   float3 light = held.rgb;
   if (g_push.exposure != 0) light *= ((float*)g_push.exposure)[0];

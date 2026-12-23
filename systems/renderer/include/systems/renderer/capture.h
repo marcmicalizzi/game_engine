@@ -79,8 +79,8 @@ struct CapturedFrame {
   f32 white_nits =
       0.0f;  // the nits of `light`'s 1.0 for an HDR picture (paper white); 0 if unknown
   // The edge filter ran in this frame (`ResolvedSettings::edge_filter`, R478), which it does not in
-  // a debug view or a Panini one whatever the setting: set with `color` or `light`, and written into
-  // `<stem>.codes.json` when true. The other channels are never filtered.
+  // a debug view or a Panini one whatever the setting: set with `color` or `light`, and written
+  // into `<stem>.codes.json` when true. The other channels are never filtered.
   bool edge_filter = false;
 };
 
