@@ -18,6 +18,7 @@
 #include <domain/geometry/cluster_pages.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/page_source.h>
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -272,15 +274,26 @@ struct Harness {
 
 // The heightfield, laid out in pages and written to a `.clusters` container, so that a scene with
 // a **file** behind it can be built without importing anything: the procedural scene has no
-// container of its own, which is exactly why it keeps the in-memory source.
-bool write_heightfield_container(const std::string& path, u32 page_bytes, std::string& error) {
+// container of its own, which is exactly why it keeps the in-memory source. `shade` non-null gives
+// every vertex that record in the container's section 41 (G245).
+bool write_heightfield_container(const std::string& path, u32 page_bytes, std::string& error,
+                                 const geometry::ClusterFileSwardVertex* shade = nullptr) {
   SceneData data;
   if (!load_scene(heightfield_desc(true, page_bytes), data, error)) return false;
   geometry::ClusterFileData file;
   file.mesh = std::move(data.lod);
   file.pages = std::move(data.pages);
+  if (shade != nullptr) file.sward_vertices.resize(file.mesh.mesh.vertices.size(), *shade);
   return geometry::write_cluster_file(path, file, &error);
 }
+
+// `renderer.sward.vertex_shade` on for a scope, then the default again.
+struct ScopedVertexShade {
+  ScopedVertexShade() { REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true")); }
+  ~ScopedVertexShade() { (void)tunables::apply_overrides("renderer.sward.vertex_shade=false"); }
+  ScopedVertexShade(const ScopedVertexShade&) = delete;
+  ScopedVertexShade& operator=(const ScopedVertexShade&) = delete;
+};
 
 SceneDesc container_desc(const std::string& path) {
   SceneDesc desc;
@@ -562,6 +575,61 @@ TEST_CASE("streaming: residency stays ancestor-closed and never drops a pinned p
   MESSAGE("evictions " << stats.evictions << ", uploads " << stats.uploads << " ("
                        << stats.uploads_bytes << " bytes), requests " << stats.requests);
   CHECK(stats.evictions > 0);
+}
+
+TEST_CASE("streaming: a scene streamed in pages draws no sward vertex's shade") {
+  // G245 (docs/experiments/grass-kinds.md, "The vertex's own shade"): a resident cluster's vertices
+  // are its page slot's, so a record laid out by scene-wide vertex would be some other vertex's. A
+  // streamed scene uploads none, and the switch moves no byte of its picture. The same container
+  // unstreamed is the witness: there the records are read, and the picture moves.
+  const test::TempDir tmp("engine_renderer_pageshade");
+  const std::string container = tmp.file("terrain.clusters");
+  std::string error;
+  geometry::ClusterFileSwardVertex record;
+  record.ao = 40;
+  record.age = 200;
+  REQUIRE_MESSAGE(write_heightfield_container(container, 16 * 1024, error, &record), error);
+
+  for (const bool stream : {true, false}) {
+    CAPTURE(stream);
+    SceneDesc desc = container_desc(container);
+    desc.stream = stream;
+    RenderSettings settings = streamed_settings(0, 0);
+    settings.stream = stream;
+    CapturedFrame shots[2];
+    for (const bool shaded : {false, true}) {
+      CAPTURE(shaded);
+      std::optional<ScopedVertexShade> scope;
+      if (shaded) scope.emplace();
+      Harness h;
+      if (!h.build(desc, settings)) {
+        MESSAGE(h.skip);
+        return;
+      }
+      REQUIRE(h.scene.streamed() == stream);
+      // The load keeps the records by the switch alone; the scene decides what it uploads.
+      const bool kept = !h.data.sources[0].sward_vertices.empty();
+      CHECK(kept == shaded);
+      const bool uploaded = h.scene.sward_shade() != 0;
+      CHECK(uploaded == (shaded && !stream));
+      if (stream) converge(h.renderer, h.data, 6.0f, 128);
+      REQUIRE_MESSAGE(h.renderer.capture(frame_at(h.data, 6.0f, 8), {.color = true, .ids = true},
+                                         shots[shaded ? 1 : 0], &error),
+                      error);
+    }
+    REQUIRE(shots[0].color.size() == shots[1].color.size());
+    REQUIRE(shots[0].ids.size() == shots[1].ids.size());
+    CHECK(std::memcmp(shots[0].ids.data(), shots[1].ids.data(),
+                      u64{shots[0].ids.size()} * sizeof(u32)) == 0);
+    u32 changed = 0;
+    for (u32 b = 0; b < shots[0].color.size(); ++b)
+      changed += shots[0].color[b] != shots[1].color[b] ? 1u : 0u;
+    if (stream) {
+      CHECK(changed == 0);
+    } else {
+      CHECK(changed > 300);  // bytes: a hundred pixels of the ground's thousand or more
+    }
+  }
 }
 
 TEST_CASE("streaming: pages read from the container draw what pages read from memory draw") {

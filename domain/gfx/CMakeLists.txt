@@ -129,6 +129,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # The canopy's gap law (canopy.h, canopy_reference.h, G250): the mirror against the
           # grounding page's table and the f32 form the shader runs against the mirror; no device.
           tests/canopy_tests.cpp
+          # The sward vertex's own shade (sward_shade.h, sward_shade_reference.h, G245): the f32
+          # form the shader runs against the mirror, and whose band ends its fade; no device.
+          tests/sward_shade_tests.cpp
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp

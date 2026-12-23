@@ -762,6 +762,10 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
       }
     }
   }
+  // The vertices' own shade (G245), only for a load that will draw it.
+  if (sward_vertex_shade_tunable() &&
+      container_data.sward_vertices.size() == lod.mesh.vertices.size())
+    out.sward_vertices = std::move(container_data.sward_vertices);
   out.part_of_cluster = std::move(container_data.cluster_material);
   if (container_data.lod_coverage.size() == lod.mesh.clusters.size())
     out.lod_coverage = std::move(container_data.lod_coverage);
@@ -789,6 +793,7 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
       out.motion_parts.clear();
       out.motion_vertices.clear();
       out.structural_parts.clear();
+      out.sward_vertices.clear();
     }
   }
   ENGINE_LOG_INFO(log_renderer, "mesh loaded", log::field("path", container),
@@ -1904,6 +1909,17 @@ void prune_form_parts(SourceMesh& form) {
   form.motion_part_ids = std::move(ids);
 }
 
+// A form's share of its source's vertex shades (G245), in the form's own vertex order.
+Vector<geometry::ClusterFileSwardVertex> form_sward_vertices(const SourceMesh& source,
+                                                             const geometry::LodFormMap& map) {
+  Vector<geometry::ClusterFileSwardVertex> out;
+  if (source.sward_vertices.empty()) return out;
+  out.reserve(map.vertices.size());
+  for (const u32 v : map.vertices)
+    out.push_back(source.sward_vertices[v]);
+  return out;
+}
+
 // **Seats the instances standing on the ground by their meshes' seats** (G201 stage 2; renderer.md,
 // "A tree seated by its footprint"; scene_gen/seat.h): every grounded instance whose mesh carries a
 // seat and no fit, on the drawn ground — the scene's terrain with every edit planned, `terrain`,
@@ -2218,6 +2234,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
               copy.cluster_named_part.push_back(source.cluster_named_part[c]);
           }
           copy.lod_coverage = std::move(coverage);
+          copy.sward_vertices = form_sward_vertices(source, map);
           if (source.motion_vertices.size() == dags[m].mesh.vertices.size()) {
             for (const u32 v : map.vertices)
               copy.motion_vertices.push_back(source.motion_vertices[v]);
@@ -2561,6 +2578,7 @@ bool make_placement_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
               copy.cluster_named_part.push_back(source.cluster_named_part[c]);
           }
           copy.lod_coverage = std::move(coverage);
+          copy.sward_vertices = form_sward_vertices(source, map);
           copy.motion_vertices = Vector<geometry::ClusterFileMotionVertex>();
           if (sways && !still) {
             // **A swaying cut** keeps its vertices' records and the parts they use, each with its

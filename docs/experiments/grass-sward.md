@@ -594,9 +594,10 @@ offscreen at 1920×1080 (4.6 ms cascades, 0.44 ms pool) and 23.9 ms at 11520×21
 card container keeps 16 of its 1,040 blades once loaded (1,040 parts before). None of these is a
 quiet run.
 
-**Still open on the engine side**: section 41 in the resolve (`ao` on the sky's ambient, `hue` and
-`age` on the base colour; `thickness` waits for R22) — not reached in R95's budget; walked-track
-history; a gust field that follows a turning wind without re-phasing.
+**Still open on the engine side**: section 41 in the resolve, not reached in R95's budget, is
+G245's (`ao` on the sky's ambient, `hue` and `age` on the base colour; written 2026-12-22 behind a
+switch that is off, [grass kinds](grass-kinds.md), section 10; `thickness` waits for R22);
+walked-track history; a gust field that follows a turning wind without re-phasing.
 
 ## V5 asset measurements, 2026-10-25
 

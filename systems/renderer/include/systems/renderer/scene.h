@@ -1083,6 +1083,10 @@ struct SourceMesh {
   Vector<geometry::ClusterFileMotionPart> motion_parts;
   Vector<geometry::ClusterFileMotionVertex> motion_vertices;
   Vector<geometry::ClusterFileStructuralPart> structural_parts;
+  // **The vertices' own shade** (G245; the container's section 41; grass-kinds.md, "The vertex's
+  // own shade"): one record a vertex of this mesh's run, a form's remapped with its vertices. Empty
+  // for a container without the section, and everywhere with `renderer.sward.vertex_shade` off.
+  Vector<geometry::ClusterFileSwardVertex> sward_vertices;
   // **A distance form's parts are the ones its vertices use** (renderer.md, "A form carries only
   // the parts it uses"; R95): `stream_authored` prunes a form's copy of the table to the parts its
   // motion records name and their ancestors, remapping the records, the parents and the structural
