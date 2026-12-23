@@ -92,8 +92,15 @@ struct MediumParams {
 #endif
 };
 
+#ifdef MEDIUM_SUN_VOLUME  // medium_shafts.slang: the fill beside the sun's traced visibility (R465)
+#include "sun_volume.slang"
+#endif
+
 struct MediumPush {
   uint64_t params;
+#ifdef MEDIUM_SUN_VOLUME
+  uint64_t volume;  // SunVolumeParams*
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<MediumPush> g_push;
 
@@ -1148,7 +1155,11 @@ void froxel_fill_main(uint3 id : SV_DispatchThreadID) {
   }
   float3 light = float3(0.0);
   if (sigma > 0.0) {
+#ifdef MEDIUM_SUN_VOLUME
+    const float shadow = sun_volume_lit((SunVolumeParams*)g_push.volume, x) * cloud_sun(p, x);
+#else
     const float shadow = medium_cascade(p, x) * cloud_sun(p, x);
+#endif
     // Exposed, as the clouds' texels are: per metre, the integration and the apply add it as it is.
     light = scatter * source_light(p, x, dir, p->dust_albedo.w, shadow) * frame_exposure(p);
     // The fires' light scattered towards the eye, exposed the same way.

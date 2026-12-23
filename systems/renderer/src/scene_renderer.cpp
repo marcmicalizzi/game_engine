@@ -8665,6 +8665,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     out.clip_to_eye = inverse(view.view_proj);
     out.clip_to_ray = view.clip_to_ray;
     out.panini = views_.resample();
+    out.resolve = view_frames[v].resolve_address;
   }
   // The texture residency's feedback (R172 stage 2; texture_feedback.h), in any view mode.
   if (texture_residency_ != nullptr && !direct &&
@@ -8694,6 +8695,21 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     context.motion_depth = rg_motion_depth;
     context.scene_tables = scene_tables;  // R186 A3
     context.scene_table_count = scene_table_count;
+    // What a pass that asks the resolve's shadow query declares (R465), as `sun_reads` above does.
+    FramePassRead traced_reads[GpuScene::k_rt_chunks_max + 6];
+    if (shadows) {
+      u32& n = context.traced_read_count;
+      traced_reads[n++] = {rg_visible, gfx::Access::ComputeRead};
+      traced_reads[n++] = {rt.tlas, gfx::Access::RayQueryRead};
+      traced_reads[n++] = {rt.hit_entries, gfx::Access::ComputeRead};
+      traced_reads[n++] = {rt.blas_data, gfx::Access::RayQueryRead};
+      if (fading) traced_reads[n++] = {rg_fade, gfx::Access::ComputeRead};
+      if (rt_cache) traced_reads[n++] = {rt.cache_slots, gfx::Access::RayQueryRead};
+      for (u32 k = 0; k < clas_chunks; ++k)
+        traced_reads[n++] = {rt.clas_chunks[k], gfx::Access::RayQueryRead};
+      context.traced_reads = traced_reads;
+      context.traced_shadows = true;
+    }
     context.view_count = views;
     context.views = pass_views;
     context.camera = &frame.camera;
