@@ -21,8 +21,12 @@ normals, their density, and G1. Nothing of either changes for this row.
 
 ## How wide the lobe is
 
-At normal incidence there is a closed form. Walter and others (2007, equation 35) give the angle of a
-normal drawn from the distribution at a uniform number ξ: tan θ = α √(ξ / (1 − ξ)). The reflected
+At normal incidence there is a closed form, and it follows from the engine's own distribution
+(`brdf_d_ggx`), D = α² / (π (cos²θ (α² − 1) + 1)²), θ the normal's angle. Seen head on, a normal is
+drawn with the density D cos θ. With t = tan θ, the bracket is cos²θ (α² + t²), and
+sin θ cos θ dθ = ½ cos⁴θ d(t²); so the ring at θ holds 2π D cos θ sin θ dθ = α² d(t²) / (α² + t²)²,
+and the share of normals inside θ is ξ = t² / (α² + t²). Turned round, **tan θ = α √(ξ / (1 − ξ))**,
+which is the sampling equation Walter and others published (2007, equation 35). The reflected
 direction turns twice as far as the normal, so the angle from the mirror direction that holds a share
 ξ of the lobe is 2 atan(α √(ξ / (1 − ξ))): **2 atan α for half of it**, 2 atan 3α for nine tenths.
 
@@ -53,8 +57,9 @@ before.
 D_V(h) = G1(v) max(0, v·h) D(h) / v_z: stretch the view by α, draw a point of the half sphere it sees,
 unstretch. `sampling.slang`'s `sample_ggx_vndf` is that draw, in this tree since 2026-09-18 for the
 reference path tracer and named there after Heitz 2018; how that paper was read then is not recorded.
-The resolve calls the same function, and this row changes nothing in it. Dupuy and Benyoub (2023) reach the same density by a cap of the
-sphere with less arithmetic; not taken, since two samplers of one lobe is one to keep in step.
+The resolve calls the same function, and this row changes nothing in it. Dupuy and Benyoub (2023)
+reach the same density by a cap of the sphere with less arithmetic; not taken, since two samplers of
+one lobe is one to keep in step.
 
 **What it is worth.** The reflected direction l has the density D_V(h) / (4 v·h), and the BSDF's
 specular value times l's cosine over that density is **F(v·h) G2(v, l) / G1(v)** (Heitz 2018,
@@ -179,9 +184,10 @@ light leaving it: neither the hit's colour nor its sunlight is in them, which ar
 reflection shows. And their widths follow the distance from the eye: a sample is added to its own level
 there and the three coarser, so a hit's arriving light can be read up to eight of its cells wide and
 no wider, whatever the lobe is. What the candidate needs is a store of outgoing light at widths the lobe
-chooses: a stage of its own if the comparison below says the middle ray is not enough. The published form of the idea (Stachowiak
-and Uludag 2015) reads a pyramid of last frame's *screen* at a level chosen from roughness and hit
-distance; what is off the screen is not in it, and the tree's rays exist for what is off the screen.
+chooses: a stage of its own if the comparison below says the middle ray is not enough. A published form
+of the idea (Stachowiak and Uludag 2015, seen; nothing here is taken from it) reads a pyramid of last
+frame's *screen* at a level chosen from roughness and hit distance; what is off the screen is not in
+it, and the tree's rays exist for what is off the screen.
 
 **The other candidate is today's ambient**, which costs nothing and has neither error nor detail. It
 is `renderer.reflect.glossy=0` on the same frame.
@@ -210,20 +216,26 @@ its end.
 **A known fault of this stage: the change is a step in brightness, not only in form.** With w the
 band's traced share of the pixel, m the middle's weight and E the reflected light as a multiple of the
 ambient, the middle draws 1 − w m + w m E of the ambient's share. A sample draws 1 − w + w k E, where
-k is the lobe's own reflectance over the split sum's fit of it, which the middle takes. For a metal of
-F0 0.6 seen head on, reflecting light five times its ambient:
+k is what a sample is worth on average: 1 mixed by the spread (a half at 0.15, whole from 0.20) towards
+the lobe's own reflectance over the split sum's fit of it. For a metal of F0 0.6 seen head on,
+reflecting light five times its ambient:
 
 | roughness | w | m | k | middle | samples' mean | step |
 |---:|---:|---:|---:|---:|---:|---:|
-| 0.15 | 1 | 0.833 | 0.600 / 0.552 = 1.086 | 0.167 + 4.167 = 4.33 | 5.43 | +25 % |
+| 0.15 | 1 | 0.833 | 1 + 0.5 × (0.600 / 0.552 − 1) = 1.043 | 0.167 + 4.167 = 4.33 | 5.22 | +20 % |
 | 0.35 | 0.5 | 0.167 | 0.590 / 0.486 = 1.214 | 0.917 + 0.417 = 1.33 | 0.5 + 3.03 = 3.53 | **+165 %** |
 
 The samples are the right ones; the middle is dim because it gives most of the light back to the
 ambient. The blend eases the step in at a tenth a frame, so about two thirds of it has come ten frames
 later. It happens at the tenth frame after a cut or a reset, over the whole picture at once, and pixel
-by pixel behind a turn's edge. Under light equal to the ambient only k is left, 9 % and 11 %. The
+by pixel behind a turn's edge. Under light equal to the ambient only k is left, 4 % and 11 %. The
 turn's comparison above is where it is to be judged, and a default waits for it. (Worked from the
 engine's formulas; k by a 64 × 64 quadrature of the draw. No picture was made.)
+
+`glossy_tests.cpp` holds the two steps by name, "known fault: samples come in brighter than the middle
+they replace", so that whoever mends them finds it red and takes this paragraph out with it. It works
+from the weights, the spread and the draw in the double-precision mirror. A mend made only where
+`glossy_reflect.slang` puts `part` and `worth` together leaves it green: change the case with it.
 
 **The accumulation's light witnesses turn it off.** Both (`renderer.reconstruction.light_follow` and
 `light_moments`, off by default) take a pixel whose light changed over a still surface for one whose
@@ -271,20 +283,26 @@ written in this tree's own words; no listing was copied, and none was read.
 
 - E. Heitz, "Sampling the GGX Distribution of Visible Normals", *Journal of Computer Graphics
   Techniques* 7(4), 2018: the paper's own text, from the copy the fetch tool saved: pages 1 to 4 and
-  the appendix on the estimator; the listing's pages not read. Its terms, on its last page: CC BY-ND
-  3.0.
+  the appendix on the estimator; the listing's pages not read. Its licence, as read on its last
+  page: CC BY-ND 3.0, in words Creative Commons Attribution, No Derivatives, version 3.0. Taken from
+  it, exactly: the distribution of visible normals D_V, and the weight F G2 / G1, its equation 19. Both
+  are written here as formulas, explained in this tree's own words; this row brings no text, figure,
+  table or listing of the paper into the tree.
 - B. Walter, S. Marschner, H. Li, K. Torrance, "Microfacet Models for Refraction through Rough
   Surfaces", *Eurographics Symposium on Rendering* 2007: the paper's own text, from the copy the fetch
   tool saved, a university's: the GGX distribution, its G1 and its sampling (equations 33 to 36). The
-  copy read states no terms.
+  copy read states no terms. Equation 35, the one used here, is also derived above from the engine's
+  own distribution.
 - J. Dupuy, A. Benyoub, "Sampling Visible GGX Normals with Spherical Caps", arXiv 2306.05044, 2023:
-  its page's own text through the fetch tool, prose and mathematics. No licence on the page read.
-- T. Stachowiak, Y. Uludag, "Stochastic Screen-Space Reflections", course slides, 2015: a transcript
-  of the slides through the fetch tool; the cone's footprint at a hit against a filtered pyramid, the
-  reuse of neighbours, the accumulation. No terms stated.
-- arXiv 1910.07937: through the fetch tool, for the additive recurrence in d dimensions and its
-  constant; whether its abstract page or its full text was not noted. The constant pins nothing by
-  that reading: `glossy_tests.cpp` holds it to its equation, g⁵ = g + 1.
+  its page's own text through the fetch tool, prose and mathematics. No licence on the page read; its
+  abstract page links CC BY 4.0. Nothing taken.
+- T. Stachowiak, Y. Uludag, "Stochastic Screen-Space Reflections", course slides, 2015: seen, as a
+  transcript of the slides through the fetch tool. No terms stated. Nothing taken: no formula, figure
+  or number here is theirs, and the lobe's width at a hit is this page's own, from the distribution.
+- arXiv 1910.07937: the paper's full text through the fetch tool, in arXiv's own HTML rendering of it,
+  not its abstract page and not a PDF; for the additive recurrence in d dimensions and its constant.
+  Its terms, from its abstract page: arXiv's non-exclusive distribution licence 1.0. The constant pins
+  nothing by that reading: `glossy_tests.cpp` holds it to its equation, g⁵ = g + 1.
 
 Not read, and nothing here rests on them: the article the recurrence comes from (its site did not
 answer); E. Heitz, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs", 2014 (the

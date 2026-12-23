@@ -311,6 +311,44 @@ TEST_CASE("glossy reflect: the lobe's width where a ray lands, and what one ray 
   }
 }
 
+TEST_CASE("glossy reflect: known fault: samples come in brighter than the middle they replace") {
+  // glossy-reflections.md, "A known fault of this stage". Whoever mends the step finds this red:
+  // take the case out, and the page's paragraph with it.
+  struct Step {
+    double roughness;
+    double rise;  // of the samples' mean over the middle, less one
+  };
+  constexpr Step k_rises[] = {{0.15, 0.20}, {0.35, 1.65}};
+  constexpr double k_light = 5.0;  // the reflected light, in the ambient's
+  constexpr u32 k_cells = 64;
+  ref::Surface metal;
+  metal.albedo = ref::splat(0.6);
+  metal.metallic = 1.0;
+  const ref::Dvec3 v{0.0, 0.0, 1.0};
+  for (const Step& at : k_rises) {
+    CAPTURE(at.roughness);
+    const double spread = glossy::spread(at.roughness);
+    const double alpha = ref::alpha_of(at.roughness) * spread;
+    double own = 0.0;
+    for (u32 i = 0; i < k_cells; ++i)
+      for (u32 j = 0; j < k_cells; ++j) {
+        const glossy::Sample s =
+            glossy::sample(v, alpha,
+                           glossy::Pair{(static_cast<double>(i) + 0.5) / k_cells,
+                                        (static_cast<double>(j) + 0.5) / k_cells});
+        own += ref::fresnel_of(metal, s.v_dot_h).x * s.masking;
+      }
+    own /= static_cast<double>(k_cells) * k_cells;
+    const double share = ref::env_specular(ref::splat(0.6), at.roughness, 1.0).x;
+    const double worth = 1.0 + spread * (own / share - 1.0);  // glossy_reflect.slang's `worth`
+    const double w = glossy::traced_weight(at.roughness);
+    const double part = w * glossy::middle_weight(at.roughness, 1e9, 0.0);
+    const double middle = 1.0 - part + part * k_light;
+    const double sampled = 1.0 - w + w * worth * k_light;
+    CHECK(std::fabs(sampled / middle - 1.0 - at.rise) < 0.02);
+  }
+}
+
 TEST_CASE("glossy reflect: a sample is drawn only where a history will settle it") {
   constexpr u32 k_settled = gfx::k_glossy_sampled | gfx::k_glossy_tracked | gfx::k_glossy_names;
   gfx::GlossyHistory held;
