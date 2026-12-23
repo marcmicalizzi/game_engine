@@ -165,6 +165,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/hit_lamps_tests.cpp
                     # R346: the reference path tracer lights the frame's lamps.
                     tests/reference_lamps_tests.cpp
+                    # R463: a lamp's light kept out of the room beside it and the one above it.
+                    tests/gi_leak_tests.cpp
                     # R71: a smooth surface reflects the scene (content/test-scenes/glass-street).
                     tests/surface_reflect_tests.cpp
                     # R253: the mirror cut's switch, and the least of an image; no device.

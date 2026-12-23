@@ -1,0 +1,725 @@
+// **A lamp's light and the room next door** (roadmap R463; docs/subsystems/renderer.md, "R463: two
+// rooms and one key"). Three rooms of grey plaster: A holds a lamp, B stands beside it behind a
+// partition 0.32 m thick, C stands above it on a slab as thick. Nothing the lamp lights is seen
+// from B or C, so the reference path tracer finds none of its light there, and the world-space
+// cache (R69), in every mode but the one that lights its hits through walls, must show none either.
+//
+// What decides it is the cache's key: a cell is a cube of the world, its size and the normal's
+// dominant axis. The partition's own two sides are apart by the axis; the two floors either side of
+// it face the same way and are apart by 0.32 m alone. The cell grows with the distance from the
+// eye, so the same rooms are seen from three places:
+//
+//   - **6 m**: 2.5 cm cells, and 20 cm at the top of the ladder a young cell is read from. No read
+//     reaches over 0.32 m, and the dark rooms are held dark.
+//   - **70 m**: 40 cm cells. A's floor and B's are in one cell along the partition's foot.
+//   - **450 m**: 3.2 m cells. A's floor and C's, 1.92 m above it, are in one cell.
+//
+// **At 70 and 450 m the modes that bring a lamp's light into the cache are expected to fail until
+// the key or the read is mended**: the bound is the reference's, it is the one the first view is
+// held to, and it was not widened to let them pass. A fourth case closes the rooms and stands in B
+// with every cell wider than the partition: A is seen by no eye, so it has no cell and nothing can
+// be shared.
+//
+// The measure is the lamp's own light: the picture with the lamp less the picture with it turned
+// down a million times, everything else alike — the pipelines, the frames, the seeds — so the sky's
+// and the sun's light and the cache's own noise leave the difference.
+//
+// The dark rooms are open to the front and not sealed, which is the fault's own condition: a cell
+// is made only for a surface some eye sees, so both rooms have to be in the picture. Nothing stands
+// in front of them, so what leaves a room never comes back.
+
+#include "test_device.h"
+
+#include <core/math/world.h>
+#include <domain/gfx/device.h>
+#include <domain/gfx/gi_cache.h>
+#include <domain/gfx/visibility_resolve.h>
+#include <foundation/io/vfs.h>
+#include <foundation/tunables/tunables.h>
+#include <systems/renderer/capture.h>
+#include <systems/renderer/fire.h>
+#include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/reference.h>
+#include <systems/renderer/scene.h>
+#include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/settings.h>
+
+#include <doctest/doctest.h>
+#include <test_temp_dir.h>
+
+#include <algorithm>
+#include <brdf_reference.h>
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace engine;
+using namespace engine::renderer;
+using brdf_ref::Dvec3;
+
+namespace {
+
+constexpr u32 k_width = 256;
+constexpr u32 k_height = 192;
+constexpr u32 k_pixels = k_width * k_height;
+
+// A tunable set for the length of a scope (read when a renderer is made, and the hits' value each
+// frame).
+struct ScopedTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  ScopedTunable(const char* name, const char* value) {
+    tunable = tunables::find(name);
+    REQUIRE_MESSAGE(tunable != nullptr, name);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~ScopedTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+  ScopedTunable(const ScopedTunable&) = delete;
+  ScopedTunable& operator=(const ScopedTunable&) = delete;
+};
+
+// ---- the three rooms -------------------------------------------------------------------------
+//
+// Metres. The partition stands in x between 0.04 and 0.36, inside the 0.4 m cell [0, 0.4); the slab
+// in y between 1.64 and 1.96, inside [1.6, 2.0); the floors of A and C, at 0.04 and 1.96, inside
+// the 3.2 m cell [0, 3.2). Every room is a cube of 1.6 m whose front is the plane z = -0.1.
+
+enum Room : u32 { k_shell = 0, k_room_a = 1, k_room_b = 2, k_room_c = 3, k_rooms = 4 };
+
+constexpr f64 k_gap = 0.32;  // the partition and the slab
+constexpr f64 k_front = -0.1;
+constexpr f64 k_back = -1.7;
+
+struct Quad {
+  Dvec3 centre, u, v, normal;  // half-axes; drawn counter-clockwise seen from `normal`
+  u32 room = k_shell;
+};
+
+// A box's faces: inward for a room, outward for the building round it; `front` is its +z face.
+void add_box(std::vector<Quad>& out, u32 room, Dvec3 lo, Dvec3 hi, bool inward, bool front) {
+  const Dvec3 c = (lo + hi) * 0.5;
+  const Dvec3 h = (hi - lo) * 0.5;
+  const f64 s = inward ? 1.0 : -1.0;
+  out.push_back({{c.x, lo.y, c.z}, {h.x, 0, 0}, {0, 0, h.z}, {0, s, 0}, room});
+  out.push_back({{c.x, hi.y, c.z}, {h.x, 0, 0}, {0, 0, h.z}, {0, -s, 0}, room});
+  out.push_back({{lo.x, c.y, c.z}, {0, h.y, 0}, {0, 0, h.z}, {s, 0, 0}, room});
+  out.push_back({{hi.x, c.y, c.z}, {0, h.y, 0}, {0, 0, h.z}, {-s, 0, 0}, room});
+  out.push_back({{c.x, c.y, lo.z}, {h.x, 0, 0}, {0, h.y, 0}, {0, 0, s}, room});
+  if (front) out.push_back({{c.x, c.y, hi.z}, {h.x, 0, 0}, {0, h.y, 0}, {0, 0, -s}, room});
+}
+
+// A rectangle of the front plane, facing the street.
+void add_front(std::vector<Quad>& out, f64 x0, f64 x1, f64 y0, f64 y1) {
+  out.push_back({{(x0 + x1) * 0.5, (y0 + y1) * 0.5, k_front},
+                 {(x1 - x0) * 0.5, 0, 0},
+                 {0, (y1 - y0) * 0.5, 0},
+                 {0, 0, 1},
+                 k_shell});
+}
+
+// The rooms and the building round them. `open`: the three rooms' fronts are open and the walls'
+// edges drawn there; closed: each room has its sixth wall, and the building a front 0.3 m past it.
+std::vector<Quad> three_rooms(bool open) {
+  std::vector<Quad> q;
+  add_box(q, k_room_a, {-1.56, 0.04, k_back}, {0.04, 1.64, k_front}, true, !open);
+  add_box(q, k_room_b, {0.36, 0.04, k_back}, {1.96, 1.64, k_front}, true, !open);
+  add_box(q, k_room_c, {-1.56, 1.96, k_back}, {0.04, 3.56, k_front}, true, !open);
+  const f64 out_front = open ? k_front : k_front + 0.3;
+  const f64 out_back = k_back - k_gap;
+  add_box(q, k_shell, {-1.88, -0.28, out_back}, {2.28, 1.96, out_front}, false, !open);
+  add_box(q, k_shell, {-1.88, 1.96, out_back}, {0.36, 3.88, out_front}, false, !open);
+  // The two blocks meet on y = 1.96. The upper one's underside there would be a second sheet in the
+  // plane of C's floor, so it is left out, and the lower one's top is drawn past it alone.
+  const auto drop = [&q](Dvec3 normal, f64 y, f64 width) {
+    q.erase(std::remove_if(q.begin(), q.end(),
+                           [&](const Quad& face) {
+                             return face.room == k_shell && face.normal.y == normal.y &&
+                                    face.normal.y != 0.0 && face.centre.y == y &&
+                                    std::fabs(face.u.x - width * 0.5) < 1e-9;
+                           }),
+            q.end());
+  };
+  drop({0, -1, 0}, 1.96, 2.24);
+  drop({0, 1, 0}, 1.96, 4.16);
+  const f64 depth = out_front - out_back;
+  q.push_back({{1.32, 1.96, out_back + depth * 0.5},
+               {0.96, 0, 0},
+               {0, 0, depth * 0.5},
+               {0, 1, 0},
+               k_shell});
+  if (open) {
+    add_front(q, -1.88, -1.56, -0.28, 3.88);  // the left wall's edge
+    add_front(q, 0.04, 0.36, -0.28, 3.88);    // the partition's, and C's right wall's over it
+    add_front(q, 1.96, 2.28, -0.28, 1.96);    // B's right wall's
+    add_front(q, -1.56, 0.04, -0.28, 0.04);   // the ground slab's, under A and under B
+    add_front(q, 0.36, 1.96, -0.28, 0.04);
+    add_front(q, -1.56, 0.04, 1.64, 1.96);  // the slab's between A and C, and B's roof's
+    add_front(q, 0.36, 1.96, 1.64, 1.96);
+    add_front(q, -1.56, 0.04, 3.56, 3.88);  // C's roof's
+  }
+  return q;
+}
+
+void put_f32(std::string& bytes, f64 v) {
+  const f32 narrow = static_cast<f32>(v);
+  char b[4];
+  std::memcpy(b, &narrow, 4);
+  bytes.append(b, 4);
+}
+void put_u32(std::string& bytes, u32 v) {
+  char b[4];
+  std::memcpy(b, &v, 4);
+  bytes.append(b, 4);
+}
+
+// The quads as one glTF mesh of one grey, rough material.
+bool write_rooms(const test::TempDir& dir, const std::vector<Quad>& quads, std::string& path) {
+  std::string bytes;
+  const auto n = [](u64 v) { return std::to_string(v); };
+  Dvec3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};
+  for (const Quad& q : quads) {
+    const bool flip = brdf_ref::dot(brdf_ref::cross(q.u, q.v), q.normal) < 0.0;
+    const Dvec3 u = flip ? q.v : q.u;
+    const Dvec3 v = flip ? q.u : q.v;
+    for (const Dvec3& c :
+         {q.centre - u - v, q.centre + u - v, q.centre + u + v, q.centre - u + v}) {
+      put_f32(bytes, c.x);
+      put_f32(bytes, c.y);
+      put_f32(bytes, c.z);
+      lo = {std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z)};
+      hi = {std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z)};
+    }
+  }
+  for (const Quad& q : quads) {
+    for (u32 i = 0; i < 4; ++i) {
+      put_f32(bytes, q.normal.x);
+      put_f32(bytes, q.normal.y);
+      put_f32(bytes, q.normal.z);
+    }
+  }
+  const u32 vertices = static_cast<u32>(quads.size()) * 4;
+  const u32 indices = static_cast<u32>(quads.size()) * 6;
+  for (u32 i = 0; i < vertices; ++i) {
+    put_f32(bytes, 0.0);
+    put_f32(bytes, 0.0);
+  }
+  for (u32 q = 0; q < quads.size(); ++q) {
+    const u32 b = q * 4;
+    for (const u32 i : {b, b + 1, b + 2, b, b + 2, b + 3})
+      put_u32(bytes, i);
+  }
+  const u64 vec3_bytes = u64{vertices} * 12;
+  const u64 uv_bytes = u64{vertices} * 8;
+  const u64 offsets[4] = {0, vec3_bytes, 2 * vec3_bytes, 2 * vec3_bytes + uv_bytes};
+  const u64 lengths[4] = {vec3_bytes, vec3_bytes, uv_bytes, u64{indices} * 4};
+  std::string views;
+  for (u32 k = 0; k < 4; ++k) {
+    views += std::string(k == 0 ? "" : ",") + "{\"buffer\":0,\"byteOffset\":" + n(offsets[k]) +
+             ",\"byteLength\":" + n(lengths[k]) + "}";
+  }
+  const auto corner = [](Dvec3 v) {
+    return "[" + std::to_string(v.x) + "," + std::to_string(v.y) + "," + std::to_string(v.z) + "]";
+  };
+  const std::string count = ",\"count\":" + n(vertices);
+  const std::string accessors =
+      "{\"bufferView\":0,\"componentType\":5126" + count + ",\"type\":\"VEC3\",\"min\":" +
+      corner(lo) + ",\"max\":" + corner(hi) + "},{\"bufferView\":1,\"componentType\":5126" + count +
+      ",\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126" + count +
+      ",\"type\":\"VEC2\"},{\"bufferView\":3,\"componentType\":5125,\"count\":" + n(indices) +
+      ",\"type\":\"SCALAR\"}";
+  if (io::write_file(dir.file("rooms.bin"), bytes) != io::Status::Ok) return false;
+  const std::string json =
+      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "\"nodes\":[{\"mesh\":0,\"name\":\"rooms\"}],\"meshes\":[{\"name\":\"rooms\",\"primitives\":["
+      "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,"
+      "\"material\":0}]}],\"materials\":[{\"name\":\"plaster\",\"pbrMetallicRoughness\":{"
+      "\"baseColorFactor\":[0.5,0.5,0.5,1],\"metallicFactor\":0,\"roughnessFactor\":1}}],"
+      "\"buffers\":[{\"byteLength\":" +
+      n(bytes.size()) + ",\"uri\":\"rooms.bin\"}],\"bufferViews\":[" + views +
+      "],\"accessors\":[" + accessors + "]}";
+  path = dir.file("rooms.gltf");
+  return io::write_file(path, json) == io::Status::Ok;
+}
+
+// ---- the views -------------------------------------------------------------------------------
+
+struct View {
+  std::string name;
+  bool open;
+  Dvec3 eye;
+  Dvec3 target;
+  f64 half_tan;  // the tangent of half the vertical field of view
+  f32 znear;
+  u32 dark_rooms;  // a bit a `Room` held dark
+  bool sees_lit;   // room A is in the picture
+};
+
+// The street's three views look down one line, (0, 2, 3), at the middle of the front: over the
+// sills of the lower rooms to their floors, and into C.
+constexpr Dvec3 k_middle{0.2, 1.8, -0.9};
+Dvec3 along_street(f64 distance_m) {
+  return k_middle + brdf_ref::normalize(Dvec3{0.0, 2.0, 3.0}) * distance_m;
+}
+constexpr u32 k_dark_b = 1u << k_room_b;
+constexpr u32 k_dark_c = 1u << k_room_c;
+
+enum ViewIndex : u32 { k_view_6m, k_view_70m, k_view_450m, k_view_in_b, k_view_in_a, k_views };
+
+View view_of(u32 index) {
+  switch (index) {
+    case k_view_6m:
+      return {"6 m", true, k_middle + Dvec3{0.0, 2.0, 3.0}, k_middle, 0.70, 0.02f,
+              k_dark_b | k_dark_c, true};
+    case k_view_70m:
+      return {"70 m", true, along_street(70.0), k_middle, 2.6 / 70.0, 1.0f, k_dark_b | k_dark_c,
+              true};
+    case k_view_450m:
+      return {"450 m", true, along_street(450.0), k_middle, 2.6 / 450.0, 1.0f, k_dark_b | k_dark_c,
+              true};
+    case k_view_in_b:
+      return {"in the dark room", false, {1.7, 1.2, -0.4}, {0.4, 0.3, -1.3}, 0.70, 0.02f, k_dark_b,
+              false};
+    default:
+      return {"in the lit room", false, {-1.3, 1.2, -0.4}, {0.0, 0.3, -1.3}, 0.70, 0.02f, 0u, true};
+  }
+}
+
+FrameDesc look(const View& view) {
+  FrameDesc frame;
+  frame.camera.position = WorldPos{view.eye.x, view.eye.y, view.eye.z};
+  frame.camera.target = WorldPos{view.target.x, view.target.y, view.target.z};
+  frame.camera.fov_y = static_cast<f32>(2.0 * std::atan(view.half_tan));
+  frame.camera.znear = view.znear;
+  return frame;
+}
+
+// What each pixel's centre sees: the room of the nearest quad, `k_shell` for the building's own
+// faces, for the sky, and within 4 cm of a quad's edge, where a pixel is not one surface's.
+struct Seen {
+  std::vector<u32> room;
+  u32 counts[k_rooms] = {};
+  f64 nearest_m = 1e30;  // over the pixels of the three rooms
+  f64 farthest_m = 0.0;
+};
+
+Seen seen_from(const View& view) {
+  constexpr f64 k_edge = 0.04;
+  const std::vector<Quad> quads = three_rooms(view.open);
+  // The pixel's ray, as look_at and the projection lay it out (row 0 the top; lamp_tests.cpp's).
+  const Dvec3 f = brdf_ref::normalize(view.target - view.eye);
+  const Dvec3 s = brdf_ref::normalize(brdf_ref::cross(f, Dvec3{0.0, 1.0, 0.0}));
+  const Dvec3 up = brdf_ref::cross(s, f);
+  const f64 aspect = static_cast<f64>(k_width) / k_height;
+  Seen out;
+  out.room.assign(k_pixels, k_shell);
+  for (u32 py = 0; py < k_height; ++py) {
+    for (u32 px = 0; px < k_width; ++px) {
+      const f64 xn = (2.0 * (px + 0.5) / k_width - 1.0) * view.half_tan * aspect;
+      const f64 yn = (1.0 - 2.0 * (py + 0.5) / k_height) * view.half_tan;
+      const Dvec3 d = brdf_ref::normalize(f + s * xn + up * yn);
+      f64 best = 1e30;
+      f64 inside = 0.0;
+      u32 room = k_shell;
+      for (const Quad& q : quads) {
+        const f64 facing = brdf_ref::dot(d, q.normal);
+        if (std::fabs(facing) < 1e-12) continue;
+        const f64 t = brdf_ref::dot(q.centre - view.eye, q.normal) / facing;
+        if (t <= 0.0 || t >= best) continue;
+        const Dvec3 from = view.eye + d * t - q.centre;
+        const f64 lu = std::sqrt(brdf_ref::dot(q.u, q.u));
+        const f64 lv = std::sqrt(brdf_ref::dot(q.v, q.v));
+        const f64 margin = std::min(lu - std::fabs(brdf_ref::dot(from, q.u)) / lu,
+                                    lv - std::fabs(brdf_ref::dot(from, q.v)) / lv);
+        if (margin < 0.0) continue;
+        best = t;
+        inside = margin;
+        room = q.room;
+      }
+      if (room == k_shell) continue;
+      out.nearest_m = std::min(out.nearest_m, best);
+      out.farthest_m = std::max(out.farthest_m, best);
+      if (inside < k_edge) continue;
+      out.room[py * k_width + px] = room;
+      ++out.counts[room];
+    }
+  }
+  return out;
+}
+
+// ---- the lamp and the rig --------------------------------------------------------------------
+
+// The lamp lit, in the stand-in's units, and turned down: not taken away, so that both pictures are
+// drawn by the same pipelines.
+constexpr f32 k_lit = 3.0f;
+constexpr f32 k_out = k_lit * 1e-6f;
+
+FireDesc lamp_in_a(f32 intensity) {
+  FireDesc lamp;
+  lamp.lamp = true;
+  lamp.name = "lamp";
+  lamp.position = WorldPos{-0.76, 0.84, -0.9};
+  lamp.intensity = intensity;
+  lamp.color = Vec3{1.0f, 1.0f, 1.0f};
+  lamp.reach_m = 12.0f;
+  lamp.radius_m = 0.0f;  // no globe: nothing between the lamp and what it lights
+  return lamp;
+}
+
+struct Rig {
+  SceneData data;
+  ResolvedSettings resolved;
+  GpuScene scene;
+  SceneRenderer renderer;
+  ReferenceRenderer reference;
+  std::string error;
+
+  bool build(const gfx::Device& device, const std::string& gltf, f32 intensity,
+             bool with_reference) {
+    SceneDesc desc;
+    desc.meshes.push_back(gltf);
+    desc.cache = false;
+    if (!load_scene(desc, data, error)) return false;
+    data.lamps.push_back(lamp_in_a(intensity));
+    RenderSettings settings;
+    settings.shadows = ShadowMode::RayTraced;
+    settings.lights = false;  // the stand-in's two orbiting lights
+    settings.scene_lights = true;
+    settings.dither = false;
+    resolve_settings(settings, device.features(), &data, resolved);
+    const RenderAvailability availability = check_availability(resolved, device.features());
+    if (availability != RenderAvailability::Ok) {
+      error = "unavailable: " + unavailable_reason(availability, device);
+      return false;
+    }
+    if (with_reference && !reference_available(resolved, device, &error)) {
+      error = "unavailable: " + error;
+      return false;
+    }
+    if (!scene.create(device, data, resolved, &error)) return false;
+    SceneRenderer::Desc rd;
+    rd.width = k_width;
+    rd.height = k_height;
+    rd.color_format = gfx::Format::R16G16B16A16Sfloat;
+    rd.display = gfx::DisplayEncoding::Linear;
+    if (!renderer.create(device, scene, resolved, rd, &error)) return false;
+    return !with_reference || reference.create(device, scene, renderer, {}, &error);
+  }
+
+  // A pixel's linear light, the mean of its three channels, after `frames` frames of one pose.
+  bool light_after(FrameDesc frame, u32 frames, std::vector<f64>& out) {
+    for (u32 i = 0; i + 1 < frames; ++i) {
+      frame.frame_index = i;
+      if (!renderer.render_offscreen(frame, &error)) return false;
+    }
+    frame.frame_index = frames - 1;
+    CaptureChannels channels;
+    channels.color = false;
+    channels.light = true;
+    CapturedFrame shot;
+    if (!renderer.capture(frame, channels, shot, &error)) return false;
+    if (shot.light.size() != size_t{k_pixels} * 3) {
+      error = "the light capture is not three floats a pixel";
+      return false;
+    }
+    mean_of_channels(shot.light, 3, out);
+    return true;
+  }
+
+  // The path tracer's, at three bounces and the pixels' centres.
+  bool reference_light(const FrameDesc& frame, u32 seed, std::vector<f64>& out) {
+    ReferenceSettings settings;
+    settings.spp = 256;
+    settings.batch = 64;
+    settings.max_bounces = 3;
+    settings.pixel_center = true;
+    settings.seed = seed;
+    ReferenceFrame picture;
+    if (!reference.render(frame.camera, settings, picture, &error)) return false;
+    if (picture.hdr.size() != size_t{k_pixels} * 4) {
+      error = "the reference is not four floats a pixel";
+      return false;
+    }
+    mean_of_channels(picture.hdr, 4, out);
+    return true;
+  }
+
+  static void mean_of_channels(const Vector<f32>& values, u32 stride, std::vector<f64>& out) {
+    out.resize(k_pixels);
+    for (u32 p = 0; p < k_pixels; ++p) {
+      const u32 at = p * stride;
+      out[p] = (static_cast<f64>(values[at]) + static_cast<f64>(values[at + 1]) +
+                static_cast<f64>(values[at + 2])) /
+               3.0;
+    }
+  }
+};
+
+// What the reference says of a view: the lamp's light a pixel at two seeds (the picture with it lit
+// less the one with it down, the same paths), and how far apart the seeds' own pictures stand.
+struct Truth {
+  bool made = false;
+  std::vector<f64> lamp[2];
+  std::vector<f64> seeds_apart;
+};
+
+constexpr u32 k_seeds[2] = {11, 12};
+
+// Made once a view for the process: doctest runs a case again for each of its subcases, and the
+// reference is the same for all of them. Null, with a message, where it cannot be made here.
+const Truth* truth_of(const gfx::Device& device, const std::string& gltf, u32 index) {
+  static Truth truths[k_views];
+  Truth& out = truths[index];
+  if (out.made) return &out;
+  const FrameDesc frame = look(view_of(index));
+  std::vector<f64> lit[2], down[2];
+  for (const bool on : {true, false}) {
+    Rig rig;
+    if (!rig.build(device, gltf, on ? k_lit : k_out, true)) {
+      REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
+      MESSAGE("skipped: " << rig.error);
+      return nullptr;
+    }
+    for (u32 s = 0; s < 2; ++s) {
+      REQUIRE_MESSAGE(rig.reference_light(frame, k_seeds[s], on ? lit[s] : down[s]), rig.error);
+    }
+    CHECK(rig.renderer.stats().lamp_lights == 1);
+  }
+  out.seeds_apart.resize(k_pixels);
+  for (u32 s = 0; s < 2; ++s)
+    out.lamp[s].resize(k_pixels);
+  for (u32 p = 0; p < k_pixels; ++p) {
+    for (u32 s = 0; s < 2; ++s)
+      out.lamp[s][p] = lit[s][p] - down[s][p];
+    out.seeds_apart[p] = std::fabs(down[0][p] - down[1][p]);
+  }
+  out.made = true;
+  return &out;
+}
+
+// ---- the modes -------------------------------------------------------------------------------
+
+struct Mode {
+  const char* name;
+  const char* gi;
+  const char* hits;    // `renderer.lights.hits`
+  const char* levers;  // `renderer.gi.spread`, `memory` and `guide`
+  // The hits are lit with no shadow ray, so a lamp lights them through a wall: what that value says
+  // of itself, and here the proof that this rig sees a lamp's light on the wrong side of one.
+  bool through_walls;
+};
+
+constexpr Mode k_modes[] = {
+    {"off", "off", "off", "false", false},
+    {"sky", "sky", "off", "false", false},
+    {"bounce, its hits without lamps", "bounce", "off", "false", false},
+    {"bounce, its hits lit through walls", "bounce", "unshadowed", "false", true},
+    {"bounce, its hits lit and shadowed", "bounce", "shadowed", "false", false},
+    {"bounce, shadowed, with the measured read, the memory and the guide", "bounce", "shadowed",
+     "true", false},
+};
+
+constexpr u32 k_frames = 64;  // four of a cell's histories (`gfx::k_gi_history_frames`)
+
+// One room's pixels: the lamp's light the renderer shows there, and what the reference allows.
+struct RoomLight {
+  u32 pixels = 0;
+  f64 mean = 0.0;         // signed
+  f64 worst = 0.0;        // the largest over its own pixel's allowance
+  f64 worst_light = 0.0;  // that pixel's light
+  f64 allowed = 0.0;      // the mean of the allowances
+  f64 reference = 0.0;    // the reference's own mean, the two seeds'
+  f64 reference_worst = 0.0;
+  f64 seeds_apart = 0.0;
+};
+
+// **The bound.** A pixel may show as much of the lamp as the reference does at the worse of two
+// seeds — in a room the lamp cannot reach, its paths' own noise, which the pairing takes to zero —
+// plus what the pictures cannot hold: half a step of a half float for each of the two (1/2048 of
+// the pixel), and 2^-12 of the pixel, the light the resolve may add untested where it is that faint
+// (`renderer.shadow.light_tolerance`). The last term, 1e-7, keeps a black pixel's ratio finite.
+RoomLight light_in(u32 room, const Seen& seen, const Truth& truth, const std::vector<f64>& lit,
+                   const std::vector<f64>& down) {
+  RoomLight out;
+  for (u32 p = 0; p < k_pixels; ++p) {
+    if (seen.room[p] != room) continue;
+    const f64 light = lit[p] - down[p];
+    const f64 reference = std::max(std::fabs(truth.lamp[0][p]), std::fabs(truth.lamp[1][p]));
+    const f64 allowed = reference + (std::fabs(lit[p]) + std::fabs(down[p])) / 2048.0 +
+                        std::fabs(down[p]) / 4096.0 + 1e-7;
+    ++out.pixels;
+    out.mean += light;
+    out.allowed += allowed;
+    out.reference += (truth.lamp[0][p] + truth.lamp[1][p]) * 0.5;
+    out.reference_worst = std::max(out.reference_worst, reference);
+    out.seeds_apart += truth.seeds_apart[p];
+    if (std::fabs(light) / allowed > out.worst) {
+      out.worst = std::fabs(light) / allowed;
+      out.worst_light = light;
+    }
+  }
+  const f64 n = std::max(1.0, static_cast<f64>(out.pixels));
+  out.mean /= n;
+  out.allowed /= n;
+  out.reference /= n;
+  out.seeds_apart /= n;
+  return out;
+}
+
+std::string room_name(u32 room) {
+  if (room == k_room_a) return "the lit room";
+  return room == k_room_b ? "the room beside it" : "the room above it";
+}
+
+// One mode at one view: the lamp's light in the rooms it cannot reach, held to the reference.
+void hold(const gfx::Device& device, const std::string& gltf, u32 index, const Mode& mode,
+          const Truth& truth) {
+  const View view = view_of(index);
+  const Seen seen = seen_from(view);
+  const std::string mode_name = mode.name;
+  const ScopedTunable gi("renderer.gi.mode", mode.gi);
+  const ScopedTunable hits("renderer.lights.hits", mode.hits);
+  const ScopedTunable spread("renderer.gi.spread", mode.levers);
+  const ScopedTunable memory("renderer.gi.memory", mode.levers);
+  const ScopedTunable guide("renderer.gi.guide", mode.levers);
+  std::vector<f64> lit, down;
+  for (const bool on : {true, false}) {
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(device, gltf, on ? k_lit : k_out, false), rig.error);
+    REQUIRE_MESSAGE(rig.light_after(look(view), k_frames, on ? lit : down), rig.error);
+    CHECK(rig.renderer.stats().lamp_lights == 1);
+    CHECK(((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_hit_lamps) != 0u) ==
+          (std::string(mode.hits) != "off"));
+  }
+  if (view.sees_lit) {
+    // The lamp is lit and the picture shows it: without this every bound below is met by a lamp
+    // that does nothing.
+    // At an albedo of a half the bounces add at most the direct light again (1/2 + 1/4 + ...), so
+    // the direct light alone, which every mode draws, is half the reference's; a quarter is asked,
+    // since the direct light and its bounces do not fall alike over the part of the room seen.
+    const RoomLight a = light_in(k_room_a, seen, truth, lit, down);
+    MESSAGE(view.name << ", " << mode_name << ", " << room_name(k_room_a) << ": the lamp's light "
+                      << a.mean << ", the reference's " << a.reference);
+    CHECK(a.pixels > 1000);
+    CHECK(a.reference > 0.0);
+    CHECK(a.mean > a.reference * 0.25);
+  }
+  for (u32 room = k_room_b; room <= k_room_c; ++room) {
+    if ((view.dark_rooms & (1u << room)) == 0u) continue;
+    const RoomLight r = light_in(room, seen, truth, lit, down);
+    MESSAGE(view.name << ", " << mode_name << ", " << room_name(room) << ": the lamp's light "
+                      << r.mean << " in the mean, allowed " << r.allowed << "; the worst pixel "
+                      << r.worst_light << ", " << r.worst << " of its allowance; the reference "
+                      << r.reference << ", at worst " << r.reference_worst
+                      << ", its two seeds' pictures " << r.seeds_apart << " apart");
+    CHECK(r.pixels > 1000);
+    if (mode.through_walls) {
+      // Lit through the wall, by that value's own definition, wherever the lamp stands in reach.
+      CHECK(r.mean > r.allowed);
+      CHECK(r.worst > 1.0);
+      continue;
+    }
+    CHECK(std::fabs(r.mean) <= r.allowed);
+    CHECK(r.worst <= 1.0);
+  }
+}
+
+// The reference itself finds the dark rooms dark, or its difference would be the bound's own hole:
+// at the worst pixel under a thousandth of what the lamp puts on the plaster a metre away (its
+// intensity times the albedo over pi).
+void reference_is_dark(u32 index, const Truth& truth) {
+  const View view = view_of(index);
+  const Seen seen = seen_from(view);
+  const f64 a_metre_away = static_cast<f64>(k_lit) * 0.5 / static_cast<f64>(k_pi);
+  f64 dark = 0.0;
+  for (u32 p = 0; p < k_pixels; ++p) {
+    if (seen.room[p] == k_shell || (view.dark_rooms & (1u << seen.room[p])) == 0u) continue;
+    dark = std::max({dark, std::fabs(truth.lamp[0][p]), std::fabs(truth.lamp[1][p])});
+  }
+  CHECK(dark < a_metre_away * 1e-3);
+}
+
+bool open_device(gfx::Device& device) {
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("skipped: no Vulkan device: " << error);
+    return false;
+  }
+  if (!device.features().buffer_int64_atomics || !device.features().ray_query) {
+    MESSAGE("skipped: the device has no 64-bit buffer atomics or no ray queries");
+    return false;
+  }
+  return true;
+}
+
+// A view's rooms on disk and its reference, then each mode by name.
+void every_mode(u32 index) {
+  gfx::Device device;
+  if (!open_device(device)) return;
+  const test::TempDir dir("renderer_gi_leak");
+  std::string gltf;
+  REQUIRE(write_rooms(dir, three_rooms(view_of(index).open), gltf));
+  const Truth* truth = truth_of(device, gltf, index);
+  if (truth == nullptr) return;
+  reference_is_dark(index, *truth);
+  for (const Mode& mode : k_modes) {
+    // A view of the lit room alone holds no dark one: it is there to show that the lamp is lit, and
+    // the modes that carry its light are enough for that.
+    if (view_of(index).dark_rooms == 0u && std::string(mode.hits) != "shadowed") continue;
+    SUBCASE(mode.name) { hold(device, gltf, index, mode, *truth); }
+  }
+}
+
+}  // namespace
+
+TEST_CASE("gi leak: the views stand at the cells they are named for") {
+  // No device: the pictures' own geometry, and the reading of the key each view was placed by
+  // (domain/gfx's `gi cache key: a partition's two sides are apart, ...` holds the reading).
+  const f32 scale = 0.004f;
+  const u32 levels[3] = {0, 4, 7};  // 2.5 cm, 40 cm, 3.2 m
+  for (u32 index = k_view_6m; index <= k_view_450m; ++index) {
+    const View view = view_of(index);
+    CAPTURE(view.name);
+    const Seen seen = seen_from(view);
+    MESSAGE(view.name << ": " << seen.nearest_m << " to " << seen.farthest_m << " m; "
+                      << seen.counts[k_room_a] << ", " << seen.counts[k_room_b] << " and "
+                      << seen.counts[k_room_c] << " pixels of the three rooms");
+    CHECK(gfx::gi_level(static_cast<f32>(seen.nearest_m), scale) == levels[index]);
+    CHECK(gfx::gi_level(static_cast<f32>(seen.farthest_m), scale) == levels[index]);
+    for (const u32 room : {k_room_a, k_room_b, k_room_c})
+      CHECK(seen.counts[room] > 1000);
+  }
+  // What shares a cell: A's edge of the partition with B's at 40 cm, A's floor with C's at 3.2 m;
+  // and from 6 m not even the top of the ladder's read reaches over the partition.
+  CHECK(gfx::gi_floor_div(39, gfx::gi_cell_mm(4)) == gfx::gi_floor_div(361, gfx::gi_cell_mm(4)));
+  CHECK(gfx::gi_floor_div(40, gfx::gi_cell_mm(7)) == gfx::gi_floor_div(1960, gfx::gi_cell_mm(7)));
+  CHECK(static_cast<f64>(gfx::gi_cell_mm(gfx::k_gi_ladder - 1)) * 1.5e-3 < k_gap);
+  // In the closed room, at a cell scale of 1, every cell read is wide enough to span it.
+  const Seen in_b = seen_from(view_of(k_view_in_b));
+  MESSAGE("in the dark room: " << in_b.nearest_m << " to " << in_b.farthest_m << " m; "
+                               << in_b.counts[k_room_b] << " pixels");
+  const u32 finest = gfx::gi_level(static_cast<f32>(in_b.nearest_m), 1.0f);
+  CHECK(static_cast<f64>(gfx::gi_cell_mm(finest)) * 1e-3 > k_gap);
+  CHECK(in_b.counts[k_room_b] > 1000);
+  CHECK(in_b.counts[k_room_a] + in_b.counts[k_room_c] == 0);
+  CHECK(seen_from(view_of(k_view_in_a)).counts[k_room_a] > 1000);
+}
+
+TEST_CASE("gi leak: a lamp's light stays in its room, seen from 6 m") { every_mode(k_view_6m); }
+
+// **Expected to fail until the mend** in the two modes whose hits are lit and shadowed (the file's
+// head): the floors of A and B share 40 cm cells along the partition.
+TEST_CASE("gi leak: a lamp's light stays in its room, seen from 70 m") { every_mode(k_view_70m); }
+
+// **Expected to fail until the mend** in the same two: the floors of A and C share 3.2 m cells.
+TEST_CASE("gi leak: a lamp's light stays in its room, seen from 450 m") { every_mode(k_view_450m); }
+
+TEST_CASE("gi leak: a room no eye sees gives a closed one beside it nothing, whatever the cell") {
+  const ScopedTunable scale("renderer.gi.cell_scale", "1.0");
+  SUBCASE("the eye in the dark room") { every_mode(k_view_in_b); }
+  SUBCASE("the eye in the lit room, which shows the lamp") { every_mode(k_view_in_a); }
+}

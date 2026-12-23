@@ -3538,7 +3538,7 @@ the eye — floor-divided by the cell's size. **Sizes** are 25 mm at level 0 dou
 level 8, every one a divisor of the 64 m world cell, so a scene moved by whole cells moves every key
 by whole cells of its own; **the level** is the smallest whose cell is at least
 `renderer.gi.cell_scale` (0.004) times the distance from the view's eye, about ten pixels at
-3840×2160 and 90°: 25 mm to 6 m, 10 cm at 20 m, 40 cm at 100 m, 6.4 m past 1.6 km. **The face** of
+3840×2160 and 90°: 25 mm to 6 m, 10 cm at 20 m, 40 cm at 100 m, 6.4 m past 800 m. **The face** of
 the normal's dominant axis (±x, ±y, ±z) is in the key, so a wall's two sides, a floor and the wall
 standing on it never share a cell; the dominant axis rather than the octant because a floor's
 interpolated normals straddle every octant boundary of +y and none of its faces'. The hash's low word
@@ -5364,6 +5364,38 @@ a water body with the water. A first load with a resolve variant the pipeline ca
 hold compiles one pipeline on one thread (565 s here for the variant with water and terrain),
 and a run ended before it exits saves none of it: without the water the cut drew the village
 scene's variant, which the slot's cache already held, and loaded in 70 s.
+
+### R463: two rooms and one key
+
+*Written 2026-12-23 from a reading of the key; the cases below are not yet run.* A partition's two
+sides never share a cell, nor a slab's top and underside: the face is in the key. **The floors either
+side of a partition do**, and the ceilings, and the walls square to it: they face one way, only the
+partition's thickness parts them, and nothing in the key knows of a room. At the default
+`renderer.gi.cell_scale`, by the surface's distance from the eye:
+
+| Apart by | One key can hold both | The trilinear read reaches over |
+|---|---|---|
+| 0.1 m | past 25 m | past 12.5 m |
+| 0.2 m | past 50 m | past 25 m |
+| 0.3 m | past 50 m | past 50 m |
+| 2.6 m, two floors one over the other | past 400 m | past 400 m |
+
+A young cell is read from the three coarser levels too, and those reach over 0.1 and 0.2 m at any
+distance and over 0.3 m past 6.25 m. **Both rooms must be seen**: a surface no eye has met in 240
+frames has no cell, so a closed lit room gives nothing. A lamp reaches a cell only at a bounce's hit
+([`renderer.lights.hits`](#what-a-traced-hit-is-lit-by), off by default); the sun's light in one of
+the rooms would cross the same way.
+
+**What holds it.** The table: `gi cache key: a partition's two sides are apart, ...`
+(`domain/gfx/tests/gi_cache_key_tests.cpp`, no device). The picture: `gi leak: ...`
+(`systems/renderer/tests/gi_leak_tests.cpp`), a lamp-lit room, one beside it behind 0.32 m and one
+above, in every mode, the lamp's light in the dark rooms held to the reference path tracer's at two
+seeds. At 6 m, and in a closed room under cells wider than the wall, the reading says none crosses;
+at 70 m (one 40 cm cell over the partition) and 450 m (one 3.2 m cell over both floors) it says some
+does, so **with the hits lit and shadowed those two cases are expected to fail until the key or the
+read is mended**. Their bound is the nearest view's and is not to be widened. Off, the sky alone and
+the bounce without lamps bring none of the lamp's light to any cell. `unshadowed` lights hits through
+walls by its definition, and there the case asks that the light be seen.
 
 ## The sun's day
 
