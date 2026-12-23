@@ -9,9 +9,9 @@
 //      through no linear image and no pass; a scene that names one adds no pass either.
 //   3. **On is the mirror's curve**: every pixel of the encoded picture is `gfx::look_tone` of the
 //      linear radiance the same frame has without it, for an SDR and for an HDR target.
-//   4. **Beside an edge filter** (R478, `renderer.edge_filter`), which works in the encode too: with
-//      both on, neither does nothing. A build that has no such setting has no such case, and says
-//      so; one that has it holds both, with no edit here.
+//   4. **Beside an edge filter** (R478, `renderer.edge_filter`), which works in the encode too:
+//      with both on, neither does nothing. A build that has no such setting has no such case, and
+//      says so; one that has it holds both, with no edit here.
 
 #include "test_device.h"
 
@@ -247,11 +247,15 @@ u32 pixels_apart(const CapturedFrame& a, const CapturedFrame& b) {
   return apart;
 }
 
-// The output encode's pipelines of a list, each "module entries;": empty where there is none.
+// The module that draws the output encode in a list, once an encode: empty where there is none. It
+// is the fragment stage's, the last of a name's two ("vertex+fragment", or the one both stages
+// share); the vertex stage's draws the same triangle whichever module it is from.
 std::string encodes_of(const Vector<ScenePipeline>& list) {
   std::string out;
   for (const ScenePipeline& p : list) {
-    if (p.entry.starts_with("vs_encode/")) out += p.shader + " " + p.entry + ";";
+    if (!p.entry.starts_with("vs_encode/")) continue;
+    if (!out.empty()) out += ';';
+    out += p.shader.substr(p.shader.rfind('+') + 1);  // the whole name without a '+'
   }
   return out;
 }
@@ -395,7 +399,9 @@ TEST_CASE("look: a scene that names none draws off's bytes, and one that names i
 
 TEST_CASE("look: beside an edge filter the encode named is neither one's alone") {
   // No device: the list a load is held to. Both settings choose the encode's module, so a build in
-  // which one's choice hides the other's names the same encode for both as for that one.
+  // which one's choice hides the other's draws both with the module that draws that one. A name of
+  // the filter's vertex stage and the look's fragment stage carries both words and filters nothing,
+  // so what is compared is the module that draws.
   if (tunables::find(k_edge_filter) == nullptr) {
     MESSAGE(k_no_edge_filter);
     return;
@@ -417,8 +423,8 @@ TEST_CASE("look: beside an edge filter the encode named is neither one's alone")
   const std::string edges = named("off", "true");
   const std::string both = named("on", "true");
   CAPTURE(both);
-  REQUIRE_FALSE(none.empty());
-  CHECK(look != none);
+  CHECK(none == "frame_encode");
+  CHECK(look == "frame_encode_look");
   CHECK(edges != none);
   CHECK_FALSE(both.empty());
   CHECK(both != look);   // the filter is in it

@@ -71,7 +71,10 @@ inline double look_asked(double p, const Look& n) {
   return (over / below) * p * (p + a) / (p + b);
 }
 
-// The light shown: itself to the shoulder, and above it k + q d / (q + d), q = ceiling - k.
+// The light shown: itself to the shoulder, and above it k + q d / (q + d), q = ceiling - k. This
+// and the share of white in `look_tone` are the Khronos PBR Neutral Tone Mapper's own forms,
+// re-parameterised (Copyright 2024 The Khronos Group Inc., CC BY 4.0; look.slang has the credit and
+// the changes).
 inline double look_shown(double asked, double ceiling, const Look& n) {
   if (asked <= n.shoulder) return asked;
   const double room = ceiling - n.shoulder;

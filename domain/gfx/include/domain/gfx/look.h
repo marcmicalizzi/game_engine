@@ -95,7 +95,10 @@ inline f32 look_root(f32 x) noexcept {
 }
 
 // look.slang's toe, contrast and shoulder: the light asked of the display for a colour whose largest
-// channel is `peak`, and the light shown.
+// channel is `peak`, and the light shown. **The shoulder here and the share of white in `look_tone`
+// are the Khronos PBR Neutral Tone Mapper's own forms, re-parameterised**: Copyright 2024 The
+// Khronos Group Inc., CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), from the formulas
+// of its read-me (https://github.com/KhronosGroup/ToneMapping); look.slang says what is changed.
 inline void look_curve(f32 peak, f32 ceiling, const LookTerms& t, f32& asked, f32& shown) noexcept {
   asked = t.gain * peak * ((peak + t.toe_in) / std::max(peak + t.toe_out, k_look_tiny));
   const f32 room = ceiling - t.shoulder;
@@ -115,6 +118,7 @@ inline void look_tone(const f32 exposed[3], f32 ceiling, const LookTerms& t, f32
   f32 asked = 0.0f;
   f32 shown = 0.0f;
   look_curve(peak, ceiling, t, asked, shown);
+  // The neutral tone mapper's share of white (`look_curve`'s comment has the credit).
   const f32 held = t.fade * (asked - shown);
   const f32 white = std::max(held / std::max(shown + held, k_look_tiny), 0.0f);
 

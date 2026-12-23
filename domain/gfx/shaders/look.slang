@@ -2,7 +2,7 @@
 #define ENGINE_LOOK_SLANG
 
 // **The look's curve** (roadmap R472; docs/subsystems/renderer.md, "The look";
-// docs/experiments/display-transform-grounding.md has the sources, the derivation and the figures).
+// docs/experiments/display-transform-grounding.md has the sources, the formulas and the figures).
 // What takes the place of display.slang's per-channel shoulder where a scene or a run names a look:
 // a toe, a contrast and a shoulder on the colour's largest channel, and a bright colour's way to
 // white along a line of constant hue in Oklab (Ottosson 2020; its matrices are in the public
@@ -48,6 +48,13 @@ float3 look_tone(float3 exposed, float ceiling, LookTerms t) {
   const float3 c = e / max(peak, k_look_tiny);  // the colour, its largest channel 1
 
   // The toe and the contrast: the light asked of the display. Then the shoulder: the light shown.
+  //
+  // **The shoulder and the share of white below are the Khronos PBR Neutral Tone Mapper's own
+  // forms, re-parameterised**, from the formulas of its read-me
+  // (https://github.com/KhronosGroup/ToneMapping, PBR_Neutral/README.md), Copyright 2024 The
+  // Khronos Group Inc., CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: the
+  // start and the ceiling are arguments, the weight of the held light is fade / shown where the
+  // read-me has a constant, and the mix is in Oklab. No code of it is copied.
   const float asked = t.gain * peak * ((peak + t.toe_in) / max(peak + t.toe_out, k_look_tiny));
   const float room = ceiling - t.shoulder;
   const float above = max(asked - t.shoulder, 0.0);
