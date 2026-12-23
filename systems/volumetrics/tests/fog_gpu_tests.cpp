@@ -1,7 +1,8 @@
 // The water fog on a GPU (R466; docs/subsystems/volumetrics.md, "Water fog"), offscreen: the
-// grounding page's visibility read back out of the picture, a valley filled and its ridge clear,
-// and a scene that asks for none made with none of it. The scene is a valley of this file's own, a
-// ground provider registered as any other is.
+// grounding page's visibility read back out of the picture, the light it sends out held to what it
+// took from the beam, a valley filled and its ridge clear, and a scene that asks for none made with
+// none of it. The scene is a valley of this file's own, a ground provider registered as any other
+// is.
 
 #include <core/json/json.h>
 #include <core/memory/memory.h>
@@ -11,6 +12,7 @@
 #include <domain/scene_gen/scene_gen.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/lighting.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -251,6 +253,86 @@ TEST_CASE("volumetrics fog: the picture's visibility is the grounding page's at 
   }
 }
 
+// volumetrics.md, "Water fog", "The light": at an albedo of 1, the light a ray gains from the fog
+// is the sky's ambient and the sun that reached the air it crosses, sent on by `fog_phase`, and no
+// more. With `phase_g` 0 that light leaves the same every way, so one pixel says what the whole
+// sphere gets: the bound itself.
+TEST_CASE("volumetrics fog: it sends out no more of the sun than it took from the beam") {
+  Rig rig;
+  const bool built = rig.build();
+  if (!rig.skipped.empty()) {
+    MESSAGE("skipped: " << rig.skipped);
+    return;
+  }
+  REQUIRE_MESSAGE(built, rig.error);
+  constexpr f64 k_sphere = 12.566370614359172;
+  // Level along the valley's floor, which is flat for as far as it is read.
+  const View view{Vec3{0.0f, 2.0f, 0.0f}, Vec3{0.0f, 2.0f, 100.0f}};
+  CapturedFrame bare;
+  REQUIRE_MESSAGE(shoot(rig, view, bare), rig.error);
+  const LightingOptions sun{};  // the stand-in's, which the rig's settings leave as it is
+  const f64 ambient = 0.35 * static_cast<f64>(k_sky.y);
+  const struct {
+    f32 depth_m;
+    f32 height_m;
+    f32 phase_g;
+  } rows[] = {{0.0f, 15.0f, 0.0f}, {60.0f, 5.0f, 0.0f}, {0.0f, 15.0f, 0.86f}};
+  for (const auto& row : rows) {
+    MediumDesc desc = black_fog(0.05f);
+    desc.fog_depth_m = row.depth_m;
+    desc.fog_height_m = row.height_m;
+    desc.fog_phase_g = row.phase_g;
+    CapturedFrame black;
+    REQUIRE_MESSAGE(shoot_fog(rig, view, desc, black), rig.error);
+    desc.fog_albedo = 1.0f;
+    CapturedFrame lit;
+    REQUIRE_MESSAGE(shoot_fog(rig, view, desc, lit), rig.error);
+    const f64 sigma =
+        static_cast<f64>(fog_extinction_per_m(desc.fog_water_g_m3, desc.fog_droplet_um));
+    // The share of the sun left at a height over the floor, by the layer's own closed form.
+    const auto beam = [&](f64 y) {
+      const f64 over = y - static_cast<f64>(row.depth_m);
+      const f64 height = static_cast<f64>(row.height_m);
+      const f64 above = over <= 0.0 ? height - over : height * std::exp(-over / height);
+      return std::exp(-sigma * above / static_cast<f64>(sun.sun.y));
+    };
+    f64 got = 0.0, want = 0.0;
+    u32 read = 0;
+    // The middle columns, whose rays all but lie in the plane of the view's axis.
+    for (u32 y = 0; y < k_height; ++y) {
+      for (u32 x = k_width / 2 - 16; x < k_width / 2 + 16; ++x) {
+        if (!(bare.depth[y * k_width + x] > 0.0f)) continue;
+        const Surface s = surface_at(bare, view, x, y);
+        const f64 t = kept(bare, black, x, y);
+        if (s.distance < 30.0 || s.distance > 100.0 || t <= 0.0) continue;
+        const usize i = (usize{y} * k_width + x) * 3 + 1;
+        const f64 gained = static_cast<f64>(lit.light[i]) - static_cast<f64>(black.light[i]);
+        // The ray falls from the eye's 2 m to the floor, and is taken at its middle.
+        const f64 fall = (s.height - 2.0) / s.distance;
+        const f64 mu = static_cast<f64>(sun.sun.y) * fall +
+                       static_cast<f64>(sun.sun.z) * std::sqrt(1.0 - fall * fall);
+        got += gained / (1.0 - t) - ambient;
+        want += static_cast<f64>(sun.sun_intensity) * beam(1.0) *
+                static_cast<f64>(fog_phase(static_cast<f32>(mu), row.phase_g, k_dust_multiple));
+        ++read;
+      }
+    }
+    REQUIRE(read >= 150u);
+    got /= read;
+    want /= read;
+    MESSAGE("depth " << row.depth_m << " m, g " << row.phase_g << ": " << read << " pixels gain "
+                     << got << " of the sun where the function says " << want);
+    // The beam differs by under 3% between the floor and the eye, half of it either way; the rest
+    // is the halves the light is stored in, averaged over the pixels, and the froxels' columns. The
+    // share added to the beam and not taken out of it, dimmed by a quarter of the depth, would be
+    // 40% over in the first row and 67% in the second.
+    CHECK(std::fabs(got / want - 1.0) < 0.05);
+    if (row.phase_g == 0.0f) {
+      CHECK(got * k_sphere <= beam(2.0) * 1.05);
+    }
+  }
+}
+
 TEST_CASE("volumetrics fog: a pooled fog fills the valley and leaves the far ridge clear") {
   Rig rig;
   const bool built = rig.build();
@@ -326,6 +408,18 @@ TEST_CASE("volumetrics fog: a scene that asks for none is made with none of it, 
     REQUIRE_MESSAGE(read_medium(json, desc, present, &rig.error), rig.error);
     return desc;
   };
+  // What the library says of a module it has loaded, "file" from the build's own or "embedded" (a
+  // packaged run, which has no manifest); empty for one never loaded.
+  const auto loaded_from = [&](const char* name) {
+    std::string said;
+    rig.renderer.shaders().describe(said);
+    said.insert(0, "\n");  // a line a module, its name first
+    const std::string start = "\n" + std::string(name) + " (";
+    const usize at = said.find(start);
+    if (at == std::string::npos) return std::string();
+    const usize from = at + start.size();
+    return said.substr(from, said.find(')', from) - from);
+  };
   CapturedFrame dusty;
   CapturedFrame waterless;
   {
@@ -334,9 +428,9 @@ TEST_CASE("volumetrics fog: a scene that asks for none is made with none of it, 
     REQUIRE_MESSAGE(
         pass.create(rig.device, rig.renderer, rig.data, read("{}"), {}, &rig.error), rig.error);
     CHECK(gfx::buffers_created_on_thread() == buffers);  // no ground map
-    // Nor its shader: a module's includes are read when it is loaded from the build's files, so none
-    // read is a module never loaded. (`get` would load it: the build's manifest names every one.)
-    CHECK(rig.renderer.shaders().include_count("medium_fog") == 0u);
+    // Nor its shader. (`get` would load it: the build's manifest names every module.)
+    CHECK(loaded_from("medium_fog").empty());
+    CHECK_FALSE(loaded_from("medium").empty());
     REQUIRE_MESSAGE(shoot(rig, view, dusty), rig.error);
     CHECK_FALSE(pass.stats().fog_shader);
     CHECK(pass.stats().fog_extinction_per_m == 0.0f);
@@ -361,10 +455,9 @@ TEST_CASE("volumetrics fog: a scene that asks for none is made with none of it, 
     CHECK(first.light == second.light);
     CHECK(first.light != dusty.light);
     CHECK(pass.stats().fog_shader);
-    // The other arm of the count above: loaded now, from the build's files wherever the medium's
-    // own module is (a packaged run has neither, and both count none).
-    CHECK((rig.renderer.shaders().include_count("medium_fog") > 0u) ==
-          (rig.renderer.shaders().include_count("medium") > 0u));
+    // The other arm of the check above: loaded now.
+    CHECK_FALSE(loaded_from("medium_fog").empty());
+    MESSAGE("the fog's module drawn is the " << loaded_from("medium_fog") << " one");
     CHECK(pass.stats().fog_extinction_per_m > 0.0f);
     u32 broken = 0;
     for (const f32 v : first.light)

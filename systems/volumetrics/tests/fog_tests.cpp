@@ -8,6 +8,7 @@
 #include <domain/gfx/wind.h>
 #include <domain/scene_gen/exclusion.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <systems/renderer/scene.h>
 #include <systems/volumetrics/volumetrics.h>
 
 #include <doctest/doctest.h>
@@ -53,6 +54,15 @@ constexpr scene_gen::GroundOps k_valley_ops{.destroy = nullptr,
                                             .floor_mm = nullptr,
                                             .tile_source = nullptr,
                                             .masks = nullptr};
+
+// The valley, counting how often its height is asked.
+struct Asked {
+  u32* times;
+};
+f32 counted_height(const void* state, f32 x, f32 z) noexcept {
+  ++*static_cast<const Asked*>(state)->times;
+  return valley_height(nullptr, x, z);
+}
 
 GroundMap valley_map(f32 reach_m) {
   const scene_gen::GroundProvider ground(&k_valley_ops, nullptr);
@@ -253,11 +263,93 @@ TEST_CASE("volumetrics: a fog over a body of water lies on its surface, not on i
   GroundMap dry;
   REQUIRE(build_ground_map(ground, 512.0f, 400.0f, dry, nullptr, &none));
   CHECK(ground_reference(dry, 0.0, 0.0, 0.0f) == 0.0);
+
+  // Two bodies over the whole map, the higher one the reference whichever is named first, and the
+  // terrain asked once a point: the grid, and nothing more for a body.
+  scene::WaterBody both[2];
+  for (scene::WaterBody& body : both) {
+    scene::WaterCircle circle;
+    circle.radius_m = 2000.0f;
+    body.shape.circle = circle;
+  }
+  both[0].level_m = 40.0;
+  both[1].level_m = 30.0;
+  scene_gen::Exclusion seas;
+  REQUIRE(seas.build({}, std::span<const scene::WaterBody>(both, 2), {}));
+  REQUIRE(seas.body_count() == 2u);
+  u32 times = 0;
+  Asked asked{&times};
+  scene_gen::GroundOps counted = k_valley_ops;
+  counted.height = &counted_height;
+  const scene_gen::GroundProvider counting(&counted, &asked);
+  GroundMap drowned;
+  REQUIRE(build_ground_map(counting, 512.0f, 400.0f, drowned, nullptr, &seas));
+  CHECK(times == 513u * 513u);
+  CHECK(ground_reference(drowned, 0.0, 0.0, 0.0f) == 40.0);
+}
+
+// What a pass's `create` makes its map with, and no device: the water it reads is the scene's.
+TEST_CASE("volumetrics: a scene's fog finds the scene's own water, and leaves a channel's") {
+  const auto disc = [](f64 z, f64 level_m) {
+    scene::WaterBody body;
+    body.level_m = level_m;
+    scene::WaterCircle circle;
+    circle.center.z = z;
+    circle.radius_m = 60.0f;
+    body.shape.circle = circle;
+    return body;
+  };
+  renderer::SceneData scene;
+  scene.terrain.extent = 512.0f;
+  scene.mesh_info.resize(3);  // the first a mesh with no water
+  scene.mesh_info[1].water.emplace();
+  scene.mesh_info[1].water->body = disc(-300.0, 30.0);
+  // Given an outline, which a channel's has not, so that reading it would show.
+  scene.mesh_info[2].water.emplace();
+  scene.mesh_info[2].water->body = disc(300.0, 20.0);
+  scene.mesh_info[2].water->channel = true;
+  const scene_gen::GroundProvider ground(&k_valley_ops, nullptr);
+  GroundMap map;
+  std::string error;
+  REQUIRE_MESSAGE(scene_ground_map(scene, ground, 400.0f, map, &error), error);
+  CHECK(map.side == 513u);
+  CHECK(ground_reference(map, 0.0, -300.0, 0.0f) == 30.0);
+  CHECK(ground_reference(map, 0.0, 300.0, 0.0f) == 0.0);
+  CHECK(ground_reference(map, 0.0, 0.0, 0.0f) == 0.0);
+  // With no terrain to lay it on there is no map, and a sentence.
+  scene.terrain.extent = 0.0f;
+  CHECK_FALSE(scene_ground_map(scene, ground, 400.0f, map, &error));
+  CHECK(map.side == 0u);
+}
+
+// At an albedo of 1 a froxel sends out what its extinction took from the beam, and no more
+// (volumetrics.md, "Water fog", "The light"). The shader's own is held to this function by
+// fog_gpu_tests.cpp.
+TEST_CASE("volumetrics: a droplet sends out the light it met and no more, however it is shared") {
+  constexpr f64 k_two_pi = 6.283185307179586;
+  constexpr u32 k_steps = 40000;
+  for (const f32 g : {-0.5f, 0.0f, 0.75f, 0.86f, 0.95f}) {
+    for (const f32 spread : {0.0f, k_dust_multiple, 1.0f}) {
+      f64 sum = 0.0;
+      for (u32 i = 0; i < k_steps; ++i) {
+        const f64 mu = -1.0 + 2.0 * (i + 0.5) / k_steps;
+        sum += static_cast<f64>(fog_phase(static_cast<f32>(mu), g, spread));
+      }
+      sum *= k_two_pi * 2.0 / k_steps;
+      CHECK_MESSAGE(std::fabs(sum - 1.0) < 1.0e-3, "g " << g << " spread " << spread << ": "
+                                                        << sum);
+    }
+  }
+  // Forward is still where most of it goes, and nowhere is it dark.
+  CHECK(fog_phase(1.0f, 0.86f, k_dust_multiple) > 100.0f * fog_phase(0.0f, 0.86f, k_dust_multiple));
+  CHECK(fog_phase(-1.0f, 0.86f, k_dust_multiple) >= k_dust_multiple / 12.6f);
 }
 
 // What a scene with no fog compiles and draws (volumetrics.md, "Water fog"): with every block of
 // `#ifdef MEDIUM_FOG` taken out, medium.slang's text says nothing of a fog, so medium_fog.slang's
-// macro is the only way to any of it.
+// macro is the only way to any of it. It reads the text for the word: a changed line without it, an
+// `#else` or an included file that moved is not seen here, and only the default module's own bytes,
+// compiled at two commits and compared, would show one.
 TEST_CASE("volumetrics: the medium's shader holds no fog outside the fog's own blocks") {
   const std::string path =
       test::data_path(ENGINE_SOURCE_DIR "/systems/volumetrics/shaders/medium.slang",

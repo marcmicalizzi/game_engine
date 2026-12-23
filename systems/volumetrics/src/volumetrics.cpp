@@ -589,7 +589,21 @@ f32 layer_optical_depth(f32 sigma0, f32 height_m, f32 top_m, f32 dy, f32 a, f32 
   return sigma0 * (layer_integral(hb, height_m) - layer_integral(ha, height_m)) / dy;
 }
 
+f32 fog_phase(f32 mu, f32 g, f32 spread) noexcept {
+  constexpr f32 k_sphere = 12.5663706f;  // 4 pi
+  const f32 g2 = g * g;
+  const f32 lobe =
+      (1.0f - g2) / (k_sphere * std::pow(std::max(1.0f + g2 - 2.0f * g * mu, 1.0e-4f), 1.5f));
+  return lobe + (1.0f / k_sphere - lobe) * spread;
+}
+
 namespace {
+
+// A ground whose height was asked already: `water_level_mm` asks it once for every body over a
+// point, and the answer is the one float.
+f64 held_height(const void* height, i64, i64) noexcept {
+  return static_cast<f64>(*static_cast<const f32*>(height));
+}
 
 // The least of `in` within `reach` points either side of each, along one line of `n` points
 // `stride` apart: a window's candidates kept in rising order, so each point is taken in and let go
@@ -647,16 +661,18 @@ bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32
   ground.grid(scene_gen::ring_lattice(cell_mm), static_cast<i32>(-half), static_cast<i32>(-half),
               side, side, std::span<f32>(heights.data(), heights.size()));
   // Over a body's water a place stands on the surface, before the low ground is looked for: a
-  // lake's shore pools to the lake and not to its bed.
+  // lake's shore pools to the lake and not to its bed. The bodies are held against the grid's own
+  // heights, so no point of the terrain is evaluated a second time: a provider's grid is its
+  // `height` at the lattice's points, and `surface_mm` the same height, to the bit (scene_gen.h).
   if (water != nullptr && water->body_count() != 0) {
-    const scene_gen::Ground surface = ground.view();
     for (u32 j = 0; j < side; ++j) {
       const i64 z_mm = (i64{j} - half) * cell_mm;
       for (u32 i = 0; i < side; ++i) {
         const i64 x_mm = (i64{i} - half) * cell_mm;
+        f32& h = heights[j * side + i];
+        const scene_gen::Ground surface{&held_height, nullptr, &h, nullptr};
         f64 level = 0.0;
         if (!water->water_level_mm(surface, x_mm, z_mm, level)) continue;
-        f32& h = heights[j * side + i];
         h = std::max(h, static_cast<f32>(level));
       }
     }
@@ -700,6 +716,19 @@ bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32
     out.points[k] = Vec2{h, std::min(low[k] - least, h)};
   }
   return true;
+}
+
+bool scene_ground_map(const renderer::SceneData& scene, const scene_gen::GroundProvider& ground,
+                      f32 reach_m, GroundMap& out, std::string* error) {
+  out = GroundMap{};
+  Vector<scene::WaterBody> bodies;
+  for (const renderer::SceneMeshInfo& info : scene.mesh_info) {
+    if (info.water.has_value() && !info.water->channel) bodies.push_back(info.water->body);
+  }
+  scene_gen::Exclusion water;
+  if (!water.build({}, std::span<const scene::WaterBody>(bodies.data(), bodies.size()), {}, error))
+    return false;
+  return build_ground_map(ground, scene.terrain.extent, reach_m, out, error, &water);
 }
 
 f64 ground_reference(const GroundMap& map, f64 x, f64 z, f32 pool) noexcept {
@@ -1104,20 +1133,8 @@ bool MediumPass::create(const gfx::Device& device, renderer::SceneRenderer& rend
   fogged_ = (sources_ & k_source_fog) != 0 || follows;
   if (fogged_) {
     fog_drift_.build(scene.wind, field_);
-    // The scene's bodies of water, which a layer lies on; a channel's water lies in its bed.
-    Vector<scene::WaterBody> bodies;
-    for (const renderer::SceneMeshInfo& info : scene.mesh_info) {
-      if (info.water.has_value() && !info.water->channel) bodies.push_back(info.water->body);
-    }
-    scene_gen::Exclusion water;
-    if (!water.build({}, std::span<const scene::WaterBody>(bodies.data(), bodies.size()), {},
-                     error)) {
-      destroy();
-      return false;
-    }
     if (ground_ != nullptr &&
-        (!build_ground_map(ground_->provider(), scene.terrain.extent, desc_.pool_reach_m,
-                           ground_map_, error, &water) ||
+        (!scene_ground_map(scene, ground_->provider(), desc_.pool_reach_m, ground_map_, error) ||
          !gfx::upload_buffer(device, ground_map_.points.data(),
                              u64{ground_map_.points.size()} * sizeof(Vec2), k_address,
                              ground_buffer_, error))) {

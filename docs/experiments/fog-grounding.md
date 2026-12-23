@@ -7,12 +7,14 @@
 | Number | Value | From |
 |---|---|---|
 | Extinction from water and droplet size | σ = 3 W / (ρ d): **σ = 3 W / d per metre** with W in g/m³ and the effective diameter d in µm | the large-droplet limit, [below](#extinction-from-the-water) |
-| Default water content W | 0.05 g/m³ | inside the event medians 0.002–0.096 (S1) |
+| Default water content W | 0.05 g/m³: with the droplet below, 365 m of visibility, a fog | inside the event medians 0.002–0.096 (S1) |
 | Default effective diameter d | 14 µm | inside 10–20 µm (S1); the diameter at which the formula agrees with S2's fit at 1 km |
 | Phase | Henyey–Greenstein, g = 0.86 | S5 |
 | Single-scattering albedo | 1: a droplet takes no visible light out | a choice of the model's, no source read behind it; the measured value is **waiting** |
 | Scale height above the fog's top layer | 15 m by default, a twentieth of the density 45 m up | the tops of thin fogs, 10–50 m and up to 75 m (S3) |
 | Depth held at full density | 0 by default; tens of metres for a developed radiation fog, 200–300 m for a valley's | S3, S6 |
+| Reach a pooled fog looks for the low ground over | 400 m by default | a choice of the engine's, no source read behind it |
+| Light scattered more than once | 0.35 of what a droplet scatters, sent evenly every way | the tree's own constant (`k_dust_multiple`), no source read behind it; taken out of the single scattering here, so the total is the albedo's ([volumetrics](../subsystems/volumetrics.md#water-fog)) |
 | Visibility | the distance at which 2% of the contrast is left, 3.912 / σ | the tree's one definition (`k_visibility_contrast`), [below](#visibility) |
 
 ## The names
@@ -77,7 +79,7 @@ The engine draws the first. For the second it has a layer of constant density (`
 
 ## The phase function
 
-Water droplets of this size scatter very strongly forward; S5 states an asymmetry of about 0.86 for marine liquid clouds, tying it to no wavelength or radius. The engine uses one Henyey–Greenstein lobe at that g. One lobe leaves out the fogbow, the glory and a forward peak narrower than its own: this page's own statement, **not sourced for this row**, and no figure, default or test rests on it. A two-lobe phase is **waiting** for a source whose terms allow its use.
+Water droplets of this size scatter very strongly forward; S5 states an asymmetry of about 0.86 for marine liquid clouds, tying it to no wavelength or radius. The engine uses one Henyey–Greenstein lobe at that g, and sends 0.35 of the light evenly every way in place of the scattering it does not follow, which takes the mean cosine of what leaves to 0.56. One lobe leaves out the fogbow, the glory and a forward peak narrower than its own: this page's own statement, **not sourced for this row**, and no figure, default or test rests on it. A two-lobe phase is **waiting** for a source whose terms allow its use.
 
 ## Waiting
 

@@ -255,13 +255,21 @@ f32 layer_extinction(f32 sigma0, f32 height_m, f32 over_m) noexcept;
 // distances `a` and `b`, the layer's top `top_m` over the eye (shaders/medium.slang's
 // `layer_optical_depth`, the same closed form). Bounded wherever the eye is, under the top too.
 f32 layer_optical_depth(f32 sigma0, f32 height_m, f32 top_m, f32 dy, f32 a, f32 b) noexcept;
+// **How a droplet sends out the light it meets**, per steradian, `mu` the cosine between the way
+// the light goes and the way it leaves (shaders/medium.slang's `fog_phase`): Henyey-Greenstein of
+// `g`, with the share `spread` of it sent evenly every way for the light scattered more than once
+// (the frame's is `k_dust_multiple`). It integrates to 1 over the sphere at any share, so at an
+// albedo of 1 a froxel sends out the light its extinction took from the beam and no more.
+f32 fog_phase(f32 mu, f32 g, f32 spread) noexcept;
 
 // **The ground map**: the terrain's height on a square lattice over its whole extent, and beside
 // each point the **low ground** round it — the lowest terrain within `reach_m` along x and z,
-// averaged over half of that, and never over the ground itself. A floor narrower than the reach
-// pulls its slopes and ridges down to it, so a layer laid on the low ground fills the valley level
-// and leaves the ridge clear. A property of the terrain's heights, whichever provider gives them.
-// Made once, at the ground's own time.
+// averaged over half of that, and never over the ground itself. A level floor narrower than the
+// reach pulls its slopes and ridges down to it, so a layer laid on the low ground fills the valley
+// level and leaves the ridge clear. A floor that falls along its length by a slope s has its low
+// ground s x `reach_m` under it, and one deep cut lowers everything within the reach
+// (volumetrics.md, "Water fog", its limits). A property of the terrain's heights, whichever
+// provider gives them. Made once, at the ground's own time.
 inline constexpr u32 k_ground_map_cells = 512;       // at most this many a side
 inline constexpr f32 k_ground_map_min_cell_m = 2.0f;  // and none smaller than this
 struct GroundMap {
@@ -278,6 +286,10 @@ struct GroundMap {
 bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32 reach_m,
                       GroundMap& out, std::string* error = nullptr,
                       const scene_gen::Exclusion* water = nullptr);
+// A scene's: `build_ground_map` over its terrain's extent, with the bodies of water its meshes
+// carry (`SceneMeshInfo::water`). A channel's is left out: its water lies in its bed. No device.
+bool scene_ground_map(const renderer::SceneData& scene, const scene_gen::GroundProvider& ground,
+                      f32 reach_m, GroundMap& out, std::string* error = nullptr);
 // The height, world metres, a layer of pool share `pool` stands on at a place: the ground at 0, the
 // low ground at 1, bilinear between the points and held at the map's edge past it; 0 with no map
 // (shaders/medium.slang's `fog_reference`, the same arithmetic).

@@ -622,18 +622,26 @@ float fog_factor(MediumFog* f, float3 x, float depth) {
   return 1.0 + strength * (2.0 * n - 1.0);
 }
 
-// What a unit of the fog's scattering coefficient sends towards the eye, per metre: `source_light`'s
-// terms with the droplets' phase, the sun dimmed by the fog above the point and the share scattered
-// more than once by a quarter of that depth, as the clouds' march takes it. `top` the layer's y.
+// volumetrics.cpp's `fog_phase`: the droplets' lobe with the share `spread` of it sent evenly every
+// way. It integrates to 1 over the sphere whatever the share.
+float fog_phase(float mu, float g, float spread) {
+  return lerp(hg_phase(mu, g), 1.0 / (4.0 * k_pi), spread);
+}
+
+// What a unit of the fog's scattering coefficient sends towards the eye, per metre. The sun that
+// reaches the point, dimmed by the fog above it and by the shadow, sent out by `fog_phase`: the
+// constant share scattered more than once is taken out of that light and not added to it, as
+// `source_light` adds it, so no more leaves than the beam lost. And the sky's ambient. `top` the
+// layer's y.
 float3 fog_light(MediumParams* p, MediumFog* f, float3 x, float3 dir, float top, float shadow) {
   const float over = x.y - top;
   const float H = f->fog.y;
   const float above = over <= 0.0 ? H - over : H * exp(-over / H);
   const float tau = f->fog.x * above / max(p->sun.y, 0.02);
   const float mu = dot(p->sun.xyz, dir);
-  return f->light.x * (sun_at(p, x) * (hg_phase(mu, f->light.y) * shadow * exp(-tau) +
-                                       p->terms.x * exp(-0.25 * tau) / (4.0 * k_pi)) +
-                       ambient_at(p));
+  return f->light.x *
+         (sun_at(p, x) * (fog_phase(mu, f->light.y, p->terms.x) * shadow * exp(-tau)) +
+          ambient_at(p));
 }
 
 // The dust in a froxel between t0 and t1 along `dir`: the frame's one ground as it was, or the mean
