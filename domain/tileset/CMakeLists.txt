@@ -26,6 +26,11 @@ engine_module(NAME tileset LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR ground:
 engine_module_tests(NAME tileset WALL_CLOCK
   SOURCES tests/tileset_tests.cpp tests/determinism_tests.cpp tests/mask_tests.cpp tests/cut_tests.cpp
           tests/mask_cells_tests.cpp tests/size_table.cpp)
+# W410: the snow rule the meshes are shaded by, in double, over the standard library alone: a header
+# of gfx's tests and no link to gfx.
+if(TARGET engine_tileset_tests)
+  target_include_directories(engine_tileset_tests PRIVATE "${CMAKE_SOURCE_DIR}/domain/gfx/tests")
+endif()
 
 # What a mask level's reads cost on several threads at once and at load, on a level of the forest's
 # size (T182; tileset.md, "Read without a lock"); many heights through the provider's bounded cache,

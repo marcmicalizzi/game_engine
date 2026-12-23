@@ -2151,6 +2151,71 @@ every level included, against **213.9 MB** decoded at one level; the resolve mov
 3% against the parent commit either way (2–3% slower up close for the derivative pass, 3% faster
 far away at 4K); and the decoded path's capture is byte-identical to the parent commit's.
 
+### Snow on things
+
+**The ground's snow, laid on the scene's meshes face by face** (roadmap W410, 2026-12-23, its first
+stage; the figures: [snow on things](../experiments/snow-on-things.md)). Off by default. **Written and
+not yet built, drawn or measured**: what this section says the device cases hold, they have still to
+hold.
+
+**The switch is the ground's own statement.** `terrain.masks.priors.snow_on_things` stands beside the
+snowline, blend, aspect, pole and steepest angle the masks lay the ground's snow by, and the cover
+reads those same numbers, so no second set can disagree with the ground's. It needs a layered ground
+with masks and a `snow` role; without the role the masks' check refuses the scene
+([tileset](tileset.md#the-mask-level)).
+
+**How much** (`snow_weight`, `snow_cover.slang`): the mask level's rule with the face's normal where
+it has the ground's — whole above the snowline of the way the face looks, gone between 52° and 58° at
+the defaults, none on a face that is vertical or turned under — times the material's hold and two
+factors. The normal is the interpolated one, before the normal map and the detail. The height above
+the snowline is counted from the eye's cell, never from a world height
+([ADR-0053](../adr/0053-world-positions-are-f64-and-the-gpu-sees-none.md)).
+
+**What it looks like**: the palette's `snow` layer, sampled and answered by the ground's own functions
+([sand and snow](../experiments/sand-and-snow-substrates-2026-11-02.md)) and blended by the ground's
+height blend over a surface at mid height. A thing and the ground beside it at one tilt are therefore
+one colour. The snow lies over the texture, the detail and the wetness, and takes the material's
+metal, emission, declared reflectance and leaf light with it by its share.
+
+**How a material holds it** is the mesh's data, by material, and never by what made the mesh:
+
+```json
+"snow": [{"slide_deg": 30}, {"material": 2, "hold": 0}]
+```
+
+`material` is the file's index, −1 (the default) every one, a later entry over an earlier. `hold`, 0
+to 1, scales the cover: 0 for a warm flue, a share for a branch that sheds. `slide_deg` is the slope
+its snow slides from, with the ground's blend either side; it has no default, because measured roofing
+runs from 6° to 57°, and without one the ground's angle stands. Water takes no snow, and the share of
+a surface a water body wets takes none.
+
+**Two seams**, both 1 today: `snow_shelter` (what stands overhead, W407) and `snow_openness` (how open
+the point is, G335). Each is one function in `snow_cover.slang` and the only place its row touches.
+Until the first is fed, the floor under a roof whitens as the roof does.
+
+**One function, every reader**: `snow_on_surface` is called by the resolve, a traced hit's shading
+(`hit_shade.slang`: mirrors, panes), the bounce's sample, and the reference path tracer. A hit reads
+the layer's means, as it reads the ground.
+
+**What off costs.** Nothing is uploaded: the scene's record (`gfx::SnowCover`, 128 bytes) is row 0 of
+the material table and pushed only where the switch is on, and the holds (`gfx::SnowHold`, 16 bytes a
+row) have a buffer only where a mesh states one. `ResolveParams` has no new word, there is no new pass
+and no new binding. Every branch stands behind the specialization constant `k_scene_snow`, false
+unless a pipeline sets it, and only the terrain modules hold the code. `snow_on_things_tests.cpp`
+holds the constant's absence, the table's length and the picture's bytes.
+
+**Limits of this stage.**
+
+- No thickness, no softened edge near the eye, no depth, time or temperature: the row's second stage.
+- The ground's painted snow, its regions and its masks' wetness are places on the ground's map, and no
+  thing takes them: a pond's swept ice and the rock on it can disagree.
+- A mesh no file entry names (a tile's grass, a generator's) states nothing, so it holds as the ground
+  does and a meadow's blades whiten by their own tilt. A sward shaded by `renderer.sward.card_law`
+  takes no snow.
+- What is seen through water (`water_refract.slang`) carries none, and light through a snowed pane is
+  tinted as through a bare one.
+- A hit's normal keeps the surface's own grain, without the snow's.
+
 ### Formation bands
 
 **A world formation drawn as a band layer** (roadmap W85, 2026-11-05; the grounding:
@@ -5708,7 +5773,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 
 **The same pass at every pixel: the sun pass** (R283, [the resolve in passes](../experiments/resolve-in-passes.md)). Under `renderer.shadow.sun_pass` (off) `sun_pass_main`, in the same file, asks the sun's ray for every pixel the resolve could ask it for, a thread a pixel, by `half_sun_block`'s rule at each pixel (the pixel's own point at its centre, the same offset, side, masks and hash, through `shadow_ray_blocked`), and writes a bit a pixel behind the half pass's blocks in the view's one buffer (`ResolveParams::half_sun`, `half_rate_blocks` words in: `sun_pass_mask`, R288); the resolve's pipelines are made with `gfx::k_spec_resolve_diagnose`'s sun-pass bit, which takes the pixel's own sun query out of the shader at the driver's compile and reads the bit instead (`shadow_visibility_given`), so the picture is the same bytes. It is refused, with one log line, where the resolve traces no sun ray (the cascades alone, the direct path); the water's own sun rays, a reflection's and the bounce's stay where they are. The same constant's other bits are a measurement's (`renderer.resolve.diagnose`, a wrong picture by design): the page has what each consumer holds. A renderer made with one of those bits logs one warning naming the word, and the word travels with its outputs (`SceneRenderer::resolve_diagnose`, `FlythroughSummary.resolve_diagnose` from version 24, engine-view's report `machine.resolve_diagnose`). The pass leaves a water pixel to the resolve only in the shaded view with no measurement stop before the water, where the water's own model asks its own rays; the shadow view and a stop read its bit for water too, so it traces them there. It is refused, with one log line, under a Panini layout, whose resolve samples its source off the pixel's centre. **On a wide frame the half pass keeps its sides beside it** (R288; until then the sun pass replaced it there, four times the rays in the sides and the pixel's own answer instead of the block's, so the switch moved the owner's 11520×2160 picture): the half pass runs first, as it does with the switch off, and the sun pass after it in a graph pass of its own (`sun pass`, timed in the same `half sun` bucket), reading the blocks the half pass wrote; a pixel whose block was taken for its pair asks nothing there, so the pass traces exactly the pixels the resolve would have traced itself. The resolve tells the two answers apart with `ResolveParams` unchanged (`sun_pass_said_blocked`): `half_sun_answer`, the function the resolve without the switch calls, says whether the pixel's block answers it, and the mask's bit answers every other pixel; a view the half pass leaves at full rate (a frame no wider than 2.5:1, a surround's centre view) names every column full rate, `half_x0` 0 and `half_x1` its width, so there the bit answers alone. **The switch moves no pixel on a wide frame**: `alpha mask: on a wide frame the sun pass keeps the half pass's sides, byte for byte` draws a 3:1 frame with the sides at none, the default third and 0.45, shaded and in the shadow view, from under the quad and above it, the switch off against on, and holds every comparison to 0 pixels, with the 0.45 frame's taken pixels the witness that R283's frame would have moved them. **The half pass's graph with the switch off**: the pass declares the deformed normals' read (D2), which the half pass had left out, so on a frame with deformed receivers the half pass now waits for the frame's normal pass, closing a race main had (its read could come before the write finished); one barrier more than main's graph, and a picture that can differ from main's only where main raced.
 
-**The resolve family's specialization constants** (`gfx::k_max_specialization` is 64 since R501, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most thirty-one ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, the seven water switches below that are off by default (133, 274, 330, 365, 370, 373, 380), the sward's two (245, 305), the scene's vertex colours (244) and tints (261), a pane's share (270), the mirror rays' cut (253), a baked stream's wave (387), the indirect highlight's occlusion (458), the sun's disc (455), the glossy band (456), a clear coat (469), a lamp that casts no shadow (464), a lamp's picture (459), a wet surface (408) and standing water (W409's, its number not yet given). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, then the other nineteen one at a time (`wet_reach_tests.cpp`).
+**The resolve family's specialization constants** (`gfx::k_max_specialization` is 64 since R501, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most thirty-two ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, the seven water switches below that are off by default (133, 274, 330, 365, 370, 373, 380), the sward's two (245, 305), the scene's vertex colours (244) and tints (261), a pane's share (270), the mirror rays' cut (253), a baked stream's wave (387), the indirect highlight's occlusion (458), the sun's disc (455), the glossy band (456), a clear coat (469), a lamp that casts no shadow (464), a lamp's picture (459), a wet surface (408), standing water (W409's, its number not yet given) and snow on things (410). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, then the other twenty one at a time (`wet_reach_tests.cpp`).
 
 R461's `gfx::k_spec_scene_lamp_maps` is one more on the resolve's untraced modules, the class fold's included, while `renderer.shadow.lamp_maps` is over 0, and on none by default; a traced module does not declare it and is never given it ([Cascaded shadow maps](#cascaded-shadow-maps), "Lamps in the maps").
 
@@ -5758,6 +5823,8 @@ R464's `gfx::k_spec_scene_unshadowed_lamps` (464) is one more on the traced reso
 | 469 | `gfx::k_spec_scene_coat` | `material.slang` | a coated material, `renderer.material.clear_coat` (off), on the pipelines 270 goes on (R469) |
 
 R456 adds 456, `gfx::k_spec_scene_glossy`, read in `glossy_reflect.slang`: set beside 71 where `renderer.reflect.glossy` (off) is on ([below 0.40](#glossy-reflections-between-a-mirror-and-a-matte); drafted 2026-12-23, not compiled).
+
+`gfx::k_spec_scene_snow` (410, `material.slang`) joins them where the scene lays [snow on things](#snow-on-things), on the pipelines 244 goes on and on the half and the sun pass, whose rays leave the snow's normal (W410).
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

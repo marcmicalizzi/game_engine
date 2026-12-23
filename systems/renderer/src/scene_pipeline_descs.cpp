@@ -13,6 +13,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene_pipeline_descs.h>
+#include <systems/renderer/snow_cover.h>
 #include <systems/renderer/standing_water.h>
 #include <systems/renderer/sun_disc.h>
 #include <systems/renderer/vertex_colors.h>
@@ -85,6 +86,7 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   scene_coat_specialize(out, facts.coat);                         // R469: the same
   scene_lamp_pictures_specialize(out, facts.lamp_pictures);  // R459: the lamps lighting that hit
   scene_wet_specialize(out, facts.wet);  // W408: a wet wall bounces its wet colour
+  scene_snow_specialize(out, facts.snow);  // W410: a hit's snow, on the same pass alone
   if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
   return out;
 }
@@ -198,6 +200,8 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
     half.bindless_set = true;
     half.specialization = scene_fact_specialization(facts);
     sun_disc_specialize(half.specialization, facts.sun_disc);  // R455 (off): as the resolve aims
+    // W410: snow bends the normal of what it lies on, which decides the pass's early way out.
+    scene_snow_specialize(half.specialization, facts.snow);
     out.push_back(half);
     if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u) {
       ScenePipelineDesc sun = half;
@@ -211,6 +215,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
       }
       sun.specialization = resolve_diagnosed(half.specialization,
                                              facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
+      scene_snow_specialize(sun.specialization, facts.snow);
       out.push_back(sun);
     }
     // R380: the water's reflection before the resolve, only for a renderer made with it.

@@ -61,6 +61,7 @@ struct ScenePipelineFacts {
   bool water_reflect_pass = false;
   bool vertex_color = false;  // the meshes' colours are held (`SceneData::vertex_colors`, R244)
   bool tint = false;          // an instance declares a tint (`SceneData::tinted`, R261)
+  bool snow = false;          // the ground's snow lies on things (`GpuScene::has_snow_cover`, W410)
   bool whitecaps = false;  // an open body carries whitecaps (`water_whitecaps_held`, W133)
   bool live_fit = false;   // a live body's levels are fitted to its state (live_fit.h, W241)
   bool coat = false;       // a clear coat (`has_coated_materials`, R469)

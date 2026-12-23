@@ -701,6 +701,9 @@ class GpuScene {
   // family is made with the projection's lines; without, they fold out. A tile's arriving later
   // draws at its UVs (logged).
   bool has_projected_materials() const noexcept { return has_projected_materials_; }
+  // The table's row 0 is the scene's snow on things (gfx::SnowCover; W410), as its ground's priors
+  // ask: the resolve's family, the bounce and the reference are made with its lines.
+  bool has_snow_cover() const noexcept { return has_snow_cover_; }
   // A row seen through (gfx::material_transmits; R235): the resolve's family is made with the
   // through ray's lines; without, they fold out. A tile's arriving later draws opaque, as before.
   bool has_transmitting_materials() const noexcept { return has_transmitting_materials_; }
@@ -1916,6 +1919,7 @@ class GpuScene {
   gfx::BufferResource terrain_masks;  // the terrain's mask level: page table, then tiles, or none
   gfx::BufferResource terrain_formation;  // the scene's formation block (W85), or none
   gfx::BufferResource terrain_standing_water;  // the puddles' map (W409; standing_water.h), or none
+  gfx::BufferResource snow_holds;         // gfx::SnowHold per material row (W410), or none
   gfx::BufferResource fade;               // u32x2 per pair per view, and the cascades'
 
   // ---- the frame's working set, sized by the scene and the view count --------------------------
@@ -2046,6 +2050,8 @@ class GpuScene {
  private:
   bool upload_geometry(const ResolvedSettings& resolved, std::string* error);
   bool upload_materials(const ResolvedSettings& resolved, std::string* error);
+  bool upload_snow_cover(const Vector<u32>& mesh_material_base, u32 rows, gfx::ResolveMaterial& row,
+                         std::string* error);  // W410
   bool upload_water_shores(std::string* error);
   bool create_working_set(const ResolvedSettings& resolved, std::string* error);
   // A buffer laid out by the runs' capacity (gpu_scene_runs.cpp): the visible list with its drop
@@ -2724,6 +2730,7 @@ class GpuScene {
   bool has_foliage_materials_ = false;     // R177: see has_foliage_materials()
   bool has_specular_materials_ = false;    // R234: see has_specular_materials()
   bool has_projected_materials_ = false;   // R236: see has_projected_materials()
+  bool has_snow_cover_ = false;            // W410: see has_snow_cover()
   bool has_reflective_materials_ = false;  // R71: see has_reflective_materials()
   bool has_transmitting_materials_ = false;  // R235: see has_transmitting_materials()
   bool gives_transmitted_share_ = false;     // R270: see gives_transmitted_share()

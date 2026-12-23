@@ -63,6 +63,8 @@ engine_module(NAME renderer LAYER systems
           src/water_march.cpp
           # R244: the meshes' vertex colours, collected at the load and uploaded behind the streams.
           src/vertex_colors.cpp
+          # W410: the ground's snow on the scene's meshes: the switch, a mesh's word and the record.
+          src/snow_cover.cpp
           # W133: whitecaps and wind streaks on open water: the switch and the pipelines' constant.
           src/water_caps.cpp
           # W387: the baked channels' wave held to a flume's table, a switch on the water modules.
@@ -168,6 +170,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/instance_tint_tests.cpp
                     # W408: a surface the rain has wet, in every reader, and a dry scene's bytes.
                     tests/wet_surfaces_tests.cpp
+                    # W410: the ground's snow on the scene's meshes, and nothing without the switch.
+                    tests/snow_on_things_tests.cpp
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp tests/lamp_shadow_map_tests.cpp
                     # R389: a lamp's photometric web, read, carried and drawn.
                     tests/lamp_web_tests.cpp

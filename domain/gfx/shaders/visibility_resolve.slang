@@ -2628,10 +2628,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     albedo = sward_shade_albedo(albedo, shade.chlorophyll, shade.age);
     vertex_sky = shade.sky;
   }
-  if (params->mode == 7) return float4(display_encode(albedo), 1.0);
 #ifdef MATERIAL_TERRAIN
+  // W410: where the scene lays snow on things, the Albedo view is after it, below.
+  if (params->mode == 7 && !k_scene_snow) return float4(display_encode(albedo), 1.0);
   float3 shading_normal = terrain_normal;
 #else
+  if (params->mode == 7) return float4(display_encode(albedo), 1.0);
   float3 shading_normal = s.normal;
 #endif
   if (material.normal_texture != k_no_texture && projected) {
@@ -2756,6 +2758,41 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     albedo = wet.albedo;
     roughness = wet.roughness;
   }
+#ifdef MATERIAL_TERRAIN
+  // Snow on things (W410; snow_cover.slang), over all the material, its detail and its wetness made,
+  // and none where a body wets the surface. The Albedo view shows the ground's snow, so it waits for
+  // this too.
+  if (k_scene_snow) {
+    if (!card_law) {
+      float3 dp_dx;
+      float3 dp_dy;
+      screen_position_gradients_at(tri, at, dp_dx, dp_dy);
+      SnowSurface laid;
+      laid.albedo = albedo;
+      laid.roughness = roughness;
+      laid.metallic = sampled.metallic;
+      laid.emissive = sampled.emissive;
+      laid.normal = shading_normal;
+      const float snow = snow_on_surface(
+          geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0 - saturate(wet_s),
+          s.position, s.normal, s.geometric, dp_dx, dp_dy, length(from_eye), k_snow_read_pixel,
+          params->mode != 12, screen_geometric_alpha2_at(geo, instance, tri, at), laid);
+      if (snow > 0.0) {
+        albedo = laid.albedo;
+        roughness = laid.roughness;
+        sampled.metallic = laid.metallic;
+        sampled.emissive = laid.emissive;
+        shading_normal = laid.normal;
+        film_light *= 1.0 - snow;
+#ifdef RESOLVE_WATER
+        wet_bed = lerp(wet_bed, albedo, snow);
+#endif
+        snow_fade_material(material, snow);
+      }
+    }
+    if (params->mode == 7) return float4(display_encode(albedo), 1.0);
+  }
+#endif
   // Everything the material gave, so none of it is left out of the stage's time.
   if (g_stop == k_stop_material) {
     return float4(lerp(albedo, shading_normal * 0.5 + 0.5, 0.25) + sampled.emissive,

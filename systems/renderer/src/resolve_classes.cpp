@@ -10,6 +10,7 @@
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/snow_cover.h>
 #include <systems/renderer/standing_water.h>
 #include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
@@ -312,6 +313,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // W409: on every class, as the tint is: no class is known to hold no layered ground.
           scene_standing_water_specialize(folded.specialization,
                                           standing_water_stated(scene_->data().terrain));
+          // W410: on every class, where the ground's snow lies on things.
+          scene_snow_specialize(folded.specialization, scene_->has_snow_cover());
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

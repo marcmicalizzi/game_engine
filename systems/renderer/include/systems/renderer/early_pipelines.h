@@ -82,6 +82,7 @@ struct ResolveVariant {
   // The terrain states puddles (W409, `standing_water_stated`): the file's to say too, and with it
   // the reflection's lines (`reflect` below in the key), since a puddle mirrors.
   bool standing_water = false;
+  bool snow = false;  // the ground's snow lies on things (W410, `scene_snow_on`): the file's to say
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -312,6 +313,7 @@ struct ResolveKey {
   bool sun_disc = false;       // R455's (`gfx::k_spec_sun_disc`), only where it traces
   bool wet = false;                 // W408's (`gfx::k_spec_scene_wet`)
   bool standing_water = false;      // W409's (`gfx::k_spec_scene_standing_water`)
+  bool snow = false;                // W410's (`gfx::k_spec_scene_snow`)
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

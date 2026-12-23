@@ -12,6 +12,7 @@
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/snow_cover.h>
 #include <systems/renderer/standing_water.h>
 #include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
@@ -121,6 +122,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   scene_lamp_pictures_specialize(out.specialization, facts.lamp_pictures);  // R459
   scene_wet_specialize(out.specialization, facts.wet);    // W408
   scene_standing_water_specialize(out.specialization, facts.standing_water);  // W409
+  scene_snow_specialize(out.specialization, facts.snow);  // W410
   return out;
 }
 

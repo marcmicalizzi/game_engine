@@ -156,7 +156,7 @@ PlaceBytes GpuScene::place_bytes() const noexcept {
            &clas_templates.data});
   out.micromaps = micromap_bytes();
   out.materials = sum({&materials, &cluster_materials, &terrain_masks, &terrain_formation,
-                       &terrain_standing_water});
+                       &terrain_standing_water, &snow_holds});
   out.textures = texture_bytes_;
   // The traced chain by what sizes each part (R81): the same buffers `structures` always summed.
   StructureBytes& s = out.structure;

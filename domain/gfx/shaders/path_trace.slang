@@ -506,7 +506,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float3 b = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
     Surface s = surface_at(geo, instance, tri, b, origin);
 
-    const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
+    ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
     // A world tile's UVs are from its corner: the resolve's offset puts them back in the grid's frame.
     const float2 surface_uv =
         s.uv + terrain_uv_offset(instance, params->terrain_uv_x0_mm, params->terrain_uv_z0_mm,
@@ -608,17 +608,9 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     }
 #endif
 
-    // R469: the clear coat over the surface, as the resolve builds it, unfiltered (above); what the
-    // surface gives off comes through it.
-    const BrdfCoat coat = material_coat(material, s.normal, s.geometric, -direction, 0.0);
-    float3 emitted = sampled.emissive;
-    if (k_scene_coat && coat.weight > 0.0) emitted *= 1.0 - coat.share;
 #ifdef PATH_TRACE_WATER
     path_wet_ground(wet, (material.flags & k_material_terrain_layers) != 0, shading_normal,
                     -direction, albedo, roughness);
-    radiance += throughput * wet.ground * emitted;  // under the sheet and the foam
-#else
-    radiance += throughput * emitted;
 #endif
     if (k_scene_wet) {  // W408: as the resolve wets it, after the shore's water (R344)
       const WetSurface rained = wet_surface_of(geo, instance, entry.y, tri, b, s.position, albedo,
@@ -626,6 +618,40 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       albedo = rained.albedo;
       roughness = rained.roughness;
     }
+#ifdef MATERIAL_TERRAIN
+    // W410: the resolve's snow, in its place, read at level 0 as the ground's layers are above.
+    if (k_scene_snow) {
+      SnowSurface laid;
+      laid.albedo = albedo;
+      laid.roughness = roughness;
+      laid.metallic = sampled.metallic;
+      laid.emissive = sampled.emissive;
+      laid.normal = shading_normal;
+      const float snow = snow_on_surface(
+          geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0, s.position, s.normal,
+          s.geometric, float3(0.0), float3(0.0), length(s.position - params->camera.xyz),
+          k_snow_read_reference, true, 0.0, laid);
+      if (snow > 0.0) {
+        albedo = laid.albedo;
+        roughness = laid.roughness;
+        sampled.metallic = laid.metallic;
+        sampled.emissive = laid.emissive;
+        shading_normal = laid.normal;
+        snow_fade_material(material, snow);
+      }
+    }
+#endif
+
+    // R469: the clear coat over the surface, as the resolve builds it, unfiltered (above); what the
+    // surface gives off comes through it.
+    const BrdfCoat coat = material_coat(material, s.normal, s.geometric, -direction, 0.0);
+    float3 emitted = sampled.emissive;
+    if (k_scene_coat && coat.weight > 0.0) emitted *= 1.0 - coat.share;
+#ifdef PATH_TRACE_WATER
+    radiance += throughput * wet.ground * emitted;  // under the sheet and the foam
+#else
+    radiance += throughput * emitted;
+#endif
 
     BrdfSurface surface;
     surface.albedo = albedo;

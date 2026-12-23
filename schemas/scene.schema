@@ -152,6 +152,22 @@ struct MeshMaterialWetting @version(1) {
   porosity: f32?
 }
 
+/// The scene's word on how one of a mesh's materials holds the snow that lies on things (W410;
+/// docs/subsystems/renderer.md, "Snow on things"), read where `TerrainMaskPriors.snow_on_things` is
+/// on. A material nobody states holds what the ground beside it holds: `hold` 1, the ground's angle.
+struct MeshMaterialSnow @version(1) {
+  /// The material's index in the file's `materials`. -1: every material of the mesh. An index past
+  /// the file's materials refuses the load.
+  material: i32 = -1
+  /// The share of the ground's cover this material keeps, 0 to 1. 0 never keeps snow (a warm flue);
+  /// a crown's measured interception is the share for a leaf or a branch.
+  hold: f32 = 1
+  /// The slope snow slides off this material at, degrees, over 0 to 90, blended either side by the
+  /// priors' `slope_blend_deg`. Absent: the ground's `snow_max_deg`. No default stands for a roof:
+  /// coverings were measured from 6 to 57 degrees (docs/experiments/snow-on-things.md).
+  slide_deg: f32? @unit(deg)
+}
+
 /// One mesh a scene draws.
 ///
 /// Version 2: `texel_density` (roadmap G14; docs/subsystems/texture.md, "Sized by the asset").
@@ -160,7 +176,8 @@ struct MeshMaterialWetting @version(1) {
 /// Version 5: `projection` (roadmap R236).
 /// Version 6: `caster_policy` (roadmap T151).
 /// The version after it: `wetting` (roadmap W408).
-struct Mesh @version(6) @additive(3, 4, 5, 6) @W408_MESH_VERSION_OWED(version, additive) {
+/// Version owed: `snow` (roadmap W410).
+struct Mesh @version(6) @additive(3, 4, 5, 6) @W408_MESH_VERSION_OWED(version, additive) @W410_MESH_VERSION_OWED(version, additive) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -196,6 +213,9 @@ struct Mesh @version(6) @additive(3, 4, 5, 6) @W408_MESH_VERSION_OWED(version, a
   /// How its materials take water, in order, a later entry over an earlier one for the same
   /// material (W408). Empty: the mesh is drawn the same wet or dry.
   wetting: MeshMaterialWetting[] @W408_MESH_VERSION_OWED(since)
+  /// How its materials hold snow, in order, a later entry over an earlier one for the same material
+  /// (W410). Empty: as the ground does.
+  snow: MeshMaterialSnow[] @W410_MESH_VERSION_OWED(since)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.
@@ -1260,7 +1280,9 @@ struct TerrainMaskIndex @version(1) {
 /// slope, elevation and aspect, the defaults the published ranges. Each role names a palette layer;
 /// empty switches the role off, and a role has no default layer, so a block naming none is refused
 /// (T109). Angles are degrees of slope, elevations world metres.
-struct TerrainMaskPriors @version(1) {
+///
+/// Version owed: `snow_on_things` (roadmap W410).
+struct TerrainMaskPriors @version(1) @W410_PRIORS_VERSION_OWED(version, additive) {
   soil: string
   scree: string
   bedrock: string
@@ -1283,6 +1305,11 @@ struct TerrainMaskPriors @version(1) {
   pole_z: f32 = -1
   /// Snow sluffs off slopes steeper than this (about 60 degrees, Snow Sense / Avalanche Canada).
   snow_max_deg: f32 = 55 @unit(deg)
+  /// The same snow on the scene's meshes (W410; renderer.md, "Snow on things"): every face takes the
+  /// share the numbers above give ground of its slope, height and aspect, drawn with the `snow`
+  /// layer. Off, the default, draws what it drew. Shading only: it moves no mask and no mask's key.
+  /// On with no `snow` layer named, the block is refused.
+  snow_on_things: bool = false @W410_PRIORS_VERSION_OWED(since)
 }
 
 /// **Ground materials by place** (renderer.md, "Ground materials by place"; tileset.md, "The mask

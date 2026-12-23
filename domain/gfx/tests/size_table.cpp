@@ -27,6 +27,7 @@
 #include <domain/gfx/rt_cache_keep.h>
 #include <domain/gfx/rt_keep.h>
 #include <domain/gfx/sky.h>
+#include <domain/gfx/snow_cover.h>
 #include <domain/gfx/standing_water.h>
 #include <domain/gfx/vertex_color.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -524,6 +525,12 @@ static_assert(offsetof(gfx::TerrainRecord, formation) == 80);
 // block at the head of that buffer (standing_water.h), mirrored by standing_water.slang.
 static_assert(offsetof(gfx::TerrainRecord, standing_water) == 88);
 ENGINE_EXPECT_SIZE(32, 4, gfx::StandingWaterParams);
+// The scene's snow on things (snow_cover.h, W410), the material table's row 0 where a scene lays it,
+// bit-cast as the record above is and so a ResolveMaterial's size; and a material's own hold, one a
+// row of the table where any mesh states one. Read per pixel by snow_cover.slang.
+ENGINE_EXPECT_SIZE(128, 8, gfx::SnowCover);
+ENGINE_EXPECT_SIZE(16, 4, gfx::SnowHold);
+static_assert(offsetof(gfx::SnowCover, holds) == 48);
 // The world formation's block (formation.h, W85), GPU-mirrored by formation.slang: one per scene,
 // read per banded pixel. 98,624 bytes (W94; 928 as W85 left it): a 192-byte head — the origin and
 // the two directions as int64 (the precision argument), the folds, the two lateral fields and the

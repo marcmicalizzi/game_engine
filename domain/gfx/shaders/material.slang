@@ -1209,6 +1209,10 @@ float3 apply_normal_map_grad(ResolveMaterial material, float2 uv, float2 duv_dx,
 // `k_scene_tint` (gfx::k_spec_scene_tint) is set true only where an instance of the scene declares
 // one: every other pipeline is `material_of` and nothing else.
 [vk::constant_id(261)] const bool k_scene_tint = false;
+// **Whether the scene lays its snow on things** (gfx::k_spec_scene_snow, W410; snow_cover.slang):
+// set true only where a scene's ground asks for it, so every other pipeline folds the cover away.
+// Here rather than there, because the half pass, which includes no ground, asks it too.
+[vk::constant_id(410)] const bool k_scene_snow = false;
 ResolveMaterial tinted_material_of(SceneGeometry geo, InstanceDesc instance, uint cluster_index) {
   ResolveMaterial material = material_of(geo, instance, cluster_index);
   if (!k_scene_tint) return material;
@@ -1710,5 +1714,6 @@ float3 scene_ambient(uint64_t gi_cells, uint gi_flags, uint gi_count, float gi_c
 
 #ifdef MATERIAL_TERRAIN
 #include "terrain_material.slang"
+#include "snow_cover.slang"
 #endif
 #endif  // ENGINE_MATERIAL_SLANG

@@ -208,7 +208,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   const float2 bary = query.CommittedTriangleBarycentrics();
   const Surface hit =
       surface_at(geo, instance, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y), origin);
-  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
+  ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   // R431: a grey surface in place of the ground's blend, the projection and the textures. The
   // material's record is still read above: its flags choose foliage, the crown, the specular and a
   // pane's share (R270) below, the lighting's. The grey is the declaration's own value, so no path
@@ -277,6 +277,29 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   if (k_scene_standing_water)
     standing_water_lay(pool, standing_water_rings(geo, hit.position, pool), n, sampled.roughness,
                        sampled.metallic);
+  // W410: the snow the resolve lays on the same surface, so a white roof bounces white. By the
+  // layer's means at the ground's own footprint (above).
+  if (k_scene_snow && !grey) {
+    const float cell =
+        k_gi_cell_min_m *
+        float(1u << gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale));
+    const float patch = max(cell, 0.05 * query.CommittedRayT());
+    SnowSurface laid;
+    laid.albedo = sampled.albedo;
+    laid.roughness = sampled.roughness;
+    laid.metallic = sampled.metallic;
+    laid.emissive = sampled.emissive;
+    laid.normal = n;
+    const float snow = snow_on_surface(
+        geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0, hit.position,
+        hit.normal, hit.geometric, float3(patch, 0.0, 0.0), float3(0.0), query.CommittedRayT(),
+        k_snow_read_hit, true, 0.0, laid);
+    sampled.albedo = laid.albedo;
+    sampled.roughness = laid.roughness;
+    sampled.metallic = laid.metallic;
+    sampled.emissive = laid.emissive;
+    snow_fade_material(material, snow);
+  }
 #endif
   BrdfSurface surface;
   surface.albedo = sampled.albedo;

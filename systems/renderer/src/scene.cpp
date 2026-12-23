@@ -47,6 +47,7 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
 #include <systems/renderer/scene_wind.h>
+#include <systems/renderer/snow_cover.h>
 #include <systems/renderer/standing_water.h>
 #include <systems/renderer/sway_forms.h>
 #include <systems/renderer/terrain.h>
@@ -3075,6 +3076,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
                                static_cast<u32>(tile_mm + 0.5))});
     }
     if (!read_mesh_wetting(mesh.wetting, where, info.wetting, error)) return false;  // W408
+    // W410: how its materials hold snow.
+    if (!read_mesh_snow(mesh, where, info, error)) return false;
     if (mesh.caster_policy.has_value()) {  // T151: the mesh's own word on how it casts
       const scene::MeshCasterPolicy& casters = *mesh.caster_policy;
       if (casters.cascades.has_value() && *casters.cascades > gfx::k_max_shadow_cascades) {
@@ -4047,6 +4050,20 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     porosity.resize(std::min<u32>(source.file_materials, source.data.materials.size()), -1.0f);
     std::string why;
     if (!apply_mesh_wetting(resolved.mesh_info[m].wetting, porosity, why)) {
+      error = resolved.mesh_info[m].name + ": " + why;
+      return false;
+    }
+  }
+  // Its word on how its materials hold snow (W410; schema `Mesh.snow`): refused here, by the same
+  // rule, whether or not the ground lays any; the upload reads it.
+  for (u32 m = 0; described && m < resolved.meshes.size(); ++m) {
+    if (resolved.mesh_info[m].snow.empty() || admission.load[m] == 0) continue;
+    const SourceMesh& source = out.sources[m];
+    Vector<SceneMeshInfo::MaterialSnow> held;
+    std::string why;
+    if (!apply_mesh_snow(resolved.mesh_info[m].snow,
+                         std::min<u32>(source.file_materials, source.data.materials.size()), held,
+                         why)) {
       error = resolved.mesh_info[m].name + ": " + why;
       return false;
     }

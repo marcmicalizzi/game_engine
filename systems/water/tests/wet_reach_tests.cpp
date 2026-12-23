@@ -15,6 +15,7 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/reflect_cut.h>
 #include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/snow_cover.h>
 #include <domain/gfx/standing_water.h>
 #include <domain/gfx/sun_disc.h>
 #include <domain/gfx/sward_card.h>
@@ -519,6 +520,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_scene_wet);
   full.standing_water = true;  // W409: the terrain states puddles
   adds(gfx::k_spec_scene_standing_water);
-  CHECK(fullest.count == 31u);
+  full.snow = true;  // W410: the ground's snow lies on the scene's meshes
+  adds(gfx::k_spec_scene_snow);
+  CHECK(fullest.count == 32u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

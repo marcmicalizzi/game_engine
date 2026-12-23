@@ -28,6 +28,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/snow_cover.h>
 #include <systems/renderer/standing_water.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/terrain_materials.h>
@@ -4692,7 +4693,46 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   return true;
 }
 
+// The scene's snow on things (W410; snow_cover.h): its record into `row`, the table's first, and,
+// only where a mesh states how it holds snow, a `gfx::SnowHold` a row of the `rows` laid out so far.
+// A tile's mesh, in the room past them, holds it as the ground does: the shader's row test.
+bool GpuScene::upload_snow_cover(const Vector<u32>& mesh_material_base, u32 rows,
+                                 gfx::ResolveMaterial& row, std::string* error) {
+  gfx::SnowCover cover;
+  if (!pack_scene_snow(data_->terrain, mesh_material_base[data_->terrain_mesh], cover, error))
+    return false;
+  Vector<gfx::SnowHold> holds;
+  for (u32 m = 0; m < data_->sources.size() && m < data_->mesh_info.size(); ++m) {
+    if (data_->mesh_info[m].snow.empty()) continue;
+    if (holds.empty()) holds.assign(rows, snow_hold_of({}, cover, 0.0f));
+    const SourceMesh& source = data_->sources[m];
+    Vector<SceneMeshInfo::MaterialSnow> stated;
+    std::string why;
+    if (!apply_mesh_snow(data_->mesh_info[m].snow,
+                         std::min<u32>(source.file_materials, source.data.materials.size()), stated,
+                         why)) {
+      if (error != nullptr) *error = data_->mesh_info[m].name + ": " + why;
+      return false;
+    }
+    const f32 blend = data_->terrain.masks->priors->slope_blend_deg;
+    for (u32 k = 0; k < stated.size() && mesh_material_base[m] + k < rows; ++k)
+      holds[mesh_material_base[m] + k] = snow_hold_of(stated[k], cover, blend);
+  }
+  if (!holds.empty()) {
+    if (!gfx::upload_buffer(*device_, holds.data(), u64{holds.size()} * sizeof(gfx::SnowHold),
+                            k_storage, snow_holds, error))
+      return false;
+    cover.holds = snow_holds.address;
+    cover.hold_count = static_cast<u32>(holds.size());
+  }
+  row = gfx::pack_snow_cover(cover);
+  ENGINE_LOG_INFO(log_renderer, "snow on things", log::field("layer", cover.layer),
+                  log::field("stated_materials", cover.hold_count));
+  return true;
+}
+
 bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* error) {
+  has_snow_cover_ = false;
   // The terrain's mask level, whole, before the table that names its address (renderer.md,
   // "Ground materials by place"): the page table and every tile the provider built.
   gfx::TerrainRecord terrain_mask_record;
@@ -4898,6 +4938,13 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
       if (data_->instance_joints[i] > 0 && data_->instances[i].mesh < mesh_deforms.size())
         mesh_deforms[data_->instances[i].mesh] = 1;
     seat_wet_surfaces(*data_, material_table, table_material);  // W408: a wet scene's entry 0
+    // Snow on things (W410): the scene's record at row 0, before every mesh's materials, filled once
+    // they are laid out. A scene that asks for none has no such row and the table it had.
+    has_snow_cover_ = scene_snow_on(data_->terrain) && data_->terrain_mesh < data_->sources.size();
+    if (has_snow_cover_) {
+      material_table.push_back(gfx::ResolveMaterial{});
+      table_material.push_back(u8{0});
+    }
     for (u32 m = 0; m < data_->sources.size(); ++m) {
       const SourceMesh& source_mesh = data_->sources[m];
       const assets::MeshData& mesh_data = source_mesh.data;
@@ -5390,6 +5437,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         load_textures_.try_emplace(held.content, info);
       }
     }
+    if (has_snow_cover_ &&
+        !upload_snow_cover(mesh_material_base, material_table.size(), material_table[0], error))
+      return false;
   }
   // The pairs of bindless slots the textures of meshes admitted later take, reserved now while the
   // set has freed nothing and its next slots are consecutive (gpu_scene_textures.cpp).
@@ -7284,6 +7334,7 @@ void GpuScene::destroy() noexcept {
   gfx::destroy_buffer(device, terrain_masks);
   gfx::destroy_buffer(device, terrain_formation);
   gfx::destroy_buffer(device, terrain_standing_water);
+  gfx::destroy_buffer(device, snow_holds);
   gfx::destroy_buffer(device, fade);
   gfx::destroy_buffer(device, materials);
   gfx::destroy_buffer(device, skin);

@@ -328,7 +328,7 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   const Surface surf = surface_at(geo, instance, tri,
                                   float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
                                   ray.Origin);
-  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
+  ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   float3 albedo = float3(0.0);
   float roughness = 1.0;
   float metallic = 0.0;
@@ -418,6 +418,25 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
 #ifdef MATERIAL_TERRAIN
   if (k_scene_standing_water)
     standing_water_lay(pool, standing_water_rings(geo, surf.position, pool), n, roughness, metallic);
+  // W410: the snow the resolve lays on the same surface, by the layer's means as the ground's is
+  // here. The hit's normal stays the vertices', as it is for every material.
+  if (k_scene_snow) {
+    SnowSurface laid;
+    laid.albedo = albedo;
+    laid.roughness = roughness;
+    laid.metallic = metallic;
+    laid.emissive = emissive;
+    laid.normal = n;
+    const float snow = snow_on_surface(
+        geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0, surf.position,
+        surf.normal, surf.geometric, float3(footprint_m, 0.0, 0.0), float3(0.0), hit.t,
+        k_snow_read_hit, true, 0.0, laid);
+    albedo = laid.albedo;
+    roughness = laid.roughness;
+    metallic = laid.metallic;
+    emissive = laid.emissive;
+    snow_fade_material(material, snow);
+  }
 #endif
   BrdfSurface surface;
   surface.albedo = albedo;

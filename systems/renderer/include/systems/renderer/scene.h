@@ -455,6 +455,16 @@ struct SceneMeshInfo {
     u32 bits = 0;
   };
   Vector<MaterialProjection> projection;
+  // **How its materials hold the scene's snow, declared** (schema `Mesh.snow`; W410): in order, each
+  // a material index (-1 for all), the share it keeps and the angle its snow slides at, where the
+  // file gives one. Read where the ground lays its snow on things (snow_cover.h). Empty: as the
+  // ground holds it.
+  struct MaterialSnow {
+    i32 material = -1;
+    f32 hold = 1.0f;
+    std::optional<f32> slide_deg;
+  };
+  Vector<MaterialSnow> snow;
   // **How its instances cast, declared** (schema `Mesh.caster_policy`; T151): each field the file
   // left out is empty and keeps the mesh's species' policy, or a rigid tree's where it has none.
   // Read by `mesh_casters` (pair_account.h) alone; a distance form copies it with its source.
