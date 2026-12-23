@@ -4,15 +4,15 @@
 // "Glare"; docs/experiments/glare-grounding.md). Where `renderer.display.glare` names a law it is
 // registered at `FramePassStage::Finished`, after a reconstruction, and spreads the finished linear
 // picture's light as a camera's lens does (glare.h) through a chain of half-size images
-// (shaders/glare.slang), before the encode's exposure, white balance and curve. Each view has a chain
-// of its own: a monitor of a surround is a picture of its own.
+// (shaders/glare.slang), before the encode's exposure, white balance and curve. Each view has a
+// chain of its own: a monitor of a surround is a picture of its own.
 //
 // **Where it writes.** Without a reconstruction the picture is the frame passes' linear image, and
-// it is written in place: each thread of the last dispatch reads and writes its own pixel. With one,
-// the picture is the reconstruction's and is also its history, which nothing may write, so the
-// linear image, which nobody reads after the reconstruction has, takes the result and is the frame's
-// picture again. Neither way has an image of its own: what the pass holds is the chain, a third of
-// the target's pixels at 8 bytes.
+// it is written in place: each thread of the last dispatch reads and writes its own pixel. With
+// one, the picture is the reconstruction's and is also its history, which nothing may write, so the
+// linear image, which nobody reads after the reconstruction has, takes the result and is the
+// frame's picture again. Neither way has an image of its own: what the pass holds is the chain, a
+// third of the target's pixels at 8 bytes.
 //
 // **Off is nothing**: no pass registered, no module loaded, no buffer.
 

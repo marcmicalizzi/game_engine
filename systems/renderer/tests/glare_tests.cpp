@@ -2,9 +2,10 @@
 // docs/subsystems/renderer.md, "Glare"; docs/experiments/glare-grounding.md).
 //
 // With no device: the law gives the figures its source prints; the shares add up; the chain keeps a
-// picture's light and an even picture at any size, and spreads a point by the law; the settings; the
-// pipelines. On a device: off is nothing; on, the picture is the mirror's (glare_reference.h) of the
-// picture without it, its light kept, alone, over a reconstruction and on each monitor of a surround.
+// picture's light and an even picture at any size, and spreads a point by the law; the settings;
+// the pipelines. On a device: off is nothing; on, the picture is the mirror's (glare_reference.h)
+// of the picture without it, its light kept, alone, over a reconstruction and on each monitor of a
+// surround.
 
 #include "glare_reference.h"
 #include "test_device.h"
@@ -85,7 +86,7 @@ void put_f32(std::vector<u8>& out, f32 v) {
   put_u32(out, bits);
 }
 
-// A square facing up, `half` metres each way from (x, z) at height `y`: one primitive, one material.
+// A square facing up, `half` metres each way from (x, z) at height `y`: a primitive, a material.
 struct Square {
   f32 x = 0.0f;
   f32 y = 0.0f;

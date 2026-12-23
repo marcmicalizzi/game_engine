@@ -1,8 +1,8 @@
 // **Glare: a lens's scattered light** (roadmap R473; systems/renderer/glare.h, src/glare_pass.h;
-// docs/subsystems/renderer.md, "Glare"). The finished linear picture is halved again and again, each
-// image is weighed by the share of the light the lens's law puts at its width, and the images are
-// doubled back and added into what is left of the picture. No threshold: a dim pixel gives the same
-// share of its light as a bright one, and only a bright one's is seen.
+// docs/subsystems/renderer.md, "Glare"). The finished linear picture is halved again and again,
+// each image is weighed by the share of the light the lens's law puts at its width, and the images
+// are doubled back and added into what is left of the picture. No threshold: a dim pixel gives the
+// same share of its light as a bright one, and only a bright one's is seen.
 //
 // **The light is kept to the rounding.** A texel of an image stands for an area, 1 inside the
 // picture and less where the picture's edge crosses it (`area`), so any size of view is handled and
@@ -89,7 +89,7 @@ void write_level(GlareView* v, uint level, int2 at, float3 value) {
       uint2((f32tof16(c.r) & 0xffffu) | (f32tof16(c.g) << 16), f32tof16(c.b) & 0xffffu);
 }
 
-// What texel `j` of the coarser image takes of texels 2j - 1 to 2j + 2 of the finer, along one axis.
+// What texel `j` of the coarser image takes of texels 2j - 1 to 2j + 2 of the finer, on one axis.
 float4 halve_weights(float extent, int j) {
   const int i = 2 * j;
   const float a0 = area(extent, i - 1);
@@ -150,8 +150,8 @@ void glare_halve_main(uint3 id : SV_DispatchThreadID) {
   write_level(v, level, at, sum);
 }
 
-// Image `g_push.level` weighed by its share, with what the images past it add up to doubled into it:
-// in place, coarsest first. The coarsest itself is only weighed.
+// Image `g_push.level` weighed by its share, with what the images past it add up to doubled into
+// it: in place, coarsest first. The coarsest itself is only weighed.
 [numthreads(8, 8, 1)]
 void glare_double_main(uint3 id : SV_DispatchThreadID) {
   GlareView* v = (GlareView*)g_push.view;
