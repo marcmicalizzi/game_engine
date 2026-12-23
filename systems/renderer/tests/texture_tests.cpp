@@ -38,6 +38,7 @@
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -45,6 +46,7 @@
 #include <fstream>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace engine;
@@ -1331,14 +1333,25 @@ TEST_CASE("renderer: the texture residency with no pressure changes no pixel and
       return;
     }
     CHECK(!none.scene.texture_bound_active());
+    // W169: with no ceiling the residency's reserves are not made: no staging ring for a scene
+    // with nothing to stage, no room in the pending lists, no chunk, nothing counted. The reader's
+    // lists are the state's, which is not made.
+    CHECK(none.scene.terrain_staging_bytes() == 0);
+    CHECK(none.scene.pending_copy_room() == 0);
     for (const f32 d : distances)
       plain.push_back(none.shot(d, true));
     plain_bytes = none.scene.texture_bytes();
+    const TextureBoundUse& idle = none.scene.texture_bound_use();
+    CHECK(idle.managed == 0);
+    CHECK(idle.chunk_bytes == 0);
+    CHECK(idle.deferred_swaps + idle.deferred_reads == 0);
   }
   TunableScope cap("renderer.textures.ceiling_mib", "64");
   Harness held;
   REQUIRE(held.build(mesh, ddc));
   REQUIRE(held.scene.texture_bound_active());
+  CHECK(held.scene.terrain_staging_bytes() > 0);
+  CHECK(held.scene.pending_copy_room() > 0);
   u32 differing = 0;
   for (u32 k = 0; k < std::size(distances); ++k)
     differing += differing_pixels(plain[k], held.shot(distances[k], true)) != 0 ? 1u : 0u;
@@ -1758,6 +1771,122 @@ TEST_CASE("renderer: a drain moves a sparse chunk's maps, gives it back and chan
                          << " chunks, " << last.chunks_freed << " freed");
   CHECK(last.promotions >= k_drain_maps);  // the odd maps back, then the even ones
 }
+
+// **A swap the staging ring has no room for waits a frame, and makes no buffer** (W169; texture.md,
+// "Stage 3: the bytes go back to the device", item 7). The drain's eight maps under the same
+// ceiling, with a staging ring of 1 MiB and no limit on what a frame promotes. Going from one group
+// to the other asks four maps' whole chains at once, 349,680 bytes each with its record: two fit
+// the ring and a third does not. A pause between frames lets the four reads land together, so that
+// the third is held (`deferred_swaps`), where before W169 it made a staging buffer of its own. A
+// round ends when the group in view is whole and the other at its floor. The first rounds are the
+// warm-up; the rest, until a swap has waited and at most eight, are counted, each frame begun and
+// submitted: no engine allocation and no device buffer. The last round ends on the scene with no
+// ceiling's picture.
+TEST_CASE("renderer: a swap the staging ring has no room for waits a frame and makes no buffer") {
+  const test::TempDir tmp("renderer_texture_busy_ring");
+  const std::filesystem::path dir = tmp.native();
+  REQUIRE(write_drain_scene(dir));
+  const std::string mesh = (dir / "quads.gltf").string();
+  const std::string ddc = (dir / "ddc").string();
+  const auto desc_at = [](f32 x) {
+    FrameDesc desc;
+    desc.camera.position = absolute(WorldPos::origin(), Vec3{x, 0.0f, k_drain_eye_m});
+    desc.camera.target = absolute(WorldPos::origin(), Vec3{x, 0.0f, 0.0f});
+    desc.camera.fov_y = k_fov;
+    desc.view_mode = k_albedo_view;
+    return desc;
+  };
+  const auto capture = [&](Harness& h, f32 x) {
+    CaptureChannels channels;
+    channels.ids = true;
+    channels.depth = true;
+    CapturedFrame out;
+    std::string error;
+    REQUIRE_MESSAGE(h.renderer.capture(desc_at(x), channels, out, &error), error);
+    return out;
+  };
+  CapturedFrame plain_even;
+  {
+    Harness none;
+    if (!none.build(mesh, ddc)) {
+      MESSAGE("skipped: " << none.skip);
+      return;
+    }
+    plain_even = capture(none, 0.0f);
+  }
+  TunableScope hold("renderer.textures.hold_s", "0.25");
+  TunableScope cap("renderer.textures.ceiling_mib", "0.01");
+  TunableScope chunk("renderer.textures.chunk_mib", "1");
+  TunableScope promote("renderer.textures.promote_kib", "0");
+  TunableScope ring("renderer.terrain.staging_mib", "1");
+  Harness h;
+  REQUIRE(h.build(mesh, ddc));
+  REQUIRE(h.scene.texture_bound_active());
+  CHECK(h.scene.terrain_staging_bytes() == u64{1} << 20);  // twice the largest swap is less
+  bool counting = false;
+  u64 allocations = 0;
+  u64 buffers = 0;
+  const auto frame = [&](f32 x) {
+    const FrameDesc desc = desc_at(x);
+    std::string error;
+    const u64 a0 = mem::allocations_on_thread();
+    const u64 b0 = gfx::buffers_created_on_thread();
+    h.renderer.begin_frame();
+    const bool ok = h.renderer.submit_frame(desc, &error) != 0;
+    if (counting) {
+      allocations += mem::allocations_on_thread() - a0;
+      buffers += gfx::buffers_created_on_thread() - b0;
+    }
+    REQUIRE_MESSAGE(ok, error);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));  // the reads land together
+  };
+  Vector<GpuScene::TextureRecord> records;
+  // Frames at `x` until half the maps have come back (none, for the first round, which starts
+  // whole), half have gone, and they stand so: four whole and four at the floor's level 2.
+  const auto go_to = [&](f32 x, u32 back) {
+    const TextureBoundUse from = h.scene.texture_bound_use();
+    for (u32 k = 0; k < 2000; ++k) {
+      frame(x);
+      const TextureBoundUse& use = h.scene.texture_bound_use();
+      if (use.promotions < from.promotions + back) continue;
+      if (use.demotions < from.demotions + k_drain_maps / 2) continue;
+      h.scene.texture_records(records);
+      u32 whole = 0;
+      u32 floored = 0;
+      for (const GpuScene::TextureRecord& record : records) {
+        whole += record.top == 0 ? 1u : 0u;
+        floored += record.top == 2 ? 1u : 0u;
+      }
+      if (whole == k_drain_maps / 2 && floored == k_drain_maps / 2) return true;
+    }
+    return false;
+  };
+  REQUIRE(go_to(0.0f, 0));
+  REQUIRE(go_to(k_drain_side_m, k_drain_maps / 2));
+  REQUIRE(go_to(0.0f, k_drain_maps / 2));
+  counting = true;
+  const u64 held_before = h.scene.texture_bound_use().deferred_swaps;
+  u32 rounds = 0;
+  while (rounds < 8 && (rounds == 0 || h.scene.texture_bound_use().deferred_swaps == held_before)) {
+    REQUIRE(go_to(k_drain_side_m, k_drain_maps / 2));
+    REQUIRE(go_to(0.0f, k_drain_maps / 2));
+    rounds += 2;
+  }
+  counting = false;
+  const TextureBoundUse& use = h.scene.texture_bound_use();
+  MESSAGE("counted " << rounds << " rounds: " << use.deferred_swaps - held_before
+                     << " swaps held a frame (" << held_before << " in the warm-up), "
+                     << use.promotions << " promotions and " << use.demotions
+                     << " demotions in all, " << allocations << " allocations, " << buffers
+                     << " buffers");
+  CHECK(use.deferred_swaps > held_before);  // the premise: a swap did meet a busy ring
+  CHECK(allocations == 0);
+  CHECK(buffers == 0);
+  CHECK(h.scene.terrain_staging_overflows() == 0);
+  CHECK(use.deferred_reads == 0);  // eight maps, and the lists hold 64 reads
+  CHECK(differing_pixels(plain_even, capture(h, 0.0f)) == 0);
+}
+
 // **The embedded image bytes go once the textures are built** (W51-3; renderer.md): a quad that
 // embeds its image as a data URI, loaded through a derived-data root, keeps none of the image's
 // bytes after the load's texture pass — on the first run, which builds the `.tex`, and on the next,

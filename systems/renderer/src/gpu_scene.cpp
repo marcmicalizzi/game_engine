@@ -1,4 +1,5 @@
-#include "texture_bound_state.h"  // R172: the bound's state, which `texture_bound_` owns
+#include "texture_bound_reserve.h"  // W169: the staging ring's arithmetic
+#include "texture_bound_state.h"    // R172: the bound's state, which `texture_bound_` owns
 
 #include <core/base/assert.h>
 #include <core/containers/hash_map.h>
@@ -4383,7 +4384,8 @@ bool GpuScene::lay_out_rings(const ResolvedSettings& resolved, TerrainLevelSet& 
 }
 
 bool GpuScene::create_staging_ring(std::string* error) {
-  const u64 bytes = u64(terrain_staging_mib.get()) * 1024 * 1024;
+  const u64 bytes = std::max(u64(terrain_staging_mib.get()) * 1024 * 1024,
+                             texture_bound_ring_bytes());  // W169: 0 with no texture held by level
   if (!gfx::create_buffer(*device_, bytes, gfx::BufferUsage::TransferSrc, true, staging_ring_,
                           error)) {
     return false;
@@ -4399,12 +4401,8 @@ bool GpuScene::create_staging_ring(std::string* error) {
 }
 
 bool GpuScene::ring_fits(u64 bytes) const noexcept {
-  const u64 capacity = staging_ring_.size;
-  if (staging_ring_.mapped == nullptr || bytes == 0 || bytes > capacity) return false;
-  const u64 at = ring_head_ % capacity;
-  // A staging never wraps: one that would run past the end starts again at the front.
-  const u64 skip = at + bytes > capacity ? capacity - at : 0;
-  return ring_head_ + skip + bytes - ring_tail_ <= capacity;
+  return staging_ring_.mapped != nullptr &&
+         staging_ring_fits(staging_ring_.size, ring_head_, ring_tail_, bytes);
 }
 
 bool GpuScene::ring_take(u64 bytes, u64& offset) noexcept {

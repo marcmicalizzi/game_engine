@@ -100,8 +100,9 @@ tunables::Int residency_chunk_mib{
     "renderer.textures.chunk_mib", 64, 1, 4'096,
     "MiB of a chunk of the device memory the held textures' images are placed in: a chunk goes "
     "back "
-    "to the device when its last image goes, so a trim's bytes leave the driver's usage. Read once "
-    "per load"};
+    "to the device when its last image goes, so a trim's bytes leave the driver's usage. The chunks "
+    "are at most half the memory allocations the device allows, so the least that holds a scene is "
+    "its texture bytes over that half (texture.md, \"Stage 3\"). Read once per load"};
 tunables::Int residency_device_budget_mib{
     "renderer.textures.device_budget_mib", 0, 0, 1 << 20,
     "MiB of the device the process may hold: with no `ceiling_mib` named, the textures' ceiling is "
@@ -111,7 +112,6 @@ tunables::Int residency_device_budget_mib{
     "`ceiling_mib`'s "
     "alone). Read once per load"};
 
-constexpr u32 k_spare_pairs = 64;  // pairs a promotion takes while its old one waits out the frames
 constexpr u64 aligned16(u64 v) noexcept { return (v + 15) & ~u64{15}; }
 constexpr f64 k_never = 1.0e30;  // a mesh no instance places: it asks nothing
 
@@ -211,6 +211,11 @@ void GpuScene::destroy_held_image(gfx::ImageChunks* chunks, gfx::ImageResource& 
   }
 }
 
+u64 GpuScene::pending_copy_room() const noexcept {
+  return u64{pending_geometry_.capacity()} + pending_images_.capacity();
+}
+
+// The mapped bytes of the staging buffer a pending copy reads: the ring, or one of its own.
 u8* GpuScene::staged_bytes_of(gfx::BufferHandle buffer) noexcept {
   if (staging_ring_.mapped != nullptr && staging_ring_.buffer == buffer)
     return static_cast<u8*>(staging_ring_.mapped);
@@ -228,10 +233,24 @@ u32 GpuScene::texture_bound_slot(u64 key) const noexcept {
 
 void GpuScene::texture_bound_admitted(u32 first_material,
                                       std::span<const gfx::ResolveMaterial> made) {
-  if (texture_bound_ == nullptr || texture_bound_->bound) return;
+  if (texture_bound_ == nullptr || texture_bound_->bound || made.empty()) return;
   TextureBoundState& s = *texture_bound_;
+  // The block of records just staged, the last copy pending (`admit_mesh` calls this as it pushes
+  // it), and the frame that copies it: the next one recorded. Until then a swap of one of these
+  // records writes into the block (W169).
+  ENGINE_ASSERT(!pending_geometry_.empty() && pending_geometry_.back().dst == materials.buffer,
+                "an admitted mesh's records are the last copy pending");
+  const TerrainUpdate::GeometryCopy& block = pending_geometry_.back();
+  u8* const staged = staged_bytes_of(block.src);
+  ENGINE_ASSERT(staged != nullptr, "a block of records is staged where a swap finds it");
   for (u32 e = 0; e < made.size(); ++e) {
     const gfx::ResolveMaterial& record = made[e];
+    const TextureBoundState::MaterialCopy kept{
+        first_material + e, record,
+        staged != nullptr
+            ? staged + block.region.src_offset + u64{e} * sizeof(gfx::ResolveMaterial)
+            : nullptr,
+        s.frames + 1};
     u32 copy = ~0u;
     for (const u32 slot :
          {record.albedo_texture, record.metallic_roughness_texture, record.normal_texture,
@@ -244,10 +263,10 @@ void GpuScene::texture_bound_admitted(u32 first_material,
         if (!s.free_materials.empty()) {
           copy = s.free_materials.back();
           s.free_materials.pop_back();
-          s.materials[copy] = TextureBoundState::MaterialCopy{first_material + e, record};
+          s.materials[copy] = kept;
         } else {
           copy = s.materials.size();
-          s.materials.push_back(TextureBoundState::MaterialCopy{first_material + e, record});
+          s.materials.push_back(kept);
         }
         s.copy_of_material.insert(first_material + e, copy);
       }
@@ -427,10 +446,9 @@ bool GpuScene::texture_bound_plan(std::string* error) {
   s->budget = u64(residency_device_budget_mib.get()) * 1'048'576;
   if (s->ceiling == 0) s->ceiling = s->budget;
   s->use.budget = s->budget;
-  // The held images in chunks of their own: every texture's image and its variance, each with
-  // one leaving beside it and a move or a swap in flight.
+  // The held images in chunks of their own, the pool's tables at the most that live at once.
   if (!s->chunks.create(*device_, u64(residency_chunk_mib.get()) * 1'048'576,
-                        s->textures.size() * 6u + 64u, error)) {
+                        texture_live_images(wanted), error)) {
     gfx::destroy_image_view(*device_, s->placeholder_view);
     gfx::destroy_image(*device_, s->placeholder);
     return false;
@@ -447,9 +465,10 @@ bool GpuScene::texture_bound_plan(std::string* error) {
   s->mesh_q.assign(mesh_count, k_never);
   s->mesh_q_now.assign(mesh_count, k_never);
   s->order.reserve(s->textures.size());
-  s->queue.reserve(std::max<u32>(s->textures.size() * 3u, 64u));
-  s->done.reserve(std::max<u32>(s->textures.size() * 3u, 64u));
-  s->taken.reserve(std::max<u32>(s->textures.size() * 3u, 64u));
+  s->reads.bound = texture_read_slots(s->textures.size());
+  s->queue.reserve(s->reads.bound);
+  s->done.reserve(s->reads.bound);
+  s->taken.reserve(s->reads.bound);
   s->in_hand_bound = std::max<u64>(u64{64} << 20, u64(bound_promote_kib.get()) * 1024 * 4);
   texture_bound_.reset(s.release());
   return true;
@@ -474,6 +493,7 @@ u32 GpuScene::texture_bound_place(u64 key, const texture::TextureData& t, u32 fi
   tex.width = t.width;
   tex.height = t.height;
   tex.levels = t.levels.size();
+  tex.chain_bytes = t.data.size() + t.normal_variance.size();
   tex.format = image.format;
   tex.floor_top =
       floor_top_of(t.width, t.height, t.levels.size(), static_cast<u32>(bound_floor.get()));
@@ -534,24 +554,56 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
       if (t == ~0u) continue;
       if (copy == ~0u) {
         copy = s.materials.size();
-        s.materials.push_back(TextureBoundState::MaterialCopy{e, record});
+        s.materials.push_back(TextureBoundState::MaterialCopy{e, record, nullptr, 0});
       }
       Vector<u32>& named = s.textures[t].materials;
       if (std::find(named.begin(), named.end(), copy) == named.end()) named.push_back(copy);
     }
   }
-  // W167: a frame's swaps copy each of their records once; room for every record named, so a
-  // frame whose swaps meet more records than any before allocates nothing for them.
-  pending_geometry_.reserve(pending_geometry_.size() + s.materials.size() + 64);
-  // F29: a frame's swaps stage at most two images each (the levels and the variance chain), and
-  // each takes a free pair, which come back only at the frame's start; every placed texture keeps
-  // one, so the pairs free now (the spares and any texture not placed) bound a frame's swaps.
-  pending_images_.reserve(pending_images_.size() + 2 * s.free_pairs.size());
+  // What a frame's swaps push, at the most (W169; texture_bound_reserve.h has the bounds and why
+  // they hold): each record named here or by a mesh a tile brings copied once, beside the frame's
+  // other copies, and two images a pair free now. The hand-over gives both of a list's turns the
+  // capacity (F29), and a swap that would pass it waits a frame.
+  const u32 room_records = !s.bound && mesh_room_.slots != 0 ? mesh_room_.materials : 0u;
+  pending_geometry_.reserve(pending_geometry_.size() +
+                            texture_swap_copies(s.materials.size(), room_records) + 64);
+  pending_images_.reserve(pending_images_.size() + texture_swap_uploads(s.free_pairs.size()));
+  // The reader starts with the load, so no frame makes a thread.
+  if (s.use.managed != 0 && !s.worker.joinable()) s.worker = std::thread(reader, &s);
+  // A chunk size too small for the scene (W169): with the device's allocations binding, the
+  // textures past what the chunks hold are the device allocator's, whose bytes no trim gives back.
+  const u32 chunk_limit = s.chunks.use().limit;
+  const u64 least_chunk = gfx::image_chunk_least_bytes(s.use.whole_bytes, chunk_limit);
+  if (chunk_limit <= texture_live_images(s.pairs) && s.chunks.chunk_size() < least_chunk) {
+    ENGINE_LOG_WARN(log_renderer, "texture bound: chunks too small to hold the scene's textures",
+                    log::field("chunk_bytes", s.chunks.chunk_size()),
+                    log::field("least_chunk_bytes", least_chunk),
+                    log::field("most_chunks", chunk_limit),
+                    log::field("whole_bytes", s.use.whole_bytes));
+  }
   // Nothing placed (every user's mesh drew decoded): the run stays, holding nothing.
   ENGINE_LOG_INFO(log_renderer, "texture bound", log::field("textures", s.use.managed),
                   log::field("pairs", s.pairs), log::field("materials", s.materials.size()),
                   log::field("whole_bytes", s.use.whole_bytes),
-                  log::field("floor_bytes", s.use.resident_bytes));
+                  log::field("floor_bytes", s.use.resident_bytes),
+                  log::field("ring_bytes", texture_bound_ring_bytes()));
+}
+
+// The least staging ring a swap never outwaits (W169): twice the largest one swap stages, which is
+// a texture's whole chain and its variance's, each level rounded up to 16 bytes, and the records
+// that may name it: the load's, and with a mesh room every record of the room.
+u64 GpuScene::texture_bound_ring_bytes() const noexcept {
+  if (texture_bound_ == nullptr) return 0;
+  const TextureBoundState& s = *texture_bound_;
+  const u64 room_records = !s.bound && mesh_room_.slots != 0 ? mesh_room_.materials : 0u;
+  u64 largest = 0;
+  for (const TextureBoundState::Texture& tex : s.textures) {
+    if (!tex.placed) continue;
+    largest = std::max(largest, tex.chain_bytes + u64{tex.levels} * 2 * 16 +
+                                    (tex.materials.size() + room_records) *
+                                        sizeof(gfx::ResolveMaterial));
+  }
+  return texture_ring_bytes(largest);
 }
 
 void GpuScene::texture_bound_whole() noexcept {
@@ -628,7 +680,10 @@ void GpuScene::destroy_texture_bound() noexcept {
         log::field("chunk_used_bytes", s.use.chunk_used_bytes),
         log::field("chunks_made", s.use.chunks_made),
         log::field("chunks_freed", s.use.chunks_freed),
-        log::field("most_chunk_bytes", s.use.most_chunk_bytes), log::field("budget", s.budget));
+        log::field("most_chunk_bytes", s.use.most_chunk_bytes),
+        log::field("outside_chunks", s.chunks.use().outside),
+        log::field("deferred_swaps", s.use.deferred_swaps),
+        log::field("deferred_reads", s.use.deferred_reads), log::field("budget", s.budget));
   }
   if (s.worker.joinable()) {
     {
@@ -834,50 +889,71 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       s.taken.push_back(std::move(read));
     s.done.clear();
   }
-  // **A swap's records are written in order or not at all** (W167 mend, L12). A record a block
-  // copy pending this frame also writes (a tile's mesh admitted between frames copies its whole
-  // run of records) is patched in that block's staged bytes, because a second copy into the same
-  // bytes in one pass is not ordered against the first. Every such block is staged in the ring or
-  // in a pending staging buffer, so its bytes are always found; should one not be, no swap is made
-  // this frame (the reads are kept for the next, when the block has been copied) rather than add
-  // the unordered copy. One look a frame, at the block copies alone.
-  bool blocks_patchable = true;
-  for (const TerrainUpdate::GeometryCopy& earlier : pending_geometry_) {
-    if (earlier.dst == materials.buffer && earlier.region.size > sizeof(gfx::ResolveMaterial) &&
-        staged_bytes_of(earlier.src) == nullptr) {
-      blocks_patchable = false;
-      break;
-    }
-  }
-  ENGINE_ASSERT(blocks_patchable, "every pending block of records is staged where a swap finds it");
-  const auto admit = [&](u32 t, texture::TextureData& tail, u32 first, bool move) {
+  // **A swap's records are written in order or not at all** (W167 mend, L12; W169). A record a copy
+  // pending this frame also writes (another swap's, or the block a tile's mesh admitted between
+  // frames copies) is written into that copy's staged bytes, because a second copy into the same
+  // bytes in one pass is not ordered against the first. The record says where they are
+  // (`MaterialCopy::staged`); should a block's not have been found, the swap waits for the next
+  // frame, when the block has been copied, rather than add the unordered copy.
+  // **And a swap allocates nothing** (W169): where the lists it pushes to are at their reserves, or
+  // the staging ring still holds what the frames in flight read, it waits a frame before anything
+  // is made for it, and so do the frame's later ones, so that a large one is not passed by small
+  // ones for ever. The ring is twice the largest swap, so one always fits once it has emptied. A
+  // settle does not wait: it is a cut, and a load's cost.
+  bool waiting = false;
+  const auto admit = [&](u32 t, texture::TextureData& tail, u32 first, bool move, bool settling) {
     TextureBoundState::Texture& tex = s.textures[t];
     if (s.free_pairs.empty()) return false;
-    if (!blocks_patchable) {
+    const u32 levels = tail.levels.size();
+    const bool with_variance = tex.variance && !tail.normal_variance.empty();
+    u64 staged = 0;
+    for (u32 l = 0; l < levels; ++l) {
+      staged += aligned16(tail.level_bytes(l).size());
+      if (with_variance) staged += aligned16(tail.normal_variance_level_bytes(l).size());
+    }
+    const u64 records_at = staged;
+    u32 fresh = 0;  // the records no copy pending this frame writes
+    bool found = true;
+    for (const u32 c : tex.materials) {
+      const TextureBoundState::MaterialCopy& named = s.materials[c];
+      if (named.staged_frame != s.frames) ++fresh;
+      found = found && (named.staged_frame != s.frames || named.staged != nullptr);
+    }
+    staged += u64{fresh} * sizeof(gfx::ResolveMaterial);
+    const auto fits = [&] {
+      const u32 uploads = with_variance ? 2u : 1u;
+      if (pending_geometry_.size() + fresh > pending_geometry_.capacity()) return false;
+      if (pending_images_.size() + uploads > pending_images_.capacity()) return false;
+      // One of more than half the ring might wait for ever: a buffer of its own, as before the
+      // ring was sized for the largest.
+      return staged > staging_ring_.size / 2 || ring_fits(staged);
+    };
+    waiting = waiting || !found || (!settling && !fits());
+    if (waiting) {
       ++s.use.deferred_swaps;
       return false;
     }
-    const u32 levels = tail.levels.size();
     gfx::ImageResource image;
     gfx::ImageViewHandle view_handle;
     gfx::ImageResource variance;
     gfx::ImageViewHandle variance_view;
+    // The reason is made for the one line that says it: a full device fails here every frame.
     std::string error;
+    std::string* const why = s.use.failed_admits == 0 ? &error : nullptr;
     const auto undo = [&] {
       if (view_handle.valid()) gfx::destroy_image_view(*device_, view_handle);
       if (image.image.valid()) s.chunks.destroy_image(image);
       if (variance_view.valid()) gfx::destroy_image_view(*device_, variance_view);
       if (variance.image.valid()) s.chunks.destroy_image(variance);
     };
-    const bool with_variance = tex.variance && !tail.normal_variance.empty();
     if (levels == 0 || levels > gfx::k_max_image_levels ||
         !s.chunks.create_sampled_image_levels(tail.width, tail.height, tex.format, levels, image,
-                                              &error) ||
-        !gfx::create_image_view(*device_, image, view_handle, &error) ||
+                                              why) ||
+        !gfx::create_image_view(*device_, image, view_handle, why) ||
         (with_variance &&
          (!s.chunks.create_sampled_image_levels(tail.width, tail.height, gfx::Format::Bc4Unorm,
-                                                levels, variance, &error) ||
-          !gfx::create_image_view(*device_, variance, variance_view, &error)))) {
+                                                levels, variance, why) ||
+          !gfx::create_image_view(*device_, variance, variance_view, why)))) {
       undo();
       // Kept and tried again the next frame (W167 mend, L13): said once, counted always.
       if (s.use.failed_admits++ == 0) {
@@ -886,16 +962,9 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       }
       return false;
     }
-    u64 staged = 0;
-    for (u32 l = 0; l < levels; ++l) {
-      staged += aligned16(tail.level_bytes(l).size());
-      if (with_variance) staged += aligned16(tail.normal_variance_level_bytes(l).size());
-    }
-    const u64 records_at = staged;
-    staged += u64{tex.materials.size()} * sizeof(gfx::ResolveMaterial);
     gfx::BufferResource staging;
     u64 at = 0;
-    if (!stage_bytes(staged, staging, at, &error)) {
+    if (!stage_bytes(staged, staging, at, nullptr)) {
       undo();
       return false;
     }
@@ -935,47 +1004,27 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       bindless_.update_sampled_image(slot + 1, variance_view, gfx::ImageLayout::ShaderReadOnly);
     u64 record_at = at + records_at;
     for (const u32 c : tex.materials) {
-      gfx::ResolveMaterial& record = s.materials[c].record;
+      TextureBoundState::MaterialCopy& named = s.materials[c];
+      gfx::ResolveMaterial& record = named.record;
       for (u32* field :
            {&record.albedo_texture, &record.metallic_roughness_texture, &record.normal_texture,
             &record.occlusion_texture, &record.emissive_texture}) {
         if (*field == old_slot) *field = slot;
       }
-      std::memcpy(base + record_at, &record, sizeof(record));
-      // **One copy a record** (R186 P2): a material with two textures promoted in one frame was
-      // copied twice, each copy carrying the earlier change, and the copies of one pass are not
-      // ordered against each other, so the last was not sure to win. The later bytes take the
-      // earlier copy's place instead.
-      const TerrainUpdate::GeometryCopy copy{
-          staging.buffer, materials.buffer,
-          gfx::BufferCopy{record_at, u64{s.materials[c].index} * sizeof(gfx::ResolveMaterial),
-                          sizeof(gfx::ResolveMaterial)}};
-      bool joined = false;
-      for (TerrainUpdate::GeometryCopy& earlier : pending_geometry_) {
-        if (earlier.dst != copy.dst) continue;
-        if (earlier.region.dst_offset == copy.region.dst_offset &&
-            earlier.region.size == copy.region.size) {
-          earlier = copy;
-          joined = true;
-        } else if (earlier.region.dst_offset <= copy.region.dst_offset &&
-                   copy.region.dst_offset + copy.region.size <=
-                       earlier.region.dst_offset + earlier.region.size) {
-          // W167: a tile's mesh admitted this frame copies its whole block of records, which
-          // covers this one; its staged bytes take the record instead, since a second copy into the
-          // same bytes in one pass is not ordered against the first. Its bytes are found: the
-          // frame made no swap otherwise (`blocks_patchable`, above).
-          u8* bytes = staged_bytes_of(earlier.src);
-          ENGINE_ASSERT(bytes != nullptr, "a block of records' staged bytes, checked this frame");
-          if (bytes != nullptr) {
-            std::memcpy(bytes + earlier.region.src_offset +
-                            (copy.region.dst_offset - earlier.region.dst_offset),
-                        &record, sizeof(record));
-          }
-          joined = true;
-        }
+      // **One copy a record** (R186 P2, W167): one a copy pending this frame writes already, for a
+      // material with two textures swapped in one frame or a tile's mesh admitted before it, goes
+      // into that copy's staged bytes; any other is staged here and is where the next swap of the
+      // frame finds it.
+      if (named.staged_frame != s.frames) {
+        named.staged = base + record_at;
+        named.staged_frame = s.frames;
+        pending_geometry_.push_back(TerrainUpdate::GeometryCopy{
+            staging.buffer, materials.buffer,
+            gfx::BufferCopy{record_at, u64{named.index} * sizeof(gfx::ResolveMaterial),
+                            sizeof(gfx::ResolveMaterial)}});
+        record_at += sizeof(gfx::ResolveMaterial);
       }
-      if (!joined) pending_geometry_.push_back(copy);
-      record_at += sizeof(gfx::ResolveMaterial);
+      std::memcpy(named.staged, &record, sizeof(record));
     }
     pending_geometry_bytes_ += staged;
     const u64 old_bytes = tex.image.bytes + tex.variance_image.bytes;
@@ -1029,11 +1078,14 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       std::string error;
       if (!texture::read_texture_file_levels(tex.path, want, tail, &error) ||
           tail.levels.size() != tex.levels - want) {
-        ENGINE_LOG_WARN(log_renderer, "texture bound: a promotion's levels did not read",
-                        log::field("path", tex.path), log::field("error", error));
+        if (!tex.unread) {
+          ENGINE_LOG_WARN(log_renderer, "texture bound: a promotion's levels did not read",
+                          log::field("path", tex.path), log::field("error", error));
+        }
+        tex.unread = true;
         continue;
       }
-      admit(t, tail, want, false);
+      admit(t, tail, want, false, true);
     }
     s.settled = true;
     if (settle) ++s.use.settles;
@@ -1044,7 +1096,8 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
   // and admit what it brought within the frame's allowance, finest need first. Without a ceiling
   // what a texture wants is the bound's; under one (stage 2) it is what the feedback asked —
   // a level ahead where its asks are getting finer, the bound's lead where the pool has room for
-  // it, never finer than the bound.
+  // it, never finer than the bound. No read is asked past what the reader's lists hold (W169): the
+  // texture is asked again the next frame, which the feedback or the bound does by itself.
   bool asked = false;
   for (u32 t = 0; t < s.textures.size(); ++t) {
     TextureBoundState::Texture& tex = s.textures[t];
@@ -1069,6 +1122,11 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
     }
     if (target >= tex.resident_top || tex.demote_top != ~0u) continue;
     if (tex.asked_top != ~0u && tex.asked_top <= target) continue;
+    if (s.reads.full()) {
+      ++s.use.deferred_reads;
+      continue;
+    }
+    s.reads.ask();
     tex.asked_top = target;
     std::lock_guard<std::mutex> lock(s.mutex);
     s.queue.push_back(TextureBoundState::Read{t, target, &tex.path, {}, false, false, 0, false});
@@ -1110,6 +1168,11 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       for (u32 t = 0; t < s.textures.size(); ++t) {
         TextureBoundState::Texture& tex = s.textures[t];
         if (s.plan_top[t] <= tex.resident_top) continue;
+        if (s.reads.full()) {
+          ++s.use.deferred_reads;
+          break;
+        }
+        s.reads.ask();
         const u64 frees =
             chain_bytes_from(tex, tex.resident_top) - chain_bytes_from(tex, s.plan_top[t]);
         tex.demote_top = s.plan_top[t];
@@ -1152,6 +1215,11 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
         if (s.chunks.chunk_of(tex.image) != s.draining &&
             s.chunks.chunk_of(tex.variance_image) != s.draining)
           continue;
+        if (s.reads.full()) {
+          ++s.use.deferred_reads;
+          break;
+        }
+        s.reads.ask();
         tex.moving = true;
         std::lock_guard<std::mutex> lock(s.mutex);
         s.queue.push_back(
@@ -1160,10 +1228,7 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       }
     }
   }
-  if (asked) {
-    if (!s.worker.joinable()) s.worker = std::thread(reader, &s);
-    s.wake.notify_one();
-  }
+  if (asked) s.wake.notify_one();
   if (!s.taken.empty()) {
     u64 consumed = 0;  // the bytes of reads admitted or dropped this frame, out of the hand
     const i64 started = time::monotonic_ns();
@@ -1199,9 +1264,10 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
         }
       };
       if (stale) {
-        if (!read.ok) {
+        if (!read.ok && !tex.unread) {  // asked again while it is wanted, and said once
           ENGINE_LOG_WARN(log_renderer, "texture bound: a promotion's levels did not read",
                           log::field("path", *read.path));
+          tex.unread = true;
         }
         if (in_hold) ++s.use.refused_in_hold;
         settle_read();
@@ -1210,7 +1276,7 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       }
       const u64 bytes = read.data.data.size() + read.data.normal_variance.size();
       if ((allowance != 0 && spent != 0 && spent + bytes > allowance) ||
-          !admit(read.texture, read.data, read.first, read.move)) {
+          !admit(read.texture, read.data, read.first, read.move, false)) {
         if (kept != r) s.taken[kept] = std::move(read);
         ++kept;
         continue;
@@ -1233,6 +1299,7 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       s.use.worst_demote_ms =
           std::max(s.use.worst_demote_ms, static_cast<f64>(time::monotonic_ns() - started) / 1.0e6);
     }
+    s.reads.settle(s.taken.size() - kept);  // admitted or dropped
     s.taken.resize(kept);
     if (spent != 0) {
       s.use.worst_admit_ms =
