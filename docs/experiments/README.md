@@ -8,6 +8,7 @@ A write-up is not a benchmark log. It is the page a future contributor reads ins
 
 | Experiment | Page | Settles |
 |---|---|---|
+| R466 | [fog-grounding.md](fog-grounding.md) | What mist and fog are made of: water, droplets, visibility and depth by kind, held to a fit of observations within 15%; nothing measured here (2026-12-23) |
 | R237 | [exact-arithmetic-in-shaders.md](exact-arithmetic-in-shaders.md) | What `NoContraction` promises and leaves open, why Slang's `precise` marks nothing, and which shader computations claim to be exact; the modules read, the keep key's case green on a card (2026-12-23) |
 | T377 | [link-refusals.md](link-refusals.md) | What MSVC's linker refused with LNK1236 (2026-12-22, read from kept files, nothing reproduced): forty objects of thirty-nine repairs in nine of the ten trees read, every one whole and its library's member the same bytes, thirty-two compiled on the spot, one source refused in several trees on one night; the likely cause is the incremental link's own state, and what would prove it |
 | R261 | [instance-tint-placement.md](instance-tint-placement.md) | Where an instance's colour lives (2026-12-22, green on a card 2026-12-23): the spare bits of the record's hand-off word against a table and a material row a colour, by bytes and dependent reads; the complement of a square root as the code; a sorted list beside the instances in the host's memory, keyed by the place in the whole read, so an instance with none costs nothing |
