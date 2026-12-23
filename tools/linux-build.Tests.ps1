@@ -779,6 +779,188 @@ Test-That 'tools/dev.ps1 build retries once, with CCACHE_RECACHE=1 for the rebui
     ([regex]::Matches($dev, 'throw "build failed')).Count -ge 4
 }
 
+# What a repair found, and a second refusal (T377). The lines are the build's of 2026-12-21, shortened:
+# two links refused and others of the same library finishing beside them; then, the object compiled
+# again, a third link refused while a fourth took the same library.
+$nightLog = @(
+  '[761/832] Linking CXX executable domain\protocol\engine_protocol_tests.exe',
+  '[762/832] Linking CXX executable domain\audio\engine_audio_tests.exe',
+  'FAILED: [code=4294967295] domain/audio/engine_audio_tests.exe ',
+  'LINK Pass 1: command "link.exe /nologo /out:domain\audio\engine_audio_tests.exe /WHOLEARCHIVE:schemas\engine_schemas_impl.lib" failed (exit code 1236) with the following output:',
+  'engine_schemas_impl.lib(heightfield.cpp.obj) : fatal error LNK1236: corrupt or invalid COFF sections',
+  '',
+  '[763/832] Linking CXX executable domain\scene_gen\engine_scene_gen_bench.exe',
+  '[764/832] Linking CXX executable domain\audio\engine_audio_bench.exe',
+  'FAILED: [code=4294967295] domain/audio/engine_audio_bench.exe ',
+  'engine_schemas_impl.lib(heightfield.cpp.obj) : fatal error LNK1236: corrupt or invalid COFF sections',
+  '[766/832] Linking CXX executable domain\gfx\engine_gfx_tests.exe',
+  'ninja: build stopped: subcommand failed.')
+$againRefused = @(
+  '[64/90] Linking CXX executable systems\audio_system\engine_audio_system_tests.exe',
+  'FAILED: [code=4294967295] systems/audio_system/engine_audio_system_tests.exe ',
+  'LINK Pass 1: command "link.exe /nologo /WHOLEARCHIVE:schemas\engine_schemas_impl.lib" failed (exit code 1236) with the following output:',
+  'engine_schemas_impl.lib(heightfield.cpp.obj) : fatal error LNK1236: corrupt or invalid COFF sections')
+$againLog = $againRefused + @('[65/90] Linking CXX executable systems\audio_system\engine_audio_system_bench.exe', 'ninja: build stopped: subcommand failed.')
+$usersQuery = @(
+  'schemas/engine_schemas_impl.lib:',
+  '  input: CXX_STATIC_LIBRARY_LINKER__engine_schemas_impl_Debug',
+  '    schemas/CMakeFiles/engine_schemas_impl.dir/generated/schemas/src/heightfield.cpp.obj',
+  '  outputs:',
+  '    domain/protocol/engine_protocol_tests.exe',
+  '    domain/audio/engine_audio_tests.exe',
+  '    systems/audio_system/engine_audio_system_tests.exe',
+  '    systems/audio_system/engine_audio_system_bench.exe')
+$askUsers = { param($t) $usersQuery }
+$schemasLib = 'schemas\engine_schemas_impl.lib'
+
+Test-That 'ninja''s query gives what uses a target, without its inputs' {
+  $u = @(ConvertFrom-NinjaQueryOutput $usersQuery)
+  $u.Count -eq 4 -and $u[0] -eq 'domain/protocol/engine_protocol_tests.exe' -and @(ConvertFrom-NinjaQueryOutput @('x:', '  input: phony', '    y')).Count -eq 0
+}
+Test-That 'a build''s links: which were refused, which went through, and which were running at the first refusal' {
+  $l = Get-LinkResult $nightLog
+  ($l.Linked -join '|') -eq 'domain/protocol/engine_protocol_tests.exe|domain/scene_gen/engine_scene_gen_bench.exe|domain/gfx/engine_gfx_tests.exe' -and
+    (@($l.Refused | ForEach-Object { $_.Output }) -join '|') -eq 'domain/audio/engine_audio_tests.exe|domain/audio/engine_audio_bench.exe' -and
+    $l.Refused[1].Named -eq 'engine_schemas_impl.lib(heightfield.cpp.obj)' -and
+    ($l.Beside -join '|') -eq 'domain/scene_gen/engine_scene_gen_bench.exe|domain/audio/engine_audio_bench.exe|domain/gfx/engine_gfx_tests.exe'
+}
+Test-That 'a second refusal of an object another link has just taken is linked once more alone' {
+  $r = Get-LoneLinkRetry -Lines $againLog -Earlier $nightLog -Rebuilt @($schemasLib) -Query $askUsers
+  ($r.Targets -join '|') -eq 'systems/audio_system/engine_audio_system_tests.exe' -and
+    ($r.Elsewhere -join '|') -eq 'systems/audio_system/engine_audio_system_bench.exe'
+}
+Test-That 'not when nothing has linked it since the repair built it: a link before the repair took other bytes' {
+  $r = Get-LoneLinkRetry -Lines $againRefused -Earlier $nightLog -Rebuilt @($schemasLib) -Query $askUsers
+  $r.Targets.Count -eq 0 -and $r.Reason -match 'no other link has taken engine_schemas_impl\.lib\(heightfield\.cpp\.obj\)'
+}
+Test-That 'a link before the repair counts for a library the repair did not touch, and only one that uses it' {
+  $r = Get-LoneLinkRetry -Lines $againRefused -Earlier $nightLog -Rebuilt @('systems\scene_collision\engine_scene_collision_impl.lib') -Query $askUsers
+  $r.Targets.Count -eq 1 -and ($r.Elsewhere -join '|') -eq 'domain/protocol/engine_protocol_tests.exe'
+}
+Test-That 'and not when anything else failed, or nothing was refused' {
+  $mixed = Get-LoneLinkRetry -Lines ($againLog + @('FAILED: [code=2] core/x/CMakeFiles/x.dir/a.cpp.obj ')) -Earlier @() -Rebuilt @($schemasLib) -Query $askUsers
+  $plain = Get-LoneLinkRetry -Lines @('FAILED: [code=2] core/x/CMakeFiles/x.dir/a.cpp.obj ', 'a.cpp(3): error C2065: x') -Earlier @() -Rebuilt @() -Query $askUsers
+  $mixed.Targets.Count -eq 0 -and $mixed.Reason -match 'a\.cpp\.obj failed for another reason' -and
+    $plain.Targets.Count -eq 0 -and $plain.Reason -match 'no link was refused'
+}
+
+# Objects and an archive made byte by byte: a 20-byte header, a 40-byte row and four bytes of data a
+# section, one symbol and an empty string table. Two sections are 130 bytes: the data at 100, the
+# symbol at 108, the strings at 126.
+function New-ObjectBytes([int]$Count, [uint32]$Stamp = 0x6b29dc25, [byte]$Fill = 1) {
+  $buffer = [System.IO.MemoryStream]::new()
+  $writer = [System.IO.BinaryWriter]::new($buffer)
+  $data = 20 + 40 * $Count
+  $writer.Write([uint16]0x8664); $writer.Write([uint16]$Count); $writer.Write([uint32]$Stamp)
+  $writer.Write([uint32]($data + 4 * $Count)); $writer.Write([uint32]1); $writer.Write([uint32]0)
+  for ($i = 0; $i -lt $Count; $i++) {
+    $writer.Write([System.Text.Encoding]::ASCII.GetBytes('.text$mn'))
+    foreach ($word in @(0, 0, 4, ($data + 4 * $i), 0, 0, 0, 0x60000020)) { $writer.Write([uint32]$word) }
+  }
+  for ($i = 0; $i -lt 4 * $Count; $i++) { $writer.Write([byte]$Fill) }
+  $writer.Write([byte[]]::new(18)); $writer.Write([uint32]4)
+  $writer.Flush()
+  return , $buffer.ToArray()
+}
+function New-ArchiveBytes([object[]]$Members) {
+  $buffer = [System.IO.MemoryStream]::new()
+  $ascii = [System.Text.Encoding]::ASCII
+  $buffer.Write($ascii.GetBytes("!<arch>`n"), 0, 8)
+  foreach ($member in $Members) {
+    [byte[]]$body = $member.Bytes
+    $header = $member.Name.PadRight(16) + '0'.PadRight(12) + ''.PadRight(12) + '100644'.PadRight(8) + "$($body.Length)".PadRight(10) + [char]0x60 + "`n"
+    $buffer.Write($ascii.GetBytes($header), 0, 60)
+    $buffer.Write($body, 0, $body.Length)
+    if ($body.Length % 2) { $buffer.WriteByte(0x0a) }
+  }
+  return , $buffer.ToArray()
+}
+function New-ByteStream([byte[]]$Bytes) { return [System.IO.MemoryStream]::new($Bytes) }
+
+$whole = New-ObjectBytes 2
+Test-That 'a whole object is well formed, and its header says its sections and its time' {
+  $f = Read-CoffFacts (New-ByteStream $whole)
+  $whole.Length -eq 130 -and $f.Size -eq 130 -and $f.Sections -eq 2 -and $f.Stamp -eq 0x6b29dc25 -and -not $f.BigObject -and $f.Problem -eq ''
+}
+Test-That 'one cut short says which table or section runs past its end, wherever the cut falls' {
+  $cut = { param($n) (Read-CoffFacts (New-ByteStream ([byte[]]$whole[0..($n - 1)]))).Problem }
+  $long = [byte[]]$whole.Clone()
+  $long[126] = 200
+  (& $cut 129) -eq 'its symbol table ends past the file' -and (& $cut 102) -eq 'section 1''s data ends past the file' -and
+    (& $cut 30) -eq 'its section table ends past the file' -and (& $cut 10) -eq 'shorter than a COFF header' -and
+    (Read-CoffFacts (New-ByteStream $long)).Problem -eq 'its string table ends past the file' -and
+    (Read-CoffFacts (New-ByteStream ([byte[]]::new(130)))).Problem -eq 'its header names no section'
+}
+Test-That 'a /bigobj header is read by its own layout' {
+  $big = [byte[]]::new(96)   # the 56-byte header and one empty section's row
+  $big[2] = 0xff; $big[3] = 0xff; $big[4] = 2; $big[6] = 0x64; $big[7] = 0x86; $big[8] = 7; $big[44] = 1
+  $f = Read-CoffFacts (New-ByteStream $big)
+  $f.BigObject -and $f.Sections -eq 1 -and $f.Stamp -eq 7 -and $f.StampAt -eq 8 -and $f.Problem -eq ''
+}
+$longNames = [System.Text.Encoding]::ASCII.GetBytes("a\x.dir\one.cpp.obj`0a\x.dir\two.cpp.obj`0")   # the second at 20
+$library = New-ArchiveBytes @(
+  @{ Name = '/'; Bytes = [byte[]](0, 0, 0) }, @{ Name = '//'; Bytes = $longNames },
+  @{ Name = '/0'; Bytes = (New-ObjectBytes 1) }, @{ Name = '/20'; Bytes = $whole }, @{ Name = 'three.obj/'; Bytes = $whole })
+Test-That 'a library''s member is found by its file name, long or short, past an odd member''s padding' {
+  $two = @(Find-LibraryMember (New-ByteStream $library) 'two.cpp.obj')
+  $f = Read-CoffFacts (New-ByteStream $library) $two[0].Offset $two[0].Size
+  $two.Count -eq 1 -and $two[0].Size -eq 130 -and $f.Sections -eq 2 -and $f.Problem -eq '' -and
+    @(Find-LibraryMember (New-ByteStream $library) 'three.obj').Count -eq 1 -and @(Find-LibraryMember (New-ByteStream $library) 'four.obj').Count -eq 0 -and
+    @(Find-LibraryMember (New-ByteStream $whole) 'two.cpp.obj').Count -eq 0
+}
+Test-That 'the finding of 2026-12-21: whole, the library''s own bytes, and compiled again the same but for its time stamp' {
+  $f = Compare-KeptObject (New-ByteStream $whole) (New-ByteStream $library) 'two.cpp.obj' (New-ByteStream (New-ObjectBytes 2 0x6b29df24))
+  $f.member.same_as_object -and $f.only_time_stamp -and $f.first_difference -eq 4 -and $f.bytes_different -eq 2 -and
+    $f.object.compiled -eq '2026-12-22T02:10:45Z' -and
+    (Format-KeptObject 'two.cpp.obj' $f) -eq 'build: two.cpp.obj as refused: 130 B, 2 sections, well formed; its library held the same bytes; compiled again: 130 B, 2 sections, well formed, the same but for its time stamp'
+}
+Test-That 'and one that did differ says where, and that its library held a short member' {
+  $short = New-ArchiveBytes @(, @{ Name = 'two.cpp.obj/'; Bytes = [byte[]]$whole[0..101] })
+  $f = Compare-KeptObject (New-ByteStream $whole) (New-ByteStream $short) 'two.cpp.obj' (New-ByteStream (New-ObjectBytes 2 0x6b29dc25 2))
+  -not $f.member.same_as_object -and -not $f.only_time_stamp -and $f.first_difference -eq 100 -and $f.bytes_different -eq 8 -and
+    (Format-KeptObject 'two.cpp.obj' $f) -match 'its library held others: 102 B, 2 sections, section 1''s data ends past the file; .*8 bytes different, the first at 100$'
+}
+Test-That 'a library cut short inside the refused member is not the same bytes, and says that it was cut' {
+  $cutLibrary = [byte[]]$library[0..477]   # the member's 130 bytes begin at 378, so 100 of them are left
+  $f = Compare-KeptObject (New-ByteStream $whole) (New-ByteStream $cutLibrary) 'two.cpp.obj' $null
+  $d = Compare-StreamBytes (New-ByteStream $whole) 0 (New-ByteStream $cutLibrary) 378 130 4
+  -not $f.member.same_as_object -and $f.member.bytes -eq 130 -and $f.member.problem -eq 'its member runs past the library''s end' -and
+    $null -eq $f.member.compiled -and $f.object.problem -eq '' -and $d.First -eq 100 -and $d.FirstPastStamp -eq 100 -and $d.Different -eq 1 -and
+    (Format-KeptObject 'two.cpp.obj' $f) -match 'its library held others: 130 B, 0 sections, its member runs past the library''s end; not compiled again$'
+}
+Test-That 'a link command is whole when its last incremental switch says so, and unknown when it has none' {
+  $line = 'cmd.exe /C "cd . && cmake.exe -E vs_link_exe -- link.exe /nologo a.obj /out:a.exe /debug /INCREMENTAL /subsystem:console'
+  (Test-WholeLink @($line)) -eq $false -and (Test-WholeLink @('cl.exe /c a.cpp', "$line /INCREMENTAL:NO a.lib""", '')) -eq $true -and
+    (Test-WholeLink @("$line /INCREMENTAL:NO /INCREMENTAL")) -eq $false -and
+    $null -eq (Test-WholeLink @('link.exe /nologo /out:x\INCREMENTAL.exe')) -and $null -eq (Test-WholeLink @())
+}
+Test-That 'an image had linked before when its PDB or its .ilk is older than the build, not when its PDB is newer, and otherwise nobody knows' {
+  $began = [DateTime]::new(2026, 12, 21, 21, 8, 36, [DateTimeKind]::Utc)
+  $older = $began.AddDays(-1)
+  $newer = $began.AddMinutes(1)
+  $told = @((Test-LinkedBefore $older $null $began), (Test-LinkedBefore $null $older $began), (Test-LinkedBefore $newer $older $began),
+            (Test-LinkedBefore $newer $null $began), (Test-LinkedBefore $newer $newer $began),
+            (Test-LinkedBefore $null $newer $began), (Test-LinkedBefore $null $null $began))
+  (@($told | ForEach-Object { if ($null -eq $_) { 'unknown' } elseif ($_) { 'yes' } else { 'no' } }) -join ' ') -eq 'yes yes yes no no unknown unknown'
+}
+Test-That 'an object linked directly and not compiled again says only what it is' {
+  $f = Compare-KeptObject (New-ByteStream $whole) $null 'two.cpp.obj' $null
+  $null -eq $f.member -and $null -eq $f.again -and
+    (Format-KeptObject 'two.cpp.obj' $f) -eq 'build: two.cpp.obj as refused: 130 B, 2 sections, well formed; not compiled again'
+}
+Test-That 'tools/dev.ps1 build reads the refused images before it moves anything, writes found.json, and links alone at one job' {
+  $dev = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'dev.ps1')
+  $dev.IndexOf('Get-RefusedImage $links') -gt 0 -and $dev.IndexOf('Get-RefusedImage $links') -lt $dev.IndexOf('Move-Item -LiteralPath $from') -and
+    $dev -match "'--parallel', '1', '--target'\) \+ \`$lone\.Targets" -and $dev -match "'found\.json'" -and
+    $dev -match 'Get-LoneLinkRetry -Lines \$again\.Lines -Earlier \$built\.Lines'
+}
+Test-That 'and no reading of a refusal can stop the repair or the lone link, or keep a file from the linker' {
+  $dev = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'dev.ps1')
+  $dev -match 'try \{\s+\$links = Get-LinkResult \$built\.Lines' -and $dev -match 'try \{\s+\$lone = Get-LoneLinkRetry [^\r\n]+\s+\}\s+catch' -and
+    $dev -match 'try \{\s+\$secondLinks = Get-LinkResult \$again\.Lines' -and
+    $dev -match '\[System\.IO\.FileShare\]''ReadWrite, Delete''' -and $dev -notmatch 'File\]::OpenRead'
+}
+
 # --- the GPU server's trees: remote-build.ps1 -Prune -Stale (tools/lib/RemoteTrees.psm1) ---------------
 #
 # Here for the reason the Windows compiler cache is: tools.linux_build is the CTest test these
