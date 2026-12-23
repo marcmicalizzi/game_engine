@@ -427,6 +427,7 @@ TEST_CASE("white balance: the run's white wins over the scene's, and the scene's
     CHECK(r.white_degree == 0.25f);  // the run's, with the run's white
     CHECK_FALSE(r.white_by_scene);
   }
+  features.mesh_shader = true;  // without it a direct run falls to the vertex tier, which balances
   settings.raster = RasterMode::Direct;
   CHECK(resolve(&named).white == gfx::DisplayWhite::Off);
   CHECK_FALSE(resolve(&named).white_by_scene);
