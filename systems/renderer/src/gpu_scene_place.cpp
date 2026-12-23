@@ -100,11 +100,10 @@ void GpuScene::measure_flora_padding() {
 // last mesh that has them, since a vertex past it reads as neutral. Not `create_flora`'s: a mesh
 // that does not sway carries its shade too.
 //
-// **A scene streamed in pages draws none** (the row's second stage): the streamer rewrites every
-// resident cluster's `vertex_offset` to its page's slot (`GeometryStreamer::patch_clusters`), so
-// the vertices the resolve names there are the pool's and this stream's records would be some
-// other vertex's. The address stays 0, which the resolve reads as neutral, and the picture is the
-// one with the switch off.
+// **Not a scene's streamed in pages** (G313): the streamer rewrites every resident cluster's
+// `vertex_offset` to its page's slot (`GeometryStreamer::patch_clusters`), so the vertices the
+// resolve names there are the pool's and this stream's records would be some other vertex's. Its
+// records arrive with their pages, laid out by pool vertex (page_sward.h).
 bool GpuScene::create_sward_shade(std::string* error) {
   if (streamed_) return true;
   u32 end = 0;

@@ -197,8 +197,8 @@ f32 sward_canopy_lai() noexcept;
 bool sward_transmission_tunable() noexcept;
 // `renderer.sward.vertex_shade` (G245; docs/experiments/grass-kinds.md, "The vertex's own shade"),
 // **off by default**: on, the load keeps a container's section 41 (`SourceMesh::sward_vertices`),
-// the scene uploads it (`GpuScene::sward_shade`; a streamed scene, nothing) and the resolve reads
-// it. The load and the upload are the card law's below as well, whichever of the two is on.
+// the scene uploads it (`GpuScene::sward_shade`; a streamed scene page by page) and the resolve
+// reads it. The load and the upload are the card law's below as well, whichever of the two is on.
 bool sward_vertex_shade_tunable() noexcept;
 // Sets `gfx::k_spec_sward_shade` on a resolve pipeline's `spec` where the switch is on; off, `spec`
 // is untouched and the pipeline is the one without it. The value is where the occlusion's fade ends
@@ -210,8 +210,7 @@ bool sward_vertex_shade_tunable() noexcept;
 void sward_shade_specialize(gfx::Specialization& spec) noexcept;
 // `renderer.sward.card_law` (G305; docs/experiments/grass-sward.md, "The card's law (G305)"),
 // **off by default**: on, a sward's card is shaded as the blades it stands for. The load keeps
-// section 41 for it as for the switch above, since a card is told by its records; a streamed scene
-// uploads none and draws its cards as it did.
+// section 41 for it as for the switch above, since a card is told by its records.
 bool sward_card_law_tunable() noexcept;
 // Sets `gfx::k_spec_sward_card_law` on a resolve pipeline's `spec` where the switch is on; off,
 // `spec` is untouched. By the switch and not by the scene, as `sward_shade_specialize`.

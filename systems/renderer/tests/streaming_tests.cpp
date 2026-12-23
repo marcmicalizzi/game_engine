@@ -272,18 +272,31 @@ struct Harness {
   }
 };
 
+// A sward vertex's record by its number, no two of the first 65,536 the same word: half dead or
+// more, so that the shade moves its colour, and its neighbours' ages others, so that a neighbour's
+// record is another colour.
+geometry::ClusterFileSwardVertex shade_of(u32 vertex) {
+  geometry::ClusterFileSwardVertex record;
+  record.ao = static_cast<u8>(40u + ((vertex >> 8) & 127u));
+  record.thickness = static_cast<u8>(vertex & 255u);
+  record.hue = static_cast<u8>(96u + ((vertex * 11u) & 63u) + ((vertex >> 9) & 64u));
+  record.age = static_cast<u8>(128u + ((vertex * 37u) & 127u));
+  return record;
+}
+
 // The heightfield, laid out in pages and written to a `.clusters` container, so that a scene with
 // a **file** behind it can be built without importing anything: the procedural scene has no
-// container of its own, which is exactly why it keeps the in-memory source. `shade` non-null gives
-// every vertex that record in the container's section 41 (G245).
+// container of its own, which is exactly why it keeps the in-memory source. With `shade` every
+// vertex has `shade_of` its number in the container's section 41 (G245).
 bool write_heightfield_container(const std::string& path, u32 page_bytes, std::string& error,
-                                 const geometry::ClusterFileSwardVertex* shade = nullptr) {
+                                 bool shade = false) {
   SceneData data;
   if (!load_scene(heightfield_desc(true, page_bytes), data, error)) return false;
   geometry::ClusterFileData file;
   file.mesh = std::move(data.lod);
   file.pages = std::move(data.pages);
-  if (shade != nullptr) file.sward_vertices.resize(file.mesh.mesh.vertices.size(), *shade);
+  for (u32 v = 0; shade && v < file.mesh.mesh.vertices.size(); ++v)
+    file.sward_vertices.push_back(shade_of(v));
   return geometry::write_cluster_file(path, file, &error);
 }
 
@@ -584,19 +597,18 @@ TEST_CASE("streaming: residency stays ancestor-closed and never drops a pinned p
   CHECK(stats.evictions > 0);
 }
 
-TEST_CASE("streaming: a scene streamed in pages draws no sward vertex's shade") {
-  // G245 (docs/experiments/grass-kinds.md, "The vertex's own shade"): a resident cluster's vertices
-  // are its page slot's, so a record laid out by scene-wide vertex would be some other vertex's. A
-  // streamed scene uploads none, and the switch moves no byte of its picture. The same container
-  // unstreamed is the witness: there the records are read, and the picture moves.
+TEST_CASE("streaming: a scene streamed in pages draws its sward vertices' shade") {
+  // G313 (docs/subsystems/renderer.md, "A page carries its vertices' shade"): a resident cluster's
+  // vertices are its page slot's, so a streamed scene's records arrive with their pages, laid out
+  // by pool vertex. The same container unstreamed is the measure: no two neighbouring vertices have
+  // the same record, so a record read at any other vertex is another colour, and the two pictures
+  // are the same bytes only where every pixel read its own.
   const test::TempDir tmp("engine_renderer_pageshade");
   const std::string container = tmp.file("terrain.clusters");
   std::string error;
-  geometry::ClusterFileSwardVertex record;
-  record.ao = 40;
-  record.age = 200;
-  REQUIRE_MESSAGE(write_heightfield_container(container, 16 * 1024, error, &record), error);
+  REQUIRE_MESSAGE(write_heightfield_container(container, 16 * 1024, error, true), error);
 
+  CapturedFrame pictures[2][3];
   for (const bool stream : {true, false}) {
     CAPTURE(stream);
     SceneDesc desc = container_desc(container);
@@ -604,7 +616,7 @@ TEST_CASE("streaming: a scene streamed in pages draws no sward vertex's shade") 
     RenderSettings settings = streamed_settings(0, 0);
     settings.stream = stream;
     // Neither switch; the card law's alone (G305), which has the load keep the same records; both.
-    CapturedFrame shots[3];
+    CapturedFrame(&shots)[3] = pictures[stream ? 1 : 0];
     for (u32 look = 0; look < 3; ++look) {
       CAPTURE(look);
       std::optional<ScopedVertexShade> scope;
@@ -615,11 +627,22 @@ TEST_CASE("streaming: a scene streamed in pages draws no sward vertex's shade") 
         return;
       }
       REQUIRE(h.scene.streamed() == stream);
-      // The load keeps the records by either switch; the scene decides what it uploads.
+      // The load keeps the records by either switch, and the scene uploads what it kept: one a
+      // vertex of the scene, or one a vertex of the page pool; with neither, not a byte.
       const bool kept = !h.data.sources[0].sward_vertices.empty();
       CHECK(kept == (look != 0));
       const bool uploaded = h.scene.sward_shade() != 0;
-      CHECK(uploaded == (look != 0 && !stream));
+      CHECK(uploaded == (look != 0));
+      const u64 pool = u64{h.scene.page_slots()} * h.scene.slot_vertices();
+      const u64 held = stream ? pool : u64{h.data.lod.mesh.vertices.size()};
+      CHECK(h.scene.sward_shade_vertices() == (look != 0 ? held : 0u));
+      CHECK((h.scene.page_sward_at() != 0) == (look != 0 && stream));
+      if (stream) {
+        const u64 attributes = pool * sizeof(geometry::VertexAttributes);
+        CHECK(h.scene.attributes.size ==
+              (look != 0 ? h.scene.page_sward_at() + pool * 4u : attributes));
+        CHECK((h.scene.page_stage_layout(0).sward != 0) == (look != 0));
+      }
       if (stream) converge(h.renderer, h.data, 6.0f, 128);
       REQUIRE_MESSAGE(h.renderer.capture(frame_at(h.data, 6.0f, 8), {.color = true, .ids = true},
                                          shots[look], &error),
@@ -632,8 +655,8 @@ TEST_CASE("streaming: a scene streamed in pages draws no sward vertex's shade") 
       REQUIRE(shots[0].ids.size() == shots[look].ids.size());
       CHECK(std::memcmp(shots[0].ids.data(), shots[look].ids.data(),
                         u64{shots[0].ids.size()} * sizeof(u32)) == 0);
-      // Pipelines with the switches' constants against one with neither: a few bytes one apart
-      // would be the driver's arithmetic, many or large ones records read where there are none.
+      // The ground is no card (its instance is not of the field kind), so the law alone moves
+      // nothing: a few bytes one apart would be the driver's arithmetic. The shade moves it.
       u32 changed = 0, most = 0;
       for (u32 b = 0; b < shots[0].color.size(); ++b) {
         const u32 was = shots[0].color[b], is = shots[look].color[b];
@@ -644,12 +667,106 @@ TEST_CASE("streaming: a scene streamed in pages draws no sward vertex's shade") 
       MESSAGE((stream ? "streamed, " : "unstreamed, ")
               << on << ": " << changed << " bytes of " << shots[0].color.size()
               << " moved, the largest by " << most);
-      if (stream) {
-        CHECK(changed == 0);
-      } else if (look == 2) {
+      if (look == 2) {
         CHECK(changed > 300);  // bytes: a hundred pixels of the ground's thousand or more
+      } else if (stream) {
+        CHECK(changed == 0);
       }
     }
+  }
+  // And the streamed picture is the unstreamed one's, look by look.
+  for (u32 look = 0; look < 3; ++look) {
+    CAPTURE(look);
+    const CapturedFrame& whole = pictures[0][look];
+    const CapturedFrame& paged = pictures[1][look];
+    REQUIRE(whole.color.size() == paged.color.size());
+    CHECK(whole.covered == paged.covered);
+    u32 differing = 0;
+    for (u32 b = 0; b < whole.color.size(); ++b)
+      differing += whole.color[b] != paged.color[b] ? 1u : 0u;
+    MESSAGE("look " << look << ": " << differing << " bytes of " << whole.color.size()
+                    << " differ between the streamed picture and the unstreamed, of "
+                    << whole.covered << " pixels covered");
+    CHECK(differing == 0);
+  }
+}
+
+TEST_CASE("streaming: a page's sward records are its own, under a budget that evicts every frame") {
+  // G313: the pool asked directly, as the 8-bit indices' case below asks it. A budget of a tenth of
+  // the pages and a camera that moves has the slots filled again and again; then every page in the
+  // pool must have, at its slot's vertices, the records of its own. Once with the pages copied from
+  // the host and once with them read from the container, whose reads bring no record: the streamer
+  // writes the block either way.
+  const test::TempDir tmp("engine_renderer_pagerecords");
+  const std::string container = tmp.file("terrain.clusters");
+  std::string error;
+  REQUIRE_MESSAGE(write_heightfield_container(container, 16 * 1024, error, true), error);
+  const ScopedVertexShade scope(true);
+  u64 whole = 0;
+  {
+    Harness probe;
+    if (!probe.build(container_desc(container), streamed_settings(0, 0))) {
+      MESSAGE(probe.skip);
+      return;
+    }
+    whole = probe.renderer.streamer().stats().page_bytes;
+  }
+  REQUIRE(whole > 0);
+
+  jobs::JobSystemConfig config;
+  config.performance_workers = 2;
+  config.efficiency_workers = 2;
+  config.pin_threads = false;
+  jobs::JobSystem js(config);
+  for (const bool from_file : {false, true}) {
+    CAPTURE(from_file);
+    RenderSettings settings = streamed_settings(whole / 10, 48 * 1024);
+    settings.lod_px = 0.25f;
+    Harness h;
+    if (!h.build(container_desc(container), settings, from_file ? &js : nullptr)) {
+      MESSAGE(h.skip);
+      return;
+    }
+    REQUIRE(h.scene.streamed());
+    REQUIRE(h.scene.page_sward_at() != 0);
+    // Forty-eight frames, and from a file, whose reads may outlast a frame, as many more as it
+    // takes to have filled a slot a second time, up to a cap.
+    for (u32 f = 0; f < 480; ++f) {
+      const StreamStats& so_far = h.renderer.streamer().stats();
+      if (f >= 48 && so_far.evictions > 0 && so_far.uploads > h.scene.page_slots()) break;
+      const f32 distance = 1.0f + 3.0f * static_cast<f32>(f % 8) / 7.0f;
+      REQUIRE_MESSAGE(h.renderer.render_offscreen(frame_at(h.data, distance, f), &error), error);
+    }
+    const StreamStats& stats = h.renderer.streamer().stats();
+    MESSAGE((from_file ? "from the container: " : "from the host: ")
+            << stats.uploads << " uploads, " << stats.evictions << " evictions, "
+            << stats.pages_resident << " of " << stats.pages_total << " pages resident");
+    REQUIRE(stats.uploads > h.scene.page_slots());  // a slot was filled a second time
+    REQUIRE(stats.evictions > 0);
+
+    Vector<u8> pool;
+    REQUIRE_MESSAGE(read_pool(h.device, h.scene.attributes, pool, &error), error);
+    const Vector<geometry::ClusterFileSwardVertex>& kept = h.data.sources[0].sward_vertices;
+    REQUIRE(kept.size() == h.data.pages.pages.back().first_vertex +
+                               h.data.pages.pages.back().vertex_count);
+    u32 checked = 0;
+    u32 wrong = 0;
+    for (u32 p = 0; p < h.scene.page_count(); ++p) {
+      if (!h.renderer.streamer().page_in_pool(p)) continue;
+      const u32 slot = h.renderer.streamer().slot_of_page(p);
+      REQUIRE(slot < h.scene.page_slots());
+      const geometry::ClusterPageDesc& desc = h.data.pages.pages[p];
+      const u64 at = h.scene.page_sward_at() + u64{slot} * h.scene.slot_vertices() * 4u;
+      REQUIRE(at + u64{desc.vertex_count} * 4u <= pool.size());
+      for (u32 v = 0; v < desc.vertex_count; ++v) {
+        const u8* const got = pool.data() + at + u64{v} * 4u;
+        wrong += std::memcmp(got, &kept[desc.first_vertex + v], 4) == 0 ? 0u : 1u;
+        ++checked;
+      }
+    }
+    MESSAGE("pool vertices checked " << checked << ", records disagreeing " << wrong);
+    CHECK(checked > 0);
+    CHECK(wrong == 0);
   }
 }
 

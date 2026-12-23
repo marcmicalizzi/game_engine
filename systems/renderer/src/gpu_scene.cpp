@@ -3143,6 +3143,10 @@ GpuScene::PageStage GpuScene::page_stage_layout(u32 page) const noexcept {
   out.triangles =
       align16(out.attributes + u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
   out.total = align16(out.triangles + u64{desc.triangle_count} * sizeof(u32));
+  if (page_sward_at_ != 0) {  // G313
+    out.sward = out.total;
+    out.total += align16(u64{desc.vertex_count} * sizeof(geometry::ClusterFileSwardVertex));
+  }
   if (!ray_tracing_) return out;
   // The float positions a CLAS build reads, and their 8-bit indices.
   out.vertices = out.total;
@@ -4707,6 +4711,9 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   if (page_slots_ == 0) page_slots_ = 1;
   if (page_slots_ > page_count_) page_slots_ = page_count_;
 
+  // With the sward's records in its tail (G313); before any page's layout, which has their block.
+  const u64 attribute_bytes = lay_out_page_sward(u64{page_slots_} * slot_vertices_ *
+                                                 sizeof(geometry::VertexAttributes));
   u64 largest_payload = 0;
   for (u32 p = 0; p < page_count_; ++p)
     largest_payload = std::max(largest_payload, page_payload_bytes(p));
@@ -4733,8 +4740,7 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   bool ok =
       gfx::create_buffer(device, slot_vertices * 3 * sizeof(u16), k_pool, false, quantized,
                          error) &&
-      gfx::create_buffer(device, slot_vertices * sizeof(geometry::VertexAttributes), k_pool, false,
-                         attributes, error) &&
+      gfx::create_buffer(device, attribute_bytes, k_pool, false, attributes, error) &&
       gfx::create_buffer(device, slot_triangles * sizeof(u32), k_pool, false, triangles, error) &&
       gfx::upload_buffer(device, table.pages.data(),
                          u64{page_count_} * sizeof(geometry::ClusterPageDesc), k_storage,
@@ -7450,7 +7456,7 @@ void GpuScene::destroy() noexcept {
   mesh_policy_.clear();
   page_count_ = page_slots_ = slot_vertices_ = slot_triangles_ = max_requests_ = 0;
   upload_budget_bytes_ = 0;
-  page_budget_bytes_ = stream_bytes_ = geometry_bytes_ = 0;
+  page_budget_bytes_ = stream_bytes_ = geometry_bytes_ = page_sward_at_ = 0;
 }
 
 bool GpuScene::place_instances(std::span<const u32> indices,

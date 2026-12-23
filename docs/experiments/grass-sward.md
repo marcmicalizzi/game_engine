@@ -1871,13 +1871,13 @@ asset declares, never which generator made it; an asset of modelled blades that 
 records and a normal map would be taken for a card. The records are G245's, loaded when either
 switch is on. No cooked byte, atlas or coverage moves, and no version steps.
 
-**What is not told.** A card the test misses is drawn as today, with no word said. **A scene streamed
-in pages** uploads no records, so none of its cards is told (G313). Nor is a card
+**What is not told.** A card the test misses is drawn as today, silently. A scene streamed
+in pages has its records in them (G313). Not told is a card
 
 - under `renderer.flora.caster_policy=false`, which gives no instance the field kind's flags;
 - of a copy the far offering makes of a mesh (`far_offered.cpp`), whose records it clears;
 - whose vertices lie past the records' stream, as the world tiles' arena does;
-- of a container cooked without section 41.
+- of a container without section 41, or, streamed, without a page table.
 
 **What off still carries.** The switch off sets no constant and the driver folds the law out, but the
 build has one more tunable and a larger SPIR-V in every module that includes the resolve: its

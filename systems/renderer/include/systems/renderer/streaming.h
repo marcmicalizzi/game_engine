@@ -116,6 +116,10 @@ class GeometryStreamer {
   u32 slot_of_page(u32 page) const noexcept {
     return page < slot_of_page_.size() ? slot_of_page_[page] : k_no_page_slot;
   }
+  // Whether that slot has the page's bytes: a page still being read holds a slot with another's.
+  bool page_in_pool(u32 page) const noexcept {
+    return page < resident_.size() && resident_[page] != 0;
+  }
   void reset_stats() noexcept;
   // Puts every page back to the pinned set, which is what a measurement of "frames to converge
   // from cold" starts from. The GPU side follows on the next `prepare`.
@@ -145,7 +149,8 @@ class GeometryStreamer {
   //
   // **This is the seam the file-backed source slots into.** The four read streams come either
   // from `scene_->data()` or out of a completed `FilePageSource` load; the two the host computes,
-  // the patched descriptors and the 8-bit indices, are written here either way.
+  // the patched descriptors and the 8-bit indices, are written here either way, and so are the
+  // sward's records, which the host keeps (G313, page_sward.h).
   void copy_page(u32 page, u32 slot, u8* dst);
   void patch_clusters(u32 page, u32 slot, u8* dst);
   void pack_indices(u32 page, u8* dst);
