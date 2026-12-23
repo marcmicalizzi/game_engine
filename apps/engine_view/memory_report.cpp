@@ -460,6 +460,7 @@ static JsonValue place_block(const char* when, const renderer::GpuScene& scene) 
   chain.set("static_forms_mib", mib(p.structure.static_forms));
   out.set("structures", std::move(chain));
   out.set("tiles_mib", mib(p.tiles));
+  out.set("staging_ring_mib", mib(p.staging_ring));  // of `tiles` (W169)
   out.set("frame_mib", mib(p.frame));
   out.set("pages_mib", mib(p.pages));
   out.set("device_total_mib", mib(p.device_total()));
