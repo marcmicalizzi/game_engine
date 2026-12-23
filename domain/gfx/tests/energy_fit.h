@@ -353,8 +353,11 @@ inline double codes_lost_by_lights(double e1, double fitted_e1) {
   return 255.0 - 255.0 * std::pow(e1 / fitted_e1, 1.0 / 2.2);
 }
 
-// How bright the sky's reflection comes out on a black dielectric (F0 0.04), where the reflection
-// is all there is to see and the display's curve is steepest.
+// How bright the sky's reflection comes out on a black dielectric, where the reflection is all
+// there is to see. The bound is read at F0 0.04, the stand-in's. That is not where an error shows
+// most: a lower F0 with F90 1 reflects less, where the display's curve is steeper, and the
+// fit kept reads higher there. The fitter's case prints F0 0 to 0.04 (the page, "How near the fit
+// has to be").
 inline double dielectric_albedo(double e1, double b) { return 0.04 * e1 + 0.96 * b; }
 inline double codes_gained_from_sky(const Albedo& truth, double fitted_e1, double fitted_b) {
   return display_codes(dielectric_albedo(fitted_e1, fitted_b)) -

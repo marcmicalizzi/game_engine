@@ -193,16 +193,22 @@ a r in Q). The term it lacks is therefore the one that is √t in the corner: **
 The third form is the second with that, and with a and a y in place of x y and r in N and D, so
 that √x can serve along the grazing edge as well. It meets the bound at 1.82.
 
-**The fourth** asks which of the terms are needed once V has its a r. Subsets of the terms were
-fitted, E1's and W's apart, by a throwaway program outside the tree that called this header's
-integral; its figures are not quoted, and the choice rests on the committed case alone. Six of E1's
+**The fourth** chooses the terms again, now that V has its a r. Subsets of the terms were fitted, E1's
+and W's apart, by a throwaway program outside the tree that called this header's integral; its figures
+are not quoted. It ranked them on the fitting grid and also printed the leading ones' readings on the
+judging grid and on one of 101 × 101, so the judging grid was not unseen when the form was picked.
+Points between its nodes were read afterwards: the 97 × 97 grid below, and, by an independent reader
+with an integral and an evaluator of its own, 193 × 193 and 60,000 random points, at worst 1.54 codes
+over for the lamps and 1.31 for the sky (the reader's figures, not a committed case's). Six of E1's
 fifteen numbers buy half a code between them, and N and D do better with different terms than with
 the same ones. Its N and D are not a part of the third's (they take r and a r where the third takes a
 and a y), so being nearer for the sky with fewer numbers is no contradiction.
 
 **Its denominators cannot reach zero**, which the forms before it could only be checked for. E1's has
 every coefficient of Q positive. W's V has u² = 0.19 under 4 v = 4.7, and D's one negative term is
-64.0 a r = 64.0 √(x y), under 2 √(19.8 · 78.3) √(x y) = 78.7 √(x y), which its x and y terms give.
+64.0 a r = 64.0 √(x y), under 2 √(19.8 · 78.3) √(x y) = 78.7 √(x y), which its x and y terms give. W stays between 0 and 1 too. N is least at a = 1, where
+17.6 − 35.1 r + 29.6 r² has no root. And 1 − W is x V + y² (D − N) over the denominator, where D − N,
+4.07 + 19.8 a² + 48.7 r² − 7.15 r − 21.8 a r, is a positive definite form in 1, a and r.
 
 **The margin.** 0.45 code for the lamps and 0.76 for the sky. At thrice the grid's density, 97 × 97,
 the same coefficients read 1.55 and 1.30 codes over and 3.7·10⁻⁴ and 1.5·10⁻⁴ under, so the bound
@@ -247,9 +253,16 @@ It is never widened to pass, and it was not: the first two forms miss it and are
   returns E1/E1′ of the light, so an error e of the fit costs **e/E1** of the lobe: at roughness 1
   face on, where E1 is 0.307, 3.3 times the error. Two codes under white are 1.7 % of linear light, so
   the fit may be over by 1.7 % of E1: 0.005 there, 0.017 where little is lost.
-- **The sky.** There the fit is the reflectance itself, and an error shows most on a black dielectric,
-  whose reflection is all there is to see. At roughness 1 face on it reflects 1.2 %, and two codes
-  are 0.0016.
+- **The sky.** There the fit is the reflectance itself, and the bound is read on a black dielectric,
+  F0 0.04 and F90 1, whose reflection is all there is to see. At roughness 1 face on it reflects
+  1.2 %, and two codes are 0.0016.
+
+**A lower F0 shows more, and the bound is not read there.** It is read at F0 0.04, as it was before
+any form was fitted. With F90 1 the skipped case prints, for the form kept, 1.24 codes over at F0
+0.04, 1.43 at 0.02, 1.67 at 0.01 and **2.08 at 0** (roughness 1, n·v 0.255), which is past two; the
+third form reads 1.82, 2.05, 2.56 and 6.33. F0 0 with F90 1 is a surface whose index of refraction is
+1. Whether the ruling is meant to cover it is asked and not answered here, and nothing was fitted
+again for it.
 
 A fixed 0.01 or 0.02 of albedo, proposed first, would be 4 to 7 codes on a rough white metal.
 

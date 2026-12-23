@@ -100,6 +100,30 @@ std::string map_of(const Coefficients& c, bool sky) {
   return text;
 }
 
+// The sky's reading at reflectances up to the one the bound is read at, F90 1 throughout, on the
+// grid it is judged on and in `f32` as `read_fit` reads it. Printed, and held by nothing.
+std::string sweep_of(const Coefficients& c) {
+  std::string text;
+  for (const double f0 : {0.0, 0.01, 0.02, 0.04}) {
+    double most = 0.0;
+    Cell where;
+    for (const Cell& cell : check_table()) {
+      const Fitted<f32> fit =
+          evaluate<f32>(c, static_cast<f32>(cell.roughness), static_cast<f32>(cell.n_dot_v));
+      const double fitted =
+          f0 * static_cast<double>(fit.e1) + (1.0 - f0) * static_cast<double>(fit.b);
+      const double truth = f0 * cell.truth.e1 + (1.0 - f0) * cell.truth.b;
+      const double codes = display_codes(fitted) - display_codes(truth);
+      if (codes > most) {
+        most = codes;
+        where = cell;
+      }
+    }
+    text += "\n  F0 " + number(f0) + ": " + number(most) + " codes over at " + place(where);
+  }
+  return text;
+}
+
 }  // namespace
 
 TEST_CASE("brdf energy: the integral is its closed forms, and a second quadrature's") {
@@ -374,7 +398,8 @@ TEST_CASE("brdf energy: the fitter prints its coefficients" * doctest::skip()) {
                     << "\non the grid it is judged on: " << described(judged)
                     << "\nand between its points: " << described(read_fit(c, between))
                     << "\nthe lamps, codes over:" << map_of(c, false)
-                    << "\nthe sky, codes over:" << map_of(c, true));
+                    << "\nthe sky, codes over:" << map_of(c, true)
+                    << "\nthe sky by the dielectric's F0, F90 1, most over:" << sweep_of(c));
     CHECK(is_filled(c));
   }
 }
