@@ -879,5 +879,5 @@ The village (`rt_terrain_stochastic`), the median of three runs a form:
 
 ### What is owed
 
-1. **B, the class's draw alone** (`chain.ps1 -Only '^B-'` in the local folder under `coordinator/b91/R373/scripts`): 3840 × 2160, `--raster rt --shadows rt` at the owner's settings, A B A B A B, `--wait-quiet`, the recorded `machine_state` quoted. Not read: the village is thin in both classes, and a scene with more sky and ground is the fairer place for it.
+1. **B, the class's draw alone** (`chain.ps1 -Only '^B-'`, among R373's scripts in the local folder): 3840 × 2160, `--raster rt --shadows rt` at the owner's settings, A B A B A B, `--wait-quiet`, the recorded `machine_state` quoted. Not read: the village is thin in both classes, and a scene with more sky and ground is the fairer place for it.
 2. A third run a form on `wind-street`, and the same pairs on the baseline tier's card.

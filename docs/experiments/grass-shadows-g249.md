@@ -573,7 +573,7 @@ named, as a capture:
 
     <bin>\engine-view.exe --scene $env:ENGINE_LOCAL_ROOT\sward\g237-meadow\scene.json `
       --ddc $env:ENGINE_LOCAL_ROOT\sward\g237-ddc --materials $env:ENGINE_LOCAL_ROOT\staging\v41\materials-b69 `
-      --camera-path $env:ENGINE_LOCAL_ROOT\coordinator\b84\after-merge\path-west.json `
+      --camera-path <folder of the west view's camera path>\path-west.json `
       --terrain-far 0 --time-of-day 18 --time-rate 0 --width 3840 --height 2160 --raster rt --shadows rt `
       --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
       --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true `
@@ -784,7 +784,7 @@ binaries; `<bin>` is the folder holding engine-view, `<L>` the local folder). Fa
 
 ```
 <bin>\engine-view.exe --scene <L>\sward\g237-meadow\scene.json --ddc <L>\sward\g237-ddc
-  --materials <L>\staging\v41\materials-b69 --camera-path <L>\coordinator\b85\after-merge\path-west.json
+  --materials <L>\staging\v41\materials-b69 --camera-path <folder of the two views' camera paths>\path-west.json
   --terrain-far 0 --time-of-day 18 --time-rate 0 --width 3840 --height 2160 --raster rt --shadows rt
   --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true
   --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true
