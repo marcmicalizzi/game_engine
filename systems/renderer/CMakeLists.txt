@@ -94,6 +94,8 @@ engine_module(NAME renderer LAYER systems
           src/accumulation_switch.cpp
           # R391: the white balance, a frame pass under renderer.display.white.
           src/white_balance_pass.cpp
+          # R473: a lens's scattered light, a frame pass under renderer.display.glare.
+          src/glare_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
           src/scene_pipeline_list.cpp
           # R383: the list as descriptions, what create_pipelines creates (scene_pipeline_descs.h).
@@ -130,7 +132,7 @@ engine_module(NAME renderer LAYER systems
 # nothing.
 engine_shaders(NAME renderer SOURCES shaders/frame_encode.slang shaders/accumulate.slang
                shaders/texture_feedback.slang shaders/exposure.slang shaders/white_balance.slang
-               shaders/live_fit.slang)
+               shaders/live_fit.slang shaders/glare.slang)
 if(TARGET engine_shaders_renderer)
   target_link_libraries(engine_renderer PRIVATE engine_shaders_renderer)
 endif()
@@ -142,6 +144,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/atlas_lod_tests.cpp tests/vertex_id_tests.cpp
                     tests/shadow_caster_tests.cpp tests/flythrough_tests.cpp
                     tests/table_room_tests.cpp
+                    # R473: a lens's scattered light, its law, its chain and its pass.
+                    tests/glare_tests.cpp
                     tests/visibility_tie_tests.cpp tests/rt_capacity_tests.cpp
                     tests/world_translation_tests.cpp tests/hdr_output_tests.cpp
                     # R154: sampling over time's inputs (the offset, the motion pass, off is exact).

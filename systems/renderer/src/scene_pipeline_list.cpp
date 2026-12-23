@@ -341,6 +341,11 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   if (options.texture_feedback) add(out, "texture_feedback", "texture_feedback_main");
   if (options.texture_residency) add(out, "texture_feedback", "texture_feedback_main");
   if (options.accumulation) add(out, "accumulate", "accumulate_main");
+  if (resolved.glare != Glare::Off) {  // R473
+    add(out, "glare", "glare_halve_main");
+    add(out, "glare", "glare_double_main");
+    add(out, "glare", "glare_main");
+  }
   return out;
 }
 

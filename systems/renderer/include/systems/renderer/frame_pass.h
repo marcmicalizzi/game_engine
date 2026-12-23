@@ -53,16 +53,21 @@ struct ShadowCascades;
 // adaptation, exposure.h; renderer.md "Exposure: the eye's adaptation"); `Reconstruction` runs
 // after every one of those, whenever it was registered, and is what samples the finished linear
 // picture over time (the renderer's own accumulation, renderer.md "Sampling over time: the
-// accumulation"; a provider's, roadmap R159). Only the order of the values means anything.
+// accumulation"; a provider's, roadmap R159); `Finished` runs after that, on the picture the encode
+// is about to read (the renderer's own glare, renderer.md "Glare"; R473): a pass there reads
+// `FramePassReport::color` where one named another image. Only the order of the values means
+// anything.
 enum class FramePassStage : u8 {
   AfterResolve = 0,
   Exposure = 1,
   Reconstruction = 2,
+  Finished = 3,
 };
 
-// Passes a renderer holds at once. The fullest today is seven: the renderer's own eye's adaptation,
-// white balance, texture feedback and accumulation (or a reconstruction's), and a host's medium,
-// collision drawing and rain (W407). A row that adds one looks here.
+// Passes a renderer holds at once. The fullest today is eight: the renderer's own eye's adaptation,
+// white balance, texture feedback, accumulation (or a reconstruction's) and glare (R473), and a
+// host's medium, collision drawing and rain (W407). An array of entries on the CPU and nothing
+// else. A row that adds one looks here.
 inline constexpr u32 k_max_frame_passes = 8;
 // The colour image a frame pass reads and writes: the resolve's linear radiance, as a half holds
 // it.

@@ -45,6 +45,7 @@
 #include <cull_instances.h>
 #include <exposure_pass.h>
 #include <geometry_copies.h>
+#include <glare_pass.h>
 #include <glossy_frames.h>
 #include <memory>
 #include <motion_pass.h>
@@ -1233,11 +1234,13 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // - 4 for sampling over time's inputs, the motion pass and the pool's second write, once a run:
   //   whether the load asked for them or not, since a game may switch them in play (R496).
   // - 1, the live bodies' fit (W241): one zone a frame whatever the views, in a scene that has one.
+  // - 1 with the glare on (R473): one zone a frame for its whole run, every image and every view.
   // - `k_max_frame_steps`: a zone a frame step (frame_step.h).
   // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
   const u32 timer_zones = desc.timer_zones != 0
                               ? desc.timer_zones
                               : 65 + 16 * (views - 1) + 4 + 1 + k_max_frame_steps +
+                                    (resolved.glare != Glare::Off ? 1 : 0) +
                                     (frame_zones_ ? gfx::k_resolve_classes * views : 0u);
   if (!frames_.create(device, desc.frames_in_flight, error) ||
       !timer_.create(device, desc.frames_in_flight, timer_zones, error)) {
@@ -2042,6 +2045,17 @@ bool SceneRenderer::create_motion(std::string* error) {
       return false;
     }
   }
+  // **Glare** (glare_pass.h; renderer.md, "Glare"; R473): the last frame pass whatever is registered
+  // after it, by its stage, and nothing at all where `renderer.display.glare` is off.
+  if (resolved_.glare != Glare::Off) {
+    glare_ = new GlarePass;
+    if (!glare_->create(*device_, *scene_, shaders_, views_, desc_.frames_in_flight,
+                        resolved_.glare_surfaces, error) ||
+        !add_frame_pass(FramePassStage::Finished, &GlarePass::record_thunk, glare_, "glare",
+                        error)) {
+      return false;
+    }
+  }
   // The texture feedback (texture_feedback.h; texture.md, "Levels resident by what the frame
   // samples"): a measurement, a frame pass of its own, only when the tunable names a file.
   if (const std::string feedback = TextureFeedback::path_wanted(); !feedback.empty()) {
@@ -2550,6 +2564,11 @@ void SceneRenderer::destroy() noexcept {
     delete white_balance_;
     white_balance_ = nullptr;
   }
+  if (glare_ != nullptr) {
+    glare_->destroy();
+    delete glare_;
+    glare_ = nullptr;
+  }
   if (texture_feedback_ != nullptr) {
     texture_feedback_->destroy();
     delete texture_feedback_;
@@ -2716,6 +2735,7 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
     return false;
   }
   if (reconstruction_ != nullptr && !reconstruction_->resize(width_, height_, error)) return false;
+  if (glare_ != nullptr && !glare_->resize(views_, error)) return false;
   // The frame passes' linear image and the overlay's UI layer are the target's size (frame_pass.h).
   if (ui_layer_.image.valid() && !create_ui_layer(error)) return false;
   // The accumulation's resize has made the linear image already, unless it fell (R495).

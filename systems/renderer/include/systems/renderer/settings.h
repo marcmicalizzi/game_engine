@@ -28,6 +28,10 @@ struct SceneData;
 // depth buffer and has no visibility buffer, so it has no id or depth capture either.
 enum class RasterMode : u8 { Direct, Hardware, Software, Auto, Vertex, RayTrace };
 
+// Whose scatter spreads a bright source's light over the picture (glare.h; R473): nothing's, or a
+// camera lens's.
+enum class Glare : u8 { Off, Lens };
+
 // How the sun (and, traced, the point lights) cast shadows (docs/subsystems/renderer.md,
 // "Shadows"). `RayTraced` is a ray query per light against the frame's own acceleration
 // structures; `Cascaded` is the sun's cascaded shadow maps, drawn by the cull pass and the
@@ -530,6 +534,11 @@ struct ResolvedSettings {
   gfx::DisplayWhite white = gfx::DisplayWhite::Off;
   f32 white_degree = 1.0f;
   bool white_by_scene = false;
+  // **Glare** (R473; renderer.md, "Glare"): the law the finished picture's light is spread by
+  // (`renderer.display.glare`) and the lens's surfaces (`renderer.display.glare_surfaces`), both
+  // read at load. Off on the direct path, which has no frame passes to carry it.
+  Glare glare = Glare::Off;
+  u32 glare_surfaces = 0;
   // **The engine's own accumulation** (`renderer.reconstruction.accumulation`, read at load; R158;
   // renderer.md, "Sampling over time: the accumulation"): off by default, and then nothing of it
   // exists. On or mean it turns the inputs on, and the frame is a reconstructed one

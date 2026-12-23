@@ -90,6 +90,15 @@ bool reference_available(const ResolvedSettings& resolved, const gfx::Device& de
     }
     return false;
   }
+  // R473: nor does it spread its picture's light.
+  if (resolved.glare != Glare::Off) {
+    if (why != nullptr) {
+      *why =
+          "the glare (renderer.display.glare) is not in the path tracer's picture; draw the "
+          "reference with renderer.display.glare=off";
+    }
+    return false;
+  }
   if (resolved.view_count != 1) {
     if (why != nullptr) {
       *why = "the reference renders one view; surround3 and panini are not supported yet";

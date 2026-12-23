@@ -854,6 +854,19 @@ tunables::Float display_white_degree{
     "The degree of adaptation D of the white renderer.display.white names: 1 discounts the white "
     "completely, as a camera's white balance does; 0 not at all. Not read under scene, whose white "
     "brings its own degree (read at load)"};
+// **Glare** (R473; glare_pass.h; renderer.md, "Glare"; docs/experiments/glare-grounding.md).
+// Indexed by `Glare`.
+constexpr const char* k_glare_choices[] = {"off", "lens"};
+tunables::Enum<Glare> display_glare{
+    "renderer.display.glare", Glare::Off, k_glare_choices,
+    "Spread the finished picture's light before the display's curve, every pixel's by the same "
+    "share and with no threshold: off, nothing (no pass, the frame to the byte); lens, as the "
+    "surfaces of a camera's lens scatter it (renderer.md, Glare; read at load)"};
+tunables::Int display_glare_surfaces{
+    "renderer.display.glare_surfaces", 12, 0, 40,
+    "The lens's surfaces under renderer.display.glare=lens, two for each element: each scatters "
+    "0.18 % of the light that meets it, so 12, the median of the lenses the law was measured on, "
+    "scatter 2.1 % (glare-grounding.md; read at load)"};
 // The engine's own accumulation (accumulation_pass.h; renderer.md, "Sampling over time: the
 // accumulation"; R158). Indexed by `Accumulation`.
 constexpr const char* k_accumulation_choices[] = {"off", "on", "mean"};
@@ -1491,6 +1504,11 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
       s.raster != RasterMode::Direct ? reconstruction_accumulation.get() : Accumulation::Off;
   // The white balance (R391, R400): a frame pass, so not on the direct path either.
   resolve_white(s.raster, scene, out);
+  // The glare (R473), a frame pass too.
+  if (s.raster != RasterMode::Direct) {
+    out.glare = display_glare.get();
+    out.glare_surfaces = static_cast<u32>(display_glare_surfaces.get());
+  }
   // A provider named outright (R159): `engine` is the accumulation; any other turns it off and the
   // inputs on, and the renderer finds it in the registry at load.
   std::memset(out.reconstruction_provider, 0, sizeof(out.reconstruction_provider));
