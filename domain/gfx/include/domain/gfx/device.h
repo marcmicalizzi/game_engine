@@ -56,6 +56,12 @@ struct DeviceOptions {
   // (a test run's one directory, `effective_pipeline_cache_dir`). Never a reason for creation to
   // fail.
   std::string pipeline_cache_dir;
+  // **A cache a pipeline list** (roadmap R381; gfx.md, "A file a list"): the device keeps one cache
+  // and one file in `pipeline_cache_dir` for each list its owner names with
+  // `Device::open_pipeline_list`, in place of the one file above, which it then neither reads nor
+  // writes. Off is the one file. Without effect with no directory, and in a run's directory (an
+  // absolute ENGINE_PIPELINE_CACHE), whose one file is written once a process (T272).
+  bool pipeline_cache_by_list = false;
 };
 
 // What the created device has enabled, beyond the required core features.
@@ -170,6 +176,17 @@ class Device {
   // take nor `destroy` writes the same again. Both on the thread that owns the device.
   bool pipeline_cache_data(std::string& bytes) noexcept;
   void pipeline_cache_saved(u64 bytes) noexcept;
+  // **A cache a list** (R381; `DeviceOptions::pipeline_cache_by_list`). Whether this device keeps
+  // one, and the opening of the list named `list`: its file (`pipeline_list_cache_file`) is read
+  // into a cache of its own, and every pipeline created from then on is made through that cache.
+  // The four functions above are the open list's. A list opened before is changed to and not read
+  // again; every opened list's cache stays until `destroy`, which writes each that grew. Before the
+  // first list is opened the device has no cache. False, and nothing done, when the device does not
+  // keep one a list, and when the driver made no cache for it. Called where a load begins, before
+  // its first creation, by one thread at a time and never beside the four functions above. Other
+  // threads may be creating pipelines meanwhile: one that has read the old cache finishes in it.
+  bool pipeline_cache_by_list() const noexcept;
+  bool open_pipeline_list(u64 list) noexcept;
 
   // **A lost device** (device_lost.h, roadmap T212). The host's handler, called once with the
   // loss and the device's fault on the first `VK_ERROR_DEVICE_LOST` gfx meets; it must not return.

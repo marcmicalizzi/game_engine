@@ -47,6 +47,16 @@ bool pipeline_cache_header_matches(std::span<const u8> bytes,
 // each in lower-case hexadecimal, so two drivers on one machine keep two files.
 std::string pipeline_cache_file(std::string_view dir, const PipelineCacheIdentity& identity);
 
+// **A cache a pipeline list** (roadmap R381; gfx.md, "A file a list"): where a device made with
+// `DeviceOptions::pipeline_cache_by_list` keeps the cache of the list named `list` (a hash its
+// owner makes; `renderer::scene_pipeline_list_key`), which it reads when that list is opened
+// (`Device::open_pipeline_list`) and nothing else of the folder:
+//   <dir>/lists/<vendor>-<device>-<driver>/<list, sixteen hexadecimal digits>.bin
+// A folder a device and driver, so a driver's files leave together, and beside the one file above,
+// which such a device neither reads, writes nor removes.
+std::string pipeline_list_cache_file(std::string_view dir, const PipelineCacheIdentity& identity,
+                                     u64 list);
+
 // The directory every host gives `DeviceOptions::pipeline_cache_dir`: `<ddc>/pipeline-cache`
 // beside the derived data the load reads, so engine-view, engine-host and engine-editor on one
 // root share one file (gfx.md, "The pipeline cache"; T239). Empty for an empty root: no cache.

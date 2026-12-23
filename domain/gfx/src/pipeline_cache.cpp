@@ -41,6 +41,14 @@ std::string pipeline_cache_file(std::string_view dir, const PipelineCacheIdentit
   return io::join_path(dir, name);
 }
 
+std::string pipeline_list_cache_file(std::string_view dir, const PipelineCacheIdentity& identity,
+                                     u64 list) {
+  char name[80];
+  std::snprintf(name, sizeof(name), "lists/%04x-%04x-%08x/%016llx.bin", identity.vendor_id,
+                identity.device_id, identity.driver_version, static_cast<unsigned long long>(list));
+  return io::join_path(dir, name);
+}
+
 std::string pipeline_cache_dir(std::string_view ddc_root) {
   return ddc_root.empty() ? std::string() : io::join_path(ddc_root, "pipeline-cache");
 }

@@ -25,6 +25,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flythrough.h>
 #include <systems/renderer/named_parts.h>
+#include <systems/renderer/scene_pipeline_cache.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/settings_swap.h>
 
@@ -678,6 +679,10 @@ bool load_session(protocol::Context& ctx, RenderHost& host,
   scene->pair_breakdown = std::move(pairs);
   scene->data = std::move(data);
   scene->document = std::move(described);
+  // R381: named here and opened by the scene's first render (`ensure_renderer`), which makes the
+  // first of its pipelines: a session's load starts no compile.
+  scene->pipeline_list =
+      renderer::scene_pipeline_list_for(device, desc, request.settings, gfx::Format::R8G8B8A8Unorm);
   fill_scene_info(*scene, device, out);
   out.moved = 0;
   out.rebuilt = true;
@@ -964,6 +969,10 @@ bool render_load_followed(protocol::Context& ctx, const protocol::RenderLoadPara
   // R205: the resolve's pipeline starts compiling once every check of the load has passed (a load
   // that fails replies at once, never behind a compile), and the scene's first renderer takes it.
   // The host's upload is lazy, so what it buys here is the compile beside the first call's upload.
+  // R381: the scene's own cache file, where the host keeps one a list, before that compile.
+  const u64 pipeline_list =
+      renderer::scene_pipeline_list_for(*device, desc, asked, gfx::Format::R8G8B8A8Unorm);
+  host->use_pipeline_list(pipeline_list);
   if (!params.scene.empty()) {
     early = std::make_unique<renderer::EarlyPipelines>();
     renderer::start_early_resolve(*early, *device, desc, asked, gfx::Format::R8G8B8A8Unorm, {});
@@ -975,6 +984,7 @@ bool render_load_followed(protocol::Context& ctx, const protocol::RenderLoadPara
   scene->pair_breakdown = std::move(pairs);
   scene->data = std::move(data);
   scene->early = std::move(early);
+  scene->pipeline_list = pipeline_list;
   if (!params.scene.empty()) {
     scene->kind = "scene";
     scene->source = scene_at.portable();
@@ -1896,6 +1906,7 @@ gfx::Device* RenderHost::device(u32 adapter, std::string& error, std::string_vie
   gfx::DeviceOptions options;
   options.adapter_index = adapter;  // no surface extensions: this process presents nothing
   options.pipeline_cache_dir = gfx::pipeline_cache_dir(cache_root);
+  options.pipeline_cache_by_list = renderer::pipeline_cache_by_list_tunable();  // R381
   // A test's device profile, which only a test's main can give (gfx/test_profile.h; apps.md,
   // "Running as a weaker card"): the host opens the device engine-view opens under the same test,
   // or a case that compares their pictures compares two cards (roadmap R193).
@@ -1953,6 +1964,14 @@ void RenderHost::settle_pipeline_cache() noexcept {
   collect_pipeline_cache();
 }
 
+void RenderHost::use_pipeline_list(u64 list) noexcept {
+  if (list == 0 || list == open_list_ || !device_ready_) return;
+  // The write in flight is the open list's, and is recorded as that before the list changes.
+  settle_pipeline_cache();
+  (void)device_.open_pipeline_list(list);
+  open_list_ = list;
+}
+
 RenderHost::Scene* RenderHost::add_scene() {
   auto scene = std::make_unique<Scene>();
   scene->id = "scene" + std::to_string(next_id_++);
@@ -1976,6 +1995,7 @@ bool RenderHost::ensure_renderer(Scene& scene, const renderer::RenderSettings& s
     unavailable = true;
     return false;
   }
+  use_pipeline_list(scene.pipeline_list);  // R381: another scene's may be the open one
   // A ground drawn as terrain levels carries the calls before this one in its motion and its
   // layout, so it is never reused: a call's picture is a function of the call.
   const bool ground_state = scene.ground != nullptr && scene.ground->active();

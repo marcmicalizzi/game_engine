@@ -305,6 +305,13 @@ tunables::Bool pipelines_swap{
     "A change of the shadow maps' mode in a running host makes the new pipelines on a thread of "
     "their own while the old ones draw, and swaps them in at a frame's start (R405); false "
     "rebuilds the scene and the renderer, as before"};
+// **A pipeline cache a list** (R381; gfx.md, "A file a list"): read by a host when it makes its
+// device (`gfx::DeviceOptions::pipeline_cache_by_list`), so a value set after that is the next
+// device's. Off: one file a device and driver, as before.
+tunables::Bool pipelines_cache_by_list{
+    "renderer.pipelines.cache_by_list", false,
+    "The engine's pipeline cache is a file a scene's pipeline list, and a load reads its own "
+    "list's alone (R381); false is one file for every pipeline drawn under the root, as before"};
 // **Instances culled before their pairs** (R16, R173; renderer.md, "The cull culls instances
 // first"): read once a frame in `record_frame`.
 tunables::Bool cull_instances{
@@ -343,6 +350,7 @@ bool cull_census_tunable() noexcept { return cull_census.get(); }
 bool cull_retest_tunable() noexcept { return cull_retest.get(); }
 bool pipeline_queue_tunable() noexcept { return pipelines_queue.get(); }
 bool pipeline_swap_tunable() noexcept { return pipelines_swap.get(); }
+bool pipeline_cache_by_list_tunable() noexcept { return pipelines_cache_by_list.get(); }
 bool cull_pair_table_tunable() noexcept { return cull_pair_table.get(); }
 bool cull_instances_tunable() noexcept { return cull_instances.get(); }
 bool cull_nodes_tunable() noexcept { return cull_nodes.get(); }

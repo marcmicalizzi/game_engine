@@ -1235,3 +1235,178 @@ TEST_CASE("pipeline statistics: the driver's own numbers kept with a creation, b
     CHECK_FALSE(s.name.empty());
   }
 }
+
+// ---- a cache a list (R381; device.h, `open_pipeline_list`; gfx.md, "A file a list") ------------
+
+TEST_CASE("pipeline cache by list: a list's file is named by its device, its driver and its list") {
+  const gfx::PipelineCacheIdentity id = some_device();
+  const std::string file = gfx::pipeline_list_cache_file("d/pipeline-cache", id, 0x1a2bu);
+  CHECK(file == "d/pipeline-cache/lists/10de-2b85-9a4a8000/0000000000001a2b.bin");
+  CHECK(gfx::pipeline_list_cache_file("d", id, ~u64{0}).ends_with("/ffffffffffffffff.bin"));
+  gfx::PipelineCacheIdentity other = id;
+  other.driver_version += 1;
+  const std::string mine = gfx::pipeline_list_cache_file("d", id, 1);
+  const std::string others = gfx::pipeline_list_cache_file("d", other, 1);
+  CHECK(io::parent_path(mine) != io::parent_path(others));  // a folder a driver
+  // Never the one file's name, whatever the list.
+  CHECK(gfx::pipeline_list_cache_file("d", id, 0) != gfx::pipeline_cache_file("d", id));
+}
+
+namespace {
+
+std::string bytes_of(const std::string& path) {
+  std::string bytes;
+  REQUIRE_MESSAGE(io::read_file(path, bytes) == io::Status::Ok, path);
+  return bytes;
+}
+
+constexpr u64 k_list_a = 0xa11ce;
+constexpr u64 k_list_b = 0xb0b;
+
+}  // namespace
+
+// Off is the one file, and no list can be opened. On, over the same directory: the one file is
+// neither read (its pipeline is made again) nor written (its bytes are what they were); each list
+// has a file of its own, holding its own pipelines and not the other's; changing back to a list
+// reads nothing again; and the next device reads the file of the list it opens and no other.
+TEST_CASE("pipeline cache by list: each list reads and writes its own file, never the one file") {
+  const test::TempDir tmp("gfx_pipeline_cache_lists");
+  REQUIRE(tmp.ok());
+  gfx::DeviceOptions options;
+  options.pipeline_cache_dir = tmp.file("pipeline-cache");
+  const test::ScopedEnv cache_on(test::k_pipeline_cache_env, "1");
+  std::string one_file;
+  {
+    gfx::Device device;
+    if (!gfx_test::open_device(device, options)) return;
+    CHECK_FALSE(device.pipeline_cache_by_list());
+    CHECK(device.pipeline_cache().enabled);
+    one_file = device.pipeline_cache().path;
+    CHECK_FALSE(device.open_pipeline_list(k_list_a));
+    CHECK(device.pipeline_cache().path == one_file);
+    const Made nine = fill_pipeline(device, 9);
+    if (!nine.feedback) {
+      MESSAGE(
+          "the driver gives no creation feedback: whether a pipeline came from the cache is "
+          "not said here");
+      return;
+    }
+    CHECK_FALSE(nine.from_cache);
+  }
+  Vector<io::DirEntry> entries;
+  REQUIRE(io::list_directory(options.pipeline_cache_dir, entries) == io::Status::Ok);
+  CHECK(entries.size() == 1);  // the one file, and no folder of lists
+  const std::string before = bytes_of(one_file);
+
+  options.pipeline_cache_by_list = true;
+  std::string path_a;
+  std::string path_b;
+  {
+    gfx::Device device;
+    REQUIRE(gfx_test::open_device(device, options));
+    CHECK(device.pipeline_cache_by_list());
+    CHECK_FALSE(device.pipeline_cache().enabled);  // no list named: no cache, and no file read
+    CHECK_FALSE(device.pipeline_cache().loaded);
+    CHECK(device.save_pipeline_cache());  // nothing to write
+    REQUIRE(device.open_pipeline_list(k_list_a));
+    path_a = device.pipeline_cache().path;
+    CHECK(device.pipeline_cache().enabled);
+    CHECK_FALSE(device.pipeline_cache().loaded);
+    CHECK_FALSE(fill_pipeline(device, 9).from_cache);  // it is in the one file, which was not read
+    CHECK_FALSE(fill_pipeline(device, 1).from_cache);
+
+    REQUIRE(device.open_pipeline_list(k_list_b));
+    path_b = device.pipeline_cache().path;
+    CHECK(path_b != path_a);
+    CHECK_FALSE_MESSAGE(fill_pipeline(device, 1).from_cache, "list B answered from list A's cache");
+    CHECK_FALSE(fill_pipeline(device, 2).from_cache);
+    REQUIRE(device.save_pipeline_cache());  // the open list's, B
+    CHECK(io::exists(path_b));
+    CHECK_FALSE(io::exists(path_a));
+
+    REQUIRE(device.open_pipeline_list(k_list_a));
+    CHECK(device.pipeline_cache().path == path_a);
+    CHECK_FALSE(device.pipeline_cache().loaded);  // no file was read for it, then or now
+    CHECK(fill_pipeline(device, 1).from_cache);
+    CHECK_FALSE(fill_pipeline(device, 2).from_cache);
+    // The device's end writes A, which grew and was never saved, and finds B written.
+  }
+  CHECK(io::exists(path_a));
+  CHECK_MESSAGE(bytes_of(one_file) == before, "a device that keeps a cache a list wrote the one");
+  entries.clear();
+  REQUIRE(io::list_directory(io::parent_path(path_a), entries) == io::Status::Ok);
+  CHECK(entries.size() == 2);  // the two lists' files, and no temporary copy beside them
+
+  gfx::Device next;
+  REQUIRE(gfx_test::open_device(next, options));
+  REQUIRE(next.open_pipeline_list(k_list_b));
+  CHECK(next.pipeline_cache().loaded);
+  CHECK(next.pipeline_cache().loaded_bytes == bytes_of(path_b).size());  // B's bytes and no more
+  CHECK(fill_pipeline(next, 1).from_cache);
+  CHECK(fill_pipeline(next, 2).from_cache);
+  CHECK_FALSE_MESSAGE(fill_pipeline(next, 9).from_cache, "list A's file was read for list B");
+}
+
+// The file's own rules hold a list's file as they hold the one: a stranger's header is not used and
+// is replaced once the list makes something, and two devices on one list both keep what they made.
+TEST_CASE("pipeline cache by list: a stranger's file is ignored, and two devices keep both") {
+  const test::TempDir tmp("gfx_pipeline_cache_list_publish");
+  REQUIRE(tmp.ok());
+  gfx::DeviceOptions options;
+  options.pipeline_cache_dir = tmp.file("pipeline-cache");
+  options.pipeline_cache_by_list = true;
+  const test::ScopedEnv cache_on(test::k_pipeline_cache_env, "1");
+  std::string path;
+  {
+    gfx::Device probe;
+    if (!gfx_test::open_device(probe, options)) return;
+    REQUIRE(probe.open_pipeline_list(k_list_a));
+    path = probe.pipeline_cache().path;
+  }
+  CHECK_FALSE(io::exists(path));  // a list that made nothing writes nothing
+  REQUIRE(gfx::write_pipeline_cache_file(path, "not a pipeline cache"));
+  {
+    gfx::Device first;
+    REQUIRE(gfx_test::open_device(first, options));
+    REQUIRE(first.open_pipeline_list(k_list_a));
+    CHECK_FALSE(first.pipeline_cache().loaded);
+    CHECK_FALSE(first.pipeline_cache().ignored.empty());
+    gfx::Device second;
+    REQUIRE(gfx_test::open_device(second, options));
+    REQUIRE(second.open_pipeline_list(k_list_a));
+    const Made one = fill_pipeline(first, 1);
+    const Made two = fill_pipeline(second, 2);
+    if (!one.feedback || !two.feedback) {
+      MESSAGE(
+          "the driver gives no creation feedback: whether a pipeline came from the cache is "
+          "not said here");
+      return;
+    }
+    REQUIRE(first.save_pipeline_cache());
+    REQUIRE(second.save_pipeline_cache());  // merges the first's file before it writes
+  }
+  gfx::Device third;
+  REQUIRE(gfx_test::open_device(third, options));
+  REQUIRE(third.open_pipeline_list(k_list_a));
+  CHECK(third.pipeline_cache().loaded);
+  CHECK_MESSAGE(fill_pipeline(third, 1).from_cache, "the first device's pipeline was dropped");
+  CHECK_MESSAGE(fill_pipeline(third, 2).from_cache, "the second device's pipeline was not written");
+}
+
+// A run's directory is one file written once a process (T272), whatever the option asks: the
+// suites' shared compiles are the reason it exists.
+TEST_CASE("pipeline cache by list: a run's directory keeps its one file") {
+  const test::TempDir tmp("gfx_pipeline_cache_list_run");
+  REQUIRE(tmp.ok());
+  const std::string run = test::pipeline_cache_switch(tmp.file("run"), "gfx_tests");
+  REQUIRE(run != "0");
+  const test::ScopedEnv in_the_run(test::k_pipeline_cache_env, run);
+  gfx::DeviceOptions options;
+  options.pipeline_cache_by_list = true;
+  gfx::Device device;
+  if (!gfx_test::open_device(device, options)) return;
+  CHECK_FALSE(device.pipeline_cache_by_list());
+  CHECK_FALSE(device.open_pipeline_list(k_list_a));
+  CHECK(device.pipeline_cache().enabled);
+  CHECK(io::parent_path(device.pipeline_cache().path) == run);
+}

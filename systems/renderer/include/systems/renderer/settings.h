@@ -920,6 +920,9 @@ bool pipeline_queue_tunable() noexcept;
 // `renderer.pipelines.swap` (R405; scene_renderer.h, "A settings change swapped at a frame's
 // boundary"): on by default (the owner, 2026-12-19); off, a host rebuilds for a settings change.
 bool pipeline_swap_tunable() noexcept;
+// `renderer.pipelines.cache_by_list` (R381; scene_pipeline_cache.h): off by default; on, a host's
+// device keeps a pipeline cache file a scene's pipeline list. Read where the device is made.
+bool pipeline_cache_by_list_tunable() noexcept;
 // `renderer.cull.instances` (true): every cull run tests each instance's sphere first and culls
 // only the survivors' pairs, with no lookup (R16, R173; renderer.md, "The cull culls instances
 // first"); off runs the pass over every pair, as before.
