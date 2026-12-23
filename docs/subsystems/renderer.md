@@ -9512,8 +9512,11 @@ once and read by its two cases) and the palm 110 (a row in `cmake/test-costs.txt
 Roadmap R162 (written 2026-12-23, not yet compiled or drawn on a card). Under
 `renderer.shadow.sun_alternate` (off, read at the load) the sun pass asks half its pixels a ray a
 frame and gives the rest the answer their surface's own ray had the frame before. It needs
-`renderer.shadow.sun_pass`, traced shadows and the accumulation; without one of them it is refused
-with one log line, and under a Panini layout it goes with the sun pass. The pass
+`renderer.shadow.sun_pass`, traced shadows and the accumulation `on`; without one of them it is
+refused with one log line naming which, and under a Panini layout it goes with the sun pass. **It
+is refused under `mean`**, which is the reference, and beside `renderer.reconstruction.light_moments`
+above 0: that witness restarts a pixel whose sample strays two frames running, and a carried answer
+repeats every stray once. The pass
 (`sun_alternate.slang`, `src/sun_alternate.h`) takes the sun pass's pipeline slot, its zone and its
 mask, so the resolve is not told. What it saves is not measured: [what a pair must
 show](../experiments/temporal-sampling.md#the-suns-ray-on-alternating-pixels-as-written).
@@ -9521,16 +9524,26 @@ show](../experiments/temporal-sampling.md#the-suns-ray-on-alternating-pixels-as-
 **The pattern** is a function of the pixel and the frames since the history began: (x, y) traces in
 frame n where x + y + n is even (`sun_alternate_turn`). The offsets are the same cycle in another
 order (`paired_phase`), because a pixel that saw every other offset of the Halton order would only
-see one side of itself; the switch therefore moves the accumulated picture's path, not what it
-converges to.
+see one side of itself. **The picture settles on something else than the full form's**: over an even
+cycle a pixel's own rays only ever take half the offsets, eight of sixteen, so where a shadow's edge
+crosses it, it settles on those eight's coverage. By arithmetic of straight edges, not a picture,
+the two halves' plain means stand 0.063 rms of the lit-to-shadowed contrast from the whole cycle's,
+and the blend about 0.09 with its own ripple in it, against 0.03 with every pixel tracing
+([the figures](../experiments/temporal-sampling.md#the-suns-ray-on-alternating-pixels-as-written)).
+Off an edge every offset has the same answer and so does the picture.
 
 **What a pixel out of its turn may take** (`sun_carried`): the bit at the pixel nearest where its
 motion vector says its point was, or at that pixel's neighbour towards the point where the nearest
 asked no ray, provided that place asked a ray of its own last frame, showed the same pair, and held
 the depth the motion pass expects within the accumulation's tolerance. Anything else traces now. So:
 
-- **An answer is one frame old at most.** A carried bit is never carried again, so a moving
-  caster's shadow is late by one frame on half the pixels, and by none on the next.
+- **An answer is one frame old at most**, since a carried bit is never carried again. After one jump
+  of a shadow, half the pixels it left are late by one frame and none by two. While light keeps
+  moving, every frame has a checkered band along the shadow's edge, as wide as the edge moves in a
+  frame, half of it a frame old. Nothing rejects that: the pair and the depth are the receiver's.
+  It holds for a moving caster, a swaying crown's mask, the sun as its hour moves, a jump of the
+  time and the change from the sun to the moon alike, and only the blend hides it.
+  `renderer.reconstruction.light_follow` sees less of such an edge, whose 3×3 holds both lights.
 - **A pixel whose history was rejected traces**: what was hidden, off the picture or another
   surface's fails the same tests, and nothing stands behind such a pixel's one sample.
 - **The first frame, the one after a cut, a reset or a resize, one after a frame without the pass,

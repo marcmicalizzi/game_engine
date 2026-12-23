@@ -116,8 +116,11 @@ void SunAlternate::declare(gfx::PassBuilder& builder, gfx::RgBuffer motion,
   builder.read(rg_was_, gfx::Access::ComputeRead);
   builder.read(motion, gfx::Access::ComputeRead);
   builder.read(motion_depth, gfx::Access::ComputeRead);
-  // Last frame's visibility buffer is read as the motion pass reads it, ahead of this pass in the
-  // same frame and undeclared there: it is imported once, by the accumulation.
+  // Last frame's visibility buffer is read and not declared: the frame has one import of it, the
+  // accumulation's. The read is ordered all the same. Last frame's own barrier, before its resolve
+  // and its motion pass, made the buffer's words readable at the compute stage; nothing writes it
+  // this frame; and the frame after, which draws into it, imports it naming this frame's compute
+  // reads (`import_kept`, motion_pass.h; R421).
 }
 
 u64 SunAlternate::block(u32 view, u64 resolve_address) const noexcept {

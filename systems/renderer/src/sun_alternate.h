@@ -24,7 +24,7 @@ namespace engine::renderer {
 class MotionPass;  // motion_pass.h
 
 // Rows of a workgroup of `sun_alternate_main`, whose 32 columns are a word of the mask: 256 pixels,
-// so the half that trace fill whole warps after the group has packed them.
+// so that the half that trace, packed by the group, should fill whole warps (not measured).
 inline constexpr u32 k_sun_alternate_rows = 8;
 
 // **Whose turn it is**: pixel (x, y) traces in the n-th frame since the history began where this

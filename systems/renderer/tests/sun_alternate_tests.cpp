@@ -2,13 +2,15 @@
 // docs/subsystems/renderer.md, "The sun's ray on alternating pixels";
 // docs/experiments/temporal-sampling.md, "What the rays could give back").
 //
-// **What is held.** With no device: whose turn a pixel's is, and the order the cycle's offsets are
-// drawn in so that a pixel tracing every other frame still sees them spread over itself. On a card,
-// a box 4 m above a still ground with the accumulation and the sun pass on: the switch off keeps
-// nothing; the first frame after a reset is the sun pass's own to the byte; a held view asks about
-// half its rays from the second frame on, a panned one not many more; the picture converges within
-// the bound the accumulation was accepted at; a replay draws the same bytes; and a shadow that has
-// moved is gone from the answers two frames later.
+// **What is held.** With no device: whose turn a pixel's is (the C++ function; its twin in the
+// shader is held by the counts and bytes below), the order the cycle's offsets are drawn in so that
+// a pixel tracing every other frame still sees them spread over itself, and what the switch is
+// refused beside. On a card, a box 4 m above a still ground with the accumulation and the sun pass
+// on: the switch off keeps nothing; the first frame after a reset is the sun pass's own to the
+// byte; a held view asks about half its rays from the second frame on, a panned one not many more; a
+// replay draws the same bytes; and a shadow that has moved is gone from the answers two frames
+// later. And five bars' shadows, whose edges settle near the converged picture's. The bound the
+// accumulation itself was accepted at, on leaf-cards' crowns, is not held here.
 //
 // The rays are counted by reading back the bits the pass wrote (`sun_alternate_history`), so no
 // case here can pass with the pass tracing every pixel.
@@ -16,6 +18,7 @@
 #include "shadow_fixture.h"
 
 #include <domain/gfx/commands.h>
+#include <domain/gfx/display.h>
 #include <domain/gfx/resources.h>
 #include <foundation/tunables/tunables.h>
 
@@ -64,14 +67,25 @@ SceneInstance placed(u32 mesh, Vec3 at, Vec3 scale) {
 // The box, 2 m across and 4 m up, `x` metres along x.
 SceneInstance box_at(f32 x) { return placed(1, Vec3{x, 4.0f, 0.0f}, Vec3{1.0f, 1.0f, 1.0f}); }
 
-// A ground 24 m across and the box, both of one plain grey, the LOD builder's leaves as roots so
+// Which caster stands over the ground: the box, or five flat bars 0.4 m wide, 0.8 m apart and 3 m
+// long along z, whose ten long shadow edges run up the picture.
+enum class Over : u8 { box, bars };
+
+// A ground 24 m across and the caster, both of one plain grey, the LOD builder's leaves as roots so
 // every frame draws one cut.
-bool make_box_scene(SceneData& out, std::string& error) {
+bool make_ground_scene(Over over, SceneData& out, std::string& error) {
   fixture::MeshSource sheet;
   fixture::add_face(sheet, Vec3{-1.0f, 0.0f, -1.0f}, Vec3{0.0f, 0.0f, 2.0f},
                     Vec3{2.0f, 0.0f, 0.0f});
   fixture::MeshSource box;
-  fixture::add_box(box, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f);
+  if (over == Over::box) {
+    fixture::add_box(box, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f);
+  } else {
+    for (u32 b = 0; b < 5; ++b) {
+      const f32 left = -1.8f + 0.8f * static_cast<f32>(b);
+      fixture::add_box(box, left, -0.05f, -1.5f, left + 0.4f, 0.05f, 1.5f);
+    }
+  }
   geometry::ClusterLodMesh parts[2];
   if (!fixture::leaves_as_roots(sheet, parts[0], error) ||
       !fixture::leaves_as_roots(box, parts[1], error) ||
@@ -113,9 +127,9 @@ struct Rig {
   bool available = true;
 
   // The sun alone, traced, no dither: a difference between two frames is the offsets' or the rays'.
-  bool build(const gfx::Device& on) {
+  bool build(const gfx::Device& on, Over over = Over::box) {
     device = &on;
-    if (!make_box_scene(data, error)) return false;
+    if (!make_ground_scene(over, data, error)) return false;
     RenderSettings settings;
     settings.raster = RasterMode::Hardware;
     settings.shadows = ShadowMode::RayTraced;
@@ -201,15 +215,75 @@ FrameDesc frame_at(f32 along) {
   return frame;
 }
 
-f64 rms_codes(const Vector<u8>& a, const Vector<u8>& b) {
-  f64 sum = 0.0;
+// The bars' shadows from below the bars: the eye 3 m up, under the caster's 4, so no bar is in the
+// picture. The renderer's stand-in sun, (0.4, 0.8, 0.45) before it is made a unit, throws the bars'
+// middle to (-2, 0, -2.25), where the eye looks.
+FrameDesc frame_under_bars() {
+  FrameDesc frame;
+  frame.camera.position = absolute(WorldPos::origin(), Vec3{-2.0f, 3.0f, 0.5f});
+  frame.camera.target = absolute(WorldPos::origin(), Vec3{-2.0f, 0.0f, -2.25f});
+  return frame;
+}
+
+// The light a pixel shows, in linear light, where a blend of samples is a mean.
+Vector<f32> light_of(const CapturedFrame& shot) {
+  Vector<f32> out(k_count);
   for (u32 p = 0; p < k_count; ++p) {
-    const f64 d = 0.2126 * (f64{1.0} * a[p * 4] - b[p * 4]) +
-                  0.7152 * (f64{1.0} * a[p * 4 + 1] - b[p * 4 + 1]) +
-                  0.0722 * (f64{1.0} * a[p * 4 + 2] - b[p * 4 + 2]);
+    out[p] = 0.2126f * gfx::sdr_decode(static_cast<f32>(shot.color[p * 4]) / 255.0f) +
+             0.7152f * gfx::sdr_decode(static_cast<f32>(shot.color[p * 4 + 1]) / 255.0f) +
+             0.0722f * gfx::sdr_decode(static_cast<f32>(shot.color[p * 4 + 2]) / 255.0f);
+  }
+  return out;
+}
+
+// A pixel a shadow's edge crosses, and the light between its two sides.
+struct EdgePixel {
+  u32 p = 0;
+  f32 contrast = 0.0f;
+};
+
+// **How an edge is found**, in the converged picture alone, so a wrong arm cannot choose the pixels
+// it is judged on: where the 5x5 about a pixel holds both the ground lit and the ground in shadow
+// (its brightest and darkest are apart by more than half of the picture's own contrast) and the
+// pixel stands between them, more than a twentieth from either. The whole picture has to be ground.
+void edge_pixels(const Vector<f32>& light, Vector<EdgePixel>& out) {
+  f32 brightest = 0.0f;
+  f32 darkest = 1.0e9f;
+  for (const f32 v : light) {
+    brightest = v > brightest ? v : brightest;
+    darkest = v < darkest ? v : darkest;
+  }
+  for (u32 y = 2; y + 2 < k_down; ++y) {
+    for (u32 x = 2; x + 2 < k_across; ++x) {
+      f32 high = 0.0f;
+      f32 low = 1.0e9f;
+      for (u32 j = 0; j < 5; ++j) {
+        for (u32 i = 0; i < 5; ++i) {
+          const f32 v = light[(y + j - 2) * k_across + (x + i - 2)];
+          high = v > high ? v : high;
+          low = v < low ? v : low;
+        }
+      }
+      if (high - low <= 0.5f * (brightest - darkest)) continue;
+      const f32 share = (light[y * k_across + x] - low) / (high - low);
+      if (share <= 0.05f || share >= 0.95f) continue;
+      EdgePixel edge;
+      edge.p = y * k_across + x;
+      edge.contrast = high - low;
+      out.push_back(edge);
+    }
+  }
+}
+
+// How far `light` stands from `converged` over the edges, rms, as a share of each edge's contrast.
+f64 edge_error(const Vector<EdgePixel>& edges, const Vector<f32>& light,
+               const Vector<f32>& converged) {
+  f64 sum = 0.0;
+  for (const EdgePixel& edge : edges) {
+    const f64 d = static_cast<f64>(light[edge.p] - converged[edge.p]) / edge.contrast;
     sum += d * d;
   }
-  return std::sqrt(sum / k_count);
+  return edges.empty() ? 0.0 : std::sqrt(sum / static_cast<f64>(edges.size()));
 }
 
 bool same_bytes(const CapturedFrame& a, const CapturedFrame& b) {
@@ -280,6 +354,49 @@ TEST_CASE("sun alternate: the paired order keeps the cycle and spreads both halv
   CHECK(control_x > 0.2);
 }
 
+// What the switch is taken with and what it is refused beside, off any device: `mean` is the
+// reference a picture is held to, so it keeps every ray, and the second light witness would read a
+// carried answer as light that changed.
+TEST_CASE("sun alternate: taken under the blend alone, and refused under mean") {
+  gfx::DeviceFeatures features;
+  features.mesh_shader = true;
+  features.buffer_int64_atomics = true;
+  features.ray_query = true;
+  features.acceleration_structure = true;
+  features.cluster_acceleration_structure = true;
+  const auto alternates = [&features](ShadowMode shadows) {
+    RenderSettings settings;
+    settings.raster = RasterMode::Hardware;
+    settings.shadows = shadows;
+    ResolvedSettings resolved;
+    resolve_settings(settings, features, nullptr, resolved);
+    return resolved.sun_alternate;
+  };
+  const ScopedTunable sun_pass("renderer.shadow.sun_pass", "true");
+  const ScopedTunable mode("renderer.reconstruction.accumulation", "on");
+  CHECK_FALSE(alternates(ShadowMode::RayTraced));  // off by default
+  const ScopedTunable alternate("renderer.shadow.sun_alternate", "true");
+  REQUIRE(alternates(ShadowMode::RayTraced));
+  CHECK_FALSE(alternates(ShadowMode::Off));
+  {
+    const ScopedTunable mean("renderer.reconstruction.accumulation", "mean");
+    CHECK_FALSE(alternates(ShadowMode::RayTraced));
+  }
+  {
+    const ScopedTunable none("renderer.reconstruction.accumulation", "off");
+    CHECK_FALSE(alternates(ShadowMode::RayTraced));
+  }
+  {
+    const ScopedTunable no_pass("renderer.shadow.sun_pass", "false");
+    CHECK_FALSE(alternates(ShadowMode::RayTraced));
+  }
+  {
+    const ScopedTunable witness("renderer.reconstruction.light_moments", "3");
+    CHECK_FALSE(alternates(ShadowMode::RayTraced));
+  }
+  CHECK(alternates(ShadowMode::RayTraced));  // each put back
+}
+
 // Off by default, and without the switch a renderer that accumulates with the sun pass keeps
 // nothing of it; with the switch and no accumulation, the same.
 TEST_CASE("sun alternate: off by default, and refused without the accumulation") {
@@ -311,9 +428,8 @@ TEST_CASE("sun alternate: off by default, and refused without the accumulation")
 }
 
 // The first frame has nothing to carry, so it is the sun pass's to the byte (offset 0 is the same
-// in both orders); the frames after it ask about half as many rays; the picture they leave is
-// within the accumulation's own bound of the converged one; a replay draws the same bytes.
-TEST_CASE("sun alternate: a held view asks half its rays and converges within the bound") {
+// in both orders); the frames after it ask about half as many rays; a replay draws the same bytes.
+TEST_CASE("sun alternate: a held view asks half its rays and replays to the byte") {
   fixture::Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("skipped: " << gpu.why);
@@ -321,11 +437,9 @@ TEST_CASE("sun alternate: a held view asks half its rays and converges within th
   }
   const ScopedTunable sun_pass("renderer.shadow.sun_pass", "true");
   const ScopedTunable phases("renderer.reconstruction.phases", "16");
-  CapturedFrame converged;
+  const ScopedTunable mode("renderer.reconstruction.accumulation", "on");
   CapturedFrame full_first;
-  CapturedFrame full_held;
   {
-    const ScopedTunable mode("renderer.reconstruction.accumulation", "mean");
     Rig rig;
     const bool built = rig.build(gpu.device);
     if (!rig.available) {
@@ -333,17 +447,9 @@ TEST_CASE("sun alternate: a held view asks half its rays and converges within th
       return;
     }
     REQUIRE_MESSAGE(built, rig.error);
-    REQUIRE_MESSAGE(rig.shoot(frame_at(0.0f), converged), rig.error);
-  }
-  const ScopedTunable mode("renderer.reconstruction.accumulation", "on");
-  {
-    Rig rig;
-    REQUIRE_MESSAGE(rig.build(gpu.device), rig.error);
     FrameDesc frame = frame_at(0.0f);
-    for (u32 k = 0; k < 32; ++k) {
-      frame.history_reset = k == 0;
-      REQUIRE_MESSAGE(rig.shoot(frame, k == 0 ? full_first : full_held), rig.error);
-    }
+    frame.history_reset = true;
+    REQUIRE_MESSAGE(rig.shoot(frame, full_first), rig.error);
   }
   const ScopedTunable alternate("renderer.shadow.sun_alternate", "true");
   Rig rig;
@@ -351,7 +457,6 @@ TEST_CASE("sun alternate: a held view asks half its rays and converges within th
   REQUIRE(rig.resolved.sun_alternate);
   CHECK(rig.renderer.sun_alternate_bytes() >= u64{k_plane_words} * 2 * sizeof(u32) * 2);
   CapturedFrame first;
-  CapturedFrame sixteenth;
   CapturedFrame held;
   Vector<u32> planes;
   u32 all = 0;
@@ -360,7 +465,7 @@ TEST_CASE("sun alternate: a held view asks half its rays and converges within th
   FrameDesc frame = frame_at(0.0f);
   for (u32 k = 0; k < 32; ++k) {
     frame.history_reset = k == 0;
-    REQUIRE_MESSAGE(rig.shoot(frame, k == 0 ? first : k == 15 ? sixteenth : held), rig.error);
+    REQUIRE_MESSAGE(rig.shoot(frame, k == 0 ? first : held), rig.error);
     CHECK(rig.renderer.sun_alternate_carries() == (k > 0));
     REQUIRE_MESSAGE(rig.planes(planes), rig.error);
     const u32 asked = bits_set(planes, 0);
@@ -378,13 +483,6 @@ TEST_CASE("sun alternate: a held view asks half its rays and converges within th
   // Half, and beside it the pixels whose cluster last frame's sample was not on: the outlines'.
   CHECK(least >= all * 2 / 5);
   CHECK(most <= all * 3 / 5);
-  const f64 at16 = rms_codes(sixteenth.color, converged.color);
-  const f64 at32 = rms_codes(held.color, converged.color);
-  MESSAGE("rms luma codes of the cycle's mean: " << at16 << " after 16 frames, " << at32
-                                                 << " after 32; every pixel tracing, "
-                                                 << rms_codes(full_held.color, converged.color));
-  CHECK(at16 <= 8.0);  // R158's bound (temporal-sampling.md)
-  CHECK(at32 <= 8.0);
 
   CapturedFrame again;
   for (u32 k = 0; k < 32; ++k) {
@@ -392,6 +490,78 @@ TEST_CASE("sun alternate: a held view asks half its rays and converges within th
     REQUIRE_MESSAGE(rig.shoot(frame, again), rig.error);
   }
   CHECK(same_bytes(held, again));
+}
+
+// **What a shadow's edge settles on**, over the edge's pixels alone: over the whole picture the
+// ground on either side, which every offset answers alike, hides a wrong order under any bound.
+//
+// The numbers are the fixture's own geometry worked by arithmetic (temporal-sampling.md, "The sun's
+// ray on alternating pixels, as written"): this eye, this sun and these bars at 256 x 144, sixteen
+// offsets, the blend's running mean. An edge crosses 912 pixels with a share between 0.05 and 0.95.
+// Against the cycle's mean the error there is 0.074 of the contrast after 16 frames and 0.082 after
+// 32 as built, and **0.262 and 0.276 with the offsets left in the sequence's own order**, whose
+// even frames all sample one side of the pixel. 0.15 lies between: 1.8 times the one, and the other
+// is 1.7 times it. It is not the bound the accumulation was accepted at, which is leaf-cards'.
+TEST_CASE("sun alternate: a shadow's edges settle near the converged picture's") {
+  fixture::Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const ScopedTunable sun_pass("renderer.shadow.sun_pass", "true");
+  const ScopedTunable phases("renderer.reconstruction.phases", "16");
+  const ScopedTunable weight("renderer.reconstruction.weight", "0.1");
+  Vector<f32> converged;
+  {
+    const ScopedTunable mean("renderer.reconstruction.accumulation", "mean");
+    Rig rig;
+    const bool built = rig.build(gpu.device, Over::bars);
+    if (!rig.available) {
+      MESSAGE("skipped: " << rig.error);
+      return;
+    }
+    REQUIRE_MESSAGE(built, rig.error);
+    CapturedFrame shot;
+    REQUIRE_MESSAGE(rig.shoot(frame_under_bars(), shot), rig.error);
+    // The premise of `edge_pixels`: one instance, the ground, fills the picture.
+    u32 other = 0;
+    for (u32 p = 0; p < k_count; ++p)
+      other += shot.ids[p * k_id_words] != shot.ids[0] ? 1u : 0u;
+    REQUIRE(other == 0);
+    converged = light_of(shot);
+  }
+  Vector<EdgePixel> edges;
+  edge_pixels(converged, edges);
+  REQUIRE(edges.size() > 600);  // 912 by the arithmetic above
+  const ScopedTunable mode("renderer.reconstruction.accumulation", "on");
+  const auto settle = [&](bool alternating, f64& at16, f64& at32) {
+    const ScopedTunable alternate("renderer.shadow.sun_alternate", alternating ? "true" : "false");
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, Over::bars), rig.error);
+    REQUIRE(rig.resolved.sun_alternate == alternating);
+    FrameDesc frame = frame_under_bars();
+    CapturedFrame shot;
+    for (u32 k = 0; k < 32; ++k) {
+      frame.history_reset = k == 0;
+      REQUIRE_MESSAGE(rig.shoot(frame, shot), rig.error);
+      if (k == 15) at16 = edge_error(edges, light_of(shot), converged);
+    }
+    at32 = edge_error(edges, light_of(shot), converged);
+  };
+  f64 full16 = 0.0;
+  f64 full32 = 0.0;
+  f64 half16 = 0.0;
+  f64 half32 = 0.0;
+  settle(false, full16, full32);
+  settle(true, half16, half32);
+  MESSAGE("rms share of the contrast over " << edges.size() << " edge pixels, after 16 and 32 "
+                                            << "frames: every pixel tracing " << full16 << ", "
+                                            << full32 << "; alternating " << half16 << ", "
+                                            << half32);
+  CHECK(half16 <= 0.15);
+  CHECK(half32 <= 0.15);
+  // The measure itself, on the arm that sees the whole cycle: 0.018 and 0.031 by the arithmetic.
+  CHECK(full32 <= 0.06);
 }
 
 // A camera that moves: the place a pixel's surface stood is as often a pixel that did not ask as
@@ -418,7 +588,7 @@ TEST_CASE("sun alternate: a panned view still carries") {
   u32 all = 0;
   u32 most = 0;
   for (u32 k = 0; k < 12; ++k) {
-    FrameDesc frame = frame_at(0.04f * static_cast<f32>(k));  // about a pixel a frame
+    FrameDesc frame = frame_at(0.04f * static_cast<f32>(k));  // 0.63 of a pixel a frame
     frame.history_reset = k == 0;
     REQUIRE_MESSAGE(rig.shoot(frame, shot), rig.error);
     REQUIRE_MESSAGE(rig.planes(planes), rig.error);
@@ -433,7 +603,7 @@ TEST_CASE("sun alternate: a panned view still carries") {
 
 // Light that moves: the box moves a metre between two frames, and the ground its shadow left is
 // answered from before the move for one frame, by the pixels that did not trace, and by none the
-// frame after. Fails with an answer carried twice.
+// frame after. Fails with an answer carried twice, and with none carried at all.
 TEST_CASE("sun alternate: a shadow that moved is out of the answers two frames later") {
   fixture::Gpu gpu;
   if (!gpu.ok) {
@@ -441,6 +611,7 @@ TEST_CASE("sun alternate: a shadow that moved is out of the answers two frames l
     return;
   }
   const ScopedTunable sun_pass("renderer.shadow.sun_pass", "true");
+  const ScopedTunable phases("renderer.reconstruction.phases", "16");  // the rim left out fits it
   const ScopedTunable mode("renderer.reconstruction.accumulation", "on");
   const ScopedTunable alternate("renderer.shadow.sun_alternate", "true");
   Rig rig;
@@ -492,8 +663,9 @@ TEST_CASE("sun alternate: a shadow that moved is out of the answers two frames l
   }
   MESSAGE("the shadow left " << left << " pixels; answered blocked one, two and three frames on: "
                              << still[0] << ", " << still[1] << ", " << still[2]);
-  REQUIRE(left > 100);            // the fixture's premise
-  CHECK(still[0] <= left * 3 / 5);  // those that did not trace
+  REQUIRE(left > 100);              // the fixture's premise
+  CHECK(still[0] >= left * 2 / 5);  // those that did not trace carried the answer of before
+  CHECK(still[0] <= left * 3 / 5);
   CHECK(still[1] == 0);
   CHECK(still[2] == 0);
 }

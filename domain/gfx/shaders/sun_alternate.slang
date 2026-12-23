@@ -21,10 +21,10 @@
 // on that order: each ray is its pixel's own and lands in its pixel's own bits.
 //
 // **Why a list.** The pixels that trace are half of every row, so without one every warp would hold
-// some and run the traversal to its slowest ray, with half its lanes masked off: half the rays for
-// all of the time. A group of 256 pixels decides first, lists those that trace, and only its first
-// `count` threads go on, packed; the rest end at the last barrier and hold nothing while the rays
-// run. That is why nothing waits behind the rays: a traced bit reaches the buffers by an atomic.
+// some, and a warp runs until its slowest lane is done. A group of 256 pixels decides first, lists
+// those that trace, and only its first `count` threads go on, packed; the rest end at the last
+// barrier, and nothing waits behind the rays: a traced bit reaches the buffers by an atomic. This is
+// meant to let the idle lanes' warps go while the rays run; what it returns has not been measured.
 
 #define RESOLVE_SUN_ALTERNATE 1
 #include "resolve_half_sun.slang"

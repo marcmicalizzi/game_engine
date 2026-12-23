@@ -1619,7 +1619,7 @@ class SceneRenderer {
   // `renderer.reconstruction.accumulation` is on or mean.
   class AccumulationPass* accumulation_ = nullptr;
   // The sun's ray on alternating pixels (src/sun_alternate.h; R162): null unless
-  // `renderer.shadow.sun_alternate` is on beside the sun pass and the accumulation it needs. The
+  // `renderer.shadow.sun_alternate` is on beside what it needs (settings.cpp says what). The
   // functions are sun_alternate.cpp's; `dispatch_sun_pass` records one view of the sun pass, with
   // whichever of the two pipelines its slot holds.
   class SunAlternate* sun_alternate_ = nullptr;
