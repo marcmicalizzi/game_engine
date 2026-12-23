@@ -587,10 +587,13 @@ TEST_CASE("wet surface: the eye and a pane see the material the water would make
   }
 }
 
-// The least the wet block must move the floor, in codes: the tint's own floor
-// (instance_tint_tests.cpp, `k_floor_codes`, 1,800 over the same pixels) by the light this block
-// takes away over what that tint did. At 0.8 a brick keeps 0.833, 0.788 and 0.749 of the stone's
-// 0.8, 0.7 and 0.6, so 0.43 of reflectance goes over the three channels, where the tint took 1.23.
+// The least the wet block must move the floor, in codes. An estimate by proportion and not this
+// scene's measurement: the tint's own floor (instance_tint_tests.cpp, `k_floor_codes`, 1,800, a
+// code a pixel over the same pixels) by the light this block takes away over what that tint did. At
+// 0.8 a brick keeps 0.833, 0.788 and 0.749 of the stone's 0.8, 0.7 and 0.6, so 0.43 of reflectance
+// goes over the three channels, where the tint took 1.23: 0.35 of 1,800 is 630. That is a third of
+// a code a pixel, so it leans on the floor beside the block moving by whole codes, as it does under
+// the tint; the message prints what it was.
 constexpr u64 k_floor_codes = 600;
 
 // Red with gi_update.slang's `if (k_scene_wet)` block taken out.

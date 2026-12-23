@@ -65,7 +65,8 @@ static_assert(offsetof(WetSurfaceRecord, no_flags) == offsetof(ResolveMaterial, 
               offsetof(WetSurfaceBand, no_flags) == offsetof(ResolveMaterial, flags));
 
 // wet_ground.slang's constants the roughness below reads (S99's; the gfx tests hold them to
-// `wet_reference.h`'s).
+// `wet_reference.h`'s). On a wall the damp and the film's roughness are a choice: no source read
+// measures a wetted wall's gloss (wet-surfaces-grounding.md, "What the gloss does").
 inline constexpr f32 k_wet_surface_porosity_full = 0.3f;
 inline constexpr f32 k_wet_surface_damp = 0.7f;
 inline constexpr f32 k_wet_surface_film_from = 0.85f;
