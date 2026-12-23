@@ -1116,7 +1116,32 @@ function Wait-GateLeftovers {
   }
 }
 
-Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, Split-ReachAlternatives, Get-CTestCommand,
+function Get-PipelineCacheRecord {
+  <#
+  .SYNOPSIS
+    What a run's pipeline cache directory holds (T292; docs/ci/a-runs-pipeline-cache.md): the bytes of
+    every file under it, the cache files (`<vendor>-<device>-<driver>.bin`, one a test executable) and
+    the part files left beside them. A part is `<file>.part-` and exactly 27 lower-case hexadecimal
+    digits, as `is_pipeline_cache_part` (domain/gfx/src/pipeline_cache.cpp) has it; a temporary copy is
+    in the bytes and in neither count. Never throws: the gate's verdict does not depend on it, so a
+    directory that cannot be read whole gives what was read and `why`: an entry that goes while it is
+    listed (a part another process merged) costs its own count and no other's.
+  #>
+  param([Parameter(Mandatory)][string]$Directory)
+  $record = [pscustomobject]@{ bytes = [long]0; files = 0; part_files = 0; why = '' }
+  $faults = @()
+  try {
+    foreach ($f in @(Get-ChildItem -LiteralPath $Directory -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable faults)) {
+      try { $record.bytes += $f.Length } catch { $record.why = $_.Exception.Message; continue }
+      if ($f.Name -cmatch '\.bin\z') { $record.files++ }
+      elseif ($f.Name -cmatch '\.bin\.part-[0-9a-f]{27}\z') { $record.part_files++ }
+    }
+    if (@($faults).Count) { $record.why = "$(@($faults)[0])" }
+  } catch { $record.why = $_.Exception.Message }
+  $record
+}
+
+Export-ModuleMember -Function Get-PipelineCacheRecord, Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, Split-ReachAlternatives, Get-CTestCommand,
   Get-CTestList, Get-ReachSelection, Get-ReachAdded, ConvertTo-NameFilter, Get-SplitPlan, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Wait-GateLeftovers, Get-GateSteps, Get-BudgetStepState,

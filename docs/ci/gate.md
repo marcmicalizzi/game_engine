@@ -31,6 +31,8 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 | `-MemoryWaitMinutes <n>` | the longest wait for memory before a configure or a build attempt (default 15); a timeout proceeds and is kept in the verdict (`memory_wait_timeouts`) |
 | `-EarlySuites` | **off by default** (T400): each wave-one suite starts when its own build is done, beside the builds still to come, not after all three ([below](#the-early-suites-off-by-default)). Without it the gate's order, console and verdict are what they were before the switch. The default is turned only by a later row, after a night's gate has been run with the switch and read |
 | `-SuiteSettleSeconds <s>` | under `-EarlySuites` only: how long the suite started last has run before a build's memory check reads the machine (default 120); a parameter for the tests, not for a gate |
+| `-PipelineCache` | **off by default** (T292): every suite the gate starts keeps its pipelines in one directory, `<Logs>/<Batch>-pipeline-cache` ([below](#one-pipeline-cache-for-the-gate-off-by-default)). Without it no suite is given the variable, and the console and the verdict say nothing of it |
+| `-PipelineCacheFrom <dir>` | under `-PipelineCache` only: the directory an earlier gate left, which this one continues in, for a follow-up. A missing one, one inside `-Root`, or no `-PipelineCache` is refused, exit 2 |
 | `-BudgetWaitQuiet <s>` | the frame budgets' `-WaitQuiet`, the longest wait for a quiet machine before each run is flown (default 120) |
 | `-BudgetPrevious <dir>` | the binaries `tools/after-gate.ps1 -CopyTo` kept at the last merge: the busy runs' end flight is then a pair against that engine-view ([below](#a-busy-end-flight-judged-by-a-pair)); a folder with no `kept.json`, or whose engine-view is not the bytes it names, flies the end flight alone, as without it, and the console says why |
 | `-Completes <verdict>` | a follow-up that completes an earlier verdict of the same tip: it runs no check or suite, only the earned steps that verdict lacks or holds inconclusive, after the release build when one of them flies its binaries (below); no `-Reach` with it, and never the verdict this run would write |
@@ -39,7 +41,7 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 Exit **0** green; **1** red (the summary names every reason); **4** nothing red and a step inconclusive: the budgets over only on a busy machine twice, or a first flight that exits 6 (a run compared with nothing for its session state) whether or not a busy run was flown again, or a step a follow-up `-Skip`s that its earlier verdict holds inconclusive; the summary names every step that is not green or skipped, by state, and `-Completes` completes it; **2** refused, before anything runs:
 an unknown `-Skip` name, a `-Root` that is not a git worktree or is not clean at its HEAD (the
 refusal lists what is in the way), a `-Logs` inside `-Root`, a `-Completes` verdict that cannot be
-completed ([below](#a-follow-up-that-completes-a-verdict)), a `-Completes` naming the verdict this run would write (refused before the set-aside below, so that file keeps its name: give the follow-up a `-Batch` of its own). A run that is refused or stops
+completed ([below](#a-follow-up-that-completes-a-verdict)), a `-PipelineCacheFrom` that names no directory, a `-Completes` naming the verdict this run would write (refused before the set-aside below, so that file keeps its name: give the follow-up a `-Batch` of its own). A run that is refused or stops
 part-way leaves no verdict of that batch name: the last `<Batch>-gate.verdict.json` in `-Logs` is
 renamed `<Batch>-gate.verdict.previous-<stamp>.json` before anything else can fail, so no older
 green outlives it where `tools/after-gate.ps1` would read it.
@@ -276,6 +278,36 @@ listener check, budgets' busy runs, weaker card | after wave two | the same
   `SUITE <preset> started (<id>)` lines. **With the switch or without, a gate stopped by Ctrl+C can
   exit 0**, which is what PowerShell documents for a script run with `-File`: a gate is green by its
   verdict file, and a stopped one has written none.
+
+## One pipeline cache for the gate, off by default
+
+A gate's second suite finds a pipeline the first one compiled only while the driver's own disk cache
+still holds it, and the driver drops files between suites
+([what asks for them](a-runs-pipeline-cache.md#what-asks-for-them)). `-PipelineCache` (T292) names one
+directory for the whole gate. **It is off by default**: no gate has run it yet (2026-12-22), and no
+whole suite but the water's and the renderer's has run under such a directory.
+
+- **Every suite gets the same directory**, `<Logs>/<Batch>-pipeline-cache`, as
+  `ENGINE_TEST_PIPELINE_CACHE` in its environment: both waves' suites, either half of the split line, a
+  part run again alone, the weaker card's set. Only `Start-DevTest` sets it, so the budgets, the
+  occupancy, the listener check, the containers and the server leg are what they were. Each test
+  executable has a directory of its own inside.
+- **It stands beside the logs**, never in the gate worktree. Do not put `-Logs` under the system temp
+  directory, which Windows sweeps; the gate does not check.
+- **A follow-up continues in the first gate's directory** with `-PipelineCache -PipelineCacheFrom <dir>`.
+  One that is not there is refused rather than made: an empty one would compile everything again and
+  look like the switch doing nothing. A gate run again under the same `-Batch` and `-Logs` goes on in
+  its own earlier directory; `bytes_at_start` says so.
+- **The verdict holds what was left** (`pipeline_cache`): `directory`, `bytes_at_start`, `bytes` (every
+  file under it, at the gate's end), `files` (the cache files, one a test executable), `part_files`
+  (what a process left beside a file another one had written meanwhile: `<file>.part-` and 27
+  hexadecimal digits) and `not_read`, why it could not be read whole, empty when it was. **It is
+  information**: it has no state, turns nothing red, and `-Completes` does not fold it. A part left is
+  not a fault by itself: the last two processes of one executable can end together, and the next device
+  to open the file would merge it.
+- **The coordinator removes the directory, after the merge**, once no follow-up can want it; the gate and
+  `tools/after-gate.ps1` never do. It has to go because a cache file never drops an old entry (roadmap
+  T305): carried from merge to merge it would only grow, and every test process reads its file whole.
 
 ## A follow-up that completes a verdict
 
@@ -1015,7 +1047,10 @@ build's failure `msvc-debug`'s suite ends only once `msvc-minimal`'s third attem
 a suite's settle time as half a second and waits it twice, to hold that the memory check comes after
 it. Another completes a verdict the switch wrote (`-Completes`). Every other scenario runs without
 the switch, as it stood before it, and two cases over the green batch's run hold the old order: every
-build before any suite, the console's markers in sequence and the verdict's fields by name. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
+build before any suite, the console's markers in sequence and the verdict's fields by name.
+`-PipelineCache` has two gate runs and a refusal (T292): every stand-in suite logs what
+`ENGINE_TEST_PIPELINE_CACHE` held, absent from the green batch's run, and any other step that has it says
+so. The test clears its own copy first: a real gate under the switch hands it to this test too. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
 up after 60 s and logged `barrier-timeout`, which failed the wave case once in 55 runs beside a
 Linux container build and never alone, so the case had a clock in it after all. Now a gate that
 ran wave one a suite at a time would leave its first suite at the barrier for good, the gate
@@ -1065,6 +1100,7 @@ case by its mark.
 
 **What the scripts deliberately do not do**: take or wait on the GPU lock (every test takes it,
 ADR-0049); stop a process, theirs included; reset, stack or cherry-pick the gate worktree (the
-coordinator's, before the gate); decide a merge; retry a failed test; read a pass from a console;
+coordinator's, before the gate); remove a run's pipeline cache (the coordinator's, after the merge);
+decide a merge; retry a failed test; read a pass from a console;
 write inside the gate worktree other than through the tree's own tools and the `-SamplesFrom` copy;
 push without being told to.
