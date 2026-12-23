@@ -51,8 +51,9 @@ before.
 
 **The draw.** Heitz (2018) draws a normal from the distribution of the *visible* normals,
 D_V(h) = G1(v) max(0, v·h) D(h) / v_z: stretch the view by α, draw a point of the half sphere it sees,
-unstretch. `sampling.slang`'s `sample_ggx_vndf` is that draw, in this tree since the path tracer, and
-the resolve uses the same function. Dupuy and Benyoub (2023) reach the same density by a cap of the
+unstretch. `sampling.slang`'s `sample_ggx_vndf` is that draw, in this tree since 2026-09-18 for the
+reference path tracer and named there after Heitz 2018; how that paper was read then is not recorded.
+The resolve calls the same function, and this row changes nothing in it. Dupuy and Benyoub (2023) reach the same density by a cap of the
 sphere with less arithmetic; not taken, since two samplers of one lobe is one to keep in step.
 
 **What it is worth.** The reflected direction l has the density D_V(h) / (4 v·h), and the BSDF's
@@ -206,6 +207,24 @@ last frame drew the same instance within a pixel of where the motion says this s
 middle. The plain-mean mode is drawn sampled from its first frame, since nobody sees a cycle before
 its end.
 
+**A known fault of this stage: the change is a step in brightness, not only in form.** With w the
+band's traced share of the pixel, m the middle's weight and E the reflected light as a multiple of the
+ambient, the middle draws 1 − w m + w m E of the ambient's share. A sample draws 1 − w + w k E, where
+k is the lobe's own reflectance over the split sum's fit of it, which the middle takes. For a metal of
+F0 0.6 seen head on, reflecting light five times its ambient:
+
+| roughness | w | m | k | middle | samples' mean | step |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0.15 | 1 | 0.833 | 0.600 / 0.552 = 1.086 | 0.167 + 4.167 = 4.33 | 5.43 | +25 % |
+| 0.35 | 0.5 | 0.167 | 0.590 / 0.486 = 1.214 | 0.917 + 0.417 = 1.33 | 0.5 + 3.03 = 3.53 | **+165 %** |
+
+The samples are the right ones; the middle is dim because it gives most of the light back to the
+ambient. The blend eases the step in at a tenth a frame, so about two thirds of it has come ten frames
+later. It happens at the tenth frame after a cut or a reset, over the whole picture at once, and pixel
+by pixel behind a turn's edge. Under light equal to the ambient only k is left, 9 % and 11 %. The
+turn's comparison above is where it is to be judged, and a default waits for it. (Worked from the
+engine's formulas; k by a 64 × 64 quadrature of the draw. No picture was made.)
+
 **The accumulation's light witnesses turn it off.** Both (`renderer.reconstruction.light_follow` and
 `light_moments`, off by default) take a pixel whose light changed over a still surface for one whose
 history is stale, and a sampled pixel's light changes every frame.
@@ -246,21 +265,26 @@ owner's word. Then a filter over neighbours, if the settled grain shows.
 
 ## Sources
 
-Read through the fetch tool on 2026-12-23. Formulas are taken from the papers' text and written in this
-tree's own words; no listing was copied, and none was read.
+All read on 2026-12-23, each as its line says. The first two are PDFs, read as text from the files the
+fetch tool saved; nothing of either file was executed. Formulas are taken from the papers' text and
+written in this tree's own words; no listing was copied, and none was read.
 
 - E. Heitz, "Sampling the GGX Distribution of Visible Normals", *Journal of Computer Graphics
-  Techniques* 7(4), 2018: pages 1 to 4 and the appendix on the estimator; the listing's pages not
-  read. Its terms, on its last page: CC BY-ND 3.0.
+  Techniques* 7(4), 2018: the paper's own text, from the copy the fetch tool saved: pages 1 to 4 and
+  the appendix on the estimator; the listing's pages not read. Its terms, on its last page: CC BY-ND
+  3.0.
 - B. Walter, S. Marschner, H. Li, K. Torrance, "Microfacet Models for Refraction through Rough
-  Surfaces", *Eurographics Symposium on Rendering* 2007: the GGX distribution, its G1 and its sampling
-  (equations 33 to 36). The copy read states no terms.
+  Surfaces", *Eurographics Symposium on Rendering* 2007: the paper's own text, from the copy the fetch
+  tool saved, a university's: the GGX distribution, its G1 and its sampling (equations 33 to 36). The
+  copy read states no terms.
 - J. Dupuy, A. Benyoub, "Sampling Visible GGX Normals with Spherical Caps", arXiv 2306.05044, 2023:
-  prose and mathematics. No licence on the page read.
-- T. Stachowiak, Y. Uludag, "Stochastic Screen-Space Reflections", course slides, 2015: read as a
-  transcript of the slides; the cone's footprint at a hit against a filtered pyramid, the reuse of
-  neighbours, the accumulation. No terms stated.
-- arXiv 1910.07937: read for the additive recurrence in d dimensions and its constant.
+  its page's own text through the fetch tool, prose and mathematics. No licence on the page read.
+- T. Stachowiak, Y. Uludag, "Stochastic Screen-Space Reflections", course slides, 2015: a transcript
+  of the slides through the fetch tool; the cone's footprint at a hit against a filtered pyramid, the
+  reuse of neighbours, the accumulation. No terms stated.
+- arXiv 1910.07937: through the fetch tool, for the additive recurrence in d dimensions and its
+  constant; whether its abstract page or its full text was not noted. The constant pins nothing by
+  that reading: `glossy_tests.cpp` holds it to its equation, g⁵ = g + 1.
 
 Not read, and nothing here rests on them: the article the recurrence comes from (its site did not
 answer); E. Heitz, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs", 2014 (the

@@ -335,7 +335,7 @@ TEST_CASE("glossy reflect: a sample is drawn only where a history will settle it
     h.frames = frames;
     CHECK(gfx::glossy_frame_flags(gfx::k_glossy_on, h) == 0u);
   }
-  h.frames = 11;
+  h.frames = 10;  // whose share is the settled one: 10 times 0.1f is 1.0f
   CHECK(gfx::glossy_frame_flags(gfx::k_glossy_on, h) == k_settled);
   // A picture resampled from wider views, motion written after the resolve, a blend that keeps no
   // history to speak of.
