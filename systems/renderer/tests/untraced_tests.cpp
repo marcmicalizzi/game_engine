@@ -1127,7 +1127,7 @@ TEST_CASE("renderer: a sward vertex's tone is the mirror's on every tier") {
       MESSAGE(std::string(tier.name) << " unavailable here: the device has no mesh shaders");
       continue;
     }
-    INFO("tier " << tier.name);
+    INFO("tier " << std::string(tier.name));
     CHECK(none.rasterized == tier.drawn_only);
     CHECK(pixels_of(none, k_cube) > 200);
     Options off = plain;  // the records there, the switch off
@@ -1232,7 +1232,7 @@ TEST_CASE("renderer: a sward vertex's occlusion takes the ambient and never the 
       MESSAGE(std::string(tier.name) << " unavailable here: the device has no mesh shaders");
       continue;
     }
-    INFO("tier " << tier.name);
+    INFO("tier " << std::string(tier.name));
     CHECK(sun_off.rasterized == tier.drawn_only);
     Options on = off;
     on.vertex_shade = true;
