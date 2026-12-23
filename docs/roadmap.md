@@ -70,7 +70,7 @@ Plan Phases 1 and 2: [04](plan/04-renderer.md), [10 §10.2](plan/10-roadmap-risk
 | R38 | E9's open clauses: TAA, denoiser, VRS across views | open | R39, R72, R73 | M | research | [E9](experiments/e9-multi-view.md) |
 | R39 | Per-view variable rate shading | open | R37 | M | design | [renderer](subsystems/renderer.md#multi-view-a-viewset-over-one-scene) |
 | R40 | Per-view internal resolution and ray budgets | open | R73, R75 | M | design | [04 §4.6](plan/04-renderer.md#46-extreme-displays) |
-| R41 | One view-agnostic ray tracing cut | open | R37, R51 | M | design | [04 §4.6](plan/04-renderer.md#46-extreme-displays) |
+| R41 | One view-agnostic ray tracing cut | done (2026-10-09, ea436e69c, with F4: a frame that builds the acceleration structures culls every view at the finest view's projection scale and threshold, so the views' cuts are parts of one cut; held by `renderer_tests.cpp`'s "renderer: a turned surround traces its shadows against one cut and not three"; the price is that `--peripheral-lod` does not coarsen the side monitors in such a frame, [one cut for every view](subsystems/renderer.md#one-cut-for-every-view)) | R37, R51 | M | design | [04 §4.6](plan/04-renderer.md#46-extreme-displays) |
 | R42 | Filtered Panini resample | open | R37 | S | routine | [renderer](subsystems/renderer.md#multi-view-a-viewset-over-one-scene) |
 | R43 | Multi-window present, per-output HDR metadata | open | R60 | M | design | [04 §4.6](plan/04-renderer.md#46-extreme-displays) |
 | R44 | UI coordinate model and HUD-safe region | open | | M | design | [04 §4.7](plan/04-renderer.md#47-ui-coordinate-architecture) |
