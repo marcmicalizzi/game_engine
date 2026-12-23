@@ -796,7 +796,7 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
   }
 
   if (!bindless_.create(device, bindless_config(), error) || !create_streaming(resolved, error) ||
-      !upload_geometry(resolved, error)) {
+      !upload_geometry(resolved, error) || !create_sward_shade(error)) {
     destroy();
     return false;
   }
@@ -7288,6 +7288,7 @@ void GpuScene::destroy() noexcept {
   terrain_ring_bytes_ = terrain_chunk_uploads_ = terrain_chunk_upload_bytes_ = 0;
   gfx::destroy_buffer(device, deform_normals);
   gfx::destroy_buffer(device, flora_motion_);
+  gfx::destroy_buffer(device, sward_shade_);
   gfx::destroy_buffer(device, flora_poses_);
   gfx::destroy_buffer(device, sway_caps_);
   sway_lod_on_ = false;

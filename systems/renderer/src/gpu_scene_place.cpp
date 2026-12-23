@@ -7,6 +7,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/shadow_cascades.h>
 
+#include <algorithm>
 #include <initializer_list>
 #include <renderer_log.h>
 
@@ -92,6 +93,39 @@ void GpuScene::measure_flora_padding() {
   ladder_walking_ = false;
 }
 
+// **The vertices' own shade on the device** (G245; grass-kinds.md, "The vertex's own shade"): the
+// section 41 records the load kept (`renderer.sward.vertex_shade`), each mesh's at its run of the
+// merged vertex streams as `create_flora` lays the motion records, and nothing at all where none
+// was kept. It ends at the last mesh that has them, since a vertex past it reads as neutral. Not
+// `create_flora`'s: a mesh that does not sway carries its shade too.
+//
+// **A scene streamed in pages draws none** (the row's second stage): the streamer rewrites every
+// resident cluster's `vertex_offset` to its page's slot (`GeometryStreamer::patch_clusters`), so
+// the vertices the resolve names there are the pool's and this stream's records would be some
+// other vertex's. The address stays 0, which the resolve reads as neutral, and the picture is the
+// one with the switch off.
+bool GpuScene::create_sward_shade(std::string* error) {
+  if (streamed_) return true;
+  u32 end = 0;
+  for (u32 m = 0; m < data_->sources.size() && m < data_->parts.size(); ++m) {
+    const u32 count = static_cast<u32>(data_->sources[m].sward_vertices.size());
+    if (count != 0u) end = std::max(end, data_->parts[m].first_vertex + count);
+  }
+  if (end == 0u) return true;
+  Vector<geometry::ClusterFileSwardVertex> stream(end, geometry::ClusterFileSwardVertex{});
+  for (u32 m = 0; m < data_->sources.size() && m < data_->parts.size(); ++m) {
+    const Vector<geometry::ClusterFileSwardVertex>& shades = data_->sources[m].sward_vertices;
+    for (u32 v = 0; v < shades.size(); ++v)
+      stream[data_->parts[m].first_vertex + v] = shades[v];
+  }
+  const u64 bytes = u64{stream.size()} * sizeof(geometry::ClusterFileSwardVertex);
+  ENGINE_LOG_INFO(log_renderer, "sward vertex shade", log::field("vertices", end),
+                  log::field("bytes", bytes));
+  return gfx::upload_buffer(
+      *device_, stream.data(), bytes,
+      gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, sward_shade_, error);
+}
+
 namespace {
 
 u64 sum(std::initializer_list<const gfx::BufferResource*> buffers) noexcept {
@@ -113,9 +147,10 @@ PlaceBytes GpuScene::place_bytes() const noexcept {
   const u64 arenas = mesh_room_.bytes + terrain_ring_bytes_;
   out.geometry = geometry_buffers > arenas ? geometry_buffers - arenas : 0u;
   out.companions =
-      sum({&indices8, &skin, &lod_coverage, &shadow_coverage, &flora_motion_, &morph_channels,
-           &morph_directory, &morph_slices, &morph_indices, &morph_deltas, &morph_normals,
-           &static_cache, &flora_field_parts_, &paint_pool_, &clas_templates.data});
+      sum({&indices8, &skin, &lod_coverage, &shadow_coverage, &flora_motion_, &sward_shade_,
+           &morph_channels, &morph_directory, &morph_slices, &morph_indices, &morph_deltas,
+           &morph_normals, &static_cache, &flora_field_parts_, &paint_pool_,
+           &clas_templates.data});
   out.micromaps = micromap_bytes();
   out.materials = sum({&materials, &cluster_materials, &terrain_masks, &terrain_formation});
   out.textures = texture_bytes_;

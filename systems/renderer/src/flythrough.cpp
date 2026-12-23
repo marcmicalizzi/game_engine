@@ -598,6 +598,9 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
 #if ENGINE_DEBUG
     (void)mem::pause_allocation_capture(false);
 #endif
+    // The water at the eye is the frame's: asked inside the count, so an allocation there shows.
+    if (options.eye_water != nullptr)
+      frame.eye_water = options.eye_water(options.eye_water_context, frame.camera.position);
     const i64 before_submit_ns = time::monotonic_ns();
     const bool ok = renderer.submit_frame(frame, error) != 0;
     const i64 after_submit_ns = time::monotonic_ns();

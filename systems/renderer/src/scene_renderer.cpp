@@ -103,9 +103,12 @@ void set_light_cap(gfx::ResolveParams& resolve, u32 word, bool cull,
 // The grass's own shadows in the resolve, read once a frame: the sun's contact shadow (G249
 // candidate c; renderer.sward.contact_*), a length of 0, the default, asking nothing; and the
 // canopy's own attenuation (G250; renderer.sward.canopy_lai), whose leaf area of 0, the default,
-// writes the row's three words as zeros, which the resolve reads as off. `motion`: the scene's
-// motion vertex stream (`GpuScene::flora_motion_address`), 0 with none; `records`, its length.
-void set_sward_light(gfx::ResolveParams& resolve, u64 motion, u32 records) noexcept {
+// writes the row's three words as zeros, which the resolve reads as off, read from the scene's
+// motion vertex stream; and the vertices' own shade (G245), zeros where the load kept none.
+void set_sward_light(gfx::ResolveParams& resolve, const GpuScene& scene) noexcept {
+  const u64 motion = scene.flora_motion_address();
+  resolve.sward_shade = scene.sward_shade();
+  resolve.sward_shade_vertices = scene.sward_shade_vertices();
   const SwardContact contact = sward_contact_tunables();
   resolve.sward_contact_m = contact.length_m;
   resolve.sward_contact_steps = contact.steps;
@@ -118,7 +121,7 @@ void set_sward_light(gfx::ResolveParams& resolve, u64 motion, u32 records) noexc
       canopy ? static_cast<f32>(static_cast<f64>(gfx::k_canopy_clumping) * static_cast<f64>(lai) /
                                 gfx::canopy_denominator(static_cast<f64>(gfx::k_canopy_chi)))
              : 0.0f;
-  resolve.sward_motion_vertices = canopy ? records : 0u;
+  resolve.sward_motion_vertices = canopy ? scene.flora_motion_vertices() : 0u;
 }
 // The deformed-vertex pool's allocation record, copied in behind every view's block: it is one
 // record for the frame, not one per view, because the pool's budget is the frame's.
@@ -5082,7 +5085,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // shadows are traced, and 0 traces every light.
     resolve.light_tolerance = shadow_light_tolerance_tunable();
     set_light_cap(resolve, light_cap_word, settings.cull, scene);  // R213
-    set_sward_light(resolve, scene.flora_motion_address(), scene.flora_motion_vertices());
+    set_sward_light(resolve, scene);
     resolve.water_white_tier = water_white_tier_tunable();  // W139
     if (resolved_.hybrid) {
       // **Rays near, maps far** (R102): every light is traced as above within the ray distance of

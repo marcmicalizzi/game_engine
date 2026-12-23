@@ -153,6 +153,14 @@ inline constexpr u32 k_water_shore_fade_baked = 0u;
 inline constexpr u32 k_water_shore_fade_both = 1u;
 inline constexpr u32 k_water_shore_fade_neither = 2u;
 inline constexpr u32 k_water_shore_fade_mirror = 3u;
+// **What an eye under a body's surface sees** (roadmap W370; water.md, "An eye under the water";
+// `renderer.water.underwater`, off). The specialization constant water_eye.slang's
+// `k_water_underwater` is, declared by every water module of the resolve: 1 where the switch is on
+// and the scene has water, and then a frame whose eye the host found in a body's water
+// (`ResolveParams::eye_water_flags`) is drawn through it. Unset, it is 0 and the arm is dropped at
+// the driver's compile, so a pipeline made without it is the one made before. Set on every class of
+// the split resolve, since under water every pixel is the water's.
+inline constexpr u32 k_spec_water_underwater = 370u;
 
 // The maps' share of a hybrid pixel's visibility at `distance` from the eye: 0 nearer than
 // `ray_distance` (the ray's answer alone), 1 past `ray_distance + band` (the maps' alone), linear
@@ -1379,7 +1387,7 @@ inline constexpr u32 k_resolve_stops = 8;
 // pixel — straight into the target's codes, for a capture to count. A measurement, never a picture.
 inline constexpr u32 k_resolve_count_rays = 0x100u;
 
-// Mirrors ResolveParams in visibility_resolve.slang. 544 bytes.
+// Mirrors ResolveParams in visibility_resolve.slang. 720 bytes.
 struct ResolveParams {
   Vec4 sky{};  // rgb shown for empty pixels, and the hemisphere ambient's upper half
   Vec4 sun{};  // xyz normalized direction towards the light, w intensity
@@ -1712,12 +1720,22 @@ struct ResolveParams {
   u64 sward_motion = 0;
   f32 canopy_lai_over_d = 0.0f;
   u32 sward_motion_vertices = 0;
+  // **The sward vertex's own shade** (G245; sward_shade.h; docs/experiments/grass-kinds.md, "The
+  // vertex's own shade"): `sward_shade`, the scene's section 41 records (`GpuScene::sward_shade`),
+  // a u32 a scene-wide vertex, 0 for none and for a scene streamed in pages, whose vertices are its
+  // page slots'; `sward_shade_vertices`, how many it holds, past which a vertex is neutral. Read by
+  // every resolve module, and only by a pipeline made with `k_spec_sward_shade`. The last word is
+  // pad. A new 16-byte row at 672, laid before R273's as G250's is, so that the rows only the water
+  // modules declare stay the block's last: the block grew from 704 to 720 bytes.
+  u64 sward_shade = 0;
+  u32 sward_shade_vertices = 0;
+  u32 sward_shade_pad = 0;
   // **Thin live water on the ground** (R273; water.md, "Thin live water on the ground"): this
   // frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its last
   // words the body's instance, its water material and the scene's terrain mesh) and their count; 0
   // and 0 for none. Read only by the resolve's water modules under the diagnose word's
   // `k_resolve_diagnose_water_live`, and by the classify pass. A new 16-byte row: the block grew
-  // from 656 to 672 bytes, and the row sits at 672 since G250's (688 in all). `water_live_flags`
+  // from 656 to 672 bytes, and the row sits at 688 since G250's and G245's. `water_live_flags`
   // (the row's last word, its pad until 2026-12-16): `k_water_live_relief` where the scene's
   // terrain layers carry a relief (R273, behind `renderer.water.live_relief_mm`, off), so a ground
   // pixel's film takes its knee there; 0 reads no layer.
@@ -1729,6 +1747,11 @@ struct ResolveParams {
   // less the eye's height, metres (above the eye positive). 0 is the eye dry, and the resolve draws
   // what it drew. Read only by the resolve's water modules, which alone declare the row, after
   // R273's. The third word is pad. A new 16-byte row: the block grew from 688 to 704 bytes.
+  // The flags' word is full: bit 0 `k_eye_water_in`, bit 1 `k_eye_water_open`, and bits 2 to 31
+  // (`k_eye_water_instance_shift`) the body's scene instance plus one, 0 where none is named, whose
+  // optics water_eye.slang reads. Thirty bits name instances 0 to 1,073,741,822; past that the host
+  // leaves them 0 (`eye_water_resolve`) and the frame is the one with the medium's switch off. A
+  // loaded scene stays far under it: it holds at most 2^24 (instance, cluster) pairs.
   u32 eye_water_flags = 0;
   f32 eye_water_depth_m = 0.0f;
   u32 eye_water_pad0 = 0;
@@ -1738,8 +1761,9 @@ struct ResolveParams {
   // mesh 0 is a mesh like any other. `water_refract.slang` reads it to tell a refraction ray's hit
   // on the ground from a thing standing in the water, in every scene: a body with no shore record
   // and no live grid included, where nothing else names the terrain's mesh. Read only by the traced
-  // water modules, and only where `k_spec_water_refract_objects` is set. The row's last word, its
-  // pad until 2026-12-20; the block stays 704 bytes.
+  // water modules where `k_spec_water_refract_objects` is set, and by every water module where
+  // `k_spec_water_underwater` is, to light the bed as a bed (water_eye.slang). The row's last word,
+  // its pad until 2026-12-20; the block stays 704 bytes.
   u32 water_ground_mesh = 0;
 };
 // `ResolveParams::water_ground_mesh` for a scene whose terrain mesh is `terrain_mesh`
@@ -1752,6 +1776,10 @@ inline constexpr u32 k_water_live_relief = 1u;
 // With the first and not the second, the open sea's plane is never drawn (W370).
 inline constexpr u32 k_eye_water_in = 1u;
 inline constexpr u32 k_eye_water_open = 2u;
+// Bits 2 to 31, the rest of the word: the body's scene instance plus one, 0 for a body the host did
+// not name or whose instance is past 1,073,741,822, the last the thirty bits hold (the eye's medium
+// is then not drawn; the open sea's rule above still holds). No bit of the word is left.
+inline constexpr u32 k_eye_water_instance_shift = 2u;
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
 // What the lights past the cap are added at (`ResolveParams::light_cap_rays` bits 8 and 9): the
@@ -1771,7 +1799,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 704);
+static_assert(sizeof(ResolveParams) == 720);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's

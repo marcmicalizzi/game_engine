@@ -6,8 +6,10 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
@@ -62,7 +64,7 @@ ResolveClassPlan plan_resolve_classes(const ResolveClassFrame& frame, gfx::Pipel
   plan.classes = frame.water ? gfx::k_resolve_class_all
                              : gfx::k_resolve_class_all & ~gfx::k_resolve_class_water_mask;
   if (frame.mode == ResolveClassMode::Modules && frame.water && plain_module.valid() &&
-      !frame.open_sea && !frame.resample && !frame.measuring) {
+      !frame.open_sea && !frame.underwater && !frame.resample && !frame.measuring) {
     plan.plain = plan.classes & ~gfx::k_resolve_class_water_mask;
     plan.plain_module = plain_module;
   }
@@ -145,6 +147,7 @@ ResolveClassPlan SceneRenderer::plan_frame_classes(u64 frame_index, bool frame_p
   frame.one_draw = (frame_passes_on ? pipelines_.resolve_linear : pipelines_.resolve).valid();
   frame.water = scene.has_water();
   frame.open_sea = scene.water_open_instance() != gfx::k_no_water_open;
+  frame.underwater = frame.water && water_underwater_tunable();
   frame.resample = views_.resample();
   frame.measuring = resolve_stop_tunable(frame_index) != 0;
   frame.mask = resolve_class_measure_tunables().mask;
@@ -251,6 +254,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
+          // W370: on every class of a scene with water, the sky's and the ground's included.
+          water_underwater_specialize(folded.specialization, water);
+          sward_shade_specialize(folded.specialization);  // G245: on every class
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

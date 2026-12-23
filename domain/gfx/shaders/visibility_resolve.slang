@@ -60,6 +60,7 @@
 #include "material.slang"
 #include "scene.slang"
 #include "sky.slang"
+#include "sward_shade.slang"
 #ifdef RESOLVE_WATER
 #include "water.slang"
 #endif
@@ -243,6 +244,11 @@ struct ResolveParams {
   uint64_t sward_motion;
   float canopy_lai_over_d;
   uint sward_motion_vertices;
+  // The sward vertex's own shade (gfx::ResolveParams::sward_shade; G245): 0 is none. Before R273's
+  // row for the reason G250's is.
+  uint64_t sward_shade;
+  uint sward_shade_vertices;
+  uint sward_shade_pad;
 #ifdef RESOLVE_WATER
   // Thin live water on the ground (gfx::ResolveParams::water_live; R273): this frame's copy of the
   // live bodies' grids (water.slang, `WaterLiveRecord`) and their count. Only the water modules
@@ -253,6 +259,7 @@ struct ResolveParams {
   uint water_live_flags;
   // The eye under a body's surface (gfx::ResolveParams::eye_water_*; W370): `k_eye_water_*` and
   // the body's level less the eye's height; 0 the eye dry. After R273's, the water modules' alone.
+  // Above the flags' two bits, the body's instance plus one (water_eye.slang).
   uint eye_water_flags;
   float eye_water_depth_m;
   uint eye_water_pad0;
@@ -367,6 +374,10 @@ static const uint k_diagnose_sweep = 4096u;
 static const uint k_diagnose_sweep_shift = 10u;
 // gfx::k_resolve_diagnose_canopy (G250): the canopy's own attenuation, a bit of the pipeline's key.
 static const uint k_diagnose_canopy = 2147483648u;
+// gfx::k_spec_sward_shade (G245): 0 reads no vertex's shade and the driver folds the read, its
+// loads and what they change out; else where the occlusion's fade ends for an instance with no
+// hand-off band of its own (sward_shade.slang, `sward_shade_fade_end`).
+[vk::constant_id(245)] const uint k_sward_shade_fade = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -1037,6 +1048,31 @@ float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch t
       normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y));
   return canopy_gap(params->canopy_lai_over_d * share, k_canopy_chi,
                     dot(up, params->sun.xyz), saturate(1.0 - height));
+}
+
+// **The sward vertex's own shade** (G245; sward_shade.slang; docs/experiments/grass-kinds.md, "The
+// vertex's own shade"): what the pixel's triangle's three records say of its albedo and of the
+// sky's share. Asked of every mesh by its vertices alone, so the record the asset carries decides;
+// a vertex past the stream (a terrain ring's, a tile's mesh that came later) or of a mesh with no
+// record is neutral. It reads the triangle's scene-wide vertices, which every rasterizer, the ray
+// path and the drawn-only draw over it name through the one visibility word, and which a deformed
+// instance keeps as it bends, so every tier reads the same three words. **The occlusion is gone
+// where the instance's own hand-off band starts** (`InstanceDesc::band`, which the scene gave it:
+// G136), whichever of the two forms it is, and at the constant's distance for an instance with no
+// role, whose band says nothing of a distance (gfx::sward_shade_end_m is this choice on the CPU).
+// A streamed scene hands over no records (`GpuScene::create_sward_shade`): its vertices are its
+// page slots'.
+SwardShade sward_vertex_shade(ResolveParams* params, InstanceDesc instance, TriangleFetch tri,
+                              float3 b, float distance_m) {
+  if (k_sward_shade_fade == 0u || params->sward_shade == 0) return sward_shade_none();
+  const uint last = max(tri.local[0], max(tri.local[1], tri.local[2]));
+  if (last >= params->sward_shade_vertices) return sward_shade_none();
+  uint* records = (uint*)params->sward_shade;
+  const float end_m = (instance.flags & k_instance_handoff_mask) != 0u
+                          ? handoff_from(instance)
+                          : sward_shade_fade_end(k_sward_shade_fade);
+  return sward_shade_at(records[tri.local[0]], records[tri.local[1]], records[tri.local[2]], b,
+                        sward_shade_weight(end_m, distance_m));
 }
 
 // The hemisphere ambient along `x` and along `-x` before the scene's cache scales it — the sky's
@@ -1796,6 +1832,10 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     if (abs(det) > 1e-8) slope = float2(d1 * e2.y - d2 * e1.y, e1.x * d2 - e2.x * d1) / det;
   }
   }
+  // W370: the eye is in this body's water (fs_resolve hands no other water here then), so the pixel
+  // is its surface from below, at the normal the branches above found (water_eye.slang).
+  if (water_eye_active(params))
+    return water_eye_ceiling(params, normalize(from_eye), n, length(from_eye));
   // **One call shades every water** (S108): a body's and a channel's surface go through the same
   // tier, and the white water — a channel's foam, a body's plunge — is laid over the result as a
   // white diffuse surface lit by the sun and the sky. A pixel that is all white water asks the
@@ -2096,8 +2136,12 @@ WaterWetGround water_ground_wetness(ResolveParams* params, ResolveMaterial mater
                                  none_tri, none_at);
 }
 
-// An empty pixel: the open sea where its ray looks down at it, the sky otherwise.
+#include "water_eye.slang"  // W370: what an eye under a body's surface sees
+
+// An empty pixel: the open sea where its ray looks down at it, the sky otherwise; from under water
+// (W370), the surface overhead or the water itself.
 float4 empty_pixel(ResolveParams* params, float2 source, uint2 noise_pixel) {
+  if (water_eye_active(params)) return water_eye_empty(params, source, noise_pixel);
   float4 sea;
   if (resolve_water_tier() && !diagnosed(k_diagnose_open_sea) &&  // R287's rung, R319's
       !stop_skips(k_stop_water) && open_water_pixel(params, source, noise_pixel, false, 0.0, float3(0.0), sea))
@@ -2321,9 +2365,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   }
   if (diagnosed(k_diagnose_ground)) material.flags &= ~512u;  // R316: the layered ground alone
 #ifdef RESOLVE_WATER
+  // W370: a frame seen through a body's water (water_eye.slang; false at compile with the switch
+  // off). What stands over the level is behind the surface, and another water's sheet under it is
+  // water in water: both are the pixel an empty one is.
+  const bool eye_wet = water_eye_active(params);
+  if (eye_wet) {
+    const bool water_here = (material.flags & k_material_water) != 0;
+    if (water_here ? entry.x != water_eye_instance(params) : water_eye_above(params, from_eye))
+      return water_eye_empty(params, source, noise_pixel);
+  }
   // The open sea in front of a surface that is not water (water.md, "To the horizon"): the ground
   // below the level, seen through the plane, is under the sea.
-  if ((material.flags & k_material_water) == 0 && resolve_water_tier() &&
+  if (!eye_wet && (material.flags & k_material_water) == 0 && resolve_water_tier() &&
       !diagnosed(k_diagnose_open_sea) && !stop_skips(k_stop_water) && !g_count &&
       !wet_counting()) {  // R319, R330
     float4 sea;
@@ -2390,6 +2443,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     wet_sheet_dropped = wet.sheet_dropped;
     wet_planed = wet.planed;
   }
+  // W370: a ground under the eye's water is the volume tier's bed, wet whole (`water_eye_surface`),
+  // where the shore's records say so and where they do not reach: a bed past every fringe, or a
+  // body with no record. Given here so that a layered ground takes it at its own porosity.
+  if (eye_wet && (material.flags & k_material_water) == 0 &&
+      water_eye_is_ground(params, material.flags, instance)) {
+    wet_s = 1.0;
+    wet_film = 1.0;
+  }
 #endif
   // R330: the walk's count in place of the pixel's colour (gfx::k_wet_count_*), black for a pixel
   // the walk did not ask as ground: water, and every pixel of a module without water.
@@ -2425,6 +2486,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                            : sample_material_grad(material, uv, duv_dx, duv_dy);
 #endif
   float3 albedo = sampled.albedo;
+  // G245: the vertex's own shade, its leaf's chlorophyll and age in the albedo every light shares
+  // (and so in what a blade transmits) and its share of the sky below, on the indirect light alone.
+  // Folded out without the constant.
+  float vertex_sky = 1.0;
+  if (k_sward_shade_fade != 0u) {
+    const SwardShade shade = sward_vertex_shade(params, instance, tri, at.b, length(from_eye));
+    albedo = sward_shade_albedo(albedo, shade.chlorophyll, shade.age);
+    vertex_sky = shade.sky;
+  }
   if (params->mode == 7) return float4(display_encode(albedo), 1.0);
 #ifdef MATERIAL_TERRAIN
   float3 shading_normal = terrain_normal;
@@ -2614,6 +2684,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       !diagnosed(k_diagnose_water_pixels) && !stop_skips(k_stop_water)) {  // R319
     color = water_pixel(params, geo, instance, visible_index, entry.y, id & 0xff, source, s,
                         from_eye, material, ray_bias);
+  } else if (eye_wet) {
+    // W370: under the level, in the light the water lets down and over the eye's path in it.
+    color = water_eye_surface(params, instance, material.flags, surface, sampled.emissive, wet_bed,
+                              s, from_eye, ray_bias);
   } else
 #endif
   {
@@ -2782,6 +2856,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       indirect *= projected ? sample_occlusion_projected(material, projection)
                             : sample_occlusion(material, uv, duv_dx, duv_dy);
     }
+    // G245: the vertex's share of the sky, as a map's: the sky's light and the bounce's, never the
+    // sun's, which the canopy's law and the casters take.
+    if (k_sward_shade_fade != 0u) indirect *= vertex_sky;
 #ifdef RESOLVE_RAY_SHADOWS
     // R71: after the occlusion map. The constant first, so a pipeline without it drops the line and
     // the variable at the driver's first fold rather than after its value is propagated.
@@ -3075,7 +3152,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     const float distance = length(to_surface);
     float3 inscatter = float3(0.0);
     float transmittance = 1.0;
+#ifdef RESOLVE_WATER
+    // W370: no air between an eye in water and what it sees, only the water already counted.
+    if (!eye_wet && distance > 0.0)
+      sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
+#else
     if (distance > 0.0) sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
+#endif
     color = color * transmittance + inscatter;
     color = color * sky_exposure((SkyFrame*)sky->frame);
   }
