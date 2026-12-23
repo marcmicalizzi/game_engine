@@ -428,7 +428,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
     CHECK(spec.count == (water ? 1u : 0u));
   }
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
-  // scene fact away from its default, a lamp's web and a live body in the diagnostic word, and every
+  // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
   // being set, or that takes another's place, is named; nineteen in all, and there is room.
   struct Restore {
