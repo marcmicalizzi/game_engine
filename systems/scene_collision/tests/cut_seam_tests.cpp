@@ -74,7 +74,7 @@ void plate_mesh(const Plate& p, Vector<Vec3>& positions, Vector<u32>& indices) {
 // The sheet's own height over the mesh-frame point (x, z): the triangle of its square the point is
 // over, the square split along the diagonal between its two corners of one colour's other, as
 // `plate_mesh` splits it.
-[[maybe_unused]] f64 plate_height(const Plate& p, f64 x, f64 z) {
+f64 plate_height(const Plate& p, f64 x, f64 z) {
   const u32 n = plate_squares(p);
   const f64 cell = static_cast<f64>(p.cell);
   const f64 half = 0.5 * static_cast<f64>(n) * cell;
@@ -622,5 +622,133 @@ TEST_CASE(
       CHECK(s_cut.over == 0);
       CHECK(s_cut.under == 0);
     }
+  }
+}
+
+namespace {
+
+// How a walk follows the sheet: over the steps after the first `skip`, the feet's height over the
+// sheet's own surface under them (least and most), the most that stand-off changes in one step,
+// the least and most a step advances along the leg's direction as a share of the walk's 5 m/s,
+// and the steps not on ground it can stand on.
+struct Follow {
+  f64 least = 1e300;
+  f64 most = -1e300;
+  f64 step = 0.0;
+  f64 slowest = 1e300;
+  f64 fastest = -1e300;
+  u32 off_ground = 0;
+};
+
+Follow follow_plate(const Plate& plate, const Placing& placing, const SeamWalk& walk,
+                    std::span<const Leg> legs, u32 skip) {
+  Follow f;
+  const f64 nominal = 5.0 / 240.0;
+  u32 k = 0;
+  f64 before = 0.0;
+  for (const Leg& leg : legs) {
+    for (u32 n = 0; n < leg.ticks; ++n, ++k) {
+      const WorldPos at = walk.path[k];
+      const f64 over = at.y - plate_height(plate, at.x - static_cast<f64>(placing.at.x),
+                                           at.z - static_cast<f64>(placing.at.z));
+      if (k >= skip) {
+        f.least = std::min(f.least, over);
+        f.most = std::max(f.most, over);
+        f.step = std::max(f.step, std::fabs(over - before));
+        f.off_ground += walk.grounded[k] != 0 ? 0u : 1u;
+        // Not a leg's first steps: the walker takes a few to turn round.
+        if (n >= 24 && (leg.move.x != 0.0f || leg.move.z != 0.0f)) {
+          const DVec3 d = at - walk.path[k - 1];
+          const f64 along =
+              (d.x * static_cast<f64>(leg.move.x) + d.z * static_cast<f64>(leg.move.z)) / nominal;
+          f.slowest = std::min(f.slowest, along);
+          f.fastest = std::max(f.fastest, along);
+        }
+      }
+      before = over;
+    }
+  }
+  return f;
+}
+
+}  // namespace
+
+// **A sloped sheet welded across a cut's open edge** (W286, item 3; docs: "A triangle has one
+// tile"). The sheet rising 20 cm a metre to the east (11.3 degrees, under the walker's 40), its
+// squares sharing their corners, so the proxy's weld joins every triangle to its neighbours — and
+// each tile's cut ends in an open edge where the neighbours are another tile's. Walked up across
+// the tile edge x = 1056 and back down, and along it over the corner where four tiles meet and
+// back: **the walker's height follows the slope** — the feet between 5 and 9 mm over the sheet's
+// own surface under them at every step (the capsule's round bottom on a slope; 6.3 to 7.7
+// measured), **that stand-off changing by less than a millimetre in any step** (0.69 mm at most,
+// where a step of the walk is 2 cm of ground and 4 mm of climb, so a seam it caught on, climbed
+// or dropped through would show as a step of centimetres) — and it never stalls: every step
+// advances between 0.9 and 1.01 of the walk's 5 m/s along its heading. The same bounds hold for
+// the sheet held once, and the cut's feet are within W272's millimetre of it at every step.
+// (Held once the stand-off's largest change in a step is 0.24 mm across the edge and 0.004 mm
+// along it; the cut's 0.69 mm is the walker passing from one tile's body to the next, the same
+// by the rule before W286: under the bound, and not explained here.)
+//
+// What makes it fail: an open edge the capsule meets as an edge (a contact whose normal leans
+// against the heading: a stall, or a hop), a triangle under the seam that no held tile keeps (the
+// feet sink, the stand-off negative, steps off the ground), or one kept twice at different floats.
+TEST_CASE(
+    "scene_collision: a sloped sheet welded across a cut's open edge is walked as one slope") {
+  Plate plate;
+  plate.rise = 0.2f;
+  const Placing placing;
+  renderer::SceneData scene;
+  plate_scene(plate, placing, scene);
+  const auto on_plate = [&](f64 x, f64 z) {
+    return WorldPos{x, plate_height(plate, x - 1040.0, z - 1040.0) + 0.3, z};
+  };
+  const Leg across[] = {
+      {Vec3{}, 60}, {Vec3{1.0f, 0.0f, 0.0f}, 1200}, {Vec3{-1.0f, 0.0f, 0.0f}, 1200}};
+  const Leg along[] = {
+      {Vec3{}, 60}, {Vec3{0.0f, 0.0f, 1.0f}, 1200}, {Vec3{0.0f, 0.0f, -1.0f}, 1200}};
+  struct Case {
+    const char* name;
+    WorldPos start;
+    std::span<const Leg> legs;
+  };
+  const Case cases[] = {{"up across the edge and down", on_plate(1044.0, 1047.0), across},
+                        {"along the edge and back", on_plate(1056.0, 1044.0), along}};
+  for (const Case& c : cases) {
+    const SeamWalk a = seam_walk(scene, Hold::cut, c.start, c.legs);
+    const SeamWalk again = seam_walk(scene, Hold::cut, c.start, c.legs);
+    const SeamWalk one = seam_walk(scene, Hold::one_body, c.start, c.legs);
+    const SeamWalk r = seam_walk(scene, Hold::reach, c.start, c.legs);
+    const Follow f = follow_plate(plate, placing, a, c.legs, 60);
+    const Follow f_one = follow_plate(plate, placing, one, c.legs, 60);
+    const Follow f_reach = follow_plate(plate, placing, r, c.legs, 60);
+    const ContactSum s = contact_sum(a, one);
+    const auto line = [](const Follow& w) {
+      return std::to_string(w.least * 1000.0) + " to " + std::to_string(w.most * 1000.0) +
+             " mm over the sheet, a step's change at most " + std::to_string(w.step * 1000.0) +
+             " mm, a step's advance " + std::to_string(w.slowest) + " to " +
+             std::to_string(w.fastest) + " of the walk's, " + std::to_string(w.off_ground) +
+             " steps off the ground";
+    };
+    MESSAGE(std::string(c.name) << ": cut " << line(f) << "; held once " << line(f_one)
+                                << "; by the rule before W286 " << line(f_reach)
+                                << "; the cut's feet at most " << most_apart(a, one) * 1000.0
+                                << " mm from the one body's and " << most_apart(a, r) * 1000.0
+                                << " mm from the rule before's; contacts " << s.sum << " ("
+                                << s.over << " steps over the one body's, " << s.under
+                                << " under); run again, " << states_differing(a, again)
+                                << " states differ");
+    for (const Follow* w : {&f, &f_one}) {
+      CHECK(w->least > 0.005);
+      CHECK(w->most < 0.009);
+      CHECK(w->step < 0.001);
+      CHECK(w->slowest > 0.9);
+      CHECK(w->fastest < 1.01);
+      CHECK(w->off_ground == 0);
+    }
+    CHECK(most_apart(a, one) < 0.001);
+    CHECK(states_differing(a, again) == 0);
+    CHECK(s.over == 0);
+    CHECK(s.under == 0);
+    CHECK(a.stats.clip_builds == a.stats.activated);
   }
 }
