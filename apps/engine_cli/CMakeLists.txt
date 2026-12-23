@@ -1,15 +1,18 @@
-# engine-cli: thin scriptable client; spawns engine-host and sends one method call.
+# engine-cli: thin scriptable client; spawns engine-host and sends one method call, or with
+# --connect sends it to a host already running, which is what `net` (the client half of
+# foundation/net) is for. How the address and the token are read is engine-mcp's, whose attach.cpp
+# is compiled in here so that the two take one spelling and refuse one set of mistakes.
 # render_tests.cpp drives engine-host directly as well, because a scene id lives in the host and
 # the CLI spawns one host per invocation: the whole render.* round trip is one process.
 # ops_tests.cpp does both for content.build, session.events, engine.budgets, session.run_headless
 # and engine.run_tests, since a session's runtime world also lives in the host.
 engine_app(NAME engine_cli OUTPUT engine-cli
-  SOURCES main.cpp
+  SOURCES main.cpp ${CMAKE_SOURCE_DIR}/apps/mcp_bridge/attach.cpp
   # `sim` and `io` for --bisect, which reads two hash logs and two captures with no host.
-  DEPS base containers json platform sim io
+  DEPS base containers json platform sim io net
   E2E_TESTS tests/cli_tests.cpp tests/render_tests.cpp tests/ops_tests.cpp tests/policy_tests.cpp
             tests/save_tests.cpp tests/npc_replay_tests.cpp tests/console_tests.cpp
-            tests/content_build_parity_tests.cpp tests/profile_tests.cpp
+            tests/content_build_parity_tests.cpp tests/profile_tests.cpp tests/attach_tests.cpp
   # The engine-host these tests start opens a GPU device for render.* (render_tests.cpp, and
   # console_tests.cpp's captured frame) and for engine.budgets' device memory (ops_tests.cpp), and
   # so can wait for the machine-wide GPU lock (ADR-0049): those three files are `engine_cli.gpu`, in
