@@ -635,12 +635,12 @@ struct ChainLook {
 
 // Fills it from the solver's materials and the images `out`'s first two name, read through `hosts`.
 bool fill_chain_look(const assets::MeshData& mesh, const geometry::ClusterFileData& out, bool sward,
-                     const assets::MeshGeneratorHosts* hosts, ChainLook& into,
+                     const assets::MeshGeneratorHosts* hosts, ChainLook& chain_look,
                      std::string& error) {
-  BakeLook& look = into.look;
-  image::Image(&images)[2] = into.images;
-  image::Image(&normals)[2] = into.normals;
-  image::Image(&roughnesses)[2] = into.roughnesses;
+  BakeLook& look = chain_look.look;
+  image::Image(&images)[2] = chain_look.images;
+  image::Image(&normals)[2] = chain_look.normals;
+  image::Image(&roughnesses)[2] = chain_look.roughnesses;
   look.bark = mesh.materials[0].base_color;
   look.leaf = mesh.materials.size() > 1 ? mesh.materials[1].base_color : look.leaf;
   if (sward) look.leaf = mesh.materials[0].base_color;
@@ -711,7 +711,7 @@ bool fill_chain_look(const assets::MeshData& mesh, const geometry::ClusterFileDa
   look.leaf_outline =
       out.materials.size() > 1 && geometry::alpha_word_mode(out.materials[1].alpha) != 0u;
   if (look.leaf_outline) look.leaf_cutoff = geometry::alpha_word_cutoff(out.materials[1].alpha);
-  into.filled = true;
+  chain_look.filled = true;
   return true;
 }
 
