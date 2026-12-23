@@ -78,8 +78,8 @@ struct GlossyHistory {
   f32 weight = 1.0f;         // a new frame's share once the history is long
 };
 
-// **Which form a frame draws** (renderer.md, "Glossy reflections between a mirror and a matte", "A
-// frame with no history"): the flags of its blocks. A sample is one direction of a wide lobe, so it
+// **Which form a frame draws** (docs/experiments/glossy-reflections.md, "When a sample is
+// drawn"): the flags of its blocks. A sample is one direction of a wide lobe, so it
 // is drawn only where a history will hold it down to the blend's settled share: not with the
 // accumulation off, not in the frames after a reset whose own share is larger (a first frame, a
 // cut), and pixel by pixel not where last frame drew something else (a fast turn's edge, what a
