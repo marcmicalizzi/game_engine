@@ -1717,8 +1717,9 @@ with a meadow of several patches beside it, since one repeated patch makes the r
 
 2026-12-22, roadmaps G305 and G247. Built in `msvc-debug`, its cases with no device green; the
 step drawn on a graphics card on 2026-12-23 (the measure, below): **the law takes the patch's turn
-out and shrinks the step, and does not close it but under the maps with a low sun behind.** Owed: the
-drawn card against its summed blades (`shading_tests.cpp`), not recorded yet, the cost and the looks.
+out and shrinks the step, and does not close it but under the maps with a low sun behind.** One card
+drawn is its summed blades to 1 of 255 on the mesh path (the end of this section). Owed: the same on
+the vertex path, the cost and the looks.
 The form the section above asks for: behind `renderer.sward.card_law`,
 **off** by default, a pixel of a sward's card is shaded as the mean of the blades the card stands for, whatever way its plane or its baked normal
 faces, so its tone does not turn with its patch. Off, no pipeline carries the constant and no load
@@ -1942,4 +1943,11 @@ a patch turned by any angle, the law to 6 % of the blades with the sun behind th
 and the energy to the leaves'; the side, the high eye and the rest of that table are printed
 (`CARD WEAK`) and held to nothing. `sway_forms_load_tests.cpp` holds the records' load under this
 switch alone; `shading_tests.cpp` holds a drawn card to 2 of 255 of the summed blades, and a pixel
-that is no card's to today's bytes; that it does so on a graphics card is not recorded yet.
+that is no card's to today's bytes.
+
+**One drawn card against its blades**, `shading_tests.cpp`'s "material resolve: a sward card takes
+the mean of its blades": on 2026-12-23, `msvc-debug`, an RTX 5090 (tier `rt-cluster`), mesh path, the
+worst is **1 of 255 against a tolerance of 2**. So the open step is not a fault in how the resolve
+shades one card from its own blades. It says no more than that: the blades summed are the law's own
+leaves, all of one inclination, on a test square with no atlas and no shadow, so whether they stand for the near form's
+blades is not in it, and the step's cause is still not known. The vertex path's figure is owed.
