@@ -128,6 +128,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/micromap_cache_tests.cpp
                     # W169: what a frame may use under a texture ceiling, as arithmetic; no device.
                     tests/texture_bound_reserve_tests.cpp
+                    # W170: what the texture bound learns of a tile's mesh; no device.
+                    tests/texture_arrival_tests.cpp
                     tests/sun_arc_tests.cpp
                     # The sun's masks by region and by distance (R139).
                     tests/sun_region_tests.cpp

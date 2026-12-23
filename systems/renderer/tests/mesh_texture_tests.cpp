@@ -28,8 +28,11 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
+#include <chrono>
 #include <span>
 #include <string>
+#include <thread>
 #include <tile_mesh_fixture.h>
 
 using namespace engine;
@@ -1170,4 +1173,135 @@ TEST_CASE("mesh textures: a held texture swapped in the frame a tile's mesh arri
   CHECK(d.depth == 0);
   CHECK(d.ids == 0);
   CHECK(d.color == 0);
+}
+
+// **With the bound on, a tile's mesh shares the load's held texture and its instances are seen**
+// (W170; texture.md, "Stage 1: the bound, built", item 5). The rigs are the ceiling's cases'
+// without a ceiling: the spare holds tile 0's two maps and is placed nowhere, so nothing of the
+// load asks a level finer than the floor of 4 texels (level 3 of 32 texels) and every finer level
+// is a tile's instance's to ask. Three walks, each ending on the scene read whole, byte for byte:
+//
+//  - drawn first from 40 km, where the two maps stay without their level 0: the spread of the
+//    rocks' density is wide, so the check is only that it is not the whole chain. A pixel there is
+//    at least 40,000 * 0.0026 = 106 m, so level 1 needs 5.8 texels in it, and one repeat of 32
+//    texels in 580 m is enough; the rock has three in 6 m. Then from the rig's camera: a jump.
+//  - tiles handed over under the rig's camera with nobody asking: the frame that first draws them
+//    brings the levels in itself, once, and no frame reads a coarser level than it needs.
+//  - and asked about first, as the world asks: the frames between read the levels, and the frame
+//    that first draws the tiles brings in nothing.
+TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held texture, exactly") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const u32 look = test::k_tile_rock_textured;
+  test::TempDir tmp{"engine_renderer_mesh_textures_bound"};
+  Rig whole;
+  REQUIRE_MESSAGE(whole.build(gpu.device, describe(tmp, true, look, look), plain(), false, look),
+                  whole.error);
+  CapturedFrame w;
+  REQUIRE_MESSAGE(whole.shoot(w), whole.error);
+  const Scope on("renderer.textures.bound", "true");
+  const Scope floor("renderer.textures.floor", "4");
+  const auto start = [&](Rig& rig) {
+    REQUIRE_MESSAGE(rig.build(gpu.device, describe(tmp, false, look, look), plain(), true, look),
+                    rig.error);
+    REQUIRE(rig.scene.texture_bound_active());
+    REQUIRE(rig.scene.texture_bound_use().managed == 2);
+  };
+  const auto admit_all = [&](Rig& rig) {
+    for (u32 t = 0; t < k_tiles; ++t)
+      REQUIRE_MESSAGE(rig.admit(t, t), rig.error);
+    // Tile 1's and 3's base colour map; the rest is the load's.
+    CHECK(rig.scene.texture_use().uploaded == 1);
+    CHECK(rig.scene.texture_bound_use().arrivals == k_tiles);
+  };
+  // The finest level resident of the two held maps.
+  const auto finest = [&](const Rig& rig) {
+    Vector<GpuScene::TextureRecord> records;
+    rig.scene.texture_records(records);
+    u32 top = ~0u;
+    for (const GpuScene::TextureRecord& record : records)
+      if (!record.admitted) top = std::min(top, record.top);
+    return top;
+  };
+  const auto is_whole = [&](Rig& rig, const char* walk) {
+    CapturedFrame last;
+    REQUIRE_MESSAGE(rig.shoot(last), rig.error);
+    const Difference d = compare(w, whole, last, rig);
+    MESSAGE(walk << ": " << d.depth << " depths, " << d.color << " colours, " << d.ids
+                 << " ids over " << d.rock_pixels << " rock pixels");
+    CHECK(d.rock_pixels > 3000);
+    CHECK(d.depth == 0);
+    CHECK(d.ids == 0);
+    CHECK(d.color == 0);
+    CHECK(finest(rig) == 0);
+    CHECK(rig.scene.texture_bound_use().late == 0);
+  };
+
+  {
+    Rig rig;
+    start(rig);
+    admit_all(rig);
+    REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
+    FrameDesc frame;
+    frame.camera.position = WorldPos{0.0, 20'000.0, 34'641.0};
+    frame.camera.target = WorldPos{0.0, 0.0, 0.0};
+    CaptureChannels channels;
+    channels.color = true;
+    CapturedFrame scratch;
+    for (u32 f = 0; f < 3; ++f)
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, scratch, &rig.error), rig.error);
+    MESSAGE("from 40 km the held maps are resident from level " << finest(rig));
+    CHECK(finest(rig) >= 1);
+    CHECK(rig.scene.texture_bound_use().arrival_settles == 0);
+    is_whole(rig, "far, then near");
+    CHECK(rig.scene.texture_bound_use().settles == 2);  // the first frame's, and the jump's
+  }
+  {
+    Rig rig;
+    start(rig);
+    CapturedFrame scratch;
+    REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+    CHECK(finest(rig) == 3);  // nothing placed samples them
+    admit_all(rig);
+    REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
+    is_whole(rig, "handed over unasked");
+    CHECK(rig.scene.texture_bound_use().settles == 1);
+    CHECK(rig.scene.texture_bound_use().arrival_settles == 1);
+    CHECK(rig.scene.texture_bound_use().arrival_waits == 0);
+    const u64 promotions = rig.scene.texture_bound_use().promotions;
+    // Past the sixty frames an evaluation is due after: it sees the tail itself.
+    for (u32 f = 0; f < 70; ++f)
+      REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+    CHECK(rig.scene.texture_bound_use().evaluations >= 2);
+    CHECK(rig.scene.texture_bound_use().promotions == promotions);
+    is_whole(rig, "and after the bound was worked out again");
+  }
+  {
+    Rig rig;
+    start(rig);
+    CapturedFrame scratch;
+    REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+    admit_all(rig);
+    Vector<SceneInstance> coming;
+    for (u32 t = 0; t < k_tiles; ++t)
+      place(t, rig.scene.mesh_room().first_mesh + rig.slot_of_tile[t], coming);
+    const std::span<const SceneInstance> asked(coming.data(), coming.size());
+    CHECK_FALSE(rig.renderer.textures_ready(asked));
+    u32 frames = 0;
+    while (frames < 2000 && !rig.renderer.textures_ready(asked)) {
+      REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      ++frames;
+    }
+    MESSAGE("the tiles waited " << frames << " frames for their levels");
+    REQUIRE(frames < 2000);
+    CHECK(finest(rig) == 0);
+    REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
+    is_whole(rig, "asked about first");
+    CHECK(rig.scene.texture_bound_use().arrival_settles == 0);
+    CHECK(rig.scene.texture_bound_use().arrival_waits >= 1);
+  }
 }

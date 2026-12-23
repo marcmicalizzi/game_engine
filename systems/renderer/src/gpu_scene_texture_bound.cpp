@@ -113,7 +113,7 @@ tunables::Int residency_device_budget_mib{
     "alone). Read once per load"};
 
 constexpr u64 aligned16(u64 v) noexcept { return (v + 15) & ~u64{15}; }
-constexpr f64 k_never = 1.0e30;  // a mesh no instance places: it asks nothing
+constexpr f64 k_never = k_texture_never;  // a mesh no instance places: it asks nothing
 
 u32 floor_top_of(u32 width, u32 height, u32 levels, u32 floor) noexcept {
   u32 k = 0;
@@ -155,6 +155,8 @@ bool texture_bound_enabled() {
   return bound_on.get() || residency_ceiling_mib.get() > 0.0 ||
          residency_device_budget_mib.get() > 0;
 }
+
+bool texture_bound_evaluated() { return bound_on.get(); }
 
 namespace {
 // Bytes a 4x4 block takes in a texture's format (BC1 and BC4 eight, the rest sixteen).
@@ -225,7 +227,7 @@ u8* GpuScene::staged_bytes_of(gfx::BufferHandle buffer) noexcept {
 }
 
 u32 GpuScene::texture_bound_slot(u64 key) const noexcept {
-  if (texture_bound_ == nullptr || texture_bound_->bound) return ~0u;
+  if (texture_bound_ == nullptr) return ~0u;
   const u32* at = find_held(*texture_bound_, key);
   if (at == nullptr || !texture_bound_->textures[*at].placed) return ~0u;
   return texture_bound_->first_slot + 2 * texture_bound_->textures[*at].pair;
@@ -233,7 +235,7 @@ u32 GpuScene::texture_bound_slot(u64 key) const noexcept {
 
 void GpuScene::texture_bound_admitted(u32 first_material,
                                       std::span<const gfx::ResolveMaterial> made) {
-  if (texture_bound_ == nullptr || texture_bound_->bound || made.empty()) return;
+  if (texture_bound_ == nullptr || made.empty()) return;
   TextureBoundState& s = *texture_bound_;
   // The block of records just staged, the last copy pending (`admit_mesh` calls this as it pushes
   // it), and the frame that copies it: the next one recorded. Until then a swap of one of these
@@ -305,10 +307,108 @@ void GpuScene::texture_bound_retired(u32 first_material, u32 count) noexcept {
   }
 }
 
-bool GpuScene::texture_bound_manages(u64 key) const noexcept {
-  if (texture_bound_ == nullptr) return false;
-  const u32* at = find_held(*texture_bound_, key);
-  return at != nullptr && texture_bound_->textures[*at].placed;
+// ---- a tile's meshes (W170) -------------------------------------------------------------------
+//
+// With the bound on, a tile's mesh shares the load's held pair and the bound learns the mesh: what
+// it samples and how densely (`texture_bound_learn`), by the slot it takes, in tables the load
+// reserved. Its instances are then instances like any other to the evaluation. What an evaluation
+// cannot do is have seen an instance that arrives after it, so an arrival is measured against the
+// last one as if it had stood there: the world asks before it lets a tile draw
+// (`texture_bound_ready`), and what no one asked about is caught as its instance is placed
+// (`texture_bound_arrived`), whose levels the next frame brings in before it draws.
+
+void GpuScene::texture_bound_learn(u32 mesh, u32 first_material,
+                                   const PlacementMeshData& data) noexcept {
+  if (texture_bound_ == nullptr || !texture_bound_->bound) return;
+  TextureBoundState& s = *texture_bound_;
+  const SourceMesh& source = data.source;
+  s.arrivals.begin(mesh, first_material - mesh_material_base_arena_,
+                   source.data.materials.size() + 1, source.texture_sphere);
+  const bool measured = source.texture_least_density.size() == source.data.images.size() &&
+                        source.texture_sphere.w > 0.0f;
+  for (const PlacementTexture& texture : data.textures) {
+    const u32* at = find_held(s, texture.key);
+    if (at == nullptr || !s.textures[*at].placed) continue;
+    // Whole wherever it is seen: a mesh that came unmeasured, an alpha-tested material's base
+    // colour (the plan's own rule, `texture_bound_plan`), and a projected material's textures,
+    // which are not sampled by the UVs the density was measured on.
+    bool whole = !measured || texture.image >= source.texture_least_density.size();
+    for (u32 m = 0; m < source.data.materials.size(); ++m) {
+      const assets::Material& material = source.data.materials[m];
+      const i32 image = static_cast<i32>(texture.image);
+      const bool sampled = material.base_color_image == image ||
+                           material.metallic_roughness_image == image ||
+                           material.normal_image == image || material.occlusion_image == image ||
+                           material.emissive_image == image;
+      const u32 flags =
+          m < source.material_sampling_flags.size() ? source.material_sampling_flags[m] : 0u;
+      whole = whole || (sampled && (flags & geometry::k_material_sampling_projected) != 0) ||
+              (material.base_color_image == image && material.alpha_mode == assets::k_alpha_mask);
+    }
+    const f64 sigma = whole ? 0.0 : source.texture_least_density[texture.image];
+    s.arrivals.add(mesh, *at, sigma > 0.0 ? std::log2(sigma) : -k_never);
+  }
+  if (s.arrivals.holds(mesh)) ++s.use.arrivals;
+}
+
+void GpuScene::texture_bound_forget(u32 mesh) noexcept {
+  if (texture_bound_ != nullptr) texture_bound_->arrivals.forget(mesh);
+}
+
+bool GpuScene::texture_bound_ready(std::span<const SceneInstance> instances) noexcept {
+  // Nothing to wait for: no bound; a ceiling, under which the feedback says what a texture needs;
+  // no frame drawn yet, whose first brings in everything it wants; a device that refused an image,
+  // where a tile that waited might wait for ever.
+  if (texture_bound_ == nullptr || !texture_bound_->bound || texture_bound_->ceiling != 0 ||
+      !texture_bound_->settled || texture_bound_->use.failed_admits != 0)
+    return true;
+  TextureBoundState& s = *texture_bound_;
+  const f64 margin = bound_margin.get();
+  bool ready = true;
+  for (const SceneInstance& instance : instances) {
+    if (!s.arrivals.holds(instance.mesh) || !mesh_resident(instance.mesh)) continue;
+    gfx::InstanceDesc desc;
+    place_instance(instance, Mat4::identity(), 0, desc);  // as the tail's hand-over places it
+    const TextureReach reach =
+        texture_instance_reach(desc, s.arrivals.sphere(instance.mesh), s.eval.eye);
+    if (!reach.drawn) continue;
+    const f64 footprint = texture_footprint(reach, s.eval, s.eval_lead);
+    for (const TextureUser& user : s.arrivals.users(instance.mesh)) {
+      TextureBoundState::Texture& tex = s.textures[user.texture];
+      if (tex.unread) continue;  // its file did not read: no wait would end
+      const u32 level = texture_level(user.log2_texels_per_m,
+                                      texture_log2_side(tex.width, tex.height), footprint, margin);
+      if (level >= tex.resident_top) continue;
+      tex.awaited_top = std::min(tex.awaited_top, level);
+      ready = false;
+    }
+  }
+  if (!ready) ++s.use.arrival_waits;
+  return ready;
+}
+
+void GpuScene::texture_bound_arrived(const gfx::InstanceDesc& instance) noexcept {
+  TextureBoundState& s = *texture_bound_;
+  if (!s.bound || !s.settled || !s.arrivals.holds(instance.mesh)) return;
+  const TextureReach reach =
+      texture_instance_reach(instance, s.arrivals.sphere(instance.mesh), s.eval.eye);
+  if (!reach.drawn) return;
+  const f64 margin = bound_margin.get();
+  const f64 lead = texture_footprint(reach, s.eval, s.eval_lead);
+  const f64 here = texture_footprint(reach, s.eval, 0.0);
+  for (const TextureUser& user : s.arrivals.users(instance.mesh)) {
+    TextureBoundState::Texture& tex = s.textures[user.texture];
+    const f64 log2_side = texture_log2_side(tex.width, tex.height);
+    tex.wanted_top =
+        std::min(tex.wanted_top, texture_level(user.log2_texels_per_m, log2_side, lead, margin));
+    tex.now_top =
+        std::min(tex.now_top, texture_level(user.log2_texels_per_m, log2_side, here, margin));
+    // Under a ceiling what is resident is the feedback's to say, and only the bound's floor under
+    // it moved.
+    if (s.ceiling != 0 || tex.wanted_top >= tex.resident_top) continue;
+    tex.arrived = true;
+    s.arrived = true;
+  }
 }
 
 // ---- the load's half ------------------------------------------------------------------------
@@ -462,8 +562,15 @@ bool GpuScene::texture_bound_plan(std::string* error) {
   s->plan_top.assign(s->textures.size(), 0u);
   s->frames_leaving = k_joint_slots + 1;
   s->leaving.reserve(wanted);
-  s->mesh_q.assign(mesh_count, k_never);
-  s->mesh_q_now.assign(mesh_count, k_never);
+  // What the bound learns of the meshes tiles bring (W170), at the most the room holds, so that an
+  // arrival allocates nothing here.
+  u32 meshes = mesh_count;
+  if (s->bound && mesh_room_.slots != 0) {
+    s->arrivals.create(mesh_room_.first_mesh, mesh_room_.slots, mesh_room_.materials);
+    meshes = std::max(meshes, mesh_room_.first_mesh + mesh_room_.slots);
+  }
+  s->mesh_q.assign(meshes, k_never);
+  s->mesh_q_now.assign(meshes, k_never);
   s->order.reserve(s->textures.size());
   s->reads.bound = texture_read_slots(s->textures.size());
   s->queue.reserve(s->reads.bound);
@@ -564,7 +671,7 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
   // they hold): each record named here or by a mesh a tile brings copied once, beside the frame's
   // other copies, and two images a pair free now. The hand-over gives both of a list's turns the
   // capacity (F29), and a swap that would pass it waits a frame.
-  const u32 room_records = !s.bound && mesh_room_.slots != 0 ? mesh_room_.materials : 0u;
+  const u32 room_records = mesh_room_.slots != 0 ? mesh_room_.materials : 0u;
   pending_geometry_.reserve(pending_geometry_.size() +
                             texture_swap_copies(s.materials.size(), room_records) + 64);
   pending_images_.reserve(pending_images_.size() + texture_swap_uploads(s.free_pairs.size()));
@@ -595,7 +702,7 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
 u64 GpuScene::texture_bound_ring_bytes() const noexcept {
   if (texture_bound_ == nullptr) return 0;
   const TextureBoundState& s = *texture_bound_;
-  const u64 room_records = !s.bound && mesh_room_.slots != 0 ? mesh_room_.materials : 0u;
+  const u64 room_records = mesh_room_.slots != 0 ? mesh_room_.materials : 0u;
   u64 largest = 0;
   for (const TextureBoundState::Texture& tex : s.textures) {
     if (!tex.placed) continue;
@@ -683,7 +790,10 @@ void GpuScene::destroy_texture_bound() noexcept {
         log::field("most_chunk_bytes", s.use.most_chunk_bytes),
         log::field("outside_chunks", s.chunks.use().outside),
         log::field("deferred_swaps", s.use.deferred_swaps),
-        log::field("deferred_reads", s.use.deferred_reads), log::field("budget", s.budget));
+        log::field("deferred_reads", s.use.deferred_reads), log::field("budget", s.budget),
+        log::field("arrivals", s.use.arrivals), log::field("arrival_waits", s.use.arrival_waits),
+        log::field("arrival_settles", s.use.arrival_settles),
+        log::field("worst_arrival_ms", s.use.worst_arrival_ms));
   }
   if (s.worker.joinable()) {
     {
@@ -717,19 +827,6 @@ void GpuScene::destroy_texture_bound() noexcept {
 
 // ---- the frame's half ---------------------------------------------------------------------------
 
-namespace {
-
-// Log2 of the least footprint a pixel can have on an instance's surface over its scale: the term
-// the bound adds to a mesh's log2 texels a metre to get log2 texels a pixel.
-struct BoundView {
-  WorldPos eye{};
-  f64 f = 1.0;
-  f64 c2 = 1.0;
-  f64 near = 0.01;
-};
-
-}  // namespace
-
 void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width, u32 height,
                                    bool cut, f64 dt_s) {
   if (texture_bound_ == nullptr) return;
@@ -761,13 +858,10 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
   if (s.use.managed == 0) return;
 
   // The view: pixels a radian at the centre, and cos^2 of the angle to the frame's corner.
-  BoundView view;
-  view.eye = eye;
   const f64 half_h = 0.5 * static_cast<f64>(height);
   const f64 half_w = 0.5 * static_cast<f64>(width);
-  view.f = half_h / std::tan(0.5 * static_cast<f64>(fov_y));
-  view.c2 = view.f * view.f / (view.f * view.f + half_w * half_w + half_h * half_h);
-  view.near = std::min(0.01, static_cast<f64>(znear));
+  const f64 f = half_h / std::tan(0.5 * static_cast<f64>(fov_y));
+  const f64 c2 = f * f / (f * f + half_w * half_w + half_h * half_h);
   // A step longer than `renderer.textures.jump_m` is a teleport the host did not call a cut (a
   // camera path's repeat, a jump to a marker): taken as a velocity it would stretch the lead over
   // the whole scene and bring every level in, so it is taken as the cut it is.
@@ -805,65 +899,44 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
   // A ceiling without the bound (stage 2 alone) evaluates nothing: its levels come from the load
   // whole and leave only by the trim.
   const bool evaluate =
-      s.bound && (settle || view.f != s.eval_f || view.c2 != s.eval_c2 || lead > s.eval_lead ||
-                  length(eye - s.eval_eye) > 0.5 * s.eval_lead || s.frames - s.eval_frame >= 60);
+      s.bound && (settle || f != s.eval_f || c2 != s.eval_c2 || lead > s.eval_lead ||
+                  length(eye - s.eval.eye) > 0.5 * s.eval_lead || s.frames - s.eval_frame >= 60);
   bool late_now = false;
   if (evaluate) {
     const i64 started = time::monotonic_ns();
-    s.eval_eye = eye;
-    s.eval_f = view.f;
-    s.eval_c2 = view.c2;
+    s.eval = TextureView{eye, std::log2(c2 / f), std::min(0.01, static_cast<f64>(znear))};
+    s.eval_f = f;
+    s.eval_c2 = c2;
     s.eval_lead = lead;
     s.eval_frame = s.frames;
     ++s.use.evaluations;
     std::fill(s.mesh_q.begin(), s.mesh_q.end(), k_never);
     std::fill(s.mesh_q_now.begin(), s.mesh_q_now.end(), k_never);
-    const f64 log2_c2_over_f = std::log2(view.c2 / view.f);
+    // The load's instances and the tail's alike: a tile's mesh has the users it was learned with
+    // (W170).
     const u32 count = std::min<u32>(instance_count_, instance_table_.size());
     for (u32 i = 0; i < count; ++i) {
       const gfx::InstanceDesc& instance = instance_table_[i];
       const u32 m = instance.mesh;
-      if (m >= s.mesh_users.size() || s.mesh_users[m].empty()) continue;
-      const Vec4 sphere = s.mesh_sphere[m];
-      const auto w = [](f32 v) { return static_cast<f64>(v); };
-      f64 scale = 0.0;  // the largest axis scale: the length of the 3x4's largest column
-      for (u32 c = 0; c < 3; ++c) {
-        const Vec4* r = instance.rows;
-        const f64 x = w(c == 0 ? r[0].x : c == 1 ? r[0].y : r[0].z);
-        const f64 y = w(c == 0 ? r[1].x : c == 1 ? r[1].y : r[1].z);
-        const f64 z = w(c == 0 ? r[2].x : c == 1 ? r[2].y : r[2].z);
-        scale = std::max(scale, std::sqrt(x * x + y * y + z * z));
-      }
-      if (!(scale > 0.0)) continue;
-      const auto row = [&](const Vec4& r, i32 cell) {
-        return static_cast<f64>(cell) * k_world_cell_m + w(r.w) + w(r.x) * w(sphere.x) +
-               w(r.y) * w(sphere.y) + w(r.z) * w(sphere.z);
-      };
-      const WorldPos centre{row(instance.rows[0], instance.cell.x),
-                            row(instance.rows[1], instance.cell.y),
-                            row(instance.rows[2], instance.cell.z)};
-      const f64 gap = length(centre - eye) - static_cast<f64>(sphere.w) * scale;
-      const f64 r_lead = std::max(gap - lead, view.near);
-      const f64 r_now = std::max(gap, view.near);
-      const f64 log2_scale = std::log2(scale);
-      s.mesh_q[m] = std::min(s.mesh_q[m], std::log2(r_lead) + log2_c2_over_f - log2_scale);
-      s.mesh_q_now[m] = std::min(s.mesh_q_now[m], std::log2(r_now) + log2_c2_over_f - log2_scale);
+      if (m >= s.mesh_q.size() || s.users_of(m).empty()) continue;
+      const TextureReach reach = texture_instance_reach(instance, s.sphere_of(m), eye);
+      if (!reach.drawn) continue;
+      s.mesh_q[m] = std::min(s.mesh_q[m], texture_footprint(reach, s.eval, lead));
+      s.mesh_q_now[m] = std::min(s.mesh_q_now[m], texture_footprint(reach, s.eval, 0.0));
     }
     for (TextureBoundState::Texture& tex : s.textures) {
       tex.wanted_top = s.whole ? 0u : tex.floor_top;
       tex.now_top = tex.wanted_top;
     }
     const f64 margin = bound_margin.get();
-    for (u32 m = 0; m < s.mesh_users.size(); ++m) {
-      if (s.mesh_users[m].empty() || s.mesh_q[m] >= k_never) continue;
-      for (const TextureBoundState::User& user : s.mesh_users[m]) {
+    for (u32 m = 0; m < s.mesh_q.size(); ++m) {
+      if (s.mesh_q[m] >= k_never) continue;  // nothing placed it, or it samples nothing held
+      for (const TextureUser& user : s.users_of(m)) {
         TextureBoundState::Texture& tex = s.textures[user.texture];
         if (!tex.placed) continue;
-        const f64 log2_side =
-            std::log2(static_cast<f64>(std::max(1u, std::min(tex.width, tex.height))));
+        const f64 log2_side = texture_log2_side(tex.width, tex.height);
         const auto level = [&](f64 q) {
-          const f64 lambda = user.log2_texels_per_m + log2_side + q - margin;
-          return lambda <= 0.0 ? 0u : static_cast<u32>(std::min(std::floor(lambda), 31.0));
+          return texture_level(user.log2_texels_per_m, log2_side, q, margin);
         };
         tex.wanted_top = std::min(tex.wanted_top, level(s.mesh_q[m]));
         tex.now_top = std::min(tex.now_top, level(s.mesh_q_now[m]));
@@ -871,6 +944,7 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
     }
     for (TextureBoundState::Texture& tex : s.textures) {
       if (!tex.placed) continue;
+      if (tex.arrived) continue;  // brought in below, before the frame draws (W170)
       if (tex.now_top < tex.resident_top && !settle) {
         late_now = true;
         if (!tex.late) ++s.use.late;
@@ -1067,13 +1141,17 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
   };
 
   const bool now = s.bound && (settle || (late_now && bound_wait.get()));
-  if (now) {
-    // Every wanted level before the frame draws: a cut, the first frame, or a test's wait.
+  if (now || s.arrived) {
+    // Every wanted level before the frame draws: a cut, the first frame, a test's wait, or, of the
+    // textures it samples alone, an instance no one asked about before placing it (W170).
     const i64 started = time::monotonic_ns();
+    bool of_arrival = false;
     for (u32 t = 0; t < s.textures.size(); ++t) {
       TextureBoundState::Texture& tex = s.textures[t];
-      const u32 want = settle ? tex.wanted_top : tex.now_top;
-      if (!tex.placed || want >= tex.resident_top) continue;
+      const bool arrived = std::exchange(tex.arrived, false);
+      const u32 want = settle || arrived ? tex.wanted_top : tex.now_top;
+      if (!(now || arrived) || !tex.placed || want >= tex.resident_top) continue;
+      of_arrival = of_arrival || arrived;
       texture::TextureData tail;
       std::string error;
       if (!texture::read_texture_file_levels(tex.path, want, tail, &error) ||
@@ -1087,10 +1165,16 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       }
       admit(t, tail, want, false, true);
     }
-    s.settled = true;
-    if (settle) ++s.use.settles;
-    s.use.worst_settle_ms =
-        std::max(s.use.worst_settle_ms, static_cast<f64>(time::monotonic_ns() - started) / 1.0e6);
+    s.arrived = false;
+    const f64 ms = static_cast<f64>(time::monotonic_ns() - started) / 1.0e6;
+    if (now) {
+      s.settled = true;
+      if (settle) ++s.use.settles;
+      s.use.worst_settle_ms = std::max(s.use.worst_settle_ms, ms);
+    } else if (of_arrival) {
+      ++s.use.arrival_settles;
+      s.use.worst_arrival_ms = std::max(s.use.worst_arrival_ms, ms);
+    }
   }
   // Off the frame: ask the reader for each texture that wants more than it has or has asked for,
   // and admit what it brought within the frame's allowance, finest need first. Without a ceiling
@@ -1102,7 +1186,9 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
   for (u32 t = 0; t < s.textures.size(); ++t) {
     TextureBoundState::Texture& tex = s.textures[t];
     if (!tex.placed) continue;
-    u32 target = tex.wanted_top;
+    // A tile that waits for a level is asked for as the bound's own want is (W170).
+    if (tex.awaited_top != ~0u && tex.resident_top <= tex.awaited_top) tex.awaited_top = ~0u;
+    u32 target = std::min(tex.wanted_top, tex.awaited_top);
     if (s.ceiling != 0) {
       const u32 asked_level = tex.asked_level;
       target = tex.resident_top;

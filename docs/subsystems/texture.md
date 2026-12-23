@@ -918,8 +918,8 @@ ceiling and decides nothing ADR-0063 leaves open.
    own rule) nor a water body's. Such a texture is uploaded **from its floor** — its levels of 128
    texels a side and smaller, 1/64 of a 1K chain's blocks — into a pair of a reserved run of
    bindless slots (one pair a texture and 64 spare, never more than a quarter of the set's free
-   slots: past that, keys are uploaded whole). A tile's mesh that names such a key is not offered
-   the load's copy (`load_textures_` leaves it out) and brings its own whole one.
+   slots: past that, keys are uploaded whole). A tile's mesh that names such a key shares the pair
+   (item 5).
 2. **Each recorded frame** (`GpuScene::texture_bound_frame`, called by `record_frame` before
    `terrain_prepare`): when the eye has moved half the last lead, the view changed, or 60 frames
    passed, the bound is worked out — per mesh the least `log2(r cos^2 phi_max / (f s))` over its
@@ -953,8 +953,48 @@ ceiling and decides nothing ADR-0063 leaves open.
    resident levels and counts itself **late** (`TextureBoundUse::late`).
 4. **What it does not do**: release a level when the eye walks away (the levels a walk brought in
    stay until the scene goes: a demotion is the same swap the other way, and belongs with stage 2's
-   trim, which decides when a release pays), and hold textures that arrive with a tile's mesh
-   (they are uploaded whole, as before).
+   trim, which decides when a release pays), and hold by level a texture only tiles' meshes name
+   (it is uploaded whole, as before: the run of pairs is the load's).
+5. **A tile's meshes are learned** (W170, 2026-12-23; written as text, never built nor run). Until
+   then the bound did not see a tile's instances, so with it on every tile mesh naming a held
+   texture brought a whole copy of its own (stage 3's item 5 has what that cost a forest). Now:
+   - **The mesh is measured as it is built**, off the frame's thread (`load_placement_textures`,
+     with the bound on alone): the densities and the sphere of item 1, from the same function
+     (`bound_mesh_textures`, scene.cpp). `admit_mesh` hands them to the bound
+     (`GpuScene::texture_bound_learn`), which keeps them by the mesh's slot in tables the load
+     reserved for a full room (`TextureArrivals`, `src/texture_bound_arrivals.h`: at most five
+     textures a material record, so a slot's have the place its records have in the arena), and
+     `retire_mesh` forgets them. **A texture nothing bounds is wanted whole** at any distance: a
+     mesh that came unmeasured, an alpha-tested material's base colour, a projected material's
+     textures (not sampled by the UVs the density was measured on), an instance that deforms.
+   - **Its instances are evaluated with the rest** (item 2 walks the whole table, the tail
+     included), so what a tile needs follows the observer as anything else does.
+   - **An instance that arrives between two evaluations** is measured against the last one, eye and
+     lead alike, which makes it as good as one that stood there. The world asks first
+     (`SceneRenderer::textures_ready`, from a commit with a budget, with the tile's meshes
+     resident): a level that is not in is asked of the reader beside the bound's own
+     (`Texture::awaited_top`) and the tile goes on drawing what it drew
+     ([world](world.md#a-tiles-meshes-residency-by-reference)). What nobody asked about — a whole
+     commit's tile, a host that does not ask — is caught as its instance is placed
+     (`texture_bound_arrived`), and the next frame reads and admits those textures' levels before
+     it draws, as a settle does and at a settle's cost (`arrival_settles`, `worst_arrival_ms`). So
+     **no frame draws an arrival coarser than the scene read whole would**.
+   - **A wait ends.** The answer is yes with the bound off, under a ceiling (whose feedback says
+     what a texture needs), before the first frame (which settles), for a texture whose file did
+     not read, and once the device has refused an image. The levels come in on recorded frames: a
+     host that commits with a budget and records nothing waits until it does.
+   - **What it allocates**: the bound's own tables, nothing after the load. `admit_mesh` still
+     grows each held texture's list of the records that name it (item 7 of stage 3), and an arrival
+     nobody asked about reads on the frame's thread.
+   - **Under a ceiling with the bound on**, the bound is only the floor under the trim, and what
+     arrived counts in it at once.
+
+   The room for a swap's record copies and for the staging ring counts the mesh room's records with
+   the bound on as it did under a ceiling. **Tested by** `texture_arrival_tests.cpp`, no device (the
+   level from distance, scale and density, the tables over a full room without an allocation, a
+   tile's mesh measured with the bound on and not with it off); `mesh_texture_tests.cpp`, "with the
+   bound on a tile mesh shares the load's held texture, exactly", a device; and world's
+   `tile_meshes_tests.cpp`, "a tile waits for its textures' levels, and a whole commit does not".
 
 **The readers that name level 0**, as above: the alpha-tested base colours are not held by level
 at all; the bounce's hit colour (`gi_update.slang`'s `sample_material`) reads the resident top of
@@ -1007,8 +1047,8 @@ would see in their memory. Turned on, it changes no pixel (the tests above).
 
 **Not built yet** (the production feedback, the trim and the demotion are stage 2's, below): a
 persistent staging for promotions,
-which would take the image's staging out of the frame that admits it; the bound for textures that
-arrive with a tile's mesh; and a measurement of each card's anisotropic level of detail, which could
+which would take the image's staging out of the frame that admits it; the bound for a texture only
+tiles' meshes name; and a measurement of each card's anisotropic level of detail, which could
 take a level off the margin where a card's rounding is shown to be the specification's.
 
 ### Stage 2: the trim under a ceiling
@@ -1186,7 +1226,7 @@ first way, from what the rest of the engine holds in `--memory-report`. Nothing 
 2. **A sparse chunk is drained.** A trim leaves its holes wherever the trimmed images were, so a chunk rarely empties of itself. Where the holes in the chunks that hold anything pass one and a half chunks, the sparsest of them is marked draining — but only where what it holds fits in the other chunks' holes, since a move that made a chunk would give nothing back — and every texture with an image in it is **moved**: its levels from the same top read again by range on the reader thread and re-placed through the promotion's swap, inside the same `renderer.textures.promote_kib` a frame, the material records rewritten behind the frames in flight and the old image gone `k_joint_slots + 1` frames later. A move changes no level and no pixel (a texel of the new image is the same block from the same file), is counted (`TextureBoundUse::moves`, `moved_bytes`, `drains`), and is dropped on arrival where the texture was swapped meanwhile or its chunk is no longer draining. One chunk drains at a time. Moving rather than compacting in place is the swap path's: a bindless descriptor a frame in flight reads may not be rewritten, and the swap already waits that out. **The drain has no hysteresis** beyond that one chunk at a time and the fit check: a promotion stream that keeps refilling the holes a drain needs, or a trim that keeps opening new ones elsewhere, would drain chunk after chunk, and a move that fits no hole when it arrives makes a chunk; none of that was seen on the staging (2,210 to 3,318 moves a standing flight, 28 chunks made and 24 given back at the top setting). **Moves and promotions share** the 64 spare pairs and the frame's `promote_kib`, with no priority between them: the reads are admitted in the order they arrived, so a drain's moves can hold a promotion back by the frames they take, and a promotion can hold a move back the same way.
 3. **The ceiling from a device budget.** `renderer.textures.device_budget_mib` (0 by default: none named) is the device the process may hold; with no `ceiling_mib` named it sets the ceiling to the budget less what everything else holds on the device — the driver's usage for the process (`gfx::Device::memory_budget`, VK_EXT_memory_budget) less the held textures' chunks and the other textures' images — worked out at the first frame, at a cut and every 10 s of the frames' clock, a driver query no more often than that. A held image the device allocator made instead of the pool (its memory type outside the pool's) is counted with the held textures and not with the rest, since the ceiling governs it already. **What neither side counts**: the holes in the chunks (up to one and a half chunks before a drain starts, 96 MiB at the default 64 MiB), the spare chunk (64 MiB) and the images still leaving (a swap's old image for `k_joint_slots + 1` frames, at most a frame's allowance a frame). So the process can stand over the budget by about 160 MiB plus what is leaving; the budget is a target the trim works to, not a wall. **A device with no `VK_EXT_memory_budget`** has no usage to subtract: the ceiling stays the whole budget as named, never worked out again (the budget case skips there). The budget is this tunable until ADR-0063's form settles ([the design's question 1](../experiments/residency-manager-design.md#open-questions-for-the-owner)); a governor that sets it is that ADR's.
 4. **A persistent staging.** A scene whose textures are held makes the terrain's staging ring (`renderer.terrain.staging_mib`) even where it has no rings and no mesh room, so a promotion, a demotion or a move stages its levels there and makes no buffer. **The ring is at least twice the largest swap** (W169): a held texture's whole chain and variance and 128 bytes a record that may name it. Twice, because a staging never wraps: one of half the ring or less always finds room once the ring has emptied, and a larger one might wait for ever. Only the load's textures are held, so the largest is known when the ring is made. A largest map of 2,048 texels a side keeps the tunable's 32 MiB; one of 4,096 makes the ring about 64 MiB of host-visible memory and one of 8,192 about 256 (`--memory-report`'s `place.staging_ring_mib`).
-5. **A tile's mesh shares a held texture** (under a ceiling alone). Stage 1 kept a held texture from the meshes tiles hand ("a tile's mesh that names such a key is not offered the load's copy"), because the bound does not see a tile's instances. Under a ceiling with the bound off nothing needs it to: the feedback reads every pixel that samples the pair, whoever drew it. So the load's held textures are offered to admitted meshes at their **current** pair (`GpuScene::texture_bound_slot`, through `find_texture`), an admitted mesh's records that name a held pair are kept with the texture's own (`texture_bound_admitted`, given back by `texture_bound_retired`), and a swap rewrites them with the rest; a record whose mesh's whole block of records is copied in the same frame is written into that block's staged bytes instead of a second copy, since two copies into the same bytes in one pass are not ordered. The record says where its staged bytes are and for which frame (`MaterialCopy::staged`; W169), so a swap walks no list of what is pending. Should a block's bytes not be found, the swap waits a frame (and a debug build asserts) rather than add the unordered copy. A swap the device makes no image for (its memory full) keeps its read for the next frame, is counted (`failed_admits`) and logged once; so is a texture whose file does not read. **With the bound on the old rule stands, and with it the defect**: under `renderer.textures.bound` every tile mesh that names a held texture still reads and uploads a whole copy of its own (the 101.8 s and 49.9 GB below are that path), until the bound learns a tile's instances (a row of its own, proposed with W167's hand-back). **Why it had to change**: on the forest staging under main's ceiling every tile mesh naming a held texture read and uploaded its own whole copy — the world's first activation of its 1,256 tiles dispatched for 101.8 s against 4.3 s, the process's commit rose to 49.9 GB (the machine's free commit to 0.2 GB), only 1,566 of the load's 5,440 textures were offered to tiles, and a tile mesh the room's `renderer.textures.budget_mib` (1 GiB) refuses draws its materials' constants.
+5. **A tile's mesh shares a held texture.** Stage 1 kept a held texture from the meshes tiles hand, because the bound did not see a tile's instances; it does now (W170, stage 1's item 5). Under a ceiling with the bound off nothing needs it to: the feedback reads every pixel that samples the pair, whoever drew it. So the load's held textures are offered to admitted meshes at their **current** pair (`GpuScene::texture_bound_slot`, through `find_texture`), an admitted mesh's records that name a held pair are kept with the texture's own (`texture_bound_admitted`, given back by `texture_bound_retired`), and a swap rewrites them with the rest; a record whose mesh's whole block of records is copied in the same frame is written into that block's staged bytes instead of a second copy, since two copies into the same bytes in one pass are not ordered. The record says where its staged bytes are and for which frame (`MaterialCopy::staged`; W169), so a swap walks no list of what is pending. Should a block's bytes not be found, the swap waits a frame (and a debug build asserts) rather than add the unordered copy. A swap the device makes no image for (its memory full) keeps its read for the next frame, is counted (`failed_admits`) and logged once; so is a texture whose file does not read. With the bound on the records are kept and rewritten the same way (W170). **Why it had to change**: on the forest staging under main's ceiling every tile mesh naming a held texture read and uploaded its own whole copy — the world's first activation of its 1,256 tiles dispatched for 101.8 s against 4.3 s, the process's commit rose to 49.9 GB (the machine's free commit to 0.2 GB), only 1,566 of the load's 5,440 textures were offered to tiles, and a tile mesh the room's `renderer.textures.budget_mib` (1 GiB) refuses draws its materials' constants.
 6. **The reader holds at most 64 MiB of reads not yet admitted** (or four frames' allowance, whichever is more; one read always goes when nothing is in hand): a trim plans thousands of demotions at once and the admission takes `promote_kib` a frame.
 7. **A swap allocates nothing** (W169, 2026-12-23; not yet run on a card). Every list it touches is reserved at the load to a bound stated in `src/texture_bound_reserve.h`, and what would pass one waits a frame: a swap before its image is made (`deferred_swaps`, the frame's later ones with it, so small ones never pass a large one for ever), a read before it is asked (`deferred_reads`). The uploads, the record copies, the images and the ring are bounded by what the scene holds; the reads by a figure chosen and enforced, three a texture. A cut under the bound does not wait: it allocates as a load does. **A tile's admission is not covered**: it allocates for its mesh and grows the lists of what tiles name, so a ceiling's frames with arrivals still allocate. Arrivals that keep the ring full every frame hold the swaps back for as long as they do.
 

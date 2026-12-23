@@ -53,6 +53,11 @@ struct TextureBoundUse {
   // W169 (texture.md, "Stage 3", item 7): what waited a frame rather than allocate in one.
   u64 deferred_swaps = 0;  // swaps held a frame: a list at its reserve, or the staging ring busy
   u64 deferred_reads = 0;  // reads not asked in a frame: as many in flight as the lists hold
+  // W170 (texture.md, "Stage 1", item 5): the meshes tiles brought, with the bound on.
+  u64 arrivals = 0;            // meshes learned: admitted sampling a texture the bound holds
+  u64 arrival_waits = 0;       // asks answered "not yet": a tile kept back for levels being read
+  u64 arrival_settles = 0;     // frames that brought levels in for an instance placed needing them
+  f64 worst_arrival_ms = 0.0;  // the most one of those took (reads included)
 };
 
 }  // namespace engine::renderer

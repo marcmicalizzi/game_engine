@@ -5,6 +5,7 @@
 // that sample each one, the material records that name each one, the images leaving, and the one
 // thread that reads a promotion's levels off the frame. gpu_scene_texture_bound.cpp is its code.
 
+#include "texture_bound_arrivals.h"
 #include "texture_bound_reserve.h"
 
 #include <core/base/types.h>
@@ -19,6 +20,7 @@
 
 #include <condition_variable>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -27,6 +29,9 @@ namespace engine::renderer {
 // Whether a load makes the state: `renderer.textures.bound`, or a residency ceiling
 // (`renderer.textures.ceiling_mib`, R172 stage 2), read once per load.
 bool texture_bound_enabled();
+// Whether the bound is worked out (`renderer.textures.bound`): what a tile's mesh's build measures
+// its textures for (W170). A ceiling alone reads no density. From any thread.
+bool texture_bound_evaluated();
 
 struct TextureBoundState {
   struct Texture {
@@ -63,13 +68,13 @@ struct TextureBoundState {
     u32 demote_top = ~0u;   // a demotion's read in flight brings this top (~0u: none)
     // W167: a move's read in flight (its image re-placed at the same top, out of a draining chunk).
     bool moving = false;
+    // W170: the top a tile waiting to be drawn needs (~0u: none waits), which the reader is asked
+    // for beside `wanted_top`; and an instance that was placed needing more than is resident, whose
+    // levels the next frame brings in before it draws.
+    u32 awaited_top = ~0u;
+    bool arrived = false;
   };
-  // A mesh's managed textures: which, and log2 of its least density times the image's shorter
-  // side (texels a metre at scale 1 along the least stretched direction of any triangle).
-  struct User {
-    u32 texture = 0;
-    f64 log2_texels_per_m = 0.0;
-  };
+  using User = TextureUser;  // a mesh's managed texture (texture_bound_arrivals.h)
   struct MaterialCopy {
     u32 index = 0;  // in the scene's material table
     gfx::ResolveMaterial record;
@@ -109,11 +114,20 @@ struct TextureBoundState {
 
   Vector<Texture> textures;
   HashMap<u64, u32> by_key;         // a key the bound holds -> its texture
-  Vector<Vector<User>> mesh_users;  // per mesh of the scene
-  Vector<Vec4> mesh_sphere;         // per mesh: mesh-space centre, radius
+  Vector<Vector<User>> mesh_users;  // per mesh of the load
+  Vector<Vec4> mesh_sphere;         // per mesh of the load: mesh-space centre, radius
+  TextureArrivals arrivals;         // W170: the same of the meshes tiles brought, reserved here
+  // What `mesh` samples of the held textures, the load's or a tile's, and its sphere.
+  std::span<const User> users_of(u32 mesh) const noexcept {
+    if (mesh < mesh_users.size()) return {mesh_users[mesh].data(), mesh_users[mesh].size()};
+    return arrivals.users(mesh);
+  }
+  Vec4 sphere_of(u32 mesh) const noexcept {
+    return mesh < mesh_sphere.size() ? mesh_sphere[mesh] : arrivals.sphere(mesh);
+  }
   Vector<MaterialCopy> materials;
-  // W167: the copies of records an admitted tile mesh wrote (under a ceiling alone), by the
-  // material index, and the copies its retirement freed for the next.
+  // W167: the copies of records an admitted tile mesh wrote, by the material index, and the copies
+  // its retirement freed for the next.
   HashMap<u32, u32> copy_of_material;
   Vector<u32> free_materials;
   Vector<Leaving> leaving;
@@ -129,14 +143,15 @@ struct TextureBoundState {
   bool whole = false;    // `texture_bound_whole`: every texture to level 0
   bool have_eye = false;
   WorldPos last_eye{};  // the last frame's
-  WorldPos eval_eye{};  // where the last evaluation stood
+  TextureView eval{};   // where the last evaluation stood, and how it looked
   f64 eval_f = 0.0;     // its pixels a radian, and the corner's cos^2
   f64 eval_c2 = 0.0;
   f64 eval_lead = 0.0;
+  bool arrived = false;  // W170: a texture has `Texture::arrived` set
   u64 frames = 0;
   u64 eval_frame = 0;
-  Vector<f64> mesh_q;      // per mesh: log2 of the least footprint over scale, at the lead
-  Vector<f64> mesh_q_now;  // the same at the observer's own place
+  Vector<f64> mesh_q;      // per mesh, the room's too: log2 of the least footprint over scale, at
+  Vector<f64> mesh_q_now;  // the lead, and the same at the observer's own place
   Vector<u32> order;       // the textures wanting a promotion, this evaluation
 
   // Stage 2, the residency: the bound evaluated (`renderer.textures.bound`), the ceiling in bytes

@@ -1897,6 +1897,7 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
         // and go"). Checked resident before the layout was touched.
         if (source.mesh >= data_->parts.size() && mesh_resident(source.mesh)) {
           place_instance(source, Mat4::identity(), first_pair, desc, tail_tint_of(*data_, source));
+          if (texture_bound_ != nullptr) texture_bound_arrived(desc);  // W170
         } else if (!make_instance(*data_, source, first_pair, desc, error)) {
           return false;
         }
@@ -5469,12 +5470,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     // textures are the scene's for its life.
     if (mesh_room_.slots != 0) {
       for (const SceneTexture& held : scene_textures.all()) {
-        // A texture the bound holds by level is not offered: a tile's mesh brings its own whole,
-        // since the bound does not see a tile's instances. Under a ceiling alone it is (W167): the
-        // feedback reads every pixel that samples it, and a swap rewrites the tile's records too.
-        if (held.form != k_form_built ||
-            (texture_bound_manages(held.content) && texture_bound_slot(held.content) == ~0u))
-          continue;
+        // One held by level is offered too (W167, W170): the bound learns a tile's meshes, the
+        // feedback reads every pixel that samples it, and a swap rewrites the tile's records.
+        if (held.form != k_form_built) continue;
         TextureInfo info;
         info.slot = held.slot;
         info.normal_rg = held.stored == texture::TextureFormat::bc5;
