@@ -39,7 +39,7 @@ engine_module_tests(NAME water_live
     tests/tiles_steady_tests.cpp tests/live_water_trial_tests.cpp
     tests/live_water_trial_device_tests.cpp tests/edge_run_values_device_tests.cpp
     tests/wet_cells_tests.cpp tests/live_region_fill_tests.cpp tests/wet_piece_tests.cpp
-    tests/live_fall_tests.cpp tests/device_fall_tests.cpp
+    tests/live_fall_tests.cpp tests/device_fall_tests.cpp tests/carried_device_tests.cpp
   # scene_gen: the drawn front's measurement (W250, tests/live_front.h) makes the hollow's ground
   # from its ridges and basins, the waves' own arithmetic.
   DEPS scene_gen
@@ -47,7 +47,7 @@ engine_module_tests(NAME water_live
     water_live_edge_device_tests.cpp riser_device_tests.cpp mixed_area_device_tests.cpp
     edge_runs_device_tests.cpp mixed_area_live_tests.cpp live_water_trial_device_tests.cpp
     edge_run_values_device_tests.cpp still_pool_settled_tests.cpp device_fall_tests.cpp
-    live_body_motion_tests.cpp)
+    live_body_motion_tests.cpp carried_device_tests.cpp)
 # The SPIR-V case reads the embedded module, and the device cases hold it to the reference.
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live_tests PRIVATE engine_shaders_water_live)

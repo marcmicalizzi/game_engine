@@ -879,7 +879,7 @@ namespace {
 
 // The step's grid and edges as a domain gives them, one function for `LiveWater::create` and for
 // the trial before the scene's read (W227), so the two make the same step.
-water_state::Config step_config(const DomainDesc& domain) noexcept {
+water_state::Config step_config(const DomainDesc& domain, const LiveOptions& options) noexcept {
   water_state::Config config;
   config.nx = domain.grid.nx;
   config.ny = domain.grid.ny;
@@ -888,6 +888,12 @@ water_state::Config step_config(const DomainDesc& domain) noexcept {
   // A side split by cells (W305): the step copies the lists.
   for (u32 e = 0; e < water_state::k_edge_count; ++e)
     config.edge_runs[e] = {domain.edge_runs[e].data(), domain.edge_runs[e].size()};
+  if (options.foam) {
+    config.carried = 1;
+    config.carried_config[0] =
+        water_state::foam_config(config, options.foam_water, options.foam_plume_m);
+    config.carried_config[0].standing_fronts = options.foam_standing;
+  }
   return config;
 }
 
@@ -896,7 +902,9 @@ water_state::Config step_config(const DomainDesc& domain) noexcept {
 bool try_live_step(const gfx::Device& device, const DomainDesc& domain, const LiveOptions& options,
                    std::string* why) {
   DeviceStep step;  // let go at the end of the scope: the trial keeps nothing on the device
-  return step.create(device, step_config(domain), options.step, why);
+  if (options.foam && !(options.foam_plume_m > 0.0))
+    return fail(why, "water_live: a foam whose plume has no depth");
+  return step.create(device, step_config(domain, options), options.step, why);
 }
 
 bool try_live_step(const gfx::Device& device, const scene::LiveWater& block,
@@ -921,7 +929,9 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   if (options_.slots_per_tick == 0) options_.slots_per_tick = 1;
   grid_ = domain.grid;
   name_ = domain.name;
-  const water_state::Config config = step_config(domain);
+  if (options.foam && !(options.foam_plume_m > 0.0))
+    return fail(error, "water_live: a foam whose plume has no depth");
+  const water_state::Config config = step_config(domain, options);
   const u32 cells = config.nx * config.ny;
   if (domain.bed_m.size() != cells || domain.depth_m.size() != cells ||
       (!domain.source_m_per_s.empty() && domain.source_m_per_s.size() != cells) ||
@@ -1185,7 +1195,7 @@ bool LiveWater::read_volume(f64& volume_m3, std::string* error) {
   if (!stepping()) return fail(error, "water_live: no domain");
   const u32 cells = step_.cell_count();
   Vector<f32> planes;
-  planes.resize(k_state_planes * cells, 0.0f);
+  planes.resize(step_.state_planes() * cells, 0.0f);
   step_.set_current_copy(committed_copy_);
   if (!step_.read_state_bits({planes.data(), planes.size()}, error)) return false;
   const f64 area = static_cast<f64>(grid_.cell_m) * static_cast<f64>(grid_.cell_m);
@@ -1200,7 +1210,7 @@ bool LiveWater::read_account(Account& out, std::string* error) {
   if (!stepping()) return fail(error, "water_live: no domain");
   const u32 cells = step_.cell_count();
   Vector<f32> planes;
-  planes.resize(k_state_planes * cells, 0.0f);
+  planes.resize(step_.state_planes() * cells, 0.0f);
   step_.set_current_copy(committed_copy_);
   if (!step_.read_state_bits({planes.data(), planes.size()}, error)) return false;
   const f64 area = static_cast<f64>(grid_.cell_m) * static_cast<f64>(grid_.cell_m);

@@ -90,7 +90,8 @@ const char* kind_name(Kind kind) {
   return kind == Kind::lake ? "lake" : kind == Kind::stream ? "stream" : "beach";
 }
 
-void run_case(bench::State& state, Kind kind, water_live::StepOptions options, const char* form) {
+void run_case(bench::State& state, Kind kind, water_live::StepOptions options, const char* form,
+              bool foam = false) {
   const u32 n = static_cast<u32>(state.arg());
   if (bench::smoke_mode()) {
     // CTest's smoke run is a test that may open no device (ENGINE_TEST_DEVICES=forbidden, and the
@@ -108,7 +109,12 @@ void run_case(bench::State& state, Kind kind, water_live::StepOptions options, c
     return;
   }
   {
-    const Case c = make_case(kind, n);
+    Case c = make_case(kind, n);
+    if (foam) {  // one carried quantity, the foam's (W193): its plane, the dissipation's, the work
+      c.config.carried = 1;
+      c.config.carried_config[0] =
+          water_state::foam_config(c.config, water_state::FoamWater::fresh, 0.25);
+    }
     water_live::DeviceStep step;
     gfx::GpuTimer timer;
     bool ok = step.create(device, c.config, options, &error) &&
@@ -229,6 +235,16 @@ ENGINE_BENCH_ARGS(water_live_stream, "water_live.step.stream", 512, 1024, 2048) 
 }
 ENGINE_BENCH_ARGS(water_live_beach, "water_live.step.beach", 512, 1024, 2048) {
   run_case(state, Kind::beach, native(), "step");
+}
+// One carried quantity against none, at the grid of a live place and at the larger ones (W193).
+ENGINE_BENCH_ARGS(water_live_plain_beach, "water_live.plain.beach", 256) {
+  run_case(state, Kind::beach, native(), "plain");
+}
+ENGINE_BENCH_ARGS(water_live_foam_lake, "water_live.foam.lake", 256, 1024) {
+  run_case(state, Kind::lake, native(), "foam", true);
+}
+ENGINE_BENCH_ARGS(water_live_foam_beach, "water_live.foam.beach", 256, 1024) {
+  run_case(state, Kind::beach, native(), "foam", true);
 }
 ENGINE_BENCH_ARGS(water_live_fixed_lake, "water_live.fixed.lake", 512, 1024, 2048) {
   run_case(state, Kind::lake, fixed(), "fixed");
