@@ -94,8 +94,8 @@ nothing. `tools.test_costs` holds each refusal over fixtures.
 
 ### On Linux
 
-**The reader sees every test CTest lists** (T403, 2026-12-23; Ubuntu 24.04, CMake 3.28.3, Ninja
-1.11.1). One tree a preset, configured and with no target built:
+**`cmake/ReadCTestFiles.cmake` sees every test CTest lists** (T403, 2026-12-23; Ubuntu 24.04, CMake
+3.28.3, Ninja 1.11.1). One tree a preset, configured and with no target built:
 
 | Preset | registered by the configure | read by `build.test_timeouts` | listed by `ctest -N` |
 |---|---|---|---|
@@ -105,8 +105,11 @@ nothing. `tools.test_costs` holds each refusal over fixtures.
 
 The names agree too, not only the counts. `build.chain_order` reads the same tests: 38 in the two
 chains and 182 outside them. All 220 are registered before the finalize counts, because
-`tools.gate_scenarios`, the one a deferred call adds, is `msvc-debug`'s alone. The three commands, the
-last one only while no `ctest` runs in that tree, since it replaces the tree's log:
+`tools.gate_scenarios`, the one a deferred call adds, is `msvc-debug`'s alone. The 221 above is of
+another day's tree, and Windows also registers `platform.error_mode`, `tools.check_no_listeners` and
+`webview`, so the two counts are not to be compared. `linux-clang-minimal` and `linux-clang-no-ecs`
+register other sets and were not counted. The three commands, the last two only while no `ctest` runs in
+that tree, since each replaces the tree's log:
 
 ```
 grep -o 'ENGINE_TEST_REGISTERED=[0-9]*' build/<preset>/CTestTestfile.cmake
@@ -115,8 +118,9 @@ ctest --test-dir build/<preset> -N
 ```
 
 The trees were configured natively, not in the containers of `tools/linux-build.ps1`. The files are a
-function of the tree, the generator and the CMake version, so the counts should carry over; the same
-commands in a container confirm it.
+function of the tree, the preset, the generator, the CMake version and which tools the configure finds
+(`pwsh`, `git`, `bash`); the container is the same Ubuntu with the same CMake and has all three, so the
+counts should carry over, and the same commands in a container confirm it.
 
 **A run keeps its log, and with a listing inside it would not.** Shown on `linux-clang-debug` the same
 day: a whole `ctest -j 2` run, with 176 tests not run and 4 failed for want of the binaries nothing had
