@@ -245,6 +245,16 @@ TEST_CASE("static shapes: a rebuild taken by a recording that failed is taken ag
   CHECK(shapes.due());
   CHECK(shapes.take(cached) == 0u);
   CHECK_FALSE(shapes.due());
+  // A caller that keeps its own account (shape_cache.h, R25) starts each recording from nothing,
+  // whether the last was accepted or not.
+  shapes.set(0, k_counts[0], {});
+  CHECK(shapes.take(cached) == 1u);
+  shapes.drop_marks();
+  CHECK_FALSE(shapes.due());
+  shapes.mark(1);
+  CHECK(shapes.take(cached) == 1u);
+  CHECK(shapes.taken(1));
+  CHECK_FALSE(shapes.taken(0));
 }
 
 // The cache is one buffer the frames in flight share, so the frame that writes a changed shape

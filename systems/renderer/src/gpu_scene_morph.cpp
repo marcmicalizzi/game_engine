@@ -4,12 +4,19 @@
 // buffers and the caches' blocks are made in gpu_scene.cpp's `create_morph`; a file of its own so
 // that the hub does not grow for what follows the load.
 
+#include "renderer_log.h"
+
+#include <core/hash/hash.h>
 #include <domain/geometry/cluster.h>
+#include <domain/gfx/cluster_cull.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/morph_bound.h>
+#include <systems/renderer/shape_cache.h>
 #include <systems/renderer/static_shapes.h>
 
+#include <cmath>
+#include <limits>
 #include <span>
 #include <string>
 
@@ -24,6 +31,25 @@ tunables::Bool pose_bound{
     "A morphing instance's spheres are padded for the pose weights the frame plays, "
     "rounded up to eighths, not for every channel at full weight; a weight past one "
     "is padded for either way"};
+
+// Which instances of a scene past the shape caches' budget hold one (R25). `load`, the default, is
+// the instances in the scene's order, for good; `near` the ones nearest the eye, a shape shared by
+// every instance that has it. Off because a cached normal is rounded to 16 bits an axis and an
+// uncached one is not, so a block that changes hands may move a pixel by that, and because its
+// worth is not measured.
+enum class ShapeCachePolicy : u8 { Load, Near };
+constexpr const char* k_shape_cache_choices[] = {"load", "near"};
+tunables::Enum<ShapeCachePolicy> shape_cache_policy{
+    "renderer.deform.shape_cache_policy", ShapeCachePolicy::Load, k_shape_cache_choices,
+    "Who holds a static shape cache when the budget is short: load, the scene's instances in "
+    "order, for good; near, the instances nearest the eye, one block a shape (read when the scene "
+    "is loaded)"};
+tunables::Int shape_cache_moves{
+    "renderer.deform.shape_cache_moves", 16, 1, 4096,
+    "Under the near policy, the static shape caches handed out in a frame at most, each one "
+    "dispatch over its mesh; the instances past it wait for the next frame and are counted"};
+// How much farther than an instance a block's nearest reader has to be for its place to be taken.
+constexpr f32 k_shape_margin = 1.25f;
 
 // A mesh's run of an array indexed by the scene's channel, from its first channel on.
 std::span<const f32> run_from(std::span<const f32> weights, u32 first) noexcept {
@@ -68,6 +94,80 @@ void GpuScene::start_static_shapes(std::span<const f32> weights) {
   }
   for (u32 region = 0; region < k_joint_slots; ++region)
     (void)shapes_.write(place_at(region), morph_weight_slot(place_at(region)));
+  // The first blocks in the load's order, every one that fits: there is no eye yet.
+  if (shape_cache_.entries() > 0) {
+    shape_cache_.open(static_cast<u32>(static_cache_bytes_ / sizeof(gfx::DeformCacheVertex)));
+    for (u32 d = 0; d < shapes_.entries(); ++d)
+      key_shape(d);
+    (void)shape_cache_.plan(1.0f, shape_cache_.entries());
+    read_shape_cache();
+  }
+  if (static_uncached_instances_ > 0) {
+    ENGINE_LOG_WARN(log_renderer, "morphed instances past the static shape cache",
+                    log::field("uncached_instances", static_uncached_instances_),
+                    log::field("cached_instances", static_cached_instances_),
+                    log::field("cache_bytes", static_cache_bytes_),
+                    log::field("setting", "static_shape_kib"));
+  }
+}
+
+// ---- the caches that follow the eye (shape_cache.h; R25) ----------------------------------------
+
+bool GpuScene::start_shape_cache() {
+  if (shape_cache_policy.get() != ShapeCachePolicy::Near) return false;
+  shape_cache_.reset(deform_descs_.size());
+  return true;
+}
+
+// An entry's shape by what makes it: its mesh and its static weights. Two entries whose keys agree
+// read one block, so the hash is the whole 64 bits.
+void GpuScene::key_shape(u32 d) noexcept {
+  if (shape_cache_.entries() == 0) return;
+  const std::span<const f32> weights = shapes_.of(d);
+  const u64 mesh = hash_combine(k_hash_seed, u64{instance_table_[deform_instance_[d]].mesh});
+  shape_cache_.want(d, hash_bytes(weights.data(), weights.size_bytes(), mesh));
+}
+
+// The plan's answer into the records: a frame of a morphed scene copies them into its own table,
+// so the change is the recording's and no table on the card is touched.
+void GpuScene::read_shape_cache() noexcept {
+  for (u32 d = 0; d < shapes_.entries(); ++d) {
+    gfx::DeformDesc& desc = deform_descs_[d];
+    if ((desc.stages & gfx::k_deform_stage_static) == 0) continue;
+    const u32 offset = shape_cache_.offset(d);
+    desc.cache = offset == ShapeCache::k_none
+                     ? 0
+                     : static_cache.address + u64{offset} * sizeof(gfx::DeformCacheVertex);
+  }
+  const ShapeCache::Counts counts = shape_cache_.counts();
+  static_cached_instances_ = counts.cached;
+  static_uncached_instances_ = counts.uncached;
+}
+
+// A recording's blocks, before its deform table is copied and its rebuilds are taken. An entry is
+// ranked by its origin's distance from the eye over its scale, which is how large it is drawn;
+// another policy is another number here.
+void GpuScene::shape_cache_frame(const WorldEye& eye) {
+  if (shape_cache_.entries() == 0) return;
+  if (!shape_cache_.settled()) {
+    const std::span<f32> distances = shape_cache_.distances();
+    for (u32 d = 0; d < distances.size(); ++d) {
+      const gfx::InstanceDesc& instance = instance_table_[deform_instance_[d]];
+      const f32 scale = instance.scale_max > 0.0f ? instance.scale_max : 1.0f;
+      const f32 away = length(relative(gfx::instance_cell(instance), eye)) / scale;
+      distances[d] = std::isfinite(away) ? away : std::numeric_limits<f32>::max();
+    }
+    if (shape_cache_.plan(k_shape_margin, static_cast<u32>(shape_cache_moves.get())))
+      read_shape_cache();
+  }
+  // The table keeps what is to be rebuilt, a block and not an entry at a time.
+  shapes_.drop_marks();
+  shape_cache_.owed([this](u32 d) { shapes_.mark(d); });
+}
+
+void GpuScene::morph_committed() noexcept {
+  shapes_.committed();
+  if (shape_cache_.entries() > 0) shape_cache_.committed();
 }
 
 void GpuScene::price_morph_padding(u32 d) {
@@ -94,6 +194,7 @@ void GpuScene::set_static_weights(std::span<const f32> weights) {
     const gfx::DeformDesc& desc = deform_descs_[d];
     if (desc.channel_count == 0) continue;
     shapes_.set(d, desc.channel_count, run_from(weights, desc.first_channel));
+    key_shape(d);
     price_morph_padding(d);
   }
 }
@@ -126,6 +227,7 @@ bool GpuScene::set_instance_static_weights(u32 instance, std::span<const f32> we
   // here: frames on the card may be reading them (static_shapes.h).
   const u32 d = instance_table_[instance].deform;
   shapes_.set(d, channels, weights);
+  key_shape(d);
   price_morph_padding(d);
   return true;
 }

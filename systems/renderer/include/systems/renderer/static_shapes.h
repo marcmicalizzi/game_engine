@@ -54,6 +54,9 @@ class StaticShapes {
 
   // An entry's cache to be rebuilt by the next recording.
   void mark(u32 entry) noexcept;
+  // Every mark dropped, and what a refused recording took with them: for a caller that keeps what
+  // is to be rebuilt itself (shape_cache.h) and marks it afresh for each recording.
+  void drop_marks() noexcept;
   // Whether `take` has anything to look at: a mark, or a take whose recording was not accepted.
   bool due() const noexcept { return marked_ || open_; }
   // The rebuilds this recording makes: every marked entry `cached(entry)` answers true for, and

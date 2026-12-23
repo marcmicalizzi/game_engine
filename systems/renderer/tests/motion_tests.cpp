@@ -34,6 +34,7 @@
 #include <systems/renderer/frame_places.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
+#include <systems/renderer/shape_cache.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -1507,6 +1508,104 @@ TEST_CASE("motion: a shape changed after the load draws what a scene loaded with
   changed_equals_loaded(gpu.device, 0u, false);  // cached: one rebuild
   changed_equals_loaded(gpu.device, 1u, false);  // no cache fits a KiB: the weights every frame
   changed_equals_loaded(gpu.device, 0u, true);   // the rebuild's recording refused
+}
+
+// The same under the policy that hands the caches to the nearest (shape_cache.h; R25): the entry's
+// own block is written again where it stands, and a refused recording's rebuild is made good.
+TEST_CASE("motion: a changed shape draws the same under the near cache policy") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const ScopedTunable near_policy("renderer.deform.shape_cache_policy", "near");
+  changed_equals_loaded(gpu.device, 0u, false);
+  changed_equals_loaded(gpu.device, 1u, false);
+  changed_equals_loaded(gpu.device, 0u, true);
+}
+
+// Six balls of six shapes three metres apart, with room in the budget for two, against the same six
+// with room for all: the camera at one end and then at the other. The two nearest come to hold the
+// caches, the rest are counted, and the pictures agree at every frame of the change but for the
+// pixels a rounding of the position could move.
+TEST_CASE("motion: the near cache policy follows the camera and moves no picture") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  geometry::MorphFixtureOptions options;
+  options.segments = 48;
+  options.rings = 24;
+  options.channels = 4;
+  options.falloff = 0.4f;
+  options.amplitude = 0.25f;
+  geometry::MorphFixtureMesh source;
+  geometry::build_morph_sphere(options, source);
+  constexpr u32 k_balls = 6;
+  const auto build = [&](Rig& rig, u32 static_shape_kib) {
+    REQUIRE_MESSAGE(make_morph_ball(source, rig.data, rig.error), rig.error);
+    const u32 clusters = rig.data.parts[0].cluster_count;
+    for (u32 i = 1; i < k_balls; ++i) {
+      gfx::InstanceDesc instance{};
+      const Vec3 at{3.0f * static_cast<f32>(i), 0.0f, 0.0f};
+      gfx::set_instance_transform(instance, translation(at));
+      instance.first_pair = i * clusters;
+      rig.data.instances.push_back(instance);
+      rig.data.instance_joints.push_back(0u);
+    }
+    rig.data.pair_count = k_balls * clusters;
+    update_scene_bounds(rig.data);
+    RenderSettings settings = plain_settings();
+    settings.static_shape_kib = static_shape_kib;
+    REQUIRE_MESSAGE(rig.finish(gpu.device, settings), rig.error);
+    std::string why;
+    for (u32 i = 0; i < k_balls; ++i) {
+      const f32 k = static_cast<f32>(i);
+      const f32 shape[4] = {1.0f - 0.1f * k, 0.2f * k, 0.5f, -0.1f * k};
+      REQUIRE_MESSAGE(
+          rig.renderer.set_instance_morph_weights(i, std::span<const f32>(shape, 4), &why), why);
+    }
+  };
+  Rig roomy;
+  build(roomy, 0u);
+  REQUIRE(roomy.scene.static_cached_instances() == k_balls);
+  REQUIRE(roomy.scene.static_uncached_instances() == 0u);
+  const u64 one = roomy.scene.static_cache_bytes() / k_balls;
+  REQUIRE(one > 1024u);  // so that a budget rounded up to a KiB holds two and not three
+  const ScopedTunable near_policy("renderer.deform.shape_cache_policy", "near");
+  Rig tight;
+  build(tight, static_cast<u32>((2 * one + 1023) / 1024));
+
+  CaptureChannels channels;
+  channels.ids = true;
+  for (const bool far_end : {false, true}) {
+    CAPTURE(far_end);
+    FrameDesc frame;
+    frame.camera.position = WorldPos{far_end ? 21.0 : -6.0, 2.0, 5.0};
+    frame.camera.target = WorldPos{7.5, 0.0, 0.0};
+    std::string why;
+    for (u32 k = 0; k < 8; ++k) {
+      CAPTURE(k);
+      CapturedFrame want;
+      CapturedFrame got;
+      REQUIRE_MESSAGE(roomy.renderer.capture(frame, channels, want, &why), why);
+      REQUIRE_MESSAGE(tight.renderer.capture(frame, channels, got, &why), why);
+      REQUIRE(want.covered > 500u);
+      REQUIRE(got.ids.size() == want.ids.size());
+      u32 differing = 0;
+      for (u32 p = 0; p < got.ids.size(); ++p)
+        if (got.ids[p] != want.ids[p]) ++differing;
+      CHECK(differing <= want.covered / 100u);
+      CHECK(tight.scene.static_cached_instances() + tight.scene.static_uncached_instances() ==
+            k_balls);
+    }
+    CHECK(tight.scene.static_cached_instances() == 2u);
+    CHECK(tight.scene.static_uncached_instances() == 4u);
+    const u32 nearest = far_end ? k_balls - 1 : 0u;
+    CHECK(tight.scene.shape_cache().offset(tight.scene.instance_record(nearest)->deform) !=
+          ShapeCache::k_none);
+  }
 }
 
 // The cull's padding on the frame that plays a weight (morph_bound.h; R25): the record the frame

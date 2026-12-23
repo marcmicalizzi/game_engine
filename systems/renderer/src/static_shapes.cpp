@@ -68,4 +68,11 @@ void StaticShapes::mark(u32 entry) noexcept {
   marked_ = true;
 }
 
+void StaticShapes::drop_marks() noexcept {
+  if (marked_)
+    for (u8& mark : marks_)
+      mark = 0;
+  marked_ = open_ = false;
+}
+
 }  // namespace engine::renderer

@@ -3238,13 +3238,14 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
   }
   std::memset(morph_weights.mapped, 0, weight_floats * sizeof(f32) * k_joint_slots);
 
-  // The caches. Budget first, then hand out blocks in instance order.
+  // The caches. Budget first, then hand out blocks in instance order, or as the eye asks (R25).
   const u64 budget = u64{resolved.settings.static_shape_kib > 0 ? resolved.settings.static_shape_kib
                                                                 : k_default_static_shape_kib} *
                      1024;
   const u32 total_vertices = data_->lod.mesh.vertices.size();
   Vector<u32> cache_offset(deform_descs_.size(), ~0u);
   u64 used = 0;
+  const bool by_distance = start_shape_cache();
   for (u32 d = 0; d < deform_descs_.size(); ++d) {
     if ((deform_descs_[d].stages & gfx::k_deform_stage_static) == 0) continue;
     const u32 instance = deform_instance_[d];
@@ -3253,7 +3254,15 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
                          ? data_->parts[instance_table_[instance].mesh + 1].first_vertex
                          : total_vertices;
     const u64 bytes = u64{next - part.first_vertex} * sizeof(gfx::DeformCacheVertex);
-    if (used + bytes > budget) continue;
+    if (by_distance) {  // the buffer is a shape for every entry, or the budget
+      shape_cache_.room(d, next - part.first_vertex);
+      used = std::min(budget, used + bytes);
+      continue;
+    }
+    if (used + bytes > budget) {
+      ++static_uncached_instances_;
+      continue;
+    }
     cache_offset[d] = static_cast<u32>(used / sizeof(gfx::DeformCacheVertex));
     used += bytes;
     ++static_cached_instances_;
@@ -3282,6 +3291,7 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
                   log::field("deltas", mesh.morph_delta_count),
                   log::field("slices", mesh.morph_slices.size()),
                   log::field("cached_instances", static_cached_instances_),
+                  log::field("uncached_instances", static_uncached_instances_),
                   log::field("cache_bytes", static_cache_bytes_),
                   log::field("normal_pool_bytes", u64{deform_pool_vertices_} * sizeof(u32)));
   return true;
@@ -7297,9 +7307,10 @@ void GpuScene::destroy() noexcept {
   deform_descs_.clear();
   deform_instance_.clear();
   deform_mesh_clusters_.clear();
-  morph_channel_count_ = static_cached_instances_ = 0;
+  morph_channel_count_ = static_cached_instances_ = static_uncached_instances_ = 0;
   static_cache_bytes_ = 0;
   shapes_.clear();
+  shape_cache_.clear();
   pose_reach_.clear();
   morph_base_padding_.clear();
   device_ = nullptr;

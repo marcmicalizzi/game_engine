@@ -4315,6 +4315,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // write, R419), then one pass over the deform table rewriting the two words that change.
   // Everything else about the pool pass is exactly what a procedural deformer already does.
   const FramePlace place = places_.write();
+  scene.shape_cache_frame(frame_origin);  // before the table below is copied (R25)
   TransferCounter& transfer = scene.transfer();  // R227: the bytes written, by path; off by default
   u64 deform_table_address = scene.deform_table.address;
   // **The trees' poses** (renderer.md, "The flora stage"): every swaying instance's parts posed
