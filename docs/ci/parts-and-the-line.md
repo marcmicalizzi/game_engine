@@ -1,8 +1,8 @@
 # A part's work budget, and the line at the card
 
 What a parted test's part may cost by the cost table, how the table is kept from going stale and
-made of work rather than waits, and which line the gate's suites stand in for the card (roadmap
-T250, T273, T283, T286). How the parts are dealt is
+made of work rather than waits, which line the gate's suites stand in for the card, and why a run
+with no driver stands in none (roadmap T250, T273, T283, T286, T394). How the parts are dealt is
 [what to run](what-to-run.md#parts-dealt-by-cost); the gate is [the gate script](gate.md).
 
 ## The work budget, refused at the configure
@@ -273,8 +273,66 @@ What a gate under `split` should show, to be read against the table above when i
 `renderer` parts' waits down by what the off-configurations held beside them, and wave two longer
 by about what the off-configurations' device parts take with release's beside them.
 
+## No chain without a driver (T394)
+
+A run given no driver (`tools/dev.ps1 test -NoDriver`) opens no device, so
+[the two GPU chains](what-to-run.md#two-gpu-chains) have nothing to order in it. It held them all the
+same, because a chain was a `RESOURCE_LOCK` property fixed at the configure and the switch is thrown
+when the run starts. Read from ten builders' logs of
+2026-12-21: twelve tests of 940 s took 782 s at four jobs, and the night's runs, replayed without
+the two locks, come to 8,909 s of wall against 11,643 with them. The replay is a
+prediction; the wall clock of a run is owed (below).
+
+**The locks are given when `ctest` starts.** The configure deals the chains as before and writes
+them to `build/<preset>/gpu-chains.cmake` (`engine_write_gpu_chain_script`,
+`cmake/EngineTestDeal.cmake`): one `set_tests_properties` a test, inside an `if` that skips them all
+in a `-NoDriver` run. CTest includes the script through the directory property
+`TEST_INCLUDE_FILES`. Four choices in it:
+
+- **It adds the lock with a driver; it does not take one away without.** A second `RESOURCE_LOCK`
+  given to a test joins the first and never replaces it (CMake's own source at 3.28 and 4.3, read
+  2026-12-22; its documentation does not say), so a script could not take a chain away. Each line
+  names every lock the test holds, the window's `e2e_apps` too, so it would say the same under the
+  other rule.
+- **It hangs on the tree's last directory**, `cmake/gpu_chains`, which declares nothing else. A
+  directory's scripts are read before its own tests, and a property for a test CTest has not met is
+  dropped without a word, so on the top directory the script would do nothing.
+- **The variable is one of its own**, set with the other four by `tools/lib/NoDriver.psm1` alone.
+  The GPU lock's switch at `0` says that nobody asks for the lock, not that no device can open; a
+  run that had only that and dropped the chains would open two devices at once.
+- **The variable is not believed alone.** The script drops the chains when `ENGINE_TEST_NO_DRIVER` is
+  `1` and `VK_DRIVER_FILES` names the form's own missing file, `no-vulkan-driver.json`; the variable
+  left in somebody's shell leaves them held. And in an elevated Windows process the form does not
+  set it, because the Vulkan loader ignores its driver variables there and the run may open devices
+  after all (from memory, to be checked against the loader's documentation by T402): such a run holds
+  its chains.
+
+A script CTest stopped reading would cost a run with a driver its chains, silently. `tools.no_driver`
+is what makes it loud: it reads CTest's own listing of the configured tree both ways, and fails
+unless every `gpu` test holds one chain with a driver, none does without, and every other lock is the
+same in both. A bundle (`tools/package-tests.ps1`) reads the same listing, so it carries the locks
+as it did.
+
+**Memory.** At `-Jobs <n>` a no-driver run may now have `n` of the large test processes open at once
+where it had two. The renderer's five parts and water's four, 450 to 480 s each by the cost table
+(seconds with a driver), are the longest that no other lock orders, so they are what would meet.
+What each holds with no device has not been measured, and the table keeps seconds only, so the job
+count is the bound: nothing here raises it, and a machine short of memory passes a smaller
+one.
+
+**The gate's driverless pass keeps both chains.** The off-configurations' first pass under
+`-SkipInvariantGpu` hides the driver with the same function and does not set the fifth variable:
+`Enter-NoDriver` sets it only for a caller that asks (`-DropChains`), which `dev.ps1` does for
+`-NoDriver`, and removes it for every other. Those halves of the gate end long before `msvc-debug`'s
+suite does, so more of their tests at once would save the gate no time and cost memory beside two
+other suites.
+
+The Linux containers have no GPU and set no variable, so they hold the chains as before.
+
 ## What is owed
 
+- T394's wall clock and peak memory: the renderer's five parts at four jobs with `-NoDriver` and
+  with a driver, from their CTest logs.
 - One gate flown with `-Line split` and read against the table (T274).
 - End-to-end parts held to the work budget, once a few gates' `-Holds` rows show they fit (T290),
   and a child that names the test that started it, so that no wait is left unsettled (T290).

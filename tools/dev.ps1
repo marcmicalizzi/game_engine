@@ -71,10 +71,11 @@
                 changes nothing. It is the merge gate's (docs/ci/what-to-run.md, "The
                 off-configurations' GPU cases").
                 -NoDriver runs the whole test run, in any configuration, with no Vulkan driver to
-                find and the GPU lock's switch at 0 (tools/lib/NoDriver.psm1: four variables,
-                put back when the run ends), so every GPU case skips and nothing asks for the
-                machine-wide lock. It is the no-driver form of a change that needs no GPU
-                (docs/ci/what-to-run.md, "The no-driver form").
+                find and the GPU lock's switch at 0 (tools/lib/NoDriver.psm1: five variables,
+                put back when the run ends), so every GPU case skips, nothing asks for the
+                machine-wide lock, and the two chains above are not held: with -Jobs the tests
+                labelled `gpu` run beside each other. It is the no-driver form of a change that
+                needs no GPU (docs/ci/what-to-run.md, "The no-driver form").
                 Every ctest pass's LastTest.log is also kept beside it as
                 LastTest-<yyyyMMdd-HHmmss>-<pass>.log (all, affected or filter, and with
                 -SkipInvariantGpu's two passes -invariant-no-driver and -rest), the newest 16,
@@ -609,10 +610,10 @@ function Invoke-Test {
   # A run that skipped a test must not read as a pass, so it ends with 75 and says which
   # (docs/subsystems/gpu_lock.md, "A wait is bounded"); a failure in either run below fails the whole.
   $runs = @()
-  # The author's no-driver form: the four for the whole run, both passes included, and put back
+  # The author's no-driver form: the five for the whole run, both passes included, and put back
   # whatever happens (the variables are this pwsh process's, so the caller's session gets them back).
   if ($NoDriver) { Write-Host "-NoDriver: no Vulkan driver to find and the GPU lock's switch at 0 for the whole run; every GPU case skips and nothing waits for the lock" -ForegroundColor Cyan }
-  $noDriverSaved = Enter-NoDriver -BuildDir $BuildDir -When ([bool]$NoDriver)
+  $noDriverSaved = Enter-NoDriver -BuildDir $BuildDir -When ([bool]$NoDriver) -DropChains $true
   try {
   if ($SkipInvariantGpu -and (Test-OffConfiguration)) {
     # The libraries labelled `config_invariant` are the same code in every configuration (the
@@ -622,7 +623,8 @@ function Invoke-Test {
     # does on a hosted runner with no GPU, and no device means no GPU lock. First, so that the
     # main run's LastTest.log is the one the build tree keeps.
     Write-Host "-SkipInvariantGpu: $Preset leaves capabilities out; the config_invariant tests run with no Vulkan driver, then the rest" -ForegroundColor Cyan
-    $saved = Enter-NoDriver -BuildDir $BuildDir
+    # The pass holds the GPU chains, unless the whole run is the -NoDriver form (NoDriver.psm1).
+    $saved = Enter-NoDriver -BuildDir $BuildDir -DropChains ([bool]$NoDriver)
     try { $runs += Invoke-CTest ($args + @('-L', '^config_invariant$')) "$kind-invariant-no-driver" }
     finally { Exit-NoDriver $saved }
     $runs += Invoke-CTest ($args + @('-LE', '^config_invariant$')) "$kind-rest"

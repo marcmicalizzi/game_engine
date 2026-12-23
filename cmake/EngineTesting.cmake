@@ -201,7 +201,9 @@ endfunction()
 #     no more than ENGINE_TEST_GPU_CHAINS such tests of one invocation run at once (above). The
 #     chains are dealt by the cost table's seconds (engine_deal_gpu_chains, EngineTestDeal.cmake),
 #     and tests that share another resource lock — the desktop's — are dealt as one, since they
-#     run one at a time whichever chain holds them;
+#     run one at a time whichever chain holds them. The chain's lock is not set here as a property,
+#     which a run could not take back: it goes into a script CTest includes when it starts
+#     (_engine_gpu_chain_script, below), so a run given no driver does without it (roadmap T394);
 #   - `desktop` adds RESOURCE_LOCK `e2e_apps` (windows and input devices, one of each; engine_app):
 #     an app that can open a window. A headless app's end-to-end test has `e2e` and not this;
 #   - `wall_clock` (above) adds RUN_SERIAL;
@@ -216,6 +218,11 @@ endfunction()
 # A RESOURCE_LOCK orders the tests of one `ctest` and nothing else: two invocations at once (the
 # gate's suites side by side) still share the card through the lock itself (ADR-0049), and so do
 # two chains of one invocation.
+#
+# The script that gives the chains' locks at test time (engine_write_gpu_chain_script). It is written
+# at every configure, empty of tests when none is labelled `gpu`, because cmake/gpu_chains, the
+# tree's last directory, names it to CTest whatever it holds, and CTest stops on a missing one.
+set(_engine_gpu_chain_script "${CMAKE_BINARY_DIR}/gpu-chains.cmake")
 function(_engine_finalize_tests)
   _engine_test_directories("${CMAKE_SOURCE_DIR}" _dirs)
   set(_gpu_tests "")
@@ -278,6 +285,7 @@ function(_engine_finalize_tests)
     endif()
   endforeach()
   if(NOT _items)
+    engine_write_gpu_chain_script("${_engine_gpu_chain_script}" "")
     return()
   endif()
   set(_deal_items "")
@@ -295,6 +303,7 @@ function(_engine_finalize_tests)
 
   math(EXPR _last "${_engine_gpu_chains} - 1")
   set(_summary "")
+  set(_chained "")   # `<test>=<every lock it holds with a driver>`, the script's entries
   foreach(_k RANGE 0 ${_last})
     math(EXPR _n "${_k} + 1")
     set(_count 0)
@@ -302,12 +311,16 @@ function(_engine_finalize_tests)
       get_property(_members GLOBAL PROPERTY "_ENGINE_GPU_ITEM:${_item}")
       foreach(_test IN LISTS _members)
         get_property(_dir GLOBAL PROPERTY "_ENGINE_GPU_TEST_DIR:${_test}")
-        set_property(TEST "${_test}" DIRECTORY "${_dir}" APPEND PROPERTY RESOURCE_LOCK "gpu_device.${_n}")
+        get_property(_locks TEST "${_test}" DIRECTORY "${_dir}" PROPERTY RESOURCE_LOCK)
+        list(APPEND _locks "gpu_device.${_n}")
+        list(JOIN _locks "," _held)
+        list(APPEND _chained "${_test}=${_held}")
         math(EXPR _count "${_count} + 1")
       endforeach()
     endforeach()
     list(APPEND _summary "gpu_device.${_n} ${_count} tests ${_chain_load_${_k}} s")
   endforeach()
+  engine_write_gpu_chain_script("${_engine_gpu_chain_script}" "${_chained}")
   string(JOIN ", " _summary ${_summary})
   list(LENGTH _gpu_tests _total)
   message(STATUS "GPU chains: ${_engine_gpu_chains} (ENGINE_TEST_GPU_CHAINS ${ENGINE_TEST_GPU_CHAINS}) over ${_total} gpu-labelled tests (${_summary} by cmake/test-costs.txt; ${_unmeasured} unmeasured)")
@@ -492,11 +505,14 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.affected PROPERTIES LABELS "tools")
 
-  # The no-driver form (tools/lib/NoDriver.psm1, `tools/dev.ps1 test -NoDriver`): its four
-  # variables set together and put back, nothing without the switch. No test runs, no GPU, no lock.
+  # The no-driver form (tools/lib/NoDriver.psm1, `tools/dev.ps1 test -NoDriver`): its five
+  # variables set together and put back, nothing without the switch; and the GPU chains' locks, which
+  # CTest's own listing of a tree shows with a driver and not without one (roadmap T394), over a
+  # tree written in the test and over this one. Listings only: no test runs, no GPU, no lock.
   add_test(NAME tools.no_driver
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_SOURCE_DIR}/tools/no-driver.Tests.ps1"
+            -Tree "${CMAKE_BINARY_DIR}" -CMakeExe "${CMAKE_COMMAND}" -CTestExe "${CMAKE_CTEST_COMMAND}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.no_driver PROPERTIES LABELS "tools")
 
