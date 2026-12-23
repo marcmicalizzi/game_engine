@@ -19,7 +19,14 @@
 // are made where `update` is called, which is what a test, a tool and a loading screen want.
 //
 // **An update that moves nothing allocates nothing and frees nothing**: every list it uses is
-// reserved when a building is added, and what a cell let go is freed by the next job.
+// reserved when a building is added, and what a cell let go is freed by the next job. One that
+// moves floors through the job system allocates nothing either, but for the first job after an
+// `add`, which grows the job's lists to match. `add` itself allocates on the thread that calls it,
+// which a world's frame may not do: city.md, "Interior cells", says what a default owes for it.
+//
+// A building is held **once**, whichever tiles it touches, so a floor has one state. This keeps no
+// count of those tiles: the caller removes a building when the last of them goes, and gives each
+// box to the tile it is anchored in (the same section).
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -79,6 +86,8 @@ class InteriorCells {
   // Once a frame, on one thread. `positions` and `weights` are the observers' (`sim::ObserverSet`).
   void update(std::span<const WorldPos> positions, std::span<const f32> weights);
   // Updates and waits until nothing is due and nothing is in flight: a restart, a capture, a test.
+  // It ends only for a policy that settles: one that gives the same observers another answer each
+  // time it is asked keeps cells due for ever.
   void settle(std::span<const WorldPos> positions, std::span<const f32> weights);
 
   const InteriorStats& stats() const noexcept { return stats_; }

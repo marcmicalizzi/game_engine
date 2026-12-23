@@ -629,6 +629,20 @@ TEST_CASE("city interior: an update that moves nothing allocates nothing, and al
       update_at(cells, tower.on(2, k_eye + (k % 2 == 0 ? 0.05 : 0.0)));
     CHECK(mem::allocations_on_thread() == before);
     CHECK(cells.stats().made == made);
+    // Nor, on this thread, do updates that move floors by jobs once the lists have grown: what a
+    // job made is swapped in, and what is let go is the next job's to free.
+    if (jobs != nullptr) {
+      const auto climb = [&] {
+        for (u32 f = 0; f < tower.shell.floors.size(); ++f)
+          settle_at(cells, tower.on(f, k_eye));
+      };
+      climb();
+      const u64 grown = mem::allocations_on_thread();
+      const u64 moved = cells.stats().made;
+      climb();
+      CHECK(mem::allocations_on_thread() == grown);
+      CHECK(cells.stats().made > moved);
+    }
     // Everything let go leaves the cells holding nothing, and the building with them.
     settle_at(cells, k_far_away);
     CHECK(cells.held_bytes() == 0);
