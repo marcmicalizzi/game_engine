@@ -39,7 +39,11 @@ ccache's own record of each compile (`CCACHE_DEBUG=1`, `CCACHE_STATSLOG`) said w
 In what was hashed for the direct mode the two misses differ in one argument,
 `-DENGINE_SOURCE_DIR="<checkout>"`, and in nothing else. With the paths given to their readers, below,
 the same four compiled as the build has them were four direct hits in the second checkout, and nothing
-differed. A whole target's hits and misses in a second checkout, by ccache's counters, are still owed.
+differed.
+
+**A whole target, after the change** (2026-12-22, by a stats log of that build's own, so other builds on
+the machine do not count): the second checkout built `engine_renderer_tests` once the first had. Of
+the target's 113 sources 96 were direct hits, and the 17 that missed are the 17 that read a path.
 
 **Why the *preprocessor* mode did not serve them either.** ccache falls back to it, and its key leaves
 `-D` out, because a definition that matters shows in the preprocessed text (ccache 4.14.1's manual,
