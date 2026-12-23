@@ -897,8 +897,14 @@ void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-r
   Test-That 'and the case before, which gave its own, is not' { -not (Invoke-Lint $root).Out.Contains('scene_tests.cpp:1: [test-device-profile]') }
 
   $root = New-Fixture
-  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' "// engine-lint: allow-test-device-profile the refraction ray is the case's subject`nREQUIRE(device.create(gfx::DeviceOptions{}, &error));`nREQUIRE(probe.create(gfx::DeviceOptions{}, &error));  // engine-lint: allow-test-device-profile asks the card itself`n"
-  Test-That 'an allow-test-device-profile marker with its reason, on the line or above it, opts a case out' { (Invoke-Lint $root).Code -eq 0 }
+  # The markers stand below the first five lines, where one would opt the whole file out.
+  $below = "#include <a.h>`n#include <b.h>`n#include <c.h>`n#include <d.h>`n#include <e.h>`n"
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' ($below + "// engine-lint: allow-test-device-profile the refraction ray is the case's subject`nREQUIRE(device.create(gfx::DeviceOptions{}, &error));`n")
+  Test-That 'an allow-test-device-profile marker with its reason on the line above opts a case out' { (Invoke-Lint $root).Code -eq 0 }
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' ($below + "REQUIRE(probe.create(gfx::DeviceOptions{}, &error));  // engine-lint: allow-test-device-profile asks the card itself`n")
+  Test-That 'and one on the line itself' { (Invoke-Lint $root).Code -eq 0 }
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' ($below + "// engine-lint: allow-test-device-profile the refraction ray is the case's subject`nREQUIRE(device.create(gfx::DeviceOptions{}, &error));`nREQUIRE(probe.create(gfx::DeviceOptions{}, &error));`n")
+  Test-Reports 'and neither covers the line after' $root 'systems/scatter/tests/scene_tests.cpp:8: [test-device-profile]'
 
   $root = New-Fixture
   Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' "// The device's own report.`n// engine-lint: allow-test-device-profile the cases are about the device`n`n`n`n`ngfx::DeviceOptions options;`n"

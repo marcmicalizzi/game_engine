@@ -21,6 +21,7 @@
 #include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/stress_mesh.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/test_profile.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -860,11 +861,9 @@ TEST_CASE("renderer: a TITAN-Xp-like device draws the default request through th
   }
 
   gfx::DeviceOptions options = renderer_test::device_options();
-  for (const char* row :
-       {"VK_EXT_mesh_shader", "VK_KHR_ray_query", "VK_NV_cluster_acceleration_structure",
-        "VK_EXT_memory_decompression", "VK_KHR_fragment_shading_rate"}) {
+  const gfx::DeviceOverrides titan = gfx::test_profile_overrides("titanxp");
+  for (const std::string& row : titan.absent)
     options.overrides.absent.push_back(row);
-  }
   gfx::Device pascal;
   REQUIRE_MESSAGE(pascal.create(options, &error), error);  // the GPU that just drew above
   CHECK(pascal.verdict().usable);

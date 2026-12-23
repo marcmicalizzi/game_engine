@@ -21,6 +21,7 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/test_profile.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
@@ -533,7 +534,7 @@ TEST_CASE("water reflect pass: a hit lit by the bounce's cache is the same bytes
   CHECK(reflected_pixels(off, mirror.water).body > 2000u);
 }
 
-// **Tier: a device without ray queries**, the TITAN Xp's absences (swash_scene_tests.cpp's list),
+// **Tier: a device without ray queries**, the TITAN Xp's absences (the `titanxp` profile's rows)
 // taken from whatever device is here, so the case runs on every one and under every profile. There
 // the resolve traces no reflection: with the switch on nothing is made, the log says which switch
 // was refused and why, and the picture is the switch's off to the byte.
@@ -542,11 +543,9 @@ TEST_CASE("water reflect pass: without ray queries the switch makes nothing and 
   Loaded filmed;
   load(tmp, "filmed", shelter("", "", k_filmed), filmed);
   gfx::DeviceOptions options = renderer_test::device_options();
-  for (const char* row :
-       {"VK_EXT_mesh_shader", "VK_KHR_ray_query", "VK_NV_cluster_acceleration_structure",
-        "VK_EXT_memory_decompression", "VK_KHR_fragment_shading_rate"}) {
+  const gfx::DeviceOverrides titan = gfx::test_profile_overrides("titanxp");
+  for (const std::string& row : titan.absent)
     options.overrides.absent.push_back(row);
-  }
   gfx::Device device;
   std::string error;
   if (!device.create(options, &error)) {

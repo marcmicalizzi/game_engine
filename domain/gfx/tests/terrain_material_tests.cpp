@@ -28,7 +28,10 @@ TEST_CASE("gfx: variance footprint is monotone and continuous between texture mi
   gfx::Device device;
   std::string error;
   if (!gfx_test::open_device(device)) return;
-  if (!device.features().texture_compression_bc) return;
+  if (!device.features().texture_compression_bc) {
+    MESSAGE("skipped: no BC texture compression here");
+    return;
+  }
   gfx::BindlessSet bindless;
   REQUIRE(bindless.create(device, {}, &error));
   Vector<Vector<u8>> bytes;

@@ -54,14 +54,20 @@ using namespace engine;
 
 TEST_CASE(
     "engine-editor: an authored ground streams through the stock viewport at zero time rate") {
-  if (scene_gen::GeneratorRegistry::global().find_ground("tiles") == nullptr) return;
+  if (scene_gen::GeneratorRegistry::global().find_ground("tiles") == nullptr) {
+    MESSAGE("skipped: no tiled ground in this build");
+    return;
+  }
   gfx::Device device;
   std::string error;
   if (!test::open_device(device, error)) {
     MESSAGE(error);
     return;
   }
-  if (!device.features().buffer_int64_atomics) return;
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("skipped: no 64-bit buffer atomics here");
+    return;
+  }
   const test::TempDir tmp("editor_authored_terrain");
   REQUIRE(io::write_file(tmp.file("AGENTS.md"), "test cache root\n") == io::Status::Ok);
   Vector<f32> heights(65 * 65);
