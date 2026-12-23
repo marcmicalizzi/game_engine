@@ -177,8 +177,7 @@ every picture of one.
 The far bank of the meadow's ground at three times its relief, batch 97's gated binary beside the
 one before it, at the walker's standing and crouched eyes: **the rows of steps are gone at both**,
 the grass stands upright out of the bank and follows its curve with no edge between patches. The
-pictures are kept in the local folder (`game_engine_local\coordinator\b97\morning\G301\`), never
-committed.
+pictures (G301's) are kept outside the repository, in the local folder, never committed.
 
 ## The plan covered (G307, read from the source)
 
