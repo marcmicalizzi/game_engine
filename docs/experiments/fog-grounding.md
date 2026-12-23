@@ -1,6 +1,6 @@
 # Mist and fog, grounded
 
-2026-12-23, roadmap R466. What a morning's mist and a valley's fog are made of — how much water hangs in the air, in droplets of what size, how far one sees through it, how deep it lies and where — read before the [volumetrics](../subsystems/volumetrics.md#water-fog) capability was given a water fog a scene can ask for. **Nothing on this page was measured here**: no picture has been drawn and no frame timed. It says what the sources say, what the engine takes from them, and what is still **waiting** because no source that could be opened gave it.
+2026-12-23, roadmap R466. What a morning's mist and a valley's fog are made of — how much water hangs in the air, in droplets of what size, how far one sees through it, how deep it lies and where — read before the [volumetrics](../subsystems/volumetrics.md#water-fog) capability was given a water fog a scene can ask for. **Nothing on this page was measured here**: no picture has been drawn and no frame timed. It says what the sources say, what the engine takes from them, and what is still **waiting** because no source that could be read and used gave it.
 
 ## What the engine takes
 
@@ -44,7 +44,7 @@ The middle two columns are arithmetic on the formula, the last on the fit. They 
 
 ## Visibility
 
-Visibility is ln(1 / ε) / σ for a contrast threshold ε. The tree has used ε = 0.02 (3.912 / σ) since the dust haze, and so does the fog: one number, `visibility_m`, whatever the medium. The 2% is the tree's own convention, taken here as it stood and not from a source read for this page. **Which threshold a weather report's visibility is read at is waiting**: the official guide that states it came back unreadable. A scene matched to a reported visibility may therefore be out by a constant factor.
+Visibility is ln(1 / ε) / σ for a contrast threshold ε. The tree has used ε = 0.02 (3.912 / σ) since the dust haze, and so does the fog: one number, `visibility_m`, whatever the medium. The 2% is the tree's own convention, taken here as it stood and not from a source read for this page. **Which threshold a weather report's visibility is read at is waiting**: no source read for this page says. A scene matched to a reported visibility may therefore be out by a constant factor.
 
 ## How much water, how large the droplets
 
@@ -77,7 +77,7 @@ The engine draws the first. For the second it has a layer of constant density (`
 
 ## The phase function
 
-Water droplets of this size scatter very strongly forward; S5 states an asymmetry of about 0.86 for marine liquid clouds, tying it to no wavelength or radius. The engine uses one Henyey–Greenstein lobe at that g. What one lobe leaves out: the fogbow, the glory, and a true forward peak much narrower than the lobe's. A two-lobe phase is **waiting** for a source whose terms allow its use.
+Water droplets of this size scatter very strongly forward; S5 states an asymmetry of about 0.86 for marine liquid clouds, tying it to no wavelength or radius. The engine uses one Henyey–Greenstein lobe at that g. One lobe leaves out the fogbow, the glory and a forward peak narrower than its own: this page's own statement, **not sourced for this row**, and no figure, default or test rests on it. A two-lobe phase is **waiting** for a source whose terms allow its use.
 
 ## Waiting
 
