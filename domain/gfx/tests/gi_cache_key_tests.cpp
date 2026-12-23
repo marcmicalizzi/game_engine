@@ -156,8 +156,11 @@ TEST_CASE("gi cache key: a partition's two sides are apart, the floors either si
   // What faces the same way on both sides is parted by the distance alone, so the cell's size
   // decides, and the distance from the eye decides that. `key` and `read` are the first levels at
   // which one key holds both and at which the read of one takes the other's cell; past `key_m` and
-  // `read_m` metres the surface's own level is that one. A change to the key, the read or the cell
-  // scale that mends the leak moves this table, and is meant to.
+  // `read_m` metres the surface's own level is that one. The sizes, the level's rule, the faces and
+  // the hash are gi_cache.h's own functions, so a change to them moves this table, and is meant to.
+  // Two things are restated here, because the header has no function for them, and are moved by
+  // hand: where the read's eight cells start (`read_reaches`; gi_cache.slang, `gi_read_level`) and
+  // the default of `renderer.gi.cell_scale`, 0.004, which is the renderer's.
   struct Row {
     i64 gap_mm;
     u32 key;

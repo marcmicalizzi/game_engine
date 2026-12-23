@@ -762,8 +762,8 @@ these are what its next rows start from.
   each traced setting; nothing here is lit by a lamp or a fire, so a local light's leak was not
   exercised. That is R463's fixture, three plain rooms and one lamp (`gi_leak_tests.cpp`, written
   2026-12-23 and not yet run): by the cache's key a wall's own two sides are apart, and the floors
-  either side of a wall 0.2 m thick can share light past 25 m from the eye, where both rooms are
-  seen and the bounce's hits are lit by lamps
+  either side of a wall 0.2 m thick should share light past 25 m from the eye, where both rooms are
+  seen and the bounce's hits are lit by lamps: a prediction, not seen on a card
   ([renderer](renderer.md#r463-two-rooms-and-one-key)).
 
 ## Testing

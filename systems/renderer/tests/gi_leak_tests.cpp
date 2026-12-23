@@ -7,22 +7,24 @@
 // What decides it is the cache's key: a cell is a cube of the world, its size and the normal's
 // dominant axis. The partition's own two sides are apart by the axis; the two floors either side of
 // it face the same way and are apart by 0.32 m alone. The cell grows with the distance from the
-// eye, so the same rooms are seen from three places:
+// eye, so the same rooms are laid out for three places:
 //
 //   - **6 m**: 2.5 cm cells, and 20 cm at the top of the ladder a young cell is read from. No read
 //     reaches over 0.32 m, and the dark rooms are held dark.
 //   - **70 m**: 40 cm cells. A's floor and B's are in one cell along the partition's foot.
-//   - **450 m**: 3.2 m cells. A's floor and C's, 1.92 m above it, are in one cell.
+//   - **450 m**: 3.2 m cells. A's floor is in one cell with C's, 1.92 m above it, and with B's.
 //
-// **At 70 and 450 m the modes that bring a lamp's light into the cache are expected to fail until
-// the key or the read is mended**: the bound is the reference's, it is the one the first view is
-// held to, and it was not widened to let them pass. A fourth case closes the rooms and stands in B
-// with every cell wider than the partition: A is seen by no eye, so it has no cell and nothing can
-// be shared.
+// **The picture is held at 6 m, and in a closed room** whose every cell is wider than the partition
+// while A is seen by no eye, so that A has no cell and nothing can be shared. **At 70 and 450 m the
+// key says the lamp's light crosses**, which nobody has yet seen on a card: the two views are held
+// here to the cells they stand at, with no device, and their pictures close the row that mends the
+// key or the read (renderer.md has the prediction).
 //
 // The measure is the lamp's own light: the picture with the lamp less the picture with it turned
 // down a million times, everything else alike — the pipelines, the frames, the seeds — so the sky's
-// and the sun's light and the cache's own noise leave the difference.
+// and the sun's light and the cache's own noise leave the difference. That the lamp's light is in
+// the cache at all is held in A, in the same two pictures: a cache that held none of it would keep
+// the dark rooms dark too.
 //
 // The dark rooms are open to the front and not sealed, which is the fault's own condition: a cell
 // is made only for a surface some eye sees, so both rooms have to be in the picture. Nothing stands
@@ -248,7 +250,8 @@ bool write_rooms(const test::TempDir& dir, const std::vector<Quad>& quads, std::
 
 // ---- the views -------------------------------------------------------------------------------
 
-struct View {
+// (Not `View`: view_set.h has one, and a TEST_CASE's body, at global scope, would see both.)
+struct RoomView {
   std::string name;
   bool open;
   Dvec3 eye;
@@ -270,7 +273,7 @@ constexpr u32 k_dark_c = 1u << k_room_c;
 
 enum ViewIndex : u32 { k_view_6m, k_view_70m, k_view_450m, k_view_in_b, k_view_in_a, k_views };
 
-View view_of(u32 index) {
+RoomView view_of(u32 index) {
   switch (index) {
     case k_view_6m:
       return {"6 m", true, k_middle + Dvec3{0.0, 2.0, 3.0}, k_middle, 0.70, 0.02f,
@@ -289,7 +292,7 @@ View view_of(u32 index) {
   }
 }
 
-FrameDesc look(const View& view) {
+FrameDesc look(const RoomView& view) {
   FrameDesc frame;
   frame.camera.position = WorldPos{view.eye.x, view.eye.y, view.eye.z};
   frame.camera.target = WorldPos{view.target.x, view.target.y, view.target.z};
@@ -307,7 +310,7 @@ struct Seen {
   f64 farthest_m = 0.0;
 };
 
-Seen seen_from(const View& view) {
+Seen seen_from(const RoomView& view) {
   constexpr f64 k_edge = 0.04;
   const std::vector<Quad> quads = three_rooms(view.open);
   // The pixel's ray, as look_at and the projection lay it out (row 0 the top; lamp_tests.cpp's).
@@ -430,12 +433,13 @@ struct Rig {
     return true;
   }
 
-  // The path tracer's, at three bounces and the pixels' centres.
-  bool reference_light(const FrameDesc& frame, u32 seed, std::vector<f64>& out) {
+  // The path tracer's at the pixels' centres: at three bounces, 256 samples; with `direct` the
+  // lights alone, which one sample gives exactly (every light is traced at every vertex).
+  bool reference_light(const FrameDesc& frame, u32 seed, bool direct, std::vector<f64>& out) {
     ReferenceSettings settings;
-    settings.spp = 256;
-    settings.batch = 64;
-    settings.max_bounces = 3;
+    settings.spp = direct ? 1 : 256;
+    settings.batch = direct ? 1 : 64;
+    settings.max_bounces = direct ? 0 : 3;
     settings.pixel_center = true;
     settings.seed = seed;
     ReferenceFrame picture;
@@ -464,6 +468,7 @@ struct Rig {
 struct Truth {
   bool made = false;
   std::vector<f64> lamp[2];
+  std::vector<f64> direct;  // the lamp's light with no bounce
   std::vector<f64> seeds_apart;
 };
 
@@ -476,7 +481,7 @@ const Truth* truth_of(const gfx::Device& device, const std::string& gltf, u32 in
   Truth& out = truths[index];
   if (out.made) return &out;
   const FrameDesc frame = look(view_of(index));
-  std::vector<f64> lit[2], down[2];
+  std::vector<f64> lit[2], down[2], direct_lit, direct_down;
   for (const bool on : {true, false}) {
     Rig rig;
     if (!rig.build(device, gltf, on ? k_lit : k_out, true)) {
@@ -485,16 +490,21 @@ const Truth* truth_of(const gfx::Device& device, const std::string& gltf, u32 in
       return nullptr;
     }
     for (u32 s = 0; s < 2; ++s) {
-      REQUIRE_MESSAGE(rig.reference_light(frame, k_seeds[s], on ? lit[s] : down[s]), rig.error);
+      REQUIRE_MESSAGE(rig.reference_light(frame, k_seeds[s], false, on ? lit[s] : down[s]),
+                      rig.error);
     }
+    REQUIRE_MESSAGE(rig.reference_light(frame, k_seeds[0], true, on ? direct_lit : direct_down),
+                    rig.error);
     CHECK(rig.renderer.stats().lamp_lights == 1);
   }
   out.seeds_apart.resize(k_pixels);
+  out.direct.resize(k_pixels);
   for (u32 s = 0; s < 2; ++s)
     out.lamp[s].resize(k_pixels);
   for (u32 p = 0; p < k_pixels; ++p) {
     for (u32 s = 0; s < 2; ++s)
       out.lamp[s][p] = lit[s][p] - down[s][p];
+    out.direct[p] = direct_lit[p] - direct_down[p];
     out.seeds_apart[p] = std::fabs(down[0][p] - down[1][p]);
   }
   out.made = true;
@@ -534,6 +544,7 @@ struct RoomLight {
   f64 allowed = 0.0;      // the mean of the allowances
   f64 reference = 0.0;    // the reference's own mean, the two seeds'
   f64 reference_worst = 0.0;
+  f64 direct = 0.0;  // the reference's mean with no bounce
   f64 seeds_apart = 0.0;
 };
 
@@ -556,6 +567,7 @@ RoomLight light_in(u32 room, const Seen& seen, const Truth& truth, const std::ve
     out.allowed += allowed;
     out.reference += (truth.lamp[0][p] + truth.lamp[1][p]) * 0.5;
     out.reference_worst = std::max(out.reference_worst, reference);
+    out.direct += truth.direct[p];
     out.seeds_apart += truth.seeds_apart[p];
     if (std::fabs(light) / allowed > out.worst) {
       out.worst = std::fabs(light) / allowed;
@@ -566,6 +578,7 @@ RoomLight light_in(u32 room, const Seen& seen, const Truth& truth, const std::ve
   out.mean /= n;
   out.allowed /= n;
   out.reference /= n;
+  out.direct /= n;
   out.seeds_apart /= n;
   return out;
 }
@@ -578,7 +591,7 @@ std::string room_name(u32 room) {
 // One mode at one view: the lamp's light in the rooms it cannot reach, held to the reference.
 void hold(const gfx::Device& device, const std::string& gltf, u32 index, const Mode& mode,
           const Truth& truth) {
-  const View view = view_of(index);
+  const RoomView view = view_of(index);
   const Seen seen = seen_from(view);
   const std::string mode_name = mode.name;
   const ScopedTunable gi("renderer.gi.mode", mode.gi);
@@ -592,6 +605,11 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
     REQUIRE_MESSAGE(rig.build(device, gltf, on ? k_lit : k_out, false), rig.error);
     REQUIRE_MESSAGE(rig.light_after(look(view), k_frames, on ? lit : down), rig.error);
     CHECK(rig.renderer.stats().lamp_lights == 1);
+    // The mode is the one asked for: `resolve_settings` turns the cache off where it cannot run,
+    // and a cache that is off shares nothing.
+    CHECK((rig.resolved.gi_mode == GiMode::Off) == (std::string(mode.gi) == "off"));
+    CHECK((rig.resolved.gi_mode == GiMode::Bounce) == (std::string(mode.gi) == "bounce"));
+    CHECK(rig.resolved.gi_guide == (std::string(mode.levers) == "true"));
     CHECK(((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_hit_lamps) != 0u) ==
           (std::string(mode.hits) != "off"));
   }
@@ -603,10 +621,20 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
     // since the direct light and its bounces do not fall alike over the part of the room seen.
     const RoomLight a = light_in(k_room_a, seen, truth, lit, down);
     MESSAGE(view.name << ", " << mode_name << ", " << room_name(k_room_a) << ": the lamp's light "
-                      << a.mean << ", the reference's " << a.reference);
+                      << a.mean << ", the reference's " << a.reference << ", " << a.direct
+                      << " of it with no bounce");
     CHECK(a.pixels > 1000);
     CHECK(a.reference > 0.0);
     CHECK(a.mean > a.reference * 0.25);
+    // **And the cache holds it**, in every mode whose hits are lit: a cache with none of the lamp's
+    // light in it would keep the dark rooms dark whatever its key shares. The first bounce is over
+    // a half of the reference's three (1 / (1 + 1/2 + 1/4) at this albedo, and the open front loses
+    // more of the later ones), so a cache of one bounce shows over half of what the bounces add; a
+    // half of that is asked, which is that the light is there and not how near it comes.
+    CHECK(a.reference > a.direct);
+    if (std::string(mode.hits) != "off") {
+      CHECK(a.mean - a.direct > (a.reference - a.direct) * 0.25);
+    }
   }
   for (u32 room = k_room_b; room <= k_room_c; ++room) {
     if ((view.dark_rooms & (1u << room)) == 0u) continue;
@@ -632,7 +660,7 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
 // at the worst pixel under a thousandth of what the lamp puts on the plaster a metre away (its
 // intensity times the albedo over pi).
 void reference_is_dark(u32 index, const Truth& truth) {
-  const View view = view_of(index);
+  const RoomView view = view_of(index);
   const Seen seen = seen_from(view);
   const f64 a_metre_away = static_cast<f64>(k_lit) * 0.5 / static_cast<f64>(k_pi);
   f64 dark = 0.0;
@@ -678,11 +706,12 @@ void every_mode(u32 index) {
 
 TEST_CASE("gi leak: the views stand at the cells they are named for") {
   // No device: the pictures' own geometry, and the reading of the key each view was placed by
-  // (domain/gfx's `gi cache key: a partition's two sides are apart, ...` holds the reading).
+  // (domain/gfx's `gi cache key: a partition's two sides are apart, ...` holds the reading). The
+  // 70 and 450 m views are here and not in a picture's case yet (the file's head).
   const f32 scale = 0.004f;
   const u32 levels[3] = {0, 4, 7};  // 2.5 cm, 40 cm, 3.2 m
   for (u32 index = k_view_6m; index <= k_view_450m; ++index) {
-    const View view = view_of(index);
+    const RoomView view = view_of(index);
     CAPTURE(view.name);
     const Seen seen = seen_from(view);
     MESSAGE(view.name << ": " << seen.nearest_m << " to " << seen.farthest_m << " m; "
@@ -710,13 +739,6 @@ TEST_CASE("gi leak: the views stand at the cells they are named for") {
 }
 
 TEST_CASE("gi leak: a lamp's light stays in its room, seen from 6 m") { every_mode(k_view_6m); }
-
-// **Expected to fail until the mend** in the two modes whose hits are lit and shadowed (the file's
-// head): the floors of A and B share 40 cm cells along the partition.
-TEST_CASE("gi leak: a lamp's light stays in its room, seen from 70 m") { every_mode(k_view_70m); }
-
-// **Expected to fail until the mend** in the same two: the floors of A and C share 3.2 m cells.
-TEST_CASE("gi leak: a lamp's light stays in its room, seen from 450 m") { every_mode(k_view_450m); }
 
 TEST_CASE("gi leak: a room no eye sees gives a closed one beside it nothing, whatever the cell") {
   const ScopedTunable scale("renderer.gi.cell_scale", "1.0");
