@@ -946,7 +946,7 @@ other processes at 16% of the CPU, so an upper bound): at engine-view's 240 Hz t
 an entity demoted to LOD2 destroys its body and is reconstructed from its projection when it is
 promoted, which is why `create_body`/`destroy_body` are cheap and handles are generation-checked
 rather than pointers. The capability that does it, for the entities of a document, is
-[bodies](bodies.md) (written 2026-12-22, not yet compiled or run).
+[bodies](bodies.md) (built and run in `msvc-debug` 2026-12-23).
 Debris carries its own cap, which is a residency policy rather than a tier.
 Soft bodies take their tiers from [ADR-0026](../adr/0026-deformable-volumes-first-class.md)'s
 table (full cage, reduced cage, authored secondary motion, skinning only, none); this module

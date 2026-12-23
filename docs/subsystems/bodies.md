@@ -1,6 +1,6 @@
 # bodies (systems)
 
-**Status (2026-12-22, roadmap S25).** Written, not yet compiled or run: every statement below is what the code is written to do, and no figure on this page is measured.
+**Status (2026-12-23, roadmap S25).** Built and run in `msvc-debug`, its cases green there; a release build and GCC have not run it, and no cost on this page is measured.
 
 **Purpose.** A materialized entity with a `world::Transform` and a `bodies::Body` gets a rigid body in a physics world its host made, and the body's place is the entity's transform. `engine.bodies.PhysicsProp` records materialize into the two components, so a document that says "a box of this size, moving" has a box that falls, lands and rests in a headless world, and where it rests is written back to the document ([sim](sim.md#write-back)). It does not make joints, characters, debris or the scene's ground: those are [physics](physics.md)' and [scene_collision](scene_collision.md)'s, and may live in the same `physics::World`.
 
@@ -109,17 +109,17 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 | Registration point | This capability | Status |
 |---|---|---|
 | Capabilities it requires | `engine_capability_requires(bodies ecs physics)` | declared; off when either is off |
-| Component and record types | `systems/bodies/schemas/bodies.schema`: `Body`, `PhysicsProp` and its `materialize` declaration | written |
-| Tick scheduler entry | `bodies.push`, `bodies.step`, `bodies.read_back`, in the scheduler's table | written |
+| Component and record types | `systems/bodies/schemas/bodies.schema`: `Body`, `PhysicsProp` and its `materialize` declaration | built, run in `msvc-debug` |
+| Tick scheduler entry | `bodies.push`, `bodies.step`, `bodies.read_back`, in the scheduler's table | built, run in `msvc-debug` |
 | Render-graph passes | none: whoever draws reads the transforms | not needed |
 | Content-build derived step | none | not needed |
 | Protocol methods | none: its records reach the world through materialization | not needed |
 | Tunables | none: what a body is like is its component's | not needed |
 | LOD policy | tiers 0 and 1 (above) | decided |
-| Determinism | `bodies::k_determinism` = `hashed` | cases written |
-| Zero cost when unused | no linked code (`ENGINE_WITH_BODIES=OFF`); installed with no `Body`, no slot and the backend's step of an empty world | written |
-| Tests and size table | `tests/bodies_tests.cpp`, `tests/size_table.cpp` (`Body` 36, a slot 104) | written |
-| Bench | `bench/bodies_bench.cpp` | written |
-| Removal proof | `ENGINE_WITH_BODIES`, off in the minimal build and without the ECS or physics | not built yet |
+| Determinism | `bodies::k_determinism` = `hashed` | cases green in `msvc-debug` |
+| Zero cost when unused | no linked code (`ENGINE_WITH_BODIES=OFF`); installed with no `Body`, no slot and the backend's step of an empty world | written, not measured |
+| Tests and size table | `tests/bodies_tests.cpp`, `tests/size_table.cpp` (`Body` 36, a slot 104) | green in `msvc-debug` |
+| Bench | `bench/bodies_bench.cpp` | smoke-run in `msvc-debug`, no figures |
+| Removal proof | `ENGINE_WITH_BODIES`, off in the minimal build and without the ECS or physics | `linux-clang-minimal` built as first written; `msvc-no-ecs` not yet |
 
 **Removing it.** `cmake --preset msvc-minimal` (or `-DENGINE_WITH_BODIES=OFF`, or `msvc-no-ecs`) drops the module, its tests, its bench and its schema library; the module disappears from `build/<preset>/modules.json` and is listed there under `disabled_capabilities`. Everything else still builds and passes.
