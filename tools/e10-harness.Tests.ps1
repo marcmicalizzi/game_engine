@@ -21,6 +21,7 @@
 param([switch]$KeepTemp, [string]$BuildDir = '')
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $harness = Join-Path $PSScriptRoot 'e10-harness.ps1'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $pwshPath = [Environment]::ProcessPath
@@ -31,18 +32,17 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 function Invoke-Harness {
-  $errFile = [IO.Path]::GetTempFileName()
-  try {
-    $out = & $pwshPath -NoProfile -NonInteractive -File $harness @args 2> $errFile
-    $code = $LASTEXITCODE
-    $err = Get-Content -Raw -LiteralPath $errFile
-  } finally { Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue }
-  $json = @($out | Where-Object { $_ -is [string] -and $_.TrimStart().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
-  return [pscustomobject]@{ Code = $code; Out = @($out); Json = $json; Err = "$err" }
+  $r = Invoke-TestChild -Script $harness -Arguments $args -HostPath $pwshPath -HostArguments '-NonInteractive'
+  $json = @($r.Lines | Where-Object { $_ -is [string] -and $_.TrimStart().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
+  return [pscustomobject]@{ Code = $r.Code; Out = $r.Lines; Json = $json; Err = $r.Err }
 }
 
 # The bin folder with all three of the harness's programs: the named build tree's or nothing, and with
