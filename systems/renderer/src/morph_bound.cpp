@@ -16,13 +16,15 @@ f32 pose_reach_of(f32 weight) noexcept {
 f32 morph_bound(std::span<const geometry::MorphChannel> channels, std::span<const f32> statics,
                 std::span<const f32> reaches, f32 slack) noexcept {
   f32 sum = 0.0f;
+  bool past = false;
   for (usize c = 0; c < channels.size(); ++c) {
     const f32 weight = c < statics.size() ? statics[c] : 0.0f;
     const f32 magnitude = weight < 0.0f ? -weight : weight;
     const f32 reach = c < reaches.size() ? reaches[c] : 0.0f;
+    past = past || reach > k_pose_reach_unit;
     sum += (magnitude + reach) * channels[c].max_displacement;
   }
-  return sum * slack;
+  return sum * (past ? std::max(slack, k_pose_bound_slack) : slack);
 }
 
 void PoseReach::reset(u32 channels) {

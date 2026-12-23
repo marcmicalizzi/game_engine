@@ -34,10 +34,11 @@
 #include <systems/renderer/frame_places.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
-#include <systems/renderer/shape_cache.h>
+#include <systems/renderer/morph_bound.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/shape_cache.h>
 #include <systems/renderer/view_set.h>
 
 #include <doctest/doctest.h>
@@ -1651,12 +1652,11 @@ TEST_CASE("motion: the frame that plays a morph weight pads its spheres for it")
   const f32 load = a + b;
   CHECK(padding_of(0.0f, 0.0f) == load);
   CHECK(padding_of(1.0f, -1.0f) == load);
-  CHECK(padding_of(3.0f, 0.5f) == 3.0f * a + b);
+  CHECK(padding_of(3.0f, 0.5f) == (3.0f * a + b) * k_pose_bound_slack);
   CHECK(padding_of(0.0f, 0.0f) == load);
   const ScopedTunable follow("renderer.deform.pose_bound", "true");
   CHECK(padding_of(0.0f, 0.0f) == 0.0f);
-  CHECK(padding_of(0.5f, 0.0f) == doctest::Approx(0.5f * a));
-  CHECK(padding_of(0.5f, 0.0f) >= 0.5f * a);
+  CHECK(padding_of(0.5f, 0.0f) == 0.5f * a * k_pose_bound_slack);
 }
 
 #if ENGINE_RENDERER_TESTS_FLORA

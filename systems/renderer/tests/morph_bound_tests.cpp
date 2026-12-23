@@ -186,6 +186,30 @@ TEST_CASE("morph bound: the unit floor within one is the padding it always was")
   }
 }
 
+// A weight past one that stands on a step is its own reach, so nothing hides that the card's delta
+// may decode half a step an axis longer than its channel's largest displacement, 2.7e-5 of it. The
+// sweep's ball is never that tight: here is one channel and one vertex that moves by all of it.
+TEST_CASE("morph bound: a weight on a step past one is padded for the delta's rounding") {
+  geometry::MorphChannel channel{};
+  channel.max_displacement = 0.25f;
+  const std::span<const geometry::MorphChannel> channels(&channel, 1);
+  const f64 longest = 0.25 * (1.0 + 2.7e-5);  // what the delta may decode to
+  for (const f32 floor : {k_pose_reach_unit, 0.0f}) {
+    for (const f32 played : {1.125f, 1.5f, -3.0f, 4.0f}) {
+      CAPTURE(floor);
+      CAPTURE(played);
+      PoseReach reach;
+      reach.reset(1);
+      REQUIRE(reach.update(std::span<const f32>(&played, 1), floor));
+      const f32 size = std::fabs(played);
+      REQUIRE(reach.of(0, 1)[0] == size);
+      const f32 padding = morph_bound(channels, {}, reach.of(0, 1), reach.slack());
+      CHECK(static_cast<f64>(padding) >= static_cast<f64>(size) * longest);
+      CHECK(padding == size * 0.25f * k_pose_bound_slack);  // the slack once, under either floor
+    }
+  }
+}
+
 // A reach grows on the frame that needs it and comes down behind it, so what is priced is what is
 // played and a weight on a step's edge does not reprice every frame.
 TEST_CASE("morph bound: a reach grows at once and comes down a step behind") {

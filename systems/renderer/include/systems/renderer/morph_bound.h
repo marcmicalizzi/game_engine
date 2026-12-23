@@ -12,7 +12,7 @@
 // by the triangle inequality. The static weights are known where they are set. The pose weights
 // are a frame's, so each channel carries a **reach**: a number no smaller than its |pose weight|
 // this frame. Two roundings stand between the sum above and what the card draws, and the slack
-// covers both where the reach is the weights' own: a delta is stored in 16 bits of its channel's
+// covers both where the reach is the weights' own, which past 1 it always is: a delta is stored in 16 bits of its channel's
 // largest component, so it decodes at most half a step an axis longer than it was, 2.7e-5 of the
 // largest displacement; and the sum is made in 32-bit floats, 6e-8 of it a term.
 //
@@ -39,7 +39,8 @@ inline constexpr f32 k_pose_bound_slack = 1.0f + 1.0f / 1024.0f;
 f32 pose_reach_of(f32 weight) noexcept;
 
 // The padding of an instance whose mesh has `channels`: the sum above, `statics` and `reaches` a
-// float a channel (a channel past either span at 0), times `slack`.
+// float a channel (a channel past either span at 0), times `slack`, or times `k_pose_bound_slack`
+// at the least where a reach is past `k_pose_reach_unit`: a weight on a step there is its own reach.
 f32 morph_bound(std::span<const geometry::MorphChannel> channels, std::span<const f32> statics,
                 std::span<const f32> reaches, f32 slack) noexcept;
 
@@ -61,7 +62,8 @@ class PoseReach {
 
   std::span<const f32> of(u32 first, u32 count) const noexcept;
   // The slack the bound takes: none at the unit floor, where a reach stands well over most weights
-  // and the padding is the number it always was; the roundings' below it.
+  // and the padding is the number it always was; the roundings' below it. (`morph_bound` adds it
+  // by itself past the unit.)
   f32 slack() const noexcept { return floor_ < k_pose_reach_unit ? k_pose_bound_slack : 1.0f; }
 
  private:
