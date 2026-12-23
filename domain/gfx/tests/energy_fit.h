@@ -10,8 +10,10 @@
 //   E(x) = F0 A + F90 B = F0 E1 + (F90 - F0) B,    E1 = A + B,
 //
 // so two numbers of roughness and x give it for every reflectance: E1, what a white metal's lobe
-// returns, and B, the part that does not scale with F0. Both are fitted from above, and since both
-// weights are never negative E is then never under its integral for any F0 <= F90.
+// returns, and B, the part that does not scale with F0. Both are fitted to stay over their
+// integrals, and held to be under by no more than the integral's stated error and two display
+// codes. Both weights are never negative, so E is under by no more than that error either, for any
+// F0 <= F90.
 //
 // **Nothing here is engine code and nothing here is drawn.** It is a header of the gfx tests, apart
 // from brdf_reference.h because that file mirrors brdf.slang line for line and the shader does not
@@ -343,8 +345,10 @@ inline double display_codes(double linear) {
   return 255.0 * std::pow(brdf_ref::clamp01(linear), 1.0 / 2.2);
 }
 
-// The bound, in the shading tests' own unit, everywhere on the grid. Ruled 2026-12-22 and never
-// widened to pass: a form that misses it is reported (the page, "How near the fit has to be").
+// The bound, in the shading tests' own unit, everywhere on the grid and on both sides of the
+// integral (the under side ruled 2026-12-23, beside its limit in albedo, `k_integral_error`). Ruled
+// 2026-12-22 and never widened to pass: a form that misses it is reported (the page, "How near the
+// fit has to be").
 inline constexpr double k_bound_codes = 2.0;
 
 // How dark the compensated lobe comes out under a lamp for a fit over its integral, where it shows
@@ -418,11 +422,14 @@ struct Reading {
   double sky_at[k_judged_f0_count] = {};
   Cell worst_sky_at[k_judged_f0_count];
   double under_sky_at[k_judged_f0_count] = {};
-  double lights_under = 0.0;  // and each on the other side, as codes under: what the integral's own
-  double sky_under = 0.0;     // error allows, in the units of the bound
+  // And each on the other side, as codes under, held to the same bound.
+  double lights_under = 0.0;
+  double sky_under = 0.0;  // the worst of `sky_under_at`
   Cell worst_lights_under;
   Cell worst_sky_under;
   double worst_sky_under_f0 = 0.0;
+  double sky_under_at[k_judged_f0_count] = {};
+  Cell worst_sky_under_at[k_judged_f0_count];
 };
 
 inline Reading read_fit(const Coefficients& c, const std::vector<Cell>& cells) {
@@ -435,6 +442,9 @@ inline Reading read_fit(const Coefficients& c, const std::vector<Cell>& cells) {
     if (!std::isfinite(e1) || !std::isfinite(b) || e1 <= 0.0) {
       constexpr double k_bad = std::numeric_limits<double>::infinity();
       out.under_e1 = out.under_b = out.lights = out.sky = k_bad;
+      out.lights_under = out.sky_under = k_bad;
+      for (double& at : out.sky_under_at)
+        at = k_bad;
       for (double& at : out.sky_at)
         at = k_bad;
       for (double& at : out.under_sky_at)
@@ -462,6 +472,10 @@ inline Reading read_fit(const Coefficients& c, const std::vector<Cell>& cells) {
         out.sky = sky;
         out.worst_sky = cell;
         out.worst_sky_f0 = f0;
+      }
+      if (-sky > out.sky_under_at[i]) {
+        out.sky_under_at[i] = -sky;
+        out.worst_sky_under_at[i] = cell;
       }
       if (-sky > out.sky_under) {
         out.sky_under = -sky;
