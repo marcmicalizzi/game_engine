@@ -338,6 +338,13 @@ tunables::Bool cull_retest{
     "renderer.cull.retest", false,
     "With occlusion's two passes, the second tests only the instances (or, with "
     "renderer.cull.nodes, the nodes) the first kept or rejected by the Hi-Z alone (R188 stage 2)"};
+// R435: off until its flight; keyed on the instance's own flag, whatever put it in the scene.
+tunables::Bool cull_kept_unlisted{
+    "renderer.cull.kept_unlisted", false,
+    "With traced primary rays, the cull lists no cluster of an instance whose structure is kept "
+    "between frames (renderer.rt.static_forms); false lists them like any other's. No effect where "
+    "the picture is rasterized (renderer.md, A kept structure's instance leaves the traced lists; "
+    "read at load)"};
 }  // namespace
 bool cull_census_tunable() noexcept { return cull_census.get(); }
 bool cull_retest_tunable() noexcept { return cull_retest.get(); }
@@ -1676,6 +1683,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   }
   out.static_forms = out.rt_chain && s.cull && s.rt_static_forms && rt_static_forms_tunable() &&
                      !s.rt_templates && !out.stream;
+  out.kept_unlisted = out.ray_path && out.static_forms && cull_kept_unlisted.get();  // R435
   // **A morphed mesh is not streamed**, and the reason is said out loud rather than discovered as
   // a wrong picture. A page's payload is the cluster's positions, attributes, triangles and
   // bindings; the morph stream is keyed by cluster too, but its slice directory indexes a

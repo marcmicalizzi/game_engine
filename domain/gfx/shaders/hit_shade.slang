@@ -76,7 +76,9 @@ bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out
   masks.materials = params->materials;
   masks.cluster_materials = params->cluster_materials;
   masks.attributes = params->attributes;
-  masks.fade = params->fade;
+  // The fade's table is the frame's cull's, so only the frame's own structure reads it: the far
+  // field is one coarse cut built at the load, whole at every pixel (R438; `ray_fade_keeps`).
+  masks.fade = scene == params->scene ? params->fade : uint64_t(0);
   while (query.Proceed()) {
     if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
     bool is_static = false;
@@ -96,7 +98,7 @@ bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out
       uint* coverage = (uint*)params->shadow_coverage;
       const uint byte = (coverage[entry.y >> 2] >> ((entry.y & 3u) * 8u)) & 0xffu;
       if (byte >= params->shadow_opaque_coverage) {
-        if (fade_keeps(masks, pair, g_fade_pixel)) query.CommitNonOpaqueTriangleHit();
+        if (ray_fade_keeps(masks, instance, pair, g_fade_pixel)) query.CommitNonOpaqueTriangleHit();
         continue;
       }
     }

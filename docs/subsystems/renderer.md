@@ -958,6 +958,18 @@ Roadmap R94 (2026-10-25). **The chain built a structure for every visible pair e
 
 **The KHR fallback** has nothing to split: its bottom-level path is not wired into this module (above), so the static structures are cluster structures only, and a device without them has no chain to build them for.
 
+### A kept structure's instance leaves the traced lists
+
+Roadmap R435 (2026-12-22, off by default, not measured). Under traced primaries the cull lists what it keeps of an instance on a kept structure, and the records pass drops each entry. No pass that makes the picture needs one: [the readers, one by one](../experiments/kept-structures-unlisted.md). `renderer.cull.kept_unlisted`, read at load: off, those lists; on, the cull's instance passes append nothing of such an instance. The key is the instance's flag, `gfx::k_instance_static_rt`. An instance on the [cluster cache](#the-resident-cluster-structure-cache) stays listed: its bottom-level structure is built from its entries.
+
+**The rule for a new pass.** One that reads the visible list in a traced frame gets no kept instance with the switch on, and a ray loop over masked candidates calls `ray_fade_keeps`, never `fade_keeps`: with it on nobody writes a kept instance's word, and the flag answers for it, as it does [with the switch off](#the-cross-fade) (R438).
+
+**Where it applies.** The test is `append_instance_items`' (cluster_cull.slang), behind constant 435 on the two instance passes' pipelines. It is off wherever the picture is rasterized or no structure is kept (`ResolvedSettings::kept_unlisted`), and lists as before where the cull does not run instances first. A path that traces its picture draws no cascade, so every run of those pipelines is a camera view's.
+
+**What moves.** The visible pairs, casters and cull items count what is *listed*, so they do not compare across the switch, and a census is taken with it off. The [runs](#the-visible-lists-runs-are-sized-by-the-frame) shrink with them and lose the slack those entries gave: many instances returning at once can fill one, which `runs.drops_total` counts. `RtCapacity` never counted a kept instance.
+
+**What holds it** (on a card, neither run yet): `fade word: a kept form left out of the traced lists draws as it does in them`, over a table filled beforehand; `engine-view: a kept structure's instance out of the traced lists moves no pixel`; and with no device two `renderer: the kept-structure ...` cases and `distance forms: at a kept form's fixed cut the fade word keeps every pixel`.
+
 ### The resident cluster structure cache
 
 Roadmap R101 (2026-10-26), which is R63's "cluster structures shared across rigid instances". **The chain built a cluster's structure for every visible (instance, cluster) pair, every frame**, so the same rigid cluster of the same mesh was built again for each instance that drew it and again the next frame. A forest is a few dozen meshes placed tens of thousands of times: the proof of concept's expanded forest at 11520×2160 under traced shadows wanted 222,455 structures a frame against the 1 GiB budget's 166,937, dropped instances on every frame, and spent 33.9 ms of its 98.5 ms in the chain. R94 took the rigid distance forms out by building their frontier once; the prefix's rigid instances and the inner ring's full meshes still rebuilt. The cluster extension is made for the other arrangement — a structure is built once and **referenced** by any number of bottom-level builds, which take only addresses — and this is that.
@@ -2977,10 +2989,11 @@ masked replacement is whole before it goes. The reference tracer's frames take n
 (`FrameDesc::lod_fade`), since its rays have no table. **Nor does a frame drawn with culling off**
 (`RenderSettings::cull` false, the capacity draw of one mesh): the table is the cull pass's output and
 such a frame has no cut to fade between, so `resolve_settings` sets its `lod_fade` to zero, its masked
-readers are given no table and keep every pixel the mask keeps. Until an imported alpha-tested mesh
-carried coverage errors (T147) no scene with them could be drawn that way; the first that could, the
-masked quad of `alpha_mask_tests.cpp`, read an unwritten table and drew nothing, which is how the
-rule came to be written down.
+readers are given no table and keep every pixel the mask keeps (T147).
+
+**A ray reads a word only where its frame wrote one** (R438, `fade_word_tests.cpp`), for the table is
+never cleared: `ray_fade_keeps` reads none for a kept form, the views of a traced frame share one
+table (`fade_table_address`), and a far field has none.
 
 **What holds** (`impostor_view_tests.cpp`, the 8 m oak at 480 × 480, the camera 15 m off while the
 threshold sweeps from 0.8 to 1.25 times the settings' over 20 frames, so only the switch moves): the
@@ -5321,6 +5334,7 @@ One constant is the bounce's sample pipeline's and no resolve pipeline's: `gfx::
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
 | 365 | `gfx::k_spec_water_live_flume` | `water.slang` | a live body's lobe by a flume's runs, `renderer.water.live_flume_slope` (off, when no pipeline is given it), on the water modules' pipelines and the class fold's water classes of a scene with a live body (W365, 2026-12-22; [water](water.md#the-lobe-by-a-flumes-runs)) |
 | 274 | `gfx::k_spec_water_live_detail` | `water.slang` | a live body's flow drawn as ripples, `renderer.water.live_detail` (off, when no pipeline is given it), on the pipelines 365 goes on (R274, 2026-12-22; [water](water.md#the-flows-own-surface)) |
+| 435 | `gfx::k_spec_kept_unlisted` | `cluster_cull.slang` | `renderer.cull.kept_unlisted` (off; [R435](#a-kept-structures-instance-leaves-the-traced-lists)), on the cull's two instance passes and no resolve pipeline |
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

@@ -242,6 +242,7 @@ renderer terrain_tiles_gpu_tests.cpp 150  # b103-msvc-debug
 renderer serialized_frame_tests.cpp 122  # b103-msvc-debug
 renderer reflect_reach_tests.cpp 86  # b103-msvc-debug
 renderer sky_glow_scene_tests.cpp 69  # b103-msvc-debug
+renderer fade_word_tests.cpp 75  # estimate, R438 (2026-12-23), to measure: sixty small scenes made and drawn
 renderer alpha_mask_tests.cpp 64  # b103-msvc-debug
 renderer projected_material_tests.cpp 61  # b103-msvc-debug
 renderer impostor_view_tests.cpp 57  # b103-msvc-debug

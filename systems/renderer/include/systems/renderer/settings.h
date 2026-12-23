@@ -578,6 +578,12 @@ struct ResolvedSettings {
   // `renderer.rt.static_forms` tunable, and build records rather than templates. A scene with no
   // rigid form is unchanged by it.
   bool static_forms = false;
+  // **The instances whose structures are kept, out of the traced frame's lists**
+  // (`renderer.cull.kept_unlisted`, off, read at load; R435; renderer.md, "A kept structure's
+  // instance leaves the traced lists"): `ray_path`, `static_forms` and the switch. Such a renderer
+  // draws no cascade (`csm` needs a path that rasterizes its picture), so every cull run it records
+  // is a camera view's and its cull's pipelines carry the switch, with no word of a run's own.
+  bool kept_unlisted = false;
   // The casters are bounded by the horizon (`RenderSettings::rt_caster_horizon`): casters on, the
   // setting or the `renderer.rt.caster_horizon` tunable, and a `shadow_distance` to bound them by;
   // or the hybrid with casters, whose rays end at `shadow_ray_distance_m + shadow_ray_band_m`.

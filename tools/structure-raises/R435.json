@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R435",
+  "reason": "the switch's section on renderer.md with its rule for a new pass, its constant's line on gfx.md, and the experiment page's row in the index",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2448,
+    "page:docs/subsystems/gfx.md": 143,
+    "page:docs/experiments/README.md": 214
+  }
+}

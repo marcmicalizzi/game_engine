@@ -449,6 +449,12 @@ static_assert(sizeof(CullParams) == 1904);
 static_assert(offsetof(CullParams, cull_flags) == 1876);
 static_assert(offsetof(CullParams, retest) == 1880);
 inline constexpr u32 k_cull_census = 1u;
+// The specialization constant of `renderer.cull.kept_unlisted` (R435; renderer.md, "A kept
+// structure's instance leaves the traced lists"), on `cull_instances_main` and
+// `cull_node_instances_main`: an instance flagged `k_instance_static_rt` appends no items to any
+// run of the pipeline. Only for a renderer that traces its primary rays: a rasterizer, a cascade's
+// too, draws from those entries. False, the default, is the shader as it was.
+inline constexpr u32 k_spec_kept_unlisted = 435u;
 // What a run's instance or node test said (cluster_cull.slang, `instance_verdict`): rejected by a
 // test whose inputs the two occlusion passes of a view share, rejected by the Hi-Z alone, or kept.
 inline constexpr u32 k_cull_rejected = 0u;
