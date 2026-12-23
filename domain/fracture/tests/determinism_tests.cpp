@@ -9,10 +9,9 @@ using namespace engine::fracture::test;
 
 namespace {
 
-// S47, first draft: written without a compiler, so nobody has seen these numbers yet. Each stays
-// zero, and its CHECK fails naming the value to put here, until a build fills it from MSVC and GCC
-// and Clang reproduce it (docs/subsystems/fracture.md, "Determinism"). A change that moves one
-// takes the next `k_fracture_version`.
+// Owed (S47): the value MSVC gives and GCC and Clang reproduce (docs/subsystems/fracture.md,
+// "Determinism"). Each is zero until then, and its CHECK fails naming the value to put here. A
+// change that moves one takes the next `k_fracture_version`.
 constexpr u64 k_S47_GOLDEN_BLOCKS_PIN_OWED = 0;
 constexpr u64 k_S47_GOLDEN_GRAIN_PIN_OWED = 0;
 constexpr u64 k_S47_GOLDEN_UNITS_PIN_OWED = 0;

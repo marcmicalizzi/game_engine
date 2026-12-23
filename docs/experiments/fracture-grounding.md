@@ -1,6 +1,6 @@
 # What solids break into, before the blow is known (S47, 2026-12-23)
 
-**Status:** read for the kernel of [fracture](../subsystems/fracture.md); nothing measured here, and the kernel is written as text and not built. Every figure below is a source's, with how far the source was read; a field with no source is said to have none, and the kernel refuses a build that needs it until its caller gives it.
+**Status:** read for the kernel of [fracture](../subsystems/fracture.md); nothing measured here. Every figure below is a source's, with how far the source was read; a field with no source is said to have none, and the kernel refuses a build that needs it until its caller gives it.
 
 **The question.** A thing that breaks at run time needs its pieces ready ([05 §5.8](../plan/05-simulation.md#58-destruction)). Which shapes and sizes of piece does each material call for, and how much of that can be known when the asset is built?
 
@@ -8,7 +8,7 @@
 
 - **Size depends on the blow.** Every source that measured it found the pieces changing with the energy or the speed of the impact. A build does not know either, so it can fix how sizes are *spread* and not how large the largest is. The largest size is the caller's.
 - **Stone and concrete** have a published spread: a power law with an exponent near 2.5. It is contested, and the page says by what.
-- **Brickwork** breaks along its units, and a unit has standard dimensions.
+- **Brickwork** is cut along its units here, and a unit has standard dimensions. Where a real wall parts has no source here.
 - **Glass** has a published topology, spokes and rings, whose counts follow the impact speed.
 - **Timber** parts along its grain. How long a splinter is for its width has no source here.
 - **Metals** are not covered: no source was opened, and the kernel refuses them.
@@ -20,15 +20,13 @@
 |---|---|---|
 | Domokos, Jerolmack, Kun and Török, "Plato's cube and the natural geometry of fragmentation", PNAS 2020, [10.1073/pnas.2001037117](https://doi.org/10.1073/pnas.2001037117), arXiv:1912.04628v2 | the text, its first four fifths, in an HTML rendering of the preprint | arXiv's non-exclusive licence |
 | Turcotte, "Fractals and fragmentation", J. Geophys. Res. 91, 1986 | the abstract only | not seen |
-| Carpinteri and Pugno, "Scaling laws for fragmentation energy dissipation in impacts and explosions" | parts of the text of the authors' own copy | none stated |
+| Carpinteri and Pugno, "Scaling laws for fragmentation energy dissipation in impacts and explosions" | parts of the text of the authors' own copy of the paper, read as text from the saved PDF | no terms stated |
 | Impact on steel-fibre recycled concrete, Fractal Fract. 2024, 8(9), 505 | the text | CC BY 4.0 |
-| Drop tests of mortar spheres, Rock Mech. Rock Eng. 2022, [10.1007/s00603-022-03114-0](https://doi.org/10.1007/s00603-022-03114-0) | most of the text | open access; the exact licence was not seen |
 | Vandenberghe, Vermorel and Villermaux, on the star-shaped cracks of impacted plates, Phys. Rev. Lett. 110, 174302, 2013 | **not read**: its host refused. A science magazine's account of it was | not seen |
 | Cracks in laminated glass under a drop weight, PLoS ONE, [10.1371/journal.pone.0098196](https://doi.org/10.1371/journal.pone.0098196) | the page | CC BY |
 | Falcão and Parisio, "Fragmentation of brittle plates by localized impact", arXiv:1409.0020 | the text, in an HTML rendering of the preprint | arXiv's non-exclusive licence |
-| Senalik and Farber, *Wood Handbook* chapter 5, FPL-GTR-282, USDA Forest Products Laboratory, 2021 | parts of the text | a United States government publication; no statement of terms seen on it |
-| Brick Industry Association, Technical Note 10, February 2009 | the text of the tables used | no statement of terms found in the text searched |
-| Brick-to-mortar bond, Materials and Structures 2023, s11527-023-02144-6 | **a search result's summary only** | not seen |
+| Senalik and Farber, *Wood Handbook* chapter 5, FPL-GTR-282, USDA Forest Products Laboratory, 2021 | parts of the text, read as text from the saved PDF | a United States government publication; no statement of terms seen on it |
+| Brick Industry Association, Technical Note 10, February 2009 | the text of the tables used, read as text from the saved PDF | none found in the text searched; the association's site reserves all rights and forbids copying without its written permission; dimensions alone were taken, as facts |
 
 Figures and facts are taken from them, and no text, table or picture is copied. No program's source was opened.
 
@@ -36,13 +34,12 @@ Figures and facts are taken from them, and no text, table or picture is copied. 
 
 **Sizes.** If the number of pieces larger than a size *r* goes as *r* to the power −*D*, a small *D* means few fines and a large one means many. Carpinteri and Pugno tabulate, from Turcotte's book of 1992: granite 2.22, gneiss 2.13, quartzite struck by a projectile 2.55, basalt struck by a projectile 2.56, broken coal 2.50; from the same table, outside the 2 to 3 most crushing gives, crushed quartz 1.89 and volcanic ash 3.54. Their own test of crushed concrete gave 2.48.
 
-The kernel takes **2.56 for stone**, the struck rock among the natural ones, and **2.48 for concrete**. Both are fields.
+The kernel takes **2.56 for stone**, the struck rock among the natural ones, and **2.48 for concrete**. Both are fields. The 2.48 is the paper's own measurement; the 2.56 is at second hand, as tabulated there from the 1992 book, and the book was not read.
 
 **From D to a rule.** Turcotte's model halves a cube along each axis into eight, and lets each of the eight break again with one probability *p*, the same at every size. A generation then holds 8*p* times as many cubes as the last at half the side, so 2^*D* = 8*p* and ***p* = 2^(*D* − 3)**: 0.737 for 2.56 and 0.697 for 2.48. This is derived here from the definition; the paper's own text was not read. The kernel's blocks are that model with a depth: `levels` halvings and no more, because a break to dust has no use for a chunk.
 
 **What speaks against it.**
 
-- The mortar spheres (114 drops, 50 to 200 mm across) gave spreads that are **not** a straight line on a logarithmic scale, which their authors read as contradicting a scale-invariant law. Their largest pieces shrank as the speed rose.
 - The fibre concrete's exponent rose with the pressure of the test, from 1.36 to 1.85 at 0.4 MPa to 1.78 to 2.28 at 0.6 MPa. *D* is not a constant of a material.
 - Domokos and others report the two-dimensional pieces of a shattered dolomite as not following a power law of mass.
 
@@ -61,8 +58,8 @@ So the exponent says "more small pieces than large, in about this proportion" an
 
 ## Brick masonry
 
-- **The unit.** The modular brick is nominally 8 in. long, 2 2/3 in. high and 4 in. wide with its 3/8 in. joint; its specified size is 7 5/8 by 2 1/4 by 3 5/8 in., and three courses rise 8 in. (Technical Note 10). In metres, 0.2032 by 0.0677 by 0.1016. **Half running bond**, each course moved by half a brick, is the note's basic pattern, and the kernel's default.
-- **Where it parts.** That the joint between brick and mortar is the weakest place in a wall is known here only from a search result's summary. The kernel therefore marks each face between two bricks (`k_face_between_units`) and gives it no strength.
+- **The unit.** The modular brick is nominally 8 in. long, 2 2/3 in. high and 4 in. wide with its 3/8 in. joint; its specified size is 7 5/8 by 2 1/4 by 3 5/8 in., and three courses rise 8 in. (Technical Note 10). In metres, 0.2032 by 0.0677 by 0.1016. **Half running bond**, each course moved by half a brick, is the note's basic pattern, and the kernel's default. The sizes are facts cited to the note; they originate in the brick industry's dimensional standard, not read.
+- **Where it parts.** No source here says where a wall parts. The kernel marks each face between two bricks (`k_face_between_units`) to tell it from a cut through one, and gives it no strength.
 - **Half bricks.** Two chunks a brick is a choice and not a figure: it is the least that lets a brick break, and the only one that keeps the lattice a product of three rows when the bond is a half.
 
 ## Glass
@@ -106,6 +103,6 @@ So the kernel's output is a pattern for a material at a size, never a claim abou
 
 ## What would settle more
 
-- A source for the sizes of masonry debris by impact, and for the mortar bond, read in full.
+- A source for the sizes of masonry debris by impact, and for where a wall parts.
 - The glass paper itself, for the constant in front of its square root.
 - Splinter proportions of broken timber, measured.

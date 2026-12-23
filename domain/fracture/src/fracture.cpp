@@ -113,7 +113,7 @@ void round_cell(const ConvexCell& cell, const Vec3i& site, Vector<Vec3i>& rounde
     }
     // The ring starts at its least corner, from both sides of a wall. Rounded corners do not quite
     // lie in one plane, so where the fan starts moves its volume a little: from one corner, what
-    // the face gives one chunk it takes from the other exactly, and the chunks' sum is the solid's.
+    // the wall gives one chunk it takes from the other exactly, so no wall adds to the chunks' sum.
     Vec3i* const ring = out.loop.data() + kept.first;
     std::rotate(ring, std::min_element(ring, ring + kept.count), ring + kept.count);
     out.faces.push_back(kept);

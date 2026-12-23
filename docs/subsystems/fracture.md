@@ -2,7 +2,7 @@
 
 **Purpose.** `domain/fracture` breaks a solid into convex chunks at build time, so that a thing that breaks at run time has its pieces ready ([05 §5.8](../plan/05-simulation.md#58-destruction), roadmap S47). A closed convex triangle mesh and a material's law go in; chunks that fill it, each a hull the physics backend takes as it is, come out. It is a pattern by material and size and **never a claim about one impact**: where a blow lands and how hard are known only at run time ([the grounding](../experiments/fracture-grounding.md#what-a-build-cannot-know)).
 
-**Status (2026-12-23).** Written as text: not yet compiled or run, its golden hashes owed. Nothing calls it.
+**Status (2026-12-23).** The kernel alone. Its golden hashes are owed. Nothing calls it.
 
 **Why this shape.** Three choices carry the rest.
 
@@ -55,7 +55,7 @@ A refusal has a name (`Refusal`), a sentence (`refusal_text`) and an empty resul
 - **A flat face with two maps** (`split_attributes`): two materials, a UV seam or a crease within one plane. A chunk's face there has one source triangle to take its attributes from.
 - **A mesh that is no solid**: open, inside out, not finite, or an index out of range.
 - **A solid too far from its origin** (`far_from_origin`), beyond 2^20 steps or four to eight times its size, where an `f32` could not tell two lattice points apart.
-- **A ceiling passed**: `max_chunks`, `max_facets`, `max_chunk_vertices`. Nothing is clamped; the report has the count the law asked for.
+- **A ceiling passed**: `max_chunks`, `max_facets`, `max_chunk_vertices`. Nothing is clamped; the report has the count that passed it, which may be less than the law asked for.
 - **A metal** (`not_brittle`), and a law with a number missing or out of range.
 
 ## Budgets
@@ -79,7 +79,7 @@ For stone at D = 2.56, one top block becomes 1, 6.2 or 36.6 chunks at 0, 1 or 2 
 
 The first row is the published average for cells about random points, each corner shared by four; the graded law's sites are not quite random, so it is a guide.
 
-**Ceilings.** `max_chunks` is 2,048 unless a caller says otherwise and 16,384 whatever a caller says. `max_chunk_vertices` is 256.
+**Ceilings.** `max_chunks` is 2,048 unless a caller says otherwise and 16,384 whatever a caller says. `max_chunk_vertices` is 256. `max_chunks` counts the chunks kept, not the blocks tried: once its largest blocks are under the ceiling, the graded law tries every block it halves them into, whatever room is asked for, so many `levels` under a large `min_half_thickness_m` can leave out millions one at a time, and the build is long.
 
 ### What physics takes
 
@@ -135,8 +135,8 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 | LOD policy | chunks have none | above, "LOD" |
 | Determinism | `derived` | golden hashes owed |
 | Zero cost when unused | nothing calls it, and the linker drops it | done |
-| Tests and size table | `tests/`, `tests/size_table.cpp` | written, not run |
-| Bench | `bench/fracture_bench.cpp` | written, not run |
-| Removal proof | `ENGINE_WITH_FRACTURE`, off in the minimal build | written, not run |
+| Tests and size table | `tests/`, `tests/size_table.cpp` | the four golden hashes owed |
+| Bench | `bench/fracture_bench.cpp` | no figure recorded |
+| Removal proof | `ENGINE_WITH_FRACTURE`, off in the minimal build | the minimal build is owed |
 
 **Removing it.** `cmake --preset msvc-minimal` (or `-DENGINE_WITH_FRACTURE=OFF`) drops the module, its tests, and its bench; the module disappears from `build/<preset>/modules.json` and is listed there under `disabled_capabilities`. Everything else must still build and pass.

@@ -10,7 +10,8 @@ namespace {
 
 // D, the exponent of the number of fragments larger than a size. Read in Carpinteri and Pugno's
 // "Scaling laws for fragmentation energy dissipation in impacts and explosions", which gives
-// basalt struck by a projectile from Turcotte (1992) and concrete, crushed, from its own test.
+// concrete, crushed, from its own test, and basalt struck by a projectile at second hand, as
+// tabulated there from Turcotte's book of 1992, not read.
 constexpr f32 k_dimension_basalt_struck = 2.56f;
 constexpr f32 k_dimension_concrete_crushed = 2.48f;
 
@@ -80,7 +81,8 @@ const char* refusal_text(Refusal refusal) noexcept {
       return "a field the law needs is zero: no source gives it, so the caller must";
     case Refusal::not_brittle: return "the material bends and tears: it has no brittle law";
     case Refusal::centre_outside: return "the radial law's centre is not inside the solid";
-    case Refusal::too_many_chunks: return "the law asks for more chunks than max_chunks";
+    case Refusal::too_many_chunks:
+      return "the law asks for more chunks than max_chunks, or than the kernel's own ceiling";
     case Refusal::too_thin: return "no site can stand min_half_thickness_m inside the solid";
     case Refusal::chunk_too_detailed: return "a chunk has more corners than max_chunk_vertices";
     case Refusal::inconsistent: return "a check of the kernel's own failed";
