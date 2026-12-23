@@ -28,6 +28,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot '../lib/TestChild.psm1') -Force
 
 if (-not ($IsWindows -or ($env:OS -eq 'Windows_NT'))) {
   Write-Host 'check-no-listeners tests: Windows only; skipping.'
@@ -43,7 +44,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 $scratch = Join-Path ([IO.Path]::GetTempPath()) "engine-listen-tests-$([guid]::NewGuid().ToString('N'))"
@@ -185,12 +190,12 @@ try {
   # Not executables: a refusal is all that may come of them, so their bytes do not matter.
   Set-Content -LiteralPath (Join-Path $fixture 'build/msvc-release/_deps/slang-src/bin/slangd.exe') -Value 'not a program'
   Set-Content -LiteralPath (Join-Path $fixture 'build/msvc-release/CMakeFiles/4.0.0/CompilerIdCXX/CMakeCXXCompilerId.exe') -Value 'not a program'
-  $out = (& pwsh -NoProfile -File $script -Root $fixture -Preset msvc-release *>&1 | Out-String)
+  $out = (Invoke-TestScript $script -Root $fixture -Preset msvc-release).Out
   $code = $LASTEXITCODE
   Test-That "a build whose only executables are CMake's and _deps' has nothing to check, and says so" {
     $code -ne 0 -and $out.Contains('no executables under')
   }
-  $out = (& pwsh -NoProfile -File $script -Root $fixture -Preset msvc-nothing *>&1 | Out-String)
+  $out = (Invoke-TestScript $script -Root $fixture -Preset msvc-nothing).Out
   $code = $LASTEXITCODE
   Test-That 'a preset that was never built is refused' { $code -ne 0 -and $out.Contains('no build at') }
 } finally {
