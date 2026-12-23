@@ -40,6 +40,10 @@
 // `platform::k_exit_gpu_lock_gave_up`) before it has used the GPU; `platform::Process::wait()`
 // ends a parent that sees a child do that the same way, so the code reaches the test executable
 // at the root, and CTest reports that test as skipped (`SKIP_RETURN_CODE 75`), not failed.
+//
+// **Failed beats skipped** (roadmap T423). Both ends ask `platform::gave_up_exit_code()` for the
+// code, and the shared test main answers 1 once a case of its run has failed, so a skip says that
+// nothing had failed. Every other process ends with 75, as above.
 
 #include <core/base/types.h>
 #include <core/platform/process.h>
@@ -136,7 +140,7 @@ class DeviceHold {
   DeviceHold& operator=(const DeviceHold&) = delete;
 
   // Joins this process's hold, taking the lock first if this is the only device. May wait; may
-  // end the process with k_exit_gave_up (see above). Returns the process's mode afterwards.
+  // end the process ("Giving up", above). Returns the process's mode afterwards.
   HoldMode acquire();
   HoldMode acquire(const HoldConfig& config);
   // Leaves it; the last device out releases the lock. Idempotent.

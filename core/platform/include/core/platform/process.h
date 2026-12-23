@@ -24,6 +24,26 @@ inline constexpr i32 k_exit_gpu_lock_gave_up = 75;
 // failure (1). It is not a skip: CTest reports it as a failure.
 inline constexpr i32 k_exit_device_lost = 76;
 
+// **What a process that gives up waiting for the GPU lock ends with** (roadmap T423). 75 says "not
+// run, try again", which is false of a process that has already seen something fail: a test whose
+// first case failed and whose second gave up was reported as skipped. So whoever ends a process
+// for a wait that ran out — its own (foundation/gpu_lock/device_hold.h) or a child's
+// (`Process::wait` below, tests/support/test_desktop.h) — asks `gave_up_exit_code()` for the code,
+// as the last thing before the end. With no hook it is k_exit_gpu_lock_gave_up, which is every
+// app, tool and bench; the shared test main sets one that knows the run's failed cases.
+//
+// The hook is called on whatever thread learned of the give-up, possibly on two at once, may print
+// its account to stderr, and must not wait for anything. Returns the previous hook; null for none.
+using GaveUpExit = i32 (*)() noexcept;
+GaveUpExit set_gave_up_exit(GaveUpExit hook) noexcept;
+i32 gave_up_exit_code() noexcept;
+
+// Ends this process for a child that exited with k_exit_gpu_lock_gave_up, when this process takes
+// part in the lock (ENGINE_GPU_LOCK_ON_DEVICE=1): one line on stderr, then `gave_up_exit_code()`.
+// Returns when it does not take part, or `child_code` is another. For whoever starts a child
+// without `Process` (tests/support/test_desktop.h).
+void end_with_a_child_that_gave_up(i32 child_code) noexcept;
+
 class Process {
  public:
   Process() noexcept = default;
@@ -54,17 +74,25 @@ class Process {
   //
   // A child that exits with k_exit_gpu_lock_gave_up while this process takes part in the GPU
   // lock (ENGINE_GPU_LOCK_ON_DEVICE=1, which a test's processes inherit) ends this process
-  // with the same code, after one line on stderr, instead of returning: the child's wait for
-  // the GPU ran out before it did anything, so whatever this process asked of it did not
-  // happen, and the code has to reach the test at the root of the tree for CTest to report a
-  // skip rather than whatever failure the missing answer would otherwise turn into
-  // (docs/subsystems/gpu_lock.md, "A wait is bounded"). Everywhere else it is returned like any
-  // code.
+  // with `gave_up_exit_code()` (the same 75, or a test's failure if a case had failed before),
+  // after one line on stderr, instead of returning: the child's wait for the GPU ran out before
+  // it did anything, so whatever this process asked of it did not happen, and the code has to
+  // reach the test at the root of the tree for CTest to report a skip rather than whatever
+  // failure the missing answer would otherwise turn into (docs/subsystems/gpu_lock.md, "A wait is
+  // bounded"). Everywhere else it is returned like any code.
+  //
+  // **The end of the child's output, and a refused write, are asked the same question first**
+  // (roadmap T423): `read_line`, `read_all` and `write` look whether the child has given up before
+  // they return, because a caller that asserts on the answer would otherwise record a failure
+  // which is only the give-up's shadow, and then end as failed.
   i32 wait() noexcept;
   void kill() noexcept;
 
  private:
   bool fill_pending();
+  // At the end of the child's output or after a refused write: ends this process if the child gave
+  // up (see `wait`). Changes nothing of this object, so a reader on another thread may call it.
+  void end_if_the_child_gave_up() const noexcept;
   void close_handles() noexcept;
 
 #if ENGINE_PLATFORM_WINDOWS

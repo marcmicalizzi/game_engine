@@ -26,7 +26,8 @@
   minimal preset builds no module and exports no command) and off Windows (an exported SDK does
   not cover Linux yet). engine-view takes the machine-wide GPU lock itself (the switch is set
   below); when it gave up
-  waiting (exit 75) this script exits 75 too, which CTest reads as skipped, and when the machine
+  waiting (exit 75) this script exits 75 too, which CTest reads as skipped, unless a check had
+  failed before it, and when the machine
   has no usable device (exit 3) it says so and passes, as the C++ end-to-end cases do.
 
       pwsh tools/export-game-sdk.Tests.ps1 -BuildDir build/msvc-debug [-KeepTemp]
@@ -292,9 +293,10 @@ int sdk_common_names_check() {
     $run = Run (Join-Path $repo 'run.ps1') @('-Offscreen', '-Frames', '20', '-Report', $report, '-EngineArgs', '--width 160 --height 96')
     if ($run.Code -eq 75) {
       Write-Host 'tools.game_sdk: engine-view gave up waiting for the GPU lock; not run'
-      exit 75
+      # A skip says that nothing failed (T423): with a failed check above, the end below reports it.
+      if ($failures.Count -eq 0) { exit 75 }
     }
-    if ($run.Code -eq 3) {
+    elseif ($run.Code -eq 3) {
       Write-Host "tools.game_sdk: engine-view unavailable here (no device): $(($run.Output -split "`n" | Where-Object { $_ -match '^engine-view' }) -join ' | ')"
     }
     else {

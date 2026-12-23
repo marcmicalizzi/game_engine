@@ -697,7 +697,8 @@ the captures**, its own `engine-view` runs, just before the first and until the 
 it waits while somebody else holds the card, prints whom it is waiting for, refreshes its
 ten-minute lease while the captures run, and releases it however the run ends; `engine-view`
 inherits `ENGINE_GPU_LOCK_HOLDER`, so its machine-state readings count the lock as its own. A test
-that waited half an hour and gave up is skipped (exit 75), not failed. A dedicated runner has no
+that waited half an hour and gave up is skipped (exit 75), not failed, unless a case of it had
+failed before that. A dedicated runner has no
 lock directory (`<workspace>`, or wherever `ENGINE_GPU_LOCK` points), so nothing waits there and
 the capture step says it runs unlocked — create the directory on a runner that should take part.
 `tools/ci/gpu-smoke.sh`, the Linux runner's step, does not take it: the protocol has a PowerShell

@@ -9,15 +9,18 @@
 // engine-lint: allow-exceptions test harness
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <core/platform/cpu_baseline.h>
+#include <core/platform/process.h>
 
 #include <doctest/doctest.h>
 #include <test_environment.h>
 #include <test_temp_dir.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -66,9 +69,10 @@ void set_environment(const char* name, const std::string& value) {
 //
 // And the deadline of every wait for it in this test's tree: now plus the queue budget, which
 // CMake also adds to the TIMEOUT of every test that can wait (cmake/EngineModule.cmake), so a
-// test that runs out of queue ends with its own message and exit code 75, reported as skipped,
-// before CTest's timeout could make it look like a hang. Always this test's own: a deadline
-// inherited from whatever started the test would be somebody else's budget.
+// test that runs out of queue ends with its own message and exit code 75, reported as skipped (1
+// and failed when a case had failed: `end_of_a_run_that_gave_up`), before CTest's timeout could
+// make it look like a hang. Always this test's own: a deadline inherited from whatever started the
+// test would be somebody else's budget.
 void take_part_in_the_gpu_lock() {
   if (environment("ENGINE_GPU_LOCK_ON_DEVICE").empty()) {
     set_environment("ENGINE_GPU_LOCK_ON_DEVICE", "1");
@@ -148,10 +152,127 @@ struct TestRun {
   }
 };
 
+// **A run that has seen a failure never ends as a skip** (roadmap T423; docs/subsystems/gpu_lock.md,
+// "Failed beats skipped"). A wait for the GPU lock that runs out ends this process from inside
+// whatever case was asking, on whatever thread, with `_Exit`: doctest never returns, so its count
+// of failures never became an exit code and its summary was never printed, and 75 said "skipped"
+// over a case that had failed. This is the run's account as far as it had got: a listener writes
+// it, and `end_of_a_run_that_gave_up`, which the lock's code asks for the exit code, reads it.
+//
+// Atomics of our own rather than doctest's counters, which are private to its implementation, are
+// partly plain integers, and count a case only once it has ended. At namespace scope because
+// doctest deletes its listeners before `run()` returns.
+struct RunAccount {
+  std::atomic<int> cases_ended{0};
+  std::atomic<int> cases_failed{0};           // of those
+  std::atomic<const char*> current{nullptr};  // the case in progress; doctest owns the name
+  std::atomic<bool> current_failed{false};    // something that counts has failed in it
+  std::atomic<int> failures_left{0};          // failed asserts it may have before one counts
+  std::atomic<const char*> first_failed{nullptr};
+  std::atomic<bool> ended{false};  // doctest has printed its summary
+};
+RunAccount g_run;
+
+// `failures_left` for a case decorated may_fail or should_fail: whether what fails in it is a
+// failure is known only at its end.
+constexpr int k_decided_at_its_end = std::numeric_limits<int>::max();
+
+void note_failure() noexcept {
+  const char* none = nullptr;
+  (void)g_run.first_failed.compare_exchange_strong(none, g_run.current.load());
+  g_run.current_failed.store(true);
+}
+
+// Called for every assert, passed or failed, from the thread that made it, before doctest throws
+// for a REQUIRE. A WARN never counts, and neither does what a decorator allows.
+void note_assert(bool failed, doctest::assertType::Enum at) noexcept {
+  if (!failed || (at & doctest::assertType::is_warn) != 0) return;
+  if (g_run.failures_left.load() > 0 && g_run.failures_left.fetch_sub(1) > 0) return;
+  note_failure();
+}
+
+class RunListener : public doctest::IReporter {
+ public:
+  explicit RunListener(const doctest::ContextOptions&) {}
+  void report_query(const doctest::QueryData&) override {}
+  void test_run_start() override {}
+  void test_run_end(const doctest::TestRunStats&) override {
+    g_run.ended.store(true);
+    g_run.first_failed.store(nullptr);  // doctest's to free from here on; its summary has it
+  }
+  void test_case_start(const doctest::TestCaseData& data) override {
+    const bool either = data.m_may_fail || data.m_should_fail;
+    allows_failures_ = either || data.m_expected_failures > 0;
+    g_run.failures_left.store(either ? k_decided_at_its_end : data.m_expected_failures);
+    g_run.current_failed.store(false);
+    g_run.current.store(data.m_name);
+  }
+  void test_case_reenter(const doctest::TestCaseData&) override {}
+  void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+    if (!stats.testCaseSuccess) {
+      note_failure();
+      g_run.cases_failed.fetch_add(1);
+    }
+    g_run.cases_ended.fetch_add(1);
+    // After the counts, so a give-up on another thread finds the failure in one place or the other.
+    g_run.current.store(nullptr);
+    g_run.current_failed.store(false);
+  }
+  void test_case_exception(const doctest::TestCaseException&) override {
+    // doctest weighs an exception against all three decorators at the case's end.
+    if (!allows_failures_) note_failure();
+  }
+  void subcase_start(const doctest::SubcaseSignature&) override {}
+  void subcase_end() override {}
+  void log_assert(const doctest::AssertData& data) override {
+    note_assert(data.m_failed, data.m_at);
+  }
+  // FAIL and FAIL_CHECK are messages to doctest, not asserts; MESSAGE is one of a WARN's severity.
+  void log_message(const doctest::MessageData& data) override {
+    note_assert(true, data.m_severity);
+  }
+  void test_case_skipped(const doctest::TestCaseData&) override {}
+
+ private:
+  bool allows_failures_ = false;  // the case in progress is may_fail, should_fail or expected(n)
+};
+
+// The exit code of a run that ends here because a wait for the GPU lock ran out, and one line that
+// stands where doctest's summary would have been. **The line must not hold doctest's own
+// "[doctest] test cases:"**: tools/lib/Gate.psm1 reads a record with that string as a run that
+// finished.
+engine::i32 end_of_a_run_that_gave_up() noexcept {
+  const bool in_case_failed = g_run.current_failed.load();
+  const int failed = g_run.cases_failed.load();
+  const engine::i32 code =
+      in_case_failed || failed > 0 ? EXIT_FAILURE : engine::platform::k_exit_gpu_lock_gave_up;
+  const char* current = g_run.current.load();
+  const char* first = g_run.first_failed.load();
+  const bool ended = g_run.ended.load();
+  std::fprintf(
+      stderr,
+      "engine-test: a wait for the GPU lock ran out %s%s%s, and this test ends here with exit %d "
+      "(%s). Cases ended: %d, of them failed: %d%s%s%s. %s\n",
+      current != nullptr ? "in the middle of the case \"" : "", current != nullptr ? current : "",
+      current == nullptr ? "outside any case"
+      : in_case_failed   ? "\", which had failed already"
+                         : "\", which neither passed nor failed",
+      static_cast<int>(code), code == EXIT_FAILURE ? "failed" : "not run to its end: a skip",
+      g_run.cases_ended.load(), failed, first != nullptr ? "; the first failure was in \"" : "",
+      first != nullptr ? first : "", first != nullptr ? "\"" : "",
+      ended ? "doctest's summary is above."
+            : "No doctest summary follows: it is printed at the end of a run, and this one has "
+              "none.");
+  return code;
+}
+
 }  // namespace
+
+REGISTER_LISTENER("engine_run_account", 0, RunListener);
 
 int main(int argc, char** argv) {
   engine::platform::require_cpu_baseline();
+  (void)engine::platform::set_gave_up_exit(&end_of_a_run_that_gave_up);
   take_part_in_the_gpu_lock();
   read_no_default_materials();
   open_no_audio_device();

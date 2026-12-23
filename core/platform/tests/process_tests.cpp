@@ -73,6 +73,24 @@ TEST_CASE("process: spawn failure is reported, not fatal") {
   CHECK_FALSE(q.spawn({}, &error));
 }
 
+// Roadmap T423. What asks for this code ends the process with it, so those cases start a test
+// executable: foundation/gpu_lock/tests/give_up_tests.cpp.
+TEST_CASE("process: a give-up's exit code is 75 unless a hook says otherwise") {
+  const GaveUpExit before = set_gave_up_exit(nullptr);
+  const i32 with_none = gave_up_exit_code();
+  const GaveUpExit answers_41 = []() noexcept -> i32 { return 41; };
+  const bool none_was_set = set_gave_up_exit(answers_41) == nullptr;
+  const i32 with_one = gave_up_exit_code();
+  const bool one_was_set = set_gave_up_exit(before) == answers_41;
+  CHECK(with_none == k_exit_gpu_lock_gave_up);
+  CHECK(none_was_set);
+  CHECK(with_one == 41);
+  CHECK(one_was_set);
+  // The shared test main's own: every test executable carries it.
+  const bool the_test_main_has_one = before != nullptr;
+  CHECK(the_test_main_has_one);
+}
+
 TEST_CASE("process: executable_directory") {
   const std::string dir = executable_directory();
   CHECK_FALSE(dir.empty());

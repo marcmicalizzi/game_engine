@@ -112,7 +112,11 @@ if (Test-Path -LiteralPath $Mcp) {
   Write-Host $r.Out
   if ($r.Code -eq 75) {
     # Its engine-host gave up waiting for the GPU lock (mcp-check.ps1 takes it per device): the
-    # loop did not run, which CTest reads as skipped.
+    # loop did not run, which CTest reads as skipped, unless a check above had failed (T423).
+    if ($failures.Count -gt 0) {
+      Write-Host "mcp-check.Tests: the real bridge gave up waiting for the GPU lock, and $($failures.Count) check(s) had failed before it: failed, not skipped"
+      exit 1
+    }
     if (-not $KeepTemp) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     Write-Host 'mcp-check.Tests: the real bridge gave up waiting for the GPU lock (exit 75)'
     exit 75

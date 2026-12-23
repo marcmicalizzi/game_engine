@@ -1,6 +1,7 @@
 #include <core/containers/vector.h>
 #include <core/platform/process.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -105,11 +106,10 @@ std::string last_error_text() {
 
 #endif
 
-// Process::wait()'s rule for a child that gave up waiting for the GPU lock (process.h). The
-// switch is the GPU lock's own (foundation/gpu_lock/device_hold.h, k_env_on_device); this module
-// sits below that one and so spells the name out.
-void end_with_a_child_that_gave_up(i32 code) noexcept {
-  if (code != k_exit_gpu_lock_gave_up) return;
+// Whether this process takes part in the GPU lock. The switch is the lock's own
+// (foundation/gpu_lock/device_hold.h, k_env_on_device); this module sits below that one and so
+// spells the name out.
+bool takes_part_in_the_gpu_lock() noexcept {
   bool on = false;
 #if ENGINE_COMPILER_MSVC
   char* value = nullptr;
@@ -122,16 +122,42 @@ void end_with_a_child_that_gave_up(i32 code) noexcept {
   const char* value = std::getenv("ENGINE_GPU_LOCK_ON_DEVICE");
   on = value != nullptr && std::strcmp(value, "1") == 0;
 #endif
-  if (!on) return;
-  std::fputs(
-      "gpu-lock: a process this one started gave up waiting for the GPU lock (exit 75); this "
-      "one ends the same way\n",
-      stderr);
-  std::fflush(nullptr);
-  std::_Exit(k_exit_gpu_lock_gave_up);
+  return on;
 }
 
+// How long `end_if_the_child_gave_up` waits for a child whose output has ended to have exited: the
+// system closes a dying process's handles a moment before it reports the exit. Only in a tree that
+// takes part in the lock, and only a child that closes its output and lives on uses all of it.
+constexpr i32 k_exit_after_output_ms = 5000;
+
+std::atomic<GaveUpExit> g_gave_up_exit{nullptr};
+
 }  // namespace
+
+GaveUpExit set_gave_up_exit(GaveUpExit hook) noexcept { return g_gave_up_exit.exchange(hook); }
+
+i32 gave_up_exit_code() noexcept {
+  const GaveUpExit hook = g_gave_up_exit.load();
+  return hook != nullptr ? hook() : k_exit_gpu_lock_gave_up;
+}
+
+void end_with_a_child_that_gave_up(i32 child_code) noexcept {
+  if (child_code != k_exit_gpu_lock_gave_up || !takes_part_in_the_gpu_lock()) return;
+  const i32 code = gave_up_exit_code();
+  if (code == k_exit_gpu_lock_gave_up) {
+    std::fputs(
+        "gpu-lock: a process this one started gave up waiting for the GPU lock (exit 75); this "
+        "one ends the same way\n",
+        stderr);
+  } else {
+    std::fprintf(stderr,
+                 "gpu-lock: a process this one started gave up waiting for the GPU lock (exit 75); "
+                 "something had failed in this one before that, so it ends with exit %d\n",
+                 code);
+  }
+  std::fflush(nullptr);
+  std::_Exit(code);
+}
 
 Process::~Process() {
   if (spawned_ && !exited_) {
@@ -208,6 +234,7 @@ bool Process::write(std::string_view data) noexcept {
     DWORD written = 0;
     const DWORD chunk = static_cast<DWORD>(data.size() > 0x7fffffff ? 0x7fffffff : data.size());
     if (!::WriteFile(static_cast<HANDLE>(stdin_write_), data.data(), chunk, &written, nullptr)) {
+      end_if_the_child_gave_up();
       return false;
     }
     data.remove_prefix(written);
@@ -228,10 +255,21 @@ bool Process::fill_pending() {
   DWORD n = 0;
   if (!::ReadFile(static_cast<HANDLE>(stdout_read_), buf, sizeof(buf), &n, nullptr) || n == 0) {
     eof_ = true;
+    end_if_the_child_gave_up();
     return false;
   }
   pending_.append(buf, n);
   return true;
+}
+
+void Process::end_if_the_child_gave_up() const noexcept {
+  if (process_ == nullptr || !takes_part_in_the_gpu_lock()) return;
+  const HANDLE child = static_cast<HANDLE>(process_);
+  if (::WaitForSingleObject(child, static_cast<DWORD>(k_exit_after_output_ms)) != WAIT_OBJECT_0) {
+    return;
+  }
+  DWORD code = 0;
+  if (::GetExitCodeProcess(child, &code)) end_with_a_child_that_gave_up(static_cast<i32>(code));
 }
 
 i32 Process::wait() noexcept {
@@ -342,6 +380,7 @@ bool Process::write(std::string_view data) noexcept {
     const ssize_t n = ::write(stdin_write_, data.data(), data.size());
     if (n < 0) {
       if (errno == EINTR) continue;
+      end_if_the_child_gave_up();
       return false;
     }
     data.remove_prefix(static_cast<usize>(n));
@@ -364,10 +403,29 @@ bool Process::fill_pending() {
     if (n < 0 && errno == EINTR) continue;
     if (n <= 0) {
       eof_ = true;
+      end_if_the_child_gave_up();
       return false;
     }
     pending_.append(buf, static_cast<usize>(n));
     return true;
+  }
+}
+
+// WNOWAIT leaves the child to be reaped by `wait()`: this only looks.
+void Process::end_if_the_child_gave_up() const noexcept {
+  if (pid_ < 0 || !takes_part_in_the_gpu_lock()) return;
+  constexpr i32 k_look_ms = 10;
+  for (i32 waited_ms = 0; waited_ms <= k_exit_after_output_ms; waited_ms += k_look_ms) {
+    siginfo_t child{};
+    if (::waitid(P_PID, static_cast<id_t>(pid_), &child, WEXITED | WNOHANG | WNOWAIT) != 0) {
+      if (errno == EINTR) continue;
+      return;  // reaped already
+    }
+    if (child.si_pid != 0) {
+      if (child.si_code == CLD_EXITED) end_with_a_child_that_gave_up(child.si_status);
+      return;
+    }
+    (void)::usleep(k_look_ms * 1000);
   }
 }
 

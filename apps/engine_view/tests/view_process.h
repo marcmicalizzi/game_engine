@@ -30,7 +30,8 @@ namespace engine::view_test {
 
 // Runs `argv` with stdin at its end and stdout and stderr merged into `output`, and returns its
 // exit code; fails the test (and returns -1) when it cannot be started. A child that gave up
-// waiting for the GPU lock ends this process with 75 either way, so CTest reports a skip.
+// waiting for the GPU lock ends this process either way, with 75 (CTest's skip) or, when a case
+// had failed before it, as failed (docs/subsystems/gpu_lock.md, "Failed beats skipped").
 inline i32 run_program(std::span<const std::string_view> argv, std::string& output) {
   std::string error;
 #if defined(_WIN32)
