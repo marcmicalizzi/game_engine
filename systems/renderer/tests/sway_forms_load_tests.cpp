@@ -102,6 +102,16 @@ std::string json_path(std::string path) {
   return path;
 }
 
+// The plant's vertices' shade (section 41, G245), a function of where each stands, so that a
+// form's records can be checked with no map from the form to its source.
+geometry::ClusterFileSwardVertex shade_at(Vec3 v) {
+  geometry::ClusterFileSwardVertex record;
+  record.ao = static_cast<u8>(static_cast<i32>((v.x + 40.0f) * 8.0f) & 255);
+  record.hue = static_cast<u8>(static_cast<i32>((v.z + 40.0f) * 8.0f) & 255);
+  record.age = 7;
+  return record;
+}
+
 // The procedural grid's DAG (20 m across) as a container with a motion contract of the kind
 // `kind` names: a root at the grid's middle and one part from it that every vertex rides at a
 // twentieth of its bend, so the mesh's reach is about half a metre in a mean wind.
@@ -133,6 +143,8 @@ void write_plant(const test::TempDir& tmp, const char* file_name, const char* ki
   file.motion_parts.push_back(frond);
   file.motion_vertices.resize(file.mesh.mesh.vertices.size(),
                               geometry::ClusterFileMotionVertex{1, 3277});
+  for (const Vec3& v : file.mesh.mesh.vertices)
+    file.sward_vertices.push_back(shade_at(v));
   file.generator = "sway-forms-test";
   file.generator_kind = kind;
   REQUIRE_MESSAGE(geometry::write_cluster_file(tmp.file(file_name), file, &error), error);
@@ -281,6 +293,50 @@ TEST_CASE(
     const u32 m = whole.streamed[0].meshes[0];
     CHECK(pick_ring_form(whole.ring_forms, m, 3, one) == m);
     CHECK(whole.ring_forms.swaying == 0u);
+  }
+}
+
+// G245 (docs/experiments/grass-kinds.md, "The vertex's own shade"): the load keeps a container's
+// section 41 only for a session that draws it, in the merged vertices' order, and a form by ring,
+// swaying or still, keeps its own vertices' records.
+TEST_CASE("sway forms: a mesh's vertex shade travels through the load and into its forms") {
+  const test::TempDir tmp("renderer_sward_shade_load");
+  REQUIRE(tmp.ok());
+  write_plant(tmp, "fern.clusters", "fern");
+  const ScopedTunable motion("renderer.flora.motion", "true");
+  const ScopedTunable wind("renderer.forms.still_wind", "1");
+  const ScopedTunable px("renderer.forms.still_px", "0.225");  // the first case's: ring 3 still
+  std::string error;
+  {
+    SceneData off;
+    REQUIRE_MESSAGE(load_plants(tmp, "fern.clusters", off, error), error);
+    for (const SourceMesh& s : off.sources)
+      CHECK(s.sward_vertices.empty());
+  }
+  const ScopedTunable on("renderer.sward.vertex_shade", "true");
+  SceneData scene;
+  REQUIRE_MESSAGE(load_plants(tmp, "fern.clusters", scene, error), error);
+  const u32 source = scene.streamed[0].meshes[0];
+  const MeshRingForms& forms = scene.ring_forms.meshes[source];
+  REQUIRE(forms.active);
+  const u32 meshes[3] = {source, forms.ring[2].mesh, forms.ring[3].mesh};
+  REQUIRE(meshes[1] != source);
+  REQUIRE(meshes[2] != meshes[1]);
+  for (const u32 m : meshes) {
+    CAPTURE(m);
+    const u32 first = scene.parts[m].first_vertex;
+    const u32 end = m + 1 < scene.parts.size() ? scene.parts[m + 1].first_vertex
+                                               : static_cast<u32>(scene.lod.mesh.vertices.size());
+    const Vector<geometry::ClusterFileSwardVertex>& records = scene.sources[m].sward_vertices;
+    REQUIRE(records.size() == end - first);
+    u32 wrong = 0;
+    for (u32 v = 0; v < records.size(); ++v) {
+      const geometry::ClusterFileSwardVertex want = shade_at(scene.lod.mesh.vertices[first + v]);
+      wrong += records[v].ao != want.ao || records[v].hue != want.hue || records[v].age != want.age
+                   ? 1u
+                   : 0u;
+    }
+    CHECK(wrong == 0u);
   }
 }
 

@@ -261,8 +261,9 @@ Every blade has a parentless motion part; coarse blades reuse it and clumps add 
 parts. Section 36 is linear arc fraction, not squared flex; the posing formula applies the bend.
 Section 37 has no load-bearing or collider flags. Section 41 is ao/thickness/hue/age, four
 unorm8 bytes per **cluster** vertex after page reordering. Phase needs no stored attribute.
-Current main ignores section 41 in shading; its gradient AO and colour controls are not yet
-visually effective. UVs cover each blade, and cards address their own atlas rectangle.
+The resolve reads its ao, hue and age behind `renderer.sward.vertex_shade`, off by default (G245,
+[grass kinds](../experiments/grass-kinds.md), section 10), but for a scene streamed in pages;
+thickness is read by nothing. UVs cover each blade, and cards address their own atlas rectangle.
 
 **A seed mix (G238)**: `mix` names up to three kinds beside `species` (`k_sward_mix_most`), each
 with its share of the patch's crowns, the lead taking what they leave; five lawn profiles join the
@@ -275,8 +276,8 @@ mix), the far forms' size the longest kind's, and the ground's undrawn leaves an
 (`sward_height_scale_m`) the kinds'; a cook's provenance adds each kind's `drawn_width_scales`
 (`sward_kind_drawn_width_scale`). Shares beside the lead sum to at most 0.99, with a millionth of
 slack for their f32s. A sod's only; empty is every recipe before it, its bytes
-and its key unchanged, so `k_sward_version` does not move. The kinds' colour waits on section 41's
-reader (G245) ([a lawn of several kinds](../experiments/grass-kinds.md#9-a-lawn-of-several-kinds-g238);
+and its key unchanged, so `k_sward_version` does not move. Every kind's section 41 has the same
+range, so the kinds' colour is still a cook's to give ([a lawn of several kinds](../experiments/grass-kinds.md#9-a-lawn-of-several-kinds-g238);
 recipes in [`content/test-scenes/lawn/`](../../content/test-scenes/lawn/README.md)).
 `engine-content flora patch.flora.json patch.clusters --no-materials --sward-assets <outside-dir>`
 also writes a 256² top-view colour/normal/height/roughness set, a `distance.clusters` cut at

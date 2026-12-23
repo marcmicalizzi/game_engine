@@ -7,6 +7,7 @@
 
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_reach.h>
@@ -49,6 +50,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   water_wet_reach_specialize(out.specialization, facts.water && facts.wet_reach);
   // W370 (`renderer.water.underwater`, off): every water module declares it; off, no word moves.
   water_underwater_specialize(out.specialization, facts.water);
+  // G245 (`renderer.sward.vertex_shade`, off): every module declares it; off, nothing is set.
+  sward_shade_specialize(out.specialization);
   return out;
 }
 
