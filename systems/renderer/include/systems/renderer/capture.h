@@ -15,9 +15,11 @@
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
+#include <core/math/world.h>
 #include <domain/gfx/capture.h>
 #include <domain/gfx/display.h>
 
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -39,9 +41,21 @@ struct CaptureChannels {
   // The motion pass's vectors (renderer.md, "Sampling over time: the inputs"; gfx/motion.h):
   // refused by a renderer without `renderer.reconstruction.inputs`, which writes none.
   bool motion = false;
+  // The two a tool measures with (T242; renderer.md, "The channels a tool measures with"), out of
+  // the same visibility word as `ids` and `depth`: the distance along the view's axis in metres,
+  // and the point under the pixel from the frame's eye. Each is asked for by its own name; `depth`
+  // stays the picture it is.
+  bool depth_m = false;
+  bool position_from_eye = false;
 
-  bool any_visibility() const noexcept { return ids || depth; }
+  bool measured() const noexcept { return depth_m || position_from_eye; }
+  bool any_visibility() const noexcept { return ids || depth || measured(); }
 };
+
+// What `depth_m` and each word of `position_from_eye` hold where the scene did not cover the
+// pixel: +infinity, which no covered pixel can hold, and which a comparison with a distance
+// answers rightly (nothing is there, at any distance). Zero would be the eye itself.
+inline constexpr f32 k_no_surface_m = std::numeric_limits<f32>::infinity();
 
 // **The codes a picture was stored in, counted** (E39's histogram): per colour channel, how many
 // pixels hold each code. `pq` is 10-bit PQ codes over BT.2020 — an HDR10 picture's own, and for a
@@ -78,6 +92,13 @@ struct CapturedFrame {
   gfx::DisplayEncoding encoding = gfx::DisplayEncoding::Sdr;
   f32 white_nits =
       0.0f;  // the nits of `light`'s 1.0 for an HDR picture (paper white); 0 if unknown
+  // T242: metres along the axis of the view the pixel is in, one per pixel, and the point under
+  // the pixel from `eye` along the world's axes, three per pixel; `k_no_surface_m` where nothing
+  // covered it. A point's world position is `eye + position`, added in f64.
+  Vector<f32> depth_m;
+  Vector<f32> position_from_eye;
+  // The world position the frame was drawn from, its camera's. Every capture carries it.
+  WorldPos eye{};
 };
 
 // Where `write_capture` put each channel. Paths are native; `uri` forms are the caller's job
@@ -92,6 +113,12 @@ struct CaptureFiles {
   std::string normals;
   std::string motion;          // the vectors: two little-endian f32 a pixel, `<base>.motion.bin`
   std::string motion_picture;  // the same to look at, `<base>.motion.png` (+ `<base>.motion.json`)
+
+  // Little-endian f32, one and three a pixel, `<base>.<channel>.bin`, and `<base>.<channel>.json`.
+  std::string depth_m;
+  std::string depth_m_header;
+  std::string position_from_eye;
+  std::string position_from_eye_header;
 };
 
 // Decodes a capture of the picture into `frame.light` and `frame.codes` (and sets `encoding`,
@@ -108,7 +135,10 @@ bool capture_light(const gfx::Capture& picture, gfx::DisplayEncoding encoding, f
 // than a picture to be looked at, and any lossy or reordered image form would make a pixel's
 // instance number unreadable. Depth is an 8-bit gray PNG normalized over the frame's own depth
 // range, which is in the header and in the result, so it can be looked at; the exact values are
-// in the stats, not in the pixels. **Every file is written by rename** (`io::write_file_atomic`),
+// in the stats, not in the pixels. The measured channels are raw f32 with a JSON header each that
+// holds the frame's eye in f64, so a file and its header are enough to place a pixel in the world;
+// raw and not an EXR, because the engine's EXR is half floats (image/exr.h) and a half steps by a
+// quarter of a metre at 300. **Every file is written by rename** (`io::write_file_atomic`),
 // so a hard link or a symbolic link already at a name is replaced, never written through, and a
 // reader sees the old file or the new one. A failure's `error` names the file, never `dir`.
 bool write_capture(std::string_view dir, std::string_view base, const CapturedFrame& frame,
@@ -122,5 +152,10 @@ Vector<std::string> capture_file_names(const CapturedFrame& frame, std::string_v
 // The JSON header the id buffer is written with, also returned by engine-host so a client that
 // reads the bytes over a protocol rather than off disk needs no second file.
 std::string id_buffer_header(const CapturedFrame& frame, std::string_view ids_file);
+
+// The JSON headers of the two measured channels (T242): the layout, the unit, what the number is
+// measured along or from, the word an uncovered pixel holds, and the eye.
+std::string depth_m_header(const CapturedFrame& frame, std::string_view file);
+std::string position_from_eye_header(const CapturedFrame& frame, std::string_view file);
 
 }  // namespace engine::renderer

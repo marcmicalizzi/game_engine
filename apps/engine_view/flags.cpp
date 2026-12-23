@@ -101,6 +101,10 @@ bool parse_capture_channels(std::string_view text, renderer::CaptureChannels& ou
       out.motion = true;
     } else if (name == "color") {
       out.color = true;
+    } else if (name == "depth_m") {
+      out.depth_m = true;
+    } else if (name == "position_from_eye") {
+      out.position_from_eye = true;
     } else {
       return false;
     }
@@ -654,7 +658,7 @@ FlagResult land_capture_channels(Options& o, const FlagArgs& in) {
   if (!parse_capture_channels(in.values[0], o.capture_channels)) {
     return refuse(in,
                   "engine-view: --capture-channels expects a list of color, light, ids, depth, "
-                  "normals and motion, e.g. ids,normals\n");
+                  "normals, motion, depth_m and position_from_eye, e.g. ids,normals\n");
   }
   o.capture_channels_set = true;
   return FlagResult::run;
@@ -1347,6 +1351,8 @@ constexpr Flag k_flags[] = {
      "                   depth and/or normals (e.g. ids,normals), written beside each PNG as\n"
      "                   <stem>.ids.bin + .ids.json, <stem>.depth.png and <stem>.normals.png;\n"
      "                   motion (with renderer.reconstruction.inputs) as <stem>.motion.bin + .png;\n"
+     "                   depth_m (metres along the view's axis) and position_from_eye (the point\n"
+     "                   less the eye) as raw f32, <stem>.<channel>.bin + .json;\n"
      "                   color and light (also in a window) are the picture as <stem>.png and as\n"
      "                   <stem>.exr + <stem>.codes.json, so --capture x.png --capture-channels light\n"
      "                   writes both of one frame\n"},

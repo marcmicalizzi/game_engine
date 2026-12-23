@@ -2314,7 +2314,7 @@ bool write_shot(const std::string& path, renderer::CapturedFrame& shot, std::str
     return false;
   }
   if (shot.light.empty() && shot.ids.empty() && shot.depth.empty() && shot.normals.empty() &&
-      shot.motion.empty()) {
+      shot.motion.empty() && shot.depth_m.empty() && shot.position_from_eye.empty()) {
     return true;
   }
   // The picture is written; the rest go through the renderer's writer without it.
@@ -4296,7 +4296,7 @@ int run_view(int argc, char** argv) {
       return k_exit_usage;
     }
   }
-  if (channels.ids || channels.depth || channels.normals) {
+  if (channels.any_visibility() || channels.normals) {
     // The id buffer, depth and normals come out of the renderer's own target; a window's capture
     // is a read of the presented swapchain image, which is the picture and nothing else.
     if (!options.offscreen || options.reference != 0) {

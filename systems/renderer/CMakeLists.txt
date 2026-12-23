@@ -152,6 +152,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/vertex_color_tests.cpp
                     # R417: what the chain builds for what owns no pixel, counted with no device.
                     tests/coverage_census_tests.cpp
+                    # T242: a capture's metres and eye-relative points against a wall that is known.
+                    tests/measured_capture_tests.cpp
                     # R236: a material mapped by its surface's own facing.
                     tests/projected_material_tests.cpp
                     # R261: an instance's tint, in every reader of a surface's colour.

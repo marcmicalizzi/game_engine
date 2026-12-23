@@ -6400,7 +6400,7 @@ The `sky_is_clear` path is also why the reference's background is now written fr
 
 ## Capture channels, and the id encoding
 
-`CaptureChannels` asks for any of four, and `CapturedFrame` carries what came back.
+`CaptureChannels` asks for any of these, and `CapturedFrame` carries what came back.
 
 | Channel | Form | Notes |
 |---|---|---|
@@ -6408,16 +6408,22 @@ The `sky_is_clear` path is also why the reference's background is now written fr
 | `ids` | three `u32` per pixel | instance, cluster, triangle; `0xFFFFFFFF` in all three where the scene did not cover the pixel |
 | `depth` | `f32` per pixel | reversed-Z clip depth, 0 where nothing covered it, plus the covered range as `depth_min`/`depth_max` |
 | `normals` | RGB8 | the world normal encoded `n * 0.5 + 0.5` |
+| `depth_m` | `f32` per pixel | metres along the view's axis; +infinity where nothing covered it (T242) |
+| `position_from_eye` | three `f32` per pixel | the point under the pixel from the frame's eye, along the world's axes, in metres; +infinity in all three where nothing covered it (T242) |
 
 A capture is always in the **target's** pixels, whatever the layout: the walk is per view, a pixel inside a view's rectangle reads that view's region of the visibility buffer, a pixel no view covers is empty, and a Panini view's pixels go through the same map the resolve used (`panini_source_pixel`, the CPU mirror of the shader's), so an id names what is under that pixel of the picture rather than of the source.
 
 **The id channel is the plan's entity-ID buffer** ([04 §4.2](../plan/04-renderer.md#42-frame-architecture), [10 §10.2](../plan/10-roadmap-risks.md#102-phases) Phase 1), and it is resolved rather than raw on purpose. The visibility buffer holds `depth << 32 | (pair << 8 | triangle)`, where `pair` is the scene's (instance, cluster) pair index ([gfx](gfx.md), "The tie rule"; it was the frame's visible-list entry until 2026-09-24, which a capture had to read the list back to decode). A capture decodes it with the scene alone — `GpuScene::pair_cluster`, a binary search over the instances' `first_pair` and the mesh's `first_cluster`, the inverse of the cull pass's arithmetic — and writes the (instance, cluster, triangle). That is the number an agent can act on ("which instance is under this pixel"), and it is stable across rasterizers, runs, frames and LOD cuts. The no-cull case, where the list is null and the rasterizers draw instance 0's clusters in index order, names cluster *i* as pair *i* and decodes it that way.
 
-`--raster direct` writes no visibility buffer — it draws mesh shaders straight to color with a depth buffer — so asking it for `ids` or `depth` is an **error with a message**, not a buffer of nothing.
+`--raster direct` writes no visibility buffer — it draws mesh shaders straight to color with a depth buffer — so asking it for `ids`, `depth` or either measured channel is an **error with a message**, not a buffer of nothing.
 
-`normals` costs a second frame: the normal is what the resolve reconstructs, and only the resolve knows it, so the renderer renders again in the normals view mode and reads the color back. `ids` and `depth` come out of the visibility buffer of the first frame and cost one blocking readback each.
+`normals` costs a second frame: the normal is what the resolve reconstructs, and only the resolve knows it, so the renderer renders again in the normals view mode and reads the color back. The channels of the visibility buffer come out of the first frame's, in one blocking readback between them.
 
-**On disk** (`write_capture`, which engine-host calls and the module's tests check) the channels are `<base>.png`, `<base>.ids.bin` + `<base>.ids.json`, `<base>.depth.png`, and `<base>.normals.png`. The id buffer is a raw little-endian `u32` array with a JSON header beside it rather than an image, because it is data to be indexed (`(y * width + x) * 3`) and any lossy or reordered image form would make a pixel's instance number unreadable:
+**The channels a tool measures with** (T242). `depth_m` and `position_from_eye` are worked out on the CPU, at the readback, from the depth the visibility word holds and the view it was drawn through (`seen_point`, `view_set.h`): no pass, no shader and no buffer is added, and a capture that asks for neither does nothing new. The projection has no far plane, so depth is `znear / w` and `w` is the distance **along the view's axis**, not along the pixel's ray; for the length of the ray take the length of `position_from_eye`. In a surround each pixel's `depth_m` is along its own monitor's axis, while the points are in one frame whichever monitor they are seen in. The point is where the pixel's own ray, the sub-pixel offset in it, reaches that distance.
+
+*The position is relative and the eye is beside it.* The card holds no absolute position ([ADR-0053](../adr/0053-world-positions-are-f64-and-the-gpu-sees-none.md)) and a float 400 km out steps by 3 cm, so the point stays an `f32` offset from the eye and `CapturedFrame::eye` is the camera's position in `f64`, which every capture carries: a world position is their sum, taken in `f64`. *Nothing is infinity*, because zero would be the eye and any other number a wall. *How good it is* is the rasterizers' own: they snap a triangle's corners to a part of a pixel, so on a surface seen edge-on a millimetre is not to be had, and `measured_capture_tests.cpp` holds every rasterizer and the ray path to 2 mm of a wall whose faces are known, 419 km from the origin and up to 13 m from the eye. `read_last_frame` reads both as it reads the ids, but refuses them once `update_views` or a resize has moved the views past the frame, since a depth is metres only through its own projection.
+
+**On disk** (`write_capture`, which engine-host calls and the module's tests check) the channels are `<base>.png`, `<base>.ids.bin` + `<base>.ids.json`, `<base>.depth.png`, `<base>.normals.png`, and `<base>.depth_m.bin` and `<base>.position_from_eye.bin` with a `.json` each. The id buffer is a raw little-endian `u32` array with a JSON header beside it rather than an image, because it is data to be indexed (`(y * width + x) * 3`) and any lossy or reordered image form would make a pixel's instance number unreadable:
 
 ```json
 {"format":"engine.renderer.ids.v1","file":"shot.ids.bin","width":400,"height":300,
@@ -6426,7 +6432,7 @@ A capture is always in the **target's** pixels, whatever the layout: the walk is
  "empty":4294967295,"covered":47213}
 ```
 
-Depth is an 8-bit gray PNG normalized over the frame's own covered range (black is both "not covered" and the far end), because the engine's own encoder writes 8 bits per channel and a depth channel is looked at far more often than it is measured — a measurement takes the ids beside it or the `f32` array in `CapturedFrame`. Adding a 16-bit path to `foundation/image` is the obvious next step if that stops being true.
+Depth is an 8-bit gray PNG normalized over the frame's own covered range (black is both "not covered" and the far end), because it is there to be looked at; a measurement takes `depth_m`. The measured channels are raw little-endian `f32` with a header like the ids', which adds `unit`, `measure` and the `eye` to seventeen digits, so the two files place a pixel in the world by themselves. Not an EXR: the engine's writes half floats, which step by a quarter of a metre at 300 m.
 
 ## The frame capture
 
@@ -8993,7 +8999,7 @@ What stays a host's: where the world's tiles come from (engine-view's world ring
 - `systems/renderer/streaming.h` — `StreamStats`, `GeometryStreamer` (see [Geometry streaming](#geometry-streaming-the-gpu-half-of-pages-and-residency)).
 - `systems/renderer/page_source.h` — `k_page_loads`, `k_page_reads`, `PageSource` (the interface the streamer reads pages through), `FilePageSource`, `attach_page_source`, `paged_stream_bytes`: where a streamed page's bytes come from, and the call that releases the host streams once they come from a file.
 - `systems/renderer/scene_renderer.h` — `GpuMemory`, `ViewStats`, `FrameStats` (including `instances`, `pairs`, `hole_pairs`, `table_slots`, `table_pairs`, `gpu_tables`, `gpu_pair_expand`, `terrain_upload_bytes` and `gpu_terrain_upload`), `TileStats`, `RtStats`, `Stats` (including `last`, `folded`, `rt` and `tiles`), `FrameDesc` (including `rt_complete`, `world_time_s` and `sky_time_s`), `SceneRenderer` (including `sample_gpu_memory`, `views()`, `scene()` and `set_dynamic_instances`, by blocks).
-- `systems/renderer/capture.h` — `CaptureChannels`, `CapturedFrame`, `CaptureFiles`, `write_capture`, `id_buffer_header`, `k_no_id`, `k_id_words`.
+- `systems/renderer/capture.h` — `CaptureChannels`, `CapturedFrame`, `CaptureFiles`, `write_capture`, `id_buffer_header`, `depth_m_header`, `position_from_eye_header`, `k_no_id`, `k_id_words`, `k_no_surface_m`.
 - `systems/renderer/overlay.h` — `OverlayVertex`, `OverlayCommand`, `OverlayDrawData`, `OverlayDrawParams` (mirrors `shaders/overlay.slang`), `OverlayPass` ([The overlay](#the-overlay)). `scene_renderer.h` adds `FrameDesc::overlay`, `SceneRenderer::overlay`, `remove_overlay_texture`, `read_last_frame` ([Picking](#picking)) and `move_instances` ([Moving an instance](#moving-an-instance)); `gpu_scene.h` adds `GpuScene::place_instances`.
 - `systems/renderer/lighting.h` — `FrameLighting`, `frame_lighting`, `LightingOptions` (including `sun_intensity`), `lighting_options` (with the frame's `sky_time_s`), `sun_direction`, and the sun's day: `SunArc`, `sun_arc`, `sun_on_arc`, `sun_intensity`, `sun_rate_tunable`, `k_default_sun_arc_tilt_deg`, `k_sun_day_s`, `k_sun_twilight_deg` ([The sun's day](#the-suns-day)); `k_frame_lights`: the sun (where `RenderSettings` or the `renderer.sun.*` tunables start it, and its day takes it), the sky, the two point lights (standing still unless `orbit_lights`) and the ray bias, in one place because the resolve and the reference have to agree about them.
 - `systems/renderer/shadow_cascades.h` — `ShadowFit`, `ShadowCascades`, `fit_shadow_cascades`, `shadow_map_params`, `k_shadow_bias_texels`, `k_shadow_max_slope`, `k_shadow_normal_offset_texels`, `k_shadow_near_ratio`: the sun's cascades fit to a frame's camera and layout, on the CPU (see [Cascaded shadow maps](#cascaded-shadow-maps)). The settings' `ShadowMode::Cascaded`, `k_default_shadow_cascades`, `k_default_shadow_map`, `k_max_shadow_map` and `resolved_shadow_name` are in `settings.h`.

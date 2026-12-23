@@ -143,7 +143,7 @@ struct Options {
   bool verify_occlusion = false;
   std::string marker_captures;
   // What an offscreen capture reads back beside the picture (`--capture-channels`): the id
-  // buffer, depth and normals, in `renderer::write_capture`'s files next to each PNG.
+  // buffer, depth, normals and the rest, in `renderer::write_capture`'s files next to each PNG.
   renderer::CaptureChannels capture_channels;
   bool capture_channels_set = false;  // `--capture-channels` was given
   // The picture is captured as its light, an EXR: `--capture` names an .exr, or the picture is

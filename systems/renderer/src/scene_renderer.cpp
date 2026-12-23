@@ -2496,6 +2496,7 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
   // The layout is a function of the target, so it is laid out again; the *count* cannot change,
   // because the scene's working set is sized by it, and no layout changes its count with size.
   if (!views_.build(desc_.views, width_, height_, error)) return false;
+  views_ahead_ = true;  // T242: no frame has been drawn through these
   fill_view_layout();
   // The accumulation's images at the old size go before anything is asked for at the new one, so
   // what refuses here would refuse with the accumulation off as well (R495).
@@ -4059,6 +4060,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
     sky_.forget_frame_tables();  // R284: this frame's sky tables are never written (sky.h)
     scene_->reflect_far().top.forget();  // R276: nor is its far top level known to be built
     scene_->morph_submitted(false);      // nor the paddings it took (R425)
+    views_ahead_ = true;                 // T242: the visibility buffer is the frame before's
     frames_.end_frame();
     recording_ = false;
     return 0;
@@ -4090,6 +4092,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
   if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (value == 0) scene_->reflect_far().top.forget();  // R276: nor its far top level's build
+  views_ahead_ = value == 0;  // T242: accepted, so the views are the visibility buffer's
   if (slot < slot_frame_.size()) {
     slot_frame_[slot] = frame.frame_index;
     slot_submission_[slot] = submitted_;
@@ -8701,6 +8704,7 @@ bool SceneRenderer::read_last_frame(const CaptureChannels& channels, CapturedFra
     out = CapturedFrame{};
     out.width = width_;
     out.height = height_;
+    out.eye = views_.eye();
     if (!read_color(channels, out, error)) return false;
     if (channels.any_visibility() && !read_visibility(out, channels, error)) return false;
     return !channels.motion || read_motion(out, error);
@@ -8718,6 +8722,7 @@ bool SceneRenderer::read_last_frame(const CaptureChannels& channels, CapturedFra
   out = CapturedFrame{};
   out.width = width_;
   out.height = height_;
+  out.eye = views_.eye();
   return read_visibility(out, channels, error);
 }
 
@@ -8752,14 +8757,15 @@ bool SceneRenderer::capture(const FrameDesc& frame, const CaptureChannels& chann
   if (channels.any_visibility() && resolved_.direct) {
     if (error != nullptr) {
       *error =
-          "the direct raster path writes no visibility buffer, so it has no id or depth "
-          "channel; use hw, vertex, sw, auto, or rt";
+          "the direct raster path writes no visibility buffer, so it has no ids, depth, depth_m "
+          "or position_from_eye channel; use hw, vertex, sw, auto, or rt";
     }
     return false;
   }
   out = CapturedFrame{};
   out.width = width_;
   out.height = height_;
+  out.eye = frame.camera.position;
   FrameDesc first = frame;
   first.color = gfx::ImageResource{};  // the renderer's own target
   first.final_layout = gfx::ImageLayout::TransferSrc;
@@ -8859,6 +8865,14 @@ bool SceneRenderer::read_color(const CaptureChannels& channels, CapturedFrame& o
 // an id in a capture names what is under that pixel of the picture.
 bool SceneRenderer::read_visibility(CapturedFrame& out, const CaptureChannels& channels,
                                     std::string* error) {
+  if (channels.measured() && views_ahead_) {
+    if (error != nullptr) {
+      *error =
+          "the views have moved past the last frame (update_views or a resize), so its depth "
+          "cannot be read in metres; read it before, or capture";
+    }
+    return false;
+  }
   Vector<u8> vis_bytes;
   if (!read_buffer(*device_, targets_.vis, targets_.vis.size, vis_bytes, error)) return false;
   scene_->transfer().add(TransferPath::Captures, vis_bytes.size());
@@ -8867,6 +8881,8 @@ bool SceneRenderer::read_visibility(CapturedFrame& out, const CaptureChannels& c
   const u32 pixel_count = static_cast<u32>(u64{width_} * height_);
   if (channels.ids) out.ids.resize(pixel_count * k_id_words);
   if (channels.depth) out.depth.resize(pixel_count);
+  if (channels.depth_m) out.depth_m.assign(pixel_count, k_no_surface_m);
+  if (channels.position_from_eye) out.position_from_eye.assign(pixel_count * 3, k_no_surface_m);
   if (channels.ids) {
     for (u32 p = 0; p < pixel_count; ++p) {
       out.ids[p * k_id_words + 0] = k_no_id;
@@ -8899,6 +8915,20 @@ bool SceneRenderer::read_visibility(CapturedFrame& out, const CaptureChannels& c
           } else {
             lo = depth < lo ? depth : lo;
             hi = depth > hi ? depth : hi;
+          }
+        }
+        if (channels.measured()) {
+          // On the CPU, from the word the frame wrote and the view it wrote it through: the point
+          // is from the eye, and no pass makes a position for it (ADR-0053).
+          const u32 bits = static_cast<u32>(value >> 32);
+          f32 clip_depth = 0.0f;
+          std::memcpy(&clip_depth, &bits, sizeof(clip_depth));
+          const SeenPoint seen = seen_point(view, sx, sy, clip_depth);
+          if (channels.depth_m) out.depth_m[p] = seen.depth_m;
+          if (channels.position_from_eye) {
+            out.position_from_eye[p * 3 + 0] = seen.from_eye.x;
+            out.position_from_eye[p * 3 + 1] = seen.from_eye.y;
+            out.position_from_eye[p * 3 + 2] = seen.from_eye.z;
           }
         }
         if (!channels.ids) continue;
