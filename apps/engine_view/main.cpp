@@ -3330,8 +3330,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         door.drawn(frame.camera, f,
                    have_path      ? view::CameraMode::path
                    : door.holds() ? view::CameraMode::still
-                                  : view::CameraMode::orbit,
-                   0);
+                                  : view::CameraMode::orbit);
         frame.frame_index = f;
         frame.sky_time_s = sun_at(frame.frame_index);
         frame.world_time_s = clock.world_at(frame.frame_index);
@@ -6003,8 +6002,7 @@ int run_view(int argc, char** argv) {
             frame.camera, session.third_person());
         frame.frame_index = session.frame_index();
         door.drawn(frame.camera, frame.frame_index,
-                   session.walking() ? view::CameraMode::walk : view::CameraMode::fly,
-                   session.teleports());
+                   session.walking() ? view::CameraMode::walk : view::CameraMode::fly);
         view::set_frame_walker(walker, session.walking(), frame.flora);  // the trees' push
 #if ENGINE_VIEW_WATER
         frame.flora.water = &Wading::flora;  // the trees' water (W182), asked when it is on
@@ -6052,8 +6050,7 @@ int run_view(int argc, char** argv) {
         door.drawn(frame.camera, rendered,
                    !window_path.keys.empty() ? view::CameraMode::path
                    : door.holds()            ? view::CameraMode::still
-                                             : view::CameraMode::orbit,
-                   0);
+                                             : view::CameraMode::orbit);
         frame.frame_index = rendered;
         // As offscreen: a sixtieth of a second a frame, so frame f is lit as `--frames` lights it.
         sun.time_s =

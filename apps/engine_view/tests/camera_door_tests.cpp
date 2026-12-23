@@ -113,7 +113,7 @@ TEST_CASE("camera door: a run with no session holds a set from its frame and ref
   orbit.position = WorldPos{0.0, 5.0, 20.0};
   frame.before_camera(orbit);  // nothing posted: the orbit goes on
   CHECK_FALSE(frame.holds());
-  frame.drawn(orbit, 0, view::CameraMode::orbit, 0);
+  frame.drawn(orbit, 0, view::CameraMode::orbit);
   CHECK(door.drawn().mode == view::CameraMode::orbit);
   CHECK(door.last_answer().number == 0u);
 
@@ -121,7 +121,7 @@ TEST_CASE("camera door: a run with no session holds a set from its frame and ref
   frame.before_camera(orbit);
   REQUIRE(frame.holds());
   CHECK(frame.still().position == WorldPos{3.0, 4.0, 5.0});
-  frame.drawn(frame.still(), 1, view::CameraMode::still, 0);
+  frame.drawn(frame.still(), 1, view::CameraMode::still);
   const view::CameraAnswer answer = door.last_answer();
   CHECK(answer.number == n);
   CHECK(answer.outcome == view::WriteOutcome::applied);
@@ -152,7 +152,7 @@ TEST_CASE("camera door: a live session that flies takes a set at its next tick")
   const u64 n = door.post(write);
   frame.before_ticks(session);
   // Not drawn until a tick has landed it: no answer yet.
-  frame.drawn(session.camera(), 0, view::CameraMode::fly, session.teleports());
+  frame.drawn(session.camera(), 0, view::CameraMode::fly);
   CHECK(door.last_answer().number == 0u);
   (void)session.run({}, 0, SimTick{1});
   CHECK(session.state().position == write.position);
@@ -161,7 +161,7 @@ TEST_CASE("camera door: a live session that flies takes a set at its next tick")
   CHECK(session.camera().fov_y == radians(35.0f));
   // The frame cuts to the new place: the interpolated camera is the tick's at any fraction.
   CHECK(session.camera_at(0.5f).position == write.position);
-  frame.drawn(session.camera(), 4, view::CameraMode::fly, session.teleports());
+  frame.drawn(session.camera(), 4, view::CameraMode::fly);
   CHECK(door.last_answer().number == n);
   CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
   CHECK(door.last_answer().frame == 4u);
@@ -186,17 +186,17 @@ TEST_CASE("camera door: a write taken and then withdrawn is never answered by a 
   view::CameraDoor door;
   view::DoorFrame frame(&door);
 
-  // Taken, then its handler's wait runs out (a teleport refused over nothing is never counted, so
-  // it waits for nothing): the next teleport the session counts — here the write's own landing,
-  // standing in for a game's — answers nothing, and camera.get's last answer stays at none (W310).
+  // Taken, then its handler's wait runs out: its handler has said `taken: false`, so nothing
+  // answers it afterwards, not even its own landing, and camera.get's last answer stays at none
+  // (W310).
   const u64 n = door.post(set_at(WorldPos{4.0, 3.0, 2.0}, 10.0f, 0.0f));
   frame.before_ticks(session);
   door.withdraw(n);
   (void)session.run({}, 0, SimTick{1});
-  frame.drawn(session.camera(), 1, view::CameraMode::fly, session.teleports());
+  frame.drawn(session.camera(), 1, view::CameraMode::fly);
   CHECK(session.teleports() == 1u);
   CHECK(door.last_answer().number == 0u);
-  frame.drawn(session.camera(), 2, view::CameraMode::fly, session.teleports());
+  frame.drawn(session.camera(), 2, view::CameraMode::fly);
   CHECK(door.last_answer().number == 0u);
 
   // A write whose wait ran out before the frame took it (a run still loading) stays posted and is
@@ -205,10 +205,72 @@ TEST_CASE("camera door: a write taken and then withdrawn is never answered by a 
   door.withdraw(m);
   frame.before_ticks(session);
   (void)session.run({}, 0, SimTick{2});
-  frame.drawn(session.camera(), 3, view::CameraMode::fly, session.teleports());
+  frame.drawn(session.camera(), 3, view::CameraMode::fly);
   CHECK(door.last_answer().number == m);
   CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
   CHECK(door.last_answer().frame == 3u);
+}
+
+namespace {
+
+// A game's one teleport, asked from the tick observer as game_runner.h's `walker_teleport` is.
+struct GameAsks {
+  view::FlySession* session = nullptr;
+  u64 tick = 0;
+  WorldPos to{};
+};
+void ask_once(void* user, const view::FlySession& session, const input::InputState&) {
+  const GameAsks& asks = *static_cast<const GameAsks*>(user);
+  if (session.tick().value == asks.tick) asks.session->request_teleport(asks.to, 0.0f, 0.0f);
+}
+
+}  // namespace
+
+TEST_CASE("camera door: a game's teleport in the ticks of a set's frame answers nothing for it") {
+  // W354. Flying, every teleport lands at the tick that takes it, so the two orders are the game's
+  // request in the set's own tick, which replaces it, and in a later tick of the same frame.
+  view::SessionHeader header;
+  const input::ActionMap map = view::default_fly_map();  // outlives the session
+  view::FlySession session;
+  GameAsks asks;
+  asks.session = &session;
+  asks.to = WorldPos{100.0, 50.0, -100.0};
+  session.set_tick_observer(&ask_once, &asks);
+  std::string error;
+  REQUIRE_MESSAGE(session.start(map, header, &error), error);
+  view::CameraDoor door;
+  view::DoorFrame frame(&door);
+
+  // The same tick: the last request of a tick stands, so the camera is where the game sent it and
+  // the set is refused by name. Until W354 the game's landing answered the set `applied`, since
+  // the session's count of teleports had moved.
+  asks.tick = 1;
+  const u64 n = door.post(set_at(WorldPos{4.0, 3.0, 2.0}, 10.0f, 0.0f));
+  frame.before_ticks(session);
+  (void)session.run({}, 0, SimTick{1});
+  frame.drawn(session.camera(), 1, view::CameraMode::fly);
+  CHECK(session.state().position == asks.to);
+  CHECK(session.teleports() == 1u);
+  CHECK(door.last_answer().number == n);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::refused_replaced);
+  const std::string said =
+      view::write_refusal_at(view::WriteOutcome::refused_replaced, WorldPos{4.0, 3.0, 2.0});
+  CHECK(said.find("the last one asked for stands") != std::string::npos);
+
+  // A later tick of the frame: the set landed at tick 2 and is answered so, and the game moved the
+  // camera on at tick 3, which is the camera that frame drew.
+  asks.tick = 3;
+  const u64 m = door.post(set_at(WorldPos{-4.0, 3.0, 2.0}, 20.0f, 0.0f));
+  frame.before_ticks(session);
+  (void)session.run({}, 0, SimTick{2});
+  CHECK(session.state().position == WorldPos{-4.0, 3.0, 2.0});
+  (void)session.run({}, 0, SimTick{3});
+  frame.drawn(session.camera(), 2, view::CameraMode::fly);
+  CHECK(session.state().position == asks.to);
+  CHECK(session.teleports() == 3u);
+  CHECK(door.last_answer().number == m);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
+  CHECK(door.last_answer().frame == 2u);
 }
 
 TEST_CASE("camera door: the methods through a dispatcher, their gates and their refusals") {

@@ -227,6 +227,10 @@ const char* write_refusal(WriteOutcome outcome) noexcept {
     case WriteOutcome::refused_over_nothing:
       return "nothing is under that place to stand on (a scene with no terrain has ground only "
              "where its meshes and props collide): the walker stands where it stood";
+    case WriteOutcome::refused_replaced:
+      return "the game asked for a teleport of its own after this write and before it landed, and "
+             "the last one asked for stands: the camera did not go where this write sent it; send "
+             "it again";
   }
   return "";
 }
@@ -345,10 +349,8 @@ void DoorFrame::before_ticks(FlySession& session) {
     pitch = static_cast<f32>(p);
   }
   if (write.kind == CameraWriteKind::set) session.set_lens(write.fov_y, write.znear);
-  teleports_before_ = session.teleports();
   session_ = &session;
-  refused_before_ = session.teleports_refused();
-  session.request_teleport(write.position, yaw, pitch);
+  session.watch_teleport(session.request_teleport(write.position, yaw, pitch));
   pending_ = true;
   pending_number_ = write.number;
   withdrawable_ = door_->withdrawn() != write.number;
@@ -365,7 +367,6 @@ void DoorFrame::before_camera(const renderer::Camera& current) {
   holds_ = true;
   pending_ = true;
   pending_number_ = write.number;
-  teleports_before_ = 0;
   withdrawable_ = false;  // answered by the frame that draws it, this one
   session_ = nullptr;
 }
@@ -386,25 +387,25 @@ bool DoorFrame::await_first(const renderer::Camera& current, std::string& error)
   }
 }
 
-void DoorFrame::drawn(const renderer::Camera& camera, u64 frame, CameraMode mode, u32 teleports) {
+void DoorFrame::drawn(const renderer::Camera& camera, u64 frame, CameraMode mode) {
   if (door_ == nullptr) return;
   door_->publish(camera, frame, mode);
-  // A write taken and then withdrawn is never answered: the teleport the session counts next may
-  // be a game's, after the write's own was refused over nothing (W310).
+  // A write taken and then withdrawn is never answered: its handler has said `taken: false` (W310).
   if (pending_ && withdrawable_ && door_->withdrawn() == pending_number_) pending_ = false;
-  // A set with no session draws at once; a session's write when its tick has landed it.
-  if (pending_ && (holds_ ? true : teleports > teleports_before_)) {
-    door_->answer(CameraAnswer{pending_number_, WriteOutcome::applied, frame, camera});
-    pending_ = false;
+  if (!pending_) return;
+  // A set with no session draws at once. A session's write is answered by the end of the teleport
+  // it asked for and of no other (W354): a game's teleports in the same ticks end for themselves.
+  WriteOutcome outcome = WriteOutcome::applied;
+  if (session_ != nullptr) {
+    switch (session_->watched_teleport_end()) {
+      case FlySession::TeleportEnd::waiting: return;
+      case FlySession::TeleportEnd::landed: break;
+      case FlySession::TeleportEnd::refused: outcome = WriteOutcome::refused_over_nothing; break;
+      case FlySession::TeleportEnd::replaced: outcome = WriteOutcome::refused_replaced; break;
+    }
   }
-  // A walker's teleport refused over nothing is counted beside the teleports (W353): the write is
-  // answered with the refusal at once, by name, rather than `taken: false` after the handler's
-  // wait.
-  if (pending_ && !holds_ && session_ != nullptr &&
-      session_->teleports_refused() > refused_before_) {
-    door_->answer(CameraAnswer{pending_number_, WriteOutcome::refused_over_nothing, frame, camera});
-    pending_ = false;
-  }
+  door_->answer(CameraAnswer{pending_number_, outcome, frame, camera});
+  pending_ = false;
 }
 
 // ---- the listener ---------------------------------------------------------------------------
