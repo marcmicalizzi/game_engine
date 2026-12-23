@@ -2215,6 +2215,8 @@ holds the constant's absence, the table's length and the picture's bytes.
 - What is seen through water (`water_refract.slang`) carries none, and light through a snowed pane is
   tinted as through a bare one.
 - A hit's normal keeps the surface's own grain, without the snow's.
+- The resolve alone knows what a water body wets. In a mirror, in the bounce and in the path tracer a
+  stone at a shore keeps its snow down to the water, where the picture draws it swept.
 
 ### Formation bands
 
