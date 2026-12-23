@@ -1500,7 +1500,7 @@ bool MediumPass::ensure_buffers(const renderer::FramePassContext& context, std::
 // answers held are then forgotten, since no frame keeps them up.
 bool MediumPass::prepare_shafts(const renderer::FramePassContext& c, bool& run,
                                 std::string* error) {
-  run = c.traced_shadows && !c.cascades && c.sun_direction.y > k_sun_volume_low_sun &&
+  run = c.traced.on && !c.cascades && c.sun_direction.y > k_sun_volume_low_sun &&
         (sources_ & (k_source_dust | k_source_plumes | k_source_fire)) != 0;
   if (!run) {
     shafts_->state.valid = false;

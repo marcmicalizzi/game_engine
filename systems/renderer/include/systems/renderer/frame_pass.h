@@ -95,10 +95,15 @@ struct FramePassView {
   u64 resolve = 0;
 };
 
-// One buffer a pass that traces the frame's sun has to declare, and how it is read (R465).
-struct FramePassRead {
-  gfx::RgBuffer buffer;
-  gfx::Access access = gfx::Access::ComputeRead;
+// **The frame's traced shadows** (R465): `on` when the resolve's shadow rays go against this frame's
+// structures, with what a compute pass that asks the same query declares beside the scene's tables
+// (`read_traced_shadows`). A buffer the frame has not is invalid and skipped.
+struct FramePassTraced {
+  gfx::RgBuffer tables[3];      // the visible list, the hits' entries, the cross-fade's table
+  gfx::RgBuffer structures[3];  // the top level, the bottom-level set, the cluster cache's slots
+  const gfx::RgBuffer* chunks = nullptr;  // the cluster structures' chunks
+  u32 chunk_count = 0;
+  bool on = false;
 };
 
 // The sky's buffers, for a pass that reads a sky through `FramePassContext::sky_params` and has to
@@ -193,14 +198,9 @@ struct FramePassContext {
   // made visible to it; on a frame that writes none of them the list is empty.
   const gfx::RgBuffer* scene_tables = nullptr;
   u32 scene_table_count = 0;
-  // **The frame's traced shadows** (R465): set when the resolve's shadow rays go against this
-  // frame's structures, with what a compute pass that asks the same query declares beside the
-  // scene's tables (`read_traced_shadows`): the top-level structure, the bottom-level and cluster
-  // sets, the hits' and the visible list's entries, and the cross-fade's table. Under rays near and
-  // maps far `cascades` is set as well.
-  bool traced_shadows = false;
-  const FramePassRead* traced_reads = nullptr;
-  u32 traced_read_count = 0;
+  // The structures the frame's shadows are traced against (R465). Under rays near and maps far
+  // `cascades` is set as well.
+  FramePassTraced traced;
   u32 view_count = 0;
   const FramePassView* views = nullptr;
   // The camera and the frame's origin (ADR-0053): no absolute position reaches the GPU. A pass that
@@ -261,8 +261,13 @@ inline void read_scene_tables(const FramePassContext& context, gfx::PassBuilder&
 // Declares what a compute pass that asks the resolve's shadow query reads (R465).
 inline void read_traced_shadows(const FramePassContext& context, gfx::PassBuilder& b) {
   read_scene_tables(context, b, gfx::Access::ComputeRead);
-  for (u32 i = 0; i < context.traced_read_count; ++i)
-    b.read(context.traced_reads[i].buffer, context.traced_reads[i].access);
+  const FramePassTraced& traced = context.traced;
+  for (const gfx::RgBuffer table : traced.tables)
+    if (table.valid()) b.read(table, gfx::Access::ComputeRead);
+  for (const gfx::RgBuffer structure : traced.structures)
+    if (structure.valid()) b.read(structure, gfx::Access::RayQueryRead);
+  for (u32 i = 0; i < traced.chunk_count; ++i)
+    b.read(traced.chunks[i], gfx::Access::RayQueryRead);
 }
 
 // A pass: adds its passes to `context.graph` and fills `context.report`. False, with `error`, fails

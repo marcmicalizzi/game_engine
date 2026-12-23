@@ -8696,20 +8696,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     context.scene_tables = scene_tables;  // R186 A3
     context.scene_table_count = scene_table_count;
     // What a pass that asks the resolve's shadow query declares (R465), as `sun_reads` above does.
-    FramePassRead traced_reads[GpuScene::k_rt_chunks_max + 6];
-    if (shadows) {
-      u32& n = context.traced_read_count;
-      traced_reads[n++] = {rg_visible, gfx::Access::ComputeRead};
-      traced_reads[n++] = {rt.tlas, gfx::Access::RayQueryRead};
-      traced_reads[n++] = {rt.hit_entries, gfx::Access::ComputeRead};
-      traced_reads[n++] = {rt.blas_data, gfx::Access::RayQueryRead};
-      if (fading) traced_reads[n++] = {rg_fade, gfx::Access::ComputeRead};
-      if (rt_cache) traced_reads[n++] = {rt.cache_slots, gfx::Access::RayQueryRead};
-      for (u32 k = 0; k < clas_chunks; ++k)
-        traced_reads[n++] = {rt.clas_chunks[k], gfx::Access::RayQueryRead};
-      context.traced_reads = traced_reads;
-      context.traced_shadows = true;
-    }
+    if (shadows)
+      context.traced = {{rg_visible, rt.hit_entries, rg_fade},
+                        {rt.tlas, rt.blas_data, rt.cache_slots},
+                        rt.clas_chunks, clas_chunks, true};
     context.view_count = views;
     context.views = pass_views;
     context.camera = &frame.camera;
