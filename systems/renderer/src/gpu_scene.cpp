@@ -1,4 +1,5 @@
-#include "texture_bound_state.h"  // R172: the bound's state, which `texture_bound_` owns
+#include "texture_bound_reserve.h"  // W169: the staging ring's arithmetic
+#include "texture_bound_state.h"    // R172: the bound's state, which `texture_bound_` owns
 
 #include <core/base/assert.h>
 #include <core/containers/hash_map.h>
@@ -1050,6 +1051,16 @@ namespace {
 // hand-overs between two flips push follows how the tiles bunch, which is timing.
 u32 pending_run_bound(u32 capacity) noexcept { return capacity / 2 + 2; }
 
+// Slots `[from, to)` of the CPU's table take the numbering pending for them (T154): what a sweep of
+// a list of runs calls for the slots it settles (pair_shift.h, R210).
+struct TakeFirstPairs {
+  Vector<gfx::InstanceDesc>& table;
+  void operator()(const PairShift& run, u32 from, u32 to) const {
+    for (u32 slot = from; slot < to; ++slot)
+      table[slot].first_pair = shifted(run, table[slot].first_pair);
+  }
+};
+
 template <class Run>
 void push_run(Vector<Run>& runs, Run run) {
   if (!runs.empty() && runs.size() == runs.capacity()) {
@@ -1847,8 +1858,17 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
   part.emplace("slots table sized");
   instance_table_.resize(end);
   tail_keys_.resize(end);
-  // A numbering the CPU's table has not taken yet no longer applies past the end (T154).
-  remove_shift_range(cpu_shift_, end, ~u32{0}, shift_scratch_);
+  // The slots written below carry their numbers, and those past the end are nobody's: no numbering
+  // still pending applies to either (T154). One sweep a list (R210), a set's and the carry's too,
+  // whose copies of the written slots would win over it anyway.
+  write_order_.reserve(writes_.capacity());  // nothing unless `writes_` has grown
+  order_writes(writes, write_order_);
+  const std::span<const u32> order(write_order_.data(), write_order_.size());
+  take_written_shifts(cpu_shift_, writes, order, end, shift_scratch_,
+                      TakeFirstPairs{instance_table_});
+  for (TableSet& set : sets_)
+    drop_written_shifts(set.shift, writes, order, end, shift_scratch_);
+  drop_written_shifts(grown_from_.shift, writes, order, end, shift_scratch_);
   // The policy counts follow the table slot by slot (W81): a slot made here counts as what it holds
   // until it is written below, as `policy_counts` would count it.
   for (u32 slot = had; slot < end; ++slot)
@@ -1860,9 +1880,6 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
   flora_stats_.still_rings = still_rings;
   for (const SlotWrite& write : writes) {
     if (write.inst_count == 0) continue;
-    // Written with its number: nothing pending applies to it (T154).
-    remove_shift_range(cpu_shift_, write.inst_begin, write.inst_begin + write.inst_count,
-                       shift_scratch_);
     u32 first_pair = write.pair_begin;
     const DynamicBlock* block = write.source < blocks.size() ? &blocks[write.source] : nullptr;
     for (u32 k = 0; k < write.inst_count; ++k) {
@@ -1952,41 +1969,40 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
 // which takes them when it is read (`settle_first_pairs`). Nothing here visits a slot: a few runs a
 // block, where T137 added up every slot's number (3.7 to 5.8 ms over the forest staging's 349,000
 // 96-byte records on this machine, the table larger than the cache) and each set staged every
-// moved record again (29 MB, 16 to 24 ms a set).
+// moved record again (29 MB, 16 to 24 ms a set). The sets take a partly rewritten block's run
+// whole and the CPU's table all but its written slots, so a list is cut at a chunk at most (R210).
 void GpuScene::number_first_pairs(u32& renumbered) {
-  for (const SlotWrite& write : writes_) {
-    if (write.inst_count == 0) continue;
-    remove_shift_range(change_shifts_, write.inst_begin, write.inst_begin + write.inst_count,
-                       shift_scratch_);
+  const std::span<const SlotWrite> writes(writes_.data(), writes_.size());
+  const std::span<const u32> order(write_order_.data(), write_order_.size());  // `write_slots`'
+  const u32 end = layout_.instance_end();
+  drop_written_shifts(change_shifts_, writes, order, end, shift_scratch_);
+  const std::span<const PairShift> whole(change_shifts_.data(), change_shifts_.size());
+  for (TableSet& set : sets_) {
+    if (!set.all) compose_shifts(set.shift, whole, shift_scratch_);
   }
-  renumbered = static_cast<u32>(
-      shift_slots(std::span<const PairShift>(change_shifts_.data(), change_shifts_.size())));
-  if (change_shifts_.empty()) return;
+  if (grown_from_.valid) compose_shifts(grown_from_.shift, whole, shift_scratch_);
+  u32 taken = 0;  // the kept slots numbered here: `write_slots` left nothing pending for them
+  const TakeFirstPairs take{instance_table_};
+  take_written_shifts(change_shifts_, writes, order, end, shift_scratch_,
+                      [&](const PairShift& run, u32 from, u32 to) {
+                        take(run, from, to);
+                        taken += to - from;
+                      });
+  const std::span<const PairShift> runs(change_shifts_.data(), change_shifts_.size());
+  renumbered = taken + static_cast<u32>(shift_slots(runs));
+  if (renumbered == 0) return;
   // Slots this change did not write name other pairs now: last frame's pairs are not followed
   // (R194).
   fresh_whole_ = true;
-  const std::span<const PairShift> runs(change_shifts_.data(), change_shifts_.size());
   compose_shifts(cpu_shift_, runs, shift_scratch_);
-  for (TableSet& set : sets_) {
-    if (!set.all) compose_shifts(set.shift, runs, shift_scratch_);
-  }
-  if (grown_from_.valid) compose_shifts(grown_from_.shift, runs, shift_scratch_);
+  ENGINE_ASSERT(cpu_shift_.size() <= shift_run_bound(end - static_instances_, declared_tiles_),
+                "the CPU's pending numbering is a run a block and a cut a chunk (R210)");
 }
 
-// Slots `[begin, end)` of the CPU's table take whatever numbering they have not taken yet (T154).
-void GpuScene::settle_first_pairs(u32 begin, u32 end) {
-  if (cpu_shift_.empty() || begin >= end) return;
-  bool any = false;
-  for (const PairShift& run : cpu_shift_) {
-    if (run.end <= begin) continue;
-    if (run.begin >= end) break;
-    const u32 from = std::max(run.begin, begin);
-    const u32 to = std::min({run.end, end, static_cast<u32>(instance_table_.size())});
-    for (u32 slot = from; slot < to; ++slot)
-      instance_table_[slot].first_pair = shifted(run, instance_table_[slot].first_pair);
-    any = true;
-  }
-  if (any) remove_shift_range(cpu_shift_, begin, end, shift_scratch_);
+// The slots a set copies, sorted and disjoint, and the chunks they stand in, take whatever
+// numbering the CPU's table has not taken yet (T154, R210).
+void GpuScene::settle_first_pairs(std::span<const InstanceRange> copied) {
+  settle_shifts(cpu_shift_, copied, shift_scratch_, TakeFirstPairs{instance_table_});
 }
 
 void GpuScene::reserve_shift_lists() {
@@ -1994,10 +2010,10 @@ void GpuScene::reserve_shift_lists() {
   const u32 tail =
       instance_capacity_ > static_instances_ ? instance_capacity_ - static_instances_ : 0u;
   for (Vector<PairShift>* runs :
-       {&change_shifts_, &cpu_shift_, &shift_scratch_, &expand_runs_, &grown_from_.shift})
-    reserve_shift_runs(*runs, tail);
+       {&change_shifts_, &cpu_shift_, &shift_scratch_, &grown_from_.shift})
+    reserve_shift_runs(*runs, tail, declared_tiles_);
   for (TableSet& set : sets_)
-    reserve_shift_runs(set.shift, tail);
+    reserve_shift_runs(set.shift, tail, declared_tiles_);
   // F37: and what a hand-over grows by the slot, to the instance capacity, so no grouping of tiles
   // inside it grows one on a frame: each set's pending runs (`push_run`), the drop order's ranks,
   // and the CPU's table and keys, whose room (W155) is then made only toward the next capacity.
@@ -2017,11 +2033,13 @@ void GpuScene::reserve_shift_lists() {
 void GpuScene::declare_dynamic_tiles(u32 tiles) {
   declared_tiles_ = tiles;
   over_declared_said_ = false;
+  if (dynamic_) reserve_shift_lists();  // their bound follows the declared blocks (R210)
   if (tiles == 0) return;
   layout_.reserve(tiles);
   requests_.reserve(tiles);
   admitted_.reserve(tiles);
   writes_.reserve(TileLayout::writes_bound(tiles));
+  write_order_.reserve(writes_.capacity());  // an index a write (R210)
   block_stamps_.reserve(3 * tiles + 256);
   stamps_kept_.reserve(3 * tiles + 256);
   // F41: and the tail's admission, by the block: a byte a live block and a block handed over, and
@@ -2274,34 +2292,16 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
   runs.resize(merged);
   // **The records to copy are those runs alone** (T154): the slots a change wrote, each with its
   // top-level record. A slot whose first pair alone moved is numbered again on the GPU from the
-  // set's runs (`shift`) and its pairs expanded again from runs of slots (`expand_runs_`): nothing
+  // set's runs (`shift`) and its pairs expanded again from runs of slots (`expand_shifts`): nothing
   // of it is staged, where T137 copied every such record again (29 MB a set at the forest's cap).
   // The CPU's table takes its pending numbering over what is copied first.
   const Vector<InstanceRange>& descs = runs;
-  for (const InstanceRange& run : descs)
-    settle_first_pairs(run.begin, run.end);
-  // The slots numbered again and not copied, whose pairs are written again: the adds' runs (a free
-  // run's slots, set, are null), less the copies, with their slot prefix for the shader's search.
-  expand_runs_.clear();
-  u32 expand_run_slots = 0;
-  {
-    u32 c = 0;
-    for (const PairShift& shift : set.shift) {
-      if (shift.set != 0) continue;
-      u32 at = shift.begin;
-      const u32 end = std::min(shift.end, instance_count_);
-      while (at < end) {
-        while (c < descs.size() && descs[c].end <= at)
-          ++c;
-        const u32 stop = c < descs.size() ? std::min(end, std::max(at, descs[c].begin)) : end;
-        if (stop > at) {
-          expand_runs_.push_back(PairShift{at, stop, expand_run_slots, 0});
-          expand_run_slots += stop - at;
-        }
-        at = c < descs.size() && descs[c].begin <= stop ? std::max(stop, descs[c].end) : stop;
-      }
-    }
-  }
+  const std::span<const InstanceRange> copied(descs.data(), descs.size());
+  settle_first_pairs(copied);
+  // The slots numbered again and not copied, whose pairs are written again: counted here, and
+  // written straight into the staging below, so no list of them is kept (R210).
+  const std::span<const PairShift> shifts(set.shift.data(), set.shift.size());
+  const ShiftExpansion expansion = expand_shifts(shifts, copied, instance_count_, nullptr);
   u32 slot_count = 0;
   u32 expand = 0;
   for (const InstanceRange& run : descs) {
@@ -2348,8 +2348,7 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
   const u64 shifts_at = (records_at + record_bytes + 15) / 16 * 16;
   const u64 expand_runs_at = shifts_at + u64{set.shift.size()} * sizeof(PairShift);
   // At least a line: a frame that only carries a set over still names the slot's staging.
-  const u64 bytes =
-      std::max<u64>(64, expand_runs_at + u64{expand_runs_.size()} * sizeof(PairShift));
+  const u64 bytes = std::max<u64>(64, expand_runs_at + u64{expansion.runs} * sizeof(PairShift));
   if (slot >= table_staging_.size()) table_staging_.resize(slot + 1);
   gfx::BufferResource& staging = table_staging_[slot];
   if (staging.size < bytes) {
@@ -2404,20 +2403,20 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
   // The numbering's runs and the expansion's (T154).
   if (!set.shift.empty()) {
     std::memcpy(base + shifts_at, set.shift.data(), set.shift.size() * sizeof(PairShift));
-    std::memcpy(base + expand_runs_at, expand_runs_.data(),
-                expand_runs_.size() * sizeof(PairShift));
+    (void)expand_shifts(shifts, copied, instance_count_,
+                        reinterpret_cast<PairShift*>(base + expand_runs_at));
   }
   // R227: what was written, without the alignment between the four.
   transfer_.add(TransferPath::Records,
                 instance_bytes + u64{listed} * sizeof(u32) + record_bytes +
                     (set.shift.empty()
                          ? 0u
-                         : u64{set.shift.size() + expand_runs_.size()} * sizeof(PairShift)));
+                         : u64{set.shift.size() + expansion.runs} * sizeof(PairShift)));
   out.shift_address = set.shift.empty() ? 0 : staging.address + shifts_at;
   out.shift_runs = set.shift.size();
-  out.expand_runs_address = expand_runs_.empty() ? 0 : staging.address + expand_runs_at;
-  out.expand_runs = expand_runs_.size();
-  out.expand_run_slots = expand_run_slots;
+  out.expand_runs_address = expansion.runs == 0 ? 0 : staging.address + expand_runs_at;
+  out.expand_runs = expansion.runs;
+  out.expand_run_slots = expansion.slots;
   set.shift.clear();
   runs.clear();
   out.write = true;
@@ -4385,7 +4384,8 @@ bool GpuScene::lay_out_rings(const ResolvedSettings& resolved, TerrainLevelSet& 
 }
 
 bool GpuScene::create_staging_ring(std::string* error) {
-  const u64 bytes = u64(terrain_staging_mib.get()) * 1024 * 1024;
+  const u64 bytes = std::max(u64(terrain_staging_mib.get()) * 1024 * 1024,
+                             texture_bound_ring_bytes());  // W169: 0 with no texture held by level
   if (!gfx::create_buffer(*device_, bytes, gfx::BufferUsage::TransferSrc, true, staging_ring_,
                           error)) {
     return false;
@@ -4401,12 +4401,8 @@ bool GpuScene::create_staging_ring(std::string* error) {
 }
 
 bool GpuScene::ring_fits(u64 bytes) const noexcept {
-  const u64 capacity = staging_ring_.size;
-  if (staging_ring_.mapped == nullptr || bytes == 0 || bytes > capacity) return false;
-  const u64 at = ring_head_ % capacity;
-  // A staging never wraps: one that would run past the end starts again at the front.
-  const u64 skip = at + bytes > capacity ? capacity - at : 0;
-  return ring_head_ + skip + bytes - ring_tail_ <= capacity;
+  return staging_ring_.mapped != nullptr &&
+         staging_ring_fits(staging_ring_.size, ring_head_, ring_tail_, bytes);
 }
 
 bool GpuScene::ring_take(u64 bytes, u64& offset) noexcept {
@@ -7211,6 +7207,7 @@ void GpuScene::destroy() noexcept {
   tail_keys_.clear();
   requests_.clear();
   writes_.clear();
+  cpu_shift_.clear();  // a scene made again has nothing pending (R210)
   compactions_ = 0;
   null_mesh_ = 0;
   declared_tiles_ = 0;  // a load's caller declares again (F37)

@@ -136,7 +136,8 @@ nothing off a wave.
 and seventeen of `engine_view`'s have no row: sixteen are the app's own sources compiled into the
 tests (`fly_camera.cpp`, `walk.cpp`, `game_runner.cpp` and the like), which hold no case, and the
 seventeenth is `frame_loop_tests.cpp`, whose cases are all marked skip and run in
-`engine_view.frame_loop`. They go round the parts and add no work to one.
+`engine_view.frame_loop`, `engine_view.frame_transfer` (R227) and `engine_view.frame_loop_ceiling`
+(W169). They go round the parts and add no work to one.
 
 **What eight parts do not promise.** A file's seconds follow what the driver's cache kept (T329):
 `live_water_claim_tests.cpp` was 314, 526 and 199 s in the tables of the gates of 2026-12-17,

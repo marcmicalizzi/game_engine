@@ -460,6 +460,7 @@ static JsonValue place_block(const char* when, const renderer::GpuScene& scene) 
   chain.set("static_forms_mib", mib(p.structure.static_forms));
   out.set("structures", std::move(chain));
   out.set("tiles_mib", mib(p.tiles));
+  out.set("staging_ring_mib", mib(p.staging_ring));  // of `tiles` (W169)
   out.set("frame_mib", mib(p.frame));
   out.set("pages_mib", mib(p.pages));
   out.set("device_total_mib", mib(p.device_total()));
@@ -521,6 +522,17 @@ JsonValue with_micromaps(JsonValue load, const renderer::GpuScene& scene) {
   out.set("packs_read", JsonValue(r.packs_read));
   out.set("packs_refused", JsonValue(r.packs_refused));
   out.set("read_bytes", JsonValue(r.read_bytes));
+  // R211: the packs' whole length beside what was read of them, the most the read held, the caps
+  // passed over by headers or tables, the packs others hold every part of, and what was merged.
+  out.set("whole_bytes", JsonValue(r.whole_bytes));
+  out.set("header_bytes", JsonValue(r.header_bytes));
+  out.set("held_bytes", JsonValue(r.held_bytes));
+  out.set("caps_from_headers", JsonValue(r.caps_from_headers));
+  out.set("caps_from_tables", JsonValue(r.caps_from_tables));
+  out.set("superseded_packs", JsonValue(r.superseded_packs));
+  out.set("merged_packs", JsonValue(r.merged_packs));
+  out.set("merged_bytes", JsonValue(r.merged_bytes));
+  out.set("merge_ms", JsonValue(r.merge_ms));
   out.set("stored", JsonValue(r.stored));
   out.set("stored_bytes", JsonValue(r.stored_bytes));
   out.set("generation", JsonValue(r.generation != 0 ? std::string(generation) : std::string()));

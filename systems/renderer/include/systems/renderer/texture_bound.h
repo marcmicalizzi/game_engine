@@ -50,7 +50,9 @@ struct TextureBoundUse {
   u64 chunks_freed = 0;      // chunks given back to the device since the load
   u64 most_chunk_bytes = 0;  // the most the chunks took at once
   u64 failed_admits = 0;     // swaps the device made no image for (kept, tried again; logged once)
-  u64 deferred_swaps = 0;    // swaps held a frame: a block copy's staged bytes were not found
+  // W169 (texture.md, "Stage 3", item 7): what waited a frame rather than allocate in one.
+  u64 deferred_swaps = 0;  // swaps held a frame: a list at its reserve, or the staging ring busy
+  u64 deferred_reads = 0;  // reads not asked in a frame: as many in flight as the lists hold
 };
 
 }  // namespace engine::renderer

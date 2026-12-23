@@ -169,7 +169,8 @@ PlaceBytes GpuScene::place_bytes() const noexcept {
   s.cache_slots = rt_cache_buffers.slots.size;
   s.static_forms = sum({&static_clas_.data, &static_blas_.data});
   out.structures = s.total();
-  out.tiles = arenas + staging_ring_.size + terrain_table_.size;
+  out.staging_ring = staging_ring_.size;
+  out.tiles = arenas + out.staging_ring + terrain_table_.size;
   for (const TerrainLevel& level : terrain_)
     for (const gfx::BufferResource& field : level.fields)
       out.tiles += field.size;

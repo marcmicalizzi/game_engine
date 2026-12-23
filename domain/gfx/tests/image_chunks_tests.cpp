@@ -3,6 +3,7 @@
 #include <core/containers/vector.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/image_chunks.h>
+#include <domain/gfx/requirements.h>
 #include <domain/gfx/resources.h>
 
 #include <doctest/doctest.h>
@@ -94,5 +95,68 @@ TEST_CASE("gfx: image chunks pack, keep one spare and give an emptied chunk back
   CHECK(end.images == 0);
   CHECK(end.chunks == 1);  // the spare alone; the draining ones went with their last image
   CHECK(end.used_bytes == 0);
+  chunks.destroy();
+}
+
+// **A pool's share of the device's allocations, as arithmetic** (roadmap W169; gfx.md, "Images in
+// chunks"). Half of what the device allows, never more than a chunk an image and the spare, and one
+// at the least; and the least chunk that share can hold a scene's bytes in. No device.
+TEST_CASE("gfx: an image pool's chunks are half the device's allocations at the most") {
+  CHECK(gfx::image_chunk_limit(4096, 1u << 20) == 2048);
+  CHECK(gfx::image_chunk_limit(gfx::k_memory_allocations, 1u << 20) == 128);
+  CHECK(gfx::image_chunk_limit(4294967295u, 1u << 20) == (1u << 20) + 1);
+  CHECK(gfx::image_chunk_limit(4096, 144) == 145);
+  CHECK(gfx::image_chunk_limit(1, 144) == 1);
+  constexpr u64 k_mib = 1024ull * 1024ull;
+  constexpr u64 k_gib = 1024 * k_mib;
+  // What Vulkan guarantees (4,096) holds 2 GiB at 1 MiB a chunk and 128 GiB at 64; the engine's
+  // own floor (256) holds 8 GiB at 64.
+  CHECK(gfx::image_chunk_least_bytes(2 * k_gib, 2048) == k_mib);
+  CHECK(gfx::image_chunk_least_bytes(2 * k_gib + 1, 2048) == k_mib + 1);
+  CHECK(gfx::image_chunk_least_bytes(128 * k_gib, 2048) == 64 * k_mib);
+  CHECK(gfx::image_chunk_least_bytes(8 * k_gib, 128) == 64 * k_mib);
+}
+
+// **Past its share the pool makes no chunk, and the image is made all the same** (W169). A pool
+// told the device allows four allocations holds two chunks: the images past them come from the
+// device allocator (`outside`, no chunk of theirs), are destroyed through the pool like any other,
+// and once a chunk has room again the next image is placed in it.
+TEST_CASE("gfx: an image pool at its limit makes no chunk and takes the allocator's images") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  std::string error;
+  constexpr u64 k_chunk = 4ull * 1024ull * 1024ull;
+  gfx::ImageChunks chunks;
+  REQUIRE_MESSAGE(chunks.create(device, k_chunk, 16, &error, 4), error);
+  CHECK(chunks.use().limit == 2);
+  Vector<gfx::ImageResource> images;
+  for (u32 i = 0; i < 16; ++i) {
+    gfx::ImageResource image;
+    REQUIRE_MESSAGE(
+        chunks.create_sampled_image_levels(512, 512, gfx::Format::R8G8B8A8Unorm, 1, image, &error),
+        error);
+    CHECK((chunks.chunk_of(image) == ~0u) == image.allocation.valid());
+    images.push_back(image);
+  }
+  const gfx::ImageChunkUse full = chunks.use();
+  MESSAGE("16 images of " << images[0].bytes << " bytes: " << full.images << " in " << full.chunks
+                          << " chunks, " << full.outside << " outside them");
+  CHECK(full.chunks == 2);
+  CHECK(full.most_chunks == 2);
+  CHECK(full.made == 2);
+  CHECK(full.outside > 0);
+  CHECK(full.images + full.outside == 16);
+  CHECK(chunks.chunk_of(images[0]) != ~0u);
+  chunks.destroy_image(images[0]);  // a hole in the first chunk
+  gfx::ImageResource again;
+  REQUIRE_MESSAGE(
+      chunks.create_sampled_image_levels(512, 512, gfx::Format::R8G8B8A8Unorm, 1, again, &error),
+      error);
+  CHECK(chunks.chunk_of(again) != ~0u);
+  CHECK(chunks.use().outside == full.outside);
+  chunks.destroy_image(again);
+  for (gfx::ImageResource& image : images)
+    chunks.destroy_image(image);
+  CHECK(chunks.use().images == 0);
   chunks.destroy();
 }

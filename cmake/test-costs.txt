@@ -41,6 +41,7 @@ doc_scene * 29  # b86-msvc-debug
 engine_editor * 77  # b86-msvc-debug
 engine_host * 87  # b86-msvc-debug
 engine_view.frame_loop * 388  # b92-msvc-debug
+engine_view.frame_loop_ceiling * 388  # estimate, W169 (2026-12-23), to measure: engine_view.frame_loop's own seconds
 engine_view.frame_transfer * 40  # estimate, R227 (2026-12-22), to measure: one load of the overlook and two flights of it
 mcp_bridge * 23  # b86-msvc-debug
 mcp_bridge.mcp_check * 14  # b86-msvc-debug
@@ -342,6 +343,7 @@ renderer terrain_crest_tests.cpp 1  # b103-msvc-debug
 renderer terrain_footprint_tests.cpp 1  # b103-msvc-debug
 renderer terrain_holes_tests.cpp 1  # b103-msvc-debug
 renderer terrain_rings_tests.cpp 1  # b103-msvc-debug
+renderer texture_bound_reserve_tests.cpp 1  # estimate, W169 (2026-12-23), to measure: three cases with no device
 renderer tile_layout_tests.cpp 1  # b103-msvc-debug
 renderer vertex_id_tests.cpp 1  # b103-msvc-debug
 water swash_scene_tests.cpp 148  # b103-msvc-debug

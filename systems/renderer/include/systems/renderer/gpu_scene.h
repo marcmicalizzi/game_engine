@@ -1536,6 +1536,7 @@ class GpuScene {
   // and leaves the rest for the next.
   bool terrain_chunk_fits(const TerrainChunk& chunk) const noexcept;
   u64 terrain_staging_bytes() const noexcept { return staging_ring_.size; }
+  u64 pending_copy_room() const noexcept;  // entries the pending lists hold before they grow (W169)
   u64 terrain_staging_peak() const noexcept { return ring_peak_; }
   u64 terrain_staging_overflows() const noexcept { return ring_overflows_; }
   u64 terrain_staging_overflow_bytes() const noexcept { return ring_overflow_bytes_; }
@@ -2063,15 +2064,14 @@ class GpuScene {
   void number_first_pairs(u32& renumbered);
   // **The CPU's table catches up when it is read** (T154): the numberings it has not applied yet,
   // as runs (a pass over 349,000 records of 96 bytes is 3.7 to 5.8 ms of the frame's thread). Slots
-  // a change writes are taken out; a run of slots a table set copies is settled first, and the
-  // whole table before a set is written whole; `table_first_pair` reads through what is pending.
+  // a change writes are taken out; the slots a table set copies are settled first, in whole chunks
+  // (R210); `table_first_pair` reads through what is pending.
   Vector<PairShift> change_shifts_;
   Vector<PairShift> cpu_shift_;
   Vector<PairShift> shift_scratch_;
-  Vector<PairShift> expand_runs_;
-  void settle_first_pairs(u32 begin, u32 end);
-  // Every list of runs above, each set's and the carry's, given room for the tail's slots where its
-  // capacity is set (T215, `shift_run_bound`), so no frame grows one.
+  void settle_first_pairs(std::span<const InstanceRange> copied);
+  // Every list of runs above, each set's and the carry's, given its bound where the tail's capacity
+  // is set or its blocks declared (T215, R210: `shift_run_bound`), so no frame grows one.
   void reserve_shift_lists();
   // What a live tail slot was made from, to tell a block that came back unchanged.
   struct InstanceKey {
@@ -2291,15 +2291,14 @@ class GpuScene {
   // upload of a held texture names and whose `destroy_image` frees one it could not place.
   gfx::ImageChunks* texture_bound_chunks() noexcept;
   void destroy_held_image(gfx::ImageChunks* chunks, gfx::ImageResource& image) noexcept;
-  // W167: under a ceiling alone (no bound) a held texture is offered to the meshes tiles hand,
-  // at its current pair: `texture_bound_slot` is that pair's slot (~0u for one it does not hold
-  // or with the bound on, where a tile's mesh brings its own whole), and an admitted mesh's
-  // records that name a held pair are kept with the texture's own, so a swap rewrites them too.
+  u64 texture_bound_ring_bytes() const noexcept;  // W169: the least staging ring its swaps need
+  // W167: under a ceiling alone (no bound) a held texture is offered to the meshes tiles hand, at
+  // its current pair's slot (~0u: not held, or the bound on, where a tile's mesh brings its own),
+  // and an admitted mesh's records that name a held pair are kept with it: a swap rewrites them.
   u32 texture_bound_slot(u64 key) const noexcept;
   void texture_bound_admitted(u32 first_material, std::span<const gfx::ResolveMaterial> made);
   void texture_bound_retired(u32 first_material, u32 count) noexcept;
-  // The mapped bytes of a staging buffer a pending copy reads (the ring, or one of its own).
-  u8* staged_bytes_of(gfx::BufferHandle buffer) noexcept;
+  u8* staged_bytes_of(gfx::BufferHandle buffer) noexcept;  // a pending copy's staging, mapped
   void texture_bound_materials(const Vector<gfx::ResolveMaterial>& table,
                                const Vector<u8>& is_material);
   void destroy_texture_bound() noexcept;
@@ -2640,6 +2639,7 @@ class GpuScene {
   TableRoom<InstanceKey> keys_room_;
   Vector<TileLayout::Request> requests_;  // a change's scratch
   Vector<SlotWrite> writes_;              // and the layout's answer
+  Vector<u32> write_order_;               // its writes by slot, for the lists' sweeps (R210)
   u32 declared_tiles_ = 0;                // the caller's most blocks a hand-over (F37), 0 none
   bool over_declared_said_ = false;       // its one warning
   HashMap<u64, BlockStamp> stamps_kept_;  // the ages' pruning's other half, reserved beside them

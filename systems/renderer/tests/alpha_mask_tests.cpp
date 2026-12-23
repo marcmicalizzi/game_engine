@@ -1598,8 +1598,8 @@ TEST_CASE("alpha mask: a second start reads the parts the first stored and bakes
 // **A scene over its budget is read back at the lowered cap** (R208-M1; renderer.md, "The bake is
 // read back"). The budget is held to the assembled micromap, so a load whose micromap at the top
 // cap is over it lowers the cap and tries again: the first load bakes and stores at both caps, and
-// every later load reads the top cap's pack to find it over (its sections freed before the next
-// cap is tried), then the lowered cap's, and bakes nothing. The budget is the setting's grain, a
+// every later load finds the top cap over from its pack's header, no section read (R211), then
+// reads the lowered cap's, and bakes nothing. The budget is the setting's grain, a
 // MiB, under a grid whose micromap is over it at the top cap (2.9 MB, a premise measured by a load
 // of its own) and under it a level down, so exactly one level drops. The keyed loads are held to
 // an unkeyed bake on their own load path (a derived-data root, the store's floor above the scene):
@@ -1660,14 +1660,21 @@ TEST_CASE(
   CHECK(first.stats.level_cap == 5);
   CHECK(first.cache.baked == 1);
   CHECK(first.cache.stored);
-  // The second reports the lowered cap and bakes nothing: the top cap's pack read and found over,
-  // then the lowered cap's.
+  CHECK(first.cache.caps_from_headers == 0);  // nothing was stored to tell it
+  // The second reports the lowered cap and bakes nothing: the top cap found over from its pack's
+  // header (one pack holds the scene's one part, so the header's figure is the micromap's), then
+  // the lowered cap's pack read; so it read, and held, less than the top cap's micromap.
   CHECK(second.cache.levels_dropped == 1);
   CHECK(second.stats.level_cap == 5);
   CHECK(second.stats.levels_dropped == 1);
   CHECK(second.cache.baked == 0);
   CHECK(second.cache.read == 1);
-  CHECK(second.cache.packs_read == 2);
+  CHECK(second.cache.packs_read == 1);
+  CHECK(second.cache.caps_from_headers == 1);
+  CHECK(second.cache.caps_from_tables == 0);
+  CHECK(second.cache.whole_bytes > top);  // both caps' packs, which a whole read would have read
+  CHECK(second.cache.read_bytes < top);
+  CHECK(second.cache.held_bytes < top);
   CHECK_FALSE(second.cache.stored);
   CHECK(second.cache.refused.empty());
   // The unkeyed bake holds the same budget to its own entries and lands on the same cap.
@@ -1791,6 +1798,79 @@ TEST_CASE("alpha mask: a load with no store shares its micromap's entries by the
   // A load with no root is another load path (the budget case above): its pixels printed.
   MESSAGE("no root against the keyed load: " << differing_pixels(keyed.frame, bare.frame)
                                              << " pixel(s)");
+}
+
+// **A load with no store held to the budget by its shared entries** (R385; renderer.md, "The bake
+// is read back"; `renderer.rt.micromap_share_budget`, off by default). The noise grid written twice
+// under two names is two meshes of one mask, so the bake makes every entry twice. At a budget of a
+// MiB one grid's entries are over it at level 6 and under it at 5, and two grids' own entries are
+// still over it at 5: off, the load drops past the cap the keyed load of the same scene lands on;
+// on, it lands on that cap, with the keyed micromap's states triangle by triangle, over the rounds
+// the store takes. At a budget nothing is over, on and off are the same load.
+TEST_CASE("alpha mask: a load with no store can hold the budget to its shared entries") {
+  test::TempDir root{"omm_share_budget"};
+  const std::filesystem::path dir(root.path());
+  REQUIRE(write_noise_grid(dir, "grid.gltf", 28));
+  REQUIRE(write_noise_grid(dir, "grid_again.gltf", 28));
+  const std::string grid = (dir / "grid.gltf").string();
+  const std::string again = (dir / "grid_again.gltf").string();
+  RenderSettings traced = base_settings(RasterMode::RayTrace);
+  traced.shadows = ShadowMode::RayTraced;
+  ShotView view;
+  view.mode = static_cast<u32>(gfx::ResolveMode::Shaded);
+  TunableScope on("renderer.shadow.micromaps=true", "renderer.shadow.micromaps=true");
+  TunableScope cap("renderer.rt.micromap_level=6", "renderer.rt.micromap_level=6");
+  TunableScope fine("renderer.rt.micromap_texels=0.01", "renderer.rt.micromap_texels=4");
+  TunableScope floor("renderer.rt.micromap_store_min=0", "renderer.rt.micromap_store_min=0");
+  TunableScope capture("renderer.rt.micromap_capture=true", "renderer.rt.micromap_capture=false");
+  auto bare = [&](bool by_shared) {
+    TunableScope rule(by_shared ? "renderer.rt.micromap_share_budget=true"
+                                : "renderer.rt.micromap_share_budget=false",
+                      "renderer.rt.micromap_share_budget=false");
+    return shoot_micromaps(grid, traced, view, false, {}, again);
+  };
+  {
+    // The default budget, which nothing here is near.
+    const MicromapShot off = bare(false);
+    if (!off.skip.empty() || !off.baked) {
+      MESSAGE("skipped: " << (off.skip.empty() ? std::string("no micromaps here") : off.skip));
+      return;
+    }
+    const MicromapShot with = bare(true);
+    CHECK(off.stats.level_cap == 6);
+    CHECK(with.stats.level_cap == 6);
+    CHECK(with.cache.levels_dropped == 0);
+    CHECK(with.stats.unique_entries == off.stats.unique_entries);
+    CHECK(differing_pixels(off.frame, with.frame) == 0);
+  }
+  TunableScope small("renderer.rt.micromap_mib=1", "renderer.rt.micromap_mib=1024");
+  const u64 budget = u64{1} << 20;
+  const MicromapShot off = bare(false);
+  const MicromapShot with = bare(true);
+  const MicromapShot keyed =
+      shoot_micromaps(grid, traced, view, false, root.path() + "/keyed", again);
+  auto held = [](const gfx::MicromapStats& s) {
+    return s.data_bytes + s.index_bytes + u64{s.unique_entries} * gfx::k_micromap_triangle_bytes;
+  };
+  MESSAGE("budget " << budget << ": off, cap " << off.stats.level_cap << " holding "
+                    << held(off.stats) << " bytes; on, cap " << with.stats.level_cap << " holding "
+                    << held(with.stats) << " of " << with.cache.bake_entries
+                    << " baked entries; keyed, cap " << keyed.stats.level_cap);
+  CHECK(keyed.cache.unkeyed.empty());
+  CHECK_FALSE(with.cache.unkeyed.empty());
+  CHECK(with.stats.level_cap == keyed.stats.level_cap);
+  CHECK(with.stats.levels_dropped == keyed.stats.levels_dropped);
+  CHECK(with.cache.levels_dropped == keyed.cache.levels_dropped);
+  CHECK(with.stats.unique_entries == keyed.stats.unique_entries);
+  CHECK(with.stats.data_bytes == keyed.stats.data_bytes);
+  CHECK(held(with.stats) <= budget);
+  // The premise, and what the switch is for: by its own entries the load is a level or more lower.
+  CHECK(off.stats.level_cap < with.stats.level_cap);
+  CHECK(off.cache.levels_dropped == 6 - off.stats.level_cap);
+  const StateDiff states = compare_states(keyed.cache, with.cache);
+  CHECK(states.triangles > 0);
+  CHECK(states.triangles_apart == 0);
+  CHECK(states.micro_apart == 0);
 }
 
 // The micromaps are really in the structures: `renderer.shadow.opaque_rays` forces every caster
