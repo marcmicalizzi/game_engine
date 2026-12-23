@@ -116,7 +116,8 @@ damages of one tick that should not depend on their order within it.
 ## The defaults
 
 A category is destructible by default when a published strength has been read for it; today that
-is the two timber categories, from EN 338:2016 (softwood C16, hardwood D30). A category records
+is the two timber categories, from EN 338:2016 (softwood C16, hardwood D30), **taken from a
+transcription, to be checked against the standard** (EN 338:2016 itself not read). A category records
 three figures, each under its property's name: compression **perpendicular** to the grain (2.2
 and 5.3 N/mm^2), which is what `bearing_capacity_n` multiplies by a bearing's area; bending
 strength (16 and 30 N/mm^2), unused yet; and **mean** density (370 and 640 kg/m^3). The two
@@ -225,6 +226,8 @@ query touched and are reused, so a warm query allocates nothing.
   ([the grounding page](../experiments/support-strengths.md) lists what to read). The bending
   figures are recorded and nothing uses them yet: a member's capacity from its section and span
   is the next stage's.
+- The timber values checked against the standard itself: they are taken from a transcription,
+  to be checked against the standard (EN 338:2016 not read).
 - The graph as derived data in the content build, the state in a save, and the events: S47 to
   S49. The `Element` component is declared and nothing materializes it yet.
 - A category is this module's own enum until the engine has material categories.
