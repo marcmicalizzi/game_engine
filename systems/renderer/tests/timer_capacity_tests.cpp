@@ -123,7 +123,7 @@ FrameDesc looking(const SceneData& data, u32 f) {
 }
 
 // A host's passes stood in for: `zones` transfer passes writing a buffer of its own, a timer zone
-// each. As a frame pass with four it is the medium's shape (systems/volumetrics, which this module
+// each. As a frame pass with six it is the medium's shape (systems/volumetrics, which this module
 // does not link), as a frame step with one a host's step.
 struct StandIn {
   const gfx::Device* device = nullptr;
@@ -259,13 +259,14 @@ TEST_CASE("timer capacity: the summary carries the most a frame opened and lost 
 // zones, together, for one view — traced shadows near and the cascades far, the bounce, the sun's
 // own pass beside the half-rate one, a sky, the exposure, the white balance, the accumulation, its
 // head and its inputs, the glare (R473), the resolve by class, the cull by nodes, the occlusion
-// term's Hi-Z, a medium's four zones, the rain's two, the collision's drawing and the textures'
-// feedback, stood in for, four frame steps, a swaying scene and a tail that changes every frame —
-// and no zone lost. On the vertex path, whose index expansion is a zone more for the picture and
-// one for the cascades than the mesh path has. Flown with the frame's zones published, which gives
-// the timer a class's draw each and names what ran, and without, which is the room a player's frame
-// has. Not here: live water and its reflection, the reflections' far field, a moving terrain's
-// upload and the textures' residency, which want scenes of their own.
+// term's Hi-Z, a medium's four zones and its shafts' two (R465, which a frame with maps never
+// opens: stood in for all the same, since the room is one sum), the rain's two, the collision's
+// drawing and the textures' feedback, stood in for, four frame steps, a swaying scene and a tail
+// that changes every frame — and no zone lost. On the vertex path, whose index expansion is a zone
+// more for the picture and one for the cascades than the mesh path has. Flown with the frame's
+// zones published, which gives the timer a class's draw each and names what ran, and without, which
+// is the room a player's frame has. Not here: live water and its reflection, the reflections' far
+// field, a moving terrain's upload and the textures' residency, which want scenes of their own.
 //
 // A red here after a pass is added is the sum's to answer: add the pass's zones to it.
 TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
@@ -306,10 +307,10 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
     // The stand-ins before the renderer, so that they outlive its frames.
     constexpr const char* k_steps[] = {"test step 0", "test step 1", "test step 2", "test step 3"};
     static_assert(sizeof(k_steps) / sizeof(k_steps[0]) == k_max_frame_steps);
-    // The medium's four zones, the rain's two (its map's copy and its dispatches), and one each for
-    // the collision's drawing and the textures' feedback.
+    // The medium's four zones and its shafts' two, the rain's two (its map's copy and its
+    // dispatches), and one each for the collision's drawing and the textures' feedback.
     constexpr const char* k_passes[] = {"medium", "rain", "collision", "feedback"};
-    constexpr u32 k_pass_zones[] = {4, 2, 1, 1};
+    constexpr u32 k_pass_zones[] = {6, 2, 1, 1};
     constexpr u32 k_pass_count = sizeof(k_passes) / sizeof(k_passes[0]);
     StandIn passes[k_pass_count];
     StandIn steps[k_max_frame_steps];
