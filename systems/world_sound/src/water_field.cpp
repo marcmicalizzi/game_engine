@@ -38,6 +38,9 @@ tunables::Int world_max_water{
 tunables::Bool world_surf_cull{
     "audio.world.surf_cull", true,
     "Skip a stretch of surf whose bound at the listener is 20 dB under the floor (off: cost all)"};
+tunables::Bool world_surf_stretch{
+    "audio.world.surf_stretch", false,
+    "Join a shore's surf into one line a stretch, across the zone (read when a scene is attached)"};
 
 constexpr f64 k_pi = 3.14159265358979323846;
 constexpr f64 k_rho = 998.2;  // water at 20 degC, kg/m^3
@@ -84,6 +87,16 @@ constexpr f64 k_surging_share = 0.25;
 // over a period is the law's.
 constexpr f64 k_surf_rise = 0.05;
 constexpr f64 k_surf_decay = 0.25;
+// **A stretch of shore as one line** (S128; world_sound.md, "One line a shore stretch"): its
+// members run within 22.5 degrees of its first's shore either way, S122's bin's width, so an even
+// bend of the longest stretch stands at most 128 x 0.785 / 8 = 12.6 m off its chord, inside a
+// host's 16 m record (computed here). The cap takes a hundredth of a metre of rounding (a direction
+// is two f32s). A spread under a thousandth of the period and a depth under a tenth of a metre are
+// none: the line is then costed and played as S122's is.
+constexpr f64 k_surf_stretch_cos = 0.92387953251128674;  // cos(22.5 degrees)
+constexpr f64 k_surf_stretch_slack_m = 0.01;
+constexpr f64 k_surf_least_spread = 1e-3;
+constexpr f64 k_surf_least_across_m = 0.1;
 // **A trickle is separate bubbles** (S110's table: sparse pings when the flow is small): a
 // stream's share heard as bubbles is 1 under 2 L/s and 0 over 20 L/s, linear between (choices),
 // struck at 15 a second for each L/s, at most 60 a second, on its voice's four resonators. Each is
@@ -181,11 +194,231 @@ f64 surf_bound_power(const Surf& su, const WorldPos& listener, f64 eff) noexcept
   const f64 xi = static_cast<f64>(su.surf_similarity);
   const f64 watts_m = eff * static_cast<f64>(su.power_w_m) * (xi > 2.0 ? k_surging_share : 1.0);
   const f64 sx = su.at.x - listener.x, sz = su.at.z - listener.z;
-  const f64 edge = std::sqrt(sx * sx + sz * sz) - 0.5 * static_cast<f64>(su.length_m);
+  // S128: a stretch with a depth is costed as two lines, the nearer `across_m` this side of it.
+  const f64 edge = std::sqrt(sx * sx + sz * sz) - 0.5 * static_cast<f64>(su.length_m) -
+                   static_cast<f64>(su.across_m);
   const f64 rho = edge > k_fall_min_m ? edge : k_fall_min_m;
   constexpr f64 k_ground_gain_max = 3.9810717055349722;  // 10^0.6
   return watts_m * static_cast<f64>(su.length_m) * k_ground_gain_max / (2.0 * k_pi * rho * rho) /
          k_intensity_ref;
+}
+
+// ---- one line a shore stretch (S128; world_sound.md, "One line a shore stretch") ---------------
+
+// The share of its power a breaker is heard with (`screen_surf`'s and `surf_bound_power`'s rule).
+f64 breaker_share(f32 surf_similarity) noexcept {
+  return static_cast<f64>(surf_similarity) > 2.0 ? k_surging_share : 1.0;
+}
+
+// A record that sounds: `screen_surf` hears nothing of one with no power, length or period, and a
+// value that is not finite has no place to stand.
+bool surf_sounds(const Surf& s) noexcept {
+  return s.power_w_m > 0.0f && s.length_m > 0.0f && s.period_s > 0.0f && std::isfinite(s.at.x) &&
+         std::isfinite(s.at.y) && std::isfinite(s.at.z) && std::isfinite(s.along.x) &&
+         std::isfinite(s.along.y) && std::isfinite(s.length_m) && std::isfinite(s.power_w_m) &&
+         std::isfinite(s.height_m) && std::isfinite(s.surf_similarity) &&
+         std::isfinite(s.period_s) && std::isfinite(s.arrival_s);
+}
+
+// The records' own order, by every value they hold, so two that compare equal are the same record
+// and the order they arrived in is nowhere in the answer.
+bool surf_before(const Surf& a, const Surf& b) noexcept {
+  if (a.at.x != b.at.x) return a.at.x < b.at.x;
+  if (a.at.z != b.at.z) return a.at.z < b.at.z;
+  if (a.at.y != b.at.y) return a.at.y < b.at.y;
+  if (a.arrival_s != b.arrival_s) return a.arrival_s < b.arrival_s;
+  if (a.power_w_m != b.power_w_m) return a.power_w_m < b.power_w_m;
+  if (a.length_m != b.length_m) return a.length_m < b.length_m;
+  if (a.along.x != b.along.x) return a.along.x < b.along.x;
+  if (a.along.y != b.along.y) return a.along.y < b.along.y;
+  if (a.height_m != b.height_m) return a.height_m < b.height_m;
+  if (a.surf_similarity != b.surf_similarity) return a.surf_similarity < b.surf_similarity;
+  return a.period_s < b.period_s;
+}
+
+// The shore's unit direction at a record, along +x where it gives none (as `screen_surf` takes it).
+void surf_direction(const Surf& s, f64& ux, f64& uz) noexcept {
+  const f64 x = static_cast<f64>(s.along.x), z = static_cast<f64>(s.along.y);
+  const f64 l = std::sqrt(x * x + z * z);
+  ux = l > 1e-9 ? x / l : 1.0;
+  uz = l > 1e-9 ? z / l : 0.0;
+}
+
+// The share of the period an even spread of arrivals covers when their resultant is `resultant`
+// long (the length of the power-weighted mean of e^(2 pi i phase), 1 for one crest): a spread s has
+// sin(pi s) / (pi s), which falls from 1 to 0 as s goes from 0 to 1, so it is found by halving.
+f64 spread_of(f64 resultant) noexcept {
+  if (!(resultant < 1.0)) return 0.0;
+  f64 lo = 0.0, hi = 1.0;
+  for (u32 i = 0; i < 26; ++i) {  // past an f32's step
+    const f64 mid = 0.5 * (lo + hi);
+    const f64 x = k_pi * mid;
+    if (std::sin(x) > resultant * x) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const f64 s = 0.5 * (lo + hi);
+  return s < k_surf_least_spread ? 0.0 : s;
+}
+
+// The surf's envelope (`tick_water`'s) summed from phase 0 to `x`, `x` any number of periods;
+// `mean` is its sum over one.
+f64 envelope_sum(f64 x, f64 mean) noexcept {
+  const f64 whole = std::floor(x);
+  const f64 phi = x - whole;
+  const f64 fall = phi < 1.0 - k_surf_rise ? phi : 1.0 - k_surf_rise;
+  const f64 rise = phi - fall;
+  return whole * mean + k_surf_decay * (1.0 - std::exp(-fall / k_surf_decay)) +
+         rise * rise / (2.0 * k_surf_rise);
+}
+
+u32 join_surf_stretches(const Surf* records, u32 count, Vector<Surf>& out) {
+  // The records that sound, by `k_surf_stretch_gap_m` square of the world's grid (so a record's
+  // neighbours are in three runs of the table) and then by their own values.
+  struct Node {
+    i64 x = 0, z = 0;
+    u32 index = 0;
+  };
+  Vector<Node> nodes;
+  nodes.reserve(count);
+  for (u32 i = 0; i < count; ++i) {
+    if (!surf_sounds(records[i])) continue;
+    Node n;
+    n.x = static_cast<i64>(std::floor(records[i].at.x / k_surf_stretch_gap_m));
+    n.z = static_cast<i64>(std::floor(records[i].at.z / k_surf_stretch_gap_m));
+    n.index = i;
+    nodes.push_back(n);
+  }
+  std::sort(nodes.begin(), nodes.end(), [records](const Node& a, const Node& b) noexcept {
+    if (a.x != b.x) return a.x < b.x;
+    if (a.z != b.z) return a.z < b.z;
+    return surf_before(records[a.index], records[b.index]);
+  });
+  const u32 n = static_cast<u32>(nodes.size());
+  Vector<u8> taken;
+  taken.resize(n, u8{0});
+  Vector<u32> members;
+  members.reserve(n);
+  u32 lines = 0;
+  for (u32 seed = 0; seed < n; ++seed) {
+    if (taken[seed] != 0) continue;
+    // **The stretch**: from its first record, every neighbour of a member that fits, nearest in the
+    // chain first. Its place and direction are what the others' extents are measured by.
+    const Surf& lead = records[nodes[seed].index];
+    f64 lx = 1.0, lz = 0.0;
+    surf_direction(lead, lx, lz);
+    f64 along_lo = -0.5 * static_cast<f64>(lead.length_m), along_hi = -along_lo;
+    f64 across_lo = 0.0, across_hi = 0.0;
+    members.clear();
+    members.push_back(seed);
+    taken[seed] = 1;
+    for (u32 g = 0; g < members.size(); ++g) {
+      const Node from = nodes[members[g]];
+      const Surf& f = records[from.index];
+      for (i64 ox = -1; ox <= 1; ++ox) {
+        const Node first{from.x + ox, from.z - 1, 0u};
+        const Node* q = std::lower_bound(nodes.begin(), nodes.end(), first,
+                                         [](const Node& a, const Node& b) noexcept {
+                                           return a.x != b.x ? a.x < b.x : a.z < b.z;
+                                         });
+        for (; q != nodes.end() && q->x == first.x && q->z <= from.z + 1; ++q) {
+          const u32 at = static_cast<u32>(q - nodes.begin());
+          if (taken[at] != 0) continue;
+          const Surf& s = records[q->index];
+          if (s.period_s != lead.period_s) continue;  // another train
+          const f64 gx = s.at.x - f.at.x, gz = s.at.z - f.at.z;
+          if (gx * gx + gz * gz > k_surf_stretch_gap_m * k_surf_stretch_gap_m) continue;
+          f64 sx = 1.0, sz = 0.0;
+          surf_direction(s, sx, sz);
+          if (std::fabs(sx * lx + sz * lz) < k_surf_stretch_cos) continue;  // the shore has turned
+          const f64 dx = s.at.x - lead.at.x, dz = s.at.z - lead.at.z;
+          const f64 along = dx * lx + dz * lz;
+          const f64 across = dz * lx - dx * lz;
+          const f64 half = 0.5 * static_cast<f64>(s.length_m);
+          const f64 lo = std::min(along_lo, along - half), hi = std::max(along_hi, along + half);
+          const f64 near = std::min(across_lo, across), far = std::max(across_hi, across);
+          if (hi - lo > k_surf_stretch_m + k_surf_stretch_slack_m ||
+              far - near > k_surf_stretch_m + k_surf_stretch_slack_m)
+            continue;  // longer or deeper than one line stands for
+          along_lo = lo;
+          along_hi = hi;
+          across_lo = near;
+          across_hi = far;
+          taken[at] = 1;
+          members.push_back(at);
+        }
+      }
+    }
+    ++lines;
+    if (members.size() == 1) {
+      out.push_back(lead);
+      continue;
+    }
+    // The power each is heard with weights its place (from the first's, so the sums keep their
+    // digits far out), direction, height, similarity and phase, as S122's join weights them.
+    f64 power = 0.0, px = 0.0, py = 0.0, pz = 0.0, dirx = 0.0, dirz = 0.0;
+    f64 height = 0.0, xi = 0.0, ps = 0.0, pc = 0.0;
+    const f64 period = static_cast<f64>(lead.period_s);
+    for (const u32 m : members) {
+      const Surf& s = records[nodes[m].index];
+      const f64 w = static_cast<f64>(s.power_w_m) * static_cast<f64>(s.length_m) *
+                    breaker_share(s.surf_similarity);
+      f64 sx = 1.0, sz = 0.0;
+      surf_direction(s, sx, sz);
+      const f64 sense = sx * lx + sz * lz < 0.0 ? -1.0 : 1.0;  // one sense along the shore
+      power += w;
+      px += w * (s.at.x - lead.at.x);
+      py += w * (s.at.y - lead.at.y);
+      pz += w * (s.at.z - lead.at.z);
+      dirx += w * sense * sx;
+      dirz += w * sense * sz;
+      height += w * static_cast<f64>(s.height_m);
+      xi += w * static_cast<f64>(s.surf_similarity);
+      f64 phase = static_cast<f64>(s.arrival_s) / period;
+      phase -= std::floor(phase);
+      ps += w * std::sin(2.0 * k_pi * phase);
+      pc += w * std::cos(2.0 * k_pi * phase);
+    }
+    px /= power;
+    py /= power;
+    pz /= power;
+    // Every member is within 22.5 degrees of the first, so the directions' sum is never nothing.
+    const f64 dl = std::sqrt(dirx * dirx + dirz * dirz);
+    const f64 ux = dirx / dl, uz = dirz / dl;
+    f64 lo = 0.0, hi = 0.0, square = 0.0;
+    for (u32 g = 0; g < members.size(); ++g) {
+      const Surf& s = records[nodes[members[g]].index];
+      const f64 dx = s.at.x - lead.at.x - px, dz = s.at.z - lead.at.z - pz;
+      const f64 along = dx * ux + dz * uz;
+      const f64 across = dz * ux - dx * uz;
+      const f64 half = 0.5 * static_cast<f64>(s.length_m);
+      lo = g == 0 || along - half < lo ? along - half : lo;
+      hi = g == 0 || along + half > hi ? along + half : hi;
+      square += static_cast<f64>(s.power_w_m) * static_cast<f64>(s.length_m) *
+                breaker_share(s.surf_similarity) * across * across;
+    }
+    const f64 span = hi - lo;
+    const f64 mid = 0.5 * (lo + hi);
+    Surf line;
+    line.at = WorldPos{lead.at.x + px + ux * mid, lead.at.y + py, lead.at.z + pz + uz * mid};
+    line.along = Vec2{static_cast<f32>(ux), static_cast<f32>(uz)};
+    line.length_m = static_cast<f32>(span);
+    line.height_m = static_cast<f32>(height / power);
+    line.surf_similarity = static_cast<f32>(xi / power);
+    // What the line's own breaker will be heard with is given back, so the power heard is the sum.
+    line.power_w_m = static_cast<f32>(power / span / breaker_share(line.surf_similarity));
+    line.period_s = lead.period_s;
+    f64 phase = std::atan2(ps, pc) / (2.0 * k_pi);
+    phase -= std::floor(phase);
+    line.arrival_s = static_cast<f32>(phase * period);
+    line.phase_spread = static_cast<f32>(spread_of(std::sqrt(ps * ps + pc * pc) / power));
+    const f64 deep = std::sqrt(square / power);
+    line.across_m = deep < k_surf_least_across_m ? 0.0f : static_cast<f32>(deep);
+    out.push_back(line);
+  }
+  return lines;
 }
 
 }  // namespace
@@ -196,6 +429,7 @@ f64 surf_bound_db(const Surf& surf, const WorldPos& listener) noexcept {
 }
 
 u32 join_surf(const Surf* records, u32 count, Vector<Surf>& out) {
+  if (world_surf_stretch.get()) return join_surf_stretches(records, count, out);  // S128
   // **Neighbouring records along one shore, one line** (S122; world_sound.md, "The surf joined
   // into lines"). A group is a `k_surf_join_m` square of the world's grid, the shore's direction in
   // eighths of a half turn (a shore has no sign), the breaker's class (a surging one gives a
@@ -493,7 +727,31 @@ u32 WorldField::screen_surf(const Surf& su, const WorldPos& listener, WaterSourc
   f64 r = 0.0;
   f64 angle = 0.0;
   line_from(a, b, listener, k_fall_min_m, s.at, r, angle);
-  const f64 intensity = watts_m * angle / (2.0 * k_pi * r);
+  f64 intensity = watts_m * angle / (2.0 * k_pi * r);
+  if (su.across_m > 0.0f) {
+    // **The zone's depth** (S128): breakers `across_m` from the line at the root mean square are
+    // heard as two lines of half the power that far to each side of it, Gauss's two points, which
+    // hold the zone's mean place and its spread. It sounds from the louder one's nearest point, and
+    // its path is taken there, as a line's is at its own nearest point.
+    intensity = 0.0;
+    f64 most = -1.0;
+    for (const f64 side : {-1.0, 1.0}) {
+      const f64 ox = -uz * side * static_cast<f64>(su.across_m);
+      const f64 oz = ux * side * static_cast<f64>(su.across_m);
+      WorldPos nearest{};
+      f64 row_r = 0.0;
+      f64 row_angle = 0.0;
+      line_from(WorldPos{a.x + ox, a.y, a.z + oz}, WorldPos{b.x + ox, b.y, b.z + oz}, listener,
+                k_fall_min_m, nearest, row_r, row_angle);
+      const f64 row = 0.5 * watts_m * row_angle / (2.0 * k_pi * row_r);
+      intensity += row;
+      if (row > most) {
+        most = row;
+        s.at = nearest;
+        angle = row_angle;
+      }
+    }
+  }
   s.spread = static_cast<f32>(angle / k_pi < 1.0 ? angle / k_pi : 1.0);
   power = intensity / k_intensity_ref;
   const f64 dx = s.at.x - listener.x, dy = s.at.y - listener.y, dz = s.at.z - listener.z;
@@ -501,6 +759,7 @@ u32 WorldField::screen_surf(const Surf& su, const WorldPos& listener, WaterSourc
   if (dx * dx + dy * dy + dz * dz > config_.reach_m * config_.reach_m) return 0u;
   s.period_s = static_cast<f64>(su.period_s);
   s.arrival_s = static_cast<f64>(su.arrival_s);
+  s.phase_spread = static_cast<f64>(su.phase_spread);
   s.key = key_of(su.at, 0x5afull);
   // `take_water` refuses a source whose bands sum to nothing. Its bands are this power times a
   // shape whose octaves are all positive times the path's terms, none of which reaches zero within
@@ -767,8 +1026,18 @@ void WorldField::tick_water(const WorldPos& frame, bool frame_moved) noexcept {
       // The wave as it breaks here: its phase at the water's clock, the crest at 0.
       f64 phi = (clock - s.arrival_s) / s.period_s;
       phi -= std::floor(phi);
-      const f64 e = phi >= 1.0 - k_surf_rise ? (phi - (1.0 - k_surf_rise)) / k_surf_rise
-                                             : std::exp(-phi / k_surf_decay);
+      f64 e = 0.0;
+      if (s.phase_spread > 0.0) {
+        // A stretch of shore (S128): crests arriving evenly over this share of the period, so the
+        // envelope's mean over that window about the phase; over a whole period, its mean.
+        const f64 half = 0.5 * s.phase_spread;
+        e = (envelope_sum(phi + half, surf_shape_mean_) -
+             envelope_sum(phi - half, surf_shape_mean_)) /
+            s.phase_spread;
+      } else {
+        e = phi >= 1.0 - k_surf_rise ? (phi - (1.0 - k_surf_rise)) / k_surf_rise
+                                     : std::exp(-phi / k_surf_decay);
+      }
       scale = e / surf_shape_mean_;
     }
     for (u32 b = 0; b < 8; ++b)

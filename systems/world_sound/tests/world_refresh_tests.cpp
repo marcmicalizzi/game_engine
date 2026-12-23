@@ -16,12 +16,14 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -548,6 +550,293 @@ TEST_CASE("surf join: a finite line falls 3 dB a doubling near it and 6 far, tur
   MESSAGE("a 128 m line heard at 2, 4, " << turn << ", 4000 and 8000 m: " << at2 << ", " << at4
                                          << ", " << at_turn << ", " << at4k << ", " << at8k
                                          << " dB SPL");
+}
+
+// ---- one line a shore stretch (S128; world_sound.md, "One line a shore stretch") ---------------
+
+namespace {
+
+// A surf zone along +x: `rows` rows of `n` records of `step` metres, `step` apart both ways, the
+// first row `z` ahead (-z) of the listener and each next one farther, its crests arriving a second
+// (an eighth of the 8 s period) after the row's before it.
+std::vector<Surf> zone(u32 rows, u32 n, f64 step, f64 z) {
+  std::vector<Surf> out;
+  for (u32 k = 0; k < rows; ++k) {
+    for (u32 i = 0; i < n; ++i) {
+      Surf s;
+      s.at = WorldPos{k_far + step * (static_cast<f64>(i) + 0.5 - 0.5 * static_cast<f64>(n)), 0.0,
+                      k_far - z - step * static_cast<f64>(k)};
+      s.along = Vec2{1.0f, 0.0f};
+      s.length_m = static_cast<f32>(step);
+      s.power_w_m = 900.0f;
+      s.height_m = 1.0f;
+      s.surf_similarity = 0.6f;
+      s.period_s = 8.0f;
+      s.arrival_s = 3.0f + static_cast<f32>(k);
+      out.push_back(s);
+    }
+  }
+  return out;
+}
+
+std::vector<Surf> joined_surf(const std::vector<Surf>& records, bool stretch) {
+  const Tunable t("audio.world.surf_stretch", stretch ? "true" : "false");
+  Vector<Surf> lines;
+  const u32 n = join_surf(records.data(), static_cast<u32>(records.size()), lines);
+  CHECK(n == lines.size());
+  std::vector<Surf> out;
+  for (const Surf& s : lines)
+    out.push_back(s);
+  return out;
+}
+
+bool same_bytes(const std::vector<Surf>& a, const std::vector<Surf>& b) {  // no padding: 64 bytes
+  return a.size() == b.size() &&
+         (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(Surf)) == 0);
+}
+
+}  // namespace
+
+TEST_CASE("surf stretch: off, which is the default, the join is S122's") {
+  // Fails if the default is turned on, if the switch reaches the off path, or if a line of the off
+  // path carries a spread or a depth (either would move what `cost_surf` and `tick_water` answer).
+  const std::vector<Surf> records = zone(4, 40, 16.0, 20.0);
+  Vector<Surf> plain;
+  join_surf(records.data(), static_cast<u32>(records.size()), plain);  // the tunable not touched
+  const std::vector<Surf> off = joined_surf(records, false);
+  REQUIRE(plain.size() == off.size());
+  CHECK(std::memcmp(plain.data(), off.data(), off.size() * sizeof(Surf)) == 0);
+  // 640 m over ten 64 m squares, four rows whose crests fall in four eighths: a line each.
+  REQUIRE(off.size() == 40u);
+  for (const Surf& s : off) {
+    CHECK(s.length_m == 64.0f);
+    CHECK(s.power_w_m == doctest::Approx(900.0).epsilon(1e-6));
+    CHECK(s.phase_spread == 0.0f);
+    CHECK(s.across_m == 0.0f);
+  }
+  // The squares' order, by x then z: the first is the farthest row's, 68 m off, arriving at 6 s.
+  CHECK(off[0].at.x == doctest::Approx(k_far - 288.0).epsilon(1e-12));
+  CHECK(off[0].at.z == doctest::Approx(k_far - 68.0).epsilon(1e-12));
+  CHECK(off[0].arrival_s == doctest::Approx(6.0).epsilon(1e-5));
+}
+
+TEST_CASE("surf stretch: a straight shore is one line a 128 m of it, whatever the zone's depth") {
+  // Fails if the crests' phases or the 64 m squares still split the zone, or if the cap moves.
+  for (const u32 rows : {1u, 2u, 4u, 8u}) {
+    const std::vector<Surf> lines = joined_surf(zone(rows, 40, 16.0, 20.0), true);
+    REQUIRE(lines.size() == 5u);  // 640 m
+    for (const Surf& s : lines) {
+      CHECK(s.length_m == doctest::Approx(128.0).epsilon(1e-6));
+      CHECK(s.power_w_m == doctest::Approx(900.0 * rows).epsilon(1e-6));
+      // The rows' root mean square about their middle: 16 sqrt((rows^2 - 1) / 12).
+      CHECK(static_cast<f64>(s.across_m) ==
+            doctest::Approx(16.0 * std::sqrt((rows * rows - 1.0) / 12.0)).epsilon(1e-5));
+      CHECK(s.at.z == doctest::Approx(k_far - 20.0 - 8.0 * (rows - 1.0)).epsilon(1e-12));
+    }
+  }
+  // Twelve rows are 176 m deep between the first and the last: over the 128 m a line stands for,
+  // so the zone is two lines deep (nine rows and three).
+  CHECK(joined_surf(zone(12, 8, 16.0, 20.0), true).size() == 2u);
+}
+
+TEST_CASE("surf stretch: a shore splits where it turns and where it is broken, and nowhere else") {
+  // Fails if the direction is held to the neighbour's and not to the stretch's first (a shore could
+  // then turn right round in one line), or if a hole of two records is bridged.
+  const auto bent = [](f64 degrees) {
+    const f64 a = degrees * k_line_pi / 180.0;
+    std::vector<Surf> out = zone(1, 8, 16.0, 20.0);  // from x = -64 to 64, turned past its middle
+    for (u32 i = 4; i < 8; ++i) {
+      const f64 d = 16.0 * (static_cast<f64>(i) - 3.5);
+      out[i].at.x = k_far + d * std::cos(a);
+      out[i].at.z = k_far - 20.0 + d * std::sin(a);
+      out[i].along = Vec2{static_cast<f32>(std::cos(a)), static_cast<f32>(std::sin(a))};
+    }
+    return out;
+  };
+  CHECK(joined_surf(bent(0.0), true).size() == 1u);
+  CHECK(joined_surf(bent(15.0), true).size() == 1u);
+  CHECK(joined_surf(bent(30.0), true).size() == 2u);
+  CHECK(joined_surf(bent(90.0), true).size() == 2u);
+  // The same shore written the other way round is the same shore: a direction has no sign.
+  std::vector<Surf> turned = bent(0.0);
+  for (u32 i = 0; i < 8; i += 2)
+    turned[i].along = Vec2{-1.0f, 0.0f};
+  CHECK(joined_surf(turned, true).size() == 1u);
+  // One record missing leaves its neighbours 32 m apart, and the shore whole; two, 48 m, and split.
+  std::vector<Surf> one = zone(1, 8, 16.0, 20.0);
+  one.erase(one.begin() + 3);
+  CHECK(joined_surf(one, true).size() == 1u);
+  std::vector<Surf> two = zone(1, 8, 16.0, 20.0);
+  two.erase(two.begin() + 3, two.begin() + 5);
+  CHECK(joined_surf(two, true).size() == 2u);
+  // Another train (a period of its own) is another line.
+  std::vector<Surf> trains = zone(1, 8, 16.0, 20.0);
+  for (u32 i = 0; i < 8; i += 2)
+    trains[i].period_s = 9.0f;
+  CHECK(joined_surf(trains, true).size() == 2u);
+}
+
+TEST_CASE("surf stretch: the line carries the power its records are heard with") {
+  // A plunging and a surging breaker share a line, and a surging one gives a quarter: the power
+  // times the line's own share is the records' (fails if the share is taken twice or not at all).
+  std::vector<Surf> records = zone(2, 8, 16.0, 20.0);
+  const auto heard = [](const std::vector<Surf>& v) {
+    f64 p = 0.0;
+    for (const Surf& s : v)
+      p += static_cast<f64>(s.power_w_m) * static_cast<f64>(s.length_m) *
+           (s.surf_similarity > 2.0f ? 0.25 : 1.0);
+    return p;
+  };
+  for (const f32 xi : {2.5f, 40.0f}) {  // the line's own mean falls on either side of 2
+    for (u32 i = 0; i < 16; i += 2)
+      records[i].surf_similarity = xi;
+    const std::vector<Surf> line = joined_surf(records, true);
+    REQUIRE(line.size() == 1u);
+    CHECK((line[0].surf_similarity > 2.0f) == (xi > 10.0f));
+    CHECK(heard(line) == doctest::Approx(heard(records)).epsilon(1e-6));
+  }
+  // What sounds nothing is no line: no power, no period, a place that is not a number.
+  std::vector<Surf> silent = zone(1, 3, 16.0, 20.0);
+  silent[0].power_w_m = 0.0f;
+  silent[1].period_s = 0.0f;
+  silent[2].at.x = std::nan("");
+  CHECK(joined_surf(silent, true).empty());
+}
+
+TEST_CASE("surf stretch: the lines are the same bytes whatever order the records come in") {
+  // Fails if anything but the records' values orders the seeds, the chain or the sums.
+  std::vector<Surf> records = zone(5, 23, 16.0, 20.0);
+  for (u32 i = 0; i < records.size(); ++i) {  // no two alike, and no sum exact
+    records[i].power_w_m += 0.37f * static_cast<f32>(i % 11u);
+    records[i].at.x += 0.13 * static_cast<f64>(i % 7u);
+    records[i].at.z += 0.29 * static_cast<f64>(i % 5u);
+    records[i].arrival_s += 0.11f * static_cast<f32>(i % 13u);
+    records[i].along = Vec2{0.995f, i % 2u == 0u ? 0.0998f : -0.0998f};
+  }
+  records.push_back(records[17]);  // and one sent twice
+  const std::vector<Surf> want = joined_surf(records, true);
+  REQUIRE(want.size() > 1u);
+  REQUIRE(want.size() < records.size() / 4u);
+  u32 rng = 128u;
+  for (u32 round = 0; round < 8; ++round) {
+    for (u32 i = static_cast<u32>(records.size()) - 1u; i > 0; --i) {
+      rng = rng * 1664525u + 1013904223u;
+      std::swap(records[i], records[(rng >> 8) % (i + 1u)]);
+    }
+    CHECK(same_bytes(joined_surf(records, true), want));
+  }
+}
+
+TEST_CASE("surf stretch: 200 m of shore is heard at its records' level at 10, 100 and 1,000 m") {
+  // Spreading alone, the surf in the beds at its mean, 16 records of 12.5 m a row, the listener
+  // `off` in front of the nearest row. One row is its records end to end and two rows are the two
+  // lines the depth is costed as, so both are exact; four are 0.30 dB under at 10 m and 0.0013 at
+  // 100 (the arithmetic is on the page). Without the depth (`across_m` never read) four rows are
+  // 1.68 dB under at 10 m and the case fails.
+  const Tunable voices("audio.world.surf", "0");
+  const Tunable path("audio.world.path", "false");
+  const Tunable reach("audio.world.water_reach_m", "2000");
+  for (const u32 rows : {1u, 2u, 4u}) {
+    for (const f64 off : {10.0, 100.0, 1000.0}) {
+      World a;
+      a.surf = zone(rows, 16, 12.5, off);
+      World b;
+      b.surf = joined_surf(a.surf, true);
+      CHECK(b.surf.size() == 2u);  // 125 m and 75 m
+      Session records(std::move(a), nullptr);
+      Session joined(std::move(b), nullptr);
+      records.walk = false;
+      joined.walk = false;
+      records.tick(10);
+      joined.tick(10);
+      REQUIRE(records.water_db() > -999.0);
+      CHECK(records.stage.world_stats().held_db == 0.0f);
+      CHECK(records.stage.world_stats().surf_seen == 16u * rows);
+      CHECK(joined.stage.world_stats().surf_seen == 2u);
+      const f64 moved = joined.water_db() - records.water_db();
+      const f64 allowed = rows == 4u && off < 50.0 ? 0.35 : 0.02;
+      CHECK(std::fabs(moved) < allowed);
+      MESSAGE(rows << " rows, " << off << " m off: " << records.water_db() << " dB SPL, joined "
+                   << moved << " dB from it");
+    }
+  }
+}
+
+TEST_CASE("surf stretch: the deeper the zone, the less the line pulses, and its mean is kept") {
+  // Rows an eighth of the period apart: the spread is the even one with the arrivals' resultant,
+  // R = sin(n pi / 8) / (n sin(pi / 8)), and the voice's swing over a period falls with it to
+  // nothing where the zone holds a whole period of crests. Fails if the line carries one crest's
+  // envelope (its swing would not move), or if the envelope's window is not divided by its width.
+  struct Row {
+    u32 rows;
+    f64 spread;
+    f64 swing_db;
+  };
+  // The spreads and the swings are the model's own arithmetic (world_sound.md), not a measurement.
+  constexpr Row k_table[] = {
+      {2, 0.21765, 12.99}, {4, 0.48683, 8.47}, {6, 0.74416, 4.15}, {8, 1.0, 0.0}};
+  const Tunable path("audio.world.path", "false");
+  const std::vector<Surf> crest = joined_surf(zone(1, 8, 16.0, 40.0), true);
+  REQUIRE(crest.size() == 1u);
+  CHECK(crest[0].phase_spread == 0.0f);  // one row is one crest
+  f64 last = 1e9;
+  for (const Row& row : k_table) {
+    World w;
+    w.surf = joined_surf(zone(row.rows, 8, 16.0, 40.0), true);
+    REQUIRE(w.surf.size() == 1u);
+    CHECK(static_cast<f64>(w.surf[0].phase_spread) == doctest::Approx(row.spread).epsilon(1e-3));
+    World same = w;
+    Session s(std::move(w), nullptr);
+    s.walk = false;
+    s.tick(10);
+    f64 least = 1e9, most = -1e9, power = 0.0;
+    for (u32 i = 0; i < 480; ++i) {  // one period of 8 s at 60 ticks a second
+      s.tick();
+      f64 level = -1000.0;
+      for (u32 v = 0; v < s.stage.world_voice_count(); ++v) {
+        const WorldVoiceInfo info = s.stage.world_voice(v);
+        if (info.kind == WorldVoiceKind::Surf && info.level_db > -999.0f)
+          level = std::max(level, static_cast<f64>(info.level_db));
+      }
+      least = std::min(least, level);
+      most = std::max(most, level);
+      power += std::pow(10.0, level / 10.0) / 480.0;
+    }
+    REQUIRE(least > -999.0);
+    CHECK(std::fabs((most - least) - row.swing_db) < 0.2);
+    CHECK(most - least < last);
+    last = most - least;
+    // The mean over the period is the level the beds carry the same line at.
+    const Tunable voices("audio.world.surf", "0");
+    Session bed(std::move(same), nullptr);
+    bed.walk = false;
+    bed.tick(10);
+    CHECK(std::fabs(10.0 * std::log10(power) - bed.water_db()) < 0.05);
+    MESSAGE(row.rows << " rows: spread " << row.spread << ", " << most - least << " dB of swing");
+  }
+}
+
+TEST_CASE("surf stretch: a deep line's cull bound is over what it delivers") {
+  // The bound takes the nearer of the two lines the depth is costed as (`surf_bound_db` less
+  // `across_m`): fails 3 m in front of a zone that breaks at its two edges, with next to nothing
+  // between, if it takes the line in its middle (it is then about a fourteenth of what is heard).
+  const Tunable voices("audio.world.surf", "0");
+  const Tunable path("audio.world.path", "false");  // nothing taken back on the way
+  const Tunable cull("audio.world.surf_cull", "false");
+  for (const f64 off : {3.0, 30.0, 300.0}) {
+    std::vector<Surf> records = zone(8, 1, 16.0, off);
+    for (u32 k = 1; k < 7; ++k)
+      records[k].power_w_m = 0.01f;
+    World w;
+    w.surf = joined_surf(records, true);
+    REQUIRE(w.surf.size() == 1u);
+    const Surf line = w.surf[0];
+    Session s(std::move(w), nullptr);
+    s.walk = false;
+    s.tick(10);
+    REQUIRE(s.water_db() > -999.0);
+    CHECK(surf_bound_db(line, s.ears) >= s.water_db());
+  }
 }
 
 TEST_CASE("world refresh: a reopened stage starts clean") {

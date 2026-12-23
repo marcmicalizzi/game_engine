@@ -206,6 +206,52 @@ The staging's sea sent 316 records in reach a refresh, of which the cull dropped
 
 The worker's own time a refresh: **0.77 ms** at the mean (18.6 at most, the first refresh of a flight, every crown and source new); **2 refreshes of 1,079 late**, the tick's thread 1.27 ms in them together; **54 of 1,133 skipped** (the walk's standing stretches); the snapshot **45 KB** (335 crowns, 204 stretches, about 150 lines). What is left on a gather frame, 0.16 ms over an ordinary one, is the host's tables walked on the frame's thread — the canopy table's tiles (S112-2's 0.16 ms visit) and the cells of water in reach — and the snapshot's hash. **A first flight of this row** (21:00) had three frames at 72 to 77 ms: after a late refresh the next gather waited on the counter for a worker's job still queued behind the load's page reads; the mend (every job a claimer, above) took them off, and the case holds the worker over two refreshes.
 
+### One line a shore stretch
+
+Roadmap S128. Written 2026-12-23; not compiled or run. **`audio.world.surf_stretch`, off by default**, read by `join_surf` when a host attaches a scene. Off, the join is S122's above, to the byte. On, a stretch of shore is one line across the whole depth of its surf zone. S122's join leaves about two records a line on the forest staging because the zone is several cells deep and a line holds only the crests that arrive within an eighth of the period of each other; nobody on a beach hears those rows apart.
+
+**What a stretch is.** The records that sound are sorted by place and then by every other value they hold. The first one not yet in a line starts a stretch, and every neighbour of a member joins it while all of these hold:
+
+| Rule | Value | Why |
+|---|---|---|
+| the gap to a member | at most 32 m (`k_surf_stretch_gap_m`) | two of engine-view's 16 m cells: a hole of one cell is bridged and a hole of two is not. A choice |
+| the shore's direction | within 22.5° of the stretch's **first** record, either sense | S122's bin, held to the first and not to the neighbour, so a bay cannot turn right round inside one line. An even bend of 45° over 128 m stands 12.6 m off its chord, inside a record |
+| the length along the shore, and the depth across it | at most 128 m each (`k_surf_stretch_m`) | a line has one nearest point, one path and one bed. A 128 m line fits one of the eight 45° beds from 155 m off, and turns from 3 to 6 dB a doubling at 41 m (L / π). A choice |
+| the train | the same period | two trains have no common phase |
+
+The crests' arrival and the breaker's kind no longer split it. A surging breaker gives a quarter of its power, so its share is taken before the sum and the line's own share given back: the power **heard** is what is kept. Records that sound nothing are left out.
+
+**What the line tells the stage**, two numbers a host's records leave at 0 (`Surf` is 64 bytes, 56 until S128):
+
+- **`phase_spread`**, the share s of the period its crests arrive over. The arrivals' power-weighted mean of e^(2πiφ) has a length R, and s is the even spread with that length, sin(π s) / (π s) = R, so the pulse at the wave's own period keeps its size. The voice's envelope is the single crest's averaged over that window: one closed form at each end of it, a tick, for the three surf voices at most. At s = 1 it is steady. The beds hold the surf at its mean and do not change.
+- **`across_m`**, how far the breakers stand from the line, as a root mean square. The power is costed as two half lines that far on each side, which is Gauss's two-point rule, and the sound leaves from the louder one's nearest point, where its path is taken. It costs a refresh two more of the line's closed forms for such a line. Without it a deep zone is heard too quiet close by, since the near rows gain more than the far rows lose.
+
+The mixer gains nothing: it is sent bands and a place, as before.
+
+**The model's arithmetic** (computed, not measured). Rows an eighth of a period apart, the voice's loudest over its quietest in a period:
+
+| Rows | R | s | The line's swing | The rows' own swing |
+|---|---|---|---|---|
+| 2 | 0.924 | 0.218 | 13.0 dB | 16.4 dB |
+| 4 | 0.653 | 0.487 | 8.5 dB | 10.5 dB |
+| 6 | 0.308 | 0.744 | 4.2 dB | 5.8 dB |
+| 8 | 0 | 1 | 0 dB | 1.4 dB |
+
+The line is the smoother because a zone breaks everywhere between its rows and a record is one crest. **The energy is kept**: 200 m of shore, rows of 12.5 m records, the spreading alone, the joined level less the records' own sum:
+
+| Rows | 10 m from the nearest row | 100 m | 1,000 m | at 10 m without `across_m` |
+|---|---|---|---|---|
+| 1 | 0.00 dB | 0.00 | 0.00 | 0.00 |
+| 2 | 0.00 | 0.00 | 0.00 | −0.74 |
+| 4 | −0.30 | −0.001 | 0.00 | −1.68 |
+| 8 | −0.91 | −0.015 | 0.00 | −2.89 |
+
+**The order the records come in moves nothing**: the seeds, the chain and the sums all follow the sorted table, and the join is one thread's. The sort, a search of three runs a member and 26 halvings a line are its cost, at the attach and never at a refresh; `world_sound.join_surf` and `world_sound.join_surf_stretch` time both forms and have not been run.
+
+**Known, not mended**: two shores within 32 m of each other that run the same way (a narrow pond's banks, a spit's two sides) are one line between them, as S122's squares could also make them; and a shore's leftovers past a cap or a bend make short lines of their own.
+
+**What making it the default asks**: the forest staging's counts with it off and on (records, lines, and those costed in reach), the refresh's time in a release build on a quiet machine, the join's two bench rows, the level heard with the path on, and a listen on a beach. What the model rests on, and what it leaves out, is on [the grounding page](../experiments/world-sound.md#read-again-by-s128).
+
 ## Invariants
 
 - What `clip`, `play` and `stop` answer, and every handle, is the same in `Off`, `Null` and `Device` (the scripted session's answers compared, and the end-to-end replay's module state).
@@ -218,10 +264,11 @@ The worker's own time a refresh: **0.77 ms** at the mean (18.6 at most, the firs
 - The water's voices never pass `audio.world.streams`, `falls` and `surf`; no flow and no sea state hold none and send nothing; a promotion keeps a source's power; 2,400 ticks of a channel allocate nothing (S113).
 - A refresh's result is applied at its gather's tick plus `refresh_every / 2`, computed on a worker or not, so the render is the same bytes either way; a steady world starts no refresh; a late one is counted and the result is the one it would have been, and a compute on the tick's thread is counted late, never a worker's; a walker's tick allocates nothing with a worker through gather, schedule and apply; a reopened stage carries nothing of the last session (S122).
 - `join_surf` keeps the power of the records it joins (Σ W′ L) and its output is a function of the records alone (S122).
+- With `audio.world.surf_stretch` off the join is S122's to the byte; with it on it keeps the power the records are heard with, no line is longer than 128 m or stands for a zone deeper than that, and its lines do not depend on the records' order (S128).
 - Past `audio.world.max_water` records a gather keeps exactly the sources `compute` would keep, in the order it would hold them, with the counts it would make, and the render is the same bytes as with every record copied; under the cap a gather is S122's; a walk whose every gather crosses the cap allocates nothing (S127).
 - A stage opened again carries nothing of its last session, `stopped` included (S127).
 
-**Public API.** `include/systems/world_sound/world_sound.h` and, since S114, `path.h` (`air_absorption_db_per_m`, `clip_air_db_per_m` and the default air's two constants (S120), `foliage_db`, `ground_db`, `ground_bands_db`, `barrier_db`): `k_determinism`, `AudioMode`/`audio_mode_name`, `Answer`, `StageConfig` (`world`, `turbulence`), `StageStats`, `render_recipe`, `gain_from_db`, `read_scene_sound`, `SoundStage` (`set_canopy`, `set_wind`, `world_stats`, `world_voice`); and S112's `CanopyClass`, `Crown`, `CrownSink`, `CanopySource`, `WorldWind`, `WorldVoiceKind`/`WorldVoiceInfo`, `WorldStats`, `world_near_m`; S112-2's `world_near_crowns`, `world_walk_instances`, `Crown::extent_m`/`merged`, `WorldStats::held_db`/`held_ticks`/`place_retries`; S114's `ShelterSource`, `SoundStage::set_shelter`, `WorldStats::shelter`; S113's `Stretch`, `StretchSink`, `FlowSource`, `Surf`, `SurfSink`, `SurfSource`, `SoundStage::set_flow`/`set_surf` (S113's `WorldWind::water_time_s` went with S123: the water reads `world_time_s`), `surf_power_w_m`, `k_water_airborne_efficiency`, `WorldVoiceKind::Stream`/`Fall`/`Surf` and `WorldStats`' water counts; S122's `SoundStage::set_jobs`/`world_refresh_settled`, `join_surf`, `k_surf_join_m` and `WorldStats`' `refresh_*` counts and `snapshot_bytes`; S127's `StageConfig::gather_cap`.
+**Public API.** `include/systems/world_sound/world_sound.h` and, since S114, `path.h` (`air_absorption_db_per_m`, `clip_air_db_per_m` and the default air's two constants (S120), `foliage_db`, `ground_db`, `ground_bands_db`, `barrier_db`): `k_determinism`, `AudioMode`/`audio_mode_name`, `Answer`, `StageConfig` (`world`, `turbulence`), `StageStats`, `render_recipe`, `gain_from_db`, `read_scene_sound`, `SoundStage` (`set_canopy`, `set_wind`, `world_stats`, `world_voice`); and S112's `CanopyClass`, `Crown`, `CrownSink`, `CanopySource`, `WorldWind`, `WorldVoiceKind`/`WorldVoiceInfo`, `WorldStats`, `world_near_m`; S112-2's `world_near_crowns`, `world_walk_instances`, `Crown::extent_m`/`merged`, `WorldStats::held_db`/`held_ticks`/`place_retries`; S114's `ShelterSource`, `SoundStage::set_shelter`, `WorldStats::shelter`; S113's `Stretch`, `StretchSink`, `FlowSource`, `Surf`, `SurfSink`, `SurfSource`, `SoundStage::set_flow`/`set_surf` (S113's `WorldWind::water_time_s` went with S123: the water reads `world_time_s`), `surf_power_w_m`, `k_water_airborne_efficiency`, `WorldVoiceKind::Stream`/`Fall`/`Surf` and `WorldStats`' water counts; S122's `SoundStage::set_jobs`/`world_refresh_settled`, `join_surf`, `k_surf_join_m` and `WorldStats`' `refresh_*` counts and `snapshot_bytes`; S127's `StageConfig::gather_cap`; S128's `Surf::phase_spread`/`across_m`, `k_surf_stretch_m`, `k_surf_stretch_gap_m`.
 
 **Depends on.** `base`, `containers`, `math`, `hash`, `ids`, `log`, `io`, `json`, `schema`, `tunables`, `audio`, `audio_schemas`, `schemas` (for `engine.scene.Sound`), since S112 `gfx` for the wind's header alone (`domain/gfx/wind.h`: the model is not a capability; nothing of the device is used), since S122 `jobs` and `time` (the refresh on a host's Efficiency pool, and its time), and since F55 `scene_gen` for the scene file's one grammar (`scene_text.h`: not a capability, and below this one).
 
@@ -298,6 +345,7 @@ The refresh off the frame's thread and the surf's join (`tests/world_refresh_tes
 - **The line's law, in the stage**: one 128 m line through the beds with the path off at 2, 4, L / π, 4,000 and 8,000 m: the level less the law's one constant to 0.01 dB, 3.10 dB from 2 to 4 m, 6.02 from 4 to 8 km, 1.95 under the near asymptote at the turn.
 - **Reopened**: open, walk, close, open over a shore with no trees: one refresh started and none skipped, nothing on a voice before its tick, then the shore's surf and no crown; and over the same world standing still, the first refresh started, not skipped. **Stopped and opened again** (S127): the write failing at the ninth tick with the refresh gathered two ticks before still in flight, the stop settling it, eight ticks' frames pulled; opened again with the job system kept, no frame counted, the first refresh started and applied at its tick, frames pulled again and `stopped` false.
 - **The join**: 40 records of a straight shore into 10 lines, Σ W′ L the same to a part in 10⁶ and the length 640 m; crests half a period apart and a surging breaker kept apart; one record alone kept bit for bit. Heard (the surf all in the beds, `audio.world.surf` 0): the same level to 0.01 dB at 5, 60 and 400 m with the path off, and with it no quieter and within 0.5 dB (0.17, 0.02, 0.01 measured).
+- **One line a stretch** (S128; not yet run), eight cases: off is the default and S122's 40 lines from four rows of 640 m; on, five lines of 128 m whether the zone is one row deep or eight, and two deep where it passes 128 m; a shore bent 15° whole and 30° split, a hole of one record bridged and of two not; the power heard kept with surging breakers in the line; the same bytes under eight shuffles; the records' level at 10, 100 and 1,000 m within 0.02 dB (0.35 at 10 m from four rows); the swing over a period falling 13.0, 8.5, 4.2 and 0 dB with the zone's depth, its mean the beds'; and the cull's bound over a deep line's level.
 - **The line's law**: on a 128 m line, 3 dB a doubling at 2 to 4 m, 6.02 at 4 to 8 km, and the asymptotes crossing at L / π with the line 1.95 dB under the near one there.
 - **The cap at the gather** (S127): `audio.world.max_water` at 8, a channel's stretches and two falls sent farthest first with a few refused before any cap, a shore of surf nearer than most of the channel, and two faint records the cull skips; with 24 streams the cap is crossed in the flow table's visit, with 4 in the surf's. A walker's 600 ticks with the cap at the gather and without it (`StageConfig::gather_cap`): the same render hash, every voice's level to the bit, the same dropped, culled and seen counts, refreshes and commands, and the capped snapshot the smaller; the capped run again with a worker, the same bytes. Measured in `msvc-debug` (2026-12-11, a count, so the machine's load does not move it): 24 streams sent 27 stretches and 14 records of surf, 27 dropped past the cap, the snapshot 1,880 bytes capped against 3,504; 4 streams sent 7 and 14, 9 dropped, 1,664 bytes against 2,064. The case does not hold the order across the two kinds: the compute costing every stretch's slot before every surf's gave the same bytes. And a walker's first 1,260 ticks past the cap, from the stage's first tick and with no job system, allocate nothing: counted from the first tick, so the first gather to cross the cap is inside the count and the slots' reserve at `open` is what the case holds (counted from tick 60, as first written, the slots had grown at the first gather and the case passed without the reserve).
 

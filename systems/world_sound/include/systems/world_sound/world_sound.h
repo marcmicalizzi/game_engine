@@ -212,6 +212,13 @@ struct Surf {
   f32 surf_similarity = 0.0f;
   f32 period_s = 0.0f;
   f32 arrival_s = 0.0f;
+  // **A stretch the zone was joined across** (S128; world_sound.md, "One line a shore stretch"):
+  // the share of the period its crests' arrivals are spread over, evenly about `arrival_s` (0: one
+  // crest, which a host's own records and S122's lines are; 1: a steady hiss), and how far its
+  // breakers stand from the line across the shore, the power-weighted root mean square in metres
+  // (0: all on it).
+  f32 phase_spread = 0.0f;
+  f32 across_m = 0.0f;
 };
 /// The wave power a stretch of shore takes in, watts a metre: a sea's deep-water energy flux,
 /// rho g^2 H^2 T / (64 pi) for significant height H and peak period T, which shoaling keeps to the
@@ -236,7 +243,19 @@ inline constexpr f64 k_water_airborne_efficiency = 1.75e-7;
 /// at their power-weighted height, similarity and phase, and carries **their power, W' L summed**,
 /// spread over its length. A record alone in its group is kept as it is. Appends to `out` in a
 /// deterministic order (the squares', then the groups' keys); answers the lines appended.
+///
+/// **With `audio.world.surf_stretch` on** (S128, off by default; world_sound.md, "One line a shore
+/// stretch") the records of a stretch of shore are one line across the whole depth of the surf
+/// zone, whatever their crests' arrival and their breakers' kind: those a chain of neighbours no
+/// more than `k_surf_stretch_gap_m` apart reaches from the stretch's first, whose shore runs within
+/// 22.5 degrees of its, over at most `k_surf_stretch_m` along the shore and across it. The line
+/// carries the power they are heard with (a surging breaker's quarter taken), how far the arrivals
+/// spread (`Surf::phase_spread`) and how deep the zone is (`Surf::across_m`). Records that would
+/// sound nothing (no power, length or period, or a value that is not finite) are left out, and the
+/// lines are a function of the records' values, never of their order.
 inline constexpr f64 k_surf_join_m = 64.0;
+inline constexpr f64 k_surf_stretch_m = 128.0;
+inline constexpr f64 k_surf_stretch_gap_m = 32.0;
 u32 join_surf(const Surf* records, u32 count, Vector<Surf>& out);
 struct SurfSink {
   void* user = nullptr;

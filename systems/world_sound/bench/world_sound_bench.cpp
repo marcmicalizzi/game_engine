@@ -119,6 +119,54 @@ void world_tick(bench::State& state, bool path) {
   if (terms != nullptr) terms->reset();
 }
 
+// **A sea's records joined, as a host does once at the attach** (S128): N records of a surf zone
+// four rows deep, 16 m apart, the rows' crests an eighth of the period apart, along a shore that
+// bends 90 degrees over its length; one iteration is the whole join. 4,000 is about the forest
+// staging's 3,920. The two rows are S122's 64 m squares and S128's one line a stretch.
+void join_surf_bench(bench::State& state, bool stretch) {
+  tunables::Tunable* form = tunables::find("audio.world.surf_stretch");
+  if (form == nullptr) return;
+  form->set_from_text(stretch ? "true" : "false");
+  const u32 n = static_cast<u32>(state.arg());
+  const u32 columns = n / 4;
+  const f64 radius = 16.0 * static_cast<f64>(columns) / 1.5707963267948966;
+  Vector<world_sound::Surf> records;
+  records.reserve(n);
+  for (u32 i = 0; i < columns; ++i) {
+    const f64 a = 1.5707963267948966 * static_cast<f64>(i) / static_cast<f64>(columns);
+    for (u32 k = 0; k < 4; ++k) {
+      const f64 r = radius + 16.0 * static_cast<f64>(k);
+      world_sound::Surf s;
+      s.at = WorldPos{r * std::sin(a), 0.0, r * std::cos(a)};
+      s.along = Vec2{static_cast<f32>(std::cos(a)), static_cast<f32>(-std::sin(a))};
+      s.length_m = 16.0f;
+      s.power_w_m = 900.0f;
+      s.height_m = 1.0f;
+      s.surf_similarity = 0.6f;
+      s.period_s = 8.0f;
+      s.arrival_s = static_cast<f32>(k);
+      records.push_back(s);
+    }
+  }
+  Vector<world_sound::Surf> lines;
+  lines.reserve(n);
+  while (state.keep_running()) {
+    lines.clear();
+    bench::keep(
+        world_sound::join_surf(records.data(), static_cast<u32>(records.size()), lines));
+  }
+  state.set_items(n);
+  form->reset();
+}
+
+ENGINE_BENCH_ARGS(world_sound_join_surf, "world_sound.join_surf", 500, 4000) {
+  join_surf_bench(state, false);
+}
+
+ENGINE_BENCH_ARGS(world_sound_join_surf_stretch, "world_sound.join_surf_stretch", 500, 4000) {
+  join_surf_bench(state, true);
+}
+
 ENGINE_BENCH_ARGS(world_sound_world_tick, "world_sound.world_tick", 100, 1000, 8000) {
   world_tick(state, true);
 }

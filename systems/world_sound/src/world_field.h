@@ -180,6 +180,7 @@ class WorldField {
     f64 path[8] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};  // a bubble takes its own band's
     f64 period_s = 0.0;                                      // the surf's
     f64 arrival_s = 0.0;
+    f64 phase_spread = 0.0;  // S128: the share of the period its crests arrive over (0: one crest)
   };
   // A water voice's own between ticks: the bubbles' clock and the next resonator.
   struct WaterVoice {
