@@ -149,7 +149,7 @@ f64 wall_push_m3_per_s2(FootToe toe, f64 q_m2_per_s, f64 wall_m, f64 gravity) no
 }
 
 f64 foot_behind_m(f64 foot_bed_m, f64 foot_depth_m, f64 back_bed_m, f64 back_depth_m) noexcept {
-  if (back_bed_m >= foot_bed_m + foot_depth_m) return foot_depth_m;
+  if (back_bed_m > foot_bed_m + foot_depth_m) return foot_depth_m;
   const f64 over = back_depth_m + (back_bed_m - foot_bed_m);
   return over > 0.0 ? over : 0.0;
 }

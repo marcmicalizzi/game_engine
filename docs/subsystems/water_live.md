@@ -350,7 +350,8 @@ nothing. No host makes a fall yet, so nothing reads the tunable but the cases.
 **Held by** `tests/live_fall_tests.cpp`, no device: each of the four ends with its accounts closed, a
 surge that wakes a foot no sooner than the fall's delay, a retirement drained within one delay, a
 save and a load, a world rate of 0, the three policies, a lip cut by a tile line, and the toe's branch
-over a floor (Rand's speed within 5 %) and over a deep pool (the jet's bytes).
+over a floor in both its forms (each one's own speed within 5 %) and over a deep pool (the jet's
+bytes), and its tunable's three values by name.
 
 **Not built.** The baked reaches of a channel split at a lip are not yet joined into a
 `LiveFallDesc` (W254, when a host steps more than one place).
@@ -392,8 +393,9 @@ against the reference within S × 2⁻²³ of the water involved, as the step's 
 ends awake and over the four states in turn, and over a pool with a source and a sink of its own
 (the landing water is a term apart after them, in the reference's order); the GPU time of a tick
 with and without one link is reported. The toe's branch is held the same way over a floor in both its
-forms, with the speed past the foot to a thousandth, and over the deep pool to the jet's own bytes.
-By how much the two agree is written here at the first run.
+forms, with the speed past the foot to a thousandth (a chosen bound; the depths' is the derived one),
+the two forms told apart by that speed, and over the deep pool to the jet's own bytes; the default's
+frames are counted to hold no pass of it. By how much the two agree is written here at the first run.
 
 ## Capability contract (ADR-0027)
 

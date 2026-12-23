@@ -568,6 +568,42 @@ TEST_CASE("water_state: fall foot: the wall's push is counted once at any depth 
   }
 }
 
+TEST_CASE("water_state: fall foot: each form of the wall's push is its own fit") {
+  // The two forms written out apart from the code, in the critical depth's terms as the grounding
+  // page has them: y_1 = 0.54 H (d_c / H)^1.275 and y_p = H (d_c / H)^0.66. The first three are the
+  // page's falls, by hand 0.649 and 0.623, 0.0733 and 0.1260, 1.919 and 3.269 m^3/s^2; at the last,
+  // a d_c / H of 0.002, the pool's form asks for more than the fall's energy and is held to it.
+  struct Fall {
+    f64 q;
+    f64 drop;
+    bool capped;
+  };
+  const f64 thin = std::sqrt(k_g * 0.004 * 0.004 * 0.004);
+  const std::array<Fall, 4> falls{
+      {{0.3, 1.0, false}, {0.10 / 3.5, 2.0, false}, {1.0 / 3.0, 10.0, false}, {thin, 2.0, true}}};
+  for (const Fall& fall : falls) {
+    CAPTURE(fall.q);
+    CAPTURE(fall.drop);
+    const f64 dc = std::cbrt(fall.q * fall.q / k_g);
+    const f64 ratio = dc / fall.drop;
+    const f64 jet = fall.q * std::cbrt(k_g * fall.q) / 0.715;
+    const f64 y1 = 0.54 * fall.drop * std::pow(ratio, 1.275);
+    const f64 yp = fall.drop * std::pow(ratio, 0.66);
+    const f64 by_toe = fall.q * fall.q / y1 + 0.5 * k_g * y1 * y1 - jet;
+    const f64 by_pool = 0.5 * k_g * yp * yp;
+    const f64 cap = fall.q * std::sqrt(2.0 * k_g * (fall.drop + 1.5 * dc)) - jet;
+    REQUIRE((by_pool > cap) == fall.capped);
+    REQUIRE(by_toe < cap);
+    // Far enough apart that neither passes for the other: by 4 % at the least.
+    REQUIRE(std::fabs(by_pool - by_toe) > 0.03 * by_toe);
+    const f64 toe = water_state::wall_push_m3_per_s2(FootToe::toe, fall.q, fall.drop, k_g);
+    const f64 pool = water_state::wall_push_m3_per_s2(FootToe::pool, fall.q, fall.drop, k_g);
+    CHECK(std::fabs(toe - by_toe) < 1e-9 * by_toe);
+    CHECK(std::fabs(pool - std::min(by_pool, cap)) < 1e-9 * by_pool);
+    CHECK(std::fabs(water_state::toe_depth_m(fall.q, fall.drop, k_g) - y1) < 1e-9 * y1);
+  }
+}
+
 TEST_CASE("water_state: fall foot: no toe leaves with more energy than the fall has") {
   // Both forms over d_c / H from 0.001 to 1/3 (H at least three critical depths is a free fall). A
   // push capped at q (sqrt(2 g E) - v_b), E = H + 1.5 d_c, leaves a run-out with q v + g h^2 / 2 at
@@ -661,6 +697,8 @@ TEST_CASE("water_state: fall foot: each foot cell reads the water one cell back 
   CHECK(std::fabs(water_state::foot_behind_m(0.0, 0.2, 0.1, 0.05) - 0.15) < 1e-15);
   CHECK(water_state::foot_behind_m(0.0, 0.2, -0.5, 0.2) == 0.0);
   CHECK(water_state::foot_behind_m(0.0, 0.07, 1.0, 0.02) == 0.07);
+  // A dry foot on level ground reads the water behind it: that water already pushes.
+  CHECK(water_state::foot_behind_m(0.0, 0.0, 0.0, 0.3) == 0.3);
 }
 
 TEST_CASE("water_state: fall foot: the pool takes the jet's momentum, no more and no less") {

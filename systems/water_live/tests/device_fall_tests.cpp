@@ -20,6 +20,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -159,6 +160,7 @@ struct Pair {
   FootWall wall;     // the toe's branch (W377), the jet alone unless asked for
   Vector<u32> back;  // the cell behind each foot cell
   std::vector<f64> behind;
+  u32 toe_passes = 0;  // the toe's passes recorded so far
 
   Pair(gfx::Device& on, Ops ops, End below = pool(), std::span<const f64> source = {},
        FootToe toe = FootToe::jet)
@@ -276,6 +278,8 @@ struct Pair {
       REQUIRE_MESSAGE(gfx::submit_immediate(
                           device, [&](gfx::CommandList c) { graph.execute(c); }, &error),
                       error);
+      for (u32 p = 0; p < graph.pass_count(); ++p)
+        if (std::string_view(graph.pass_name(p)) == "water.fall.toe") ++toe_passes;
     }
   }
 
@@ -383,7 +387,9 @@ TEST_CASE("water_live: fall ring: the toe's branch on the card is the reference'
     REQUIRE_MESSAGE(step.read_state(h, hu, hv, &error), error);
     return std::pair<std::vector<f64>, std::vector<f64>>(std::move(h), std::move(hu));
   };
+  // By hand (live_fall_tests.cpp) 1.5, 7.81 and 11.87 m/s, so each value is told from the others.
   f64 slow = 0.0;
+  f64 by_toe = 0.0;
   for (const FootToe toe : {FootToe::jet, FootToe::toe, FootToe::pool}) {
     CAPTURE(static_cast<u32>(toe));
     Pair pair(device, Ops::fixed, floor_end(), {}, toe);
@@ -394,12 +400,17 @@ TEST_CASE("water_live: fall ring: the toe's branch on the card is the reference'
     const f64 speed = hu[past] / h[past];
     const f64 wanted = pair.lower_ref->momentum_x()[past] / pair.lower_ref->depth()[past];
     MESSAGE("past the foot " << speed << " m/s, the reference " << wanted);
-    // The speed is a quotient of two sums a thousand steps long: a thousandth of itself.
+    // Chosen, not derived: a thousandth of the speed, about nine times what compare() allows the
+    // depths' sum over these steps. One cell's quotient has no bound of its own from the sums'.
     CHECK(std::fabs(speed - wanted) <= 1e-3 * wanted);
-    if (toe == FootToe::jet)
-      slow = speed;
-    else
+    // The default records no pass of its own; the others one a tick, the foot being awake.
+    CHECK(pair.toe_passes == (toe == FootToe::jet ? 0u : 240u));
+    if (toe == FootToe::jet) slow = speed;
+    if (toe == FootToe::toe) {
       CHECK(speed > 2.0 * slow);
+      by_toe = speed;
+    }
+    if (toe == FootToe::pool) CHECK(speed > 1.3 * by_toe);
   }
   // Over the deep pool the step gives the whole push, so the branch leaves the same bytes.
   Pair jet(device, Ops::fixed);

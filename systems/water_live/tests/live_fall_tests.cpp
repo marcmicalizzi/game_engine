@@ -2,6 +2,7 @@
 // two ends"): the four ways its tiles may sleep or wake, a retirement, a save, and the sleeping
 // end's three policies. No device. The fall is the live-falls grounding's tall one, 1 m^3/s over
 // 3 m dropping 10 m into 1.5 m of water, 1.428 s in the air: 85.7 ticks at a world rate of 1.
+#include <foundation/tunables/tunables.h>
 #include <systems/water_live/live_fall.h>
 #include <systems/water_live/tiles.h>
 
@@ -440,7 +441,9 @@ TEST_CASE("water_live: fall ends: a floor under a fall runs out at the toe's spe
   // The tall fall onto a floor with no friction and a free edge, fed the solved discharge (W377;
   // water_state.md, "The toe's branch"). By hand, a metre of lip: q 0.333, d_c 0.225 m, so y_1 =
   // 0.54 x 10 x (1.13e-5)^0.425 = 0.0427 m at 7.81 m/s. With the jet alone the run-out has 0.692 of
-  // force, less than the critical section's 0.742, and leaves near 1.5 m/s.
+  // force, less than the critical section's 0.742, and leaves near 1.5 m/s. The pool's form adds
+  // g y_p^2 / 2 to that, y_p = 10 x (1.13e-5)^0.22 = 0.816 m, so 3.96 of force: 0.0281 m deep at
+  // 11.87 m/s. Three speeds far enough apart that no value of the setting passes for another.
   Ends ends = raw_ends();
   ends.lower = area(k_pool, k_across, static_cast<i32>(k_reach), 0.05);
   ends.lower.manning = 0.0;
@@ -448,10 +451,22 @@ TEST_CASE("water_live: fall ends: a floor under a fall runs out at the toe's spe
   const f64 q = k_q / k_width;
   const f64 toe_speed = q / water_state::toe_depth_m(q, k_drop, 9.81);
   CHECK(std::fabs(toe_speed - 7.81) < 0.01);
-  std::array<f64, 2> speed{};
-  for (u32 k = 0; k < 2; ++k) {
+  // The fast depth that carries the pool form's force, by halving under the critical depth.
+  const f64 y_p = k_drop * std::pow(q * q / (9.81 * k_drop * k_drop * k_drop), 0.22);
+  const f64 force = q * water_state::brink_speed_m_per_s(q, 9.81) + 0.5 * 9.81 * y_p * y_p;
+  f64 thin = 1e-4;
+  f64 deep = std::cbrt(q * q / 9.81);
+  for (u32 k = 0; k < 100; ++k) {
+    const f64 h = 0.5 * (thin + deep);
+    (q * q / h + 0.5 * 9.81 * h * h > force ? thin : deep) = h;
+  }
+  const f64 pool_speed = q / deep;
+  CHECK(std::fabs(pool_speed - 11.87) < 0.02);
+  const std::array<FootToe, 3> toes{FootToe::jet, FootToe::toe, FootToe::pool};
+  std::array<f64, 3> speed{};
+  for (u32 k = 0; k < 3; ++k) {
     CAPTURE(k);
-    Rig rig(ends, k == 0 ? FootToe::jet : FootToe::toe);
+    Rig rig(ends, toes[k]);
     CHECK_FALSE(rig.fall.deep_foot());
     rig.run(900, false, true);
     // Halfway from the foot, column 11, to the free edge.
@@ -464,10 +479,25 @@ TEST_CASE("water_live: fall ends: a floor under a fall runs out at the toe's spe
     check_accounts(rig);
   }
   MESSAGE("past the foot " << speed[0] << " m/s with the jet alone, " << speed[1]
-                           << " m/s with the toe's branch, Rand's " << toe_speed);
+                           << " m/s by the toe, Rand's " << toe_speed << ", " << speed[2]
+                           << " m/s by his pool, the balance's " << pool_speed);
   CHECK(speed[0] < 0.5 * toe_speed);
   // The scheme's face behind the foot loses about a hundredth of the toe's force (fall_foot_tests).
   CHECK(std::fabs(speed[1] - toe_speed) < 0.05 * toe_speed);
+  CHECK(std::fabs(speed[2] - pool_speed) < 0.05 * pool_speed);
+}
+
+TEST_CASE("water_live: fall ends: the foot's setting gives each of its three values by name") {
+  tunables::Tunable* setting = tunables::find("water_live.fall.toe");
+  REQUIRE(setting != nullptr);
+  CHECK(water_live::fall_foot_toe() == FootToe::jet);  // the default
+  CHECK(setting->set_from_text("toe"));
+  CHECK(water_live::fall_foot_toe() == FootToe::toe);
+  CHECK(setting->set_from_text("pool"));
+  CHECK(water_live::fall_foot_toe() == FootToe::pool);
+  CHECK(setting->set_from_text("jet"));
+  CHECK(water_live::fall_foot_toe() == FootToe::jet);
+  setting->reset();
 }
 
 TEST_CASE("water_live: fall ends: over a deep pool the toe's branch is the jet's, to the bit") {
@@ -484,7 +514,6 @@ TEST_CASE("water_live: fall ends: over a deep pool the toe's branch is the jet's
       differ += jet.lower.momentum_x(x, y) != toe.lower.momentum_x(x, y) ? 1u : 0u;
     }
   CHECK(differ == 0u);
-  CHECK(water_live::fall_foot_toe() == FootToe::jet);  // the tunable's default
 }
 
 TEST_CASE("water_live: fall ends: what is no fall is refused with a sentence") {

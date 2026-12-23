@@ -765,6 +765,8 @@ downstream and the jump stands where the step puts it; nothing here draws or pla
   y_1 = 0.54 H (d_c/H)^1.275 (`toe_depth_m`), so the run-out is his toe at every drop. `pool` is
   W = g y_p²/2, y_p = H (d_c/H)^0.66, his water behind the nappe. Neither passes
   q √(2gH + 3 v_c²) − q v_b, the run-out at the speed of the fall's whole energy, H + 1.5 d_c.
+  The fits are second-hand and their range is not known; the form chosen is applied at every d_c/H a
+  free fall has, up to 1/3, with that energy its only limit: under about 0.08, an extrapolation.
 - **H here is the wall**, the lip's bed over the foot's, a height of ground; the link's own drop is
   between levels and sets the delay.
 - **The depth behind** (`foot_back_cells`, `foot_behind_m`): the first cell off the foot walking back up
@@ -805,8 +807,8 @@ it and a run-out 0.206 m deep at 1.46 m/s, 0.516 of the toe's force. That is the
 **The toe's branch** is held beside it (W377, not yet run): the same strip with it on runs out within
 5 % of the toe's depth and speed and 3 % of its force over the floor and under 0.3 m of tailwater,
 and stands where the jet's does under 0.52 and 0.6 m; a tail taken from 0.3 to 0.6 m and back finds
-the first state again; the law swept over 801 depths on three falls and both forms, continuous and
-the wall's push counted once at each; no form over a d_c / H from 0.001 to 1/3 leaving with more than
+the first state again; each form's push against its own fit written out apart; the law swept over
+801 depths on three falls and both forms, continuous and the wall's push counted once at each; no form over a d_c / H from 0.001 to 1/3 leaving with more than
 the fall's energy; the default adding nothing to the bit, and what misfits refused.
 
 **The cases** (`tests/fall_link_tests.cpp`, eleven, first run 2026-12-17; each bound's derivation is beside

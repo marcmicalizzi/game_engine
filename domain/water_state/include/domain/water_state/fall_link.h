@@ -59,7 +59,9 @@ f64 plunge_pool_depth_m(f64 drop_m, f64 critical_depth_m) noexcept;
 /// toe's branch"). On a floor the real jet is turned, which stands water behind it, and that water
 /// pushes on the drop's wall: the toe leaves with the jet's momentum and that push. A height field
 /// turns no jet, so without this its foot leaves near critical. Which of Rand's fits says how large
-/// the push is, is a setting, because under d_c / H of about 0.08 they part from one another.
+/// the push is, is a setting, because under d_c / H of about 0.08 they part from one another. They
+/// are read second-hand (stream-profile.md) and the range they were fit over is not known: the form
+/// chosen is applied at every d_c / H a free fall has, up to 1/3, an extrapolation where it is one.
 enum class FootToe : u8 {
   /// The jet's momentum alone, whatever the foot's depth (W255): the default.
   jet = 0,
@@ -71,8 +73,9 @@ enum class FootToe : u8 {
 };
 
 /// Rand's toe: the depth a fall of `q` (m^2/s) over a wall `wall_m` high runs out at along a floor,
-/// 0.54 H D^0.425 with D = q^2 / (g H^3) (as stream-profile.md records it, a secondary reading).
-/// 0 when any of the three is not positive and finite.
+/// 0.54 H D^0.425 with D = q^2 / (g H^3) (as stream-profile.md records it, a secondary reading;
+/// the range of Rand's data is not read, and no D is refused or clamped for it). 0 when any of the
+/// three is not positive and finite.
 f64 toe_depth_m(f64 q_m2_per_s, f64 wall_m, f64 gravity) noexcept;
 
 /// The push of the water a real fall stands behind its jet on a floor, a metre of lip over the
@@ -83,8 +86,9 @@ f64 toe_depth_m(f64 q_m2_per_s, f64 wall_m, f64 gravity) noexcept;
 f64 wall_push_m3_per_s2(FootToe toe, f64 q_m2_per_s, f64 wall_m, f64 gravity) noexcept;
 
 /// The depth of water that pushes on a foot cell from behind, over the foot's own bed: the cell
-/// behind's surface over that bed, or, where that cell's bed stands at or over the foot's surface
-/// (the drop's wall itself), the foot's own depth, which is what a wall pushes back with.
+/// behind's surface over that bed, or, where that cell's bed stands over the foot's surface (the
+/// drop's wall itself), the foot's own depth, which is what a wall pushes back with. A dry foot on
+/// a level bed has no wall behind it: the water there is read, or its push would be given twice.
 f64 foot_behind_m(f64 foot_bed_m, f64 foot_depth_m, f64 back_bed_m, f64 back_depth_m) noexcept;
 
 /// Whether a drop is a fall the link may carry: H at least three critical depths (the grounding's

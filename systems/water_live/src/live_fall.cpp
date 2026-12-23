@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace engine::water_live {
 
@@ -65,19 +66,20 @@ bool LiveFall::create(const LiveFallDesc& desc, std::string* error) {
   const f64 critical_depth = critical_speed > 0.0 ? q / critical_speed : 0.0;
   if (!(critical_depth > 0.0) || !water_state::is_free_fall(desc.drop_m, critical_depth))
     return fail(error, "a live fall's drop is under three critical depths");
-  back_cells_.clear();
-  behind_m_.clear();
+  // Kept apart until nothing can refuse it: a fall already made keeps its own cells.
+  Vector<u32> back;
   if (desc.toe != FootToe::jet) {
     if (!(desc.wall_m > 0.0) || !std::isfinite(desc.wall_m))
       return fail(error, "a live fall whose foot takes the toe's branch needs its wall's height");
     if (!water_state::foot_back_cells({desc.cells.data(), desc.cells.size()}, pool.grid.nx,
-                                      pool.grid.ny, desc.direction_x, desc.direction_z,
-                                      back_cells_))
+                                      pool.grid.ny, desc.direction_x, desc.direction_z, back))
       return fail(error, "a live fall's foot has no cells behind it");
-    behind_m_.resize(back_cells_.size());
   }
   const f64 delay = water_state::free_fall_delay_s(desc.drop_m, desc.gravity);
   desc_ = desc;
+  back_cells_ = std::move(back);
+  behind_m_.clear();
+  behind_m_.resize(back_cells_.size());
   link_.emplace(delay, water_state::fall_ring_ticks(delay, desc.lowest_rate),
                 water_state::FallLip{desc.width_m, desc.gravity});
   if (!link_->valid()) return fail(error, "a live fall's link has no delay");

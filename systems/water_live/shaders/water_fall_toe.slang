@@ -177,7 +177,7 @@ float wall_push(float q) {
 // water_state::foot_behind_m.
 float behind(float bed_at, float depth_at, float bed_back, float depth_back) {
   precise float surface = bed_at + depth_at;
-  if (bed_back >= surface) return depth_at;
+  if (bed_back > surface) return depth_at;
   precise float rise = bed_back - bed_at;
   precise float over = depth_back + rise;
   return max(over, 0.0);
