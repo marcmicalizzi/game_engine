@@ -578,11 +578,11 @@ TEST_CASE("vertex colour: every level's vertices hold the colour authored at the
 TEST_CASE("vertex colour: a pipeline takes the constant only where the scene holds colours") {
   ScenePipelineFacts facts;
   CHECK_FALSE(has_constant(resolve_pipeline_choice(facts, false, 0).specialization));
-  CHECK_FALSE(has_constant(scene_gi_sample_specialization(facts, 0)));
+  CHECK_FALSE(has_constant(scene_gi_sample_specialization(facts, 0, 0)));
   const u32 before = resolve_pipeline_choice(facts, true, 0).specialization.count;
   facts.vertex_color = true;
   CHECK(has_constant(resolve_pipeline_choice(facts, false, 0).specialization));
-  CHECK(has_constant(scene_gi_sample_specialization(facts, 0)));
+  CHECK(has_constant(scene_gi_sample_specialization(facts, 0, 0)));
   CHECK(resolve_pipeline_choice(facts, true, 0).specialization.count == before + 1);
   // The half-rate sun pass and the sun pass read no colour.
   CHECK_FALSE(has_constant(scene_fact_specialization(facts)));
