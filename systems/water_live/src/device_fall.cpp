@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstring>
 #include <shaders/water_fall.spv.h>
+#include <shaders/water_fall_toe.spv.h>
 
 // The host half of the ring on the card (docs/subsystems/water_live.md, "The ring on the card").
 
@@ -18,6 +19,10 @@ namespace {
 // The shader reads the upper grid's ledger as floats, at these words.
 static_assert(offsetof(WaterLedger, open_hi) == 6 * sizeof(f32));
 static_assert(offsetof(WaterLedger, open_lo) == 10 * sizeof(f32));
+// And the toe's shader the record's last landing, and FootToe's values, as numbers.
+static_assert(offsetof(FallRecord, landed_m3) == 16 * sizeof(f32));
+static_assert(static_cast<u32>(water_state::FootToe::toe) == 1u &&
+              static_cast<u32>(water_state::FootToe::pool) == 2u);
 
 // WaterFallParams::flags (shaders/water_fall.slang).
 constexpr u32 k_fall_given = 1u;
@@ -81,8 +86,12 @@ void DeviceFall::destroy() noexcept {
     if (pipeline.pipeline.valid()) gfx::destroy_compute_pipeline(*device_, pipeline);
     pipeline = {};
   }
-  if (module_.valid()) gfx::destroy_shader_module(*device_, module_);
-  module_ = {};
+  if (toe_pipeline_.pipeline.valid()) gfx::destroy_compute_pipeline(*device_, toe_pipeline_);
+  toe_pipeline_ = {};
+  for (gfx::ShaderModuleHandle* m : {&module_, &toe_module_}) {
+    if (m->valid()) gfx::destroy_shader_module(*device_, *m);
+    *m = {};
+  }
   device_ = nullptr;
 }
 
@@ -105,6 +114,16 @@ bool DeviceFall::create(const gfx::Device& device, const DeviceFallDesc& desc, s
   if (!positive_finite(desc.width_m) || !positive_finite(desc.solved_m3s) ||
       !positive_finite(desc.gravity))
     return fail(error, "water_live: a fall needs a width, a solved discharge and a gravity");
+  const bool toe = desc.toe != water_state::FootToe::jet;
+  Vector<u32> back;
+  if (toe) {
+    if (!positive_finite(desc.wall_m))
+      return fail(error, "water_live: a fall whose foot takes the toe's branch needs its wall");
+    const water_state::Config& below = desc.lower->config();
+    if (!water_state::foot_back_cells(desc.cells, below.nx, below.ny, desc.direction_x,
+                                      desc.direction_y, back))
+      return fail(error, "water_live: a fall's foot has no cells behind it");
+  }
   windows_ = water_state::FallWindows(desc.delay_s, desc.entries);
   if (!windows_.valid()) return fail(error, "water_live: a fall with no delay or no ring");
 
@@ -119,6 +138,8 @@ bool DeviceFall::create(const gfx::Device& device, const DeviceFallDesc& desc, s
   direction_x_ = desc.direction_x;
   direction_y_ = desc.direction_y;
   gravity_ = desc.gravity;
+  toe_ = desc.toe;
+  wall_m_ = desc.wall_m;
   running_ = false;
   resting_s_ = 0.0;
 
@@ -128,6 +149,13 @@ bool DeviceFall::create(const gfx::Device& device, const DeviceFallDesc& desc, s
   for (u32 e = 0; e < static_cast<u32>(Entry::count) && made; ++e)
     made = gfx::create_compute_pipeline(device, module_, k_entries[e], {}, sizeof(FallParams),
                                         gfx::Specialization{}, pipelines_[e], error);
+  if (made && toe) {
+    toe_module_ = gfx::create_shader_module(device, shaders::k_water_fall_toe_spirv,
+                                            shaders::k_water_fall_toe_spirv_size, error);
+    made = toe_module_.valid() &&
+           gfx::create_compute_pipeline(device, toe_module_, "fall_toe", {}, sizeof(FallToeParams),
+                                        gfx::Specialization{}, toe_pipeline_, error);
+  }
   const u64 ring_bytes = sizeof(FallRecord) + u64{windows_.capacity()} * 2 * sizeof(f32);
   made =
       made &&
@@ -135,12 +163,15 @@ bool DeviceFall::create(const gfx::Device& device, const DeviceFallDesc& desc, s
                          gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress |
                              gfx::BufferUsage::TransferSrc | gfx::BufferUsage::TransferDst,
                          false, ring_, error) &&
-      gfx::create_buffer(device, u64{foot_cells_} * sizeof(u32),
+      gfx::create_buffer(device, (u64{foot_cells_} + back.size()) * sizeof(u32),
                          gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
                          cells_, error) &&
       gfx::create_buffer(device, ring_bytes, gfx::BufferUsage::TransferDst, true, staging_, error);
   if (made) {
     std::memcpy(cells_.mapped, desc.cells.data(), desc.cells.size_bytes());
+    if (toe)
+      std::memcpy(static_cast<char*>(cells_.mapped) + desc.cells.size_bytes(), back.data(),
+                  usize{back.size()} * sizeof(u32));
     made = run_graph(
         device,
         [&](gfx::RenderGraph& graph) {
@@ -189,6 +220,43 @@ void DeviceFall::add_pass(gfx::RenderGraph& graph, const char* name, Entry entry
       [&pipeline, p](gfx::CommandList commands, gfx::RenderGraph&) {
         commands.bind_pipeline(gfx::BindPoint::Compute, pipeline.pipeline);
         commands.push_constants(pipeline.layout, gfx::ShaderStage::Compute, 0, sizeof p, &p);
+        commands.dispatch(1, 1, 1);
+      });
+}
+
+// The toe's branch of what the release has just landed (W377), from the lower grid's depths as the
+// tick finds them: the copy that holds the state as recorded so far.
+void DeviceFall::add_toe_pass(gfx::RenderGraph& graph, f64 tick_s, gfx::RgBuffer ring,
+                              const StepBuffers& lower) {
+  const u32 copy = lower_->current_copy();
+  const f64 cell = lower_->config().cell_m;
+  FallToeParams p;
+  p.ring = ring_.address;
+  p.source = lower_->source_buffer().address;
+  p.cells = cells_.address;
+  p.state = lower_->state_buffer(copy).address;
+  p.bed = lower_->bed_buffer().address;
+  p.foot_cells = foot_cells_;
+  p.pool_cells = lower_->cell_count();
+  p.toe = static_cast<u32>(toe_);
+  p.gravity = static_cast<f32>(gravity_);
+  p.wall_m = static_cast<f32>(wall_m_);
+  p.per_drop = static_cast<f32>(1.0 / (gravity_ * wall_m_ * wall_m_ * wall_m_));
+  p.per_lip = static_cast<f32>(1.0 / (tick_s * width_m_));
+  p.per_cell = static_cast<f32>(width_m_ / (static_cast<f64>(foot_cells_) * cell * cell));
+  p.direction_x = static_cast<f32>(direction_x_);
+  p.direction_y = static_cast<f32>(direction_y_);
+  graph.add_pass(
+      "water.fall.toe", gfx::PassKind::Compute,
+      [&](gfx::PassBuilder& b) {
+        b.read(ring, gfx::Access::ComputeRead);
+        b.read(lower.state[copy], gfx::Access::ComputeRead);
+        b.read(lower.bed, gfx::Access::ComputeRead);
+        b.write(lower.source, gfx::Access::ComputeReadWrite);
+      },
+      [this, p](gfx::CommandList commands, gfx::RenderGraph&) {
+        commands.bind_pipeline(gfx::BindPoint::Compute, toe_pipeline_.pipeline);
+        commands.push_constants(toe_pipeline_.layout, gfx::ShaderStage::Compute, 0, sizeof p, &p);
         commands.dispatch(1, 1, 1);
       });
 }
@@ -365,6 +433,8 @@ bool FallRecorder::record(gfx::RenderGraph& graph, std::span<const FallPlace> pl
       p.flags = foot ? 0u : k_fall_asleep;
       fall.add_pass(graph, "water.fall.release", Entry::release, p, j.ring, nullptr,
                     foot ? &buffers_[j.lower].source : nullptr);
+      if (foot && fall.toe_ != water_state::FootToe::jet)
+        fall.add_toe_pass(graph, tick_s, j.ring, buffers_[j.lower]);
       if (lip || foot) {
         fall.resting_s_ = 0.0;
         continue;

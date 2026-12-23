@@ -15,9 +15,11 @@ engine_capability_requires(water_live water_state)
 # The step's shader (shaders/water_step.slang), six entries in one module. `-fp-mode precise` is
 # what puts SPIR-V's NoContraction on every float operation: Slang 2026.17's `precise` alone, with
 # -emit-spirv-directly, emits none (docs/experiments/water-step-on-the-card.md, "Contraction").
-# shaders/water_fall.slang is a fall's ring beside the step (W255), under the same flag.
+# shaders/water_fall.slang is a fall's ring beside the step (W255), under the same flag, and
+# shaders/water_fall_toe.slang the toe's branch of its foot (W377), a module of its own that a fall
+# at the default never makes.
 engine_shaders(NAME water_live SOURCES shaders/water_step.slang shaders/water_fall.slang
-  FLAGS -fp-mode precise)
+  shaders/water_fall_toe.slang FLAGS -fp-mode precise)
 
 engine_module(NAME water_live LAYER systems OPTIONAL
   DEPS base containers math gfx sim schemas tunables water_state

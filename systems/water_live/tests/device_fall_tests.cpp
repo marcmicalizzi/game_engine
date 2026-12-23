@@ -38,6 +38,8 @@ using water_state::Edge;
 using water_state::EdgeRun;
 using water_state::FallLink;
 using water_state::Foot;
+using water_state::FootToe;
+using water_state::FootWall;
 using water_state::Inputs;
 using water_state::Landing;
 using water_state::Solver;
@@ -130,6 +132,14 @@ DeviceFallDesc fall_of(DeviceStep& upper, DeviceStep& lower, const std::vector<u
   return d;
 }
 
+// A floor with no friction and a free edge past the foot, 5 cm of water on it.
+End floor_end() {
+  End e = end_of(k_pool, 0.05, 0.0);
+  std::fill(e.manning.begin(), e.manning.end(), 0.0);
+  e.config.edges.east = Edge::critical;
+  return e;
+}
+
 // The card's two grids and ring beside the reference's, driven by one schedule of who is awake.
 struct Pair {
   gfx::Device& device;
@@ -146,9 +156,13 @@ struct Pair {
   bool running = false;
   f64 resting = 0.0;
   f64 asleep = 0.0;
+  FootWall wall;     // the toe's branch (W377), the jet alone unless asked for
+  Vector<u32> back;  // the cell behind each foot cell
+  std::vector<f64> behind;
 
-  Pair(gfx::Device& on, Ops ops, End below = pool(), std::span<const f64> source = {})
-      : device(on), down(std::move(below)) {
+  Pair(gfx::Device& on, Ops ops, End below = pool(), std::span<const f64> source = {},
+       FootToe toe = FootToe::jet)
+      : device(on), down(std::move(below)), wall{toe, k_drop, k_width, 9.81} {
     load(upper, device, up, ops, false);
     load(lower, device, down, ops, true);
     std::string error;
@@ -158,8 +172,12 @@ struct Pair {
       REQUIRE_MESSAGE(lower.set_source(own, 1, false, &error), error);
       REQUIRE(lower.accepts_feet());
     }
-    const DeviceFallDesc d = fall_of(upper, lower, cells);
+    DeviceFallDesc d = fall_of(upper, lower, cells);
+    d.toe = toe;
+    d.wall_m = k_drop;  // each grid's bed is its own zero, so the wall is the drop's figure
     REQUIRE_MESSAGE(fall.create(device, d, &error), error);
+    REQUIRE(water_state::foot_back_cells(cells, k_pool, k_across, 1.0, 0.0, back));
+    behind.assign(cells.size(), 0.0);
     link = std::make_unique<FallLink>(d.delay_s, d.entries, water_state::FallLip{k_width, 9.81});
     const auto solver = [](const End& e) {
       auto s = std::make_unique<Solver>(e.config);
@@ -205,6 +223,11 @@ struct Pair {
       const std::span<const Foot> feet(&at, 1);
       REQUIRE(water_state::add_foot_sources(feet, t, 0.0625, mass));
       REQUIRE(water_state::add_foot_momentum(feet, t, 0.0625, push_x, push_y));
+      const std::span<const f64> depth = std::as_const(*lower_ref).depth();
+      for (u32 k = 0; k < back.size(); ++k)
+        behind[k] = water_state::foot_behind_m(down.bed[cells[k]], depth[cells[k]],
+                                               down.bed[back[k]], depth[back[k]]);
+      REQUIRE(water_state::add_foot_toe(at, wall, behind, t, 0.0625, push_x, push_y));
     } else {
       asleep += landing.volume_m3;
     }
@@ -344,6 +367,49 @@ TEST_CASE("water_live: fall ring: the card's link between two live grids is the 
   }
 }
 
+TEST_CASE("water_live: fall ring: the toe's branch on the card is the reference's") {
+  // W377 (water_state.md, "The toe's branch"), both of its forms, the lip asleep so that the fall
+  // carries the solved discharge from its first tick. Over a floor the run-out is a fast one, and
+  // the ring, both grids' sums and their depths are held to the reference's as every case here is;
+  // the momentum past the foot is held beside them, since it is what the branch is for. The card's
+  // push is the reference's to about 1e-6 of itself (its powers, water_fall_toe.slang), which is
+  // what nine steps are allowed, and there are hundreds.
+  gfx::Device device;
+  if (!open_device(device)) return;
+  const usize past = usize{6} * k_pool + 17;  // halfway from the foot to the free edge
+  const auto momentum = [](DeviceStep& step) {
+    std::string error;
+    std::vector<f64> h(step.cell_count()), hu(step.cell_count()), hv(step.cell_count());
+    REQUIRE_MESSAGE(step.read_state(h, hu, hv, &error), error);
+    return std::pair<std::vector<f64>, std::vector<f64>>(std::move(h), std::move(hu));
+  };
+  f64 slow = 0.0;
+  for (const FootToe toe : {FootToe::jet, FootToe::toe, FootToe::pool}) {
+    CAPTURE(static_cast<u32>(toe));
+    Pair pair(device, Ops::fixed, floor_end(), {}, toe);
+    pair.run(240, false, true);
+    pair.compare(240);
+    const auto [h, hu] = momentum(pair.lower);
+    REQUIRE(h[past] > 0.0);
+    const f64 speed = hu[past] / h[past];
+    const f64 wanted = pair.lower_ref->momentum_x()[past] / pair.lower_ref->depth()[past];
+    MESSAGE("past the foot " << speed << " m/s, the reference " << wanted);
+    // The speed is a quotient of two sums a thousand steps long: a thousandth of itself.
+    CHECK(std::fabs(speed - wanted) <= 1e-3 * wanted);
+    if (toe == FootToe::jet)
+      slow = speed;
+    else
+      CHECK(speed > 2.0 * slow);
+  }
+  // Over the deep pool the step gives the whole push, so the branch leaves the same bytes.
+  Pair jet(device, Ops::fixed);
+  Pair deep(device, Ops::fixed, pool(), {}, FootToe::toe);
+  jet.run(120, true, true);
+  deep.run(120, true, true);
+  deep.compare(120);
+  CHECK(momentum(jet.lower) == momentum(deep.lower));
+}
+
 TEST_CASE("water_live: fall ring: each of the four ends on the card is the reference's") {
   // One pair through every state in turn: the lip awake over a sleeping foot (what lands is
   // counted), both awake, the foot alone (the solved discharge pushed), and neither, until the ring
@@ -462,6 +528,9 @@ TEST_CASE("water_live: fall ring: what the card cannot join is refused with a se
   CHECK(refused(d));
   d = fall_of(upper, lower, cells);
   d.delay_s = 0.0;
+  CHECK(refused(d));
+  d = fall_of(upper, lower, cells);
+  d.toe = FootToe::toe;  // with no wall
   CHECK(refused(d));
   const std::vector<u32> outside{k_pool * k_across};
   CHECK(refused(fall_of(upper, lower, outside)));

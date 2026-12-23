@@ -193,6 +193,10 @@ class TiledArea {
   /// cell whose tile sleeps takes nothing: `asleep_share` says how much of a foot that is. False,
   /// landing nothing, for what add_foot_momentum refuses or an area that accepts no feet.
   bool land(const water_state::Foot& foot, f64 tick_s);
+  /// The toe's branch of a foot just landed (W377; water_state::add_foot_toe), its push behind
+  /// each cell from `behind_m`. False, adding nothing, for what that refuses.
+  bool land_toe(const water_state::Foot& foot, const water_state::FootWall& wall,
+                std::span<const f64> behind_m, f64 tick_s);
   /// The share of `cells` whose tiles sleep, 0 to 1.
   f64 asleep_share(std::span<const u32> cells) const noexcept;
   /// Net out through the area's own edge on `side` by tile `tile` in the last finish_tick, m^3; 0

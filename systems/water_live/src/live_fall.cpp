@@ -12,6 +12,7 @@ namespace engine::water_live {
 
 namespace {
 
+using water_state::FootToe;
 using water_state::SleepingEnd;
 
 // SleepingEnd's order (tunables::Enum: choice i is enumerator value i).
@@ -22,6 +23,15 @@ tunables::Enum<SleepingEnd> g_sleeping_end{
     "water against the sleeping foot, which wakes by need; wake_both wakes the two ends together; "
     "both_awake carries the lip's live water only while both are awake"};
 
+// FootToe's order.
+constexpr const char* k_foot_toe_choices[] = {"jet", "toe", "pool"};
+tunables::Enum<FootToe> g_foot_toe{
+    "water_live.fall.toe", FootToe::jet, k_foot_toe_choices,
+    "What a live fall's foot is given beside the jet's own momentum (W377), read when the fall is "
+    "made: jet gives nothing, so a shallow floor runs out near critical; toe gives the wall's push "
+    "that makes the run-out Rand's toe; pool gives the push of Rand's water behind the nappe. The "
+    "two part under a critical depth of about 0.08 of the drop"};
+
 bool fail(std::string* error, const char* why) {
   if (error != nullptr) *error = why;
   return false;
@@ -30,6 +40,8 @@ bool fail(std::string* error, const char* why) {
 }  // namespace
 
 SleepingEnd fall_sleeping_end() noexcept { return g_sleeping_end.get(); }
+
+FootToe fall_foot_toe() noexcept { return g_foot_toe.get(); }
 
 bool LiveFall::create(const LiveFallDesc& desc, std::string* error) {
   if (desc.upper == nullptr || desc.lower == nullptr || desc.upper == desc.lower)
@@ -53,6 +65,17 @@ bool LiveFall::create(const LiveFallDesc& desc, std::string* error) {
   const f64 critical_depth = critical_speed > 0.0 ? q / critical_speed : 0.0;
   if (!(critical_depth > 0.0) || !water_state::is_free_fall(desc.drop_m, critical_depth))
     return fail(error, "a live fall's drop is under three critical depths");
+  back_cells_.clear();
+  behind_m_.clear();
+  if (desc.toe != FootToe::jet) {
+    if (!(desc.wall_m > 0.0) || !std::isfinite(desc.wall_m))
+      return fail(error, "a live fall whose foot takes the toe's branch needs its wall's height");
+    if (!water_state::foot_back_cells({desc.cells.data(), desc.cells.size()}, pool.grid.nx,
+                                      pool.grid.ny, desc.direction_x, desc.direction_z,
+                                      back_cells_))
+      return fail(error, "a live fall's foot has no cells behind it");
+    behind_m_.resize(back_cells_.size());
+  }
   const f64 delay = water_state::free_fall_delay_s(desc.drop_m, desc.gravity);
   desc_ = desc;
   link_.emplace(delay, water_state::fall_ring_ticks(delay, desc.lowest_rate),
@@ -124,6 +147,24 @@ f64 LiveFall::save() noexcept {
   return dropped;
 }
 
+// The toe's branch of what has just landed (W377), from the depths behind the foot as the tick
+// finds them. A foot whose tile sleeps reads the baked answer there and is given nothing.
+void LiveFall::land_toe(const water_state::Foot& foot, f64 tick_s) {
+  const DomainDesc& pool = desc_.lower->desc();
+  const u32 nx = pool.grid.nx;
+  for (u32 k = 0; k < back_cells_.size(); ++k) {
+    const u32 at = desc_.cells[k];
+    const u32 back = back_cells_[k];
+    behind_m_[k] = water_state::foot_behind_m(
+        pool.bed_m[at], desc_.lower->depth(at % nx, at / nx), pool.bed_m[back],
+        desc_.lower->depth(back % nx, back / nx));
+  }
+  const water_state::FootWall wall{desc_.toe, desc_.wall_m, desc_.width_m, desc_.gravity};
+  const bool taken =
+      desc_.lower->land_toe(foot, wall, {behind_m_.data(), behind_m_.size()}, tick_s);
+  ENGINE_VERIFY(taken, "water_live: a fall's toe was refused by its lower area");
+}
+
 void LiveFall::before_step(const TileTick& t, SleepingEnd policy) {
   landed_m3_ = 0.0;
   bool lip = lip_awake();
@@ -167,6 +208,7 @@ void LiveFall::before_step(const TileTick& t, SleepingEnd policy) {
     // create() checked the cells and the direction, and a link lands no negative water or momentum.
     const bool taken = desc_.lower->land(at, t.length_s);
     ENGINE_VERIFY(taken, "water_live: a fall's landing was refused by its lower area");
+    if (desc_.toe != FootToe::jet) land_toe(at, t.length_s);
   }
   account_.landed_awake_m3 += landing.volume_m3 * (1.0 - asleep);
   account_.landed_asleep_m3 += landing.volume_m3 * asleep;
