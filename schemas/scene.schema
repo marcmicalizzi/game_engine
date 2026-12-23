@@ -2071,6 +2071,39 @@ struct Prop @version(4) {
   lamp: Lamp? @since(4)
 }
 
+/// **A projected decal** (roadmap R467; renderer.md, "Projected decals"): a box standing in the
+/// world and a material, laid over whatever surface is inside the box — a stain across a floor's
+/// slabs, a crack round a corner, a painted line over a kerb. The material is projected down the
+/// box's -y: its u runs along the box's +x and its v along the box's +z, one image across the box
+/// each way. It covers a surface by its base colour image's alpha, times `opacity`, times the
+/// fading by the surface's facing, and there it takes the place of the surface's base colour,
+/// roughness, metalness and, with a normal map, its normal. What the material gives off and its
+/// occlusion are not read. Where boxes overlap the later in the scene's list lies over the earlier.
+struct Decal @version(1) {
+  name: string
+  /// The material's holder: a prop of the scene by its `name` (`Scene.props`), which loads the file
+  /// and draws nothing of it. A prop a game also places may be named.
+  prop: string
+  /// Which of that file's materials, in the file's order.
+  material: u32 = 0
+  /// The box's centre.
+  position: worldpos @unit(m)
+  /// `position.y` is metres above the terrain's surface at (x, z) rather than absolute.
+  ground: bool = false
+  /// The box's turn: absent, its axes are the world's and it lies on a level floor.
+  rotation: quat
+  /// The box's whole extents along its x (the image's width), its y (how far it reaches through the
+  /// surface) and its z (the image's height), metres, each above 0.001 and at most 1000. A box
+  /// reaches every surface inside it, so a thin y keeps a stain off what stands over it.
+  size: vec3 @unit(m)
+  /// How much of the surface it covers at an alpha of one, [0, 1].
+  opacity: f32 = 1
+  /// The angle between the surface's normal and the box's +y where the decal starts to fade, and
+  /// where it is gone, degrees: 0 <= start, start + 1 <= end <= 90.
+  fade_start_deg: f32 = 60 @unit(deg)
+  fade_end_deg: f32 = 80 @unit(deg)
+}
+
 /// A water body's circle: its centre's x and z (its y is not read; the surface is at the body's
 /// `level_m`) and its radius.
 struct WaterCircle @version(1) {
@@ -2733,8 +2766,9 @@ struct LiveWater @version(4) @additive(2) {
 /// and a mesh's `sound` (S112, `Mesh` version 3), version 14 `georeference` (W186).
 /// Version 15 `live_water` (W191). Version 16 (W252): `live_water` is a list of areas, where it was
 /// one block (a scene stores no version, so the scene's reader tells the two by their shape: an
-/// object is version 15's one block, read as a list of one).
-struct Scene @version(16) @additive(14, 15) {
+/// object is version 15's one block, read as a list of one). Version R467_SCENE_VERSION_OWED (R467)
+/// added `decals`.
+struct Scene @version(R467_SCENE_VERSION_OWED) @additive(14, 15, R467_SCENE_VERSION_OWED) {
   /// "engine.scene.v1". Empty is accepted, for the files written before the field existed.
   format: string
   name: string
@@ -2805,6 +2839,9 @@ struct Scene @version(16) @additive(14, 15) {
   /// with an area whose tier is not `Baked`, with a sentence. One object (version 15's block) is read
   /// as a list of one.
   live_water: LiveWater[] @since(15)
+  /// Projected decals (`Decal`, R467), at most 256 (a file naming more is refused with the count),
+  /// the later over the earlier. Empty: none, and the scene reads and draws exactly as it did.
+  decals: Decal[] @since(R467_SCENE_VERSION_OWED)
 }
 
 /// Where the owner's replacements for a scene's placeholders are: a local file, never committed.

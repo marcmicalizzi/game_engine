@@ -315,6 +315,7 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
                                           standing_water_stated(scene_->data().terrain));
           // W410: on every class, where the ground's snow lies on things.
           scene_snow_specialize(folded.specialization, scene_->has_snow_cover());
+          decals_specialize(folded.specialization, decals_.any());  // R467: a decal lies on any class
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

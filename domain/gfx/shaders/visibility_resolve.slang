@@ -55,6 +55,7 @@
 #include "alpha_mask.slang"
 #include "brdf.slang"
 #include "canopy.slang"
+#include "decal.slang"
 #include "display.slang"
 #include "ground_detail.slang"
 #include "highlight_occlusion.slang"
@@ -2671,9 +2672,32 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // the reconstruction's own derivatives, from the triangle, as the UV's are. Only a material that
   // carries it, and only when the frame hands over its block; everything else reads what it read.
   float roughness = sampled.roughness;
-  if (sampled.normal_filter) {
+  float metallic = sampled.metallic;
+  bool filtered = sampled.normal_filter;
+  float filter_share = 1.0;
+  // **The scene's decals** (R467; decal.slang) over the surface's own material and under
+  // everything that lies on the ground or wets it. Before the geometric filter below, which then
+  // widens the blended lobe by the share of it that asks to be: a decal's roughness is filtered as
+  // its own material's is, and its edge is no step in the filter. Not on water, whose colour is no
+  // surface's, nor on a sward's card, which stands for blades. Folded out without the constant.
+  if (k_scene_decals != 0u && !card_law && (material.flags & k_material_water) == 0u) {
+    DecalFootprint footprint = decal_footprint_level0();
+    screen_position_gradients_at(tri, at, footprint.dx, footprint.dy);
+    DecalSurface decal = decal_surface(albedo, roughness, metallic, shading_normal, filtered);
+    decals_blend(params->lights, params->materials, s.position,
+                 dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal, footprint, false, true,
+                 decal);
+    albedo = decal.albedo;
+    roughness = decal.roughness;
+    metallic = decal.metallic;
+    shading_normal = decal.normal;
+    filter_share = decal.normal_filter;
+    filtered = filter_share > 0.0;
+  }
+  if (filtered) {
+    const float alpha2 = screen_geometric_alpha2_at(geo, instance, tri, at);
     roughness = brdf_filter_roughness(roughness, 0.0,
-                                      screen_geometric_alpha2_at(geo, instance, tri, at));
+                                      k_scene_decals != 0u ? filter_share * alpha2 : alpha2);
   }
   // The card law's leaves are spread already, so the spread of the baked normals does not widen the
   // lobe a second time: the blades' own roughness, but for a card with a roughness map, whose
@@ -2710,7 +2734,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // cosine is the level's.
   if (k_scene_standing_water)
     standing_water_lay(pool, standing_water_rings(geo, s.position, pool), shading_normal, roughness,
-                       sampled.metallic);
+                       metallic);
 #endif
   // A film's share and the view's cosine with its normal, for each direct light's way in (W164,
   // `wet_lit`): no film, a constant, in a module without the water stage.
@@ -2750,7 +2774,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // W408: a surface the rain or a waterline has wet, last of what the material gives.
   if (k_scene_wet) {
     WetSurface wet = wet_surface_of(geo, instance, entry.y, tri, at.b, s.position, albedo,
-                                    roughness, sampled.metallic);
+                                    roughness, metallic);
 #ifdef RESOLVE_WATER
     // W370: from an eye in the water, what is under the level is lit as a refracted hit is.
     if (eye_wet) wet = wet_surface_under_water(wet, roughness);
@@ -2770,7 +2794,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       SnowSurface laid;
       laid.albedo = albedo;
       laid.roughness = roughness;
-      laid.metallic = sampled.metallic;
+      laid.metallic = metallic;
       laid.emissive = sampled.emissive;
       laid.normal = shading_normal;
       const float snow = snow_on_surface(
@@ -2780,7 +2804,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       if (snow > 0.0) {
         albedo = laid.albedo;
         roughness = laid.roughness;
-        sampled.metallic = laid.metallic;
+        metallic = laid.metallic;
         sampled.emissive = laid.emissive;
         shading_normal = laid.normal;
         film_light *= 1.0 - snow;
@@ -2796,14 +2820,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // Everything the material gave, so none of it is left out of the stage's time.
   if (g_stop == k_stop_material) {
     return float4(lerp(albedo, shading_normal * 0.5 + 0.5, 0.25) + sampled.emissive,
-                  roughness * (1.0 - 0.5 * sampled.metallic));
+                  roughness * (1.0 - 0.5 * metallic));
   }
   BrdfSurface surface;
   surface.albedo = albedo;
   surface.normal = shading_normal;
   surface.view = normalize(-from_eye);
   surface.roughness = roughness;
-  surface.metallic = sampled.metallic;
+  surface.metallic = metallic;
   surface.specular = material_specular(material);  // R234: zero but where the material declares its own
 #ifdef MATERIAL_TERRAIN
   if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);

@@ -72,6 +72,7 @@ struct ScenePipelineFacts {
   bool sun_disc = false;
   bool wet = false;        // a surface the rain has wet (`wet_surfaces_held`, W408)
   bool standing_water = false;  // the scene states puddles (`standing_water_stated`, W409)
+  bool decals = false;     // the scene lists a decal (`SceneData::decals`, R467)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 

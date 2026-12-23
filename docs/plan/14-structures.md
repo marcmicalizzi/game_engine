@@ -232,7 +232,7 @@ Every kit part names a **role**. The rural roles: `timber/oak`, `timber/pine`, `
 **The limits today:**
 
 - **Tiling only.** Repetition shows on large plaster and thatch faces.
-- **No decals:** no dirt at a wall's foot, no moss on a north face, no grime under eaves.
+- **No decals:** no dirt at a wall's foot, no moss on a north face, no grime under eaves. (2026-12-23: a scene may list projected ones by hand, R467's first stage, [renderer](../subsystems/renderer.md#projected-decals); no structure places any by rule.)
 - **No layered materials or blends** (R21), so weathering cannot fade over a beam and living wood cannot fade into the bark it grows from; the graft's join is a shared role, not a blend.
 - **One material per cluster.** Each role a building uses adds clusters at its boundaries, so a cottage of eight roles costs more clusters than one of three.
 - **UVs within ±16** (`geometry.uv_range`), so a part's UV run is at most 32 tiles. Meshing UVs from each part's own origin keeps every part inside it, and a curved wall's *u* runs along its arc length from its segment's start.

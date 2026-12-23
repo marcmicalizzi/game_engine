@@ -8,6 +8,7 @@
 #include <domain/gfx/lamp_picture.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/decals.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
@@ -123,6 +124,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   scene_wet_specialize(out.specialization, facts.wet);    // W408
   scene_standing_water_specialize(out.specialization, facts.standing_water);  // W409
   scene_snow_specialize(out.specialization, facts.snow);  // W410
+  decals_specialize(out.specialization, facts.decals);    // R467: on every module, with a decal
   return out;
 }
 

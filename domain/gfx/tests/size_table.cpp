@@ -8,6 +8,7 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/crown_prior.h>
+#include <domain/gfx/decal.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/flora_motion.h>
 #include <domain/gfx/formation.h>
@@ -593,6 +594,16 @@ static_assert(offsetof(gfx::LampPicture, open) == 48);
 static_assert(offsetof(gfx::LampPicture, kind) == 52);
 static_assert(offsetof(gfx::LampPicture, image) == 56);
 static_assert(offsetof(gfx::LampPicture, sampler_slot) == 60);
+// The decals' block (decal.h, R467), mirrored in decal.slang: its header, then a box each, whose
+// fields stand where decal.slang's `DecalBox` reads them. The renderer's block is behind the
+// lights; both are multiples of 16, so the grid behind them starts on a boundary of its own.
+ENGINE_EXPECT_SIZE(16, 4, gfx::DecalHeader);
+ENGINE_EXPECT_SIZE(64, 4, gfx::DecalBox);
+static_assert(offsetof(gfx::DecalHeader, grid) == 4);
+static_assert(offsetof(gfx::DecalBox, material) == 48);
+static_assert(offsetof(gfx::DecalBox, opacity) == 52);
+static_assert(offsetof(gfx::DecalBox, cos_full) == 56);
+static_assert(offsetof(gfx::DecalBox, cos_none) == 60);
 
 // The RHI's own vocabulary (rhi.h, docs/subsystems/gfx.md "The RHI surface and the backend
 // surface"). A handle carries the bits of the Vulkan handle it replaced, so it is that handle's 8

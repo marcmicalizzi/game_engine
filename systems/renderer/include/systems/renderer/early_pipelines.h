@@ -83,6 +83,7 @@ struct ResolveVariant {
   // the reflection's lines (`reflect` below in the key), since a puddle mirrors.
   bool standing_water = false;
   bool snow = false;  // the ground's snow lies on things (W410, `scene_snow_on`): the file's to say
+  bool decals = false;  // the file lists a decal (R467, `SceneDesc::decals`)
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -314,6 +315,7 @@ struct ResolveKey {
   bool wet = false;                 // W408's (`gfx::k_spec_scene_wet`)
   bool standing_water = false;      // W409's (`gfx::k_spec_scene_standing_water`)
   bool snow = false;                // W410's (`gfx::k_spec_scene_snow`)
+  bool decals = false;  // R467's (`gfx::k_spec_scene_decals`)
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

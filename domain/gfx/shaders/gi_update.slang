@@ -263,16 +263,23 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
     if (k_scene_vertex_color)
       sampled.albedo *= vertex_color_tint(geo, instance, tri,
                                           float3(1.0 - bary.x - bary.y, bary.x, bary.y));
-    if (k_scene_wet) {  // W408: a wet wall bounces its wet colour
-      const WetSurface wet =
-          wet_surface_of(geo, instance, entry.y, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y),
-                         hit.position, sampled.albedo, sampled.roughness, sampled.metallic);
-      sampled.albedo = wet.albedo;
-      sampled.roughness = wet.roughness;
-    }
   }
   float3 n = hit.normal;
   if (dot(n, hit.geometric) < 0.0) n = -n;
+  // R467: the decals over the hit at level 0, as the bounce reads every material, so a painted
+  // wall bounces its paint, and under what wets or covers it, as the resolve orders them. Not over
+  // R431's grey, which stands in place of the materials.
+  if (k_scene_decals != 0u && !grey && (material.flags & k_material_water) == 0u) {
+    decals_at_hit(params->lights, params->materials, hit.position, n, 0.0, sampled.albedo,
+                  sampled.roughness, sampled.metallic);
+  }
+  if (k_scene_wet && !ground) {  // W408: a wet wall bounces its wet colour
+    const WetSurface wet =
+        wet_surface_of(geo, instance, entry.y, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y),
+                       hit.position, sampled.albedo, sampled.roughness, sampled.metallic);
+    sampled.albedo = wet.albedo;
+    sampled.roughness = wet.roughness;
+  }
 #ifdef MATERIAL_TERRAIN
   if (k_scene_standing_water)
     standing_water_lay(pool, standing_water_rings(geo, hit.position, pool), n, sampled.roughness,

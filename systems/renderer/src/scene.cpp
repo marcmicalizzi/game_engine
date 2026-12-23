@@ -64,6 +64,7 @@
 #include <mutex>
 #include <optional>
 #include <renderer_log.h>
+#include <scene_decals.h>
 #include <scene_fire.h>
 #include <scene_water.h>
 #include <schemas/scene.h>
@@ -3179,6 +3180,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         io::is_absolute_path(prop.mesh) || dir.empty() ? prop.mesh : io::join_path(dir, prop.mesh));
     out.mesh_info.push_back(std::move(info));
   }
+  // The decals (`engine.scene.Decal`, R467), whose materials the props above hold.
+  if (!read_scene_decals(file, path, out, error)) return false;
   // A ground time asked of a file with no terrain is a question with nothing to answer it, and
   // reading the scene anyway would hand back a picture that silently ignored it.
   if (options.ground_time_s.has_value() && !file.terrain.has_value()) {
@@ -3467,6 +3470,9 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   }
   for (u32 i = 0; i < file.lamps.size() && i < out.lamps.size(); ++i) {
     if (file.lamps[i].ground) out.lamps[i].position.y += ground_at_world(file.lamps[i].position);
+  }
+  for (u32 i = 0; i < file.decals.size() && i < out.decals.size(); ++i) {
+    if (file.decals[i].ground) out.decals[i].position.y += ground_at_world(file.decals[i].position);
   }
 
   // The file's own instances and its scatters', the run a streamed world may hand to the
@@ -4454,6 +4460,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.lamp_webs = resolved.lamp_webs;          // R389
   out.lamp_pictures = resolved.lamp_pictures;  // R459
   out.lamp_slides = std::move(resolved.lamp_slides);
+  out.decals = resolved.decals;  // R467
   out.georeference = resolved.georeference;
   out.live_water = resolved.live_water;
   out.live_water_start = resolved.live_water_start;      // R266

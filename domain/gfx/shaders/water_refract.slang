@@ -214,6 +214,13 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
   }
   float3 n = surf.normal;
   if (dot(n, surf.geometric) < 0.0) n = -n;
+  // R467: the decals over what stands under the water, at the view's footprint there.
+  if (k_scene_decals != 0u) {
+    const float p11 = length(params->view_proj[1].xyz);
+    const float angle = 2.0 / max(p11 * float(params->height), 1e-6);
+    decals_at_hit(params->lights, params->materials, surf.position, n, angle * (to_surface + t),
+                  albedo, roughness, metallic);
+  }
   BrdfSurface surface;
   surface.albedo = albedo;
   surface.normal = n;

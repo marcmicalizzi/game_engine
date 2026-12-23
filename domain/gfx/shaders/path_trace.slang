@@ -47,6 +47,7 @@
 #endif
 #include "alpha_mask.slang"
 #include "brdf.slang"
+#include "decal.slang"
 #include "display.slang"
 #include "ground_detail.slang"
 #include "material.slang"
@@ -580,6 +581,19 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     // R244: the resolve's multiply, in its place, before the ground's detail.
     if (k_scene_vertex_color) albedo *= vertex_color_tint(geo, instance, tri, b);
     float roughness = sampled.roughness;
+    float metallic = sampled.metallic;
+    // R467: the scene's decals, the resolve's call in its place at level 0, as every read here; the
+    // resolve's geometric filter has no part in it, since the samples of a pixel are the filter.
+    if (k_scene_decals != 0u && (material.flags & k_material_water) == 0u) {
+      DecalSurface decal = decal_surface(albedo, roughness, metallic, shading_normal, false);
+      decals_blend(params->lights, params->materials, s.position,
+                   dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal,
+                   decal_footprint_level0(), true, true, decal);
+      albedo = decal.albedo;
+      roughness = decal.roughness;
+      metallic = decal.metallic;
+      shading_normal = decal.normal;
+    }
     if ((material.flags & k_material_ground_detail) != 0 && params->ground_detail != 0) {
       // The hit as its triangle's first corner and the rest from it, so the detail takes it from
       // its frame's origin without a world coordinate's rounding (gfx.md, "Far from the origin").
@@ -598,7 +612,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
 #ifdef MATERIAL_TERRAIN
     if (k_scene_standing_water && pool.cover > 0.0) {
       standing_water_lay(pool, standing_water_rings(geo, s.position, pool), shading_normal,
-                         roughness, sampled.metallic);
+                         roughness, metallic);
 #ifndef PATH_TRACE_WATER
       // The way out at the ray's own cosine, as the resolve takes it for the eye's; every light's
       // way in stays the diffuse one the albedo holds (the resolve corrects a direct light's). The
@@ -614,7 +628,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
 #endif
     if (k_scene_wet) {  // W408: as the resolve wets it, after the shore's water (R344)
       const WetSurface rained = wet_surface_of(geo, instance, entry.y, tri, b, s.position, albedo,
-                                               roughness, sampled.metallic);
+                                               roughness, metallic);
       albedo = rained.albedo;
       roughness = rained.roughness;
     }
@@ -624,7 +638,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       SnowSurface laid;
       laid.albedo = albedo;
       laid.roughness = roughness;
-      laid.metallic = sampled.metallic;
+      laid.metallic = metallic;
       laid.emissive = sampled.emissive;
       laid.normal = shading_normal;
       float dry = 1.0;
@@ -638,7 +652,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       if (snow > 0.0) {
         albedo = laid.albedo;
         roughness = laid.roughness;
-        sampled.metallic = laid.metallic;
+        metallic = laid.metallic;
         sampled.emissive = laid.emissive;
         shading_normal = laid.normal;
 #ifdef PATH_TRACE_WATER
@@ -666,7 +680,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     surface.normal = shading_normal;
     surface.view = -direction;
     surface.roughness = roughness;
-    surface.metallic = sampled.metallic;
+    surface.metallic = metallic;
     surface.specular = material_specular(material);  // R234, as the resolve reads it
 #ifdef MATERIAL_TERRAIN
     if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);

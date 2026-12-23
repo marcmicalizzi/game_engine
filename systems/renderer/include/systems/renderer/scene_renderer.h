@@ -44,6 +44,7 @@
 #include <domain/gfx/shader_library.h>
 #include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/decals.h>
 #include <systems/renderer/exposure.h>
 #include <systems/renderer/far_forest_handoff.h>
 #include <systems/renderer/fire.h>
@@ -1124,6 +1125,8 @@ class SceneRenderer {
   u64 frame_lamps_address() const noexcept { return frame_lamps_address_; }
   // R459: whether those lamps throw pictures, so that who reads them is made to read the pictures.
   bool lamp_pictures() const noexcept { return lamp_pictures_; }
+  // The scene's decals (R467), which the reference path tracer writes behind its own lights.
+  SceneDecals& decals() noexcept { return decals_; }
 
   // Screen-sized resources for a new size. The GPU must be idle (the renderer waits).
   bool resize(u32 width, u32 height, std::string* error = nullptr);
@@ -2042,6 +2045,7 @@ class SceneRenderer {
   // The scene's fires (fire.h): its own and its placed props', found again when the tail changes,
   // and this frame's burnt at the world's clock (reserved once: a frame allocates nothing).
   FireSet fires_;
+  SceneDecals decals_;  // R467 (decals.h): written behind the slot's light grid, where any
   // R213: the resolve's pipelines were made with the capped walk compiled in (`scene_light_cap`).
   bool light_cap_ = false;
   bool unshadowed_lamps_ = false;  // R464: as `light_cap_`, `SceneLightBits::unshadowed`

@@ -492,6 +492,8 @@ Outside the resolve's family, `gfx::k_spec_gi_sample_diagnose` (431, `gi_cache.h
 
 **R274's constant** (2026-12-22): `gfx::k_spec_water_live_detail` (274), `water.slang`'s `k_water_live_detail`, false unless set, on the same pipelines where `renderer.water.live_detail` is on (off by default, when no pipeline is given it; [water](../water-shading.md#the-flows-own-surface)). A pipeline given it reads `hu` and `hv` behind the depths of every `WaterLiveGrid` with a Manning's n.
 
+**R467's constant** (2026-12-23): `gfx::k_spec_scene_decals` (467, `decal.h`), `decal.slang`'s `k_scene_decals`, a `uint`, 0 unless set: the bytes from the lights a pipeline's parameters name to the scene's decals, on every pipeline that shades a surface of a scene that lists one ([renderer](renderer.md#projected-decals)). `decal.h` also holds the block's structs and writes it, its list by region built with `light_grid.h`.
+
 `gfx::k_spec_kept_unlisted` (435), on the cull's two instance passes: [R435](renderer.md#a-kept-structures-instance-leaves-the-traced-lists).
 
 **W410's constant** (2026-12-23): `gfx::k_spec_scene_snow` (410, `snow_cover.h`), `material.slang`'s `k_scene_snow`, false unless set, in a scene that lays [snow on things](renderer.md#snow-on-things). `snow_cover.h` also holds the two records its shader reads, `SnowCover` (128 bytes, a row of the material table) and `SnowHold` (16).

@@ -92,7 +92,7 @@ engine_module(NAME gfx LAYER domain
           src/pipeline_batch.cpp src/pipeline_queue.cpp src/pipeline_runner.cpp src/pipeline_swap.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
           src/display_probe.cpp src/rt_keep.cpp src/rt_cache_keep.cpp
-          src/image_chunks.cpp src/light_grid.cpp src/wind_place.cpp
+          src/image_chunks.cpp src/light_grid.cpp src/decal.cpp src/wind_place.cpp
           # R495: a buffer or an image refused its memory, for a test (memory_refusal.h).
           src/memory_refusal.cpp)
 target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx)
@@ -195,6 +195,8 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # A ray marched through a frame's own depth: what it meets, what it refuses and how its
           # answer runs out, over made-up depths (depth_march.h, R462); no device.
           tests/depth_march_tests.cpp
+          # A decal's box, its block and its blend (decal.h, decal_reference.h, R467); no device.
+          tests/decal_tests.cpp
           # The pipeline queue's rules through a fake compiler (pipeline_queue.h, R402); no
           # device.
           tests/pipeline_queue_tests.cpp

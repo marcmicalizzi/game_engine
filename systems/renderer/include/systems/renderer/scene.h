@@ -33,6 +33,7 @@
 #include <domain/texture/texture_file.h>
 #include <foundation/content_class/content_class.h>
 #include <systems/renderer/admission.h>
+#include <systems/renderer/decals.h>
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/fire.h>
 #include <systems/renderer/lamp_picture.h>
@@ -947,6 +948,9 @@ struct SceneDesc {
   // read and probed but not yet built. Empty: no lamp names a picture.
   Vector<LampPictureDesc> lamp_pictures;
   Vector<LampSlide> lamp_slides;
+  // The file's `decals` (`engine.scene.Decal`, decals.h; R467), in its order, which is the order
+  // they lie in. Empty: none, and no pipeline, buffer or frame knows of them.
+  Vector<DecalDesc> decals;
   // Where on the Earth the scene is (`engine.scene.Georeference`, W186; scene_gen's
   // georeference.h), its form checked and nothing in it read. Null: the file says nothing of it.
   std::optional<scene::Georeference> georeference;
@@ -1523,6 +1527,7 @@ struct SceneData {
   Vector<LampWeb> lamp_webs;  // R389: the webs they name, uploaded by `SceneRenderer::create`
   Vector<LampPictureDesc> lamp_pictures;  // R459: the pictures they throw
   Vector<LampSlide> lamp_slides;          // and those pictures' images, built; uploaded there too
+  Vector<DecalDesc> decals;   // R467: carried from the `SceneDesc`, written by `SceneDecals`
   // Carried from the `SceneDesc`: where on the Earth the scene is (W186), for `render.scenes` and
   // tools; the picture never reads it.
   std::optional<scene::Georeference> georeference;

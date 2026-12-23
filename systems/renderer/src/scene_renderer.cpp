@@ -51,6 +51,7 @@
 #include <reconstruction_pass.h>
 #include <renderer_log.h>
 #include <resolve_classes.h>
+#include <scene_decals.h>
 #include <shaders/alpha_coverage.spv.h>
 #include <shaders/clas_chunks.spv.h>
 #include <shaders/clas_records.spv.h>
@@ -245,49 +246,68 @@ constexpr u64 light_grid_offset(u32 views) noexcept {
   return (sky_params_offset(views) + sizeof(gfx::SkyParams) + 15) & ~u64{15};
 }
 constexpr u64 k_light_grid_room = sizeof(gfx::LightGrid) + u64{gfx::k_light_grid_words} * 4;
+// Where a slot's decals are (decals.h; R467): behind the grid, where the buffer has room for them.
+// From the lights it is `k_resolve_decals_offset` however many views there are, which is what a
+// pipeline is made with; a block added behind the grid goes behind the decals, or moves both.
+constexpr u64 decals_offset(u32 views) noexcept {
+  return light_grid_offset(views) + k_light_grid_room;
+}
+static_assert(sizeof(gfx::ResolveParams) % 16 == 0);
+static_assert(decals_offset(0) == k_resolve_decals_offset);
+static_assert(decals_offset(k_max_views) ==
+              sizeof(gfx::ResolveParams) * k_max_views + k_resolve_decals_offset);
 // **Where a slot's shadow maps' block is** (`gfx::ShadowMapParams`): behind the views' blocks and
 // the lights, as it has always been; and where lamps may have maps (R461) behind the light grid
-// instead, because the lamps' block has to follow it and the ground's detail follows the first
-// place. With `lamp_maps` 0 both of these are what they were.
-constexpr u64 shadow_maps_offset(u32 views, u32 lamp_maps) noexcept {
-  if (lamp_maps != 0) return (light_grid_offset(views) + k_light_grid_room + 15) & ~u64{15};
+// and the decals' room (`decal_room`, 0 for a scene with none) instead, because the lamps' block
+// has to follow it and the ground's detail follows the first place. With `lamp_maps` 0 it is where
+// it was.
+constexpr u64 shadow_maps_offset(u32 views, u32 lamp_maps, u64 decal_room) noexcept {
+  if (lamp_maps != 0) return (decals_offset(views) + decal_room + 15) & ~u64{15};
   return sizeof(gfx::ResolveParams) * views + k_view_lights * sizeof(gfx::ResolveLight);
 }
 // The bytes of a slot's resolve buffer before the lamps' pictures (R459): a block put behind the
 // others moves this one sum, and the pictures and the buffer's size follow it.
-constexpr u64 resolve_block_bytes(u32 views, u32 lamp_maps) noexcept {
-  if (lamp_maps == 0) return light_grid_offset(views) + k_light_grid_room;
-  return shadow_maps_offset(views, lamp_maps) + sizeof(gfx::ShadowMapParams) +
+constexpr u64 resolve_block_bytes(u32 views, u32 lamp_maps, u64 decal_room) noexcept {
+  if (lamp_maps == 0) return decals_offset(views) + decal_room;
+  return shadow_maps_offset(views, lamp_maps, decal_room) + sizeof(gfx::ShadowMapParams) +
          sizeof(gfx::LampMapParams);
 }
 // Where a slot's lamps' pictures are (gfx/lamp_picture.h; R459): behind every other block, a whole
 // number of lights past the light array's head, since a light says where its record is in steps of
 // one. The room is a record a lamp, and is there only in a scene whose lamps throw pictures.
-constexpr u64 lamp_picture_steps_to(u32 views, u32 lamp_maps) noexcept {
+constexpr u64 lamp_picture_steps_to(u32 views, u32 lamp_maps, u64 decal_room) noexcept {
   const u64 lights = sizeof(gfx::ResolveParams) * u64{views};
-  const u64 behind = resolve_block_bytes(views, lamp_maps) - lights;
+  const u64 behind = resolve_block_bytes(views, lamp_maps, decal_room) - lights;
   return (behind + sizeof(gfx::ResolveLight) - 1) / sizeof(gfx::ResolveLight);
 }
-constexpr u64 lamp_picture_offset(u32 views, u32 lamp_maps) noexcept {
+constexpr u64 lamp_picture_offset(u32 views, u32 lamp_maps, u64 decal_room) noexcept {
   return sizeof(gfx::ResolveParams) * u64{views} +
-         lamp_picture_steps_to(views, lamp_maps) * sizeof(gfx::ResolveLight);
+         lamp_picture_steps_to(views, lamp_maps, decal_room) * sizeof(gfx::ResolveLight);
 }
 // The bytes of a slot's resolve buffer with them, and the end behind which the glossy reflections'
 // blocks stand where the load made room for those (R456; glossy_frames.h).
-constexpr u64 resolve_slot_bytes(u32 views, u32 lamp_maps, bool pictured) noexcept {
-  return pictured ? lamp_picture_offset(views, lamp_maps) +
+constexpr u64 resolve_slot_bytes(u32 views, u32 lamp_maps, u64 decal_room,
+                                 bool pictured) noexcept {
+  return pictured ? lamp_picture_offset(views, lamp_maps, decal_room) +
                         u64{k_max_lamps} * sizeof(gfx::LampPicture)
-                  : resolve_block_bytes(views, lamp_maps);
+                  : resolve_block_bytes(views, lamp_maps, decal_room);
 }
-// The records start past the grid's last word and, where lamps may have maps, past their block; the
-// furthest is within what a light's word counts.
-static_assert(lamp_picture_offset(1, 0) >= light_grid_offset(1) + k_light_grid_room);
-static_assert(lamp_picture_offset(k_max_views, 0) >=
+// The records start past the grid's last word, past the decals' room (R467) where the scene has any
+// and, where lamps may have maps, past their block; the furthest is within what a light's word
+// counts. `k_most_decal_room` is `gfx::decal_block_room` of the most boxes a scene holds.
+constexpr u64 k_most_decal_room =
+    sizeof(gfx::DecalHeader) + u64{gfx::k_max_decals} * sizeof(gfx::DecalBox) +
+    sizeof(gfx::LightGrid) + u64{gfx::k_decal_grid_words} * sizeof(u32);
+static_assert(lamp_picture_offset(1, 0, 0) >= light_grid_offset(1) + k_light_grid_room);
+static_assert(lamp_picture_offset(k_max_views, 0, 0) >=
               light_grid_offset(k_max_views) + k_light_grid_room);
-static_assert(lamp_picture_offset(k_max_views, 1) >=
-              shadow_maps_offset(k_max_views, 1) + sizeof(gfx::ShadowMapParams) +
-                  sizeof(gfx::LampMapParams));
-static_assert(lamp_picture_steps_to(k_max_views, 1) + k_max_lamps <= gfx::k_lamp_picture_max_steps);
+static_assert(lamp_picture_offset(k_max_views, 0, k_most_decal_room) >=
+              decals_offset(k_max_views) + k_most_decal_room);
+static_assert(lamp_picture_offset(k_max_views, 1, k_most_decal_room) >=
+              shadow_maps_offset(k_max_views, 1, k_most_decal_room) +
+                  sizeof(gfx::ShadowMapParams) + sizeof(gfx::LampMapParams));
+static_assert(lamp_picture_steps_to(k_max_views, 1, k_most_decal_room) + k_max_lamps <=
+              gfx::k_lamp_picture_max_steps);
 // **Lamps in the maps** (R461; lamp_shadow_maps.h): this frame's maps fit to the last `lamps` of
 // `lighting`'s array, and their block written behind `block`, where the caller writes `maps`. With
 // the switch off, nothing.
@@ -986,6 +1006,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // R389: the lamps' webs as images, and the fire set's lamps bound to their slots.
   if (!create_lamp_webs(error)) return false;
   if (!create_lamp_slides(error)) return false;  // R459: the pictures' images, the same way
+  if (!decals_.reset(scene.data(), scene, error)) return false;  // R467
   // R213 and R347: the cap and the hits' lamp walk compiled into the resolve or not, from the
   // lights the frame will load (R361), by the reading the early compile predicts
   // (`scene_light_bits`)
@@ -1262,15 +1283,17 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   for (u32 slot = 0; slot < desc.frames_in_flight && ok; ++slot) {
     // Two cull blocks per view and one per shadow cascade behind them, one resolve block per view
     // with the frame's lights behind the last, the shadow maps' block behind those, the ground's
-    // detail behind that and the sky's block last, and one statistics block per view. The cull
-    // blocks end with the occlusion term's debug counters, one set per view (R118), which the GPU
-    // counts into where the CPU reads them, the buffer being host-visible.
+    // detail behind that, the sky's block, the light grid's room, the decals' (R467) where the
+    // scene has any and the lamps' maps (R461) where they may have some, and one statistics block
+    // per view. The cull blocks end with the occlusion term's debug counters, one set per view
+    // (R118), which the GPU counts into where the CPU reads them, the buffer being host-visible.
     ok = gfx::create_buffer(device,
                             sizeof(gfx::CullParams) * (2 * views + cascades) +
                                 u64{views} * gfx::k_hidden_words * sizeof(u32),
                             k_address, true, params_[slot], error) &&
          gfx::create_buffer(device,
-                            resolve_slot_bytes(views, resolved_.lamp_maps, lamp_pictures_) +
+                            resolve_slot_bytes(views, resolved_.lamp_maps, decals_.room(),
+                                               lamp_pictures_) +
                                 glossy_room(views),
                             k_address, true, resolves_[slot], error) &&
          gfx::create_buffer(device, stat_bytes, gfx::BufferUsage::TransferDst, true,
@@ -1893,7 +1916,7 @@ u32 SceneRenderer::light_lamps(const FrameDesc& frame, FrameLighting& lighting, 
   const u32 added = add_lamp_lights(frame_lamps_, frame.camera.position, lighting);
   if (!lamp_pictures_ || added == 0u) return added;
   const SceneData& data = scene_->data();
-  void* behind = resolve_bytes + lamp_picture_offset(views, resolved_.lamp_maps);
+  void* behind = resolve_bytes + lamp_picture_offset(views, resolved_.lamp_maps, decals_.room());
   auto* records = static_cast<gfx::LampPicture*>(behind);
   const u32 written = write_lamp_pictures(
       std::span<const FrameFire>(frame_lamps_.data(), frame_lamps_.size()),
@@ -1901,7 +1924,7 @@ u32 SceneRenderer::light_lamps(const FrameDesc& frame, FrameLighting& lighting, 
       std::span<const LampSlide>(data.lamp_slides.data(), data.lamp_slides.size()),
       std::span<const LampSlideSlots>(lamp_slide_slots_.data(), lamp_slide_slots_.size()),
       frame.world_time_s, first,
-      static_cast<u32>(lamp_picture_steps_to(views, resolved_.lamp_maps)), lighting,
+      static_cast<u32>(lamp_picture_steps_to(views, resolved_.lamp_maps, decals_.room())), lighting,
       std::span<gfx::LampPicture>(records, k_max_lamps));
   scene_->transfer().add(TransferPath::Lights, u64{written} * sizeof(gfx::LampPicture));
   return added;
@@ -2445,7 +2468,8 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .sun_disc = resolved_.shadows && sun_disc_on_,       // R455
                     .wet = wet_surfaces_held(scene_->data()),            // W408
                     .standing_water = standing_water_stated(scene_->data().terrain),  // W409
-                    .snow = scene_->has_snow_cover()};                   // W410
+                    .snow = scene_->has_snow_cover(),                    // W410
+                    .decals = decals_.any()};                            // R467
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -3016,6 +3040,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.wet = wet_surfaces_held(scene_->data());  // W408
   facts.standing_water = standing_water_stated(scene_->data().terrain);  // W409
   facts.snow = scene_->has_snow_cover();
+  facts.decals = decals_.any();
   return facts;
 }
 
@@ -4986,6 +5011,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const u32 lights_grid = write_light_grid(lighting, light_grid_cells_, resolve_bytes, views,
                                            stats_.light_grid_cells, stats_.light_grid_refs);  // R87
   count_light_writes(transfer, resolve_bytes, views, lighting.light_count, lights_grid != 0);
+  if (decals_.any())  // R467, beside the lights they lie behind
+    transfer.add(TransferPath::Lights,
+                 decals_.write(frame_origin, resolve_bytes + decals_offset(views)));
 
   // ---- the sun's cascades (shadow_cascades.h) -------------------------------------------------
   //
@@ -4997,7 +5025,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // which is what makes a receiver's own triangle land in the map at the depth the resolve's
   // receiver plane predicts, and a caster outside the frustum by the LOD the camera would draw it
   // at from where it stands.
-  const u64 shadow_maps_at = shadow_maps_offset(views, resolved_.lamp_maps);
+  const u64 shadow_maps_at = shadow_maps_offset(views, resolved_.lamp_maps, decals_.room());
   const u64 shadow_maps_address = resolves_[slot].address + shadow_maps_at;
   // ---- the sand's detail (renderer.md, "The sand close up") -----------------------------------
   //
@@ -5868,8 +5896,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     motion_->prepare(mf, views_, scene, places_);
   }
   write_glossy_frames(resolves_[slot],
-                      resolve_slot_bytes(views, resolved_.lamp_maps, lamp_pictures_), views_,
-                      resolved_, motion_, frame_passes_on ? accumulation_ : nullptr, scene,
+                      resolve_slot_bytes(views, resolved_.lamp_maps, decals_.room(),
+                                         lamp_pictures_),
+                      views_, resolved_, motion_, frame_passes_on ? accumulation_ : nullptr, scene,
                       frame.frame_index);  // R456
   count_block_writes(transfer, views, ray_path, csm, cascades_.count + lamp_maps_.count, sky_on,
                      ground_detail_address != 0);

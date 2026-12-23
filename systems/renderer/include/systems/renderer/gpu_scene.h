@@ -639,6 +639,11 @@ class GpuScene {
   // slot is where the layout says: what the cull pass's binary search needs. For the tests.
   bool validate_tables(std::string* why = nullptr) const;
   u32 material_count() const noexcept { return material_count_; }
+  // The table's row of a loaded mesh's first material, its file's others behind it in its order
+  // (R467's decals); `gfx::k_no_texture` for no such mesh.
+  u32 mesh_material_base(u32 mesh) const noexcept {
+    return mesh < mesh_material_base_.size() ? mesh_material_base_[mesh] : gfx::k_no_texture;
+  }
   // Whether any material of the table is the water class (`gfx::k_material_water`): the renderer
   // then draws with the resolve module that has the water branch, and otherwise with the one that
   // has none, since the branch costs every pixel of every frame (water.md, "Shading").

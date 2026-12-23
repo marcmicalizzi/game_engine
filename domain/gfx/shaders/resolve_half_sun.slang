@@ -180,8 +180,10 @@ bool sun_pass_pixel(ResolveParams* params, uint2 p) {
   const float3 sun = params->sun.xyz;
   const bool foliage = material_is_foliage(material);
   // 512: k_material_terrain_layers, whose name only the terrain variant includes.
-  // Snow on things (W410) bends the normal of what it lies on, whatever the material says.
-  const bool perturbs = foliage || k_scene_snow || material.normal_texture != k_no_texture ||
+  // Snow on things (W410) bends the normal of what it lies on, whatever the material says, and a
+  // scene with decals (R467) may turn any surface's, so its pass traces every pixel it would prove.
+  const bool perturbs = foliage || k_scene_snow || k_scene_decals != 0u ||
+                        material.normal_texture != k_no_texture ||
                         (material.flags & (512u | k_material_ground_detail)) != 0u;
   if (!perturbs) {
     const float3 n = dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal;

@@ -20,6 +20,7 @@
 
 #include <cstring>
 #include <renderer_log.h>
+#include <scene_decals.h>
 #include <shaders/path_trace.spv.h>
 #include <shaders/path_trace_terrain.spv.h>
 #include <shaders/path_trace_water.spv.h>
@@ -140,8 +141,9 @@ bool ReferenceRenderer::create(const gfx::Device& device, GpuScene& scene, Scene
   // The block, and the ground's detail behind it (renderer.md, "The sand close up").
   if (!gfx::create_buffer(device, sizeof(gfx::PathTraceParams) + sizeof(gfx::GroundDetailParams),
                           k_address, true, params_, error) ||
-      !gfx::create_buffer(device, sizeof(gfx::ResolveLight) * k_frame_lights, k_address, true,
-                          lights_, error) ||
+      // The lights, and the scene's decals behind them where it has any (R467).
+      !gfx::create_buffer(device, k_reference_decals_offset + renderer.decals().room(), k_address,
+                          true, lights_, error) ||
       !timer_.create(device, 1, 4, error)) {
     destroy();
     return false;
@@ -192,6 +194,9 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   scene_wet_specialize(spec, wet_surfaces_held(scene_->data()));
   scene_standing_water_specialize(spec, standing_water_stated(scene_->data().terrain));  // W409
   scene_snow_specialize(spec, scene_->has_snow_cover());  // W410: the resolve's snow on things
+  // R467: the decals' block is behind this file's own copy of the lights, not the resolve's.
+  if (renderer_->decals().any())
+    spec.set(gfx::k_spec_scene_decals, static_cast<u32>(k_reference_decals_offset));
   const bool traced =
       spec.count != 0u
           ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
@@ -306,6 +311,9 @@ bool ReferenceRenderer::render(const Camera& camera, const ReferenceSettings& se
                    lighting_options(resolved, settings.sky_time_s), lighting, camera.position);
   }
   std::memcpy(lights_.mapped, lighting.lights, sizeof(lighting.lights));
+  if (renderer_->decals().any())  // the frame's own centres: one eye
+    (void)renderer_->decals().write(frame_eye(camera),
+                                    static_cast<u8*>(lights_.mapped) + k_reference_decals_offset);
 
   const View& view = renderer_->views()[0];
   gfx::PathTraceParams params{};

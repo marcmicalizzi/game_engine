@@ -5831,6 +5831,8 @@ R456 adds 456, `gfx::k_spec_scene_glossy`, read in `glossy_reflect.slang`: set b
 
 `gfx::k_spec_scene_snow` (410, `material.slang`) joins them where the scene lays [snow on things](#snow-on-things), on the pipelines 244 goes on and on the half and the sun pass: the sun pass turns a pixel away by its vertex normal, which snow replaces; the half pass, made from the same word, reads nothing of it (W410).
 
+R467's `gfx::k_spec_scene_decals` (467, `decal.slang`'s `k_scene_decals`, a number and not a switch: the bytes from the frame's lights to the decals' block) is one more on every resolve pipeline and class, the sun's pass, the bounce's sample and the reference, only in a scene that lists [a decal](#projected-decals).
+
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 
 **The water's reflection beside them** (R380, [the water's reflection in a pass](../experiments/resolve-in-passes.md#the-waters-reflection-in-a-pass)). Under `renderer.water.reflect_pass` (off) one more compute pass, "water reflect", runs after the bounce's fold and before the resolve, in the same buffer behind the mask's words: 24 bytes a pixel. The blocks and the mask keep their place there whether or not their passes run, so the planes' place is the region's alone: with neither running, 7.9 MiB of blocks and 1.0 MiB of mask stand unused at 3840×2160. The switch is read once, at the creation (`SceneRenderer::water_reflect_pass_built`), because the pass, the buffer's layout and the resolve's constant are one thing. **Its time is the zone "water reflect"**, read by that name: `gpu_half_sun` and the record's `half_sun` add it to the sun's two passes, so under the switch that bucket is not the sun's.
@@ -6218,6 +6220,50 @@ The renderer reads the word itself in two places, with no constant before either
 ### More lamps than the frame's room
 
 **Measured and proposed, not changed** (R239 task 5). A city has thousands of street lights (the Toronto tiles: 3,199) and the frame lights `k_max_lamps` = 256. The numbers and the proposal are in [lights by reach](../experiments/lights-by-reach.md#more-lamps-than-the-room).
+
+## Projected decals
+
+**A scene lists boxes, each with a material laid over the surfaces inside it** (R467's first stage, 2026-12-23, written, not yet compiled or run): a stain at a wall's foot, moss on a ledge, a painted line, with no geometry lifted off the ground to carry it. `decals` in the scene file (`engine.scene.Decal`), at most `gfx::k_max_decals` (256):
+
+```json
+"props": [{"name": "damp", "mesh": "damp.gltf"}],
+"decals": [{"name": "by the door", "prop": "damp", "position": [4.2, 0.1, -3], "ground": true,
+            "rotation": [0, 0.38, 0, 0.92], "size": [1.2, 0.4, 0.8], "opacity": 0.8}]
+```
+
+- **The material is a prop's**, by the prop's name and the index of the material in its file (`material`, 0 unless given). The prop's mesh need stand nowhere. Its base colour's alpha is the decal's shape, whatever the file's `alphaMode` says; a material with no base colour image covers its whole box.
+- **The box**: `position` its centre, `size` its whole extents, `rotation` its turn. It is laid **down its own +y**: the image's rows run along +x and its columns along +z, so a box with no turn paints the floor with the image's top towards −z, and one turned a quarter about x paints a wall. `ground` lifts the centre by the ground's height there, as a lamp's does.
+- **The fade**: a surface turned from the box's +y by up to `fade_start_deg` (60) takes the whole of it, past `fade_end_deg` (80) none, and a smooth step of the cosine between, so a box on a floor does not streak down the step it overhangs. The box's own faces are hard: an image wants a clear border.
+
+**What a decal changes** is the base colour, the roughness, the metalness and the shading normal, each blended from the surface's towards the decal's by one coverage: the image's alpha times `opacity` times the fade. Its emission, occlusion and declared reflectance ([R234](gfx.md)) are not read.
+
+**The order where boxes overlap is the scene's list**: a later decal lies over an earlier. The walk is by the box's index, never by when a box was listed or reached, so it is one order on every rasterizer, ray and frame.
+
+**The normal's frame is the box's and the surface's, and no mesh's.** The tangent is the box's +x laid in the plane the surface's interpolated normal stands on, the bitangent the way up the image. Two meshes that meet with one normal therefore turn a decal's normal map alike across their seam, and over a rounded corner it turns as the surface does; at a hard corner each side has the frame of its own face. The shading normal goes from the surface's own (its normal map in it) to the decal's by the coverage; a decal with no normal map leaves it, so paint over rough stone keeps the stone's relief. A surface standing across the image's width has no frame there and keeps its own.
+
+**The geometric roughness filter runs after the blend.** A material that asks for it (`MaterialSample::normal_filter`) is a share of one there: the pixel takes the filter's variance times the share of its surface and its decals that ask, so a decal's roughness is widened as its own material's would be, and a decal's edge is no step in the filter.
+
+**One function, every reader** (`domain/gfx/shaders/decal.slang`): `decals_blend` is called by the resolve, once for every rasterizer and the ray path, after the surface's material and before the ground's detail and the wetness; by a reflection's hit and a refraction's (`shade_hit`, `water_refraction`), at the footprint their textures are read at and with no normal, as they take none of the material's; by the bounce's hit (`gi_bounce`), at level 0; and by the reference path tracer, at level 0.
+
+**The list by region is the light grid's own** ([lights by reach](#lights-by-reach)), built over each box's bounding sphere by `build_light_grid` with 64 KiB of cells: a point finds its cell and walks the bits set in it, and a point outside the grid's box walks nothing. Where the grid cannot be built the block has none and every box is walked, the same picture.
+
+**Where it is, and what a scene with none pays.** The block (`gfx::DecalHeader`, the boxes at 64 bytes, the grid) lies behind the light grid's room in the slot's resolve buffer, and the reference's behind its own copy of the lights. The distance from the lights to it is the value of `gfx::k_spec_scene_decals`, so no parameter block has a word for it. **A scene with no decal gives no pipeline the constant, asks for no byte of the buffer and writes nothing**: its shaders fold every call out. No pass and no timer zone is added in either case. The CPU writes the block each frame, because the centres stand from the eye: `SceneDecals::write` takes each from its world cell as an instance's place is taken (`relative`), so a scene and its camera moved by whole cells write the same bytes ([ADR-0053](../adr/0053-world-positions-are-f64-and-the-gpu-sees-none.md)). It allocates nothing.
+
+**What it does not do yet, and what it draws that may surprise:**
+
+- **No call places or removes one while the game runs**, there is no budget that lets the oldest go, and a save carries none: the later stages of R467.
+- **It lands on whatever is in the box**: leaves and blades of grass, and a thing that moves through it. It is skipped on water and on a sward's card under [the card law](../experiments/grass-sward.md#the-cards-law-g305), whose card stands for blades.
+- **Which pixels trace a reflection is decided by the surface's own material** (the resolve's classes and `surface_reflect.slang`'s gate read the table before a texel): a wet, smooth decal on rough stone gets the smooth lobe of the sun and the ambient, and no traced reflection.
+- **The ground's wetness is applied after a decal**, but a layered ground's is inside its own sample, so there a decal lies over the wet.
+- **The sun's pass** (`renderer.shadow.sun_pass`) proves no pixel lit in a scene with decals and traces each, since any pixel's normal may be a decal's.
+- **The texture bound and the texture feedback do not see it**: under `renderer.textures.bound` a prop that stands nowhere has its images at the floor, and so has the decal.
+- An image whose alpha is a shape is read as MASK by the import ([assets](assets.md)), so the prop makes the scene one with masked materials, and the mips keep the alpha's coverage at the cutoff.
+- The albedo view (`--mode` 7) shows the surface without its decals.
+- A material index past the prop's file is refused when the renderer is made, by the decal's name, and not when the scene file is read, which opens no mesh.
+
+**Its cost is not measured.** The walk is to be measured at 0, 16 and 256 decals at native 3840×2160, under traced primaries and shadows with the bounce on and reconstruction and accumulation off: one scene and one camera path, the three lists differing in nothing else, the 16 and the 256 laid over the same ground so that the near third of the picture lies under at least one; the resolve's and the bounce's milliseconds by pass against the scene with none, and the CPU's time to write 256.
+
+**What holds it**: `decal_tests.cpp` in `domain/gfx` with no device (the box's place against `decal_reference.h`, the blend in double; the grid never leaves out a box that covers a point, at the corners too; the scene's order; the block's bytes under whole-cell moves; the frame round a corner), and `decal_scene_tests.cpp` here: the file's list and its refusals, a scene with none giving no pipeline the constant, and on a device **a surface under a decal against the surface of a material written with the reference's blend**, to one code, by the rasterizer and the rays, in a pane's reflection, in the bounce and through the reference path tracer; the normal map on a decal against the same map on the floor; and a scene drawn twice or moved by whole cells to the byte.
 
 ## Picking
 

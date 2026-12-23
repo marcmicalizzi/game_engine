@@ -10,6 +10,7 @@
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/decals.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene_pipeline_descs.h>
@@ -90,6 +91,7 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   scene_coat_specialize(out, facts.coat);                         // R469: the same
   scene_lamp_pictures_specialize(out, facts.lamp_pictures);  // R459: the lamps lighting that hit
   scene_wet_specialize(out, facts.wet);  // W408: a wet wall bounces its wet colour
+  decals_specialize(out, facts.decals);                           // R467: the hit's decals
   if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
   return out;
 }
@@ -216,6 +218,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
       }
       sun.specialization = resolve_diagnosed(half.specialization,
                                              facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
+      decals_specialize(sun.specialization, facts.decals);  // R467: any normal may be a decal's
       out.push_back(sun);
     }
     // R380: the water's reflection before the resolve, only for a renderer made with it.

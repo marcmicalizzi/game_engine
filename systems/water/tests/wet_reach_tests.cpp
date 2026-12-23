@@ -522,6 +522,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_scene_standing_water);
   full.snow = true;  // W410: the ground's snow lies on the scene's meshes
   adds(gfx::k_spec_scene_snow);
-  CHECK(fullest.count == 32u);
+  full.decals = true;  // R467: the scene lists a decal
+  adds(gfx::k_spec_scene_decals);
+  CHECK(fullest.count == 33u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }
