@@ -234,10 +234,10 @@ struct Coefficients {
 inline constexpr Coefficients k_fit = {
     {0.610515727, 0, 0.978133235, -6.73635083, 11.7455668, -9.1794042, 8.18550096, 0},
     {2.97612213, 0, 0, 2.36782216, 0, 1.73801213, 0},
-    1.17400401,
-    -0.437340928,
-    {17.6178719, 0, 29.637739, 0, 7.14536647, 0, 0, -42.2240819},
-    {21.6927307, 19.7558457, 78.3066971, 0, 0, 0, 0, -63.9857535},
+    1.09331281,
+    -0.377439946,
+    {15.2421712, 0, 25.8469763, 0, 7.46308342, 0, 0, -38.6963527},
+    {19.3196725, 16.527085, 70.1868359, 0, 0, 0, 0, -58.2202225},
     {5.64225536, -7.92236348, 2.90338783},
     {1.05000399, -0.994967655}};
 
@@ -353,12 +353,19 @@ inline double codes_lost_by_lights(double e1, double fitted_e1) {
   return 255.0 - 255.0 * std::pow(e1 / fitted_e1, 1.0 / 2.2);
 }
 
-// How bright the sky's reflection comes out on a black dielectric (F0 0.04), where the reflection
-// is all there is to see and the display's curve is steepest.
-inline double dielectric_albedo(double e1, double b) { return 0.04 * e1 + 0.96 * b; }
-inline double codes_gained_from_sky(const Albedo& truth, double fitted_e1, double fitted_b) {
-  return display_codes(dielectric_albedo(fitted_e1, fitted_b)) -
-         display_codes(dielectric_albedo(truth.e1, truth.b));
+// How bright the sky's reflection comes out on a black dielectric of reflectance F0 and F90 1,
+// where the reflection is all there is to see. A lower F0 reflects less, where the display's curve
+// is steeper, so the bound is read at four, from an index of refraction of 1 (0, where the
+// reflection is B alone) by water's (0.02) to the stand-in's (0.04), and the worst of them is the
+// reading. Ruled 2026-12-23: a file may declare any of them (R234; the page, "How near the fit has
+// to be").
+inline constexpr std::size_t k_judged_f0_count = 4;
+inline constexpr double k_judged_f0[k_judged_f0_count] = {0.0, 0.01, 0.02, 0.04};
+inline double dielectric_albedo(double f0, double e1, double b) { return f0 * e1 + (1.0 - f0) * b; }
+inline double codes_gained_from_sky(double f0, const Albedo& truth, double fitted_e1,
+                                    double fitted_b) {
+  return display_codes(dielectric_albedo(f0, fitted_e1, fitted_b)) -
+         display_codes(dielectric_albedo(f0, truth.e1, truth.b));
 }
 
 // ---- the grids ----------------------------------------------------------------------------------
@@ -402,13 +409,20 @@ struct Reading {
   double under_e1 = 0.0;  // the most the fit is below the integral
   double under_b = 0.0;
   double lights = 0.0;  // codes_lost_by_lights at its largest
-  double sky = 0.0;     // codes_gained_from_sky at its largest
+  double sky = 0.0;     // the worst of `sky_at`
   Cell worst_lights;
   Cell worst_sky;
+  double worst_sky_f0 = 0.0;
+  // codes_gained_from_sky at its largest for each of `k_judged_f0`, and the most the reflection is
+  // below its integral there.
+  double sky_at[k_judged_f0_count] = {};
+  Cell worst_sky_at[k_judged_f0_count];
+  double under_sky_at[k_judged_f0_count] = {};
   double lights_under = 0.0;  // and each on the other side, as codes under: what the integral's own
   double sky_under = 0.0;     // error allows, in the units of the bound
   Cell worst_lights_under;
   Cell worst_sky_under;
+  double worst_sky_under_f0 = 0.0;
 };
 
 inline Reading read_fit(const Coefficients& c, const std::vector<Cell>& cells) {
@@ -421,6 +435,10 @@ inline Reading read_fit(const Coefficients& c, const std::vector<Cell>& cells) {
     if (!std::isfinite(e1) || !std::isfinite(b) || e1 <= 0.0) {
       constexpr double k_bad = std::numeric_limits<double>::infinity();
       out.under_e1 = out.under_b = out.lights = out.sky = k_bad;
+      for (double& at : out.sky_at)
+        at = k_bad;
+      for (double& at : out.under_sky_at)
+        at = k_bad;
       out.worst_lights = out.worst_sky = cell;
       return out;
     }
@@ -433,18 +451,30 @@ inline Reading read_fit(const Coefficients& c, const std::vector<Cell>& cells) {
       out.lights = lights;
       out.worst_lights = cell;
     }
-    const double sky = codes_gained_from_sky(cell.truth, e1, b);
-    if (sky > out.sky) {
-      out.sky = sky;
-      out.worst_sky = cell;
+    for (std::size_t i = 0; i < k_judged_f0_count; ++i) {
+      const double f0 = k_judged_f0[i];
+      const double sky = codes_gained_from_sky(f0, cell.truth, e1, b);
+      if (sky > out.sky_at[i]) {
+        out.sky_at[i] = sky;
+        out.worst_sky_at[i] = cell;
+      }
+      if (sky > out.sky) {
+        out.sky = sky;
+        out.worst_sky = cell;
+        out.worst_sky_f0 = f0;
+      }
+      if (-sky > out.sky_under) {
+        out.sky_under = -sky;
+        out.worst_sky_under = cell;
+        out.worst_sky_under_f0 = f0;
+      }
+      const double under =
+          dielectric_albedo(f0, truth_e1, cell.truth.b) - dielectric_albedo(f0, e1, b);
+      if (under > out.under_sky_at[i]) out.under_sky_at[i] = under;
     }
     if (-codes_lost_by_lights(truth_e1, e1) > out.lights_under) {
       out.lights_under = -codes_lost_by_lights(truth_e1, e1);
       out.worst_lights_under = cell;
-    }
-    if (-sky > out.sky_under) {
-      out.sky_under = -sky;
-      out.worst_sky_under = cell;
     }
   }
   return out;
@@ -567,7 +597,8 @@ inline bool fit_loss_round(const std::vector<Cell>& cells, const Form& form, u32
 
 // One round for B, over the E1 already fitted. What is fitted is W, the fifth root of B / E1:
 // residual W (V + y^2 D) - (1 - x) V - y^2 N, linear in v, u, N and D. An error of W is worth 5 E1
-// W^4 of B, and that is weighed by the slope of the display's curve at the dielectric's albedo.
+// W^4 of B, and that is weighed by the slope of the display's curve, the mean of its slopes at the
+// four reflectances the fit is judged at. `press` reads the worst of the four.
 inline bool fit_bias_round(const std::vector<Cell>& cells, const Form& form, u32 round,
                            std::vector<double>& pressed, Coefficients& c) {
   const std::size_t count = taken(form.n) + taken(form.d) + (form.u ? 2 : 1);
@@ -584,11 +615,20 @@ inline bool fit_bias_round(const std::vector<Cell>& cells, const Form& form, u32
     double denominator = y + x + y * y;
     if (round > 0) {
       if (last.bias_denominator > 0.0) denominator = last.bias_denominator;
-      press(round, cell.truth.b - last.b, codes_gained_from_sky(cell.truth, last.e1, last.b),
-            pressed[i]);
+      double codes = 0.0;
+      for (const double f0 : k_judged_f0) {
+        codes = std::fmax(codes, codes_gained_from_sky(f0, cell.truth, last.e1, last.b));
+      }
+      press(round, cell.truth.b - last.b, codes, pressed[i]);
     }
-    const double seen = dielectric_albedo(cell.truth.e1, cell.truth.b);
-    const double worth = 5.0 * fitted_e1 * w * w * w * w * std::pow(seen, 1.0 / 2.2 - 1.0);
+    double slope = 0.0;
+    for (const double f0 : k_judged_f0) {
+      const double seen = dielectric_albedo(f0, cell.truth.e1, cell.truth.b);
+      // The floor, a hundredth of a code, only keeps the slope a number where B is nothing.
+      slope += std::pow(std::fmax(seen, 2e-10), 1.0 / 2.2 - 1.0);
+    }
+    slope /= static_cast<double>(k_judged_f0_count);
+    const double worth = 5.0 * fitted_e1 * w * w * w * w * slope;
     const double weight = pressed[i] * worth / denominator;
     std::size_t column = 0;
     for (std::size_t k = 0; k < k_w_terms; ++k) {
