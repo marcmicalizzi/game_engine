@@ -1,18 +1,23 @@
 // The rain on a GPU (docs/subsystems/precipitation.md, "Testing"), offscreen: a frame with rain is
 // the same bytes twice and its replay's too, the frame after the pass is gone is the frame before it
 // to the byte, the frames after the first allocate nothing, streaks stand against a dark wall,
-// the veil against the background no surface covers, and under a roof there is no rain at all.
+// the veil against the background no surface covers, the sun through it by the mirror's lobe, and
+// under a roof there is no rain at all.
 
 #include <core/memory/memory.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/display.h>
 #include <domain/gfx/resources.h>
 #include <systems/precipitation/precipitation.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/lighting.h>
 #include <systems/renderer/overhead_map.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+
+#include "rain_reference.h"
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -120,8 +125,8 @@ struct Rig {
   std::string error;
 
   // A black wall 6 m ahead of the eye, filling the view, and over the whole way to it a roof at 3 m
-  // or nothing.
-  bool build(const gfx::Device& device, bool roof) {
+  // or nothing. `lamps`: the stand-in's two point lights.
+  bool build(const gfx::Device& device, bool roof, bool lamps = true) {
     SceneDesc desc;
     desc.cache = false;
     desc.meshes.push_back(tmp.file("wall.glb"));
@@ -142,6 +147,7 @@ struct Rig {
     if (!build_overhead_source(data, {}, overhead, &error)) return false;  // before the upload
     RenderSettings settings;
     settings.shadows = ShadowMode::Off;
+    settings.lights = lamps;
     resolve_settings(settings, device.features(), &data, resolved);
     if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
       error = "unavailable";
@@ -288,6 +294,49 @@ TEST_CASE("precipitation: rain shows where no surface was drawn") {
     least = std::min(least, code_apart(bare, i, rained, i));
   MESSAGE("the background moved " << least << " codes at the least");
   CHECK(least > 30);
+}
+
+TEST_CASE("precipitation: the sun through the rain is the lobe the mirror has") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, false, false), rig.error);  // the sun alone, no lamp
+  // Four suns, past what a scene may ask for, so that the lobe is most of the picture's light and
+  // red, the background's darkest channel, still stays under white.
+  RainDesc rain = downpour();
+  rain.sun = 4.0f;
+  RainPass pass;
+  REQUIRE_MESSAGE(pass.create(gpu.device, rig.renderer, rain, std::move(rig.overhead), &rig.error),
+                  rig.error);
+  const LightingOptions lit = lighting_options(rig.resolved.settings);  // the start of the day
+  // What is left of the background after 2 km.
+  const f64 left = std::exp(-2000.0 * drop_shadow_per_m(50.0, 0.0));
+  for (const f32 way : {1.0f, -1.0f}) {  // into the sun, and with it behind
+    CAPTURE(way);
+    FrameDesc frame = at_wall(0.0);
+    frame.camera.target =
+        absolute(WorldPos::origin(), Vec3{0.0f, 1.5f, 0.0f} + lit.sun * (10.0f * way));
+    CapturedFrame shot;
+    REQUIRE_MESSAGE(shoot(rig, frame, shot), rig.error);
+    REQUIRE(pass.stats().active);
+    f64 red = 0.0;
+    for (u32 i = 0; i < k_width * k_height; ++i)
+      red += static_cast<f64>(shot.color[i * 4]);
+    red /= static_cast<f64>(k_width * k_height);
+    const f64 light = 0.35 * static_cast<f64>(k_sky.x) +
+                      4.0 * static_cast<f64>(lit.sun_intensity) *
+                          rain_ref::rain_phase(static_cast<f64>(way));
+    const f64 shown = left * static_cast<f64>(gfx::sdr_decode(k_sky.x)) + (1.0 - left) * light;
+    const f64 expected = 255.0 * std::pow(shown, 1.0 / 2.2);
+    MESSAGE("red " << red << ", by the mirror " << expected);
+    // The dither averages out over the frame; the 0.014 of background left is good to a tenth and
+    // the half float to 0.0005, a fifth of a code together. The 6 % counted twice inside the cone
+    // is 2.3 codes.
+    CHECK(std::fabs(red - expected) < 1.0);
+  }
 }
 
 TEST_CASE("precipitation: under a roof there is no rain") {

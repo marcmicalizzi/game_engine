@@ -4,6 +4,8 @@
 #include <core/json/json_value.h>
 #include <systems/precipitation/precipitation.h>
 
+#include "rain_reference.h"
+
 #include <doctest/doctest.h>
 #include <test_paths.h>
 
@@ -83,6 +85,18 @@ TEST_CASE("rain: drops fall as measured in natural rain") {
           doctest::Approx(k_pi_d / 4.0 * d * d * 1.0e-6));
   }
   CHECK(streak_opacity(1.0, 0.0) <= 1.0);
+}
+
+TEST_CASE("rain: a drop sends on the light it takes, no more and no less") {
+  // The lobe turns about the light's way, so over the sphere it is 2 pi times its sum over the
+  // cosine. The middle of 40,000 cells of 5e-5 is exact but in the one cell the cone's edge
+  // crosses, which is wrong by half its width at the most: 2 pi x 0.1721 x 2.5e-5 = 2.7e-5. The
+  // constants' eighth decimal adds under 1e-7. With the 6 % counted twice inside the cone the sum
+  // is 1.026.
+  const f64 whole = 2.0 * k_pi_d * sum(-1.0, 1.0, [](f64 c) { return rain_ref::rain_phase(c); });
+  CHECK(std::fabs(whole - 1.0) < 3.0e-5);
+  // What goes everywhere is the 6 %.
+  CHECK(4.0 * k_pi_d * rain_ref::rain_phase(-1.0) == doctest::Approx(0.06).epsilon(1.0e-6));
 }
 
 TEST_CASE("rain: a level draws the widest drops its cells hold and the veil has the rest") {

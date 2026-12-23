@@ -73,9 +73,10 @@ float rain_unit(uint h) { return float(h >> 8) * (1.0 / 16777216.0); }  // [0, 1
 
 // What a drop sends the eye of a light it stands in, per steradian: 94% of it spread over the cone
 // of 82.5 degrees about the way the light was going, 6% over everything (rain-grounding.md, "What a
-// drop shows"). `towards` is the way to the light, `dir` the way the eye looks.
+// drop shows"), 1 over the sphere. The value inside the cone has both shares in it. `towards` is
+// the way to the light, `dir` the way the eye looks. Mirrored by tests/rain_reference.h.
 float rain_phase(float3 towards, float3 dir) {
-  return dot(towards, dir) > 0.13052619 ? 0.17683923 + 0.00477465 : 0.00477465;
+  return dot(towards, dir) > 0.13052619 ? 0.17683923 : 0.00477465;
 }
 
 float rain_exposure(RainParams* p) {
