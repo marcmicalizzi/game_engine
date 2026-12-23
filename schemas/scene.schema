@@ -1853,9 +1853,9 @@ struct LampPicture @version(1) {
   /// The image is tiled over the whole plane instead of standing alone with dark around it. Read
   /// only with an `image`; a pattern always repeats.
   repeat: bool = false
-  /// The half-angle from the axis the picture's width reaches, degrees, (0, 80]. 0: the lamp's
+  /// The half-angle from the axis the picture's width reaches, degrees, [0.1, 80]. 0: the lamp's
   /// `outer_cone_deg`, so the picture is as wide as the cone. A lamp with a `profile` has no cone of
-  /// its own and has to say it, and so has a cone wider than 80 degrees.
+  /// its own and has to say it, and so has a cone outside those bounds.
   half_angle_deg: f32 = 0 @unit(deg)
   /// The way the picture's width runs, left to right, perpendicular to the lamp's `direction` within
   /// a degree (then made exactly so), any length; in the same frame as `direction`. Absent (all
@@ -1874,8 +1874,8 @@ struct LampPicture @version(1) {
 /// light down and along the street and none upward. Version 3 (R389) gave it a fixture's
 /// photometric web: the candela a real head throws each way, read from an LM-63 or EULUMDAT file.
 /// Version 4 (R464) gave it a temperature beside its colour, and a word for one casting no shadow.
-/// The version R459 brings gave it a picture its light is thrown through.
-struct Lamp @version(R459_LAMP_VERSION_OWED) @additive(2, 3, 4, R459_LAMP_VERSION_OWED) {
+/// `picture` (R459), whose `@since` is its version, is what its light is thrown through.
+struct Lamp @version(4) @additive(2, 3, 4) @R459_LAMP_VERSION_OWED(version, additive) {
   name: string
   /// The light's centre (the globe's).
   position: worldpos @unit(m)
@@ -1939,7 +1939,7 @@ struct Lamp @version(R459_LAMP_VERSION_OWED) @additive(2, 3, 4, R459_LAMP_VERSIO
   /// **A picture the light is thrown through** (R459; renderer.md, "A lamp's picture"): an image or a
   /// pattern, still or moving with the world's clock. Read only with a `direction` or a `profile`: a
   /// point lamp has no axis to throw it along and is refused one. Absent: the lamp as before.
-  picture: LampPicture? @since(R459_LAMP_VERSION_OWED)
+  picture: LampPicture? @R459_LAMP_VERSION_OWED(since)
 }
 
 /// A mesh a scene loads and places nowhere, so that a game module running over the scene

@@ -176,7 +176,30 @@ TEST_CASE("lamp picture: the block is read, one image once, and a refusal names 
   refused(down(R"({"image":"slide.png","drift":[1,0]})"), "picture.drift");
   refused(down(R"({"pattern":"Bars","drift":[1000,0]})"), "picture.drift");
   refused(down(R"({"pattern":"Bars","half_angle_deg":85})"), "picture.half_angle_deg");
+  // An angle under the narrowest a picture is thrown over, named or the cone's.
+  refused(down(R"({"pattern":"Bars","half_angle_deg":0.01})"), "picture.half_angle_deg");
+  refused(R"({"name":"x","position":[0,8,0],"direction":[0,-1,0],"outer_cone_deg":0.01,
+      "picture":{"pattern":"Bars"}})",
+          "picture.half_angle_deg");
   refused(down(R"({"pattern":"Bars","u_axis":[1,0.1,0]})"), "picture.u_axis");
+
+  // **An image that declares a content class is refused**, and so is one whose sidecar cannot be
+  // read; one that declares every category `none` is an image like another. The image is this
+  // case's sixteen squares whatever its sidecar says of it.
+  REQUIRE(write_slide(tmp.file("tagged.png")));
+  const std::string sidecar = tmp.file("tagged.provenance.json");
+  const std::string tagged = down(R"({"image":"tagged.png"})");
+  REQUIRE(io::write_file(sidecar, std::string(R"({"content_classes":{"violence":"mild"}})")) ==
+          io::Status::Ok);
+  refused(tagged, "content class");
+  REQUIRE(io::write_file(sidecar, std::string(R"({"content_classes":{"fixture_glow":"dim"}})")) ==
+          io::Status::Ok);  // a category nobody defines
+  refused(tagged, "content class");
+  REQUIRE(io::write_file(sidecar, std::string(R"({"content_classes":{"violence":"none"}})")) ==
+          io::Status::Ok);
+  SceneDesc clear;
+  CHECK_MESSAGE(read_lamps(tmp, tagged, clear, error), error);
+  CHECK(clear.lamp_slides.size() == 1);
 }
 
 TEST_CASE("lamp picture: an image is built as a chain, and one cut short is refused by its field") {

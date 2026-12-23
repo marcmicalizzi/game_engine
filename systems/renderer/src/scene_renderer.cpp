@@ -251,16 +251,16 @@ constexpr u64 shadow_maps_offset(u32 views, u32 lamp_maps) noexcept {
   if (lamp_maps != 0) return (light_grid_offset(views) + k_light_grid_room + 15) & ~u64{15};
   return sizeof(gfx::ResolveParams) * views + k_view_lights * sizeof(gfx::ResolveLight);
 }
-// The bytes of a slot's resolve buffer before the lamps' pictures.
+// The bytes of a slot's resolve buffer before the lamps' pictures (R459): a block put behind the
+// others moves this one sum, and the pictures and the buffer's size follow it.
 constexpr u64 resolve_block_bytes(u32 views, u32 lamp_maps) noexcept {
   if (lamp_maps == 0) return light_grid_offset(views) + k_light_grid_room;
   return shadow_maps_offset(views, lamp_maps) + sizeof(gfx::ShadowMapParams) +
          sizeof(gfx::LampMapParams);
 }
-// Where a slot's lamps' pictures are (gfx/lamp_picture.h; R459): behind the grid and the lamps'
-// maps, a whole number of lights past the light array's head, since a light says where its record
-// is in steps of one. The room is a record a lamp, and is there only in a scene whose lamps throw
-// pictures.
+// Where a slot's lamps' pictures are (gfx/lamp_picture.h; R459): behind every other block, a whole
+// number of lights past the light array's head, since a light says where its record is in steps of
+// one. The room is a record a lamp, and is there only in a scene whose lamps throw pictures.
 constexpr u64 lamp_picture_steps_to(u32 views, u32 lamp_maps) noexcept {
   const u64 lights = sizeof(gfx::ResolveParams) * u64{views};
   const u64 behind = resolve_block_bytes(views, lamp_maps) - lights;
@@ -277,6 +277,15 @@ constexpr u64 resolve_slot_bytes(u32 views, u32 lamp_maps, bool pictured) noexce
                         u64{k_max_lamps} * sizeof(gfx::LampPicture)
                   : resolve_block_bytes(views, lamp_maps);
 }
+// The records start past the grid's last word and, where lamps may have maps, past their block; the
+// furthest is within what a light's word counts.
+static_assert(lamp_picture_offset(1, 0) >= light_grid_offset(1) + k_light_grid_room);
+static_assert(lamp_picture_offset(k_max_views, 0) >=
+              light_grid_offset(k_max_views) + k_light_grid_room);
+static_assert(lamp_picture_offset(k_max_views, 1) >=
+              shadow_maps_offset(k_max_views, 1) + sizeof(gfx::ShadowMapParams) +
+                  sizeof(gfx::LampMapParams));
+static_assert(lamp_picture_steps_to(k_max_views, 1) + k_max_lamps <= gfx::k_lamp_picture_max_steps);
 // **Lamps in the maps** (R461; lamp_shadow_maps.h): this frame's maps fit to the last `lamps` of
 // `lighting`'s array, and their block written behind `block`, where the caller writes `maps`. With
 // the switch off, nothing.

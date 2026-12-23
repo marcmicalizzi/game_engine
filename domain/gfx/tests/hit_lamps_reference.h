@@ -34,6 +34,11 @@ struct Lamp {
   Dvec3 axis;  // unit, the way the light goes
   double cos_inner = 1.0;
   double cos_outer = 0.0;
+  // R459: the picture a spot throws, null for none, and the two steps over the surface it is
+  // averaged over (`brdf_reference.h`'s `picture_attenuation`): the ray's width at the hit.
+  const engine::brdf_ref::Picture* picture = nullptr;
+  Dvec3 picture_dp_dx;
+  Dvec3 picture_dp_dy;
 };
 
 // `light_sample`'s point and spot light: the radiance arriving at `p`, the unit direction towards
@@ -48,7 +53,10 @@ inline Dvec3 lamp_radiance(const Lamp& lamp, Dvec3 p, Dvec3& towards, double& di
     attenuation *=
         engine::brdf_ref::spot_attenuation(towards * -1.0, lamp.axis, lamp.cos_inner, lamp.cos_outer);
   }
-  return lamp.color * (lamp.intensity * attenuation);
+  const Dvec3 radiance = lamp.color * (lamp.intensity * attenuation);
+  if (!lamp.spot || lamp.picture == nullptr) return radiance;
+  return radiance * engine::brdf_ref::picture_attenuation(to_light * -1.0, lamp.axis, *lamp.picture,
+                                                          lamp.picture_dp_dx, lamp.picture_dp_dy);
 }
 
 // A surface of this albedo and roughness at `p`, facing `normal`, lit by the lamp and seen from

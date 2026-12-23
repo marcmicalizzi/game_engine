@@ -104,17 +104,16 @@ bool read_lamp_picture(const scene::Lamp& in, std::string_view scene_dir,
     return fail("drift: an image that moves has to repeat, or it leaves the light");
   made.drift = Vec2{block.drift.x, block.drift.y};
 
-  if (!std::isfinite(block.half_angle_deg) || block.half_angle_deg < 0.0f ||
-      block.half_angle_deg > k_lamp_picture_max_half_deg)
-    return fail("half_angle_deg: not in (0, 80], or 0 for the cone's");
   f32 half_deg = block.half_angle_deg;
-  if (!(half_deg > 0.0f)) {
+  if (half_deg == 0.0f) {
     if (!in.profile.empty())
       return fail("half_angle_deg: a lamp with a profile has no cone to take it from: name it");
-    if (in.outer_cone_deg > k_lamp_picture_max_half_deg)
-      return fail("half_angle_deg: the cone is wider than the 80 degrees a picture is thrown over: "
-                  "name it");
     half_deg = in.outer_cone_deg;
+    if (!(half_deg >= k_lamp_picture_min_half_deg) || half_deg > k_lamp_picture_max_half_deg)
+      return fail("half_angle_deg: the cone is not within the 0.1 to 80 degrees a picture is "
+                  "thrown over: name it");
+  } else if (!(half_deg >= k_lamp_picture_min_half_deg) || half_deg > k_lamp_picture_max_half_deg) {
+    return fail("half_angle_deg: not in [0.1, 80], or 0 for the cone's");  // NaN too
   }
   made.widths_a_slope =
       static_cast<f32>(0.5 / std::tan(static_cast<f64>(half_deg) * k_radians_a_degree));

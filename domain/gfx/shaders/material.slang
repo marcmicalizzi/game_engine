@@ -284,8 +284,8 @@ struct LampPicture {
 // What `light_sample` is asked with beside the light and the point: where the light's record is (its
 // picture's lies a whole number of records past it, gfx/lamp_picture.h) and how far the surface moves
 // under one step of the asker's grid along each of its two axes, metres, which is what the picture is
-// filtered over. Every caller gives it, so none can ask without saying how wide it looks; the two
-// steps are read only under `k_scene_lamp_pictures`.
+// filtered over. Every caller gives it, so none can ask without saying how wide it looks; all three
+// are written and read only under `k_scene_lamp_pictures`.
 static const uint64_t k_resolve_light_bytes = 64;  // sizeof(gfx::ResolveLight), and LampPicture's
 struct LightAsk {
   uint64_t light;
@@ -294,9 +294,14 @@ struct LightAsk {
 };
 LightAsk light_ask(uint64_t lights, uint index, float3 dp_dx, float3 dp_dy) {
   LightAsk ask;
-  ask.light = lights + uint64_t(index) * k_resolve_light_bytes;
-  ask.dp_dx = dp_dx;
-  ask.dp_dy = dp_dy;
+  ask.light = uint64_t(0);
+  ask.dp_dx = float3(0.0);
+  ask.dp_dy = float3(0.0);
+  if (k_scene_lamp_pictures) {  // the constant's fold takes the address with the rest
+    ask.light = lights + uint64_t(index) * k_resolve_light_bytes;
+    ask.dp_dx = dp_dx;
+    ask.dp_dy = dp_dy;
+  }
   return ask;
 }
 

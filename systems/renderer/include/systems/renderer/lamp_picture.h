@@ -28,6 +28,8 @@ struct FrameLighting;
 // The widest half-angle a picture is thrown over: its plane's tangent runs away towards 90 degrees,
 // and at 80 a picture's edge is already 5.7 times as far off the axis as the plane is from the lamp.
 inline constexpr f32 k_lamp_picture_max_half_deg = 80.0f;
+// The narrowest: 0.5 / tan of an angle near zero is no float, and the shader multiplies by it.
+inline constexpr f32 k_lamp_picture_min_half_deg = 0.1f;
 // The shortest period of a pattern, as a share of the picture's width, and the fastest drift, in
 // widths a second.
 inline constexpr f32 k_lamp_picture_min_period = 0.001f;
