@@ -739,13 +739,13 @@ bool session_from_json(const JsonValue& value, SessionHeader& out, std::string* 
       for (usize k = 0; k < holds->size(); ++k) {
         const JsonValue& pair = (*holds)[k];
         u64 tick = 0;
-        u64 ticks = 0;
+        u64 held_ticks = 0;
         if (!pair.is_array() || pair.size() != 2 || !pair[0].get_u64(tick) ||
-            !pair[1].get_u64(ticks) || tick < after || ticks == 0 || ticks > 0xFFFFFFFFull ||
-            tick > ~u64{0} - ticks)
+            !pair[1].get_u64(held_ticks) || tick < after || held_ticks == 0 ||
+            held_ticks > 0xFFFFFFFFull || tick > ~u64{0} - held_ticks)
           return fail(wrong);
-        after = tick + ticks;
-        h.holds.push_back(HoldRun{tick, static_cast<u32>(ticks)});
+        after = tick + held_ticks;
+        h.holds.push_back(HoldRun{tick, static_cast<u32>(held_ticks)});
       }
       h.has_holds = true;
     }
