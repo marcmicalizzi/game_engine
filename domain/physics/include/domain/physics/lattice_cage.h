@@ -1,0 +1,123 @@
+#pragma once
+
+// A lattice cage cut from a closed triangle mesh: the first stage of plan 07 §7.10's cage
+// generation (roadmap C47; docs/subsystems/physics.md, "A lattice cage from a closed mesh"; the
+// sources and how far each was read, docs/experiments/lattice-cage-grounding.md).
+//
+// The cage is **uniform**: a regular grid of cubic cells over the mesh's bounds, of which the
+// cells that hold any of the solid are kept, written as the structure `build_lattice_volume` makes
+// for a cube, so everything that takes a `LatticeVolume` takes a generated cage. For a box aligned
+// to the grid the two are the same cage.
+//
+// Three properties the rest of the engine may rest on:
+//
+//   - **The cage contains the mesh.** A kept cell is one whose open interior meets the solid or
+//     its surface, so every vertex of the mesh is in a kept cell, to within one step of the
+//     integer grid the cut is decided on (the longest side over 2^20).
+//   - **Inside is decided in integers.** Positions are put on that grid once, and every sign after
+//     it is an exact integer's, with a stated rule where one is zero. No answer depends on a
+//     rounding, so the cage is the same bytes from every compiler.
+//   - **A mesh that is not closed is refused** with the count of its open edges, never guessed at.
+//
+// It is content-build code: it allocates, it is serial, and it holds no global state, so any
+// number of cages may be built at once on a job pool. It binds no render vertex and knows no
+// World; the adaptive refinement is roadmap C78 and the content build's step C79.
+
+#include <core/base/types.h>
+#include <core/containers/vector.h>
+#include <core/math/math.h>
+#include <domain/physics/deformable.h>
+#include <domain/physics/soft_body.h>
+
+#include <span>
+
+namespace engine::physics {
+
+struct LatticeCageOptions {
+  // How many particles to aim at (plan 07 §7.10 `cage.target_elements`; an element is a particle,
+  // as `cage_size_verdict` counts them). The count never passes into a worse verdict than the
+  // target's own: a target of 256 on an ambient volume is a ceiling, one of 200 may come out at
+  // 210.
+  u32 target_elements = k_cage_elements_default;
+  // Plan 07 §7.10 `cage.min_feature`, in metres. A uniform cage has one cell size and the budget
+  // sets it, so this moves nothing here: it is what `LatticeCageReport::missed_area` is measured
+  // against.
+  f32 min_feature = 0.02f;
+  bool hero = false;  // the volume draws on the hero allowance (ADR-0029), which widens the ceiling
+  f32 edge_compliance = 1.0e-4f;   // E19's working point
+  f32 volume_preservation = 0.8f;  // turned into a compliance with the cell size found
+  f32 stiffness_pa = k_default_stiffness_pa;
+};
+
+enum class LatticeCageStatus : u8 {
+  Ok,
+  InvalidOptions,       // a zero target, or an option that is negative or not finite
+  TargetRefused,        // the target itself is past `k_cage_elements_max`
+  EmptyMesh,            // no triangle, or none left once the collapsed ones are dropped
+  InvalidIndex,         // indices not in threes, or one past the positions
+  NotFinite,            // a position that is infinite or not a number
+  OpenMesh,             // `open_edges` edges have an odd number of triangles
+  InconsistentWinding,  // `misoriented_edges` edges are run the same way by both their triangles
+  NoVolume,             // closed, and encloses nothing
+  SeparatePieces,       // `mesh_pieces` pieces whose cells fall into `cell_groups` groups
+  Count,
+};
+
+const char* lattice_cage_status_name(LatticeCageStatus status) noexcept;
+
+// What the cut found, filled as far as it got whatever the status.
+struct LatticeCageReport {
+  // --- the mesh
+  u32 welded_vertices = 0;       // positions that repeat an earlier one exactly
+  u32 degenerate_triangles = 0;  // no area on the cut's grid: two corners in one place, or a line
+  u32 duplicate_triangles = 0;   // the same corners the same way round again (dropped)
+  u32 open_edges = 0;
+  u32 misoriented_edges = 0;
+  u32 mesh_pieces = 0;      // connected through shared corners
+  bool inside_out = false;  // wound inwards; the cage is the same
+  f64 mesh_volume_m3 = 0.0;
+  f64 mesh_area_m2 = 0.0;
+  // --- the cage
+  u32 resolution = 0;  // cells along the mesh's longest side
+  u32 elements = 0;    // particles
+  CageSizeVerdict verdict = CageSizeVerdict::Ok;
+  u32 centre_cells = 0;   // cells whose centre is inside the solid
+  u32 surface_cells = 0;  // cells kept only because the surface passes through them
+  u32 cell_groups = 0;    // connected through shared faces
+  // --- how near the cage's own surface comes to the mesh's
+  // The mesh's area farther than `min_feature` from the outside of the cage, and the farthest any
+  // of it is. This is what a uniform cell costs where the shape is thinner than it, and the figure
+  // the adaptive stage has to bring down: 0 for a box on the grid.
+  f64 missed_area_m2 = 0.0;
+  f64 worst_gap_m = 0.0;
+};
+
+// A kept cell: where it is on the grid, and why it was kept. `volumes` holds six tetrahedra a cell
+// in this order, so tetrahedron t is cell t / 6's.
+struct LatticeCageCell {
+  u16 x = 0;
+  u16 y = 0;
+  u16 z = 0;
+  u8 centre_inside = 0;
+  u8 holds_surface = 0;
+};
+
+struct LatticeCage {
+  // Particles, edges and tetrahedra in grid order (z, then y, then x), as `build_lattice_volume`
+  // has them; the outer faces by cell and side. `lattice.n`, and with it `lattice.index()`, is set
+  // only when the cage is a whole cube, and is 0 otherwise.
+  LatticeVolume lattice;
+  Vector<LatticeCageCell> cells;
+  u32 dims[3] = {0, 0, 0};  // cells along each axis of the grid
+  f32 cell_size = 0.0f;     // metres
+  Vec3 origin;              // the grid's low corner, in the mesh's frame
+  LatticeCageReport report;
+};
+
+// Cuts a cage from `indices` (three a triangle) over `positions`. Corners at exactly the same
+// position are one corner, so a render mesh split along its texture seams is still closed. On
+// anything but `Ok` the cage is empty but for its report.
+LatticeCageStatus build_lattice_cage(std::span<const Vec3> positions, std::span<const u32> indices,
+                                     const LatticeCageOptions& options, LatticeCage& out);
+
+}  // namespace engine::physics

@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "C47",
+  "reason": "One index line for C47's grounding page in the experiments index, which is at its ceiling.",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/experiments/README.md": 373
+  }
+}

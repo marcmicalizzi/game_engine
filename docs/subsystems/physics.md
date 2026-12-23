@@ -51,7 +51,10 @@ the only thing that advances it is `step()`.
 `domain/physics/soft_body.h`: `SoftEdge`, `SoftVolumeConstraint`, `AttachmentKind`,
 `SoftAttachment`, `SoftBodyDesc`, `k_soft_body_constraint_batch` and `soft_body_solve_width`,
 and the two cage builders `build_cloth_sheet` and `build_lattice_volume` with
-their `ClothSheet` and `LatticeVolume` results.
+their `ClothSheet` and `LatticeVolume` results. `domain/physics/lattice_cage.h`
+([A lattice cage from a closed mesh](#a-lattice-cage-from-a-closed-mesh)): `build_lattice_cage`,
+`LatticeCageOptions`, `LatticeCage` with its `LatticeCageCell`s and `LatticeCageReport`, and
+`LatticeCageStatus`/`lattice_cage_status_name`.
 `domain/physics/deformable.h` ([ADR-0029](../adr/0029-deformable-volume-budgets.md)): the budget
 constants `k_deformable_ambient_budget_ms` / `k_deformable_hero_budget_ms`, the cage sizing
 constants and `cage_size_verdict`, `volume_compliance_for`, and `SoftBodyBudget`. `domain/physics/physics.h`: `WorldOptions`,
@@ -384,7 +387,7 @@ where it came from, how it is bound to a render mesh, or which LOD tier it is ru
 | closed volume with pressure | `faces` plus `pressure` (refused without a surface to measure over) |
 | per-tick solve against a contact set | `World::step`, with `iterations` as the cost knob the tier table turns |
 | particle-and-shell cage (v1 kind) | `build_cloth_sheet` |
-| adaptive lattice (v1 default kind) | `build_lattice_volume` — the generated version differs only in element size |
+| adaptive lattice (v1 default kind) | `build_lattice_volume` for a cube, `build_lattice_cage` for a closed mesh ([below](#a-lattice-cage-from-a-closed-mesh)); uniform cells, the adaptive ones are roadmap C78 |
 
 The word "compliance" is the only XPBD-shaped thing in the interface, and every position-based or
 finite-element solver can honour it (0 is a hard constraint; larger is softer, in metres per
@@ -482,6 +485,79 @@ fixture uses — rather than the five-tetrahedron alternative. The five-tetrahed
 mirrored in every other cell to stay conformal, and a cell whose orientation is wrong inverts
 under compression and turns the cage inside out instead of pushing it back; that failure took a
 while to recognise because it looks like a solver explosion rather than a topology bug.
+
+### A lattice cage from a closed mesh
+
+`build_lattice_cage(positions, indices, options, out)` in `domain/physics/lattice_cage.h` is the
+first stage of [07 §7.10](../plan/07-content-pipeline.md#710-deformable-volume-assets)'s cage
+generation (roadmap C47): a **uniform** grid of cubic cells over a closed triangle mesh, cut down to
+the cells the solid is in, as the `LatticeVolume` everything here already takes. It follows Müller,
+Teschner and Gross 2004; that source, the ones still owed, the argument for each choice below and
+the first cages' figures are on
+[the grounding page](../experiments/lattice-cage-grounding.md).
+
+**It takes the sign of the distance and not the distance.** The plan's words are "signed distance
+field"; a uniform cage asks only which side of the surface a cell's centre is on and whether the
+surface enters the cell. The distance is what an adaptive cell size will want.
+
+**Why it is here.** It needs `LatticeVolume`, `cage_size_verdict` and `volume_compliance_for`, all
+this module's, and nothing of a mesh but its positions and indices. The tree's one processor-side
+mesh query with a sign and a winding number is `domain/tissue`'s, private, in floats, and above this
+module in the graph; `domain/geometry` has none. What the cut needs instead, an exact crossing count
+and an exact triangle-against-cell test on one grid, the tree did not have.
+
+**What "contains the mesh" means.** A cell is kept when its *open* interior meets the solid: its
+centre is inside, or the surface passes through its inside. Every vertex of the mesh is then in a
+kept cell, so all of it can be bound, to within half a step of the grid the cut is decided on (the
+longest side over 2^20, 1 µm on a metre) and the rounding of a cage corner to a float. A cell that
+is only touched is not kept, which is why a box on the grid comes out as itself.
+`LatticeCageCell::centre_inside` says which cells the solid fills by their centre and which are
+there for containment alone.
+
+**Inside is decided in integers.** Positions are rounded to that grid once; every sign after that is
+an exact `i64`'s, and where one is 0 a stated rule decides, the same for every triangle, so a ray
+through an edge or a corner is counted once. Inside is a winding number other than 0: overlapping
+closed pieces are their union, a cavity wound the other way is empty, and a mesh wound inwards gives
+the same cage and says so (`inside_out`).
+
+**What is refused, by name** (`LatticeCageStatus`), with the counts in the report: a mesh that is not
+closed (`open_edges`), one whose triangles disagree about which way is out (`misoriented_edges`), one
+that encloses nothing, a bad index or position, and a mesh in several pieces whose cells fall into
+separate groups, which is several cages and not one. Corners at exactly the same position are one
+corner, so a mesh split along its texture seams is closed. A repeated triangle and one collapsed to
+an edge are dropped and counted, and change nothing.
+
+**The cell comes from the budget.** `target_elements` counts particles, as `cage_size_verdict` does,
+and the result is the nearest count any whole number of cells along the longest side gives, the
+coarser of two as near, never in a worse verdict than the target's own: 256 on an ambient volume is
+a ceiling, because 257 is a second solve group. The search cuts every resolution that could win and
+is not a bisection, because the count does not always grow with the resolution (a thin part across a
+grid plane is in two layers, and in one at the next). The shorter sides take the cells they need,
+with the mesh in the middle of them. The volume compliance is `volume_compliance_for` at the cell
+found, as [ADR-0029](../adr/0029-deformable-volume-budgets.md) requires.
+
+**What the cage misses.** `min_feature` changes nothing in a uniform cage; the report answers it.
+`missed_area_m2` is the mesh's area farther than `min_feature` from the *outside* of the cage and
+`worst_gap_m` the farthest any of it is, sampled on pieces of at most a quarter cell. A plate of
+2 cm in a layer of 10 cm is 4 cm from the cage on both sides and nearly all missed; a box on the grid
+misses nothing. It is measured to the cage's outer surface and not to the cage, since a cage that
+contains the mesh is at no distance from any of it. This is the figure the adaptive stage has to
+bring down.
+
+**The structure and its order.** For a cube aligned to the grid the particles, edges, tetrahedra,
+masses and compliances are `build_lattice_volume`'s for the same n and spacing, element for element;
+the outer faces are the same quads with the same corners, listed cell by cell where the fixture lists
+them side by side. In general everything is in grid order, so tetrahedron t is cell t / 6's, and
+`lattice.n` is 0, since `index()` has no meaning on a cage that is not a cube. Masses are all 1, as
+the fixture's are: a density is the caller's to apply.
+
+**Determinism.** The cut is serial, keeps no state and never calls the C library beyond `sqrt`, so
+its bytes are a function of its input on every thread and compiler; a content build runs many at once.
+Three cages' hashes are pinned from Clang 18 and GCC 13, which agree. MSVC has not been run.
+
+**Not yet**: smaller cells where the shape is thin (C78), the content build's step with its key and
+its refusals as diagnostics (C79), binding the drawn mesh, and splitting a cell whose parts of the
+solid are not joined inside it: two fingers in one cell move as one.
 
 ### `iterations` is a sub-step count, not an iteration count
 
@@ -902,7 +978,19 @@ base is amplified all the way up — and a test that asserted otherwise would be
 Ten towers of ten is the shape a game builds anyway, and it puts ten islands in front of the
 solver instead of one.
 
-The size table pins `BodyId`/`ShapeId`/`SoftBodyId` at 8 bytes, `ContactEvent` at 80 (64, one
+The cage generator adds eleven, in `tests/lattice_cage_tests.cpp`, none of which needs a device: a box
+on the grid is `build_lattice_volume`'s cage at seven sizes; an octahedron, whose corners and edges
+lie on the rays from the cell centres, matches its closed form cell by cell; a sphere and a capsule
+at three targets contain every vertex and stay inside the solid dilated by a cell's diagonal; no
+other resolution comes nearer a target, and a wheel on an axle has fewer particles at a finer one; a
+cell touched along an edge is left out; a ring keeps its hole (the cage's surface has Euler
+characteristic 0); a thin plate is one layer and says what it misses; each refusal by its name;
+meshes with harmless faults cut to the same bytes; the pinned hashes, alone and sixteen at once on
+four workers; and a sphere's cage at the default budget rests on a plane for five seconds, its lowest
+particle never under its own radius and its volume 0.998 of rest.
+
+The size table pins `LatticeCageCell` at 8 bytes, `BodyId`/`ShapeId`/`SoftBodyId` at 8 bytes,
+`ContactEvent` at 80 (64, one
 cache line, until its point became a `WorldPos` on 2026-10-05; the user data still rides inline,
 since the buffer is drained once a step and not walked in a hot loop), `RayHit` at 48 and
 `ShapeHit` at 56 (the same `WorldPos`), `BodyTransform` at 40, the three cage-element structs, and
@@ -927,6 +1015,12 @@ a shared desktop is a real alternative and not a rhetorical one. Under CTest the
 `--smoke`, and the E19 fixture reads that flag (`bench::smoke_mode()`) rather than the build type:
 a four-a-side cage and phases twelve times shorter, because the release grid registers 54
 variants and at full length they cost a billed CI runner a minute per run (11 s now).
+
+`bench/lattice_cage_bench.cpp` (C47) cuts a cage of the default budget from a sphere of 4,512
+triangles, `physics.lattice_cage.sphere_4512`, on one thread: 68 and 100 cages a second in two runs
+one after the other (`linux-gcc-release`, a Linux machine with four cores at a load of 15, every one
+of them busy with other builds, 2026-12-23), so an upper bound on the cost and no more. The content
+build pays it once an asset.
 
 **Performance notes.** `tools/dev.ps1 bench -Preset msvc-release -Filter "physics.*"`, measured on
 an i9-10980XE (18 cores), `RelWithDebInfo`, cross-platform determinism on, **SSE4.2 baseline —

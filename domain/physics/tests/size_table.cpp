@@ -2,6 +2,7 @@
 // contact, per cage element, or per body handle, so their footprint is the module's footprint.
 #include <core/base/size_table.h>
 #include <domain/physics/character.h>
+#include <domain/physics/lattice_cage.h>
 #include <domain/physics/physics.h>
 
 using namespace engine;
@@ -35,6 +36,10 @@ ENGINE_EXPECT_SIZE(20, 4, physics::SoftVolumeConstraint);
 // they are walked once per step, so the extra eight bytes are a step's read bandwidth and not a
 // per-element cost of the cage.
 ENGINE_EXPECT_SIZE(32, 4, physics::SoftAttachment);
+
+// One per kept cell of a generated cage (C47): its grid coordinate and why it was kept. A cage has
+// at most a few hundred, and the binding will read one a render vertex, so it stays in 8 bytes.
+ENGINE_EXPECT_SIZE(8, 2, physics::LatticeCageCell);
 
 // A character between two steps: what a replay hashes and a host copies once a tick. 64, not 48,
 // since the feet became a `WorldPos` (ADR-0053): twelve bytes of position and four more of the
