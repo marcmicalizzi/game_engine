@@ -16,6 +16,9 @@ tunables::Int t_max_visits{"perception.hearing.max_visits", 256, 1, 1 << 20,
                            "Regions one sound's flood settles before it stops and says so"};
 tunables::Int t_absorption{"perception.hearing.absorption_cdb_per_km", 498, 0, 100000,
                            "The air's absorption of a heard sound, hundredths of a dB a kilometre"};
+// The opening's 1000 is a choice known from search excerpts only: no source behind it was opened,
+// and it waits for one that someone opens (docs/experiments/perception-hearing.md, "The loss
+// through an opening").
 tunables::Int t_opening_loss{
     "perception.hearing.opening_loss_cdb", 1000, 0, 10000,
     "Loss at each door or breach a heard sound crosses, hundredths of a dB"};
