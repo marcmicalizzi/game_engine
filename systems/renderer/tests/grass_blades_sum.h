@@ -177,38 +177,71 @@ inline bool meet(const Facet& f, Dvec3 from, Dvec3 dir, f64& t, Dvec3& b) {
   return true;
 }
 
+// The pixels a facet may cover, both ends in: its corners' box a pixel wide, cut to the frame. None
+// when a corner is behind the eye (no patch of the strip is there) or the box misses the frame.
+struct Box {
+  i32 left = 0, right = -1, top = 0, bottom = -1;
+  bool none() const { return left > right || top > bottom; }
+};
+inline Box box_of(const Facet& f, const Eye& eye) {
+  const f64 aspect = static_cast<f64>(eye.width) / eye.height;
+  f64 x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
+  for (const Dvec3& p : f.p) {
+    const f64 z = ref::dot(p, eye.forward);
+    if (z < 0.1) return {};
+    const f64 x = (ref::dot(p, eye.right) / (z * eye.half * aspect) * 0.5 + 0.5) * eye.width;
+    const f64 y = (0.5 - ref::dot(p, eye.up) / (z * eye.half) * 0.5) * eye.height;
+    x0 = std::min(x0, x);
+    x1 = std::max(x1, x);
+    y0 = std::min(y0, y);
+    y1 = std::max(y1, y);
+  }
+  Box box;
+  box.left = std::max(0, static_cast<i32>(std::floor(x0 - 0.5)));
+  box.right = std::min(static_cast<i32>(eye.width) - 1, static_cast<i32>(std::ceil(x1)));
+  box.top = std::max(0, static_cast<i32>(std::floor(y0 - 0.5)));
+  box.bottom = std::min(static_cast<i32>(eye.height) - 1, static_cast<i32>(std::ceil(y1)));
+  return box;
+}
+
 // The first facet each pixel's ray meets before the ground (`ground_y`, the eye's frame), `keeps`
 // the alpha test of a hit. Only the pixels that meet one come back, in row order.
+//
+// What is held is the union of the facets' boxes and not the frame: a strip 25 m off is a sliver of
+// it, and at four times the rows the frame's pixels would be 2 GB. The walk below visits the very
+// boxes the union is of, so no pixel it writes can lie outside.
 template <class Keeps>
 Vector<Pixel> picture(const Vector<Facet>& facets, const Eye& eye, f64 ground_y, Keeps&& keeps) {
-  Vector<Pixel> frame;
-  frame.resize(eye.width * eye.height);
-  const f64 aspect = static_cast<f64>(eye.width) / eye.height;
-  for (u32 i = 0; i < facets.size(); ++i) {
-    f64 x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
-    bool behind = false;
-    for (const Dvec3& p : facets[i].p) {
-      const f64 z = ref::dot(p, eye.forward);
-      behind = behind || z < 0.1;
-      const f64 x = (ref::dot(p, eye.right) / (z * eye.half * aspect) * 0.5 + 0.5) * eye.width;
-      const f64 y = (0.5 - ref::dot(p, eye.up) / (z * eye.half) * 0.5) * eye.height;
-      x0 = std::min(x0, x);
-      x1 = std::max(x1, x);
-      y0 = std::min(y0, y);
-      y1 = std::max(y1, y);
+  Vector<Pixel> out;
+  Vector<Box> boxes;
+  Box held_box;
+  for (const Facet& f : facets) {
+    const Box box = box_of(f, eye);
+    boxes.push_back(box);
+    if (box.none()) continue;
+    if (held_box.none()) {
+      held_box = box;
+      continue;
     }
-    if (behind) continue;  // no patch of the strip is there
-    const i32 left = std::max(0, static_cast<i32>(std::floor(x0 - 0.5)));
-    const i32 right = std::min(static_cast<i32>(eye.width) - 1, static_cast<i32>(std::ceil(x1)));
-    const i32 top = std::max(0, static_cast<i32>(std::floor(y0 - 0.5)));
-    const i32 bottom = std::min(static_cast<i32>(eye.height) - 1, static_cast<i32>(std::ceil(y1)));
-    for (i32 y = top; y <= bottom; ++y) {
-      for (i32 x = left; x <= right; ++x) {
+    held_box.left = std::min(held_box.left, box.left);
+    held_box.right = std::max(held_box.right, box.right);
+    held_box.top = std::min(held_box.top, box.top);
+    held_box.bottom = std::max(held_box.bottom, box.bottom);
+  }
+  if (held_box.none()) return out;
+  const u32 across = static_cast<u32>(held_box.right - held_box.left + 1);
+  Vector<Pixel> window;
+  window.resize(across * static_cast<u32>(held_box.bottom - held_box.top + 1));
+  for (u32 i = 0; i < facets.size(); ++i) {
+    const Box& box = boxes[i];
+    for (i32 y = box.top; y <= box.bottom; ++y) {
+      for (i32 x = box.left; x <= box.right; ++x) {
         Pixel hit;
         hit.dir = eye.ray(x + 0.5, y + 0.5);
         if (!meet(facets[i], Dvec3{}, hit.dir, hit.t, hit.b)) continue;
         if (hit.dir.y < 0.0 && hit.t > ground_y / hit.dir.y) continue;  // under the ground
-        Pixel& held = frame[static_cast<u32>(y) * eye.width + static_cast<u32>(x)];
+        Pixel& held = window[static_cast<u32>(y - held_box.top) * across +
+                             static_cast<u32>(x - held_box.left)];
         if (held.facet != ~0u && held.t <= hit.t) continue;
         if (!keeps(facets[i], hit)) continue;
         hit.facet = i;
@@ -216,8 +249,7 @@ Vector<Pixel> picture(const Vector<Facet>& facets, const Eye& eye, f64 ground_y,
       }
     }
   }
-  Vector<Pixel> out;
-  for (const Pixel& p : frame)
+  for (const Pixel& p : window)
     if (p.facet != ~0u) out.push_back(p);
   return out;
 }
