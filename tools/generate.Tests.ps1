@@ -24,6 +24,7 @@
 param([switch]$KeepTemp, [string]$BuildDir = '')
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $gen = Join-Path $PSScriptRoot 'generate.ps1'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $pwshPath = [Environment]::ProcessPath
@@ -34,7 +35,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 # The generated provenance schema: the named build tree's or nothing, and with none named the newest
@@ -47,15 +52,10 @@ function Find-ProvenanceSchema([string]$checkout, [string]$tree) {
 
 # One child process per call, as a user runs it: stdout is JSON lines, stderr is for people.
 function Invoke-Gen {
-  $errFile = [IO.Path]::GetTempFileName()
-  try {
-    $out = & $pwshPath -NoProfile -NonInteractive -File $gen @args 2> $errFile
-    $code = $LASTEXITCODE
-    $err = Get-Content -Raw -LiteralPath $errFile
-  } finally { Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue }
+  $r = Invoke-TestChild -Script $gen -Arguments $args -HostPath $pwshPath -HostArguments '-NonInteractive'
   # JSON lines; `convert` prints one indented document instead, which the caller joins itself.
-  $json = @($out | Where-Object { $_ -is [string] -and $_.TrimStart().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
-  return [pscustomobject]@{ Code = $code; Out = @($out); Json = $json; Err = "$err" }
+  $json = @($r.Lines | Where-Object { $_ -is [string] -and $_.TrimStart().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
+  return [pscustomobject]@{ Code = $r.Code; Out = $r.Lines; Json = $json; Err = $r.Err }
 }
 
 $root = Join-Path ([IO.Path]::GetTempPath()) "engine-generate-$([guid]::NewGuid().ToString('N'))"
