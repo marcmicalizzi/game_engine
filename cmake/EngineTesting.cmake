@@ -388,6 +388,7 @@ set_tests_properties(build.chain_order PROPERTIES LABELS "build")
 # of the tree itself, which declares nothing it refuses.
 add_test(NAME build.module_rules
   COMMAND "${CMAKE_COMMAND}" "-DWORK=${CMAKE_BINARY_DIR}/Testing/Temporary"
+          "-DGENERATOR=${CMAKE_GENERATOR}" "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
           -P "${CMAKE_SOURCE_DIR}/cmake/CheckModuleRules.cmake")
 set_tests_properties(build.module_rules PROPERTIES LABELS "build")
 

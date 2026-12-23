@@ -1243,7 +1243,8 @@ checks hold that, and land with the exemption:
   from an off-configuration. The commands are read in any case, as CMake reads them: until
   2026-12-23 a block opened by `IF(` was not seen, nor an `elseif(` on a capability after a plain
   `if(`, so what stood in either passed (roadmap F35;
-  `build.module_rules` holds both halves, `cmake/CheckModuleRules.cmake`);
+  `build.module_rules` holds both halves, `cmake/CheckModuleRules.cmake`, configuring small
+  projects with the tree's own generator and no compiler);
 - **in the lint**, `config-invariant-conditional`: a preprocessor conditional on `ENGINE_WITH_*` or
   `ENGINE_MINIMAL` in any file of a directory whose `CMakeLists.txt` says `CONFIG_INVARIANT` (marker
   `allow-config-conditional`; `tools.lint` tests it).

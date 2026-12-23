@@ -79,7 +79,8 @@ set_property(GLOBAL PROPERTY ENGINE_DISABLED_CAPABILITIES "")
 # A capability is one name in any case, as its switch is: physics declares itself `PHYSICS`. The
 # edges are kept and looked up under the lower-cased name, so `engine_capability_requires(cloth ecs)`
 # holds for `engine_module(... CAPABILITY CLOTH)`; under the name as written that edge was dropped
-# without a word (roadmap F35; `build.module_rules`). A message says a name as it was written.
+# without a word (roadmap F35; `build.module_rules`). A message says a name as it was written,
+# but for the chain in a cycle's error, which is the lower-cased names.
 function(engine_capability_requires capability)
   if(NOT ARGN)
     message(FATAL_ERROR "engine_capability_requires(${capability}): name at least one capability")

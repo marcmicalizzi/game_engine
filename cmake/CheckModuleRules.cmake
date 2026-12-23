@@ -1,19 +1,24 @@
 # build.module_rules: what a module's declaration is held to at configure time, over small projects
 # configured by this build's cmake (roadmap F35; cmake/EngineTesting.cmake registers it).
 #
-#   cmake -DWORK=<directory> -P cmake/CheckModuleRules.cmake
+#   cmake -DWORK=<directory> -DGENERATOR=<generator> -DMAKE_PROGRAM=<file>
+#         -P cmake/CheckModuleRules.cmake
 #
 # Two rules of cmake/EngineModule.cmake: the capability graph (engine_capability_requires), whose
 # names are one name in any case as their switches are, and the reading behind CONFIG_INVARIANT
 # (_engine_check_config_invariant), which knows a CMake command in any case as CMake does. Each
 # project is a CMakeLists.txt of no language under WORK that includes EngineModule.cmake, so a rule
-# is seen as a configure sees it: the exit code and the sentence.
+# is seen as a configure sees it: the exit code and the sentence. The projects are configured with
+# the tree's own generator and build program, never the default of the machine, which may have
+# neither `make` nor what else CMake would pick; they need no compiler.
 
 cmake_minimum_required(VERSION 3.28)
 
-if(NOT WORK)
-  message(FATAL_ERROR "build.module_rules: -DWORK=... is required")
-endif()
+foreach(_required IN ITEMS WORK GENERATOR MAKE_PROGRAM)
+  if(NOT ${_required})
+    message(FATAL_ERROR "build.module_rules: -D${_required}=... is required")
+  endif()
+endforeach()
 file(TO_CMAKE_PATH "${WORK}" WORK)
 string(RANDOM LENGTH 12 ALPHABET "0123456789abcdef" _id)
 set(_dir "${WORK}/module-rules-${_id}")
@@ -30,7 +35,8 @@ function(_expect what verdict body)
   file(WRITE "${_src}/CMakeLists.txt"
     "cmake_minimum_required(VERSION 3.28)\nproject(module_rules NONE)\n"
     "include(\"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/EngineModule.cmake\")\n${body}")
-  execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_src}" -B "${_src}/build" ${E_args}
+  execute_process(COMMAND "${CMAKE_COMMAND}" -G "${GENERATOR}" "-DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM}"
+      -S "${_src}" -B "${_src}/build" ${E_args}
     RESULT_VARIABLE _code OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
   string(REGEX REPLACE "[ \t\r\n]+" " " _text "${_err} ${_out}")
   set(_ok TRUE)
