@@ -64,6 +64,8 @@
 
 **Status (2026-10-10): a capture says which camera it was framed with** (roadmap A32; [apps](../subsystems/apps.md#engine-host---listen-the-protocol-over-a-loopback-websocket)). Every `render.capture` result — and so the `<name>.json` engine-mcp writes beside it — carries `camera` (`RenderFramedCamera`): the position and target as world positions, `fov_deg` chosen so its radians are the frame's own float, `znear`, and the look's yaw and pitch in engine-view's fly convention, whether the call named a camera or the host framed it. Given back as a `RenderCamera` it draws the same bytes (`transport_tests.cpp`), so an agent can take a view again, start a path from it, or say what it was looking at. On a session's scene the result also carries `records`, instance to record id, so the ids channel answers in records. The view policy of the bullet above is still not applied (A26).
 
+**Status (2026-12-23): the first of `validate`'s content validators is built and tested, as a library** (roadmap A17 and G19; [placement_check](../subsystems/placement_check.md)). It is the library half: floating, buried and interpenetrating objects, and ones no walkable ground reaches, each finding with the record's id, a distance and a place to look, sorted so that two runs compare. The method that asks it of a scope, and the bullet's other validators (nav islands, collision leaks, missing references, budgets, style, canon), are not written.
+
 ## 6.7 Edit context and world mips
 
 The design problem: an agent editing one part of a world needs enough global context to place its decisions in the whole, and exact knowledge of what borders its edit region so the result stays continuous at full detail, all inside a bounded token budget. Two mechanisms, both from the brief:
