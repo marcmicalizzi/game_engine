@@ -551,6 +551,17 @@ TEST_CASE("instance tint: the eye and a pane see the material the product would 
   }
 }
 
+// The least a colour given to the block must move the floor, in codes: one at each pixel of floor
+// the block's two sunlit sides face from close by. From `eye()` a metre at depth d is 154 / d
+// pixels (80 over the tangent of half the camera's 55 degrees) and the picture's foot is the floor
+// at 2.8 m, so before the block, to its face at 3.25 m, are 13 rows of about 77 pixels, and beside
+// it, the nearer half of the gap to its twin, 24 rows of about 36: 1,865. At those pixels the light
+// a tint of 0.15 and 0.08 takes away is several hundredths of the sun's, a few codes in green and
+// in blue.
+constexpr u64 k_floor_codes = 1800;
+
+// Under `bounce` and not `sky`: a `sky` sample that meets a surface brings back nothing, so no
+// hit's colour can reach the floor there, whoever gave it.
 TEST_CASE("instance tint: the bounce carries the colour the material would") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -560,7 +571,7 @@ TEST_CASE("instance tint: the bounce carries the colour the material would") {
   const test::TempDir tmp("renderer_instance_tint_bounce");
   REQUIRE(tmp.ok());
   const Fixture fixture(tmp);
-  const ScopedTunable bounce("renderer.gi.mode", "sky");
+  const ScopedTunable bounce("renderer.gi.mode", "bounce");
   RenderSettings settings;
   settings.shadows = ShadowMode::RayTraced;
   const Colour given[3] = {Colour::Instance, Colour::Material, Colour::None};
@@ -572,7 +583,7 @@ TEST_CASE("instance tint: the bounce carries the colour the material would") {
       MESSAGE("skipped: " << rig.error);
       return;
     }
-    if (rig.resolved.gi_mode != GiMode::Sky) {
+    if (rig.resolved.gi_mode != GiMode::Bounce) {
       MESSAGE("skipped: this device has no bounce");
       return;
     }
@@ -583,8 +594,13 @@ TEST_CASE("instance tint: the bounce carries the colour the material would") {
   // eighth of what the tint does rather than to the byte.
   const Apart same = apart(shot[0].color, shot[1].color, shot[0], k_floor);
   const Apart moved = apart(shot[0].color, shot[2].color, shot[0], k_floor);
-  MESSAGE("the floor: instance against material " << same.sum << " codes, tinted against plain "
+  // The control: a colour the bounce certainly has, the material's own. Without it a floor that no
+  // colour reaches reads as a tint that was lost.
+  const Apart control = apart(shot[1].color, shot[2].color, shot[0], k_floor);
+  MESSAGE("the floor: instance against material " << same.sum << " codes, material against plain "
+                                                  << control.sum << ", tinted against plain "
                                                   << moved.sum);
+  REQUIRE(control.sum > k_floor_codes);
   CHECK(moved.sum > 0u);
   CHECK(same.sum * 8 < moved.sum);
 }
