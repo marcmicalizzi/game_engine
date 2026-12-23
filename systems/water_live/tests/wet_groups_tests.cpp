@@ -105,7 +105,7 @@ Skips follow(const WetScene& s, std::span<const u32> ghosts,
       runs[list[k]] = 1;
     std::vector<char> was_zero(groups, 0);
     for (u32 g = 0; g < groups; ++g)
-      was_zero[g] = zero_group(solver, g) ? 1 : 0;
+      was_zero[g] = static_cast<char>(zero_group(solver, g));
     REQUIRE(solver.step(in, k_scene_dt) == k_scene_dt);
     for (u32 g = 0; g < groups; ++g) {
       const bool zero = zero_group(solver, g);

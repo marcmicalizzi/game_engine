@@ -1367,15 +1367,18 @@ void write_carried(uint x, uint y, float dt, float lam, float loss, bool breaks,
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
-  const uint local = lid.y * k_group_side + lid.x;
 #ifdef WATER_WET_GROUPS
-  // The dispatch is over mark_main's list: the workgroup and its cells are the list's.
+// The dispatch is over mark_main's list: the workgroup and its cells are the list's, so `id` is made
+// here and no dispatch thread's id is asked for.
+void update_main(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+  const uint local = lid.y * k_group_side + lid.x;
   const uint group = wet_words()[3u * group_total() + gid.x];
-  id = uint3((group % g_step.groups_x) * k_group_side + lid.x,
-             (group / g_step.groups_x) * k_group_side + lid.y, 0u);
+  const uint3 id = uint3((group % g_step.groups_x) * k_group_side + lid.x,
+                         (group / g_step.groups_x) * k_group_side + lid.y, 0u);
   if (local == 0u) s_wet = 0u;
 #else
+void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+  const uint local = lid.y * k_group_side + lid.x;
   const uint group = gid.y * g_step.groups_x + gid.x;
 #endif
   const uint nx = g_step.nx;

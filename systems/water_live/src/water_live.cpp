@@ -144,10 +144,6 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   groups_y_ = (config.ny + k_group_side - 1) / k_group_side;
   flags_ = 0;
   if (options.stored_faces) flags_ |= k_flag_stored_faces;
-  wet_ = options.wet_groups && wet_groups_fit(config.nx, config.ny);
-  feet_named_ = false;
-  wet_inputs_.clear();
-  if (wet_) wet_inputs_.resize(group_count(), 0u);
   // The edges' lists, kept here so config_ names no caller's memory (W305).
   // Counted in the Vector's u32: a list that fits has at most its side's cells as runs.
   u32 listed = 0;
@@ -209,6 +205,12 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   ghost_edges_ = ghost_edges_ || by_cell_;
   current_ = 0;
   device_ = &device;
+  // Said once nothing above can refuse, so a refused create leaves no step that claims the form:
+  // from here on every failure goes through destroy, which takes it back.
+  wet_ = options.wet_groups && wet_groups_fit(config.nx, config.ny);
+  feet_named_ = false;
+  wet_inputs_.clear();
+  if (wet_) wet_inputs_.resize(group_count(), 0u);
 
   module_ = wet_ ? gfx::create_shader_module(device, shaders::k_water_step_wet_spirv,
                                              shaders::k_water_step_wet_spirv_size, error)
