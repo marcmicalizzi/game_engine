@@ -1901,7 +1901,9 @@ kind's mean age), which moves cooked bytes, and is G312's.
 strips of square and of diagonal patches stand 13.75 degrees off the walk, so their uprights' ratio
 with the law off is 1.14 with the sun behind, not the 1.41 of patches straight ahead. Whether the
 step H2 closes is not asserted: the line `CARD STEP` prints it signed. The case's suns are behind
-the eye or ahead, never to the side.
+the eye or ahead, never to the side. The patches' spread is read on a fourth strip, a row of eight
+turned patches 8 m out: at 25 m a patch's card holds about 56 pixels on the ray path and 15 under
+the maps at 1,080 rows, under the hundred a patch's own mean asks.
 
 | Configuration | H2 L* off | H2 L* on | ΔE off / on | square − diagonal L*, off / on | patches' spread L*, off / on |
 |---|---|---|---|---|---|

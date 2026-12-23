@@ -598,7 +598,10 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
 // the square root of a half, and not the 1.41 of two patches straight ahead. What is held: the
 // near form's frame is the same bytes either way (it is no card, on any strip); and at noon, which
 // follows from the law whatever its tone, the square strip and the diagonal one come closer under
-// it, and so do the turned strip's patches with each other (G266's blocks). What is printed is the
+// it, and so do turned patches with each other (G266's blocks). Those are read on a fourth strip,
+// one row of eight 8 m out and turned as the first is: at 25 m a patch's card is about 56 pixels on
+// the ray path and 15 under the maps (904 and 237 over the strip's sixteen at 1,080 rows), too few
+// for a mean of its own, and the hundred a patch must hold stands. What is printed is the
 // measure: the step in L* and ΔE*ab, the two strips' difference, the patches' spread, and a line
 // `CARD STEP` of what the law moved in each, signed. Whether the step itself closes is that line's
 // to say and no check's: it is an expectation, and the straw the cards lack stands in it.
@@ -678,7 +681,7 @@ TEST_CASE("sward steps: the card's law closes the step and takes the patch's tur
   for (const Config& cfg : configs) {
     CAPTURE(cfg.name);
     CapturedFrame near_form[2], cards[2];
-    Strip turned, square, diagonal;
+    Strip turned, square, diagonal, front;
     bool drawn = true;
     for (u32 law = 0; law < 2 && drawn; ++law) {
       // Read at the load (the records) and when the renderer is made (the constant).
@@ -692,6 +695,9 @@ TEST_CASE("sward steps: the card's law closes the step and takes the patch's tur
       add_strip(desc.instances, turned, 25.0, 0.0, 4, 4, Quat{});
       add_strip(desc.instances, square, 25.0, -0.24, 4, 4, Quat{});
       add_strip(desc.instances, diagonal, 25.0, 0.24, 4, 4, Quat{});
+      // Last, so the three strips' instances and turns are what they were; below the far strips in
+      // the frame, and its blades' shadows end metres short of them.
+      add_strip(desc.instances, front, 8.0, 0.0, 8, 1, Quat{});
       for (u32 i = square.first; i < square.end; ++i)
         desc.instances[i].transform.rotation = Quat{};
       for (u32 i = diagonal.first; i < diagonal.end; ++i) {
@@ -772,14 +778,14 @@ TEST_CASE("sward steps: the card's law closes the step and takes the patch's tur
       REQUIRE(diagonal_px > 0);
       step_l[law] = s.l_covered_b - s.l_covered_a;
       turn_l[law] = square_l - diagonal_l;
-      spread[law] = patch_spread(cards[law], turned, patches);
+      spread[law] = patch_spread(cards[law], front, patches);
       CHECK(patches > 1);
       MESSAGE("CARD LAW | " << std::string(cfg.name) << " | "
                             << std::string(law == 0 ? "off" : "on") << " | H2 L* " << s.l_covered_a
                             << " -> " << s.l_covered_b << ", dE " << s.de_covered
                             << " | square " << square_l << " diagonal " << diagonal_l
-                            << " | the turned strip's patches spread " << spread[law] << " L* over "
-                            << patches);
+                            << " | the near row's patches spread " << spread[law] << " L* over "
+                            << patches << " of " << front.end - front.first);
     }
     MESSAGE("CARD STEP | " << std::string(cfg.name) << " | cards - near form L* off " << step_l[0]
                            << " on " << step_l[1] << " | square - diagonal L* off " << turn_l[0]

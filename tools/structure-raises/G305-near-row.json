@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G305-near-row",
+  "reason": "the card law case reads its patches spread on a nearer row, and the page says why (G305, 2026-12-23)",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/grass-sward.md": 227
+  }
+}
