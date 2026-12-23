@@ -42,7 +42,7 @@ struct PlaceBytes {
   StructureBytes structure;  // `structures` by kind: the same bytes, split
   u64 tiles = 0;  // the world's tiles: the mesh room, the terrain's rings and fields, staging
   u64 frame = 0;  // sized by the frame or the instances: visible lists, pair tables, pools
-  u64 pages = 0;  // a paged scene's pool and its tables
+  u64 pages = 0;  // a paged scene's tables and staging; its pool is in `geometry`, `companions`
   u64 host_geometry = 0;  // the merged streams the host still keeps (`SceneData::lod.mesh`)
   u64 device_total() const noexcept {
     return geometry + companions + micromaps + materials + textures + structures + tiles + frame +

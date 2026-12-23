@@ -25,6 +25,7 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/early_pipelines.h>  // R263: the record of what may reflect
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/page_pool.h>
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/terrain_materials.h>
@@ -3163,16 +3164,6 @@ u64 GpuScene::stream_params_address(u32 slot) const noexcept {
   return stream_params.address + u64{slot} * sizeof(gfx::StreamParams);
 }
 
-// The page pool and the tables the drawing rule reads. Runs before `upload_geometry`, because that
-// is where the payload streams either go up whole or do not go up at all.
-//
-// **How many slots.** The budget is in page bytes, the pool is in slots, and the two have to agree
-// on the worst case or a frame would admit a page with nowhere to put it. The bound is exact and
-// cheap: sort the pages by size and take them smallest first until the budget is spent — no set of
-// pages within the budget can be larger than that count. The pages of a real mesh are 85–95% full,
-// so the pool is about a tenth larger than the budget it serves, which is the price of a
-// fixed-size slot and is what makes an eviction a slot that can be reused without touching
-// anything else.
 // The morph stream and the chain's two morph stages (geometry.md, "Morph channels"; gfx.md, "The
 // deform chain"). Three things are created here and only here:
 //
@@ -4663,6 +4654,8 @@ void GpuScene::terrain_chunk_show(u32 level, u32 s, bool on) noexcept {
   }
 }
 
+// The page pool and the tables the drawing rule reads. Runs before `upload_geometry`, because that
+// is where the payload streams either go up whole or do not go up at all.
 bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* error) {
   if (!streamed_) return true;
   const gfx::Device& device = *device_;
@@ -4680,32 +4673,14 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
     }
     return false;
   }
-  u64 total_bytes = 0;
-  Vector<u32> sizes(page_count_);
-  for (u32 p = 0; p < page_count_; ++p) {
-    const geometry::ClusterPageDesc& desc = table.pages[p];
-    sizes[p] = desc.bytes;
-    total_bytes += desc.bytes;
-    slot_vertices_ = desc.vertex_count > slot_vertices_ ? desc.vertex_count : slot_vertices_;
-    slot_triangles_ = desc.triangle_count > slot_triangles_ ? desc.triangle_count : slot_triangles_;
-  }
-  page_budget_bytes_ = resolved.settings.page_budget_bytes;
-  if (page_budget_bytes_ == 0 || page_budget_bytes_ > total_bytes) page_budget_bytes_ = total_bytes;
-  std::sort(sizes.begin(), sizes.end());
-  u64 spent = 0;
-  page_slots_ = 0;
-  for (u32 p = 0; p < page_count_ && spent + sizes[p] <= page_budget_bytes_; ++p) {
-    spent += sizes[p];
-    ++page_slots_;
-  }
-  // The root pages are pinned whatever the budget says — a mesh missing one cannot be drawn at all
-  // — so the pool always has room for them ([geometry](geometry.md), "The residency model").
-  u32 roots = 0;
-  for (u32 p = 0; p < page_count_; ++p)
-    roots += (table.pages[p].flags & geometry::k_page_root) != 0 ? 1u : 0u;
-  if (page_slots_ < roots) page_slots_ = roots;
-  if (page_slots_ == 0) page_slots_ = 1;
-  if (page_slots_ > page_count_) page_slots_ = page_count_;
+  // How many slots and how large (page_pool.h): never fewer than the pinned root pages.
+  const PagePoolPlan plan =
+      plan_page_pool(std::span<const geometry::ClusterPageDesc>(table.pages.data(), page_count_),
+                     resolved.settings.page_budget_bytes);
+  page_slots_ = plan.slots;
+  slot_vertices_ = plan.slot_vertices;
+  slot_triangles_ = plan.slot_triangles;
+  page_budget_bytes_ = plan.budget_bytes;
 
   u64 largest_payload = 0;
   for (u32 p = 0; p < page_count_; ++p)
@@ -4784,11 +4759,11 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   }
   const u64 pool_bytes = quantized.size + attributes.size + triangles.size + vertices.size +
                          indices8.size + page_stage.size;
-  geometry_bytes_ = total_bytes;
+  geometry_bytes_ = plan.page_bytes;
   stream_bytes_ = pool_bytes + page_table.size + page_of_cluster.size + page_children.size;
   ENGINE_LOG_INFO(
       log_renderer, "geometry streaming", log::field("pages", page_count_),
-      log::field("slots", page_slots_), log::field("page_bytes", total_bytes),
+      log::field("slots", page_slots_), log::field("page_bytes", plan.page_bytes),
       log::field("budget_bytes", page_budget_bytes_), log::field("pool_bytes", pool_bytes),
       log::field("table_bytes", stream_bytes_ - pool_bytes),
       log::field("slot_vertices", slot_vertices_), log::field("slot_triangles", slot_triangles_),

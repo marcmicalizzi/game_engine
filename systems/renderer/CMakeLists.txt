@@ -62,6 +62,8 @@ engine_module(NAME renderer LAYER systems
           src/frame_step.cpp
           # R227: the bytes a frame writes for the card and copies back, by path (frame_transfer.h).
           src/frame_transfer.cpp
+          # W202: how large a streamed scene's page pool is, arithmetic only (page_pool.h).
+          src/page_pool.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
@@ -78,6 +80,8 @@ target_include_directories(engine_renderer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
 set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/streaming_tests.cpp
                     # T187: counts a scene or a camera path states, refused past their bounds.
                     tests/hostile_scene_tests.cpp
+                    # W202: what a page pool over thousands of small meshes holds, counted.
+                    tests/page_pool_tests.cpp
                     tests/atlas_lod_tests.cpp tests/vertex_id_tests.cpp
                     tests/shadow_caster_tests.cpp tests/flythrough_tests.cpp
                     tests/table_room_tests.cpp
