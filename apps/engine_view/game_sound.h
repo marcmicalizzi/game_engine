@@ -299,7 +299,8 @@ class GameSoundHost {
   // Running water and the surf (S113): the loaded scene's, made at attach.
   void attach_water(const renderer::SceneData& scene);
   Vector<world_sound::Stretch> stretches_;  // the streams, then the falls, each by cell
-  Vector<world_sound::Surf> surf_;          // by cell
+  Vector<world_sound::SurfLine> surf_;      // by cell
+  Vector<world_sound::Surf> surf_rows_;     // the lines' own rows, for a listener near (S128)
   Vector<WaterCell> stream_cells_, fall_cells_, surf_cells_;
   f64 stream_half_max_ = 0.0;  // the longest stream's half, the visits' margin
   f64 surf_half_max_ = 0.0;

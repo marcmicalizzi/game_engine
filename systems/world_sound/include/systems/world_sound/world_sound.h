@@ -247,12 +247,13 @@ inline constexpr f64 k_water_airborne_efficiency = 1.75e-7;
 /// **With `audio.world.surf_stretch` on** (S128, off by default; world_sound.md, "One line a shore
 /// stretch") the records of a stretch of shore are one line across the whole depth of the surf
 /// zone, whatever their crests' arrival and their breakers' kind: those a chain of neighbours no
-/// more than `k_surf_stretch_gap_m` apart reaches from the stretch's first, whose shore runs within
-/// 22.5 degrees of its, over at most `k_surf_stretch_m` along the shore and across it. The line
-/// carries the power they are heard with (a surging breaker's quarter taken), how far the arrivals
-/// spread (`Surf::phase_spread`) and how deep the zone is (`Surf::across_m`). Records that would
-/// sound nothing (no power, length or period, or a value that is not finite) are left out, and the
-/// lines are a function of the records' values, never of their order.
+/// more than `k_surf_stretch_gap_m` apart, middle to middle, reaches from the stretch's first,
+/// whose shore runs within 22.5 degrees of its, over at most `k_surf_stretch_m` along the shore
+/// and across it. The line carries the power they are heard with (a surging breaker's quarter
+/// taken), how far the arrivals spread (`Surf::phase_spread`) and how deep the zone is
+/// (`Surf::across_m`). Records that would sound nothing (no power, length or period, or a value
+/// that is not finite) are left out, and the lines are a function of the records' values, never of
+/// their order.
 inline constexpr f64 k_surf_join_m = 64.0;
 inline constexpr f64 k_surf_stretch_m = 128.0;
 inline constexpr f64 k_surf_stretch_gap_m = 32.0;
@@ -265,6 +266,22 @@ struct SurfSource {
   void* user = nullptr;
   void (*visit)(void* user, const WorldPos& centre, f64 reach_m, const SurfSink& sink) = nullptr;
 };
+/// **A line and the rows it stands for** (S128; world_sound.md, "Near the water the rows are kept
+/// apart"): near it a listener hears each row break, so `join_surf` in this form also appends to
+/// `rows` what S122's join makes of the line's own records, `row_count` of them from `first_row`
+/// (0: the line is all there is, as S122's lines are and a zone one crest deep is), and
+/// `emit_surf` sends one or the other: the rows while the listener is within `k_surf_near_m` of
+/// the zone's edge, the line past it. What is out of `reach_m` is not sent. The lines are those of
+/// the form above, in its order; a host may reorder `lines`, never `rows`.
+struct SurfLine {
+  Surf line;
+  u32 first_row = 0;
+  u32 row_count = 0;
+};
+inline constexpr f64 k_surf_near_m = 160.0;
+u32 join_surf(const Surf* records, u32 count, Vector<SurfLine>& lines, Vector<Surf>& rows);
+void emit_surf(const SurfLine& stretch, const Vector<Surf>& rows, const WorldPos& listener,
+               f64 reach_m, const SurfSink& sink) noexcept;
 
 /// `audio.world.near_m` (96): a canopy table walks its crowns one by one within this of the
 /// listener and sends farther ones merged, one crown a class a group (the capability's LOD).

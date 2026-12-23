@@ -572,9 +572,12 @@ void GameSoundHost::attach_surf(const renderer::SurfTable& table,
                                 const renderer::SceneData& scene) {
   const i64 started = time::monotonic_ns();
   surf_.clear();
+  surf_rows_.clear();
   surf_cells_.clear();
   // **Joined into lines** (S122, `world_sound::join_surf`): each instance's records, neighbours
-  // along its shore, become line sources before the path, their power kept.
+  // along its shore, become line sources before the path, their power kept. With
+  // `audio.world.surf_stretch` on a line spans the zone's depth and keeps its rows beside it, which
+  // a visit near it sends instead (S128, `world_sound::emit_surf`).
   Vector<world_sound::Surf> run;
   u32 records = 0;
   for (const gfx::InstanceDesc& in : scene.instances) {
@@ -602,15 +605,15 @@ void GameSoundHost::attach_surf(const renderer::SurfTable& table,
       run.push_back(s);
     }
     records += static_cast<u32>(run.size());
-    world_sound::join_surf(run.data(), static_cast<u32>(run.size()), surf_);
+    world_sound::join_surf(run.data(), static_cast<u32>(run.size()), surf_, surf_rows_);
   }
   surf_half_max_ = 0.0;
-  for (const world_sound::Surf& s : surf_)
-    surf_half_max_ = std::max(surf_half_max_, 0.5 * static_cast<f64>(s.length_m));
+  for (const world_sound::SurfLine& s : surf_)
+    surf_half_max_ = std::max(surf_half_max_, 0.5 * static_cast<f64>(s.line.length_m));
   bucket_water(surf_, 0, static_cast<u32>(surf_.size()), surf_cells_,
-               [](const world_sound::Surf& s, f64& x, f64& z) {
-                 x = s.at.x;
-                 z = s.at.z;
+               [](const world_sound::SurfLine& s, f64& x, f64& z) noexcept {
+                 x = s.line.at.x;
+                 z = s.line.at.z;
                });
   const i64 placed = time::monotonic_ns() - started;
   surf_ns_ = table.scan_ns + placed;
@@ -648,11 +651,11 @@ void GameSoundHost::visit_flow(void* user, const WorldPos& centre, f64 reach_m,
 void GameSoundHost::visit_surf(void* user, const WorldPos& centre, f64 reach_m,
                                const world_sound::SurfSink& sink) {
   const GameSoundHost& h = *static_cast<const GameSoundHost*>(user);
-  h.water_cells_walked_ += visit_water(
-      h.surf_, h.surf_cells_, centre, reach_m + h.surf_half_max_, [&](const world_sound::Surf& s) {
-        if (distance_xz(s.at.x, s.at.z, centre) - 0.5 * static_cast<f64>(s.length_m) <= reach_m)
-          sink.emit(sink.user, s);
-      });
+  h.water_cells_walked_ +=
+      visit_water(h.surf_, h.surf_cells_, centre, reach_m + h.surf_half_max_,
+                  [&](const world_sound::SurfLine& s) {
+                    world_sound::emit_surf(s, h.surf_rows_, centre, reach_m, sink);
+                  });
 }
 void GameSoundHost::attach_scene(const renderer::SceneData& scene) {
   scene_ = &scene;

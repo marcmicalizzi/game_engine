@@ -274,7 +274,11 @@ f64 envelope_sum(f64 x, f64 mean) noexcept {
          rise * rise / (2.0 * k_surf_rise);
 }
 
-u32 join_surf_stretches(const Surf* records, u32 count, Vector<Surf>& out) {
+u32 join_surf_squares(const Surf* records, u32 count, Vector<Surf>& out);  // S122's, below
+
+// With `rows`, every line that merges crests or depth also gets what S122's join makes of its own
+// records, for a listener near it (`emit_surf`).
+u32 join_surf_stretches(const Surf* records, u32 count, Vector<SurfLine>& out, Vector<Surf>* rows) {
   // The records that sound, by `k_surf_stretch_gap_m` square of the world's grid (so a record's
   // neighbours are in three runs of the table) and then by their own values.
   struct Node {
@@ -301,6 +305,7 @@ u32 join_surf_stretches(const Surf* records, u32 count, Vector<Surf>& out) {
   taken.resize(n, u8{0});
   Vector<u32> members;
   members.reserve(n);
+  Vector<Surf> zone;  // a line's own records, in the chain's order
   u32 lines = 0;
   for (u32 seed = 0; seed < n; ++seed) {
     if (taken[seed] != 0) continue;
@@ -353,7 +358,7 @@ u32 join_surf_stretches(const Surf* records, u32 count, Vector<Surf>& out) {
     }
     ++lines;
     if (members.size() == 1) {
-      out.push_back(lead);
+      out.push_back(SurfLine{lead, 0u, 0u});
       continue;
     }
     // The power each is heard with weights its place (from the first's, so the sums keep their
@@ -416,9 +421,31 @@ u32 join_surf_stretches(const Surf* records, u32 count, Vector<Surf>& out) {
     line.phase_spread = static_cast<f32>(spread_of(std::sqrt(ps * ps + pc * pc) / power));
     const f64 deep = std::sqrt(square / power);
     line.across_m = deep < k_surf_least_across_m ? 0.0f : static_cast<f32>(deep);
-    out.push_back(line);
+    SurfLine stretch{line, 0u, 0u};
+    if (rows != nullptr && (line.phase_spread > 0.0f || line.across_m > 0.0f)) {
+      zone.clear();
+      for (const u32 m : members)
+        zone.push_back(records[nodes[m].index]);
+      stretch.first_row = static_cast<u32>(rows->size());
+      stretch.row_count = join_surf_squares(zone.data(), static_cast<u32>(zone.size()), *rows);
+    }
+    out.push_back(stretch);
   }
   return lines;
+}
+
+// Whether a listener is near enough to a line to hear its rows apart: within `k_surf_near_m`, over
+// the ground, of the zone's edge, taken sqrt(3) of `across_m` from the line, where a zone that
+// breaks evenly across its depth with that root mean square ends.
+bool surf_rows_apart(const Surf& line, const WorldPos& listener) noexcept {
+  f64 ux = 1.0, uz = 0.0;
+  surf_direction(line, ux, uz);
+  const f64 x = listener.x - line.at.x, z = listener.z - line.at.z;
+  const f64 half = 0.5 * static_cast<f64>(line.length_m);
+  const f64 along = std::clamp(x * ux + z * uz, -half, half);
+  const f64 dx = x - along * ux, dz = z - along * uz;
+  const f64 edge = 1.7320508075688772 * static_cast<f64>(line.across_m);
+  return std::sqrt(dx * dx + dz * dz) - edge < k_surf_near_m;
 }
 
 }  // namespace
@@ -429,7 +456,41 @@ f64 surf_bound_db(const Surf& surf, const WorldPos& listener) noexcept {
 }
 
 u32 join_surf(const Surf* records, u32 count, Vector<Surf>& out) {
-  if (world_surf_stretch.get()) return join_surf_stretches(records, count, out);  // S128
+  if (!world_surf_stretch.get()) return join_surf_squares(records, count, out);
+  Vector<SurfLine> lines;  // S128
+  const u32 n = join_surf_stretches(records, count, lines, nullptr);
+  for (const SurfLine& l : lines)
+    out.push_back(l.line);
+  return n;
+}
+
+u32 join_surf(const Surf* records, u32 count, Vector<SurfLine>& lines, Vector<Surf>& rows) {
+  if (world_surf_stretch.get()) return join_surf_stretches(records, count, lines, &rows);
+  Vector<Surf> squares;
+  const u32 n = join_surf_squares(records, count, squares);
+  for (const Surf& s : squares)
+    lines.push_back(SurfLine{s, 0u, 0u});
+  return n;
+}
+
+void emit_surf(const SurfLine& stretch, const Vector<Surf>& rows, const WorldPos& listener,
+               f64 reach_m, const SurfSink& sink) noexcept {
+  const auto send = [&](const Surf& s) noexcept {
+    const f64 x = s.at.x - listener.x, z = s.at.z - listener.z;
+    if (std::sqrt(x * x + z * z) - 0.5 * static_cast<f64>(s.length_m) <= reach_m)
+      sink.emit(sink.user, s);
+  };
+  if (stretch.row_count == 0 || !surf_rows_apart(stretch.line, listener)) {
+    send(stretch.line);
+    return;
+  }
+  for (u32 k = 0; k < stretch.row_count; ++k)
+    send(rows[stretch.first_row + k]);
+}
+
+namespace {
+
+u32 join_surf_squares(const Surf* records, u32 count, Vector<Surf>& out) {
   // **Neighbouring records along one shore, one line** (S122; world_sound.md, "The surf joined
   // into lines"). A group is a `k_surf_join_m` square of the world's grid, the shore's direction in
   // eighths of a half turn (a shore has no sign), the breaker's class (a surging one gives a
@@ -552,6 +613,8 @@ u32 join_surf(const Surf* records, u32 count, Vector<Surf>& out) {
   }
   return lines;
 }
+
+}  // namespace
 
 f64 surf_power_w_m(f64 height_m, f64 period_s) noexcept {
   if (!(height_m > 0.0) || !(period_s > 0.0)) return 0.0;

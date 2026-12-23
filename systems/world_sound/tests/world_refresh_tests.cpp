@@ -827,6 +827,98 @@ TEST_CASE("surf stretch: the deeper the zone, the less the line pulses, and its 
   }
 }
 
+namespace {
+
+// What a host sends a listener of these records (`emit_surf` over the lines and their rows).
+std::vector<Surf> sent_surf(const std::vector<Surf>& records, bool stretch, const WorldPos& ears) {
+  const Tunable t("audio.world.surf_stretch", stretch ? "true" : "false");
+  Vector<SurfLine> lines;
+  Vector<Surf> rows;
+  join_surf(records.data(), static_cast<u32>(records.size()), lines, rows);
+  std::vector<Surf> out;
+  const SurfSink sink{&out, [](void* user, const Surf& s) noexcept {
+                        static_cast<std::vector<Surf>*>(user)->push_back(s);
+                      }};
+  for (const SurfLine& l : lines)
+    emit_surf(l, rows, ears, 800.0, sink);
+  return out;
+}
+
+// The surf's level over one 8 s period, its loudest less its quietest and its mean, dB.
+struct Pulse {
+  f64 swing_db = 0.0;
+  f64 mean_db = 0.0;
+};
+Pulse pulse_of(const std::vector<Surf>& surf) {
+  World w;
+  w.surf = surf;
+  Session s(std::move(w), nullptr);
+  s.walk = false;
+  s.tick(10);
+  f64 least = 1e9, most = -1e9, power = 0.0;
+  for (u32 i = 0; i < 480; ++i) {
+    s.tick();
+    const f64 level = s.water_db();
+    least = std::min(least, level);
+    most = std::max(most, level);
+    power += std::pow(10.0, level / 10.0) / 480.0;
+  }
+  REQUIRE(least > -999.0);
+  return Pulse{most - least, 10.0 * std::log10(power)};
+}
+
+}  // namespace
+
+TEST_CASE("surf stretch: near the water the rows are sent, past it the line") {
+  // Fails if the rows are never sent (a listener at the water hears a steady hiss), if they are
+  // sent at any distance (nothing is saved), or if the off form sends anything but S122's lines.
+  const WorldPos ears{k_far, 1.7, k_far};
+  // One stretch, eight rows deep: its zone's edge is taken 7.5 m nearer than the first row (sqrt(3)
+  // of the root mean square, 63.5 m, against the 56 m to the row), so 160 m is met 167.5 off.
+  for (const f64 off : {5.0, 50.0, 165.0, 170.0, 500.0}) {
+    const std::vector<Surf> records = zone(8, 8, 16.0, off);
+    const std::vector<Surf> squares = joined_surf(records, false);
+    REQUIRE(squares.size() == 16u);  // two 64 m squares of eight rows
+    CHECK(same_bytes(sent_surf(records, false, ears), squares));
+    const std::vector<Surf> sent = sent_surf(records, true, ears);
+    REQUIRE(sent.size() == (off < 167.5 ? 16u : 1u));
+    f64 power = 0.0;
+    for (const Surf& s : sent) {
+      power += static_cast<f64>(s.power_w_m) * static_cast<f64>(s.length_m);
+      CHECK((s.across_m > 0.0f) == (sent.size() == 1u));
+    }
+    CHECK(power == doctest::Approx(900.0 * 16.0 * 64.0).epsilon(1e-6));
+  }
+  // One row is one crest on one line: nothing to keep apart, so the lines are sent at the water.
+  CHECK(sent_surf(zone(1, 40, 16.0, 5.0), true, ears).size() == 5u);
+  // Out of reach neither is sent.
+  CHECK(sent_surf(zone(8, 8, 16.0, 900.0), true, ears).empty());
+}
+
+TEST_CASE("surf stretch: a listener at the water hears each row break as before the join") {
+  // 640 m of shore, eight rows an eighth of the period apart: the zone whose line is steady. At
+  // 10 m S122's lines swing 6.3 dB over a period by the page's sum, and what is sent near the water
+  // must swing with them. At 250 m the line is sent, which takes the 1.0 dB left. Fails if the rows
+  // are not sent at 10 m (the swing is then 0 and the level 1.1 dB under).
+  const Tunable path("audio.world.path", "false");
+  const WorldPos ears{k_far, 1.7, k_far};
+  const std::vector<Surf> shallows = zone(8, 40, 16.0, 10.0);
+  const Pulse before = pulse_of(sent_surf(shallows, false, ears));
+  const Pulse after = pulse_of(sent_surf(shallows, true, ears));
+  CHECK(before.swing_db > 5.0);
+  CHECK(std::fabs(after.swing_db - before.swing_db) < 0.2);
+  CHECK(std::fabs(after.mean_db - before.mean_db) < 0.05);
+  const std::vector<Surf> offshore = zone(8, 40, 16.0, 250.0);
+  const std::vector<Surf> line = sent_surf(offshore, true, ears);
+  CHECK(line.size() == 5u);
+  const Pulse far_before = pulse_of(sent_surf(offshore, false, ears));
+  const Pulse far_after = pulse_of(line);
+  CHECK(far_before.swing_db - far_after.swing_db < 1.2);
+  CHECK(std::fabs(far_after.mean_db - far_before.mean_db) < 0.05);
+  MESSAGE("swing at 10 m " << before.swing_db << " dB, on " << after.swing_db << "; at 250 m "
+                           << far_before.swing_db << ", on " << far_after.swing_db);
+}
+
 TEST_CASE("surf stretch: a deep line's cull bound is over what it delivers") {
   // The bound takes the nearer of the two lines the depth is costed as (`surf_bound_db` less
   // `across_m`): fails 3 m in front of a zone that breaks at its two edges, with next to nothing

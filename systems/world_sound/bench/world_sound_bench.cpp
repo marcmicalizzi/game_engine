@@ -148,12 +148,14 @@ void join_surf_bench(bench::State& state, bool stretch) {
       records.push_back(s);
     }
   }
-  Vector<world_sound::Surf> lines;
+  Vector<world_sound::SurfLine> lines;
+  Vector<world_sound::Surf> rows;
   lines.reserve(n);
+  rows.reserve(n);
   while (state.keep_running()) {
     lines.clear();
-    bench::keep(
-        world_sound::join_surf(records.data(), static_cast<u32>(records.size()), lines));
+    rows.clear();
+    bench::keep(world_sound::join_surf(records.data(), n, lines, rows));
   }
   state.set_items(n);
   form->reset();
