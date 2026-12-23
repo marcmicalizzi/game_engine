@@ -57,7 +57,7 @@ A clip also carries `WeightTrack`s, and `Clip::sample(time, pose, weights)` retu
 
 ### Marks
 
-A clip carries `ClipMark`s beside its curves (S176, written as text and not yet built): a time and the joint that comes down at it, in time order. No sample reads one; a playhead that passes one is a footfall, and [contacts](contacts.md#a-footfall) says how it is counted and what it does. It names a joint rather than a side, so a hoof or a hand is the same record. The procedural gait marks its own two. **A glTF file has no field for a moment on an animation**, so an imported clip has none until its author states them (`engine.contacts.ClipFootfalls`). `validate` refuses a mark outside the clip, out of order, or on a joint the clip was not authored against. A mark is one moment and not the span a foot stays down, so foot locking still has no channel to read.
+A clip carries `ClipMark`s beside its curves (S176, not yet built or measured): a time and the joint that comes down at it, in time order. No sample reads one; a playhead that passes one is a footfall, and [contacts](contacts.md#a-footfall) says how it is counted and what it does. It names a joint rather than a side, so a hoof or a hand is the same record. The procedural gait marks its own two. **A glTF file has no field for a moment on an animation**, so an imported clip has none until its author states them (`engine.contacts.ClipFootfalls`). `validate` refuses a mark outside the clip, out of order, or on a joint the clip was not authored against. A mark is one moment and not the span a foot stays down, so foot locking still has no channel to read.
 
 ## Blending
 

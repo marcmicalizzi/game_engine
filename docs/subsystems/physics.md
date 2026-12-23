@@ -218,7 +218,7 @@ cost of a step is
 
 ## How hard two bodies met
 
-Roadmap S176; written as text and not yet built. **A `Begin` carries `ContactEvent::approach_speed`**:
+Roadmap S176; not yet built or measured. **A `Begin` carries `ContactEvent::approach_speed`**:
 the speed the two were closing at along the contact's normal, m/s, taken in the backend's callback,
 which runs before the solver answers. Read from the bodies after the step it would be what the
 contact left them, which is about nothing. It is the largest over the pair's touching parts, never
