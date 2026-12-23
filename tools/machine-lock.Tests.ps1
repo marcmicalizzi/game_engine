@@ -18,6 +18,7 @@
 param([switch]$KeepTemp)
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/MachineLock.psm1') -Force
 $cli = Join-Path $PSScriptRoot 'gpu-lock.ps1'
 
@@ -42,7 +43,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 $case = 0
@@ -214,28 +219,28 @@ try {
 
   Write-Host 'the command line'
   $p = New-LockPath
-  $out = & pwsh -NoProfile -File $cli status -LockFile $p
+  $out = @((Invoke-TestScript $cli status -LockFile $p).Lines)
   Test-That 'status of a free lock is "free", exit 0' { $LASTEXITCODE -eq 0 -and "$out" -eq 'free' }
-  $out = & pwsh -NoProfile -File $cli acquire -Purpose 'cli test' -LockFile $p
+  $out = @((Invoke-TestScript $cli acquire -Purpose 'cli test' -LockFile $p).Lines)
   Test-That 'acquire takes it, exit 0' { $LASTEXITCODE -eq 0 -and (Read-MachineLock -Path $p).Purpose -eq 'cli test' }
-  $out = & pwsh -NoProfile -File $cli acquire -Purpose 'cli again' -LockFile $p
+  $out = @((Invoke-TestScript $cli acquire -Purpose 'cli again' -LockFile $p).Lines)
   Test-That 'acquire again is busy, exit 2' { $LASTEXITCODE -eq 2 -and "$out" -match 'busy' }
-  $out = & pwsh -NoProfile -File $cli status -LockFile $p
+  $out = @((Invoke-TestScript $cli status -LockFile $p).Lines)
   Test-That 'status of a held lock names it, exit 2' { $LASTEXITCODE -eq 2 -and "$out" -match 'cli test' }
-  $out = & pwsh -NoProfile -File $cli release -LockFile $p
+  $out = @((Invoke-TestScript $cli release -LockFile $p).Lines)
   Test-That 'release frees it, exit 0' { $LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath $p) }
-  $out = & pwsh -NoProfile -File $cli run -Purpose 'cli run' -LockFile $p -Exec "if (Test-Path -LiteralPath '$p') { exit 7 } else { exit 9 }"
+  $out = @((Invoke-TestScript $cli run -Purpose 'cli run' -LockFile $p -Exec "if (Test-Path -LiteralPath '$p') { exit 7 } else { exit 9 }").Lines)
   Test-That 'run holds the lock around the command and returns its exit code' { $LASTEXITCODE -eq 7 }
   Test-That 'and releases it after' { -not (Test-Path -LiteralPath $p) }
   # A program's own exit code comes through, not PowerShell's "1 for anything that failed".
-  $out = & pwsh -NoProfile -File $cli run -Purpose 'cli run' -LockFile $p -Exec "pwsh -NoProfile -Command 'exit 7'"
+  $out = @((Invoke-TestScript $cli run -Purpose 'cli run' -LockFile $p -Exec "pwsh -NoProfile -Command 'exit 7'").Lines)
   Test-That 'run returns the exit code of the program its command ran' { $LASTEXITCODE -eq 7 }
-  $out = & pwsh -NoProfile -File $cli run -Purpose 'cli run' -LockFile $p -Exec "pwsh -NoProfile -Command 'exit 0'"
+  $out = @((Invoke-TestScript $cli run -Purpose 'cli run' -LockFile $p -Exec "pwsh -NoProfile -Command 'exit 0'").Lines)
   Test-That 'and 0 when the program succeeded' { $LASTEXITCODE -eq 0 }
-  $out = & pwsh -NoProfile -File $cli run -Purpose 'cli run' -LockFile $p -Exec "Write-Output 'no program ran'"
+  $out = @((Invoke-TestScript $cli run -Purpose 'cli run' -LockFile $p -Exec "Write-Output 'no program ran'").Lines)
   Test-That 'and 0 for a command line that ran no program' { $LASTEXITCODE -eq 0 -and "$out" -match 'no program ran' }
   if ($IsWindows) {
-    $out = & pwsh -NoProfile -File $cli run -Purpose 'cli run' -LockFile $p -Exec 'cmd /c exit -1073741819'
+    $out = @((Invoke-TestScript $cli run -Purpose 'cli run' -LockFile $p -Exec 'cmd /c exit -1073741819').Lines)
     Test-That 'an access violation''s code (0xC0000005) comes through whole' { $LASTEXITCODE -eq -1073741819 }
   }
 
@@ -259,13 +264,12 @@ try {
   # A waiter in a process of its own, as a second agent is: `gpu-lock.ps1 run` at the case's lock.
   # No window, and its output in the case's scratch rather than in this test's.
   $script:children = 0
-  function Start-Child([string[]]$arguments) {
+  function Start-Child([string]$childScript, [string[]]$arguments = @()) {
     $script:children++
-    $log = Join-Path $scratch "child$($script:children).log"
-    return Start-Process pwsh -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList $arguments
+    return Start-TestChild -Script $childScript -ArgumentList $arguments -Log (Join-Path $scratch "child$($script:children).log")
   }
   function Start-Waiter([string]$lock, [string]$purpose, [string]$exec, [double]$minutes = 10) {
-    return Start-Child @('-NoProfile', '-File', "`"$cli`"", 'run', '-Purpose', "`"$purpose`"", '-Minutes', "$minutes", '-LockFile', "`"$lock`"", '-Exec', "`"$exec`"")
+    return Start-Child $cli @('run', '-Purpose', "`"$purpose`"", '-Minutes', "$minutes", '-LockFile', "`"$lock`"", '-Exec', "`"$exec`"")
   }
   function Wait-Line([string]$lock, [int]$count, [int]$timeoutSeconds = 60) {
     $until = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
@@ -353,7 +357,7 @@ try {
 
   Write-Host 'the line: status'
   Write-Lock $p 'astra-blender' 30
-  $out = & pwsh -NoProfile -File $cli status -LockFile $p
+  $out = @((Invoke-TestScript $cli status -LockFile $p).Lines)
   Test-That 'status prints the holder, since when and until when, then the line in order' {
     $LASTEXITCODE -eq 2 -and $out.Count -eq 8 -and $out[0] -match "^held by 'astra-blender': held by a test \(until .+Z\) \(pid 4321, since .+Z\)$" -and
     $out[1] -eq '6 waiting, first served first:' -and
@@ -361,9 +365,9 @@ try {
     $out[7] -match "^  6\. 'claude-engine' \(pid 900\): long, first to arrive, waiting \d+ s, asks 10 min, since .+Z$"
   }
   Remove-Item -LiteralPath $p -Force
-  $out = & pwsh -NoProfile -File $cli status -LockFile $p
+  $out = @((Invoke-TestScript $cli status -LockFile $p).Lines)
   Test-That 'a free lock with a line is "free", exit 0, and the line' { $LASTEXITCODE -eq 0 -and $out[0] -eq 'free' -and $out.Count -eq 8 }
-  $out = & pwsh -NoProfile -File $cli acquire -Purpose 'cli, no turn' -LockFile $p -Minutes 30
+  $out = @((Invoke-TestScript $cli acquire -Purpose 'cli, no turn' -LockFile $p -Minutes 30).Lines)
   Test-That 'acquire of a free lock behind a line is busy, exit 2, and says so' {
     $LASTEXITCODE -eq 2 -and "$out" -match "^busy: free, and not this ask's turn: it was behind 6 of the 7 in the line" -and -not (Test-Path -LiteralPath $p)
   }
@@ -400,7 +404,7 @@ try {
 & '$cli' run -Purpose again -LockFile '$p' -Exec "Add-Content -LiteralPath '$order' -Value 'again 1'; while (-not (Test-Path -LiteralPath '$p.go')) { Start-Sleep -Milliseconds 50 }"
 & '$cli' run -Purpose again -LockFile '$p' -Exec "Add-Content -LiteralPath '$order' -Value 'again 2'"
 "@)
-  $again = Start-Child @('-NoProfile', '-File', "`"$p.again.ps1`"")
+  $again = Start-Child "$p.again.ps1"
   $until = [DateTime]::UtcNow.AddSeconds(60)
   while (-not (Test-Path -LiteralPath $order) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
   $late = Start-Waiter $p 'late' "Add-Content -LiteralPath '$order' -Value 'late'; Start-Sleep -Milliseconds 300"
@@ -423,7 +427,7 @@ Import-Module '$module' -Force
 Enter-MachineLock -Path '$p' -Purpose doomed -Owner claude-engine -LeaseMinutes 10 -Wait -TicketLeaseSeconds 3 | Out-Null
 Add-Content -LiteralPath '$order' -Value 'doomed'
 "@)
-  $doomed = Start-Child @('-NoProfile', '-File', "`"$p.doomed.ps1`"")
+  $doomed = Start-Child "$p.doomed.ps1"
   $one = Wait-Line $p 1
   $behind = Start-Waiter $p 'behind' "Add-Content -LiteralPath '$order' -Value 'behind'"
   $two = Wait-Line $p 2
@@ -447,9 +451,9 @@ Add-Content -LiteralPath '$order' -Value 'doomed'
     $p = New-LockPath
     $env:ENGINE_LINUX_BUILD_LOCK = $p
     function Start-Build([double]$seconds, [string]$log, [string]$until = '') {
-      $a = @('-NoProfile', '-File', "`"$build`"", '-LockOnly', "$seconds")
+      $a = @('-LockOnly', "$seconds")
       if ($until) { $a += @('-LockOnlyUntil', "`"$until`"") }
-      return Start-Process pwsh -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList $a
+      return Start-TestChild -Script $build -ArgumentList $a -Log $log
     }
     # The holds, followed one at a time. Each build holds until its go file exists (-LockOnlyUntil),
     # and its go file is written only once this loop has read the lock and seen that hold, so no hold
@@ -486,11 +490,11 @@ Add-Content -LiteralPath '$order' -Value 'doomed'
       $line.Count -eq 3 -and ($line | ForEach-Object Purpose) -join '|' -match '^linux-build -LockOnly 60\.1 in .+\|linux-build -LockOnly 60\.2 in .+\|linux-build -LockOnly 60\.3 in ' -and
       @($line | Where-Object { $_.DeclaredSeconds -ne 600 }).Count -eq 0
     }
-    $out = & pwsh -NoProfile -File $build -LockOnly 0.1 -NoWait 2>&1
+    $out = (Invoke-TestScript $build -LockOnly 0.1 -NoWait).AllLines
     Test-That '-NoWait behind them exits 2 and names the holder and its place in the line' {
       $LASTEXITCODE -eq 2 -and "$out" -match "linux-build: the build lock is not this build's to take: held by 'claude-engine': held by a test \(until .+\); this ask was behind 3 of the 4 in the line, first 'claude-engine' \(pid \d+\): linux-build -LockOnly 60\.1 in "
     }
-    $out = & pwsh -NoProfile -File $cli status -LockFile $p
+    $out = @((Invoke-TestScript $cli status -LockFile $p).Lines)
     Test-That 'gpu-lock.ps1 status -LockFile shows the build lock''s line' { $out.Count -eq 5 -and $out[1] -eq '3 waiting, first served first:' -and $out[4] -match 'LockOnly 60\.3' }
     Remove-Item -LiteralPath $p -Force
     $served = Watch-Holds $p $builds $go
@@ -510,8 +514,7 @@ Add-Content -LiteralPath '$order' -Value 'doomed'
     $env:ENGINE_LINUX_BUILD_LOCK = $p
     $sw = [Diagnostics.Stopwatch]::StartNew()
     [IO.File]::WriteAllText("$p.twice.ps1", "& '$build' -LockOnly 60.4 -LockOnlyUntil '$p.go4'`n& '$build' -LockOnly 60.6 -LockOnlyUntil '$p.go6'`n")
-    $twice = Start-Process pwsh -PassThru -NoNewWindow -RedirectStandardOutput "$p.twice.log" -RedirectStandardError "$p.twice.log.err" `
-      -ArgumentList @('-NoProfile', '-File', "`"$p.twice.ps1`"")
+    $twice = Start-TestChild -Script "$p.twice.ps1" -Log "$p.twice.log"
     $until = [DateTime]::UtcNow.AddSeconds(120)
     while (-not (Read-MachineLock -Path $p).Readable -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 20 }
     $other = Start-Build 60.5 "$p.other.log" "$p.go5"
