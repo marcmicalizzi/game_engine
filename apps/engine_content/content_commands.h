@@ -33,9 +33,8 @@
 // Each prints one JSON line per result on stdout and returns the process exit code: 0 ok, 1 a file
 // could not be read, written or validated, 2 usage.
 //
-// And the derived steps capabilities hand to the content build (clip_commands.cpp): the audio
-// capability's `.clip`, which `build`, `build-all` and `info` reach through these, present when
-// this build has the audio capability.
+// And `info` of the audio capability's `.clip`, present when this build has the capability. `build`
+// and `build-all` reach the step that writes one through `content_build::derived_steps()`.
 
 #include <domain/content_build/content_build.h>
 
@@ -63,8 +62,6 @@ inline bool refuse_dash_output(const char* command, const char* what, std::strin
   return true;
 }
 
-// The steps this configuration has, in the order `build` asks them whether they take a source.
-std::span<const content_build::DerivedStep* const> derived_steps();
 // Prints `info` for a `.clip` and sets the exit code; false when `path` is not one (or this build
 // has no audio capability), for `info` to try the next kind.
 bool clip_info(const std::string& path, int& code);

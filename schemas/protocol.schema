@@ -235,8 +235,66 @@ struct DiffParams @version(1) {
   to_layer: string
 }
 
-struct DiffResult @version(1) {
+/// One line of a `doc.diff` summary: how many records of one type, in one tile, changed one way
+/// (docs/subsystems/protocol.md, "What a diff says in words").
+struct DiffGroup @version(1) {
+  /// What happened to the records, as the layers hold them: "added" and "removed" (`to_layer` alone
+  /// or `from_layer` alone has a record), "deleted" and "undeleted" (the record's tombstone set or
+  /// taken off), "retyped" (both name a type, and not the same), "reparented" (`to_layer`'s sets
+  /// another parent), "changed" (properties, or a type or parent that a record leaves out, as an
+  /// override does). A record counts once under each that applies to it.
+  kind: string
+  /// `from_layer`'s record's type, or `to_layer`'s when that names none; written as a key is
+  /// (`DiffChange.property`). Empty when both are overrides: the composed type is not read.
+  type: string
+  /// The records are in tile (`tile_x`, `tile_y`) of the partition of the layer that holds them:
+  /// `to_layer`, or `from_layer` for "removed". False when that layer has no partition, the record
+  /// sets no position there, or it is an override under a partition that names no property.
+  tiled: bool = false
+  tile_x: i32 = 0
+  tile_y: i32 = 0
+  /// Records in the group.
+  count: u32 = 0
+}
+
+/// One value a record holds in one layer and not in the other.
+struct DiffChange @version(1) {
+  id: id128
+  /// As `DiffGroup.type`.
+  type: string
+  /// The record's `name` property in `to_layer`, or in `from_layer` when `to_layer` sets none, as a
+  /// JSON string; empty when neither sets a string.
+  name: string
+  /// "$type", "$parent", "$deleted" (own fields) or a key: JSON string unless [A-Za-z0-9_.]{1,96}.
+  property: string
+  /// The value in `from_layer`, as compact JSON. A long one is a JSON string of its first bytes,
+  /// then, past the quote, `... (cut: N bytes in all)`. The bare `not set in this layer` when the
+  /// layer's record does not hold it: another layer or the type's default may still give one.
+  from: string
+  /// The same for `to_layer`.
+  to: string
+}
+
+/// What differs between two layers, bounded: at most 64 groups and 32 changes, each list with the
+/// number it left out, and every type, name, property and value cut at 96 bytes. The same two
+/// layers give the same bytes.
+struct DiffSummary @version(1) {
+  /// In order of kind (as `DiffGroup.kind` lists them), then type, then tile (x, then y; records in
+  /// no tile last).
+  groups: DiffGroup[]
+  groups_left_out: u32 = 0
+  /// By group, then record id, then property name; none for "added" and "removed". What an override
+  /// leaves out of the record that defines the object is counted in `changes_left_out` alone.
+  changes: DiffChange[]
+  changes_left_out: u32 = 0
+  /// The above in words, made from it: a line a group, then a line a change.
+  text: string
+}
+
+struct DiffResult @version(2) @additive(2) {
   commands: engine.doc.Command[]
+  /// What the commands do, in a size a reader can take in.
+  summary: DiffSummary @since(2)
 }
 
 /// Which side `doc.merge` resolves a conflict toward (domain/doc/merge.h).
@@ -1596,6 +1654,7 @@ struct ContentBuildParams @version(1) {
   output: string
   /// A manifest, `{"meshes":[{"source","output","options"}]}`, its paths relative to itself; an
   /// entry's `options` (max_triangles, max_vertices, page_bytes, weld, atlas) override `options`.
+  /// Beside `meshes`, or alone, `"clips":[{"source","output"}]` lists sound clips to build.
   manifest: string
   /// The build options of `source`, and the defaults of a manifest's entries.
   options: ContentBuildOptions
@@ -1672,8 +1731,37 @@ struct ContentBuildOutput @version(2) {
   content_classes: json @since(2)
 }
 
-struct ContentBuildResult @version(1) {
-  /// In the manifest's order, whatever order the jobs finished in.
+/// One output of a manifest's derived steps (docs/subsystems/content_build.md): a file a capability
+/// builds that is not a container, a sound clip's `.clip` for one. A line of
+/// `engine-content build-all` for such an entry.
+struct ContentBuildDerived @version(1) {
+  /// The step that built it: "audio" for an entry of the manifest's `clips`.
+  step: string
+  source: string
+  path: string
+  /// "built", "skipped" (the output there already recorded this source and this step's version), or
+  /// "failed".
+  status: string
+  /// The output is the derived-data cache's entry.
+  cached: bool = false
+  /// The source's content hash and the build key over it, which the output records.
+  source_hash: u64 = 0
+  build_key: u64 = 0
+  /// The output's size on disk.
+  bytes: u64 = 0
+  /// Decoding or converting the source, and the write; 0 for a skip.
+  build_ms: f64 = 0
+  /// A failure's rule id and sentence.
+  rule: string
+  error: string
+  /// What the step says it built, an object of its own keys (a clip's channels, frames, seconds,
+  /// source_channels, source_rate and hash); null unless it was built by this call.
+  report: json
+}
+
+struct ContentBuildResult @version(2) @additive(2) {
+  /// The meshes, in the manifest's order, whatever order the jobs finished in. `built`, `skipped`
+  /// and `failed` count these alone.
   outputs: ContentBuildOutput[]
   built: u32 = 0
   skipped: u32 = 0
@@ -1683,8 +1771,20 @@ struct ContentBuildResult @version(1) {
   /// The derived-data root the call used; empty when it had none.
   ddc: string
   /// The texture step's totals over every mesh: a texture two meshes share is built once, for the
-  /// first. A failed texture write is counted here and does not fail the call.
+  /// first. A failed texture write is counted here and makes `ok` false; the call still answers.
   textures: json
+  /// A manifest's derived outputs (its `clips`), in the manifest's order, whatever order the jobs
+  /// finished in.
+  derived: ContentBuildDerived[] @since(2)
+  derived_built: u32 = 0 @since(2)
+  derived_skipped: u32 = 0 @since(2)
+  derived_failed: u32 = 0 @since(2)
+  /// Nothing failed: no mesh, no derived output and no texture write. What `engine-content`'s exit
+  /// code 0 says of the same build. False does not mean that nothing was built.
+  ok: bool = false @since(2)
+  /// What the manifest asks for and this host does not build: `path` is the rule id
+  /// (`derived.step_not_built`), `message` the sentence, naming the array.
+  warnings: Diagnostic[] @since(2)
 }
 
 // ---- session.events ----------------------------------------------------------------------------

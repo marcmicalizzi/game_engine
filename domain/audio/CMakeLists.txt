@@ -22,14 +22,17 @@ engine_fetch_miniaudio()
 engine_schema_library(NAME audio_schemas SCHEMAS schemas/audio.schema CAPABILITY audio)
 
 # WHOLE_ARCHIVE keeps the tunables' registrations (src/audio.cpp) in a binary that links the
-# module for its protocol method alone.
+# module for its protocol method alone, and the content build's step for a sound
+# (src/clip_step.cpp), which nothing refers to by name.
 # `io` for streaming: a streamed clip is read by range through `io::FileHandle` (docs page,
-# "Streaming").
+# "Streaming"). `content_build` for that step's registry (ADR-0027's derived-data point): a module
+# that is no capability and is declared before this one.
 engine_module(NAME audio LAYER domain OPTIONAL WHOLE_ARCHIVE
-  DEPS base containers math hash ids jobs log io tunables protocol audio_schemas
+  DEPS base containers math hash ids jobs log io tunables protocol content_build audio_schemas
   SOURCES src/audio.cpp src/backend.cpp src/clip_store.cpp src/decoder.cpp src/device.cpp
           src/endpoint.cpp src/format.cpp src/limiter.cpp src/mixer.cpp src/protocol.cpp
-          src/spatial.cpp src/stream.cpp src/clip_file.cpp src/noise_voice.cpp)
+          src/spatial.cpp src/stream.cpp src/clip_file.cpp src/clip_step.cpp
+          src/noise_voice.cpp)
 
 # miniaudio is linked PRIVATE: its header, and the defines that shape its structs, reach
 # src/backend.cpp and nothing that includes a public header of this module (physics.md, "Why
@@ -49,7 +52,7 @@ engine_module_tests(NAME audio NO_DEVICE
           tests/limiter_tests.cpp tests/determinism_tests.cpp tests/realtime_tests.cpp
           tests/stream_tests.cpp tests/eviction_tests.cpp tests/clip_file_tests.cpp
           tests/noise_voice_tests.cpp tests/size_table.cpp
-  DEPS json schema)
+  DEPS json schema content_build)
 
 # The mix cost per voice per 10 ms block, by voice count and by voice kind (docs/subsystems/audio.md,
 # "Performance notes").

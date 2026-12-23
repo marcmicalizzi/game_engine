@@ -49,8 +49,9 @@ if(TARGET engine::city)
 endif()
 # The audio capability's derived step, the `.clip` (docs/subsystems/audio.md, "Built clips"), the
 # same way: `build` of a WAV, FLAC or MP3, a manifest's "clips" and `info` of a `.clip` exist when
-# this configuration has audio. content_build holds the step's table, not the capability, so it is
-# this app that links audio and hands the step over (clip_commands.cpp).
+# this configuration has audio. The step registers itself with content_build from the audio module
+# (domain/audio/src/clip_step.cpp), so linking the capability is all this app does for it; `info`
+# reads the file here (clip_commands.cpp).
 # The npc generator's command; its test runs either way, and without the capability checks the
 # refusal.
 list(APPEND _content_tests tests/npc_tests.cpp)
