@@ -35,9 +35,9 @@ turns that density into the cosine's, 2z dz in the stretched height z. Against i
 z = w² puts samples where a smooth lobe seen at grazing changes. The table's grid is 128 heights by
 64 turns over half a circle.
 
-**Its stated error is 5·10⁻⁴** (`k_integral_error`), chosen by argument. Cases require it three ways,
-and it holds: the closed form is met to 3.2·10⁻⁴ and doubling the grid moves no cell by more than
-2.2·10⁻⁴.
+**Its stated error is 5·10⁻⁴** (`k_integral_error`), chosen by argument. Cases require it three
+ways, and it holds: the closed form is met to 3.2·10⁻⁴ and doubling the grid moves no cell by more
+than 2.2·10⁻⁴.
 
 1. **Closed forms at roughness 1.** There D is the constant 1/π and V is 0.5/(n·l + n·v), so
    E1(x) = ∫₀¹ l/(l + x) dl = **1 − x ln((1 + x)/x)**, and Eavg = **4/3 (1 − ln 2)** = 0.4091. Face on
@@ -124,10 +124,10 @@ Q are for.
 
 **Why B is a fifth power of a ratio.** B weighs the lobe by (1 − v·h)⁵, and a rough lobe's half
 vectors are tilted away from the normal. So B does not fall as (1 − x)⁵ and is not zero face on. The
-first text of this page wrote B as E1 (1 − x)⁵ times a ratio. Integrated by hand on a coarse grid, B is
-2.1, 5.3 and 38 times E1 (1 − x)⁵ at roughness 0.5 and n·v 0.7, 0.8 and 0.9. That ratio could follow
-only by growing a pole there. The fifth root of B/E1, a mean of 1 − v·h, is nearly a straight line in
-n·v instead: at roughness 1 it is 0.54, 0.50, 0.43, 0.37, 0.30, 0.22 and 0.16 at n·v 0.01, 0.1, 0.3,
+first shape tried was E1 (1 − x)⁵ times a ratio. Integrated by hand on a coarse grid, B is 2.1, 5.3
+and 38 times E1 (1 − x)⁵ at roughness 0.5 and n·v 0.7, 0.8 and 0.9. That ratio could follow only by
+growing a pole there. The fifth root of B/E1, a mean of 1 − v·h, is nearly a straight line in n·v
+instead: at roughness 1 it is 0.54, 0.50, 0.43, 0.37, 0.30, 0.22 and 0.16 at n·v 0.01, 0.1, 0.3,
 0.5, 0.7, 0.9 and 1. W is that root, equal to 1 − x at roughness zero.
 
 **Why not a ratio of two full quadratics in x and y**, the cheapest published shape and the first
@@ -157,8 +157,8 @@ cost a dependent read on every pixel. The average adds nothing: no shading reads
 
 ### What each form reached
 
-Taken 2026-12-23 from the skipped case below, on the 33 × 33 grid the fit is judged on and at each of
-the four reflectances the sky is judged at, all four forms fitted against all of it. Clang 18 in
+Taken 2026-12-23 from the skipped case below, on the 33 × 33 grid the fit is judged on and at each
+of the four reflectances the sky is judged at, all four forms fitted against all of it. Clang 18 in
 `linux-clang-debug` and GCC 13 in `linux-gcc-release` print these to the same nine digits. "Over" is
 the fit above its integral, in display codes, which is what the bound holds.
 
@@ -180,20 +180,21 @@ the fit above its integral, in display codes, which is what the bound holds.
 
 **The fit is under its integral in places, and at F0 0 by up to 0.96 of a display code.** That is
 the fourth form at roughness 0.28, n·v 0.94, where the integral is 3.4·10⁻⁵ and the fit about
-2.3·10⁻⁵ less: two thirds of a very dark reflection, and about a twentieth of the limit. The limit
-on this side is 5·10⁻⁴ of albedo, the integral's stated error, at each of the four reflectances.
-**No limit in codes is held on the under side.** Nor is it new: as fitted at F0 0.04 alone the form
-was 0.84 of a code under at F0 0, those coefficients read by this judge. An independent reader's own integral gives 0.966 of a code at
-roughness 0.284, n·v 0.949, and 0.257, 0.204 and 0.152 at F0 0.01, 0.02 and 0.04, and 0.092 for the
-lamps (the reader's figures, not a committed case's). Whether the ruling's "never under its
-integral" wants a limit in codes on this side is asked of the ruling's owner and not answered here.
+2.3·10⁻⁵ less (both by a side check, not a committed case's): two thirds of a very dark reflection,
+and about a twentieth of the limit. The limit on this side is 5·10⁻⁴ of albedo, the integral's
+stated error, at each of the four reflectances. **No limit in codes is held on the under side.** Nor
+is it new: as fitted at F0 0.04 alone the form was 0.84 of a code under at F0 0 (by a side check,
+not a committed case's). A side check with an integral and an evaluator of its own, not a committed
+case's, gives 0.966 of a code at roughness 0.284, n·v 0.949, and 0.257, 0.204 and 0.152 at F0 0.01,
+0.02 and 0.04, and 0.092 for the lamps. Whether the ruling's "never under its integral" wants a
+limit in codes on this side is asked and not answered here.
 
 **What the low reflectances changed.** At F0 0 the reflection is B alone, with no E1 to lean on, and
-it falls to nothing face on, where the display's curve is steepest. Fitted at F0 0.04 alone the fourth
-form had read 1.24 codes there and 2.08 at F0 0 (roughness 1, n·v 0.255); fitted against all four it
-reads 1.42 and 1.57. What moved is W only: E1 is fitted first and is the same to the digit, and so
-are the lamps. B is now under by up to 2.3·10⁻⁴ where it had been by 1.2·10⁻⁴. The third form had
-met the bound at 0.04 and does not meet it on the whole grid **as this fitter leaves it**: the
+it falls to nothing face on, where the display's curve is steepest. Fitted at F0 0.04 alone the
+fourth form had read 1.24 codes there and 2.08 at F0 0 (roughness 1, n·v 0.255); fitted against all
+four it reads 1.42 and 1.57. What moved is W only: E1 is fitted first and is the same to the digit,
+and so are the lamps. B is now under by up to 2.3·10⁻⁴ where it had been by 1.2·10⁻⁴. The third form
+had met the bound at 0.04 and does not meet it on the whole grid **as this fitter leaves it**: the
 fitter is a weighted least squares and not a search for the least worst error, so a miss of a
 quarter code is a reading of the fit found and not a proof about the form.
 
@@ -219,43 +220,44 @@ worst when it was judged at F0 0.04 alone, 2.36 at roughness 0.075, n·v 0.0017,
 term. The lamps, which read E1 alone, are 1.03 off at worst, so what is missing is in W, B's fifth
 root, and not in E1.
 
-In the corner where x and y are both small 1 − W is y times a function of t = x/y, as the loss is. The
-second form leaves that function as t + k/(1 + v t): one number v to bend it, and no √t, though E1's
-own ratio has one (the a r in Q). The term it lacks is therefore the one that is √t in the corner:
-**a r = y √t, added to V**. The third form is the second with that, and with a and a y in place of x y
-and r in N and D, so that √x can serve along the grazing edge as well. Its worst is 2.27 where the
-second's is 4.05.
+In the corner where x and y are both small 1 − W is y times a function of t = x/y, as the loss is.
+The second form leaves that function as t + k/(1 + v t): one number v to bend it, and no √t, though
+E1's own ratio has one (the a r in Q). The term it lacks is therefore the one that is √t in the
+corner: **a r = y √t, added to V**. The third form is the second with that, and with a and a y in
+place of x y and r in N and D, so that √x can serve along the grazing edge as well. Its worst is
+2.27 where the second's is 4.05.
 
-**The fourth** chooses the terms again, now that V has its a r. Subsets of the terms were fitted, E1's
-and W's apart, by a throwaway program outside the tree that called this header's integral; its figures
-are not quoted. That was while the sky was judged at F0 0.04 alone, and the same terms were kept when
-the low reflectances came in. It ranked them on the fitting grid and also printed the leading ones'
-readings on the judging grid and on one of 101 × 101, so the judging grid was not unseen when the form
-was picked. Six of E1's fifteen numbers buy half a code between them, and N and D do better with
-different terms than with the same ones. Its N and D are not a part of the third's (they take r and
-a r where the third takes a and a y), so being nearer for the sky with fewer numbers is no
+**The fourth** chooses the terms again, now that V has its a r. Subsets of the terms were fitted,
+E1's and W's apart, by a side fit that is not committed, over this header's integral; its figures
+are not quoted. That was while the sky was judged at F0 0.04 alone, and the same terms were kept
+when the low reflectances came in. It ranked them on the fitting grid and also printed the leading
+ones' readings on the judging grid and on one of 101 × 101, so the judging grid was not unseen when
+the form was picked. Six of E1's fifteen numbers buy half a code between them, and N and D do better
+with different terms than with the same ones. Its N and D are not a part of the third's (they take r
+and a r where the third takes a and a y), so being nearer for the sky with fewer numbers is no
 contradiction.
 
-**Its denominators cannot reach zero**, which the forms before it could only be checked for. E1's has
-every coefficient of Q positive. W's V has u² = 0.14 under 4 v = 4.4, and D's one negative term is
-58.2 a r = 58.2 √(x y), under 2 √(16.5 · 70.2) √(x y) = 68.1 √(x y), which its x and y terms give. W
-stays between 0 and 1 too. N is least at a = 1, where 15.2 − 31.2 r + 25.8 r² has no root. And 1 − W
-is x V + y² (D − N) over the denominator, where D − N, 4.08 + 16.5 a² + 44.3 r² − 7.46 r − 19.5 a r, is
-a positive definite form in 1, a and r.
+**Its denominators cannot reach zero**, which the forms before it could only be checked for. E1's
+has every coefficient of Q positive. W's V has u² = 0.14 under 4 v = 4.4, and D's one negative term
+is 58.2 a r = 58.2 √(x y), under 2 √(16.5 · 70.2) √(x y) = 68.1 √(x y), which its x and y terms
+give. W stays between 0 and 1 too. N is least at a = 1, where 15.2 − 31.2 r + 25.8 r² has no root.
+And 1 − W is x V + y² (D − N) over the denominator, where D − N, 4.08 + 16.5 a² + 44.3 r² − 7.46 r −
+19.5 a r, is a positive definite form in 1, a and r.
 
 **The margin.** 0.45 code for the lamps and 0.43 for the sky. At thrice the grid's density, 97 × 97,
 the same coefficients read 1.55 and 1.58 codes over and 3.7·10⁻⁴ (E1) and 2.3·10⁻⁴ (B) under, so the
 bound holds between the points too. The one-sided check is the nearer: 1.3·10⁻⁴ of its 5·10⁻⁴ is
 left, and that is about a thousand times the last digit of a 32-bit float at 1, in which the fit is
-read. An independent reader, with an integral and an evaluator of its own, read these same
-coefficients on 193 × 193 and 60,000 random points: at worst 1.536 codes over for the lamps, and for
-the sky 1.585 over and 0.97 under, both at F0 0 (the reader's figures, not a committed case's).
+read. These same coefficients were read on 193 × 193 and 60,000 random points by a side check with
+an integral and an evaluator of its own, not a committed case's: at worst 1.536 codes over for the
+lamps, and for the sky 1.585 over and 0.97 under, both at F0 0.
 
 ### The average
 
-The multiplier R386 draws (below) needs E1 at the view and nothing else, so the average is not on any
-pixel's path. It is here because the reciprocal alternative, a second lobe after Kulla and Conty,
-divides by 1 − Eavg, and a comparison of the two forms needs it. Its fit is at most 0.03 of a code off.
+The multiplier R386 draws (below) needs E1 at the view and nothing else, so the average is not on
+any pixel's path. It is here because the reciprocal alternative, a second lobe after Kulla and
+Conty, divides by 1 − Eavg, and a comparison of the two forms needs it. Its fit is at most 0.03 of a
+code off.
 
 ## How the fit is made
 
@@ -270,16 +272,16 @@ be made again.
    slopes at the four reflectances the sky is judged at.
 
    **That weighting was chosen after several were compared**, together with other settings of step 3
-   and other counts of rounds, by a throwaway program outside the tree. The fourth form's worst
+   and other counts of rounds, by side fits that are not committed. The fourth form's worst
    reading for the sky ran from about 1.57 to 2.4 across them, mostly 1.6 to 1.8. The mean of the
    four slopes gave the least on the judging grid with step 3 and the 40 rounds left as they were,
    though others came within a hundredth of a code of it. The third form read about 1.9 under some,
    so its miss belongs to the settings kept here and not to the form.
 
-   An independent reader checked how much hangs on it (the reader's figures, not a committed
-   case's). Refitted with the slope taken at one F0 alone, 0, 0.01, 0.02 or 0.04, in place of the
-   mean of four, the fourth form reads 1.80, 1.63, 1.67 and 1.70 and the third 2.14, 2.63, 2.81 and
-   3.09. So the fourth meets the bound under all five, and its pass does not hang on the choice.
+   How much hangs on it was checked by side fits that are not committed. Refitted with the slope
+   taken at one F0 alone, 0, 0.01, 0.02 or 0.04, in place of the mean of four, the fourth form reads
+   1.80, 1.63, 1.67 and 1.70 and the third 2.14, 2.63, 2.81 and 3.09. So the fourth meets the bound
+   under all five, and its pass does not hang on the choice.
 
 3. From the sixth round, points where the last fit is under the integral weigh more and more, and
    so, more slowly, do those near the bound over it, at the worst of the four. That makes the fit
@@ -298,8 +300,8 @@ pasted set is then read again by the cases that run every time, which is what ho
 
 **Ruled 2026-12-22.** The bound is **two display codes of 255 of returned energy, everywhere on the
 grid**, the tolerance the shading tests hold the GPU to, taken where each use of the fit shows most.
-It is never widened to pass, and it was not: the first three forms miss it and are not used. The worst
-reading of the one kept, on the whole grid, is 1.57.
+It is never widened to pass, and it was not: the first three forms miss it and are not used. The
+worst reading of the one kept, on the whole grid, is 1.57.
 
 - **Lamps.** The specular lobe is multiplied by 1 + F0 (1/E1′ − 1), E1′ the fit. A white metal then
   returns E1/E1′ of the light, so an error e of the fit costs **e/E1** of the lobe: at roughness 1
@@ -313,8 +315,8 @@ reading of the one kept, on the whole grid, is 1.57.
 **Why down to 0.** The bound was first read at 0.04 alone, and an error shows more below it. Ruled
 2026-12-23: a file may declare any reflectance from 0 up (R234; `KHR_materials_ior` of 1 gives F0 0
 with F90 1, and 1.33 gives 0.02), so the bound covers them all, unwidened, and the fit is made
-against them all. Above 0.04 E1's share grows, until at 1 it is all there is. The skipped case prints
-0.08, 0.2, 0.5 and 1 as well, held by nothing: the form kept reads 1.34, 1.20, 1.21 and 1.45.
+against them all. Above 0.04 E1's share grows, until at 1 it is all there is. The skipped case
+prints 0.08, 0.2, 0.5 and 1 as well, held by nothing: the form kept reads 1.34, 1.20, 1.21 and 1.45.
 
 A fixed 0.01 or 0.02 of albedo, proposed first, would be 4 to 7 codes on a rough white metal.
 
@@ -366,10 +368,11 @@ before the page of the model itself is final: read at first hand, or said there 
 
 - **MSVC.** The coefficients in `k_fit` were made on Linux. The five cases that read them have to
   pass there too, and the skipped fitter case has to print the fourth form's again. What it printed
-  here, to be met, on the judging grid: lamps 1.54809804 codes over; the sky 1.57194606, 1.49914037,
-  1.46778922 and 1.4225099 at F0 0, 0.01, 0.02 and 0.04; 0.000365874409 (E1) and 0.000230121692 (B)
-  under. A difference in the last digits is a finding about
-  the C library's `cos` and `pow` and not a failure, as long as the cases pass; `k_fit` is then left.
-- The test's seconds on the machine that keeps `cmake/test-costs.txt` (`R386_PIN_OWED` there). Here,
-  beside other builds, the cases that run every time take about half a second in a debug build.
+  on Linux, to be met, on the judging grid: lamps 1.54809804 codes over; the sky 1.57194606,
+  1.49914037, 1.46778922 and 1.4225099 at F0 0, 0.01, 0.02 and 0.04; 0.000365874409 (E1) and
+  0.000230121692 (B) under. A difference in the last digits is a finding about the C library's `cos`
+  and `pow` and not a failure, as long as the cases pass; `k_fit` is then left.
+- The test's seconds on the machine that keeps `cmake/test-costs.txt` (`R386_PIN_OWED` there). On
+  Linux, beside other builds, the cases that run every time take about half a second in a debug
+  build.
 - Everything about the drawn model: its cost, its registers, its pictures.
