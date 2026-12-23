@@ -588,6 +588,7 @@ TEST_CASE("ecs: record tiers never share a wave with another tier pass") {
   named.name = "test.tier_pass";
   named.phase = sim::TickPhase::Lod;
   named.writes_resources = sim::resource_mask("sim.tier_changes");
+  REQUIRE(named.writes_resources.any());
   REQUIRE(rig.scheduler.add_system(named) == 1);  // the pass is the rig's one system
   sim::SystemDesc mover;  // one that claims `Transform` alone, as npc's does
   mover.name = "test.mover";
@@ -598,7 +599,7 @@ TEST_CASE("ecs: record tiers never share a wave with another tier pass") {
   CHECK(rig.scheduler.wave_of(1) == 1);
   CHECK(rig.scheduler.wave_of(2) == 1);
 
-  // A system that only reads transforms waits for nothing.
+  // A system that only reads transforms waits for nothing, while no hook writes them.
   Rig beside;
   sim::SystemDesc reader;
   reader.name = "test.reader";

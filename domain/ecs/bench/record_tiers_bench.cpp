@@ -10,6 +10,7 @@
 // The entities are made directly, not from a document: what is measured is the pass, and the row
 // is handed to the hook as the driver would hand it, with the kind of a type nobody left out. All
 // of them are in one flecs table.
+#include <core/base/assert.h>
 #include <core/ids/id128.h>
 #include <core/schema/materialize.h>
 #include <domain/ecs/identity.h>
@@ -67,6 +68,8 @@ struct TierWorld {
 ENGINE_BENCH_ARGS(record_tiers_steady, "ecs.record_tiers.steady", 100000) {
   const u32 records = size_of(state);
   TierWorld world(records);
+  ENGINE_VERIFY(world.tiers.members() == records,
+                "record_tiers bench: a record was not taken as a member");
   sim::ObserverSet observers;
   observers.add(WorldPos{1600.0, 0.0, 1000.0}, 1.0f);
   world.tiers.set_observers(&observers);
@@ -80,8 +83,11 @@ ENGINE_BENCH_ARGS(record_tiers_steady, "ecs.record_tiers.steady", 100000) {
 ENGINE_BENCH_ARGS(record_tiers_arrival, "ecs.record_tiers.arrival", 100000) {
   const u32 records = size_of(state);
   TierWorld world(records);
-  // Half the rows are under this id. Once in and out before the clock, so no list grows on it.
-  const sim::EntityRecord visitor = world.make(records + 1u, 0);
+  ENGINE_VERIFY(world.tiers.members() == records,
+                "record_tiers bench: a record was not taken as a member");
+  // Half the rows are under this id, which is odd whatever the argument, so no row holds it. Once
+  // in and out before the clock, so no list grows on it.
+  const sim::EntityRecord visitor = world.make(2u * (records / 2u) + 1u, 0);
   const sim::EntityHandle entity = ecs::handle_for(world.store.world(), visitor.entity);
   bench::keep(world.tiers.members());
   world.scheduler.dematerialize(std::span<const sim::EntityHandle>(&entity, 1));

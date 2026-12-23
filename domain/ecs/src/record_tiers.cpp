@@ -64,6 +64,9 @@ void RecordTiers::install(sim::SimScheduler& scheduler) {
   // `apply_tier_changes`. `npc.lod` does not name it yet; it writes `Transform`, so the read above
   // keeps the two apart.
   desc.writes_resources = sim::resource_mask("sim.tier_changes");
+  // A full registry answers with an empty mask and a log line, and the claim would be gone.
+  ENGINE_VERIFY(desc.writes_resources.any(),
+                "ecs::RecordTiers: the resource registry had no room for sim.tier_changes");
   desc.tiers = 0xFFu;
   // The tiers follow the observers, which may be a camera; nothing here is written back or hashed.
   desc.determinism = sim::Determinism::Derived;
