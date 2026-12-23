@@ -1025,7 +1025,7 @@ TEST_CASE("walk: with no terrain, a door's teleport over nothing is answered by 
 TEST_CASE("walk: with no terrain, a door's teleport is answered by its own end beside a game's") {
   // W354: until it the door read the session's two counts, which a game's teleports move as well,
   // so a game's landing or refusal in the frame's ticks answered the door's write. Every frame
-  // below was answered wrongly; each says how.
+  // below but the last was answered wrongly; each says how.
   const renderer::SceneData scene = stair_scene();
   view::Walker walker;
   std::string error;
@@ -1040,7 +1040,7 @@ TEST_CASE("walk: with no terrain, a door's teleport is answered by its own end b
   const WorldPos over_floor{3.0, 5.0, 3.0};     // the floor, its top at 0
   const WorldPos over_west{-3.0, 5.0, 3.0};     // the floor again, 6 m away
   // The ticks each jump that begins to wait does wait, in the order they begin.
-  const u32 waits[] = {0, 0, 0, 3, 4, 4};
+  const u32 waits[] = {0, 0, 0, 3, 4, 4, 4};
   GameTeleports asked;
   const input::ActionMap map = view::default_fly_map();  // declared first: outlives the session
   view::FlySession session;
@@ -1103,7 +1103,7 @@ TEST_CASE("walk: with no terrain, a door's teleport is answered by its own end b
   CHECK(session.teleports_refused() == 3);
   CHECK(session.teleports() == 1);
   CHECK(door.last_answer().number == replaced);  // no answer yet
-  // Frame 4: landed at tick 27, and answered so.
+  // Frame 4: landed at tick 27, and answered so. Was left at frame 3's refusal.
   run_to(26);
   CHECK(session.teleports() == 1);
   run_to(30);
@@ -1129,6 +1129,30 @@ TEST_CASE("walk: with no terrain, a door's teleport is answered by its own end b
   CHECK(door.last_answer().number == moved);
   CHECK(door.last_answer().outcome == view::WriteOutcome::refused_replaced);
   CHECK(std::fabs(walker.feet().x + 3.0) < 0.05);
+
+  // Frame 7: the walk is left while the door's waits. Taken at tick 37 and due at tick 41, it lands
+  // at tick 39, the press's, as a flight's does: the camera at the place asked for, 5 m up and not
+  // at an eye's height over the landing, and the write `applied`. The counts answered this one
+  // rightly too; it fails if the walk's leaving does not tell the request its end (`on_tick`'s
+  // `end_teleport` beside `forget_landing`), which leaves the door waiting and frame 6's answer.
+  const input::RawEvent leave[] = {key(39, k_key_f, true), key(40, k_key_f, false)};
+  const u64 left = post(over_landing);
+  run_to(38);
+  draw(7);
+  CHECK(session.walking());
+  CHECK(door.last_answer().number == moved);  // no answer yet
+  u32 pressed = 0;
+  while (at < 40)
+    pressed = session.run(leave, pressed, SimTick{++at});
+  draw(8);
+  CHECK_FALSE(session.walking());
+  CHECK(session.teleports() == 4);
+  CHECK(session.teleports_refused() == 3);
+  CHECK(door.last_answer().number == left);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
+  CHECK(door.last_answer().frame == 8u);
+  CHECK(std::fabs(session.state().position.y - 5.0) < 0.05);
+  CHECK(std::fabs(session.state().position.z + 6.8) < 0.05);
 }
 
 TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next drop stands") {
