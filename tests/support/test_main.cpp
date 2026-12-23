@@ -152,8 +152,8 @@ struct TestRun {
   }
 };
 
-// **A run that has seen a failure never ends as a skip** (roadmap T423; docs/subsystems/gpu_lock.md,
-// "Failed beats skipped"). A wait for the GPU lock that runs out ends this process from inside
+// **A run that has seen a failure never ends as a skip** (roadmap T423;
+// docs/subsystems/gpu_lock.md, "Failed beats skipped"). A wait for the GPU lock that runs out ends this process from inside
 // whatever case was asking, on whatever thread, with `_Exit`: doctest never returns, so its count
 // of failures never became an exit code and its summary was never printed, and 75 said "skipped"
 // over a case that had failed. This is the run's account as far as it had got: a listener writes
