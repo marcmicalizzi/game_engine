@@ -27,13 +27,17 @@
 // — a soft body's particles for a renderer — it names the frame's origin and gets them relative to
 // it.
 //
-// Not wrapped yet, deliberately: constraints and motors, ragdolls, vehicles, sensors and
-// triggers, state save/restore for rollback (ADR-0016), and Jolt's GPU hair solver.
+// Constraints between bodies are described in constraints.h and made and changed here.
+//
+// Not wrapped yet, deliberately: ragdolls, vehicles, collision groups, scaled shapes, state
+// save/restore for rollback (ADR-0016), and Jolt's GPU hair solver.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
+#include <core/containers/vector.h>
 #include <core/math/math.h>
 #include <core/time/time.h>
+#include <domain/physics/constraints.h>
 #include <domain/physics/soft_body.h>
 #include <domain/physics/types.h>
 
@@ -69,6 +73,11 @@ struct WorldOptions {
 
   // The debris pool (plan 05 §5.11). Spawning past the cap recycles the oldest piece.
   u32 debris_cap = 256;
+
+  // How many constraints may be alive at once; one past it is refused with `LimitReached` and
+  // counted (`WorldStats::constraints_refused`). The table that names them is allocated up front, 0
+  // allocates none.
+  u32 max_constraints = 1024;
 
   // Jolt's jobs run on the engine's performance pool. A null job system runs them inline on
   // the calling thread, which is the right answer for tools and for tests that want one
@@ -121,6 +130,11 @@ struct WorldStats {
   u32 soft_body_count = 0;
   u32 debris_count = 0;
   u32 shape_count = 0;
+  u32 constraint_count = 0;
+  // `create_constraint` calls refused with `LimitReached` since the world was created. Anything but
+  // zero says `WorldOptions::max_constraints` is too small, whether or not the caller looked at the
+  // status it was given.
+  u64 constraints_refused = 0;
 };
 
 // --- shapes ---------------------------------------------------------------------------------
@@ -195,6 +209,10 @@ struct BodyDesc {
   u64 user_data = 0;  // the caller's entity id; handed back on every contact event
   bool allow_sleeping = true;
   bool start_active = true;
+  // **A trigger** (physics.md, "Sensors"): the body reports what it touches as contact events with
+  // `ContactEvent::sensor` set, and neither pushes anything nor is pushed. Its layer decides which
+  // bodies it meets, as for any body; casts and overlaps still find it in that layer.
+  bool sensor = false;
 };
 
 // --- queries --------------------------------------------------------------------------------
@@ -221,6 +239,12 @@ struct ShapeHit {
   u32 child = 0;  // as `RayHit::child`
 };
 
+// One body a shape touches where it stands (`World::overlap_shape`).
+struct OverlapHit {
+  BodyId body{};
+  u32 child = 0;  // as `RayHit::child`: of a compound's children, the one reached deepest
+};
+
 // --- contacts -------------------------------------------------------------------------------
 
 enum class ContactPhase : u8 { Begin, Persist, End };
@@ -238,6 +262,9 @@ struct ContactEvent {
   Vec3 normal{};  // points from b towards a
   f32 penetration = 0.0f;
   ContactPhase phase = ContactPhase::Begin;
+  // One of the two is a sensor (`BodyDesc::sensor`), so nothing was pushed: a caller playing an
+  // impact skips these, and one watching a trigger reads only these.
+  bool sensor = false;
 };
 
 // --- the world ------------------------------------------------------------------------------
@@ -291,6 +318,8 @@ class World {
 
   // --- bodies
   Status create_body(const BodyDesc& desc, BodyId& out);
+  // Destroys the body's constraints first, in the order of their handles: `contains` is false for
+  // their ids from then on, and making the body again does not make them.
   bool destroy_body(BodyId body);
   bool contains(BodyId body) const noexcept;
   u32 body_count() const noexcept;
@@ -315,6 +344,27 @@ class World {
   // The renderer's read path: one lock of the body table, `ids.size()` reads, no per-body
   // call. `out` must be at least as long as `ids`; a stale id leaves its slot at identity.
   void read_transforms(std::span<const BodyId> ids, std::span<BodyTransform> out) const;
+
+  // --- constraints (constraints.h; physics.md, "Constraints"). `NotFound` for an end that names a
+  // body that is gone, `Unsupported` when neither end is dynamic, `InvalidArgument` for a
+  // description that makes no sense, `LimitReached` past `WorldOptions::max_constraints`. The two
+  // bodies still collide with each other when their layers do. Making one wakes nobody; destroying,
+  // enabling, disabling or driving one wakes both ends.
+  Status create_constraint(const FixedConstraintDesc& desc, ConstraintId& out);
+  Status create_constraint(const DistanceConstraintDesc& desc, ConstraintId& out);
+  Status create_constraint(const HingeConstraintDesc& desc, ConstraintId& out);
+  Status create_constraint(const SliderConstraintDesc& desc, ConstraintId& out);
+  bool destroy_constraint(ConstraintId constraint);
+  bool contains(ConstraintId constraint) const noexcept;
+  u32 constraint_count() const noexcept;
+  // A disabled constraint holds nothing and keeps its handle.
+  bool set_constraint_enabled(ConstraintId constraint, bool enabled);
+  // Replaces a hinge's or a slider's motor; `Unsupported` for the other two kinds.
+  Status set_motor(ConstraintId constraint, const MotorDesc& motor);
+  // Where the joint stands now, from the bodies' own transforms: radians in [-pi, pi], and metres.
+  // False for a stale handle or another kind of constraint.
+  bool hinge_angle(ConstraintId constraint, f32& out) const;
+  bool slider_offset(ConstraintId constraint, f32& out) const;
 
   // --- debris (plan 05 §5.11). A dynamic body from a dedicated pool with a hard cap: past the
   // cap the oldest piece is destroyed to make room, so destruction cannot grow without bound.
@@ -354,6 +404,15 @@ class World {
   // every time makes no shape and changes no id a later shape gets. `cast_shape`'s answer.
   bool cast_sphere(WorldPos start, f32 radius, Vec3 sweep, ShapeHit& out,
                    LayerMask mask = LayerMask::all()) const;
+  // **Every rigid body the shape touches where it stands** (physics.md, "What a shape overlaps"),
+  // each once and sorted by `BodyId`; `out` is emptied first and keeps its storage. True when
+  // there is any. A mesh or a heightfield is a surface with no inside and is no shape to ask with
+  // (false); as the body met, either is found where its surface is touched.
+  bool overlap_shape(ShapeId shape, const BodyTransform& transform, Vector<OverlapHit>& out,
+                     LayerMask mask = LayerMask::all()) const;
+  // The same with a sphere of the call's own, as `cast_sphere`: no shape is made.
+  bool overlap_sphere(WorldPos center, f32 radius, Vector<OverlapHit>& out,
+                      LayerMask mask = LayerMask::all()) const;
 
   // --- stepping
   // Advances the world by one fixed step. `dt_seconds` is the step length (use
@@ -376,6 +435,9 @@ class World {
   // `cast_shape` and `cast_sphere` over the backend's shape (a `JPH::Shape`).
   bool cast_backend_shape(const void* backend_shape, const BodyTransform& start, Vec3 sweep,
                           ShapeHit& out, LayerMask mask) const;
+  // `overlap_shape` and `overlap_sphere` over the backend's shape.
+  bool overlap_backend_shape(const void* backend_shape, const BodyTransform& transform,
+                             Vector<OverlapHit>& out, LayerMask mask) const;
   // The character is swept through the backend's own queries and its scratch arena, which live in
   // `Impl`; it is a class of its own because it is not a body (character.h).
   friend class CharacterBody;

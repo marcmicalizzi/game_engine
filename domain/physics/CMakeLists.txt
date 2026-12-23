@@ -12,8 +12,8 @@ engine_fetch_jolt()
 engine_module(NAME physics LAYER domain OPTIONAL CAPABILITY PHYSICS
   DEPS base containers math hash time jobs log
   EXTERNAL_DEPS Jolt
-  SOURCES src/world.cpp src/shapes.cpp src/soft_body.cpp src/character.cpp src/job_adapter.cpp
-          src/backend.cpp)
+  SOURCES src/world.cpp src/constraints.cpp src/shapes.cpp src/soft_body.cpp src/character.cpp
+          src/job_adapter.cpp src/backend.cpp)
 
 # Jolt's headers are third party, so the engine's warning policy applies to our code only.
 # Nothing outside src/ includes them: the public headers speak core/math and core/containers.
@@ -21,8 +21,8 @@ target_include_directories(engine_physics SYSTEM PRIVATE
   $<TARGET_PROPERTY:Jolt,INTERFACE_INCLUDE_DIRECTORIES>)
 
 engine_module_tests(NAME physics
-  SOURCES tests/rigid_body_tests.cpp tests/query_tests.cpp tests/soft_body_tests.cpp
-          tests/soft_body_parallel_tests.cpp tests/deformable_tests.cpp
+  SOURCES tests/rigid_body_tests.cpp tests/constraint_tests.cpp tests/query_tests.cpp
+          tests/soft_body_tests.cpp tests/soft_body_parallel_tests.cpp tests/deformable_tests.cpp
           tests/determinism_tests.cpp tests/character_tests.cpp tests/size_table.cpp
   DEPS jobs)
 
