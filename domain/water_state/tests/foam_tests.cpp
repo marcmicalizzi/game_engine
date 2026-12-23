@@ -379,15 +379,14 @@ TEST_CASE("water_state: the foam's account closes and its bytes are one on every
   REQUIRE(made > 0.0);
   CHECK(solver.ledger().carried[0].decayed > 0.0);
   CHECK(std::fabs(account_left(solver, 0.0)) <= 1e-12 * made);
-  // W193_PIN_OWED: zero is no hash and this case fails until the number is filled in. It is taken
-  // from the MSVC build of this code, then held on Clang and GCC. A port to another language gave
-  // 15692517979025891395 for the foam without ADR-0080's gate, on this dam, when the share of the
-  // loss that holds air was 0.4: built so, with surface_breaks answering true everywhere, this code
-  // gave the same number (MSVC, 2026-12-23).
-  constexpr u64 k_w193_pin_owed = 0;
+  // Pinned from the MSVC build of this code and reproduced by GCC and Clang (2026-12-23). A port to
+  // another language gave 15692517979025891395 for the foam without ADR-0080's gate, on this dam,
+  // when the share of the loss that holds air was 0.4: built so, with surface_breaks answering true
+  // everywhere, this code gave the same number (MSVC, 2026-12-23).
+  constexpr u64 k_foam_dam_pin = 7994737140619598527ull;
   const u64 hash = solver.state_hash();
-  if (hash != k_w193_pin_owed) MESSAGE("the foam's dam break hashes to " << hash << "ull");
-  CHECK(hash == k_w193_pin_owed);
+  if (hash != k_foam_dam_pin) MESSAGE("the foam's dam break hashes to " << hash << "ull");
+  CHECK(hash == k_foam_dam_pin);
   // The same break along y makes the same foam: the faces across y are fronts by the same rule.
   Solver turned(dam_config(true));
   fill_dam(turned);

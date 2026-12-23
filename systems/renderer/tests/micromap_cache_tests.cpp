@@ -198,9 +198,9 @@ TEST_CASE("micromap cache: a pack's bytes are the engine's own layout") {
   CHECK(static_cast<u8>(header[4]) == k_micromap_layout_parts);
   const u64 hashed = hash_bytes(header.data(), header.size());
   MESSAGE("header " << header.size() << " bytes, hash " << hex(hashed));
-  // Pinned on MSVC (R211's layout): the header, whose words hold every part's content hash, which
-  // GCC and Clang must reproduce.
-  CHECK(hex(hashed) == "R211_PIN_OWED");
+  // Pinned on MSVC (R211's layout) and reproduced by GCC and Clang (2026-12-23): the header, whose
+  // words hold every part's content hash.
+  CHECK(hex(hashed) == "0xbd5c3ec3e00833e9");
 
   test::TempDir dir{"omm_pack"};
   const std::string path = micromap_pack_path(dir.path(), generation, view.parts);
