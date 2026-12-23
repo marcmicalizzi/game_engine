@@ -2,7 +2,10 @@
 // key"): gi_cache.slang's functions against gi_cache.h's, **by value**. gi_cache_key_tests.cpp
 // reads the header alone, so a change made in the shader alone would leave its table true of
 // nothing; the pictures compare the shader with itself. What is not held here is where the read's
-// eight cells start, which has no function of its own in either file.
+// eight cells start, which has no function of its own in either file, and gi_update.slang's
+// `gi_cell_hash`, whose flooring the probe writes out again; nor which distance and scale the
+// passes hand to `gi_level`. The levels' steps and the faces' ties are chosen points; a coordinate
+// on a cell's edge is met by chance.
 #include "raster_path.h"
 
 #include <domain/gfx/device.h>
