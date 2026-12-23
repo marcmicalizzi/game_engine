@@ -522,6 +522,9 @@ u64 GeometryStreamer::prepare(u32 slot) {
     words[p] = resident_[p];
     pool_pages += resident_[p];
   }
+  // R227: the pages staged above (`at` is where the ring's share ends) and the words.
+  scene_->transfer().add(TransferPath::Streamed, at);
+  scene_->transfer().add(TransferPath::Params, u64{scene_->page_count()} * sizeof(u32));
 
   stats_.pages_resident = manager_.resident_pages();
   stats_.pool_pages = pool_pages;

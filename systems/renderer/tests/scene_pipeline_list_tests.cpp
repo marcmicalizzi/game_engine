@@ -352,6 +352,7 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
     case Slot::trace:
     case Slot::half_sun:
     case Slot::sun_pass:
+    case Slot::water_reflect:
       push = sizeof(u64);
       set = true;
       break;
@@ -401,7 +402,8 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
   if (d.depth_test != depth || d.depth_write != depth) return who + "depth test or write";
   // The specializations: only the sun pass's word, the bounce's and the resolve's are set.
   const bool specialized = d.slot == Slot::half_sun || d.slot == Slot::sun_pass ||
-                           d.slot == Slot::gi_sample || d.slot == Slot::resolve;
+                           d.slot == Slot::gi_sample || d.slot == Slot::resolve ||
+                           d.slot == Slot::water_reflect;
   if (!specialized && d.specialization.count != 0) return who + "specialization set";
   u32 word = 0;
   bool has_word = false;
@@ -540,6 +542,66 @@ TEST_CASE("renderer: the scene's pipeline descriptions are its list on every tie
     resolves += d.slot == ScenePipelineSlot::resolve ? 1u : 0u;
   CHECK(resolves == 0);
   CHECK(cases == 6 * 256 + 256 + 8);
+}
+
+TEST_CASE("renderer: the water's reflection pass is described only for a renderer that draws it") {
+  // R380, over every module's facts: without the fact the list and the resolve's word are the ones
+  // before it; with it one compute pipeline more, whose word is the resolve's own but for the
+  // constant that makes the resolve read the pass; and nothing for a scene without water or a
+  // resolve that traces nothing.
+  const auto reads_pass = [](const gfx::Specialization& spec) {
+    bool found = false;
+    for (u32 i = 0; i < spec.count; ++i)
+      found = found || spec.ids[i] == gfx::k_spec_water_reflect_pass;
+    return found;
+  };
+  for (u32 bits = 0; bits < 16; ++bits) {
+    INFO("bits " << bits);
+    ScenePipelineFacts off;
+    off.water = (bits & 1u) != 0;
+    off.terrain = (bits & 2u) != 0;
+    off.stochastic = (bits & 4u) != 0;
+    ScenePipelineFacts on = off;
+    on.water_reflect_pass = true;
+    ResolvedSettings resolved;
+    resolved.shadows = (bits & 8u) != 0;
+    const bool made = off.water && resolved.shadows;
+    const ScenePipelineOptions options;
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(off, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(on, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const gfx::Specialization traced =
+        resolve_pipeline_choice(off, resolved.shadows, options.diagnose).specialization;
+    CHECK(!reads_pass(traced));
+    Vector<ScenePipeline> before;
+    for (const ScenePipelineDesc& d : base) {
+      CHECK(d.slot != ScenePipelineSlot::water_reflect);
+      before.push_back(scene_pipeline_of(d));
+    }
+    Vector<ScenePipeline> rest;
+    u32 passes = 0;
+    for (const ScenePipelineDesc& d : with) {
+      if (d.slot == ScenePipelineSlot::resolve) CHECK(reads_pass(d.specialization) == made);
+      if (d.slot != ScenePipelineSlot::water_reflect) {
+        rest.push_back(scene_pipeline_of(d));
+        continue;
+      }
+      ++passes;
+      CHECK(d.bindless_set);
+      CHECK(std::strcmp(d.entry, "water_reflect_main") == 0);
+      REQUIRE(d.specialization.count == traced.count);
+      for (u32 i = 0; i < traced.count; ++i) {
+        CHECK(d.specialization.ids[i] == traced.ids[i]);
+        CHECK(d.specialization.values[i] == traced.values[i]);
+      }
+    }
+    const bool same = rest == before;
+    CHECK(same);
+    CHECK(passes == (made ? 1u : 0u));
+    CHECK(scene_pipeline_list(on, resolved, options).size() ==
+          scene_pipeline_list(off, resolved, options).size() + passes);
+  }
 }
 
 // R226: the switch adds its own pipelines and moves no other. With

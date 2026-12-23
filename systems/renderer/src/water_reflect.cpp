@@ -54,6 +54,14 @@ tunables::Enum<WaterShoreFade> water_shore_fade{
     "fades no still body's, its top whole past the last 3 cm of depth; mirror keeps the level "
     "reflection of both whole from 2 mm of depth, what is under it thinning in by the water's own "
     "absorption and scattering (water.md, The shore; W373, W375)"};
+tunables::Bool water_reflect_pass{
+    "renderer.water.reflect_pass", false,
+    "An instrument, set before the renderer is made: the water's reflection rays and the shading "
+    "of what they meet in a compute pass of its own, whose radiance the resolve reads in place of "
+    "tracing; the picture is meant to be the same bytes. On makes one more pipeline, resolve "
+    "pipelines of their own and 24 bytes a pixel of buffer; refused where the device does not "
+    "trace the shadows, the scene has no water or the picture is resampled (resolve-in-passes.md, "
+    "The water's reflection in a pass; R380)"};
 
 }  // namespace
 
@@ -114,6 +122,24 @@ void water_shore_fade_specialize(gfx::Specialization& spec, bool water) noexcept
 
 void water_shore_fade_specialize_class(gfx::Specialization& spec, u32 resolve_class) noexcept {
   water_shore_fade_specialize(spec, (gfx::k_resolve_class_water_mask & (1u << resolve_class)) != 0);
+}
+
+bool water_reflect_pass_tunable() noexcept { return water_reflect_pass.get(); }
+
+void water_reflect_pass_specialize(gfx::Specialization& spec, bool on) noexcept {
+  if (on) spec.set(gfx::k_spec_water_reflect_pass, true);
+}
+
+void water_reflect_pass_specialize_class(gfx::Specialization& spec, bool on,
+                                         u32 resolve_class) noexcept {
+  water_reflect_pass_specialize(
+      spec, on && (gfx::k_resolve_class_water_mask & (1u << resolve_class)) != 0);
+}
+
+const char* water_reflect_pass_module(bool terrain, bool stochastic) noexcept {
+  if (terrain)
+    return stochastic ? "water_reflect_pass_terrain_stochastic" : "water_reflect_pass_terrain";
+  return stochastic ? "water_reflect_pass_stochastic" : "water_reflect_pass";
 }
 
 f32 water_live_relief_tunable_m() noexcept {

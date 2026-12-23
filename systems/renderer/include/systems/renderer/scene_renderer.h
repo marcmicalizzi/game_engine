@@ -48,6 +48,7 @@
 #include <systems/renderer/fire.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/frame_step.h>
+#include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/overlay.h>
@@ -191,6 +192,10 @@ struct FrameGpu {
   // goes.
   i64 first_ns = 0;
   std::span<const gfx::GpuTimer::Zone> zones;
+  // R227: the bytes this frame wrote for the card and copied back from it (frame_transfer.h),
+  // `counted` false with `renderer.frame.transfer` off. Good whether or not the span is `valid`;
+  // the record carries it only beside one.
+  FrameTransferCounts transfer;
 };
 
 // **The bounce's counts of one frame** (R327; the record's `gi`, docs/experiments/
@@ -258,7 +263,9 @@ struct GiStats {
 //   terrain_upload a moving terrain's field uploads
 //   sky            a sky's passes, every view's; what it adds to the resolve is in `resolve`
 //   frame_passes   the frame passes (frame_pass.h) and the encode they end on
-//   half_sun       the half-rate sun pass (R126), every view's
+//   half_sun       the half-rate sun pass (R126) and the sun pass (R283), every view's, and with
+//                  `renderer.water.reflect_pass` the water's reflection beside them (R380): read
+//                  that pass by its own zone, "water reflect", never by this bucket
 //   gi_trace, gi_fold  the world-space cache's sample pass and fold (R69)
 //   resolve_classify   the resolve's classify pass (R151); the per-class draws are in `resolve`
 //   motion         the motion pass and the pool's second write (R154)
@@ -1266,6 +1273,11 @@ class SceneRenderer {
   u32 resolve_diagnose() const noexcept { return resolve_diagnose_; }
   // Whether the sun pass's pipeline was made, which a frame that shades then records (R283).
   bool sun_pass_built() const noexcept { return pipelines_.sun_pass.pipeline.valid(); }
+  // Whether the water's reflection is a pass of its own in this renderer (R380): the switch as its
+  // creation read it, where nothing refused it, and the pass's pipeline made.
+  bool water_reflect_pass_built() const noexcept {
+    return water_reflect_pass_ && pipelines_.water_reflect.pipeline.valid();
+  }
   // **The eye's adaptation as the last submitted frame left it** (exposure.h): waits for the
   // device. False when adaptation is off in this renderer.
   bool exposure_state(ExposureState& out);
@@ -1457,6 +1469,9 @@ class SceneRenderer {
     // The same module's `sun_pass_main`: the sun's ray for every pixel, a bit a pixel (R283), built
     // only where the resolve's pipelines are made with the sun pass.
     gfx::ComputePipeline sun_pass;
+    // water_reflect_pass.slang (R380): the water's reflection rays and their hits' shading, built
+    // only for a renderer that draws them in a pass of their own (`water_reflect_pass_`).
+    gfx::ComputePipeline water_reflect;
     gfx::ComputePipeline motion;
     // gi_update.slang: the world-space cache's sample and fold passes (R69; renderer.md, "Indirect
     // light: the world-space cache"), built only where `renderer.gi.mode` is on.
@@ -1517,7 +1532,9 @@ class SceneRenderer {
     // The half pass's answers, one u32 per 2x2 block of every view's region, back to back (R126;
     // renderer.md, "A shading rate by region"), each view's followed by the sun pass's mask, a bit
     // a pixel, where the renderer runs the sun pass (R283, R288): made by the first frame that
-    // records either pass, so a frame at full rate keeps none resident.
+    // records either pass, so a frame at full rate keeps none resident. Under the water's
+    // reflection pass (R380) the mask's words are always there and two planes of radiance follow
+    // them, 24 bytes a pixel.
     gfx::BufferResource half;
     u64 half_words = 0;
     Vector<ViewTarget> views;
@@ -1528,8 +1545,9 @@ class SceneRenderer {
     bool hiz_dirty = true;
     // `want_sun_mask`: the renderer's resolve reads the sun pass (R283), fixed for its life, so
     // each view's share of `half` takes the mask behind its blocks; without it, the blocks alone.
+    // `want_water_reflect` (R380), as fixed: the mask and the reflection's planes behind it.
     bool create(const gfx::Device& device, const ViewSet& views, bool want_hiz, bool want_depth,
-                bool want_sun_mask, std::string* error);
+                bool want_sun_mask, bool want_water_reflect, std::string* error);
     // Makes the Hi-Z and the depth image if a frame wants them and they are not made: at a create
     // or a resize, or at the frame a setting first asks for one (never in a steady state, since a
     // made target is kept until the next resize). A new pyramid is marked dirty, so it is cleared.
@@ -1648,6 +1666,34 @@ class SceneRenderer {
   // The module's embedded SPIR-V into the library; nothing is loaded until a pipeline names it.
   void add_drawn_only_shader();
   bool drawn_only_refused_logged_ = false;  // a frame was refused the switch, said once
+  // **The water's reflection in a pass of its own** (R380; src/scene_renderer_water_reflect.cpp).
+  // `latch_water_reflect_pass` reads `renderer.water.reflect_pass` once, at the creation and after
+  // the views are laid out, and says in the log why it refuses it; `water_reflect_pass_frame`:
+  // whether a frame of this shading mode records the pass.
+  void add_water_reflect_shaders();
+  void latch_water_reflect_pass(const GpuScene& scene);
+  bool water_reflect_pass_frame(u32 shade_mode) const noexcept;
+  struct WaterReflectInputs {
+    gfx::RgBuffer planes;  // `Targets::half`, whose last words a view are the pass's
+    u32 views = 0;
+    // What a hit's light and the air before it read: the sky's transmittance, view, aerial and
+    // frame tables, and the bounce's cells. A handle the frame did not import is not valid, and
+    // declares nothing.
+    gfx::RgBuffer light[5];
+    gfx::RgBuffer far_field[3];    // the reflections' far structures (R260), as `light`
+    u64 params[k_max_views] = {};  // each view's resolve block, which the pass reads as it is
+    // What the receiver's reconstruction and the rays read: `record_frame`'s declaration for the
+    // sun passes, by its own handles. Called while the pass is added, so `user` outlives it.
+    void (*receiver)(const void* user, gfx::PassBuilder& builder) = nullptr;
+    const void* user = nullptr;
+    template <typename Reads>
+    void read_as(const Reads& reads) noexcept {
+      receiver = [](const void* own, gfx::PassBuilder& b) { (*static_cast<const Reads*>(own))(b); };
+      user = &reads;
+    }
+  };
+  void add_water_reflect_pass(gfx::RenderGraph& graph, const WaterReflectInputs& in);
+  bool water_reflect_pass_ = false;
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
   bool record_frame_steps(gfx::RenderGraph& graph, gfx::BindlessSet& bindless, u32 slot,
@@ -1672,6 +1718,7 @@ class SceneRenderer {
     gfx::ComputePipeline half_sun;
     gfx::ComputePipeline sun_pass;
     gfx::ComputePipeline gi_sample;
+    gfx::ComputePipeline water_reflect;  // R380, only where the load made its own
     void destroy(const gfx::Device& device) noexcept;
   };
   // One set being made. Formed on the frame's thread before its `want`; read and written by the
@@ -1684,6 +1731,7 @@ class SceneRenderer {
     const gfx::Shader* resolve = nullptr;
     const gfx::Shader* half = nullptr;  // where the resolve traces shadows
     const gfx::Shader* gi = nullptr;    // where the bounce is on
+    const gfx::Shader* water_reflect = nullptr;  // where the reflection is a pass (R380)
     bool one_draw = false;
     bool linear = false;
     bool refused = false;        // a module could not be had: held for good, said once
@@ -1926,6 +1974,7 @@ class SceneRenderer {
   // R327: the cache's frame count each slot's frame ran its bounce to, 0 for a frame that ran none:
   // only such a frame copied its counts into the slot's statistics block.
   Vector<u32> slot_gi_frame_;
+  Vector<FrameTransferCounts> slot_transfer_;  // R227: a slot's frame's; empty with the count off
   Vector<u32> slot_holes_;
   Vector<u32> slot_table_slots_;  // and what it wrote into the table set it flipped to
   Vector<u32> slot_table_pairs_;

@@ -425,8 +425,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
     CHECK(spec.count == (water ? 1u : 0u));
   }
   // The fullest word the resolve can be made with, every scene fact and every switch of the water's
-  // off its default, is twelve constants (W370's `underwater` the twelfth), and still has room for
-  // one of every module's.
+  // off its default, is twelve constants (W370's `underwater` the twelfth), one more with the
+  // reflection's pass (R380), and still has room for one of every module's.
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
   REQUIRE(tunables::apply_overrides("renderer.water.underwater=true"));
   ScenePipelineFacts full;
@@ -445,9 +445,16 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   const ResolvePipelineChoice shaded =
       resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
   REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=false"));
+  full.water_reflect_pass = true;
+  const ResolvePipelineChoice passed =
+      resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=baked"));
   REQUIRE(tunables::apply_overrides("renderer.water.underwater=false"));
   CHECK(most.specialization.count == 12u);
   CHECK(shaded.specialization.count == most.specialization.count + 1u);
   CHECK(shaded.specialization.count <= gfx::k_max_specialization);
+  CHECK(spec_value(most.specialization, gfx::k_spec_water_reflect_pass) == ~0u);
+  CHECK(passed.specialization.count == most.specialization.count + 1u);
+  CHECK(spec_value(passed.specialization, gfx::k_spec_water_reflect_pass) == 1u);
+  CHECK(passed.specialization.count <= gfx::k_max_specialization);
 }

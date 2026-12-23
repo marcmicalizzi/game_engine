@@ -140,9 +140,10 @@ TEST_CASE("water refract: the objects switch is on, and moves no pipeline while 
   const ScenePipelineFacts dry;
   const ResolvePipelineChoice no_water = resolve_pipeline_choice(dry, true, 0);
   CHECK(spec_value(no_water.specialization, gfx::k_spec_water_refract_objects, ~0u) == ~0u);
-  // The fullest word the resolve can be made with: six scene facts set away from their defaults,
-  // the diagnostic word and the lamps' webs, and the switch — nine, inside the room (eight before
-  // W369, where this case would stop at the specialization's own check).
+  // The word with this switch beside six scene facts set away from their defaults, the diagnostic
+  // word and the lamps' webs: nine, inside the room (eight before W369, where this case would stop
+  // at the specialization's own check). The later switches (W373, R330, R380) are off here; the
+  // fullest word, with them, is wet_reach_tests.cpp's.
   ScenePipelineFacts full;
   full.water = true;
   full.foliage = false;

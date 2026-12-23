@@ -278,6 +278,7 @@ struct ResolveKey {
   bool projection = false;  // R236's
   u32 diagnose = 0;         // R283's word (`gfx::k_spec_resolve_diagnose`)
   bool wet_reach = false;   // R330's: the scene holds the table its pipeline reads
+  bool water_reflect_pass = false;  // R380's: it reads the reflection a pass before it left
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

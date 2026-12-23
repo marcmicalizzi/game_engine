@@ -41,6 +41,7 @@ doc_scene * 29  # b86-msvc-debug
 engine_editor * 77  # b86-msvc-debug
 engine_host * 87  # b86-msvc-debug
 engine_view.frame_loop * 388  # b92-msvc-debug
+engine_view.frame_transfer * 40  # estimate, R227 (2026-12-22), to measure: one load of the overlook and two flights of it
 mcp_bridge * 23  # b86-msvc-debug
 mcp_bridge.mcp_check * 14  # b86-msvc-debug
 mcp_bridge.mcp_check_connect * 12  # b86-msvc-debug
@@ -166,6 +167,7 @@ water refract_scene_tests.cpp 520  # b101b-msvc-debug 388, and W370's estimate o
 water resolve_class_water_tests.cpp 500  # b101b-msvc-debug 324, and W370's estimate of 176 more (a case of three renderers, a pipeline a class twice over), to measure
 water reflect_scene_tests.cpp 453  # b101b-msvc-debug
 water wet_reach_scene_tests.cpp 200  # R330 estimate, to measure: 1 load a case, 4 GPU scenes, 6 renderers, 18 frames, and two first compiles of a traced water pipeline at about 90 s each in debug
+water water_reflect_pass_tests.cpp 190  # estimate, R380 (2026-12-22), to measure: 5 loads, 13 renderers, about 350 frames of 480 x 320 (294 of them the bounce's), and two first compiles of the switch's traced pipelines at about 90 s each in debug. Likely low: those two are 180 of the 190, which leaves 10 for every load and frame, and the off side's traced pipelines are cold as well, their SPIR-V changed. At five parts the suite's 2,369 s leave the largest at about 474 of 600, and at 536 once W370's estimates make them 2,678
 water still_pool_pair_tests.cpp 183  # b101b-msvc-debug 128, and W375's estimate of 55 more (two mirror cases and the ramp), to measure
 water swash_scene_tests.cpp 124  # b101b-msvc-debug
 water early_variant_tests.cpp 118  # b101b-msvc-debug
@@ -347,6 +349,7 @@ renderer fire_tests.cpp 1  # b102b-msvc-debug
 renderer flora_poser_tests.cpp 1  # b102b-msvc-debug
 renderer flora_water_tests.cpp 1  # b102b-msvc-debug
 renderer frame_pass_tests.cpp 1  # b102b-msvc-debug
+renderer frame_transfer_tests.cpp 1  # estimate, R227 (2026-12-22), to measure: no device
 renderer ground_motion_tests.cpp 1  # b102b-msvc-debug
 renderer ground_parts_tests.cpp 1  # b102b-msvc-debug
 renderer hostile_scene_tests.cpp 1  # b102b-msvc-debug

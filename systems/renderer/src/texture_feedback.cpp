@@ -485,6 +485,11 @@ bool TextureFeedback::record(const FramePassContext& context, std::string*) {
   const gfx::BufferHandle target_buffer = readback_[slot].buffer;
   const u64 table_bytes = u64{table_words_} * sizeof(u32);
   const u64 codes_bytes = residency_ ? table_bytes : u64{2} * slot_count_ * sizeof(u32);
+  // R227: the blocks (and the measurement's tops) in, the table out in the copy below.
+  scene.transfer().add(TransferPath::Params,
+                       u64{view_count_} * (residency_ ? 1u : 2u) * sizeof(TextureFeedbackParams) +
+                           (tops != 0 ? u64{slot_count_} * sizeof(u32) : 0u));
+  scene.transfer().add(TransferPath::Textures, table_bytes);
   graph.add_pass(
       residency_ ? "texture residency clear" : "texture feedback clear", gfx::PassKind::Transfer,
       [&](gfx::PassBuilder& b) { b.write(table, gfx::Access::TransferWrite); },

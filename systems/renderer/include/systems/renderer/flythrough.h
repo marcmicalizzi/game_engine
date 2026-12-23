@@ -273,6 +273,13 @@ inline constexpr f64 k_ground_wait_frame_ms = 1.0;
 void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 threshold_ms,
                             scene::FlythroughSummary& out);
 
+// **The bytes written for the card, staged for it and copied back over a run** (R227; renderer.md,
+// "What a frame writes for the card and copies back"): over the path's frames that carry
+// `gpu_frame.transfer`, each frame's median across its repeats, figure by figure, into
+// `out.transfer`; null when no record carries it. `summarize_frames` calls it.
+void summarize_transfer(std::span<const scene::FrameRecord> records, u32 frames, u32 repeats,
+                        scene::FlythroughSummary& out);
+
 // The run frame a marker at the path's own rate lands on when the path is flown in `frames`.
 u32 marker_frame(const CameraPath& path, u32 marker, u32 frames) noexcept;
 

@@ -180,6 +180,15 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
                                              facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
       out.push_back(sun);
     }
+    // R380: the water's reflection before the resolve, only for a renderer made with it.
+    if (!direct && water_reflect_pass_made(facts, resolved.shadows)) {
+      const ResolvePipelineChoice choice = water_reflect_pass_choice(facts, options.diagnose);
+      ScenePipelineDesc reflect =
+          compute(Slot::water_reflect, choice.module, "water_reflect_main", sizeof(u64));
+      reflect.bindless_set = true;
+      reflect.specialization = choice.specialization;
+      out.push_back(reflect);
+    }
   }
   // Indirect light (R69): the terrain module where the scene has terrain layers.
   if (resolved.gi_mode != GiMode::Off) {

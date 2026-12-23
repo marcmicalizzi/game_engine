@@ -46,6 +46,7 @@
 #include <systems/renderer/flora_poser.h>
 #include <systems/renderer/flora_water.h>
 #include <systems/renderer/frame_places.h>
+#include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/micromap_cache.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/place_bytes.h>
@@ -517,6 +518,9 @@ class GpuScene {
   // The instance and mesh records the frames have uploaded, and the bytes.
   u64 record_uploads() const noexcept { return record_uploads_; }
   u64 record_upload_bytes() const noexcept { return record_upload_bytes_; }
+  // R227: the bytes written for the card since the last submission (frame_transfer.h). Through a
+  // const scene too: a pass that only reads the scene still writes its own blocks.
+  TransferCounter& transfer() const noexcept { return transfer_; }
   // What the frame about to be recorded in frame slot `slot` has to write into the tables it reads
   // (a dynamic scene only; `write` is false for one read whole and on every frame after the first
   // since the last change). Flips `instances` and `pair_table` to the next set when anything
@@ -2377,6 +2381,7 @@ class GpuScene {
   Vector<gfx::BufferResource> record_staging_;  // one per frame slot (`prepare_records`)
   u64 record_uploads_ = 0;
   u64 record_upload_bytes_ = 0;
+  mutable TransferCounter transfer_;  // R227: the frame's thread's alone
   Vector<gfx::MeshDesc> mesh_descs_;  // what `meshes` holds, for a slot's record to be rewritten
   TerrainLevelSet* rings_ = nullptr;  // during `create` only
   // The sand's detail: the terrain's ground, for its wind, and the time its surface stands at.

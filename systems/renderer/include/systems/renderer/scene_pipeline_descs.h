@@ -90,6 +90,9 @@ enum class ScenePipelineSlot : u8 {
   // of the same entries (`renderer.trace.raster_drawn_only`; cluster_mesh_drawn_only.slang).
   drawn_only,
   drawn_only_masked,
+  // R380: the water's reflection in a pass of its own (`renderer.water.reflect_pass`;
+  // water_reflect_pass.slang).
+  water_reflect,
 };
 
 enum class ScenePipelineKind : u8 { compute, graphics, mesh };

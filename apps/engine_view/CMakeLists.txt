@@ -294,6 +294,15 @@ if(TARGET engine_engine_view_tests)
   if(TARGET engine::terrain)
     # The cases over a dune scene skip only in a build whose engine-view has no dunes to draw it.
     target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_TESTS_DUNES=1)
+    # The overlook flown with its transfer count on (roadmap R227): beside the frame loop's and not
+    # in it, because that test is near its work allowance. Only where there are dunes, as its one
+    # case is: elsewhere it would be a test that runs no case.
+    add_test(NAME engine_view.frame_transfer
+      COMMAND engine_engine_view_tests --duration=true --no-skip
+              "--test-case=frame transfer loop*")
+    set_tests_properties(engine_view.frame_transfer PROPERTIES
+      LABELS "unit;e2e;engine_view;frame_loop;desktop" TIMEOUT ${ENGINE_TEST_WORK_TIMEOUT_S})
+    engine_test_waits_for_gpu(engine_view.frame_transfer)
   endif()
   if(TARGET engine::cover)
     target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_TESTS_COVER=1)

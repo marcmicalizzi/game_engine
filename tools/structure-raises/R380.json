@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R380",
+  "reason": "The water reflection as a compute pass of its own under renderer.water.reflect_pass (off): record_frame decides whether the frame records it and hands its handles to scene_renderer_water_reflect.cpp, which declares what the pass reads; the experiment page holds the form, why the picture and the off side should not move, what stays in the resolve, what it costs, what the cases ask and what is owed, and water.md, renderer.md and gfx.md say what the switch, the buffer, the pass's zone and its specialization constant are",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 16,
+    "page:docs/subsystems/renderer.md": 1319,
+    "page:docs/subsystems/gfx.md": 491,
+    "page:docs/subsystems/water.md": 1295,
+    "page:docs/experiments/resolve-in-passes.md": 6010
+  }
+}

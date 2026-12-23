@@ -316,6 +316,11 @@ void MotionPass::prepare(const Frame& frame, const ViewSet& views, const GpuScen
     p.fresh_count = fresh_count_;
     blocks[v] = p;
   }
+  // R227: the three this frame wrote into its slot's buffers.
+  scene.transfer().add(TransferPath::Motion,
+                       u64{view_count_} * sizeof(gfx::MotionParams) +
+                           u64{moved} * sizeof(gfx::MovedInstance) +
+                           u64{fresh_count_} * 2u * sizeof(u32));
   // What the pool pass's second write reads: last frame's table, clock and part poses, where they
   // are still what last frame wrote and no frame can write them under the read. Both are regions
   // of the frame's place (frame_places.h; T383, R419), so one rule holds them: last frame's is

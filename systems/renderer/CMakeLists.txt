@@ -31,7 +31,7 @@ set(_renderer_deps base containers hash math time jobs log platform io image geo
                    gfx json texture tunables content_build content_class schema schemas scene_gen profiling)
 engine_module(NAME renderer LAYER systems
   DEPS ${_renderer_deps}
-  SOURCES src/settings.cpp src/view_set.cpp src/motion_pass.cpp src/accumulation_pass.cpp src/reconstruction.cpp src/reconstruction_pass.cpp src/scene.cpp src/gpu_scene.cpp src/gpu_scene_meshes.cpp src/gpu_scene_place.cpp src/gpu_scene_textures.cpp src/gpu_scene_texture_bound.cpp src/gpu_scene_rt_step.cpp src/gpu_scene_rt_cache.cpp src/gpu_scene_relayout.cpp src/gpu_scene_runs.cpp src/scene_renderer_runs.cpp src/scene_renderer_ties.cpp src/scene_renderer_drawn_only.cpp src/scene_renderer_queue.cpp
+  SOURCES src/settings.cpp src/view_set.cpp src/motion_pass.cpp src/accumulation_pass.cpp src/reconstruction.cpp src/reconstruction_pass.cpp src/scene.cpp src/gpu_scene.cpp src/gpu_scene_meshes.cpp src/gpu_scene_place.cpp src/gpu_scene_textures.cpp src/gpu_scene_texture_bound.cpp src/gpu_scene_rt_step.cpp src/gpu_scene_rt_cache.cpp src/gpu_scene_relayout.cpp src/gpu_scene_runs.cpp src/scene_renderer_runs.cpp src/scene_renderer_ties.cpp src/scene_renderer_drawn_only.cpp src/scene_renderer_queue.cpp src/scene_renderer_water_reflect.cpp
           src/lighting.cpp
           src/settings_swap.cpp src/scene_renderer_swap.cpp
           src/page_source.cpp src/streaming.cpp src/scene_renderer.cpp src/cull_instances.cpp src/cull_nodes.cpp src/node_layout.cpp src/reference.cpp
@@ -60,6 +60,8 @@ engine_module(NAME renderer LAYER systems
           src/scene_facts.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
           src/frame_step.cpp
+          # R227: the bytes a frame writes for the card and copies back, by path (frame_transfer.h).
+          src/frame_transfer.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
@@ -146,6 +148,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R252: the frame-step registration point: a step recorded once and committed
                     # once a handed-over frame, and the frame's bytes without it (frame_step.h).
                     tests/frame_step_tests.cpp
+                    # R227: the bytes a frame writes for the card and copies back, by path: the
+                    # counter, the record and the summary, no device (motion_tests.cpp has the rest).
+                    tests/frame_transfer_tests.cpp
     tests/overlay_tests.cpp
                     # One request, two hosts: every RenderSettings and FrameDesc field named with
                     # the protocol field that reaches it or the reason none does, by a structured
