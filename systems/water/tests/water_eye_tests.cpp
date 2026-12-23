@@ -155,8 +155,11 @@ TEST_CASE("water eye: the medium from below is the volume tier's from above") {
 
 // The surface from below as the device case compares it (`eye_ceiling`, both tiers): an eye at the
 // surface, looking straight up, sees the sky by 1 - F0 and the glow by F0; past the critical angle
-// the sky's colour is nowhere in it; and far under the surface neither is what the surface shows,
-// only the path's own light, looking up from there.
+// the sky's colour is nowhere in it. Far under the surface the path's own light is all there is
+// along a slanting ray, the window's too: that light comes down k metres of water a metre of depth
+// (1 / cos l for the sun's, 1.25 for the sky's) and what the surface shows 1 / up of them, which is
+// more wherever `up` is under 0.8. Straight up it is less, so there the surface never falls behind
+// the path, and what it adds stays the surface's own light dimmed over the depth.
 TEST_CASE("water eye: the surface from below is the window's sky and the water's own light") {
   water_ref::Optics o;
   o.extinction = {0.33, 0.135, 0.095};
@@ -181,8 +184,15 @@ TEST_CASE("water eye: the surface from below is the window's sky and the water's
   CHECK(low(sky, 0.5, 0.7).y == low(black, 0.5, 0.7).y);
   CHECK(high(sky, 0.9, 0.7).y > high(black, 0.9, 0.7).y);
   CHECK(low(sky, 0.9, 0.7).y > low(black, 0.9, 0.7).y);
-  const f64 under = water_ref::eye_scatter(o, sun_dir, sun, ambient, 400.0, -1.0, 400.0).y;
-  CHECK(high(sky, 1.0, 400.0).y == doctest::Approx(under).epsilon(1e-9).scale(0.0));
+  const auto path = [&](f64 up, f64 depth) {
+    return water_ref::eye_scatter(o, sun_dir, sun, ambient, depth, -up, depth / up).y;
+  };
+  CHECK(water_ref::eye_window(0.7) > 0.8);  // well inside the window: the sky is there to be lost
+  CHECK(high(sky, 0.7, 600.0).y == doctest::Approx(path(0.7, 600.0)).epsilon(1e-9).scale(0.0));
+  const f64 dimmed = at_surface * std::exp(-o.extinction.y * 400.0);
+  CHECK(high(sky, 1.0, 400.0).y ==
+        doctest::Approx(dimmed + path(1.0, 400.0)).epsilon(1e-9).scale(0.0));
+  CHECK(dimmed > path(1.0, 400.0));
 }
 
 // Off, no pipeline's word moves; on, every water module's carries the constant, traced or not, and
@@ -257,4 +267,9 @@ TEST_CASE("water eye: the resolve is told which body the eye is in") {
   gfx::ResolveParams past;
   eye_water_resolve(last, level - 1.0, past);
   CHECK(past.eye_water_flags == (gfx::k_eye_water_in | gfx::k_eye_water_open));
+  // Shifted as it is, this one's bits would name instance 0.
+  last.instance = 0x40000000u;
+  gfx::ResolveParams wrapped;
+  eye_water_resolve(last, level - 1.0, wrapped);
+  CHECK(wrapped.eye_water_flags == (gfx::k_eye_water_in | gfx::k_eye_water_open));
 }
