@@ -9,9 +9,10 @@
 # `io::write_file_atomic`, by which every file it writes in its workspace is replaced (T189).
 # The tests compile the bridge's sources but main.cpp in, as engine-editor's do, so a case can
 # drive `HostClient` against a test's own loopback server (tests/host_client_tests.cpp).
+# attach.cpp, how `--connect` and its files are read, is engine-cli's too: it compiles the same file.
 set(_mcp_sources bridge.cpp host_client.cpp schema_gen.cpp tools.cpp)
 engine_app(NAME mcp_bridge OUTPUT engine-mcp
-  SOURCES main.cpp ${_mcp_sources}
+  SOURCES main.cpp attach.cpp ${_mcp_sources}
   DEPS base containers json ids log platform hash io net
   E2E_TESTS tests/mcp_tests.cpp tests/host_client_tests.cpp ${_mcp_sources})
 target_compile_definitions(engine_mcp_bridge PRIVATE ENGINE_VERSION="${PROJECT_VERSION}")

@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "A77",
+  "reason": "apps.md says how engine-mcp and engine-cli read an attachment, and gains engine-cli's attached form: its flags, refusals, exit codes and what is owed",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 373
+  }
+}

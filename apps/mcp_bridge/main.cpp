@@ -3,6 +3,7 @@
 // a running one over its loopback WebSocket — and turns curated tools into engine protocol calls.
 // stdout belongs to MCP alone; every diagnostic goes to stderr, which an MCP client keeps as the
 // server's log. The bridge listens on nothing: attached, it is a client of the host's listener.
+#include "attach.h"
 #include "bridge.h"
 
 #include <core/json/json.h>
@@ -10,13 +11,11 @@
 #include <core/log/log.h>
 #include <core/platform/cpu_baseline.h>
 #include <core/platform/process.h>
-#include <foundation/net/socket.h>
 
 #include <charconv>
 #include <cstdio>
 #include <engine_build_stamp.h>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <string>
@@ -141,23 +140,11 @@ int main(int argc, char** argv) {
       if (!value(file)) return 2;
       // {"token": ...} and nothing read from the command line: a process's arguments are open to
       // every process of its user, a file can be the operator's alone.
-      std::ifstream in(std::filesystem::path(
-          std::u8string_view(reinterpret_cast<const char8_t*>(file.data()), file.size())));
-      std::string line;
-      JsonValue held;
-      const JsonValue* token = nullptr;
-      if (in && std::getline(in, line) && parse_json(line, held).ok && held.is_object()) {
-        token = held.find("token");
-      }
-      if (token == nullptr || !token->is_string() || token->as_string().empty()) {
-        // The file's name and never its contents: they may be a secret, wrongly shaped.
-        std::fprintf(stderr,
-                     "engine-mcp: --token-file %s: expected one line {\"token\":\"...\"}, as "
-                     "engine-host --issue-credential prints it\n",
-                     file.c_str());
+      std::string why;
+      if (!attach::read_token_file(file, options.connect_token, why)) {
+        std::fprintf(stderr, "engine-mcp: %s\n", why.c_str());
         return 2;
       }
-      options.connect_token = std::string(token->as_string());
       token_given = true;
     } else if (a == "--connect-from") {
       if (!value(connect_from)) return 2;
@@ -220,29 +207,11 @@ int main(int argc, char** argv) {
                    "also pass --connect or --token-file\n");
       return 2;
     }
-    std::ifstream in(std::filesystem::path(std::u8string_view(
-        reinterpret_cast<const char8_t*>(connect_from.data()), connect_from.size())));
-    std::string line;
-    JsonValue announcement;
-    // The file is external input: every field is checked for its kind before it is read, so a line
-    // that parses but is not the announcement (an array, a number where the address goes) is this
-    // message and exit 2, never an assert.
-    const auto text_field = [&announcement](const char* name) {
-      const JsonValue* v = announcement.is_object() ? announcement.find(name) : nullptr;
-      return v != nullptr && v->is_string() && !v->as_string().empty();
-    };
-    if (!in || !std::getline(in, line) || !parse_json(line, announcement).ok ||
-        !text_field("listen") || !text_field("token")) {
-      std::fprintf(stderr,
-                   "engine-mcp: --connect-from %s: expected the host's first stdout line, "
-                   "{\"listen\":\"ws://127.0.0.1:<port>/\",\"token\":\"...\"}\n",
-                   connect_from.c_str());
+    std::string why;
+    if (!attach::read_announcement(connect_from, connect_url, options.connect_token,
+                                   options.connect_session, why)) {
+      std::fprintf(stderr, "engine-mcp: %s\n", why.c_str());
       return 2;
-    }
-    connect_url = std::string(announcement.find("listen")->as_string());
-    options.connect_token = std::string(announcement.find("token")->as_string());
-    if (const JsonValue* s = announcement.find("session"); s != nullptr && s->is_string()) {
-      options.connect_session = std::string(s->as_string());
     }
     token_given = true;
   }
@@ -262,21 +231,11 @@ int main(int argc, char** argv) {
     }
     // ws://127.0.0.1:<port>/ and nothing else: the listener binds loopback only, and so the bridge
     // connects to loopback only.
-    std::string_view url = connect_url;
     std::string why;
-    u16 port = 0;
-    const bool shaped = url.starts_with("ws://") && url.size() > 5;
-    if (shaped) {
-      url.remove_prefix(5);
-      while (!url.empty() && url.back() == '/')
-        url.remove_suffix(1);
-    }
-    if (!shaped || !net::parse_loopback_address(url, port, why) || port == 0) {
-      std::fprintf(stderr, "engine-mcp: --connect %s: %s\n", connect_url.c_str(),
-                   why.empty() ? "expected ws://127.0.0.1:<port>/" : why.c_str());
+    if (!attach::loopback_port(connect_url, options.connect_port, why)) {
+      std::fprintf(stderr, "engine-mcp: %s\n", why.c_str());
       return 2;
     }
-    options.connect_port = port;
   } else if (token_given) {
     std::fprintf(stderr, "engine-mcp: --token-file goes with --connect\n");
     return 2;

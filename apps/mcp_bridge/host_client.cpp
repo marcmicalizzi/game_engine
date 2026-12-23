@@ -28,6 +28,7 @@
 // notification — an event the host pushed — to the event sink at once, so an event never waits
 // for a call. The connection is the bridge's but the host is not: a deadline that runs out is
 // reported and the connection kept, and stopping closes the connection and nothing else.
+#include "attach.h"
 #include "bridge.h"
 
 #include <core/json/json.h>
@@ -157,7 +158,8 @@ HostClient::~HostClient() { stop(); }
 bool HostClient::connect(const BridgeOptions& options, std::string& error) {
   auto socket = std::make_unique<Socket>();
   // The token as a header, not in the URL: the URL is what logs and errors print.
-  const std::pair<std::string, std::string> headers[] = {{"X-Engine-Token", options.connect_token}};
+  const std::pair<std::string, std::string> headers[] = {
+      {attach::k_token_header, options.connect_token}};
   std::string why;
   u32 refused = 0;
   if (!net::websocket_connect(options.connect_port, "/", headers, socket->ws, why, &refused)) {
