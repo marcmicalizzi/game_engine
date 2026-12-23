@@ -723,8 +723,9 @@ with less memory stands nearer the walking column than the standing one.
 
 ## R430: a level's corners read together
 
-Roadmap [R430](../roadmap.md), 2026-12-22. **Written; not yet compiled, run or flown.** Every
-figure below that is not cited to a flight is a count from the source.
+Roadmap [R430](../roadmap.md), 2026-12-22. **Built; the cases that need no device pass. Not yet
+run on a card, and not flown.** Every figure below that is not cited to a flight or to a build is a
+count from the source.
 
 **The question.** [What one probe is](#the-probes-a-pixel-makes) counts a level as two waits,
 because its eight corners do not depend on each other. The code does not ask for them that way.
@@ -737,7 +738,8 @@ walk's probes away and the resolve became dearer
 price. How many are waited for in turn is the other candidate, and it can be changed without
 changing which cells are summed.
 
-**The forms.** `renderer.gi.corners` (0, the default; 4; 8) becomes the specialization constant
+**The forms.** `renderer.gi.corners` (0, the default, and the one width the frame's modules hold,
+4, below) becomes the specialization constant
 `gfx::k_spec_gi_corners` on the traced resolve's pipelines and the bounce's sample pass, whose hits
 read the cache by the same function. Under 4 or 8 that many corners' key blocks are asked for with
 no branch between them, each block is compared down to a slot by selects, their cells are asked for
@@ -757,6 +759,23 @@ because the forest's resolve is given 168 registers a thread and spills already 
 memory, at the head of this page): a form that raises that count lowers the warps an SM holds, and
 pays for its shorter chain with them. That is why there are two widths: four holds half as much for
 twice the waits.
+
+**One width a module.** A form's text stands in every module that
+reads the cache, and the resolve inlines the read many times over. With both widths the forest's
+module grew by two thirds, and the unit that embeds it came to more memory in one compiler than the
+build allows one step (`build.shader_pool`). So the bench's module holds both widths, since it is what
+chooses, and the frame's modules hold one (`GI_CORNERS_WIDTHS`, gi_cache.slang; `gfx::k_gi_corners_width`):
+
+| the forest's module holds | SPIR-V, bytes | over none |
+|---|---:|---:|
+| no form | 7,248,084 | |
+| 4 | 8,446,252 | 1.20 MB |
+| 8 | 9,185,672 | 1.94 MB |
+| both | 12,055,704 | 4.81 MB |
+
+It is 4 until the bench has spoken, as the smaller text and half the held words. Should the bench
+favour 8, that is three lines: the shader's define, the constant, and the setting's choice, which a
+`static_assert` ties to it.
 
 **What is not changed**: the key, the bucket's layout, the insert, the fold, the ladder's rules and
 the order of the levels. The next level is still asked for only once this one is known.
@@ -828,7 +847,7 @@ loop, however many are read together` (`ground_parts_tests.cpp`) reads the sourc
 and for the measurement module of [R224's count](#r224-a-pixels-read-counted) taking form 0 always,
 so its probes and hits mean one thing. On a card: the bench's smoke run requires every form's words
 to be form 0's, and `gi cache: a level's corners read together draw the bytes of the read in turn`
-(`gi_cache_tests.cpp`) draws the rock on its slab and the stand of crowns at 0, 0 again, 4 and 8,
+(`gi_cache_tests.cpp`) draws the rock on its slab and the stand of crowns at 0, 0 again and the width,
 over a cold cache and a filled one, the rock with the measured spread off and on (a crown never reads
 it), and holds ids and colours to the byte. The class fold's own pipelines carry the constant by the
 same rule and **no case holds that**: the forms draw the same bytes, so a picture cannot show it
@@ -842,6 +861,7 @@ bounce on and the accumulation off: three interleaved pairs of 0 against the bet
 and standing. It is kept if the walk's resolve (3.19 to 3.32 ms of it is this read, R316, R319) is at
 least 0.3 ms shorter and the standing one no more than 0.05 ms longer, with no byte different and
 the registers not over 168. Otherwise it goes, and this section says what it cost.
+The frame's modules are first given the width the bench favours, if that is not the one they hold.
 
 **Scaling down.** The forms add no memory on the device. A card with fewer registers an SM has more
 to lose from a wide form, and one whose cache is smaller walks more levels and has more to gain from

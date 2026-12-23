@@ -541,8 +541,8 @@ TEST_CASE("renderer: the bounce's corners reach the pipelines that read its cach
     CHECK(corners_in(resolve_0) == ~0u);
     CHECK(corners_in(maps_0) == ~0u);
     CHECK(corners_in(sample_0) == ~0u);
-    for (const u32 form : {4u, 8u}) {
-      INFO("form " << form);
+    {
+      const u32 form = gfx::k_gi_corners_width;
       REQUIRE(tunables::apply_overrides("renderer.gi.corners=" + std::to_string(form)));
       CHECK(gi_corners_tunable() == form);
       const gfx::Specialization resolve_n = resolve_pipeline_choice(facts, true, 0).specialization;
@@ -574,7 +574,11 @@ TEST_CASE("renderer: the bounce's corners reach the pipelines that read its cach
       CHECK(samples == 1u);
     }
   }
-  // A width the shader has no form for is refused, never rounded to one.
+  // A width the frame's modules hold no text for is refused, never rounded to one: drawn, it would
+  // read no cell. 4 and 8 are the shader's two, and the modules hold one of them.
+  const bool other = tunables::apply_overrides("renderer.gi.corners=" +
+                                               std::to_string(12u - gfx::k_gi_corners_width));
+  CHECK_FALSE(other);
   const bool five = tunables::apply_overrides("renderer.gi.corners=5");
   CHECK_FALSE(five);
 }

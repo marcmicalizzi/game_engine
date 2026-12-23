@@ -3774,9 +3774,9 @@ their forest is **darker than main's by a tenth** over the trees, the same on ev
 most likely stage 5's bounce off the ground taking the ground's own layers, not isolated and
 not yet judged against the reference. Both are why the row is still `in progress`.
 
-**How the read asks for its cells** (R430, 2026-12-22; written, not yet compiled or run):
+**How the read asks for its cells** (R430, 2026-12-22; built, not yet run on a card):
 `renderer.gi.corners`, 0 by default, is how many of a level's eight corners are asked for before the
-first is summed: 0 one at a time, 4 or 8 that many together, so that their reads wait together.
+first is summed: 0 one at a time, 4 that many together, so that their reads wait together.
 The cells summed, their order and the picture's bytes are the same at every value; it is read when a
 pipeline is described, so it is set before the renderer is made ([the forms, the bench that comes
 first and the rule that keeps or drops them](../experiments/gi-cache-read.md#r430-a-levels-corners-read-together)).
@@ -5319,7 +5319,7 @@ R430's `gfx::k_spec_gi_corners` (430, 2026-12-22) is set on the traced resolve's
 | 330 | `gfx::k_spec_water_wet_reach` | `wet_reach.slang` | the wet ground's reach table, `renderer.water.wet_reach` (off), on the pipelines 373 is set on, where the scene holds the table (R330; [water](water.md#the-wet-grounds-reach-table)): eleven at most |
 | 373 | `gfx::k_spec_water_shore_fade` | `water.slang` | which still water fades its top in from the waterline, `renderer.water.shore_fade` (`baked` 0, the default, unset; `both` 1; `neither` 2; `mirror` 3, W375), on every water module's pipeline and the class fold's water classes, only off the default (W373, 2026-12-20, written, not yet compiled or run; [water](water.md#the-shore)): ten at most with W369's, inside the twelve |
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
-| 430 | `gfx::k_spec_gi_corners` | `gi_cache.slang` | how many of a cache level's corners are read together, `renderer.gi.corners` (0, unset; 4; 8), on the traced modules (R430) |
+| 430 | `gfx::k_spec_gi_corners` | `gi_cache.slang` | how many of a cache level's corners are read together, `renderer.gi.corners` (0, unset; 4), on the traced modules (R430) |
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

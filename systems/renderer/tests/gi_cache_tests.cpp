@@ -2743,24 +2743,25 @@ TEST_CASE("gi cache: what a pixel's read does is counted into its codes") {
 }
 
 // R430 (docs/experiments/gi-cache-read.md, "R430: a level's corners read together"): the read that
-// asks for four or for all eight of a level's corners before it sums the first is the read that
+// asks for a level's corners together before it sums the first is the read that
 // asks for them in turn, to the byte. The rock on its slab (one face and two) and the stand of
-// crowns (the crowns' own cells) are drawn at `renderer.gi.corners` 0, 0 again, 4 and 8, the rock
+// crowns (the crowns' own cells) are drawn at `renderer.gi.corners` 0, 0 again and the width, the rock
 // with the measured spread's read off and on, each from an empty cache: the first frame, whose
 // walks climb the ladder over levels mostly without a cell, and a frame the cache has filled for.
 // The constant is the sample pass's as well, so the hits' reads fed the later picture. The second
 // form 0 is the case's own ground: were the bounce not the same bytes twice, no form could be
 // judged, and that line says so before a form is blamed. The young rays' budget is far above the
 // pixels here, so which pixel takes one is no race. Proved by leaving one corner out: set `keep[3]`
-// to 0 in `gi_four_cells` and both widths fail.
+// to 0 in `gi_four_cells` and the width's lines fail. (The other width is the bench's smoke run's.)
 TEST_CASE("gi cache: a level's corners read together draw the bytes of the read in turn") {
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("gi cache unavailable here: " << gpu.why);
     return;
   }
-  constexpr const char* k_forms[] = {"0", "0", "4", "8"};
-  constexpr u32 k_form_count = 4;
+  const std::string width = std::to_string(gfx::k_gi_corners_width);
+  const char* const k_forms[] = {"0", "0", width.c_str()};
+  constexpr u32 k_form_count = 3;
   constexpr u32 k_frames = 12;  // the last one is the filled cache's
   const ScopedTunable mode("renderer.gi.mode", "bounce");
   const ScopedTunable preroll("renderer.gi.preroll", "0");  // so the first frame's cache is young

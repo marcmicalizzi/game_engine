@@ -339,8 +339,11 @@ struct GiLevelRead {
 // specialization constant of the traced resolve's pipelines and of the bounce's sample pass:
 // unset, or 0, a corner at a time as ever; 4 or 8, that many corners' key blocks and then their
 // cells asked for before the first is summed. The same cells into the same sum in the same order;
-// no other value is one of the shader's forms. `renderer.gi.corners` sets it.
+// no other value is one of the shader's forms. `renderer.gi.corners` sets it. The bench's module
+// holds both widths and the frame's modules one, `k_gi_corners_width` (gi_cache.slang's
+// GI_CORNERS_WIDTHS), because each costs its text in every module that reads the cache.
 inline constexpr u32 k_spec_gi_corners = 430u;
+inline constexpr u32 k_gi_corners_width = 4u;
 
 // **R224's count: what one pixel's read did** (docs/experiments/gi-cache-read.md, "R224: a pixel's
 // read counted"). Written by one measurement module alone, under

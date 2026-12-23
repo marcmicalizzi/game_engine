@@ -1,6 +1,7 @@
 #include <core/log/log.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/opacity_micromap.h>
 #include <domain/gfx/requirements.h>
 #include <foundation/tunables/tunables.h>
@@ -704,14 +705,16 @@ tunables::Int gi_show_level{
     "Indirect light, Stage 6; read at load)"};
 // **R430** (docs/experiments/gi-cache-read.md, "R430: a level's corners read together"): the form
 // of the read, never its answer. Named by the shader's own values, so a flight's record says the
-// number the pipelines carry and no other can be asked for. (In a JSON file it is the text "4": a
-// bare number there is a choice's index, as for every named choice.)
-constexpr const char* k_gi_corners_choices[] = {"0", "4", "8"};
-enum class GiCorners : u8 { InTurn, Four, Eight };
+// number the pipelines carry and no other can be asked for: the width is the one the resolve's
+// modules hold, `gfx::k_gi_corners_width`. (In a JSON file it is the text "4": a bare number there
+// is a choice's index, as for every named choice.)
+constexpr const char* k_gi_corners_choices[] = {"0", "4"};
+static_assert(gfx::k_gi_corners_width == 4u, "the choice above is the width's number");
+enum class GiCorners : u8 { InTurn, Together };
 tunables::Enum<GiCorners> gi_corners{
     "renderer.gi.corners", GiCorners::InTurn, k_gi_corners_choices,
     "How many of a level's eight corners the cache's read asks for before it sums the first: 0 one "
-    "at a time, 4 or 8 that many together, so their reads wait together; the same picture "
+    "at a time, 4 that many together, so their reads wait together; the same picture "
     "(gi-cache-read.md, R430: a level's corners read together; read when a pipeline is described)"};
 // **R171** (renderer.md, "Indirect light", "R171: the grain on a plain wall"): the read's
 // shrinkage by the cells' measured spreads. Off: it costs 0.5 ms indoors and 0.9 ms on an open lane
@@ -1116,15 +1119,7 @@ ResolveClassMode resolve_classes_tunable() noexcept { return resolve_classes.get
 bool resolve_class_fold_tunable() noexcept { return resolve_class_fold.get(); }
 bool resolve_class_module_tunable() noexcept { return resolve_class_module.get(); }
 u32 gi_corners_tunable() noexcept {
-  switch (gi_corners.get()) {
-    case GiCorners::Four:
-      return 4u;
-    case GiCorners::Eight:
-      return 8u;
-    case GiCorners::InTurn:
-      break;
-  }
-  return 0u;
+  return gi_corners.get() == GiCorners::Together ? gfx::k_gi_corners_width : 0u;
 }
 ResolveClassMode resolve_classes_tunable(u64 frame_index) noexcept {
   const ResolveClassMode mode = resolve_classes.get();

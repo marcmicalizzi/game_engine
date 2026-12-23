@@ -13,6 +13,7 @@
 // words: the smoke run holds that.
 
 #include "occupancy_common.slang"
+#define GI_CORNERS_WIDTHS 12  // both widths, which the frame's modules do not hold together
 #include "../../shaders/gi_cache.slang"
 
 static const uint k_corners_level = 3u;       // 200 mm cells

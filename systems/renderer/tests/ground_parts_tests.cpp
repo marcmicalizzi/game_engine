@@ -355,14 +355,24 @@ TEST_CASE("renderer: a level's corners are summed by one loop, however many are 
 
   const std::string constant =
       "[vk::constant_id(" + std::to_string(gfx::k_spec_gi_corners) + ")]";
+  // The width whose text the frame's modules hold is the header's, and no module here asks for
+  // another: each width costs its text in every module that reads the cache.
+  const std::string width_line =
+      "#define GI_CORNERS_WIDTHS " + std::to_string(gfx::k_gi_corners_width);
+  u32 widths = 0;
   u32 declared = 0;
   for (const auto& entry : std::filesystem::directory_iterator(dir)) {
     if (entry.path().extension() != ".slang") continue;
     for (const std::string& line : read_lines(entry.path().string())) {
+      if (line.find("#define GI_CORNERS_WIDTHS") != std::string::npos) {
+        ++widths;
+        CHECK(line == width_line);
+      }
       if (line.find(constant) == std::string::npos) continue;
       ++declared;
       CHECK(line.find("const uint k_gi_corners = 0u;") != std::string::npos);
     }
   }
+  CHECK(widths == 1u);
   CHECK(declared == 1u);
 }

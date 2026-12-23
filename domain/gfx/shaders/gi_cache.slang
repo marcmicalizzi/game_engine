@@ -392,6 +392,14 @@ static const uint k_gi_corners = 0u;
 #else
 [vk::constant_id(430)] const uint k_gi_corners = 0u;  // gfx::k_spec_gi_corners
 #endif
+// The widths whose text a module holds, added: 4, 8, or 12 for both. A width costs every module that
+// reads the cache its text whatever the constant says (both, in the largest, were 4.8 MB of SPIR-V),
+// so the frame's modules hold one, gfx::k_gi_corners_width, and the bench's module, which chooses
+// between them, both. A module asked for a width it does not hold would read no cell at all;
+// `renderer.gi.corners` offers no other.
+#ifndef GI_CORNERS_WIDTHS
+#define GI_CORNERS_WIDTHS 4
+#endif
 
 // Four corners' key blocks, with the key and the bucket each was asked for.
 struct GiKeyBlocks {
@@ -482,35 +490,37 @@ struct GiHeld {
   uint4 first0;
   uint4 first1;
 };
-GiHeld gi_hold_corners(uint64_t cache, uint count, int64_t3 base, uint l, uint face, uint first,
-                       bool measured) {
-  GiHeld out;
-  out.a1 = uint4(0u);
-  out.b1 = uint4(0u);
-  out.first0 = uint4(0u);
-  out.first1 = uint4(0u);
-  const GiKeyBlocks near = gi_key_blocks(cache, count, base, l, face, first);
-  if (k_gi_corners == 8u) {
-    // Every key block is asked for before the first of them is looked at.
-    const GiKeyBlocks far = gi_key_blocks(cache, count, base, l, face, first + 4u);
-    const GiFourCells c0 = gi_four_cells(cache, count, near);
-    const GiFourCells c1 = gi_four_cells(cache, count, far);
-    out.a0 = c0.a;
-    out.b0 = c0.b;
-    out.a1 = c1.a;
-    out.b1 = c1.b;
-    if (measured) {
-      out.first0 = gi_four_first_words(cache, count, c0.slots);
-      out.first1 = gi_four_first_words(cache, count, c1.slots);
-    }
-  } else {
-    const GiFourCells c0 = gi_four_cells(cache, count, near);
-    out.a0 = c0.a;
-    out.b0 = c0.b;
-    if (measured) out.first0 = gi_four_first_words(cache, count, c0.slots);
+#if (GI_CORNERS_WIDTHS & 4) != 0
+GiHeld gi_hold_four(uint64_t cache, uint count, int64_t3 base, uint l, uint face, uint first,
+                    bool measured) {
+  GiHeld out = (GiHeld)0;
+  const GiFourCells c =
+      gi_four_cells(cache, count, gi_key_blocks(cache, count, base, l, face, first));
+  out.a0 = c.a;
+  out.b0 = c.b;
+  if (measured) out.first0 = gi_four_first_words(cache, count, c.slots);
+  return out;
+}
+#endif
+#if (GI_CORNERS_WIDTHS & 8) != 0
+GiHeld gi_hold_eight(uint64_t cache, uint count, int64_t3 base, uint l, uint face, bool measured) {
+  GiHeld out = (GiHeld)0;
+  // Every key block is asked for before the first of them is looked at.
+  const GiKeyBlocks near = gi_key_blocks(cache, count, base, l, face, 0u);
+  const GiKeyBlocks far = gi_key_blocks(cache, count, base, l, face, 4u);
+  const GiFourCells c0 = gi_four_cells(cache, count, near);
+  const GiFourCells c1 = gi_four_cells(cache, count, far);
+  out.a0 = c0.a;
+  out.b0 = c0.b;
+  out.a1 = c1.a;
+  out.b1 = c1.b;
+  if (measured) {
+    out.first0 = gi_four_first_words(cache, count, c0.slots);
+    out.first1 = gi_four_first_words(cache, count, c1.slots);
   }
   return out;
 }
+#endif
 // One corner's words out of the held ones, by selects and never by an index into an array: an index
 // the driver does not see as a constant (the loop left rolled) puts the array in local memory.
 uint2 gi_held_mean(GiHeld held, uint corner) {
@@ -550,10 +560,14 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
   const uint gi_count_hits_before = g_gi_count_hits;  // R224
 #endif
   GiHeld held = (GiHeld)0;  // R430: the corners read together, under forms 4 and 8
-  if (k_gi_corners == 8u) held = gi_hold_corners(cache, count, base, l, face, 0u, measured);
+#if (GI_CORNERS_WIDTHS & 8) != 0
+  if (k_gi_corners == 8u) held = gi_hold_eight(cache, count, base, l, face, measured);
+#endif
   for (uint corner = 0u; corner < 8u; ++corner) {
+#if (GI_CORNERS_WIDTHS & 4) != 0
     if (k_gi_corners == 4u && (corner & 3u) == 0u)
-      held = gi_hold_corners(cache, count, base, l, face, corner, measured);
+      held = gi_hold_four(cache, count, base, l, face, corner, measured);
+#endif
     const int64_t3 o = int64_t3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
     const float3 w3 = lerp(1.0 - f, f, float3(o));
     const float w = w3.x * w3.y * w3.z;
