@@ -40,7 +40,12 @@ class Process {
              bool merge_stderr = false, bool no_window = false);
   bool spawned() const noexcept { return spawned_; }
 
-  // Writes every byte to the child's standard input.
+  // Writes every byte to the child's standard input. False when they could not all be written: the
+  // child has exited or closed its input, before the call or during it, or close_stdin() was
+  // called. The caller gets the false on every platform and lives to act on it: no SIGPIPE reaches
+  // it on POSIX, and the caller's own handling of that signal is untouched (roadmap T422). True
+  // says the pipe took the bytes, not that the child read them, so a child that dies just after
+  // is noticed by read_line and wait.
   bool write(std::string_view data) noexcept;
   // Signals end of input to the child.
   void close_stdin() noexcept;

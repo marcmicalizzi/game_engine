@@ -4,6 +4,11 @@
 
 #include <string>
 
+#if !ENGINE_PLATFORM_WINDOWS
+#include <signal.h>
+#include <time.h>
+#endif
+
 using namespace engine;
 using namespace engine::platform;
 
@@ -60,6 +65,65 @@ TEST_CASE("process: exit codes and read_all") {
   CHECK(out.empty());
   CHECK(p.wait() == 3);
 }
+
+// Roadmap T422. The child is waited for before the write, so this is no race: its end of the pipe
+// is closed every time. On Windows WriteFile fails and always did; on POSIX the same write raises
+// SIGPIPE, whose default action ended this test executable before `write` could return.
+TEST_CASE("process: a write to a child that has exited returns false, and only that") {
+  Process p;
+  REQUIRE(p.spawn(k_exit3));
+  REQUIRE(p.wait() == 3);
+  CHECK_FALSE(p.write("nobody reads this\n"));
+  CHECK_FALSE(p.write("nor this\n"));  // nor does a later one end the process
+  CHECK(p.wait() == 3);
+}
+
+#if !ENGINE_PLATFORM_WINDOWS
+// The signal is kept from the one write and nothing else is changed: the calling thread's mask and
+// the process's action for SIGPIPE are what they were, and a SIGPIPE the caller held blocked and
+// pending before the write is still there after it.
+TEST_CASE("process: a refused write leaves the caller's SIGPIPE as it was") {
+  const auto blocked = [] {
+    sigset_t mask;
+    ::sigemptyset(&mask);
+    REQUIRE(::pthread_sigmask(SIG_SETMASK, nullptr, &mask) == 0);
+    return ::sigismember(&mask, SIGPIPE) == 1;
+  };
+  const auto pending = [] {
+    sigset_t set;
+    ::sigemptyset(&set);
+    REQUIRE(::sigpending(&set) == 0);
+    return ::sigismember(&set, SIGPIPE) == 1;
+  };
+  Process p;
+  REQUIRE(p.spawn(k_exit3));
+  REQUIRE(p.wait() == 3);
+
+  struct sigaction before {};
+  REQUIRE(::sigaction(SIGPIPE, nullptr, &before) == 0);
+  REQUIRE_FALSE(blocked());
+  CHECK_FALSE(p.write("x"));
+  CHECK_FALSE(blocked());
+  CHECK_FALSE(pending());
+  struct sigaction after {};
+  REQUIRE(::sigaction(SIGPIPE, nullptr, &after) == 0);
+  CHECK(after.sa_handler == before.sa_handler);
+
+  sigset_t pipe_set;
+  ::sigemptyset(&pipe_set);
+  ::sigaddset(&pipe_set, SIGPIPE);
+  REQUIRE(::pthread_sigmask(SIG_BLOCK, &pipe_set, nullptr) == 0);
+  CHECK_FALSE(p.write("x"));
+  CHECK(blocked());
+  CHECK_FALSE(pending());  // the write's own signal was taken off
+  REQUIRE(::raise(SIGPIPE) == 0);
+  CHECK_FALSE(p.write("x"));
+  CHECK(pending());  // the caller's was not
+  const timespec no_wait{};
+  CHECK(::sigtimedwait(&pipe_set, nullptr, &no_wait) == SIGPIPE);
+  REQUIRE(::pthread_sigmask(SIG_UNBLOCK, &pipe_set, nullptr) == 0);
+}
+#endif
 
 TEST_CASE("process: spawn failure is reported, not fatal") {
   Process p;

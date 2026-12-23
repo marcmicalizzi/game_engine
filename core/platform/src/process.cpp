@@ -21,6 +21,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 extern char** environ;
 #endif
@@ -279,6 +280,48 @@ std::string executable_directory() {
 
 #else
 
+namespace {
+
+// Keeps the SIGPIPE of a write to a pipe nobody reads any more from the calling thread, so the
+// write fails with EPIPE instead of ending the process (roadmap T422; docs/subsystems/platform.md,
+// "A write to a child that has gone"). The kernel sends that signal to the writing thread, so
+// blocking it on this thread is enough, and nothing outside the guard's scope changes.
+class SigpipeGuard {
+ public:
+  SigpipeGuard() noexcept {
+    ::sigemptyset(&pipe_);
+    ::sigaddset(&pipe_, SIGPIPE);
+    blocked_ = ::pthread_sigmask(SIG_BLOCK, &pipe_, &before_) == 0;
+    // A signal can only have been waiting already for a caller that had blocked it.
+    if (blocked_ && ::sigismember(&before_, SIGPIPE) == 1) {
+      sigset_t waiting;
+      ::sigemptyset(&waiting);
+      was_pending_ = ::sigpending(&waiting) == 0 && ::sigismember(&waiting, SIGPIPE) == 1;
+    }
+  }
+  ~SigpipeGuard() {
+    if (blocked_) ::pthread_sigmask(SIG_SETMASK, &before_, nullptr);
+  }
+  ENGINE_NON_COPYABLE(SigpipeGuard);
+
+  // After a write that gave EPIPE: takes its signal off, unless the caller had one waiting, which
+  // is the caller's to find.
+  void take_signal() noexcept {
+    if (!blocked_ || was_pending_) return;
+    const timespec no_wait{};
+    while (::sigtimedwait(&pipe_, nullptr, &no_wait) < 0 && errno == EINTR) {
+    }
+  }
+
+ private:
+  sigset_t pipe_;
+  sigset_t before_;
+  bool blocked_ = false;
+  bool was_pending_ = false;
+};
+
+}  // namespace
+
 // `no_window` is Windows' alone: a POSIX child has no console window to suppress.
 bool Process::spawn(std::span<const std::string_view> argv, std::string* error, bool merge_stderr,
                     bool /*no_window*/) {
@@ -338,10 +381,12 @@ bool Process::spawn(std::span<const std::string_view> argv, std::string* error, 
 
 bool Process::write(std::string_view data) noexcept {
   if (stdin_write_ < 0) return false;
+  SigpipeGuard guard;
   while (!data.empty()) {
     const ssize_t n = ::write(stdin_write_, data.data(), data.size());
     if (n < 0) {
       if (errno == EINTR) continue;
+      if (errno == EPIPE) guard.take_signal();
       return false;
     }
     data.remove_prefix(static_cast<usize>(n));
