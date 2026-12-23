@@ -7,6 +7,8 @@
 // with one command: the write-back's scan of every watched entity, one tile's activation and let-go
 // (in a world holding that tile alone, and in one holding every other), and a 10^5-resident
 // document's load.
+#include "npc_bench_world.h"
+
 #include <domain/doc/document.h>
 #include <domain/doc/document_store.h>
 #include <domain/ecs/materialize.h>
@@ -26,70 +28,7 @@
 
 using namespace engine;
 using namespace engine::npc;
-
-namespace {
-
-constexpr i64 k_morning = 7 * 60 * k_us_per_minute;
-
-// 10^5 residents over a kilometre square: about one a 10 m², clustered at their places.
-GeneratorParams bench_world(u32 residents) {
-  GeneratorParams p;
-  p.seed = 1;
-  p.residents = residents;
-  const f64 half = residents >= 100'000 ? 512.0 : residents >= 10'000 ? 160.0 : 52.0;
-  p.min_x = -half;
-  p.min_z = -half;
-  p.max_x = half;
-  p.max_z = half;
-  p.time_us = k_morning;
-  return p;
-}
-
-// The row's population, or a thousand in the CTest smoke run, which proves a row runs and is not a
-// measurement: a debug build takes a minute and a half over the full populations.
-u32 population(const bench::State& state) {
-  const u32 n = static_cast<u32>(state.arg());
-  return bench::smoke_mode() && n > 1000 ? 1000u : n;
-}
-
-struct World {
-  ecs::SimWorld sim;
-  sim::SimScheduler scheduler;
-  ecs::RecordMaterializer records;
-  NpcSystem npc;
-  sim::Materializer driver;
-  std::unique_ptr<ecs::ScheduledTick> tick;
-  doc::Document document;
-
-  static sim::SimSchedulerConfig scheduler_config() {
-    sim::SimSchedulerConfig c;
-    c.epoch = GameTime{k_morning};
-    return c;
-  }
-  static NpcConfig npc_config() {
-    NpcConfig c = config_from_tunables();
-    c.world_seed = 1;
-    return c;
-  }
-  explicit World(u32 residents)
-      : scheduler(scheduler_config()), records(sim.world()), npc(npc_config()), driver(scheduler) {
-    npc.install(sim, scheduler);
-    scheduler.add_hooks(records.hooks());
-    scheduler.add_hooks(npc.hooks());
-    driver.set_target(records.target());
-    tick = std::make_unique<ecs::ScheduledTick>(sim, scheduler);
-    document.add_layer("base", doc::LayerRole::Base);
-    document.set_edit_layer(document.add_layer(generate_layer(bench_world(residents))));
-    document.rebuild_index();
-    npc.places().refresh(document);
-  }
-  ~World() {
-    driver.dematerialize_all();
-    tick.reset();
-  }
-};
-
-}  // namespace
+using namespace engine::npc::bench_fixture;
 
 // One fixed step with every resident held at LOD2: the wheel pumped, whatever transitions fall in
 // the step, the two systems' early outs. Items are residents, so the rate column is ns a resident a
@@ -282,6 +221,43 @@ ENGINE_BENCH_ARGS(npc_tile_leave_held, "npc.tile_leave.held", 10000, 100000) {
     state.pause_timing();
     world.driver.materialize(world.document, sim::MaterializeScope::of_tile(tile));
     state.resume_timing();
+    bench::keep(world.driver.dematerialize(sim::MaterializeScope::of_tile(tile)));
+  }
+  state.set_items(1);
+}
+
+// The let-go as the world's document consumer makes it (`world::DocumentTiles`): the write-back
+// flushed first, so what the tile's residents changed is in the document before they go, then the
+// tile dematerialized. The rows above time the second half alone; these are what a let-go with the
+// store (npc_store_bench.cpp, `npc.tile_leave.store`) is read against, since the store consumer
+// flushes too and whichever consumer flushes first pays for it. In the held world the flush is
+// not small: the tile's records were materialized since the last one, which is a tracked write to
+// the residents' one table, so the flush compares every held resident (ecs.md, "Write-back by
+// change detection").
+ENGINE_BENCH_ARGS(npc_tile_leave_flush, "npc.tile_leave.flush", 10000, 100000) {
+  const u32 residents = population(state);
+  World world(residents);
+  const doc::TileCoord tile{0, 0};
+  while (state.keep_running()) {
+    state.pause_timing();
+    world.driver.materialize(world.document, sim::MaterializeScope::of_tile(tile));
+    state.resume_timing();
+    bench::keep(world.driver.flush_writeback(world.scheduler.tick(), world.scheduler.game_time()));
+    bench::keep(world.driver.dematerialize(sim::MaterializeScope::of_tile(tile)));
+  }
+  state.set_items(1);
+}
+
+ENGINE_BENCH_ARGS(npc_tile_leave_flush_held, "npc.tile_leave.flush.held", 10000, 100000) {
+  const u32 residents = population(state);
+  World world(residents);
+  world.driver.materialize(world.document);
+  const doc::TileCoord tile{0, 0};
+  while (state.keep_running()) {
+    state.pause_timing();
+    world.driver.materialize(world.document, sim::MaterializeScope::of_tile(tile));
+    state.resume_timing();
+    bench::keep(world.driver.flush_writeback(world.scheduler.tick(), world.scheduler.game_time()));
     bench::keep(world.driver.dematerialize(sim::MaterializeScope::of_tile(tile)));
   }
   state.set_items(1);

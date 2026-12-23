@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S15",
+  "reason": "S15, the store's share measured: world.md's Not yet line on a save gains the measured parts and the pointer to E38's follow-up, and the experiments index's E38 row says what the follow-up measured",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/world.md": 331,
+    "page:docs/experiments/README.md": 298
+  }
+}

@@ -35,5 +35,18 @@ engine_module_tests(NAME npc
 
 # The routine's cost where it is paid: a tick with 10^5 residents held, a summary over them, and the
 # generator (plan 11 §11.8; docs/experiments/e38-scheduled-npcs.md).
+#
+# The rows with the store (roadmap S15; E38's follow-up of 2026-12-23) stand beside the rows without
+# it, in this one executable: the store's share is a ratio of two rows of one run. They are here and
+# not in the world's bench because `world` is declared before this capability, so only this target
+# can link both; and only where the world capability (and so the store) is in the build, so a build
+# without a store keeps the bench it had.
+set(_npc_bench bench/npc_bench.cpp)
+set(_npc_bench_deps "")
+if(TARGET engine::world)
+  list(APPEND _npc_bench bench/npc_store_bench.cpp)
+  set(_npc_bench_deps world store world_schemas)
+endif()
 engine_module_bench(NAME npc
-  SOURCES bench/npc_bench.cpp)
+  SOURCES ${_npc_bench}
+  DEPS ${_npc_bench_deps})

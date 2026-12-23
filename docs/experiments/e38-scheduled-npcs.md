@@ -55,7 +55,7 @@ A transition is the wheel's delivery, one closed form, three component writes th
 | The runtime world, everything (flecs entity and components, identity map, write-back shadow, the wheel, the capability) | **753** a record, averaged over 100,000 residents and 30,500 places (93.7 MiB) | materialized whole |
 | The document in memory — what a resident at LOD3 costs this engine | **1,517** a record (188.9 MiB for 130,500) | the composed layer, JSON properties, the document's index |
 | The document on disk | **544** a record (67.7 MiB) | canonical JSON in 1,024 tile files |
-| A projection in the store (a tile's record when it went) | not measured here ("Caveats") | `engine.world.TileProjection`'s canonical JSON is about 130 bytes |
+| A projection in the store (a tile's record when it went) | not measured here ("Caveats"); measured in [the follow-up of 2026-12-23](#follow-up-2026-12-23-the-stores-share): 259 B a record as a projection, 459 B with its tile's snapshot | `engine.world.TileProjection`'s canonical JSON is about 130 bytes (156 as measured there) |
 
 **05 §5.6's ~200 B at LOD3 is not met, and the reason is not the capability.** A resident at LOD3 is its document record, and the engine keeps the whole authoring document in memory, composed: a record is a `FlatMap<std::string, JsonValue>` of properties (four place ids as 32-character hex strings, a position array, enum names), its id in the layer's map and in the document's composed index — **1.5 KB, 7.5× the budget**. The store's projection, which is what 05 §5.6 meant by "a record in the store", is near the budget; the document is not a store. A held resident is **about 750 B**, most of it flecs (an entity in a table with `Transform`, `NpcRoutine` and `NpcState`, the identity map, the write-back shadow of its three watched fields) rather than the capability's 177. What would close it: record types with a population keep their records in a typed column store rather than as JSON in the document (the document keeps authored exceptions), or the document pages its layers by tile so a tile no ring holds is not in memory at all. Neither is small, and both are the data model's (03 §3.2), so both are named here, not built.
 
@@ -68,7 +68,7 @@ A transition is the wheel's delivery, one closed form, three component writes th
 
 **This is the cost that keeps 10^5 from its budget.** A tile pass classifies every live record of the document to find the tile's (sim.md, "A tile pass is a pass over the document"), so it grows with the document — 15× for 10× the records — and not with the tile, whose 150-odd records cost well under a millisecond to materialize. Under the ring's default budget of eight activations an update, a streamed world of 10^5 residents pays **0.3 s in one update** whenever eight tiles come in. The fix sim.md and world.md already name is to ask the document's layer index for a tile's records instead of classifying the document; with it a tile pass would cost its ~150 records, about 0.5 ms. Named, not built: it is `domain/sim`'s driver. (Built the same day: [the follow-up](#follow-up-2026-09-25-a-tile-pass-costs-the-tile-and-the-schedule-index), 0.58 ms a tile at 10^5 on the i9.)
 
-Reconciliation from the store (and writing a tile's projections when it goes) was not measured here: this environment builds no store ("Caveats").
+Reconciliation from the store (and writing a tile's projections when it goes) was not measured here: this environment builds no store ("Caveats"). Both are measured, as ratios to the rows above, in [the follow-up of 2026-12-23](#follow-up-2026-12-23-the-stores-share).
 
 ### Fast-forward of a game week, 10^5 residents
 
@@ -117,7 +117,7 @@ The rest of a save — `world.db` (the events the write-back logged, the project
 - 10^5 residents held at LOD2 cost 40 µs a tick; with ~2,400 near an observer, 0.34 ms. The tick is not where 10^5 is expensive.
 - **The streaming cost is the tile pass over the document** (37 ms a tile at 10^5), and **the memory cost is the document** (1.5 KB a record). Both are follow-ups outside this capability, named above.
 
-It does not decide the store's share of a save or of a tile's activation (not measured here), nor anything about LOD0, which is LOD1 until Phase 6.
+It does not decide the store's share of a save or of a tile's activation (not measured here; [the follow-up of 2026-12-23](#follow-up-2026-12-23-the-stores-share) measures both), nor anything about LOD0, which is LOD1 until Phase 6.
 
 ## Caveats
 
@@ -197,3 +197,110 @@ What the rows say:
 ### What moved the replay hash, again
 
 Still nothing. In `npc_replay_tests.cpp`'s world every place is inside the simulated rings, so no resident's routine crosses their edge and the index changes nothing — `53a8c6295e6d4e78`, on MSVC and on Clang 18 in the Linux container. The case that exercises it end to end is new in the same file: 2 × 10^4 residents on a 1,280 m square whose corners the rings never reach, the seven o'clock transitions after the save; three runs — continuous, loaded, replayed — reach one hash, **`16a407bfad492334`** (MSVC and Clang 18), and bring in the same 8 residents from tiles nobody simulates after the save, while 140 are let go into them.
+
+## Follow-up (2026-12-23): the store's share
+
+Roadmap S15: the three things the first run could not measure in a build with no store — a tile's activation **from the store** beside its activation from the document, a tile's let-go with the store, the store's bytes a resident — and a save's parts. **Every result here is a ratio on one machine or a count of bytes.** The machine is a cloud container again, and its milliseconds are not the project's: none is written down as a cost.
+
+- **Machine:** a cloud container (a virtual machine), Intel Xeon @ 2.10 GHz (4 vCPU, x86-64-v3), 15 GB, Ubuntu 24.04, kernel 6.18, no GPU; the store's and the saves' files on its ext4 virtual disk, under the system temp directory. **Build:** `linux-gcc-release` (GCC 13.3, RelWithDebInfo, x86-64-v3) **with the store** — SQLite fetched, `ENGINE_WITH_STORE` and the world capability on, shaders on.
+- **Machine state: shared, and said run by run.** Other work ran on the machine all day. Each run was taken holding that machine's build lock, so no whole build ran beside it, and under `--wait-quiet=600`; four runs of the three commands (a to d). The harness recorded, as the CPU other processes used at the start → the end: the tile rows a 0% → 7.1%, b 0% → 99%, c 75.5% (the wait ran out) → 100%, d 1.0% → 25.3%; the store rows a 1.0% → 0%, b 25% → 99%, c 26% → 25%, d 0% → 0%; the save rows a 1.0% → 0%, b 0% → 28.7%, c 2.0% → 24.5%, d 1.0% → 25.3%. **Run d is the one reported** (the median of its three repeats); the range beside each figure is over every run that measured it, and a figure that moved more than a tenth between runs is given as its range.
+- **Decision:** none is taken here. [world](../subsystems/world.md#save-and-load) and [npc](../subsystems/npc.md) point at this section; what each result leaves is said under it.
+
+```
+engine_npc_bench --filter='npc.tile_*' --repeats=3 --wait-quiet=600
+engine_npc_bench --filter='npc.store*' --repeats=3 --wait-quiet=600
+engine_npc_bench --filter='npc.save*'  --repeats=3 --wait-quiet=600
+```
+
+**Where the rows are, and why.** All in `engine_npc_bench` (`systems/npc/bench/npc_store_bench.cpp`), beside the rows they are read against and over the same fixture (`bench_world(n)`, now in `npc_bench_world.h` so that both files are held to one definition): a ratio wants its two rows in one executable and one run, and the npc bench is the only target that can link both capabilities, because `world` is declared before `npc`. The file is compiled only where the world capability is in the build, so a build with no store keeps the bench it had. The store rows drive the store consumer (`world::StoreTiles`) through its two callbacks for the tile they time, bound to the scheduler, the driver and the document as engine-host binds it, with a database file of its own and no ring: what a ring's update does with a consumer is call those two.
+
+**The share is measured paired.** Rows taken minutes apart on a shared machine move with whatever ran beside each: between the four runs the plain `npc.tile_pass` rows' medians moved by up to a factor of two. So each store row also times its two halves apart inside the same iterations — the document's half by a clock round the driver's call, the store's by the consumer's own (`StoreTilesStats::reconcile_ns`, `write_ns`) — and prints their ratio at every call of its body. Runs c and d have these (a and b predate them); the ratios below are the paired ones, and in the quiet run their repeats agree within a few hundredths.
+
+### A tile's activation from the store
+
+The tile goes once, so the store holds its projections and its snapshot; then every iteration brings it back: the document's pass (`npc.tile_pass`'s work), then the store consumer's activation, `SimScheduler::reconcile_tile` over what the store kept. "Held" is the world a stream has, every other tile materialized (`npc.tile_pass.held`). "Gap" is the held world with one tick stepped while the tile is away, so game time has passed since its snapshot and reconciliation's step 3 runs the registered summarizers.
+
+| Fixture | Records in the tile | The store's reconciliation over the document's pass | Range (every timed call, runs c and d) | An activation with the store over one without |
+|---|---|---|---|---|
+| The tile alone, 10^4 residents (`npc.tile_pass.store`) | 137 | **0.99** | 0.91 – 1.03 | 1.99 |
+| The tile alone, 10^5 | 154 | **0.98** | 0.91 – 0.99 in d; 0.81 – 1.40 in c, the busy run | 1.98 |
+| Held, 10^4 (`npc.tile_pass.store.held`) | 137 | **0.92** | 0.90 – 0.96 | 1.92 |
+| Held, 10^5 | 154 | **0.60** | 0.54 – 0.65 | 1.60 |
+| Held with a gap, 10^4 (`npc.tile_pass.store.gap`) | 137 | **0.96** | 0.93 – 1.01 | 1.96 |
+| Held with a gap, 10^5 | 154 | **0.97** | 0.93 – 1.05 | 1.97 |
+
+1. **Bringing a tile back from the store costs about what bringing it from the document costs, so an activation with the store is about twice one without.** Reconciliation creates nothing — the document consumer has already made the entities — but for each projection it parses the projection's JSON, asks the document whether the record still exists and where it is (D45), and calls every hook's materialization with it (the entity store's resolves the entity the document consumer made). That is a second per-record walk of the tile, and it prices like the first. Under the ring's default budget of eight activations an update, the store doubles what the 2026-09-25 follow-up counted.
+2. **In the held world at 10^5 the ratio falls to 0.6** because the document's pass is dearer there (the same records reached through larger maps, as that follow-up found) and the store's part is not: it grows with the tile, not the world.
+3. **With a gap, the store's part grows with what is held, not with the tile.** Reconciliation runs every registered summarizer, and the residents' summarizer walks every held resident whatever tile the interval names (`NpcSystem::summarize`). At 10^5 held that adds **0.37 of a pass** to each activation (0.97 against 0.60); at 10^4, 0.04. A tile that comes back after any time away pays it, and one tick was the smallest gap there is: the residents were all current, so this is the walk's floor, not a summary's work.
+
+**What it leaves.** Where reconciliation's time goes among the parse, the document's two lookups and the hooks was not profiled. The summarizer's walk is the one part that grows with the world; a summarizer that took the interval's tile would not have it, and that is the npc capability's to decide. The rows time the consumer's callbacks, not a ring's update through engine-host.
+
+### A tile's let-go with the store
+
+In the order a ring lets a tile go, with the write-back's flush taken out in front and timed by itself: the flush; the store consumer's deactivation, which reads the records the tile's projections name (D45), writes one projection a record in one transaction and the tile's snapshot in a second; then the document's let-go (`npc.tile_leave`'s work). Every iteration rewrites the same rows in place.
+
+| Fixture | Records | The store's write over the flush and the document's let-go | Range (runs c and d) | The flush over the document's let-go |
+|---|---|---|---|---|
+| The tile alone, 10^4 (`npc.tile_leave.store`) | 137 | 4.7 – 6.6 (d: 5.6) | more than a tenth | 0.06 |
+| The tile alone, 10^5 | 154 | 5.0 – 7.0 (d: 5.2) | more than a tenth | 0.07 |
+| Held, 10^4 (`npc.tile_leave.store.held`) | 137 | **0.95** | 0.92 – 1.08 | 3.0 |
+| Held, 10^5 | 154 | **0.14** | 0.137 – 0.143 | 25 |
+
+1. **A record's projection costs five to seven times what letting the record go costs.** Where the tile is alone the store's write is nearly the whole let-go. The write for one record is the same work in every fixture (about one and a half times dearer in the held world at 10^5 than alone at 10^4), so the ratio's fall down the table is the denominator growing.
+2. **In a held world the let-go's cost is the flush, and it is not the store's.** The tile's records were materialized since the last flush, which is a tracked write to the residents' one table, so the flush compares every held resident ([ecs](../subsystems/ecs.md#write-back-by-change-detection): by table, not by entity). At 10^5 held it is 25 times the document's let-go and seven times the store's write. Whichever consumer flushes first pays it — the store's when there is one, the document's when there is not — so it is in a let-go with or without a store, and `npc.tile_leave.held`, which the 2026-09-25 follow-up read, never timed it. Two rows now do: `npc.tile_leave.flush` and `.flush.held` (the flush and then the let-go, as `world::DocumentTiles` makes them), which stood at 40 to 53 times `npc.tile_leave.held` at 10^5 in runs c and d.
+3. **A first write is dearer than a rewrite, and dearer in a larger store.** `npc.store.project` lets every tile of a held world go into a store that starts empty. A record written there cost two to three times a record rewritten in place at 10^4 and four and a half to five times at 10^5 (against the held rows above; two rows of one run, not paired), and a record at 10^5 cost **2.4 times** a record at 10^4 (2.3 – 2.5 over the four runs' medians; the 10^4 row's own repeats spread by up to a fifth): the database is ten times the size by the end, 60 MB against 6 MB.
+
+**What it leaves.** Why a record costs more in the larger store — the write-ahead log's checkpoints on this machine's virtual disk, or the depth of the tables — was not separated, and it is the figure most likely to differ on the project's NVMe. A streamed world lets tiles go a few at a time into a store that already holds them, which is the rewrite; the first walk through a world is the first write.
+
+### The store's bytes a resident
+
+`npc.store.project` again: the database's page count times its page size, after every tile went against before any did, over the records that went — and the same rows read back and written into a second store as projections alone (`WorldStore::write_projections`, no snapshot), with each projection's canonical JSON counted. The counts are the same in all four runs.
+
+| | 10^4 residents | 10^5 residents |
+|---|---|---|
+| Records projected (residents and places), tiles | 13,050 in 100 | 130,500 in 1,024 |
+| `engine.world.TileProjection` as canonical JSON | 154.9 B a record | **155.9 B** |
+| The store, projections alone | 256.7 B a record | **259.2 B**: 1.66 times the JSON |
+| The store after the tiles went (projections and snapshots) | 455.1 B a record | **459.3 B**: 2.95 times the JSON |
+| The same against the document on disk (544 B a record, above) | 0.84 | 0.84 |
+
+1. **A projection is 156 bytes of JSON, not "about 130"**, and 259 in the store: the key, the index by entity and the pages' slack are two thirds as much again.
+2. **A tile's going stores every projection twice.** The snapshot packs the tile's projections ([store](../subsystems/store.md), "Tiles: projections and snapshots"), 214 bytes a record in the blob against the projection's 156, so a resident whose tile has gone is **459 bytes** in the store.
+3. **Against 05 §5.6's ~200 B for a resident far from any observer**: 1.3 times it as a projection, 2.3 times with the snapshot. The first run's "near the budget" holds for the projection and not for what a tile's going writes. Both are a fraction of what the same resident costs in the document (544 B on disk, 1.5 KB in memory), which stays the larger problem.
+
+**What it leaves.** Whether a snapshot needs to pack what the projections table already holds is the store's design (ADR-0003, store.md) and was not touched: this row measures it.
+
+### A save's parts
+
+The fixture is a world with something in every part of a save: `bench_world(n)`'s document in its directory with the store beside it as a session keeps it; the residents held and **one game hour played, 07:00 to 08:00**, a write-back flush every game minute, each committed to the document (a journal entry), logged in the store as one `engine.world.WriteBack` event a record and projected, as engine-host's sink does; then **every tile let go**, so every record has its projection and every tile its snapshot. That is the most a store of this world holds standing — a tile no ring ever let go has neither — and one hour of what grows with play. `npc.save` is `write_save` of it; `npc.save.no_store` the same call for a session with no store (`SaveInputs::store` null); `npc.save.backup` the store's backup alone (`Database::backup_to`, the call `write_save` makes).
+
+| A save's bytes | 10^4 residents | 10^5 residents | Share |
+|---|---|---|---|
+| The store's backup, `world.db` | 7,946,240 | 79,470,592 | 30% |
+| The journal, `document/journal.jsonl` | 11,672,698 | 115,682,245 | 43% |
+| The document's other files | 7,112,588 | 71,240,234 | 27% |
+| The manifest | 14,425 | 132,622 | |
+| Together | 26,745,951 | 266,525,693 | |
+
+| Inside the store's backup, 10^5 | Bytes | Share of the file |
+|---|---|---|
+| Event payloads (72,862 events) | 15,019,944 | 19% |
+| Projection blobs (130,500) | 20,340,781 | 26% |
+| Snapshot blobs (1,024) | 27,925,663 | 35% |
+| Keys, the index by entity, page slack | 16,184,204 | 20% |
+
+| A save's time (ratios of rows of one run) | 10^4 residents | 10^5 residents |
+|---|---|---|
+| The save with the store over the save without | 1.98 – 2.33 (d: 2.21) | **1.65** (1.64 – 1.80) |
+| The store's share of the save's time (the difference, over the whole) | 0.49 – 0.57 (d: 0.55) | **0.39** (0.39 – 0.45) |
+| The backup alone over the whole save | 0.38 (0.38 – 0.41) | 0.29 (0.27 – 0.30) |
+
+1. **The store is 30% of this save's bytes and four to five tenths of its time**: 1.12 times the document's own files. Its time is more than its backup — the backup alone is three tenths of the save at 10^5 — because `write_save` then hashes the backup with every other file for the manifest. `write_save` times no part of itself; the row without the store is how its share is read, with nothing in the save code changed.
+2. **The journal is the largest part, and it is an hour old.** 180,969 fields written back in the hour (72,862 record changes among 10^5 residents, 60 entries) made a journal of 116 MB: **639 bytes a field**, each entry holding its commands forward and inverse. After one game hour the journal is 1.6 times the document it is the history of.
+3. **So what grows with play outweighs what stands with the world.** Standing: the document's files and the store's projections and snapshots, 459 B a record. Growing: the journal, and the store's events at 206 B of payload each — half of this save after one hour (49%), with nothing that trims either ([world](../subsystems/world.md), "Not yet": a save is the whole store, and there is no incremental save).
+
+**What it leaves.** The hour is the morning's, when most residents leave home; E38's week averaged 0.38 transitions a resident a game hour, so an average hour writes less, and the journal's bytes a field is the figure to carry, not this hour's total. The store's standing part is an upper bound a streamed world reaches only where it has been. A save's time on a virtual disk says little about one on the project's.
+
+### What a re-take on the project's machine would add
+
+The milliseconds, which this page gives none of: on the i9 under `msvc-release`, with the store on its NVMe. Whether the ratios hold there — the activation's are processor work and should; the first write's growth with the store's size and the save's time shares are the disk's and may not. The same rows through a ring and engine-host's sink, where a let-go also settles the records that moved. And a profile of reconciliation's per-record time.
