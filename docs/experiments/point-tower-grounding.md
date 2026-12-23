@@ -40,6 +40,9 @@ No bound is claimed for these, and no figure is quoted. The case prints what the
 - **The core's share of a floor.** Papers on space efficiency in tall residential buildings were found by title and could not be opened.
 - **Dwellings a core or a floor.** City design guides were found and could not be opened.
 - **Slenderness**, height over the shorter side.
+- **The number of floors.** At least 8 and at most 60, chosen here.
+- **Which lots are a slab's.** A lot whose street side holds a slab of the slab's full length goes to the slab, chosen here.
+- **The plan's arrangement.** Two dwellings across the front and two across the back, and a ground-floor lobby two of the rules' modules wide, chosen here.
 - **Cars against height and population.** The count is the building rules' one per 60 dwellings above the ground, with the floor of two chosen here so that one can be out of service.
 
 Owed, to be opened where the network allows (citation details unchecked): Toronto's *Tall Building Design Guidelines*, Vancouver's bulletin on residential tower floor plates, Dublin's apartment guidelines on dwellings a core, and a space-efficiency study of residential towers. Each might tighten a row above or fill one of the four.

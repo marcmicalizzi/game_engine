@@ -143,9 +143,9 @@ struct Walk {
   }
 
   void from(const Building& b, u32 start) {
-    const f64 far = 1e18;
+    const f64 unreached = 1e18;
     cost.clear();
-    cost.resize(openings.size(), far);
+    cost.resize(openings.size(), unreached);
     Vector<u8> done;
     done.resize(openings.size(), u8{0});
     for (u32 i = 0; i < openings.size(); ++i) {
@@ -154,7 +154,7 @@ struct Walk {
     for (;;) {
       u32 at = k_no_id;
       for (u32 i = 0; i < openings.size(); ++i) {
-        if (done[i] == 0 && cost[i] < far && (at == k_no_id || cost[i] < cost[at])) at = i;
+        if (done[i] == 0 && cost[i] < unreached && (at == k_no_id || cost[i] < cost[at])) at = i;
       }
       if (at == k_no_id) return;
       done[at] = 1;
@@ -234,6 +234,7 @@ TEST_CASE("city point tower: a weighted town puts them on the lots the rule admi
 // seeing its ring: a travel limit under what the ring asks must be reported.
 TEST_CASE("city point tower: every one of a weighted town passes every validator") {
   Report report;
+  REQUIRE(!towers().empty());
   for (const Building& b : towers()) {
     report.clear();
     validate_building(weighted_plan(), b, report);
@@ -266,6 +267,7 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
   i64 area_min = i64{1} << 40, area_max = 0;
   u32 per_min = 1000, per_max = 0, floors_min = 1000, floors_max = 0, cars_max = 0;
   i32 depth_min = 100000, depth_max = 0;
+  REQUIRE(!towers().empty());
   for (const Building& b : towers()) {
     const i64 w = b.footprint.width();
     const i64 d = b.footprint.depth();
@@ -348,6 +350,7 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
 TEST_CASE("city point tower: every dwelling has a window and walks to both stairs") {
   f64 near_max = 0.0, far_max = 0.0, doors_min = 1.0;
   u32 dwellings = 0;
+  REQUIRE(!towers().empty());
   for (const Building& b : towers()) {
     Vector<u8> windowed;
     windowed.resize(b.units.size(), u8{0});
@@ -425,6 +428,7 @@ TEST_CASE("city point tower: the coverage, the ratio and the walk each stop a pl
     f32 travel;
   };
   Plan plan = weighted_plan();
+  REQUIRE(!towers().empty());
   const u32 lot = towers()[0].lot;
   Lot& l = plan.lots[lot];
   Style& style = plan.params.styles[k_downtown];
@@ -508,6 +512,7 @@ TEST_CASE(
 // Fails when two spaces overlap or leave a gap, when a floor above the first differs from it, or
 // when a stage is not a prefix of the next.
 TEST_CASE("city point tower: the floors tile the plate and repeat, and the stages are prefixes") {
+  REQUIRE(!towers().empty());
   for (const Building& b : towers()) {
     CHECK(b.footprint.x0 >= 0);
     for (u32 f = 0; f < b.floors.size(); ++f) {
@@ -561,6 +566,7 @@ TEST_CASE("city point tower: a weighted town is the committed one, on any pool")
   const u64 plan_hash = hash_plan(weighted_plan());
   const u64 towers_hash = fold(towers());
   const Vector<u32> lots = towers_of(weighted_plan());
+  REQUIRE(!lots.empty());
   for (const u32 workers : {1u, 5u}) {
     jobs::JobSystem js(jobs::JobSystemConfig{
         .performance_workers = workers, .efficiency_workers = 1, .pin_threads = false});
