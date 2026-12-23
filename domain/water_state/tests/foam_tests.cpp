@@ -139,7 +139,9 @@ f64 dam_bore_at(f64 t) {
 
 TEST_CASE("water_state: the foam's numbers are the page's") {
   // docs/experiments/water-state-grounding.md, "The foam's numbers". The amount a joule makes is
-  // the depth of air 0.4 J a square metre holds a plume's depth down, share / (rho g d).
+  // the depth of air 0.2 J a square metre holds a plume's depth down: holding V cubic metres of air
+  // at a depth d takes rho g V d, so a joule of which the share 0.2 goes there holds
+  // V = 0.2 / (rho g d), and per_joule times rho g d is the share again.
   Config config;
   config.gravity = k_g;
   const water_state::CarriedConfig fresh =
@@ -152,7 +154,7 @@ TEST_CASE("water_state: the foam's numbers are the page's") {
   CHECK(fresh.min_speed_m_per_s == 1.0);
   CHECK(fresh.decay_s == 1.0);
   CHECK(salt.decay_s == 2.6);
-  CHECK(fresh.per_joule * 1000.0 * k_g * k_plume_m == doctest::Approx(0.4).epsilon(1e-12));
+  CHECK(fresh.per_joule * 1000.0 * k_g * k_plume_m == doctest::Approx(0.2).epsilon(1e-12));
   CHECK(salt.per_joule == fresh.per_joule);
   // Twice the plume's depth: half the air a joule, and twice the time to clear in fresh water.
   const water_state::CarriedConfig deep =
@@ -379,9 +381,9 @@ TEST_CASE("water_state: the foam's account closes and its bytes are one on every
   CHECK(std::fabs(account_left(solver, 0.0)) <= 1e-12 * made);
   // W193_PIN_OWED: zero is no hash and this case fails until the number is filled in. It is taken
   // from the MSVC build of this code, then held on Clang and GCC. A port to another language gave
-  // 15692517979025891395 for the foam without ADR-0080's gate, on this dam: built with
-  // surface_breaks answering true everywhere this code is to give that number, and if it does not
-  // the difference is explained before any number is pinned.
+  // 15692517979025891395 for the foam without ADR-0080's gate, on this dam, when the share of the
+  // loss that holds air was 0.4: built so, with surface_breaks answering true everywhere, this code
+  // gave the same number (MSVC, 2026-12-23).
   constexpr u64 k_w193_pin_owed = 0;
   const u64 hash = solver.state_hash();
   if (hash != k_w193_pin_owed) MESSAGE("the foam's dam break hashes to " << hash << "ull");

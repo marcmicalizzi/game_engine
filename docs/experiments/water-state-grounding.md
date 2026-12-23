@@ -588,8 +588,8 @@ metre of water; how much white that is belongs to the drawing.
 
 | number | value | from | how firm |
 |---|---|---|---|
-| air a joule holds | 0.4 / (ρ g d) m³/J, d the plume's depth | *derived*: keeping a volume V of air at a depth d takes ρ g V d; the form is Callaghan's (2018, abstract read, above), cover proportional to the dissipation and inverse in the plume's depth | the form firm |
-| the share | 0.4 | **the engine's own, unread**: the middle of the 30 to 50 % a search summary gives for breaking waves (§4) | no source read; near the top of the range for breakers and well over what a jump's air gives (below) |
+| air a joule holds | 0.2 / (ρ g d) m³/J, d the plume's depth | *derived*: keeping a volume V of air at a depth d takes ρ g V d; the form is Callaghan's (2018, abstract read, above), cover proportional to the dissipation and inverse in the plume's depth | the form firm |
+| the share | 0.2 (2026-12-23; first written 0.4) | **the engine's own, unread**: the middle of 0.17 to 0.22, what the surf zone's studies give (Hoque 2002, below), a secondary reading. The 0.4 was recalled, the middle of the 30 to 50 % a search summary gives for breaking waves (§4) and near the top of the published 0.04 to 0.5 | no source read; still over what a jump's air gives (below) |
 | the speed that takes air in | 1.0 m/s | **the engine's own, unread**: within [white-water](white-water.md#what-white-water-is)'s inception, 0.74 to 1.58 m/s; a search summary of Chanson (1995, gas transfer at hydraulic jumps) gives 0.8 to 1 m/s for jumps and plunging jets alike, one of 2009 gives 0.5 to 2 m/s for turbulent flows | the range agrees across them, the value is the engine's; the papers' own texts refused the fetch |
 | fresh water's decay | d / 0.25 m/s | the rise of 0.25 m/s is **the engine's own, unread**; a plume clears as its bubbles rise (white-water's u_r, recalled there; "within about a second" above): one second for d = 0.25 m | the engine's form; short against the 2.54 s of fresh foam (below) |
 | salt water's decay | 2.6 s | Callaghan et al. (2012), "Observed variation in the decay time of oceanic whitecap foam", abstract read as OpenAlex's record gives it: 552 breakers, 0.2 to 10.4 s an event, the area-weighted mean of four periods 1.4 to 4.8 s; 2.6 is those two's geometric mean (*derived*) | the range read, the choice the engine's |
@@ -599,7 +599,7 @@ metre of water; how much white that is belongs to the drawing.
 **What the literature gives for them** (a second search, 2026-12-22). Every row is a **secondary
 reading**: *extract*, a figure the search returned from the paper's indexed text or abstract, the page
 round it not seen; *through*, another text reports it. The papers' own pages refused the fetch or came
-as undecoded PDFs, so **"unread" stands above and no value has moved**. Citations are in
+as undecoded PDFs, so **"unread" stands above, and only the share has moved**. Citations are in
 [the list](#the-sources-and-how-far-each-was-read).
 
 | number | range | conditions | source | secondary reading |
@@ -624,12 +624,13 @@ air drawn in over the water's discharge, β = 0.018 (Fr₁ − 1)^1.245 in an op
 at a mean depth d takes ρ g β q d and the jump loses ρ g q ΔE, so the share is β d / ΔE (*derived*):
 0.05 to 0.07 over that whole range with d = h₂ / 2, which is assumed, and twice that at d = h₂. So the
 literature bears out the form, air in proportion to the loss, and not the number: for the reference's
-standing jump (a Froude number of 3.2) 0.4 would give, were its whole loss fed, 0.54 m³ of air a cubic
+standing jump (a Froude number of 3.2) 0.2 would give, were its whole loss fed, 0.27 m³ of air a cubic
 metre of water against the correlation's 0.047 (fits for closed conduits, Wisner 1965 and Kalinske and
 Robertson 1943 through the same page, come to 0.041 and 0.019 there). **The readings suggest 0.2 for a sea's breaker and a surf
-bore and 0.1 for a stream's jump**; the constant is 0.4 until the owner rules. One thing pulls the other
-way: what is seen is the air present and not the flux, and over that jump's roller, 3.6 m long, 0.4 holds
-a mean air content of about 0.2 and 0.1 about 0.05 (*derived*), where natural jumps have about 0.25
+bore and 0.1 for a stream's jump**. The constant is the first; a jump's own share is owed, with the
+drawing and once ADR-0091 is accepted (roadmap W193, T391). One thing pulls the other
+way: what is seen is the air present and not the flux, and over that jump's roller, 3.6 m long, 0.2 holds
+a mean air content of about 0.1 and 0.1 about 0.05 (*derived*), where natural jumps have about 0.25
 ([white-water](white-water.md#what-was-read-and-how-far)'s Valle and Pasternack, an abstract). A white
 that looks too thin at a lower share wants a longer life or the drawing's scale, not the share.
 

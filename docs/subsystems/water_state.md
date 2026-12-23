@@ -389,8 +389,9 @@ where its surface rises at `k_breaking_rise` × √(g h) or faster, 0.65, the ri
 the step's transport less its depth before, over Δt. No plane is kept for it. It lights a bore that
 moves and keeps an unbroken wave dark (a case for each). *Two things follow from it.* A first-order
 front rises over the time it takes to cross the cells it is smeared on, so the rise falls as the cell
-grows while the onset stays: how much of a bore's loss passes on 0.1 m and on 0.25 m cells is
-measured by a case and held to nothing, and the figures are owed. And **a jump that stands still
+grows while the onset stays: of the loss beside the same bore's front 98.5 % passes on 0.1 m cells and
+**none on 0.25 m, the live scenes' size** (2026-12-23, a case that holds neither): there a moving bore
+is dark too, which goes to the owner with ADR-0091. And **a jump that stands still
 raises its surface nowhere, so the gate keeps it dark**: a stream's white below a weir or in a riffle
 is not made, which a case holds so that the choice is visible.
 
@@ -399,19 +400,19 @@ as [ADR-0091](../adr/0091-a-standing-jump-feeds-the-foam.md), roadmap T391). Wit
 a face where the water passes from shooting to tranquil **over the ground** feed as well
 (`front_stands`: u_a² ≥ g h_a on the shallow side and u_b² < g h_b on the deep one), whatever their
 surface does. A bore running into still water does not shoot over the ground ahead of it, so the term
-adds nothing there. The scheme holds a jump in two or three faces of which one passes, so what feeds
-is a share of the jump's whole loss; the share is measured by a case and owed.
+adds nothing there. What feeds is the loss in the two cells beside the one face that passes: 99.6 % of
+the jump's whole loss in the case's jump (2026-12-23).
 
 *The speed that takes air in*: `min_speed_m_per_s` is compared with w and not with the cell's own
 speed, since the speeds at which air starts to be drawn in are given against the water being struck,
 and the deep side of a jump, which is where the loss falls, moves slowly.
 
 *The foam* is `foam_config(config, water, plume_depth)`: amounts are metres of air (a volume an area),
-made at 0.4 / (ρ g d) a joule for a plume d deep, where the water enters at 1 m/s or faster, and
+made at 0.2 / (ρ g d) a joule for a plume d deep, where the water enters at 1 m/s or faster, and
 fading in d / 0.25 m/s in fresh water (one second for 0.25 m) or in 2.6 s in salt. **The share of
-0.4, the metre a second and the quarter metre a second are the engine's own, unread**; the grounding
-page has the ranges published for each, by secondary readings, most of which put the share lower, and
-how each was read ([the foam's numbers](../experiments/water-state-grounding.md#the-foams-numbers)).
+0.2, the metre a second and the quarter metre a second are the engine's own, unread**; the grounding
+page has the ranges published for each, by secondary readings (the share is the middle of the surf
+zone's), and how each was read ([the foam's numbers](../experiments/water-state-grounding.md#the-foams-numbers)).
 
 *What it costs when no quantity asks*: nothing. The per-face speeds (w, its sign negative where the
 front also stands) are two arrays made only for a solver with such a quantity, and every other
@@ -435,12 +436,12 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | `two carried quantities are counted and the step does not know which is which` | the rough slope with a foam made by the dissipation (decay 4 s) and a sediment settling and lifted, 30 s; again with the two swapped | each account closes to 1e-12; swapped, every byte of each quantity and of the water is the same | foam 0, sediment 1.9e-14 |
 | `a carried concentration makes no new extremum` | a concentration in [0.2, 0.8] over a dam's break on a bumpy bed, 20 s | inside [0.2, 0.8] to 1e-12 in every cell over 1 µm deep | 0.20023 to 0.79940 |
 | `a bore's dissipation is the jump's head loss times the flux through it` | Stoker's case at 800 cells, 4 s to 6 s | the step's loss rate within 25 % of Bélanger's; the given-out dissipation within 50 %, four fifths of it within 0.5 m of the bore | +9 %; +27 %; 93 % |
-| `a dam's break makes foam at its bore, as much as the bore's loss pays for` (W193, `foam_tests.cpp`, with the nine rows after it; **written 2026-12-22 and not yet compiled or run**, so what they measure is owed) | 1 m onto 0.2 m, 400 cells of 0.1 m, 2 s | what the account gained within 1e-9 of the sum, step by step, of the loss in the cells beside a front whose surface rises past the gate, worked out again outside the solver; more than none in the last half second; none behind the dam, 1e-6 ahead of the bore; four fifths of the loss within a metre of the bore is beside a front | owed |
-| `how much of a bore's loss passes the gate, by the cell` | the same dam on 0.1 m and on 0.25 m cells | the account within 1e-9 of what the gate says, and the standing term adding nothing to a running bore; the share of the loss that passes from 1.5 to 2 s is **reported and not held** | owed, for the owner with ADR-0091 |
+| `a dam's break makes foam at its bore, as much as the bore's loss pays for` (W193, `foam_tests.cpp`, with the nine rows after it; measured 2026-12-23) | 1 m onto 0.2 m, 400 cells of 0.1 m, 2 s | what the account gained within 1e-9 of the sum, step by step, of the loss in the cells beside a front whose surface rises past the gate, worked out again outside the solver; more than none in the last half second; none behind the dam, 1e-6 ahead of the bore; four fifths of the loss within a metre of the bore is beside a front | 91 % |
+| `how much of a bore's loss passes the gate, by the cell` | the same dam on 0.1 m and on 0.25 m cells | the account within 1e-9 of what the gate says, and the standing term adding nothing to a running bore; the share of the loss that passes from 1.5 to 2 s is **reported and not held** | 98.5 % on 0.1 m, **0 on 0.25 m**, for the owner with ADR-0091 |
 | `the foam's account closes and its bytes are one on every toolchain` | the dam on 0.1 m, and along y | held + out + decayed = made to 1e-12; the state's hash pinned; along y the same foam to 1e-12 | the pin is owed: the case fails until it is taken |
-| `a standing jump is dark under the gate and white with the standing term` | 0.2 m at 4.43 m/s into 0.8 m, held by the level downstream, 10 to 12 s | the loss beside its front within 2 % of ρ g q (h₂ − h₁)³ / (4 h₁ h₂); under the gate alone no foam to the bit; with the term what the loss beside the passing face pays for, to 1e-9; none upstream | the term's share of the loss owed |
-| `a bore too slow to take air in makes no foam` | the dam at 1/200, 5 mm onto 1 mm, 0.14 s | zero; not zero with the least speed taken away | owed |
-| `water that loses energy with no front makes no foam` | a run on a 5 % plane, a calm sill, a wave of 0.3 m on a metre that breaks into a weak bore, a smooth wave of 6 cm on 10 cm of water on 0.25 m cells stopped before it breaks; the least speed taken away, with the standing term and without | zero | owed |
+| `a standing jump is dark under the gate and white with the standing term` | 0.2 m at 4.43 m/s into 0.8 m, held by the level downstream, 10 to 12 s | the loss beside its front within 2 % of ρ g q (h₂ − h₁)³ / (4 h₁ h₂); under the gate alone no foam to the bit; with the term what the loss beside the passing face pays for, to 1e-9; none upstream | 99.6 % beside the front, all of it fed by the term |
+| `a bore too slow to take air in makes no foam` | the dam at 1/200, 5 mm onto 1 mm, 0.14 s | zero; not zero with the least speed taken away | 0 |
+| `water that loses energy with no front makes no foam` | a run on a 5 % plane, a calm sill, a wave of 0.3 m on a metre that breaks into a weak bore, a smooth wave of 6 cm on 10 cm of water on 0.25 m cells stopped before it breaks; the least speed taken away, with the standing term and without | zero | 0 |
 | `a still pool makes no foam at any tick` | two pools and a wall over a stepped bed, 600 steps | zero | — |
 | `a patch of foam with no source fades by e in its stated time` | still water, fresh and salt | 1e-12 | — |
 | `a front's speed is the water's into it, whoever watches and from any side` | the closed form's jump, standing and drifting, both ways round; six faces that are none | 1e-12; zero | — |
@@ -840,10 +841,10 @@ device and need nothing.
 **The port some of the foam's bounds were first tried on** (W193, 2026-12-22). The foam was written
 before it could be compiled, and an earlier form of it, without the gate, was tried on a one-row port
 of the step to another language's doubles. The port is held to this step by one number only, the
-pinned bytes of Stoker's case at 800 cells, which carries nothing; nothing holds the port's foam to
-this one's. **So no figure of it stands on this page, and the foam's pin is owed**: it is taken from
-the first build, held on the other toolchains, and any difference from the port's number for the
-ungated form, which the case names, is explained first.
+pinned bytes of Stoker's case at 800 cells, which carries nothing. Its foam's bytes are this one's too:
+built with the gate answering true everywhere and the share at the 0.4 it then had, the step gave the
+port's hash, the number the case names (MSVC, 2026-12-23). **The foam's pin is still owed**: the case
+prints it, and it is held on the other toolchains before it is filled in.
 
 ## Not yet built
 

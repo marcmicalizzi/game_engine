@@ -144,9 +144,9 @@ enum class FoamWater : u8 { fresh = 0, salt = 1 };
 /// source of an inception speed was read, only summaries of some.
 inline constexpr f64 k_foam_entrain_speed_m_per_s = 1.0;
 /// The share of a front's loss that goes into holding air down against its buoyancy. The engine's
-/// own, unread: secondary readings alone, most of them lower, which suggest 0.2 for a surf bore and
-/// 0.1 for a stream's jump (the page named above).
-inline constexpr f64 k_foam_air_share = 0.4;
+/// own, unread: the middle of what the surf zone's studies give, 0.17 to 0.22, by a secondary
+/// reading; one like it suggests 0.1 for a stream's jump (the page named above).
+inline constexpr f64 k_foam_air_share = 0.2;
 /// A bubble's rise, m/s: a fresh plume clears in its depth over this. The engine's own, unread:
 /// recalled on the white water's page, and secondary readings of 0.22 to 0.30.
 inline constexpr f64 k_foam_bubble_rise_m_per_s = 0.25;

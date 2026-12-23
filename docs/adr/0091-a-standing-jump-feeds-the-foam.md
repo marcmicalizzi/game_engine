@@ -29,13 +29,13 @@ Proposed; nothing below holds until the owner accepts it.
 
 - With the term, a jump below a weir or in a riffle is white while the water runs. Without it such water is dark, and a case holds that, so the choice is visible in the tests and not only here.
 - A bore running into still water does not shoot over the ground ahead of it, so the term adds nothing there; a wave's foam is the gate's alone. A bore running down a stream that already shoots may meet both, and is fed once.
-- The scheme holds a standing jump in two or three faces, and only the one where the water passes from shooting to tranquil feeds, so the foam is made from a share of the jump's head loss and not all of it. That share is measured by a case and is **owed**: nothing of this has been compiled or run as this is written.
-- **The gate itself is owed a reading, and it goes to the owner with this record.** A first-order step smears a bore over some cells, so its surface rises more slowly the wider the cell, while the onset stays. By an estimate and not a run, the dam break the cases use passes the gate on 0.1 m cells and may not on 0.25 m, the live scenes' size. A case measures the share of the bore's loss that passes on both. If moving bores prove dark on wide cells, that is a second reason to reopen the ninth decision, and this term does not mend it. No constant was tuned to hide it.
+- The scheme holds a standing jump in two or three faces, and only the one where the water passes from shooting to tranquil feeds, so the foam is made from the loss beside that face and not the jump's whole. In the case's jump (a Froude number of 3.2) the difference is small: 99.6 % of the head loss feeds (2026-12-23, the reference).
+- **The gate's own reading goes to the owner with this record: on the live scenes' cells it keeps moving bores dark.** A first-order step smears a bore over some cells, so its surface rises more slowly the wider the cell, while the onset stays. The dam break the cases use, 1 m onto 0.2 m, passes 98.5 % of the loss beside its front on 0.1 m cells and **none on 0.25 m**, the live scenes' size (2026-12-23, the reference). That is a second reason to reopen the ninth decision, and this term does not mend it. No constant was tuned to hide it.
 - Nothing changes for water that carries no foam.
 
 ## Revisit when
 
-- The dam's reading on 0.1 m and 0.25 m cells is in: whether the gate does what the ninth decision meant on the live scenes' cells.
+- The owner has judged the dam's reading above: whether the gate does what the ninth decision meant on the live scenes' cells.
 - The step is taken to second order (roadmap W199), which narrows a front and moves both terms' shares.
 - The foam is drawn, and a stream's white is judged by eye against its jumps.
 - A test on a whole front, across cells, is built: both terms are readings of single faces.
