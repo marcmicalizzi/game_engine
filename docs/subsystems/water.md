@@ -175,7 +175,7 @@ So it is continuous in the speed and in the depth, and never falls as the flow q
 
 **What it costs.** Off, nothing: the branch hangs on a specialization constant (`gfx::k_spec_water_live_flume`, 365) that no pipeline is given. On, the pipelines of the resolve's water modules in a scene with a live body carry it, and the class fold's water classes there (`water_live_slope.h`); no load and no byte a cell; its time and registers are not measured. The switch is read when the pipelines are made.
 
-**What holds it** (the device's cases not run yet, 2026-12-23): in `water_live_ground_tests.cpp`, the law by hand and at each of the runs, and on a device two streams against the reference and the off side's bytes; in `scene_pipeline_list_tests.cpp`, which pipelines carry the constant. **Held by no case**: the class fold's own call, whose rule alone is asked. **What a default needs**: the owner's eye on a medium-flow stream (10 cm at about 0.47 m/s), which **no scene holds yet**, and on the hollow.
+**What holds it** (its device cases green 2026-12-23): in `water_live_ground_tests.cpp`, the law by hand and at each of the runs, and on a device two streams against the reference and the off side's bytes; in `scene_pipeline_list_tests.cpp`, which pipelines carry the constant. **Held by no case**: the class fold's own call, whose rule alone is asked. **What a default needs**: the owner's eye on a medium-flow stream (10 cm at about 0.47 m/s), which **no scene holds yet**, and on the hollow.
 
 #### The flow's own surface
 
