@@ -23,9 +23,10 @@ E = F0 A + F90 B = F0 E1 + (F90 − F0) B, with E1 = A + B.
 - **E1** is what a white metal's lobe returns of the light that arrives.
 - **B** is the part that comes by Schlick's fifth power and does not scale with F0.
 
-Both are fitted, and not A and B, because 0 ≤ F0 ≤ F90 makes both weights non-negative: two fits
-that are never under their integrals give an E that is never under its own for **any** reflectance a
-material declares. The hemisphere average, Eavg = 2 ∫ E1 x dx, is integrated and fitted beside them.
+Both are fitted, and not A and B, because 0 ≤ F0 ≤ F90 makes both weights non-negative: **if** two
+fits are never under their integrals, the E they give is never under its own, for any reflectance a
+material declares. These two are under theirs in places, and E is then under by no more than the
+worse of them. The hemisphere average, Eavg = 2 ∫ E1 x dx, is integrated and fitted beside them.
 
 ### The quadrature
 
@@ -190,10 +191,12 @@ of a code under at F0 0 (read once, by a side check). A second integral, by a si
 committed case, gives 0.966 of a code at roughness 0.284, n·v 0.949, and 0.257, 0.204 and 0.152 at
 F0 0.01, 0.02 and 0.04, and 0.092 for the lamps.
 
-**Where the check in codes is silent.** Two codes above black are an albedo of 2.33·10⁻⁵, and 23 of
-the 1,089 points of the grid reflect less than that at F0 0 (counted once, by a side check). There
-no fit can be two codes under, not even one that returns nothing: the check cannot fail there, by
-arithmetic.
+**What neither check can hear.** Two codes above black are an albedo of 2.33·10⁻⁵, and 23 of the
+1,089 points of the grid reflect less than that at F0 0. There no fit can read two codes under, not
+even one that returns nothing, so the check in codes is silent by arithmetic. The check in albedo
+has a wider blind place of its own: the 106 points where B is less than its limit, 5·10⁻⁴, and a fit
+that returned nothing would pass it. At the 83 between, only the check in codes holds the under side
+(the counts read once, by a side check).
 
 **What the low reflectances changed.** At F0 0 the reflection is B alone, with no E1 to lean on, and
 it falls to nothing face on, where the display's curve is steepest. Fitted at F0 0.04 alone the
@@ -253,10 +256,10 @@ And 1 − W is x V + y² (D − N) over the denominator, where D − N, 4.08 + 1
 
 **The margin.** Over, 0.45 code for the lamps and 0.43 for the sky; under, 1.95 and 1.04. At thrice
 the grid's density, 97 × 97, the same coefficients read 1.55 and 1.58 codes over and 3.7·10⁻⁴ (E1)
-and 2.3·10⁻⁴ (B) under, which is 0.96 of a code, so the bound holds between the points too. The
-nearest limit is the one in albedo under the integral: 1.3·10⁻⁴ of its 5·10⁻⁴ is left, and that is
-about a thousand times the last digit of a 32-bit float at 1, in which the fit is read. Read with a
-second integral and evaluator on 193 × 193 and 60,000 random points, by a side check and not a
+and 2.3·10⁻⁴ (B) under, and at most 0.96 of a code under, so the bound holds between the points too.
+The nearest limit is the one in albedo under the integral: 1.3·10⁻⁴ of its 5·10⁻⁴ is left, and that
+is about a thousand times the last digit of a 32-bit float at 1, in which the fit is read. Read with
+a second integral and evaluator on 193 × 193 and 60,000 random points, by a side check and not a
 committed case, the same coefficients are at worst 1.536 codes over for the lamps, and for the sky
 1.585 over and 0.97 under, both at F0 0.
 
@@ -326,10 +329,10 @@ with F90 1, and 1.33 gives 0.02), so the bound covers them all, unwidened, and t
 against them all. Above 0.04 E1's share grows, until at 1 it is all there is. The skipped case
 prints 0.08, 0.2, 0.5 and 1 as well, held by nothing: the form kept reads 1.34, 1.20, 1.21 and 1.45.
 
-**Read for a sky at display white**, and through the display's 1/2.2 curve. A brighter sky shows
-more of the same error: one four times white reads 1.88 times as many codes on a dark reflection, by
-arithmetic, so 1.57 would be about 2.95. An HDR curve is another measure, and the fit has not been
-judged by one.
+**The measure is a sky at display white**, through the display's 1/2.2 curve, and the bound of two
+codes is for that sky. A brighter one is the stated limit of the claim and not a second bound: a sky
+four times white reads 1.88 times as many codes on a dark reflection, by arithmetic, so 1.57 becomes
+about 2.95. An HDR curve is another measure, and the fit has not been judged by one.
 
 A fixed 0.01 or 0.02 of albedo, proposed first, would be 4 to 7 codes on a rough white metal.
 
@@ -341,7 +344,8 @@ of the form kept on that side is 0.96, at F0 0, roughness 0.28, n·v 0.94.
 
 ## Nothing returns more than it receives
 
-Primes are the fit. c = 1/E1′ − 1 is never negative.
+Primes are the fit. c = 1/E1′ − 1 is never negative. The three lines below are for a fit nowhere
+under its integral; this one is under by up to 3.7·10⁻⁴, which is what the slack at the end is for.
 
 - **White metal**: E1/E1′ ≤ 1.
 - **Any F0, F90 = 1**: (1 + c F0)(F0 A + B) is convex in F0, so it is under the line between its
@@ -395,4 +399,9 @@ before the page of the model itself is final: read at first hand, or said there 
   `evaluate` moves with its shader twin in one commit; and the design, before any draft, says what
   an under-reading of the fit does to whatever is computed from it (a remedy that divides by a
   returned energy turns an under-reading into light gained), at F0 0 first, with the number.
+- **Before any draft of that stage, too**: the design reads from the sky model, not by guess, the
+  brightest sky radiance relative to the scene's white that a reflection can meet outside the sun's
+  disc, at midday and at a low sun, and states the fit's reading in codes there at F0 0; if that is
+  over two codes it is a look against a cost and goes to the owner as a setting shown, never a quiet
+  pass.
 - Everything about the drawn model: its cost, its registers, its pictures.
