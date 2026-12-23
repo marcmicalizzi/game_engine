@@ -577,6 +577,48 @@ TEST_CASE("roots: a link inside a root that leads out is followed and refused") 
   CHECK(b.relative == "inside.txt");
 }
 
+// `<name>://` was held to the root it names by its spelling alone, before links are resolved, so a
+// link inside one root answered under whichever other root its target lay in: `work://lib/a.txt`
+// was `lib://a.txt`. The root a path names is the one the client asked for, and the link was made
+// by whoever filled the directory.
+TEST_CASE("roots: a named path whose link leads into another root is refused") {
+  Fixture f;
+  // Two roots beside "work", one the host may only read and one it may write.
+  const std::string lib = f.tmp.path() + "/lib";
+  const std::string bin = f.tmp.path() + "/bin";
+  make_dir(lib);
+  make_dir(bin);
+  put(lib + "/a.txt", "a");
+  put(bin + "/b.txt", "b");
+  REQUIRE(f.roots.add("lib", lib, false) == Status::Ok);
+  REQUIRE(f.roots.add("bin", bin, true) == Status::Ok);
+  if (!make_dir_link(lib, f.root + "/to_lib") || !make_dir_link(bin, f.root + "/to_bin")) {
+    MESSAGE("no directory link could be made here; skipped");
+    return;
+  }
+  CHECK(f.refuse("work://to_lib/a.txt") == Refusal::outside);
+  CHECK(f.refuse("work://to_lib") == Refusal::outside);
+  CHECK(f.refuse("work://to_lib/new.txt", Access::write) == Refusal::outside);
+  // The writable one is where it matters: `work://` wrote into `bin://`.
+  CHECK(f.refuse("work://to_bin/b.txt") == Refusal::outside);
+  CHECK(f.refuse("work://to_bin/new.txt", Access::write) == Refusal::outside);
+  CHECK(f.refuse("work://to_bin/d", Access::make_directory) == Refusal::outside);
+  // Each file by its own root's name is as it was.
+  CHECK(f.allow("lib://a.txt").portable() == "lib://a.txt");
+  CHECK(f.allow("bin://new.txt", Access::write).portable() == "bin://new.txt");
+  // A path that names no root answers under the root its target is in, by that root's rules: it
+  // promised no other.
+  CHECK(f.allow("to_lib/a.txt").portable() == "lib://a.txt");
+  CHECK(f.refuse("to_lib/new.txt", Access::write) == Refusal::read_only_root);
+  // A link that stays under the root it names is followed, into a root inside it too.
+  make_dir(f.root + "/refs");
+  put(f.root + "/refs/r.txt", "r");
+  REQUIRE(f.roots.add("refs", f.root + "/refs", false) == Status::Ok);
+  REQUIRE(make_dir_link(f.root + "/refs", f.root + "/to_refs"));
+  CHECK(f.allow("work://to_refs/r.txt").portable() == "refs://r.txt");
+  CHECK(f.refuse("work://to_refs/new.txt", Access::write) == Refusal::read_only_root);
+}
+
 TEST_CASE("roots: a file symbolic link inside a root that leads out") {
   Fixture f;
   if (!make_file_symlink(f.outside + "/secret.txt", f.root + "/secret_link.txt")) {

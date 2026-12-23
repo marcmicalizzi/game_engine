@@ -788,8 +788,11 @@ bool Roots::admit(std::string_view path, std::string_view base, Access access, A
   if (why != Refusal::none) return false;
   if (resolved != nullptr) *resolved = canonical;
   // A named path stays under the root it names: "out://../layers" is not a way to spell the
-  // document.
-  if (!named_base.empty() && !path_is_under(lexical, named_base)) {
+  // document, and neither is a link inside `out` that leads into another root: `out://to_work/x`
+  // would answer as `work://x`, by the rules of a root the client did not name. A root inside this
+  // one still answers for its own files, since they are under both.
+  if (!named_base.empty() &&
+      (!path_is_under(lexical, named_base) || !path_is_under(canonical, named_base))) {
     why = Refusal::outside;
     return false;
   }

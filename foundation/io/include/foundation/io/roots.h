@@ -165,7 +165,8 @@ class Roots {
   // specific one that allows the access. False with `why`; `resolved` (when given) is the canonical
   // form when step 8 was reached, for the operator's log only. `<root>://` naming a root this host
   // does not have, or one whose directory is gone, is `Refusal::unknown_root`: never resolved any
-  // other way.
+  // other way. A `<root>://` path stays under the root it names, as text and once its links are
+  // followed: one that leaves it is `Refusal::outside`, even where another root holds the target.
   bool admit(std::string_view path, std::string_view base, Access access, Admitted& out,
              Refusal& why, std::string* resolved = nullptr) const;
   // A path this host made or opened, as `<root>://<relative>`; false when no root holds it.
