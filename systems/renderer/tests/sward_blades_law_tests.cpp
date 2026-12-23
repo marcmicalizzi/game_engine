@@ -7,8 +7,9 @@
 //
 // **No device**: the cook, the cut, the wind's pose, the picture, the sun's rays and the shading
 // are all the CPU's. What is asserted is the tool: that the same summing code fed the law's own
-// leaves gives the law, that the picture's pixel count is the captures', and that hiding the sun
-// adds no light. Every ratio is printed and none is asserted; the lines begin `G329 |`.
+// leaves gives the law, that the picture's pixel count is the captures', that hiding the sun adds
+// no light, and that the flight's arithmetic fed this picture's own pixels gives back their sums.
+// Every ratio is printed and none is asserted; the lines begin `G329 |`.
 //
 // The last case is the flight that settles what the CPU cannot. It wants a graphics card, is
 // skipped unless asked for (`--no-skip`), and **has never been run**.
@@ -508,6 +509,50 @@ struct Colour {
   }
 };
 
+// What the flight makes of one pixel of its captures: the ambient, and the albedo it is of. The
+// flight and the case that holds its arithmetic with no device both call this. `albedo_view` is
+// `ResolveMode::Albedo`, which visibility_resolve.slang returns through `display_encode`, x^(1/2.2)
+// whatever the target's encoding; `normal_view` is `ResolveMode::Normals`, the interpolated normal
+// before the resolve turns it to its triangle's side of the eye. A card under the law reads neither
+// its plane nor its normal.
+struct Apart {
+  Dvec3 albedo, ambient;
+  bool turned = false;
+};
+Apart apart_of(bool card, Dvec3 albedo_view, Dvec3 normal_view, Dvec3 view,
+               const Hemisphere& hemisphere) {
+  const auto decoded = [](f64 v) { return std::pow(std::max(v, 0.0), 2.2); };
+  Apart out;
+  ref::Surface s;
+  s.roughness = 0.7;
+  s.albedo = Dvec3{decoded(albedo_view.x), decoded(albedo_view.y), decoded(albedo_view.z)};
+  s.view = view;
+  out.albedo = s.albedo;
+  if (card) {
+    const gfx::SwardCard facing = gfx::sward_card_of(Vec3{0.0f, 1.0f, 0.0f}, narrow(view));
+    const f64 share = wide(facing.facing), n_y = wide(facing.normal.y);
+    const Dvec3 round =
+        (hemisphere.along(n_y) * (1.0 + share) + hemisphere.along(-n_y) * (1.0 - share)) * 0.5;
+    out.ambient = ambient_of(s, round, wide(facing.n_dot_v));
+    return out;
+  }
+  Dvec3 n = ref::normalize(normal_view * 2.0 - ref::splat(1.0));
+  // The resolve turns it by the triangle's plane, which no view holds; the eye's side is the same
+  // answer on every pixel of the strip, which the case with no device checks.
+  out.turned = ref::dot(n, view) < 0.0;
+  if (out.turned) n = -n;
+  out.ambient = ambient_of(s, hemisphere.along(n.y), ref::dot(n, view));
+  return out;
+}
+
+// The two views as the resolve writes them, for that case.
+Dvec3 encoded(Dvec3 v) {
+  return Dvec3{std::pow(v.x, 1.0 / 2.2), std::pow(v.y, 1.0 / 2.2), std::pow(v.z, 1.0 / 2.2)};
+}
+Dvec3 normal_view_of(const Facet& f, Dvec3 b) {
+  return ref::normalize(f.n[0] * b.x + f.n[1] * b.y + f.n[2] * b.z) * 0.5 + ref::splat(0.5);
+}
+
 f64 inclination(Dvec3 n) { return std::acos(std::min(1.0, std::fabs(n.y))) * 180.0 / k_pi_d; }
 
 // The parameter in [from, to] where `value` crosses `target`, by a walk and a bisection: every
@@ -706,8 +751,8 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
       f64 maps_share = 0.0;
       const Sum every = sum_facets(near_form.facets, blade, light);
       Sum eye_sees, lit, flat, turned, law, law_dense, fine, fine_lit;
-      Colour whole, whole_lit, whole_maps, law_whole, dense_whole, near_ambient, law_ambient;
-      u32 lit_pixels = 0, sunward = 0;
+      Colour whole, whole_lit, whole_maps, law_whole, dense_whole, near_ambient, law_ambient, flown;
+      u32 lit_pixels = 0, sunward = 0, turned_round = 0;
       for (const Pixel& p : seen) {
         const Facet& f = near_form.facets[p.facet];
         ref::Surface s = blade;
@@ -724,6 +769,10 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
         whole.add(sent.diffuse + sent.lobe + ambient);
         whole_lit.add(blocked ? ambient : sent.diffuse + sent.lobe + ambient);
         near_ambient.add(ambient);
+        const Apart apart =
+            apart_of(false, encoded(s.albedo), normal_view_of(f, p.b), s.view, hemisphere);
+        flown.add(apart.ambient);
+        turned_round += apart.turned ? 1u : 0u;
         // The engine's own two answers for the sun: the rays meet no sward, and the maps hold the
         // ground alone where the strip reads them.
         u32 which = 0;
@@ -808,29 +857,36 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
           wide(maps.cascades[0].texel_world), wide(maps.cascades[1].texel_world),
           wide(maps.cascades[2].texel_world), wide(maps.cascades[3].texel_world)));
       if (whole_table) {
+        // The flight's arithmetic on this picture's own pixels, against the sums above.
+        const f64 left = whole.luminance() - flown.luminance();
+        say(
+            text("%s | sun %s | the flight's arithmetic on this picture: ambient %.5f of %.5f, sun "
+                 "%.5f of %.5f, %u normals turned of %u",
+                 pose.c_str(), sun.name, flown.luminance(), near_ambient.luminance(), left, y_b,
+                 turned_round, seen.size()));
+        CHECK(std::fabs(flown.luminance() - near_ambient.luminance()) <=
+              1e-6 * near_ambient.luminance());
+        CHECK(std::fabs(left - y_b) <= 1e-6 * near_ambient.luminance());
         ref::Surface middle = blade;
         middle.view = ref::normalize(Dvec3{0.0, k_eye_m, 25.0});
-        say(text("%s | sun %s | the one inclination that gives (b): %s deg | the chi: %s",
-                 pose.c_str(), sun.name,
-                 crossings(
-                     [&](f64 degrees) {
-                       const leaves::Sums tilted =
-                           leaves::leaves(middle, up, light, std::cos(degrees * k_pi_d / 180.0),
-                                          180, 0.5, true, true);
-                       return ref::luminance(tilted.light) / tilted.area;
-                     },
-                     y_b, 0.0, 90.0, 45)
-                     .c_str(),
-                 crossings(
-                     [&](f64 chi) {
-                       return ref::luminance(leaves::near_form_direct(middle, up, light, chi));
-                     },
-                     y_b, 0.1, 4.0, 20)
-                     .c_str()));
+        const auto tilted_to = [&](f64 degrees) {
+          const leaves::Sums tilted = leaves::leaves(
+              middle, up, light, std::cos(degrees * k_pi_d / 180.0), 180, 0.5, true, true);
+          return ref::luminance(tilted.light) / tilted.area;
+        };
+        const auto spread_at = [&](f64 chi) {
+          return ref::luminance(leaves::near_form_direct(middle, up, light, chi));
+        };
+        say(
+            text("%s | sun %s | the one inclination that gives (b): %s deg at four times the rows, "
+                 "%s at the captures' | the chi: %s, %s",
+                 pose.c_str(), sun.name, crossings(tilted_to, y_fine, 0.0, 90.0, 45).c_str(),
+                 crossings(tilted_to, y_b, 0.0, 90.0, 45).c_str(),
+                 crossings(spread_at, y_fine, 0.1, 4.0, 20).c_str(),
+                 crossings(spread_at, y_b, 0.1, 4.0, 20).c_str()));
         f64 spread[3];
         for (u32 k = 0; k < 3; ++k)
-          spread[k] =
-              ref::luminance(leaves::near_form_direct(middle, up, light, 0.5 + 0.25 * k)) / y_fine;
+          spread[k] = spread_at(0.5 + 0.25 * k) / y_fine;
         say(text(
             "%s | sun %s | the whole spread over blades (b at four times the rows): chi 0.50 %.3f, "
             "0.75 %.3f, 1.00 %.3f",
@@ -873,6 +929,19 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
                 mask_footprint(footprint(f, p, eye, atlas.levels[0]), atlas.levels[0]), rgb, a);
     return a >= atlas.cutoff;
   };
+  // Whether a level of the driver's own choosing gives the captures' count by maps.
+  std::string by_shift;
+  for (i32 shift = -2; shift <= 2; ++shift) {
+    const auto shifted = [&](const Facet& f, const Pixel& p) {
+      Dvec3 rgb;
+      f64 a = 0.0;
+      anisotropic(atlas, uv_at(f, p.b),
+                  mask_footprint(footprint(f, p, eye, atlas.levels[0]), atlas.levels[0]), rgb, a,
+                  shift);
+      return a >= atlas.cutoff;
+    };
+    by_shift += text(" %u", picture(cards.facets, eye, -k_eye_m, shifted).size());
+  }
   const Vector<Pixel> kept[2] = {picture(cards.facets, eye, -k_eye_m, by_rays),
                                  picture(cards.facets, eye, -k_eye_m, by_raster)};
   say(text(
@@ -881,6 +950,8 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
       cards.facets.size(), kept[0].size(), kept[1].size(), atlas.levels[0].width,
       atlas.levels[0].height, card.roughness));
   CHECK(std::fabs(kept[0].size() / 904.0 - 1.0) < 0.05);
+  say(text("cards | pixels by the rasterizers' alpha test read -2 to +2 levels coarser:%s",
+           by_shift.c_str()));
   // The atlas's covered texels and the rest, then what the strip's pixels read of it filtered.
   Dvec3 covered, bare;
   u32 texels = 0;
@@ -936,7 +1007,7 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
       const Hemisphere hemisphere = hemisphere_of(data, light);
       const ShadowCascades maps = cascades_of(light);
       f64 lit_share = 0.0;
-      Colour whole, of_blade;
+      Colour whole, of_blade, card_ambient, flown;
       for (u32 i = 0; i < kept[path].size(); ++i) {
         ref::Surface s = card;
         s.view = -kept[path][i].dir;
@@ -960,8 +1031,12 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
           const Sent sent = law_of(s, up, light);
           (k == 0 ? whole : of_blade)
               .add((sent.diffuse + sent.lobe) * lit + ambient_of(s, ambient, wide(facing.n_dot_v)));
+          if (k == 0) card_ambient.add(ambient_of(s, ambient, wide(facing.n_dot_v)));
         }
+        flown.add(apart_of(true, encoded(albedo[i]), Dvec3{}, s.view, hemisphere).ambient);
       }
+      CHECK(std::fabs(flown.luminance() - card_ambient.luminance()) <=
+            1e-6 * card_ambient.luminance());
       say(
           text("cards | sun %s | %s, whole pixel L* under the law: %.2f with the atlas, %.2f with "
                "the blade's albedo, lit %.3f | captured %.2f",
@@ -973,12 +1048,12 @@ TEST_CASE("sward blades: the near form's own blades summed beside the card's law
   say(text("the case took %.1f s", seconds_since(begun)));
 }
 
-// **The flight. NOT RUN: written on a machine with no graphics card.** It takes the strip apart on
+// **The flight. NOT RUN on a graphics card.** It takes the strip apart on
 // a card, near form and cards under the law, for the three suns by rays and by maps: the pixels,
 // the linear picture (`DisplayEncoding::Linear`), the sun's shadow alone and the albedo alone. The
-// ambient is worked out from the captured normal and albedo as the case above does, and the sun's
-// share is what is left. Skipped by the suites; `--no-skip -tc="sward blades: the flight*"` runs
-// it.
+// ambient is worked out from the captured normal and albedo by `apart_of`, which the case above
+// holds to its own sums, and the sun's share is what is left. Skipped by the suites; `--no-skip
+// -tc="sward blades: the flight*"` runs it.
 TEST_CASE("sward blades: the flight that takes sun, shadow, ambient and albedo apart" *
           doctest::skip()) {
   using engine::renderer::shadow_fixture::Gpu;
@@ -1104,27 +1179,11 @@ TEST_CASE("sward blades: the flight that takes sun, shadow, ambient and albedo a
             const Vector<f32>& light = shots[form][mode].light;
             return Dvec3{wide(light[px * 3]), wide(light[px * 3 + 1]), wide(light[px * 3 + 2])};
           };
-          ref::Surface s;
-          s.roughness = 0.7;
-          s.albedo = read(2);
-          s.view = -eye.ray(px % k_width + 0.5, px / k_width + 0.5);
-          Dvec3 round = Dvec3{};
-          f64 n_dot_v = 0.0;
-          if (form == 0) {
-            const Dvec3 n = ref::normalize(read(3) * 2.0 - ref::splat(1.0));
-            round = hemisphere.along(n.y);
-            n_dot_v = ref::dot(n, s.view);
-          } else {
-            const gfx::SwardCard card = gfx::sward_card_of(Vec3{0.0f, 1.0f, 0.0f}, narrow(s.view));
-            const f64 share = wide(card.facing), n_y = wide(card.normal.y);
-            round =
-                (hemisphere.along(n_y) * (1.0 + share) + hemisphere.along(-n_y) * (1.0 - share)) *
-                0.5;
-            n_dot_v = wide(card.n_dot_v);
-          }
+          const Dvec3 view = -eye.ray(px % k_width + 0.5, px / k_width + 0.5);
+          const Apart apart = apart_of(form == 1, read(2), read(3), view, hemisphere);
           whole.add(read(0));
-          ambient.add(ambient_of(s, round, n_dot_v));
-          base.add(s.albedo);
+          ambient.add(apart.ambient);
+          base.add(apart.albedo);
           // Mid grey is a face turned from the sun, which asks nothing.
           const f64 shadow = read(1).x;
           if (std::fabs(shadow - 0.5) > 1e-3 || form == 1) {
