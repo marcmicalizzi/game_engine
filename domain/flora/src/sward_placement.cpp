@@ -1620,7 +1620,9 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         continue;
       }
       // G168: the class's family by the cell's wetness, one draw for the patch, the cover beneath
-      // its edge and its card in either ring, so no hand-off changes which one a cell stands in.
+      // its edge and its card in either ring, so within its density class no hand-off changes it
+      // (ring 1 may pick the class below, whose families may name other wetnesses). A mesh chosen
+      // from the density's list by any other path asks `wet_family` with this draw too.
       if (entry.wetter_count != 0)
         upper = wet_family(entry, upper, at_cell.wet, unit_of(random, 15));
       const auto& family = p.families[upper];

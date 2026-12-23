@@ -404,8 +404,9 @@ repeats its form's last density with a greater `site_wet` is that class grown we
 form pick the class as before; then the cell's wetness (the stature rule's) picks among the class's
 families, mixing the two either side of it by the cell's hash (stream 15), the same one for the near
 form, its card in either ring and the cover beneath an edge. A recipe's own `site_wet` halves its
-standing dead at 1 and gives its floor more moss
+standing dead at 1, by a design value, and gives its floor more moss
 ([why, and what stays the terrain's](../experiments/meadow-community.md#the-wet-margins-colour-g168)).
+The author keeps a family's `site_wet` equal to its recipes': nothing compares the two.
 An entry that repeats no density reads none of it; one that does and names no form or community reads
 the site of each cell it draws.
 

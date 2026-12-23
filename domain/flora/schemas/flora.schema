@@ -950,10 +950,10 @@ struct Sward @version(11) @additive(5, 6, 7, 8, 9, 10, 11) {
   card_steps: u32 = 0 @since(10)
   /// G168: the wetness of the ground this recipe grows on, 0..1 on the stature rule's own scale
   /// (`meadow_wetness`: 0 the ground's own moisture, 1 a wet margin's). It draws fewer of the
-  /// `straw_share`'s dead leaves, and `--sward-assets` bakes a floor with more moss and a far colour
-  /// with less standing dead; no leaf moves and no live leaf's colour does. A placement picks among
-  /// recipes of several wetnesses by `SwardFamily.site_wet`. Left out of the key at 0
-  /// (docs/experiments/meadow-community.md, "The wet margin's colour (G168)").
+  /// `straw_share`'s dead leaves (half at 1, a design value), and `--sward-assets` bakes a floor with
+  /// more moss and a far colour with less standing dead; no leaf moves and no live leaf's colour
+  /// does. A placement picks among recipes of several wetnesses by `SwardFamily.site_wet`. Left out
+  /// of the key at 0 (docs/experiments/meadow-community.md, "The wet margin's colour (G168)").
   site_wet: f32 = 0.0 @since(11)
 }
 
@@ -1230,7 +1230,8 @@ struct SwardFamily @version(4) @additive(3, 4) {
   /// (16 - n) / 16 to 15/16 of that card. Empty: this class has none, and its cells take it or the
   /// class below whole.
   steps: string[] @since(3)
-  /// G168: the wetness its recipes were cooked for (`Sward.site_wet`), 0..1. A family that repeats
+  /// G168: the wetness its recipes were cooked for (`Sward.site_wet`), 0..1; the author keeps the
+  /// two equal, for the placement sees the cooked mesh's path alone. A family that repeats
   /// the density of its form's last family with a greater `site_wet` is that class grown wetter: a
   /// cell draws the class by its paint as before, then one of the class's families by its own
   /// wetness, the two either side of it mixed by the cell's hash. With no density repeated it is
