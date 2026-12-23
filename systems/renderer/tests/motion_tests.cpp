@@ -1616,7 +1616,9 @@ TEST_CASE("motion: the near cache policy follows the camera and moves no picture
 
 // The cull's padding on the frame that plays a weight (morph_bound.h; R25): the record the frame
 // uploads holds the bound at its own weights, not the frame before's. By default it is the load's
-// until a weight passes 1; under `renderer.deform.pose_bound` it is what the weights need.
+// until a weight passes 1; under `renderer.deform.pose_bound` it is what the weights need. The CPU's
+// table would read the same priced after the frame's records were taken, a frame late on the card,
+// so the records the frame itself staged are counted.
 TEST_CASE("motion: the frame that plays a morph weight pads its spheres for it") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1640,23 +1642,25 @@ TEST_CASE("motion: the frame that plays a morph weight pads its spheres for it")
   frame.camera =
       orbit_camera_at(rig.data.center, rig.data.radius, 6.0f, radians(90.0f), k_orbit_pitch);
   std::string why;
-  const auto padding_of = [&](f32 first, f32 second) {
+  const auto padding_of = [&](f32 first, f32 second, u64 records) {
     const f32 pose[2] = {first, second};
     frame.morph_weights = std::span<const f32>(pose, 2);
+    const u64 staged = rig.scene.record_uploads();
     REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
+    CHECK(rig.scene.record_uploads() - staged == records);
     frame.morph_weights = {};
     const gfx::InstanceDesc* record = rig.scene.instance_record(0);
     REQUIRE(record != nullptr);
     return record->bounds_padding;
   };
   const f32 load = a + b;
-  CHECK(padding_of(0.0f, 0.0f) == load);
-  CHECK(padding_of(1.0f, -1.0f) == load);
-  CHECK(padding_of(3.0f, 0.5f) == (3.0f * a + b) * k_pose_bound_slack);
-  CHECK(padding_of(0.0f, 0.0f) == load);
+  CHECK(padding_of(0.0f, 0.0f, 0u) == load);
+  CHECK(padding_of(1.0f, -1.0f, 0u) == load);
+  CHECK(padding_of(3.0f, 0.5f, 1u) == (3.0f * a + b) * k_pose_bound_slack);
+  CHECK(padding_of(0.0f, 0.0f, 1u) == load);
   const ScopedTunable follow("renderer.deform.pose_bound", "true");
-  CHECK(padding_of(0.0f, 0.0f) == 0.0f);
-  CHECK(padding_of(0.5f, 0.0f) == 0.5f * a * k_pose_bound_slack);
+  CHECK(padding_of(0.0f, 0.0f, 1u) == 0.0f);
+  CHECK(padding_of(0.5f, 0.0f, 1u) == 0.5f * a * k_pose_bound_slack);
 }
 
 #if ENGINE_RENDERER_TESTS_FLORA

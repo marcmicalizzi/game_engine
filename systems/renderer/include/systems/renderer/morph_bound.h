@@ -11,10 +11,16 @@
 //
 // by the triangle inequality. The static weights are known where they are set. The pose weights
 // are a frame's, so each channel carries a **reach**: a number no smaller than its |pose weight|
-// this frame. Two roundings stand between the sum above and what the card draws, and the slack
-// covers both where the reach is the weights' own, which past 1 it always is: a delta is stored in 16 bits of its channel's
-// largest component, so it decodes at most half a step an axis longer than it was, 2.7e-5 of the
-// largest displacement; and the sum is made in 32-bit floats, 6e-8 of it a term.
+// this frame. Two roundings stand between the sum above and what the card draws: a delta is stored
+// in 16 bits of its channel's largest component, so it decodes at most half a step an axis longer
+// than it was, 2.7e-5 of the largest displacement; and the sum is made in 32-bit floats, 6e-8 of it
+// a term. The slack covers both wherever a weight may stand at its reach with no floor over it:
+// under the zero floor, and for a reach past 1.
+//
+// **A weight of exactly 1 has no slack by default**: its reach is the unit floor itself, and a
+// vertex may stand past the padding by those 2.7e-5, 27 micrometres a metre of displacement. That
+// is the figure every scene inside the range was always culled by, kept to the bit so that no cut
+// of theirs moves.
 //
 // No device and no clock.
 
@@ -40,7 +46,8 @@ f32 pose_reach_of(f32 weight) noexcept;
 
 // The padding of an instance whose mesh has `channels`: the sum above, `statics` and `reaches` a
 // float a channel (a channel past either span at 0), times `slack`, or times `k_pose_bound_slack`
-// at the least where a reach is past `k_pose_reach_unit`: a weight on a step there is its own reach.
+// at the least where a reach is past `k_pose_reach_unit`: a weight on a step there is its own
+// reach.
 f32 morph_bound(std::span<const geometry::MorphChannel> channels, std::span<const f32> statics,
                 std::span<const f32> reaches, f32 slack) noexcept;
 
