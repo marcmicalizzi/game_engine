@@ -1616,9 +1616,9 @@ TEST_CASE("motion: the near cache policy follows the camera and moves no picture
 
 // The cull's padding on the frame that plays a weight (morph_bound.h; R25): the record the frame
 // uploads holds the bound at its own weights, not the frame before's. By default it is the load's
-// until a weight passes 1; under `renderer.deform.pose_bound` it is what the weights need. The CPU's
-// table would read the same priced after the frame's records were taken, a frame late on the card,
-// so the records the frame itself staged are counted.
+// until a weight passes 1; under `renderer.deform.pose_bound` it is what the weights need. The
+// CPU's table would read the same priced after the frame's records were taken, a frame late on the
+// card, so the records the frame itself staged are counted.
 TEST_CASE("motion: the frame that plays a morph weight pads its spheres for it") {
   Gpu gpu;
   if (!gpu.ok) {
