@@ -501,8 +501,8 @@ TEST_CASE("ecs: two worlds that grow on two threads share nothing") {
   };
   const i64 counted_before = counted();
 
-  // Made, stepped once and destroyed on this thread: flecs counts its live worlds, and gives a
-  // C++ type its index, in process-wide state of its own.
+  // Made, stepped once and destroyed on this thread: flecs counts its live worlds, and
+  // writes a C++ type's size and alignment, in process-wide state with no lock.
   GrowingWorld a;
   GrowingWorld b;
   GrowingWorld alone;
