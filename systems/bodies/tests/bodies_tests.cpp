@@ -1615,6 +1615,36 @@ TEST_CASE("bodies: a turn wakes a settled prop, and an author's mark moves with 
   CHECK(rig.position(3) == WorldPos{11.0, 5.0, 0.0});
 }
 
+// The fingerprint of one place, worked out apart from the code. Records keep it, so a change of the
+// function, or of what it is taken over, would wake every settled prop of every save once.
+TEST_CASE("bodies: the fingerprint of a place is the one saved records hold") {
+  constexpr u64 k_rest_place = 0x4886D918;  // at (0, 4, 0), not turned
+  for (const u64 place : {k_rest_place, k_rest_place + 1}) {
+    CAPTURE(place);
+    doc::Document d = empty_document();
+    JsonValue p = resting_crate({0.0, 4.0, 0.0});
+    p.set("orientation", numbers({0.0, 0.0, 0.0, 1.0}));
+    p.set("rest_place", JsonValue(place));
+    create(d, 1, std::move(p));
+    Rig rig;
+    rig.driver.materialize(d);
+    REQUIRE_FALSE(rig.body(1).is_null());
+    CHECK(rig.phys.body_active(rig.body(1)) == (place != k_rest_place));
+  }
+
+  // And it is what the world writes: here in answer to an edit that says a sleeping crate moves.
+  doc::Document d = empty_document();
+  create(d, 1, resting_crate({0.0, 4.0, 0.0}));
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  set(d, 1, "resting", JsonValue(false));
+  rig.driver.materialize(d);
+  rig.step(1);
+  CHECK(rest_of(d, 1) == "rests");
+  CHECK(rest_place_in(d, 1) == k_rest_place);
+}
+
 TEST_CASE("bodies: a prop's mark and the place it names are written in one transaction") {
   doc::Document d = empty_document();
   create(d, 1, ground());
@@ -1772,6 +1802,7 @@ TEST_CASE("bodies: a settled heap read back from its text is asleep where it set
     ++asleep;
   }
   CHECK(asleep == run.rest);
-  // And nothing of it is a change.
+  // And nothing of it is a change. A flush that was refused answers 0 too, so the sink is asked.
   CHECK(rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time()) == 0);
+  CHECK(rig.sink.commits == 0);
 }

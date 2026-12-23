@@ -73,7 +73,9 @@ struct PhysicsProp @version(S148_VERSION_OWED) @additive(S148_VERSION_OWED) @kin
   /// The world's: a fingerprint of the position and orientation the prop settled at, written with
   /// `resting`. When the record has been moved or turned since, `resting` does not count and the
   /// prop falls from where it now is, so whoever moves a prop has nothing else to edit. 0, which an
-  /// author leaves it at, names no place, and `resting` then holds wherever the record puts it.
+  /// author leaves it at, names no place, and `resting` then holds wherever the record puts it when
+  /// a world first holds the prop. While one holds it, an edit of its place wakes it whatever this
+  /// says.
   rest_place: u32 = 0 @since(S148_VERSION_OWED)
 }
 
