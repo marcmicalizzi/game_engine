@@ -83,8 +83,8 @@ struct TileTick {
 ///
 /// The area's account since `create`, m^3, summed in tile order at each sub-step:
 ///   volume == woken - retired + source - edge_out - seam_out (+ roundoff)
-/// except where a halo's end cell stands at a seam or an area edge that is not a wall: there a
-/// crossing is counted by two tiles (docs/experiments/water-tiles.md, "Seams").
+/// A crossing is counted by the tile whose cell it leaves or enters and by no other: a halo's end
+/// cells are walls in the grid that borrows them (W378; docs/experiments/water-tiles.md, "Seams").
 /// `balance` is what retiring tiles held over the baked answer (live - baked), the ledger's balance
 /// ADR-0083 decision 7 spends downstream (not built) and drops at a save.
 struct TileAccount {
@@ -118,7 +118,8 @@ struct TileRect {
 
 /// The edges a tile's grid meets, and what each imposes (W251's kinds), in `EdgeSide` order. A side
 /// that faces an awake tile is a halo; its `kind` is then the halo's outer wall and nothing crosses
-/// it that the account reads.
+/// it that the account reads. Every other side's kind and value are its own cells', not the cells
+/// of a halo at its ends (W378).
 struct TileEdges {
   water_state::Edges edges{};
   bool halo[4] = {};
@@ -161,8 +162,8 @@ class TiledArea {
   /// Retires a tile to the baked answer: what it held less the baked answer goes to the balance.
   void retire(u32 tile, bool settled);
 
-  /// **The one function that hands a tile its edges' kinds** (W253; roadmap W305 replaces the one
-  /// kind a side with a kind per border cell here and nowhere else). A side on the area's edge
+  /// **The one function that hands a tile its edges' kinds** (W253; a kind per border cell would
+  /// replace the one kind a side here and nowhere else). A side on the area's edge
   /// takes the area's kind (a flux edge its share of the discharge, the baked answer's across the
   /// tile's own cells, outflow-only where that is dry); a side facing an awake tile is a halo; a
   /// side facing a sleeping tile is W251's edge with the baked answer outside it (decision 4):
@@ -184,11 +185,6 @@ class TiledArea {
 
   // ---- a fall's two ends (W255; live_fall.h joins them) ----
 
-  /// The area's own edge on `side` is a fall's lip, read tile by tile through lip_out_m3. Called
-  /// before the first tick. A tile's grid then has a wall at that side's halo end cells, so its sum
-  /// is its own cells' alone (W305's mend, water-tiles.md "Seams", for this side only); an area
-  /// with no lip builds the grids it built.
-  void expect_lip(u32 side);
   /// Falls land in this area: makes the planes their water and momentum are laid in. Called before
   /// the first tick; an area no fall lands in keeps none and steps the arithmetic it stepped.
   void accept_feet();
@@ -290,10 +286,9 @@ class TiledArea {
   TileAccount account_;
   u32 pages_made_ = 0;
   u64 now_ = 0;  // the tick `tick` is at, which a wake records
-  // Falls (W255): the sides that are lips; the coming tick's feet over the area's cells (their
-  // water, m/s, and momentum, m^2/s^2), made by accept_feet; whether this tick lands any, and
-  // whether the last one did, so that its rates are taken out again.
-  bool lip_[4] = {};
+  // Falls (W255): the coming tick's feet over the area's cells (their water, m/s, and momentum,
+  // m^2/s^2), made by accept_feet; whether this tick lands any, and whether the last one did, so
+  // that its rates are taken out again.
   bool feet_ = false;
   bool landing_ = false;
   bool landed_before_ = false;
