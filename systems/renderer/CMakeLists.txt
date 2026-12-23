@@ -415,6 +415,20 @@ engine_module_bench(NAME renderer SOURCES bench/flora_bench.cpp bench/scene_read
                                           bench/authored_params_bench.cpp bench/lamps_bench.cpp
                                           bench/wind_places_bench.cpp  # W231: a turn of the wind
                                           bench/terrain_tiles_bench.cpp)
+# R404: what a live pipeline holds, by entry (docs/experiments/pipelines-before-the-first-frame.md,
+# "What a live pipeline holds"). It opens a device, so the module's smoke run is a `gpu` test and
+# takes the GPU lock per device, as bench.gfx's is and does; its other rows need no driver and run
+# without one. The modules are read through the build's manifest, as the shader library's test does.
+if(TARGET engine_renderer_bench)
+  target_sources(engine_renderer_bench PRIVATE bench/pipeline_hold_bench.cpp)
+  target_compile_definitions(engine_renderer_bench PRIVATE
+    ENGINE_SHADER_MANIFEST="${CMAKE_BINARY_DIR}/shaders/manifest.json")
+  engine_test_waits_for_gpu(bench.renderer)
+  if(TEST bench.renderer)
+    set_property(TEST bench.renderer APPEND PROPERTY ENVIRONMENT "ENGINE_GPU_LOCK_ON_DEVICE=1"
+                                                                 "ENGINE_PIPELINE_CACHE=0")
+  endif()
+endif()
 if(TARGET engine_renderer_tests AND TARGET engine::sky AND TARGET engine::terrain)
   target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_SKY_TESTS_TERRAIN=1)
 endif()
