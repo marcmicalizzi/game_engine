@@ -185,6 +185,11 @@ class FlightBookkeeping {
 struct FlightOptions {
   FlightHook before_frame = nullptr;
   void* before_frame_context = nullptr;
+  // **The water at the eye** (W370; water_eye.h), asked at every frame's camera, warm-ups and the
+  // drain included, into `FrameDesc::eye_water`. Null: every eye is dry, as before it. It must not
+  // allocate: it runs inside the frame the flight counts.
+  EyeWater (*eye_water)(void* context, WorldPos eye) = nullptr;
+  void* eye_water_context = nullptr;
   // Each record carries `world`: the hook's wall time as `total_ms`, split by the parts the hook
   // names in `FlightStep::world` and the rest as `other_ms` (W82). A flight's `cpu_ms` stays the
   // renderer's own; the hook's turn is in `frame_ms`, and now named beside it.
