@@ -38,6 +38,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $PSNativeCommandUseErrorActionPreference = $false
 # The engine-view this starts reads no machine's material pack, as no test does (the test main's
 # switch, which a script is not run under; docs/subsystems/materials.md, "Where the hosts find it").
@@ -68,11 +69,16 @@ $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
 function Check([bool]$ok, [string]$what) {
   $script:checks++
-  if (-not $ok) { $failures.Add($what); Write-Host "  FAIL  $what" -ForegroundColor Red } else { Write-Host "  ok    $what" }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok    $what" } else {
+    $failures.Add($what); Write-Host "  FAIL  $what" -ForegroundColor Red
+    Get-TestChildReport | ForEach-Object { Write-Host "        $_" }
+  }
 }
 function Run([string]$script, [string[]]$arguments) {
-  $output = & pwsh -NoProfile -ExecutionPolicy Bypass -File $script @arguments 2>&1 | Out-String -Width 400
-  return [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output }
+  # Past the 1800 s its engine-view may wait for the GPU lock, and under this test's 2400 s.
+  $r = Invoke-TestChild -Script $script -Arguments $arguments -HostArguments '-ExecutionPolicy', 'Bypass' -TimeoutSeconds 2100
+  return [pscustomobject]@{ Code = $r.Code; Output = $r.Out }
 }
 
 $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("engine-game-sdk-test-" + [System.Guid]::NewGuid().ToString('N'))
