@@ -61,8 +61,8 @@ GroundSurface GroundSurfaces::at(const WorldPos& position) {
   GroundSurface out;
   out.kind = base_;
   if (!masks_.valid()) return out;
-  // The millimetres below are cast to an i64, so the place is bounded whatever spacing and range the
-  // level's file states: this is far inside what the integer holds, and a NaN fails it too.
+  // The millimetres below are cast to an i64, so the place is bounded whatever spacing and range
+  // the level's file states: this is far inside what the integer holds, and a NaN fails it too.
   constexpr f64 k_reach_m = 1.0e12;
   if (!(std::abs(position.x) < k_reach_m) || !(std::abs(position.z) < k_reach_m)) return out;
 
