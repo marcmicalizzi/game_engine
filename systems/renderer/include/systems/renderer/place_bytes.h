@@ -45,6 +45,7 @@ struct PlaceBytes {
   u64 frame = 0;  // sized by the frame or the instances: visible lists, pair tables, pools
   u64 pages = 0;  // a paged scene's pool and its tables
   u64 host_geometry = 0;  // the merged streams the host still keeps (`SceneData::lod.mesh`)
+  u64 host_vertex_colors = 0;  // of `host_geometry`, `SceneData::vertex_colors` (R244)
   u64 device_total() const noexcept {
     return geometry + companions + micromaps + materials + textures + structures + tiles + frame +
            pages;

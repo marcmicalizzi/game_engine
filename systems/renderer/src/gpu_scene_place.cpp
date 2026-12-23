@@ -148,9 +148,9 @@ PlaceBytes GpuScene::place_bytes() const noexcept {
   const u64 arenas = mesh_room_.bytes + terrain_ring_bytes_;
   out.geometry = geometry_buffers > arenas ? geometry_buffers - arenas : 0u;
   out.companions =
-      sum({&indices8, &skin, &lod_coverage, &shadow_coverage, &flora_motion_, &sward_shade_,
-           &morph_channels, &morph_directory, &morph_slices, &morph_indices, &morph_deltas,
-           &morph_normals, &static_cache, &flora_field_parts_, &paint_pool_,
+      sum({&indices8, &skin, &extra, &lod_coverage, &shadow_coverage, &flora_motion_,
+           &sward_shade_, &morph_channels, &morph_directory, &morph_slices, &morph_indices,
+           &morph_deltas, &morph_normals, &static_cache, &flora_field_parts_, &paint_pool_,
            &clas_templates.data});
   out.micromaps = micromap_bytes();
   out.materials = sum({&materials, &cluster_materials, &terrain_masks, &terrain_formation});
@@ -193,6 +193,11 @@ PlaceBytes GpuScene::place_bytes() const noexcept {
                         u64{mesh.vertex_source.capacity()} * sizeof(u32) +
                         u64{mesh.vertex_ids.capacity()} * sizeof(u32) +
                         u64{mesh.skin.capacity()} * sizeof(geometry::SkinBinding);
+    // The colours the load collected beside them (R244); a release keeps the runs alone.
+    out.host_vertex_colors =
+        u64{data_->vertex_colors.colors.capacity()} * sizeof(u32) +
+        u64{data_->vertex_colors.runs.capacity()} * sizeof(gfx::VertexColorRun);
+    out.host_geometry += out.host_vertex_colors;
   }
   return out;
 }

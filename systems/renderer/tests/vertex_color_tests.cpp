@@ -762,6 +762,7 @@ TEST_CASE("vertex colour: beside a plain mesh only the coloured one is tinted") 
       return;
     }
     CHECK(rig.scene.extra.address == 0);  // several meshes: no stream, and no table
+    CHECK(rig.scene.place_bytes().host_vertex_colors == 0);
     off = rig.shot(facing(5.0f));
   }
   const ScopedTunable on(k_switch, "true");
@@ -770,6 +771,12 @@ TEST_CASE("vertex colour: beside a plain mesh only the coloured one is tinted") 
   CHECK(rig.scene.extra.address != 0);
   CHECK(rig.scene.extra_vertices == 0);  // the table is not a stream: no tangent is read from it
   CHECK(rig.data.vertex_colors.colors.size() == rig.data.vertex_colors.runs[1].vertex_count);
+  // The memory report counts what the host holds of them, four bytes a vertex and a run a mesh.
+  const PlaceBytes place = rig.scene.place_bytes();
+  CHECK(place.host_vertex_colors >= u64{rig.data.vertex_colors.colors.size()} * sizeof(u32) +
+                                        2 * sizeof(gfx::VertexColorRun));
+  CHECK(place.host_geometry > place.host_vertex_colors);
+  CHECK(place.companions >= rig.scene.extra.size);  // and the card's table with the companions
   const CapturedFrame drawn = rig.shot(facing(5.0f));
   Rig baked;
   REQUIRE(baked.build(device, pair(product), plain_settings(), skip));

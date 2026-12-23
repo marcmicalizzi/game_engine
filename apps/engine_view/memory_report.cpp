@@ -465,6 +465,7 @@ static JsonValue place_block(const char* when, const renderer::GpuScene& scene) 
   out.set("pages_mib", mib(p.pages));
   out.set("device_total_mib", mib(p.device_total()));
   out.set("host_geometry_mib", mib(p.host_geometry));
+  out.set("host_vertex_colors_mib", mib(p.host_vertex_colors));  // of `host_geometry` (R244)
   ENGINE_LOG_INFO(
       log_view_memory, "what the place holds", log::field("when", when),
       log::field("geometry_mib", mib(p.geometry)), log::field("companions_mib", mib(p.companions)),
