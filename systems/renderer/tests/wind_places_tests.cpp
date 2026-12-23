@@ -2280,7 +2280,7 @@ TEST_CASE("wind places: slices are the scene's order, twice the same, and alloca
   for (u32 run = 0; run < 6; ++run) {
     const bool again = run % 2u == 1u;
     const TreesTake take = k_takes[run / 2u];
-    INFO("the form ", static_cast<u32>(take), again ? ", again" : "");
+    INFO("the form ", static_cast<u32>(take), std::string(again ? ", again" : ""));
     if (!again) first.clear();
     SliceField f;
     REQUIRE(f.start(four_tiles("queued"), 40, take));

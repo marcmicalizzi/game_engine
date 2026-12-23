@@ -561,7 +561,9 @@ TEST_CASE("vertex colour: every level's vertices hold the colour authored at the
   const Corners corners{{Vec3{0, 0, 1}, Vec3{1, 0, 1}, Vec3{1, 1, 1}, Vec3{0, 1, 1}}};
   const std::string gltf = write_quad(tmp.native(), "corners", {}, &corners);
   for (u32 load = 0; load < 3; ++load) {
-    INFO((load == 0 ? "without the cache" : load == 1 ? "into the cache" : "out of the cache"));
+    INFO(std::string(load == 0   ? "without the cache"
+                     : load == 1 ? "into the cache"
+                                 : "out of the cache"));
     SceneDesc desc = one(gltf);
     desc.cache = load != 0;
     desc.ddc = tmp.file("ddc");
