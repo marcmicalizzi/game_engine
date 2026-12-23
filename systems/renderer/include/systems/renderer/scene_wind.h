@@ -11,7 +11,8 @@
 // **What it costs**: nothing for a body whose wind holds still — the sea state's key is the one
 // already written and nothing is copied. A varying wind costs a sea state (144 steps of the
 // history) every ten seconds of the sky's clock, and a frame whose key moved one copy of 512 bytes
-// and one of 648 a body, behind a barrier that waits for the frames in flight.
+// (576 with an open body's whitecaps, W133) and one of 648 a body, behind a barrier that waits for
+// the frames in flight.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -106,6 +107,11 @@ struct WaterWindBody {
   u32 gust_cells = 1;
   f64 gust_intensity = 0.0;
   u32 gust_word = 0;
+  // W133: every table written takes the whitecaps of the wind it is drawn for after it
+  // (`water_whitecaps_on`); false, the sixteen waves alone, as before. `whitecaps_fresh` as
+  // `SceneWater`'s.
+  bool whitecaps = false;
+  bool whitecaps_fresh = false;
   gfx::WaterWave load_waves[gfx::k_water_waves]{};
   gfx::WaterSurface load_surface{};
   // What was last written: 0 the load's table, 1 a hand wind, 2 the scene's wind at `key_time`.

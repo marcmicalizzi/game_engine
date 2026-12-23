@@ -5,9 +5,11 @@
 #include <domain/gfx/water_flux.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
+#include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wind.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_wind.h>
+#include <systems/renderer/water_caps.h>
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +33,11 @@ bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& mate
                                gfx::water_gust_word(wind, static_cast<f64>(water.gust_intensity),
                                                     gfx::water_gust_cells(wind)));
   }
+  if (water_whitecaps_on(water))  // W133: the load's wind; `water_wind_frame` writes it with a redraw
+    gfx::set_water_whitecaps(
+        entries, gfx::water_whitecaps_of(waves, static_cast<f64>(water.wind_m_s),
+                                         water.shading.direction, static_cast<f64>(water.fetch_m),
+                                         water.whitecaps_fresh));
   return true;
 }
 

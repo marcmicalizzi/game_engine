@@ -1,8 +1,10 @@
 // The scene's wind as the renderer reads and draws it (scene_wind.h; docs/subsystems/gfx.md, "The
 // wind a scene names"; roadmap W136).
+#include <domain/gfx/water_whitecaps.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene_wind.h>
+#include <systems/renderer/water_caps.h>
 
 #include <algorithm>
 #include <cmath>
@@ -328,8 +330,12 @@ constexpr u64 k_gust_word_before_table =
 // The table and the surface into the frame's copies, and the lift's bound the sea now needs. With
 // paws the gust word goes with the table, after it, into the water material the table belongs to
 // (`gfx::k_water_waves_after_material` entries before the table's first, as gpu_scene.cpp has it).
+// `wind` is the one the table is drawn for and `sea_fetch_m` the wind sea's fetch in it, a growing
+// sea's shorter than its water's (0: none in it, and the water's is taken): the whitecaps' cover,
+// way and size (W133).
 void water_wind_write(WaterWindBody& b, const gfx::WaterWave (&waves)[gfx::k_water_waves],
-                      gfx::WaterSurface& surface, Vector<WaterWindUpload>& uploads) {
+                      const gfx::WindSample& wind, f64 sea_fetch_m, gfx::WaterSurface& surface,
+                      Vector<WaterWindUpload>& uploads) {
   for (u32 i = 0; i < gfx::k_water_waves; ++i)
     surface.waves[i] = waves[i];
   if (b.surface_offset != ~u64{0})
@@ -340,6 +346,15 @@ void water_wind_write(WaterWindBody& b, const gfx::WaterWave (&waves)[gfx::k_wat
     up.offset = b.entry_offset;
     up.bytes = static_cast<u32>(sizeof(waves));
     std::memcpy(up.data, waves, sizeof(waves));
+    if (b.whitecaps) {
+      const gfx::WaterWhitecaps caps =
+          gfx::water_whitecaps_of(waves, wind.speed_m_s, wind.to,
+                                  sea_fetch_m > 0.0 ? sea_fetch_m : b.fetch_m, b.whitecaps_fresh);
+      static_assert(gfx::k_water_whitecaps_offset == sizeof(waves));
+      static_assert(sizeof(waves) + sizeof(caps) <= sizeof(up.data));
+      std::memcpy(up.data + sizeof(waves), &caps, sizeof(caps));
+      up.bytes = static_cast<u32>(sizeof(waves) + sizeof(caps));
+    }
     uploads.push_back(up);
     if (b.gusts && b.entry_offset >= k_gust_word_before_table) {
       WaterWindUpload word;
@@ -443,7 +458,8 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
         }
       }
       water_surface_follow(b, state, 3, false, surface);
-      water_wind_write(b, waves, surface, uploads);
+      water_wind_write(b, waves, gfx::WindSample{state.wind_m_s, state.wind_to}, state.sea_fetch_m,
+                       surface, uploads);
       continue;
     }
     // What the body draws now, and the key that says so: 0 the load's table, 1 a hand wind or
@@ -499,6 +515,8 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
     b.hand_key[4] = key[4];
     gfx::WaterWave waves[gfx::k_water_waves];
     gfx::WaterSurface surface = b.load_surface;
+    gfx::WindSample wind{b.load_wind_m_s, b.direction};
+    f64 sea_fetch_m = b.fetch_m;
     if (kind == 0) {
       std::memcpy(waves, b.load_waves, sizeof(waves));
       b.gust_word = body_gust_word(b, b.load_wind_m_s);
@@ -546,8 +564,10 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
       water_surface_follow(b, state, kind, swell_here, surface);
       b.drawn_sea = state;
       b.drawn_grid = grid;
+      wind = gfx::WindSample{state.wind_m_s, state.wind_to};
+      sea_fetch_m = state.sea_fetch_m;
     }
-    water_wind_write(b, waves, surface, uploads);
+    water_wind_write(b, waves, wind, sea_fetch_m, surface, uploads);
   }
 }
 
@@ -695,6 +715,8 @@ std::span<const WaterWindUpload> GpuScene::water_wind_frame(f64 sky_time_s,
       b.fetch_m = static_cast<f64>(water.fetch_m);
       b.seed = water.shading.seed;
       b.ripples = water.ripples;  // W338
+      b.whitecaps = water_whitecaps_on(water);  // W133
+      b.whitecaps_fresh = water.whitecaps_fresh;
       b.direction = water.shading.direction;
       b.swell =
           water.body.open && water.body.swell_height_m > 0.0f && water.body.swell_period_s > 0.0f;

@@ -1337,14 +1337,8 @@ WaterWhiteSea water_white_sea_of(WaterSurface* s) {
   return o;
 }
 
-// **Whitecap cover by the wind** (Monahan and O'Muircheartaigh 1980, as Andreas and Monahan 2000
-// give it): W = 3.84e-6 U^3.41, U the wind at 10 m in m/s, a fraction of the sea's surface, held
-// at the cover of 25 m/s where the fit's data end. Unused yet: the wind row's `sea_state` is in
-// the tree (gfx/wind.h), and the whitecaps' read of its `wind_m_s` here is a later row's
-// (white-water.md, "Whitecaps, streaks and spindrift: what the stacked leg fills in").
-float water_whitecap_cover(float wind_m_s) {
-  return 3.84e-6 * pow(clamp(wind_m_s, 0.0, 25.0), 3.41);
-}
+// (The white the wind raises offshore, away from any shore, is water_whitecaps.slang's; its cover by
+// the wind is a law worked out on the CPU, `gfx::water_whitecap_cover`: W133.)
 
 // **A sheet's foam thins to nothing at the top of its own reach** (W152-2; water.md, "The foam's
 // pattern"). Each sheet of the group climbs to its own height and leaves its foam behind it, and

@@ -1161,6 +1161,7 @@ void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sk
 #include "water_refract.slang"  // S86: what is under the water
 #endif
 #include "wet_reach.slang"  // R330: where the wet ground's walk can find anything
+#include "water_whitecaps.slang"  // W133: the open sea's white by the wind
 // **What the scene lets through reaches under the water** (W161; water.md, "Translucent by
 // volume"): every ambient term the water takes — the bed's light and the volume's scattered light
 // coming down through the surface, the foam's, the white's — is the hemisphere `harmonics` scaled
@@ -1876,6 +1877,15 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     w.shore = 1.0;
     edge = water_live_film(depth);
   }
+  // W133 (`renderer.water.whitecaps`): the wind's own white offshore, over and beside the shore's.
+  // By the map's still depth, as the plane past the outline takes it: a lifted body's `depth` has
+  // each wave's height in it by now, and the white would come and go with them.
+  if (k_water_whitecaps) {
+    const float still = has_map ? water_depth_sample(map, local.xz) : depth;
+    foam = 1.0 - (1.0 - foam) * (1.0 - water_whitecaps(geo.materials, index, material.flags,
+                                                       local.xz, params->water_time_s, footprint,
+                                                       still));
+  }
   // A fall's plunge into this body (k_material_water_plunge; water.md, "The plunge"; S98).
   white = water_plunge_foam(geo.materials, index, material.flags, local.xz,
                             params->water_time_s, footprint, w.seed);
@@ -2020,6 +2030,11 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   n = water_micro_normal(n, local.xz, params->water_time_s, footprint, dropped, w.direction);
   const float3 view = -ray;
   const float edge = water_edge(w, material.flags, 0.0, depth);
+  // W133: the white the mesh's pixels take beside it, from the same record, point and depth.
+  float foam = 0.0;
+  if (k_water_whitecaps)
+    foam = water_whitecaps(geo.materials, index, material.flags, local.xz, params->water_time_s,
+                           footprint, depth);
   Surface s;
   s.position = position;
   s.normal = float3(0.0, 1.0, 0.0);
@@ -2029,9 +2044,9 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   float3 radiance;
   if ((material.flags & k_material_water_volume) != 0) {
     radiance = water_pixel_volume(params, geo, instance, index, float2(0.0, 0.0), dp_dx, dp_dy, s,
-                                  local, n, view, w, ray_bias, depth, in_map, map, edge, 0.0);
+                                  local, n, view, w, ray_bias, depth, in_map, map, edge, foam);
   } else {
-    radiance = water_pixel_low(params, s, n, view, w, ray_bias, depth, edge, 0.0);
+    radiance = water_pixel_low(params, s, n, view, w, ray_bias, depth, edge, foam);
   }
   // The air between the eye and the plane, the exposure and the output encode, as every surface.
   float knee = 1.0;

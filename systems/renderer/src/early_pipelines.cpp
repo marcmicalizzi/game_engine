@@ -28,6 +28,7 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 
@@ -1048,6 +1049,9 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // are laid out: then the keys differ and the renderer makes its own.
   stats_.key.water_reflect_pass =
       variant.water && variant.shadows && water_reflect_pass_tunable();
+  // W133: a guess as R330's is; a scene whose water is all closed or calm holds no whitecaps, and
+  // with the switch on its early pipeline is made again.
+  stats_.key.whitecaps = variant.water && water_whitecaps_tunable();
   stats_.mesh_files = mesh_files.size();
   stats_.started = true;
   ENGINE_LOG_INFO(log_renderer, "early pipeline started",
@@ -1106,6 +1110,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.projection = declared.projection;
     facts.wet_reach = stats_.key.wet_reach;
     facts.water_reflect_pass = stats_.key.water_reflect_pass;
+    facts.whitecaps = stats_.key.whitecaps;
     const ResolvePipelineChoice choice =
         resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
@@ -1220,6 +1225,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.diagnose != stats_.key.diagnose) add("diagnose");  // R283
       if (key.wet_reach != stats_.key.wet_reach) add("wet_reach");
       if (key.water_reflect_pass != stats_.key.water_reflect_pass) add("water_reflect_pass");
+      if (key.whitecaps != stats_.key.whitecaps) add("whitecaps");
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

@@ -47,6 +47,8 @@ engine_module(NAME renderer LAYER systems
           src/water_reach.cpp
           # W370: what an eye under a body's surface sees, its switch and its constant.
           src/water_eye.cpp
+          # W133: whitecaps and wind streaks on open water: the switch and the pipelines' constant.
+          src/water_caps.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
