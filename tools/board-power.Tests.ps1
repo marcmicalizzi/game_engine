@@ -21,6 +21,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'lib/BoardPower.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
@@ -31,7 +32,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 # A sampler line as nvidia-smi writes it (local time), `ms` after a fixed local instant.
@@ -254,7 +259,7 @@ try {
       'Start-Sleep -Milliseconds 700'
       '[Environment]::Exit(0)'
     ) | Set-Content $child
-    & pwsh -NoProfile -File $child
+    $null = Invoke-TestScript $child
     Start-Sleep -Milliseconds 500
     Test-That 'the sampler is gone with the tool that started it' { (Test-Path (Join-Path $scratch 'abrupt.power.csv')) -and (Get-Stubs).Count -eq 0 }
 
@@ -309,7 +314,7 @@ try {
   $flyOut = Join-Path $scratch 'fly'
   $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = Join-Path $flyOut 'substitute-640x360-occlusion-on.power.csv'
   try {
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'flythrough.ps1') -Exe $view -Resolutions 640x360 -Occlusion on -WaitQuiet 0 -Out $flyOut *> $null
+    $null = Invoke-TestScript (Join-Path $PSScriptRoot 'flythrough.ps1') -Exe $view -Resolutions 640x360 -Occlusion on -WaitQuiet 0 -Out $flyOut
     $code = $LASTEXITCODE
   } finally { $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = '' }
   $summary = @(Get-Content (Join-Path $flyOut 'summary.json') -Raw | ConvertFrom-Json)[0]
@@ -350,7 +355,7 @@ try {
   }
   $keptSummary | ConvertTo-Json -Depth 12 -Compress | Set-Content (Join-Path $kept 'scene-1080p.jsonl')
   $lines | Set-Content (Join-Path $kept 'scene-1080p.power.csv')
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report') 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report')).Out
   $report = Get-Content (Join-Path $scratch 'kept-report/report.md') -Raw
   Test-That 'the verdict is the milliseconds'' alone, and the watts are said beside it' { $LASTEXITCODE -eq 0 -and $said -match 'board power \(recorded, no limit\): 465 W \(445-485\)' }
   Test-That 'the report has the watts as a column held to no limit' { $report -match '\| scene-1080p \| pass \| 465\.0 \| 445\.0 \| 485\.0 \| 97 \| 6 \| \|' }
@@ -359,7 +364,7 @@ try {
     $j.BoardPower.watts.median -eq 465 -and $j.BoardPower.count -eq 6
   }
   Remove-Item (Join-Path $kept 'scene-1080p.power.csv')
-  $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report-2') 2>&1
+  $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report-2')
   Test-That 'a flight with no sampler file is reported absent, and still judged' {
     $LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $scratch 'kept-report-2/report.md') -Raw) -match 'absent: no sampler file beside the run'
   }
@@ -374,7 +379,7 @@ try {
       $env:ENGINE_BOARD_POWER = $mode
       $liveOut = Join-Path $scratch "live-$(if ($mode) { 'on' } else { 'off' })"
       $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = if ($mode) { Join-Path $liveOut 'scene-1080p.power.csv' } else { '' }
-      $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -Exe $view -AnyDevice -FrameCpu free -WaitQuiet 0 -Out $liveOut 2>&1
+      $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -Exe $view -AnyDevice -FrameCpu free -WaitQuiet 0 -Out $liveOut
       $j = @(Get-Content (Join-Path $liveOut 'report.json') -Raw | ConvertFrom-Json)[0]
       $stubs = (Get-Stubs).Count
       if (-not $mode) {
@@ -489,11 +494,9 @@ try {
   }
   # A command that cannot be started (T373 review, c2): exit 2 with the reason on stderr, no throw,
   # no sampler left. In its own pwsh, so stderr is the process's; no array of arguments is passed.
-  $missingErr = Join-Path $scratch 'session/missing.err'
-  & $pwshExe -NoProfile -File $sessionTool -Report (Join-Path $scratch 'session/missing.json') -Command "no-such-program-$tag" 2> $missingErr | Out-Null
-  $missingCode = $LASTEXITCODE
+  $missing = Invoke-TestChild -Script $sessionTool -Arguments @('-Report', (Join-Path $scratch 'session/missing.json'), '-Command', "no-such-program-$tag") -HostPath $pwshExe
   Test-That 'a command that is not found: exit 2, the reason on stderr, no sampler left and no file' {
-    $missingCode -eq 2 -and (Get-Content -Raw $missingErr) -match 'not a program or a script' -and
+    $missing.Code -eq 2 -and $missing.Err -match 'not a program or a script' -and
     -not (Test-Path (Join-Path $scratch 'session/missing.power.json')) -and (Get-Stubs).Count -eq 0
   }
   # Relative paths are read against $PWD, where the session runs and writes (T373 review, c3); the
