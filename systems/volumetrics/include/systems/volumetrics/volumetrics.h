@@ -32,7 +32,12 @@
 namespace engine::gfx {
 class Device;
 struct ComputePipeline;
+struct WindDesc;
 }  // namespace engine::gfx
+
+namespace engine::scene_gen {
+class GroundProvider;
+}  // namespace engine::scene_gen
 
 namespace engine::terrain {
 class DuneField;
@@ -64,6 +69,25 @@ struct MediumDesc {
   bool dust = true;
   f32 dust_scale = 1.0f;
   f32 dust_height_m = 15.0f;
+  // Whether the dust lies on the terrain under each place rather than at one height a frame, and
+  // the share of the way down to the low ground round it that ground is taken (R466).
+  bool dust_follows = false;
+  f32 dust_pool = 0.0f;
+  // The water fog (R466): its liquid water, its droplets, the layer it stands in and the noise its
+  // density varies by. The fields are the block's (schemas/volumetrics.schema, `MediumFog`).
+  bool fog = false;
+  f32 fog_water_g_m3 = 0.05f;
+  f32 fog_droplet_um = 14.0f;
+  f32 fog_albedo = 1.0f;
+  f32 fog_phase_g = 0.86f;
+  f32 fog_depth_m = 0.0f;
+  f32 fog_height_m = 15.0f;
+  f32 fog_pool = 0.0f;
+  f32 fog_noise = 0.0f;
+  f32 fog_noise_m = 300.0f;
+  u32 fog_seed = 1;
+  // How far a place looks for the low ground a pooled fog or dust fills.
+  f32 pool_reach_m = 400.0f;
   // The crest plumes (W45): on, and a multiplier on their density.
   bool plumes = true;
   f32 plume_strength = 1.0f;
@@ -215,6 +239,87 @@ class CloudDrift {
   u32 hours_ = 0;
   const terrain::DuneField* field_ = nullptr;
 };
+
+// ---- water fog, and the ground under each place (R466) ------------------------------------------
+
+// volumetrics.md, "Water fog"; docs/experiments/fog-grounding.md has every figure's source.
+//
+// The extinction of droplets much larger than the light's wavelength: 3 W / (rho d), which is
+// 3 W / d per metre with the liquid water W in g/m^3 and the effective diameter d in micrometres.
+f32 fog_extinction_per_m(f32 water_g_m3, f32 droplet_um) noexcept;
+// **A layer**: `sigma0` everywhere under its top, falling by e every `height_m` above it.
+// The extinction `over_m` above the top (negative under it).
+f32 layer_extinction(f32 sigma0, f32 height_m, f32 over_m) noexcept;
+// Its optical depth along a ray from the eye of vertical direction component `dy`, between distances
+// `a` and `b`, the layer's top `top_m` over the eye (shaders/medium.slang's `layer_optical_depth`,
+// the same closed form). Bounded wherever the eye is, under the top too.
+f32 layer_optical_depth(f32 sigma0, f32 height_m, f32 top_m, f32 dy, f32 a, f32 b) noexcept;
+
+// **The ground map**: the terrain's height on a square lattice over its whole extent, and beside
+// each point the **low ground** round it — the lowest terrain within `reach_m` along x and z,
+// averaged over half of that, and never over the ground itself. A floor narrower than the reach
+// pulls its slopes and ridges down to it, so a layer laid on the low ground fills the valley level
+// and leaves the ridge clear. A property of the terrain's heights, whichever provider gives them.
+// Made once, at the ground's own time.
+inline constexpr u32 k_ground_map_cells = 512;       // at most this many a side
+inline constexpr f32 k_ground_map_min_cell_m = 2.0f;  // and none smaller than this
+struct GroundMap {
+  f64 first_x = 0.0;  // the world place of point (0, 0), metres
+  f64 first_z = 0.0;
+  f64 base_y = 0.0;  // the points' heights are metres over this
+  f64 cell_m = 0.0;
+  u32 side = 0;         // points a side; 0 without a terrain
+  Vector<Vec2> points;  // x the ground, y the low ground round it; rows of x in order of z
+};
+// Over [-extent_m, extent_m] a side; false, with a sentence, for an extent that is no length.
+bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32 reach_m,
+                      GroundMap& out, std::string* error = nullptr);
+// The height, world metres, a layer of pool share `pool` stands on at a place: the ground at 0, the
+// low ground at 1, bilinear between the points and held at the map's edge past it; 0 with no map
+// (shaders/medium.slang's `fog_reference`, the same arithmetic).
+f64 ground_reference(const GroundMap& map, f64 x, f64 z, f32 pool) noexcept;
+
+// The noise repeats over this on x and z: half the clouds' period, so that half the clouds' drift
+// (their wind aloft is twice the surface's) is the surface's drift to a whole number of periods.
+inline constexpr f32 k_fog_period_m = k_cloud_period_m / k_cloud_speed_factor;
+// The cells of `noise_m` (rounded to a whole number of them) in that period.
+u32 fog_noise_cells(f32 noise_m) noexcept;
+// The noise's factor on the density at a coordinate in cells: 1 in the mean, 1 - strength to
+// 1 + strength (shaders/medium.slang's `fog_factor` before it fades with the froxel's depth).
+f32 fog_factor(f32 qx, f32 qy, f32 qz, f32 strength, u32 period_cells, u32 seed) noexcept;
+
+// **How far the wind has carried the fog's noise**: the scene's own wind (`SceneData::wind`) where
+// it names one — fixed, or a track's velocities summed over its period once; a climate, which has no
+// period, by its mean — else the dunes' wind record, else nowhere. Closed form and no history, as
+// `CloudDrift` is, on the clock the caller hands it.
+class FogDrift {
+ public:
+  void build(const gfx::WindDesc& wind, const terrain::DuneField* field);
+  // Metres (x, z), reduced to `k_fog_period_m` in f64.
+  Vec2 offset_m(f64 time_s) const noexcept;
+
+ private:
+  Vector<f64> prefix_;  // x, z at each step's start, and the period's total last; empty: the record
+  f64 step_s_ = 0.0;
+  CloudDrift record_;
+  bool has_record_ = false;
+};
+
+// The frame's fog as the shader reads it (GPU-mirrored, 128 bytes; shaders/medium.slang's
+// `MediumFog`).
+struct MediumFog {
+  Vec4 fog;         // x extinction in the layer /m, y scale height m, z the layer's depth m, w pool
+  Vec4 light;       // x the droplets' albedo, y their phase's g
+  Vec4 noise;       // xyz the noise's coordinate at the eye, in its cells, w its strength
+  Vec4 dust;        // x 1 when the dust lies on the ground under each place, y its pool, z cells /m
+  Vec4 map;         // xy the ground map's first point (frame x, z), z points /m, w its base's frame y
+  u32 ids[4] = {};  // x the map's points a side, y the noise's period in cells, z its seed
+  u64 ground = 0;   // Vec2[side * side]
+  u32 pad[6] = {};
+};
+// A frame's: `ground` the map's address on the device, `drift` how far the wind has carried the noise.
+MediumFog medium_fog(const MediumDesc& desc, const GroundMap& map, u64 ground, const WorldPos& eye,
+                     Vec2 drift) noexcept;
 
 // ---- fire (R85) ---------------------------------------------------------------------------------
 
@@ -376,6 +481,12 @@ struct MediumStats {
   Vec2 cloud_drift_m;  // how far the wind has carried the layer, reduced to its period
   u32 fires = 0;       // the frame's fires the medium drew (R85)
   u32 near_fires = 0;  // of them, the flames the apply marched
+  // The water fog (R466): its extinction at the eye's height, in the mean of its noise, which
+  // `visibility_m` counts beside the dust's; and whether the pass draws with the fog's shader and
+  // holds a ground map, which a scene that asks for neither a fog nor a dust that follows its ground
+  // never does.
+  f32 fog_extinction_per_m = 0.0f;
+  bool fog_shader = false;
 };
 
 // The GPU-mirrored blocks (shaders/medium.slang), pinned by tests/size_table.cpp.
@@ -411,7 +522,8 @@ struct MediumParams {
   Vec4 fire_terms;    // x the smoke's albedo, y the near flames' steps
   u64 fire_scatter =
       0;  // uint2[x * y * z]: this view's scatter x transmittance grid (R117), 0 without
-  u32 pad[10] = {};
+  u64 fog = 0;  // MediumFog (R466): 0, as the padding it was, without one
+  u32 pad[8] = {};
 };
 
 inline constexpr u32 k_source_dust = 1u;
@@ -419,6 +531,7 @@ inline constexpr u32 k_source_plumes = 2u;
 inline constexpr u32 k_source_clouds = 4u;
 inline constexpr u32 k_source_shadows = 8u;
 inline constexpr u32 k_source_fire = 16u;
+inline constexpr u32 k_source_fog = 32u;  // set only for the fog's shader, which alone reads it
 
 // The medium of one scene, drawn by one renderer: `create` registers the frame pass, `destroy`
 // removes it. Both between frames. The pass draws only while the renderer draws shaded frames.
@@ -477,6 +590,13 @@ class MediumPass {
   Vector<gfx::BufferResource> fire_buffers_;
   u32 build_fires(const renderer::FramePassContext& context, const MediumWind& wind,
                   u32& near_count);
+  // The water fog and the ground under each froxel (R466), made only for a scene that asks: the map
+  // and its device copy, the noise's drift, and per frame slot the frame's `MediumFog`.
+  bool fogged_ = false;
+  GroundMap ground_map_;
+  gfx::BufferResource ground_buffer_;
+  FogDrift fog_drift_;
+  Vector<gfx::BufferResource> fog_buffers_;
   struct PlumeCache;
   std::unique_ptr<PlumeCache> plumes_;
   u32 build_plumes(const renderer::FramePassContext& context, const MediumWind& wind, Vec4& grid);

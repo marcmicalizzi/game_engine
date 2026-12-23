@@ -2,6 +2,8 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/shader_library.h>
+#include <domain/gfx/wind.h>
+#include <domain/scene_gen/scene_gen.h>
 #include <domain/terrain/crests.h>
 #include <domain/terrain/dunes.h>
 #include <domain/terrain/fixed.h>
@@ -20,6 +22,7 @@
 #include <cstring>
 #include <schemas/volumetrics.h>
 #include <shaders/medium.spv.h>
+#include <shaders/medium_fog.spv.h>
 
 namespace engine::volumetrics {
 
@@ -64,6 +67,45 @@ u32 groups(u32 n, u32 size) { return (n + size - 1) / size; }
 
 // ---- the scene's block -------------------------------------------------------------------------
 
+namespace {
+
+bool in_range(f32 v, f32 lo, f32 hi) { return v >= lo && v <= hi; }
+
+// The block's water fog (R466): refused out of range rather than clamped, with a sentence, since a
+// scene's author wrote a figure and not a taste.
+bool read_fog(const scene::MediumFog& f, MediumDesc& out, std::string* error) {
+  const char* why = nullptr;
+  if (!in_range(f.water_g_m3, 0.0f, 5.0f)) {
+    why = "medium.fog.water_g_m3: 0 to 5 g/m^3";
+  } else if (!in_range(f.droplet_um, 2.0f, 100.0f)) {
+    why = "medium.fog.droplet_um: 2 to 100 micrometres";
+  } else if (!in_range(f.depth_m, 0.0f, 5000.0f)) {
+    why = "medium.fog.depth_m: 0 to 5,000 m";
+  } else if (!in_range(f.height_m, 0.5f, 5000.0f)) {
+    why = "medium.fog.height_m: 0.5 to 5,000 m";
+  } else if (!in_range(f.noise_m, 5.0f, 16384.0f)) {
+    why = "medium.fog.noise_m: 5 to 16,384 m";
+  }
+  if (why != nullptr) {
+    if (error != nullptr) *error = why;
+    return false;
+  }
+  out.fog = f.water_g_m3 > 0.0f;  // a fog with no water is no fog, and costs what none does
+  out.fog_water_g_m3 = f.water_g_m3;
+  out.fog_droplet_um = f.droplet_um;
+  out.fog_albedo = std::clamp(f.albedo, 0.0f, 1.0f);
+  out.fog_phase_g = std::clamp(f.phase_g, -0.95f, 0.95f);
+  out.fog_depth_m = f.depth_m;
+  out.fog_height_m = f.height_m;
+  out.fog_pool = std::clamp(f.pool, 0.0f, 1.0f);
+  out.fog_noise = std::clamp(f.noise, 0.0f, 1.0f);
+  out.fog_noise_m = f.noise_m;
+  out.fog_seed = f.seed;
+  return true;
+}
+
+}  // namespace
+
 bool read_medium(const JsonValue& block, MediumDesc& out, bool& present, std::string* error) {
   out = MediumDesc{};
   present = false;
@@ -99,6 +141,16 @@ bool read_medium(const JsonValue& block, MediumDesc& out, bool& present, std::st
   out.dust_height_m = std::max(medium.dust.height_m, 0.5f);
   out.plumes = medium.plumes.enabled;
   out.plume_strength = std::max(medium.plumes.strength, 0.0f);
+  if (!in_range(medium.pool_reach_m, 1.0f, 20000.0f)) {
+    if (error != nullptr) *error = "medium.pool_reach_m: 1 to 20,000 m";
+    return false;
+  }
+  out.pool_reach_m = medium.pool_reach_m;
+  if (medium.dust.pool.has_value()) {
+    out.dust_follows = true;
+    out.dust_pool = std::clamp(*medium.dust.pool, 0.0f, 1.0f);
+  }
+  if (medium.fog.has_value() && !read_fog(*medium.fog, out, error)) return false;
   present = true;
   return true;
 }
@@ -507,6 +559,256 @@ Vec2 CloudDrift::offset_m(f64 time_s) const noexcept {
   return Vec2{static_cast<f32>(x), static_cast<f32>(z)};
 }
 
+// ---- water fog, and the ground under each place (R466) ------------------------------------------
+
+f32 fog_extinction_per_m(f32 water_g_m3, f32 droplet_um) noexcept {
+  if (!(water_g_m3 > 0.0f) || !(droplet_um > 0.0f)) return 0.0f;
+  return 3.0f * water_g_m3 / droplet_um;
+}
+
+f32 layer_extinction(f32 sigma0, f32 height_m, f32 over_m) noexcept {
+  return sigma0 * std::exp(-std::max(over_m, 0.0f) / height_m);
+}
+
+namespace {
+// The layer's density integrated over height, from its top to `h` over it.
+f32 layer_integral(f32 h, f32 height_m) noexcept {
+  return h <= 0.0f ? h : height_m * (1.0f - std::exp(-h / height_m));
+}
+}  // namespace
+
+f32 layer_optical_depth(f32 sigma0, f32 height_m, f32 top_m, f32 dy, f32 a, f32 b) noexcept {
+  if (b <= a || sigma0 <= 0.0f) return 0.0f;
+  const f32 ha = a * dy - top_m;
+  const f32 hb = b * dy - top_m;
+  // A ray that climbs less than a hundredth of the scale height: the density halfway, since the
+  // difference of the integrals over so small a rise is their rounding.
+  if (std::fabs(hb - ha) < 0.01f * height_m)
+    return layer_extinction(sigma0, height_m, 0.5f * (ha + hb)) * (b - a);
+  return sigma0 * (layer_integral(hb, height_m) - layer_integral(ha, height_m)) / dy;
+}
+
+namespace {
+
+// The least of `in` within `reach` points either side of each, along one line of `n` points
+// `stride` apart: a window's candidates kept in rising order, so each point is taken in and let go
+// once whatever the reach.
+void sliding_least(const f32* in, f32* out, u32 n, u32 stride, u32 reach, Vector<u32>& queue) {
+  u32 head = 0;
+  u32 tail = 0;
+  u32 next = 0;
+  for (u32 i = 0; i < n; ++i) {
+    const u32 last = std::min(i + reach, n - 1);
+    for (; next <= last; ++next) {
+      const f32 v = in[usize{next} * stride];
+      while (tail > head && in[usize{queue[tail - 1]} * stride] >= v)
+        --tail;
+      queue[tail++] = next;
+    }
+    while (queue[head] + reach < i)
+      ++head;
+    out[usize{i} * stride] = in[usize{queue[head]} * stride];
+  }
+}
+
+// The mean of `in` within `reach` points either side of each, along one line; the window is cut at
+// the line's ends.
+void sliding_mean(const f32* in, f32* out, u32 n, u32 stride, u32 reach, Vector<f64>& prefix) {
+  prefix[0] = 0.0;
+  for (u32 i = 0; i < n; ++i)
+    prefix[i + 1] = prefix[i] + static_cast<f64>(in[usize{i} * stride]);
+  for (u32 i = 0; i < n; ++i) {
+    const u32 lo = i > reach ? i - reach : 0u;
+    const u32 hi = std::min(i + reach, n - 1);
+    out[usize{i} * stride] =
+        static_cast<f32>((prefix[hi + 1] - prefix[lo]) / static_cast<f64>(hi - lo + 1));
+  }
+}
+
+}  // namespace
+
+bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32 reach_m,
+                      GroundMap& out, std::string* error) {
+  out = GroundMap{};
+  if (!(extent_m > 0.0f) || !(extent_m < 1.0e6f) || !(reach_m > 0.0f)) {
+    if (error != nullptr) *error = "medium: a ground map needs a terrain's extent and a reach";
+    return false;
+  }
+  // The world's lattice in whole millimetres, every point inside the terrain.
+  const i64 half_mm = std::max(i64{1}, static_cast<i64>(static_cast<f64>(extent_m) * 1000.0));
+  const i64 fit_mm = (2 * half_mm + i64{k_ground_map_cells} - 1) / i64{k_ground_map_cells};
+  const i64 finest_mm = static_cast<i64>(k_ground_map_min_cell_m * 1000.0f);
+  const i64 cell_mm = std::min(std::max(fit_mm, finest_mm), half_mm);
+  const i64 half = half_mm / cell_mm;
+  const u32 side = static_cast<u32>(2 * half + 1);
+  const usize count = usize{side} * side;
+  Vector<f32> heights(count, 0.0f);
+  ground.grid(scene_gen::ring_lattice(cell_mm), static_cast<i32>(-half), static_cast<i32>(-half),
+              side, side, std::span<f32>(heights.data(), heights.size()));
+  f32 least = heights[0];
+  for (const f32 h : heights) {
+    if (!std::isfinite(h)) {
+      if (error != nullptr) *error = "medium: the terrain has a height that is no number";
+      return false;
+    }
+    least = std::min(least, h);
+  }
+  out.cell_m = static_cast<f64>(cell_mm) / 1000.0;
+  out.first_x = -static_cast<f64>(half) * out.cell_m;
+  out.first_z = out.first_x;
+  out.base_y = static_cast<f64>(least);
+  out.side = side;
+  // The least within the reach, along x and then along z, and then its mean over half the reach. A
+  // point averaged stands within half the reach of the place, whose own height is therefore in its
+  // window: no mean is over the ground.
+  const u32 reach = static_cast<u32>(
+      std::clamp(std::round(static_cast<f64>(reach_m) / out.cell_m), 1.0, 2.0 * k_ground_map_cells));
+  Vector<f32> least_x(count, 0.0f);
+  Vector<f32> low(count, 0.0f);
+  Vector<u32> queue;
+  queue.resize(side);
+  Vector<f64> prefix(usize{side} + 1, 0.0);
+  for (u32 j = 0; j < side; ++j)
+    sliding_least(heights.data() + usize{j} * side, least_x.data() + usize{j} * side, side, 1,
+                  reach, queue);
+  for (u32 i = 0; i < side; ++i)
+    sliding_least(least_x.data() + i, low.data() + i, side, side, reach, queue);
+  for (u32 j = 0; j < side; ++j)
+    sliding_mean(low.data() + usize{j} * side, least_x.data() + usize{j} * side, side, 1, reach / 2,
+                 prefix);
+  for (u32 i = 0; i < side; ++i)
+    sliding_mean(least_x.data() + i, low.data() + i, side, side, reach / 2, prefix);
+  out.points.resize(count);
+  for (usize k = 0; k < count; ++k) {
+    const f32 h = heights[k] - least;
+    out.points[k] = Vec2{h, std::min(low[k] - least, h)};
+  }
+  return true;
+}
+
+f64 ground_reference(const GroundMap& map, f64 x, f64 z, f32 pool) noexcept {
+  if (map.side < 2) return map.base_y;
+  const f64 last = static_cast<f64>(map.side - 1);
+  const f32 cx = static_cast<f32>(std::clamp((x - map.first_x) / map.cell_m, 0.0, last));
+  const f32 cz = static_cast<f32>(std::clamp((z - map.first_z) / map.cell_m, 0.0, last));
+  const u32 x0 = static_cast<u32>(cx);
+  const u32 z0 = static_cast<u32>(cz);
+  const u32 x1 = std::min(x0 + 1, map.side - 1);
+  const u32 z1 = std::min(z0 + 1, map.side - 1);
+  const f32 tx = cx - static_cast<f32>(x0);
+  const f32 tz = cz - static_cast<f32>(z0);
+  const auto at = [&](u32 i, u32 j) {
+    const Vec2& p = map.points[usize{j} * map.side + i];
+    return p.x + (p.y - p.x) * pool;
+  };
+  const f32 a = at(x0, z0) + (at(x1, z0) - at(x0, z0)) * tx;
+  const f32 b = at(x0, z1) + (at(x1, z1) - at(x0, z1)) * tx;
+  return map.base_y + static_cast<f64>(a + (b - a) * tz);
+}
+
+u32 fog_noise_cells(f32 noise_m) noexcept {
+  const f32 cells = std::round(k_fog_period_m / std::max(noise_m, 1.0f));
+  return static_cast<u32>(std::max(cells, 1.0f));
+}
+
+f32 fog_factor(f32 qx, f32 qy, f32 qz, f32 strength, u32 period_cells, u32 seed) noexcept {
+  if (strength <= 0.0f) return 1.0f;
+  const i32 period = static_cast<i32>(period_cells);
+  const f32 n =
+      0.65f * value_noise(qx, qy, qz, period, seed) +
+      0.35f * value_noise(2.0f * qx, 2.0f * qy, 2.0f * qz, 2 * period, seed + 1u);
+  return 1.0f + strength * (2.0f * n - 1.0f);
+}
+
+void FogDrift::build(const gfx::WindDesc& wind, const terrain::DuneField* field) {
+  prefix_.clear();
+  step_s_ = 0.0;
+  has_record_ = false;
+  if (wind.kind == gfx::WindKind::none) {
+    if (field == nullptr) return;
+    record_.build(field);
+    has_record_ = true;
+    return;
+  }
+  // A steady wind is a track of one step. A track's step is a quarter of an hour, its velocity the
+  // one halfway through it.
+  u32 steps = 1;
+  step_s_ = gfx::k_wind_hour_s;
+  if (wind.kind == gfx::WindKind::track) {
+    const f64 period_h = std::max(wind.period_h, 1.0e-6);
+    steps = static_cast<u32>(std::clamp(std::ceil(period_h * 4.0), 1.0, 16384.0));
+    step_s_ = period_h * gfx::k_wind_hour_s / static_cast<f64>(steps);
+  }
+  prefix_.resize((usize{steps} + 1) * 2);
+  f64 x = 0.0, z = 0.0;
+  for (u32 s = 0; s < steps; ++s) {
+    prefix_[usize{s} * 2] = x;
+    prefix_[usize{s} * 2 + 1] = z;
+    const gfx::WindSample now =
+        wind.kind == gfx::WindKind::climate
+            ? gfx::WindSample{wind.climate.mean_m_s, gfx::wind_unit(wind.climate.to_deg)}
+            : gfx::wind_at(wind, (static_cast<f64>(s) + 0.5) * step_s_);
+    x += now.speed_m_s * static_cast<f64>(now.to.x) * step_s_;
+    z += now.speed_m_s * static_cast<f64>(now.to.y) * step_s_;
+  }
+  prefix_[usize{steps} * 2] = x;
+  prefix_[usize{steps} * 2 + 1] = z;
+}
+
+Vec2 FogDrift::offset_m(f64 time_s) const noexcept {
+  if (has_record_) {
+    // Half the drift aloft, whose period is twice this one's.
+    const Vec2 aloft = record_.offset_m(time_s);
+    return Vec2{aloft.x / k_cloud_speed_factor, aloft.y / k_cloud_speed_factor};
+  }
+  if (prefix_.size() < 4) return Vec2{};
+  const f64 wrap_m = static_cast<f64>(k_fog_period_m);
+  const u32 steps = static_cast<u32>(prefix_.size() / 2 - 1);
+  const f64 span = static_cast<f64>(steps) * step_s_;
+  const f64 cycles = std::floor(time_s / span);
+  const f64 within_s = time_s - cycles * span;
+  const u32 s = std::min(static_cast<u32>(std::max(within_s, 0.0) / step_s_), steps - 1);
+  const f64 t = within_s / step_s_ - static_cast<f64>(s);
+  const auto along = [&](u32 axis) {
+    const f64 from = prefix_[usize{s} * 2 + axis];
+    const f64 to = prefix_[(usize{s} + 1) * 2 + axis];
+    // The periods' sums reduced first, as the clouds' are.
+    const f64 total = std::fmod(prefix_[usize{steps} * 2 + axis], wrap_m);
+    const f64 m = std::fmod(cycles * total, wrap_m) + from + (to - from) * t;
+    return static_cast<f32>(m - std::floor(m / wrap_m) * wrap_m);
+  };
+  return Vec2{along(0), along(1)};
+}
+
+MediumFog medium_fog(const MediumDesc& desc, const GroundMap& map, u64 ground, const WorldPos& eye,
+                     Vec2 drift) noexcept {
+  MediumFog f{};
+  const f32 sigma = desc.fog ? fog_extinction_per_m(desc.fog_water_g_m3, desc.fog_droplet_um) : 0.0f;
+  f.fog = Vec4{sigma, desc.fog_height_m, desc.fog_depth_m, desc.fog_pool};
+  f.light = Vec4{desc.fog_albedo, desc.fog_phase_g, 0.0f, 0.0f};
+  // The noise's coordinate at the eye, reduced to its period in f64 (ADR-0053).
+  const u32 cells = fog_noise_cells(desc.fog_noise_m);
+  const f64 wrap_m = static_cast<f64>(k_fog_period_m);
+  const f64 per_m = static_cast<f64>(cells) / wrap_m;
+  f64 ox = eye.x - static_cast<f64>(drift.x);
+  f64 oz = eye.z - static_cast<f64>(drift.y);
+  ox -= std::floor(ox / wrap_m) * wrap_m;
+  oz -= std::floor(oz / wrap_m) * wrap_m;
+  f.noise = Vec4{static_cast<f32>(ox * per_m), static_cast<f32>(eye.y * per_m),
+                 static_cast<f32>(oz * per_m), desc.fog_noise};
+  const bool mapped = map.side >= 2;
+  f.dust = Vec4{desc.dust_follows && mapped ? 1.0f : 0.0f, desc.dust_pool, static_cast<f32>(per_m),
+                0.0f};
+  f.map = Vec4{static_cast<f32>(map.first_x - eye.x), static_cast<f32>(map.first_z - eye.z),
+               mapped ? static_cast<f32>(1.0 / map.cell_m) : 0.0f,
+               static_cast<f32>(map.base_y - eye.y)};
+  f.ids[0] = mapped ? map.side : 0u;
+  f.ids[1] = cells;
+  f.ids[2] = desc.fog_seed;
+  f.ground = mapped ? ground : 0u;
+  return f;
+}
+
 // ---- fire (R85) ---------------------------------------------------------------------------------
 
 f32 flame_emission_per_m(f32 intensity, f32 radius_m, f32 height_m) noexcept {
@@ -776,21 +1078,47 @@ bool MediumPass::create(const gfx::Device& device, renderer::SceneRenderer& rend
     if (options_.debug == MediumDebug::none || options_.debug == MediumDebug::plumes)
       sources_ |= k_source_plumes;
   }
+  // The water fog, and a dust that lies on the ground under each place (R466, volumetrics.md "Water
+  // fog"): the ground map, the noise's drift and the shader that reads them, for a scene that asks
+  // for one of the two and for no other.
+  if (desc_.fog && options_.debug == MediumDebug::none) sources_ |= k_source_fog;
+  const bool follows =
+      desc_.dust_follows && ground_ != nullptr && (sources_ & k_source_dust) != 0;
+  fogged_ = (sources_ & k_source_fog) != 0 || follows;
+  if (fogged_) {
+    fog_drift_.build(scene.wind, field_);
+    if (ground_ != nullptr &&
+        (!build_ground_map(ground_->provider(), scene.terrain.extent, desc_.pool_reach_m,
+                           ground_map_, error) ||
+         !gfx::upload_buffer(device, ground_map_.points.data(),
+                             u64{ground_map_.points.size()} * sizeof(Vec2), k_address,
+                             ground_buffer_, error))) {
+      destroy();
+      return false;
+    }
+  }
   gfx::ShaderLibrary& shaders = renderer.shaders();
   shaders.add_embedded("medium", shaders::k_medium_spirv, shaders::k_medium_spirv_size);
+  if (fogged_) {
+    shaders.add_embedded("medium_fog", shaders::k_medium_fog_spirv,
+                         shaders::k_medium_fog_spirv_size);
+  }
   const gfx::Shader* shader = shaders.get("medium", error);
-  if (shader == nullptr) {
+  // The module the fill and the apply come from: the medium's own, or the one with the fog in it.
+  const gfx::Shader* filling = shader;
+  if (shader != nullptr && fogged_) filling = shaders.get("medium_fog", error);
+  if (shader == nullptr || filling == nullptr) {
     destroy();
     return false;
   }
   pipelines_ = std::make_unique<Pipelines>();
   const gfx::DescriptorSetLayoutHandle set_layout = renderer.scene().bindless().layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> sets(&set_layout, 1);
-  if (!gfx::create_compute_pipeline(device, shader->module, "froxel_fill_main", sets, sizeof(u64),
+  if (!gfx::create_compute_pipeline(device, filling->module, "froxel_fill_main", sets, sizeof(u64),
                                     pipelines_->fill, error) ||
       !gfx::create_compute_pipeline(device, shader->module, "froxel_integrate_main", sets,
                                     sizeof(u64), pipelines_->integrate, error) ||
-      !gfx::create_compute_pipeline(device, shader->module, "medium_apply_main", sets, sizeof(u64),
+      !gfx::create_compute_pipeline(device, filling->module, "medium_apply_main", sets, sizeof(u64),
                                     pipelines_->apply, error) ||
       !gfx::create_compute_pipeline(device, shader->module, "cloud_shadow_main", sets, sizeof(u64),
                                     pipelines_->cloud_shadow, error) ||
@@ -811,6 +1139,7 @@ bool MediumPass::create(const gfx::Device& device, renderer::SceneRenderer& rend
   stats_.froxels_z = options_.froxels_z;
   stats_.near_m = options_.near_m;
   stats_.far_m = options_.far_m;
+  stats_.fog_shader = fogged_;
   return true;
 }
 
@@ -831,6 +1160,9 @@ void MediumPass::destroy() noexcept {
       gfx::destroy_buffer(*device_, b);
     for (gfx::BufferResource& b : fire_buffers_)
       gfx::destroy_buffer(*device_, b);
+    for (gfx::BufferResource& b : fog_buffers_)
+      gfx::destroy_buffer(*device_, b);
+    if (ground_buffer_.buffer.valid()) gfx::destroy_buffer(*device_, ground_buffer_);
     if (froxels_.buffer.valid()) gfx::destroy_buffer(*device_, froxels_);
     if (clouds_.buffer.valid()) gfx::destroy_buffer(*device_, clouds_);
     if (cloud_shadow_.buffer.valid()) gfx::destroy_buffer(*device_, cloud_shadow_);
@@ -845,6 +1177,11 @@ void MediumPass::destroy() noexcept {
   pipelines_.reset();
   params_.clear();
   fire_buffers_.clear();
+  fog_buffers_.clear();
+  ground_buffer_ = gfx::BufferResource{};
+  ground_map_ = GroundMap{};
+  fog_drift_ = FogDrift{};
+  fogged_ = false;
   froxels_ = gfx::BufferResource{};
   clouds_ = gfx::BufferResource{};
   cloud_shadow_ = gfx::BufferResource{};
@@ -1001,6 +1338,15 @@ bool MediumPass::ensure_buffers(const renderer::FramePassContext& context, std::
         return false;
     }
   }
+  if (fogged_) {
+    for (gfx::BufferResource& b : fog_buffers_)
+      gfx::destroy_buffer(*device_, b);
+    fog_buffers_.clear();
+    fog_buffers_.resize(context.frames_in_flight);
+    for (gfx::BufferResource& b : fog_buffers_) {
+      if (!gfx::create_buffer(*device_, sizeof(MediumFog), k_address, true, b, error)) return false;
+    }
+  }
   if (plumes_ != nullptr) {
     for (gfx::BufferResource& b : plumes_->segment_buffers)
       gfx::destroy_buffer(*device_, b);
@@ -1068,13 +1414,30 @@ bool MediumPass::record(const renderer::FramePassContext& c, std::string* error)
     ground_y = h0 + (h1 - h0) * fz;
   }
   const f32 eye_height = static_cast<f32>(eye.y - ground_y);
-  const f32 at_eye = (sources_ & k_source_dust) != 0 ? dust_extinction(dust, eye_height) : 0.0f;
+  f32 at_eye = (sources_ & k_source_dust) != 0 ? dust_extinction(dust, eye_height) : 0.0f;
+  // The fog's block (R466): one for every view, since they share the frame's eye.
+  f32 fog_at_eye = 0.0f;
+  if (fogged_) {
+    const MediumFog fog = medium_fog(desc_, ground_map_, ground_buffer_.address, eye,
+                                     fog_drift_.offset_m(c.world_time_s));
+    std::memcpy(fog_buffers_[c.slot].mapped, &fog, sizeof(fog));
+    const auto over = [&](f32 pool) {
+      return static_cast<f32>(eye.y - ground_reference(ground_map_, eye.x, eye.z, pool));
+    };
+    if ((sources_ & k_source_dust) != 0 && fog.dust.x != 0.0f)
+      at_eye = dust_extinction(dust, over(desc_.dust_pool));
+    if ((sources_ & k_source_fog) != 0) {
+      fog_at_eye =
+          layer_extinction(fog.fog.x, fog.fog.y, over(desc_.fog_pool) - desc_.fog_depth_m);
+    }
+  }
   stats_.active = true;
   stats_.wind = wind;
   stats_.eye_height_m = eye_height;
   stats_.dust_extinction_per_m = at_eye;
   stats_.dust_height_m = dust.height_m;
-  stats_.visibility_m = visibility_m(at_eye);
+  stats_.fog_extinction_per_m = fog_at_eye;
+  stats_.visibility_m = visibility_m(at_eye + fog_at_eye);
   c.report->visibility_m = stats_.visibility_m;
   Vec4 plume_grid{};
   stats_.plume_segments =
@@ -1175,6 +1538,7 @@ bool MediumPass::record(const renderer::FramePassContext& c, std::string* error)
       if (options_.near_fire_light && near_fires > 0)
         p.fire_scatter = froxels_.address + cells * 8 * (u64{views_} + v);
     }
+    if (fogged_) p.fog = fog_buffers_[c.slot].address;
     if (stats_.plume_segments > 0) {
       p.plumes = plumes_->segment_buffers[c.slot].address;
       p.plume_cells = plumes_->cell_buffers[c.slot].address;
