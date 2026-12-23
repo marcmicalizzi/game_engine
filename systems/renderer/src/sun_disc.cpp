@@ -40,19 +40,23 @@ bool sun_disc_settles(const ResolvedSettings& resolved, bool resampled) noexcept
 }
 
 u32 sun_disc_whole_word(f32 offset_x, f32 offset_y) noexcept {
-  return gfx::pack_sun_disc(offset_x + 0.5f, offset_y + 0.5f, gfx::k_sun_disc_whole_turn);
+  return gfx::pack_sun_disc(offset_x + 0.5f, offset_y + 0.5f, gfx::k_sun_disc_whole_share);
 }
 
 u32 sun_disc_word(const SunDiscFrame& frame, SunDiscState& state) noexcept {
-  if (frame.frames_since_reset == 0 || frame.turn_px > k_sun_disc_fast_turn_px) {
-    state.steady = 0;
+  if (frame.frames_since_reset == 0) {
+    state.followed = 0;
     return 0u;
   }
-  ++state.steady;
+  ++state.followed;
   const u64 cycle = frame.phases > 0 ? frame.phases : 1;
-  const u64 grown = state.steady < cycle ? state.steady : cycle;
-  const u32 turn = static_cast<u32>(grown * gfx::k_sun_disc_whole_turn / cycle);
-  return gfx::pack_sun_disc(frame.offset_x + 0.5f, frame.offset_y + 0.5f, turn);
+  const u64 grown = state.followed < cycle ? state.followed : cycle;
+  const f32 opened = static_cast<f32>(grown) / static_cast<f32>(cycle);
+  const f32 left = (k_sun_disc_closed_turn_px - frame.turn_px) /
+                   (k_sun_disc_closed_turn_px - k_sun_disc_open_turn_px);
+  const f32 calm = left >= 1.0f ? 1.0f : (left > 0.0f ? left : 0.0f);
+  const f32 share = opened * calm * static_cast<f32>(gfx::k_sun_disc_whole_share) + 0.5f;
+  return gfx::pack_sun_disc(frame.offset_x + 0.5f, frame.offset_y + 0.5f, static_cast<u32>(share));
 }
 
 f32 sun_disc_turn_px(const Camera& from, const Camera& to, u32 rows) noexcept {
@@ -74,6 +78,11 @@ void SceneRenderer::fill_sun_disc(gfx::ResolveParams& resolve, const FrameDesc& 
       if (motion_ == nullptr)
         sample_offset(static_cast<u32>(frame.frame_index % 16u), offset_x, offset_y);
       sun_disc_word_ = sun_disc_whole_word(offset_x, offset_y);
+      if (!sun_disc_state_.warned) {
+        ENGINE_LOG_WARN(log_renderer, "the sun's disc is sampled with nothing to settle it",
+                        log::field("setting", "renderer.shadow.sun_disc=forced, a measurement's"));
+      }
+      sun_disc_state_.warned = true;
     } else if (mode == SunDisc::On) {
       if (motion_ == nullptr || accumulation_ == nullptr ||
           !sun_disc_settles(resolved_, views_.resample())) {

@@ -17,11 +17,11 @@ These are full diameters. The arc seconds are the fact sheets'; the moon's extre
 
 ## The sun's darkening towards its limb
 
-The sun's disc is brighter in the middle than at its edge, and more so in blue than in red. Neckel and Labs measured it from 303 to 1,099 nm and gave fifth-order polynomials in μ, the cosine of the angle at the sun's surface [4]; their abstract was read and their coefficients were not. The sky already uses the simplest form, one linear coefficient a channel, `I(μ) = 1 − u (1 − μ)` with u = 0.48, 0.60, 0.72 (`k_sky_limb`, commented as 680, 550 and 450 nm). **No source for those three values was found in the tree, and none was opened here**: they are what the sky draws, and the sample takes them from the same constant so that the two agree. If they are ever corrected, both move together.
+The sun's disc is brighter in the middle than at its edge, and more so in blue than in red, as the sky's own law already has it. Neckel and Labs measured it from 303 to 1,099 nm [4]. The range is in the paper's title; its abstract page was read, and no coefficient was read from either. The sky uses the simplest form, one linear coefficient a channel, `I(μ) = 1 − u (1 − μ)`, μ the cosine of the angle at the sun's surface, with u = 0.48, 0.60, 0.72 (`k_sky_limb`, commented as 680, 550 and 450 nm). **Those three values have no source**: they stood in the tree before this row and name none, they are what the sky draws, and the sample takes them from the same constant so that the two agree. If they are ever corrected, both move together. One paper on such coefficients was opened, Heyrovský's: the paper's own text, from the copy the fetch tool saved [9]. No value on this page is taken from it, and nothing here rests on it.
 
 The sample needs one density for three channels, and takes the luminance-weighted law. With each channel's law divided by its own mean over the disc (1 − u/3) and weighted 0.2126, 0.7152, 0.0722, the disc's luminance over its mean is A + Bμ with **A = 0.515810 and B = 0.726286** (computed). What that leaves out is a colour across the penumbra: the red and the blue share of the light past an edge differ by at most 0.99 % (computed). What the darkening changes at all, against an evenly bright disc, is at most 2.0 % of the light at any place in the band; the middle 80 % of the light changes over 0.6475 of the full width, where an even disc has 0.6875 (computed).
 
-**The moon has no such darkening worth carrying.** The full moon's disc is nearly uniform out to its edge: this is an old photometric result, read here only as a search result's extract of Pearse's 1963 report [5]. What the moon does have is a phase. A shadow under a half moon is the shadow of half a disc, so the sample is spread evenly over the **lit part**, the disc on the sun's side of the terminator. The sky, though, shades the moon as a matte ball, which is dimmer towards the terminator than the real one; the sample does not follow it there. At full moon the two disagree by the ball's darkening, in a band 9 cm wide 10 m from its caster; the difference has not been put to a picture.
+**The moon's darkening is not carried.** What the moon has is a phase. A shadow under a half moon is the shadow of half a disc, so the sample is spread over the **lit part**, the disc on the sun's side of the terminator. It is spread evenly there, which is this stage's choice, the simplest density that has the phase, and rests on no source. (A search result's excerpt of a 1963 report says that the full moon's disc is nearly uniform out to its edge [5, the excerpt alone]; nothing is pinned by it.) The sky shades the moon as a matte ball, dimmer towards its edge and the terminator, and the sample does not follow it. At full moon the two disagree by the ball's darkening, in a band 9 cm wide 10 m from its caster; the difference has not been put to a picture.
 
 ## The penumbra's width
 
@@ -41,7 +41,7 @@ At 2,160 rows and 55° a pixel is about 0.44 mrad, so a penumbra is a pixel wide
 
 ## Under a canopy
 
-A small gap between leaves throws an image of the sun rather than of the gap. That is why the light under trees falls in round, overlapping spots [6]: at a distance h the image is h × 9.3 mrad across, 9 cm from 10 m and 19 cm from 20 m, whatever the gap's shape, as long as the gap is much smaller than that. A gap much larger throws its own shape with a soft border. Between the two, Smith, Knapp and Reiners found that a gap whose width is less than 0.01 of its distance gives full sun for under a tenth of the exposure, and at about 0.05 for over four fifths [7]; 0.01 is the disc's own 0.0093.
+A small gap between leaves throws an image of the sun rather than of the gap. That is why the light under trees falls in round, overlapping spots [6]: at a distance h the image is h × 9.3 mrad across, 9 cm from 10 m and 19 cm from 20 m, whatever the gap's shape, as long as the gap is much smaller than that. A gap much larger throws its own shape with a soft border. The two meet where the gap is as wide as the image, 0.0093 of its distance (the disc's diameter in radians): a round gap narrower than that lets no point of the ground see the whole disc.
 
 For a forest floor this predicts few hard leaf outlines, many dim round spots, brighter where they overlap, and full sun only where a hole is wide.
 
@@ -61,7 +61,7 @@ For a forest floor this predicts few hard leaf outlines, many dim round spots, b
 - **The moon.** A point of the whole disc whose chord is pressed towards the lit side: at height y the lit part runs from c√(1 − y²) to √(1 − y²), c being the cosine between the moon and the sun. Each chord is scaled by the same factor, so an even density stays even. The lit part's middle stands 4(1 + c)/(3π) of a radius towards the sun.
 - **The direction** is the inverse of the sky's own test for its disc, whose distance is a ratio of sines: a point at one radius is on the limb the sky draws.
 
-**The sequence is the accumulation's own.** The accumulation offsets frame k by the k-th of 16 Halton (2, 3) points ([the sampling page](temporal-sampling.md)). The frame's two disc coordinates are those same two numbers plus a half; no second sequence is kept. Every pixel turns them by a constant of its own, modulo one (a rotation in the manner of Cranley and Patterson [8], by interleaved gradient noise [9], both cited as known and not read), so neighbours ask about different points in one frame and each pixel's own sixteen are the sequence shifted. The turn is computed in 32-bit integers, and the frame's word is packed on the CPU, so a pixel and a phase give the same coordinates on every machine and a replay is the same bytes.
+**The sequence is the accumulation's own.** The accumulation offsets frame k by the k-th of 16 Halton (2, 3) points ([the sampling page](temporal-sampling.md)). The frame's two disc coordinates are those same two numbers plus a half; no second sequence is kept. Every pixel turns them by a constant of its own, modulo one (a rotation in the manner of Cranley and Patterson [7], by interleaved gradient noise [8], both cited as known and not read; the noise's constants are the ones `display.slang` already dithers by), so neighbours ask about different points in one frame and each pixel's own sixteen are the sequence shifted. The turn is computed in 32-bit integers, and the frame's word is packed on the CPU, so a pixel and a phase give the same coordinates on every machine and a replay is the same bytes.
 
 One coupling follows. The same two numbers move the pixel's sample position and the disc's point, so inside one pixel the two are correlated over the cycle. The pixel's own turn separates neighbours, but one pixel's mean is of 16 pairs and not of 16 × 16. Its effect is within the settled errors below.
 
@@ -96,36 +96,50 @@ What the ones left sharp look like where they meet:
 
 ## A frame with no history
 
-**The rule: a frame with no frame before it draws today's hard edge, to the disc's middle.** The first frame, a cut, a resize, a fast turn, a debug view and the shaded frame after one, and any run with the accumulation off are such frames. So no **whole frame** without a history is bare grain. **A single pixel can be**: one uncovered while the view is steady (below, "What this leaves open").
+**The rule: a frame with no frame before it draws today's hard edge, to the disc's middle.** The first frame, a cut, a resize, a debug view and the shaded frame after one, and any run with the accumulation off are such frames. So no **whole frame** without a history is bare grain, but for two the rule cannot see: a host that moves the camera far in one frame without `history_reset`, and a fast roll or change of the field of view, which move the picture and not the direction the camera looks. **A single pixel can be**: one uncovered while the view is steady (below, "What this leaves open").
 
-The choice is made **per frame, not per pixel**. The accumulation finds that a pixel has no history after the resolve has drawn it, so the resolve cannot ask. What the frame does know is how many frames have passed since the last reset, and how fast the view turns. From those the CPU makes one word:
+The choice is made **per frame, not per pixel**. The accumulation finds that a pixel has no history after the resolve has drawn it, so the resolve cannot ask. What the frame does know is how many frames have followed the last one with no history, and how fast the view turns. From those the CPU makes one word:
 
 1. **No frame before this one: 0**, and every ray goes to the middle.
-2. **The frames after it** take the frame's own point of the disc, and add each pixel's turn a sixteenth stronger each frame, whole after one cycle. While the turn is small, all pixels ask about nearly the same point, so one frame alone is an **edge**, moved within its penumbra, and not grain.
-3. **A fast turn** (more than 16 pixels a frame: 24° a second at 60 frames a second, 55° and 2,160 rows; a chosen number, with no source) is the middle again, and the growth starts over after it. What the turn uncovers shows an edge, and a soft shadow turns hard while the view turns fast. One moved point for every pixel was drafted here and refused: the clip described below would have pulled each pixel to that frame's edge, which jumps about the band from frame to frame.
+2. **The frames after it open the disc.** Every pixel has its own whole turn of the sequence from the first of them, and its point is drawn in towards the middle by a share of the radius, a sixteenth more each frame, the whole after one cycle. The grain lies only in the part already open.
+3. **A turning view closes it**, by the same share: whole up to 8 pixels a frame, half at 16, none at 24 (12, 24 and 37° a second at 60 frames a second, 55° and 2,160 rows). The two ends are chosen, with no source; the pictures decide them. A turn does not start the opening again.
 
-What it buys (computed, on a wide penumbra, both as shares of the light: the spread between pixels, which is the grain, and the rms error from the truth):
+**Why the radius and not the turn.** Two rules were drafted and refused, one point for every pixel in a fast turn, and a pixels' turn that grows after a reset. In both, the pixels of a frame ask about nearly one point, so the frame holds one edge, displaced within its band; and the clip described below, where neighbours agree, replaces a moving pixel's history by that edge. The whole edge then steps about its band. A pattern drawn in by a share stands round the middle in every frame, so the edge gets wider or narrower and stays where it is. (Under a moon that is not full it also slides, evenly, from the disc's middle to the lit part's, up to 0.42 of a radius at a half moon.) *Computed*, for one straight edge over a band 50 pixels wide, whole-pixel motion, a history always found, the accumulation's weight and clip: the furthest the edge's mean place moves between two frames, in radii of the disc; and its softness, the sum over the band of c (1 − c) in radii, c the column's mean light, 0.27 when settled and still.
 
-| frames since the reset | as drafted: grain | error | the whole turn from frame 2: grain | error | one point for all pixels: grain | error |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 0 | 0.275 | 0 | 0.275 | 0 | 0.275 |
-| 2 | 0.071 | 0.226 | 0.200 | 0.241 | 0 | 0.207 |
-| 4 | 0.079 | 0.136 | 0.123 | 0.141 | 0 | 0.111 |
-| 8 | 0.066 | 0.085 | 0.079 | 0.089 | 0 | 0.096 |
-| 16 | 0.057 | 0.060 | 0.064 | 0.067 | 0 | 0.078 |
-| 64 | 0.071 | 0.071 | 0.071 | 0.072 | 0 | 0.084 |
+| view | turn grown after a reset, hard past 16 px | whole turn at once, hard past 16 px | **the radius by a share** |
+|---|---:|---:|---:|
+| a cut onto a pan of 4 px: the edge moves | 0.70 | 0.004 | 0.002 |
+| a fast turn that drops to 8 px | 1.03 | 0.002 | 0.002 |
+| a turn at 15 and 17 px by turns | 0.78 | 0.001 | 0.003 |
+| the same turn: softness | 0.01 to 0.04 | 0.01 to 0.05 | 0.11 |
+| a turn slowing from 30 px to 0: the largest step of the softness in a frame | 0.07 | 0.04 | 0.013 |
 
-The grain never passes its settled level by much, where a whole turn from the second frame would start at three times it. The last pair shows what a settled picture with one point for every pixel would be: no grain, but a stack of sixteen displaced edges, which reads as bands. That is why the turn grows at all.
+**What it costs is time after a cut**, in a still view (computed: the grain, which is the spread between pixels, and the rms error from the truth, both as shares of the light, evenly over the band):
 
-**What a viewer sees after a cut**: a hard edge, which softens over about a quarter of a second.
+| frame after the reset | whole disc at once: grain | error | **opened over a cycle**: grain | error | softness of it |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0 | 0.249 | 0 | 0.249 | 0.00 |
+| 2 | 0.184 | 0.222 | 0.046 | 0.245 | 0.01 |
+| 4 | 0.117 | 0.132 | 0.045 | 0.227 | 0.03 |
+| 8 | 0.075 | 0.081 | 0.041 | 0.191 | 0.07 |
+| 16 | 0.058 | 0.060 | 0.049 | 0.120 | 0.16 |
+| 32 | 0.064 | 0.064 | 0.059 | 0.063 | 0.26 |
+| 64 | 0.065 | 0.065 | 0.065 | 0.065 | 0.27 |
 
-**What this leaves open.** With the view steady or turning slowly, a pixel uncovered this frame (behind a trunk one walks past, at the picture's border in a slow pan, behind a moving leaf) has no history and the pixels' turns are whole. If it lies in a penumbra it shows **one raw sample, black or white, and that sample then fades slowly**. The accumulation's weight is the frame's and not the pixel's, so the raw sample becomes the pixel's history and each later frame takes a tenth of what is left away: 35 % of it stands after 10 frames, 12 % after 20, and it takes 22 to fall under a tenth, over a third of a second (computed). The fast turn's rule does not catch it, since it asks how the view turns and not how it moves: walking at 1.4 m/s past a trunk 3 m away uncovers some 18 pixels a frame at 2,160 rows (computed), a strip of grain that follows the trunk wherever the ground behind it is in a penumbra. Only pixels both uncovered and in a penumbra do this. A test per pixel needs the resolve to know last frame's answer, which R162's alternating sun brings; it is the next stage, and a default waits for it unless the pictures show it is not seen.
+**What a viewer should see** (from the arithmetic; no picture has been taken):
 
-**While the view moves.** A pixel whose surface moved more than a quarter of a pixel has its history clipped to its 3 × 3 neighbours' mean, give or take 1.25 standard deviations (`renderer.reconstruction.clip_moving`). Where all nine samples agree, the clip leaves nothing of the history but their answer. Near a band's ends they often do: where nine tenths of the light arrives, all nine agree in 39 frames of a hundred (0.9⁹ + 0.1⁹, computed for independent samples). So in motion the band's ends are expected to snap to lit or dark and flicker, and the band to look narrower than it is; in the first frames after a cut, while the turns are small and the neighbours agree, the edge moves with the frame's point. The settled errors above are a still view's. None of this has been measured.
+- *After a cut*: a hard edge, which widens evenly and is soft in about half a second at 60 frames a second.
+- *Standing still, or in a pan of up to 8 pixels a frame*: a soft edge with a fine grain, somewhat narrower while the view moves (softness 0.22).
+- *In a faster turn*: the edges draw in as the turn quickens, hard past 24 pixels a frame, and open again as it slows.
+- *Held at about 16 pixels a frame*: penumbrae at some two fifths of their settled softness, steady, with no pulse.
+
+**What this leaves open.** With the view steady or turning slowly, a pixel uncovered this frame (behind a trunk one walks past, at the picture's border in a slow pan, behind a moving leaf) has no history and the disc is open. If it lies in a penumbra it shows **one raw sample, black or white, and that sample then fades slowly**. The accumulation's weight is the frame's and not the pixel's, so the raw sample becomes the pixel's history and each later frame takes a tenth of what is left away: 35 % of it stands after 10 frames, 12 % after 20, and it takes 22 to fall under a tenth, over a third of a second (computed, for a pixel that stays still; where the view moves the clip below shortens it, by how much was not computed). The turn's rule does not catch it, since it asks how the view turns and not how it moves: walking at 1.4 m/s past a trunk 3 m away uncovers some 18 pixels a frame of a far background at 2,160 rows, 12 of ground 10 m away (computed), a strip of grain that follows the trunk wherever the ground behind it is in a penumbra. Only pixels both uncovered and in a penumbra do this. A test per pixel needs the resolve to know last frame's answer, which R162's alternating sun brings; it is the next stage, and a default waits for it unless the pictures show it is not seen.
+
+**While the view moves.** A pixel whose surface moved more than a quarter of a pixel has its history clipped to its 3 × 3 neighbours' mean, give or take 1.25 standard deviations (`renderer.reconstruction.clip_moving`). Where all nine samples agree, the clip leaves nothing of the history but their answer. Near a band's ends they often do: where nine tenths of the light arrives, all nine agree in 39 frames of a hundred (0.9⁹ + 0.1⁹, computed for independent samples). So in motion the band's ends are expected to snap to lit or dark and flicker, and the band to look narrower than it is. The settled errors above are a still view's. None of this has been measured.
 
 **On water** the accumulation always clips and gives the new frame at least a quarter, so a penumbra on its surface or its bed settles over fewer frames and keeps more grain, even in a still view.
 
-**The mean mode** weighs a cycle's frames alike and takes the whole turn from its first frame: its picture is right at the cycle's end, which is where a capture reads it, and grain before that.
+**The mean mode** weighs a cycle's frames alike and takes the whole disc from its first frame: its picture is right at the cycle's end, which is where a capture reads it, and grain before that.
 
 **What refuses the sample.** The switch draws the hard edge and logs once why with the accumulation off, with a provider of another reconstruction in its place, with a cycle under four phases, or with either of the accumulation's two light witnesses on. The witnesses take a pixel whose light changed for one whose history is stale; here the light of a penumbra changes every frame. Outside the mean mode it also refuses a view resampled from a wider source (Panini), which the accumulation gives no history, and a `renderer.reconstruction.weight` over 0.25, at which the settled picture keeps more than a seventh of one frame's variance. A debug view is not accumulated and draws the hard edge with no message.
 
@@ -146,11 +160,11 @@ The grain never passes its settled level by much, where a whole turn from the se
 
 ## How it is judged
 
-`sun disc: …` cases need no device: the points lie on the disc, a cycle's mean, moments and edge shares are the disc's, a pixel and a frame give a pinned point, the moon's points are on its lit part, and the frame's word follows the rules above.
+`sun disc: …` cases need no device: the points lie on the disc, a cycle's mean, moments and edge shares are the disc's, a pixel and a frame give a pinned point, one frame's points stand round the middle at every share of the radius (which is what keeps an edge in its place), the moon's points are on its lit part, and the frame's word follows the rules above. No case draws an edge through the accumulation while the view turns.
 
 `sun disc scene: …` cases need a card and **have not run**. A wall under a sky whose discs are drawn at the largest `disc_scale`, 20, has a penumbra some 30 pixels wide at 256 × 144. The settled picture's profile across it is held to the reference path tracer's within 0.05 of the light, for the sun and the moon, and both are held to the closed form of a straight edge across the darkened disc for the sun. The first frame after a reset, a run with the accumulation off, a debug view and the frame after it are held to the switch's off side byte for byte, and a replay to itself. The shader is held to its double-precision mirror only through that profile; there is no case that reads the shader's points back one by one. The reference path tracer draws its points through the same functions of `sun_disc.slang` as the resolve, from its own random numbers, so an error in those functions would be in both: the sun's closed form is the judge apart from them, and the moon has none on a card.
 
-Pictures, none taken: a tower's shadow at 10, 100 and 300 m beside the reference; a forest floor at noon; the frames 1, 2, 4 and 16 after a cut; a fast turn; a slow pan along a tree line; a walk past a trunk with a penumbra behind it; leaves moving in a wind; a puddle beside a soft edge; a night with a half moon.
+Pictures, none taken: a tower's shadow at 10, 100 and 300 m beside the reference; a forest floor at noon; the frames 1, 2, 4, 16 and 32 after a cut; eight consecutive frames of a turn slowing from 30 pixels a frame, of a cut onto a slow pan and of a turn held at 15 to 17; a slow pan along a tree line; a walk past a trunk with a penumbra behind it; leaves moving in a wind; a puddle beside a soft edge; a night with a half moon.
 
 ## What a default needs
 
@@ -162,14 +176,14 @@ Pictures, none taken: a tower's shadow at 10, 100 and 300 m beside the reference
 
 ## Sources
 
-Read through the web on 2026-12-23, except where noted.
+Read through the web on 2026-12-23. *Opened* is the page's text as a fetch returned it; any other way a source was read, and one that was not, says so.
 
 1. NASA Space Science Data Coordinated Archive, *Sun Fact Sheet* (updated 2024-05-09), <https://nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html>. Opened; the apparent diameters. The page states no terms of use; it is a work of a US government agency.
 2. The same archive's *Moon Fact Sheet* (updated 2024-01-11), <https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html>. Opened; the mean apparent diameter, the mean radius, the perigee and apogee. As above.
-3. NASA, *Supermoons*, <https://science.nasa.gov/moon/supermoons/>. Opened: a full moon at its nearest is up to 14 % wider than at its farthest.
-4. H. Neckel and D. Labs, "Solar limb darkening 1986–1990", *Solar Physics* 153, 91–114 (1994), doi:10.1007/BF00712494. The abstract only; the paper asks for a login and its coefficients were not read.
-5. C. A. Pearse, *Photometry and polarimetry of the moon*, NASA-CR-70713 (1963), <https://ntrs.nasa.gov/citations/19660010359>, marked as a work of the US government with public use permitted. The record was opened; the report could not be read here, and the statement used is a search result's extract of it.
-6. *Atmospheric Optics*, <https://www.atoptics.co.uk/fz778.htm>. Opened: images of the sun under trees. All rights reserved; nothing is copied from it.
-7. W. K. Smith, A. K. Knapp and W. A. Reiners, "Penumbral effects on sunlight penetration in plant communities", *Ecology* 70(6), 1603–1609 (1989), doi:10.2307/1938093. The abstract as a search result gave it; the paper was not opened. R139's rule cites it already.
-8. R. Cranley and T. N. L. Patterson, "Randomization of number theoretic methods for multiple integration", *SIAM Journal on Numerical Analysis* 13(6) (1976). Not read.
-9. J. Jimenez, interleaved gradient noise, from a 2014 course on real-time rendering. Not read; the formula is the commonly published one.
+3. NASA, *Supermoons*, <https://science.nasa.gov/moon/supermoons/>. Opened: a full moon at its nearest is up to 14 % wider than at its farthest, a check on the computed 11.6 % and no number of ours. The page states no terms; it links to the agency's usage guidelines.
+4. H. Neckel and D. Labs, "Solar limb darkening 1986–1990 (λλ303 to 1099 nm)", *Solar Physics* 153, 91–114 (1994), doi:10.1007/BF00712494. The abstract page only. No terms were found on what was read; the paper itself asks for a login and was not read.
+5. A search result's excerpt of C. A. Pearse, *Photometry and polarimetry of the moon*, NASA-CR-70713 (1963). The excerpt alone: the report was not opened, and its record, <https://ntrs.nasa.gov/citations/19660010359>, was, which has no abstract and marks it as a work of the US government with public use permitted. No constant, default or test bound rests on it.
+6. *Atmospheric Optics*, <https://www.atoptics.co.uk/fz778.htm>. Opened: images of the sun under trees. All rights reserved; nothing is copied from it and no number here is its.
+7. R. Cranley and T. N. L. Patterson, "Randomization of number theoretic methods for multiple integration", *SIAM Journal on Numerical Analysis* 13(6) (1976). Not read.
+8. J. Jimenez, interleaved gradient noise, from a 2014 course on real-time rendering. Not read; the formula is the one the tree already dithers by.
+9. D. Heyrovský, "Computing Limb Darkening Coefficients from Stellar Atmosphere Models", *The Astrophysical Journal* 656, 483–492 (2007), arXiv:astro-ph/0610718. The paper's own text, from the copy the fetch tool saved; the record's licence is arXiv's assumed one for 1991 to 2003, a right for arXiv to distribute. Nothing here rests on it.

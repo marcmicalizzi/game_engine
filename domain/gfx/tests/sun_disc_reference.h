@@ -36,12 +36,11 @@ inline double coefficient_a() {
 inline double coefficient_c() { return 1.0 - coefficient_a(); }
 
 inline Dvec2 xi(u32 word, u32 x, u32 y) {
-  const u32 amplitude = word >> 24;
-  return {static_cast<double>(
-              gfx::sun_disc_coordinate(word & 4095u, gfx::sun_disc_turn(x, y), amplitude)),
-          static_cast<double>(gfx::sun_disc_coordinate((word >> 12) & 4095u,
-                                                       gfx::sun_disc_turn(y, x), amplitude))};
+  return {static_cast<double>(gfx::sun_disc_coordinate(word & 4095u, gfx::sun_disc_turn(x, y))),
+          static_cast<double>(
+              gfx::sun_disc_coordinate((word >> 12) & 4095u, gfx::sun_disc_turn(y, x)))};
 }
+inline double share_of(u32 word) { return static_cast<double>(word >> 24) / 255.0; }
 
 // The cosine at the sun's surface below which a share `v` of the disc's light comes from.
 inline double limb_cosine(double v) {
@@ -85,13 +84,15 @@ inline Dvec3 direction(Dvec3 centre, Dvec3 right, Dvec3 up, double radius, Dvec2
   return centre * std::sqrt(std::max(1.0 - x * x - y * y, 0.0)) + right * x + up * y;
 }
 
-inline Dvec3 sun_direction(Dvec3 centre, double radius, Dvec2 at) {
+inline Dvec2 scaled(double share, Dvec2 p) { return {share * p.x, share * p.y}; }
+
+inline Dvec3 sun_direction(Dvec3 centre, double radius, Dvec2 at, double share) {
   Dvec3 right, up;
   axes(centre, right, up);
-  return direction(centre, right, up, radius, sun_point(at));
+  return direction(centre, right, up, radius, scaled(share, sun_point(at)));
 }
 
-inline Dvec3 moon_direction(Dvec3 centre, Dvec3 sun, double radius, Dvec2 at) {
+inline Dvec3 moon_direction(Dvec3 centre, Dvec3 sun, double radius, Dvec2 at, double share) {
   Dvec3 right, up;
   const double c = std::clamp(dot(centre, sun), -1.0, 1.0);
   const Dvec3 across = sun - centre * c;
@@ -102,7 +103,7 @@ inline Dvec3 moon_direction(Dvec3 centre, Dvec3 sun, double radius, Dvec2 at) {
   } else {
     axes(centre, right, up);
   }
-  return direction(centre, right, up, radius, moon_point(at, c));
+  return direction(centre, right, up, radius, scaled(share, moon_point(at, c)));
 }
 
 // The share of the sun's light from the part of its disc on one side of a line `at` radii from the

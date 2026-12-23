@@ -45,13 +45,15 @@ struct SunDiscFrame {
   f32 turn_px = 0.0f;  // how far the view turned since the last frame, in pixels at its middle
 };
 
-// A turn past this many pixels a frame is a fast one: 24 degrees a second at 60 frames a second,
-// 55 degrees and 2160 rows.
-inline constexpr f32 k_sun_disc_fast_turn_px = 16.0f;
+// A turn of so many pixels a frame leaves the disc wholly open, and one of so many closes it: 12
+// and 37 degrees a second at 60 frames a second, 55 degrees and 2160 rows. Chosen, with no source:
+// the pictures decide them.
+inline constexpr f32 k_sun_disc_open_turn_px = 8.0f;
+inline constexpr f32 k_sun_disc_closed_turn_px = 24.0f;
 
 // Kept from frame to frame by the renderer.
 struct SunDiscState {
-  u64 steady = 0;  // frames since the last with no history or a fast turn
+  u64 followed = 0;  // frames since the last with no history
   Camera last{};
   bool seen = false;
   bool warned = false;
@@ -62,16 +64,18 @@ struct SunDiscState {
 // cannot see (docs/experiments/sun-disc-shadows.md, "A frame with no history"):
 // - A frame with no frame before it (the first, a cut, a resize, the first after a debug view): 0,
 //   the disc's middle, the hard edge every frame had before R455.
-// - The frames after it take the frame's own point of the disc, the same for every pixel at first,
-//   so what a pixel with no history shows is an edge, moved within its penumbra; each pixel's own
-//   turn of the sequence grows with the frames, to the whole of it after one cycle.
-// - A fast turn is 0 as well, and the growth starts again after it. One moved point for every pixel
-//   would not do: the accumulation holds a moving pixel's history to its neighbours this frame,
-//   which would all agree, so the edge would jump about its band from frame to frame.
+// - The frames after it **open the disc**: every pixel has its whole turn of the sequence at once,
+//   and its point is drawn in towards the middle by a share that grows evenly, to 1 after a cycle.
+// - A turning view closes it by the same share, from 1 at `k_sun_disc_open_turn_px` to none at
+//   `k_sun_disc_closed_turn_px`, so a turn that hovers changes a penumbra's width a little and
+//   never snaps it. A turn does not start the opening again.
+// The share is of the radius and never of the pixels' turn: with a small turn every pixel asks
+// nearly one point, and the accumulation, which holds a moving pixel's history to its neighbours
+// this frame, would then move the whole edge about its band from frame to frame.
 u32 sun_disc_word(const SunDiscFrame& frame, SunDiscState& state) noexcept;
 
 // The word where every frame of the cycle weighs the same or nothing settles it (the mean mode;
-// `Forced`): the frame's point and each pixel's whole turn, from the first frame.
+// `Forced`): the whole disc, from the first frame.
 u32 sun_disc_whole_word(f32 offset_x, f32 offset_y) noexcept;
 
 // How far the middle of the picture moved when a camera turned from `from` to `to`, in pixels of a

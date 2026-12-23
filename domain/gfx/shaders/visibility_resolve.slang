@@ -937,10 +937,12 @@ float3 disc_aimed(ResolveParams* params, uint owner, float3 direction) {
   const uint word = params->sun_disc_word;
   if (word == 0u || params->sky_params == 0) return direction;
   SkyParams* sky = (SkyParams*)params->sky_params;
-  if (owner == 0u) return sun_disc_direction(sky, direction, sun_disc_xi(word, g_fade_pixel));
+  const float2 xi = sun_disc_xi(word, g_fade_pixel);
+  const float share = sun_disc_share(word);
+  if (owner == 0u) return sun_disc_direction(sky, direction, xi, share);
   ResolveLight* lights = (ResolveLight*)params->lights;
   if (lights[owner - 1u].direction_type.w < 1.5) return direction;
-  return moon_disc_direction(sky, direction, sun_disc_xi(word, g_fade_pixel));
+  return moon_disc_direction(sky, direction, xi, share);
 }
 
 // `given` (R283, the sun pass): the ray's answer is `given_blocked`, which the sun pass found for

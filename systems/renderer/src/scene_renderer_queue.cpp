@@ -29,8 +29,8 @@
 #include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
-#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/sun_disc.h>
 
 #include <renderer_log.h>
 #include <resolve_classes.h>

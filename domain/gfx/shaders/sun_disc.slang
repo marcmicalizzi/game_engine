@@ -34,19 +34,20 @@ uint sun_disc_turn(uint x, uint y) {
   return inner * 52u + uint((uint64_t(inner) * uint64_t(4221604530u)) >> 32);
 }
 
-// One coordinate in [0, 1): the frame's 12 bits, turned by `amplitude` / 255 of the pixel's turn.
-float sun_disc_coordinate(uint at, uint turn, uint amplitude) {
-  const uint t = (at << 20) + (turn >> 8) * (amplitude + (amplitude >> 7));
+// One coordinate in [0, 1): the frame's 12 bits plus the pixel's turn.
+float sun_disc_coordinate(uint at, uint turn) {
+  const uint t = (at << 20) + ((turn >> 8) << 8);
   return float(t >> 8) * (1.0 / 16777216.0);
 }
 
 // The two coordinates of `pixel` in the frame whose word is `word` (gfx::pack_sun_disc).
 float2 sun_disc_xi(uint word, uint2 pixel) {
-  const uint amplitude = word >> 24;
-  return float2(
-      sun_disc_coordinate(word & 4095u, sun_disc_turn(pixel.x, pixel.y), amplitude),
-      sun_disc_coordinate((word >> 12) & 4095u, sun_disc_turn(pixel.y, pixel.x), amplitude));
+  return float2(sun_disc_coordinate(word & 4095u, sun_disc_turn(pixel.x, pixel.y)),
+                sun_disc_coordinate((word >> 12) & 4095u, sun_disc_turn(pixel.y, pixel.x)));
 }
+
+// The share of the disc's radius that word opens: 1 the whole disc, 0 its middle alone.
+float sun_disc_share(uint word) { return float(word >> 24) * (1.0 / 255.0); }
 
 // A point of the sun's disc, in radii from its middle, drawn with a density that is the disc's
 // luminance: the plain mean of what the points see is then the visibility weighted by the radiance.
@@ -92,15 +93,16 @@ void disc_axes(float3 centre, out float3 right, out float3 up) {
   up = float3(b, s + centre.y * centre.y * a, -centre.y);
 }
 
-// Towards a point of the sun's disc; `centre` is the direction a ray to its middle takes.
-float3 sun_disc_direction(SkyParams* sky, float3 centre, float2 xi) {
+// Towards a point of the sun's disc; `centre` is the direction a ray to its middle takes. `share`
+// draws the point in towards the middle: the whole pattern, smaller (`sun_disc_share`).
+float3 sun_disc_direction(SkyParams* sky, float3 centre, float2 xi, float share) {
   float3 right, up;
   disc_axes(centre, right, up);
-  return disc_direction(centre, right, up, sky->sun.w, sun_disc_point(xi));
+  return disc_direction(centre, right, up, sky->sun.w, share * sun_disc_point(xi));
 }
 
-// Towards a point of the moon's lit part.
-float3 moon_disc_direction(SkyParams* sky, float3 centre, float2 xi) {
+// Towards a point of the moon's lit part; `share` as the sun's, towards the disc's middle.
+float3 moon_disc_direction(SkyParams* sky, float3 centre, float2 xi, float share) {
   float3 right, up;
   const float c = clamp(dot(centre, sky->sun.xyz), -1.0, 1.0);
   const float3 across = sky->sun.xyz - centre * c;
@@ -111,7 +113,7 @@ float3 moon_disc_direction(SkyParams* sky, float3 centre, float2 xi) {
   } else {
     disc_axes(centre, right, up);  // full or new: the terminator is the limb, whichever way round
   }
-  return disc_direction(centre, right, up, sky->moon.w, moon_disc_point(xi, c));
+  return disc_direction(centre, right, up, sky->moon.w, share * moon_disc_point(xi, c));
 }
 
 #endif  // ENGINE_SUN_DISC_SLANG

@@ -363,7 +363,8 @@ float3 disc_ray(PathTraceParams* params, bool moon, float3 centre, uint rng) {
   SkyParams* sky = (SkyParams*)params->sky_params;
   uint pick = rng ^ (moon ? 0x2f6b1c83u : 0x71c9e5a7u);
   const float2 xi = rng_next2(pick);
-  return moon ? moon_disc_direction(sky, centre, xi) : sun_disc_direction(sky, centre, xi);
+  return moon ? moon_disc_direction(sky, centre, xi, 1.0)
+              : sun_disc_direction(sky, centre, xi, 1.0);
 }
 
 // Next-event estimation: the sun and every analytic light, each with one shadow ray, each

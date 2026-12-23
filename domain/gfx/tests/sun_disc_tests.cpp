@@ -34,9 +34,9 @@ double radical_inverse(u32 i, u32 base) {
 
 // Frame `phase` of the accumulation's cycle: its own sub-pixel offset plus a half, which is
 // Halton(2, 3) at phase + 1 (renderer/view_set.h, `sample_offset`).
-u32 word_of(u32 phase, u32 amplitude) {
+u32 word_of(u32 phase, u32 share) {
   return gfx::pack_sun_disc(static_cast<f32>(radical_inverse(phase + 1, 2)),
-                            static_cast<f32>(radical_inverse(phase + 1, 3)), amplitude);
+                            static_cast<f32>(radical_inverse(phase + 1, 3)), share);
 }
 
 sref::Dvec3 some_direction() { return brdf_ref::normalize(sref::Dvec3{0.4, 0.8, 0.45}); }
@@ -116,9 +116,9 @@ TEST_CASE("sun disc: a cycle's points lie on the disc and have its moments") {
       double px = 0.0, py = 0.0, ps = 0.0;
       for (u32 phase = 0; phase < k_phases; ++phase) {
         const dref::Dvec2 at =
-            dref::xi(word_of(phase, gfx::k_sun_disc_whole_turn), column, row);
+            dref::xi(word_of(phase, gfx::k_sun_disc_whole_share), column, row);
         const dref::Dvec2 p = dref::sun_point(at);
-        const sref::Dvec3 dir = dref::sun_direction(centre, k_radius, at);
+        const sref::Dvec3 dir = dref::sun_direction(centre, k_radius, at, 1.0);
         double s = 0.0;
         sref::Dvec3 across;
         // A hair wider than the disc: a point on the limb itself is on it.
@@ -169,27 +169,64 @@ TEST_CASE("sun disc: a pixel and a frame give one point, on every machine") {
   static_assert(gfx::sun_disc_turn(1, 0) == 2386770675u);
   static_assert(gfx::sun_disc_turn(0, 1) == 1328301274u);
   static_assert(gfx::sun_disc_turn(3839, 2159) == 3039757267u);
-  // 0 is the middle and no packed word is it, whatever it is given.
-  CHECK(gfx::pack_sun_disc(0.0f, 0.0f, 0u) != 0u);
-  CHECK(gfx::pack_sun_disc(-1.0f, std::numeric_limits<f32>::quiet_NaN(), 0u) ==
-        (1u | (1u << 12)));
+  // 0 is the middle, and a share of none is it whatever the point.
+  CHECK(gfx::pack_sun_disc(0.5f, 0.25f, 0u) == 0u);
+  CHECK(gfx::pack_sun_disc(-1.0f, std::numeric_limits<f32>::quiet_NaN(), 1u) ==
+        (1u | (1u << 12) | (1u << 24)));
   CHECK(gfx::pack_sun_disc(2.0f, 1.0f, 999u) == (4095u | (4095u << 12) | (255u << 24)));
   CHECK(gfx::pack_sun_disc(0.5f, 0.25f, 16u) == (2048u | (1024u << 12) | (16u << 24)));
-  // With no turn every pixel has the frame's one point, which is how an edge with no history stays
-  // an edge; with the whole turn neighbours do not.
-  const u32 together = word_of(3, 0u);
-  const u32 apart = word_of(3, gfx::k_sun_disc_whole_turn);
-  const dref::Dvec2 first = dref::xi(together, 0, 0);
+  CHECK(dref::share_of(word_of(3, gfx::k_sun_disc_whole_share)) == 1.0);
+  // Neighbours have points of their own, and the share moves no pixel's coordinates.
+  const u32 narrow = word_of(3, 1u);
+  const u32 whole = word_of(3, gfx::k_sun_disc_whole_share);
+  const dref::Dvec2 first = dref::xi(narrow, 0, 0);
   u32 same = 0;
   for (u32 p = 1; p < 64; ++p) {
-    const dref::Dvec2 at = dref::xi(together, p, p * 7);
-    CHECK(at.x == first.x);
-    CHECK(at.y == first.y);
-    same += dref::xi(apart, p, p * 7).x == first.x ? 1u : 0u;
+    const dref::Dvec2 at = dref::xi(narrow, p, p * 7);
+    CHECK(at.x == dref::xi(whole, p, p * 7).x);
+    CHECK(at.y == dref::xi(whole, p, p * 7).y);
+    same += at.x == first.x ? 1u : 0u;
   }
   CHECK(same == 0u);
   // The coordinates stay below 1 at the largest word and turn.
-  CHECK(gfx::sun_disc_coordinate(4095u, 0xffffffffu, 255u) < 1.0f);
+  CHECK(gfx::sun_disc_coordinate(4095u, 0xffffffffu) < 1.0f);
+}
+
+// **A shadow's edge stays where it is while the disc opens and closes.** At every share a word may
+// carry, one frame's points over a tile stand round the disc's middle, within the share of the
+// radius: an edge gets wider and does not move. Were the share one of the pixels' turn, a small one
+// would give every pixel nearly the frame's one point, and the tile's mean would be 0.97 of a
+// radius away. The worst of the sixteen frames is 0.0062 of the opened radius (computed).
+TEST_CASE("sun disc: one frame's points stand round the middle at every share of the radius") {
+  const sref::Dvec3 centre = some_direction();
+  sref::Dvec3 right, up;
+  dref::axes(centre, right, up);
+  const double radius = std::sin(k_radius);
+  for (const u32 share : {1u, 16u, 128u, 255u}) {
+    CAPTURE(share);
+    double worst = 0.0;
+    double furthest = 0.0;
+    for (u32 phase = 0; phase < k_phases; ++phase) {
+      const u32 word = word_of(phase, share);
+      double x = 0.0, y = 0.0;
+      for (u32 row = 0; row < k_tile; ++row) {
+        for (u32 column = 0; column < k_tile; ++column) {
+          const sref::Dvec3 dir = dref::sun_direction(centre, k_radius, dref::xi(word, column, row),
+                                                      dref::share_of(word));
+          const double px = brdf_ref::dot(dir, right) / radius;
+          const double py = brdf_ref::dot(dir, up) / radius;
+          x += px;
+          y += py;
+          furthest = std::max(furthest, std::sqrt(px * px + py * py));
+        }
+      }
+      worst = std::max(worst, std::sqrt(x * x + y * y) / (k_tile * k_tile));
+    }
+    const double opened = static_cast<double>(share) / 255.0;
+    CHECK(worst < 0.02 * opened);
+    CHECK(furthest <= opened * (1.0 + 1e-6));
+    CHECK(furthest > 0.9 * opened);
+  }
 }
 
 // The moon's points: evenly over the part the sky draws lit, whose middle stands 4 (1 + c) / (3 pi)
@@ -212,11 +249,14 @@ TEST_CASE("sun disc: the moon's points are its lit part's") {
         const dref::Dvec2 p = dref::moon_point(at, c);
         x += p.x;
         y += p.y;
-        const sref::Dvec3 dir = dref::moon_direction(moon, sun, sky.moon_radius, at);
+        const sref::Dvec3 dir = dref::moon_direction(moon, sun, sky.moon_radius, at, 1.0);
         dark += sref::moon_disc(sky, dir).x > 0.0 ? 0u : 1u;
       }
     }
     CHECK(dark == 0u);
+    // Closed, the disc is its middle, as the word 0 is.
+    const sref::Dvec3 closed = dref::moon_direction(moon, sun, sky.moon_radius, {0.3, 0.7}, 0.0);
+    CHECK(brdf_ref::dot(closed, moon) == doctest::Approx(1.0));
     const double middle = 4.0 * (1.0 + c) / (3.0 * dref::k_pi);
     CHECK(std::fabs(x / (k_side * k_side) - middle) < 1.0e-3);
     CHECK(std::fabs(y / (k_side * k_side)) < 1.0e-3);

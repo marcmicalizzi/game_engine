@@ -1,8 +1,9 @@
 // The frame's word of the sun's disc (roadmap R455; systems/renderer/sun_disc.h;
 // docs/experiments/sun-disc-shadows.md, "A frame with no history"), with no device: a frame with no
-// frame before it keeps the disc's middle, the pixels' own turns grow over one cycle after it, a
-// fast turn is the middle again, only a renderer that settles the sample may have it, and the
-// switch moves a pipeline's word only when on.
+// frame before it keeps the disc's middle, the disc opens over one cycle after it and closes by
+// degrees as the view turns, only a renderer that settles the sample may have it, and the switch
+// moves a pipeline's word only when on. That an opening disc leaves an edge where it is, is
+// domain/gfx/tests/sun_disc_tests.cpp's.
 #include <domain/gfx/sun_disc.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/settings.h>
@@ -27,7 +28,7 @@ SunDiscFrame frame_at(u64 since_reset, f32 turn_px = 0.0f) {
   return out;
 }
 
-u32 turn_share(u32 word) { return word >> 24; }
+u32 share_of(u32 word) { return word >> 24; }
 
 Camera facing(f32 yaw) {
   Camera camera;
@@ -40,35 +41,48 @@ Camera facing(f32 yaw) {
 
 }  // namespace
 
-TEST_CASE("sun disc: a frame with no history keeps the middle and the sample grows after it") {
+TEST_CASE("sun disc: a frame with no history keeps the middle and the disc opens after it") {
   SunDiscState state;
   CHECK(sun_disc_word(frame_at(0), state) == 0u);
-  u32 before = 0;
   for (u64 i = 1; i < 16; ++i) {
     CAPTURE(i);
     const SunDiscFrame at = frame_at(i);
     const u32 word = sun_disc_word(at, state);
-    CHECK(word == gfx::pack_sun_disc(at.offset_x + 0.5f, at.offset_y + 0.5f, turn_share(word)));
-    CHECK(turn_share(word) == static_cast<u32>(i) * 255u / 16u);
-    CHECK(turn_share(word) > before);
-    before = turn_share(word);
+    CHECK(word == gfx::pack_sun_disc(at.offset_x + 0.5f, at.offset_y + 0.5f, share_of(word)));
+    // A sixteenth of 255 a frame, to the nearest.
+    CHECK(share_of(word) == (static_cast<u32>(i) * 255u + 8u) / 16u);
   }
-  CHECK(turn_share(sun_disc_word(frame_at(16), state)) == gfx::k_sun_disc_whole_turn);
-  CHECK(turn_share(sun_disc_word(frame_at(400), state)) == gfx::k_sun_disc_whole_turn);
-  // A cut: the middle again, and the growth from nothing.
+  CHECK(share_of(sun_disc_word(frame_at(16), state)) == gfx::k_sun_disc_whole_share);
+  CHECK(share_of(sun_disc_word(frame_at(400), state)) == gfx::k_sun_disc_whole_share);
+  // A frame that follows none, late in the run (a debug view's): the middle, and the opening anew,
+  // whatever the count of the frames since the reset.
   CHECK(sun_disc_word(frame_at(0), state) == 0u);
-  CHECK(turn_share(sun_disc_word(frame_at(1), state)) == 15u);
+  CHECK(share_of(sun_disc_word(frame_at(402), state)) == 16u);
 }
 
-TEST_CASE("sun disc: a fast turn draws the hard edge and the growth starts again") {
+// No step at any speed: half a pixel more of a turn takes at most a thirty-second of the disc away.
+TEST_CASE("sun disc: a turn closes the disc by degrees and does not start it again") {
   SunDiscState state;
   for (u64 i = 0; i < 40; ++i)
     (void)sun_disc_word(frame_at(i), state);
-  // At the line and below it nothing changes; past it the word is the middle.
-  CHECK(turn_share(sun_disc_word(frame_at(40, k_sun_disc_fast_turn_px), state)) == 255u);
-  for (u64 i = 41; i < 45; ++i)
-    CHECK(sun_disc_word(frame_at(i, k_sun_disc_fast_turn_px + 1.0f), state) == 0u);
-  CHECK(turn_share(sun_disc_word(frame_at(45), state)) == 15u);
+  const auto share_at = [&state](f32 turn_px) {
+    return share_of(sun_disc_word(frame_at(40, turn_px), state));
+  };
+  CHECK(share_at(k_sun_disc_open_turn_px) == 255u);
+  CHECK(share_at(15.0f) == 143u);
+  CHECK(share_at(16.0f) == 128u);
+  CHECK(share_at(17.0f) == 112u);
+  CHECK(sun_disc_word(frame_at(40, k_sun_disc_closed_turn_px), state) == 0u);
+  CHECK(sun_disc_word(frame_at(40, 500.0f), state) == 0u);
+  u32 before = 255u;
+  for (u32 half = 0; half <= 60; ++half) {
+    CAPTURE(half);
+    const u32 share = share_at(0.5f * static_cast<f32>(half));
+    CHECK(share <= before);
+    CHECK(before - share <= 8u);
+    before = share;
+  }
+  CHECK(share_at(0.0f) == 255u);
 }
 
 TEST_CASE("sun disc: a turn is measured in the picture's pixels") {
