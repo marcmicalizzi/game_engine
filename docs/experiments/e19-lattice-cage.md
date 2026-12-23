@@ -143,6 +143,11 @@ a solver whose work is the constraint set and not the load.
 This is **early data for E22, not E22**: that row wants 60 seconds and a cushion, and this cage
 has a rigid core through the middle of it that a cushion does not.
 
+**E22 itself was run on 2026-12-23** (roadmap S80), sixty seconds on a cushion with no core, and
+has a page of its own: [E22](e22-sustained-load.md). Vertically it confirms the table above;
+sideways the cushion walks out from under its plate, which this cage's core and its twenty
+seconds did not show.
+
 ### Cost per tick
 
 `physics.e19.tick`, median of five repeats after calibration, of the cage **held** at 70% of its

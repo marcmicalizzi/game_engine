@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S80",
+  "reason": "docs/experiments/README.md indexes e22-sustained-load.md, the page of E22's sixty-second run on a cushion with no core (roadmap S80, 2026-12-23)",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/experiments/README.md": 332
+  }
+}

@@ -21,7 +21,8 @@ target_include_directories(engine_physics SYSTEM PRIVATE
   $<TARGET_PROPERTY:Jolt,INTERFACE_INCLUDE_DIRECTORIES>)
 
 engine_module_tests(NAME physics
-  SOURCES tests/rigid_body_tests.cpp tests/query_tests.cpp tests/soft_body_tests.cpp
+  SOURCES tests/e22_cushion_tests.cpp
+          tests/rigid_body_tests.cpp tests/query_tests.cpp tests/soft_body_tests.cpp
           tests/soft_body_parallel_tests.cpp tests/deformable_tests.cpp
           tests/determinism_tests.cpp tests/character_tests.cpp tests/size_table.cpp
   DEPS jobs)
@@ -31,6 +32,9 @@ engine_module_tests(NAME physics
 # experiment: a press-hold-release fixture and a sustained-load one that print their own
 # JSON lines so the run can be repeated on another machine
 # (docs/experiments/e19-lattice-cage.md).
+# bench/e22_bench.cpp is E22 (roadmap S80, docs/experiments/e22-sustained-load.md): a cushion with
+# no core under a plate for sixty seconds, on the fixture of bench/e22_cushion.h, which
+# tests/e22_cushion_tests.cpp runs too.
 engine_module_bench(NAME physics
-  SOURCES bench/physics_bench.cpp bench/e19_bench.cpp
+  SOURCES bench/physics_bench.cpp bench/e19_bench.cpp bench/e22_bench.cpp
   DEPS jobs)

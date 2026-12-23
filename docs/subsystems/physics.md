@@ -564,6 +564,28 @@ and nothing is kept per particle. It bounds how fast an element leaves, not wher
 a deep contact — flinging an element across the world. A negative or non-finite limit is refused
 as a negative strain limit is.
 
+### Whether a soft body sleeps
+
+`SoftBodyDesc::allow_sleeping` goes to the backend as it is, and the module adds no criterion of
+its own: `World::init` leaves Jolt's `mPointVelocitySleepThreshold` (0.03 m/s) and
+`mTimeBeforeSleep` (0.5 s) as they come. Three things about that are worth knowing before a sleep
+is relied on, all from [E22](../experiments/e22-sustained-load.md#would-it-sleep) (roadmap S80,
+2026-12-23), which measured and changed nothing:
+
+- **For a soft body the threshold is not applied as its comment states it.** The backend's update
+  compares the largest particle's *squared* speed with the threshold unsquared, so the bar a soft
+  body sleeps under is 0.03 m²/s², a speed of 173 mm/s, where a rigid body's is 30 mm/s.
+- **A particle resting under a dynamic body does not read as still.** Its velocity at a step's end
+  is about a collision sub-step's worth of gravity (82 mm/s at two sub-steps, 160 mm/s at one,
+  measured), while it moves 0.2 mm/s. Under the threshold as stated a loaded cushion would never
+  sleep; under it as coded it sleeps half a second after the load is on, with little room at one
+  sub-step (0.160² is 85% of 0.03).
+- **A loaded cushion is at rest up and down and not sideways.** Under a plate of one and of five
+  times its mass it comes to rest vertically inside a second, and walks out from under the plate
+  over the next minutes; a free plate walks off it instead. Until that walk has a cause (roadmap
+  S168), a sleep under load stops a motion the solver should not be making, which is not the same
+  as a body having come to rest.
+
 ### Volume preservation is authored, and the conversion knows the cell size
 
 `volume_compliance_for(preservation, cell_size, stiffness)` in `domain/physics/deformable.h` is
