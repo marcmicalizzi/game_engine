@@ -657,6 +657,17 @@ TEST_CASE("surf stretch: a shore splits where it turns and where it is broken, a
   CHECK(joined_surf(bent(15.0), true).size() == 1u);
   CHECK(joined_surf(bent(30.0), true).size() == 2u);
   CHECK(joined_surf(bent(90.0), true).size() == 2u);
+  // A bay turning 10 degrees a record, 70 in all: no neighbour is past 22.5, but the fourth is 30
+  // from the first, so the lines are three, three and two records.
+  std::vector<Surf> bay = zone(1, 8, 16.0, 20.0);
+  for (u32 i = 0; i < 8; ++i) {
+    const f64 a = 10.0 * static_cast<f64>(i) * k_line_pi / 180.0;
+    bay[i].along = Vec2{static_cast<f32>(std::cos(a)), static_cast<f32>(std::sin(a))};
+    if (i == 7) break;
+    bay[i + 1].at.x = bay[i].at.x + 16.0 * std::cos(a);
+    bay[i + 1].at.z = bay[i].at.z + 16.0 * std::sin(a);
+  }
+  CHECK(joined_surf(bay, true).size() == 3u);
   // The same shore written the other way round is the same shore: a direction has no sign.
   std::vector<Surf> turned = bent(0.0);
   for (u32 i = 0; i < 8; i += 2)
