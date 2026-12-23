@@ -203,9 +203,9 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
       surface_at(geo, instance, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y), origin);
   const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   // R431: a grey surface in place of the ground's blend, the projection and the textures. The
-  // material's record is still read above: its flags choose foliage, the crown and the specular
-  // below, which are the lighting's. The grey is the declaration's own value, so no path can read
-  // the surface unwritten; with the term in, the ground or the textures below write over all of it.
+  // material's record is still read above: its flags choose foliage, the crown, the specular and a
+  // pane's share (R270) below, the lighting's. The grey is the declaration's own value, so no path
+  // can read the surface unwritten; with the term in, the ground or the textures write over it all.
   const bool grey = gi_term_out(k_gi_out_material);
   MaterialSample sampled = gi_grey_sample();
   bool ground = grey;
