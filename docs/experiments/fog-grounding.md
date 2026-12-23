@@ -17,7 +17,7 @@
 
 ## The names
 
-**Fog is the air when its droplets bring the horizontal visibility at the ground under 1 km; mist is the same thing thinner, when they do not** (S4). Fog reads as a whitish veil, mist as a thinner, greyer one. The two are one medium at two densities, so the engine has one block for both.
+**The line between fog and mist is a visibility of 1 km** (S2, which counts a stretch of its record as fog when more than half of its visibilities are under 1,000 m, Section 3.2). S2 gives the fog's side of the line; that the air past it is called mist is this page's use of the word, with no source read for it. The engine has one block for both, one medium at two densities.
 
 ## Extinction from the water
 
@@ -77,12 +77,12 @@ The engine draws the first. For the second it has a layer of constant density (`
 
 ## The phase function
 
-Water droplets of this size scatter very strongly forward; S5 states an asymmetry of about 0.86 for marine liquid clouds, tying it to no wavelength or radius. The engine uses one Henyey–Greenstein lobe at that g. What one lobe leaves out: the fogbow, the glory, and a true forward peak much narrower than the lobe's. A two-lobe fit to the exact scattering by droplet diameter is published (Jendersie and d'Eon 2023); its page opened and gives the form only, its paper came back unreadable, and **its parameters are waiting**.
+Water droplets of this size scatter very strongly forward; S5 states an asymmetry of about 0.86 for marine liquid clouds, tying it to no wavelength or radius. The engine uses one Henyey–Greenstein lobe at that g. What one lobe leaves out: the fogbow, the glory, and a true forward peak much narrower than the lobe's. A two-lobe phase is **waiting** for a source whose terms allow its use.
 
 ## Waiting
 
 - How far a droplet's single-scattering albedo is under 1 in the visible: no page opened gave a figure.
-- The two-lobe phase fit's parameters (above).
+- A two-lobe phase (above).
 - The contrast threshold a reported visibility is read at (above).
 - The strength and the horizontal scale of a fog's patchiness.
 - The top of the fog that fills a large valley as measured from the valley's floor: one weather service's page opened with its title and no figures.
@@ -96,7 +96,6 @@ How far each was read, and its terms as its page states them.
 | S1 | Mazoyer, Burnet and Denjean 2022, *Atmos. Chem. Phys.* 22, 11305 | the text to within its last pages; its tables are pictures and were not read | CC BY 4.0 |
 | S2 | Toledo et al. 2021, *Atmos. Chem. Phys.* 21, 13099 | the text and Appendix B | CC BY 4.0 |
 | S3 | Costabloz et al. 2025, "Vertical profiles of liquid water content in fog layers during the SOFOG3D experiment", *Atmos. Chem. Phys.* 25, 6539 | the text to within its last pages | CC BY 4.0 |
-| S4 | WMO *International Cloud Atlas*, "Fog compared with mist" | the page | none stated on the page; facts only, in our words |
 | S5 | *Atmos. Meas. Tech.* 19, 935 (2026) | Section 2.2 | CC BY 4.0 |
 | S6 | *Atmosphere* 2021, 12, 712 (fog and topography in the Pannonian Basin) | the text | CC BY 4.0 |
 | S7 | *Atmosphere* 2021, 12, 89 (parametrizations of cloud optical properties) | the text; its figures were not read | CC BY 4.0 |
