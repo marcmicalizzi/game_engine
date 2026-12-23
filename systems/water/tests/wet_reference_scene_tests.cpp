@@ -375,7 +375,8 @@ void compare_direct(WaterQuality quality) {
                              0.02 * std::fabs(static_cast<f64>(dry.hdr[p * 4 + ch]));
       }
       moved[r] += apart ? 1u : 0u;
-      mean_resolve[r] += static_cast<f64>(on.light[p * 3 + 1]) - off.light[p * 3 + 1];
+      mean_resolve[r] +=
+          static_cast<f64>(on.light[p * 3 + 1]) - static_cast<f64>(off.light[p * 3 + 1]);
       mean_reference[r] += static_cast<f64>(wet.hdr[p * 4 + 1]);
     }
   }
