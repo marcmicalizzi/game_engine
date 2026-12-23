@@ -30,7 +30,10 @@ from the words the renderer uploads and with the shader's own formula, summed by
 sum first. By kind and not by layer, because two grasses at 0.3 each are more grass than one stone at
 0.4 is stone. A tie goes to the kind whose heaviest layer comes first in the palette, which does not
 depend on the order a tile names its layers in. Where no layer is authored, and on a ground with no
-mask level, the answer is the base the host gave. The last four tiles asked are kept. A layer
+mask level, the answer is the base the host gave. So it is outside the level: the tile is compared
+with the level's range in 64 bits, because a tile's index is 32 and one 2^32 tiles away would name a
+tile of the level. A place past 1e12 m is outside whatever spacing the file states, so the
+millimetres always fit the integer they are cast to. The last four tiles asked are kept. A layer
 composited by a coverage image with no mask level is not read: the images are the renderer's.
 
 ## The table
@@ -144,8 +147,9 @@ mask seam, `anim` for the marks. Not the ECS, and not audio: the port is two fun
 
 `tools/dev.ps1 test -Filter contacts`. No case needs a device. `table_tests.cpp`: symmetry over every
 pair, the bands, the fallback's order, each refusal by field, the record in a document.
-`surfaces_tests.cpp`: the heaviest kind, ties, the base, one read a tile. `footfall_tests.cpp`: every
-mark once over tick lengths that do and do not divide the cycle, the author's record.
+`surfaces_tests.cpp`: the heaviest kind, ties, the base, a place outside the level, one read a tile.
+`footfall_tests.cpp`: every mark once over tick lengths that do and do not divide the cycle, the
+author's record.
 `contacts_tests.cpp`: a dropped crate's band by its height, a resting stack, the repeat time of a foot
 and of a bouncing crate, a sensor fallen through, a walk over sand, stone and boards, a replay byte
 for byte, the empty table, the sound port. The generated gait's two marks are held in `animation`'s

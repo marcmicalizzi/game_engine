@@ -61,24 +61,28 @@ GroundSurface GroundSurfaces::at(const WorldPos& position) {
   GroundSurface out;
   out.kind = base_;
   if (!masks_.valid()) return out;
-  // A place more than a tile outside the level is the base's, and so is a NaN. Asked before the
-  // tile is found: its index is 32 bits, so a place 2^32 tiles away would name a tile of the level
-  // with a cell far outside it.
-  const f64 tile_mm = static_cast<f64>(info_.spacing_mm) * static_cast<f64>(info_.cells);
-  const auto beside = [tile_mm](f64 metres, i32 first, i32 last) {
-    const f64 tile = metres * 1000.0 / tile_mm;
-    return tile >= static_cast<f64>(first) - 1.0 && tile <= static_cast<f64>(last) + 2.0;
-  };
-  if (!beside(position.x, info_.tile_min_x, info_.tile_max_x) ||
-      !beside(position.z, info_.tile_min_z, info_.tile_max_z))
-    return out;
+  // The millimetres below are cast to an i64, so the place is bounded whatever spacing and range the
+  // level's file states: this is far inside what the integer holds, and a NaN fails it too.
+  constexpr f64 k_reach_m = 1.0e12;
+  if (!(std::abs(position.x) < k_reach_m) || !(std::abs(position.z) < k_reach_m)) return out;
 
   const f64 x = position.x * 1000.0;
   const f64 z = position.z * 1000.0;
   const f64 whole_x = std::floor(x);
   const f64 whole_z = std::floor(z);
-  const scene_gen::MaskTileRef ref = scene_gen::mask_tile_of(
-      info_, static_cast<i64>(whole_x), x - whole_x, static_cast<i64>(whole_z), z - whole_z);
+  const i64 x_mm = static_cast<i64>(whole_x);
+  const i64 z_mm = static_cast<i64>(whole_z);
+  // The tile in 64 bits, before `mask_tile_of` narrows it to 32: a place 2^32 tiles away would name
+  // a tile of the level, with a cell far outside it.
+  const i64 tile_x =
+      scene_gen::mask_floor_div(scene_gen::mask_floor_div(x_mm, info_.spacing_mm), info_.cells);
+  const i64 tile_z =
+      scene_gen::mask_floor_div(scene_gen::mask_floor_div(z_mm, info_.spacing_mm), info_.cells);
+  if (tile_x < info_.tile_min_x || tile_x > info_.tile_max_x || tile_z < info_.tile_min_z ||
+      tile_z > info_.tile_max_z)
+    return out;
+  const scene_gen::MaskTileRef ref =
+      scene_gen::mask_tile_of(info_, x_mm, x - whole_x, z_mm, z - whole_z);
   if (ref.tx < info_.tile_min_x || ref.tx > info_.tile_max_x || ref.tz < info_.tile_min_z ||
       ref.tz > info_.tile_max_z)
     return out;

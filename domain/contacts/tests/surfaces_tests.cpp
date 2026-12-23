@@ -66,13 +66,6 @@ TEST_CASE("contacts: the ground is its heaviest kind - and a tie is the earlier 
   REQUIRE(surfaces.init(turned.masks(), kinds, SurfaceKind::Soil));
   CHECK(surfaces.at(WorldPos{1.0, 0.0, 1.0}).kind == SurfaceKind::Stone);
 
-  // 2^32 tiles away, whose index in 32 bits is this tile's, and no place at all: the base.
-  constexpr f64 k_wrapped = 4294967296.0 * MaskGround::k_cells + 1.0;
-  CHECK(surfaces.at(WorldPos{k_wrapped, 0.0, 1.0}).kind == SurfaceKind::Soil);
-  CHECK(surfaces.at(WorldPos{1.0, 0.0, -k_wrapped}).kind == SurfaceKind::Soil);
-  CHECK(surfaces.at(WorldPos{std::numeric_limits<f64>::quiet_NaN(), 0.0, 1.0}).kind ==
-        SurfaceKind::Soil);
-
   // No layer has any weight there, no tile is there, no level is there: the base.
   ground.fill({0u, 0u, 0u, 0u});
   REQUIRE(surfaces.init(ground.masks(), kinds, SurfaceKind::Soil));
@@ -81,6 +74,52 @@ TEST_CASE("contacts: the ground is its heaviest kind - and a tie is the earlier 
   CHECK(surfaces.at(WorldPos{-100.0, 0.0, 1.0}).kind == SurfaceKind::Soil);
   REQUIRE(surfaces.init(scene_gen::GroundMasks{}, kinds, SurfaceKind::Snow));
   CHECK(surfaces.at(WorldPos{1.0, 0.0, 1.0}).kind == SurfaceKind::Snow);
+}
+
+TEST_CASE("contacts: a place outside the level is the base's - whatever range its file states") {
+  const SurfaceKind kinds[] = {SurfaceKind::Grass, SurfaceKind::Stone};
+  // Stone at every other point. Over even weights a wrapped place's far weights cancel, and it
+  // would read as nothing.
+  MaskGround ground({0u, 1u, 0xFFu, 0xFFu});
+  const u32 side = scene_gen::mask_mip_side(MaskGround::k_cells, 0);
+  for (u32 z = 0; z < side; ++z) {
+    for (u32 x = 0; x < side; ++x)
+      ground.words[1u + z * side + x] =
+          (x + z) % 2u == 1u ? MaskGround::pack({0u, 255u, 0u, 0u}) : 0u;
+  }
+  GroundSurfaces surfaces;
+  REQUIRE(surfaces.init(ground.masks(), kinds, SurfaceKind::Soil));
+  CHECK(surfaces.at(WorldPos{2.0, 0.0, 1.0}).kind == SurfaceKind::Stone);
+
+  // 2^32 tiles away, whose index in 32 bits is this tile's.
+  constexpr f64 k_turn = 4294967296.0 * MaskGround::k_cells;
+  CHECK(surfaces.at(WorldPos{k_turn + 1.0, 0.0, 1.0}).kind == SurfaceKind::Soil);
+  CHECK(surfaces.at(WorldPos{2.0 - k_turn, 0.0, 1.0}).kind == SurfaceKind::Soil);
+  CHECK(surfaces.at(WorldPos{1.0, 0.0, k_turn + 1.0}).kind == SurfaceKind::Soil);
+  CHECK(surfaces.at(WorldPos{1.0, 0.0, 2.0 - k_turn}).kind == SurfaceKind::Soil);
+  // No place at all.
+  CHECK(surfaces.at(WorldPos{std::numeric_limits<f64>::quiet_NaN(), 0.0, 1.0}).kind ==
+        SurfaceKind::Soil);
+  CHECK(surfaces.at(WorldPos{1.0, 0.0, std::numeric_limits<f64>::infinity()}).kind ==
+        SurfaceKind::Soil);
+
+  // A level over every tile an i32 names: its last tile is read, and the one past either end is not
+  // the tile at the other.
+  ground.info.tile_min_x = std::numeric_limits<i32>::min();
+  ground.info.tile_max_x = std::numeric_limits<i32>::max();
+  REQUIRE(surfaces.init(ground.masks(), kinds, SurfaceKind::Soil));
+  constexpr f64 k_end = 2147483648.0 * MaskGround::k_cells;
+  CHECK(surfaces.at(WorldPos{k_end - 6.0, 0.0, 1.0}).kind == SurfaceKind::Stone);
+  CHECK(surfaces.at(WorldPos{k_end + 1.0, 0.0, 1.0}).kind == SurfaceKind::Soil);
+  CHECK(surfaces.at(WorldPos{-k_end - 6.0, 0.0, 1.0}).kind == SurfaceKind::Soil);
+
+  // A tile wider than an i64 of millimetres, so a place inside its range is past the integer.
+  ground.info.tile_min_x = 0;
+  ground.info.tile_max_x = 0;
+  ground.info.spacing_mm = 2'000'000'000'000'000'000;
+  REQUIRE(surfaces.init(ground.masks(), kinds, SurfaceKind::Soil));
+  CHECK(surfaces.at(WorldPos{1.0e16, 0.0, 1.0}).kind == SurfaceKind::Soil);
+  CHECK(surfaces.at(WorldPos{1.0, 0.0, 1.0e16}).kind == SurfaceKind::Soil);
 }
 
 TEST_CASE("contacts: steps inside one tile read it from the provider once") {
