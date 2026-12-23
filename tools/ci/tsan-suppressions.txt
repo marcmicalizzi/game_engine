@@ -1,0 +1,12 @@
+# ThreadSanitizer's run-time suppressions for `linux-clang-tsan` (T436), named by the test preset's
+# TSAN_OPTIONS in CMakePresets.json. A line here hides every race that has the named function in
+# either access's stack, so each names one function whole and says above it why the report is not
+# the engine's to mend. docs/ci/what-to-run.md, "Sanitizers".
+
+# Jolt's debug assert (JPH_ENABLE_ASSERTS, Debug only) that a thread does not lock a mutex it
+# already holds: `JPH::Mutex::try_lock` (Jolt/Core/Mutex.h) reads the owner's id, `mLockedThreadID`,
+# before it holds the mutex, while the thread that holds it writes the id in `try_lock`, `lock` or
+# `unlock`. Only the calling thread ever writes its own id, so an old value cannot make the assert
+# fire wrongly. The function touches the id and the mutex alone, so what the mutex guards is still
+# checked; `JPH::SharedMutex` is another name and is not covered.
+race:^JPH::Mutex::try_lock()$
