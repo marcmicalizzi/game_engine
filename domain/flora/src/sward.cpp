@@ -751,6 +751,8 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "blades_m2 (16..1024, or 16..32768 with sliver)";
   else if ((p.coarse_crown || p.shared_base) && !p.sliver)
     field = "coarse_crown and shared_base (each needs sliver)";
+  else if (p.coarse_drawn_axis && !p.sliver)
+    field = "coarse_drawn_axis (needs sliver)";  // G258
   else if (p.species_habit && sward_habit(p.species) == nullptr)
     field = "species_habit (red_fescue, bent or mat_grass)";
   else if (!sward_mix_in_range(p))  // G238
@@ -1193,6 +1195,28 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // patches shift across the LOD boundary; reduce curve sampling instead.
   // G255: a sliver sward's coarse rung is one sliver a shoot, on its first leaf's axis at the
   // shoot's summed leaf width: a drawn blade standing for the leaves it no longer draws one by one.
+  // With G258's `coarse_drawn_axis` it stands on a leaf drawn from them.
+  // G258 (grass-kinds.md, "A coarse blade on a leaf drawn from its crown (G258)"): the leaf whose
+  // axis, root, hue and part the blade first met at leaf `first` takes: that leaf, or with
+  // `coarse_drawn_axis` one of the leaves whose widths sum to `width` (its crown's in its bake
+  // group, or its shoot's), drawn with a chance of its width's share. A blade's area across any
+  // view is its width times a factor of its axis, so the mean over the draw is the sum over the
+  // leaves, whatever the view.
+  const auto axis_leaf = [&](u32 first, f64 width) -> u32 {
+    if (!p.coarse_drawn_axis) return first;
+    const Blade& met = blades[first];
+    Rng draw = stream_of(seed ^ 0x61786973ull, first + 1);
+    f64 left = draw.unit() * width;
+    u32 chosen = first;
+    for (u32 j = first; j < drawn; ++j) {
+      if (p.coarse_crown ? blades[j].crown != met.crown : blades[j].shoot != met.shoot) break;
+      if (blades[j].group != met.group) continue;
+      chosen = j;
+      left -= blades[j].width;
+      if (left < 0) break;
+    }
+    return chosen;
+  };
   Vector<CoarseShape> shapes;
   for (u32 i = 0; i < drawn; ++i) {
     const u32 before = out.indices.size();
@@ -1208,15 +1232,19 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       f64 width = 0;
       for (u32 j = i; j < drawn && blades[j].crown == blades[i].crown; ++j)
         if (blades[j].group == blades[i].group) width += blades[j].width;
-      sliver(blades[i], axes[i], width, emit);
-      shapes.push_back({blades[i].tip < 1 ? 2u : 1u, blades[i].tip == 1});
+      const u32 on = axis_leaf(i, width);
+      emit.part = on;
+      sliver(blades[on], axes[on], width, emit);
+      shapes.push_back({blades[on].tip < 1 ? 2u : 1u, blades[on].tip == 1});
     } else if (p.sliver) {
       if (i > 0 && blades[i].shoot == blades[i - 1].shoot) continue;
       f64 width = 0;
       for (u32 j = i; j < drawn && blades[j].shoot == blades[i].shoot; ++j)
         width += blades[j].width;
-      sliver(blades[i], axes[i], width, emit);
-      shapes.push_back({blades[i].tip < 1 ? 2u : 1u, blades[i].tip == 1});
+      const u32 on = axis_leaf(i, width);
+      emit.part = on;
+      sliver(blades[on], axes[on], width, emit);
+      shapes.push_back({blades[on].tip < 1 ? 2u : 1u, blades[on].tip == 1});
     } else {
       ribbon(blades[i], axes[i], 2, 1, emit);
       shapes.push_back({blades[i].tip < 1 ? 3u : 2u, blades[i].tip == 1});

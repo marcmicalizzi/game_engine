@@ -804,7 +804,7 @@ enum CrownPattern : u8 {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(11) @additive(5, 6, 7, 8, 9, 10, 11) {
+struct Sward @version(12) @additive(5, 6, 7, 8, 9, 10, 11, 12) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137); kentucky_bluegrass, creeping_bentgrass, chewings_fescue,
   /// hard_fescue, annual_bluegrass (G238, a lawn's).
@@ -955,6 +955,14 @@ struct Sward @version(11) @additive(5, 6, 7, 8, 9, 10, 11) {
   /// does. A placement picks among recipes of several wetnesses by `SwardFamily.site_wet`. Left out
   /// of the key at 0 (docs/experiments/meadow-community.md, "The wet margin's colour (G168)").
   site_wet: f32 = 0.0 @since(11)
+  /// G258, with sliver: a coarse blade (a shoot's, or a crown's with `coarse_crown`) stands on the
+  /// axis of one of the leaves it stands for, drawn by the seed with a chance in proportion to the
+  /// leaf's width, in place of the first and most upright of them. So over a patch the coarse blades
+  /// lean, reach and rise as the near leaves do, and hide what those hide at a grazing view as from
+  /// above, for the same triangles. A blade that stands for one leaf is that leaf either way. Off by
+  /// default, which enters no key (docs/experiments/grass-kinds.md, "A coarse blade on a leaf drawn
+  /// from its crown (G258)").
+  coarse_drawn_axis: bool = false @since(12)
 }
 
 

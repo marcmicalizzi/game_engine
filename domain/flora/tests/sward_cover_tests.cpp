@@ -350,6 +350,204 @@ TEST_CASE("sward cover: the crowns' and the shared base's covers from four views
   }
 }
 
+namespace {
+// G258: a recipe solved with its motion, whose parts are the drawn near leaves in their order.
+struct SolvedSward {
+  assets::MeshData mesh;
+  flora::Motion motion;
+  flora::TreeLevels levels;
+};
+void solve_with_parts(const flora::Sward& recipe, SolvedSward& out) {
+  flora::TreeReport report;
+  std::string error;
+  REQUIRE_MESSAGE(
+      flora::solve_sward(recipe, out.mesh, &report, &error, &out.motion, &out.levels), error);
+  REQUIRE(out.levels.levels.size() == 2);
+  REQUIRE(!out.levels.levels[0].indices.empty());
+}
+// The area a rung's triangles show a far eye `elevation` degrees up, square metres, none hiding
+// another: the mean over eight azimuths of the sum of each triangle's area across the view.
+f64 shown_area(const assets::MeshData& mesh, const Vector<u32>& indices, u32 end, f64 elevation) {
+  constexpr f64 k_degree = 3.14159265358979323846 / 180;
+  constexpr u32 k_azimuths = 8;
+  const f64 across = std::cos(elevation * k_degree), up = std::sin(elevation * k_degree);
+  f64 view_x[k_azimuths], view_z[k_azimuths];
+  for (u32 a = 0; a < k_azimuths; ++a) {
+    view_x[a] = std::cos(a * 45 * k_degree) * across;
+    view_z[a] = std::sin(a * 45 * k_degree) * across;
+  }
+  f64 sum = 0;
+  for (u32 t = 0; t + 2 < end; t += 3) {
+    const Vec3 p = mesh.positions[indices[t]];
+    const Vec3 q = mesh.positions[indices[t + 1]], r = mesh.positions[indices[t + 2]];
+    const Vec3 twice = cross(q - p, r - p);
+    const f64 x = static_cast<f64>(twice.x), y = static_cast<f64>(twice.y),
+              z = static_cast<f64>(twice.z);
+    for (u32 a = 0; a < k_azimuths; ++a)
+      sum += std::abs(x * view_x[a] + y * up + z * view_z[a]) * .5;
+  }
+  return sum / k_azimuths;
+}
+// The coarse rung's shown area over the near rung's, neither fitted.
+f64 coarse_over_near(const SolvedSward& s, f64 elevation) {
+  const Vector<u32>& coarse = s.levels.levels[0].indices;
+  const f64 near = shown_area(s.mesh, s.mesh.indices, s.levels.leaf_index_end, elevation);
+  REQUIRE(near > 0);
+  return shown_area(s.mesh, coarse, static_cast<u32>(coarse.size()), elevation) / near;
+}
+}  // namespace
+
+TEST_CASE("sward cover: coarse blades on drawn leaves show what the near leaves do (G258)") {
+  // Off, the field enters no key, so a recipe that does not name it keeps its text.
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward = ceiling_recipe("red_fescue");
+  file.sward.sliver = true;
+  file.sward.coarse_crown = true;
+  CHECK(flora::canonical_flora_json(file).find("coarse_drawn_axis") == std::string::npos);
+  file.sward.coarse_drawn_axis = true;
+  CHECK(flora::canonical_flora_json(file).find("\"coarse_drawn_axis\":true") != std::string::npos);
+  std::string why;
+  flora::Sward p = ceiling_recipe("red_fescue");
+  p.coarse_drawn_axis = true;
+  CHECK_FALSE(flora::sward_in_range(p, why));
+  CHECK(why.find("coarse_drawn_axis") != std::string::npos);
+  p.sliver = true;
+  CHECK(flora::sward_in_range(p, why));
+
+  // Red fescue at its own width, sixteen leaves a crown, four a shoot, so a leaf's rank in its
+  // shoot is its index over four: rank 0 the most upright.
+  p.blades_m2 = 16384;
+  p.triangle_budget = 21000;
+  p.coarse_crown = true;
+  p.coarse_drawn_axis = false;
+  SolvedSward first, drawn;
+  solve_with_parts(p, first);
+  p.coarse_drawn_axis = true;
+  solve_with_parts(p, drawn);
+  // The near leaves are the same, and the blades as many.
+  REQUIRE(first.levels.leaf_index_end == 16384u * 3u);
+  REQUIRE(drawn.levels.leaf_index_end == first.levels.leaf_index_end);
+  u32 moved = 0;
+  for (u32 i = 0; i < first.levels.leaf_index_end; ++i) {
+    const Vec3 a = first.mesh.positions[first.mesh.indices[i]];
+    const Vec3 b = drawn.mesh.positions[drawn.mesh.indices[i]];
+    moved += a.x == b.x && a.y == b.y && a.z == b.z ? 0u : 1u;
+  }
+  CHECK(moved == 0);
+  CHECK(drawn.levels.levels[0].indices.size() == first.levels.levels[0].indices.size());
+  // Every coarse blade ends at the tip of the leaf whose part it moves with: a shoot's first leaf
+  // with the field off, a leaf of any rank as often as another with it on (their widths are drawn
+  // from one range). A quarter each, 1.3 points of deviation over some 1,130 blades.
+  for (const SolvedSward* s : {&first, &drawn}) {
+    const Vector<u32>& coarse = s->levels.levels[0].indices;
+    const u32 blades = static_cast<u32>(coarse.size() / 3);
+    REQUIRE(blades >= 1024);
+    u32 of_rank[4]{}, astray = 0;
+    f32 near_top = 0, coarse_top = 0;
+    for (u32 b = 0; b < blades; ++b) {
+      const u32 tip = coarse[b * 3 + 2];
+      const u32 leaf = s->motion.vertex_part[tip];
+      REQUIRE(leaf < 16384u);
+      const Vec3 at = s->mesh.positions[tip];
+      const Vec3 own = s->mesh.positions[s->mesh.indices[leaf * 3 + 2]];
+      astray += at.x == own.x && at.y == own.y && at.z == own.z ? 0u : 1u;
+      ++of_rank[leaf % 4];
+      coarse_top = std::max(coarse_top, at.y);
+    }
+    for (u32 leaf = 0; leaf < 16384u; ++leaf)
+      near_top = std::max(near_top, s->mesh.positions[s->mesh.indices[leaf * 3 + 2]].y);
+    CHECK(astray == 0);
+    MESSAGE("coarse blades by their leaf's rank: " << of_rank[0] << ", " << of_rank[1] << ", "
+                                                   << of_rank[2] << ", " << of_rank[3] << "; top "
+                                                   << coarse_top << " m of the near leaves' "
+                                                   << near_top);
+    // The stand keeps its height: a blade on the leaves' mean axis would end two thirds of the
+    // way up it.
+    CHECK(coarse_top > .9f * near_top);
+    if (s == &first) {
+      CHECK(of_rank[0] == blades);
+    } else {
+      for (const u32 n : of_rank)
+        CHECK(std::abs(static_cast<f64>(n) / blades - .25) < .06);
+    }
+  }
+  // What the blades show, over what the near leaves do. Off, half as much again level and little
+  // over half from above; on, the same from every elevation, within the draw's own deviation (1.4
+  // points at a blade a crown).
+  for (const f64 elevation : {0.0, 6.0, 22.0, 30.0, 60.0, 90.0}) {
+    const f64 was = coarse_over_near(first, elevation), is = coarse_over_near(drawn, elevation);
+    MESSAGE("crown blades over near leaves at " << elevation << " degrees: first leaf " << was
+                                                << ", drawn leaf " << is);
+    CHECK(std::abs(is - 1) < .06);
+  }
+  CHECK(coarse_over_near(first, 0) > 1.35);
+  CHECK(coarse_over_near(first, 90) < .7);
+  // A blade a shoot, four times as many: the same rule.
+  p.coarse_crown = false;
+  solve_with_parts(p, drawn);
+  CHECK(drawn.levels.levels[0].indices.size() / 3 == 4096);
+  for (const f64 elevation : {0.0, 30.0, 90.0})
+    CHECK(std::abs(coarse_over_near(drawn, elevation) - 1) < .04);
+  // A mown stand, whose leaves end flat where the cut meets them and pointed where they lie under
+  // it: the blade ends as its own leaf does.
+  p.coarse_crown = true;
+  p.cut_height_m = .1f;
+  p.triangle_budget = 42000;
+  solve_with_parts(p, drawn);
+  REQUIRE(drawn.levels.leaf_index_end > 16384u * 3u);      // some flat
+  REQUIRE(drawn.levels.leaf_index_end < 2 * 16384u * 3u);  // and some not
+  for (const f64 elevation : {0.0, 90.0})
+    CHECK(std::abs(coarse_over_near(drawn, elevation) - 1) < .1);
+  // A blade that stands for one leaf is that leaf: every byte as it was.
+  p = ceiling_recipe("red_fescue");
+  p.sliver = true;
+  p.coarse_crown = true;
+  p.leaves_per_tiller = 1;
+  p.tillers_per_clump = 1;
+  solve_with_parts(p, first);
+  p.coarse_drawn_axis = true;
+  solve_with_parts(p, drawn);
+  REQUIRE(first.mesh.positions.size() == drawn.mesh.positions.size());
+  moved = 0;
+  for (u32 v = 0; v < first.mesh.positions.size(); ++v) {
+    const Vec3 a = first.mesh.positions[v], b = drawn.mesh.positions[v];
+    moved += a.x == b.x && a.y == b.y && a.z == b.z ? 0u : 1u;
+  }
+  CHECK(moved == 0);
+}
+
+// The long form, as G256's: the covers after the cook's fit, which scales the coarse blades' widths
+// by one factor for the patch so that they hide what the near leaves do from 30 degrees.
+TEST_CASE("sward cover: the fitted crown blades' cover at a walker's elevation (G258, long)" *
+          doctest::skip(!sward_long_cases())) {
+  flora::Sward p = ceiling_recipe("red_fescue");
+  p.sliver = true;
+  p.blades_m2 = 16384;
+  p.triangle_budget = 21000;
+  p.coarse_crown = true;
+  p.fit_lods = true;
+  SolvedSward first, drawn;
+  solve_with_parts(p, first);
+  p.coarse_drawn_axis = true;
+  solve_with_parts(p, drawn);
+  for (const f64 elevation : {6.0, 22.0, 30.0, 60.0}) {
+    f64 cover[2][2]{};  // the field off and on; the near rung and the coarse
+    for (u32 on = 0; on < 2; ++on) {
+      const SolvedSward& s = on == 0 ? first : drawn;
+      const auto measured = flora::measure_sward_coverage_at(s.mesh, s.levels, elevation);
+      for (u32 tier = 0; tier < 2; ++tier)
+        for (u32 view = 0; view < 4; ++view)
+          cover[on][tier] += static_cast<f64>(measured.fraction[tier][view]) / 4;
+      REQUIRE(cover[on][0] > 0);
+    }
+    const f64 was = cover[0][1] / cover[0][0], is = cover[1][1] / cover[1][0];
+    MESSAGE("crown blades' cover over the near leaves' at "
+            << elevation << " degrees: first leaf " << was << ", drawn leaf " << is);
+    if (elevation == 6.0 || elevation == 60.0) CHECK(std::abs(is - 1) < std::abs(was - 1));
+  }
+}
+
 TEST_CASE("sward habit: a shoot's leaves stand on its sheath at their species' angles (G261)") {
   // Off, the field enters no key: a recipe that does not name it keeps its text.
   flora::FloraFile file;
