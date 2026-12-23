@@ -647,8 +647,8 @@ void gi_sample_pixel(ResolveParams* params, uint t) {
   uint2 q = uint2(0u);
   // R232: no surface, the values `gi_pixel_surface` itself gives a pixel with none. No thread
   // samples from them: `traced` holds only where `want` does, and `want` is set only where that
-  // call wrote both and answered true. slangc does not follow that through the wave operations
-  // between, and warned (E41035).
+  // call wrote both and answered true. slangc sees only that they were assigned on some paths,
+  // and warned (E41035).
   Surface sq = (Surface)0;
   InstanceDesc iq = (InstanceDesc)0;
   float crown_q = -1.0;

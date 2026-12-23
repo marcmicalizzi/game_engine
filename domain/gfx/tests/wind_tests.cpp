@@ -185,8 +185,7 @@ TEST_CASE("wind: the gust at a place an f32 holds is the gust it was, to the bit
           CAPTURE(speed);
           CAPTURE(to_deg);
           CAPTURE(t);
-          CHECK(wind_gust(w, mean, place, t) ==
-                wind_gust(w, mean, WorldPos::origin(), t - travel));
+          CHECK(wind_gust(w, mean, place, t) == wind_gust(w, mean, WorldPos::origin(), t - travel));
         }
       }
     }

@@ -301,8 +301,7 @@ inline f64 wind_gust(const WindDesc& w, const WindSample& mean, WorldPos place,
   const f64 u = mean.speed_m_s;
   if (!(u > 0.0)) return 0.0;
   const f64 sigma = wind_turbulence(w.roughness_m) * u;
-  const f64 along =
-      place.x * static_cast<f64>(mean.to.x) + place.z * static_cast<f64>(mean.to.y);
+  const f64 along = place.x * static_cast<f64>(mean.to.x) + place.z * static_cast<f64>(mean.to.y);
   const f64 tau = time_s - along / std::max(u, 1.0);
   const f64 ratio = std::log(k_wind_gust_f_high / k_wind_gust_f_low);
   const u32 seed = w.kind == WindKind::climate ? w.climate.seed : 1u;
