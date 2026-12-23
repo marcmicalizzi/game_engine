@@ -25,8 +25,8 @@ void water_live_flume_specialize(gfx::Specialization& spec, bool water, u32 diag
 
 void water_live_flume_specialize_class(gfx::Specialization& spec, u32 diagnose,
                                        u32 resolve_class) noexcept {
-  water_live_flume_specialize(
-      spec, (gfx::k_resolve_class_water_mask & (1u << resolve_class)) != 0u, diagnose);
+  water_live_flume_specialize(spec, (gfx::k_resolve_class_water_mask & (1u << resolve_class)) != 0u,
+                              diagnose);
 }
 
 }  // namespace engine::renderer

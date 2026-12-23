@@ -646,9 +646,8 @@ inline double live_flume_rms(double speed, double depth) {
   const double surface = k_live_surface_factor * speed;
   const double slow = std::min(surface, 0.23) / 0.19;
   const double carried = 0.007 * slow * slow;
-  const double stands =
-      brdf_ref::clamp01((surface - 0.23) / (0.30 - 0.23)) *
-      brdf_ref::clamp01((k_live_surface_factor * froude - 0.30) / (0.41 - 0.30));
+  const double stands = brdf_ref::clamp01((surface - 0.23) / (0.30 - 0.23)) *
+                        brdf_ref::clamp01((k_live_surface_factor * froude - 0.30) / (0.41 - 0.30));
   const double tranquil = carried + (0.048 - carried) * stands;
   const double flume = tranquil + (0.25 - tranquil) * brdf_ref::clamp01(froude - 1.0);
   const double judged = live_slope_rms(froude);
