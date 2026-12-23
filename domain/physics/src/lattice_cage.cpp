@@ -791,10 +791,8 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
       !usable(options.edge_compliance) || !usable(options.volume_preservation) ||
       !usable(options.stiffness_pa))
     return LatticeCageStatus::InvalidOptions;
-  const auto refused = [&options](u32 elements) {
-    return cage_size_verdict(elements, options.hero) == CageSizeVerdict::Refused;
-  };
-  if (refused(options.target_elements)) return LatticeCageStatus::TargetRefused;
+  const CageSizeVerdict wanted = cage_size_verdict(options.target_elements, options.hero);
+  if (wanted == CageSizeVerdict::Refused) return LatticeCageStatus::TargetRefused;
 
   Mesh mesh;
   if (const LatticeCageStatus status = read_mesh(positions, indices, mesh, report);
@@ -815,9 +813,10 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
   report.mesh_volume_m3 =
       std::abs(six) / 6.0 / (grid.steps_per_m * grid.steps_per_m * grid.steps_per_m);
 
-  // The most particles the verdict does not refuse. A `Wide` count is not refused.
+  // The most particles whose verdict is no worse than the target's own: a cage wider than one solve
+  // group on an ambient volume is one that was asked for (ADR-0029).
   u32 ceiling = options.target_elements;
-  while (!refused(ceiling + 1))
+  while (cage_size_verdict(ceiling + 1, options.hero) <= wanted)
     ++ceiling;
 
   // The resolution whose count is nearest the target, the coarser of two as near. **Every
@@ -867,7 +866,7 @@ LatticeCageStatus build(std::span<const Vec3> positions, std::span<const u32> in
 
   report.resolution = best;
   report.elements = count;
-  report.verdict = cage_size_verdict(count, options.hero);
+  report.verdict = wanted;  // the count's own is never worse, by the ceiling
   for (const u8 cell : grid.cells) {
     if ((cell & k_cell_centre) != 0)
       ++report.centre_cells;

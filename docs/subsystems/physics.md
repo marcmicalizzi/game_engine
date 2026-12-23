@@ -542,14 +542,17 @@ is counted in `unheld_vertices` where no kept cell holds it.
 
 **The cell comes from the budget.** `target_elements` counts particles, as `cage_size_verdict` does,
 and the result is the nearest count any whole number of cells along the longest side gives, the
-coarser of two as near, among the counts `cage_size_verdict` does not refuse. The generator has no
-limit of its own: a target that verdict refuses is refused (`TargetRefused`), and no cage past it is
-built. The default target, `k_cage_elements_default`, is a target and not a cap. A count over one
-solve group on an ambient volume is built with the status `Ok` and the verdict's warning in the
-report (`verdict` is `Wide`), whether the target was over it or the nearest count to a smaller
-target is: at the default a ring of 24 by 12 sides, 0.3 m in radius and 0.08 m from there to its
-surface, comes out at 276 particles, nearer than the 216 of the next coarser grid. Whoever wants one
-solve group reads the verdict and asks for less. The hero flag changes the verdict and no cell. The
+coarser of two as near, among the counts whose `cage_size_verdict` is no worse than the target's
+own. **256 is the default target; a cage over 256 on an ambient volume is built only when its target
+asks for it, and then says so**, because [ADR-0029](../adr/0029-deformable-volume-budgets.md) has
+the default T0 cage at most 256 particles and forbids one above it "that nobody deliberately
+authored". So a target of 256 or less stays at or under 256 there, and one over it may reach 800; a
+hero volume may reach 800 from any target; and a target over 800 is refused (`TargetRefused`). The
+generator has no limit of its own and asks that verdict for all of it. The report's `verdict` is the
+target's, which is never better than the count's: a target of 300 on an ambient volume is `Wide`
+even where the nearest count is 256. The status is `Ok` with it, because there is a cage. At the
+default a ring of 24 by 12 sides, 0.3 m in radius and 0.08 m from there to its surface, has 216
+particles, although 276 at the next finer grid is nearer; on a hero volume it has the 276. The
 search cuts every resolution that could win and is not a bisection, because the count does not
 always grow with the resolution (a thin part across a grid plane is in two layers, and in one at the
 next). The shorter sides take the cells they need, with the mesh in the middle of them. The volume
@@ -579,8 +582,9 @@ table](../experiments/lattice-cage-grounding.md#what-the-first-cages-measured)).
 `mesh_volume_m3`. Nothing may take the cage's volume as the body's: **mass stays the mesh's**, so
 whatever sets the masses takes the density times `mesh_volume_m3` as the sum and shares it over the
 particles, and a caller that weighs the cells divides by the ratio. The ratio is as sound as the
-mesh's volume, which is a signed sum: where closed pieces overlap, or a surface crosses itself, it
-is too small and may be under 1, and where windings cancel in the sum it is too large.
+mesh's volume, which is a signed sum: where closed pieces overlap, or a surface crosses itself the
+same way round, it is too small and may be under 1, and where windings cancel in the sum, as in a
+figure of eight, it is too large.
 
 This stage sets no body's mass. Every inverse mass is 1, as the fixture's are, so as built the body
 weighs its particle count, and an outer cell the solid barely enters weighs as much as a full one:
@@ -1017,16 +1021,16 @@ The cage generator adds fifteen, in `tests/lattice_cage_tests.cpp`, none of whic
 box on the grid is `build_lattice_volume`'s cage at seven sizes; an octahedron, whose corners and
 edges lie on the rays from the cell centres, matches its closed form cell by cell; a sphere and a
 capsule at three targets contain every vertex, stay inside the solid dilated by a cell's diagonal,
-and have the measured ratio of volumes to the last bit; the default target builds a wide cage with
-its warning, and only a refused count is out of reach; no other resolution comes nearer a target,
-and a wheel on an axle has fewer particles at a finer one; a cell touched along an edge is left out;
-a flap of no thickness in a grid plane has its two far vertices counted as unheld; two boxes joined
-at an edge are one mesh and two groups of cells; a centre exactly on a sloping face is in the solid
-on its +y side, then +z; a ring keeps its hole (the cage's surface has Euler characteristic 0); a
-thin plate is one layer and says what it misses; each refusal by its name; meshes with harmless
-faults cut to the same bytes; the pinned hashes, alone and sixteen at once on four workers; and a
-sphere's cage at the default budget rests on a plane for five seconds, its lowest particle never
-under its own radius and its volume 0.998 of rest.
+and have the measured ratio of volumes to the last bit; a cage over one solve group on an ambient
+volume is built only when its target asks, with the warning, and a refused count never is; no other
+resolution comes nearer a target, and a wheel on an axle has fewer particles at a finer one; a cell
+touched along an edge is left out; a flap of no thickness in a grid plane has its two far vertices
+counted as unheld; two boxes joined at an edge are one mesh and two groups of cells; a centre
+exactly on a sloping face is in the solid on its +y side, then +z; a ring keeps its hole (the cage's
+surface has Euler characteristic 0); a thin plate is one layer and says what it misses; each refusal
+by its name; meshes with harmless faults cut to the same bytes; the pinned hashes, alone and sixteen
+at once on four workers; and a sphere's cage at the default budget rests on a plane for five
+seconds, its lowest particle never under its own radius and its volume 0.998 of rest.
 
 The size table pins `LatticeCageCell` at 8 bytes, `BodyId`/`ShapeId`/`SoftBodyId` at 8 bytes,
 `ContactEvent` at 80 (64, one

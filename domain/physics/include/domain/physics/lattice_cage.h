@@ -45,16 +45,17 @@ namespace engine::physics {
 
 struct LatticeCageOptions {
   // How many particles to aim at (plan 07 §7.10 `cage.target_elements`; an element is a particle,
-  // as `cage_size_verdict` counts them). The cage has the count nearest to it, over or under, that
-  // `cage_size_verdict` does not refuse. The default is a target and not a cap: a count that is
-  // `Wide` for the volume is built, and `LatticeCageReport::verdict` says so.
+  // as `cage_size_verdict` counts them). The cage has the count nearest to it, over or under, whose
+  // verdict is no worse than the target's own. So the default stays within one solve group on an
+  // ambient volume, and a cage wider than that is built there only when its target asks for one,
+  // and then says so (`LatticeCageReport::verdict`).
   u32 target_elements = k_cage_elements_default;
   // Plan 07 §7.10 `cage.min_feature`, in metres. A uniform cage has one cell size and the budget
   // sets it, so this moves nothing here: it is what `LatticeCageReport::missed_area` is measured
   // against.
   f32 min_feature = 0.02f;
-  // The volume draws on the hero allowance (ADR-0029): `cage_size_verdict`'s other argument, which
-  // changes the verdict and no cell.
+  // The volume draws on the hero allowance (ADR-0029): `cage_size_verdict`'s other argument. No
+  // width is a warning on a hero, so a target of one solve group or less may come out over it.
   bool hero = false;
   f32 edge_compliance = 1.0e-4f;   // E19's working point
   f32 volume_preservation = 0.8f;  // turned into a compliance with the cell size found
@@ -95,8 +96,11 @@ struct LatticeCageReport {
   // --- the cage
   u32 resolution = 0;  // cells along the mesh's longest side
   u32 elements = 0;    // particles
-  // `cage_size_verdict` of that count and `hero`. `Wide` is its warning, and the status is still
-  // `Ok`: a status other than `Ok` means there is no cage. Never `Refused` with a cage.
+  // The worse of `cage_size_verdict`'s answers for the target and for that count, which is the
+  // target's, since no count with a worse one is built. `Wide` is its warning and follows the
+  // target: a target of 300 on an ambient volume says it whatever the count comes to. The status is
+  // still `Ok`. With any other status there is no cage and this is `Ok` and means nothing, for a
+  // refused target too, so the status is read first.
   CageSizeVerdict verdict = CageSizeVerdict::Ok;
   u32 centre_cells = 0;   // cells whose centre is inside the solid
   u32 surface_cells = 0;  // cells kept only because the surface passes through them
@@ -118,9 +122,9 @@ struct LatticeCageReport {
   // The kept cells' volume over `mesh_volume_m3`; 0 unless the status is `Ok`. **The cage's volume
   // is not the body's**: mass stays the mesh's, so what sets the particles' masses makes them sum
   // to the density times `mesh_volume_m3`, and a mass taken from the cells is this many times too
-  // large. It is as sound as its divisor: where pieces overlap, or a surface crosses itself, the
-  // signed sum counts the overlap twice and this is too small, and may be under 1; where windings
-  // cancel in the sum it is too large, without limit.
+  // large. It is as sound as its divisor: where pieces overlap, or a surface crosses itself the
+  // same way round, the signed sum counts the overlap twice and this is too small, and may be under
+  // 1; where windings cancel in the sum, as in a figure of eight, it is too large, without limit.
   f64 cage_to_mesh_volume = 0.0;
 };
 
