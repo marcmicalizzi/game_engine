@@ -44,6 +44,7 @@
 param([switch]$KeepTemp, [string]$Cmake)
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $tool = Join-Path $PSScriptRoot 'test-costs.ps1'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $failures = New-Object System.Collections.Generic.List[string]
@@ -58,9 +59,11 @@ function Test-That([string]$what, [scriptblock]$condition, [scriptblock]$seen) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false }
+  $ok = Confirm-TestChild $ok
   if ($ok) { Write-Host "  ok   $what" } else {
     Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
     if ($seen) { try { Write-Host "       saw: $(& $seen)" } catch { Write-Host '       saw: (unreadable)' } }
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
   }
 }
 
@@ -69,8 +72,7 @@ function Write-Text([string]$path, [string]$text) {
 }
 
 function Invoke-Tool([string[]]$toolArgs) {
-  $out = (& pwsh -NoProfile -File $tool @toolArgs *>&1 | Out-String)
-  return [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
+  return (Invoke-TestScript $tool @toolArgs)
 }
 
 $server = @'
