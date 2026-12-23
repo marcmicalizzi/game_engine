@@ -81,9 +81,20 @@ The engine draws the first. For the second it has a layer of constant density (`
 
 Water droplets of this size scatter very strongly forward; S5 states an asymmetry of about 0.86 for marine liquid clouds, tying it to no wavelength or radius. The engine uses one Henyey–Greenstein lobe at that g, and sends 0.35 of the light evenly every way in place of the scattering it does not follow, which takes the mean cosine of what leaves to 0.56. One lobe leaves out the fogbow, the glory and a forward peak narrower than its own: this page's own statement, **not sourced for this row**, and no figure, default or test rests on it. A two-lobe phase is **waiting** for a source whose terms allow its use.
 
+**Light scattered more than once is not in its place.** The 0.35 was first added to the sun's beam, which sent out more than a droplet met; taken out of the beam it sends out no more, and part of what went was not excess but the stand-in for light scattered again. This row's own estimates by hand, with no source behind them and nothing measured: over the whole of the default layer, with every scattering sent on evenly and a mean chance of 0.775 of leaving the layer after each (a level one of optical depth 0.161), per unit of sun:
+
+| The sun | Taken from the beam, sent out now | Sent out with the share added | With every later scattering followed |
+|---|---|---|---|
+| overhead | 0.148 | 0.204 | 0.192 |
+| 53° up | 0.182 | 0.251 | 0.235 |
+| 10° up | 0.604 | 0.893 | 0.779 |
+
+So the default fog's sunlit part is about 23% too dark now, where it was 6 to 15% too bright. The look is to be judged on a built picture before any default is chosen ([volumetrics](../subsystems/volumetrics.md#water-fog)).
+
 ## Waiting
 
 - How far a droplet's single-scattering albedo is under 1 in the visible: no page opened gave a figure.
+- What stands for the light scattered more than once in a fog (above): an estimate by hand and a constant, no source read for either.
 - A two-lobe phase (above).
 - The contrast threshold a reported visibility is read at (above).
 - The strength and the horizontal scale of a fog's patchiness.
