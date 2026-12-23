@@ -3757,7 +3757,8 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
       graph_->import_image("color", color, own_color ? color_view_ : frame.color_view);
   const u32 gi_before = gi_frame_;  // R327: the bounce ran this frame if its count moved
   if (!record_frame(frame, color_handle, error)) {
-    sky_.forget_frame_tables();  // R284: this frame's sky tables are never written (sky.h)
+    sky_.forget_frame_tables();      // R284: this frame's sky tables are never written (sky.h)
+    scene_->morph_submitted(false);  // nor the paddings it took (R425)
     frames_.end_frame();
     recording_ = false;
     return 0;
@@ -3785,7 +3786,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   // failed above, or that the queue refused, is written again where it was.
   if (value != 0) places_.commit();
   if (value != 0) scene_->trail().committed();  // else its rows are taken again (R423)
-  if (value != 0) scene_->morph_committed();    // else its caches are rebuilt again (R425)
+  scene_->morph_submitted(value != 0);          // refused: its caches and paddings again (R425)
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
   if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (slot < slot_frame_.size()) {

@@ -257,6 +257,39 @@ TEST_CASE("static shapes: a rebuild taken by a recording that failed is taken ag
   CHECK_FALSE(shapes.taken(0));
 }
 
+// The padding a shape is culled by goes up in the instance's record with the recording after the
+// change, and the renderer's list of records to write is emptied as they are staged. A recording
+// that was refused staged them for nobody, so the entries stay unsent, refusal after refusal, until
+// one is accepted. Clear them in `take` or in `drop_marks` and a count below falls to 0.
+TEST_CASE("static shapes: a padding priced for a recording that failed is owed to the next") {
+  StaticShapes shapes;
+  shapes.reset(k_entries, k_channels);
+  const auto unsent = [&shapes] {
+    u32 bits = 0;
+    shapes.unsent([&bits](u32 e) { bits |= 1u << e; });
+    return bits;
+  };
+  const auto cached = [](u32) { return true; };
+  CHECK(unsent() == 0u);  // the load's paddings are in the table it uploads
+  shapes.price(1);
+  shapes.price(1);
+  CHECK(unsent() == 2u);
+  (void)shapes.take(cached);
+  CHECK(unsent() == 2u);  // refused
+  shapes.price(2);
+  shapes.drop_marks();
+  (void)shapes.take(cached);
+  CHECK(unsent() == 6u);  // and again, with what was priced between the two
+  shapes.committed();
+  CHECK(unsent() == 0u);
+  shapes.price(k_entries);  // nobody's
+  CHECK(unsent() == 0u);
+  shapes.price(0);
+  CHECK(unsent() == 1u);
+  shapes.clear();
+  CHECK(unsent() == 0u);
+}
+
 // The cache is one buffer the frames in flight share, so the frame that writes a changed shape
 // over an old one waits for the pool passes of the frame before: the import names their read. A
 // frame that rebuilds nothing is given no barrier by it. Import the buffer naming nothing and the

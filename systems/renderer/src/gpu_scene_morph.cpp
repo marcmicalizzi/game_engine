@@ -165,7 +165,14 @@ void GpuScene::shape_cache_frame(const WorldEye& eye) {
   shape_cache_.owed([this](u32 d) { shapes_.mark(d); });
 }
 
-void GpuScene::morph_committed() noexcept {
+// The recording was accepted, or refused: what it rebuilt and the records it carried are on the
+// card, or they are the next one's again. The records a refused recording took are gone from the
+// pending list (`prepare_records`), so the priced ones are put back on it.
+void GpuScene::morph_submitted(bool accepted) {
+  if (!accepted) {
+    shapes_.unsent([this](u32 d) { mark_instance_written(deform_instance_[d]); });
+    return;
+  }
   shapes_.committed();
   if (shape_cache_.entries() > 0) shape_cache_.committed();
 }
@@ -174,6 +181,7 @@ void GpuScene::price_morph_padding(u32 d) {
   const u32 instance = deform_instance_[d];
   instance_table_[instance].bounds_padding = morph_base_padding_[d] + morph_padding(d);
   mark_instance_written(instance);
+  shapes_.price(d);
 }
 
 // The frame's pose weights into the reaches, and the instances of a channel whose reach moved

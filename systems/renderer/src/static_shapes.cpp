@@ -9,10 +9,11 @@ void StaticShapes::reset(u32 entries, u32 channels) {
   owed_.assign(entries, k_every_place);
   marks_.assign(entries, u8{1});
   taken_.assign(entries, u8{0});
+  priced_.assign(entries, u8{0});
   for (u32& owing : owing_)
     owing = entries;
   marked_ = entries > 0;
-  open_ = false;
+  open_ = repriced_ = false;
 }
 
 void StaticShapes::clear() noexcept {
@@ -21,10 +22,11 @@ void StaticShapes::clear() noexcept {
   owed_.clear();
   marks_.clear();
   taken_.clear();
+  priced_.clear();
   channels_ = 0;
   for (u32& owing : owing_)
     owing = 0;
-  marked_ = open_ = false;
+  marked_ = open_ = repriced_ = false;
 }
 
 void StaticShapes::set(u32 entry, u32 count, std::span<const f32> weights) noexcept {
@@ -66,6 +68,20 @@ void StaticShapes::mark(u32 entry) noexcept {
   if (entry >= marks_.size()) return;
   marks_[entry] = 1;
   marked_ = true;
+}
+
+void StaticShapes::price(u32 entry) noexcept {
+  if (entry >= priced_.size()) return;
+  priced_[entry] = 1;
+  repriced_ = true;
+}
+
+void StaticShapes::committed() noexcept {
+  open_ = false;
+  if (!repriced_) return;
+  for (u8& priced : priced_)
+    priced = 0;
+  repriced_ = false;
 }
 
 void StaticShapes::drop_marks() noexcept {

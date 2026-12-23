@@ -1630,10 +1630,10 @@ class GpuScene {
   bool set_instance_static_weights(u32 instance, std::span<const f32> weights, std::string* error);
   // The morph channels instance `instance`'s mesh has (0: none, or not an instance).
   u32 instance_morph_channels(u32 instance) const noexcept;
-  // **The cache rebuilds a frame owes**, how many; `morph_committed` settles them.
+  // **The cache rebuilds a frame owes**, how many; `morph_submitted` settles them or owes them on.
   u32 take_static_cache_rebuilds() noexcept;
   bool static_cache_rebuild(u32 d) const noexcept { return shapes_.taken(d); }
-  void morph_committed() noexcept;
+  void morph_submitted(bool accepted);
 
   // ---- meshes that come and go (renderer.md, "Meshes that come and go"; R142) -------------------
   //

@@ -1269,8 +1269,9 @@ TEST_CASE("motion: no frame in flight rewrites the bones last frame's are read f
 
 // The pose weights (R419's third table): a morphed instance's pose half is written each frame
 // into the region of the frame's place, and its record's `weights` word names that region, so the
-// next frame's second pool write reads it as last frame's. The static half is the scene's and no
-// frame writes it, so a recording shows as the one region whose pose half changed.
+// next frame's second pool write reads it as last frame's. The static half is written only by a
+// recording whose place is owed a change of it (R425), so with none a recording shows as the one
+// region whose pose half changed.
 namespace {
 
 // The morph sphere of `geometry::stress_mesh.h` as a one-instance `SceneData`, with its channels:
@@ -1482,10 +1483,14 @@ void changed_equals_loaded(const gfx::Device& device, u32 static_shape_kib, bool
     CHECK_FALSE(changed.renderer.render_offscreen(frame, &why));
     REQUIRE(step.refused == 1u);
   }
+  // The padding the shape is culled by is an instance record: a refused recording took it off the
+  // list and copied nothing, so the recording after it stages it again, and no other does.
+  const u64 staged = changed.scene.record_uploads();
   for (u32 k = 0; k < 2 * FramePlaces::k_places; ++k) {
     CAPTURE(k);
     CapturedFrame got;
     REQUIRE_MESSAGE(changed.renderer.capture(frame, channels, got, &why), why);
+    CHECK(changed.scene.record_uploads() == staged + 1u);
     REQUIRE(got.ids.size() == want.ids.size());
     REQUIRE(got.depth.size() == want.depth.size());
     u32 ids = 0;
