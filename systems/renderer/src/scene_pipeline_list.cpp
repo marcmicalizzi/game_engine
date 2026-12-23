@@ -52,6 +52,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   water_underwater_specialize(out.specialization, facts.water);
   // G245 (`renderer.sward.vertex_shade`, off): every module declares it; off, nothing is set.
   sward_shade_specialize(out.specialization);
+  sward_card_law_specialize(out.specialization);  // G305 (`renderer.sward.card_law`, off): the same
   // R380: on the traced water modules' pipelines, where the renderer draws the reflection in a pass
   // of its own (`renderer.water.reflect_pass`, off), so no pipeline reads planes no pass wrote.
   water_reflect_pass_specialize(out.specialization, water_reflect_pass_made(facts, shadows));

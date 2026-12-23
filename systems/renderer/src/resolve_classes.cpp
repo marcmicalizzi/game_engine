@@ -256,7 +256,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
                                            c);
           // W370: on every class of a scene with water, the sky's and the ground's included.
           water_underwater_specialize(folded.specialization, water);
-          sward_shade_specialize(folded.specialization);  // G245: on every class
+          sward_shade_specialize(folded.specialization);     // G245: on every class
+          sward_card_law_specialize(folded.specialization);  // G305: the same
           // R380: the water classes read the pass's planes; where another class's draw meets the
           // open sea it traces, as it did. A class with a module of its own (above) keeps the
           // choice's whole word, this constant with it, so the sky's and the ground's modules read

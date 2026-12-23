@@ -38,6 +38,16 @@ tunables::Bool water_ripples{
     "0.6 m/s and whole from 1.5, and its short bands take the capillary-gravity relation's "
     "wavenumber and group speed; read when a scene is read. Off: the table as before W338"};
 
+// **Cat's paws** (W338 stage 2; water_gust.h; water.md, "Ripples under a light wind"): read once
+// when a scene is read, into every body's `SceneWater::gusts`, and only beside the ripples: the
+// paws are the onset taken at each pixel's own gust, and without the ripples there is no onset.
+tunables::Bool water_gusts{
+    "renderer.water.gusts", false,
+    "Cat's paws on small water (W338 stage 2), with renderer.water.ripples on: the wind at a pixel "
+    "is the body's times a gust field carried down the wind, which sets its short ripples and its "
+    "roughness, so a light wind's glass is crossed by dark patches; read when a scene is read. "
+    "Off, or with the ripples off: the picture without it"};
+
 // The water generator's parameters (systems/water's `generator_params`, which this module cannot
 // call): the block's bodies under "bodies", and the claimed body's index under "claimed" (W227).
 JsonValue water_params(const Vector<scene::WaterBody>& bodies, u32 claimed) {
@@ -302,6 +312,10 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   // to predict: engine-view's clip loader asks each mesh's `origin` and never opens a generated
   // one as a clip source (docs/subsystems/apps.md, "Mixed scenes"), whatever its index.
   const bool ripples = water_ripples.get();  // W338: once a scene, every body alike
+  const bool gusts = water_gusts.get() && ripples;
+  if (water_gusts.get() && !ripples)
+    ENGINE_LOG_WARN(log_renderer, "renderer.water.gusts draws nothing without the ripples",
+                    log::field("needs", "renderer.water.ripples"));
   for (u32 k = 0, p = 0; k < file.water.size(); ++k) {
     if (k == claim) continue;  // R266: mesh p is body k, the claimed body handed to no generator
     const u32 mesh = out.meshes.size();
@@ -333,6 +347,10 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     }
     water.wind_m_s = wind;
     water.ripples = ripples;
+    // A body drawn from a live state takes its surface from the state, not from this table.
+    water.gusts = gusts && !file.water[k].shape.grid.has_value();
+    if (water.gusts)
+      water.gust_intensity = static_cast<f32>(gfx::wind_turbulence(out.wind.roughness_m));
     water.depth = read_depth_map(placed.meshes[p].path);
     water.fetch_m = file.water[k].fetch_km * 1000.0f;
     if (!file.water[k].open && (wind > 0.0f || scene_wind))
@@ -383,7 +401,8 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
           water.swell_train_to = range.groundswell_to;
         }
         gfx::WaterWave waves[gfx::k_water_waves];
-        gfx::water_spectrum_on_grid(range.max_state, range.grid, file.water[k].seed, waves);
+        gfx::water_spectrum_on_grid(range.max_state, range.grid, file.water[k].seed, waves,
+                                    water.gusts ? static_cast<f64>(water.fetch_m) : 0.0);
         for (const gfx::WaterWave& wave : waves)
           water.waves.push_back(wave);
         ENGINE_LOG_INFO(
@@ -397,7 +416,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     } else if (wind > 0.0f && water.fetch_m > 0.0f) {
       gfx::WaterWave waves[gfx::k_water_waves];
       gfx::water_spectrum(static_cast<f64>(wind), static_cast<f64>(water.fetch_m),
-                          water.shading.direction, file.water[k].seed, waves, ripples);
+                          water.shading.direction, file.water[k].seed, waves, ripples, water.gusts);
       for (const gfx::WaterWave& wave : waves)
         water.waves.push_back(wave);
     }

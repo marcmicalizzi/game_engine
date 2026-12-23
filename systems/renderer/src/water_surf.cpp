@@ -24,6 +24,13 @@ bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& mate
   for (u32 w = 0; w < gfx::k_water_waves; ++w)
     waves[w] = water.waves[w];
   gfx::set_water_spectrum(material, entries, waves, water.ripples);
+  // W338 stage 2: the gust bit and its word, on a table drawn with the ripples alone.
+  if (water.gusts) {
+    const f64 wind = static_cast<f64>(water.wind_m_s);
+    (void)gfx::set_water_gusts(material,
+                               gfx::water_gust_word(wind, static_cast<f64>(water.gust_intensity),
+                                                    gfx::water_gust_cells(wind)));
+  }
   return true;
 }
 

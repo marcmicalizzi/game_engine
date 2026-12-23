@@ -346,9 +346,21 @@ struct ResolveMaterial {
   u32 samplers_mr_normal = k_same_samplers;           // low half metallic-roughness, high normal
   u32 samplers_occlusion_emissive = k_same_samplers;  // low half occlusion, high emissive
   // The UV transform, read with k_material_uv_transform: u' = x u + y v + offset.x and
-  // v' = z u + w v + offset.y. `uv_offset.z` and `.w` are an alpha-tested material's cutoff and its
-  // base colour factor's alpha (`set_alpha_mask`); `.z` is a stochastic material's means
-  // (`set_stochastic`, which refuses an alpha-tested one); unused otherwise.
+  // v' = z u + w v + offset.y (`set_uv_transform`, which zeroes `uv_offset.z` and `.w`).
+  // **`uv_offset`'s other meanings**, each behind its bit, each with the one setter that writes it:
+  //   alpha mask     z the cutoff, w the base colour factor's alpha      `set_alpha_mask`
+  //   stochastic     z's bits the four means                             `set_stochastic`
+  //   transmission   w the factor                                        `set_transmission`
+  //   terrain root   z's bits its record's table index                   `set_terrain_root`
+  //   terrain layer  weight, porosity, rotation, mean height             `set_terrain_layer`
+  //   water          amplitude, wavelength, chop, shore_m                `set_water_material`
+  //   water, gusts   z's bits the gust word in the chop's place          `set_water_gusts`
+  //   water, relief  x and y a channel's bed sigma and grain             `set_water_channel_relief`
+  // and an entry that is no material's: a water body's depth map (`set_water_depth_map`: the map's
+  // UV at the centre, the UV a metre, the depth's scale), a terrain record (its own fields). A
+  // setter of another class leaves a water material as it is, and `set_water_material` starts the
+  // entry again, so no word is read under another's bit. A word kept as bits is written and read
+  // by a bit cast, never as a number.
   Vec4 uv_transform{1.0f, 0.0f, 0.0f, 1.0f};
   Vec4 uv_offset{};
   // **A dielectric's own reflectance** (R234; `set_dielectric_specular` below; brdf.slang, "a
@@ -478,8 +490,10 @@ static_assert(sizeof(TerrainRecord) == sizeof(ResolveMaterial),
               "a terrain record is one material-table entry");
 inline constexpr u32 k_terrain_no_mask_tile = 0xFFFFFFFFu;
 
-// The root's one terrain word: its record's absolute table index.
+// The root's one terrain word: its record's absolute table index. A water material is left as it
+// is: its `uv_offset` is its own.
 inline void set_terrain_root(ResolveMaterial& root, u32 record_index) noexcept {
+  if ((root.flags & k_material_water) != 0) return;
   root.flags |= k_material_terrain_layers;
   root.uv_offset.z = std::bit_cast<f32>(record_index);
 }
@@ -524,6 +538,7 @@ struct TerrainLayerFields {
   f32 relief_m = 0.0f;
 };
 inline void set_terrain_layer(ResolveMaterial& layer, const TerrainLayerFields& f) noexcept {
+  if ((layer.flags & k_material_water) != 0) return;  // its words are the water's own
   if (f.relief_m > 0.0f) layer.specular = Vec4{f.relief_m, 0.0f, 0.0f, 0.0f};
   layer.uv_scale = f.pitch_mm;
   layer.uv_transform = Vec4{f.mean_colour.x, f.mean_colour.y, f.mean_colour.z, f.mean_roughness};
@@ -779,8 +794,10 @@ inline void set_dielectric_specular(ResolveMaterial& material, f32 ior, f32 spec
 }
 
 // Marks `material` alpha-tested at `cutoff` (0..1), with the base colour factor's alpha
-// `factor_alpha`, which multiplies the texture's as glTF says.
+// `factor_alpha`, which multiplies the texture's as glTF says. A water material is left as it is:
+// it has no texture to test, and `uv_offset` is its own.
 inline void set_alpha_mask(ResolveMaterial& material, f32 cutoff, f32 factor_alpha) noexcept {
+  if ((material.flags & k_material_water) != 0) return;
   material.flags |= k_material_alpha_mask;
   // The cutoff takes the word a stochastic material's means are in (below): an alpha-tested
   // material is never stochastic, in either order of the two calls.
@@ -947,7 +964,8 @@ inline constexpr u32 k_material_water_open = 128u;
 //   albedo        shallow.rgb, roughness       (what every reader takes as the base colour)
 //   emissive      0, metallic 0                (nothing glows, nothing is a metal)
 //   uv_transform  deep.rgb, depth_fade_m       (read only with k_material_uv_transform, never set)
-//   uv_offset     amplitude, wavelength, chop, shore_m
+//   uv_offset     amplitude, wavelength, chop, or the gust word with `k_material_water_gusts`
+//                 (`set_water_gusts`), shore_m
 //   normal_scale, occlusion_strength           the direction's x and z (read only with their maps)
 //   sampler                                    the seed (read only with a base colour texture)
 //
@@ -1106,7 +1124,8 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //            root), 13 (normal_variance), 17 (stochastic), 24-31 (foliage optics, two codes)
 //   terrain  10-12, 14-16, 18 (a layer's projection, height, stochastic tiles, response, formation)
 //   water    6-8 (depth map, open, spectrum), 10 (a channel's clasts, W172), 11 (the ripples,
-//            W338), 18 (live, R265), 20-23 (shore, channel, plunge, volume)
+//            W338), 12 (the gusts over them, W338), 18 (live, R265), 20-23 (shore, channel,
+//            plunge, volume)
 //   surface  19 (may reflect, R71), 20 (seen through, R235; 21 kept for its map's stage), 22-23
 //            (projected, in the world's space; R236), on a material with no class marker: not
 //            water, no terrain root, no foliage byte
@@ -1130,14 +1149,20 @@ inline constexpr u32 k_material_water_spectrum_bit = 256u;  // water_spectrum.h'
 // wind"): the branch moves each band's envelope at the capillary-gravity relation's group speed
 // over its crests', from the band's own k, where without it the speed is gravity's half.
 inline constexpr u32 k_material_water_capillary = 1u << 11;
+// **Cat's paws** (W338 stage 2; water_gust.h): the wind at a pixel is the body's times a gust field
+// carried down the wind, and it sets the short ripples' share and the slope variance no band shows.
+// Set only beside the spectrum's bit and the ripples'; the body's gust word is then `uv_offset.z`'s
+// bits (`set_water_gusts`). Bit 12 of the water class: the terrain class's stochastic bit, which
+// every reader asks of a terrain layer alone.
+inline constexpr u32 k_material_water_gusts = 1u << 12;
 inline constexpr u32 k_material_water_flags =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum_bit |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
     k_material_water_volume | k_material_water_live | k_material_water_relief |
-    k_material_water_capillary;
+    k_material_water_capillary | k_material_water_gusts;
 static_assert(std::popcount(k_material_common_flags) == 17, "two common flags share a bit");
 static_assert(std::popcount(k_material_terrain_flags) == 7, "two terrain flags share a bit");
-static_assert(std::popcount(k_material_water_flags) == 10, "two water flags share a bit");
+static_assert(std::popcount(k_material_water_flags) == 11, "two water flags share a bit");
 static_assert(k_material_water_live == (1u << 18), "live water's bit is 18 of the water class");
 static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
               "a terrain flag is a common flag's bit: readers that ask no class would misread it");
@@ -1219,6 +1244,8 @@ static_assert(sizeof(WaterShore) == 112);
 
 inline void set_uv_transform(ResolveMaterial& material, Vec2 offset, f32 rotation,
                              Vec2 scale) noexcept {
+  // A water material is left as it is: both words are its own numbers (`set_water_material`).
+  if ((material.flags & k_material_water) != 0) return;
   const bool identity = offset.x == 0.0f && offset.y == 0.0f && rotation == 0.0f &&
                         scale.x == 1.0f && scale.y == 1.0f;
   if (identity) {
@@ -1740,9 +1767,10 @@ struct ResolveParams {
   // vertex's own shade"): `sward_shade`, the scene's section 41 records (`GpuScene::sward_shade`),
   // a u32 a scene-wide vertex, 0 for none and for a scene streamed in pages, whose vertices are its
   // page slots'; `sward_shade_vertices`, how many it holds, past which a vertex is neutral. Read by
-  // every resolve module, and only by a pipeline made with `k_spec_sward_shade`. The last word is
-  // pad. A new 16-byte row at 672, laid before R273's as G250's is, so that the rows only the water
-  // modules declare stay the block's last: the block grew from 704 to 720 bytes.
+  // every resolve module, and only by a pipeline made with `k_spec_sward_shade`, or with
+  // `k_spec_sward_card_law`, which tells a card by them (G305). The last word is pad. A new 16-byte
+  // row at 672, laid before R273's as G250's is, so that the rows only the water modules declare
+  // stay the block's last: the block grew from 704 to 720 bytes.
   u64 sward_shade = 0;
   u32 sward_shade_vertices = 0;
   u32 sward_shade_pad = 0;

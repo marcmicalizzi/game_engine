@@ -201,6 +201,8 @@ water outline_index_tests.cpp 1  # b101b-msvc-debug
 water ripple_tests.cpp 1  # b101b-msvc-debug
 water tileset_ground_tests.cpp 1  # b101b-msvc-debug
 water water_eye_tests.cpp 1  # estimate, W370 (no device), to measure
+water gust_tests.cpp 5  # estimate, W338 (2026-12-22), to measure: sixteen CPU cases over hashed fields and one compute probe
+gfx sward_card_tests.cpp 2  # estimate, G305 (2026-12-22, no device), to measure: seven cases over summed leaves
 gfx water_shading_tests.cpp 150  # b102b-msvc-debug
 gfx ground_detail_tests.cpp 58  # b102b-msvc-debug
 gfx sky_balance_tests.cpp 49  # b102b-msvc-debug

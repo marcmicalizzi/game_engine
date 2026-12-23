@@ -60,6 +60,7 @@
 #include "material.slang"
 #include "scene.slang"
 #include "sky.slang"
+#include "sward_card.slang"
 #include "sward_shade.slang"
 #ifdef RESOLVE_WATER
 #include "water.slang"
@@ -378,6 +379,9 @@ static const uint k_diagnose_canopy = 2147483648u;
 // loads and what they change out; else where the occlusion's fade ends for an instance with no
 // hand-off band of its own (sward_shade.slang, `sward_shade_fade_end`).
 [vk::constant_id(245)] const uint k_sward_shade_fade = 0u;
+// gfx::k_spec_sward_card_law (G305): 0 shades a sward's card as the plane it is and the driver
+// folds the law, its test of a pixel and its reads out (sward_card.slang).
+[vk::constant_id(305)] const uint k_sward_card_law = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -1075,6 +1079,27 @@ SwardShade sward_vertex_shade(ResolveParams* params, InstanceDesc instance, Tria
                         sward_shade_weight(end_m, distance_m));
 }
 
+// **Whether a pixel is a sward's card** (G305; sward_card.slang; docs/experiments/grass-sward.md,
+// "The card's law (G305)"), from what its asset declares and never from what made it: an instance
+// of the field kind (`sward_canopy`'s test) whose triangle carries a sward's vertex records, a
+// corner at least away from the neutral one, under a material with a normal map, which in such a
+// mesh is the picture of the blades the card stands for; a modelled blade has its own normals and
+// none. A scene streamed in pages has no records (`sward_vertex_shade`), so its cards stay the
+// planes they were, as do the ones that page's "What is not told" lists.
+bool sward_card_pixel(ResolveParams* params, InstanceDesc instance, TriangleFetch tri,
+                      ResolveMaterial material) {
+  if (k_sward_card_law == 0u || params->sward_shade == 0) return false;
+  if (material.normal_texture == k_no_texture) return false;
+  const uint field = k_instance_untraced | k_instance_shadow_rest;
+  if ((instance.flags & field) != field) return false;
+  const uint last = max(tri.local[0], max(tri.local[1], tri.local[2]));
+  if (last >= params->sward_shade_vertices) return false;
+  uint* records = (uint*)params->sward_shade;
+  return records[tri.local[0]] != k_sward_shade_neutral ||
+         records[tri.local[1]] != k_sward_shade_neutral ||
+         records[tri.local[2]] != k_sward_shade_neutral;
+}
+
 // The hemisphere ambient along `x` and along `-x` before the scene's cache scales it — the sky's
 // harmonics, or the stand-in's two halves, as `fs_resolve` takes it for the shading normal — from
 // one evaluation: the harmonics' even part (orders 0 and 2) is the same at `x` and `-x` and their
@@ -1726,7 +1751,10 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     float bank = 0.0;
     float outline = 1.0;
     n = water_surface_normal((WaterSurface*)swash.surface, local.xz, s.uv.x, params->water_time_s,
-                             params->water_tide_phase, footprint, dropped, wave_y, bank, outline);
+                             params->water_tide_phase, footprint,
+                             water_gust_of(w, material.flags, local.xz, params->water_time_s,
+                                           footprint),
+                             dropped, wave_y, bank, outline);
     surface_y = lerp(wave_y, local.y, bank);
     bank_share = bank;
     // **An open body's mesh meets its plane as its surface does** (W190; water.slang,
@@ -2552,6 +2580,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // the lights on the far side of it through the surface. A normal merely leaning away from the
   // eye on the camera's side of its triangle is left alone; that is what the clamp is for.
   if (dot(shading_normal, s.geometric) < 0.0) shading_normal = -shading_normal;
+  // **A sward's card takes the mean of the blades it stands for** (G305; sward_card.slang) in place
+  // of its own plane and the normal baked onto it: from here its shading normal is the direction of
+  // the mean of the blades' normals the eye sees, which the hemisphere and the cache are read
+  // along.
+  const bool card_law = k_sward_card_law != 0u && sward_card_pixel(params, instance, tri, material);
+  SwardCard card = (SwardCard)0;
+  if (card_law) {
+    card = sward_card_of(
+        normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y)),
+        normalize(-from_eye));
+    shading_normal = card.normal;
+  }
   // The ground's detail (ground_detail.slang): ripples in the shading normal, grain in the albedo
   // and the roughness, a function of the point's world (x, z) filtered by this pixel's footprint —
   // the reconstruction's own derivatives, from the triangle, as the UV's are. Only a material that
@@ -2560,6 +2600,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   if (sampled.normal_filter) {
     roughness = brdf_filter_roughness(roughness, 0.0,
                                       screen_geometric_alpha2_at(geo, instance, tri, at));
+  }
+  // The card law's leaves are spread already, so the spread of the baked normals does not widen the
+  // lobe a second time: the blades' own roughness, but for a card with a roughness map, whose
+  // texel comes back filtered and is taken as it is.
+  if (card_law && material.metallic_roughness_texture == k_no_texture) {
+    roughness = material.albedo.w;
   }
   const bool detailed =
       (material.flags & k_material_ground_detail) != 0 && params->ground_detail != 0;
@@ -2638,6 +2684,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // The two shares are read from the flags word where they are used, never held in registers
   // across the stages between (R164-2: what a pixel that declares nothing would pay for).
   const bool foliage = material_is_foliage(material) && !diagnosed(k_diagnose_foliage);  // R316
+  // The card law's transmission (G305): the material's, nothing where it declares no optics. A card
+  // under the law asks every light, whichever side of its plane it is on: some of its blades face
+  // it.
+  const float3 card_share =
+      card_law && foliage ? brdf_foliage_share(albedo, material_foliage_transmit(material))
+                          : float3(0.0);
 
   // Shadows are `shadow_visibility`'s: a ray leaves the surface offset along the geometric normal
   // by `ray_offset` (so that the quantized position the resolve reconstructs cannot start it
@@ -2654,8 +2706,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // a pixel that is black here is a pixel the sun term is missing from there. A ray answers 0 or 1;
   // the cascaded maps answer the filtered fraction, so their penumbra is grey between the two.
   if (params->mode == 6) {
-    if (foliage ? !foliage_lights(material, surface, params->sun.xyz)
-                : dot(surface.normal, params->sun.xyz) <= 0.0) {
+    if (!card_law && (foliage ? !foliage_lights(material, surface, params->sun.xyz)
+                              : dot(surface.normal, params->sun.xyz) <= 0.0)) {
       return float4(0.5, 0.5, 0.5, 1.0);
     }
     // The sun pass's answer (R283), or the half pass's block where it took this pixel's (R288),
@@ -2670,8 +2722,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #endif
     const float v = shadow_visibility_given(
                         params, k_shadow_sun, 0u, s.position,
-                        foliage ? ray_side(s.geometric, params->sun.xyz) : s.geometric, ray_bias,
-                        params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
+                        foliage || card_law ? ray_side(s.geometric, params->sun.xyz) : s.geometric,
+                        ray_bias, params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
                     sward_contact(params, instance, material.flags, s.position, s.geometric,
                                   pixel) *                  // G249
                     sward_canopy(params, instance, tri, at.b);  // G250
@@ -2731,15 +2783,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // "Foliage lit from both sides"): below the top tier a sheet whose sun is behind it asks no ray
     // here; its sun is held unshadowed and added once the cache's measure of the point is known.
     float3 backlit_sun = float3(0.0);
-    if (foliage && (params->shadow_flags & k_shadow_foliage_backlit_estimate) != 0u &&
+    if (foliage && !card_law && (params->shadow_flags & k_shadow_foliage_backlit_estimate) != 0u &&
         dot(surface.normal, params->sun.xyz) <= 0.0 && !g_count &&
         foliage_lights(material, surface, params->sun.xyz)) {
       float3 sun = float3(params->sun.w);
       if (has_sky) sun = sky_light_at(sky, s.position, params->sun.xyz, sky->sun_illuminance.rgb);
       backlit_sun = foliage_direct(material, surface, params->sun.xyz, sun,
                                    brdf_direct(surface, params->sun.xyz, sun));
-    } else if (foliage ? foliage_lights(material, surface, params->sun.xyz)
-                       : dot(surface.normal, params->sun.xyz) > 0.0) {
+    } else if (card_law || (foliage ? foliage_lights(material, surface, params->sun.xyz)
+                                    : dot(surface.normal, params->sun.xyz) > 0.0)) {
       g_count_sun = g_count;
       // The sun pass's answer (R283, R288; above, the shadow view's), read only by a pipeline made
       // with it.
@@ -2754,8 +2806,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       const float v = stop_skips(k_stop_sun_shadow)
                           ? 1.0
                           : shadow_visibility_given(params, k_shadow_sun, 0u, s.position,
-                                                    foliage ? ray_side(s.geometric, params->sun.xyz)
-                                                            : s.geometric,
+                                                    foliage || card_law
+                                                        ? ray_side(s.geometric, params->sun.xyz)
+                                                        : s.geometric,
                                                     ray_bias, params->sun.xyz, 1e30, sun_from_pass,
                                                     sun_pass_said) *
                                 sward_contact(params, instance, material.flags, s.position,
@@ -2775,9 +2828,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         float3 sun = float3(params->sun.w);
         if (has_sky) sun = sky_light_at(sky, s.position, params->sun.xyz, sky->sun_illuminance.rgb);
         // Every pixel's sheet lobe, and foliage's diffuse added after it (R164-2).
-        color = brdf_direct(wet_lit(surface, film_light, film_cos_view, params->sun.xyz),
-                            params->sun.xyz, sun * v);
-        if (foliage) color = foliage_direct(material, surface, params->sun.xyz, sun * v, color);
+        if (card_law) {
+          color = sward_card_direct(card,
+                                    wet_lit(surface, film_light, film_cos_view, params->sun.xyz),
+                                    params->sun.xyz, sun * v, card_share);
+        } else {
+          color = brdf_direct(wet_lit(surface, film_light, film_cos_view, params->sun.xyz),
+                              params->sun.xyz, sun * v);
+          if (foliage) color = foliage_direct(material, surface, params->sun.xyz, sun * v, color);
+        }
       }
     }
     if (g_count) return float4(0.0, 0.0, 64.0 / 255.0, 1.0);  // the sun was not asked
@@ -2808,6 +2867,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       const float3 ground = ground_radiance(params->sky.rgb, params->ground.rgb, params->sun);
       ambient = ambient_radiance(params->sky.rgb, ground, surface.normal);
     }
+    // A card under the law takes it over its blades' faces, not along one normal (G305).
+    if (card_law) {
+      float3 along, against;
+      foliage_raw_ambient_pair(params, sky, has_sky, card.normal, along, against);
+      ambient = sward_card_ambient(card.facing, along, against);
+    }
     // **What the scene lets through of it** (R69; renderer.md, "Indirect light: the world-space
     // cache"): where the frame reads the cache, the cells round this point scale that hemisphere
     // by what the frame's structures let through; anywhere else it is the hemisphere, to the bit.
@@ -2817,24 +2882,37 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       float crown = -1.0;
       if ((material.flags & k_material_masked) != 0u) {
         crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
-                               s.position, s.normal);
+                               s.position, card_law ? card.normal : s.normal);
       }
       ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                               params->gi_cell_scale, params->eye, s.position,
-                              length(s.position - params->camera.xyz), s.normal, ambient, crown);
+                              length(s.position - params->camera.xyz),
+                              card_law ? card.normal : s.normal, ambient, crown);
 #ifdef TERRAIN_PARTS_OUT
       // R224: what the pixel's own read did, in place of its colour (gi_cache.slang). Here, before
       // a reflection's hit reads the cache through the same function.
       if (gi_counting()) return gi_count_codes();
 #endif
     }
-    const float n_dot_v = max(dot(surface.normal, surface.view), 0.0);
+    const float n_dot_v = card_law ? card.n_dot_v : max(dot(surface.normal, surface.view), 0.0);
     float3 indirect;
 #ifdef RESOLVE_RAY_SHADOWS
     bool traced = false;  // R71: a smooth surface's ray left, and its share is `traced_specular`
     float3 traced_specular = float3(0.0);
 #endif
-    if (foliage) {
+    if (card_law) {
+      // The card's blades (G305): the hemisphere over the faces the eye sees, and through them the
+      // one over the others, each scaled by what the scene lets through, as foliage's is below.
+      float3 along, against;
+      foliage_raw_ambient_pair(params, sky, has_sky, card.normal, along, against);
+      const float3 front = sward_card_ambient(card.facing, along, against);
+      const float3 gain =
+          select(front > float3(1e-9), ambient / max(front, float3(1e-9)), float3(1.0));
+      const float3 diffuse =
+          ambient + card_share * gain * sward_card_ambient(-card.facing, along, against);
+      indirect = diffuse * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic)) +
+                 ambient * brdf_env_specular_of(surface, n_dot_v);
+    } else if (foliage) {
       // Foliage's diffuse takes the hemisphere its sheet's back sees, through `transmit`, and its
       // sphere's share the n.v-weighted mean over a sphere's visible normals (brdf.slang,
       // `brdf_foliage_ambient`), each scaled by what the scene lets through, as the front's is.
@@ -2976,8 +3054,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         float3 radiance;
         float light_distance;
         if (!light_sample(lights[i], s.position, light_dir, radiance, light_distance)) continue;
-        if (!(foliage ? foliage_lights(material, surface, light_dir)
-                      : dot(surface.normal, light_dir) > 0.0)) {
+        if (!(card_law || (foliage ? foliage_lights(material, surface, light_dir)
+                                   : dot(surface.normal, light_dir) > 0.0))) {
           continue;
         }
         const float w = light_cap_weight(radiance, surface.normal, light_dir);
@@ -3023,12 +3101,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         radiance = sky_light_at(sky, s.position, light_dir, radiance);
       }
       // Every pixel's sheet lobe, and foliage's diffuse added after it (R164-2).
-      float3 lit =
-          brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir), light_dir, radiance);
-      if (foliage) lit = foliage_direct(material, surface, light_dir, radiance, lit);
+      float3 lit;
+      if (card_law) {
+        lit = sward_card_direct(card, wet_lit(surface, film_light, film_cos_view, light_dir),
+                                light_dir, radiance, card_share);
+      } else {
+        lit = brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir), light_dir,
+                          radiance);
+        if (foliage) lit = foliage_direct(material, surface, light_dir, radiance, lit);
+      }
       float v = 1.0;
-      if ((foliage ? foliage_lights(material, surface, light_dir)
-                   : dot(surface.normal, light_dir) > 0.0) &&
+      if ((card_law || (foliage ? foliage_lights(material, surface, light_dir)
+                                : dot(surface.normal, light_dir) > 0.0)) &&
           !stop_skips(k_stop_light_shadows)) {
         if (weigh && max(lit.r, max(lit.g, lit.b)) <= rest) {
           v = sun_visibility;  // too faint to test, whether ranked or not
@@ -3049,7 +3133,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
           // The ray stops short of the light by the bias and by its emitter's radius
           // (`spot.z`: a lamp's globe, R86), so the glass round a light never shadows it.
           v = shadow_visibility(params, k_shadow_lights, i + 1u, s.position,
-                                foliage ? ray_side(s.geometric, light_dir) : s.geometric,
+                                foliage || card_law ? ray_side(s.geometric, light_dir)
+                                                    : s.geometric,
                                 ray_bias, light_dir,
                                 light_distance - ray_bias - lights[i].spot.z);
 #ifdef RESOLVE_RAY_SHADOWS
@@ -3065,6 +3150,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       // multiplies nothing, so a picture drawn before the maps could follow a light is the same.
       if (v >= 1.0) {
         color += lit;
+      } else if (card_law) {
+        color += lit * v;  // the law is linear in the radiance
       } else {
         float3 shaded = brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir),
                                     light_dir, radiance * v);

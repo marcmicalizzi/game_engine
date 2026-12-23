@@ -762,8 +762,8 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
       }
     }
   }
-  // The vertices' own shade (G245), only for a load that will draw it.
-  if (sward_vertex_shade_tunable() &&
+  // The vertices' own shade (G245), only for a load that will draw it, or tell a card by it (G305).
+  if ((sward_vertex_shade_tunable() || sward_card_law_tunable()) &&
       container_data.sward_vertices.size() == lod.mesh.vertices.size())
     out.sward_vertices = std::move(container_data.sward_vertices);
   out.part_of_cluster = std::move(container_data.cluster_material);

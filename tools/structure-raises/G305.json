@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G305",
+  "reason": "G305, a sward's card shaded as the blades it stands for, behind a switch that is off: grass-sward.md takes the law and its derivation, its sources and how far each was read, the table against the near form and where the law is weak, which cards are not told, what it does not close and the measure's blanks; renderer.md a bullet and a constant's row, gfx.md a paragraph, flora.md a sentence",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 965,
+    "page:docs/subsystems/gfx.md": 558,
+    "page:docs/subsystems/flora.md": 122,
+    "page:docs/experiments/grass-sward.md": 17357
+  }
+}
