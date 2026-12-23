@@ -1662,7 +1662,7 @@ enum SkyWhite : u8 {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(W407_SKY_VERSION_OWED) @additive(4, 5, 6, W407_SKY_VERSION_OWED) {
+struct Sky @version(6) @additive(4, 5, 6) @W407_SKY_VERSION_OWED(version, additive) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1736,7 +1736,7 @@ struct Sky @version(W407_SKY_VERSION_OWED) @additive(4, 5, 6, W407_SKY_VERSION_O
   /// **What falls from the sky** (docs/subsystems/precipitation.md; roadmap W407): an
   /// `engine.scene.Precipitation`, read by the precipitation capability alone and carried by every
   /// other reader as it stands. Null, the default: nothing falls, and the scene draws what it drew.
-  precipitation: json @since(W407_SKY_VERSION_OWED)
+  precipitation: json @W407_SKY_VERSION_OWED(since)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising

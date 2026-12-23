@@ -8,7 +8,7 @@ A scene asks for rain in its sky:
 "sky": {"precipitation": {"rain": {"rate_mm_h": 10, "seed": 407, "exposure_s": 0.0166667, "sun": 0}}}
 ```
 
-`rate_mm_h` is within 0 and 200 (2.5 light, 5 moderate, 10 heavy, 50 violent); 0, the default, is no rain. `exposure_s` is how long a drop is drawn over, within 0.0005 and 0.1 s: the scene's and never the host's frame time, so a replay draws the same streaks. `sun` is the share of the sun that reaches the drops: 0, the default, is an overcast sky.
+`rate_mm_h` is within 0 and 200 (2.5 light, 5 moderate, 10 heavy, as the American weather service's glossary names them); 0, the default, is no rain. `exposure_s` is how long a drop is drawn over, within 0.0005 and 0.1 s: the scene's and never the host's frame time, so a replay draws the same streaks. `sun` is the share of the sun that reaches the drops: 0, the default, is an overcast sky.
 
 ## Owned data
 

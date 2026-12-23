@@ -2,7 +2,7 @@
   "format": "engine.scene.v1",
   "name": "rain-wood",
   "camera_path": "camera-path.json",
-  "description": "A stand of oaks beside open ground in violent rain: rain against dark trunks from the open, and what reaches the eye through and under the crowns (roadmap W407; docs/subsystems/precipitation.md; README.md).",
+  "description": "A stand of oaks beside open ground in rain at 50 mm/h: rain against dark trunks from the open, and what reaches the eye through and under the crowns (roadmap W407; docs/subsystems/precipitation.md; README.md).",
   "sky": {
     "latitude_deg": 43.65,
     "day_of_year": 140,

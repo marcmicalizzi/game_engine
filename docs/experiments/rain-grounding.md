@@ -27,7 +27,7 @@ with D the drop's diameter in millimetres and R the rain rate in millimetres an 
 
 0.5 mm is where the American weather service's glossary puts rain's drops against drizzle's (over 0.02 inch).
 
-**The names of the rates.** The same glossary: light up to 2.5 mm/h, moderate 2.8 to 7.6, heavy over 7.6. The World Meteorological Organization's aviation page: no agreed international definition; heavy rain over 4 mm/h, heavy showers over 10, violent over 50. The engine therefore takes a rate and no name.
+**The names of the rates.** The same glossary: light up to 2.5 mm/h, moderate 2.8 to 7.6, heavy over 7.6. The engine takes a rate and no name.
 
 ## The fall speed by drop size
 
@@ -131,6 +131,5 @@ The fit is the one the rendering study uses, taken by it from an earlier work th
 | Rider, Henning and Stockman 2019, *PLOS ONE*, 0220358 (a model of light adaptation) | the first two thirds of the page | CC BY | the critical durations |
 | Louedec and Urban 2012, arXiv 1211.0878 (light scattering on non-absorbing spheres) | the preprint's page | arXiv's non-exclusive licence: a fact cited | extinction efficiency 2 |
 | NOAA JetStream glossary, "R" | the page | a United States agency's page | the 0.5 mm limit; light, moderate, heavy |
-| WMO, aviation hazards: precipitation | the page | none on the page; thresholds cited | heavy and violent rates |
 
 What was asked for and did not open: the American Meteorological Society's glossary refused the request, a medical archive's copy of a review of Bloch's law answered with a browser check, and three PDFs came back as binary. None was tried another way. No figure on this page is known only from a search result's excerpt: each is from a page in the table, or derived from those.

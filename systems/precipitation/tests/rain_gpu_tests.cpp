@@ -194,7 +194,7 @@ u32 sides(const CapturedFrame& f, u32 codes) {
   return n;
 }
 
-// A violent rain at a short exposure, so that a streak covers a tenth of what is behind it: at a
+// 50 mm/h of rain at a short exposure, so that a streak covers a tenth of what is behind it: at a
 // sixtieth of a second it is a hundredth, two or three codes of a black wall's 255.
 RainDesc downpour() {
   RainDesc rain;
