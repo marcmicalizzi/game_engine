@@ -29,6 +29,7 @@
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_tiles.h>
+#include <systems/renderer/water_live_detail.h>
 #include <systems/water_live/live_water.h>
 #include <systems/water_live/mixed_area.h>
 #include <systems/water_live/tile_bodies.h>
@@ -38,6 +39,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <span>
 
@@ -725,6 +727,10 @@ bool look_load(State& s, const gfx::Device& device, renderer::SceneRenderer& ren
   const u32 tiles = s.bodies.tiles();
   const u64 bytes = u64{water_live::k_tile_cells} * water_live::k_tile_cells * sizeof(f32);
   const gfx::BufferUsage usage = gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+  // R274: with the flow's detail on, the resolve reads the momenta behind the depths of a grid that
+  // names a Manning's n, which a tile's body does where the area is that one tile. The tiled area
+  // hands no momenta out, so they are zero there: still water, whose surface has no ripples.
+  const u64 look_planes = renderer::water_live_detail_tunable() ? 3 : 1;
   s.look_bed.resize(tiles, gfx::BufferResource{});
   s.look_depth.resize(tiles * renderer::FramePlaces::k_places, gfx::BufferResource{});
   for (u32 t = 0; t < tiles; ++t) {
@@ -733,10 +739,11 @@ bool look_load(State& s, const gfx::Device& device, renderer::SceneRenderer& ren
     s.bodies.beds(s.look_desc, t,
                   {static_cast<f32*>(s.look_bed[t].mapped),
                    usize{water_live::k_tile_cells} * water_live::k_tile_cells});
-    for (u32 p = 0; p < renderer::FramePlaces::k_places; ++p)
-      if (!gfx::create_buffer(device, bytes, usage, true,
-                              s.look_depth[t * renderer::FramePlaces::k_places + p], error))
-        return false;
+    for (u32 p = 0; p < renderer::FramePlaces::k_places; ++p) {
+      gfx::BufferResource& depth = s.look_depth[t * renderer::FramePlaces::k_places + p];
+      if (!gfx::create_buffer(device, look_planes * bytes, usage, true, depth, error)) return false;
+      if (look_planes > 1) std::memset(depth.mapped, 0, look_planes * bytes);
+    }
   }
   // A stand-in observer at each tile's centre, for a run with no walker: the reach awake whole.
   const f64 cell = static_cast<f64>(s.look_desc.grid.cell_m);

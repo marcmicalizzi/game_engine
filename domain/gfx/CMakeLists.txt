@@ -163,7 +163,10 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           tests/pipeline_queue_tests.cpp
           # A settings change's list swapped at a frame's boundary, and the queue's two kinds of
           # region counted apart (pipeline_swap.h, R405); no device.
-          tests/pipeline_swap_tests.cpp)
+          tests/pipeline_swap_tests.cpp
+          # A live body's flow drawn on its surface, by its reference in double
+          # (water_live_detail_reference.h, R274); no device.
+          tests/water_live_detail_tests.cpp)
 
 # Shaders used by the RHI's own tests: the first .slang through the toolchain.
 engine_shaders(NAME gfx_tests

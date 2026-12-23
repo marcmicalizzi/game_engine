@@ -1912,13 +1912,131 @@ float water_live_slope_rms(float froude) {
   return lerp(k_live_calm_slope, k_live_broken_slope,
               saturate((froude - k_live_calm_froude) / (k_live_broken_froude - k_live_calm_froude)));
 }
+// **The same slope from a flume's runs** (W365, 2026-12-22, `renderer.water.live_flume_slope`, off;
+// water.md, "The lobe by a flume's runs"; docs/experiments/live-water-surface-grounding.md,
+// "How steep a flowing surface is: a flume's runs"). False unless a pipeline sets it, so off is
+// R273's policy above and none of what follows.
+[vk::constant_id(365)] const bool k_water_live_flume = false;  // gfx::k_spec_water_live_flume
+// **Derived from the source, never measured as a slope**: 0.048 is the mean over twelve runs of the
+// surface's height (its standard deviation) times its stationary wave's wavenumber, 0.045, times
+// what the shorter waves add (1.03 to 1.09, by the companion paper's model spectrum): the root mean
+// square of the gradient's length, both axes, as `water_roughness` takes it. By run it is 0.031 to
+// 0.088, with no trend in the Froude number. Dolcetti, Horoshenkov, Krynkin and Tait 2016, Phys.
+// Fluids 28, 105105, CC BY 4.0, Table II: surface Froude numbers 0.41 to 0.68, depths 40 to 101 mm,
+// one bed. Their speed is the **surface's**; the state gives the depth's mean.
+// **It is the whole of the slope's variance**, all of it the lobe's while nothing draws the
+// ripples: what R274 draws, it subtracts here.
+static const float k_live_flume_slope = 0.048;
+// The surface over the mean: the baked channel's 7/6 (`k_channel_surface_factor`, the 1/6 power law
+// that goes with Manning's). The flume's own profiles, exponents 1/3.5 to 1/2.8, say 1.29 to 1.36.
+static const float k_live_surface_factor = 7.0 / 6.0;
+// The slowest speed a gravity-capillary wave has, 0.23 m/s: no wave stands on a slower surface (the
+// same paper). Under it the pattern is the turbulence's, carried: 0.007 at the one run that slow,
+// 0.19 m/s (its height is measured; that its pattern is a depth long is this engine's assumption).
+static const float k_live_wave_speed = 0.23;
+static const float k_live_carried_speed = 0.19;
+static const float k_live_carried_slope = 0.007;
+// **From here on the engine's own choices, of no source**: how each value joins the next. By speed
+// the waves come in from 0.23 m/s to 0.30, the slowest run that had them; by the surface's Froude
+// number from 0.30, the run that had none, to 0.41, the lowest that had them; the carried slope
+// goes as the speed's square and is held from 0.23 m/s; 0.048 is held from 0.68 to where the mean's
+// Froude number is 1, and from there rises to R273's 0.25 at 2, held past it, the judgement call it
+// was; and water shallower than the flume's 4 cm goes back to R273's policy, whole at 2 cm.
+static const float k_live_wave_whole_speed = 0.30;
+static const float k_live_wave_froude = 0.30;
+static const float k_live_wave_whole_froude = 0.41;
+static const float k_live_film_policy_m = 0.02;
+static const float k_live_flume_policy_m = 0.04;
+// The rms slope by the depth's mean speed and the depth: 0 at rest and on a dry sample, continuous
+// in both, and never falling as the flow quickens.
+float water_live_flume_rms(float speed, float depth) {
+  if (!(speed > 0.0) || !(depth > 0.0)) return 0.0;
+  const float froude = speed / sqrt(9.81 * depth);
+  const float surface = k_live_surface_factor * speed;
+  const float slow = min(surface, k_live_wave_speed) / k_live_carried_speed;
+  const float carried = k_live_carried_slope * slow * slow;
+  const float stands =
+      saturate((surface - k_live_wave_speed) / (k_live_wave_whole_speed - k_live_wave_speed)) *
+      saturate((k_live_surface_factor * froude - k_live_wave_froude) /
+               (k_live_wave_whole_froude - k_live_wave_froude));
+  const float tranquil = lerp(carried, k_live_flume_slope, stands);
+  const float flume =
+      lerp(tranquil, k_live_broken_slope,
+           saturate((froude - k_live_calm_froude) / (k_live_broken_froude - k_live_calm_froude)));
+  return lerp(water_live_slope_rms(froude), flume,
+              saturate((depth - k_live_film_policy_m) /
+                       (k_live_flume_policy_m - k_live_film_policy_m)));
+}
 // The flow's slope variance (sigma^2) at a sample of depth `depth` and level slope `slope`: 0 at
 // rest, on a dry sample and where the grid names no Manning's n.
 float water_live_dropped(WaterLiveRecord g, float depth, float2 slope) {
   if (!(g.manning_n > 0.0) || !(depth > 0.0)) return 0.0;
   const float speed = sqrt(length(slope)) * pow(depth, 2.0 / 3.0) / g.manning_n;
+  if (k_water_live_flume) {
+    const float rms = water_live_flume_rms(speed, depth);
+    return rms * rms;
+  }
   const float sigma = water_live_slope_rms(speed / sqrt(9.81 * depth));
   return sigma * sigma;
+}
+
+// **The flow's own surface, drawn** (R274, 2026-12-22, `renderer.water.live_detail`, off; water.md,
+// "The flow's own surface"): with it the lobe's variance is the law's at the **state's** speed and
+// not Manning's, and water_live_detail.slang draws a part of it as ripples and takes that part out
+// of the lobe. False unless a pipeline sets it, so off is the lobe above and no load of a momentum.
+[vk::constant_id(274)] const bool k_water_live_detail = false;  // gfx::k_spec_water_live_detail
+// The state's flow at a point: the depth's mean velocity along the body's x and z, m/s, and the
+// wet corners' mean depth, metres; all 0 where there is none.
+struct WaterLiveFlow {
+  float2 velocity;
+  float depth;
+};
+// The flow the last `water_live_wetness` that laid a sheet read, for the caller that draws its
+// ripples: read there once, twelve loads. Written with `k_water_live_detail` alone.
+static WaterLiveFlow g_live_flow;
+// **The velocity is the momenta's mean over the depths' mean**, sum(w hu) / sum(w h) over the four
+// cells' centres round `p`, w the bilinear weight and 0 at a dry cell. That is a mean of the wet
+// corners' own velocities by w h, so it is never faster than the fastest of them, a corner nearly
+// dry (whose hu / h is a small number over a smaller one) hardly counts, and no depth is divided by
+// that is not the sum of the wet ones; 0 where no corner is wet. One field across the lines through
+// the centres, as the slope is. A grid that names no Manning's n is no live area's: nothing says
+// its state has the momenta's planes, and none is read (gfx::WaterLiveGrid::state).
+WaterLiveFlow water_live_flow(WaterLiveRecord g, float2 p) {
+  WaterLiveFlow o;
+  o.velocity = float2(0.0, 0.0);
+  o.depth = 0.0;
+  if (!(g.manning_n > 0.0)) return o;
+  const float2 f = (p - float2(g.origin_x, g.origin_z)) / g.cell_m;
+  if (!(all(f >= float2(0.0, 0.0)) && all(f <= float2(float(g.nx), float(g.ny))))) return o;
+  const float2 c = clamp(f - 0.5, float2(0.0, 0.0), float2(float(g.nx - 1u), float(g.ny - 1u)));
+  const uint2 i0 = min(uint2(c), uint2(g.nx - 2u, g.ny - 2u));
+  const float2 t = c - float2(i0);
+  const uint k = i0.y * g.nx + i0.x;
+  const uint plane = g.nx * g.ny;
+  float* s = (float*)g.state;
+  const float4 h = float4(s[k], s[k + 1u], s[k + g.nx], s[k + g.nx + 1u]);
+  const float4 bw =
+      float4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+  const float4 w = bw * float4(h.x > g.dry_depth_m ? 1.0 : 0.0, h.y > g.dry_depth_m ? 1.0 : 0.0,
+                               h.z > g.dry_depth_m ? 1.0 : 0.0, h.w > g.dry_depth_m ? 1.0 : 0.0);
+  const float water = dot(w, h);
+  if (!(water > 0.0)) return o;
+  const uint u = k + plane;       // hu: along the body's x
+  const uint v = k + 2u * plane;  // hv: along the body's z
+  const float4 hu = float4(s[u], s[u + 1u], s[u + g.nx], s[u + g.nx + 1u]);
+  const float4 hv = float4(s[v], s[v + 1u], s[v + g.nx], s[v + g.nx + 1u]);
+  o.velocity = float2(dot(w, hu), dot(w, hv)) / water;
+  o.depth = water / (w.x + w.y + w.z + w.w);
+  return o;
+}
+// **The one budget of slope variance** (R274): the law in force, R273's or W365's, at the state's
+// own speed and depth; exactly 0 at no speed. What the ripples draw of it comes out of the lobe.
+float water_live_total(WaterLiveFlow f) {
+  if (!(f.depth > 0.0)) return 0.0;
+  const float speed = length(f.velocity);
+  const float rms = k_water_live_flume ? water_live_flume_rms(speed, f.depth)
+                                       : water_live_slope_rms(speed / sqrt(9.81 * f.depth));
+  return rms * rms;
 }
 
 // The state at a point `p` of the body's frame: **the water's surface from wet cells only** (R273,
@@ -2123,7 +2241,15 @@ WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g,
     g.body = r.material;
     g.sheet_slope = a.slope;
     g.sheet_smooth = 1.0;
-    g.sheet_dropped = water_live_dropped(r, a.depth, a.slope);
+    // R274: the whole budget at the state's speed, so a reader that draws no ripple (one with no
+    // pixel's footprint: a traced hit, the path tracer) keeps all of it in the lobe; the resolve
+    // takes what it draws out of it (`water_live_detail`).
+    if (k_water_live_detail) {
+      g_live_flow = water_live_flow(r, p.xz);
+      g.sheet_dropped = water_live_total(g_live_flow);
+    } else {
+      g.sheet_dropped = water_live_dropped(r, a.depth, a.slope);
+    }
   }
   return g;
 }
@@ -3182,5 +3308,7 @@ float water_plunge_foam(uint64_t materials, uint index, uint flags, float2 p, fl
   }
   return foam;
 }
+
+#include "water_live_detail.slang"  // R274: a live body's ripples, over the noise and flow above
 
 #endif  // ENGINE_WATER_SLANG
