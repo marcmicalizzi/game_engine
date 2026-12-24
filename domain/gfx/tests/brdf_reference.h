@@ -485,6 +485,34 @@ inline Dvec3 hemisphere_ambient(Dvec3 sky, Dvec3 ground, double normal_y) {
   return lerp(ground, sky, clamp01(normal_y * 0.5 + 0.5));
 }
 
+// ---- the indirect highlight's own direction and occlusion (highlight_occlusion.slang; R458) ----
+//
+// The double-precision twins of that file's functions; what the closed forms are worth against the
+// lobe itself is highlight_occlusion_reference.h's to say. docs/experiments/highlight-occlusion.md.
+inline Dvec3 highlight_direction(Dvec3 normal, Dvec3 view, double n_dot_v, double alpha) {
+  return normalize(lerp(normal * (2.0 * n_dot_v) - view, normal, alpha));
+}
+inline double highlight_slope_mass(double edge, double n_dot_v, double alpha2) {
+  const double reach = edge + n_dot_v;
+  const double m = alpha2 + (edge - n_dot_v) / reach;
+  const double q = 4.0 * alpha2 * (1.0 - edge * edge) / (reach * reach);
+  return 0.5 * (1.0 - m / std::sqrt(m * m + q));
+}
+inline double highlight_rough_mass(double edge, double n_dot_v) {
+  const double mass = (1.0 - edge) - n_dot_v * std::log((1.0 + n_dot_v) / (edge + n_dot_v));
+  return mass > 0.0 ? mass : 0.0;
+}
+inline double highlight_open_share(double n_dot_v, double alpha, double open) {
+  if (open >= 1.0) return 1.0;
+  const double c = n_dot_v > k_min_n_dot_v ? n_dot_v : k_min_n_dot_v;
+  const double edge = std::sqrt(1.0 - (open > 0.0 ? open : 0.0));
+  const double alpha2 = alpha * alpha;
+  const double slopes =
+      highlight_slope_mass(edge, c, alpha2) / highlight_slope_mass(0.0, c, alpha2);
+  const double rough = highlight_rough_mass(edge, c) / highlight_rough_mass(0.0, c);
+  return clamp01(slopes + (rough - slopes) * alpha);
+}
+
 // The whole shaded branch of fs_resolve: sun, analytic lights, the hemisphere (the sky above the
 // horizon and the lit ground below it, `ground_radiance`, blended by the normal: diffuse, plus the
 // specular lobe's share of it, `env_specular`, so metals are not black and rough dielectrics stay
@@ -493,10 +521,13 @@ inline Dvec3 hemisphere_ambient(Dvec3 sky, Dvec3 ground, double normal_y) {
 // a shadowed light contributes nothing, and nothing else about the surface changes — the ground's
 // bounce of the sun included. `occlusion` is the material's ambient occlusion (`occlusion_of`),
 // and it multiplies the hemisphere term alone — never a light, never the emission — which is the
-// one place the resolve applies it.
+// one place the resolve applies it. `highlight` is `gfx::k_spec_highlight_occlusion` (R458): the
+// highlight's share of that term reads the hemisphere along the lobe's own direction and takes the
+// lobe's own share of the occlusion; the diffuse share is what it was. There is no cache here, so
+// the resolve's gain over it is 1.
 inline Dvec3 shade(const Surface& s, Dvec3 sun_dir, double sun_intensity, Dvec3 sky, Dvec3 ground,
                    const Light* lights, u32 light_count, Dvec3 emissive, bool sun_shadowed = false,
-                   double occlusion = 1.0) {
+                   double occlusion = 1.0, bool highlight = false) {
   Dvec3 color = sun_shadowed ? Dvec3{} : direct(s, sun_dir, splat(sun_intensity));
   for (u32 i = 0; i < light_count; ++i) {
     const Light& light = lights[i];
@@ -519,6 +550,16 @@ inline Dvec3 shade(const Surface& s, Dvec3 sun_dir, double sun_intensity, Dvec3 
   const double n_dot_v = dot(s.normal, s.view);
   const Dvec3 specular = env_specular_of(s, n_dot_v > 0.0 ? n_dot_v : 0.0);
   const Dvec3 albedo = env_albedo(s, n_dot_v > 0.0 ? n_dot_v : 0.0);  // R234: s.albedo, or less
+  if (highlight) {
+    const double alpha = alpha_of(s.roughness);
+    const double c = n_dot_v > 0.0 ? n_dot_v : 0.0;
+    const Dvec3 lobe = highlight_direction(s.normal, s.view, c, alpha);
+    // The resolve's `along_lobe`, the share taken first: what R71's mirror ray fades to as well, so
+    // a pixel at the fade's end is this one whether or not its ray left (highlight_fade_tests.cpp).
+    const Dvec3 along = hemisphere_ambient(sky_radiance(sky), lit_ground, lobe.y) *
+                        highlight_open_share(c, alpha, occlusion);
+    color = color + specular * (along - ambient * occlusion);
+  }
   if (is_foliage(s)) {
     const auto at = [&](Dvec3 n) { return hemisphere_ambient(sky_radiance(sky), lit_ground, n.y); };
     const Dvec3 diffuse = foliage_ambient(ambient, at(-s.normal), at(s.view), at(-s.view),

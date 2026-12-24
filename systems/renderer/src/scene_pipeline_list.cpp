@@ -8,6 +8,7 @@
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/vertex_colors.h>
@@ -75,6 +76,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // G245 (`renderer.sward.vertex_shade`, off): every module declares it; off, nothing is set.
   sward_shade_specialize(out.specialization);
   sward_card_law_specialize(out.specialization);  // G305 (`renderer.sward.card_law`, off): the same
+  // R458 (`renderer.ambient.highlight`, off): every module declares it; off, nothing is set.
+  highlight_occlusion_specialize(out.specialization);
   // R380: on the traced water modules' pipelines, where the renderer draws the reflection in a pass
   // of its own (`renderer.water.reflect_pass`, off), so no pipeline reads planes no pass wrote.
   water_reflect_pass_specialize(out.specialization, water_reflect_pass_made(facts, shadows));

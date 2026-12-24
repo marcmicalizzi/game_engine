@@ -57,6 +57,7 @@
 #include "canopy.slang"
 #include "display.slang"
 #include "ground_detail.slang"
+#include "highlight_occlusion.slang"
 #include "material.slang"
 #include "scene.slang"
 #include "sky.slang"
@@ -382,6 +383,9 @@ static const uint k_diagnose_canopy = 2147483648u;
 // gfx::k_spec_sward_card_law (G305): 0 shades a sward's card as the plane it is and the driver
 // folds the law, its test of a pixel and its reads out (sward_card.slang).
 [vk::constant_id(305)] const uint k_sward_card_law = 0u;
+// gfx::k_spec_highlight_occlusion (R458): 0 gives the indirect highlight the ambient at the normal
+// times the occlusion map and the driver folds the rest out (highlight_occlusion.slang).
+[vk::constant_id(458)] const uint k_highlight_occlusion = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -1150,6 +1154,20 @@ void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sk
   }
   along = max(even + odd, float3(0.0));
   against = max(even - odd, float3(0.0));
+}
+
+// R458: the ambient along the indirect highlight's own lobe (highlight_occlusion.slang), scaled by
+// what the scene let through at the normal: `ambient` over the hemisphere it was scaled from, which
+// is evaluated again here for the reason foliage's is (R164-2).
+float3 highlight_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, BrdfSurface s,
+                         float n_dot_v, float3 ambient) {
+  const float3 lobe = highlight_direction(s.normal, s.view, n_dot_v, brdf_alpha(s.roughness));
+  float3 raw_normal, raw_along, against;
+  foliage_raw_ambient_pair(params, sky, has_sky, s.normal, raw_normal, against);
+  foliage_raw_ambient_pair(params, sky, has_sky, lobe, raw_along, against);
+  const float3 gain =
+      select(raw_normal > float3(1e-9), ambient / max(raw_normal, float3(1e-9)), float3(1.0));
+  return gain * raw_along;
 }
 
 // **A water pixel** (water.slang; docs/subsystems/water.md, "Shading"): the waves' normal at the
@@ -2794,6 +2812,20 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #endif
     }
     const float n_dot_v = card_law ? card.n_dot_v : max(dot(surface.normal, surface.view), 0.0);
+    // R458: the light the highlight takes: `ambient` itself with the switch off and on a card under
+    // the law, whose lobe is its blades'; else the light along the lobe, times the share of it the
+    // opening holds. Here, before R71's ray, whose fade ends in this light, so the pixel just past
+    // the fade and the one just under it agree under a map too. The map is read again below.
+    float3 along_lobe = ambient;
+    if (k_highlight_occlusion != 0u && !card_law) {
+      float open = vertex_sky;
+      if (material.occlusion_texture != k_no_texture) {
+        open *= projected ? sample_occlusion_projected(material, projection)
+                          : sample_occlusion(material, uv, duv_dx, duv_dy);
+      }
+      along_lobe = highlight_ambient(params, sky, has_sky, surface, n_dot_v, ambient) *
+                   highlight_open_share(n_dot_v, brdf_alpha(surface.roughness), open);
+    }
     float3 indirect;
 #ifdef RESOLVE_RAY_SHADOWS
     bool traced = false;  // R71: a smooth surface's ray left, and its share is `traced_specular`
@@ -2850,7 +2882,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       float3 reflected = ambient;
       const float3 share = brdf_env_specular_of(surface, n_dot_v);
       if (k_scene_reflect && surface_reflect_material(material)) {
-        reflected = surface_reflection(params, s, surface, share, ray_bias, ambient, traced);
+        reflected = surface_reflection(params, s, surface, share, ray_bias, along_lobe, traced);
       }
       if (traced) {
         // The traced share is added after the occlusion map, which darkens what the ambient
@@ -2862,13 +2894,28 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic) +
                             brdf_env_specular_of(surface, n_dot_v));
     }
+    float openness = 1.0;  // R458 reads what the two lines below multiplied by
     if (material.occlusion_texture != k_no_texture) {
-      indirect *= projected ? sample_occlusion_projected(material, projection)
-                            : sample_occlusion(material, uv, duv_dx, duv_dy);
+      openness = projected ? sample_occlusion_projected(material, projection)
+                           : sample_occlusion(material, uv, duv_dx, duv_dy);
+      indirect *= openness;
     }
     // G245: the vertex's share of the sky, as a map's: the sky's light and the bounce's, never the
     // sun's, which the canopy's law and the casters take.
     if (k_sward_shade_fade != 0u) indirect *= vertex_sky;
+    // R458: the highlight of `along_lobe` in place of the one the lines above darkened by the map
+    // (highlight_occlusion.slang). Not on a card under the law, nor where a ray brought the
+    // highlight (R71): its share, what its fade left to `along_lobe` included, is added below, and
+    // the map never darkened what the ray saw.
+    if (k_highlight_occlusion != 0u && !card_law) {
+#ifdef RESOLVE_RAY_SHADOWS
+      if (!traced)
+#endif
+      {
+        indirect = highlight_indirect(surface, n_dot_v, indirect, ambient, along_lobe,
+                                      openness * vertex_sky);
+      }
+    }
 #ifdef RESOLVE_RAY_SHADOWS
     // R71: after the occlusion map. The constant first, so a pipeline without it drops the line and
     // the variable at the driver's first fold rather than after its value is propagated.

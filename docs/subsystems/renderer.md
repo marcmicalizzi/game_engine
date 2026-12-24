@@ -3416,6 +3416,40 @@ returning zero for the sun because **the interpolated shading normal faces away 
 crosses a crest whose smooth vertex normals lean away. The hard, angular edges are where n·v crosses
 zero inside a triangle.
 
+### The indirect highlight's own occlusion
+
+Roadmap R458, first stage, **written 2026-12-24 and not yet compiled, run or seen**; off. With
+`renderer.ambient.highlight` on, the highlight's share of the indirect term stops following the
+diffuse's: it reads the ambient along its lobe's own direction, between the reflected view and the
+normal by roughness, and an occlusion map takes from it the part of that lobe the crease hides. The
+forms, their sources and what they are worth against the lobe summed are on
+[the grounding page](../experiments/highlight-occlusion.md).
+
+**The light first, the exchange after the occlusion.** `highlight_ambient` (`visibility_resolve.slang`)
+reads the light along the lobe; what the bounce's cache let through at the normal scales it, as it
+scales foliage's back, and the lobe's share of the opening is taken from it there. After the occlusion
+`highlight_indirect` (`highlight_occlusion.slang`) takes out the highlight the branches above it added
+and puts this one in, so the diffuse share, foliage's included, is what it was. A map's value and a
+sward vertex's own (G245) are one opening here, their product. A pixel whose highlight a ray brought
+(R71) skips the exchange, but its ray fades to the same light, share included, so nothing steps where
+the fade ends, with an occlusion map or without; what the ray saw is still not darkened by the map. Left
+alone: a card under its own law (G305), water, a traced hit, and the reference path tracer, which
+applies no occlusion map.
+
+**Off, the default**, no pipeline is given constant 458, so the driver folds the call out, and the
+occlusion's line is the same product it was: the picture should be the same bytes, which is the
+builder's to show with a capture from each side. **On**, every resolve pipeline is another compile and a
+pixel pays two more evaluations of the ambient, two square roots and two logarithms, and a second read
+of the occlusion map where it has one. The switch is read when the pipelines are chosen, so it is set
+before the renderer is made.
+
+**What holds it**: `highlight_occlusion_tests.cpp` in `domain/gfx` (the forms' limits, the f32 against
+the doubles, both against the lobe summed), `highlight_resolve_tests.cpp` (the resolve against
+`brdf_reference.h` with the switch both ways, on a card), `highlight_fade_tests.cpp` (the same either
+side of the end of R71's fade under a map, on a card with ray queries), and the pipelines' words in
+`scene_pipeline_list_tests.cpp`. **Not here yet**: the open direction of a material's relief, the
+generator's darkening of hollows turned off, and the sun missing a deep crease.
+
 ## Indirect light: the world-space cache
 
 **The hemisphere above stands for a scene it cannot see** (roadmap R69, stage 1; 2026-11-07): the
@@ -5525,6 +5559,7 @@ R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.ref
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
 | 431 | `gfx::k_spec_gi_sample_diagnose` | `gi_update.slang` | the terms out under `renderer.gi.diagnose`, on the bounce's sample pipeline alone and only when the word is not 0 (R431; "Indirect light", above) |
 | 435 | `gfx::k_spec_kept_unlisted` | `cluster_cull.slang` | `renderer.cull.kept_unlisted` (off; [R435](#a-kept-structures-instance-leaves-the-traced-lists)), on the cull's two instance passes and no resolve pipeline |
+| 458 | `gfx::k_spec_highlight_occlusion` | `visibility_resolve.slang` | the indirect highlight's own direction and occlusion, `renderer.ambient.highlight` (off), 1 on every resolve pipeline and class while it is on (R458, written 2026-12-24, not yet built; [above](#the-indirect-highlights-own-occlusion)) |
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

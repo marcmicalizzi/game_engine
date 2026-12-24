@@ -460,6 +460,8 @@ The constants today, every one set by `resolve_specialization` for the resolve's
 
 `gfx::k_spec_sward_card_law` (305, `sward_card.h`; G305, 2026-12-22, its step measured on a card 2026-12-23), `visibility_resolve.slang`'s `k_sward_card_law`, is set to 1 on every pipeline of the resolve's family, the class fold's included, while `renderer.sward.card_law` is on, by the switch alone and beside 245, not in place of it: a sward's card is shaded as the mean of its blades ([the law](../experiments/grass-sward.md#the-cards-law-g305)). At its default no pipeline carries it.
 
+`gfx::k_spec_highlight_occlusion` (458, `highlight_occlusion.h`; R458, written 2026-12-24, not yet built), `visibility_resolve.slang`'s `k_highlight_occlusion`, is set to 1 on every pipeline of the resolve's family, the class fold's included, while `renderer.ambient.highlight` is on, by the switch alone: one more than the fullest word above. At its default no pipeline carries it ([renderer](renderer.md#the-indirect-highlights-own-occlusion)).
+
 Outside the resolve's family, `gfx::k_spec_gi_sample_diagnose` (431, `gi_cache.h`; `gi_update.slang`'s `k_gi_sample_diagnose`) is the bounce's sample pipeline's alone: terms taken out of it for a measurement, `renderer.gi.diagnose`, 0 and unset by default (R431; [frame waits §20](../experiments/frame-waits-on-the-card.md#20-the-bounces-sample-pass-with-its-terms-out-r431-2026-12-22)).
 
 **R380's constant.** `gfx::k_spec_water_reflect_pass` (380, `water_reflect.slang`'s `k_water_reflect_pass`) joins those on the traced water modules' pipelines of a renderer that draws the reflection in a pass of its own (`renderer.water.reflect_pass`, off; [water](water.md#the-reflection-in-a-pass-of-its-own)).
