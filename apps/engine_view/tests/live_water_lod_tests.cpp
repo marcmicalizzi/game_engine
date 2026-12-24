@@ -163,6 +163,8 @@ TEST_CASE("engine-view: a far live lake draws from fewer pool vertices with its 
                                      "640",
                                      "--height",
                                      "360",
+                                     "--shadows",  // the pool's use is in this mode's own line
+                                     "csm",
                                      "--audio",
                                      "off",
                                      "--ddc",
@@ -193,9 +195,11 @@ TEST_CASE("engine-view: a far live lake draws from fewer pool vertices with its 
     REQUIRE_MESSAGE(on.exit_code == 0, on.output);
     const Run unsaid = run_with("unsaid", nullptr);
     REQUIRE_MESSAGE(unsaid.exit_code == 0, unsaid.output);
-    // The summary is the last line said; the pool's bytes are those of the last frame counted.
+    // An offscreen flight says the pool's bytes, the last frame counted, in the cascades' summary
+    // line (`deform_pool_used_bytes` is a window's summary's). The body casts into no cascade, so
+    // they are the picture's own.
     const auto pool_bytes = [](const std::string& output) {
-      constexpr std::string_view k_key = "\"deform_pool_used_bytes\":";
+      constexpr std::string_view k_key = "pool_used_bytes=";
       const usize at = output.rfind(k_key);
       REQUIRE_MESSAGE(at != std::string::npos, output);
       u64 bytes = 0;

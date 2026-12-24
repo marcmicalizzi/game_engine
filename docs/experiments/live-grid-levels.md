@@ -3,8 +3,9 @@
 Roadmap W241, 2026-12-16. **Status: the measurement designed whole and its scene committed; the two
 forms weighed by arithmetic and one chosen; its rule written on the CPU with its cases
 (`systems/water/live_levels.h`), compiled and its six cases passing (2026-12-18); the pass that runs
-it on the card and its switch, `renderer.water.live_levels`, off. The pass: Written 2026-12-22; not
-compiled or run. Nothing on this page has been flown yet.**
+it on the card and its switch, `renderer.water.live_levels`, off. The pass was written 2026-12-22 and
+first compiled and run 2026-12-23 ("The first run", below). Nothing on this page has been flown
+yet.**
 
 ## The question
 
@@ -34,7 +35,10 @@ rt`, offscreen, no upscaler, `--wait-quiet 20` and the machine's state quoted, t
 sampled beside each flight. **The fields**, per flight: from the record's summary the medians of
 `gpu_ms` for the cull, the rasterizers, the pool pass and its allocation, the cluster structures,
 the resolve and the total; from engine-view's summary line `visible_pairs_last`,
-`triangles_hw_last`, `deform_entries`, `deform_pool_used_bytes` and the overflow counts. **The
+`triangles_hw_last`, `deform_entries`, `deform_pool_used_bytes` and the overflow counts. (2026-12-23:
+those names are a windowed run's; an offscreen flight says the pool's bytes and its overflow only in
+the line it prints with `--shadows csm`, `pool_used_bytes=`, so they come from a run of their own in
+that mode.) **The
 table** is one row a distance: A, B and A less B for each field, from two pairs flown A B, A B,
 each flight three repeats, with one unmeasured warm flight before them.
 
@@ -146,8 +150,7 @@ builder's own error does not cover.
 
 ## The pass, and its switch
 
-Written 2026-12-22; not compiled or run. `systems/renderer/live_fit.h`, `src/live_fit.cpp`,
-`shaders/live_fit.slang`.
+`systems/renderer/live_fit.h`, `src/live_fit.cpp`, `shaders/live_fit.slang`.
 
 **Where it runs**: once a frame for all the live grid bodies, after the frame step has named the
 state the pool will read (`GpuScene::set_water_live_source`) and before the first cull, as
@@ -262,6 +265,23 @@ next). `live_water_lod_tests.cpp`: the measuring scene from 480 m, on against of
 and the lake's middle the lake's, and the body at its finest level with the switch off. How many
 fewer, and what the shore did, those cases print and do not hold. `scene_pipeline_list_tests.cpp`: the three pipelines only for a scene with a fitted body.
 `motion_tests.cpp`: the two barriers.
+
+**The first run** (2026-12-23, an RTX 5090, `msvc-debug`, once as the card is and once with the
+TITAN Xp's absences, the same figures on both). *The pass alone*: every error the card wrote equal to
+the rule's over three recordings, no other row moved, nothing allocated on the third. Its check that a
+dam's cut is coarse somewhere failed, and rightly: on a body of 64 columns a first transition's cover
+is the whole body, so a front anywhere keeps every cell. The case now reads a body of 128, and a case
+with no device holds the rule's own cut there. *Two bodies of 64 × 64 from 233 m at 200 rows*: 72 pool
+vertices for 10,544; the still body's pixels all its own at the same depths, 37 of the other's 160
+changed hands. *A front from under 20 m*: the same 5,848 vertices with the switch on and off, no pixel
+moved, where it stood and twenty columns on; the still body beside it saved nothing in that view.
+**A still body keeps the builder's errors, and they are not small**: on those flat bodies they run
+from 0.04 m on the finest coarse clusters to 1.07 m on the coarsest, so at 4K the last collapses wait
+for 2.2 km however still the water is, which the estimates above do not count. *The measuring scene from 480 m at 640 × 360*: 1,034,364
+bytes of the pool with the switch off; how many with it on is owed, since the case looked for the
+figure in a line an offscreen flight does not print. Its pictures: 1,225 lake pixels off, 1,222 on, 119
+changed hands, none further than 2 pixels from the off picture's shore, and the middle's 50 the
+lake's in both. The two mended cases have not been on a card since.
 
 **What it costs and saves** (off and on in turn, three rounds, `msvc-release`, 3840 × 2160,
 `--raster rt --shadows rt`, reconstruction off, `--wait-quiet`, the medians; not flown, 2026-12-22):

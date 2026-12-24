@@ -145,6 +145,32 @@ u32 differing_rows(std::span<const geometry::ClusterLodDesc> a,
   return differing;
 }
 
+// The dam both cut cases read: 128 columns, since a first transition's sphere here is over 32 cells
+// wide and so reads texels of 64, which on a body of 64 columns are the whole body, front and all.
+// On 128 the far half is its own texel, all dry, and coarsens wherever the front stands in the near.
+LiveLevelGrid dam_grid() { return fit_grid(128, 64, 0.5f); }
+
+// What a cut at a tenth of a metre draws of `dam`, whose water ends at column `front`: the clusters
+// over the finest level, and those of them whose own sphere holds both water and dry floor.
+struct FrontCut {
+  u32 drawn = 0;
+  u32 coarse = 0;
+  u32 over_front = 0;
+};
+FrontCut cut_at_front(const LiveLevelGrid& grid, const geometry::ClusterLodMesh& dam, u32 front) {
+  Vector<u32> cut;
+  FrontCut out;
+  out.drawn = geometry::select_lod_raw(dam, 0.1f, cut);
+  const f32 front_x = grid.origin_x + static_cast<f32>(front) * grid.cell_m;
+  for (const u32 c : cut) {
+    if (dam.lod[c].level == 0) continue;
+    ++out.coarse;
+    const Vec4 s = dam.lod[c].own;
+    if (s.x - s.w < front_x && s.x + s.w > front_x) ++out.over_front;
+  }
+  return out;
+}
+
 }  // namespace
 
 // The plan the renderer finds at the load, run here as live_fit.slang runs it: every transition's
@@ -263,6 +289,27 @@ TEST_CASE("live fit: a body built at one level has nothing to fit, and a plan's 
   CHECK(error.find("over 32768 cells") != std::string::npos);
 }
 
+// The rule's own cut of a dam's break, which the device case below asks of the card's table: coarse
+// where the ground is one height, the finest level under the front, wherever it has got to.
+TEST_CASE("live fit: a dam's cut is coarse away from its front and never over it") {
+  const LiveLevelGrid grid = dam_grid();
+  for (const u32 front : {21u, 45u}) {
+    CAPTURE(front);
+    geometry::ClusterLodMesh dam;
+    Vector<u32> indices;
+    build_body(grid, false, dam, indices);
+    const LodTable rule = rule_table(grid, state_of(grid, Kind::Dam, front), dam);
+    for (u32 c = 0; c < dam.lod.size(); ++c)
+      dam.lod[c] = rule[c];
+    const FrontCut cut = cut_at_front(grid, dam, front);
+    MESSAGE("front at column " << front << ": " << cut.drawn << " clusters drawn of "
+                               << dam.level_cluster_counts[0] << " finest, " << cut.coarse
+                               << " coarse, " << cut.over_front << " of those over the front");
+    CHECK(cut.coarse > 0u);
+    CHECK(cut.over_front == 0u);
+  }
+}
+
 // One mesh drawn as two live bodies has one slice of the table and two states to fit it to. It is
 // fitted to neither: its plan writes the terminal error to every transition, so its cut is the
 // finest level at any threshold, which is what the switch off draws. A body with a mesh of its own
@@ -323,7 +370,7 @@ TEST_CASE("live fit: the card's table is the rule's, and a rigid mesh's slice do
   }
   constexpr u32 k_bodies = 2;
   constexpr u32 k_rigid = 24;  // rows in front of, between and behind the bodies'
-  const LiveLevelGrid grids[k_bodies] = {fit_grid(64, 64, 0.5f), fit_grid(61, 37, 0.25f)};
+  const LiveLevelGrid grids[k_bodies] = {dam_grid(), fit_grid(61, 37, 0.25f)};
   const State states[2][k_bodies] = {
       {state_of(grids[0], Kind::Dam, 21), state_of(grids[1], Kind::Bowl)},
       {state_of(grids[0], Kind::Dam, 45), state_of(grids[1], Kind::Still)}};
@@ -458,20 +505,10 @@ TEST_CASE("live fit: the card's table is the rule's, and a rigid mesh's slice do
       build_body(grids[0], false, dam, indices[0]);
       for (u32 c = 0; c < dam.lod.size(); ++c)
         dam.lod[c] = got[first[0] + c];
-      Vector<u32> cut;
-      CHECK(geometry::select_lod_raw(dam, 0.1f, cut) > 0u);
-      const f32 front_x =
-          grids[0].origin_x + static_cast<f32>(round == 0 ? 21 : 45) * grids[0].cell_m;
-      u32 coarse = 0;
-      u32 over_front = 0;
-      for (const u32 c : cut) {
-        if (dam.lod[c].level == 0) continue;
-        ++coarse;
-        const Vec4 s = dam.lod[c].own;
-        if (s.x - s.w < front_x && s.x + s.w > front_x) ++over_front;
-      }
-      CHECK(coarse > 0u);
-      CHECK(over_front == 0u);
+      const FrontCut cut = cut_at_front(grids[0], dam, round == 0 ? 21u : 45u);
+      CHECK(cut.drawn > 0u);
+      CHECK(cut.coarse > 0u);
+      CHECK(cut.over_front == 0u);
     }
   }
   pass.destroy(device);
@@ -679,8 +716,19 @@ TEST_CASE("live fit: the switch is read with the scene and decides the body's bu
       const geometry::ClusterMeshPart& part = data.parts[m];
       u32 finest = 0;
       u32 coarser = 0;
-      for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c)
-        ++(data.lod.lod[c].level == 0 ? finest : coarser);
+      f32 least = geometry::k_lod_terminal_error;  // the builder's own errors, which a still body
+      f32 most = 0.0f;                             // keeps: how near it still draws every cell
+      for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c) {
+        const geometry::ClusterLodDesc& lod = data.lod.lod[c];
+        ++(lod.level == 0 ? finest : coarser);
+        if (lod.level == 0) continue;
+        least = std::min(least, lod.own_error);
+        most = std::max(most, lod.own_error);
+      }
+      if (on)
+        MESSAGE("W241 figure built-errors: " << finest << " finest clusters, " << coarser
+                                             << " coarser, their errors " << least << " to " << most
+                                             << " m");
       CHECK((coarser > 0u) == on);
       // The finest level is the same clusters either way (geometry's cluster_lod_tests.cpp, "a mesh
       // built at one level draws its leaves at any threshold").
