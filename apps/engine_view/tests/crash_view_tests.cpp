@@ -35,12 +35,7 @@ std::string content_path(const char* relative) {
 
 i32 run_view(const std::vector<std::string>& args, std::string& output) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
-  std::vector<std::string_view> argv;
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
-  return view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
-                                output);
+  return view_test::run_program(exe, args, output);
 }
 
 // [[maybe_unused]]: a sanitizer build reads no line (Clang's -Wunused-function, linux-clang-asan).

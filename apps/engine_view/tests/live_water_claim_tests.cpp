@@ -33,13 +33,8 @@ struct Run {
 
 Run run_view(const std::vector<std::string>& args) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
-  std::vector<std::string_view> argv;
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(exe, args, run.output);
   return run;
 }
 
@@ -328,12 +323,10 @@ TEST_CASE("engine-view: a ground mask region naming a claimed body keeps its out
       (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
   std::string synth_output;
   {
-    const std::string field = tmp.file("flat.json");
-    const std::vector<std::string_view> argv = {
-        content,        "terrain-synth", field,    "--kind", "flat",        "--size",       "33",
-        "--spacing-mm", "1000",          "--seed", "0",      "--origin-mm", "-16000,-16000"};
-    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
-                                 synth_output);
+    const std::vector<std::string> args = {
+        "terrain-synth", tmp.file("flat.json"), "--kind", "flat", "--size",      "33",
+        "--spacing-mm",  "1000",                "--seed", "0",    "--origin-mm", "-16000,-16000"};
+    (void)view_test::run_program(content, args, synth_output);
   }
   std::string text = scene_text("Live", true, true);
   const std::string ground = R"("terrain": {"size": 33, "extent": 16, "provider": "tiles",
@@ -387,12 +380,10 @@ TEST_CASE("engine-view: a ground mask region naming a live area takes its wet ce
       (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
   std::string synth_output;
   {
-    const std::string field = tmp.file("flat.json");
-    const std::vector<std::string_view> argv = {
-        content,        "terrain-synth", field,    "--kind", "flat",        "--size",       "33",
-        "--spacing-mm", "1000",          "--seed", "0",      "--origin-mm", "-16000,-16000"};
-    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
-                                 synth_output);
+    const std::vector<std::string> args = {
+        "terrain-synth", tmp.file("flat.json"), "--kind", "flat", "--size",      "33",
+        "--spacing-mm",  "1000",                "--seed", "0",    "--origin-mm", "-16000,-16000"};
+    (void)view_test::run_program(content, args, synth_output);
   }
   const auto scene_with = [&](const char* area) {
     std::string text = scene_text("Live", true, true);
@@ -480,14 +471,10 @@ TEST_CASE("engine-view: a live mask region beside a village's plan loads (W224)"
       (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
   std::string synth_output;
   {
-    // The path is held by name: a view of `tmp.file(...)`'s own string outlives it.
-    const std::string field = tmp.file("ground.json");
-    const std::vector<std::string_view> argv = {
-        content,        "terrain-synth", field,          "--kind", "flat",
-        "--size",       "129",           "--spacing-mm", "500",    "--origin-mm",
-        "-32000,-32000"};
-    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
-                                 synth_output);
+    const std::vector<std::string> args = {
+        "terrain-synth", tmp.file("ground.json"), "--kind", "flat",        "--size",
+        "129",           "--spacing-mm",          "500",    "--origin-mm", "-32000,-32000"};
+    (void)view_test::run_program(content, args, synth_output);
   }
   std::string text = R"({"format": "engine.scene.v1", "name": "village pond",
   "terrain": {"size": 17, "extent": 32, "provider": "tiles",
@@ -539,14 +526,11 @@ TEST_CASE("engine-view: a live mask region under a world block takes the load's 
       (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
   std::string synth_output;
   {
-    // Held by name, as above.
-    const std::string field = tmp.file("steps.json");
-    const std::vector<std::string_view> argv = {
-        content,  "terrain-synth", field,          "--kind", "steps",
-        "--size", "129",           "--spacing-mm", "250",    "--seed",
-        "0",      "--origin-mm",   "-16000,-16000"};
-    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
-                                 synth_output);
+    const std::vector<std::string> args = {
+        "terrain-synth", tmp.file("steps.json"), "--kind", "steps",  "--size", "129",
+        "--spacing-mm",  "250",                  "--seed", "0",      "--origin-mm",
+        "-16000,-16000"};
+    (void)view_test::run_program(content, args, synth_output);
   }
   std::string text = R"({"format": "engine.scene.v1", "name": "world terraces",
   "terrain": {"size": 33, "extent": 16, "provider": "tiles",

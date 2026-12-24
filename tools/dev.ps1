@@ -90,6 +90,9 @@
                 When it ends, however it ends, it adds one line of JSON to
                 build/<preset>/test-ledger.jsonl: the commit, the selection, the counts, the
                 seconds and the failed tests (docs/ci/run-records.md, roadmap T401).
+                In an elevated Windows shell both forms with no driver (-NoDriver, and
+                -SkipInvariantGpu in an off-configuration) are refused before the build, with one
+                line and exit 2: use an ordinary shell (roadmap T402).
     affected   Print what `test -Affected` would run, without building or running it.
     bench       Build, then run every engine_*_bench executable. -Filter is a glob on
                 benchmark names; JSON lines land in build/<preset>/bench/<module>.jsonl.
@@ -851,6 +854,15 @@ function Show-Modules {
   $json = Join-Path $BuildDir 'modules.json'
   if (-not (Test-Path $json)) { Invoke-Configure }
   Get-Content $json
+}
+
+# Both no-driver forms are refused in an elevated shell (Get-NoDriverRefusal, roadmap T402). Asked
+# here and not in Invoke-Test, so that the answer comes before the developer environment, the build
+# and anything a test run writes down about itself. Enter-NoDriver asks again, and no run gets past
+# it. Exit 2, nothing ran: no other end of this script has that code (1 a failure, 75 the GPU lock).
+if ($Command -eq 'test' -and ($NoDriver -or ($SkipInvariantGpu -and (Test-OffConfiguration)))) {
+  $refused = Get-NoDriverRefusal
+  if ($refused) { [Console]::Error.WriteLine($refused); exit 2 }
 }
 
 if ($IsWin) { Import-VsDevEnvironment }

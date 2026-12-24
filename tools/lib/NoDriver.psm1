@@ -50,8 +50,12 @@ function Get-NoDriverEnvironment([string]$BuildDir) {
 # so a caller that says nothing holds its chains whatever its shell had. In an elevated Windows
 # process it is removed too: the Vulkan loader ignores its driver variables there, so the run may
 # open devices after all. -Elevated is asked of the system when it is not given, as the tests give it.
+# In an elevated process it throws Get-NoDriverRefusal's line and sets nothing: every no-driver run
+# passes through here, so none starts there. -Elevated is asked of the system when it is not given.
 function Enter-NoDriver([string]$BuildDir, [bool]$When = $true, [bool]$DropChains = $false, [Nullable[bool]]$Elevated = $null) {
   if (-not $When) { return $null }
+  $refused = Get-NoDriverRefusal -Elevated $Elevated
+  if ($refused) { throw $refused }
   $hide = Get-NoDriverEnvironment $BuildDir
   if ($null -eq $Elevated) { $Elevated = Test-ElevatedProcess }
   if ($Elevated -or -not $DropChains) { $hide['ENGINE_TEST_NO_DRIVER'] = $null }
@@ -70,4 +74,28 @@ function Exit-NoDriver($Saved) {
   foreach ($name in $Saved.Keys) { Set-ProcessVariable $name $Saved[$name] }
 }
 
-Export-ModuleMember -Function Get-NoDriverEnvironment, Enter-NoDriver, Exit-NoDriver
+# Whether this is an elevated Windows process; false on every other system. It asks and changes
+# nothing. An administrator's ordinary shell is not elevated (its token holds the group for denial
+# only); an elevated one is, and so is every shell of an administrator where Windows filters no
+# token, and LocalSystem. NetworkService and LocalService answer false. Elsewhere it is false for
+# root's own shell in a container too, by the same note as below (SOURCE-OWED).
+function Test-ElevatedProcess {
+  if ([Environment]::OSVersion.Platform -ne 'Win32NT') { return $false }
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Why a no-driver run may not start in this process, as one line, or '' when it may (roadmap T402).
+# Every test it starts inherits the elevation, and there the Vulkan loader may not read the variables
+# above: this project's note of 2026-12-22, from memory, neither measured nor cited (SOURCE-OWED: the
+# loader's own documentation, to be read and cited in docs/ci/what-to-run.md). The drivers would then
+# be found, the GPU cases would run where the run says they skip, and with the lock's switch at 0
+# they would run beside whoever holds the card. A refusal is the cheap side of not knowing.
+# -Elevated is the answer to use instead of asking, which is how the tests stand in for it.
+function Get-NoDriverRefusal([Nullable[bool]]$Elevated = $null) {
+  if ($null -eq $Elevated) { $Elevated = Test-ElevatedProcess }
+  if (-not $Elevated) { return '' }
+  return 'no-driver test run refused, nothing was run: this shell is elevated, where the Vulkan loader may not read the variables that hide its drivers, and the tests could then open the card without the GPU lock. Use an ordinary shell.'
+}
+
+Export-ModuleMember -Function Get-NoDriverEnvironment, Get-NoDriverRefusal, Enter-NoDriver, Exit-NoDriver

@@ -29,15 +29,11 @@ struct Run {
 
 Run run_view(const std::string& scene) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
-  const std::vector<std::string> args = {exe,        "--scene", scene,     "--offscreen",
-                                         "--frames", "2",       "--width", "160",
-                                         "--height", "90",      "--audio", "off"};
-  std::vector<std::string_view> argv;
-  for (const std::string& a : args)
-    argv.push_back(a);
+  const std::vector<std::string> args = {"--scene", scene, "--offscreen", "--frames",
+                                         "2",       "--width", "160",     "--height",
+                                         "90",      "--audio", "off"};
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(exe, args, run.output);
   return run;
 }
 

@@ -39,12 +39,7 @@ std::string slashes(std::string s) {
 }
 
 i32 run(const std::string& exe, const std::vector<std::string>& args, std::string& output) {
-  std::vector<std::string_view> argv;
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
-  return view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
-                                output);
+  return view_test::run_program(exe, args, output);
 }
 
 u64 number(const JsonValue& object, const char* key) {
