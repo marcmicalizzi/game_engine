@@ -41,6 +41,8 @@ engine_module(NAME renderer LAYER systems
           # R268: when the cluster structure cache grows and how far (rt_cache_growth.h).
           src/rt_cache_growth.cpp
           src/terrain_time.cpp
+          # R440: a frame's geometry copies, one command a pair of buffers (geometry_copies.h).
+          src/geometry_copies.cpp
           src/terrain_rings.cpp src/terrain_tiles.cpp src/sky.cpp src/request.cpp
           src/overlay.cpp src/scene_leaves.cpp src/scene_water.cpp src/water_surf.cpp src/scene_wind.cpp src/wind_places.cpp src/scene_flora.cpp src/flora_motion.cpp src/flora_water.cpp src/trail_field.cpp
           src/flora_poser.cpp src/flora_census.cpp src/motion_census.cpp src/sway_lod.cpp src/scene_fire.cpp src/far_forest.cpp src/far_tile.cpp src/far_offered.cpp src/water_reflect.cpp
@@ -139,6 +141,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/reflect_switch_tests.cpp
                     # R257: what a reflection can see when the eye cannot (content/test-scenes/glass-reach).
                     tests/reflect_reach_tests.cpp
+                    # R276: the far field's top level kept from frame to frame, from a cell's corner.
+                    tests/reflect_far_tests.cpp
                     # R264: a city of unique facades along a walk (reflection-reach.md).
                     tests/reflect_city_tests.cpp
                     tests/surface_transmit_tests.cpp
@@ -153,6 +157,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/sun_arc_tests.cpp
                     # The sun's masks by region and by distance (R139).
                     tests/sun_region_tests.cpp
+                    # R440: a frame's geometry copies by runs land the same bytes; no device.
+                    tests/geometry_copies_tests.cpp
                     # The serialized frame: the pass audit's guard check 3 (R186, R189).
                     tests/serialized_frame_tests.cpp
                     # The caster policy's untraced species under a traced picture (R110).
@@ -349,8 +355,10 @@ engine_module_tests(NAME renderer SOURCES ${_renderer_tests} PARTS 7 CONFIG_INVA
 # The terrain resolve with every read R136 cuts made again (tests/shaders/terrain_full_reads.slang)
 # and with only its four footprint rules (terrain_footprint_reads.slang), which
 # terrain_footprint_tests.cpp loads through a manifest to draw beside the engine's own module.
+# And the far field's probe (R276): rays against the kept top level and one from the eye itself.
 engine_shaders(NAME renderer_tests SOURCES tests/shaders/terrain_full_reads.slang
-                                           tests/shaders/terrain_footprint_reads.slang)
+                                           tests/shaders/terrain_footprint_reads.slang
+                                           tests/shaders/far_field_probe.slang)
 if(TARGET engine_renderer_tests AND TARGET engine_shaders_renderer_tests)
   target_link_libraries(engine_renderer_tests PRIVATE engine_shaders_renderer_tests)
 endif()

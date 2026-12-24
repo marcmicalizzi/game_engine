@@ -38,6 +38,7 @@
 #include <cstring>
 #include <cull_instances.h>
 #include <exposure_pass.h>
+#include <geometry_copies.h>
 #include <memory>
 #include <motion_pass.h>
 #include <reconstruction_pass.h>
@@ -3141,7 +3142,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.gpu_clas = timer_.ms("clas");
     last.gpu_clas_cache = clas_cache_ms(timer_);  // R444: both slot classes' builds
     last.gpu_blas = timer_.ms("blas");
-    // R260: the reflections' far field's top level, built per frame with the switch on.
+    // R260, R276: the reflections' far field's top level, 0 in a frame that keeps the one it has.
     last.gpu_rt = last.gpu_rt_records + last.gpu_rt_ranges + last.gpu_rt_drop + last.gpu_rt_emit +
                   last.gpu_clas + last.gpu_blas + last.gpu_tlas + cache_ms(timer_) +
                   timer_.ms("far tlas instances") + timer_.ms("far tlas");
@@ -3941,6 +3942,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   const u32 gi_before = gi_frame_;  // R327: the bounce ran this frame if its count moved
   if (!record_frame(frame, color_handle, error)) {
     sky_.forget_frame_tables();  // R284: this frame's sky tables are never written (sky.h)
+    scene_->reflect_far().top.forget();  // R276: nor is its far top level known to be built
     frames_.end_frame();
     recording_ = false;
     return 0;
@@ -3970,6 +3972,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   if (value != 0) scene_->trail().committed();  // else its rows are taken again (R423)
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
   if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
+  if (value == 0) scene_->reflect_far().top.forget();  // R276: nor its far top level's build
   if (slot < slot_frame_.size()) {
     slot_frame_[slot] = frame.frame_index;
     slot_submission_[slot] = submitted_;
@@ -4304,6 +4307,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   scene.texture_bound_frame(frame.camera.position, frame.camera.fov_y, frame.camera.znear, width_,
                             height_, frame.history_reset, frame.dt_s);
   scene.terrain_prepare(slot, terrain_frame_);
+  ready_geometry_copies(terrain_frame_.geometry.capacity(), geometry_order_, geometry_regions_);
   // The instance records moved since the last frame (`move_instances` in a scene read whole) and
   // the ring slots' records, staged in this slot's own staging for the "record upload" pass below,
   // which copies them into the tables before anything reads them (GpuScene::prepare_records).
@@ -6483,8 +6487,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             cb.copy_buffer(copy.staging.buffer, copy.field.buffer,
                            gfx::BufferCopy{copy.offset, copy.offset, copy.bytes});
           }
-          for (const GpuScene::TerrainUpdate::GeometryCopy& copy : terrain_frame_.geometry)
-            cb.copy_buffer(copy.src, copy.dst, copy.region);
+          record_geometry_copies(cb, terrain_frame_.geometry, geometry_order_, geometry_regions_);
           for (const GpuScene::TerrainUpdate::ImageUpload& upload : terrain_frame_.images) {
             gfx::record_image_levels_upload(
                 cb, upload.image, upload.staging,
@@ -7736,7 +7739,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             timer.end(cb);
           });
     }
-    if (reflect_far_on) {  // R260: the far field's top level, rebuilt each frame (reflect_far.h)
+    if (reflect_far_on) {  // R260: the far field's top level, built when stale (R276)
       far_rg = add_reflect_far_passes(
           graph, timer, scene.reflect_far(), pipelines.tlas_references,
           reflect_far_references(scene.reflect_far(), scene.instances.address, gpu_eye),
