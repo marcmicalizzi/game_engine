@@ -27,6 +27,7 @@
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -147,7 +148,7 @@ u32 differing_rows(std::span<const geometry::ClusterLodDesc> a,
 
 // The dam both cut cases read: 128 columns, since a first transition's sphere here is over 32 cells
 // wide and so reads texels of 64, which on a body of 64 columns are the whole body, front and all.
-// On 128 the far half is its own texel, all dry, and coarsens wherever the front stands in the near.
+// On 128 the far half is its own texel, all dry, and coarsens while the front stands in the near.
 LiveLevelGrid dam_grid() { return fit_grid(128, 64, 0.5f); }
 
 // What a cut at a tenth of a metre draws of `dam`, whose water ends at column `front`: the clusters
@@ -185,7 +186,6 @@ TEST_CASE("live fit: the plan's table is the rule's, bit for bit, and each word 
   };
   const Body bodies[] = {{"still", 64, 64, 0.5f, Kind::Still},
                          {"dam", 64, 64, 0.5f, Kind::Dam},
-                         // Covers clamped to its 64 rows are a texel wide exactly, under the top.
                          {"wide dam", 128, 64, 0.5f, Kind::Dam},
                          {"bowl", 64, 64, 0.5f, Kind::Bowl},
                          {"odd sides", 61, 37, 0.25f, Kind::Bowl}};
@@ -289,6 +289,55 @@ TEST_CASE("live fit: a body built at one level has nothing to fit, and a plan's 
   const renderer::LiveFitSource too_wide{wide, table_of(built), 0};
   CHECK_FALSE(renderer::build_live_fit_plan(too_wide, plan, &error));
   CHECK(error.find("over 32768 cells") != std::string::npos);
+}
+
+// The texels each transition reads, against the rule's own cover of the same sphere. No cover of
+// the bodies above is as wide as a texel exactly, where one level more or less is the boundary, so
+// these spheres are made to be: at a cell's middle with a radius of k and a half cells, a cover
+// that meets no edge is 2k + 4 cells wide.
+TEST_CASE("live fit: a transition reads the rule's own cover, one a texel wide exactly too") {
+  for (const LiveLevelGrid& grid : {dam_grid(), fit_grid(61, 37, 0.25f)}) {
+    CAPTURE(grid.nx);
+    const State state = state_of(grid, Kind::Still);
+    LiveLevelPyramid pyramid;
+    std::string error;
+    REQUIRE_MESSAGE(build_live_level_pyramid(grid, state.bed, state.depth, pyramid, &error), error);
+    // One cluster a sphere, its parent's: a transition with one child each.
+    LodTable table;
+    u32 exact = 0;
+    for (u32 k = 0; k < 40; ++k) {
+      const bool power = std::has_single_bit(2 * k + 4);
+      for (u32 z = 0; z < grid.nz; z += 5) {
+        for (u32 x = 0; x < grid.nx; x += 7) {
+          geometry::ClusterLodDesc lod{};
+          lod.parent = Vec4{grid.origin_x + (static_cast<f32>(x) + 0.5f) * grid.cell_m, 0.0f,
+                            grid.origin_z + (static_cast<f32>(z) + 0.5f) * grid.cell_m,
+                            (static_cast<f32>(k) + 0.5f) * grid.cell_m};
+          lod.parent_error = 0.01f;
+          table.push_back(lod);
+          if (power && x > k && x + k + 2 < grid.nx && z > k && z + k + 2 < grid.nz) ++exact;
+        }
+      }
+    }
+    CHECK(exact > 0u);
+    renderer::LiveFitPlan plan;
+    const renderer::LiveFitSource source{gfx_grid(grid), {table.data(), table.size()}, 0};
+    REQUIRE_MESSAGE(renderer::build_live_fit_plan(source, plan, &error), error);
+    REQUIRE(plan.transitions.size() == table.size());
+    u32 differing = 0;
+    for (const renderer::LiveFitTransition& t : plan.transitions) {
+      REQUIRE(t.children == 1u);
+      const Vec4 sphere = table[plan.refs[t.first + t.below]].parent;
+      const LiveLevelCover cover = live_level_cover(grid, pyramid, sphere);
+      const u32 width = pyramid.width[cover.level];
+      const bool same = t.texel == pyramid.first[cover.level] + cover.z0 * width + cover.x0 &&
+                        t.step_x == cover.x1 - cover.x0 &&
+                        t.step_z == (cover.z1 - cover.z0) * width;
+      differing += same ? 0u : 1u;
+    }
+    MESSAGE(table.size() << " covers, " << exact << " of them a texel wide exactly");
+    CHECK(differing == 0u);
+  }
 }
 
 // The rule's own cut of a dam's break, which the device case below asks of the card's table: coarse
