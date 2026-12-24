@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R344",
+  "reason": "the reference's wet ground: its paragraph on renderer.md, its struct's words on gfx.md",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": -7,
+    "page:docs/subsystems/renderer.md": 1511,
+    "page:docs/subsystems/gfx.md": 440
+  }
+}
