@@ -79,7 +79,7 @@ straw fraction and seed production were not established by these sources.
 | Grassland LAI | [Scurlock, Asner & Gower 2001, Table 6 p.19](https://info.ornl.gov/sites/publications/Files/Pub57077.pdf), precursor to [Asner et al. 2003](https://doi.org/10.1046/j.1466-822X.2003.00026.x) | Filtered mean 1.71, range 0.29–5.0 | Report mesh one-sided area separately; full 2003 table not retrieved |
 | Wind loading | [de Langre 2008 pp.145,159](https://yakari.polytechnique.fr/Django-pub/documents/delangre2008rp-1pp.pdf) | Small-deflection drag scales with speed squared; reconfiguration reduces it | No species EI found; CPU compliance is compatibility, not measured stiffness |
 | Canopy frequency | [Py et al. 2006 Table 1 p.430](https://yakari.polytechnique.fr/Django-pub/documents/py2006rp-1pp.pdf) | Wheat 2.50 Hz, alfalfa 1.05 Hz at about 0.68–0.69 m | Neither is a universal grass frequency |
-| Coherent gusts | [Finnigan 2000 abstract](https://www.annualreviews.org/content/journals/10.1146/annurev.fluid.32.1.519) | Canopy-scale coherent sweeps | Spatial wind field; full text unavailable |
+| Coherent gusts | [Finnigan 2000 abstract](https://www.annualreviews.org/content/journals/10.1146/annurev.fluid.32.1.519) | Canopy-scale coherent sweeps | Spatial wind field; full text refused (403, 2026-12-24) |
 
 Watson & Dallwitz's site could not be retrieved. Species-level Kew and Flora of China descriptions
 replace it. Praat's field estimates are distinct from controlled-box ryegrass experiments with
@@ -177,8 +177,8 @@ which bounds it, and the shape a boundary is described by.
 | Quantity | Source and location | Value taken | How it is used |
 |---|---|---|---|
 | Short and tall patches as one mosaic | Bakker, de Leeuw and van Wieren 1984, "Micro-patterns in grassland vegetation created and sustained by sheep-grazing", *Vegetatio* 55:153–161 ([doi](https://doi.org/10.1007/BF00045017)); the abstract as a web search quoted it (the indexing page, [Conservation Evidence](https://www.conservationevidence.com/individual-study/708), refused a direct read, 403) | "short, heavily grazed areas alternated with taller, lightly grazed patches, both having the same species composition", the micro-pattern "more or less stable"; recorded in permanent 2 × 2 m quadrats. No patch size or boundary width | The two statures are one sward's states side by side, not two communities with a gap: the boundary mixes them rather than separating them |
-| The height mosaic's scale | Olofsson, de Mazancourt and Crawley 2008, "Spatial heterogeneity and plant species richness at different spatial scales under rabbit grazing", *Oecologia* 156:825–834 ([doi](https://doi.org/10.1007/s00442-008-1038-6)); abstract, as indexed by [AGRIS](https://agris.fao.org/search/fr/records/65dec49b0f3e94b9e5d11598) | mean patch size (range) of vegetation height in grazed grassland 2.1 ± 0.3 m; of grazing 2.4 ± 0.5 m, of droppings 3.7 ± 0.6 m | Height decorrelates within about 2 m, so a tall patch cannot fade into a short one over much more than one or two such ranges: 2–4 m |
-| Boundaries as sigmoids | Hufkens, Scheunders and Ceulemans 2009, "Ecotones in vegetation ecology: methodologies and definitions revisited", *Ecological Research* 24:977–986, and the same group's sigmoid-wave method (*Ecological Informatics* 3:97–104, 2008); known only from a web search's summary of their abstracts, not read | a transect across a boundary is described by a fitted sigmoid, its width by the fit | The band's shape: the share of one form falls along a transect as a sigmoid (here a smoothstep, a sigmoid with compact support) |
+| The height mosaic's scale | Olofsson, de Mazancourt and Crawley 2008, "Spatial heterogeneity and plant species richness at different spatial scales under rabbit grazing", *Oecologia* 156:825–834 ([doi](https://doi.org/10.1007/s00442-008-1038-6)); abstract, as indexed by [AGRIS](https://agris.fao.org/search/fr/records/65dec49b0f3e94b9e5d11598); the publisher's page answered 503 three times on 2026-12-24 | mean patch size (range) of vegetation height in grazed grassland 2.1 ± 0.3 m; of grazing 2.4 ± 0.5 m, of droppings 3.7 ± 0.6 m | Height decorrelates within about 2 m, so a tall patch cannot fade into a short one over much more than one or two such ranges: 2–4 m |
+| Boundaries as sigmoids | Hufkens, Scheunders and Ceulemans 2009, "Ecotones in vegetation ecology: methodologies and definitions revisited", *Ecological Research* 24:977–986, and the same group's sigmoid-wave method (*Ecological Informatics* 3:97–104, 2008); known only from a web search's summary of their abstracts, not read (asked for on 2026-12-24: the publisher answered 503, the university's repository gave no record) | a transect across a boundary is described by a fitted sigmoid, its width by the fit | The band's shape: the share of one form falls along a transect as a sigmoid (here a smoothstep, a sigmoid with compact support) |
 
 The default is **3 m** from 95 % of one form to 5 % of it along a transect: the middle of the request's
 2–4 m, and one and a half of Olofsson's 2.1 m height ranges. It is a stated choice consistent with
@@ -231,10 +231,12 @@ a person looks at between crowns: it has to be a floor.
 **What a floor is made of, by form.** Ground-cover surveys of grassland classify each point of a
 pin-point transect as live vegetation, litter or bare ground (the Canterbury and Waimakariri tussock
 resurveys, Landcare Research, in the *New Zealand Journal of Ecology*'s tussock-grassland series). In a
-short-tussock exclosure bare ground fell to about **5 %** within five years while the grazed ground
-outside stayed near **15 %**, litter abundant inside and sparse outside, and the same grassland held
-about **17 %** bare ground in 1948 (*New Zealand Journal of Ecology*, 1999, the exclosure study, as its
-abstract reports it). Managed European grasslands show the same direction: heavily grazed short turf
+short-tussock exclosure (Starvation Gully) bare ground fell to about **5 %** within five years while the
+grazed ground outside stayed near **15 %**, litter abundant inside and sparse outside, and the same
+grassland held about **17 %** bare ground in 1948; at a second (Cloudy Knoll) it fell from about 18 % to
+about 8 %, was only slightly more outside, and there was little litter on either side (Basher and Lynn
+1996, *New Zealand Journal of Ecology* 20(2):179-189, pp. 180-182, read 2026-12-24; this page had it as
+1999). Managed European grasslands show the same direction: heavily grazed short turf
 opens bare soil and moss, lightly grazed tall stands accumulate litter (the grazed-and-cut bryophyte
 comparison found with the same search). No survey found gives the three shares of the *floor* (the
 ground that is not a live leaf) for each of the sward's four forms, so the shares below are **design
@@ -269,7 +271,8 @@ and turf mounds, and the `grass-in-wind` frames' foreground clump (the reels und
 `game_engine_local\inspiration\_frames\`) show shadowed litter and soil between thin lit blades, not a
 lit floor. The floor under a canopy receives the light the canopy lets through, Beer and Lambert's
 `exp(−k LAI)` (Monsi and Saeki 1953), with `k = 0.5` for a spherical leaf-angle distribution's
-extinction (Campbell and Norman 1998, *An Introduction to Environmental Biophysics*, ch. 15). The
+extinction (Campbell and Norman 1998, *An Introduction to Environmental Biophysics*, ch. 15; neither
+opened, both read as restated: [crown shade](crown-shade-grounding.md#the-sources-and-how-far-each-was-read)). The
 drawn blades cast almost none of it (they are never traced, and the cascades shadow only the nearest
 metres), so the bake carries it: the near colour is the floor and the low leaves times
 `exp(−0.5 · canopy LAI)`, floored at 0.25 — 0.47 for a short tussock, 0.37 for a short sod.
@@ -566,9 +569,11 @@ history and lasting wear stay open.
 canopy-top eddies' streamwise spacing at about eight shear lengths, `Λx ≈ 8 Ls` with
 `Ls = U(h)/U'(h)`, and their convection at about `1.8 U(h)`
 ([Raupach, Finnigan & Brunet 1996](https://doi.org/10.1007/BF00120941); [Finnigan 2000](https://www.annualreviews.org/content/journals/10.1146/annurev.fluid.32.1.519);
-the constants as applied in [a study of wind over emergent wetland vegetation, arXiv:1601.07960](https://arxiv.org/abs/1601.07960),
-which also derives `Ls ≈ h/α` with `α ≈ 2.8` for an exponential canopy profile and measures
-`Ls = 0.58 m` at `h = 1.75 m`). Chosen numbers, and where they were traded:
+neither opened, their publishers answering 503 and 403 on 2026-12-24; both constants read as credited to
+them in [a study of wind over emergent wetland vegetation, arXiv:1601.07960](https://arxiv.org/abs/1601.07960),
+draft pp. X-12 to X-14. Its exponential canopy profile with `α = 2.8` gives `Ls = h/α`, a step made here
+and not in its text, 0.63 m at its `h = 1.75 m`; its own fitted curves give `Ls = 0.58 m`). Chosen
+numbers, and where they were traded:
 
 | Quantity | Value | From |
 |---|---|---|
