@@ -409,11 +409,18 @@ struct Walker::Impl {
   bool deferred = false;
   const scene_gen::TileSource* tiles = nullptr;
   const scene_collision::ProxySource* proxies = nullptr;
-  // The drops and teleports refused because nothing was under them (no terrain, no collision), and
-  // the last one's place.
+  // The drops and teleports refused because nothing was under them (no terrain, no collision; or a
+  // space the scene declares under its terrain with no floor in it, W323), and the last one's
+  // place.
   u32 refusals = 0;
   bool refused = false;
   WorldPos refused_at{};
+  // **Inside a space under the terrain** (W323; terrain.md, "Spaces under the ground"), where the
+  // heightfield is not the ground. A scene that declares none answers at the first test.
+  bool in_space(WorldPos at) const noexcept {
+    const scene_gen::TerrainSpaces& spaces = scene->terrain.spaces;
+    return !spaces.empty() && spaces.contains(at);
+  }
   DrawnGround drawn;
   WalkStats stats;
   WalkTiming timing;
@@ -1073,7 +1080,9 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
 
 bool Walker::available() const noexcept { return impl_->walkable; }
 bool Walker::player() const noexcept {
-  return impl_->walkable && (impl_->ground != nullptr || impl_->placed);
+  // Over a terrain before its first drop too, but not after one a space refused (W323).
+  const Impl& w = *impl_;
+  return w.walkable && (w.placed || (w.ground != nullptr && !w.refused));
 }
 const char* Walker::collision() const noexcept { return impl_->collision; }
 const std::string& Walker::why() const noexcept { return impl_->why; }
@@ -1399,10 +1408,11 @@ bool Walker::ground_ready() const noexcept {
   if (!w.walkable || !w.placed) return false;
 #if ENGINE_VIEW_WALK_PHYSICS
   if (w.physical) {
-    // With no terrain there is no ground tile: a held tile under the feet (W303).
-    if (w.ground == nullptr) return w.consumer.covers(w.feet);
+    // With no terrain there is no ground tile: a held tile under the feet (W303). In a declared
+    // space there is one and it is not the feet's ground, so the same is asked (W323).
+    if (w.ground == nullptr || w.in_space(w.feet)) return w.consumer.covers(w.feet);
     f32 height = 0.0f;
-    return w.consumer.ground_height(w.feet, height);
+    return w.consumer.ground_under(w.feet, height);
   }
 #endif
   return true;
@@ -1505,10 +1515,49 @@ bool Walker::refused() const noexcept { return impl_->refused; }
 
 WorldPos Walker::drop_at(WorldPos camera, bool stay) {
   Impl& w = *impl_;
-  (void)stay;  // a teleport's: where a refusal leaves the walker (physics only)
   w.refused = false;
   if (!w.walkable) return camera;
   ++w.stats.drops;
+  // **Nothing to stand on** (W303, W323): the walk is refused at the place, naming it. A drop
+  // leaves the camera flying where it was, a teleport (`stay`) leaves the walker standing where it
+  // stood, its ring put back round its feet. `in_space` is the point a declared space holds, the
+  // camera's or the landing's, whose space the log names; null where no space is why.
+  const auto refuse = [&](const WorldPos* in_space) -> WorldPos {
+    --w.stats.drops;
+    ++w.refusals;
+    w.refused = true;
+    w.refused_at = camera;
+    if (in_space != nullptr) {
+      const scene_gen::TerrainSpaces& spaces = w.scene->terrain.spaces;
+      const u32 space = spaces.find(*in_space);
+      ENGINE_LOG_WARN(log_walk, "nothing to stand on here: a space under the terrain with no floor",
+                      log::field("space", space == scene_gen::TerrainSpaces::k_none
+                                              ? std::string()
+                                              : std::string(spaces.name(space))),
+                      log::field("x", camera.x), log::field("y", camera.y),
+                      log::field("z", camera.z));
+    } else {
+      ENGINE_LOG_WARN(log_walk, "nothing to stand on here: no terrain and no collision under it",
+                      log::field("x", camera.x), log::field("y", camera.y),
+                      log::field("z", camera.z));
+    }
+    if (!stay) {
+      // **A refused drop leaves nobody standing** (W310): the session flies on, so `player()`
+      // says no player, over a terrain too, even where an earlier drop had put one down; the body
+      // stays where it stood, and the next drop that finds ground moves it there.
+      w.placed = false;
+      return camera;
+    }
+    if (!w.placed) return camera;
+#if ENGINE_VIEW_WALK_PHYSICS
+    if (w.physical) {
+      w.move_ring(w.feet, true);
+      while (w.consumer.refresh(w.feet, w.params.radius) > 0) {
+      }
+    }
+#endif
+    return eye();
+  };
   // A drop or a teleport stands on ground it may never have read: its reads are the jump's
   // (W239), counted apart from a step's; the region round it is posted for the frames after, and
   // a landing's own post is let go (the tiles stay resident; slot 0 holds them from here).
@@ -1546,33 +1595,18 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
     physics::RayHit hit;
     WorldPos feet{camera.x, 0.0, camera.z};
     if (w.world.cast_ray(camera + DVec3{0.0, 0.01, 0.0}, Vec3{0.0f, -20000.0f, 0.0f}, hit,
-                         statics) ||
-        w.world.cast_ray(camera + DVec3{0.0, 20000.0, 0.0}, Vec3{0.0f, -40000.0f, 0.0f}, hit,
                          statics)) {
       feet.y = hit.position.y;
+    } else if (w.in_space(camera)) {
+      // **A camera in a declared space with no floor under it** (W323): what is over it is the
+      // street, which the look from 20 km up and the ground's own height would both put it on.
+      return refuse(&camera);
+    } else if (w.world.cast_ray(camera + DVec3{0.0, 20000.0, 0.0}, Vec3{0.0f, -40000.0f, 0.0f}, hit,
+                                statics)) {
+      feet.y = hit.position.y;
     } else if (w.ground == nullptr) {
-      // **Nothing under it** (W303): no terrain and no collision above or below the place. The
-      // walk is refused there, naming it: a drop leaves the camera flying where it was, a
-      // teleport leaves the walker standing where it stood, its ring put back round its feet.
-      --w.stats.drops;
-      ++w.refusals;
-      w.refused = true;
-      w.refused_at = camera;
-      ENGINE_LOG_WARN(log_walk, "nothing to stand on here: no terrain and no collision under it",
-                      log::field("x", camera.x), log::field("y", camera.y),
-                      log::field("z", camera.z));
-      if (!stay) {
-        // **A refused drop leaves nobody standing** (W310): the session flies on, so `player()`
-        // says no player, as before a first drop, even where an earlier drop had put one down; the
-        // body stays where it stood, and the next drop that finds ground moves it there.
-        w.placed = false;
-        return camera;
-      }
-      if (!w.placed) return camera;
-      w.move_ring(w.feet, true);
-      while (w.consumer.refresh(w.feet, w.params.radius) > 0) {
-      }
-      return eye();
+      // **Nothing under it** (W303): no terrain and no collision above or below the place.
+      return refuse(nullptr);
     } else {
       feet.y = static_cast<f64>(w.ground_at(camera.x, camera.z));
     }
@@ -1605,7 +1639,13 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
     --w.stats.drops;
     return camera;
   }
-  w.feet = WorldPos{camera.x, static_cast<f64>(w.ground_at(camera.x, camera.z)), camera.z};
+  // Following the ground, there is none to follow in a declared space (W323): a walker without
+  // physics cannot know a room's floor, so it is not put down from inside one, nor on a place whose
+  // surface is one's (a dock open to the sky).
+  const WorldPos landing{camera.x, static_cast<f64>(w.ground_at(camera.x, camera.z)), camera.z};
+  if (w.in_space(camera)) return refuse(&camera);
+  if (w.in_space(landing)) return refuse(&landing);
+  w.feet = landing;
   w.vy = 0.0f;
   w.airborne = false;
   w.placed = true;
@@ -1670,8 +1710,10 @@ WorldPos Walker::step(const WalkInput& input) {
     w.feet = w.body.feet();
     f32 held = std::numeric_limits<f32>::quiet_NaN();
     if (w.body.state().ground == physics::Ground::OnGround) {
+      // The feet's own ground: in a declared space there is none, and the ground overhead is not
+      // held against the ground as drawn there (W323).
       f32 h = 0.0f;
-      if (w.consumer.ground_height(w.feet, h)) held = h;
+      if (w.consumer.ground_under(w.feet, h)) held = h;
     }
     w.note(from, w.feet, held);
     w.stats.hash = w.body.hash();
@@ -1692,7 +1734,14 @@ WorldPos Walker::step(const WalkInput& input) {
                     wade;
   w.feet.x = w.feet.x + static_cast<f64>(direction.x * speed * w.dt);
   w.feet.z = w.feet.z + static_cast<f64>(direction.z * speed * w.dt);
-  const f32 ground = w.ground_at(w.feet.x, w.feet.z);
+  f32 ground = w.ground_at(w.feet.x, w.feet.z);
+  if (w.in_space(WorldPos{w.feet.x, static_cast<f64>(ground), w.feet.z})) {
+    // The surface there is a declared space's air (a dock open to the sky, W323): no ground to
+    // follow, so the step is not taken, as one into the chest's water is not.
+    w.feet.x = before.x;
+    w.feet.z = before.z;
+    ground = w.ground_at(w.feet.x, w.feet.z);
+  }
   if (!w.airborne && input.jump) {
     w.airborne = true;
     w.vy = w.params.jump_speed;

@@ -1302,6 +1302,202 @@ TEST_CASE("walk: a walker on a floor above the water's level stays dry over floo
   CHECK(walked.feet.x > 2.9);  // full speed: 3 m in 2 s
 }
 
+namespace {
+
+// The room of the two cases below, under the waves' terrain (about a metre either side of 0): 20 m
+// a side, its floor's top at -12 m and its ceiling 3 m over it.
+constexpr f64 k_room_floor = -12.0;
+constexpr f64 k_room_ceiling = -9.0;
+
+// The space that holds it, declared a tenth of a metre under its floor.
+void declare_space(renderer::SceneData& scene, f64 x0, f64 x1, f64 floor_m, f64 roof_m,
+                   const char* name) {
+  scene::TerrainSpace space;
+  space.name = name;
+  space.polygon = {WorldPos{x0, 0.0, -10.0}, WorldPos{x1, 0.0, -10.0}, WorldPos{x1, 0.0, 10.0},
+                   WorldPos{x0, 0.0, 10.0}};
+  space.floor_m = floor_m;
+  space.roof_m = roof_m;
+  std::string error;
+  REQUIRE_MESSAGE(scene.terrain.spaces.build({&space, 1}, {}, &error), error);
+}
+
+// The floor (`floor_scene`'s box) and a second instance of the same mesh as the ceiling.
+renderer::SceneData room_scene(bool declared) {
+  renderer::SceneData scene = floor_scene(true, static_cast<f32>(k_room_floor));
+  std::string error;
+  renderer::SceneInstance ceiling;
+  ceiling.transform.position = Vec3{0.0f, static_cast<f32>(k_room_ceiling), 0.0f};
+  gfx::InstanceDesc desc;
+  REQUIRE_MESSAGE(renderer::make_instance(scene, ceiling, scene.pair_count, desc, &error), error);
+  scene.instances.push_back(desc);
+  // Copied first: a push of the vector's own element would read it after the vector has moved.
+  const u16 collider = scene.instance_colliders[0];
+  scene.instance_colliders.push_back(collider);
+  scene.pair_count += scene.parts[0].cluster_count;
+  if (declared) declare_space(scene, -10.0, 10.0, k_room_floor - 0.1, k_room_ceiling, "platform");
+  return scene;
+}
+
+struct RoomWalk {
+  bool physical = false;
+  bool refused = false;
+  bool ready = false;    // `ground_ready` at every tick
+  f64 worst_m = 0.0;     // the feet's largest distance from the floor's top
+  f64 overhead_m = 0.0;  // `collision_ground` over the room, at the end
+  bool overhead = false;
+  WorldPos feet{};
+  view::WalkStats stats;
+};
+
+// Put down from the middle of the room's air, then four seconds east.
+RoomWalk walk_room(const renderer::SceneData& scene) {
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  RoomWalk out;
+  out.physical = std::string(walker.collision()) == "physics";
+  (void)walker.drop(WorldPos{-4.0, -10.5, 0.0});
+  out.refused = walker.refused();
+  if (!out.physical || out.refused) return out;
+  out.ready = walker.ground_ready();
+  view::WalkInput in;
+  in.move = Vec2{0.0f, 1.0f};
+  in.yaw = -1.5707963f;  // +x
+  for (u32 t = 0; t < 960; ++t) {
+    (void)walker.step(in);
+    out.ready = out.ready && walker.ground_ready();
+    out.worst_m = std::max(out.worst_m, std::fabs(walker.feet().y - k_room_floor));
+  }
+  out.feet = walker.feet();
+  out.stats = walker.stats();
+  out.overhead = walker.collision_ground(out.feet.x, out.feet.z, out.overhead_m);
+  return out;
+}
+
+}  // namespace
+
+// **A room under the street** (W323; terrain.md, "Spaces under the ground"): the terrain overhead
+// is still, so nothing moves a walker off its floor, and the declaration moves nothing either: the
+// walk is the one the same scene without it gives, to the bit.
+TEST_CASE(
+    "walk: a walker stands in a declared room under a still terrain and walks it to the same end "
+    "twice") {
+  const renderer::SceneData scene = room_scene(true);
+  const RoomWalk a = walk_room(scene);
+  if (!a.physical) {
+    // Following the ground there is no floor to know of: refused, not put on the street.
+    MESSAGE("no physics in this build: the drop inside the space is refused");
+    CHECK(a.refused);
+    return;
+  }
+  REQUIRE_FALSE(a.refused);
+  MESSAGE("feet (" << a.feet.x << ", " << a.feet.y << "), at most " << a.worst_m
+                   << " m off the floor, walked " << a.stats.distance_m << " m, hash "
+                   << a.stats.hash);
+  CHECK(a.ready);
+  CHECK(a.worst_m < static_cast<f64>(k_feet_slack));
+  CHECK(a.feet.x > 1.8);  // six metres from -4 at a walk
+  CHECK(a.stats.climb_m < 0.05);
+  // The place's ground is still the street: what the ears' shelter and a game ask by (x, z).
+  REQUIRE(a.overhead);
+  CHECK(a.overhead_m > -2.0);
+  const RoomWalk b = walk_room(scene);
+  CHECK(a.stats.hash == b.stats.hash);
+  CHECK(a.feet == b.feet);
+  const RoomWalk undeclared = walk_room(room_scene(false));
+  CHECK(a.stats.hash == undeclared.stats.hash);
+  CHECK(a.feet == undeclared.feet);
+}
+
+// **No floor in a space is nothing to stand on** (W323), as no collision is with no terrain (W303):
+// the street overhead is not what a camera in a tunnel is put down on.
+TEST_CASE("walk: a drop in a declared space with nothing under it is refused, naming the place") {
+  const WorldPos inside{2.0, -11.5, 3.0};
+  renderer::SceneData scene = waves_scene();
+  std::string error;
+  {
+    // Undeclared, the same drop comes up to the surface: what the declaration is for.
+    view::Walker walker;
+    REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+    (void)walker.drop(inside);
+    CHECK_FALSE(walker.refused());
+    CHECK(walker.feet().y > -2.0);
+  }
+  declare_space(scene, -10.0, 10.0, -14.0, -9.0, "bore");
+  view::Walker walker;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  REQUIRE(walker.available());
+  CHECK(std::string(walker.collision()) == k_collision);
+  CHECK(walker.player());  // over a terrain there is one to wait for before its first drop
+  // Put down outside it first: on the street over it, and beside it at its own height.
+  for (const WorldPos outside : {WorldPos{2.0, 20.0, 3.0}, WorldPos{20.0, -11.5, 3.0}}) {
+    (void)walker.drop(outside);
+    CHECK_FALSE(walker.refused());
+    CHECK(walker.player());
+    CHECK(walker.feet().y > -2.0);
+  }
+  CHECK(walker.summary_json().find("refusals") == nullptr);
+  const WorldPos back = walker.drop(inside);
+  CHECK(walker.refused());
+  CHECK_FALSE(walker.player());
+  CHECK(back == inside);  // the camera flies on from where it was
+  CHECK(walker.stats().drops == 2u);
+  const JsonValue summary = walker.summary_json();
+  const JsonValue* refusals = summary.find("refusals");
+  REQUIRE(refusals != nullptr);
+  u64 count = 0;
+  CHECK(refusals->get_u64(count));
+  CHECK(count == 1u);
+  const JsonValue* at = summary.find("refused_at");
+  REQUIRE(at != nullptr);
+  REQUIRE(at->size() == 3);
+  const f64 expected[3] = {inside.x, inside.y, inside.z};
+  for (usize k = 0; k < 3; ++k) {
+    f64 value = 0.0;
+    CHECK((*at)[k].get_f64(value));
+    CHECK(value == expected[k]);
+  }
+  // Refused is not stopped: the next drop that finds ground stands on it.
+  (void)walker.drop(WorldPos{2.0, 20.0, 3.0});
+  CHECK_FALSE(walker.refused());
+  CHECK(walker.player());
+  // A teleport refused leaves the walker standing where it stood, a player still.
+  (void)walker.teleport(inside);
+  CHECK(walker.refused());
+  CHECK(walker.player());
+}
+
+// A space open to the sky, a dry dock whose heights hold the surface and 0 m (W323). A question by
+// place is asked at y = 0 (`collision_ground`) and is still answered there. The ground-follow has
+// no floor to meet, so the dock is an edge it stops at rather than a ground it walks over.
+TEST_CASE(
+    "walk: over a space open to the sky a place has its ground, and the ground-follow stops") {
+  renderer::SceneData scene = waves_scene();
+  declare_space(scene, 1.5, 10.0, -6.0, 5.0, "dock");
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  (void)walker.drop(WorldPos{0.0, 20.0, 0.0});
+  REQUIRE_FALSE(walker.refused());
+  if (std::string(walker.collision()) == "physics") {
+    f64 height = 0.0;
+    REQUIRE(walker.collision_ground(5.0, 0.0, height));
+    CHECK(std::fabs(height) < 2.0);
+    MESSAGE("physics in this build: the walker stands on what its collision holds");
+    return;
+  }
+  view::WalkInput in;
+  in.move = Vec2{0.0f, 1.0f};
+  in.yaw = -1.5707963f;  // +x
+  for (u32 t = 0; t < 480; ++t)
+    (void)walker.step(in);
+  CHECK(walker.feet().x > 1.45);
+  CHECK(walker.feet().x <= 1.5005);  // the edge itself is outside, to the nearest millimetre
+  (void)walker.drop(WorldPos{4.0, 20.0, 0.0});
+  CHECK(walker.refused());
+}
+
 #if ENGINE_VIEW_WALK_PHYSICS
 namespace {
 

@@ -675,6 +675,14 @@ class SceneCollision {
   // no held tile covers the point, and over a terrain's hole (W87): a cell with a corner the hole
   // took out of the heightfield.
   bool ground_height(WorldPos at, f32& out) const noexcept;
+  // **The ground under a point** (W323; terrain.md, "Spaces under the ground"): `ground_height` for
+  // a caller that holds a height it means — the feet of a walker. Its y is read, for one thing: a
+  // point inside a space the scene declares has the room's floor under it and not the heightfield,
+  // and the answer is false there, as over a hole. Everywhere else, and on a scene that declares
+  // none, it is `ground_height` to the bit. **A caller with a place and no height asks
+  // `ground_height`**: with y = 0 for want of one, this form would find no ground over every space
+  // that spans 0 m, a fault only a scene whose rooms straddle sea level would show.
+  bool ground_under(WorldPos at, f32& out) const noexcept;
 
   // ---- what a module can ask (docs: "What a module can ask"; roadmap A43) ----
   // **What a cast met**: the held tile whose ground or placements `body` is, and for placements the

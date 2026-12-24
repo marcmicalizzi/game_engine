@@ -3260,6 +3260,13 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       error = path + ": " + error;
       return false;
     }
+    // Spaces under it (`Terrain.spaces`, W323; terrain.md, "Spaces under the ground"): compiled
+    // beside the holes, each one's water looked up in the file's, and refused with a sentence.
+    if (!out.terrain.spaces.build({t.spaces.data(), t.spaces.size()},
+                                  {file.water.data(), file.water.size()}, &error)) {
+      error = path + ": " + error;
+      return false;
+    }
     out.terrain.generator = t.generator == scene::TerrainGenerator::Dunes || t.provider == "dunes"
                                 ? TerrainGenerator::dunes
                                 : TerrainGenerator::waves;
@@ -3457,6 +3464,20 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     const std::span<const i64> z_mm(zs.data(), n);
     const std::span<f32> heights(instance_ground.data(), n);
     scene_gen::heights_by_place(ground.provider(), out.terrain.time_s, x_mm, z_mm, heights);
+  }
+  // **A room's furniture is not buried** (W323; renderer.md, "Instances off the ground"): an
+  // instance the count below would call buried that stands in a space the scene declares under its
+  // terrain is held against its own height there, and counted apart. One test, here, for a scene
+  // that declares none; `ground: true` is a height over the surface by the author's word, and is.
+  if (!out.terrain.spaces.empty()) {
+    for (u32 i = 0; i < instance_ground.size(); ++i) {
+      const scene::Instance& entry = file.instances[i];
+      const f64 under = static_cast<f64>(instance_ground[i]) - entry.translation.y;
+      if (entry.ground || !(under > k_off_ground_m)) continue;
+      if (!out.terrain.spaces.contains(entry.translation)) continue;
+      instance_ground[i] = static_cast<f32>(entry.translation.y);
+      ++out.instances_under_space;
+    }
   }
   const auto instance_ground_at = [&](u32 i) {
     return out.terrain.enabled ? static_cast<f64>(instance_ground[i]) : 0.0;
@@ -3678,6 +3699,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         log::field("buried_first",
                    out.instances_buried > 0 ? named(out.buried_first) : std::string()),
         log::field("in_structures", out.instances_in_structures),
+        log::field("under_space", out.instances_under_space),
         log::field("threshold_m", k_off_ground_m));
   }
   profiling::TraceStage water_stage("water");
@@ -3870,6 +3892,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.load.instances_floating = resolved.instances_floating;
   out.load.instances_in_structures = resolved.instances_in_structures;
   out.load.instances_buried = resolved.instances_buried;
+  out.load.instances_under_space = resolved.instances_under_space;
   content_build::ImageIdentities identities(resolved.cache ? resolved.ddc : std::string(),
                                             materials::pack_at(resolved.materials));
   {
