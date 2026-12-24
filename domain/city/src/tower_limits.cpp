@@ -12,7 +12,8 @@ namespace {
 
 constexpr const char* k_examples[] = {"new_york_city", "england"};
 
-// The city's Zoning Resolution (ZR) and Building Code (BC), which hold there together.
+// The city's Zoning Resolution (ZR) and Building Code (BC) and the state's Multiple Dwelling Law
+// (MDL), which hold there together.
 PointTowerLimits new_york_city() {
   PointTowerLimits l;
   l.storey_area_max = 929.0304f;  // 10,000 sq ft: ZR 62-343(d)(2)(i), 117-344(a), 87-323(c)
@@ -22,6 +23,7 @@ PointTowerLimits new_york_city() {
   l.coverage_max = 0.65f;         // ZR 23-435
   l.tall_coverage_max = 0.50f;    // ZR 23-435
   l.tall_height = 91.44f;         // 300 ft: ZR 23-435
+  l.dwelling_depth_max = 9.144f;  // 30 ft: MDL 30(3)
   // WAITING: none of these four has been compared with its publisher's page.
   l.riser_max = 0.1778f;     // 7 in: BC 1011.5.2, not yet compared
   l.tread_min = 0.2794f;     // 11 in: BC 1011.5.2, not yet compared
