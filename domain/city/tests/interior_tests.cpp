@@ -22,8 +22,35 @@
 using namespace engine;
 using namespace engine::city;
 using engine::city::test::default_plan;
+using engine::city::test::k_golden_seed;
+using engine::city::test::k_shipped_archetypes;
+using engine::city::test::make_plan;
 
 namespace {
+
+// The default island with the point tower dealt downtown, held to a stair and nothing else. The
+// weight is the shipped slab's and the stair's three figures are this file's own.
+Plan point_tower_plan() {
+  IslandParams source = default_island_params();
+  source.seed = k_golden_seed;
+  for (DistrictStyle& s : source.styles) {
+    if (s.kind != DistrictKind::Downtown) continue;
+    ArchetypeWeight w;
+    w.archetype = Archetype::PointTower;
+    w.weight = 5.0f;
+    s.archetypes.push_back(w);
+  }
+  PointTowerLimits stair;
+  stair.riser_max = 0.18f;
+  stair.tread_min = 0.28f;
+  stair.flight_width = 1.1f;
+  source.building.tower = stair;
+  Params p;
+  std::string error;
+  const bool ok = params_from_schema(source, p, error);
+  REQUIRE_MESSAGE(ok, error);
+  return make_plan(p);
+}
 
 Building make(const Plan& plan, u32 lot, Stage stage) {
   Grammar grammar(plan);
@@ -196,14 +223,9 @@ u64 hash_cells(const InteriorCells& cells, std::span<const u32> lot_ids) {
 }  // namespace
 
 TEST_CASE("city interior: floors made one at a time in any order are the building made whole") {
-  const Plan& plan = default_plan();
-  u32 split = 0;
-  for (u32 a = 0; a < k_archetypes; ++a) {
-    const Archetype archetype = static_cast<Archetype>(a);
-    if (!splits_by_floor(archetype)) continue;
+  const auto hold = [](const Plan& plan, Archetype archetype) {
     const u32 lot = tallest_of(plan, archetype);
     REQUIRE_MESSAGE(lot != k_no_id, std::string(archetype_name(archetype)));
-    ++split;
     const Building whole = make(plan, lot, Stage::Rooms);
     const Building shell = make(plan, lot, Stage::Floors);
     const u32 n = shell.floors.size();
@@ -243,8 +265,18 @@ TEST_CASE("city interior: floors made one at a time in any order are the buildin
       CHECK_MESSAGE(hash_building(assemble(shell, floors)) == hash_building(whole),
                     std::string(archetype_name(archetype)) << ", order " << order);
     }
+  };
+  u32 split = 0;
+  for (u32 a = 0; a < k_shipped_archetypes; ++a) {
+    if (!splits_by_floor(static_cast<Archetype>(a))) continue;
+    hold(default_plan(), static_cast<Archetype>(a));
+    ++split;
   }
   CHECK(split >= 4);
+  // No shipped district deals a point tower, so its floors are asked of a town that does: a ring of
+  // corridor, and dwellings down its sides whose rooms are laid with x and z exchanged.
+  REQUIRE(splits_by_floor(Archetype::PointTower));
+  hold(point_tower_plan(), Archetype::PointTower);
 }
 
 TEST_CASE("city interior: a floor that cannot be made alone is refused with a sentence") {
@@ -300,7 +332,7 @@ TEST_CASE("city interior: the cells' proxies add up to what the building draws t
   const Plan& plan = default_plan();
   Grammar grammar(plan);
   std::string error;
-  for (u32 a = 0; a < k_archetypes; ++a) {
+  for (u32 a = 0; a < k_shipped_archetypes; ++a) {
     const Archetype archetype = static_cast<Archetype>(a);
     const u32 lot = tallest_of(plan, archetype);
     REQUIRE_MESSAGE(lot != k_no_id, std::string(archetype_name(archetype)));
