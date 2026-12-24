@@ -306,7 +306,7 @@ Measured 2026-09-25 in this change's cloud session — **not** the development m
 | the validators over one building at `Rooms` (`city.validate`) | 9.2 µs (9.6) |
 | a 46-building district's proxies at `Floors` (`city.fragment.district`) | 0.86 ms |
 
-**The two tall blocks beside each other** (`city.building.tall`, 2026-12-23, a 4-core cloud container at 2.80 GHz, `linux-gcc-release`, **other processes on all of the CPU at both runs, so the times are upper bounds**; every slab and every point tower of the default island with the point tower's weight on):
+**The two tall blocks beside each other** (`city.building.tall`, 2026-12-23, a 4-core virtual Linux machine at 2.80 GHz, `linux-gcc-release`, **other processes on all of the CPU at both runs, so the times are upper bounds**; every slab and every point tower of the default island with the point tower's weight on):
 
 | at `Rooms` | median (the second run) | dwellings a building, mean | a dwelling |
 |---|---|---|---|

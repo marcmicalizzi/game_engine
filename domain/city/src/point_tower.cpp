@@ -87,14 +87,17 @@ bool fit_point_tower(const Rules& r, const Style& style, i32 lot_width, i32 lot_
       const i64 along = rim + length;
       return far2 * k_q16 * k_q16 >= q * q * (along * along + i64{across} * across);
     };
-    while (rim + length <= std::max(aw, ad) && !separated())
+    // The area is asked first: it stops the core before the separation's squares could pass 64 bits
+    // on a very wide lot.
+    auto over_area = [&] { return i64{rim + length} * across > area_max; };
+    while (rim + length <= std::max(aw, ad) && !over_area() && !separated())
       length += 10;
     const i32 along = rim + length;
     // Half the ring, by its centre line: nothing on it is farther from anything else.
     const bool ring_ok = (length + c) + (2 * row + c) <= r.max_travel_cm;
     const bool deep = across <= aw && along <= ad;
     const bool wide = along <= aw && across <= ad;
-    if (!separated() || !ring_ok || (!deep && !wide) || i64{along} * across > area_max) break;
+    if (over_area() || !separated() || !ring_ok || (!deep && !wide)) break;
     if (std::max(along, across) * k_side_ratio_den > std::min(along, across) * k_side_ratio_num)
       continue;
     const i32 w = deep ? across : along;
