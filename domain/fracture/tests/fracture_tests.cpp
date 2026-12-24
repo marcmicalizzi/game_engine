@@ -183,6 +183,12 @@ TEST_CASE("fracture: a pane breaks in spokes and rings that run straight through
   for (const Vec3i& p : f.lattice)
     if (p.y != lowest && p.y != highest) ++inside_the_glass;
   CHECK(inside_the_glass == 0);
+  // A wall between two sites at one height stands square to the glass; a leaning one can still have
+  // every corner on its two sides.
+  u32 leaning = 0;
+  for (const Vec3i& p : f.sites)
+    if (p.y != f.sites[0].y) ++leaning;
+  CHECK(leaning == 0);
   check_promises(pane.source(), law, options, f, report);
 }
 
