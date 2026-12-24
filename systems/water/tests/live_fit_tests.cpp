@@ -23,6 +23,7 @@
 #include <systems/water/live_levels.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -316,7 +317,7 @@ TEST_CASE("live fit: two bodies on one mesh draw its finest level, and a third i
 TEST_CASE("live fit: the card's table is the rule's, and a rigid mesh's slice does not move") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("renderer unavailable here: " << error);
     return;
   }
@@ -699,7 +700,7 @@ TEST_CASE("live fit: far bodies draw fewer pool vertices, and the still one the 
   const test::TempDir tmp("live_fit_far");
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("renderer unavailable here: " << error);
     return;
   }
@@ -747,7 +748,7 @@ TEST_CASE("live fit: a front keeps its cells near the eye, and where it goes nex
   const test::TempDir tmp("live_fit_front");
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("renderer unavailable here: " << error);
     return;
   }
