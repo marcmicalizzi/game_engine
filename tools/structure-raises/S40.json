@@ -5,6 +5,7 @@
   "date": "2026-12-24",
   "by": "Marc Micalizzi",
   "deltas": {
+    "page:docs/plan/05-simulation.md": -6,
     "page:docs/subsystems/audio.md": 8442
   }
 }
