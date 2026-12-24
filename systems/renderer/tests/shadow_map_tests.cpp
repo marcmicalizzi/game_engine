@@ -374,8 +374,8 @@ TEST_CASE("renderer: the cascades hold the ground laid round an eye far from the
   REQUIRE(now < ground.count);
   CHECK(inside(ground, now, caster));
   MESSAGE("the load's fit: " << load.count << " cascade(s) from " << load.splits[0]
-                             << " m, the sand read from cascade " << before << "; the ground's: "
-                             << ground.count << " from " << ground.splits[0]
+                             << " m, the sand read from cascade " << before
+                             << "; the ground's: " << ground.count << " from " << ground.splits[0]
                              << " m, the sand read from cascade " << now << " at "
                              << ground.cascades[now].texel_world * 100.0f << " cm a texel");
 }
