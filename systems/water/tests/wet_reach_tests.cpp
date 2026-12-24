@@ -11,6 +11,7 @@
 #include <core/math/world.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/pipeline.h>
+#include <domain/gfx/reflect_cut.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/sward_card.h>
 #include <domain/gfx/sward_shade.h>
@@ -431,13 +432,14 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; twenty-one in all, and there is room.
+  // being set, or that takes another's place, is named; twenty-two in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
           "renderer.water.shore_fade=baked,renderer.water.underwater=false,"
           "renderer.sward.vertex_shade=false,renderer.sward.card_law=false,"
-          "renderer.water.live_flume_slope=false,renderer.water.live_detail=false");
+          "renderer.water.live_flume_slope=false,renderer.water.live_detail=false,"
+          "renderer.reflect.cut_m=0");
     }
   } restore;
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
@@ -486,6 +488,9 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_water_whitecaps);
   full.pane_share = true;  // R270: a transmitting material, loaded with its share given up
   adds(gfx::k_spec_transmit_share);
-  CHECK(fullest.count == 21u);
+  // R253's switch (0), on every traced module where a material may reflect.
+  REQUIRE(tunables::apply_overrides("renderer.reflect.cut_m=100"));
+  adds(gfx::k_spec_reflect_cut);
+  CHECK(fullest.count == 22u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }
