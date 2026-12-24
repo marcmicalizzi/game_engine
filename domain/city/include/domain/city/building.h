@@ -168,12 +168,28 @@ struct Building {
 // a near one rooms.
 Stage stage_for_distance(f32 distance_tiles) noexcept;
 
+// Whether an archetype's floors can be made one at a time (`Grammar::generate_floor`): every layout
+// whose units each stand on one floor. A house's one unit spans its floors and a warehouse has one
+// floor, so those are made whole.
+bool splits_by_floor(Archetype archetype) noexcept;
+
 // Generates one building, reusing `out`'s arrays. False with a sentence when the lot is not a
 // building lot or is too small for any archetype (the plan never gives one such a use).
 class Grammar {
  public:
   explicit Grammar(const Plan& plan) noexcept : plan_(plan) {}
   bool generate(u32 lot, Stage stage, Building& out, std::string* error);
+
+  // **One floor's rooms, made alone** (P30; city.md, "Interior cells"). `shell` is the building at
+  // `Stage::Floors`, where every draw is already made and every floor's circulation and units
+  // stand; rooms, walls, openings and zones take no draw, so one floor's are a function of the
+  // shell and the floor's index, and are what the whole building holds there. `out` is a building
+  // holding that floor alone: every `Floor` record and core, and only that floor's spaces, units,
+  // walls, openings and zones, whose indices name one another inside `out` (a unit's or a space's
+  // number in the whole building is its number here past the floors below). `occupancy` and `links`
+  // are the building's and stay empty. False with a sentence for a building whose archetype has no
+  // floors of its own (`splits_by_floor`), a shell at another stage, or a floor it does not have.
+  bool generate_floor(const Building& shell, u32 floor, Building& out, std::string* error);
 
  private:
   const Plan& plan_;
