@@ -442,6 +442,8 @@ function Find-SourceCredits {
         $code += $lines[$k] + "`n"
         if ($lines[$k] -match '[{;]') { break }
       }
+      # The declaration alone: a one-line body, or a comment after it, may name another routine.
+      $code = ($code -replace '//[^\n]*', '') -replace '(?s)[{;].*$', ''
       $out.Add([pscustomobject]@{ Name = $name; File = $rel; Line = $i + 1; Routine = $routine; Code = $code })
     }
   }
@@ -536,13 +538,15 @@ function Test-FollowedSources {
       }
       # Code alone: a comment may still name a routine that is gone.
       $code = [IO.File]::ReadAllText($file) -replace '//[^\n]*', ''
+      $tags = @($credits | Where-Object { $_.Name -ceq $row.Name -and $_.File -ceq $entry.Path })
       foreach ($routine in $entry.Routines) {
         if (-not (Test-HoldsWord $code $routine)) {
           $problems.Add("${at}: $($row.Name) is credited for ``$routine`` in ``$($entry.Path)``, whose code has no such name: correct the routine or remove it")
+        } elseif ($tags.Count -gt 0 -and @($tags | Where-Object { Test-HoldsWord $_.Code $routine }).Count -eq 0) {
+          $problems.Add("${at}: $($row.Name) is credited for ``$routine`` in ``$($entry.Path)``, and none of the file's ``engine-credit: $($row.Name)`` tags stands over it: tag it too, or remove the routine from the row")
         }
       }
-      $tagged = @($credits | Where-Object { $_.Name -ceq $row.Name -and $_.File -ceq $entry.Path }).Count -gt 0
-      if (-not $tagged -and $PageOnly -cnotcontains $entry.Path) {
+      if ($tags.Count -eq 0 -and $PageOnly -cnotcontains $entry.Path) {
         $problems.Add("${at}: $($row.Name) is credited in ``$($entry.Path)``, and no comment there carries ``engine-credit: $($row.Name)``: tag the routine, or remove the file from the row if it follows the work no longer")
       }
     }

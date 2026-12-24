@@ -59,6 +59,7 @@ separate key, is that the row and the notice already use it.
 | the words `engine-credit` in a source on a line that is not a tag | the same; a tag that is not read would be a credit that is not checked |
 | a row naming a file that is gone, or a routine its file's code no longer has | the row's line, the file, the routine |
 | a row naming a file in which no comment carries the tag | the row's line and the file |
+| a row naming a routine that no tag stands over, in a file that has others | the row's line, the file, the routine |
 | a work whose licence asks that its notice be kept, with none under "The notices", or one that lost the licence's text or its copyright line | the row's line, the work and its files |
 | a licence that ADR-0014 does not allow | the row's line and the licence |
 
@@ -90,8 +91,9 @@ as well. When the routine has been rewritten, its row and its tags go in the sam
   (its paper's terms could not be read).
 - **Whether the credit is true**: that the work, its licence and its copyright lines are as the row
   says. That was read at the source, on the date the row gives.
-- **How far one tag reaches.** It stands for its whole comment, which may speak for the inverse below
-  or a second function; only the routine directly under it is compared with the row.
+- **What a row that names a file alone covers.** Where it names routines, each has a tag of its own and
+  each tag one of those routines. Where it names the file alone, as for the CPU mirrors and the copies
+  of the small mixer, one tag anywhere in the file answers it, and a second that is lost is not missed.
 - **Code outside the engine's sources**: it reads `.h`, `.hpp`, `.cpp`, `.c`, `.inl`, `.inc`, `.slang`
   and `.js` files under the layer directories, `tools/`, `tests/` and `templates/`.
 

@@ -172,6 +172,7 @@ float sky_distance_to_top(float bottom, float top, float r, float h, float mu) {
 // Bruneton's pair; the source and its licence are at `sky_transmittance_uv`.
 // engine-credit: precomputed_atmospheric_scattering
 float sky_tex_from_unit(float x, float n) { return 0.5 / n + x * (1.0 - 1.0 / n); }
+// engine-credit: precomputed_atmospheric_scattering
 float sky_unit_from_tex(float u, float n) { return (u - 0.5 / n) / (1.0 - 1.0 / n); }
 
 // Bilinear through an address: texel (i, j) is at ((i + 0.5) / width, (j + 0.5) / height), and a
@@ -230,6 +231,7 @@ float2 sky_transmittance_uv(SkyParams* sky, float r, float h, float mu) {
 }
 
 // The inverse: the ray a texel stands for.
+// engine-credit: precomputed_atmospheric_scattering
 void sky_transmittance_ray(SkyParams* sky, float2 uv, out float r, out float h, out float mu) {
   const float bottom = sky->radii.x;
   const float top = sky->radii.y;

@@ -199,6 +199,7 @@ uint mix32(uint h, uint k) {
   return h * 5u + 0xe6546b64u;
 }
 
+// engine-credit: smhasher
 uint finish32(uint h) {
   h ^= h >> 16;
   h *= 0x85ebca6bu;

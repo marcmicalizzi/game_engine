@@ -226,6 +226,16 @@ try {
   Test-That 'a tag over a routine the row does not name, in a file whose routines it names, fails' {
     $r.Count -eq 1 -and $r[0] -match '^core/x/a\.h:\d+: the tag above `u32 unlisted\(u32 x\) .* names only delta_mix in this file'
   }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/a.h' = "$headerFile`n// engine-credit: delta`nu32 caller(u32 x) { return delta_mix(x); }  // delta_mix" }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a routine that only calls one the row names is not that one' {
+    $r.Count -eq 1 -and $r[0] -match '^core/x/a\.h:\d+: the tag above `u32 caller\(u32 x\) .* names only delta_mix in this file'
+  }
+  $creditRoot = New-CreditTree (@($alphaRow.Replace('(`alpha_mix`)', '(`alpha_mix`, `alpha_next`)')) + $allRows[1..3]) ($heads + $shared) @{ 'core/x/a.h' = "$headerFile`nu32 alpha_next(u32 x) { return alpha_mix(x); }" }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a second routine the row names, with no tag of its own, fails though the file has one' {
+    $r.Count -eq 1 -and $r[0] -match '^third_party/LICENSES\.md:\d+: alpha-hash is credited for `alpha_next` in `core/x/a\.h`, and none of the file''s'
+  }
   $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/d.h' = "// The mix is delta's (engine-credit: delta).`nu32 d(u32 x) { return x; }" }
   $r = @(Get-CreditProblems $creditRoot)
   Test-That 'a tag inside a sentence is refused rather than passed over' { $r.Count -eq 1 -and $r[0] -match '^core/x/d\.h:1: an engine-credit tag above `u32 d\(u32 x\) .* not written as one' }
