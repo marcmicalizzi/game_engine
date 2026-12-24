@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R461",
+  "reason": "a spot lamp's shadow map runs through the cascades' own loops in record_frame (a run's view and tile, its fit, its block's place) and shares their run count in gpu_scene.h; renderer.md and gfx.md describe the maps, what they leave out and what they refuse",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 10,
+    "renderer.gpu_scene_h.lines": 3,
+    "page:docs/subsystems/renderer.md": 4604,
+    "page:docs/subsystems/gfx.md": 2215
+  }
+}
