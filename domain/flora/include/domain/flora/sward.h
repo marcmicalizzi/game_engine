@@ -229,9 +229,18 @@ struct SwardFloor {
   // colour.
   f64 standing_dead = 0;
 };
+// G168 (meadow-community.md, "The wet margin's colour (G168)"): the share of a stand's standing
+// dead that ground of wetness 1 does without. That the dry side carries more is the page's reading
+// of a meadow's spectra; how much more is a design value, twice, as wetness halves the floor's
+// soil. SOURCE-OWED: a measured share of standing dead by soil moisture.
+inline constexpr f64 k_sward_wet_dead = 0.5;
+// The dead share left at `wet` (0..1), falling evenly with it: `dead` to the bit at 0.
+f64 sward_wet_dead(f64 dead, f64 wet) noexcept;
 // The procedural floor's parts at their stated albedos and roughness (grass-sward.md), in `form`'s
-// shares, with the form's canopy leaf area and standing dead.
-SwardFloor sward_default_floor(SwardForm form);
+// shares, with the form's canopy leaf area and standing dead; on ground of wetness `wet` (G168) the
+// floor `sward_floor_mix` gives there and the standing dead `sward_wet_dead` leaves. The leaf area
+// is the form's at any wetness, and the soil's albedo is dry soil's: the terrain darkens wet soil.
+SwardFloor sward_default_floor(SwardForm form, f64 wet = 0);
 // Visible albedos, linear, as band means (grass-sward.md, "The canopy's colour"): a single live
 // grass leaf (the drawn blade's material), a closed green grass canopy, and a canopy of standing
 // dead leaf.

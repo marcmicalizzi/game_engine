@@ -2203,3 +2203,125 @@ TEST_CASE("sward: the card tile's coverage is asked of the card atlas alone, on 
   }
   CHECK(moved == 1);
 }
+
+// G168 (meadow-community.md, "The wet margin's colour (G168)"): a recipe's `site_wet` leaves fewer
+// of its leaves dead and moves none of them, and its floor and far colour are the wetter ground's;
+// at 0 it is left out of the key, and the floor is the form's to the bit.
+TEST_CASE("sward: a wetter recipe keeps its leaves and carries less standing dead (G168)") {
+  flora::FloraFile file;
+  file.species = "sward";
+  CHECK(file.sward.site_wet == 0.0f);
+  CHECK(flora::canonical_flora_json(file).find("site_wet") == std::string::npos);
+  const u64 dry_key = flora::flora_source_hash(file);
+  file.sward.site_wet = .5f;
+  CHECK(flora::canonical_flora_json(file).find("\"site_wet\"") != std::string::npos);
+  CHECK(flora::flora_source_hash(file) != dry_key);
+  for (const f32 bad : {-0.1f, 1.5f, std::numeric_limits<f32>::quiet_NaN()}) {
+    flora::Sward p;
+    p.site_wet = bad;
+    std::string why;
+    CHECK_FALSE(flora::sward_in_range(p, why));
+    CHECK(why.find("site_wet") != std::string::npos);
+  }
+
+  // The drawn leaves: the same positions, and the wet patch's dead leaves some of the dry one's.
+  struct Patch {
+    assets::MeshData mesh;
+    flora::Motion motion;
+    flora::TreeReport report;
+    flora::TreeLevels levels;
+    Vector<geometry::ClusterFileSwardVertex> attrs;
+  };
+  const auto solve_at = [](f32 wet, Patch& out) {
+    flora::Sward p;
+    p.seed = 8801;
+    p.blades_m2 = 1024;
+    p.segments = 2;
+    p.straw_share = .5f;
+    p.triangle_budget = 12000;
+    p.leaf_floor_mm = flora::k_sward_leaf_floor_min_mm;  // the most leaves to count
+    p.fit_lods = false;
+    p.site_wet = wet;
+    std::string error;
+    REQUIRE_MESSAGE(flora::solve_sward(p, out.mesh, &out.report, &error, &out.motion, &out.levels,
+                                       &out.attrs),
+                    error);
+    REQUIRE(out.attrs.size() == out.mesh.positions.size());
+    REQUIRE(out.motion.vertex_part.size() == out.mesh.positions.size());
+  };
+  Patch dry, wet;
+  solve_at(0, dry);
+  solve_at(1, wet);
+  REQUIRE(wet.mesh.positions.size() == dry.mesh.positions.size());
+  CHECK(std::memcmp(wet.mesh.positions.data(), dry.mesh.positions.data(),
+                    dry.mesh.positions.size() * sizeof(Vec3)) == 0);
+  const u32 drawn = dry.report.sprays;
+  REQUIRE(drawn > 100);
+  REQUIRE(wet.report.sprays == drawn);
+  Vector<u8> dry_age, wet_age;  // of each drawn leaf, by its motion part
+  dry_age.resize(drawn, u8{0});
+  wet_age.resize(drawn, u8{0});
+  for (u32 i = dry.levels.leaf_first_index; i < dry.levels.leaf_index_end; ++i) {
+    const u32 v = dry.mesh.indices[i];
+    REQUIRE(wet.mesh.indices[i] == v);
+    REQUIRE(dry.motion.vertex_part[v] < drawn);
+    dry_age[dry.motion.vertex_part[v]] = dry.attrs[v].age;
+    wet_age[dry.motion.vertex_part[v]] = wet.attrs[v].age;
+  }
+  u32 dry_dead = 0, wet_dead = 0, revived = 0;
+  for (u32 leaf = 0; leaf < drawn; ++leaf) {
+    dry_dead += dry_age[leaf] == 255 ? 1u : 0u;
+    wet_dead += wet_age[leaf] == 255 ? 1u : 0u;
+    revived += wet_age[leaf] == 255 && dry_age[leaf] != 255 ? 1u : 0u;
+  }
+  MESSAGE("dead of " << drawn << " drawn leaves: " << dry_dead << " dry, " << wet_dead << " wet");
+  CHECK(revived == 0);
+  // Half the leaves dead, and a quarter on wet ground: each count within five of its own spreads.
+  const f64 n = static_cast<f64>(drawn);
+  CHECK(std::abs(static_cast<f64>(dry_dead) / n - .5) < 5 * std::sqrt(.25 / n));
+  CHECK(std::abs(static_cast<f64>(wet_dead) / n - .25) < 5 * std::sqrt(.1875 / n));
+  CHECK(wet_dead < dry_dead);
+
+  // The floor and the far colour, by form: the far colour falls most in the red and the blue, where
+  // a dead canopy is brightest against a green one, and least in the green.
+  using flora::SwardForm;
+  CHECK(flora::sward_wet_dead(.15, 0) == .15);
+  for (const SwardForm form : {SwardForm::tall_sod, SwardForm::tall_tussock, SwardForm::short_sod,
+                               SwardForm::short_tussock}) {
+    const int form_id = static_cast<int>(form);
+    CAPTURE(form_id);
+    const auto at_dry = flora::sward_default_floor(form);
+    const auto at_wet = flora::sward_default_floor(form, 1);
+    const auto mix = flora::sward_floor_mix(form);
+    CHECK(at_dry.mix.thatch == mix.thatch);
+    CHECK(at_dry.mix.moss == mix.moss);
+    CHECK(at_dry.mix.soil == mix.soil);
+    CHECK(at_wet.mix.moss > at_dry.mix.moss);
+    CHECK(at_wet.canopy_lai == at_dry.canopy_lai);
+    CHECK(at_wet.standing_dead == doctest::Approx(.5 * at_dry.standing_dead).epsilon(1e-12));
+  }
+  const flora::Sward tussock = ground_recipe(true);
+  GroundCase g;
+  bake_case(tussock, SwardForm::short_tussock, g);
+  flora::SwardGround margin;
+  std::string error;
+  REQUIRE_MESSAGE(
+      flora::bake_sward_ground_over(tussock, g.mesh, g.levels,
+                                    static_cast<f64>(g.report.leaf_area_index),
+                                    flora::sward_default_floor(SwardForm::short_tussock, 1), 256,
+                                    margin, &error),
+      error);
+  const Vec3 from = g.ground.far_colour, to = margin.far_colour;
+  const f64 red = static_cast<f64>(to.x) / static_cast<f64>(from.x);
+  const f64 green = static_cast<f64>(to.y) / static_cast<f64>(from.y);
+  const f64 blue = static_cast<f64>(to.z) / static_cast<f64>(from.z);
+  MESSAGE("wet over dry, far: red " << red << " green " << green << " blue " << blue << "; near "
+                                    << luma(margin.near_mean) / luma(g.ground.near_mean));
+  CHECK(red < .88);  // 0.845 of it by the two canopies' albedos, and blue 0.868
+  CHECK(blue < .90);
+  CHECK(green > .94);  // 0.959
+  CHECK(green < 1);
+  // Darker from afar, and the ground between the crowns with it.
+  CHECK(luma(to) < luma(from));
+  CHECK(luma(margin.near_mean) < luma(g.ground.near_mean));
+}

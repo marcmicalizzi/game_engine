@@ -363,6 +363,43 @@ TEST_CASE("engine-content flora: a sward cook writes the far card's steps it is 
   }
 }
 
+// G168 (docs/experiments/meadow-community.md, "The wet margin's colour (G168)"): a cook of a recipe
+// that names its ground's wetness bakes over that ground's floor, and its provenance says so.
+TEST_CASE("engine-content flora: a wet recipe's floor is the wet ground's (G168)") {
+  const test::TempDir tmp("engine_content_sward_wet");
+  REQUIRE(tmp.ok());
+  const std::string recipe =
+      R"({"species":"sward","sward":{"species":"cocksfoot","seed":8801,"blades_m2":64,)"
+      R"("growth":1,"site_wet":0.5}})";
+  const std::string params = tmp.file("patch.flora.json");
+  write_text(params, recipe);
+  const std::string out_dir = tmp.file("sward");
+  const Output built = run(
+      {"flora", params, tmp.file("patch.clusters"), "--no-materials", "--sward-assets", out_dir});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+  std::ifstream in(out_dir + "/provenance.json", std::ios::binary);
+  REQUIRE(in.good());
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  JsonValue provenance;
+  REQUIRE_MESSAGE(parse_json(text, provenance).ok, text);
+  flora::FloraFile file;
+  std::string error;
+  REQUIRE_MESSAGE(flora::read_flora_file(recipe, file, error), error);
+  const flora::SwardFloor bed =
+      flora::sward_default_floor(flora::sward_recipe_form(file.sward), .5);
+  const auto written = [](const JsonValue& from, const char* name) {
+    f64 v = -1;
+    const JsonValue* found = from.find(name);
+    return found != nullptr && found->get_f64(v) ? v : -1.0;
+  };
+  const JsonValue* under = provenance.find("floor");
+  REQUIRE(under != nullptr);
+  CHECK(written(*under, "site_wet") == doctest::Approx(.5).epsilon(1e-12));
+  CHECK(written(*under, "moss") == doctest::Approx(bed.mix.moss).epsilon(1e-12));
+  CHECK(written(*under, "soil") == doctest::Approx(bed.mix.soil).epsilon(1e-12));
+  CHECK(written(provenance, "standing_dead") == doctest::Approx(bed.standing_dead).epsilon(1e-12));
+}
+
 namespace {
 struct SectionHash {
   u32 kind;

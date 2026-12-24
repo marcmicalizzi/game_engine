@@ -310,7 +310,9 @@ struct Meadow {
   void* state = nullptr;
   const scene_gen::PlacementGeneratorDesc* gen = nullptr;
   Meadow(scene_gen::HeightFn surface, const flora::SwardPlacements& p, u8 wet = 0,
-         bool graded = false) {
+         bool graded = false)
+      : Meadow(surface, schema::to_json(p), wet, graded) {}
+  Meadow(scene_gen::HeightFn surface, const JsonValue& params, u8 wet = 0, bool graded = false) {
     ground.info.cells = 64;
     ground.info.spacing_mm = 1000;
     ground.info.palette = 3;
@@ -335,7 +337,7 @@ struct Meadow {
     gen = scene_gen::GeneratorRegistry::global().find_placement("sward");
     REQUIRE(gen != nullptr);
     std::string error;
-    REQUIRE_MESSAGE(gen->open(schema::to_json(p), ctx, &state, &error), error);
+    REQUIRE_MESSAGE(gen->open(params, ctx, &state, &error), error);
   }
   ~Meadow() {
     if (gen != nullptr && state != nullptr) gen->close(state);
@@ -460,6 +462,160 @@ TEST_CASE("sward forms: a wet cell grows a tall tussock and a steep dry one a sh
     Meadow wet(&flat, p, 255);
     for (const auto& placed : wet.tile().instances)
       CHECK(placed.mesh == 0);
+  }
+}
+
+// G168 (docs/subsystems/flora.md, "Growth forms by site (G137)"): a class's families of several
+// wetnesses are drawn by the cell's own wetness, the same one in either ring; an entry that repeats
+// no density, and one whose ground is no wetter than its own moisture, place what they did.
+TEST_CASE("sward forms: a cell draws its class's family by its own wetness (G168)") {
+  // One class, dry and wet, naming no form: meshes 0 and 1 the dry pair, 2 and 3 the wet one.
+  flora::SwardPlacements plain;
+  plain.layer = 1;
+  plain.families.push_back(family_of(flora::SwardForm::any, 1, "dry"));
+  flora::SwardPlacements p = plain;
+  p.families.push_back(family_of(flora::SwardForm::any, 1, "wet"));
+  p.families[1].site_wet = 1;
+  const auto wet_cells = [](const scene_gen::Placements& out) {
+    u32 n = 0;
+    for (const auto& placed : out.instances)
+      n += placed.mesh >= 2 ? 1u : 0u;
+    return n;
+  };
+  {
+    Meadow dry(&flat, p, 0), before(&flat, plain, 0);
+    const auto a = dry.tile(), b = before.tile();
+    REQUIRE(a.instances.size() == 4096);
+    CHECK(wet_cells(a) == 0);
+    CHECK(pin_of(a) == pin_of(b));
+  }
+  {
+    Meadow wet(&flat, p, 255);
+    const auto out = wet.tile();
+    REQUIRE(out.instances.size() == 4096);
+    CHECK(wet_cells(out) == 4096);
+  }
+  {
+    // The paint's wet band at 128 of 255 lifts level ground that far to the margin, so that share
+    // of the cells is wet. A share of 4,096 cells spreads by 0.0078; the bound is five of it.
+    Meadow half(&flat, p, 128);
+    const auto whole = half.tile();
+    REQUIRE(whole.instances.size() == 4096);
+    const f64 share = static_cast<f64>(wet_cells(whole)) / 4096.0;
+    MESSAGE("wet cells at a wetness of 0.502: " << share);
+    CHECK(std::abs(share - 128.0 / 255.0) < .04);
+    // Ring 1 places the card of the family the near form is.
+    const auto cards = half.tile(1);
+    REQUIRE(cards.instances.size() == whole.instances.size());
+    for (u32 i = 0; i < whole.instances.size(); ++i) {
+      REQUIRE(cards.instances[i].id == whole.instances[i].id);
+      CHECK(cards.instances[i].mesh == whole.instances[i].mesh + 1);
+    }
+    // And the inner ring's card twin is its own near form's.
+    const auto both = half.tile(0);
+    REQUIRE(both.instances.size() == 2 * whole.instances.size());
+    for (u32 i = 0; i < whole.instances.size(); ++i) {
+      CHECK(both.instances[i].mesh == whole.instances[i].mesh);
+      CHECK(both.instances[whole.instances.size() + i].mesh == whole.instances[i].mesh + 1);
+    }
+  }
+  {
+    // With forms named: wet ground grows the tall tussock (above), here from its wetter family.
+    auto forms = four_forms();
+    forms.families.push_back(family_of(flora::SwardForm::tall_tussock, 1, "tt-wet"));
+    forms.families[4].site_wet = .5f;
+    Meadow wet(&flat, forms, 255);
+    const auto out = wet.tile();
+    REQUIRE(out.instances.size() == 4096);
+    for (const auto& placed : out.instances)
+      CHECK(placed.mesh == 8);
+  }
+  // A density repeated with no more wetness is refused as it always was; so is a wetness past 1.
+  Meadow host(&flat, plain);
+  const auto refused = [&host](const flora::SwardPlacements& bad, const char* why) {
+    void* state = nullptr;
+    std::string error;
+    CHECK_FALSE(host.gen->open(schema::to_json(bad), host.ctx, &state, &error));
+    CHECK(error.find(why) != std::string::npos);
+  };
+  auto bad = p;
+  bad.families[1].site_wet = 0;
+  refused(bad, "ascending density");
+  bad = p;
+  bad.families[1].site_wet = 1.5f;
+  refused(bad, "site_wet");
+}
+
+// G168: whatever a cell draws, its near form, the cover beneath its edge and its card in either
+// ring, is a family of the cell's own wetness, over four classes and a graded paint. It turns red
+// where a form's mesh is chosen without `wet_family`: a card picked from the density's list alone
+// is the class's first, dry family. **It asks for the stepped far cards (G275's `far_share` and
+// `steps`) by name wherever the schema has them**, since they are off by default and choose a mesh
+// of their own; its message says whether it did, and with them it must have drawn a step.
+TEST_CASE("sward forms: every form a cell draws, near and far, is of its own wetness (G168)") {
+  flora::SwardPlacements p;
+  p.layer = 1;
+  std::vector<std::string> names;
+  for (const f32 density : {.25f, .5f, .75f, 1.0f}) {
+    for (const char* ground : {"dry", "wet"}) {
+      names.push_back(std::string(ground) + std::to_string(static_cast<int>(density * 100)));
+      p.families.push_back(family_of(flora::SwardForm::any, density, names.back().c_str()));
+      p.families.back().site_wet = names.back().starts_with("wet") ? 1.0f : 0.0f;
+    }
+  }
+  JsonValue params = schema::to_json(p);
+  const bool stepped = params.contains("far_share");
+  if (stepped) {
+    params.set("far_share", JsonValue("centred"));
+    JsonValue* families = params.find("families");
+    REQUIRE(families != nullptr);
+    REQUIRE(families->is_array());
+    REQUIRE(families->size() == names.size());
+    for (usize i = 0; i < names.size(); ++i) {
+      JsonValue steps = JsonValue::array();
+      for (const char* step : {".step13.clusters", ".step14.clusters", ".step15.clusters"})
+        steps.push_back(JsonValue(names[i] + step));
+      (*families)[i].set("steps", std::move(steps));
+    }
+  }
+  MESSAGE("the far cards' steps are "
+          << std::string(stepped ? "asked for" : "not in this schema (`far_share`)"));
+  for (const u8 paint : {u8{255}, u8{128}}) {
+    const u32 wetness = paint;
+    CAPTURE(wetness);
+    Meadow meadow(&flat, params, paint, true);
+    Vector<scene_gen::PlacementMesh> meshes;
+    std::string error;
+    REQUIRE_MESSAGE(meadow.gen->meshes(meadow.state, meadow.ctx, meshes, &error), error);
+    std::vector<u8> cell(4097, u8{0});  // by id: 0 nothing drawn yet, 1 a dry family's, 2 a wet's
+    std::vector<u32> nears(4097, 0u);   // the near forms of a cell: two where an edge has a cover
+    u32 dry = 0, wet = 0, mixed = 0, steps_drawn = 0, beneath = 0, cards = 0;
+    for (const u8 ring : {u8{0}, u8{1}}) {
+      const auto out = meadow.tile(ring);
+      for (const auto& placed : out.instances) {
+        REQUIRE(placed.mesh < meshes.size());
+        REQUIRE(placed.id <= 4096u);
+        const std::string& path = meshes[placed.mesh].path;
+        const std::string file = path.substr(path.find_last_of('/') + 1);
+        const u8 kind = file.starts_with("wet") ? u8{2} : u8{1};
+        (kind == 2 ? wet : dry) += 1;
+        mixed += cell[placed.id] != 0 && cell[placed.id] != kind ? 1u : 0u;
+        cell[placed.id] = kind;
+        steps_drawn += file.find(".step") != std::string::npos ? 1u : 0u;
+        if (file.find(".near.") == std::string::npos)
+          ++cards;
+        else if (++nears[placed.id] == 2)
+          ++beneath;
+      }
+    }
+    MESSAGE(dry << " dry forms, " << wet << " wet, " << cards << " of them far, " << steps_drawn
+                << " stepped; " << beneath << " cells with a cover beneath an edge");
+    CHECK(mixed == 0);
+    CHECK(wet > 1000);
+    CHECK(cards > 1000);
+    CHECK(beneath > 0);  // some 25 of the 4,096 by hand: few of this paint's cells fit an edge
+    CHECK((dry == 0) == (paint == 255));
+    CHECK((steps_drawn > 0) == stepped);
   }
 }
 

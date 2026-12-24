@@ -456,6 +456,8 @@ std::string canonical_flora_json(const FloraFile& file) {
     return (name == "sliver" && !file.sward.sliver) ||
            (name == "coarse_crown" && !file.sward.coarse_crown) ||
            (name == "shared_base" && !file.sward.shared_base) ||
+           (name == "site_wet" && file.sward.site_wet == 0) ||                // G168
+           (name == "coarse_drawn_axis" && !file.sward.coarse_drawn_axis) ||  // G258
            (name == "species_habit" && !file.sward.species_habit) ||
            (name == "species_width" && !file.sward.species_width) ||
            (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||  // G298

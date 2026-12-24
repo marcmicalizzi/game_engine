@@ -255,3 +255,51 @@ the same; leaf chlorophyll 31.5 µg/cm² for *Carex acuta* against 32.6 for *San
 for *Juncus acutiflorus*. So a wet margin does not read darker for its leaves' pigment; what a
 person sees is the wet soil between them and the dry slope's standing dead, which is where G168's
 colour has to come from.
+
+## The wet margin's colour (G168)
+
+Built 2026-12-24, and seen in no picture yet. The tables' figures are worked by hand from the
+constants named; the short tussock's cook gives the same (red 0.845 of the dry one's, green 0.960, blue
+0.868), and the mean of its ground image 0.959. Of 1,024 drawn leaves at a `straw_share` of 0.5, 493 are
+dead at wetness 0 and 235 at 1, with no leaf moved.
+
+**The relation.** One number, the site's wetness, on the scale the stature rule already reads:
+`(F − moisture_base) / (9 − moisture_base)`, 0 on ground of its own moisture and 1 at a wet margin
+([the site as F and L](#the-site-as-f-and-l)). A recipe names the wetness it is cooked for
+(`Sward.site_wet`), and two things follow. No live leaf changes colour, because the reading above
+found the two communities' leaves alike, and the leaf area is the form's at any wetness, because it
+found that alike too.
+
+| What moves | By | Status |
+|---|---|---|
+| standing dead, in the drawn leaves and in the far colour | × (1 − 0.5 wetness) | that the dry side carries more is this page's reading of Punalekar et al.; the half is a **design value** (SOURCE-OWED: standing dead by soil moisture) |
+| the floor | half the wetness of the soil's share and three tenths of the thatch's to moss (`sward_floor_mix`) | G141's design values ([the floor under a sward](grass-sward.md#the-floor-under-a-sward-g141-2026-11-10)), read here for the first time by a cook |
+
+**Whether it leans the way the reading does.** The far colour is the green canopy's albedo with the
+dead canopy's at its share. At wetness 1 against 0:
+
+| Form | Standing dead | Red | Green | Blue | Luma |
+|---|---|---|---|---|---|
+| short tussock | 0.15 → 0.075 | 0.0580 → 0.0490 (−16 %) | 0.0925 → 0.0888 (−4 %) | 0.0340 → 0.0295 (−13 %) | −6 % |
+| tall tussock | 0.25 → 0.125 | 0.0700 → 0.0550 (−21 %) | 0.0975 → 0.0912 (−6 %) | 0.0400 → 0.0325 (−19 %) | −9 % |
+
+The dry side is a little brighter everywhere, and the difference is in the red and the blue rather
+than the green: the two bands, 666–681 and 400–541 nm, where the reading found it significant. That is
+a check of the sign and the bands, not of the size, which the page read gives no number for. A sod
+carries so little standing dead (0.03 and 0.08) that its wet margin hardly differs from afar.
+
+**The soil's own darkening is not baked.** Wet soil darkens by about half ([wet
+ground](wet-ground-grounding.md#the-measured-ratios)), and the terrain already darkens the ground's
+layer where a shore, a bank or rain wets it, this image with it. Baked in as well it would be counted
+twice, so the floor's soil stays dry soil and only its shares move.
+
+**What a scene gets, and what it does not.** A placement names a class's families at several
+wetnesses and each cell draws one by its own
+([flora](../subsystems/flora.md#growth-forms-by-site-g137)), so the drawn leaves and cards follow the
+site. Their dead leaves are seen only under `renderer.sward.vertex_shade`, off by default (G245).
+**The ground image and the far colour are the terrain layer's**, one bake a layer: a margin whose
+floor is mossier needs a layer of its own painted there with the wet recipe's bake. The meadow scene
+names no wet recipe yet, so it draws what it drew.
+
+**Left to G242**: the year (green-up, senescence, dormancy, standing dead by season and by kind) and a
+lawn's water and nitrogen. Wetness here is a place's, the same all year.

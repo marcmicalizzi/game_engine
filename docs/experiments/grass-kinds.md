@@ -876,6 +876,72 @@ it in the primary rays (`trace` +7.4 to 8.0 ms over the ribbons'), which the nea
 pairs against 6,815 hold (G258). **The title is not met**: the coarse rung costs what the
 ribbons' did, the frame does not.
 
+### A coarse blade on a leaf drawn from its crown (G258)
+
+Built 2026-12-24 and seen in no picture yet; the figures are worked by hand but where one is said to be
+the solved patch's. **It changes a form that is itself off**: `coarse_crown` and `sliver` are off by default, so
+this makes the cheaper form fit to use and speeds up no recipe drawn today.
+
+**Where the row's two halves stand.** Its figures (20,383 near pairs, `trace` 11.9 to 12.5 ms) are of
+16,384 near leaves a m². The leaf floor has since taken the tall sod's to 4,915 (G265) and 1,536
+(G302, 8 mm; [the measures](sward-leaf-floor.md)), so most of what the near band cost over its worth
+should be gone, by figures of different nights and no pair flown for it. At 1,536 leaves for 1,377
+coarse blades most crowns keep one leaf, whose blade is that leaf, so there the step has little left
+to come from. It stays where a crown keeps several: a floor of 2.5 mm (3.3 leaves a blade), the short
+sod at 5 mm, a broad species, `species_width`.
+
+**The step, by hand.** Without a species' habit a leaf leans 0.2 to 1.25 and droops 0 to 0.65 by its
+rank in the shoot. For four ranks at the mean lean the tip stands at 0.92, 0.74, 0.50 and 0.27 of the
+leaf's length and reaches 0.35, 0.58, 0.75 and 0.84 of it. The crown's blade took the first. Before
+the fit, and with none hiding another, it shows this over what the near leaves show:
+
+| Elevation | On the first leaf | On the leaves' mean axis | On a drawn leaf |
+|---|---|---|---|
+| level | 1.51 | 1.00 | 1 |
+| 22° (where the band ends, 4.2 m off at 1.7 m) | 1.31 | 0.93 | 1 |
+| 30° (the fit's) | 1.17 | 0.89 | 1 |
+| from above | 0.55 | 1.00 | 1 |
+
+The solved patch agrees (red fescue, 16,384 leaves and 1,131 blades a m², unfitted): on the first leaf
+1.51, 1.32, 1.18 and 0.55, on a drawn leaf 0.99 to 1.00 at each, its tallest blade at 0.99 of the near
+leaves' top. The fit scales one width for the patch until 30° agrees, so the first leaf's blade is left
+at 1.29 of the near leaves level, 1.12 at 22° and 0.47 from above: taller and fuller at a walker's
+eye, as was seen.
+
+**The mean axis there is the leaves' mean rise with their mean reach**, headed as the first leaf is.
+A vector mean of a crown's axes would be worse: the ranks stand opposite and the shoots turn freely,
+so its reach all but cancels and it would show almost nothing from above.
+
+**The lever.** Of the row's, the blade's axis: it adds no triangle to an uncut stand (in a mown one a
+blade has two or one as its leaf is cut or not) and no blade to any. The row names the mean axis. Its
+area is right level and from above, but its tip stands at 0.61 of the leaf's length where the stand's
+tallest reach 0.92, so past the band the grass would drop by a third. The blade stands
+instead on **one of the leaves it stands for, drawn with a chance in proportion to its width**.
+A blade's area across a view is its width times a factor of its axis, so over the draw the mean is the
+sum over the leaves at every elevation, and tips stand at every height the near ones do. The price is
+the draw's spread, about 1.4 % of a square metre's area at 1,130 blades, and a crown here and there
+whose one wide blade lies flat. It is `coarse_drawn_axis`, for a blade a crown or a shoot; the draw is
+a hash of the seed and the first leaf, the levels nest by bake group as before, and a cut leaf's blade
+ends flat as it does.
+
+**What holds it.** `sward cover: coarse blades on drawn leaves show what the near leaves do`: the key
+and the refusal, the near leaves unmoved, each blade ending at the tip of its part's own leaf, the
+ranks drawn alike, the top within a tenth, the shown area within 6 % at six elevations (4 % for a
+blade a shoot, 10 % for a mown stand) where the first leaf's is over 1.35 level and under 0.7 from
+above, a shoot's blade on its first leaf with the field off, and a crown of one leaf unmoved. The
+fitted cover at 6° to 60° is a long case beside G256's, not run yet.
+
+**What is still to show.** The step on a card, by [G236's measure](grass-sward.md#the-measure): the
+strip at the first hand-off's distance with the near rung and then the coarse one, for its coverage
+ratio, ΔE*ab and top edge, with the field off and on, in a recipe whose crowns keep several leaves. At
+3840 × 2160 a metre at 4.2 m is 494 pixels, so the 0.31 of a leaf's length between the two tips is
+some 45 pixels of a 0.3 m leaf, and a coverage ratio of 1.12 against 1 is far over a pixel's edge. And
+the owner's eye, which has since called the crown's step "really good" (2026-12-04).
+
+**What stays open in the row.** The cost: the pair that says what the near band costs now, ribbons
+against `tall-sod-crown` at the default floor; the near band's extent, which brings the step nearer
+as it shrinks and so waits for the step; and triangles a cluster, whose one try was slower (G259).
+
 ### A shoot that stands as its species does (G261)
 
 **What was seen** (the forest proof of concept's need 191 (a), 2026-12-03): the short sod and the

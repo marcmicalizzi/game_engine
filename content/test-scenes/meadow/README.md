@@ -16,8 +16,8 @@ The fixture has a field, three existing birches at a shaded clearing edge, a slo
 layout is a deliberately small acceptance fixture, not a botanical/ecological simulation. Density
 is authored once in the paint and read from W72's resulting palette by `sward` placement.
 The script records the shade approximation and its controls. It never writes to the forest POC.
-Wetness is present in the ground mask; wetness-driven blade height and colour, and slope-driven
-stature, are still missing. The original v4 family had up to 20.67% card error. V5 changes shoot structure, allows leaf overhang to avoid cell seams and fits its coarse width/card cutoff at cook time.
+Wetness is present in the ground mask; this scene's placement draws neither blade height nor colour
+from it (a class's wetter families, G168, are not cooked here), nor stature from the slope. The original v4 family had up to 20.67% card error. V5 changes shoot structure, allows leaf overhang to avoid cell seams and fits its coarse width/card cutoff at cook time.
 The fixture is an acceptance candidate, not an accepted visual baseline.
 
 Use `engine-view --offscreen` for every capture. Current-main shadow measurements must use

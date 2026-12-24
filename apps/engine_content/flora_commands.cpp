@@ -130,7 +130,9 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
   // stated procedural floor where it does not — at the floor's roughness between blades.
   const flora::SwardForm floor_form =
       form_name.empty() ? flora::sward_recipe_form(file.sward) : named_form;
-  flora::SwardFloor floor_parts = flora::sward_default_floor(floor_form);
+  // G168: the floor and the standing dead of the recipe's own wetness.
+  const f64 site_wet = static_cast<f64>(file.sward.site_wet);
+  flora::SwardFloor floor_parts = flora::sward_default_floor(floor_form, site_wet);
   floor_parts.seed = file.sward.seed ^ (static_cast<u64>(file.sward.variant) << 48);
   image::Image role_images[6];
   const char* role_names[3] = {"ground/thatch", "ground/moss", "ground/soil"};
@@ -250,6 +252,7 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
   // G141: what the ground was composed over, and its two colours (flora.md, "Near and far").
   JsonValue under = JsonValue::object();
   under.set("form", JsonValue(std::string(form_names[static_cast<u32>(floor_form)])));
+  if (site_wet != 0) under.set("site_wet", JsonValue(site_wet));  // G168
   under.set("thatch", JsonValue(floor_parts.mix.thatch));
   under.set("moss", JsonValue(floor_parts.mix.moss));
   under.set("soil", JsonValue(floor_parts.mix.soil));

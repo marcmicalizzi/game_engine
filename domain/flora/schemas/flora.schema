@@ -804,7 +804,7 @@ enum CrownPattern : u8 {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(10) @additive(5, 6, 7, 8, 9, 10) {
+struct Sward @version(12) @additive(5, 6, 7, 8, 9, 10, 11, 12) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137); kentucky_bluegrass, creeping_bentgrass, chewings_fescue,
   /// hard_fescue, annual_bluegrass (G238, a lawn's).
@@ -948,6 +948,21 @@ struct Sward @version(10) @additive(5, 6, 7, 8, 9, 10) {
   /// writes none and is left out of the key. A placement reads them by `SwardFamily.steps`
   /// (docs/experiments/grass-sward.md, "The far card's steps (G275)").
   card_steps: u32 = 0 @since(10)
+  /// G168: the wetness of the ground this recipe grows on, 0..1 on the stature rule's own scale
+  /// (`meadow_wetness`: 0 the ground's own moisture, 1 a wet margin's). It draws fewer of the
+  /// `straw_share`'s dead leaves (half at 1, a design value), and `--sward-assets` bakes a floor with
+  /// more moss and a far colour with less standing dead; no leaf moves and no live leaf's colour
+  /// does. A placement picks among recipes of several wetnesses by `SwardFamily.site_wet`. Left out
+  /// of the key at 0 (docs/experiments/meadow-community.md, "The wet margin's colour (G168)").
+  site_wet: f32 = 0.0 @since(11)
+  /// G258, with sliver: a coarse blade (a shoot's, or a crown's with `coarse_crown`) stands on the
+  /// axis of one of the leaves it stands for, drawn by the seed with a chance in proportion to the
+  /// leaf's width, in place of the first and most upright of them. So over a patch the coarse blades
+  /// lean, reach and rise as the near leaves do, and hide what those hide at a grazing view as from
+  /// above, for the same triangles. A blade that stands for one leaf is that leaf either way. Off by
+  /// default, which enters no key (docs/experiments/grass-kinds.md, "A coarse blade on a leaf drawn
+  /// from its crown (G258)").
+  coarse_drawn_axis: bool = false @since(12)
 }
 
 
@@ -1209,7 +1224,7 @@ enum SwardFarShare : u8 {
   quartered
 }
 /// One density class, shared patches in two resident forms. Paths resolve relative to the scene.
-struct SwardFamily @version(3) @additive(3) {
+struct SwardFamily @version(4) @additive(3, 4) {
   /// Rendered density fraction: (0,1], ascending across the placement entry's families.
   density: f32 = 1.0
   /// Equal nonempty lists, 1..16 variants. Cards are cooked distance forms of the same meshes.
@@ -1223,6 +1238,13 @@ struct SwardFamily @version(3) @additive(3) {
   /// (16 - n) / 16 to 15/16 of that card. Empty: this class has none, and its cells take it or the
   /// class below whole.
   steps: string[] @since(3)
+  /// G168: the wetness its recipes were cooked for (`Sward.site_wet`), 0..1; the author keeps the
+  /// two equal, for the placement sees the cooked mesh's path alone. A family that repeats
+  /// the density of its form's last family with a greater `site_wet` is that class grown wetter: a
+  /// cell draws the class by its paint as before, then one of the class's families by its own
+  /// wetness, the two either side of it mixed by the cell's hash. With no density repeated it is
+  /// not read (docs/subsystems/flora.md, "Growth forms by site (G137)").
+  site_wet: f32 = 0.0 @since(4)
 }
 /// G137's stature rule (flora.md, "Growth forms by site"): two scores per cell, tall against
 /// short and tussock against sod, each a weighted sum of the site's fields and a value noise of the
