@@ -294,9 +294,8 @@ TEST_CASE("animation methods: a clip is attached, played, faded and stepped thro
   // Half a second at 60 Hz: the playhead has moved, as run_headless's own predicate reads it.
   const std::string player = std::string("{\"object\":\"") + k_yard +
                              "\",\"component\":\"engine.animation.AnimationPlayer\",\"field\":";
-  const JsonValue ran = host.call("session.run_headless",
-                                  s + ",\"seconds\":2,\"until\":" + player +
-                                      "\"time\",\"at_least\":0.5}}");
+  const JsonValue ran = host.call("session.run_headless", s + ",\"seconds\":2,\"until\":" + player +
+                                                              "\"time\",\"at_least\":0.5}}");
   CHECK(text_of(result_of(ran), "stopped") == "predicate");
   CHECK(number_of(result_of(ran), "ticks") >= 29);
   CHECK(number_of(result_of(ran), "ticks") <= 31);

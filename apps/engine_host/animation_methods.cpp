@@ -311,9 +311,9 @@ bool find_clip(const Library& library, std::string_view spelled, u32 skeleton, u
     return false;
   }
   if (skeleton != Library::k_not_found && clip.skeleton != skeleton) {
-    error = invalid("clip '" + clip.name + "' moves skeleton '" +
-                    library.skeleton(clip.skeleton).name + "', not '" +
-                    library.skeleton(skeleton).name + "'");
+    error =
+        invalid("clip '" + clip.name + "' moves skeleton '" + library.skeleton(clip.skeleton).name +
+                "', not '" + library.skeleton(skeleton).name + "'");
     return false;
   }
   return true;
@@ -385,9 +385,9 @@ bool animation_attach(protocol::Context& ctx, const protocol::AnimationAttachPar
   // gave it): a cut resets the playhead and ends any fade.
   if (done && !clip_id.is_null()) done = world->system->play(params.object, clip_id, 0.0f, true);
   if (!done) {
-    error = protocol::make_error(protocol::codes::k_internal_error,
-                                 "the skeleton could not be attached to object " +
-                                     hex_of(params.object));
+    error = protocol::make_error(
+        protocol::codes::k_internal_error,
+        "the skeleton could not be attached to object " + hex_of(params.object));
     return false;
   }
   fill_state(*world, params.object, out.state);
@@ -444,9 +444,9 @@ bool animation_play(protocol::Context& ctx, const protocol::AnimationPlayParams&
                : world->system->set_playhead(params.object, player.time, params.time, params.speed);
   }
   if (!done) {
-    error = protocol::make_error(protocol::codes::k_internal_error,
-                                 "the clip could not be started on object " +
-                                     hex_of(params.object));
+    error =
+        protocol::make_error(protocol::codes::k_internal_error,
+                             "the clip could not be started on object " + hex_of(params.object));
     return false;
   }
   fill_state(*world, params.object, out);
@@ -471,8 +471,7 @@ constexpr auto animation_library =
     &not_built<protocol::SessionRef, protocol::AnimationLibraryResult>;
 constexpr auto animation_attach =
     &not_built<protocol::AnimationAttachParams, protocol::AnimationAttachResult>;
-constexpr auto animation_play =
-    &not_built<protocol::AnimationPlayParams, protocol::AnimationState>;
+constexpr auto animation_play = &not_built<protocol::AnimationPlayParams, protocol::AnimationState>;
 
 #endif
 

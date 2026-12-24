@@ -238,10 +238,9 @@ TEST_CASE("protocol: a host's observer is told of a client's commits and steps, 
     JsonValue commands = JsonValue::array();
     commands.push_back(
         create_command(Id128::from_parts(0x35, n), "engine.content.AssetProvenance"));
-    const JsonValue applied =
-        host.ok("doc.apply", obj({{"session", JsonValue(session)},
-                                  {"commands", std::move(commands)},
-                                  {"attribution", attribution()}}));
+    const JsonValue applied = host.ok("doc.apply", obj({{"session", JsonValue(session)},
+                                                        {"commands", std::move(commands)},
+                                                        {"attribution", attribution()}}));
     CHECK(at(applied, "committed") == JsonValue(true));
   };
   // One session open when the observer is set and one opened after it: both are told of.

@@ -49,8 +49,7 @@ tunables::Bool log_agent_edits{
     "session.state_hash, which covers the log."};
 
 // `protocol::CommitObserver`: after the patch at `index` was saved.
-void log_edit(void* context, const protocol::Session& session, std::string_view action,
-              u32 index) {
+void log_edit(void* context, const protocol::Session& session, std::string_view action, u32 index) {
   if (!log_agent_edits.get()) return;
   RuntimeWorld* world = static_cast<OpsHost*>(context)->held(session.id());
   if (world == nullptr) return;
