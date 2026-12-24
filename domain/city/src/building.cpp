@@ -536,6 +536,8 @@ struct Maker {
       const u32 above = (floors - 1) * a_floor;
       return std::max<u32>(2, (above + r.units_per_elevator - 1) / r.units_per_elevator);
     };
+    // `program_width` reads the rules alone here. A form of it that reads something only `bar()`
+    // sets needs that set above this line, once the plate is known.
     const u32 most = 4 + 2 * static_cast<u32>(plate.ring.depth() / program_width(UnitKind::Studio));
     u32 a_floor = 0;
     if (stage != Stage::Massing || cars(n, most) > fit_main + fit_other) {
@@ -576,7 +578,10 @@ struct Maker {
     add_core(place(0, row, length - r.stair_cm, 2 * row), 0, other_cars, 0);
 
     const i32 mid = (b.footprint.x0 + b.footprint.x1) / 2;
-    const Rect lobby{mid - r.module_cm, b.footprint.z0, mid + r.module_cm, plate.ring.z0};
+    // Two modules wide, and never under a lobby's least width.
+    const i32 lobby_half =
+        std::max(r.module_cm, (r.min_width_cm[static_cast<u32>(SpaceKind::Lobby)] + 1) / 2);
+    const Rect lobby{mid - lobby_half, b.footprint.z0, mid + lobby_half, plate.ring.z0};
     const Rect& g = plate.ring;
     const i32 store_min = r.door_cm + 60;  // a store holds a door and a pier either side
     for (u32 f = 0; f < n; ++f) {

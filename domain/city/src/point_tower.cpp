@@ -32,6 +32,9 @@ constexpr i32 k_riser_max = 1778;
 constexpr i32 k_tread_min = 2794;
 constexpr i32 k_stair_width = 11176;
 
+// What a door keeps clear of its wall's ends (walls.cpp, `k_door_margin`).
+constexpr i32 k_door_pier_cm = 15;
+
 // The slab's own side clearance and width rule (`Maker::bar`).
 constexpr i32 k_slab_side_cm = 600;
 
@@ -60,6 +63,9 @@ bool fit_point_tower(const Rules& r, const Style& style, i32 lot_width, i32 lot_
   const i32 ad = avail.depth();
   if (aw <= 0 || ad <= 0) return false;
   const i32 c = r.corridor_cm;
+  // The ring's stretches open onto each other across the corridor's width, so a corridor with no
+  // room for a door and its two piers makes a ring nobody can walk round, and no plate.
+  if (c < r.door_cm + 2 * k_door_pier_cm) return false;
   const i32 row = stair_length(r);
   const i64 lot_area = i64{lot_width} * lot_depth;
   const i64 area_max = std::min({grid::mul_q(lot_area, style.coverage_q),
