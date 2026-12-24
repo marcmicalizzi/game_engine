@@ -88,6 +88,13 @@ struct TerrainTilesDesc {
   u32 far_levels = 0;
   u32 far_cells = 16;
   u32 far_ratio = 4;
+  // **A far tile drawn whole or not at all** (roadmap F6 and W18; renderer.md, "Ground to the
+  // horizon"): not zero, the rings draw the world tiles under a tile of the finest far level only
+  // when every one of them can be drawn, and otherwise that far tile draws its whole square, so its
+  // mesh does not depend on what the rings hold. Zero, the default, cuts what the rings hold out of
+  // it. In force only where `terrain_whole_far_tiles` says so. A word and not a bool, so that a
+  // description has no padding and two of them compare byte for byte.
+  u32 far_whole_tiles = 0;
 };
 
 // A tile's cells a side in `ring`: the description's, or 64 in the inner ring halving outwards to
@@ -112,7 +119,8 @@ struct TerrainFarError {
 bool derive_terrain_far(TerrainTilesDesc& desc, std::span<const TerrainFarError> measured,
                         f64 error_px, f64 proj_scale, u32 ratio_override = 0,
                         std::string* error = nullptr);
-// Assumes a filled outer ring; withheld world tiles can expose the fallback closer.
+// Assumes a filled outer ring; withheld world tiles can expose the fallback closer. With whole far
+// tiles in force the first starts nearer by a far tile's diagonal.
 f64 terrain_far_start_m(const TerrainTilesDesc& desc, u32 k) noexcept;
 struct RenderSettings;
 bool terrain_far_settings(TerrainTilesDesc& desc, const RenderSettings& settings, u32 height,
@@ -141,6 +149,14 @@ struct TerrainFarLevel {
 };
 // The far level `k` (1..desc.far_levels) of a valid description.
 TerrainFarLevel terrain_far_level(const TerrainTilesDesc& desc, u32 k) noexcept;
+// World tiles along a side of the finest far level's tile, the **block** a far tile covers; 0 with
+// no far levels.
+u32 terrain_far_block(const TerrainTilesDesc& desc) noexcept;
+// Whether a valid description draws its far tiles whole or not at all: it asks to
+// (`far_whole_tiles`), a block is more than one world tile, and its outermost ring is at least a
+// block's diagonal thick, and thick enough past the inner ring's hysteresis that a block waiting
+// for a tile the ring does not reach holds no inner ring's tile back.
+bool terrain_whole_far_tiles(const TerrainTilesDesc& desc) noexcept;
 // How far the ground reaches from a camera at the worst place its windows let it stand, metres: the
 // last far level's half-side less how far its centre can be from the camera (the outermost ring's
 // reach with no far level).
@@ -291,10 +307,15 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool chunk_spec(u32 level, u32 index, TerrainTileMeshSpec& out) const;
 
   // Where each drawn tile's chunk is: its level, and its place in `chunks(level)`. False for a tile
-  // the set does not draw (not held, or withheld: its level's window does not cover it).
+  // the set does not draw (not held; withheld: its level's window does not cover it; or held back).
   bool find(i32 x, i32 z, u32& level, u32& index) const noexcept;
   // Tiles the last rebuild left out because their level's window does not cover them.
   u32 withheld() const noexcept { return withheld_; }
+  // Tiles the last rebuild could have drawn and left to the finest far level because another tile
+  // of their block could not be (`TerrainTilesDesc::far_whole_tiles`; 0 where the rule is not in
+  // force). Counted apart from `withheld`: a tile its window does not cover asks for the window to
+  // move, and no window's move would draw one of these.
+  u32 held_back() const noexcept { return held_back_; }
   // Tiles of the layout built last that the terrain's holes leave without a triangle (W189): held
   // and keyed as any, drawn as nothing — no cluster DAG, no slot, no instance. By level, and over
   // every level.
@@ -386,6 +407,20 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool rebuild_changes(const TerrainRingLayout& target, f64 time_s, jobs::JobSystem* jobs,
                        u32& moved, std::string* error);
   void index_chunks();
+  // **Whole far tiles** (`whole_tiles_`). The rule, in one place for both rebuilds: whether a block
+  // with so many drawable tiles is the rings' (`whole_block`), and the level a tile is drawn at by
+  // that and its own drawable level, 0 for one its block holds back (`drawn_level`).
+  bool whole_block(u32 drawable) const noexcept;
+  u8 drawn_level(u64 tile) const noexcept;
+  // What each rebuild asks it over: the block a world tile is in, by its packed coordinates; a
+  // tile's drawable level noted in `drawable_`, its level's count and its block's; the blocks those
+  // notes turned, whose tiles join `touched_`, and then every touched tile's drawn level; and the
+  // whole rebuild's form, every block counted afresh from the tiles its windows and its budget
+  // left, and those held back taken out of `level_of`.
+  u64 block_of(u64 tile) const noexcept;
+  void note_drawable(u64 tile, u8 level);
+  void turn_blocks();
+  void hold_part_blocks(HashMap<u64, u8>& level_of);
   TerrainTileMeshSpec spec_of(i32 x, i32 z, u8 level, const HashMap<u64, u8>& level_of,
                               const TerrainRingLayout& layout) const noexcept;
   // Why a tile `build_tile` refused could not be made: its level, the lattice it asked for, and
@@ -459,6 +494,20 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool whole_last_ = true;
   // Held tiles the last whole rebuild held back for a level's slots, not yet asked again.
   u32 budget_withheld_ = 0;
+  // Whole far tiles, decided at the build (`terrain_whole_far_tiles`), and empty without them: the
+  // level each tile may be drawn at — what `level_of_` holds without the rule, and `count_` counts
+  // these — and each block's count of such tiles, with whether the rings draw it. The worker's, and
+  // reserved at the build.
+  struct FarBlock {
+    u32 drawable = 0;
+    bool drawn = false;
+  };
+  bool whole_tiles_ = false;
+  i32 block_side_ = 0;  // world tiles
+  HashMap<u64, u8> drawable_;
+  HashMap<u64, FarBlock> blocks_;
+  Vector<u64> block_keys_;  // the blocks whose count a rebuild changed
+  u32 held_back_ = 0;
   Vector<TerrainTile> building_;
   u64 generation_ = 0;
   u32 withheld_ = 0;

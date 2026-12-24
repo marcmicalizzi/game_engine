@@ -1098,6 +1098,70 @@ TEST_CASE("world tiles: the far levels meet the rings and each other with no cra
   }
 }
 
+TEST_CASE("world tiles: whole far tiles meet the rings with no crack and no seam") {
+  // The case above's first half with `TerrainTilesDesc::far_whole_tiles` (roadmap F6 and W18;
+  // renderer.md, "Ground to the horizon"): the rings' edge is a far tile's now, and nearer. Drawn
+  // by the device's own tier, the mesh pipeline or without mesh shaders the vertex one, and it says
+  // which; any device with 64-bit buffer atomics runs it.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_tiles_far_whole"};
+  SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
+  desc.terrain.dune_wavelength = 160.0f;  // bands every far level's spacing carries, as above
+  desc.terrain.dune_height = 8.0f;
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
+  constexpr u32 k_width = 256;
+  constexpr u32 k_height = 192;
+  CaptureChannels channels;
+  channels.depth = true;
+  channels.normals = true;
+  channels.ids = true;
+  TerrainTilesDesc t = small_far_tiles();
+  t.far_whole_tiles = 1;
+  REQUIRE(terrain_whole_far_tiles(t));
+  const Vec3 centre{3.0f, 0.0f, -2.0f};
+  TileRig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool, &t,
+                            absolute(WorldPos::origin(), centre)),
+                  rig.error);
+  MESSAGE("drawn by the raster path " << raster_name(rig.resolved.settings.raster));
+  const f32 ground = rig.ground->height(centre.x, centre.z);
+  Camera high = camera_between(Vec3{centre.x - 20.0f, 90.0f, centre.z + 30.0f},
+                               Vec3{centre.x + 100.0f, 0.0f, centre.z - 90.0f});
+  high.znear = 0.5f;
+  Camera low = camera_between(Vec3{centre.x, ground + 6.0f, centre.z},
+                              Vec3{centre.x + 300.0f, ground - 4.0f, centre.z - 180.0f});
+  low.znear = 0.1f;
+  for (const bool grazing : {false, true}) {
+    const Camera camera = grazing ? low : high;
+    rig.follow(camera);
+    CHECK(rig.tiles->held_back() > 0);  // the premise: some of the rings' tiles are the far level's
+    FrameDesc frame;
+    frame.camera = camera;
+    for (const f32 lod : {0.0f, 1.0f}) {
+      frame.lod_px = lod;
+      CapturedFrame shot;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &rig.error), rig.error);
+      const Census c = census(shot, inverse(rig.renderer.views()[0].view_proj), eye_of(camera),
+                              *rig.tiles, nullptr, 7, 6.0f);
+      MESSAGE((grazing ? "grazing" : "from 90 m")
+              << (lod == 0.0f ? ", the finest cut" : ", a pixel's cut") << ": " << c.covered
+              << " covered, " << c.holes << " holes; the normal's jump, largest: inside a tile "
+              << percentile(c.inside_excess, 1.0) << ", across two levels' borders "
+              << percentile(c.cross_level_excess, 1.0) << " (" << c.cross_level_pairs
+              << " pairs)");
+      CHECK(c.holes == 0);
+      CHECK(c.cross_level_pairs > 0);
+      CHECK(percentile(c.cross_level_excess, 1.0) <= percentile(c.inside_excess, 1.0) + 0.016f);
+    }
+  }
+}
+
 TEST_CASE("world tiles: in time-lapse, one surface time, each level's bound, and no seam") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1460,7 +1524,13 @@ TEST_CASE("world tiles: a long flight keeps what is resident bounded and drops n
   // there until 2026-10-03, every one the arenas' free lists reaching a new length as a far
   // square's move freed a strip of tiles at once (`GpuScene::give_range`), 4 of them on the frames
   // a far square moved; the lists are sized for the most they can hold since.
-  const TerrainTilesDesc t = small_far_tiles();
+  TerrainTilesDesc t = small_far_tiles();
+  // And with far tiles whole or not at all, where the rings' tiles come and go a block at once.
+  SUBCASE("far tiles with the rings' tiles cut out of them") {}
+  SUBCASE("far tiles whole or not at all") {
+    t.far_whole_tiles = 1;
+    REQUIRE(terrain_whole_far_tiles(t));
+  }
   RenderSettings settings;
   settings.shadows = ShadowMode::Off;
   jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
