@@ -643,10 +643,13 @@ struct JumpRun {
 // in ticks. Left to the machine it was not: a read-ahead thread that won its race read a drop's
 // tiles before the walker asked them, and one that ran fast landed a drop within a tick that the
 // case meant to find still waiting two ticks on (the merge gate's Linux leg was red once each way,
-// 2026-12-03). Without `settle` nothing is parked or given time.
+// 2026-12-03). Without `settle` nothing is parked or given time. Without `collision_rests` the
+// sets' threads still get each frame's rest and the collision's workers never do: a jump's ground
+// is read and its ring is never built ahead.
 JumpRun jump_session(const Ridge& ridge, tunables::Tunable& ahead_m, const input::ActionMap& map,
                      const Vector<input::RawEvent>& events, const view::SessionHeader& header,
-                     const char* radius, bool settle, u64 teleport_tick = 100) {
+                     const char* radius, bool settle, u64 teleport_tick = 100,
+                     bool collision_rests = true) {
   REQUIRE(ahead_m.set_from_text(radius, nullptr));
   tileset::TileSet drawn_set;
   std::string why;
@@ -703,8 +706,10 @@ JumpRun jump_session(const Ridge& ridge, tunables::Tunable& ahead_m, const input
       drawn_set.pause_ahead(false);
       own_set->settle();
       drawn_set.settle();
-      walker.pause_collision_ahead(false);
-      walker.settle_collision_ahead();
+      if (collision_rests) {
+        walker.pause_collision_ahead(false);
+        walker.settle_collision_ahead();
+      }
       park(true);
     }
   }
@@ -1266,6 +1271,34 @@ TEST_CASE("walk: a teleport under a hold lands on the builds its workers finishe
   CHECK(replay.walk_hash == live.walk_hash);
   CHECK(replay.trajectory_hash == live.trajectory_hash);
   CHECK(replay.timing.held_ticks == live.timing.held_ticks);
+}
+
+// **The ground read is not enough** (W200): the same jumps with the collision's workers parked for
+// the whole session, so each jump's ground is resident within a frame or so and its ring is never
+// built ahead. Each waits the whole bound, half a second of ticks, and the bound is counted. The
+// case before this one cannot say it: there the builds are finished as soon as the ground is read.
+// Red when a jump lands on its ground alone.
+TEST_CASE("walk: a teleport under a hold waits to its bound for a ring that is never built") {
+  const Ridge ridge;
+  tunables::Tunable* ahead_m = tunables::find("walk.ground.ahead_m");
+  REQUIRE(ahead_m != nullptr);
+  const ResetTunable reset{ahead_m};
+  const input::ActionMap map = view::default_fly_map();
+  const Vector<input::RawEvent> events = jump_events();
+  view::SessionHeader header = jump_header();
+  header.walk.landing_s = 0.5f;
+  header.walk.hold_s = 0.5f;
+  const JumpRun live = jump_session(ridge, *ahead_m, map, events, header, "96", true, 102, false);
+  REQUIRE(live.header.landings.size() == 2);
+  MESSAGE("the jumps waited " << live.header.landings[0] << " and " << live.header.landings[1]
+                              << " ticks, " << live.timing.holds_expired << " waits to the bound");
+  CHECK(live.teleports == 2);
+  CHECK(live.walking);
+  if (live.collision == "physics") {
+    CHECK(live.header.landings[0] == 120u);
+    CHECK(live.header.landings[1] == 120u);
+    CHECK(live.timing.holds_expired >= 2);
+  }
 }
 
 // **A held walker is exactly where it was, in the air too** (W200): two walkers jump; one is held
