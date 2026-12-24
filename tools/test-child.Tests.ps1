@@ -134,6 +134,23 @@ if (`$Depth -eq 'first') { & '$((Get-Process -Id $PID).Path)' -NoProfile -File `
     $marks.Count -eq 0 -and $markFolder.TrimEnd('\', '/') -eq $scratch
   } { $markFolder; $marks }
 
+  # The child ends at once and what it started keeps its output: nothing but the wait would show it.
+  $lingers = New-Script 'lingers.ps1' @"
+`$i = [System.Diagnostics.ProcessStartInfo]::new('$((Get-Process -Id $PID).Path)', '-NoProfile -Command Start-Sleep 600')
+`$i.UseShellExecute = `$false
+"left `$([System.Diagnostics.Process]::Start(`$i).Id)"
+exit 0
+"@
+  Write-Host '  (the next line is the case''s own: a child that leaves a process running)'
+  $r = Invoke-TestChild -Script $lingers -TimeoutSeconds 15
+  $heard = -not (Confirm-TestChild $true)
+  $told = @(Get-TestChildReport) -join "`n"
+  $null = Confirm-TestChild $true   # met: the report is about the children after it again
+  if ($r.Out -match 'left (\d+)') { Stop-Process -Id ([int]$Matches[1]) -Force -ErrorAction SilentlyContinue }
+  Test-That 'one that answered and left a process holding its output: its code, and a fault at the next check that says so' {
+    $r.Verdict -eq 'answered' -and $r.Code -eq 0 -and $r.LeftRunning -and $heard -and $told -match '^the child left a process running \(exit 0 after 1[5-9]' -and $told -match 'that process was not stopped'
+  } { $r | Out-String; $told }
+
   Write-Host 'the script sees what `pwsh -File` gives it'
   $echo = New-Script 'echo.ps1' @'
 param([string]$Name, [int]$Slot, [switch]$Force, [Parameter(ValueFromRemainingArguments)]$Rest)

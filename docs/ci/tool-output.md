@@ -125,7 +125,9 @@ text that does not parse is `never-ran`: its mark is written by the same text, a
 
 **A child that never ran, or was killed, fails the next check whatever that check asked**, because "the
 exit code is not 0" holds of a child that never ran; a file's last check, `no child was lost after the
-last check above`, asks nothing else, for a child started after the others. It is not started again. What a failure prints:
+last check above`, asks nothing else, for a child started after the others. It is not started again. One that answered and left a process holding its output
+until the timeout is a fault as well (`the child left a process running`): the process is not stopped, since
+its parent is gone and with it the way to find it. What a failure prints:
 
 ```
   FAIL claim without -Owner is a usage error (2)

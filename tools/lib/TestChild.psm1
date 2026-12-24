@@ -11,6 +11,9 @@
 #   never-ran   the host could not be started, or it exited before the script's first statement.
 #   killed      it outlived -TimeoutSeconds and was stopped with everything it had started.
 #
+# An answered child can still be a fault: LeftRunning says that a process it started held its output
+# open until the time was up, so something of the test's is running that no check would hear of.
+#
 # What tells the first two apart is a mark: the child runs tools/lib/TestChildStart.ps1, which writes
 # a file and then becomes the script. An exit code cannot do it (a runtime that finds no memory to
 # start in exits 137, which is a kill's code as well, and pwsh given no such script exits 64, which a
@@ -111,13 +114,14 @@ function Format-Child($Call) {
   $head = switch ($Call.Verdict) {
     'never-ran' { "the child never ran ($code after $took): $($Call.Call)" }
     'killed' { "the child was killed by its test after ${took}: $($Call.Call)" }
+    { $Call.LeftRunning } { "the child left a process running ($code after $took): $($Call.Call)"; break }
     default { "last child: answered, $code after ${took}: $($Call.Call)" }
   }
   $lines = @($head)
   if ($Call.Why) { $lines += "  why: $($Call.Why)" }
   $said = ConvertTo-LogText $Call.Out
   $lines += if ($said) { @($said -split "`n" | ForEach-Object { "  it said: $_" }) } else { '  it said nothing' }
-  if ($Call.Verdict -ne 'answered') {
+  if ($Call.Verdict -ne 'answered' -or $Call.LeftRunning) {
     $lines += "  started $($Call.Started.ToString('yyyy-MM-dd HH:mm:ss.fff', $c)); not tried again"
     $lines += "  the machine then: $($Call.Machine)"
   }
@@ -128,7 +132,7 @@ function Format-Child($Call) {
 # an error of its own (a report the child never wrote) before any check is made.
 function Add-EndedCall($Call, [switch]$Quiet) {
   $script:Last = $Call
-  if ($Call.Verdict -eq 'answered') { return }
+  if ($Call.Verdict -eq 'answered' -and -not $Call.LeftRunning) { return }
   $Call.Machine = Get-MachineState
   if ($Quiet) { return }
   $script:Unread.Add($Call)
@@ -139,7 +143,7 @@ function Add-EndedCall($Call, [switch]$Quiet) {
 function New-Call([string]$Call) {
   return [pscustomobject]@{
     Verdict = 'never-ran'; Code = $null; Out = ''; Lines = @(); AllLines = @(); Err = ''; Why = ''
-    Started = [datetime]::Now; Seconds = 0.0; Call = $Call; Machine = ''; Id = 0
+    Started = [datetime]::Now; Seconds = 0.0; Call = $Call; Machine = ''; Id = 0; LeftRunning = $false
   }
 }
 
@@ -167,7 +171,8 @@ function Invoke-TestChild {
   .DESCRIPTION
     Returns Verdict (answered, never-ran, killed), Code (null when there was no process to give one),
     Out (both streams, a line at a time as they were read: `*>&1 | Out-String`) and AllLines (its
-    lines), Lines (standard output's lines) and Err (standard error's text), Started, Seconds, Why, Machine and Id. The child
+    lines), Lines (standard output's lines) and Err (standard error's text), Started, Seconds, Why, Machine, Id and
+    LeftRunning. The child
     gets this process's environment, its current location and its standard input. $LASTEXITCODE is
     the child's code afterwards, as after `& pwsh`.
 
@@ -250,7 +255,7 @@ function Invoke-TestChild {
         $call.Code = $process.ExitCode
         $call.Verdict = if ($marked) { 'answered' } else { 'never-ran' }
         if (-not $marked) { $call.Why = Get-NeverRanWhy $err.ToString() }
-        elseif ($streams.Count -gt 0) { $call.Why = 'it exited, and a process it started still held its output open when the time was up' }
+        elseif ($streams.Count -gt 0) { $call.LeftRunning = $true; $call.Why = "it exited, and a process it started still held its output open after the $TimeoutSeconds s this test gives a child; that process was not stopped" }
       } else {
         $call.Verdict = 'killed'
         $call.Why = "it was still running after the $TimeoutSeconds s this test gives a child, $(if ($marked) { "and had reached the script" } else { "and had not reached the script's first statement" })"
@@ -341,7 +346,8 @@ function Update-Started {
 function Confirm-TestChild {
   <#
   .SYNOPSIS
-    A check's result, made false when a child started since the last check never ran or was killed.
+    A check's result, made false when a child since the last check never ran, was killed or left a
+    process running.
   .DESCRIPTION
     Once a fault: the checks after it are judged by what they ask, and the test has failed already.
   #>
