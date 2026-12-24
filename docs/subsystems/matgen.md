@@ -479,7 +479,7 @@ on a floor. The sets are **not** stochastic: three offset copies blended would c
 
 What it does not draw: a bond (headers, through-stones), quoins at a corner (a set knows no
 corner), random rubble brought to courses every 30 to 35 cm, wear along a path, a slab's bedding
-planes. The ranges and their sources (a conservation guide's snippet for flags, a builder's
+planes. The ranges and their sources (a conservation guide for flags, a builder's
 textbook for rubble) are on [the structures' grounding page](../experiments/vernacular-shell.md#laid-work).
 
 Rock sets are `stochastic` (R131: a rock set is laid over cliffs many times its repeat, as
