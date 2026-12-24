@@ -115,6 +115,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/reference_lamps_tests.cpp
                     # R71: a smooth surface reflects the scene (content/test-scenes/glass-street).
                     tests/surface_reflect_tests.cpp
+                    # R253: the mirror cut's switch, and the least of an image; no device.
+                    tests/reflect_switch_tests.cpp
                     # R257: what a reflection can see when the eye cannot (content/test-scenes/glass-reach).
                     tests/reflect_reach_tests.cpp
                     # R264: a city of unique facades along a walk (reflection-reach.md).

@@ -2668,6 +2668,20 @@ the capped pixels' count left as padding, zeroed with them), read back one frame
 resolve declares the visible list written whenever the frame traces surfaces, as the cap's count
 does.
 
+**A distance past which no mirror ray is traced** (R253, `renderer.reflect.cut_m`, **0 = off, the
+default**; written 2026-12-22, not yet compiled or run). A smooth pixel whose surface stands the cut's
+metres or more from the eye traces no ray and takes **the sky alone** along its mirror direction, as
+a ray that met nothing does (not R260's far field, which is a second ray): a far pane between
+buildings shows sky where its neighbour stands. Over the cut's last quarter
+(`gfx::reflect_cut_weight`) the ray's picture is mixed into that sky by the distance alone, so there
+is no line where the rays stop; a pixel in that band still traces its whole ray. **Off, no pipeline
+is given the constant** (`gfx::k_spec_reflect_cut`) and every line of the cut is behind it. Read as
+each resolve pipeline is made: set it before the renderer is. The water's reflection, R235's ray
+through a pane, the bounce and the eye's shell do not change. **The reference path tracer ignores
+it** and traces at every distance, so compare the two with the cut off. Held with no device by
+`reflect_cut_tests.cpp` and `reflect_switch_tests.cpp`, and on a card by `surface_reflect_tests.cpp`
+(the picture before, in and past the band, and the rays counted).
+
 **What holds it** (`surface_reflect_tests.cpp`, on the tree's fixture
 `content/test-scenes/glass-street`: two walls of glass at 0.06 across a 14 m street, a red box
 behind the eye and outside its view, beside the near wall a honed panel at 0.15 and a rough one at
@@ -5423,6 +5437,8 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 
 R270's `gfx::k_spec_transmit_share` (270) is one more on the resolve's family, the bounce's sample and the reference's pipeline, in a scene with a transmitting material loaded with `renderer.glass.share` on, and on none by default ("Glass seen through", "A pane not seen through").
 
+R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.reflect.cut_m` is over 0, the resolve traces and the scene has a smooth material. Its value is the distance, so each distance is a compile of its own.
+
 | id | constant | read in | set where |
 |---:|---|---|---|
 | 71 | `gfx::k_spec_scene_reflect` | `surface_reflect.slang` | a smooth material (R71) |
@@ -5433,6 +5449,7 @@ R270's `gfx::k_spec_transmit_share` (270) is one more on the resolve's family, t
 | 236 | `gfx::k_spec_scene_projection` | `material.slang` | 0 where no material is projected (R236) |
 | 244 | `gfx::k_spec_scene_vertex_color` | `material.slang` | the scene holds vertex colours, `renderer.material.vertex_color` (off), on every resolve pipeline and class, the bounce's sample and the reference (R244; "A mesh's vertex colour", above) |
 | 245 | `gfx::k_spec_sward_shade` | `visibility_resolve.slang` | the sward vertex's own shade, `renderer.sward.vertex_shade` (off), on every resolve pipeline and class, its value where the occlusion's fade ends for an instance with no hand-off band of its own, in centimetres (G245, 2026-12-22, built, not yet drawn on a card; [grass kinds](../experiments/grass-kinds.md), section 10) |
+| 253 | `gfx::k_spec_reflect_cut` | `surface_reflect.slang` | the mirror rays' cut in metres, `renderer.reflect.cut_m`, over 0 (R253) |
 | 261 | `gfx::k_spec_scene_tint` | `material.slang` | an instance has [a tint](#an-instances-tint), on the pipelines 244 goes on (R261) |
 | 270 | `gfx::k_spec_transmit_share` | `material.slang` | a pane gives up its transmitted share, `renderer.glass.share` (off), in a scene with a transmitting material (R270) |
 | 274 | `gfx::k_spec_water_live_detail` | `water.slang` | a live body's flow drawn as ripples, `renderer.water.live_detail` (off, when no pipeline is given it), on the pipelines 365 goes on (R274, 2026-12-22; [water](water.md#the-flows-own-surface)) |
