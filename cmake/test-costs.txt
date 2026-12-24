@@ -391,6 +391,7 @@ water shore_scene_tests.cpp 5  # b105-msvc-debug
 water lifted_tail_tests.cpp 3  # b105-msvc-debug
 water live_body_shore_tests.cpp 3  # b105-msvc-debug
 water live_plunge_tests.cpp 3  # b105-msvc-debug
+water channel_flume_tests.cpp 2  # W387 estimate, to measure: channel_relief_tests.cpp's seconds, whose compute probe it reads by the same shader
 water channel_relief_tests.cpp 2  # b105-msvc-debug
 water gust_tests.cpp 2  # b105-msvc-debug
 water swash_tests.cpp 2  # b105-msvc-debug

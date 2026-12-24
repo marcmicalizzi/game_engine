@@ -23,17 +23,17 @@ engine_module(NAME water LAYER systems OPTIONAL WHOLE_ARCHIVE
 # water_scene_tests.cpp: the renderer's reader over a scene with a `water` block (meshes, instances,
 # materials, the collision mark), and on a GPU the oasis pool's captures with and without it.
 #
-# PARTS 5 (T416; four since T386, three since T268): the suite's work is mostly the driver's first
+# PARTS 6 (T454; five since T416, four since T386): the suite's work is mostly the driver's first
 # compiles of the water resolve's pipelines, so it swings with what the driver's cache kept. On
 # 2026-12-21, after a night of changes to those shaders, it was 1,913 s in msvc-debug, three parts
 # of 638 s against a GPU test's 600 s of work, which a configure refuses; four were 479, 478, 478
 # and 478 s (docs/ci/parts-and-the-line.md, "The water suite in four parts"). A day on, with the
 # estimates of files not yet measured, the rows are 2,179 s and four parts 545 s, one new test file
 # from the line; five are 453 s at the most, which is one file ("The renderer's suite in seven
-# parts, the water's in five", the same page). By the rows of 2026-12-24 five are about 572 s each,
-# 200 s of the suite an estimate of R344's file, and no file is more than 305 s ("The water's three
-# long files, split", the same page).
-engine_module_tests(NAME water PARTS 5
+# parts, the water's in five", the same page). By the rows of 2026-12-24 five are 573 s, ten
+# rows of them estimates and one measured row from a refusal; six are 477 s at the most, and no file
+# is more than 305 s ("The water's three long files, split", the same page).
+engine_module_tests(NAME water PARTS 6
   SOURCES tests/water_tests.cpp tests/query_tests.cpp tests/water_scene_tests.cpp tests/fill_tests.cpp tests/shore_scene_tests.cpp tests/size_table.cpp tests/swash_tests.cpp tests/swash_scene_tests.cpp
           tests/channel_tests.cpp tests/channel_scene_tests.cpp tests/reflect_scene_tests.cpp
           tests/wet_ground_scene_tests.cpp

@@ -140,9 +140,11 @@ file divides. By the last column the suite is 2,658 s, 532 a part in five parts 
 By the column before it the same files are at most 331 s. The rows in `cmake/test-costs.txt` for the
 eight files are these sums and not a run of the files, marked so until a gate writes them.
 
-R344's file came beside them the same day with an estimate of 200 s: the rows are then 2,859 s and
-the deal gives a part 572 s at the most, 28 under the line, so the next file of that size needs a
-sixth part.
+**Six parts, since the same day.** R344's file came beside them with an estimate of 200 s, and W387's
+`channel_flume_tests.cpp` with one of 2: the rows are then 2,861 s and five parts 573 s at the most,
+27 under the line. Ten of the rows are estimates, so one of them measured a little higher would have
+its configure refused, on the commit that writes the table after a green gate. Six parts are 477 s
+five times and 476.
 
 ## The viewer in eight parts (T399)
 
@@ -438,7 +440,7 @@ and a small tree written in the test holds that reader to CTest's own listing wi
 without. A bundle (`tools/package-tests.ps1`) reads CTest's listing, so it carries the locks as it did.
 
 **Memory.** At `-Jobs <n>` a no-driver run may now have `n` of the large test processes open at once
-where it had two. The renderer's seven parts and water's five, up to 492 and 453 s each by the cost
+where it had two. The renderer's seven parts and water's six, up to 492 and 477 s each by the cost
 table (seconds with a driver), are the longest that no other lock orders, so they are what would meet.
 Measured for the renderer's seven, below: 235 MB of private memory between the four at once, 161 MB in
 the largest. Water's have not been measured. The job count is the bound: nothing here raises it, and a
