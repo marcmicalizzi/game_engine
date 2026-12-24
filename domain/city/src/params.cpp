@@ -577,15 +577,17 @@ bool convert_rules(const BuildingRules& r, Rules& out, std::string& error) {
   }
   for (const RoomMinimum& m : r.minimums) {
     const u32 k = static_cast<u32>(m.kind);
-    if (k >= k_space_kinds || !positive(m.width) || m.depth < m.width) {
-      error = "building.minimums: a minimum names no space kind, or its depth is below its width";
-      return false;
-    }
+    // The sides first, so a side that is no length at all is refused as that and not as a shape.
     for (const f32 v : {m.width, m.depth}) {
-      if (const char* fault = length_fault(v)) {
+      const char* fault = k < k_space_kinds ? length_fault(v) : nullptr;
+      if (fault != nullptr) {
         error = std::string("building.minimums[") + space_kind_name(m.kind) + "]: a side " + fault;
         return false;
       }
+    }
+    if (k >= k_space_kinds || m.depth < m.width) {
+      error = "building.minimums: a minimum names no space kind, or its depth is below its width";
+      return false;
     }
     out.min_width_cm[k] = to_cm(m.width);
     out.min_depth_cm[k] = to_cm(m.depth);

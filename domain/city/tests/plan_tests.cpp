@@ -540,8 +540,8 @@ TEST_CASE("city params hostile: a building rule past 100 km is refused by name")
 }
 
 // Hostile (P28): inside the range a module can still be too long for its island. One of 100 km took
-// every arterial to one line, and the central park's size divided by the superblocks' mean area,
-// none. Before the mend making this plan ended the process.
+// an axis' arterials to one line, and the central park's size divided by the superblocks' mean
+// area, none. Before the mend making this plan ended the process.
 TEST_CASE("city plan hostile: a module that leaves the island no block is refused") {
   IslandParams source = default_island_params();
   source.building.module = 100'000.0f;
@@ -550,21 +550,26 @@ TEST_CASE("city plan hostile: a module that leaves the island no block is refuse
   REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
   Plan plan;
   CHECK(!generate_plan(p, plan, error));
-  CHECK_MESSAGE(error.find("building: module") == 0, error);
+  CHECK(error ==
+        "building: module snaps the arterials of an axis to one line, so the island has no block");
   MESSAGE(error);
 }
 
 // Hostile (P28): a room's least size is a length of the rules too. One that rounded to nothing was
-// kept as a room with no least size.
+// kept as a room with no least size. A side that is nothing, no number or without end is refused as
+// a side, not as a depth below its width.
 TEST_CASE("city params hostile: a room's least size is held to the same range") {
   const f32 k_nan = std::numeric_limits<f32>::quiet_NaN();
+  const f32 k_inf = std::numeric_limits<f32>::infinity();
   struct Bad {
     f32 width, depth;
     const char* what;
   };
   for (const Bad& bad :
        {Bad{0.004f, 3.0f, "rounds to zero centimetres"}, Bad{3.0f, 1.0e6f, "is longer than 100 km"},
-        Bad{3.0f, k_nan, "must be positive"}}) {
+        Bad{3.0f, k_nan, "must be positive"}, Bad{k_nan, 3.0f, "must be positive"},
+        Bad{0.0f, 3.0f, "must be positive"}, Bad{3.0f, 0.0f, "must be positive"},
+        Bad{k_inf, 3.0f, "is longer than 100 km"}, Bad{3.0f, k_inf, "is longer than 100 km"}}) {
     IslandParams source = default_island_params();
     for (RoomMinimum& m : source.building.minimums) {
       if (m.kind != SpaceKind::Bedroom) continue;

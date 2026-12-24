@@ -694,10 +694,11 @@ bool generate_plan(const Params& params, Plan& out, std::string& error, jobs::Jo
     error = "the island has no city: every superblock is water, mountain or greenbelt";
     return false;
   }
-  // A module far longer than the arterials' spacing snaps them all onto one line, and what follows
+  // A module far longer than the arterials' spacing snaps an axis' lines onto one, and what follows
   // divides by the superblocks' mean area.
   if (city_area == 0) {
-    error = "building: module snaps every arterial to one line, so the island has no block";
+    error =
+        "building: module snaps the arterials of an axis to one line, so the island has no block";
     return false;
   }
   const i64 anchor_x = sum_x / city_cells + (harbour_x - sum_x / city_cells) * 3 / 10;
