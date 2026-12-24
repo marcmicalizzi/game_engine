@@ -399,7 +399,9 @@ one size. The numbers chosen: the foam a front laid covers (t1 / t)^(2/3) of wha
 sheet stretches (Ritter's dam break, whose velocity gradient is 2 / (3 t), carried to a slope by
 Shen and Meyer 1963: not opened, but read 2026-12-24 as Hu, Li, He, Pähtz and Yue 2015, *Coastal
 Eng.* 96, 27–37, arXiv 1412.7711, §3.2.1, restate it, for a plane beach without friction; the 2/3 power is
-*derived* from it), from a collapse
+*derived* from it. A limit: Hogg, Baldock and Pritchard 2011, *J. Fluid Mech.* 666, 521–553, read the same day,
+report that the related form of Peregrine and Williams 2001, itself not opened, gives less depth than was
+measured), from a collapse
 `k_swash_spread_t0` = 0.03 of a period; lines of foam 9 to 27 cm wide, broken by a 3 m field, on the zero line of a 1.5 m field
 drawn out along the run, the density a quarter between and 1.75 times on them; the lace's cell 0.1 m + 1.5 times the
 depth, to the raft's 0.6 H; three octaves a factor of two apart, the finer at 0.35; the surf's and
