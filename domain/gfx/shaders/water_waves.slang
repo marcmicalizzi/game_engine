@@ -39,6 +39,7 @@ static const float k_water_turn[4] = {0.0, 0.55, -0.8, 0.35};
 // A wave's phase at the clock's zero, in [0, 1): an integer hash of the seed and the wave.
 // The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
 // `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 float water_phase(uint seed, uint wave) {
   uint h = seed * 0x9E3779B9u + (wave + 1u) * 0x85EBCA6Bu;
   h ^= h >> 16;
@@ -62,6 +63,7 @@ struct WaterWave {
 
 // The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
 // `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 uint water_hash2(int2 c) {
   uint h = uint(c.x) * 0x8DA6B343u ^ uint(c.y) * 0xD8163841u;
   h ^= h >> 16;
@@ -95,6 +97,7 @@ static const float k_water_max_lift = 0.7;           // gfx::k_water_max_lift
 // gfx::water_envelope_hash.
 // The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
 // `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 uint water_envelope_hash(uint along, uint across, uint salt) {
   uint h = along * 0x8DA6B343u ^ across * 0xD8163841u ^ salt * 0xCB1AB31Fu;
   h ^= h >> 16;

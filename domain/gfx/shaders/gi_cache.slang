@@ -136,6 +136,7 @@ int64_t3 gi_point_mm(FrameEye eye, float3 from_eye) {
 
 // MurmurHash3's 64-bit finalizer (Austin Appleby, public domain), as `mix64` in
 // core/hash/hash.h, where the credit is.
+// engine-credit: smhasher
 uint64_t gi_mix(uint64_t h) {
   h ^= h >> 33;
   h *= 0xff51afd7ed558ccdULL;
@@ -755,6 +756,7 @@ static const float k_gi_shell_near_m = 50.0;
 // sampling.slang's `pcg_hash`: it follows the code of Melissa O'Neill's pcg-c (Apache-2.0 OR MIT,
 // taken under MIT; licence read at raw.githubusercontent.com on 2026-12-24):
 // third_party/LICENSES.md, "Routines that follow a source".
+// engine-credit: pcg-c
 uint gi_shell_hash(uint v) {
   v = v * 747796405u + 2891336453u;
   const uint w = ((v >> ((v >> 28u) + 4u)) ^ v) * 277803737u;

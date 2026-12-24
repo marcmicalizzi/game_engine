@@ -95,6 +95,7 @@ float2 hit_uv(MaskTables tables, uint64_t triangles, ClusterDesc cluster, uint p
 // not shimmer.
 // The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
 // `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 uint fade_hash(uint2 pixel, uint seed) {
   uint h = pixel.x * 0x8da6b343u ^ pixel.y * 0xd8163841u ^ seed * 0xcb1ab31fu;
   h ^= h >> 16;

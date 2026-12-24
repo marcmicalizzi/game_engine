@@ -57,6 +57,7 @@ void add_box(Soup& soup, Vec3 lo, Vec3 hi) {
 // a random engine's implementation.
 // lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
 // domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 u32 mix(u32 x) noexcept {
   x ^= x >> 16;
   x *= 0x7feb352du;

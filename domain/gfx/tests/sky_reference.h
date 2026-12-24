@@ -181,6 +181,7 @@ inline double distance_to_top(double bottom, double top, double r, double h, dou
 }
 
 // Bruneton's pair; the source and its licence are at `transmittance_uv`.
+// engine-credit: precomputed_atmospheric_scattering
 inline double tex_from_unit(double x, double n) { return 0.5 / n + x * (1.0 - 1.0 / n); }
 inline double unit_from_tex(double u, double n) { return (u - 0.5 / n) / (1.0 - 1.0 / n); }
 
@@ -228,6 +229,7 @@ struct Tables {
 // BSD-3-Clause, Copyright (c) 2017 Eric Bruneton, Copyright (c) 2008 INRIA; the licence was read at
 // raw.githubusercontent.com on 2026-12-24. Its notices are kept in third_party/LICENSES.md,
 // "Routines that follow a source".
+// engine-credit: precomputed_atmospheric_scattering
 inline void transmittance_uv(const Sky& s, double r, double h, double mu, double& u, double& v) {
   const double big_h = std::sqrt((s.top - s.bottom) * (s.top + s.bottom));
   const double rho = std::sqrt(std::max(h * (2.0 * s.bottom + h), 0.0));
@@ -369,6 +371,7 @@ inline Table build_multiscatter(const Sky& s, const Tables& tables) {
 // repository's MIT License, so these lines are to be rewritten from the published mathematics:
 // third_party/LICENSES.md, "Routines that follow a source"; what was read is in
 // docs/subsystems/gfx.md, "The sky".
+// engine-credit: UnrealEngineSkyAtmosphere
 inline void horizon(const Sky& s, double h, double& zenith_horizon, double& beta) {
   const double r = s.bottom + h;
   const double v = std::sqrt(std::max(h * (2.0 * s.bottom + h), 0.0));
@@ -382,6 +385,7 @@ inline double azimuth(Dvec3 d) {
 }
 
 // The zenith half is UnrealEngineSkyAtmosphere's: the credit is at `horizon`.
+// engine-credit: UnrealEngineSkyAtmosphere
 inline void view_uv(const Sky& s, double h, Dvec3 d, double& u, double& v) {
   double zh, beta;
   horizon(s, h, zh, beta);
@@ -397,6 +401,7 @@ inline void view_uv(const Sky& s, double h, Dvec3 d, double& u, double& v) {
 }
 
 // The zenith half is UnrealEngineSkyAtmosphere's: the credit is at `horizon`.
+// engine-credit: UnrealEngineSkyAtmosphere
 inline Dvec3 view_direction(const Sky& s, double h, double u, double v) {
   double zh, beta;
   horizon(s, h, zh, beta);

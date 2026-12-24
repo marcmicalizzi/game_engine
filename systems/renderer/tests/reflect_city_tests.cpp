@@ -122,6 +122,7 @@ constexpr f64 k_pool_radius = 12.0;
 
 // lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
 // domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 u32 mix(u32 h) {
   h ^= h >> 16;
   h *= 0x7feb352du;

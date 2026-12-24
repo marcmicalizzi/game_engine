@@ -220,6 +220,7 @@ inline f64 water_capillary_group_ratio(f64 k) noexcept {
 // wave's own salt (its phase's bits), to two values in [-1, 1].
 // The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
 // `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 inline u32 water_envelope_hash(u32 along, u32 across, u32 salt) noexcept {
   u32 h = along * 0x8DA6B343u ^ across * 0xD8163841u ^ salt * 0xCB1AB31Fu;
   h ^= h >> 16;
@@ -425,6 +426,7 @@ inline void water_band_steepness(const f64 (&ka)[k_water_waves],
 // spreading's inverse never meets atanh(±1).
 // The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
 // `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 inline f64 water_wave_uniform(u32 seed, u32 wave, u32 salt) noexcept {
   u32 h = seed * 0x9E3779B9u + (wave + 1u) * 0x85EBCA6Bu + (salt + 1u) * 0xC2B2AE35u;
   h ^= h >> 16;

@@ -20,6 +20,7 @@
 // It is from the README of hash-prospector, Chris Wellons, under The Unlicense (public domain; read
 // at raw.githubusercontent.com on 2026-12-24): third_party/LICENSES.md, "Routines that follow a
 // source".
+// engine-credit: hash-prospector
 uint hex_hash(uint x) {
   x ^= x >> 16;
   x *= 0x7feb352du;
