@@ -539,8 +539,7 @@ bool convert_rules(const BuildingRules& r, Rules& out, std::string& error) {
 
 }  // namespace
 
-bool params_from_schema(const IslandParams& source, Params& out, std::string& error,
-                        const PointTowerLimits* tower) {
+bool params_from_schema(const IslandParams& source, Params& out, std::string& error) {
   if (!source.format.empty() && source.format != k_params_format) {
     error = "format is '" + source.format + "', not " + k_params_format;
     return false;
@@ -574,6 +573,7 @@ bool params_from_schema(const IslandParams& source, Params& out, std::string& er
       found = found || mine.kind == m.kind;
     if (!found) p.building.minimums.push_back(m);
   }
+  if (!fill_tower_limits(p.building, error)) return false;
   for (u32 k = 0; k < k_district_kinds; ++k) {
     bool found = false;
     for (const DistrictStyle& s : p.styles)
@@ -706,7 +706,8 @@ bool params_from_schema(const IslandParams& source, Params& out, std::string& er
     }
   }
   if (!convert_rules(p.building, out.rules, error)) return false;
-  if (tower != nullptr && !convert_tower_limits(*tower, out.rules.tower, error)) return false;
+  if (p.building.tower && !convert_tower_limits(*p.building.tower, out.rules.tower, error))
+    return false;
   if (!check_tower_limits(out, error)) return false;
   for (const OpeningHours& h : p.hours) {
     const u32 k = static_cast<u32>(h.kind);

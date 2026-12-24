@@ -60,9 +60,9 @@ On the default island at seed 2026, with the archetype at the slab's own weight 
 | none picked | refused by name: `riser_max`, `tread_min` and `flight_width` are missing | | | |
 | `new_york_city` alone | 11 | 832 to 924 m² | 1.25 : 1 | 15 to 28 |
 | `england` alone | refused by name, for the same three: it sizes no stair | | | |
-| `england` with a stair of the scene's own (0.18 m risers, 0.28 m treads, 1.1 m flights, the test's figures) | 48 | 823 to 996 m² | 1.27 : 1 | 10 to 40 |
+| `england` with a stair of the island's own (0.18 m risers, 0.28 m treads, 1.1 m flights, the test's figures) | 48 | 823 to 996 m² | 1.27 : 1 | 10 to 40 |
 
-Volume 1 of Approved Document B, as far as it was read, sizes no stair, and a core cannot be drawn without one, so England's example needs that much more from the scene. **The `new_york_city` row rests on the Building Code's stair and cars, which are WAITING.** **The first towers did not depend on a mix**: `new_york_city` alone, beside the building rules' own figures, builds the same 11 towers to the byte.
+Volume 1 of Approved Document B, as far as it was read, sizes no stair, and a core cannot be drawn without one, so England's example needs that much more from the island's own parameters. **The `new_york_city` row rests on the Building Code's stair and cars, which are WAITING.** **The first towers did not depend on a mix**: `new_york_city` alone, beside the building rules' own figures, builds the same 11 towers to the byte.
 
 ## What no readable source gave
 
@@ -76,7 +76,7 @@ No bound is claimed for these, and no figure is quoted. The case prints what the
 - **The plan's arrangement.** Two dwellings across the front and two across the back, and a ground-floor lobby two of the rules' modules wide, chosen here.
 - **Cars against height and population.** The count is the building rules' one per 60 dwellings above the ground, with the floor of two chosen here so that one can be out of service.
 
-Owed, to be opened where the network allows (citation details unchecked): Toronto's *Tall Building Design Guidelines*, Vancouver's bulletin on residential tower floor plates, Dublin's apartment guidelines on dwellings a core, and a space-efficiency study of residential towers. Each might tighten a row above or fill one of the four.
+Owed, to be opened where the network allows (**known from search results only and never opened**, so their citation details are unchecked and no figure of theirs is on this page or in the code): Toronto's *Tall Building Design Guidelines*, Vancouver's bulletin on residential tower floor plates, Dublin's apartment guidelines on dwellings a core, and a space-efficiency study of residential towers. Each might tighten a row above or fill one of the four.
 
 ## What followed for the design
 

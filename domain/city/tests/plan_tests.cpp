@@ -4,13 +4,17 @@
 // content and the whole plan's restricted to it, authored overrides, and the plan as a file.
 #include "city_fixtures.h"
 
+#include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
+#include <core/json/json.h>
+#include <core/schema/json_reflect.h>
 #include <domain/city/city.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
 #include <string>
 
@@ -505,6 +509,104 @@ TEST_CASE("city plan: the key is the parameters' and not their spelling") {
   REQUIRE(params_from_schema(other, c, error));
   CHECK(plan_key(c.source) != plan_key(b.source));
   CHECK(plan_cache_dir("ddc", plan_key(b.source)).find("ddc/city/") == 0);
+}
+
+// The keys of the default island at five seeds, from before the building rules had a field for a
+// point tower's limits. Fails when a member nobody set reaches the key.
+TEST_CASE("city plan: a field of the building rules that nobody set does not move the key") {
+  struct Kept {
+    u64 seed, key;
+  };
+  for (const Kept& k : {Kept{1, 0x9aead1ec5dfd0ef6ull}, Kept{2, 0xc7006c8a187a8972ull},
+                        Kept{7, 0x66767ab8f9991e56ull}, Kept{64, 0x3a1d16e10ef6ae21ull},
+                        Kept{2026, 0xf29bbcaf8f017946ull}}) {
+    IslandParams source = default_island_params();
+    source.seed = k.seed;
+    Params p;
+    std::string error;
+    REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
+    // The members are there and unset, so there is something to leave out.
+    const JsonValue whole = schema::to_json(p.source);
+    const JsonValue* building = whole.find("building");
+    REQUIRE(building != nullptr);
+    for (const char* member : {"tower", "tower_example"}) {
+      REQUIRE(building->find(member) != nullptr);
+      CHECK(building->find(member)->is_null());
+    }
+    char text[17];
+    std::snprintf(text, sizeof(text), "%016llx",
+                  static_cast<unsigned long long>(plan_key(p.source)));
+    MESSAGE("seed " << k.seed << " key " << std::string(text));
+    CHECK(plan_key(p.source) == k.key);
+  }
+}
+
+// The same one level down: a set of limits is hashed as the limits it gives, so a limit the type
+// gains later moves no key of a set that does not give it. Written out here from the figures alone.
+TEST_CASE("city plan: a limit a set leaves out does not move the key") {
+  IslandParams source = default_island_params();
+  source.building.tower = PointTowerLimits{};
+  source.building.tower->riser_max = 0.1875f;  // figures an f32 holds exactly
+  source.building.tower->tread_min = 0.25f;
+  source.building.tower->flight_width = 1.5f;
+  JsonValue whole = schema::to_json(source);
+  JsonValue rules = JsonValue::object();
+  for (const auto [name, member] : whole.find("building")->as_object()) {
+    if (name != "tower" && name != "tower_example") rules.set(name, member);
+    if (name != "tower") continue;
+    JsonValue tower = JsonValue::object();
+    tower.set("riser_max", JsonValue(0.1875));
+    tower.set("tread_min", JsonValue(0.25));
+    tower.set("flight_width", JsonValue(1.5));
+    rules.set(name, tower);
+  }
+  *whole.find("building") = rules;
+  const std::string text = write_json(whole);
+  CHECK(text.find("null") == std::string::npos);
+  CHECK(plan_key(source) ==
+        hash_combine(hash_bytes(text.data(), text.size()), k_generator_version));
+}
+
+// Fails when leaving out what is unset swallows a member that was set.
+TEST_CASE("city plan: setting the limits, any one of them, or an example's name moves the key") {
+  const IslandParams plain = default_island_params();
+  const u64 bare = plan_key(plain);
+  IslandParams set = plain;
+  set.building.tower_example = "england";
+  const u64 england = plan_key(set);
+  CHECK(england != bare);
+  set.building.tower_example = "new_york_city";
+  CHECK(plan_key(set) != bare);
+  CHECK(plan_key(set) != england);
+  // The limits, given as an empty set and then each limit by itself.
+  set = plain;
+  set.building.tower = PointTowerLimits{};
+  const u64 empty = plan_key(set);
+  CHECK(empty != bare);
+  Vector<u64> seen;
+  const JsonValue limits = schema::to_json(PointTowerLimits{});
+  for (const auto [name, unset] : limits.as_object()) {
+    JsonValue one = JsonValue::object();
+    one.set(name, JsonValue(u64{0}));  // zero is set, too
+    schema::ReadContext ctx;
+    REQUIRE(schema::from_json(*set.building.tower, one, ctx));
+    const u64 key = plan_key(set);
+    CHECK_MESSAGE(key != bare, name);
+    CHECK_MESSAGE(key != empty, name);
+    for (const u64 other : seen)
+      CHECK_MESSAGE(key != other, name);
+    seen.push_back(key);
+    set.building.tower = PointTowerLimits{};
+  }
+  CHECK(seen.size() >= 14);
+  // The key a plan carries covers an example's figures and not its name alone.
+  set = plain;
+  set.building.tower_example = "new_york_city";
+  Params p;
+  std::string error;
+  REQUIRE_MESSAGE(params_from_schema(set, p, error), error);
+  CHECK(p.source.building.tower.has_value());
+  CHECK(plan_key(p.source) != plan_key(set));
 }
 
 TEST_CASE("city params: out-of-range parameters are refused with a sentence naming them") {

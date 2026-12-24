@@ -7,6 +7,8 @@
 
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
+#include <core/json/json.h>
+#include <core/schema/json_reflect.h>
 #include <domain/city/city.h>
 #include <foundation/io/vfs.h>
 
@@ -94,10 +96,11 @@ IslandParams weighted_params_source(u64 seed, f32 radius, f32 lot_width_max = 0.
   return source;
 }
 
-Params params_of(const IslandParams& source, const PointTowerLimits& limits) {
+Params params_of(IslandParams source, const PointTowerLimits& limits) {
+  source.building.tower = limits;
   Params p;
   std::string error;
-  const bool ok = params_from_schema(source, p, error, &limits);
+  const bool ok = params_from_schema(source, p, error);
   REQUIRE_MESSAGE(ok, error);
   return p;
 }
@@ -113,6 +116,17 @@ Params weighted_params(u64 seed, f32 radius, f32 lot_width_max = 0.0f) {
 const Plan& weighted_plan() {
   static const Plan plan = make_plan(weighted_params(k_golden_seed, 2000.0f));
   return plan;
+}
+
+// A plan's hash under the key its island has with no limits written. `hash_plan` starts from the
+// key, which moves with the limits; the numbers pinned here are older than the fields that hold
+// them, so what they pin is every record of the plan and not what its island was written with.
+u64 hash_without_limits(Plan plan) {
+  IslandParams bare = plan.params.source;
+  bare.building.tower.reset();
+  bare.building.tower_example.reset();
+  plan.key = plan_key(bare);
+  return hash_plan(plan);
 }
 
 Vector<u32> towers_of(const Plan& plan) {
@@ -719,14 +733,16 @@ TEST_CASE("city point tower: a weight with no limits picked is refused by name")
   refused_by_name(params_from_schema(source, p, error), error);
   MESSAGE(error);
   // An empty set is no limits either, and neither is a set with everything but the stair.
-  PointTowerLimits limits;
+  source.building.tower = PointTowerLimits{};
   error.clear();
-  refused_by_name(params_from_schema(source, p, error, &limits), error);
-  limits = first_limits();
+  refused_by_name(params_from_schema(source, p, error), error);
+  PointTowerLimits limits = first_limits();
   for (std::optional<f32>* field : {&limits.riser_max, &limits.tread_min, &limits.flight_width})
     field->reset();
+  source.building.tower = limits;
   error.clear();
-  refused_by_name(params_from_schema(source, p, error, &limits), error);
+  refused_by_name(params_from_schema(source, p, error), error);
+  source.building.tower.reset();
   // A weight too light to come to any share is still a weight.
   for (DistrictStyle& s : source.styles) {
     for (ArchetypeWeight& w : s.archetypes)
@@ -739,12 +755,64 @@ TEST_CASE("city point tower: a weight with no limits picked is refused by name")
 }
 
 TEST_CASE("city point tower: england alone sizes no stair, so its weight is refused by name") {
-  const PointTowerLimits england = example("england");
+  IslandParams source = weighted_params_source(k_golden_seed, 900.0f);
+  source.building.tower_example = "england";
   Params p;
   std::string error;
-  refused_by_name(
-      params_from_schema(weighted_params_source(k_golden_seed, 2000.0f), p, error, &england),
-      error);
+  refused_by_name(params_from_schema(source, p, error), error);
+  // With a stair of the island's own beside the name it is taken, with the example's walk.
+  source.building.tower = stair_only();
+  REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
+  CHECK(p.rules.tower.travel_max_cm == 3000);
+  CHECK(p.rules.tower.riser_max == 1800);
+}
+
+// Fails when a name that is no example's is taken, or refused without saying which there are.
+TEST_CASE("city point tower: an example that is not one is refused by name") {
+  for (const char* name : {"nowhere", "", "England"}) {
+    IslandParams source = default_island_params();  // with no weight to use it, too
+    source.building.tower_example = name;
+    Params p;
+    std::string error;
+    CHECK(!params_from_schema(source, p, error));
+    CHECK_MESSAGE(error.find("tower_example") != std::string::npos, error);
+    CHECK_MESSAGE(error.find("'" + std::string(name) + "'") != std::string::npos, error);
+    for (const char* known : point_tower_examples())
+      CHECK_MESSAGE(error.find(known) != std::string::npos, error);
+    MESSAGE(error);
+  }
+}
+
+// Fails when a field given beside an example's name does not take the place of the example's, when
+// it disturbs another, or when a field added to the limits is left out of the joining: each field
+// the schema has is given in turn.
+TEST_CASE("city point tower: a limit given beside an example takes its place, field by field") {
+  const JsonValue base = schema::to_json(example("new_york_city"));
+  u32 fields = 0;
+  for (const auto [name, unset] : base.as_object()) {
+    ++fields;
+    JsonValue one = JsonValue::object();
+    one.set(name, JsonValue(u64{2}));
+    PointTowerLimits given;
+    schema::ReadContext ctx;
+    REQUIRE(schema::from_json(given, one, ctx));
+    BuildingRules rules = default_building_rules();
+    rules.tower = given;
+    rules.tower_example = "new_york_city";
+    std::string error;
+    REQUIRE_MESSAGE(fill_tower_limits(rules, error), error);
+    REQUIRE(rules.tower.has_value());
+    const JsonValue got = schema::to_json(*rules.tower);
+    for (const auto [other, value] : got.as_object()) {
+      f64 number = 0.0;
+      if (other == name) {
+        CHECK_MESSAGE((value.get_f64(number) && number == 2.0), other);
+      } else {
+        CHECK_MESSAGE(value == *base.find(other), other);
+      }
+    }
+  }
+  CHECK(fields >= 14);
 }
 
 TEST_CASE("city point tower: a plan is refused when its limits were taken away after conversion") {
@@ -761,8 +829,8 @@ TEST_CASE("city point tower: a plan is refused when its limits were taken away a
   CHECK(plan.lots.empty());
 }
 
-// No parameter file can give the limits yet, so one that weighs the archetype is refused whole, and
-// so is a plan file whose parameters do, which is how a scene and the world come by a plan.
+// A parameter file that weighs the archetype and picks nothing is refused whole, and so is a plan
+// file whose parameters do, which is how a scene and the world come by a plan.
 TEST_CASE("city point tower: a parameter file or a plan file that weighs one is refused by name") {
   const engine::test::TempDir tmp("city_point_tower_params");
   const std::string path = tmp.file("params.json");
@@ -784,13 +852,14 @@ TEST_CASE("city point tower: a parameter file or a plan file that weighs one is 
 // Fails when the default weight, which is none, starts to need limits, or when limits with no
 // weight to use them change a lot.
 TEST_CASE("city point tower: at the default weight limits are not asked for and change nothing") {
-  const IslandParams source = default_island_params();
-  const PointTowerLimits limits = example("new_york_city");
+  IslandParams source = default_island_params();
   Params bare, given;
   std::string error;
   REQUIRE_MESSAGE(params_from_schema(source, bare, error), error);
-  REQUIRE_MESSAGE(params_from_schema(source, given, error, &limits), error);
-  CHECK(hash_plan(make_plan(bare)) == hash_plan(make_plan(given)));
+  source.building.tower_example = "new_york_city";
+  REQUIRE_MESSAGE(params_from_schema(source, given, error), error);
+  CHECK(given.rules.tower != TowerLimits{});
+  CHECK(hash_plan(make_plan(bare)) == hash_without_limits(make_plan(given)));
   // An entry of zero is no weight.
   IslandParams zero = weighted_params_source(k_golden_seed, 900.0f);
   for (DistrictStyle& s : zero.styles) {
@@ -800,17 +869,34 @@ TEST_CASE("city point tower: at the default weight limits are not asked for and 
   CHECK_MESSAGE(params_from_schema(zero, bare, error), error);
 }
 
-// Fails when a plan made with limits is written: the file would hold neither them nor a key that
-// tells them apart.
-TEST_CASE("city point tower: a plan made with limits is not written to a file") {
+// Fails when a plan made with limits does not come back from its file as it was, towers and all, or
+// when it would be cached under the key of the same island without them.
+TEST_CASE("city point tower: a plan made with limits is written and read back whole") {
   const engine::test::TempDir tmp("city_point_tower_plan");
-  const std::string path = tmp.file("plan.json");
-  Plan plan = make_plan(weighted_params(k_golden_seed, 900.0f));
   std::string error;
-  CHECK(!write_plan_file(path, plan, &error));
-  CHECK_MESSAGE(error.find("limits") != std::string::npos, error);
-  CHECK(!write_plan_file(path, plan, nullptr));
-  CHECK(!io::exists(path));
+  IslandParams named = weighted_params_source(k_golden_seed, 2000.0f);
+  named.building.tower_example = "new_york_city";
+  Params by_name;
+  REQUIRE(write_params_file(tmp.file("params.json"), named, &error));
+  REQUIRE_MESSAGE(read_params_file(tmp.file("params.json"), by_name, error), error);
+  const Plan picked = make_plan(by_name);
+  for (const Plan* plan : {&weighted_plan(), &picked}) {
+    const std::string path = tmp.file(plan == &picked ? "picked.json" : "given.json");
+    REQUIRE_MESSAGE(write_plan_file(path, *plan, &error), error);
+    Plan back;
+    REQUIRE_MESSAGE(read_plan_file(path, back, error), error);
+    CHECK(back.key == plan->key);
+    CHECK(hash_plan(back) == hash_plan(*plan));
+    CHECK(back.params.rules.tower == plan->params.rules.tower);
+    const Vector<Building> made = towers_on(back);
+    CHECK(!made.empty());
+    CHECK(fold(made) == fold(towers_on(*plan)));
+    IslandParams bare = plan->params.source;
+    bare.building.tower.reset();
+    bare.building.tower_example.reset();
+    CHECK(plan->key != plan_key(bare));
+  }
+  CHECK(picked.key != weighted_plan().key);
 }
 
 // Fails when a figure between two units is taken to the looser one, or when a figure that is a
@@ -867,7 +953,7 @@ TEST_CASE("city point tower: each named example builds its own") {
   CHECK_MESSAGE(error.find("pick no limits") != std::string::npos, error);
 
   REQUIRE(point_tower_examples().size() == 2);
-  // England's document sizes no stair; with one of the scene's own it builds towers, and New
+  // England's document sizes no stair; with one of the island's own it builds towers, and New
   // York's builds the first towers over again.
   PointTowerLimits england_stair = stair_only();
   england_stair.travel_max = example("england").travel_max;
@@ -900,7 +986,7 @@ TEST_CASE("city point tower: each named example builds its own") {
       low = std::min(low, t.floors.size());
       high = std::max(high, t.floors.size());
     }
-    const u64 plan_hash = hash_plan(plan);
+    const u64 plan_hash = hash_without_limits(plan);
     const u64 towers_hash = fold(made);
     MESSAGE(std::string(m.what) << ": " << made.size() << " towers, plates " << least / 10000
                                 << " to " << most / 10000 << " m2, sides to " << ratio << " : 1, "
@@ -1010,7 +1096,7 @@ TEST_CASE("city point tower: the floors tile the plate and repeat, and the stage
 // tower. The numbers are the same draws and integers as every other archetype's.
 TEST_CASE("city point tower: a weighted town is the committed one, on any pool") {
   const Params p = weighted_params(k_golden_seed, 2000.0f);
-  const u64 plan_hash = hash_plan(weighted_plan());
+  const u64 plan_hash = hash_without_limits(weighted_plan());
   const u64 towers_hash = fold(towers());
   const Vector<u32> lots = towers_of(weighted_plan());
   REQUIRE(!lots.empty());
@@ -1020,13 +1106,14 @@ TEST_CASE("city point tower: a weighted town is the committed one, on any pool")
     Plan plan;
     std::string error;
     REQUIRE_MESSAGE(generate_plan(p, plan, error, &js), error);
-    CHECK(hash_plan(plan) == plan_hash);
+    CHECK(hash_plan(plan) == hash_plan(weighted_plan()));
     Vector<Building> made;
     REQUIRE_MESSAGE(generate_buildings(plan, std::span<const u32>(lots.data(), lots.size()),
                                        Stage::Rooms, &js, made, &error),
                     error);
     CHECK(fold(made) == towers_hash);
   }
+  MESSAGE("with the limits in its key " << hex(hash_plan(weighted_plan())));
   MESSAGE("weighted plan " << hex(plan_hash) << ", " << lots.size() << " towers "
                            << hex(towers_hash));
   CHECK_MESSAGE(plan_hash == k_weighted_plan_golden, "this build's is " << hex(plan_hash));
