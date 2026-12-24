@@ -434,6 +434,27 @@ TEST_CASE("deposits tiled: a layer keeps the cells asked for last and plans the 
   CHECK(deposit_plans_made() - before > 10);
   const bool same = kept == dropped;
   CHECK(same);
+
+  // Which cells go: the ones asked for longest ago. Each tile here lies inside one cell, and the
+  // room is four cells of the first row or three with one of the second, whose last row of samples
+  // makes it 1,056.
+  p.max_samples = 262142;  // another key again
+  {
+    const Opened entry(dir, g, p);
+    // The plans an ask makes. A cell let go may be found in the process's plans until another is
+    // made, so what was let go is asked for only after that.
+    auto plans = [&](i32 x, i32 z) {
+      const u64 made = deposit_plans_made();
+      CHECK_FALSE(entry.tile(x, z, 0).empty());
+      return deposit_plans_made() - made;
+    };
+    CHECK(plans(0, 0) + plans(2, 0) + plans(4, 0) + plans(6, 0) == 4);
+    CHECK(plans(0, 0) == 0);  // held, and now the last asked for of the four
+    CHECK(plans(2, 2) == 1);  // lets go the cells of tiles 2 and 4
+    CHECK(plans(4, 2) == 1);  // and of tile 6
+    CHECK(plans(0, 0) == 0);  // asked for again before those, so still held
+    CHECK(plans(2, 0) == 1);  // let go, so planned again
+  }
 }
 
 TEST_CASE("deposits tiled: a region past max_samples keeps its faces on their feet") {
