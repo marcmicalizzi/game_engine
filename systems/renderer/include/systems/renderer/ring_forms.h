@@ -74,6 +74,10 @@ struct MeshRingForms {
   // still seen from its ring's floor. 0: the mesh does not sway, or sways in every ring.
   u8 still_from = 0;
   u8 pad[2] = {};
+  // The projected diameter of a placement at scale 1 seen from one metre, pixels at the host's
+  // projection: its bounding diameter times the projection (W84; `least_kept_scale`). 0 while
+  // `active` is false.
+  f32 px_m = 0.0f;
 };
 
 // The load's table (`SceneData::ring_forms`): one record per scene mesh the load made, or empty.
@@ -104,6 +108,15 @@ u32 pick_ring_form(const RingFormTable& table, u32 mesh, u32 ring, Vec3 scale) n
 // need not be built again for its forms (the world's `PlacementTiles::redraws`).
 bool same_ring_forms(const RingFormTable& table, std::span<const u32> meshes, u32 a,
                      u32 b) noexcept;
+
+// **The least scale at which a placement of `mesh` is still `px` pixels across on ring `ring`**
+// (W84; scatter.md, "A large placement is kept by its size"): `scale * diameter * projection /
+// floor >= px`, solved for the scale, at the ring's floor, where a camera is nearest. It is the
+// inequality `none_below_scale` is, with another number of pixels, and never answers less than that
+// entry's: what is kept by it is drawn. Infinity, so no scale, for a mesh the load made no forms of
+// (it would be placed far off as the whole mesh), for an empty table and for ring 0, where nothing
+// needs keeping. A ring past the table's is its last, as in `pick_ring_form`. A pure read.
+f32 least_kept_scale(const RingFormTable& table, u32 mesh, u32 ring, f32 px) noexcept;
 
 // ---- the rule, at the load ----------------------------------------------------------------------
 

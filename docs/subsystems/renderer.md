@@ -8268,7 +8268,9 @@ session's projection, `AuthoredStreaming::proj_scale`) is drawn as nothing there
 within what it serves, else the ring before's, down to the mesh itself; nothing when it is smaller
 than the ring's `min_px` bound. A pure read of the load's table — no allocation, no state — so it
 answers the same from any thread. A placement drawn as nothing still hands its footprint to the
-entries after it, so the next entry places the same in every ring.
+entries after it, so the next entry places the same in every ring. `least_kept_scale` solves the
+same inequality for another number of pixels, for a generator that keeps what is still that large
+(W84, [scatter](scatter.md#a-large-placement-is-kept-by-its-size)).
 
 **The hand-over.** A cut drawn from at least its floor selects exactly the clusters its source
 selects from there, with the same fade splits ([geometry](geometry.md#distance-forms)), so the

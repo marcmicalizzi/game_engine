@@ -1155,9 +1155,15 @@ void Placer::place_tile(scene_gen::TileCoord tile, const scene_gen::Ground& grou
 
 void Placer::place_tile(scene_gen::TileCoord tile, const Site& site, u32 kind_mask,
                         Vector<Point>& out) const {
+  place_tile(tile, site, RingKinds{kind_mask, 0}, {}, out);
+}
+
+void Placer::place_tile(scene_gen::TileCoord tile, const Site& site, RingKinds kinds,
+                        std::span<const f32> kept_scale, Vector<Point>& out) const {
   const Impl& im = *impl_;
-  // A ring that places none of the kinds (every `far` short of it) costs a mask, not a tile.
-  if (kind_mask == 0 || !occupies(tile)) return;
+  // A ring that places none of the kinds (every `far` short of it, and nothing of them large enough
+  // to keep) costs a mask, not a tile.
+  if ((kinds.whole | kinds.some) == 0 || !occupies(tile)) return;
   const RectMm rect{static_cast<i64>(tile.x) * im.tile_mm, static_cast<i64>(tile.z) * im.tile_mm,
                     (static_cast<i64>(tile.x) + 1) * im.tile_mm,
                     (static_cast<i64>(tile.z) + 1) * im.tile_mm};
@@ -1181,7 +1187,11 @@ void Placer::place_tile(scene_gen::TileCoord tile, const Site& site, u32 kind_ma
     });
   }
   for (const Point& p : all) {
-    if ((kind_mask >> p.kind) & 1u) out.push_back(p);
+    const bool whole = ((kinds.whole >> p.kind) & 1u) != 0;
+    // Past its kind's `far`, by its own size (W84): what is left is still the near ring's.
+    const bool kept = !whole && ((kinds.some >> p.kind) & 1u) != 0 && p.kind < kept_scale.size() &&
+                      p.scale >= kept_scale[p.kind];
+    if (whole || kept) out.push_back(p);
   }
 }
 
@@ -1201,6 +1211,39 @@ u32 Placer::ring_kind_mask(const scene_gen::Context& context) const noexcept {
     if (far <= 0.0f || static_cast<f64>(far) > nearest) mask |= 1u << k;
   }
   return mask;
+}
+
+RingKinds Placer::ring_kinds(const scene_gen::Context& context) const noexcept {
+  const Impl& im = *impl_;
+  RingKinds out;
+  out.whole = ring_kind_mask(context);
+  if (context.kept_scale.empty()) return out;
+  for (u32 k = 0; k < im.kinds.size(); ++k) {
+    if (((out.whole >> k) & 1u) != 0) continue;
+    const Kind& kind = im.layer.kinds[k];
+    // The scales `place_kind` can give the kind, widened by more than its rounding, so a kind said
+    // to be whole or absent is.
+    const f64 least = static_cast<f64>(context.kept_scale_of(k));
+    const f64 lowest =
+        static_cast<f64>(kind.scale_min) * static_cast<f64>(kind.krummholz_scale) * (1.0 - 1.0e-4);
+    const f64 highest = static_cast<f64>(kind.scale_max) * (1.0 + 1.0e-4);
+    if (least <= lowest) {
+      out.whole |= 1u << k;
+    } else if (least <= highest) {
+      out.some |= 1u << k;
+    }
+  }
+  return out;
+}
+
+u8 Placer::ring_tier(const scene_gen::Context& context) const noexcept {
+  const RingKinds kinds = ring_kinds(context);
+  // Which of a kind's placements a ring keeps is the ring's own, so no two rings share it.
+  if (kinds.some != 0) return static_cast<u8>(k_some_tier + context.ring);
+  u32 left_out = 0;
+  for (u32 k = 0; k < kind_count(); ++k)
+    left_out += ((kinds.whole >> k) & 1u) != 0 ? 0u : 1u;
+  return static_cast<u8>(left_out);
 }
 
 }  // namespace engine::scatter

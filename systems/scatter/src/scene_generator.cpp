@@ -211,24 +211,21 @@ bool occupies(const void* state, scene_gen::TileCoord tile) noexcept {
 
 // The far tier a ring draws: how many kinds its distance leaves out. The kinds a ring keeps are
 // those whose `far` is past its nearest tile, a set that only shrinks outwards, so the count of
-// those left out names it.
+// those left out names it; a ring that keeps part of a kind by size (W84) has a tier of its own.
 u8 representation(const void* state, const scene_gen::Context& context) noexcept {
-  const Entry& entry = *static_cast<const Entry*>(state);
-  const u32 mask = entry.placer.ring_kind_mask(context);
-  u32 left_out = 0;
-  for (u32 k = 0; k < entry.placer.kind_count(); ++k)
-    left_out += ((mask >> k) & 1u) != 0 ? 0u : 1u;
-  return static_cast<u8>(left_out);
+  return static_cast<const Entry*>(state)->placer.ring_tier(context);
 }
 
-// One tile at its ring's far tier: the tile `expand` places, less the kinds the ring leaves out.
+// One tile at its ring's far tier: the tile `expand` places, less the kinds the ring leaves out,
+// and of a kind it keeps by size less the ones too small to see. The host's least scales are by
+// resident mesh, which are the kinds in kind order (`meshes`).
 bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& context,
           scene_gen::Placements& out, std::string*) {
   const Entry& entry = *static_cast<const Entry*>(state);
   Vector<Point> points;
   entry.placer.place_tile(
       at, Site{context.ground, context.stand, context.earlier, context.exclusion, context.site},
-      entry.placer.ring_kind_mask(context), points);
+      entry.placer.ring_kinds(context), context.kept_scale, points);
   to_placements(std::span<const Point>(points.data(), points.size()), out);
   out.kind = representation(state, context);
   return true;
