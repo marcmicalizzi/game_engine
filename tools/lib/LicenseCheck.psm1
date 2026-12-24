@@ -502,6 +502,11 @@ function Test-FollowedSources {
   $rows = @($record.Rows)
   $credits = @(Find-SourceCredits -Root $Root)
 
+  # A name is one work's: the tags could not say which of two rows they mean.
+  foreach ($twice in @($rows | Group-Object -Property Name | Where-Object { $_.Count -gt 1 })) {
+    $problems.Add("${page}:$($twice.Group[1].Line): a second row named ``$($twice.Group[1].Name)`` (the first is at line $($twice.Group[0].Line), as ``$($twice.Group[0].Name)``): make them one row, or give each work a name of its own")
+  }
+
   # A tag with no entry.
   foreach ($credit in $credits) {
     $at = "$($credit.File):$($credit.Line)"

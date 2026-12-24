@@ -301,6 +301,16 @@ try {
     $r.Count -eq 1 -and $r[0] -match 'epsilon map is under proprietary, which ADR-0014 refuses'
   }
 
+  $creditRoot = New-CreditTree ($allRows + $deltaRow.Replace('| delta,', '| Delta,')) ($heads + $shared)
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'two rows whose names differ by case alone are one work named twice, and fail' {
+    @($r | Where-Object { $_ -match '^third_party/LICENSES\.md:\d+: a second row named `Delta` \(the first is at line \d+, as `delta`\)' }).Count -eq 1
+  }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/tests/a_reference.h' = "// engine-credit: Alpha-Hash`ninline u32 mix(u32 x) { return x; }" }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a tag that spells the work another way than its row fails from both sides' {
+    $r.Count -eq 2 -and $r[0] -match '^core/x/tests/a_reference\.h:1: .* credits `Alpha-Hash`, .* has no row of that name' -and $r[1] -match 'alpha-hash is credited in .* no comment there carries'
+  }
   $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/e.h' = "// The method is E. Author's, ""A paper"", 2005: its equation 2.4, and none of its text.`nf64 update(f64 a) { return a; }" }
   Test-That 'a comment that only cites a paper is no finding' { @(Get-CreditProblems $creditRoot).Count -eq 0 }
   $creditRoot = New-CreditTree @() ''

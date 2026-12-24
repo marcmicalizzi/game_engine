@@ -55,6 +55,7 @@ separate key, is that the row and the notice already use it.
 | Refused | The message names |
 |---|---|
 | a tag whose work has no row | the file and line of the tag, and the routine under it |
+| two rows of one name, or of names that differ by case alone | both lines of the record |
 | a tag in a file its work's row does not name, or over a routine left out where the row names routines in that file | the same, and the row's line |
 | the words `engine-credit` in a source on a line that is not a tag | the same; a tag that is not read would be a credit that is not checked |
 | a row naming a file that is gone, or a routine its file's code no longer has | the row's line, the file, the routine |
