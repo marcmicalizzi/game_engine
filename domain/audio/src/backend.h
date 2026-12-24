@@ -12,6 +12,7 @@
 #include <foundation/io/vfs.h>
 
 #include <atomic>
+#include <memory>
 #include <span>
 #include <string>
 
@@ -44,17 +45,21 @@ struct StreamFormat {
 };
 
 struct StreamDecoder;
+// Closes the decoder and frees it, in backend.cpp, the one file where the type is complete.
+struct StreamDecoderDelete {
+  void operator()(StreamDecoder* decoder) const noexcept;
+};
+using StreamDecoderPtr = std::unique_ptr<StreamDecoder, StreamDecoderDelete>;
 
 // Opens a decoder over `source`. Null, with `status` saying why, when no decoder recognizes it. The
 // source must outlive the decoder.
-StreamDecoder* open_stream_decoder(const ByteSource& source, StreamFormat& format,
-                                   DecodeStatus& status);
+StreamDecoderPtr open_stream_decoder(const ByteSource& source, StreamFormat& format,
+                                     DecodeStatus& status);
 // Decodes up to `frames` frames into `out`, interleaved. Fewer only at the end (0 there); `status`
 // is `Corrupt` when the decoder failed rather than ended.
 u32 read_stream_decoder(StreamDecoder* decoder, f32* out, u32 frames, DecodeStatus& status);
 // Positions the decoder at `frame` of its output, at the mix rate.
 bool seek_stream_decoder(StreamDecoder* decoder, u64 frame);
-void close_stream_decoder(StreamDecoder* decoder) noexcept;
 // Opens, reads the format, closes: whether a clip would stream, without decoding it.
 DecodeStatus probe(const ByteSource& source, StreamFormat& format);
 
@@ -72,10 +77,10 @@ struct DeviceRequest {
 // reported it. miniaudio's device notifications set `DeviceEvent` bits in `events`, and nothing
 // else. The default device is opened as "the default" rather than by its id, so a PulseAudio
 // stream follows the default sink; WASAPI's automatic rerouting is off (backend.cpp says why).
-Output::Device* open_device(const DeviceRequest& request, Mixer& mixer, std::atomic<u32>& events,
-                            DeviceInfo& opened, std::string& why);
-// Stops the device (joining its thread, so no callback is running when this returns) and frees it.
-void close_device(Output::Device* device) noexcept;
+// Letting go of the pointer stops the device (joining its thread, so no callback is running when
+// that returns) and frees it; `mixer` and `events` must outlive it.
+Output::DevicePtr open_device(const DeviceRequest& request, Mixer& mixer, std::atomic<u32>& events,
+                              DeviceInfo& opened, std::string& why);
 // Whether the device has stopped. Nothing stops an open device but a failed stream — the
 // platform's own rerouting is off — so a device that says it has is gone. Any thread.
 bool device_stopped(const Output::Device* device) noexcept;

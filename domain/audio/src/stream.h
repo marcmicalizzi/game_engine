@@ -45,7 +45,8 @@ struct Stream {
   // ---- the fill's
   ClipSource source;
   io::FileHandle file;
-  backend::StreamDecoder* decoder = nullptr;
+  // Reads `file`, so it is declared after it and closed before it.
+  backend::StreamDecoderPtr decoder;
   u64 source_frame = 0;  // the clip frame the next frame read is
   u32 start_frame = 0;   // where the voice started, in clip frames
   bool opened = false;

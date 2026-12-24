@@ -791,7 +791,7 @@ void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-r
   $out = (& (Join-Path $root 'tools/lint.ps1') *>&1 | Out-String)
   $code = $LASTEXITCODE
   Test-That 'on its own root, a raw-new Pending entry whose file is gone is refused' {
-    $code -eq 1 -and $out.Contains('domain/audio/src/backend.cpp: [raw-new] is on the rule''s Pending list and is not in the tree')
+    $code -eq 1 -and $out.Contains('systems/renderer/src/scene_renderer.cpp: [raw-new] is on the rule''s Pending list and is not in the tree')
   }
 
   # `scene-read` (F55; scene_gen.md, "A scene file's one grammar"): a scene file is read in one

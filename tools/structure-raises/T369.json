@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T369",
+  "reason": "the audio page says who owns the stream's decoder, the output's device and a probe's, the order each is torn down in and why no callback outlives its owner, and names the new failure cases",
+  "date": "2026-12-24",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/audio.md": 2734
+  }
+}

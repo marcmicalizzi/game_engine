@@ -77,8 +77,8 @@ bool Output::open(const OutputConfig& config) {
     device_ = backend::open_device(request, *mixer_, events_, device_info_, why);
     // Watch the endpoints whether or not a device opened: with none, a device that later becomes
     // the default is how the output finds one.
-    watcher_ =
-        endpoint::watch(&events_, device_ != nullptr ? backend::endpoint_id(device_) : nullptr);
+    watcher_ = endpoint::watch(&events_,
+                               device_ != nullptr ? backend::endpoint_id(device_.get()) : nullptr);
     if (device_ != nullptr) {
       backend_ = OutputBackend::Device;
       open_ = true;
@@ -113,10 +113,7 @@ void Output::close() noexcept {
   // the device, whose close joins its thread.
   endpoint::unwatch(watcher_);
   watcher_ = nullptr;
-  if (device_ != nullptr) {
-    backend::close_device(device_);
-    device_ = nullptr;
-  }
+  device_.reset();
   events_.store(0, std::memory_order_release);
   open_ = false;
   backend_ = OutputBackend::Null;
@@ -134,7 +131,7 @@ bool Output::update() {
   // miniaudio posts no `stopped` when the stop itself fails, which is what an unplugged endpoint's
   // stream does, and ALSA has no notification at all. A `stopped` from a device still running is
   // PulseAudio suspending a sink, and is no loss.
-  if (device_ != nullptr && backend::device_stopped(device_)) {
+  if (device_ != nullptr && backend::device_stopped(device_.get())) {
     events |= static_cast<u32>(DeviceEvent::Lost);
   } else {
     events &= ~static_cast<u32>(DeviceEvent::Stopped);
