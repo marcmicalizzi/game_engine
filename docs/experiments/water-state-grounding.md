@@ -323,7 +323,7 @@ reading; the weir law Q = C L H^(3/2) is the steady consequence. Its much-quoted
 for a thin plate, in feet and seconds, 1.84 m^½/s (*derived*): USBR, *Water Measurement Manual*, chapter 7,
 §§9 and 10, and table A7-3, read, and not an average over weirs, as this page had it;
 an ideal broad crest, critical at its end and losing nothing, gives C = (2/3)^(3/2) √g = 1.705 m^½/s,
-which is 3.09 ft^½/s, some 8 % under the thin plate's, *derived*,
+which is 3.09 ft^½/s, so the thin plate's 3.33 is some 8 % over the ideal crest's, *derived*,
 [§8](#8-the-check-that-ties-a-simulated-lake-to-the-steady-solve-w176)); and a static one that the channels
 capability already uses for the year's mean — Barnes et al.'s Fill-Spill-Merge, each hollow's balance of
 inflow against evaporation and seepage deciding its level ([channels](../subsystems/channels.md#hollows)).
@@ -517,27 +517,31 @@ foam cover is proportional to the dissipation ([§5](#5-foam-as-a-consequence)).
 ### In a stream
 
 **Hydraulic jumps against the Froude number** (Bradley and Peterka 1955, USBR report Hyd-399, section 1,
-read, for the classes; Ponce's pages, read 2026-12-22, for the two relations): Bélanger's sequent depth
-h₂/h₁ = ½(√(1 + 8 Fr₁²) − 1) and the head loss (h₂ − h₁)³ / (4 h₁ h₂), in metres, Fr₁ and the loss's q
-(§4 above) in the frame the jump stands in:
+read, for the classes and the depth ratio, its fig. 5): Bélanger's sequent depth
+h₂/h₁ = ½(√(1 + 8 Fr₁²) − 1) and the head loss (h₂ − h₁)³ / (4 h₁ h₂), in metres, which is the energy
+before the jump less the energy after it (*derived*; Ponce's pages, read 2026-12-22, print the same), Fr₁
+and the loss's q (§4 above) in the frame the jump stands in:
 
-| jump | from Fr₁ | there, h₂/h₁ | there, the share of the energy lost |
+| jump | from Fr₁ | h₂/h₁ there (from the relation) | energy lost there (from the relations) |
 |---|---|---|---|
 | undular | 1 | 1 | 0 |
-| weak | 1.7 | 1.96 | 4.6 % |
-| oscillating | 2.5 | 3.07 | 17.5 % |
-| steady | 4.5 | 5.88 | 44 % |
-| strong | 9 | 12.2 | 70 % |
+| weak | 1.7 | 2 (1.96) | 5 % (4.6 %) |
+| oscillating | 2.5 | 3.1 (3.07) | 15 % (17.5 %) |
+| steady | 4.5 | 5.9 (5.88) | 45 % (44 %) |
+| strong | 9 | 12 (12.2) | 70 % (70 %) |
 
-The last two columns are the two relations at each class's lower bound (*derived*). The bounds are the
-report's, which says they overlap; the losses it measured are about 7 % at Fr₁ 2, 45 to 70 % from 4.5 to 9
-and up to 85 % above, and the names are not all its own. (This page had 15 % at 2.5, an encyclopaedia's
-rounding.) A jump is about 4 (weak) to 6.2 (steady and strong) downstream depths long: the report
-measured the length (its fig. 7, a curve that did not read; an example has 6.1 at Fr₁ 6.3), so the range
-is still the encyclopaedia's and pins nothing. The engine's
-solve already places jumps and Smetana's roller length ([stream-profile](stream-profile.md#sources)), and natural jumps in a step-pool bed are submerged and aerated unevenly
-([white-water](white-water.md#what-white-water-is)). An undular jump (Fr₁ under 1.7) is standing waves
-with no white: that is where the engine's standing-wave band already sits.
+The first figure of each pair is this page's since 2026-11-24, a rounding first read in an encyclopaedia;
+the one in brackets is the relation at the class's lower bound (*derived*). They differ in earnest only in
+the loss at 2.5. **The 2 at Fr₁ 1.7 carries a constant**, the water state's least rise of a front
+([water_state](../subsystems/water_state.md), `k_front_rise`, 2^¼ − 1 = 0.19; 1.96 would give 0.18). The
+bounds are the report's, which says they overlap; the losses it measured are about 7 % at Fr₁ 2, 45 to
+70 % from 4.5 to 9 and up to 85 % above, and the names are not all its own. A jump is about 4 (weak) to
+6.2 (steady and strong) downstream depths long: the report measured the length (its fig. 7, a curve that
+did not read; an example has 6.1 at Fr₁ 6.3), so the range is still the encyclopaedia's and pins nothing.
+The engine's solve already places jumps and Smetana's roller length
+([stream-profile](stream-profile.md#sources)), and natural jumps in a step-pool bed are submerged and
+aerated unevenly ([white-water](white-water.md#what-white-water-is)). An undular jump (Fr₁ under 1.7) is
+standing waves with no white: that is where the engine's standing-wave band already sits.
 
 **Steps and plunges** are falls ([waterfalls](waterfalls.md)): a nappe's break-up length and its foot's
 plunge are there, and a height field holds neither the nappe nor the pool's roller; a state on a grid can
@@ -927,7 +931,7 @@ take, switched off by name here and W184's to tie separately.
 | Denlinger, O'Connell (2008); Maranzoni, Tomirotti (2022) | the slope limit of the hydrostatic equations | search summaries only; on 2026-12-01 (W194) Maranzoni and Tomirotti's abstract and Costabile and Maranzoni's (2026) read, Denlinger and O'Connell not reached ([water_state](../subsystems/water_state.md#the-mixed-tier-held-to-one-forest-stream-w194)) |
 | FUNWAVE-TVD documentation, "Wave breaking, roller and undertow" | Tonelli–Petti's 0.8 switch; Kennedy et al.'s eddy viscosity (δ_b 1.2, C 0.65/0.15, 0.45/0.35); Schäffer et al.'s roller (20°, 0.1638, 1.3 √(g h)) | read |
 | Game Developer, Planet Coaster 2's water (2024) | pipe model on 1 m cells, CPU SIMD; GPU shallow water with a carried foam layer | read |
-| Bradley, Peterka (1955), "Research Study on Stilling Basins, Energy Dissipators, and Associated Appurtenances", progress report II, USBR Hydraulic Laboratory Report Hyd-399 | the jump's classes by Fr₁ and their losses (section 1) | read (2026-12-23, a scan's own text); a federal agency's report, no copyright notice seen |
+| Bradley, Peterka (1955), "Research Study on Stilling Basins, Energy Dissipators, and Associated Appurtenances", progress report II, USBR Hydraulic Laboratory Report Hyd-399 | the jump's classes by Fr₁, their losses and the depth ratio (section 1, fig. 5) | read (2026-12-23, a scan's own text); a federal agency's report, no copyright notice seen |
 | Ravi, Williams (1998), *Estimation of Infiltration Rate in the Vadose Zone: Compilation of Simple Mathematical Models*, vol. I, EPA/600/R-97/128a | Kostiakov, Horton, Mezencev (§3), Green–Ampt and its effective K (§4), Richards, Philip (§5) | read (2026-12-23, the first 100,000 characters of 288,788); no copyright statement in that part |
 | Green, Ampt (1911), "Studies on Soil Physics, part I", *J. Agric. Sci.* 4(1), 1–24 (Zenodo record 1625968) | the sharp front and its integral (§11) | read (2026-12-23, a scan's own text); CC0 on the record |
 | An encyclopaedia's articles on the hydraulic jump, sorptivity, infiltration and Langmuir circulation | only what no primary was opened for: the jump's length range, Philip's short times, Richards' convergence, windrows 1–300 m apart and their breaking up; none pins anything | read (2026-11-24); CC BY-SA 4.0 |
