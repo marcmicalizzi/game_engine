@@ -114,7 +114,9 @@ engine_module(NAME renderer LAYER systems
           src/gpu_scene_morph.cpp src/static_shapes.cpp
           # R25: what a morphing instance's spheres are padded by, from the weights set, and which
           # instances hold a static shape cache.
-          src/morph_bound.cpp src/shape_cache.cpp)
+          src/morph_bound.cpp src/shape_cache.cpp
+          # W409: the ground's hollows, the water that stands in them and its map (standing_water.h).
+          src/standing_water.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
 # shaders/frame_encode.slang), which includes domain/gfx's display.slang by its path; the texture
 # feedback (R172), which includes material.slang the same way; the eye's adaptation (R168), which
@@ -289,6 +291,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/terrain_footprint_tests.cpp
                     # The world formation on the ground (W85): bands across the dip, none without.
                     tests/formation_scene_tests.cpp
+                    # Puddles (W409): the hollows of a lattice of heights, the level in each and the
+                    # default without them, no device; then a cambered street drawn, on a card.
+                    tests/standing_water_tests.cpp
                     # A scene's `.flora.json` mesh through the mesh-generator registry: built and
                     # read back where the flora capability is, refused with its sentence where not.
                     tests/flora_scene_tests.cpp tests/authored_scene_tests.cpp tests/cooked_load_tests.cpp

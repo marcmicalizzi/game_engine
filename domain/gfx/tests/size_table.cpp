@@ -27,6 +27,7 @@
 #include <domain/gfx/rt_cache_keep.h>
 #include <domain/gfx/rt_keep.h>
 #include <domain/gfx/sky.h>
+#include <domain/gfx/standing_water.h>
 #include <domain/gfx/vertex_color.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/gfx/water_live_grid.h>
@@ -519,6 +520,10 @@ ENGINE_EXPECT_SIZE(128, 8, gfx::TerrainRecord);
 static_assert(offsetof(gfx::TerrainRecord, mask) == 32);
 // W85: the formation block's address in two of the pad words, read as `uint2 formation` at 80.
 static_assert(offsetof(gfx::TerrainRecord, formation) == 80);
+// W409: the standing water's address in two more, read as `uint2 standing_water` at 88; and the
+// block at the head of that buffer (standing_water.h), mirrored by standing_water.slang.
+static_assert(offsetof(gfx::TerrainRecord, standing_water) == 88);
+ENGINE_EXPECT_SIZE(32, 4, gfx::StandingWaterParams);
 // The world formation's block (formation.h, W85), GPU-mirrored by formation.slang: one per scene,
 // read per banded pixel. 98,624 bytes (W94; 928 as W85 left it): a 192-byte head — the origin and
 // the two directions as int64 (the precision argument), the folds, the two lateral fields and the

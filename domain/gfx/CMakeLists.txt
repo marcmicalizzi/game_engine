@@ -206,7 +206,10 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           tests/water_live_detail_tests.cpp
           # Glossy reflections: the band's weights, the lobe's sample and its sequence, by their
           # reference in double (glossy_reference.h, R456); no device.
-          tests/glossy_tests.cpp)
+          tests/glossy_tests.cpp
+          # The puddles' map as a pixel reads it (standing_water.h, W409): the f32 lookup the shader
+          # runs against the lattice in exact arithmetic, its edge from two eyes; no device.
+          tests/standing_water_tests.cpp)
 
 # Shaders used by the RHI's own tests: the first .slang through the toolchain.
 engine_shaders(NAME gfx_tests
@@ -219,6 +222,7 @@ engine_shaders(NAME gfx_tests
           shaders/depth_march_probe.slang
           # W408: a wet surface's term and what it reads of the material table.
           shaders/wet_surface_probe.slang
+          shaders/standing_water_probe.slang  # W409
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
           # R190: the structure cache's overflow kept by a key of the scene, with its two instance
@@ -268,6 +272,7 @@ if(TARGET engine_gfx_tests)
                                           tests/water_shading_tests.cpp tests/terrain_material_tests.cpp
                                           tests/water_live_ground_tests.cpp
                                           tests/wet_ground_tests.cpp tests/wet_surface_tests.cpp
+                                          tests/standing_water_probe_tests.cpp
                                           tests/stochastic_material_tests.cpp
                                           tests/formation_tests.cpp
                                           # R462: the depth march on a card against its mirror.
