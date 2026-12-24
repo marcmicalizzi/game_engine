@@ -53,7 +53,7 @@ velocity profile over the depth and the part's width along its length are not mo
 tree's foot from the field the GPU scene builds at the load): H is the train's offshore height
 shoaled by linear theory's coefficient to the depth there and **held at 0.78 of the depth**,
 McCowan's (1894) breaker index, the one the water's own train breaks by (water.md, "The mesh
-moves", which cites it; the 1894 paper is not read here), times what refraction and breaking upwind
+moves", which cites it; the 1894 paper read 2026-12-24 as [the shore mechanics' sources](shore-mechanics.md#sources) say), times what refraction and breaking upwind
 left of it (the field's `incident` and `kept`); T is the train's period on the water's clock; its
 way is the arrival field's gradient and its phase −ω times the arrival, so a crest the picture
 draws over a tree is the crest the tree feels, and two trees the crest reaches together swing
