@@ -620,23 +620,60 @@ inline double ggx_g1(double n_dot_v, double alpha) {
   return 2.0 * n_dot_v / (denom < 1e-9 ? 1e-9 : denom);
 }
 
-// Heitz 2018. Local frame, z up, `v` away from the surface.
+// Draws one micronormal of a GGX surface as the view meets it: with density
+// ggx_g1(v.z) * max(0, dot(v, m)) * d_ggx(m.z) / v.z per steradian. `v` is the unit view in the
+// surface's local frame, pointing away from the surface and above it, `alpha` the GGX width, `u1`
+// and `u2` two uniform numbers. The result is of unit length and never below the surface. The same
+// construction as the shader's function of this name, in double precision.
+//
+// Method: Eric Heitz, "Sampling the GGX Distribution of Visible Normals", Journal of Computer
+// Graphics Techniques 7(4), 1-13, 2018. A surface of any width is a unit dome stretched sideways,
+// and the normals the view meets are the points spread evenly over that dome's outline as the view
+// sees it.
+//
+// Construction: one width means nothing depends on the compass direction of the view, so the dome
+// is worked in the upright plane that holds the view and the normal, where the view is a sine and a
+// cosine, and the result is turned to the view's heading at the end.
 inline Dvec3 sample_ggx_vndf(Dvec3 v, double alpha, double u1, double u2) {
-  const Dvec3 vh = normalize(Dvec3{alpha * v.x, alpha * v.y, v.z});
-  const double len_sq = vh.x * vh.x + vh.y * vh.y;
-  const Dvec3 t1 =
-      len_sq > 0.0 ? Dvec3{-vh.y, vh.x, 0.0} * (1.0 / std::sqrt(len_sq)) : Dvec3{1.0, 0.0, 0.0};
-  const Dvec3 t2 = cross(vh, t1);
-  const double r = std::sqrt(u1);
-  const double phi = 2.0 * k_pi * u2;
-  const double p1 = r * std::cos(phi);
-  double p2 = r * std::sin(phi);
-  const double s = 0.5 * (1.0 + vh.z);
-  const double one_minus = 1.0 - p1 * p1;
-  p2 = (1.0 - s) * std::sqrt(one_minus > 0.0 ? one_minus : 0.0) + s * p2;
-  const double z = 1.0 - p1 * p1 - p2 * p2;
-  const Dvec3 nh = t1 * p1 + t2 * p2 + vh * std::sqrt(z > 0.0 ? z : 0.0);
-  return normalize(Dvec3{alpha * nh.x, alpha * nh.y, nh.z > 0.0 ? nh.z : 0.0});
+  // The view's horizontal run and its heading. A run under 1e-15 counts as none, as in the shader,
+  // and then any heading serves.
+  const double run_squared = v.x * v.x + v.y * v.y;
+  double run = 0.0;
+  double heading_x = 1.0;
+  double heading_y = 0.0;
+  if (run_squared > 1.0e-30) {
+    run = std::sqrt(run_squared);
+    heading_x = v.x / run;
+    heading_y = v.y / run;
+  }
+
+  // The view that sees the unit dome as `v` sees the stretched one: its tilt from the normal.
+  const double reach = alpha * run;
+  const double view_length = std::sqrt(reach * reach + v.z * v.z);
+  const double tilt_sin = reach / view_length;
+  const double tilt_cos = v.z / view_length;
+
+  // An even point of the unit disk, x level and y climbing towards the normal. Each upright chord
+  // is then shrunk towards its upper end by the one factor that lays its lower end on the dome's
+  // rim; `drop` is the depth below the upper end after that.
+  const double radius = std::sqrt(u1);
+  const double angle = 2.0 * k_pi * u2;
+  const double x = radius * std::cos(angle);
+  const double half_chord = std::sqrt(clamp01(1.0 - x * x));
+  const double drop = (0.5 + 0.5 * tilt_cos) * (half_chord - radius * std::sin(angle));
+  const double y = half_chord - drop;
+
+  // The dome's height towards the view over that point: half_chord^2 - y^2, written as a product.
+  const double toward_view = std::sqrt(clamp01(drop * (2.0 * half_chord - drop)));
+
+  // The dome point along the heading and along the normal. On the rim `up` is zero, and rounding
+  // may take it to either side.
+  const double ahead = toward_view * tilt_sin - y * tilt_cos;
+  const double up = clamp01(toward_view * tilt_cos + y * tilt_sin);
+
+  // Back to the surface's own width, and to the view's heading.
+  return normalize(Dvec3{alpha * (ahead * heading_x - x * heading_y),
+                         alpha * (ahead * heading_y + x * heading_x), up});
 }
 
 inline double ggx_vndf_pdf(Dvec3 v, Dvec3 l, double alpha) {

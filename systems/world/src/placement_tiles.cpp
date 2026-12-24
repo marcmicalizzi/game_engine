@@ -211,6 +211,7 @@ bool PlacementTiles::create(const renderer::SceneData& scene, const PlacementTil
   config_ = config;
   entries_.clear();
   tiles_.clear();
+  changes_.restart();  // every tile went (S138)
   spare_tiles_.clear();
   free_blocks_.clear();
   tail_.clear();
@@ -312,6 +313,7 @@ bool PlacementTiles::create(const renderer::SceneData& scene, const PlacementTil
   tiles_.reserve(spare_tiles_.size());
   ranks_.reserve(spare_tiles_.size());
   runs_.reserve(spare_tiles_.size());
+  changes_.reserve(0);  // S138: its least room; `set_ring` makes it the tiles the ring may hold
   // The tail, for a consumer that writes it every commit (an instance sink, or none). A run sink
   // gives it back (`set_run_sink`).
   tail_.reserve(total);
@@ -329,6 +331,7 @@ void PlacementTiles::set_ring(const TileRing* ring) {
   ranks_.reserve(held);
   emptied_.reserve(held);
   waiting_.reserve(held);
+  changes_.reserve(held);
 }
 
 TileConsumer PlacementTiles::consumer() noexcept {
@@ -463,7 +466,7 @@ void PlacementTiles::finalize(TileBlock& block) {
   block.held_handoff.clear();
   split_near(block);
   block.pairs = count_pairs(block);
-  block.version = ++next_version_;
+  block.version = changes_.next_version(block.key);
   // A build is a new block, not the one a form change was counted against (G202).
   block.reformed_from = 0;
   block.changed.clear();
@@ -545,6 +548,19 @@ void PlacementTiles::tile_own(Vector<TileOwn>& out) const {
     out.push_back(
         TileOwn{tiles_.key_at(i), own.data(), static_cast<u32>(own.size()), block.version});
   }
+}
+
+PlacementTiles::TileOwn PlacementTiles::tile_own_of(u64 key) const noexcept {
+  TileOwn out;
+  out.key = key;
+  const TileBlock* block = tiles_.find_value(key);
+  if (block == nullptr) return out;
+  const std::span<const renderer::SceneInstance> own = block->own();
+  if (own.empty()) return out;
+  out.instances = own.data();
+  out.count = static_cast<u32>(own.size());
+  out.version = block->version;
+  return out;
 }
 
 // The drawn tiles' instances and tags in tile order: what a commit hands an instance sink, and
@@ -1007,6 +1023,7 @@ bool PlacementTiles::take(const TileEvent& event) {
     block.pairs = 0;
     block.ring = event.to;
     block.withheld = false;
+    block.key = key;
     mark_due(block);
     block.fresh = true;
     tiles_.insert_or_assign(key, std::move(block));
@@ -1034,6 +1051,7 @@ bool PlacementTiles::take(const TileEvent& event) {
     block = std::move(free_blocks_.back());
     free_blocks_.pop_back();
   }
+  block.key = key;  // before the build, which lists the tile as changed by it
   const bool built = build(event.tile, event.to, block);
   if (!built) ++stats_.failures;
   if (holds_nothing(block)) {
@@ -1046,6 +1064,7 @@ bool PlacementTiles::take(const TileEvent& event) {
 }
 
 void PlacementTiles::recycle(u64 key, TileBlock&& block) {
+  changes_.add(key);
   // Its meshes' references go with it, the build's and what it drew: a mesh no held tile names is
   // let go at a later commit, after the tail no longer names it (`TileMeshes::end_commit`).
   release_tickets(block.tickets);
@@ -1197,7 +1216,7 @@ void PlacementTiles::reform(TileBlock& block, u8 ring) {
     for (u32 i = 0; i < now; ++i)
       block.changed.push_back(i);
   }
-  block.version = ++next_version_;
+  block.version = changes_.next_version(block.key);
 }
 
 void PlacementTiles::deactivate(void* context, const TileEvent& event) {
@@ -1259,6 +1278,14 @@ void PlacementTiles::build_due() {
   }
 }
 
+// A held tile left out of the tail, or drawn again: its own run came or went with no new version,
+// so it is listed here (S138). A fresh tile's run is empty either way, and is not.
+void PlacementTiles::set_withheld(TileBlock& block, bool out) noexcept {
+  if (block.withheld == out) return;
+  block.withheld = out;
+  if (!block.fresh) changes_.add(block.key);
+}
+
 // **No trading at the cap** (T131; world.md, "No trading at the pair cap"). The order is the one
 // above with a drawn tile ranked `admit_bias` tiles nearer than it stands, so a held tile takes a
 // drawn one's place only when it is that much nearer, and a small move reorders nothing. A tile
@@ -1278,7 +1305,7 @@ void PlacementTiles::admit() {
     TileBlock& block = tiles_.value_at(i);
     // A tile held and never built is not drawn and takes nothing of the budget (W82).
     if (block.fresh) {
-      block.withheld = true;
+      set_withheld(block, true);
       block.admitted = false;
       continue;
     }
@@ -1328,7 +1355,7 @@ void PlacementTiles::admit() {
       pairs += reserved;
       live_pairs += u64{block.pairs} + set.in_pairs;
       if (!block.admitted && block.released) ++stats_.returned;  // out and back in: a trade
-      block.withheld = false;
+      set_withheld(block, false);
       block.admitted = true;
       continue;
     }
@@ -1336,7 +1363,7 @@ void PlacementTiles::admit() {
     ++withheld;
     newly += block.withheld ? 0u : 1u;
     nearest = rank.ring < nearest ? rank.ring : nearest;
-    block.withheld = true;
+    set_withheld(block, true);
     if (block.admitted) {
       block.admitted = false;
       block.released = true;
@@ -1425,7 +1452,7 @@ bool PlacementTiles::yield_farthest(const Rank& wanting) {
   block.starved = false;
   block.admitted = false;
   block.pairs = 0;
-  block.version = ++next_version_;
+  block.version = changes_.next_version(block.key);
   mark_due(block);
   block.fresh = true;  // it draws nothing until it is built again and its meshes are in
   ++stats_.mesh_yielded;

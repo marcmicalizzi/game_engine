@@ -441,10 +441,18 @@ void list_placements(const void* user, Vector<SoundTile>& out) {
   for (const world::PlacementTiles::TileOwn& t : own)
     out.push_back(SoundTile{t.key, t.instances, t.count, t.version});
 }
+bool changed_placements(const void* user, u64& cursor, Vector<u64>& keys) {
+  return static_cast<const world::PlacementTiles*>(user)->tile_changes(cursor, keys);
+}
+SoundTile find_placement(const void* user, u64 key) {
+  const world::PlacementTiles::TileOwn t =
+      static_cast<const world::PlacementTiles*>(user)->tile_own_of(key);
+  return SoundTile{t.key, t.instances, t.count, t.version};
+}
 }  // namespace
 void GameSoundHost::attach_tiles(void* placements) noexcept {
   if (placements != nullptr) {
-    attach_tile_list(&list_placements, placements);
+    attach_tile_list(&list_placements, placements, &changed_placements, &find_placement);
   } else {
     attach_tile_list(nullptr, nullptr);
   }
@@ -757,19 +765,104 @@ bool GameSoundHost::tile_crown(const renderer::SceneInstance& s,
   return true;
 }
 
-// **A refresh costs what changed** (S112-2, H1): the drawn tiles are listed by key (no tail,
-// T131), matched to the groups held in one pass of two sorted runs, and only a tile whose version
-// moved has its placements walked, within `allowance` placements a refresh (the rest carried, the
-// first changed tile always taken so a tile larger than the allowance is still made). **Nearest
-// the listener first** (S112-3, N2): after a load or a cut the ring fills from the listener's own
-// trees outward, not in key order.
-void GameSoundHost::refresh_tiles(const WorldPos& listener, u32& allowance) {
-  if (tile_list_ == nullptr) {
-    tile_groups_.clear();
-    counters_.tile_groups = 0;
-    return;
+u32 GameSoundHost::group_at(u64 key) const noexcept {
+  const auto it = std::lower_bound(
+      tile_groups_.begin(), tile_groups_.end(), key,
+      [](const TileGroup& g, u64 k) noexcept { return g.g.key < k; });
+  return static_cast<u32>(it - tile_groups_.begin());
+}
+
+void GameSoundHost::open_group(TileGroup& g, u64 key) {
+  g = TileGroup{};
+  g.g.key = key;
+  if (spare_crowns_.empty()) return;
+  g.crowns = std::move(spare_crowns_.back());
+  g.crowns.clear();
+  spare_crowns_.pop_back();
+}
+
+// One tile looked at: into `changed_` when it is new or its version moved, by its distance: a made
+// tile's leaves' centroid, a new one's first placement (within a tile of its leaves).
+void GameSoundHost::collect_changed(const WorldPos& listener, u32 tile, u32 group) {
+  const SoundTile& t = tiles_now_[tile];
+  const TileGroup& tg = tile_groups_[group];
+  if (tg.made && tg.g.version == t.version) return;
+  f64 d = 0.0;
+  if (tg.made) {
+    d = distance_xz(tg.g.x, tg.g.z, listener);
+  } else if (t.count > 0) {
+    d = distance_xz(t.instances[0].origin.x, t.instances[0].origin.z, listener);
   }
+  changed_.push_back(Changed{d, t.key, tile, group});
+}
+
+// **From the tiles the owner named** (S138): each key it added since the last refresh, and each
+// tile the last refresh carried, asked for as it stands. The groups stay in key order, since the
+// far field is summed in it: a tile let go or newly drawn shifts the groups after it and looks at
+// none of them. A refresh with nothing named and nothing carried touches no tile.
+void GameSoundHost::match_changed(const WorldPos& listener) {
+  tiles_now_.clear();
+  for (const u64 key : carried_)
+    keys_.push_back(key);
+  carried_.clear();
+  if (keys_.empty()) return;
+  std::sort(keys_.begin(), keys_.end());
+  gone_.clear();
+  arrived_.clear();
+  for (u32 i = 0; i < keys_.size(); ++i) {
+    const u64 key = keys_[i];
+    if (i != 0 && keys_[i - 1] == key) continue;  // named twice
+    ++counters_.tiles_visited;
+    const SoundTile t = tile_find_(tile_user_, key);
+    const u32 at = group_at(key);
+    const bool held = at < tile_groups_.size() && tile_groups_[at].g.key == key;
+    if (t.count == 0) {
+      if (held) gone_.push_back(at);
+      continue;
+    }
+    if (!held) arrived_.push_back(key);
+    tiles_now_.push_back(t);
+  }
+  if (!gone_.empty()) {
+    u32 to = gone_[0];
+    u32 next = 0;
+    for (u32 from = gone_[0]; from < tile_groups_.size(); ++from) {
+      if (next < gone_.size() && gone_[next] == from) {
+        spare_crowns_.push_back(std::move(tile_groups_[from].crowns));
+        ++next;
+      } else {
+        tile_groups_[to++] = std::move(tile_groups_[from]);
+      }
+    }
+    tile_groups_.resize(to);
+  }
+  if (!arrived_.empty()) {
+    // From the back, so each group moves once, to a place already empty.
+    u32 from = tile_groups_.size();
+    u32 left = arrived_.size();
+    u32 to = from + left;
+    tile_groups_.resize(to);
+    while (left != 0) {
+      --to;
+      if (from != 0 && tile_groups_[from - 1].g.key > arrived_[left - 1]) {
+        --from;
+        tile_groups_[to] = std::move(tile_groups_[from]);
+      } else {
+        --left;
+        open_group(tile_groups_[to], arrived_[left]);
+      }
+    }
+  }
+  for (u32 i = 0; i < tiles_now_.size(); ++i)
+    collect_changed(listener, i, group_at(tiles_now_[i].key));
+}
+
+// From the whole list: matched to the groups held in one pass of two sorted runs.
+void GameSoundHost::match_all(const WorldPos& listener) {
+  carried_.clear();  // each is unmade or of another version still, and found again below
   tile_list_(tile_user_, tiles_now_);
+  ++counters_.whole_lists;
+  counters_.tiles_visited += tiles_now_.size();
   bool sorted = true;
   for (u32 i = 1; i < tiles_now_.size() && sorted; ++i)
     sorted = tiles_now_[i - 1].key < tiles_now_[i].key;
@@ -792,12 +885,7 @@ void GameSoundHost::refresh_tiles(const WorldPos& listener, u32& allowance) {
         tile_next_.push_back(std::move(tile_groups_[r++]));
       } else {
         tile_next_.push_back(TileGroup{});
-        tile_next_.back().g.key = t.key;
-        if (!spare_crowns_.empty()) {
-          tile_next_.back().crowns = std::move(spare_crowns_.back());
-          tile_next_.back().crowns.clear();
-          spare_crowns_.pop_back();
-        }
+        open_group(tile_next_.back(), t.key);
       }
     }
     while (r < tile_groups_.size())
@@ -805,23 +893,38 @@ void GameSoundHost::refresh_tiles(const WorldPos& listener, u32& allowance) {
     tile_groups_.swap(tile_next_);
     tile_next_.clear();
   }
-  counters_.tile_groups = static_cast<u32>(tile_groups_.size());
-  // The changed tiles alone, by their distance: a made tile's leaves' centroid, a new one's first
-  // placement (within a tile of its leaves). Sorted are only these, at most the tiles held, in a
-  // scratch that keeps its room; a steady world collects none and sorts nothing.
-  changed_.clear();
-  for (u32 i = 0; i < tiles_now_.size(); ++i) {
-    const SoundTile& t = tiles_now_[i];
-    const TileGroup& tg = tile_groups_[i];
-    if (tg.made && tg.g.version == t.version) continue;
-    f64 d = 0.0;
-    if (tg.made) {
-      d = distance_xz(tg.g.x, tg.g.z, listener);
-    } else if (t.count > 0) {
-      d = distance_xz(t.instances[0].origin.x, t.instances[0].origin.z, listener);
-    }
-    changed_.push_back(Changed{d, t.key, i});
+  for (u32 i = 0; i < tiles_now_.size(); ++i)
+    collect_changed(listener, i, i);
+}
+
+// **A refresh costs what changed** (S112-2, H1; S138): the drawn tiles' changes are drained from
+// their owner's list, or the tiles listed whole where it keeps none or this reader fell behind it
+// (no tail either way, T131), and only a tile whose version moved has its placements walked, within
+// `allowance` placements a refresh (the rest carried, the first changed tile always taken so a tile
+// larger than the allowance is still made). **Nearest the listener first** (S112-3, N2): after a
+// load or a cut the ring fills from the listener's own trees outward, not in key order.
+void GameSoundHost::refresh_tiles(const WorldPos& listener, u32& allowance) {
+  if (tile_list_ == nullptr) {
+    tile_groups_.clear();
+    carried_.clear();
+    counters_.tile_groups = 0;
+    return;
   }
+  changed_.clear();
+  // Each tile named is searched for (the owner's tiles, the groups), where the whole list is one
+  // pass, so a fill, which carries hundreds of tiles a refresh, is listed whole as it was: the same
+  // table. The cursor has moved and the whole list is as late as it, so the next refresh follows on
+  // from either.
+  const bool followed = tile_changes_ != nullptr && tile_changes_(tile_user_, tile_cursor_, keys_);
+  const u32 named = keys_.size() + carried_.size();
+  if (followed && (named <= k_named_least || named <= tile_groups_.size() / k_named_share)) {
+    match_changed(listener);
+  } else {
+    match_all(listener);
+  }
+  counters_.tile_groups = static_cast<u32>(tile_groups_.size());
+  // Sorted are only the changed tiles, at most the tiles held, in a scratch that keeps its room; a
+  // steady world collects none and sorts nothing.
   if (changed_.size() > 1) {
     std::sort(changed_.begin(), changed_.end(), [](const Changed& a, const Changed& b) {
       return a.d != b.d ? a.d < b.d : a.key < b.key;
@@ -829,9 +932,10 @@ void GameSoundHost::refresh_tiles(const WorldPos& listener, u32& allowance) {
   }
   bool took = false;
   for (const Changed& next : changed_) {
-    const SoundTile& t = tiles_now_[next.index];
-    TileGroup& tg = tile_groups_[next.index];
+    const SoundTile& t = tiles_now_[next.tile];
+    TileGroup& tg = tile_groups_[next.group];
     if (t.count > allowance && took) {
+      carried_.push_back(t.key);
       ++counters_.tiles_carried;
       continue;
     }
@@ -1063,7 +1167,8 @@ void print_solo_summary() {
       stderr,
       "engine-view: sound table: %llu refreshes, %llu tile placements walked in %llu "
       "tiles (%llu carried), %llu crowns, %llu merged and %llu by cell sent, %u tiles "
-      "held; walk %.3f ms a refresh (most %.3f), visit %.3f (most %.3f)\n",
+      "held; walk %.3f ms a refresh (most %.3f), visit %.3f (most %.3f); %llu tiles looked at, "
+      "%llu refreshes listing them whole\n",
       static_cast<unsigned long long>(c.refreshes),
       static_cast<unsigned long long>(c.instances_walked),
       static_cast<unsigned long long>(c.tiles_walked),
@@ -1074,7 +1179,8 @@ void print_solo_summary() {
       c.refreshes != 0 ? static_cast<f64>(c.walk_ns) / 1e6 / static_cast<f64>(c.refreshes) : 0.0,
       static_cast<f64>(c.walk_ns_max) / 1e6,
       c.refreshes != 0 ? static_cast<f64>(c.visit_ns) / 1e6 / static_cast<f64>(c.refreshes) : 0.0,
-      static_cast<f64>(c.visit_ns_max) / 1e6);
+      static_cast<f64>(c.visit_ns_max) / 1e6, static_cast<unsigned long long>(c.tiles_visited),
+      static_cast<unsigned long long>(c.whole_lists));
 }
 
 }  // namespace engine::view

@@ -122,7 +122,7 @@ the machine: read what that case was doing before raising anything.
 
 ## The shortcut's case, cold (T325)
 
-The reflection shortcut's case in `systems/water/tests/resolve_class_water_tests.cpp` is a standing
+The reflection shortcut's case in `systems/water/tests/resolve_sweep_water_tests.cpp` is a standing
 form the suite runs and a long form behind `ENGINE_WATER_RESOLVE_LONG_CASES=1`. The base's case made
 three renderers on each of two grounds, the layered one's three traced resolves among them, and
 took 603 s in its author's first device run against the 600 s of work a part has. The standing form
@@ -183,10 +183,12 @@ its warm cost until a device has run it. A new file also deals the parts again: 
 it, and what stands beside it cold, is read from the configure as below.
 
 **The table holds a cold figure after a night that changes the water's shaders** (T386, 2026-12-21):
-the merge's gate then meets the pipelines cold itself, and its rows, 324 s for this file and 453 s
-for `reflect_scene_tests.cpp`, are what the suite's four parts are dealt by until a warm gate writes
-them again ([the water suite in four parts](parts-and-the-line.md#the-water-suite-in-four-parts-t386)).
-The parts named above are the three of 2026-12-09.
+the merge's gate then meets the pipelines cold itself, and its rows, 324 s for the shortcut's file and
+453 s for `reflect_scene_tests.cpp`, are what the suite's four parts are dealt by until a warm gate
+writes them again ([the water suite in four parts](parts-and-the-line.md#the-water-suite-in-four-parts-t386)).
+The parts named above are the three of 2026-12-09, and the file is the `resolve_class_water_tests.cpp`
+of that date, which held seven cases by 2026-12-23 and is three files since
+([the water's three long files, split](parts-and-the-line.md#the-waters-three-long-files-split-t454)).
 
 **When the long form runs.** A change to the water reflection's shortcut (`renderer.water.reflect_lite`,
 `gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `domain/gfx/shaders/hit_shade.slang`, which `water_reflect.slang` computes from the word) or to
@@ -200,4 +202,4 @@ $env:ENGINE_WATER_RESOLVE_LONG_CASES = '1'
 pwsh tools/dev.ps1 test -Preset msvc-debug -Filter '^water\.<n>$'
 ```
 
-Through CTest, so the part's own `TIMEOUT` bounds it, never the executable started bare. `<n>` is the part whose command names `resolve_class_water_tests.cpp`: after a configure, `ctest --preset msvc-debug -N -V -R '^water\.'` prints each part's command with its `--source-file=` list, and the deal follows `cmake/test-costs.txt`, so read it each time rather than remembering it.
+Through CTest, so the part's own `TIMEOUT` bounds it, never the executable started bare. `<n>` is the part whose command names `resolve_sweep_water_tests.cpp`: after a configure, `ctest --preset msvc-debug -N -V -R '^water\.'` prints each part's command with its `--source-file=` list, and the deal follows `cmake/test-costs.txt`, so read it each time rather than remembering it.

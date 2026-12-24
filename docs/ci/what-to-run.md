@@ -1074,7 +1074,9 @@ Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTes
 `engine_module_tests(... PARTS <n>)` and now `engine_app(... E2E_PARTS <n>)` register one executable
 as `<name>.1` to `<name>.<n>`, each running its own source files' cases through doctest's
 `--source-file=` filter. `engine_view` has eight parts (T399), `gfx` two, `renderer` seven and `water` five
-(T416; four since T386, three since T268), and W370's estimates need the fifth by themselves.
+(T416; four since T386, three since T268). `resolve_class_water_tests.cpp` cost 741 s on 2026-12-23
+and 9 s the gate before, for pipelines only its cases compile, met cold: it is three files since
+([T454](parts-and-the-line.md#the-waters-three-long-files-split-t454)).
 Most of water's work is the driver's first compiles
 of the water resolve's pipelines, so its seconds follow what the driver's cache kept: 911 s in
 `msvc-debug` at gate b82, about 560 s of it those compiles (the traced one with terrain 286 s;

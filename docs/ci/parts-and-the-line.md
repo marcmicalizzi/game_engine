@@ -90,6 +90,56 @@ parts of 545 s, and five are 453, 432, 432, 431 and 431 s, where the 453 s is on
 `reflect_scene_tests.cpp`, which no count of parts divides. What this does not hold is what four
 parts did not: a deal from one gate's rows read by the next gate's cache (T329).
 
+## The water's three long files, split (T454)
+
+The gate of 2026-12-23 gave `resolve_class_water_tests.cpp` 741 s in `msvc-debug`, more than a part's
+600 s of work in one file, which no count of parts divides; the gate before had given it 9 s. The
+gate of 2026-12-24 gave it 544 s, and beside it `refract_scene_tests.cpp` 511 and
+`reflect_scene_tests.cpp` 437. The cases' own seconds in the kept logs of three gates' `msvc-debug`
+suites, by the date each was merged (a dash where the case was not yet written):
+
+| case, or cases | 12-23, 08:45 | 12-23, 22:21 | 12-24 |
+|---|---|---|---|
+| resolve classes: the basin | 22 | 186 | 100 |
+| resolve classes: under the water (W370) | 2.8 | 298 | 218 |
+| resolve sweep: the water tier's parts | 3 | 137 | 116 |
+| resolve: the reflection's shortcut | 6 | 117 | 98 |
+| refraction: bare ground | 2 | 135 | 106 |
+| refraction: the live body's shallow water | 240 | 129 | 105 |
+| the eye: under a closed body | 5 | 82 | 55 |
+| the eye: the medium's switch | 7 | 151 | 120 |
+| the vertex colours of a bed (R244) | – | 159 | 107 |
+| reflection: the bank of sand | 2 | 331 | 305 |
+
+A case's clock holds its wait for the card, which the table's rows do not: the first column's rows
+are 9, 41 and 34 s for the three files, so its 240 is a wait, while the last column's cases add up to
+its rows.
+
+**What grew is new cases that each compile their own pipelines, met by a cache with none of them.**
+W370's case landed on 2026-12-22 and cost 2.8 s in the next gate, whose driver had met its pipelines
+already; the rows after changed the water's shaders, and the same case was 298 s.
+The medium is a specialization constant, so under the water the one draw, the split, a pipeline a
+class and the classes' own modules are all compiled again and no other case shares them. No scene is
+loaded twice to any cost that shows: with the cache warm the whole file is seconds.
+
+**So the files are split by the pipelines they compile, and no case is changed.** Eight files hold
+the 31 cases three held:
+
+- `resolve_class_water_tests.cpp` keeps the basin and the wet ground's two counts (113 s by the last
+  column); `resolve_class_under_water_tests.cpp` is W370's case (218); `resolve_sweep_water_tests.cpp`
+  the sweep's words and the shortcut, its long form with it (214).
+- `refract_scene_tests.cpp` keeps the refraction (223); `water_eye_scene_tests.cpp` is the eye under
+  the water (181); `vertex_colour_bed_tests.cpp` the coloured bed (107).
+- `reflect_scene_tests.cpp` keeps the box, the mirrored volume, the bounce and the foliage cards
+  (132); `reflect_bank_tests.cpp` is the bank of sand (305).
+
+What cases share is a header beside them (`resolve_class_water.h`, `refract_shot.h`,
+`reflect_bank.h`). Split so, a file is under half a part's work but one: **the bank of sand is one
+compile**, the traced water module with the ground's layers, 305 and 331 s cold, which no split of a
+file divides. By the last column the suite is 2,658 s, 532 a part in five parts and under the 600.
+By the column before it the same files are at most 331 s. The rows in `cmake/test-costs.txt` for the
+eight files are these sums and not a run of the files, marked so until a gate writes them.
+
 ## The viewer in eight parts (T399)
 
 `engine_view`'s end-to-end tests are `engine_view.1` to `engine_view.8` since 2026-12-22, four parts

@@ -23,7 +23,7 @@
 
 ### How a builder confirms it on a scene of the engine's own
 
-The shore test's basin (`systems/water/tests/resolve_class_water_tests.cpp`, `k_basin`) deepened, with an open body at a lower level off in a corner over dry ground. `scene.json`:
+The shore test's basin (`systems/water/tests/resolve_class_water.h`, `k_basin`) deepened, with an open body at a lower level off in a corner over dry ground. `scene.json`:
 
 ```json
 {

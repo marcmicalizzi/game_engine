@@ -373,6 +373,16 @@ TEST_CASE(
   const u64 first = handed.version;
   Vector<renderer::SceneInstance> near;
   near.assign(handed.instances.begin(), handed.instances.end());
+  // S138: a rewrite that changes what the tile draws names the tile, once, and one that does not
+  // names none (world.md, "The tiles that changed").
+  u64 cursor = 0;
+  Vector<u64> named;
+  CHECK_FALSE(tiles.tile_changes(cursor, named));  // the first ask: walk
+  const auto names = [&](u32 count) {
+    const bool followed = tiles.tile_changes(cursor, named);
+    return followed && named.size() == count &&
+           (count == 0 || named[0] == tile_key(TileCoord{0, 0}));
+  };
 
   // 0 -> 1: ring 1's floor is inside the patch's reach, so every form is the mesh. Nothing changed:
   // the version is the one handed, and nothing is named.
@@ -382,6 +392,7 @@ TEST_CASE(
   CHECK(handed.version == first);
   CHECK(handed.from_version == 0u);
   CHECK(handed.changed.empty());
+  CHECK(names(0));
 
   // 1 -> 2: the twelve at scale 1 take ring 2's cut, the four at scale 2 stay the mesh. Named: the
   // version handed before, and those twelve, ascending.
@@ -393,6 +404,8 @@ TEST_CASE(
   CHECK(handed.version != first);
   CHECK(handed.from_version == first);
   CHECK(handed.changed.size() == 12u);
+  CHECK(names(1));
+  CHECK(tiles.tile_own_of(tile_key(TileCoord{0, 0})).version == handed.version);
   u32 at = 0;
   for (u32 i = 0; i < handed.instances.size(); ++i) {
     const bool large = handed.instances[i].transform.scale.x > 1.5f;
@@ -425,6 +438,8 @@ TEST_CASE(
   CHECK(g_field_tiles == 1u);
   CHECK(tiles.tile_instances(TileCoord{0, 0}).empty());
   CHECK_FALSE(handed.present);
+  CHECK(names(1));
+  CHECK(tiles.tile_own_of(tile_key(TileCoord{0, 0})).count == 0u);
   // 3 -> 2: back from what it kept, no generator, the same sixteen as ring 2's build.
   REQUIRE(consumer.change_ring(consumer.context, event(TileEventKind::ChangeRing, 0, 0, 3, 2)));
   consumer.commit(consumer.context);
