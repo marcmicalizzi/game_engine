@@ -53,14 +53,15 @@ with both numbers in the layer:
 
 **Downstream hydraulic geometry** (Leopold & Maddock 1953, USGS Professional Paper 252): along a river
 system at a given frequency of flow, width grows about as discharge to the 0.5 and depth as discharge
-to the 0.4. Bankfull discharge grows a little slower than drainage area, so on area the exponents fall
+to the 0.4. *Read 2026-12-24* as text at arlis.org (a US government report): pp. 16 and 26 have both, and
+velocity to the 0.1, at the mean annual discharge. Bankfull discharge grows a little slower than drainage area, so on area the exponents fall
 to about **0.3–0.5 for width** and **0.2–0.4 for depth**, which is what the regional curves of
 bankfull dimensions on drainage area show (**Dunne & Leopold 1978**, *Water in Environmental
 Planning*, the eastern United States curves: about 3–4 m wide and 0.3 m deep at 1–2.6 km²).
 
 | Quantity | Default | Range | Why |
 |---|---|---|---|
-| width `a (A / 1 km²)^b` | a = 3.0 m, b = 0.4 | a 0.1–100 m, b 0.1–0.8 | Dunne & Leopold's curves at 1 km²; b inside Leopold & Maddock's range. A 0.03 km² rill is 0.75 m wide, a 6 km² stream 6.2 m |
+| width `a (A / 1 km²)^b` | a = 3.0 m, b = 0.4 | a 0.1–100 m, b 0.1–0.8 | Dunne & Leopold's curves at 1 km²; b inside Leopold & Maddock's range, **though theirs, 0.5, is on discharge and the paper gives none on area**: the step from one to the other is this page's. A 0.03 km² rill is 0.75 m wide, a 6 km² stream 6.2 m |
 | depth `c (A / 1 km²)^f` | c = 0.3 m, f = 0.3 | c 0.02–10 m, f 0.1–0.8 | the same curves; width-to-depth 10 at 1 km², 12 at 6 km², gravel-bed values |
 
 ## The line
@@ -75,6 +76,12 @@ Planning*, the eastern United States curves: about 3–4 m wide and 0.3 m deep a
   jittered ±30 %, its phase its seed's), eased in over half a wavelength at each end. The amplitude
   of a sine of half-amplitude 1.35 w at λ = 10.9 w gives a tightest radius of λ² / (4π² · 1.35 w) =
   2.2 w, inside the observed 2–3. Ranges: wavelength 4–30 widths, amplitude coefficient 0–10.
+  *2026-12-24*: the 1960 paper was **not opened**. Rinaldi & Johnson (1997, *J. Am. Water Resour. Assoc.*
+  33(4): 855–866, open access under its repository's deposit terms, read) restate it in metres: a wavelength of
+  10.95 w to a power near one, its print not legible, which **agrees** as far as the coefficient; and an
+  amplitude of **4.48 w^1.02, which is not the 2.7 w^1.1 above** (at 3 m wide 13.7 m against 9.0, computed
+  here). Which the 1960 paper prints is not settled, and the default is unchanged. Their own small
+  Maryland streams have wavelengths of 2.9 to 7.7 widths.
 - **No meanders on steep beds.** **Montgomery & Buffington 1997** (*GSA Bulletin* 109: 596–611): pool–
   riffle channels below about 1–2 % slope, plane-bed about 1–3 %, step-pool about 3–8 %, cascades
   steeper; the steep forms are confined and do not meander. The amplitude fades by a smoothstep from
@@ -147,7 +154,7 @@ Planning*, the eastern United States curves: about 3–4 m wide and 0.3 m deep a
   is unchecked.**
 - **The stage, 0.5 of the thalweg (W86's).** Bankfull is a flood (a recurrence of one to two years);
   the water an explorer sees most days is a fraction of it. At a station depth grows about as
-  discharge to the 0.4 (Leopold & Maddock 1953), so a flow a tenth to a third of bankfull stands
+  discharge to the 0.4 (Leopold & Maddock 1953, p. 26: 0.40 at a station, read 2026-12-24), so a flow a tenth to a third of bankfull stands
   `0.1^0.4` to `0.33^0.4`, 0.40 to 0.64, of the bankfull depth. W86's 0.5 lies inside that range and is
   kept; the flow fraction itself is an assumption, not a measurement.
 - **The face past the top**, up to a depth more at the same slope, is a channel cut into a trough's
