@@ -203,6 +203,9 @@ Test-That 'a wrong answer' { `$r.Code -eq 1 }
   Test-That 'one still running is no fault, its output is in its log and its code its own' {
     $running -and $ended -and $p.ExitCode -eq 4 -and (Confirm-TestChild $true) -and [IO.File]::ReadAllText((Join-Path $scratch 'waits.log')).Trim() -eq 'two words'
   }
+  foreach ($n in 1, 2) { $p = Start-TestChild -Script $two -Log (Join-Path $scratch 'same.log'); $null = $p.WaitForExit(120000) }
+  $both = Confirm-TestChild $true
+  Test-That 'two that used one log, both ended before the check: two answers and no fault' { $both } { Get-TestChildReport }
   Write-Host '  (the next line is the case''s own: a started child whose host dies)'
   $p = Start-TestChild -Script $waits -Log (Join-Path $scratch 'dies.log') -HostPath $dying
   $ended = $p.WaitForExit(120000)

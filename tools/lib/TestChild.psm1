@@ -288,8 +288,9 @@ function Start-TestChild {
   .SYNOPSIS
     Starts a script in a pwsh that runs beside the test, its output in files, and returns its Process.
   .DESCRIPTION
-    Standard output goes to -Log and standard error to <Log>.err; the mark is <Log>.mark, so all of it
-    is in the test's own scratch. -ArgumentList is Start-Process's: words with a space carry their own
+    Standard output goes to -Log and standard error to <Log>.err; the mark is <Log>.<guid>.mark, so all of
+    it is in the test's own scratch, which has to stand until the next check has read the verdict. A
+    log used twice holds the later child's words. -ArgumentList is Start-Process's: words with a space carry their own
     quotes. The verdict is read when the process has ended: the next check after that fails if it never
     ran, and a failing check names the ones that have not reached their script yet.
   #>
@@ -302,8 +303,8 @@ function Start-TestChild {
     [string[]]$HostArguments = @()
   )
   $call = New-Call (Format-Call $HostPath (@('-NoProfile') + $HostArguments) @("-File", $Script) $ArgumentList)
-  $mark = "$Log.mark"
-  Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
+  # A name of its own: a second child with the same -Log must not take the first one's mark away.
+  $mark = "$Log.$([guid]::NewGuid().ToString('N')).mark"
   $saved = @($env:ENGINE_TEST_CHILD_MARK, $env:ENGINE_TEST_CHILD_SCRIPT)
   try {
     $env:ENGINE_TEST_CHILD_MARK = $mark; $env:ENGINE_TEST_CHILD_SCRIPT = $Script
