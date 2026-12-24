@@ -461,8 +461,7 @@ instance of its own: 439 for 408 buildings). `PropCollision` version 2 adds, all
   stretched 4.25 times from the proxy of one mesh of 185 k triangles (460 to 600 k triangles a
   second, measured 2026-11-26 with other processes on 91 to 99 % of the machine, "Mend 1" of
   [A scene of authored meshes](#a-scene-of-authored-meshes)); a measurement on boxes is owed. It is
-  not capped
-  because the triangles, and the wind field's obstacles, are the boxes' whoever carries them: a cap
+  not capped because the triangles, and the wind field's obstacles, are the boxes' whoever carries them: a cap
   would send an author back to spreading one building over hidden anchor instances, which is what
   `more_boxes` ended, and the largest body it was asked for is a building of a few masses. What a
   body of thousands costs is that it is built in one piece and is one piece on its tile, so a walker
@@ -543,7 +542,7 @@ at its first wing's face. The renderer's `authored_scene_tests.cpp` holds the re
 turn and one box, a yaw and the same rotation one turn, `more_boxes` a run that the next body
 follows, and the refusals) and `wind_places_tests.cpp` a body's two boxes as the field's two.
 
-W270 adds (written 2026-12-23, not yet run): **a prop's turned box** (`far_forest_tests.cpp`), read
+W270 adds: **a prop's turned box** (`far_forest_tests.cpp`), read
 from a file: turned 90 it stops the walker at its turned front, on a prop itself turned 90 at the
 front of the half turn the two make, and turned 30 its near face stands where a positive turn puts
 it, which a turn the other way does not; the reader's refusals of `more_boxes` on a `None`, of a
