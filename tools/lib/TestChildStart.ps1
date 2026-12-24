@@ -11,12 +11,16 @@ $engineTestChildScript = $env:ENGINE_TEST_CHILD_SCRIPT
 # What the script starts is not this test's child.
 $env:ENGINE_TEST_CHILD_MARK = $null
 $env:ENGINE_TEST_CHILD_SCRIPT = $null
-# Not Test-Path, which costs a start the load of a module: 74 ms of 486.
+# Not Test-Path, which costs every start the load of a module.
 if (-not [System.IO.File]::Exists($engineTestChildScript)) {
   [Console]::Error.WriteLine("test child: there is no script at '$engineTestChildScript'")
   exit 64
 }
-[System.IO.File]::WriteAllText($engineTestChildMark, "$PID")
+# With no mark the script would run and be told as never run, so it is not started.
+try { [System.IO.File]::WriteAllText($engineTestChildMark, "$PID") } catch {
+  [Console]::Error.WriteLine("test child: the mark could not be written, so the script was not started: $($_.Exception.GetBaseException().Message)")
+  exit 73
+}
 . $engineTestChildScript @args
 if ($?) { exit 0 }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -84,6 +84,18 @@ function ConvertTo-LogText([AllowNull()][AllowEmptyString()][string]$Text, [int]
   return [regex]::Replace($t, '[\x00-\x08\x0b-\x1f\x7f]', { param($m) '\x{0:x2}' -f [int]$m.Value[0] })
 }
 
+# Whether the child wrote its mark whole: a full disk leaves the file with nothing in it.
+function Test-Mark([string]$Path) {
+  $f = [System.IO.FileInfo]::new($Path)
+  return ($f.Exists -and $f.Length -gt 0)
+}
+
+# Why a child with no mark never ran, by what it said.
+function Get-NeverRanWhy([string]$Said) {
+  if ($Said -match '(?m)^test child: the mark could not be written') { return "the mark could not be written, so the script was not started" }
+  return "the host exited before the script's first statement"
+}
+
 # The words of a call as it was asked for: not the shim's line, which is the same for all.
 function Format-Call([string]$HostName, [string[]]$HostArguments, [string[]]$What, [string[]]$Arguments) {
   $words = @($HostName) + @($HostArguments) + @($What) + @($Arguments)
@@ -200,7 +212,8 @@ function Invoke-TestChild {
       foreach ($w in $words) { $psi.ArgumentList.Add($w) }
     } else {
       $psi.ArgumentList.Add('-Command')
-      $psi.ArgumentList.Add('[IO.File]::WriteAllText($env:ENGINE_TEST_CHILD_MARK, "$PID"); $env:ENGINE_TEST_CHILD_MARK = $null; ' + $Command)
+      # As TestChildStart.ps1 does for a script.
+      $psi.ArgumentList.Add('try { [IO.File]::WriteAllText($env:ENGINE_TEST_CHILD_MARK, "$PID") } catch { [Console]::Error.WriteLine("test child: the mark could not be written, so the script was not started: $($_.Exception.GetBaseException().Message)"); exit 73 }; $env:ENGINE_TEST_CHILD_MARK = $null; ' + $Command)
     }
     try { $process = [System.Diagnostics.Process]::Start($psi) } catch {
       $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
@@ -232,11 +245,11 @@ function Invoke-TestChild {
         $s.Next = $s.Reader.ReadLineAsync()
       }
       $ended = $process.WaitForExit([int][Math]::Max(0, [Math]::Min([int]::MaxValue, $most - $clock.ElapsedMilliseconds)))
-      $marked = Test-Path -LiteralPath $mark
+      $marked = Test-Mark $mark
       if ($ended) {
         $call.Code = $process.ExitCode
         $call.Verdict = if ($marked) { 'answered' } else { 'never-ran' }
-        if (-not $marked) { $call.Why = "the host exited before the script's first statement" }
+        if (-not $marked) { $call.Why = Get-NeverRanWhy $err.ToString() }
         elseif ($streams.Count -gt 0) { $call.Why = 'it exited, and a process it started still held its output open when the time was up' }
       } else {
         $call.Verdict = 'killed'
@@ -314,12 +327,12 @@ function Update-Started {
     [void]$script:Running.Remove($r)
     $r.Call.Code = $r.Process.ExitCode
     try { $r.Call.Seconds = ($r.Process.ExitTime - $r.Call.Started).TotalSeconds } catch { }
-    if (Test-Path -LiteralPath $r.Mark) { $r.Call.Verdict = 'answered'; continue }
-    $r.Call.Why = "the host exited before the script's first statement"
+    if (Test-Mark $r.Mark) { $r.Call.Verdict = 'answered'; continue }
     # Start-Process copies the output into the files from this process on Linux, and its last lines may
     # come after the exit: 214 of 1600 looks at a load of 50 found the file still empty, none after this.
     try { $null = $r.Process.WaitForExitAsync().Wait(5000) } catch { }
-    $r.Call.Out = @($r.Log, "$($r.Log).err" | ForEach-Object { try { [System.IO.File]::ReadAllText($_) } catch { } }) -join ''
+    $r.Call.Out = @($r.Log, "$($r.Log).err" | ForEach-Object { try { [System.IO.File]::ReadAllText($_) } catch { } }) -join "`n"
+    $r.Call.Why = Get-NeverRanWhy $r.Call.Out
     Add-EndedCall $r.Call
   }
 }
@@ -347,7 +360,7 @@ function Get-TestChildReport {
   if ($script:Reported.Count -gt 0) { foreach ($c in $script:Reported) { Format-Child $c } }
   elseif ($script:Last) { Format-Child $script:Last }
   foreach ($r in @($script:Running)) {
-    if (-not (Test-Path -LiteralPath $r.Mark)) { "a child is started and has not reached its script's first statement (process $($r.Call.Id)): $($r.Call.Call)" }
+    if (-not (Test-Mark $r.Mark)) { "a child is started and has not reached its script's first statement (process $($r.Call.Id)): $($r.Call.Call)" }
   }
 }
 

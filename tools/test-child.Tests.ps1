@@ -42,6 +42,16 @@ function New-Script([string]$name, [string]$text) {
   return $path
 }
 
+# Runs $what with the system's temp folder at $path: TMPDIR on Linux, TMP and TEMP on Windows.
+function Use-Temp([string]$path, [scriptblock]$what) {
+  $names = @('TMPDIR', 'TMP', 'TEMP')
+  $saved = @($names | ForEach-Object { [Environment]::GetEnvironmentVariable($_) })
+  try {
+    foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $path) }
+    & $what
+  } finally { for ($i = 0; $i -lt $names.Count; $i++) { [Environment]::SetEnvironmentVariable($names[$i], $saved[$i]) } }
+}
+
 # A pwsh that starts and dies before it reads a script: the program is there, and its runtime cannot
 # begin. On Linux that is a shell giving the real pwsh too little address space, which is .NET's own
 # failure to start; on Windows a batch file that says so and exits, which stands in for it.
@@ -84,6 +94,13 @@ try {
   Test-That 'a script that is not there: never-ran, and it says there is no script' {
     $r.Verdict -eq 'never-ran' -and $r.Code -eq 64 -and $r.Out -match 'there is no script at ' -and $r.Out -match 'no-such-script'
   } { $r | Out-String }
+
+  # The mark goes to the temp folder, so a temp folder that is not there refuses it, as a full one does.
+  $gone = Use-Temp (Join-Path $scratch 'no-such-temp') { Invoke-TestChild -Script $two -Quiet; Invoke-TestChild -Command "'said'; exit 5" -Quiet }
+  Test-That 'a mark that cannot be written, for a script and for a -Command: never-ran, saying so, and nothing of either was run' {
+    $gone.Count -eq 2 -and @($gone | Where-Object { $_.Verdict -eq 'never-ran' -and $_.Code -eq 73 -and $_.Lines.Count -eq 0 -and
+          $_.Err -match '(?m)^test child: the mark could not be written, so the script was not started: ' -and $_.Why -match '^the mark could not be written' }).Count -eq 2
+  } { $gone | Out-String }
 
   # The sleeper starts a sleeper of its own and both write their ids, so what is left behind is looked
   # for by id. The timeout is what ends the case, so it is long enough for two starts beside a full
