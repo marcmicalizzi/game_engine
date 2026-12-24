@@ -178,8 +178,9 @@ class TiledArea {
 
   /// **The one function that hands a tile its edges' kinds** (W253; a kind per border cell would
   /// replace the one kind a side here and nowhere else). A side on the area's edge
-  /// takes the area's kind (a flux edge its share of the discharge, the baked answer's across the
-  /// tile's own cells, outflow-only where that is dry); a side facing an awake tile is a halo; a
+  /// takes the area's kind (a flux edge its part of the discharge the area declares, in the
+  /// proportion the baked answer runs in across the tile's own cells, W380; outflow-only where it
+  /// runs in across other tiles' alone); a side facing an awake tile is a halo; a
   /// side facing a sleeping tile is W251's edge with the baked answer outside it (decision 4):
   /// outflow-only where the baked answer is dry along the seam, a flux edge of its discharge where
   /// it runs in, a stage edge at its mean level where it runs out subcritical, the copying edge
@@ -293,11 +294,19 @@ class TiledArea {
     u32 tile = 0;
     bool wake = false;  // false: retire, settled
   };
+  /// One tile's weight against the whole edge's in the sharing of a flux edge's declared discharge:
+  /// m^3/s of the baked answer, or cells where that runs nothing in (W380). `whole` is never 0.
+  struct FluxPart {
+    f64 own = 0.0;
+    f64 whole = 0.0;
+  };
 
   u32 tile_of(u32 x, u32 y) const noexcept {
     return (y + off_y_) / k_tile_cells * tiles_x_ + (x + off_x_) / k_tile_cells;
   }
   i32 neighbour(u32 tile, u32 side) const noexcept;
+  /// For a tile with cells on the area's edge on `side`.
+  FluxPart flux_part(u32 tile, u32 side) const noexcept;
   f64 bound_at(u32 i) const noexcept;
   f64 tile_distance(u32 tile, const TileObserver& o) const noexcept;
   bool tile_touches(u32 tile, const TileEvent& e) const noexcept;

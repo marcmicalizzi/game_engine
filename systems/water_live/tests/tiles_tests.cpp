@@ -592,6 +592,60 @@ TEST_CASE("water_live: the account closes where a halo ends on an edge that is n
   }
 }
 
+TEST_CASE("water_live: a cut flux edge brings in the declared discharge whatever the baked sum") {
+  // W380. The reach of twelve cells across cut by a tile line into 3 and 9, its baked momenta 0.9
+  // of the discharge its flux edge declares, as a baked answer that is not quite the area's own
+  // leaves them. The tiles' parts are the declared discharge's, 3 and 9 twelfths, and add up to it;
+  // taken from the momenta themselves they would be 0.9 of it, and so would the water.
+  DomainDesc d = fed_reach(16, 12, 0, 61);
+  const f64 q = d.edge_discharge_m3s[water_live::k_edge_west];
+  d.hu_m2s.assign(16u * 12u, 0.9 * k_reach_m2s);
+  TiledArea tiles;
+  std::string error;
+  REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
+  REQUIRE(tiles.tile_count() == 2u);
+  REQUIRE(tiles.rect(0).ny == 3u);
+  tiles.wake(0, TileWake::event);
+  tiles.wake(1, TileWake::event);
+  const water_live::TileEdges low = tiles.tile_edges(0);
+  const water_live::TileEdges high = tiles.tile_edges(1);
+  REQUIRE(low.edges.west == water_state::Edge::flux);
+  REQUIRE(high.edges.west == water_state::Edge::flux);
+  // Twelve equal terms summed in two groups, a division and a product: a few roundings each.
+  const f64 low_q = low.discharge_m3s[water_live::k_edge_west];
+  const f64 high_q = high.discharge_m3s[water_live::k_edge_west];
+  CHECK(std::fabs(low_q - 0.25 * q) <= 1e-14 * q);
+  CHECK(std::fabs(high_q - 0.75 * q) <= 1e-14 * q);
+  CHECK(std::fabs(low_q + high_q - q) <= 1e-14 * q);
+  // And the water: a second of it, counted at the edge (`advance` never clears a side's sum). The
+  // flux edge passes its discharge to the ghosts' approximation, a hundredth allowed; the momenta's
+  // sum would be a tenth short.
+  for (u32 k = 0; k < 60; ++k)
+    tiles.advance(k_tick_s);
+  REQUIRE(tiles.account().substeps >= 60u);
+  const f64 entered = -tiles.lip_out_m3(0, water_live::k_edge_west) -
+                      tiles.lip_out_m3(1, water_live::k_edge_west);
+  MESSAGE("a second's inflow over the cut edge: " << entered << " m3 of " << q << " declared");
+  CHECK(std::fabs(entered - q) <= 1e-2 * q);
+
+  // A baked answer that runs out over the low tile's cells gives that tile no part, and the other
+  // the whole discharge, to the bit.
+  for (u32 y = 0; y < 3; ++y)
+    d.hu_m2s[y * 16u] = -0.1;
+  TiledArea turned;
+  REQUIRE_MESSAGE(turned.create(d, {}, &error), error);
+  CHECK(turned.tile_edges(0).edges.west == water_state::Edge::outflow);
+  CHECK(turned.tile_edges(1).edges.west == water_state::Edge::flux);
+  CHECK(turned.tile_edges(1).discharge_m3s[water_live::k_edge_west] == q);
+  // One that stands still along the edge splits nothing: the tiles take their cells' parts.
+  d.hu_m2s.assign(16u * 12u, 0.0);
+  TiledArea still;
+  REQUIRE_MESSAGE(still.create(d, {}, &error), error);
+  CHECK(still.tile_edges(0).edges.west == water_state::Edge::flux);
+  CHECK(still.tile_edges(0).discharge_m3s[water_live::k_edge_west] == 0.25 * q);
+  CHECK(still.tile_edges(1).discharge_m3s[water_live::k_edge_west] == 0.75 * q);
+}
+
 TEST_CASE(
     "water_live: an event on a tile an observer holds makes it the event's and restarts its "
     "settling") {

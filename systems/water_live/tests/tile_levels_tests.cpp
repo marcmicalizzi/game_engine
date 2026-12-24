@@ -540,6 +540,47 @@ TEST_CASE("water_live: a flux edge over a coarse tile and a fine one feeds each 
   }
 }
 
+TEST_CASE("water_live: a coarse tile on a flux edge takes its part of the declared discharge") {
+  // W380 with W195: a tile's part is read from the area's own cells, which a level does not change,
+  // so a coarse tile is declared the same part as a fine one. The floor above, 96 cells across in
+  // tiles of 64 and 32, its baked momenta 0.9 of what its west side declares: two thirds and one
+  // third of the declared discharge, whichever is coarse. The momenta's own sum would be a tenth
+  // short. The first cell starts a tenth slow. Its ghost carries the part in at the depth the cell's
+  // own outgoing wave gives it, so the face between the two passes the part itself but for the
+  // square of the step between them, 0.04 of 2.2 m/s: 3 in 10,000. A thousandth is allowed.
+  constexpr f64 k_h = 0.5;
+  constexpr f64 k_q = 0.2;
+  const f64 whole = k_q * 96.0 * k_cell;
+  DomainDesc d = area_of(32, 96, 0);
+  d.depth_m.assign(d.bed_m.size(), k_h);
+  d.hu_m2s.assign(d.bed_m.size(), 0.9 * k_q);
+  d.hv_m2s.assign(d.bed_m.size(), 0.0);
+  d.edges.west = water_state::Edge::flux;
+  d.edges.east = water_state::Edge::stage;
+  d.edge_discharge_m3s[water_live::k_edge_west] = whole;
+  d.edge_level_m[water_live::k_edge_east] = k_h;
+  const f64 parts[2] = {2.0 / 3.0, 1.0 / 3.0};
+  for (const u32 coarse_tile : {0u, 1u}) {
+    INFO("coarse tile " << coarse_tile);
+    TiledArea tiles;
+    make(tiles, d);
+    REQUIRE(tiles.tile_count() == 2u);
+    REQUIRE(tiles.rect(1).ny == 32u);
+    wake_all(tiles);
+    REQUIRE(tiles.set_coarse(coarse_tile, true));
+    for (u32 k = 0; k < 60; ++k)
+      tiles.advance(k_tick_s);
+    REQUIRE(tiles.coarse(coarse_tile));
+    for (u32 t = 0; t < 2; ++t) {
+      const f64 declared = tiles.tile_edges(t).discharge_m3s[water_live::k_edge_west];
+      CHECK(std::fabs(declared - parts[t] * whole) <= 1e-13 * whole);
+      const f64 entered = -tiles.lip_out_m3(t, water_live::k_edge_west);
+      MESSAGE("tile " << t << ": a second's inflow " << entered << " m3 of " << parts[t] * whole);
+      CHECK(std::fabs(entered - parts[t] * whole) <= 1e-3 * parts[t] * whole);
+    }
+  }
+}
+
 TEST_CASE("water_live: the observers give a tile its level at the tick's start") {
   // Four tiles in a row over still water, woken by an event at the first tick, so that no observer
   // has to hold them. Coarse past 20 m and 4 m more; an observer at x stands 0, 16 - x, 32 - x and
