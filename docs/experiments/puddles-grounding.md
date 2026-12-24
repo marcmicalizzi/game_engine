@@ -64,7 +64,7 @@ Hydrology calls it **depression storage**: the depth of rain, spread over the wh
 | Ruts of an asphalt road | −6.1 to 25.1 mm of water in ruts at most 20.2 mm (W-shaped) and 26.4 mm (U-shaped) deep, where the depth is the height from the lowest point to the point it spills over | PLoS ONE 15 e0243952 |
 | A scanned road, cross slope 1.5 %, long slope 0.15 % | over 20 mm in the ruts, over 30 mm at most on the rough stretch | IJERPH 19 7699 |
 | Ruts of an unpaved road, the ruts themselves and not water | means of 9.6, 10.3 and 11.0 mm; the deepest 17.5 mm; it cites 25.4 to 50.8 mm as what is allowed | Materials 9 931 |
-| Against a kerb | 100 mm as the most a design lets stand (30 mm in a stricter one) | Applied Sciences 12 11196 |
+| Against a kerb | 100 mm as the most a design lets stand, the paper's own criterion, for which it names no source (30 mm in a stricter one it cites) | Applied Sciences 12 11196 |
 
 The rut paper gives the rule the engine takes: **water stands as deep as the height between the lowest point and the point it spills over**. It also gives what a cross fall does: at a lateral slope of 6 % the left U-shaped ruts held none, and at 8 % no rut did.
 
@@ -75,7 +75,7 @@ The rut paper gives the rule the engine takes: **water stands as deep as the hei
 A road falls from its crown to its kerbs, and what runs off collects in the triangle between the cross fall and the kerb. For a cross slope S_x, a long slope S_L, a flow Q in m³/s and Manning's n, the paper (Applied Sciences 12 11196) has
 
 - Q = (3/8) · S_L^½ · z^(8/3) / (n · S_x), with z the depth at the kerb and T = z / S_x the spread;
-- n = 0.016 for asphalt (the Texas manual prints 0.016 rough, 0.013 smooth, 0.016 broomed concrete);
+- n = 0.016 for the flow along the gutter, as a usual roadway's (the Texas manual, for asphalt, prints 0.016 rough, 0.013 smooth, 0.016 broomed concrete);
 - cross slopes of 1.5 % as the least that is practical, 1 % as "unreasonably low", and no more than 4 %;
 - a spread of 1.8 m (half a lane) or 3 m (a shoulder) as what a design allows.
 
