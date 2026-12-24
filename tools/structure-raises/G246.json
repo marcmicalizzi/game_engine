@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G246",
+  "reason": "A mesh's own hand-off band: the renderer's section and its rules, the generator's field on scene_gen.md, the sward's three fields on flora.md and the experiment's index line",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2131,
+    "page:docs/subsystems/flora.md": 99,
+    "page:docs/subsystems/scene_gen.md": 289,
+    "page:docs/experiments/README.md": 289
+  }
+}
