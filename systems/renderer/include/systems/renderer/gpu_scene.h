@@ -1915,6 +1915,7 @@ class GpuScene {
   gfx::BufferResource shadow_coverage;    // u8 per cluster, four a u32: the proxy's (R109), or none
   gfx::BufferResource terrain_masks;  // the terrain's mask level: page table, then tiles, or none
   gfx::BufferResource terrain_formation;  // the scene's formation block (W85), or none
+  gfx::BufferResource terrain_standing_water;  // the puddles' map (W409; standing_water.h), or none
   gfx::BufferResource fade;               // u32x2 per pair per view, and the cascades'
 
   // ---- the frame's working set, sized by the scene and the view count --------------------------

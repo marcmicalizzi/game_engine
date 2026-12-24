@@ -15,6 +15,7 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/reflect_cut.h>
 #include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/standing_water.h>
 #include <domain/gfx/sun_disc.h>
 #include <domain/gfx/sward_card.h>
 #include <domain/gfx/sward_shade.h>
@@ -436,7 +437,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; thirty in all, and there is room.
+  // being set, or that takes another's place, is named; thirty-one in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
@@ -515,6 +516,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_water_channel_flume);
   full.wet = true;  // W408: a surface the rain or a waterline has wet
   adds(gfx::k_spec_scene_wet);
-  CHECK(fullest.count == 30u);
+  full.standing_water = true;  // W409: the terrain states puddles
+  adds(gfx::k_spec_scene_standing_water);
+  CHECK(fullest.count == 31u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

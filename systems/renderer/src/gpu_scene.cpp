@@ -28,6 +28,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/standing_water.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/terrain_materials.h>
 #include <systems/renderer/water_reach.h>
@@ -4730,6 +4731,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
       terrain_mask_record.formation = terrain_formation.address;
     }
   }
+  // W409: the puddles' map, named the same way; address 0 where the scene states none.
+  if (!upload_standing_water(*device_, data_->terrain, terrain_standing_water, error)) return false;
+  terrain_mask_record.standing_water = terrain_standing_water.address;
   ENGINE_STARTUP_STAGE("upload materials");
   const gfx::Device& device = *device_;
   const geometry::ClusterLodMesh& lod = data_->lod;
@@ -5504,7 +5508,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   has_projected_materials_ = projected != 0;
   if (projected != 0)
     ENGINE_LOG_INFO(log_renderer, "projected materials", log::field("materials", projected));
-  has_reflective_materials_ = reflective != 0;
+  has_reflective_materials_ = reflective != 0 || standing_water_stated(data_->terrain);  // W409
   // Either glass switch marks a pane; each has its own constant (R235's ray, R270's share).
   has_transmitting_materials_ = transmitting != 0 && surface_transmit_enabled();
   gives_transmitted_share_ = transmitting != 0 && transmit_share_enabled();
@@ -7279,6 +7283,7 @@ void GpuScene::destroy() noexcept {
   shadow_coverage_clusters_ = 0;
   gfx::destroy_buffer(device, terrain_masks);
   gfx::destroy_buffer(device, terrain_formation);
+  gfx::destroy_buffer(device, terrain_standing_water);
   gfx::destroy_buffer(device, fade);
   gfx::destroy_buffer(device, materials);
   gfx::destroy_buffer(device, skin);

@@ -47,6 +47,7 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
 #include <systems/renderer/scene_wind.h>
+#include <systems/renderer/standing_water.h>
 #include <systems/renderer/sway_forms.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_materials.h>
@@ -3204,6 +3205,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     out.terrain.provider = t.provider;
     out.terrain.materials = t.materials;
     out.terrain.formation = file.formation;
+    out.terrain.standing_water = t.standing_water;
     if (out.terrain.materials.has_value()) {
       for (auto& layer : out.terrain.materials->layers) {
         for (auto* p :
@@ -3426,6 +3428,11 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   // executable does not carry planned nothing (`plan_scene_ground` asks only the ones it has), and
   // nothing expands here to refuse it: the caller names such entries (`SceneGround::not_carried`).
   if (options.ground_only) return true;
+  // W409: the puddles' numbers in their ranges; the hollows themselves are the upload's to find.
+  if (!check_standing_water(out.terrain, &error)) {
+    error = path + ": " + error;
+    return false;
+  }
   // **The masks before the placements** (T122; tileset.md, "What a load refuses before it
   // builds"): the level cooked here, over the ground just made, so a tile naming more layers than
   // its budget or a level over `resident_mib` is refused now and not after every entry has been

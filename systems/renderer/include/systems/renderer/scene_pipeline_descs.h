@@ -123,7 +123,8 @@ struct ScenePipelineDesc {
 };
 
 // The constants the half-rate sun pass, the sun pass and the bounce share with the resolve (R126,
-// R283, R69): the foliage and light-cap words, the declared reflectance and the projection.
+// R283, R69): the foliage and light-cap words, the declared reflectance, the projection and the
+// puddles a scene states (W409).
 gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept;
 // The bounce's sample (R347, R389): the one bit of the resolve's word it reads, the lamps at its
 // hits and their webs, only where its hits are lit by lamps at all. `gi_diagnose` (R431,

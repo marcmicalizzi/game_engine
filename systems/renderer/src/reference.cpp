@@ -10,6 +10,7 @@
 #include <systems/renderer/reference.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/standing_water.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
@@ -188,6 +189,7 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   scene_coat_specialize(spec, scene_->has_coated_materials());
   scene_lamp_pictures_specialize(spec, renderer_->lamp_pictures());
   scene_wet_specialize(spec, wet_surfaces_held(scene_->data()));
+  scene_standing_water_specialize(spec, standing_water_stated(scene_->data().terrain));  // W409
   const bool traced =
       spec.count != 0u
           ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,

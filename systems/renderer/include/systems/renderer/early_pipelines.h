@@ -79,6 +79,9 @@ struct ResolveVariant {
   // such a surface one that may reflect is not guessed, so a scene that reflects by its water alone
   // makes its resolve at creation.
   bool wet = false;
+  // The terrain states puddles (W409, `standing_water_stated`): the file's to say too, and with it
+  // the reflection's lines (`reflect` below in the key), since a puddle mirrors.
+  bool standing_water = false;
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -308,6 +311,7 @@ struct ResolveKey {
   bool lamp_pictures = false;  // R459's (`gfx::k_spec_scene_lamp_pictures`)
   bool sun_disc = false;       // R455's (`gfx::k_spec_sun_disc`), only where it traces
   bool wet = false;                 // W408's (`gfx::k_spec_scene_wet`)
+  bool standing_water = false;      // W409's (`gfx::k_spec_scene_standing_water`)
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

@@ -27,6 +27,7 @@
 #include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/standing_water.h>
 #include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/water_caps.h>
@@ -951,6 +952,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
     if (sampled.projection) v.projection = true;
   }
   v.terrain = desc.terrain.enabled && desc.terrain.materials.has_value();
+  v.standing_water = standing_water_stated(desc.terrain);  // W409: the renderer's own reading
   // The mesh room keeps the foliage lines whatever was declared (gpu_scene.cpp, R177's review
   // finding A7): the GPU scene's own rule, asked with what the file says. Whether a stream setting
   // finds the scene paged is the load's to say: a stream setting is read as paged here.
@@ -1071,6 +1073,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   stats_.key.tint = variant.tint;                    // R261
   stats_.key.lamp_pictures = variant.lamp_pictures;  // R459
   stats_.key.wet = variant.wet;    // W408
+  stats_.key.standing_water = variant.standing_water;  // W409
   // W133: a guess as R330's is; a scene whose water is all closed or calm holds no whitecaps, and
   // with the switch on its early pipeline is made again.
   stats_.key.whitecaps = variant.water && water_whitecaps_tunable();
@@ -1132,7 +1135,9 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.foliage = declared.foliage;
     facts.light_cap = stats_.key.light_cap;
     facts.specular = declared.specular;
-    facts.reflect = declared.reflect;
+    // W409: a scene of puddles reflects by them, whatever its materials say (gpu_scene.cpp). Said
+    // here and not in what the worker starts from, whose word is the mesh files' and is recorded.
+    facts.reflect = declared.reflect || predicted.standing_water;
     facts.transmit = through && declared.transmit;
     facts.pane_share = share && declared.transmit;  // R270
     facts.projection = declared.projection;
@@ -1144,6 +1149,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.lamp_pictures = stats_.key.lamp_pictures;
     facts.sun_disc = stats_.key.sun_disc;  // R455
     facts.wet = stats_.key.wet;
+    facts.standing_water = predicted.standing_water;  // W409
     const ResolvePipelineChoice choice =
         resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
@@ -1165,7 +1171,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       stats_.key.transmit = through && declared.transmit;  // R235: off at the load, none
       stats_.key.pane_share = share && declared.transmit;  // R270: the same
       stats_.key.projection = declared.projection;         // R236
-      stats_.key.reflect = declared.reflect;               // R263
+      stats_.key.reflect = facts.reflect;                  // R263, W409
       stats_.reflect_record = reads.reflect_record;        // R263: removed if proven wrong
       stats_.facts = scene_facts_state_name(with_facts.state);  // R378
       stats_.facts_record = with_facts.path;
@@ -1270,6 +1276,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.lamp_pictures != stats_.key.lamp_pictures) add("lamp_pictures");  // R459
       if (key.sun_disc != stats_.key.sun_disc) add("sun_disc");                 // R455
       if (key.wet != stats_.key.wet) add("wet");  // W408
+      if (key.standing_water != stats_.key.standing_water) add("standing_water");  // W409
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

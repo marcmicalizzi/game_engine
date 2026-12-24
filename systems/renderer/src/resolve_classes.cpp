@@ -10,6 +10,7 @@
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/standing_water.h>
 #include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/vertex_colors.h>
@@ -308,6 +309,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           scene_coat_specialize(folded.specialization, scene_->has_coated_materials());  // R469
           scene_lamp_pictures_specialize(folded.specialization, lamp_pictures_);         // R459
           scene_wet_specialize(folded.specialization, wet_surfaces_held(scene_->data()));  // W408
+          // W409: on every class, as the tint is: no class is known to hold no layered ground.
+          scene_standing_water_specialize(folded.specialization,
+                                          standing_water_stated(scene_->data().terrain));
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

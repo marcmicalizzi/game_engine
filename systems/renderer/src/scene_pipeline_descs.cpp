@@ -13,6 +13,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene_pipeline_descs.h>
+#include <systems/renderer/standing_water.h>
 #include <systems/renderer/sun_disc.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/wet_surfaces.h>
@@ -60,8 +61,13 @@ ScenePipelineDesc into_atlas(ScenePipelineDesc d) {
 }  // namespace
 
 gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept {
-  return resolve_specialization(facts.foliage, facts.light_cap, facts.specular, false, false,
-                                facts.projection);
+  gfx::Specialization out = resolve_specialization(facts.foliage, facts.light_cap, facts.specular,
+                                                   false, false, facts.projection);
+  // W409: here and not at each maker, so the two sun passes, the pipeline queue's own and the
+  // bounce's sample are all given it. The bounce shades a puddle a ray meets; the sun passes' module
+  // has no layered ground and declares no such constant, which changes nothing there.
+  scene_standing_water_specialize(out, facts.standing_water);
+  return out;
 }
 
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
