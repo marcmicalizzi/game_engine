@@ -119,8 +119,13 @@ sliding.
 **Joints cut a bed into blocks about as long as the bed is thick.** Narr and Suppe (1991,
 *Journal of Structural Geology* 13, 1037–1048, doi:10.1016/0191-8141(91)90055-N; abstract): the
 Monterey Formation's rocks "show a nearly constant ratio of layer thickness to joint spacing of
-about 1.3". Bai and Pollard (2000, *J. Struct. Geol.* 22, 43–57; abstract): "the critical
-fracture spacing to layer thickness ratio varies between 0.8 and 1.2". **`joint_ratio` defaults
+about 1.3". *Read 2026-12-24*: the same authors' own abstract of the year before ("Fracture Density in the
+Deep Subsurface of the Point Arguello Oil Field", AAPG, Search and Discovery 91003; © Datapages, all
+rights reserved) has the outcrops' ratio at **about 1.25**, alike in chert, dolostone, porcelanite and
+siliceous shale; mudstone does not joint, and cores from depth give only 0.10 to 0.45. The 1991 paper was not opened
+(its publisher refused the request), so the default's 1.3 is its abstract's and 0.05 over the 1990 figure. Bai and Pollard (2000, *J. Struct. Geol.* 22, 43–57; abstract): "the critical
+fracture spacing to layer thickness ratio varies between 0.8 and 1.2"; not opened either, and Tang and others 2008
+(*Am. J. Sci.* 308: 49-72, an author's page, read) restate their mechanism without that range. **`joint_ratio` defaults
 to 1.3** (thickness over spacing), so a 2 m unit's blocks are about 1.5 m long; Ladeira and Price
 (1981) is the usual citation for the ratio failing in beds thicker than about half a metre
 (secondary, Ji 2023), which is why it is a parameter and why the spacing is clamped to 0.5 to
@@ -225,7 +230,9 @@ rock's edge wear, is ours: a worn joint is never shut. A crept block moves out b
 the thickness (ours, the gull's ratio) and **turns 1.1 to 4.6 degrees** (ours): the cambered dips
 above are of caps tens of metres thick, and a ledge's block turned that far would have toppled off
 its tread (the block criterion, width over height under the tangent of the base's dip: Goodman and
-Bray 1976, read only as restated by others).
+Bray 1976, read only as restated by others; the block's own condition is read, 2026-12-24, in "Non-associative
+limit analysis of the toppling-sliding failure of rock slopes", *Int. J. Rock Mech. Min. Sci.* 71: 1-11, section 2.1, at the
+University of Sheffield's repository: it stands while its weight passes through its base).
 
 **Undercuts.** Niemann 2007 (GSA Abstracts with Programs 39(6), 439; **abstract read**): shale
 undercutting resistant sandstone and limestone ledges on eight Appalachian roadcuts at 2.5 to 51
@@ -240,7 +247,7 @@ lithology or block size was found.
 **Joint spacing.** Bai and Pollard 2000 (*J. Struct. Geol.* 22, 43–57; abstract, on a mirror):
 spacing over thickness at saturation about 1.0, 0.8 to 1.2. Narr and Suppe 1991 (*J. Struct.
 Geol.* 13, 1037–1048; abstract, on a mirror): thickness over spacing about 1.3 (the default
-`joint_ratio`), spacing over its median log-normal; no spread was found, so the solver's stations
+`joint_ratio`; their 1990 abstract, read, has about 1.25, above), spacing over its median log-normal; no spread was found, so the solver's stations
 still move by up to three tenths of the spacing (ours).
 
 ## Benches on a bedded face
@@ -253,17 +260,23 @@ and Sugden (1985, *Geomorphology*, p. 273; secondary, as an encyclopaedia's "Sca
 restates it; a search on 2026-12-23 found no open copy of the book, and the share pins nothing): in a dry
 climate the near-vertical face at a scarp's top is 10 to 75 % of its height, and talus lies on the slope below. Ward, Berlin and Anderson (2011, *ESPL* 36, 1023–1043,
 doi:10.1002/esp.2129; **abstract only**, through a search snippet, the paper's PDF refused the
-connection): cliffs in horizontally bedded rock "loom above a relatively straight bedrock slope
+connection; on 2026-12-24 the University of Colorado's record had no abstract, so the quotation stays unchecked): cliffs in horizontally bedded rock "loom above a relatively straight bedrock slope
 ('plinth') that is mantled with a thin layer of sediment and perched near the angle of repose".
 The same layered sequence repeated is the cliff-and-bench staircase of the Colorado Plateau,
 where the cliff-formers are the sandstones and limestones and the bench-formers the shales (the
 cuesta's scarp of [How layered rock makes steps](#how-layered-rock-makes-steps)).
 
 **The angle a weak member lies at is the debris's angle of repose.** Carson (1977, *ESPL*;
-secondary, through a later paper's review): a talus slope stands at the repose angle of its
+secondary, through a later paper's review; not opened, its publisher refusing the journal's pages): a talus slope stands at the repose angle of its
 material, "an angle generally found on natural talus slopes" that "approaches 35 degrees".
-Statham (1976, *ESPL*; secondary, a geological guide's summary): a scree's profile is concave,
-35 to 37° in its upper part and 31 to 34° in its lower. **Chosen: a bench at 35°, never gentler
+Statham (1976, *ESPL*; secondary, a geological guide's summary, which on 2026-12-24 answered with a log-in page and could not be
+checked): a scree's profile is concave,
+35 to 37° in its upper part and 31 to 34° in its lower. *Read 2026-12-24*, and what the 35 now rests on:
+Ballantyne (2018, "After the ice", *Earth and Environmental Science Transactions of the RSE*, the
+accepted manuscript at the University of St Andrews), section 3.2.3, a nearly straight upper slope of
+**33 to 39°** over a concave foot; and Francou (*Biuletyn Peryglacjalny*, "Les chutes de pierres sur les
+éboulis recouverts de neige", the journal's own copy), **35°** the commonest on most screes. No opened
+source gives the lower part's 31 to 34. **Chosen: a bench at 35°, never gentler
 than 30°.** Where the ground is steeper than a staircase of risers and 35° benches can follow, the
 benches steepen, up to **60° (ours)**: a weak rock with no debris on it stands steeper than its
 repose, and no source gave a number for how steep.
