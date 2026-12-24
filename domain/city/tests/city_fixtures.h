@@ -39,8 +39,8 @@ inline Plan make_plan(const Params& p) {
   return plan;
 }
 
-// The default island (radius 2 km) at the golden seed: every district kind, park kind and
-// archetype.
+// The default island (radius 2 km) at the golden seed: every district kind, every park kind and
+// every shipped archetype (`k_shipped_archetypes`), so no point tower.
 inline const Plan& default_plan() {
   static const Plan plan = make_plan(make_params(k_golden_seed, 2000.0f));
   return plan;
