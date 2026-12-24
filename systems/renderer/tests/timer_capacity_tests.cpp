@@ -226,9 +226,9 @@ TEST_CASE("timer capacity: the frame's record carries the zones opened and lost"
 
   // A record written before them reads, and says neither.
   JsonValue before;
-  REQUIRE(parse_json(R"({"repeat":0,"frame":3,"gpu_frame":{"span_ms":20.4,"untimed_ms":0.1}})",
-                     before)
-              .ok);
+  REQUIRE(
+      parse_json(R"({"repeat":0,"frame":3,"gpu_frame":{"span_ms":20.4,"untimed_ms":0.1}})", before)
+          .ok);
   scene::FrameRecord old;
   schema::ReadContext old_ctx;
   REQUIRE(schema::from_json(old, before, old_ctx));
@@ -316,9 +316,9 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
     CHECK(rig.renderer.frame_pass_count() == k_max_frame_passes);
     for (u32 s = 0; s < k_max_frame_steps; ++s) {
       REQUIRE_MESSAGE(steps[s].create(gpu.device, k_steps[s], 1, rig.error), rig.error);
-      REQUIRE_MESSAGE(rig.renderer.add_frame_step(stand_in_step, nullptr, &steps[s], steps[s].zone,
-                                                  &rig.error),
-                      rig.error);
+      REQUIRE_MESSAGE(
+          rig.renderer.add_frame_step(stand_in_step, nullptr, &steps[s], steps[s].zone, &rig.error),
+          rig.error);
     }
 
     const bool traced = rig.resolved.hybrid;
