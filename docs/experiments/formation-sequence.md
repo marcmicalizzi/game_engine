@@ -88,8 +88,9 @@ as measured that was not.
   NRR-2020/2195 is larger than could be fetched), so they pin nothing new. Read that day: the Park
   Service's "Geologic Formations" page, with the Coconino and Redwall as cliffs and the Bright Angel and
   Hermit as slopes; and, as a cross-check only, a student paper of a University of California, Davis
-  course (Kercher 2012, Appendix C), which agrees on the Bright Angel and differs on the Supai's
-  ledge-and-cliff unit (290-410 m) and the Muav (200-430 m). So: **a member is tens of metres to a
+  course (Kercher 2012, Appendix C), which agrees on the Hermit and the Bright Angel, has the Tapeats at
+  46-76 m, inside the range here, and differs on the Supai's ledge-and-cliff unit (290-410 m) and the
+  Muav (200-430 m). So: **a member is tens of metres to a
   couple of hundred, cliff-formers and slope-formers alternate, and the units between ("ledge and slope") are a real third kind** —
   thin resistant beds in a weak interval.
 - **What the generator takes.** A member is a thickness (0.5 to 1,000 m) and one number,
