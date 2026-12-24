@@ -1,0 +1,17 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W323",
+  "reason": "A scene declares spaces under its terrain: the walker's ground and the load summary each take one line in the app, the walker's refused drop one physics switch, and each page the rule its reader follows",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 2,
+    "engine_view.if_engine_view": 1,
+    "page:docs/subsystems/renderer.md": 721,
+    "page:docs/subsystems/apps.md": 2185,
+    "page:docs/subsystems/water.md": 1639,
+    "page:docs/subsystems/terrain.md": 4602,
+    "page:docs/subsystems/scene_collision.md": 1661,
+    "page:docs/subsystems/scene_gen.md": 614
+  }
+}
