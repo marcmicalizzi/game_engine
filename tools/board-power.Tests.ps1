@@ -513,6 +513,7 @@ try {
     $hereCode -eq 0 -and $null -ne $hereOut -and $hereOut.report -eq (Join-Path $here 'here.json') -and
     $hereOut.windows.source -eq 'report' -and -not $hereOut.board_power.absent
   }
+  Test-That 'no child was lost after the last check above' { $true }
 } finally {
   $env:ENGINE_BOARD_POWER_SMI = $savedSmi
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue

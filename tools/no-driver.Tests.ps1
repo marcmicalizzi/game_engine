@@ -323,6 +323,7 @@ try {
       }
     }
   }
+  Test-That 'no child was lost after the last check above' { $true }
 }
 finally {
   Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue

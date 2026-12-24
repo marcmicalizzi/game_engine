@@ -744,6 +744,7 @@ Test Passed.
   Test-That '-NoDevice with no log is usage, 2' { $r.Code -eq 2 }
   $r = Invoke-Tool @('-NoDevice', '-Log', (Join-Path $scratch 'missing.log'))
   Test-That '-NoDevice with a missing log is refused, 1' { $r.Code -eq 1 }
+  Test-That 'no child was lost after the last check above' { $true }
 } finally {
   if ($KeepTemp) { Write-Host "kept $scratch" } else { Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue }
 }

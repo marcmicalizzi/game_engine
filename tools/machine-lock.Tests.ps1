@@ -550,7 +550,9 @@ Add-Content -LiteralPath '$order' -Value 'doomed'
     }
   } finally {
     $env:ENGINE_LINUX_BUILD_LOCK = $buildLockBefore
-  }} finally {
+  }
+  Test-That 'no child was lost after the last check above' { $true }
+} finally {
   foreach ($name in $callerLockEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $callerLockEnvironment[$name]) }
   if ($KeepTemp) { Write-Host "kept $scratch" } else { Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue }
 }

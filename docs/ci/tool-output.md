@@ -124,7 +124,8 @@ ran leave. The mark is a file and not a line, so the child's output is its scrip
 text that does not parse is `never-ran`: its mark is written by the same text, and none of it ran.
 
 **A child that never ran, or was killed, fails the next check whatever that check asked**, because "the
-exit code is not 0" holds of a child that never ran. It is not started again. What a failure prints:
+exit code is not 0" holds of a child that never ran; a file's last check, `no child was lost after the
+last check above`, asks nothing else, for a child started after the others. It is not started again. What a failure prints:
 
 ```
   FAIL claim without -Owner is a usage error (2)

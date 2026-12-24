@@ -242,6 +242,7 @@ try {
   Test-That 'warm builds each preset in the slot with -Affected -Base' {
     $r.Code -eq 0 -and $log.Count -eq 2 -and $log[0] -eq 'stub build msvc-debug True abc1234' -and $log[1] -eq 'stub build msvc-release True abc1234'
   }
+  Test-That 'no child was lost after the last check above' { $true }
 } finally {
   if ($KeepTemp) {
     Write-Host "kept $base"

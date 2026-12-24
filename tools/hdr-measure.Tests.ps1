@@ -172,6 +172,7 @@ exit 0
   Check ($readme -match '2/1/3 \(pq, 10 bits\)') 'the README carries the distinct codes'
   Check ($readme -match 'present_ms 1\.25/2\.5') 'the README carries the present timings'
   Check ($readme -match 'HDR is \*\*on\*\*') 'the README says what the probe found'
+  Check $true 'no child was lost after the last check above'
 } finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
 }

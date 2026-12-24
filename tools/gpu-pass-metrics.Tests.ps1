@@ -1093,6 +1093,7 @@ try {
     $d = $src.IndexOf('$reduced = ''reduced in {0:F1} s after the flight'); $e = $src.IndexOf('if (Test-Path "$Out\state.txt") { $reduced | Add-Content "$Out\state.txt" }')
     $a -gt 0 -and $a -lt $b -and $b -lt $c -and $c -lt $d -and $d -lt $e
   }
+  Test-That 'no child was lost after the last check above' { $true }
 }
 finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }

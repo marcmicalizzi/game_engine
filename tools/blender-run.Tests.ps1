@@ -153,6 +153,7 @@ try {
   $r = Invoke-Tool -Script $script -Blender $stub -LocalRoot $local -Out $out3 -Name ghost --declare-missing
   Test-That 'a declared output that is not there fails the run' { $r.Code -eq 1 -and (@($r.Json[0].problems) -join ' ') -match 'ghost.glb' }
   Test-That 'a failed run is still a line of runs.jsonl' { @(Get-Content (Join-Path $out2 'runs.jsonl')).Count -eq 1 }
+  Test-That 'no child was lost after the last check above' { $true }
 } finally {
   Remove-Item Env:E33_TEST_TEXTURE -ErrorAction SilentlyContinue
   if ($KeepTemp -or $failures.Count -gt 0) { Write-Host "scratch kept: $root" }

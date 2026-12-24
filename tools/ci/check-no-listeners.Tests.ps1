@@ -198,6 +198,7 @@ try {
   $out = (Invoke-TestScript $script -Root $fixture -Preset msvc-nothing).Out
   $code = $LASTEXITCODE
   Test-That 'a preset that was never built is refused' { $code -ne 0 -and $out.Contains('no build at') }
+  Test-That 'no child was lost after the last check above' { $true }
 } finally {
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue
 }

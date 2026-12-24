@@ -557,6 +557,7 @@ try {
   } finally {
     $env:ENGINE_LOCAL_ROOT = $savedLocal
   }
+  Test-That 'no child was lost after the last check above' { $true }
 }
 finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }

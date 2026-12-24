@@ -228,10 +228,13 @@ Test-That 'a wrong answer' { `$r.Code -eq 1 }
   $starts = '&\s+(pwsh|\$pwsh\w*)\s|Start-Process\s+(-FilePath\s+)?(pwsh|\$pwsh\w*|\$held)\s|ProcessStartInfo\]::new\((\(Get-Process -Id \$PID\)\.Path|\$pwsh\w*)'
   $bare = @()
   $looked = 0
+  $open = @()
   foreach ($file in Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -File -Filter '*.Tests.ps1') {
     if ($file.FullName -eq $PSCommandPath) { continue }
     $looked++
     $lines = @([IO.File]::ReadAllLines($file.FullName))
+    # A fault is read by the next check, so a file's last one asks nothing but that.
+    if (@($lines) -match 'TestChild\.psm1' -and @($lines -match '^\s*(Test-That|Check) ')[-1] -notmatch 'no child was lost after the last check above') { $open += $file.Name }
     for ($i = 0; $i -lt $lines.Count; $i++) {
       if ($lines[$i] -match '^\s*#' -or $lines[$i] -notmatch $starts) { continue }
       if ($lines[$i] -match '# test-child: direct, \S' -or ($i -gt 0 -and $lines[$i - 1] -match '^\s*# test-child: direct, \S')) { continue }
@@ -239,6 +242,7 @@ Test-That 'a wrong answer' { `$r.Code -eq 1 }
     }
   }
   Test-That 'every other one starts its child pwsh through this module, or says why not (`# test-child: direct, <reason>`)' { $looked -ge 25 -and $bare.Count -eq 0 } { "$looked files"; $bare }
+  Test-That 'and each that does ends on a check a child lost after the others fails (`no child was lost after the last check above`)' { $open.Count -eq 0 } { $open }
 } finally {
   if ($KeepTemp) { Write-Host "kept $scratch" } else { Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue }
 }

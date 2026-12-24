@@ -2175,6 +2175,7 @@ exit 0
   [void]$afterState
   Write-Host ("scenarios part: {0:N1} s" -f $scenarioClock.Elapsed.TotalSeconds)
   }
+  Test-That 'no child was lost after the last check above' { $true }
 }
 finally {
   Remove-Item Env:GATE_STANDIN_SCENARIO, Env:GATE_STANDIN_STATE, Env:GATE_STANDIN_OWNER -ErrorAction SilentlyContinue

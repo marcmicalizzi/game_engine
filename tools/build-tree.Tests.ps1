@@ -421,6 +421,7 @@ foreach ($i in 1..40) { Add-LedgerLine -Path $Path -Line ('{"who":' + $Who + ',"
       $r.Code -eq 0 -and $r.Out -match 'ccache: this build''s own counts were not read; the machine''s counters were not read'
     }
   }
+  Test-That 'no child was lost after the last check above' { $true }
 }
 finally {
   if ($KeepTemp -or $failures.Count -gt 0) { Write-Host "scratch kept: $root" }

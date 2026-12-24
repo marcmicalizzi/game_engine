@@ -137,6 +137,7 @@ try {
   Test-That 'a good pack unpacks' { $f.Code -eq 0 -and $f.Json.Count -eq 1 -and $f.Json[0].files -eq 10 }
   Test-That 'the destination holds the pack and its licence file' { (Test-Path -LiteralPath (Join-Path $dest 'pack.json')) -and (Test-Path -LiteralPath (Join-Path $dest 'LICENSES.md')) -and (Test-Path -LiteralPath (Join-Path $dest 'rock/sandstone/height.png')) }
   Test-That 'what was there is replaced and README.md kept' { -not (Test-Path -LiteralPath (Join-Path $dest 'stale.txt')) -and (Get-Content -Raw -LiteralPath (Join-Path $dest 'README.md')).Trim() -eq 'kept' }
+  Test-That 'no child was lost after the last check above' { $true }
 } finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 }

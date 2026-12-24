@@ -354,6 +354,7 @@ int sdk_common_names_check() {
       }
     }
   }
+  Check $true 'no child was lost after the last check above'
 }
 catch {
   $failures.Add("exception: $($_.Exception.Message) at $($_.ScriptStackTrace)")

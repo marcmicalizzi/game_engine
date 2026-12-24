@@ -169,6 +169,7 @@ try {
 Write-Host 'this tree'
 $null = Invoke-TestScript (Join-Path $PSScriptRoot 'license-check.ps1') -Root $Root
 Test-That 'its record, declarations and vendored code pass the check' { $LASTEXITCODE -eq 0 }
+Test-That 'no child was lost after the last check above' { $true }
 
 Write-Host ''
 if ($failures.Count -gt 0) {

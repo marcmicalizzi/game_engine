@@ -1404,6 +1404,8 @@ Test-That 'T299: -Filter or -Repeat without -Test, and a -Base that begins with 
     (Test-Refusal @('-Docs', '-Base', '--output=x') '^linux-build: -Base is ')
 }
 
+Test-That 'no child was lost after the last check above' { $true }
+
 # --- report ---------------------------------------------------------------------------------------------
 
 if (Get-PSCallStack | Where-Object { $_.Command -eq 'Invoke-Pester' }) {
