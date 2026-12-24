@@ -101,7 +101,9 @@ try {
   } { $r | Out-String }
 
   # The mark goes to the temp folder, so a temp folder that is not there refuses it, as a full one does.
-  $gone = Use-Temp (Join-Path $scratch 'no-such-temp') { Invoke-TestChild -Script $two -Quiet; Invoke-TestChild -Command "'said'; exit 5" -Quiet }
+  # This one is under a file, so nothing can make it: pwsh on Windows is expected to make a missing
+  # temp folder as it starts.
+  $gone = Use-Temp (Join-Path $zero 'temp') { Invoke-TestChild -Script $two -Quiet; Invoke-TestChild -Command "'said'; exit 5" -Quiet }
   Test-That 'a mark that cannot be written, for a script and for a -Command: never-ran, saying so, and nothing of either was run' {
     $gone.Count -eq 2 -and @($gone | Where-Object { $_.Verdict -eq 'never-ran' -and $_.Code -eq 73 -and $_.Lines.Count -eq 0 -and
           $_.Err -match '(?m)^test child: the mark could not be written, so the script was not started: ' -and $_.Why -match '^the mark could not be written' }).Count -eq 2
