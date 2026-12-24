@@ -218,7 +218,6 @@ float3 surface_reflection(ResolveParams* params, Surface s, BrdfSurface surface,
 // Every line sits behind `k_scene_transmit`, so a scene with no such material folds them out at the
 // driver's compile.
 static const uint k_shadow_surface_transmit = 1u << 25;  // gfx::k_shadow_surface_transmit
-static const uint k_material_transmits = 1u << 20;        // gfx::k_material_transmits
 static const uint k_transmit_rays = 4u;
 [vk::constant_id(235)] const bool k_scene_transmit = false;  // gfx::k_spec_scene_transmit
 

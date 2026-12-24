@@ -34,9 +34,11 @@ struct BrdfSurface {
   // material drew before, and takes the lines it always took.
   float4 specular;
   // The share of the diffuse lobe the surface keeps (R235): 1 everywhere but on a pane seen through,
-  // which gives `1 - diffuse_keep` of it to what lies behind (`brdf_transmitting_keep`). Apart from
-  // the albedo so that a metallic part's reflectance keeps the whole base colour. Every builder of a
-  // surface sets it; at 1 it multiplies the albedo exactly, so no other surface's bytes move.
+  // which gives `1 - diffuse_keep` of it to what lies behind (`brdf_transmitting_keep`), and on one
+  // that gives it up with nothing traced through it (R270, off by default). Apart from the albedo
+  // so that a metallic part's reflectance keeps the whole base colour. Every builder of a surface
+  // sets it, from the material's record (material.slang, `material_diffuse_keep`, R270); at 1 it
+  // multiplies the albedo exactly, so no other surface's bytes move.
   float diffuse_keep;
 };
 

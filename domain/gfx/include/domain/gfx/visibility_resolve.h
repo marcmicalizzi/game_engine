@@ -741,6 +741,12 @@ inline f32 material_transmission(const ResolveMaterial& material) noexcept {
 // has a material that is seen through (`GpuScene::has_transmitting_materials`), so every other
 // scene's resolve has none of the through ray's lines. Unset, it is 0.
 inline constexpr u32 k_spec_scene_transmit = 235u;
+// The specialization constant material.slang's `k_transmit_share` is (R270; renderer.md, "A pane
+// not seen through"): 1 only where the scene has a material that states a transmission and was
+// loaded with `renderer.glass.share` on (`GpuScene::gives_transmitted_share`), and then such a
+// material keeps 1 - t of its diffuse lobe wherever it is shaded, with or without a ray through
+// it. Unset, it is 0 and every surface keeps the whole.
+inline constexpr u32 k_spec_transmit_share = 270u;
 // Set, a pixel of a material that is seen through gives up its diffuse share to what lies behind
 // it, traced straight through the pane (`surface_through`); clear, it draws what it drew before
 // R235. Only the ray-traced modules read it, and only in a pipeline whose `k_spec_scene_transmit`

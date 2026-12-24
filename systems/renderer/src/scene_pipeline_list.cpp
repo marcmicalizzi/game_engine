@@ -55,6 +55,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   water_live_flume_specialize(out.specialization, facts.water, diagnose);
   // R274 (`renderer.water.live_detail`, off): the same pipelines; off, nothing is set.
   water_live_detail_specialize(out.specialization, facts.water, diagnose);
+  // R270 (`renderer.glass.share`, off): every module declares it, traced or not.
+  if (facts.pane_share) out.specialization.set(gfx::k_spec_transmit_share, 1u);
   // W373 (`renderer.water.shore_fade`, `baked`): every water module declares it, traced or not;
   // set only off the default, so at the default every pipeline's word is the one it was.
   water_shore_fade_specialize(out.specialization, facts.water);

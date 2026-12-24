@@ -2711,7 +2711,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   surface.roughness = roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234: zero but where the material declares its own
-  surface.diffuse_keep = 1.0;
+  surface.diffuse_keep = material_diffuse_keep(material);  // R270: 1 unless its switch is on
 #ifdef RESOLVE_RAY_SHADOWS
   // R235: a pane seen through keeps 1 - t of its diffuse lobe (brdf.slang), which every light and
   // the ambient take; its albedo stays whole, which a metallic part's reflectance reads.
