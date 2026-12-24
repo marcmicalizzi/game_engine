@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W270",
+  "reason": "A box rotation too short to be a turn is refused by name, one body's boxes are weighed and not capped, and the cases that hold both",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/scene_collision.md": 1816
+  }
+}
