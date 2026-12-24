@@ -1,4 +1,4 @@
-// **A live body's flow, drawn on its surface** (roadmap R274, 2026-12-22; docs/subsystems/water.md,
+// **A live body's flow, drawn on its surface** (roadmap R274, 2026-12-22; docs/water-shading.md,
 // "The flow's own surface"; behind `renderer.water.live_detail`, off: `k_water_live_detail`).
 // Included by water.slang at its end, over its noise (`water_channel_noise`) and its live flow
 // (`water_live_flow`, `water_live_total`). Mirrored in double by
@@ -81,7 +81,7 @@ static const float k_live_phase_cell_m = 12.0;
 // averages away. Rises with the cell throughout, so nothing pops as the eye moves. 1 where there is
 // no pixel. **It counts the cells at rest**: a current that shears packs the carried ones closer,
 // by about 1 + 0.58 of the shear (1/s) half way through a cycle, and past some 3.4 /s they can fall
-// under the pixel at full strength (water.md says what to look for).
+// under the pixel at full strength (water-shading.md says what to look for).
 float water_live_detail_kept(float cell, float footprint) {
   if (!(footprint > 0.0)) return 1.0;
   const float r = cell / footprint;

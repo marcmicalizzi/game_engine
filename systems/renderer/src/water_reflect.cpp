@@ -40,7 +40,7 @@ tunables::Float water_live_relief{
     "A look, off until the owner has judged it: a ground relief in millimetres packed into every "
     "terrain layer's entry at the load, which thin live water's film takes as the depth it is "
     "whole at in place of 2 mm, so a film thinner than the grains stand draws wet ground and not "
-    "yet the sheet; 0 packs none (water.md, Thin live water on the ground; R273)"};
+    "yet the sheet; 0 packs none (water-shading.md, Thin live water on the ground; R273)"};
 // W373 and W375: the four answers in the order of `gfx::k_water_shore_fade_*`, so a choice's index
 // is the specialization constant's value.
 enum class WaterShoreFade : u32 { Baked, Both, Neither, Mirror };

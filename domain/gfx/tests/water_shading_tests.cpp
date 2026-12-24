@@ -1597,12 +1597,13 @@ static void check_live_body(double k_sun, bool low_sun,
   if (shore_fade == gfx::k_water_shore_fade_mirror) CHECK(ramped > 200);
   CHECK(ramp_past <= 2);
 
-  // **The same body as a scene with a live grid draws it** (R273; water.md, "Thin live water on
-  // the ground"): the pipeline with `k_resolve_diagnose_water_live` and the body's grid named, its
-  // state the still depth plus the height at every cell's centre. The depth at a pixel is then the
-  // state's, bilinear between the centres (`water_ref::live_sample`), and the surface fades in over
-  // the film's 0.1 to 2 mm (`water_ref::live_film`) in place of the 3 cm above; within the same 2
-  // of 255. **Its normal is the state's surface's slope** (R273, 2026-12-10), here k_lean along x,
+  // **The same body as a scene with a live grid draws it** (R273; water-shading.md,
+  // "Thin live water on the ground"): the pipeline with `k_resolve_diagnose_water_live` and the
+  // body's grid named, its state the still depth plus the height at every cell's centre. The depth
+  // at a pixel is then the state's, bilinear between the centres (`water_ref::live_sample`), and
+  // the surface fades in over the film's 0.1 to 2 mm (`water_ref::live_film`) in place of the 3 cm
+  // above; within the same 2 of 255.
+  // **Its normal is the state's surface's slope** (R273, 2026-12-10), here k_lean along x,
   // the cell centres' own slopes interpolated since 2026-12-11 (one-sided where the front leaves a
   // neighbour dry), and not the vertices' `n_ref`, which leans the other way: a pixel shaded by
   // the mesh's normal moves the sun's glitter by many times the lobe. The pipeline without the
@@ -1611,9 +1612,9 @@ static void check_live_body(double k_sun, bool low_sun,
   // the lean at a Froude number from under 1 in the thinnest film to 2 at 8 cm, and every pixel is
   // the reference with the flow's variance joined to the lobe, within the same 2 of 255, and the
   // picture is not the one with no n, which is the body's own lobe. **And with the flow's detail**
-  // (R274; water.md, "The flow's own surface"): `running` m/s of depth-mean velocity in the state's
-  // momenta and `gfx::k_spec_water_live_detail` on, every pixel is the reference with the ripples
-  // in its normal and what they draw out of the lobe, by the footprint of the drawn plane.
+  // (R274; water-shading.md, "The flow's own surface"): `running` m/s of depth-mean velocity in the
+  // state's momenta and `gfx::k_spec_water_live_detail` on, every pixel is the reference with the
+  // ripples in its normal and what they draw out of the lobe, by the footprint of the drawn plane.
   constexpr u32 k_cells = 40;
   constexpr f32 k_cell = 0.25f;
   const auto live_run = [&](f32 manning, std::vector<u8>& picture, f32 running = 0.0f) {
@@ -1843,7 +1844,7 @@ TEST_CASE("material resolve: a live body's bared bed is filmed ground in the sun
   check_live_body(15.0, true);
 }
 
-// **Thin live water drawn as wet ground** (R273; water.md, "Thin live water on the ground";
+// **Thin live water drawn as wet ground** (R273; water-shading.md, "Thin live water on the ground";
 // docs/experiments/live-water-surface-grounding.md, "What each reader of a live body reads"). A
 // ground quad leaning 0.1 m a metre towards a sun 16.7° up, under a live grid whose state holds
 // nothing over its near rows, a ramp to 3 mm, and 3 mm over the rest (the film is whole from 2 mm;

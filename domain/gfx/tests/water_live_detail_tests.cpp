@@ -1,4 +1,4 @@
-// A live body's flow, drawn on its surface (roadmap R274; docs/subsystems/water.md, "The flow's own
+// A live body's flow, drawn on its surface (roadmap R274; docs/water-shading.md, "The flow's own
 // surface"), with no device: what the reference in double (water_live_detail_reference.h) says the
 // shader draws, held against what it must be. No case here needs a card and none returns early. The
 // shader is held to the reference by the device cases in water_live_ground_tests.cpp (the ground's

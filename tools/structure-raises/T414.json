@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T414",
+  "reason": "links to the live surface shading name docs/water-shading.md, eleven bytes longer each on gfx.md, renderer.md and apps.md; water.md drops by what moved",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 33,
+    "page:docs/subsystems/apps.md": 11,
+    "page:docs/subsystems/gfx.md": 22,
+    "page:docs/subsystems/water.md": -40804,
+    "page:docs/experiments/live-water-surface-grounding.md": -15
+  }
+}
