@@ -226,8 +226,9 @@ One 1920×1080 windowed flight of the path at 100 m/s, as [the window's page](wo
 
 ## A far tile whole or not at all
 
-2026-12-22, roadmap F6 and W18. **Written as text: nothing here was built, run or flown, and every
-figure is derived from the code and the counts above.** The rule and its switch,
+2026-12-22, roadmap F6 and W18; built on 2026-12-24. **Nothing here was flown: every figure of the
+desert and the forest is derived from the code and the counts above**, and only the small world's,
+below, are the engine's. The rule and its switch,
 `renderer.terrain.far_whole_tiles` (off), are in
 [renderer](../subsystems/renderer.md#ground-to-the-horizon).
 
@@ -248,6 +249,16 @@ nothing or everything.
 The lower figures are by the area a step uncovers. The higher are a count of the rule alone, tile by
 tile over 38 steps of the path with the rings' hysteresis, no engine in it; the same count of today's
 rule gives 79 a rebuild and 10 far tiles, where 83 and 12 were measured.
+
+**The engine's own counts, in a small world with no device** (2026-12-24, `terrain_tiles_tests.cpp`:
+8 m tiles, an outer ring eight tiles thick, far tiles of four world tiles a side, sixty rebuilds
+4.3 m apart). The count of the rule alone had given the same first row.
+
+| tiles built over the flight | today | whole far tiles | no far levels |
+|---|---:|---:|---:|
+| the outermost ring's | 4,328 | 1,455 | 1,028 |
+| the finest far level's, in the rebuilds no far square moved in | 822 | 38 | 0 |
+| of them drawn already, built again for the rings' edge | 784 | 0 | 0 |
 
 **The average falls and the largest rises.** Tiles now arrive a block at a time: a rebuild in which a
 block turns builds its 64 tiles and the ones beside it, and blocks can turn together. The largest of

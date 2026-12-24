@@ -2080,11 +2080,10 @@ TEST_CASE("world tiles: with whole far tiles no far tile is built again for the 
   CHECK(whole.far_again == 0);
   CHECK(whole.coarser == 0);
   CHECK(whole.outer < cut.outer);
-  // F6_PIN_OWED: the most the outermost ring may build, in percent of the flight with no far level.
-  // Fill it from the figures above (whole.outer * 100 / none.outer, rounded up to the next ten);
-  // zero fails until then.
-  constexpr u32 k_outer_percent_pin_owed = 0;
-  CHECK(whole.outer * 100 <= k_outer_percent_pin_owed * none.outer);
+  // The most the outermost ring may build, in percent of the flight with no far level: 1,455 tiles
+  // against 1,028 is 142, rounded up to the next ten (2026-12-24). With cut far tiles it is 421.
+  constexpr u32 k_outer_percent = 150;
+  CHECK(whole.outer * 100 <= k_outer_percent * none.outer);
 }
 
 TEST_CASE("world tiles: with cut far tiles every key of a flight is the one it was") {
