@@ -58,6 +58,7 @@ not read this one.
 |---|---|---|---|---|
 | precomputed_atmospheric_scattering, `atmosphere/functions.glsl` (Eric Bruneton; github.com/ebruneton/precomputed_atmospheric_scattering) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | BSD-3-Clause: Copyright (c) 2017 Eric Bruneton; Copyright (c) 2008 INRIA | the transmittance table's mapping and its inverse, with the unit range to texel centre pair | `domain/gfx/shaders/sky.slang` (`sky_transmittance_uv`, `sky_transmittance_ray`, `sky_tex_from_unit`, `sky_unit_from_tex`) and its CPU mirror `domain/gfx/tests/sky_reference.h` |
 | pcg-c, `include/pcg_variants.h` (Melissa O'Neill and the PCG Project contributors; github.com/imneme/pcg-c) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | Apache-2.0 OR MIT, taken here under MIT: Copyright 2014-2019 Melissa O'Neill and the PCG Project contributors (the file's own line; `LICENSE-MIT.txt` says 2014-2017) | the 32-bit RXS-M-XS output permutation and its constants, as a hash and as a generator | `domain/gfx/shaders/sampling.slang` (`pcg_hash`, `rng_next`), `domain/gfx/shaders/ground_detail.slang` (`ground_pcg`), `domain/gfx/shaders/gi_cache.slang` (`gi_shell_hash`); the CPU mirrors `domain/gfx/tests/brdf_reference.h` and `domain/gfx/tests/ground_detail_reference.h`; `domain/gfx/tests/gi_cache_key_tests.cpp`; and `domain/gfx/tests/ground_detail_reference_v1.h` and `domain/gfx/tests/ground_detail_reference_v2.h` (`pcg`), which are frozen by their own rule and so are credited here alone |
+| pcg-c-basic, `pcg_basic.c` (Melissa O'Neill; github.com/imneme/pcg-c-basic) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | Apache-2.0, the one licence the file's header and the repository's `LICENSE.txt` state: Copyright 2014 Melissa O'Neill | pcg32 (`pcg32_random_r`): the 64-bit state's step, the output permutation and their constants; changed here: the increment is one constant, pcg-c's 64-bit default, and the rotation is written with 32 - rot | `domain/sky/src/earth.cpp` (`Pcg`) |
 | UnrealEngineSkyAtmosphere, `Resources/RenderSkyCommon.hlsl` (Sebastien Hillaire; github.com/sebh/UnrealEngineSkyAtmosphere) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | MIT: Copyright (c) 2020 Epic Games, Inc. (the repository's `LICENSE`; the file's own line, "Copyright Epic Games, Inc. All Rights Reserved.", names no licence of its own) | the sky-view table's zenith mapping, its horizon and its inverse | `domain/gfx/shaders/sky.slang` (`sky_horizon`, `sky_view_uv`, `sky_view_direction`) and its CPU mirror `domain/gfx/tests/sky_reference.h` |
 | "Gradient noise derivatives" (Inigo Quilez; iquilezles.org/articles/gradientnoise) | the article and the site's index of articles, read at iquilezles.org on 2026-12-24 | MIT: the index says so of the articles' technical code snippets; the article itself states no terms, and neither page gives a copyright line | 2D gradient noise with its analytic derivative: the quintic fade, the fade's derivative, the value and the gradient | `domain/gfx/shaders/water.slang` (`water_channel_noise`, and the value half in `water_channel_noise_wrapped`), `domain/gfx/shaders/ground_detail.slang` (`ground_gradient_noise3`); the CPU mirrors `domain/gfx/tests/water_live_detail_reference.h` (`channel_noise`) and `domain/gfx/tests/ground_detail_reference.h` (`gradient_noise3`), and `domain/gfx/tests/ground_detail_reference_v2.h`, which is frozen by its own rule and so is credited here alone |
 | pvlib python, `pvlib/clearsky.py` (github.com/pvlib/pvlib-python) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | BSD-3-Clause: Copyright (c) 2023 pvlib python Contributors; Copyright (c) 2014 PVLIB python Development Team; Copyright (c) 2013 Sandia National Laboratories | two clear-sky models at sea level: `bird` (Bird and Hulstrom 1981) and, in part, `ineichen` (Ineichen and Perez 2002) | `domain/gfx/tests/sky_balance_tests.cpp` (`bird`, `ineichen`), a test only |
@@ -135,6 +136,32 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+**pcg-c-basic**, the notice at the head of its file. The Apache License's text is the engine's own
+[LICENSE](../LICENSE), the same licence; the repository lists no NOTICE file:
+
+```
+PCG Random Number Generation for C.
+
+Copyright 2014 Melissa O'Neill <oneill@pcg-random.org>
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+For additional information about the PCG random number generation scheme,
+including its license and other licensing options, visit
+
+      http://www.pcg-random.org
+```
+
 **The works taken under the MIT License**: one permission notice, under each work's own copyright
 line:
 
