@@ -73,6 +73,7 @@
 #include <shaders/resolve_half_sun.spv.h>
 #include <shaders/tlas_references.spv.h>
 #include <shaders/vertex_expand.spv.h>
+#include <sun_alternate.h>
 #include <texture_feedback.h>
 #include <white_balance_pass.h>
 
