@@ -2,7 +2,7 @@
 
 **Purpose.** `domain/fracture` breaks a solid into convex chunks at build time, so that a thing that breaks at run time has its pieces ready ([05 §5.8](../plan/05-simulation.md#58-destruction), roadmap S47). A closed convex triangle mesh and a material's law go in; chunks that fill it, each a hull the physics backend takes as it is, come out. It is a pattern by material and size and **never a claim about one impact**: where a blow lands and how hard are known only at run time ([the grounding](../experiments/fracture-grounding.md#what-a-build-cannot-know)).
 
-**Status (2026-12-24).** The kernel alone, built and tested with MSVC. Its golden hashes wait for GCC and Clang to give the same values. Nothing calls it.
+**Status (2026-12-24).** The kernel alone, built and tested with MSVC. Its golden hashes are MSVC's; GCC and Clang have not reproduced them yet. Nothing calls it.
 
 **Why this shape.** Three choices carry the rest.
 
@@ -133,9 +133,9 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 | Protocol methods | none | not needed |
 | Tunables | none | the ceilings are a build's options, and a refusal names the one passed |
 | LOD policy | chunks have none | above, "LOD" |
-| Determinism | `derived` | golden hashes owed |
+| Determinism | `derived` | golden hashes pinned from MSVC; GCC and Clang owed |
 | Zero cost when unused | nothing calls it, and the linker drops it | done |
-| Tests and size table | `tests/`, `tests/size_table.cpp` | the four golden hashes owed |
+| Tests and size table | `tests/`, `tests/size_table.cpp` | done |
 | Bench | `bench/fracture_bench.cpp` | no figure recorded |
 | Removal proof | `ENGINE_WITH_FRACTURE`, off in the minimal build | the minimal build is owed |
 

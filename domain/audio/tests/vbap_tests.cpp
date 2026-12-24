@@ -832,9 +832,10 @@ Vector<f32> run_session_714(std::span<const u32> calls) {
   return all;
 }
 
-// Owed: MSVC's debug build gave 0xdb480f4fd6ee375b on 2026-12-24, and it goes here once GCC and
-// Clang have given the same.
-constexpr u64 S40_SESSION_HASH_714_PIN_OWED = 0;
+// One value for every toolchain, taken from MSVC's debug build on 2026-12-24; GCC and Clang have not
+// reproduced it yet. No C library transcendental is on the path, so one that differs has found a
+// fault.
+constexpr u64 k_session_hash_714 = 0xdb480f4fd6ee375bull;
 
 }  // namespace
 
@@ -860,6 +861,5 @@ TEST_CASE("vbap: the session on 7.1.4 is its own pinned output") {
   REQUIRE(once.size() ==
           k_session_blocks * k_session_frames * layout_channels(ChannelLayout::Surround714));
   const u64 hash = hash_mix(ChannelLayout::Surround714, {once.data(), once.size()});
-  CHECK_MESSAGE(hash == S40_SESSION_HASH_714_PIN_OWED,
-                "S40_SESSION_HASH_714_PIN_OWED: the session's hash is " << hex64(hash));
+  CHECK_MESSAGE(hash == k_session_hash_714, "the session's hash is " << hex64(hash));
 }

@@ -9,14 +9,14 @@ using namespace engine::fracture::test;
 
 namespace {
 
-// Owed (S47): the value MSVC gives and GCC and Clang reproduce (docs/subsystems/fracture.md,
-// "Determinism"). Each is zero until then, and its CHECK fails naming the value to put here. The
-// value beside each is what MSVC's debug build gave on 2026-12-24. A change that moves one takes
-// the next `k_fracture_version`.
-constexpr u64 k_S47_GOLDEN_BLOCKS_PIN_OWED = 0;  // 7060393261641701032
-constexpr u64 k_S47_GOLDEN_GRAIN_PIN_OWED = 0;   // 13564978738074643621
-constexpr u64 k_S47_GOLDEN_UNITS_PIN_OWED = 0;   // 16093863116258594749
-constexpr u64 k_S47_GOLDEN_RADIAL_PIN_OWED = 0;  // 6023943128095184635
+// One value for every toolchain (docs/subsystems/fracture.md, "Determinism"), taken from MSVC's
+// debug build on 2026-12-24; GCC and Clang have not reproduced them yet. No C library
+// transcendental is on the path, so a toolchain that differs has found a fault. A change that moves
+// one takes the next `k_fracture_version`.
+constexpr u64 k_golden_blocks = 7060393261641701032ull;
+constexpr u64 k_golden_grain = 13564978738074643621ull;
+constexpr u64 k_golden_units = 16093863116258594749ull;
+constexpr u64 k_golden_radial = 6023943128095184635ull;
 
 u64 hash_of(const SolidSource& source, const FractureLaw& law, const FractureOptions& options) {
   Fracture f;
@@ -77,18 +77,17 @@ TEST_CASE("fracture: the pattern is a function of the solid, the law and the see
 
 TEST_CASE("fracture: the bytes are the ones pinned, on every toolchain") {
   const TestSolid barrel = make_barrel();
-  CHECK(hash_of(barrel.source(), blocks(0.75f, 1), {}) == k_S47_GOLDEN_BLOCKS_PIN_OWED);
+  CHECK(hash_of(barrel.source(), blocks(0.75f, 1), {}) == k_golden_blocks);
 
   const TestSolid beam = make_turned_box({-0.25f, -0.25f, 0.0f}, {0.25f, 0.25f, 4.0f});
   FractureLaw grain = blocks(0.25f, 1);
   grain.along = Vec3{22.0f, 20.0f, 4.0f};  // the turned box's own long axis
   grain.grain_stretch = 6.0f;
-  CHECK(hash_of(beam.source(), grain, {}) == k_S47_GOLDEN_GRAIN_PIN_OWED);
+  CHECK(hash_of(beam.source(), grain, {}) == k_golden_grain);
 
   const TestSolid wall = make_box({-1.1f, 0.0f, -0.05f}, {1.1f, 0.9f, 0.05f});
-  CHECK(hash_of(wall.source(), law_of(FractureMaterial::brickwork), {}) ==
-        k_S47_GOLDEN_UNITS_PIN_OWED);
+  CHECK(hash_of(wall.source(), law_of(FractureMaterial::brickwork), {}) == k_golden_units);
 
   const TestSolid pane = make_box({0.0f, 0.0f, 0.0f}, {1.0f, 0.75f, 0.0078125f});
-  CHECK(hash_of(pane.source(), pane_law(), {}) == k_S47_GOLDEN_RADIAL_PIN_OWED);
+  CHECK(hash_of(pane.source(), pane_law(), {}) == k_golden_radial);
 }
