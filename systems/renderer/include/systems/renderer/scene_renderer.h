@@ -197,9 +197,10 @@ struct FrameGpu {
   // the record carries it only beside one.
   FrameTransferCounts transfer;
   // T448: the timer zones this frame opened and those of them past the timer's room
-  // (`TimerStats::capacity`), which nobody timed: `gpu_total` and the buckets are short by them.
-  // Good whether or not the span is `valid`. "Lost" and not "dropped", which in a record's
-  // `zones_ns` counts zones that were timed and did not fit the record.
+  // (`TimerStats::capacity`), which nobody timed: `gpu_total` and the buckets are short by them
+  // (`gpu_total` not by one nested in another). Good whether or not the span is `valid`. "Lost" and
+  // not "dropped", which in a record's `zones_ns` counts zones that were timed and did not fit the
+  // record.
   u32 timer_zones = 0;
   u32 timer_zones_lost = 0;
 };

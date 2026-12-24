@@ -17,7 +17,8 @@ using namespace engine;
 
 // Two frame slots, so a count kept on the timer and not on its slot would come back with another
 // frame's results. The first frame opens one zone more than there is room for and the next exactly
-// the room; then two past it, nested, whose ends must close nothing of a kept zone's; then none.
+// the room; then two past it, one inside the other and both inside the last kept zone, whose own end
+// must still close it and theirs nothing; then none.
 TEST_CASE("gfx: a full timer counts the zones it drops and the next frame drops none") {
   gfx::Device device;
   if (!gfx_test::open_device(device)) return;
@@ -48,15 +49,15 @@ TEST_CASE("gfx: a full timer counts the zones it drops and the next frame drops 
     for (u32 z = 0; z < timer.results().size(); ++z)
       CHECK(std::string(timer.results()[z].name) == k_names[z]);  // the first ones begun
 
-    // The frame of two too many opens its last zones inside one another; every other, in a row.
+    // The frame of two too many opens them inside its last kept zone, one in the other; every other
+    // frame opens its zones in a row.
     const bool nested = k_opened[f] == k_room + 2;
     for (u32 z = 0; z < k_opened[f]; ++z) {
       timer.begin(commands, k_names[z]);
-      if (!nested || z + 2 < k_opened[f]) timer.end(commands);
+      if (!nested || z + 1 < k_room) timer.end(commands);
     }
     if (nested) {
-      timer.end(commands);
-      timer.end(commands);
+      for (u32 open = 0; open < 3; ++open) timer.end(commands);
     }
     timer.end_frame(commands);
     last = frames.end_frame();

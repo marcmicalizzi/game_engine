@@ -3173,8 +3173,8 @@ struct FrameTransfer @version(1) {
 /// span did not come back has no block of either. Version 7 (T448; docs/subsystems/renderer.md, "The
 /// timer says when it is full"): the timer zones the frame opened (`timer_zones`) and those of them
 /// past the timer's room (`timer_zones_lost`), which nobody timed: `gpu_ms` is short by them, and
-/// their time is in `untimed_ms`. `zones_ns.dropped` is another count: zones the timer timed and
-/// the record could not carry.
+/// their time is in `untimed_ms`, unless nested in another. `zones_ns.dropped` is another count:
+/// zones the timer timed and the record could not carry.
 struct FrameGpu @version(7) @additive(2, 3, 4, 6, 7) {
   span_ms: f64 = 0
   untimed_ms: f64 = 0
