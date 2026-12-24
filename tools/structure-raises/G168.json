@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G168",
+  "reason": "the rule by which a cell draws a class's wetter family, beside the growth forms it stands on",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 893,
+    "page:docs/ci/what-to-run.md": -2
+  }
+}

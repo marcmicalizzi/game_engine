@@ -397,8 +397,7 @@ TEST_CASE("engine-content flora: a wet recipe's floor is the wet ground's (G168)
   CHECK(written(*under, "site_wet") == doctest::Approx(.5).epsilon(1e-12));
   CHECK(written(*under, "moss") == doctest::Approx(bed.mix.moss).epsilon(1e-12));
   CHECK(written(*under, "soil") == doctest::Approx(bed.mix.soil).epsilon(1e-12));
-  CHECK(written(provenance, "standing_dead") ==
-        doctest::Approx(bed.standing_dead).epsilon(1e-12));
+  CHECK(written(provenance, "standing_dead") == doctest::Approx(bed.standing_dead).epsilon(1e-12));
 }
 
 namespace {

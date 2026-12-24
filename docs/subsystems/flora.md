@@ -399,16 +399,15 @@ request order never participate. **An entry that names no forms and no forbs pla
 did**: the family pick is the same arithmetic over a list that is every family (the forms tests pin
 eeb8077c's placements of a graded, sloped tile to the bit).
 
-**A class by the cell's wetness (G168)**, written 2026-12-23, not yet compiled or run: a family that
-repeats its form's last density with a greater `site_wet` is that class grown wetter. The paint and the
-form pick the class as before; then the cell's wetness (the stature rule's) picks among the class's
-families, mixing the two either side of it by the cell's hash (stream 15), the same one for the near
-form, its card in either ring and the cover beneath an edge. A recipe's own `site_wet` halves its
-standing dead at 1, by a design value, and gives its floor more moss
-([why, and what stays the terrain's](../experiments/meadow-community.md#the-wet-margins-colour-g168)).
-The author keeps a family's `site_wet` equal to its recipes': nothing compares the two.
-An entry that repeats no density reads none of it; one that does and names no form or community reads
-the site of each cell it draws.
+**A class by the cell's wetness (G168)**: a family that repeats its form's last density with a greater
+`site_wet` is that class grown wetter. Paint and form pick the class as before; the cell's wetness (the
+stature rule's) then picks among its families, mixing the two either side of it by the cell's hash
+(stream 15), the same for the near form, its card or a card's step (G275) in either ring, and the cover
+beneath an edge. A recipe's own `site_wet` halves its standing dead at 1, a design value, and gives its
+floor more moss
+([why](../experiments/meadow-community.md#the-wet-margins-colour-g168)).
+The author keeps the two `site_wet`s equal: nothing compares them. An entry that repeats no density
+reads none of it; one that does and names no form or community reads the site of each cell it draws.
 
 **The slope is measured with no call to the C library** (G138; the 2026-11-09 review's defect 5). A
 form decided on a slope is placement output that has to be the same bits on every toolchain, and

@@ -258,8 +258,10 @@ colour has to come from.
 
 ## The wet margin's colour (G168)
 
-Written 2026-12-23, not yet compiled or run; every figure here is worked by hand from the constants
-named.
+Built 2026-12-24, and seen in no picture yet. The tables' figures are worked by hand from the
+constants named; the short tussock's cook gives the same (red 0.845 of the dry one's, green 0.960, blue
+0.868), and the mean of its ground image 0.959. Of 1,024 drawn leaves at a `straw_share` of 0.5, 493 are
+dead at wetness 0 and 235 at 1, with no leaf moved.
 
 **The relation.** One number, the site's wetness, on the scale the stature rule already reads:
 `(F − moisture_base) / (9 − moisture_base)`, 0 on ground of its own moisture and 1 at a wet margin
