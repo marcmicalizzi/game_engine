@@ -36,6 +36,8 @@ add_subdirectory(audio)
 # the ground providers and placement generators below register into, and the renderer's scene reader
 # and the world ring look them up in (ADR-0046).
 add_subdirectory(scene_gen)
+# After physics, events, anim and scene_gen: what a contact or a footfall sets off (contacts.md).
+add_subdirectory(contacts)
 add_subdirectory(mesh_ground)
 add_subdirectory(placement_check)  # after nav and scene_gen, which its tests link
 add_subdirectory(ruins)

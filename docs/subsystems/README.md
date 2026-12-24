@@ -66,6 +66,7 @@ One page per module, created in the same change that creates the module. Templat
 | sim | domain | [sim.md](sim.md) |
 | events (capability) | domain | [events.md](events.md) |
 | economy (capability) | domain | [economy.md](economy.md) |
+| contacts (capability) | domain | [contacts.md](contacts.md) |
 | audio (capability) | domain | [audio.md](audio.md) |
 | scene_gen | domain | [scene_gen.md](scene_gen.md) |
 | mesh_ground | domain | [mesh_ground.md](mesh_ground.md) |

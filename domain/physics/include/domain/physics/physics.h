@@ -265,6 +265,11 @@ struct ContactEvent {
   // One of the two is a sensor (`BodyDesc::sensor`), so nothing was pushed: a caller playing an
   // impact skips these, and one watching a trigger reads only these.
   bool sensor = false;
+  // How fast the two were closing along the normal when they met, m/s, before the solver answered:
+  // what an impact's sound is chosen by (S176). The largest over the pair's touching parts, never
+  // below zero, and zero for a Persist or an End. A resting body's step of gravity is in it, so a
+  // Begin at 60 Hz can say 0.16 m/s for a body that only settled.
+  f32 approach_speed = 0.0f;
 };
 
 // --- the world ------------------------------------------------------------------------------

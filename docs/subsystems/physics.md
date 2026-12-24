@@ -216,6 +216,17 @@ The heads of the bodies' lists are eight bytes for each slot the body table has 
 cost of a step is
 `physics.step.hinged_pairs_1000` in the bench: not measured yet.
 
+## How hard two bodies met
+
+Roadmap S176, 2026-12-24; its cost is not measured. **A `Begin` carries `ContactEvent::approach_speed`**:
+the speed the two were closing at along the contact's normal, m/s, taken in the backend's callback,
+which runs before the solver answers. Read from the bodies after the step it would be what the
+contact left them, which is about nothing. It is the largest over the pair's touching parts, never
+below zero, and zero on a `Persist` or an `End`. A step of gravity is in it: a body that only
+settled can say 0.16 m/s at 60 Hz, and a reader of impacts leaves that out by a threshold of its
+own ([contacts](contacts.md#a-contact)). It costs each new contact two point velocities and a dot
+product, and it took the event's last padding: 80 bytes as before.
+
 ## Sensors
 
 Roadmap S23; built and run in `msvc-debug` 2026-12-23. **A body with `BodyDesc::sensor` set reports
