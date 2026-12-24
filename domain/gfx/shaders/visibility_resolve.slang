@@ -2956,10 +2956,19 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     }
     const float n_dot_v = card_law ? card.n_dot_v : max(dot(surface.normal, surface.view), 0.0);
     // R458: the light the highlight takes: `ambient` itself with the switch off and on a card under
-    // the law, whose lobe is its blades'. Here, before R71's ray, whose fade ends in this light.
+    // the law, whose lobe is its blades'; else the light along the lobe, times the share of it the
+    // opening holds. Here, before R71's ray, whose fade ends in this light, so the pixel just past
+    // the fade and the one just under it agree under a map too. The map is read again below.
     float3 along_lobe = ambient;
-    if (k_highlight_occlusion != 0u && !card_law)
-      along_lobe = highlight_ambient(params, sky, has_sky, surface, n_dot_v, ambient);
+    if (k_highlight_occlusion != 0u && !card_law) {
+      float open = vertex_sky;
+      if (material.occlusion_texture != k_no_texture) {
+        open *= projected ? sample_occlusion_projected(material, projection)
+                          : sample_occlusion(material, uv, duv_dx, duv_dy);
+      }
+      along_lobe = highlight_ambient(params, sky, has_sky, surface, n_dot_v, ambient) *
+                   highlight_open_share(n_dot_v, brdf_alpha(surface.roughness), open);
+    }
     float3 indirect;
 #ifdef RESOLVE_RAY_SHADOWS
     bool traced = false;  // R71: a smooth surface's ray left, and its share is `traced_specular`
@@ -3037,10 +3046,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // G245: the vertex's share of the sky, as a map's: the sky's light and the bounce's, never the
     // sun's, which the canopy's law and the casters take.
     if (k_sward_shade_fade != 0u) indirect *= vertex_sky;
-    // R458: the highlight along the lobe's own direction, occluded by the lobe's own share
+    // R458: the highlight of `along_lobe` in place of the one the lines above darkened by the map
     // (highlight_occlusion.slang). Not on a card under the law, nor where a ray brought the
     // highlight (R71): its share, what its fade left to `along_lobe` included, is added below, and
-    // the map never darkened it.
+    // the map never darkened what the ray saw.
     if (k_highlight_occlusion != 0u && !card_law) {
 #ifdef RESOLVE_RAY_SHADOWS
       if (!traced)

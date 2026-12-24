@@ -30,8 +30,9 @@ where today's is wrong by 0.237. Neither form holds a fitted number.
 - Smooth surfaces are another matter: under roughness 0.20 a traced frame sends a ray along the
   mirrored view (R71), and the map does not darken what the ray saw. This page is about the rest, and
   about the light that ray fades to between roughness 0.10 and 0.20: with the switch on that is the
-  light along D, as it is just past the fade. Left at the normal, it would step there: on a level floor
-  under a sky of 1 and a ground of 0.2, from 1 to 0.81 at n·v 0.5.
+  light along D times S, as it is just past the fade. Left at the normal it would step there, on a level
+  floor under a sky of 1 and a ground of 0.2, from 1 to 0.81 at n·v 0.5; left without S it would step
+  under a map, at n·v 0.2 and A 0.9, from 1 to 0.11 of the highlight.
 - Nothing stores which way a material's relief is open. The occlusion map is one number a texel, and
   the material generator writes none: it darkens the base colour in hollows instead
   ([matgen](../subsystems/matgen.md), "Hollows").
@@ -125,7 +126,8 @@ with no map loses nothing. A = 0 gives 0. S rises with A throughout.
 
 It costs two square roots, two logarithms and four divisions, and the ambient read twice more: along D,
 and once at the normal without the bounce, because what the bounce's cache let through is kept as a
-ratio of the two, as foliage's back is.
+ratio of the two, as foliage's back is. A material with an occlusion map has it read a second time,
+since the light a mirror ray fades to is wanted before the first.
 
 ## What the forms are worth
 
@@ -163,7 +165,10 @@ So a material with no occlusion map gains the most.
 **On the card.** The f32 forms are bounded at 2·10⁻⁵ from the doubles. The error is largest for the
 smoothest lobe, whose share changes 1 / (4α) as fast as the opening's cosine. That is far under half a
 display code, so the resolve is expected to meet `brdf_reference.h` within the 2 of 255 every other
-shading case is held to. `highlight_resolve_tests.cpp` asks it, and has not run.
+shading case is held to. `highlight_resolve_tests.cpp` asks it, and `highlight_fade_tests.cpp` asks it
+of a traced pixel at the end of R71's fade and of its neighbour past it, where the shader and the
+reference should agree within one code by the formulas. How far they do agree is not known: neither has
+run.
 
 ## What is left out
 
@@ -176,9 +181,10 @@ shading case is held to. `highlight_resolve_tests.cpp` asks it, and has not run.
   the light along D. A wall's bounce on the reflected side is not seen. Where the bounce lifts a dark
   side, the ratio is over one, and a lobe that leans to the sky takes the sky times that: an underside
   over a bright floor, seen at a grazing view, can come out too bright.
-- **The map still ends where R71's ray begins.** A traced pixel's highlight is added after the map, as
-  before, what the ray fades to included; just past the fade the map takes its share of it. That step
-  is there with the switch off too.
+- **What R71's ray saw is not darkened by the map**, as before: only the light it fades to is. So a
+  crease comes back over the fade, from none of it at roughness 0.10 to all of it at 0.20, with no step
+  at either end. With the switch off the highlight steps at 0.20, from the whole of it to A times it:
+  to 0.90 where A is 0.9.
 - **The opening has no direction.** The cone stands on the shading normal, so a crease open to the left
   and one open to the right are the same. With an axis b in place of the normal the region in slopes
   becomes an ellipse, 2 (sx + v)(b · (x, y, 1)) ≥ (c + b · v)(1 + x² + y²), with no sum this simple; the

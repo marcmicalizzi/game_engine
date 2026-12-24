@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R458",
+  "reason": "R458: the indirect highlight's own section, switch, constant and grounding page's index line; the section says what the mirror ray fades to and what holds it",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2937,
+    "page:docs/subsystems/gfx.md": 448,
+    "page:docs/subsystems/texture.md": 240,
+    "page:docs/experiments/README.md": 473
+  }
+}

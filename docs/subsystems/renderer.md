@@ -3370,22 +3370,26 @@ forms, their sources and what they are worth against the lobe summed are on
 
 **The light first, the exchange after the occlusion.** `highlight_ambient` (`visibility_resolve.slang`)
 reads the light along the lobe; what the bounce's cache let through at the normal scales it, as it
-scales foliage's back. After the occlusion `highlight_indirect` (`highlight_occlusion.slang`) takes out
-the highlight the branches above it added and puts the new one in, so the diffuse share, foliage's
-included, is what it was. A map's value and a sward vertex's own (G245) are one opening here, their
-product. A pixel whose highlight a ray brought (R71) skips the exchange, but its ray fades to the light
-along the lobe, so nothing steps where the fade ends. Left alone: a card under its own law (G305),
-water, a traced hit, and the reference path tracer, which applies no occlusion map.
+scales foliage's back, and the lobe's share of the opening is taken from it there. After the occlusion
+`highlight_indirect` (`highlight_occlusion.slang`) takes out the highlight the branches above it added
+and puts this one in, so the diffuse share, foliage's included, is what it was. A map's value and a
+sward vertex's own (G245) are one opening here, their product. A pixel whose highlight a ray brought
+(R71) skips the exchange, but its ray fades to the same light, share included, so nothing steps where
+the fade ends, with an occlusion map or without; what the ray saw is still not darkened by the map. Left
+alone: a card under its own law (G305), water, a traced hit, and the reference path tracer, which
+applies no occlusion map.
 
 **Off, the default**, no pipeline is given constant 458, so the driver folds the call out, and the
 occlusion's line is the same product it was: the picture should be the same bytes, which is the
 builder's to show with a capture from each side. **On**, every resolve pipeline is another compile and a
-pixel pays two more evaluations of the ambient, two square roots and two logarithms, and no texture
-read. The switch is read when the pipelines are chosen, so it is set before the renderer is made.
+pixel pays two more evaluations of the ambient, two square roots and two logarithms, and a second read
+of the occlusion map where it has one. The switch is read when the pipelines are chosen, so it is set
+before the renderer is made.
 
 **What holds it**: `highlight_occlusion_tests.cpp` in `domain/gfx` (the forms' limits, the f32 against
 the doubles, both against the lobe summed), `highlight_resolve_tests.cpp` (the resolve against
-`brdf_reference.h` with the switch both ways, on a card), and the pipelines' words in
+`brdf_reference.h` with the switch both ways, on a card), `highlight_fade_tests.cpp` (the same either
+side of the end of R71's fade under a map, on a card with ray queries), and the pipelines' words in
 `scene_pipeline_list_tests.cpp`. **Not here yet**: the open direction of a material's relief, the
 generator's darkening of hollows turned off, and the sun missing a deep crease.
 

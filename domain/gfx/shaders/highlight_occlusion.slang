@@ -53,12 +53,10 @@ float highlight_open_share(float n_dot_v, float alpha, float open) {
 }
 
 // The resolve's change after its occlusion: `indirect` with the highlight it holds (`ambient` times
-// the lobe's reflectance times `open`) taken out, and the highlight of `along` — the ambient in the
-// lobe's own direction, as the scene lets it through (visibility_resolve.slang,
-// `highlight_ambient`) — under the lobe's own share of the opening put in.
+// the lobe's reflectance times `open`) taken out, and the highlight of `along` put in: the ambient
+// in the lobe's own direction, as the scene lets it through (visibility_resolve.slang,
+// `highlight_ambient`), times the lobe's own share of the opening (`highlight_open_share`).
 float3 highlight_indirect(BrdfSurface s, float n_dot_v, float3 indirect, float3 ambient,
                           float3 along, float open) {
-  const float share = highlight_open_share(n_dot_v, brdf_alpha(s.roughness), open);
-  return max(indirect + brdf_env_specular_of(s, n_dot_v) * (along * share - ambient * open),
-             float3(0.0));
+  return max(indirect + brdf_env_specular_of(s, n_dot_v) * (along - ambient * open), float3(0.0));
 }

@@ -207,6 +207,7 @@ if(TARGET engine_gfx_tests)
                                           tests/visibility_tests.cpp tests/occlusion_tests.cpp tests/occlusion_lod_tests.cpp
                                           tests/shading_tests.cpp tests/attributes_tests.cpp
                                           tests/highlight_resolve_tests.cpp
+                                          tests/highlight_fade_tests.cpp
                                           tests/dielectric_specular_tests.cpp
                                           tests/transmission_tests.cpp
                                           tests/authored_tangent_tests.cpp tests/tangent_convention_tests.cpp

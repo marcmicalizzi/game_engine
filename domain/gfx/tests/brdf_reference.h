@@ -554,9 +554,11 @@ inline Dvec3 shade(const Surface& s, Dvec3 sun_dir, double sun_intensity, Dvec3 
     const double alpha = alpha_of(s.roughness);
     const double c = n_dot_v > 0.0 ? n_dot_v : 0.0;
     const Dvec3 lobe = highlight_direction(s.normal, s.view, c, alpha);
-    const Dvec3 along = hemisphere_ambient(sky_radiance(sky), lit_ground, lobe.y);
-    color = color + specular * (along * highlight_open_share(c, alpha, occlusion) -
-                                ambient * occlusion);
+    // The resolve's `along_lobe`, the share taken first: what R71's mirror ray fades to as well, so
+    // a pixel at the fade's end is this one whether or not its ray left (highlight_fade_tests.cpp).
+    const Dvec3 along = hemisphere_ambient(sky_radiance(sky), lit_ground, lobe.y) *
+                        highlight_open_share(c, alpha, occlusion);
+    color = color + specular * (along - ambient * occlusion);
   }
   if (is_foliage(s)) {
     const auto at = [&](Dvec3 n) { return hemisphere_ambient(sky_radiance(sky), lit_ground, n.y); };
