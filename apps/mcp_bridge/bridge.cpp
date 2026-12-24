@@ -1054,8 +1054,8 @@ bool Bridge::on_prompts_get(const JsonValue* params, JsonValue& result, std::str
   for (const Prompt& p : prompts_) {
     if (name != p.def->name) continue;
     if (!p.missing.empty()) {
-      why = "prompt '" + name + "' is not offered, because a tool it names is not: " +
-            unoffered_message(p.missing);
+      why = "prompt '" + name +
+            "' is not offered, because a tool it names is not: " + unoffered_message(p.missing);
       return false;
     }
     std::string text;

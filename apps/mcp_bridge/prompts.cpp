@@ -15,8 +15,7 @@ constexpr PromptArgument k_editing_arguments[] = {
      "The document's directory, as open_session takes it: <root>://<path>, for example "
      "workspace://world.",
      true, nullptr},
-    {"goal", "What you want changed, in a sentence or two.", false,
-     "I have not said yet; ask me."},
+    {"goal", "What you want changed, in a sentence or two.", false, "I have not said yet; ask me."},
 };
 
 constexpr PromptArgument k_review_arguments[] = {
