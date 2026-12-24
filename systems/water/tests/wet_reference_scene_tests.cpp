@@ -89,19 +89,21 @@ constexpr u32 k_dry_from = 32;
 constexpr f64 k_margin_m = 0.75;  // three cells: the level's slope reads a neighbour's neighbour
 
 // What the resolve and the path tracer agree to on the sun's direct light, the worst channel of the
-// worst pixel, linear light where 1 is white, past the rounding of the resolve's half floats. Below
-// zero no picture passes: to be measured on the card, the case printing each, and then set with its
-// date and its margin beside it.
-constexpr f64 k_agree_whole = -1.0;     // R344_PIN_OWED: the volume tier's sheet, 10 mm
-constexpr f64 k_agree_partial = -1.0;   // R344_PIN_OWED: a share of a sheet, 0.5 mm
-constexpr f64 k_agree_film = -1.0;      // R344_PIN_OWED: the low tier's film, both thirds
-constexpr f64 k_agree_dry = -1.0;       // R344_PIN_OWED: the dry third, what the two agree to anyway
-constexpr f64 k_agree_no_water = -1.0;  // R344_PIN_OWED: the wet module's dry ground, the dry one's
+// worst pixel, linear light where 1 is white, past the rounding of the resolve's half floats. Set
+// 2026-12-24 from what each case printed on an RTX 5090 on 2026-12-23 (msvc-debug, the same digits in
+// two runs), the measured figure beside each. A figure past one is a fault to find, not a bound to
+// raise.
+constexpr f64 k_agree_whole = 1e-4;    // the volume tier's sheet, 10 mm: 3.27e-5
+constexpr f64 k_agree_partial = 1e-4;  // a share of a sheet, 0.5 mm: 4.54e-5
+constexpr f64 k_agree_film = 1e-4;     // the low tier's film: 2.81e-5 at 0.5 mm, 2.77e-5 at 10 mm
+constexpr f64 k_agree_dry = 0.0;       // the dry third: 0 past that rounding, on both tiers
+// The wet module's dry ground against the dry module's: 4.47e-8, a few units in a float's last place.
+constexpr f64 k_agree_no_water = 1e-6;
 // How far, as a share, the light a whole sheet returns of a uniform environment may be from what the
-// references say. Set it no higher than 0.02: on this sand the mirror is about a tenth of the green
-// return, so a mirror counted twice, or a part whose division by its chance is lost, moves the
-// return by about that tenth, and a bound near it would let one through.
-constexpr f64 k_agree_return = -1.0;  // R344_PIN_OWED
+// references say: 0.00486 measured, set with the others. Never over 0.02: on this sand the mirror is
+// about a tenth of the green return, so a mirror counted twice, or a part whose division by its
+// chance is lost, moves the return by about that tenth (0.148 and 0.0855, each put in by hand).
+constexpr f64 k_agree_return = 0.01;
 
 const f64 k_eye[3] = {0.0, 4.5, 7.5};
 const f64 k_target[3] = {0.0, 0.0, 0.0};
