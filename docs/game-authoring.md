@@ -480,9 +480,10 @@ pack's role. Running from the SDK by hand, pass it on: `tools/run-game.ps1 ... -
 `LICENSES.md`; a game that ships them ships that file with them.
 
 **The licences.** A package carries the engine's `LICENSE` and `NOTICE` and the licence text of every
-third-party component the engine's build fetched, or it is not made. The script takes them from the SDK, which
-was exported with them ([package notices](ci/package-notices.md#the-sdk)). They cover engine-view; the
-game's own licence is the author's to add.
+third-party component the engine's build fetched, or it is not made. The script takes them from the
+SDK, which was exported with them ([package notices](ci/package-notices.md#the-sdk)). They cover
+engine-view; the game's own licence is the author's to add.
+
 Reading a report: `exit` says how the run ended — `reason` is `end_run` when the module ended it (the
 object it handed `end_run` is `game.result`), `game_error` when the module failed (`game.error` has
 the line), `closed` or `escape` when the tester did, `error` when the engine could not run

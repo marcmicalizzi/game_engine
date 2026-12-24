@@ -94,6 +94,7 @@ An SDK has no build to collect from, so `package-game.ps1` run from one copies t
 checked against their `index.json` before and after. The exporter puts the module in the SDK's
 `tools/lib/` for that. An SDK exported before 2026-12-24 has the list alone and makes no package:
 export it again.
+
 ## What it does not see
 
 - A notice in a source that is not C or C++, or in a comment that does not use the licence's usual
