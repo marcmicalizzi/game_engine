@@ -55,7 +55,7 @@ licence asks to be kept is quoted here, under the table (roadmap R490). A port w
 its own head belongs in the table above.
 
 `tools/license-check.ps1` holds this section to the code, both ways (roadmap T456;
-[licences](../docs/ci/licences.md)). A credited routine's comment carries a line of its own,
+docs/ci/licences.md). A credited routine's comment carries a line of its own,
 `// engine-credit: <work>`, the work spelled as its row's first cell has it before the first comma or
 bracket. In the last cell a backticked path is a file, and a backticked word after it is a routine in
 that file. A work's notice stands in a block below whose lead-in names it in bold, or under its name
