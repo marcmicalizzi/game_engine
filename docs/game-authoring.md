@@ -79,7 +79,7 @@ describes it; in short:
 | `bin/` | `schemac` (the schema compiler), `engine-view` (the preset's, shaders embedded), `engine-content` (the content tool, [below](#building-content-from-the-sdk)), `engine-host` and `engine-cli` (the protocol host and its client, [below](#a-games-own-tools-the-protocol-host)), `game/walk_poc.dll` (the worked example: run it before writing a line) |
 | `cmake/` | `EngineGameModuleBuild.cmake`, the engine's build command, and a **relocatable** `build_config.cmake`: every path into the SDK is relative to the config itself, so the folder can be moved or unzipped anywhere ([hotload.md, "Building a module"](subsystems/hotload.md#building-a-module)) |
 | `content/` | `test-scenes/desert-endless/` and `ruins-walk/` (with its ruins kit generated at export, since the tree never commits it), with every file each names, `sessions/walk-synthetic.jsonl` (recorded against the map below), `input-map.json`, the action map the SDK's engine-view flies with and its hash (`--dump-action-map`), and `materials/`, the material pack, when the exporting checkout had one ([below](#packaging-and-reading-what-comes-back)) |
-| `tools/` | the three commands below, and in `lib/` the modules they read |
+| `tools/` | the three commands below, and `lib/GameContent.psm1` |
 | `sdk.json` | the engine commit, whether it was dirty, the preset, the CPU baseline, the hotload ABI version, the export date, the scenes carried |
 | `LICENSE`, `NOTICE` | the engine's Apache-2.0, which everything of the engine's in the folder is under |
 | `third_party/` | `LICENSES.md`, the permissive third-party components its binaries link, at the path `NOTICE` names, and under `licenses/` the licence text of every component the build fetched |
@@ -469,10 +469,6 @@ The scene is the SDK's by default; a scene of the game's own (a directory in the
 ([apps.md, "package-game"](subsystems/apps.md#package-game-a-zip-somebody-else-double-clicks)). The far
 end needs a Vulkan driver and the Visual C++ redistributable, which the package's `README.txt` says.
 
-A package carries the engine's `LICENSE` and `NOTICE` and the licence text of every third-party
-component the engine's build fetched, or it is not made. The script takes them from the SDK, which
-was exported with them ([package notices](ci/package-notices.md#the-sdk)). They cover engine-view; the
-game's own licence is the author's to add.
 **The material pack.** When the checkout the SDK was exported from had a material pack fetched
 (`tools/fetch-materials.ps1`; [materials](subsystems/materials.md)), the SDK carries it as
 `content/materials/` with its `LICENSES.md` (`sdk.json`'s `materials`), and `package-game.ps1`
@@ -483,6 +479,10 @@ pack's role. Running from the SDK by hand, pass it on: `tools/run-game.ps1 ... -
 "--materials content\materials"`. The pack's images are generated sets whose licences are in its
 `LICENSES.md`; a game that ships them ships that file with them.
 
+**The licences.** A package carries the engine's `LICENSE` and `NOTICE` and the licence text of every
+third-party component the engine's build fetched, or it is not made. The script takes them from the SDK, which
+was exported with them ([package notices](ci/package-notices.md#the-sdk)). They cover engine-view; the
+game's own licence is the author's to add.
 Reading a report: `exit` says how the run ended — `reason` is `end_run` when the module ended it (the
 object it handed `end_run` is `game.result`), `game_error` when the module failed (`game.error` has
 the line), `closed` or `escape` when the tester did, `error` when the engine could not run

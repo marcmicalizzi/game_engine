@@ -275,8 +275,13 @@ try {
   Test-That 'export-game-sdk writes the notices first, and a folder it did not finish has no sdk.json' {
     $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and @(Test-ThirdPartyNotices -Folder $sdk).Count -eq 0 -and -not (Test-Path (Join-Path $sdk 'sdk.json'))
   }
-  # What the exporter writes after its scenes: the packing script, and the file that makes it an SDK.
-  foreach ($rel in 'package-game.ps1', 'lib/GameContent.psm1') { Copy-Item -LiteralPath (Join-Path $t.Root "tools/$rel") -Destination (Join-Path $sdk "tools/$rel") }
+  # What the exporter writes after its scenes: the packing script with whatever it reads, and the file
+  # that makes it an SDK. The notices' own modules are left out, since the exporter has to have written them.
+  Copy-Item -LiteralPath (Join-Path $t.Root 'tools/package-game.ps1') -Destination (Join-Path $sdk 'tools')
+  Copy-Item -LiteralPath (Join-Path $t.Root 'tools/ci') -Destination (Join-Path $sdk 'tools') -Recurse -Force
+  foreach ($file in Get-ChildItem -LiteralPath (Join-Path $t.Root 'tools/lib') -File) {
+    if ($file.Name -notin 'ThirdPartyNotices.psm1', 'LicenseCheck.psm1') { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $sdk 'tools/lib') }
+  }
   Set-File (Join-Path $sdk 'sdk.json') '{"preset":"fixture-release","commit":"0123456789","dirty":false}'
   Set-File (Join-Path $sdk 'content/scene.json') '{}'
   $zip = Join-Path $t.Root 'exported.zip'
