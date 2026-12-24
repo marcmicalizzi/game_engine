@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R469",
+  "reason": "a clear coat over a material: the scene fact that one is held, and what the coat, its record and its constant are, on the pages of their modules",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 2,
+    "renderer.gpu_scene_h.lines": 3,
+    "page:docs/subsystems/renderer.md": 2375,
+    "page:docs/subsystems/gfx.md": 2464,
+    "page:docs/subsystems/geometry.md": 243,
+    "page:docs/experiments/README.md": 438
+  }
+}
