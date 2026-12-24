@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R450",
+  "reason": "the rule that asks no shadow ray for a sun that reaches nothing: its margin, what it leaves, where a picture could move and what holds it",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 7925
+  }
+}
