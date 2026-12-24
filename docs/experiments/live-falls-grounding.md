@@ -92,7 +92,7 @@ Rand's four fits close that balance to 2 % at the example's d_c/H of 0.21 and mi
 
 ### The toe's push, and where his fits part
 
-(W377, 2026-12-23. Every number here is *derived* by hand from the relations above; no source was added and nothing was run.)
+(W377, 2026-12-23. Every number here is *derived* by hand from the relations above; no source was added. The reference's cases ran 2026-12-24 and stand on the law, [water_state](../subsystems/water_state.md#a-fall-as-a-link): they show the step gives what it is asked for, not that a fall does.)
 
 **The law.** With W the push of the water the real fall holds behind its jet, a metre of lip over the density, the fall's balance is q v_b + W = F(y_1), F(h) = q²/h + g h²/2, and the step's own, given a momentum M, is M + g h_w²/2 = F(h_out). Asking the step for the toe's force and no more is M = q v_b + max(0, W − g h_w²/2): the step's water behind the foot is part of the push, never added to it. Handing in q²/y_1, or F(y_1), and leaving the step its own pressure would count that part twice. **The sequent depth comes out of it**: the tail h_t with F(h_t) = F(y_1) is y_1's sequent depth by Bélanger, and the deep balance q v_b + g h_w²/2 = F(h_t) there gives g h_w²/2 = W, the depth at which the added term reaches zero. In the example W = 1.250 − 0.601 = 0.649, h_w = 0.364 m, and the sequent depth of 0.0735 m at 4.08 m/s is 0.464 m against Rand's y_2 of 0.468.
 

@@ -237,7 +237,8 @@ class TiledArea {
   bool coarse(u32 tile) const noexcept { return tiles_[tile].coarse; }
   u32 coarse_count() const noexcept { return coarse_count_; }
   /// Whether a tile may: its cells pair up from the world's grid (a tile the area's edge cuts at an
-  /// odd cell stays fine), and no fall lands in the area (a foot is laid on fine cells).
+  /// odd cell stays fine), and no fall lands in the area (a foot is laid on fine cells, and the
+  /// toe's branch reads the depth behind it from them, W377).
   bool can_coarsen(u32 tile) const noexcept;
   /// Takes an awake tile to twice the cell, or back, its water and momentum kept
   /// (water_state::coarsen, refine). begin_tick does this by TileRanges::coarse_m; the cases do it

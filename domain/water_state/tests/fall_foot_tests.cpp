@@ -456,7 +456,8 @@ TEST_CASE("water_state: fall foot: with the toe's branch a floor runs out at the
       // the toe's 1.250, so the jump is swept to the edge and out). What is lost is at the face
       // behind the foot, whose flux between a near-still cell and the toe is the scheme's smearing
       // one: with the outer waves at -0.35 and 4.93 m/s, 0.015 of the 1.250, 1.2 %, whatever the
-      // cell (derived, not measured). 3 % of the force is held, and 5 % of the depth and speed.
+      // cell (derived, for a centimetre of water behind the foot; measured 2026-12-24 that water has
+      // run off and nothing is lost). 3 % of the force is held, and 5 % of the depth and speed.
       CHECK(std::fabs(flow_force(q, at.depth_m) - toe_force) < 0.03 * toe_force);
       CHECK(std::fabs(at.depth_m - toe) < 0.05 * toe);
       CHECK(std::fabs(at.speed - q / toe) < 0.05 * q / toe);

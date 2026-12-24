@@ -350,18 +350,22 @@ wakes the other in the same tick, and the foot stays while the lip is awake. `bo
 live water is carried only while both are awake; until then the ring takes the solved discharge, and
 the lip's difference is its own count (`lip_count_m3`).
 
-**What the foot is given beside the jet** (W377, 2026-12-23, written and not yet run) is chosen when a
+**What the foot is given beside the jet** (W377, 2026-12-24) is chosen when a
 fall is made, `LiveFallDesc::toe` with the wall's height `wall_m`, from the tunable `water_live.fall.toe`
 (`fall_foot_toe`): `jet`, the default, gives nothing, and `toe` and `pool` are the two forms of
 [the toe's branch](water_state.md#a-fall-as-a-link). A tick reads the live depth at and behind each
 foot cell before the areas step; where a tile sleeps that is the baked depth, and its cells are given
-nothing. No host makes a fall yet, so nothing reads the tunable but the cases.
+nothing. The depth behind is always a fine cell's, in the next tile too: `accept_feet` takes every
+tile of the lower area fine and none goes to twice the cell after it (W195). No host makes a fall
+yet, so nothing reads the tunable but the cases.
 
 **Held by** `tests/live_fall_tests.cpp`, no device: each of the four ends with its accounts closed, a
 surge that wakes a foot no sooner than the fall's delay, a retirement drained within one delay, a
 save and a load, a world rate of 0, the three policies, a lip cut by a tile line, and the toe's branch
-over a floor in both its forms (each one's own speed within 5 %) and over a deep pool (the jet's
-bytes), and its tunable's three values by name.
+over a floor in both its forms (each one's own speed within 5 %; measured on the tall fall at 40 s,
+7.80 m/s against 7.81 and 11.86 against 11.87, and 1.50 by the jet alone) and over a deep pool (the
+jet's bytes), its tunable's three values by name, and a foot at a tile line whose tile behind would
+step at twice the cell, the bytes of an area that knows no coarse range.
 
 **Not built.** The baked reaches of a channel split at a lip are not yet joined into a
 `LiveFallDesc` (W254, when a host steps more than one place).
@@ -388,7 +392,7 @@ nothing on the card once their rings have drained: no buffer is imported and no 
 a wall; an edge with two is refused, where the reference reads each run's own sum. Water that landed
 a tick late (a tick longer than the delay) is not counted apart on the card.
 
-**The toe's branch on the card** (W377, 2026-12-23, never run; `shaders/water_fall_toe.slang`) is a
+**The toe's branch on the card** (W377, compiled 2026-12-24, not yet run on a card; `shaders/water_fall_toe.slang`) is a
 pass of its own, "water.fall.toe", behind the release of a fall whose foot is awake: one thread reads
 the record's last landing, the lower grid's current depths and its bed, and adds
 `add_foot_toe`'s push to the feet's momentum planes. A shader apart, not a branch of the ring's: a
@@ -396,7 +400,9 @@ fall at the default makes no module, pipeline or cell for it and records no pass
 shader, `FallParams` and `FallRecord` are what they were. Its arithmetic is fixed whatever the
 step's `Ops` are, with the two powers of the drop number taken by a logarithm and an exponential of
 its own, to about 1e-6 of themselves. The state read is the copy current when the pass is recorded,
-which is why it stands before the tick's steps.
+which is why it stands before the tick's steps. It writes the foot's own cells alone, which are the
+ones `add_feet` names, and reads a depth in any workgroup: one the wet form leaves out (W403) holds
+zeros in both copies, which is the dry ground it is.
 
 **Held by** `tests/device_fall_tests.cpp`: the ring's sums, both grids' ledgers and their depths
 against the reference within S × 2⁻²³ of the water involved, as the step's other cases are, over both

@@ -760,7 +760,7 @@ the step does not ask which it has (`LiveFall::deep_foot` tells a caller), and t
 is what asks; the numbers and the balance are [the grounding's](../experiments/live-falls-grounding.md#the-foot).
 A link made with no lip width (a face's film) carries no momentum: not built.
 
-**The toe's branch** (W377, 2026-12-23, written and not yet built or run; `FootToe`, `add_foot_toe`)
+**The toe's branch** (W377, 2026-12-24, off by default; `FootToe`, `add_foot_toe`)
 gives a foot the push its turned jet would stand water behind it for, less what the water already
 there gives the step: beside q v_b, **max(0, W − g h²/2)** a metre of lip over the density, h the live
 depth one cell back up the fall. So the wall's push is counted once, whichever of the two gives it.
@@ -785,8 +785,8 @@ downstream and the jump stands where the step puts it; nothing here draws or pla
   cell's bed stands over the foot's water, since a wall pushes back with what stands against it.
 - **What it does not hold.** The law is a flume's, a sheet as wide as its floor: a narrow jet on a wide
   floor lets the water behind it out round its sides. The push is read from the tick's first depths
-  and held over its sub-steps. The scheme's face behind the foot loses about a hundredth of the toe's
-  force (*derived*). The foot still makes no foam, though a jump past it feeds W193's loss as any does.
+  and held over its sub-steps. The scheme's face behind the foot takes about a hundredth of the toe's
+  force while a centimetre of water stands there (*derived*); once it has run off, nothing. The foot still makes no foam, though a jump past it feeds W193's loss as any does.
 - **Where the water lands is unchanged**: the projectile's distance, on a floor as in a pool (the
   grounding says why not Rand's).
 
@@ -815,12 +815,15 @@ floor, the balance held within 1 % of the jet's force in both, the water behind 
 of the balance's 0.518 m in the pool, and on the floor under 0.6 of the toe's force and half its
 speed. Measured at 0.125 m cells: 0.517 m behind the foot in the pool; on the floor 0.094 m behind
 it and a run-out 0.206 m deep at 1.46 m/s, 0.516 of the toe's force. That is the default, `jet`.
-**The toe's branch** is held beside it (W377, not yet run): the same strip with it on runs out within
+**The toe's branch** is held beside it (W377, first run 2026-12-24): the same strip with it on runs out within
 5 % of the toe's depth and speed and 3 % of its force over the floor and under 0.3 m of tailwater,
 and stands where the jet's does under 0.52 and 0.6 m; a tail taken from 0.3 to 0.6 m and back finds
 the first state again; each form's push against its own fit written out apart; the law swept over
 801 depths on three falls and both forms, continuous and the wall's push counted once at each; no
 form over a d_c / H from 0.001 to 1/3 leaving with more than the fall's energy; the default adding nothing to the bit, and what misfits refused.
+Measured at 0.25 and 0.125 m cells: 0.0735 m deep at 4.08 m/s over the floor and under 0.3 m alike,
+the toe's force to 1e-5 of itself, the water behind the foot run off to under 0.05 mm; 0.428 and
+0.517 m behind it under 0.52 and 0.6 m, the jet's to a micrometre.
 
 **The cases** (`tests/fall_link_tests.cpp`, eleven, first run 2026-12-17; each bound's derivation is beside
 it): the table's first water, ticks and shares; a rate changed in flight and a rate of 0, every tick
