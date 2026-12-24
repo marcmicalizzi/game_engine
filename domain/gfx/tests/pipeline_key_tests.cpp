@@ -101,6 +101,20 @@ TEST_CASE("pipeline key: one specialization word apart is another compile, the s
   CHECK(key_of(changed) == key_of(base));
 }
 
+// **The room a table has is in no key** (R501): these two were read off the build whose limit was
+// 32, the day it went to 64. A limit moved again leaves them; a change to what the key is made of
+// moves them, and is then the reason to read them again.
+TEST_CASE("pipeline key: the limit on the constants is no part of a creation's key") {
+  PipelineRequest compute = compute_request();
+  PipelineRequest drawn = graphics_request();
+  for (u32 i = 0; i < 23; ++i) {  // as many as the fullest pipeline of the renderer sets
+    compute.specialization.set(100 + i, i);
+    drawn.graphics.specialization.set(100 + i, i);
+  }
+  CHECK(gfx::pipeline_key_text(key_of(compute)).view() == "db86ef9fca9aa3cf");
+  CHECK(gfx::pipeline_key_text(key_of(drawn)).view() == "25fe9c72c02d4125");
+}
+
 TEST_CASE("pipeline key: a name, a handle and a destination are not the driver's to see") {
   const PipelineRequest base = compute_request();
   PipelineRequest other = compute_request();

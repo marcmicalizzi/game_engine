@@ -556,6 +556,11 @@ ENGINE_EXPECT_SIZE(8, 8, gfx::CommandList);
 ENGINE_EXPECT_SIZE(40, 8, gfx::BufferResource);
 ENGINE_EXPECT_SIZE(40, 8, gfx::ImageResource);
 ENGINE_EXPECT_SIZE(16, 8, gfx::ComputePipeline);
+// Cold: a pipeline's constants and the description that carries them by value, copied once a
+// creation. 516 is sixty-four ids, sixty-four values and the count (260 while the limit was 32;
+// R501, 2026-12-24), and the description's other fields are 64 bytes with 4 of padding.
+ENGINE_EXPECT_SIZE(516, 4, gfx::Specialization);
+ENGINE_EXPECT_SIZE(584, 8, gfx::GraphicsPipelineDesc);
 ENGINE_EXPECT_SIZE(24, 8, gfx::BufferCopy);
 ENGINE_EXPECT_SIZE(16, 4, gfx::DrawIndirectArgs);
 ENGINE_EXPECT_SIZE(20, 4, gfx::DrawIndexedIndirectArgs);

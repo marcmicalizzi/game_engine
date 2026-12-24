@@ -1868,7 +1868,7 @@ the point's two coordinates across it, blended by the normal's components (mater
   sampler, so a projected stochastic material reads every plane at its three tiles, nine reads a
   map at a chamfer; the cells case below holds that it draws, and differs from the projection alone.
 - **A scene with none pays nothing.** The specialization constant `gfx::k_spec_scene_projection`
-  (236; `k_max_specialization` was raised to 8 for it, 32 today) is set 0 wherever no material row is projected
+  (236; `k_max_specialization` was raised to 8 for it, 64 today) is set 0 wherever no material row is projected
   (`GpuScene::has_projected_materials`), so every projected line folds out of the resolve, its
   classes, its half pass and the bounce at the driver's compile; the early compile predicts it from
   the scene's `Mesh.projection` over a mesh no file of which it reads, and from the files' own words
@@ -3415,6 +3415,41 @@ returning zero for the sun because **the interpolated shading normal faces away 
 (n·v ≤ 0) while the triangle under it faces towards it, which happens wherever a grazing view
 crosses a crest whose smooth vertex normals lean away. The hard, angular edges are where n·v crosses
 zero inside a triangle.
+
+### The indirect highlight's own occlusion
+
+Roadmap R458, first stage (2026-12-24; **its cases without a device pass, and no card has drawn it
+yet**); off. With
+`renderer.ambient.highlight` on, the highlight's share of the indirect term stops following the
+diffuse's: it reads the ambient along its lobe's own direction, between the reflected view and the
+normal by roughness, and an occlusion map takes from it the part of that lobe the crease hides. The
+forms, their sources and what they are worth against the lobe summed are on
+[the grounding page](../experiments/highlight-occlusion.md).
+
+**The light first, the exchange after the occlusion.** `highlight_ambient` (`visibility_resolve.slang`)
+reads the light along the lobe; what the bounce's cache let through at the normal scales it, as it
+scales foliage's back, and the lobe's share of the opening is taken from it there. After the occlusion
+`highlight_indirect` (`highlight_occlusion.slang`) takes out the highlight the branches above it added
+and puts this one in, so the diffuse share, foliage's included, is what it was. A map's value and a
+sward vertex's own (G245) are one opening here, their product. A pixel whose highlight a ray brought
+(R71) skips the exchange, but its ray fades to the same light, share included, so nothing steps where
+the fade ends, with an occlusion map or without; what the ray saw is still not darkened by the map. Left
+alone: a card under its own law (G305), water, a traced hit, and the reference path tracer, which
+applies no occlusion map.
+
+**Off, the default**, no pipeline is given constant 458, so the driver folds the call out, and the
+occlusion's line is the same product it was: the picture should be the same bytes, which a
+capture from each side is still to show. **On**, every resolve pipeline is another compile and a
+pixel pays two more evaluations of the ambient, two square roots and two logarithms, and a second read
+of the occlusion map where it has one. The switch is read when the pipelines are chosen, so it is set
+before the renderer is made.
+
+**What holds it**: `highlight_occlusion_tests.cpp` in `domain/gfx` (the forms' limits, the f32 against
+the doubles, both against the lobe summed), `highlight_resolve_tests.cpp` (the resolve against
+`brdf_reference.h` with the switch both ways, on a card), `highlight_fade_tests.cpp` (the same either
+side of the end of R71's fade under a map, on a card with ray queries), and the pipelines' words in
+`scene_pipeline_list_tests.cpp`. **Not here yet**: the open direction of a material's relief, the
+generator's darkening of hollows turned off, and the sun missing a deep crease.
 
 ## Indirect light: the world-space cache
 
@@ -5493,7 +5528,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 
 **The same pass at every pixel: the sun pass** (R283, [the resolve in passes](../experiments/resolve-in-passes.md)). Under `renderer.shadow.sun_pass` (off) `sun_pass_main`, in the same file, asks the sun's ray for every pixel the resolve could ask it for, a thread a pixel, by `half_sun_block`'s rule at each pixel (the pixel's own point at its centre, the same offset, side, masks and hash, through `shadow_ray_blocked`), and writes a bit a pixel behind the half pass's blocks in the view's one buffer (`ResolveParams::half_sun`, `half_rate_blocks` words in: `sun_pass_mask`, R288); the resolve's pipelines are made with `gfx::k_spec_resolve_diagnose`'s sun-pass bit, which takes the pixel's own sun query out of the shader at the driver's compile and reads the bit instead (`shadow_visibility_given`), so the picture is the same bytes. It is refused, with one log line, where the resolve traces no sun ray (the cascades alone, the direct path); the water's own sun rays, a reflection's and the bounce's stay where they are. The same constant's other bits are a measurement's (`renderer.resolve.diagnose`, a wrong picture by design): the page has what each consumer holds. A renderer made with one of those bits logs one warning naming the word, and the word travels with its outputs (`SceneRenderer::resolve_diagnose`, `FlythroughSummary.resolve_diagnose` from version 24, engine-view's report `machine.resolve_diagnose`). The pass leaves a water pixel to the resolve only in the shaded view with no measurement stop before the water, where the water's own model asks its own rays; the shadow view and a stop read its bit for water too, so it traces them there. It is refused, with one log line, under a Panini layout, whose resolve samples its source off the pixel's centre. **On a wide frame the half pass keeps its sides beside it** (R288; until then the sun pass replaced it there, four times the rays in the sides and the pixel's own answer instead of the block's, so the switch moved the owner's 11520×2160 picture): the half pass runs first, as it does with the switch off, and the sun pass after it in a graph pass of its own (`sun pass`, timed in the same `half sun` bucket), reading the blocks the half pass wrote; a pixel whose block was taken for its pair asks nothing there, so the pass traces exactly the pixels the resolve would have traced itself. The resolve tells the two answers apart with `ResolveParams` unchanged (`sun_pass_said_blocked`): `half_sun_answer`, the function the resolve without the switch calls, says whether the pixel's block answers it, and the mask's bit answers every other pixel; a view the half pass leaves at full rate (a frame no wider than 2.5:1, a surround's centre view) names every column full rate, `half_x0` 0 and `half_x1` its width, so there the bit answers alone. **The switch moves no pixel on a wide frame**: `alpha mask: on a wide frame the sun pass keeps the half pass's sides, byte for byte` draws a 3:1 frame with the sides at none, the default third and 0.45, shaded and in the shadow view, from under the quad and above it, the switch off against on, and holds every comparison to 0 pixels, with the 0.45 frame's taken pixels the witness that R283's frame would have moved them. **The half pass's graph with the switch off**: the pass declares the deformed normals' read (D2), which the half pass had left out, so on a frame with deformed receivers the half pass now waits for the frame's normal pass, closing a race main had (its read could come before the write finished); one barrier more than main's graph, and a picture that can differ from main's only where main raced.
 
-**The resolve family's specialization constants** (`gfx::k_max_specialization` is 32, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most twenty-three ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, the seven water switches below that are off by default (133, 274, 330, 365, 370, 373, 380), the sward's two (245, 305), the scene's vertex colours (244) and tints (261), a pane's share (270), the mirror rays' cut (253) and a baked stream's wave (387). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, then the other eleven one at a time (`wet_reach_tests.cpp`).
+**The resolve family's specialization constants** (`gfx::k_max_specialization` is 64 since R501, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most twenty-four ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, the seven water switches below that are off by default (133, 274, 330, 365, 370, 373, 380), the sward's two (245, 305), the scene's vertex colours (244) and tints (261), a pane's share (270), the mirror rays' cut (253), a baked stream's wave (387) and the indirect highlight's occlusion (458). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, then the other twelve one at a time (`wet_reach_tests.cpp`).
 
 R270's `gfx::k_spec_transmit_share` (270) is one more on the resolve's family, the bounce's sample and the reference's pipeline, in a scene with a transmitting material loaded with `renderer.glass.share` on, and on none by default ("Glass seen through", "A pane not seen through").
 
@@ -5525,6 +5560,7 @@ R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.ref
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
 | 431 | `gfx::k_spec_gi_sample_diagnose` | `gi_update.slang` | the terms out under `renderer.gi.diagnose`, on the bounce's sample pipeline alone and only when the word is not 0 (R431; "Indirect light", above) |
 | 435 | `gfx::k_spec_kept_unlisted` | `cluster_cull.slang` | `renderer.cull.kept_unlisted` (off; [R435](#a-kept-structures-instance-leaves-the-traced-lists)), on the cull's two instance passes and no resolve pipeline |
+| 458 | `gfx::k_spec_highlight_occlusion` | `visibility_resolve.slang` | the indirect highlight's own direction and occlusion, `renderer.ambient.highlight` (off), 1 on every resolve pipeline and class while it is on (R458, 2026-12-24, not yet drawn on a card; [above](#the-indirect-highlights-own-occlusion)) |
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

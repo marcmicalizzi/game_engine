@@ -151,6 +151,10 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # G305): the f32 form the shader runs against the leaves summed one by one, the patch's
           # turn, and the near form's mean at the sward's three suns; no device.
           tests/sward_card_tests.cpp
+          # The indirect highlight's direction and its own occlusion (highlight_occlusion.h,
+          # highlight_occlusion_reference.h, R458): the f32 form the shader runs against the lobe
+          # summed over its half vectors; no device.
+          tests/highlight_occlusion_tests.cpp
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
@@ -204,6 +208,8 @@ if(TARGET engine_gfx_tests)
                                           # T417: a creation's key with no device, and on one the
                                           # log's line and the record of slow creations.
                                           tests/pipeline_key_tests.cpp tests/pipeline_log_tests.cpp
+                                          # R501: the constants a pipeline may set, and one more.
+                                          tests/specialization_tests.cpp
                                           # T448: a full timer counts the zones it drops.
                                           tests/gpu_timer_tests.cpp
                                           tests/render_graph_tests.cpp tests/bindless_tests.cpp
@@ -212,6 +218,8 @@ if(TARGET engine_gfx_tests)
                                           tests/shader_library_tests.cpp tests/cull_tests.cpp
                                           tests/visibility_tests.cpp tests/occlusion_tests.cpp tests/occlusion_lod_tests.cpp
                                           tests/shading_tests.cpp tests/attributes_tests.cpp
+                                          tests/highlight_resolve_tests.cpp
+                                          tests/highlight_fade_tests.cpp
                                           tests/dielectric_specular_tests.cpp
                                           tests/transmission_tests.cpp
                                           tests/authored_tangent_tests.cpp tests/tangent_convention_tests.cpp
@@ -244,6 +252,14 @@ if(TARGET engine_gfx_tests)
   target_link_libraries(engine_gfx_tests PRIVATE engine_shaders_gfx_tests engine::geometry
                                                  engine::anim engine::assets engine::window
                                                  engine::image engine::gfx_vulkan)
+  # A process that sets one specialization constant past the limit, which ends it, for the case that
+  # reads how it died (R501). Named engine_* so tools/package-tests.ps1 carries it into a bundle.
+  add_executable(engine_gfx_specialization_probe tests/specialization_probe_main.cpp)
+  target_link_libraries(engine_gfx_specialization_probe PRIVATE engine::gfx engine::platform)
+  engine_apply_warnings(engine_gfx_specialization_probe)
+  add_dependencies(engine_gfx_tests engine_gfx_specialization_probe)
+  target_compile_definitions(engine_gfx_tests PRIVATE
+    ENGINE_GFX_SPECIALIZATION_PROBE_PATH="$<TARGET_FILE:engine_gfx_specialization_probe>")
 endif()
 
 # The occupancy reference loads (roadmap R286; docs/experiments/occupancy-reference-loads.md): the
