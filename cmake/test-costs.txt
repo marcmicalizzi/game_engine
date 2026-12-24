@@ -314,6 +314,7 @@ renderer reference_lamps_tests.cpp 4  # b105-msvc-debug
 renderer visibility_tie_tests.cpp 4  # b105-msvc-debug
 renderer authored_scene_tests.cpp 3  # b105-msvc-debug
 renderer wind_places_tests.cpp 3  # b105-msvc-debug
+renderer page_sward_tests.cpp 3  # G313, msvc-debug: five cases, none with a device
 renderer class_read_cost_tests.cpp 2  # b105-msvc-debug
 renderer named_parts_tests.cpp 2  # b105-msvc-debug
 renderer overlay_tests.cpp 2  # b105-msvc-debug
@@ -339,7 +340,6 @@ renderer hostile_scene_tests.cpp 1  # b105-msvc-debug
 renderer imported_streams_tests.cpp 1  # b105-msvc-debug
 renderer motion_census_tests.cpp 1  # b105-msvc-debug
 renderer node_layout_tests.cpp 1  # b105-msvc-debug
-renderer page_sward_tests.cpp 1  # G313 estimate, to measure: five cases with no device
 renderer reflect_switch_tests.cpp 1  # b105-msvc-debug
 renderer request_tests.cpp 1  # b105-msvc-debug
 renderer ruins_scene_tests.cpp 1  # b105-msvc-debug
