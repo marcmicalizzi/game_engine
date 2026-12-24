@@ -79,6 +79,11 @@ try {
   $r = Invoke-TestChild -Command "'said'; exit 5" -Quiet
   Test-That 'a -Command text is told apart the same way' { $r.Verdict -eq 'answered' -and $r.Code -eq 5 -and ($r.Lines -join '|') -eq 'said' } { $r | Out-String }
 
+  $r = Invoke-TestChild -Command "'said'; exit (" -Quiet
+  Test-That 'a -Command text that does not parse is never-ran: no statement of it ran, the mark''s included' {
+    $r.Verdict -eq 'never-ran' -and $r.Code -eq 1 -and $r.Lines.Count -eq 0 -and $r.Err -match 'ParserError'
+  } { $r | Out-String }
+
   $r = Invoke-TestChild -Script $zero -HostPath (Join-Path $scratch 'no-such-host') -Quiet
   Test-That 'a host that is not there: never-ran, no code, and the system''s own reason' {
     $r.Verdict -eq 'never-ran' -and $null -eq $r.Code -and $null -eq $LASTEXITCODE -and $r.Why -match '^the host could not be started: .+\(system error \d+\)$' -and $r.Machine

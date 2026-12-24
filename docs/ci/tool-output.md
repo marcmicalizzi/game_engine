@@ -120,7 +120,8 @@ once, on a path that can only exit 2 (roadmap T297). So a tools test starts its 
 file and then becomes the script. A mark that cannot be written (a temp folder that is full or not
 there) stops the child before the script, exit 73, and the failure says so: no file, no script. An exit code cannot do it: a runtime that found
 no memory to start in exited 137, a kill's code as well, and an empty output is what many scripts that
-ran leave. The mark is a file and not a line, so the child's output is its script's own.
+ran leave. The mark is a file and not a line, so the child's output is its script's own. A `-Command`
+text that does not parse is `never-ran`: its mark is written by the same text, and none of it ran.
 
 **A child that never ran, or was killed, fails the next check whatever that check asked**, because "the
 exit code is not 0" holds of a child that never ran. It is not started again. What a failure prints:
