@@ -1499,6 +1499,27 @@ TEST_CASE("rt cache: rigid structures built once trace the per-frame build's byt
     const f32 distances[] = {9.0f, 1.4f, 0.8f, 5.0f};
     u64 frame_index = 0;
     u64 built_first = 0;
+    // **The same thing frame by frame, as the record says it** (R444): of the five frames a stop
+    // draws, the first after the camera's cut builds the cut's misses into the cache and no other
+    // builds any, and no frame overflows. Read off each frame's own record when its slot comes
+    // round, two frames later, by the frame's number. Fails where a held cut builds past its first
+    // frame, and where a word of another frame, or the run's sum, is put in the record.
+    constexpr u64 k_stop_frames = 5;
+    u64 built_at_cuts = 0;
+    u32 held_records = 0;
+    const auto read_record = [&] {
+      const FrameStats& last = cached.renderer.stats().last;
+      if (cached.renderer.stats().folded == 0) return;
+      const scene::FrameRecord record = frame_record(last, 0, 0, 0.0);
+      CHECK(record.rt_cache_overflow == 0);
+      CHECK(record.rt_cache_unbuilt == 0);
+      if (last.frame % k_stop_frames == 0) {
+        built_at_cuts += record.rt_cache_built;
+      } else {
+        ++held_records;
+        CHECK(record.rt_cache_built == 0);
+      }
+    };
     for (u32 flight = 0; flight < 2; ++flight) {
       const u64 before = cached.renderer.stats().rt.cache_built_total;
       Pictures differ;
@@ -1513,6 +1534,7 @@ TEST_CASE("rt cache: rigid structures built once trace the per-frame build's byt
           // No rigid cluster is built per frame: everything this grid traces is the cache's.
           CHECK(cached.renderer.stats().rt.built == 0);
           CHECK(cached.renderer.stats().rt.references > 0);
+          read_record();
         }
         for (const u32 view : {~u32{0}, static_cast<u32>(gfx::ResolveMode::Shadow)}) {
           CapturedFrame a;
@@ -1525,6 +1547,7 @@ TEST_CASE("rt cache: rigid structures built once trace the per-frame build's byt
               cached.renderer.capture(frame_at(cached.data, distance, frame_index, view),
                                       {.color = true, .ids = true}, b, &error),
               error);
+          read_record();
           ++frame_index;
           const Pictures d = compare(a, b);
           differ.colour += d.colour;
@@ -1553,6 +1576,8 @@ TEST_CASE("rt cache: rigid structures built once trace the per-frame build's byt
       }
     }
     CHECK(built_first <= cached.scene.rt_cache_slots());
+    CHECK(built_at_cuts > 0);  // R444: the records' share of the first flight's builds
+    CHECK(held_records > 0);
   }
   device.destroy();
 }
@@ -1745,6 +1770,18 @@ TEST_CASE("rt cache: a full cache evicts the least recently drawn and the pictur
     CHECK(rt.cache_overflow == 0);  // every frame on its own did
     CHECK(differ.colour == 0);
     CHECK(differ.ids == 0);
+    // **The first record after a reset carries its own frame's evictions** (R444): none, at the
+    // pose the cache already holds. A reset that keeps what the last fold saw of the sum records
+    // that much below zero, wrapped, and is red here because the flight above evicted.
+    small.renderer.reset_stats();
+    for (u32 k = 0; k < 3; ++k, ++frame_index)  // the first is folded when its slot comes round
+      REQUIRE_MESSAGE(
+          small.renderer.render_offscreen(frame_at(small.data, near_at, frame_index), &error),
+          error);
+    REQUIRE(small.renderer.stats().folded == 1);
+    REQUIRE(small.renderer.stats().last.submission == 0);
+    CHECK(small.renderer.stats().rt.cache_evictions == 0);
+    CHECK(frame_record(small.renderer.stats().last, 0, 0, 0.0).rt_cache_evicted == 0);
   }
   device.destroy();
 }
@@ -1861,6 +1898,7 @@ TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
     Rig roomy;
     {
       ScopedTunable two("renderer.rt.cache_small_triangles", bound.c_str());
+      ScopedTunable zones("renderer.frame.zones", "true");  // read when the renderer is made
       REQUIRE_MESSAGE(roomy.build(device, settings, error), error);
     }
     REQUIRE(roomy.scene.rt_cache_small_slots() >= 2);
@@ -1877,6 +1915,38 @@ TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
     CHECK(idle.cache_misses == 0);
     CHECK(idle.cache_built == 0);
     CHECK(idle.cache_overflow == 0);
+    // **Both classes' builds are the frame's `clas_cache`** (R444). The small class's build is a
+    // timer zone of its own, "clas cache small", and until R444 no bucket read it: `clas_cache` and
+    // `rt` were short by it and it stood in `unbucketed`. The first frame, which built both, is
+    // folded when its slot comes round, at the third. Against the zones the timer itself lists:
+    // fails without the mend at the first CHECK of the sum, by the small zone's milliseconds, and
+    // at the chain's sum when only one of the two readers counts both. That the bucket is above
+    // zero alone would hold nothing: the large class's zone is begun on every cached frame.
+    REQUIRE_MESSAGE(roomy.renderer.render_offscreen(frame_at(roomy.data, near_at, 2), &error),
+                    error);
+    const FrameStats& cold = roomy.renderer.stats().last;
+    REQUIRE(roomy.renderer.stats().folded == 1);
+    REQUIRE(cold.submission == 0);
+    // Required, never skipped: a renderer is not made without its timer, and this one lists its
+    // zones, so a frame without them is a fault and not a device that cannot say.
+    REQUIRE(cold.timed);
+    REQUIRE(!cold.gpu.zones.empty());
+    f64 large_ms = 0.0;
+    f64 small_ms = 0.0;
+    for (const gfx::GpuTimer::Zone& zone : cold.gpu.zones) {
+      if (std::strcmp(zone.name, "clas cache") == 0) large_ms += zone.ms;
+      if (std::strcmp(zone.name, "clas cache small") == 0) small_ms += zone.ms;
+    }
+    MESSAGE("the first frame's misses built in " << large_ms << " ms of the large class and "
+                                                 << small_ms << " ms of the small, clas_cache "
+                                                 << cold.gpu_clas_cache << " ms");
+    CHECK(small_ms > 0.0);  // the case: the zone ran, or the sum below holds nothing
+    CHECK(cold.gpu_clas_cache == doctest::Approx(large_ms + small_ms).epsilon(1e-9));
+    CHECK(cold.gpu_rt == doctest::Approx(cold.gpu_rt_records + cold.gpu_rt_ranges +
+                                         cold.gpu_rt_drop + cold.gpu_rt_emit + cold.gpu_clas +
+                                         cold.gpu_blas + cold.gpu_tlas + cold.gpu_rt_cache +
+                                         large_ms + small_ms)
+                             .epsilon(1e-9));
   }
   device.destroy();
 }
@@ -2093,6 +2163,62 @@ TEST_CASE("rt cache: a frame wanting more than the cache holds builds the rest i
     CHECK(rt.built == rt.wanted);  // ... all of them: the frame's own set had the room
     CHECK(differ.colour == 0);
     CHECK(differ.ids == 0);
+    // **Each frame's record says its own overflow, and the run's is their sum** (R444). A slot the
+    // frame drew is never evicted, so a held pose overflows by the same count every frame: the
+    // distinct structures it asks for, which a cache with room for all of them holds, less the
+    // slots past the inactive slot 0. The records are read two frames after their submission, and
+    // their sum is compared with the run's as it stood when that frame was waited for. Fails where
+    // the record carries the run's sum, a word of another frame's or the misses; the sum fails too
+    // where a frame is summed and not recorded, or after a reset recorded and not summed.
+    u32 distinct = 0;
+    {
+      Rig roomy;
+      REQUIRE_MESSAGE(roomy.build(device, settings, error), error);
+      for (u64 index = 0; index < 2; ++index)
+        REQUIRE_MESSAGE(
+            roomy.renderer.render_offscreen(frame_at(roomy.data, distance, index), &error), error);
+      REQUIRE(roomy.renderer.stats().rt.cache_overflow == 0);
+      distinct = roomy.renderer.stats().rt.cache_occupied;
+    }
+    REQUIRE(distinct > k_slots - 1);
+    Rig held;
+    {
+      ScopedTunable tight("renderer.rt.cache_slots", std::to_string(k_slots).c_str());
+      REQUIRE_MESSAGE(held.build(device, settings, error), error);
+    }
+    constexpr u32 k_held = 8;
+    u64 index = 0;
+    for (; index < 2; ++index)  // cold: the slots fill, and the frame's own set has its room
+      REQUIRE_MESSAGE(held.renderer.render_offscreen(frame_at(held.data, distance, index), &error),
+                      error);
+    held.renderer.reset_stats();
+    // And again after two settled frames, one a slot, numbered 0 and 1: the slots have then last
+    // summed the very numbers the next two frames carry, however often a cold frame was drawn. A
+    // reset that keeps a slot's last number leaves both of those frames out of the run's sum.
+    for (; index < 4; ++index)
+      REQUIRE_MESSAGE(held.renderer.render_offscreen(frame_at(held.data, distance, index), &error),
+                      error);
+    held.renderer.reset_stats();
+    u64 summed = 0;
+    u64 run_after[k_held] = {};
+    for (u32 f = 0; f < k_held; ++f, ++index) {
+      REQUIRE_MESSAGE(held.renderer.render_offscreen(frame_at(held.data, distance, index), &error),
+                      error);
+      run_after[f] = held.renderer.stats().rt.cache_overflow;
+      if (held.renderer.stats().folded == 0) continue;
+      const FrameStats& last = held.renderer.stats().last;
+      REQUIRE(last.submission == u64{f} - 2);  // one submission a frame: nothing was drawn twice
+      const scene::FrameRecord record = frame_record(last, 0, 0, 0.0);
+      CHECK(record.rt_cache_overflow == distinct - (k_slots - 1));
+      CHECK(record.rt_cache_unbuilt == 0);  // the frame's own set held them
+      CHECK(record.rt_cache_built == 0);    // and the slots kept what the first frame put there
+      summed += record.rt_cache_overflow;
+      CHECK(summed == run_after[last.submission]);
+    }
+    MESSAGE(std::string(raster_name(raster))
+            << " held: " << distinct << " distinct structures over " << k_slots - 1
+            << " usable slots, " << summed << " overflowed over the frames recorded");
+    CHECK(summed > 0);
   }
   device.destroy();
 }
@@ -2165,6 +2291,12 @@ static void run_drawn_first(const gfx::Device& device) {
   CHECK(rt.cache_overflow > rt.cache_unbuilt);  // drawn misses past the slots took the room
   CHECK(rt.cache_unbuilt > 0);  // the casters' misses had neither a slot nor room left
   CHECK(ids == 0);              // ... and the picture kept every drawn cluster
+  // The two counts of one frame, each its own (R444): the first frame's record, folded at the
+  // third. Fails with the two words swapped, and with either left out of the record.
+  REQUIRE(starved.renderer.stats().folded > 0);
+  const scene::FrameRecord record = frame_record(starved.renderer.stats().last, 0, 0, 0.0);
+  CHECK(record.rt_cache_overflow > record.rt_cache_unbuilt);
+  CHECK(record.rt_cache_unbuilt > 0);
 }
 
 TEST_CASE("rt cache: a frame short of room draws its drawn misses before the casters'") {

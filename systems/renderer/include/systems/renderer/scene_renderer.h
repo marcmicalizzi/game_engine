@@ -290,7 +290,7 @@ struct GiStats {
 //   motion         the motion pass and the pool's second write (R154)
 //   frame_steps    every registered frame step's zone (frame_step.h; R252)
 //   clas, blas, clas_cache  shares of `rt`: the cluster structures, the bottom-level build, the
-//                  cluster cache's build of the frame's misses
+//                  cluster cache's build of the frame's misses, both slot classes' (R268)
 //   rt_records, rt_ranges, rt_drop, rt_emit, rt_cache, tlas  the rest of `rt`, zone by zone (R130):
 //                  the bucketing, the ranges' scan, the walk a frame past its capacity makes and
 //                  the kept instances' scan after it (zero on a frame that did not record them),
@@ -414,10 +414,13 @@ struct FrameStats {
   // was folded — is not once a growth landed between the two (R128). Zero without the chain.
   u32 rt_built_capacity = 0;
   // The cluster cache's part of the frame (RtStats): its references, what it built into the cache
-  // (zero once the flight's clusters are resident), and the slots it evicted.
+  // (zero once the flight's clusters are resident), and the slots it evicted; the misses it had no
+  // slot for and, of those, the ones the frame's own set had no room for either (R444).
   u32 rt_references = 0;
   u32 rt_cache_built = 0;
   u32 rt_cache_evicted = 0;
+  u32 rt_cache_overflow = 0;
+  u32 rt_cache_unbuilt = 0;
   // The frame's drawn alpha-tested records named the scene's opacity micromaps (R120).
   bool rt_micromaps = false;
   // The water's traced reflection and refraction as this frame was recorded (`Stats::water_*`;
@@ -625,6 +628,10 @@ struct RtStats {
   u32 reference_shrinks = 0;
   u32 cache_misses = 0;
   u32 cache_built = 0;
+  // The last frame's own overflow and unbuilt misses (R444), which `cache_overflow` and
+  // `cache_unbuilt` below are the sums of: the fold adds these and reads the words once.
+  u32 cache_frame_overflow = 0;
+  u32 cache_frame_unbuilt = 0;
   u32 cache_occupied = 0;
   u64 cache_built_total = 0;
   u64 cache_build_frames = 0;

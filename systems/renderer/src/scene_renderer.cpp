@@ -130,9 +130,16 @@ constexpr u32 k_alloc_words = sizeof(gfx::DeformAlloc) / sizeof(u32);
 // The ray tracing chain's record count block, behind that: built, wanted, and the instances that
 // lost their drawn clusters and their casters to the capacity (gfx::ClusterRecordParams).
 constexpr u32 k_rt_words = gfx::k_cluster_record_count_words;
-// The resident cluster structure cache's passes and its build (renderer.md, "The resident cluster
-// structure cache"), all inside the chain's milliseconds.
-f64 cache_ms(const gfx::GpuTimer& timer) { return timer.ms("cache") + timer.ms("clas cache"); }
+// The resident cluster structure cache's build of the frame's misses: with two slot classes the
+// small class's is a build and a zone of its own (renderer.md, "The cache's slots by size"), and
+// both are counted here alone (R444). A zone no pass began reads 0, so one class adds nothing.
+f64 clas_cache_ms(const gfx::GpuTimer& timer) {
+  return timer.ms("clas cache") + timer.ms("clas cache small");
+}
+
+// The cache's passes and its build (renderer.md, "The resident cluster structure cache"), all
+// inside the chain's milliseconds.
+f64 cache_ms(const gfx::GpuTimer& timer) { return timer.ms("cache") + clas_cache_ms(timer); }
 // The pass audit's guard check 3 (R186; gfx.md, "Render graph v0"): a full barrier before every
 // pass. A test draws a frame with it and without it and holds the two to the same bytes.
 tunables::Bool graph_serialize{
@@ -2369,6 +2376,16 @@ void SceneRenderer::reset_stats() noexcept {
   // Submissions are numbered from zero again, so a slot's last folded number means nothing now.
   for (u64& folded : rt_drop_folded_)
     folded = ~u64{0};
+  // The cache's sums the same (R444): a slot whose number after the reset is the one it last folded
+  // was left out of the run's sums while its record carried it.
+  for (u64& folded : rt_cache_folded_)
+    folded = ~u64{0};
+  // And the runs' drops, summed under the same guard.
+  for (u64& folded : run_drop_folded_)
+    folded = ~u64{0};
+  // A frame's evictions are the sum less what the last fold saw of it, and the sum is zero again:
+  // kept, the first record after a reset held the difference wrapped below zero.
+  rt_evictions_folded_ = 0;
   // R268: every slot is recorded again, against the cache as it is, before one is folded.
   rt_cache_grown_at_ = 0;
   rt_observed_ = false;
@@ -2861,6 +2878,8 @@ void SceneRenderer::fold_visible(u32 slot) {
     // The cache's words (gfx::k_cluster_record_count_words; renderer.md, "The resident cluster
     // structure cache"): the frame's references, its misses, what it built into the cache, what it
     // had no room for, and what it evicted.
+    chain.cache_frame_overflow = scene_->rt_cache() ? rt[8] : 0u;  // the record's (R444), and
+    chain.cache_frame_unbuilt = scene_->rt_cache() ? rt[11] : 0u;  // what the sums below add
     if (scene_->rt_cache()) {
       chain.references = rt[4];
       chain.references_wanted = rt[5];
@@ -2879,9 +2898,9 @@ void SceneRenderer::fold_visible(u32 slot) {
       if (fresh) {
         chain.cache_built_total += rt[7];
         chain.cache_build_frames += rt[7] > 0 ? 1u : 0u;
-        chain.cache_overflow += rt[8];
-        chain.cache_unbuilt += rt[11];
-        chain.cache_unbuilt_frames += rt[11] > 0 ? 1u : 0u;
+        chain.cache_overflow += chain.cache_frame_overflow;
+        chain.cache_unbuilt += chain.cache_frame_unbuilt;
+        chain.cache_unbuilt_frames += chain.cache_frame_unbuilt > 0 ? 1u : 0u;
         chain.cache_evictions += rt[9];
       }
       // R268: a frame's overflow to the growth, once a frame, and none a frame recorded against
@@ -3055,6 +3074,8 @@ void SceneRenderer::collect_slot(u32 slot) {
   last.rt_built_capacity = slot < slot_rt_capacity_.size() ? slot_rt_capacity_[slot] : 0u;
   last.rt_references = stats_.rt.references;
   last.rt_cache_built = stats_.rt.cache_built;
+  last.rt_cache_overflow = stats_.rt.cache_frame_overflow;  // R444
+  last.rt_cache_unbuilt = stats_.rt.cache_frame_unbuilt;
   last.rt_micromaps = rt_micromaps_;
   if (slot < slot_water_.size()) {
     const SlotWater& water = slot_water_[slot];
@@ -3112,7 +3133,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.gpu_rt_cache = timer_.ms("cache");
     last.gpu_tlas = timer_.ms("tlas");
     last.gpu_clas = timer_.ms("clas");
-    last.gpu_clas_cache = timer_.ms("clas cache");
+    last.gpu_clas_cache = clas_cache_ms(timer_);  // R444: both slot classes' builds
     last.gpu_blas = timer_.ms("blas");
     // R260: the reflections' far field's top level, built per frame with the switch on.
     last.gpu_rt = last.gpu_rt_records + last.gpu_rt_ranges + last.gpu_rt_drop + last.gpu_rt_emit +

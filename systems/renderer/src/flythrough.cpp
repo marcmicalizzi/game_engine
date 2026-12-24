@@ -285,6 +285,8 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
   out.rt_cache_built = stats.rt_cache_built;
   out.rt_micromaps = stats.rt_micromaps;
   out.rt_cache_evicted = stats.rt_cache_evicted;
+  out.rt_cache_overflow = stats.rt_cache_overflow;  // R444
+  out.rt_cache_unbuilt = stats.rt_cache_unbuilt;
   out.water_reflect = stats.water_reflect;
   out.water_reflect_views = stats.water_reflect_views;
   out.water_reflect_level_m = stats.water_reflect_level_m;
