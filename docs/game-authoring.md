@@ -467,6 +467,10 @@ The scene is the SDK's by default; a scene of the game's own (a directory in the
 ([apps.md, "package-game"](subsystems/apps.md#package-game-a-zip-somebody-else-double-clicks)). The far
 end needs a Vulkan driver and the Visual C++ redistributable, which the package's `README.txt` says.
 
+A package carries the licence texts of the third-party code engine-view holds, or it is not made. The
+script takes them from the SDK, and an SDK exported today does not hold them yet, so `package.ps1`
+exits 2 and says so ([package notices](ci/package-notices.md#from-an-exported-sdk)).
+
 **The material pack.** When the checkout the SDK was exported from had a material pack fetched
 (`tools/fetch-materials.ps1`; [materials](subsystems/materials.md)), the SDK carries it as
 `content/materials/` with its `LICENSES.md` (`sdk.json`'s `materials`), and `package-game.ps1`

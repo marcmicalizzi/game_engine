@@ -20,6 +20,8 @@
                         and says where report.json is
     README.txt          what it is, how to run it, the keys, what to send back, and that it writes
                         nothing outside its folder
+    third_party/        LICENSES.md and, under licenses/, the licence text of every component the
+                        build fetched (docs/ci/package-notices.md); without them there is no zip
     package.json        the commit, the preset, the module, the scene, the files, and the exact
                         arguments run.cmd passes (what the package test runs)
 
@@ -217,6 +219,25 @@ if ($withPack) {
   }
 }
 
+# The third-party notices (roadmap T458, docs/ci/package-notices.md): the licences of what
+# engine-view holds ask for them in what is sent, so a package without them is not made. From the
+# tree they are collected out of the build's own sources; an SDK has no build, so there they are the
+# ones it was exported with, and an SDK that carries none makes no package.
+$noticeTool = Join-Path $PSScriptRoot 'lib/ThirdPartyNotices.psm1'
+try {
+  if (-not (Test-Path -LiteralPath $noticeTool -PathType Leaf)) { throw "no ${noticeTool}: this SDK was exported without the third-party notices" }
+  Import-Module $noticeTool -Force
+  $noticeDir = Join-Path $stage 'third_party'
+  $notices = if ($FromSdk) { Copy-ThirdPartyNotices -From (Join-Path $Root 'third_party') -Destination $noticeDir }
+             else { Write-ThirdPartyNotices -Root $Root -BuildDir $BuildDir -Destination $noticeDir }
+}
+catch {
+  $why = $_.Exception.Message
+  Remove-Item -Recurse -Force $stageRoot -ErrorAction SilentlyContinue
+  Refuse "no zip was written: $why"
+}
+foreach ($n in $notices.Files) { $shipped += [ordered]@{ path = "third_party/$n"; bytes = (Get-Item -LiteralPath (Join-Path $noticeDir $n)).Length } }
+
 # The arguments run.cmd passes, every path inside the folder: `{dir}` is the folder.
 $runArgs = @('--scene', "{dir}\$sceneRel")
 if ($streams) { $runArgs += '--world' }
@@ -280,6 +301,9 @@ It needs a graphics card with a Vulkan driver (any recent NVIDIA, AMD or Intel d
 Microsoft Visual C++ 2015-2022 Redistributable (x64), which almost every Windows machine has:
 https://aka.ms/vs/17/release/vc_redist.x64.exe
 
+engine-view holds other people's work: third_party\LICENSES.md lists it, and
+third_party\licenses holds each work's own licence text.
+
 Built from engine commit $commitShort$(if ($dirty) { ' (with local changes)' } else { '' }), preset $Preset.
 "@
 [System.IO.File]::WriteAllText((Join-Path $stage 'README.txt'), $readme.Replace("`r`n", "`n").Replace("`n", "`r`n"),
@@ -303,6 +327,7 @@ $manifest = [ordered]@{
   sun_rate = $SunRate
   args = $runArgs
   materials = [bool]$withPack
+  notices = 'third_party'
   files = $shipped
   runtime = [ordered]@{
     dlls = @('VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll')

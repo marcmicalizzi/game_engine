@@ -602,6 +602,15 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.license_check PROPERTIES LABELS "tools")
 
+  # The third-party notices a package carries (tools/lib/ThirdPartyNotices.psm1, roadmap T458): the
+  # rules and both package scripts over fixture trees, then this preset's fetched sources, so a
+  # dependency whose licence text no package could find fails here and not at the packaging.
+  add_test(NAME tools.package_notices
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/package-notices.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.package_notices PROPERTIES LABELS "tools")
+
   # The frame-budget gate's rules (tools/lib/FrameBudget.psm1, ADR-0018) over summaries written in
   # the test, and the committed budget file read: no GPU. The gate itself flies the scenes on the
   # budget's machine, at the merge (docs/ci/what-to-run.md, "Frame budgets").
