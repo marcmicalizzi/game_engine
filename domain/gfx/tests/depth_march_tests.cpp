@@ -30,7 +30,7 @@ constexpr u32 k_bar_colour = 9;
 // Forty metres out, from the water up to 10 m over the eye.
 constexpr Upright k_wall{40.0f, -30.0f, 30.0f, -2.0f, 10.0f, k_wall_colour};
 // A bar across the view 5 m from the eye and 10 cm thick, over the water and nearer than it is
-// where the ray below leaves it: the ray passes behind it 18.5 m out.
+// where the ray below leaves it: the ray passes behind it about 18 m out.
 constexpr Upright k_bar{5.0f, -30.0f, 30.0f, -0.15f, -0.05f, k_bar_colour};
 
 bool march(const Picture& picture, f32 x, f32 away, u32 steps, f32 thickness, DepthMarchHit& hit) {
@@ -65,7 +65,7 @@ TEST_CASE("depth march: a wall across the water is met where the mirror shows it
   }
 }
 
-TEST_CASE("depth march: nothing is met over open water, off the wall's top or with no steps") {
+TEST_CASE("depth march: nothing is met over open water or off the wall's top or with no steps") {
   DepthMarchHit hit;
   const Picture open = draw_picture({}, k_water_y, 0.0f);
   for (f32 away = 4.0f; away < 400.0f; away *= 1.3f) {
@@ -79,7 +79,7 @@ TEST_CASE("depth march: nothing is met over open water, off the wall's top or wi
   CHECK(!march(picture, 0.0f, 10.0f, 0u, k_thickness, hit));
 }
 
-TEST_CASE("depth march: a thing the ray passes behind is not reflected, and what is past it is") {
+TEST_CASE("depth march: a thing the ray passes behind is not reflected and what is past it is") {
   const Picture clear = draw_picture({k_wall}, k_water_y, 0.0f);
   const Picture barred = draw_picture({k_wall, k_bar}, k_water_y, 0.0f);
   const Picture bar_alone = draw_picture({k_bar}, k_water_y, 0.0f);
@@ -124,13 +124,15 @@ TEST_CASE("depth march: the level water is never met by a ray that leaves it") {
   }
 }
 
-TEST_CASE("depth march: whatever it answers, the ray stood there") {
+TEST_CASE("depth march: the ray stood wherever it answers") {
   // Made-up frames of uprights at any depth and any size, and rays from all over the water: an
   // answer's pixel is where the ray projects at the answer's distance, and the surface there is in
   // front of the ray by less than what the march says it believes over.
+  // The engine's own bits and not a standard distribution, whose draws each library chooses: the
+  // same frames on every toolchain, but for the last bit of their logarithms.
   std::mt19937 random(462);
   const auto uniform = [&](f32 lo, f32 hi) {
-    return std::uniform_real_distribution<f32>(lo, hi)(random);
+    return lo + (hi - lo) * (static_cast<f32>(random() >> 8u) / 16777216.0f);
   };
   u32 met = 0;
   for (u32 frame = 0; frame < 24; ++frame) {
@@ -225,7 +227,7 @@ TEST_CASE("depth march: a surface is shown from the side the picture holds") {
   CHECK(previous == 0.0f);
 }
 
-TEST_CASE("depth march: the constant's word holds the steps and the thickness, and 0 is off") {
+TEST_CASE("depth march: the constant's word holds the steps and the thickness and 0 is off") {
   CHECK(pack_water_march(0u, 0.1f) == 0u);
   CHECK(pack_water_march(0u, 100.0f) == 0u);
   CHECK(pack_water_march(32u, 0.0f) == 32u);

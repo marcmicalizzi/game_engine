@@ -2,6 +2,7 @@
 // without rays"): shaders/depth_march.slang through a compute probe over made-up frames, each ray
 // held to depth_march.h's answer for it. Any device with a compute queue; no ray query, no scene.
 #include "depth_march_picture.h"
+#include "raster_path.h"
 
 #include <core/math/math.h>
 #include <domain/gfx/commands.h>
@@ -23,11 +24,8 @@ using namespace engine::gfx::test_march;
 
 TEST_CASE("gfx: the depth march on a card is its mirror's") {
   gfx::Device device;
+  if (!gfx_test::open_device(device)) return;  // the device a forced test profile names, or a skip
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
   constexpr f32 water_y = -2.0f;
   constexpr f32 reach = 4000.0f;
   constexpr f32 thickness = 0.1f;

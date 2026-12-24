@@ -27,6 +27,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -54,7 +55,7 @@ u32 spec_value(const gfx::Specialization& spec, u32 id) {
 
 }  // namespace
 
-TEST_CASE("water march: the switch is off, and moves only the water that nothing traces") {
+TEST_CASE("water march: the switch is off and moves only the water that nothing traces") {
   const Switch held{};
   CHECK(water_march_word() == 0u);  // the default
   for (u32 bits = 0; bits < 16; ++bits) {
@@ -296,7 +297,7 @@ TEST_CASE("water march: the far shore stands in the water with nothing traced") 
   CHECK(off_water == 0u);
 }
 
-TEST_CASE("water march: where the resolve traces, the switch changes no byte") {
+TEST_CASE("water march: the switch changes no byte where the resolve traces") {
   const test::TempDir tmp("water_march_traced");
   Loaded loaded;
   load(tmp, loaded);
