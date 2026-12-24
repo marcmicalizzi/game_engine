@@ -269,7 +269,11 @@ try {
   Test-That 'a notice that lost the licence''s text fails' { $r.Count -eq 1 -and $r[0] -match 'beta kit .* does not hold the text of BSD' }
   $creditRoot = New-CreditTree $allRows ($heads + $shared.Replace('Copyright 2014-2019 A. Author', 'A. Author'))
   $r = @(Get-CreditProblems $creditRoot)
-  Test-That 'a notice that lost the copyright line its row gives fails' { $r.Count -eq 1 -and $r[0] -match 'alpha-hash .* holds no copyright line' }
+  Test-That 'a notice that lost the copyright line its row gives fails' { $r.Count -eq 1 -and $r[0] -match 'alpha-hash .* holds no copyright line of 2014-2019 A,' }
+  $twoHolders = $betaRow.Replace('Copyright (c) 2013 B. Author', 'Copyright (c) 2013 B. Author; Copyright (c) 2008 Z Institute')
+  $creditRoot = New-CreditTree @($alphaRow, $twoHolders, $gammaRow, $deltaRow) ($heads + $shared)
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a notice that kept one of two copyright lines fails, naming the lost one' { $r.Count -eq 1 -and $r[0] -match 'beta kit .* holds no copyright line of 2008 Z,' }
 
   $creditRoot = New-CreditTree ($allRows[0..2] + $deltaRow.Replace('The Unlicense (public domain); it asks for no notice', 'GPL-3.0')) ($heads + $shared)
   $r = @(Get-CreditProblems $creditRoot)

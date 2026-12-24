@@ -470,9 +470,11 @@ function Test-CreditNotice([object]$Row, [object[]]$Notices) {
     }
     $where = "the notice at line $($notice.Line)"
     if (-not (($part -join '').Trim())) { return "$where names the work and says nothing under it" }
-    if ($Row.License -cmatch 'Copyright (\([cC]\) )?\d{4}' -and ($part -join "`n") -cnotmatch 'Copyright (\([cC]\) )?\d{4}') {
-      return "$where holds no copyright line, and the row gives one"
-    }
+    # Each line the row gives, by its years and its holder's first word: a source may have several.
+    $line = 'Copyright (?:\([cC]\) )?(\d{4}(?:-\d{4})? \w+)'
+    $kept = @([regex]::Matches(($part -join "`n"), $line) | ForEach-Object { $_.Groups[1].Value })
+    $lost = @([regex]::Matches($Row.License, $line) | ForEach-Object { $_.Groups[1].Value } | Where-Object { $kept -cnotcontains $_ })
+    if ($lost.Count -gt 0) { return "$where holds no copyright line of $($lost -join ', of '), and the row gives one" }
     $text = ($notice.Lines -join ' ') -replace '\s+', ' '
     $named = @(Get-LicenseFamilies $Row.License)
     if (@(Get-LicenseFamilies -File $text | Where-Object { $_ -in $named }).Count -eq 0) {

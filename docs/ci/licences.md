@@ -60,7 +60,7 @@ separate key, is that the row and the notice already use it.
 | a row naming a file that is gone, or a routine its file's code no longer has | the row's line, the file, the routine |
 | a row naming a file in which no comment carries the tag | the row's line and the file |
 | a row naming a routine that no tag stands over, in a file that has others | the row's line, the file, the routine |
-| a work whose licence asks that its notice be kept, with none under "The notices", or one that lost the licence's text or its copyright line | the row's line, the work and its files |
+| a work whose licence asks that its notice be kept, with none under "The notices", or one that lost the licence's text or a copyright line the row gives | the row's line, the work and its files |
 | a licence that ADR-0014 does not allow | the row's line and the licence |
 
 Every licence on ADR-0014's list except public domain counts as asking for its notice. Two files are
