@@ -234,20 +234,20 @@ struct Walk {
   }
 };
 
-// Two compilers, one standard library: Clang 18 and GCC 13, both on libstdc++, 2026-12-23. A plan's
-// number is its `hash_plan`; a town's towers are every field of every one, folded in lot order.
+// Taken on Clang 18 and GCC 13, both on libstdc++, on 2026-12-23, and reproduced by MSVC (debug) and
+// its own library on 2026-12-24. A plan's number is its `hash_plan`; a town's towers are every field
+// of every one, folded in lot order.
 //
 // The weighted island under `first_limits`: the town names its limits, which the key hashes, and
-// the hash starts from the key. To be confirmed under MSVC at the row's build.
+// the hash starts from the key.
 constexpr u64 k_weighted_plan_golden = 0xdd5115731821ab48ull;
 // The same island under the `new_york_city` example's limits: the town names them, so its key and
-// its hash are its own though its records are the town's above. To be confirmed under MSVC at the
-// row's build.
+// its hash are its own though its records are the town's above.
 constexpr u64 k_new_york_plan_golden = 0xe1deb6a8f158c6c6ull;
 // The towers of either.
 constexpr u64 k_towers_golden = 0x7809d49290f9ac83ull;
 // The same island under `stair_only`'s stair and England's walk to one: the town names its limits,
-// which the key hashes. To be confirmed under MSVC at the row's build.
+// which the key hashes.
 constexpr u64 k_england_plan_golden = 0xbb11fa787e5469f7ull;
 constexpr u64 k_england_towers_golden = 0x6fda3981e83192a6ull;
 

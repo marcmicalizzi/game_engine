@@ -31,7 +31,7 @@ namespace {
 // The default island at seed 2026: a plan made of integers, the engine's hash and nothing else, so
 // the same number on MSVC, GCC and Clang, at x86-64-v2 and v3. A change to the plan's rules or
 // draws moves it: say so in the commit, and take the new number from the failure message.
-// Taken on Clang 18 and reproduced by GCC 13 on 2026-09-25; MSVC has not run it yet.
+// Taken on Clang 18 and reproduced by GCC 13 on 2026-09-25, and by MSVC (debug) on 2026-12-24.
 constexpr u64 k_plan_golden = 0x0a734487921d1072ull;
 
 u32 count_if_lots(const Plan& plan, auto&& pred) {

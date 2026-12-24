@@ -1,6 +1,6 @@
 # The point tower: what its plate, its core and its stairs are held to (P28)
 
-(2026-12-23, roadmap P28, the first of its four parts. Built behind a switch that is off; run under two compilers and one standard library, Clang 18 and GCC 13 on libstdc++, **not yet on MSVC**.) The city's tall dwelling block was a slab: a corridor with flats on both sides, up to twice as long as it is deep. The other common form is the point tower: a plate near square, the stairs and cars in the middle, flats on all four sides. This page is what could be read about its dimensions, how each source was read, what each clause gives, and what no readable source gave. What the generator does with it is [city](../subsystems/city.md#the-point-tower).
+(2026-12-23, roadmap P28, the first of its four parts. Built behind a switch that is off; run under Clang 18 and GCC 13 on libstdc++, and since 2026-12-24 under MSVC in a debug build, with the same numbers.) The city's tall dwelling block was a slab: a corridor with flats on both sides, up to twice as long as it is deep. The other common form is the point tower: a plate near square, the stairs and cars in the middle, flats on all four sides. This page is what could be read about its dimensions, how each source was read, what each clause gives, and what no readable source gave. What the generator does with it is [city](../subsystems/city.md#the-point-tower).
 
 ## How the sources were read
 
@@ -62,7 +62,7 @@ Feet are converted at 0.3048 m. A limit is kept to the centimetre, a stair's to 
 
 ## What each example builds
 
-On the default island at seed 2026, with the archetype at the slab's own weight downtown (`point_tower_tests.cpp`; Clang 18 and GCC 13 on one standard library, not yet MSVC):
+On the default island at seed 2026, with the archetype at the slab's own weight downtown (`point_tower_tests.cpp`; Clang 18, GCC 13 and MSVC alike):
 
 | Limits | Towers | Plates | Sides to | Floors |
 |---|---|---|---|---|

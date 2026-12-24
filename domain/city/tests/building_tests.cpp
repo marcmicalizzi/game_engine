@@ -25,7 +25,7 @@ namespace {
 // One building per archetype on the default island at the golden seed — the first lot of each in
 // E18's order — at the rooms stage. Integers and the engine's hash only, so the same on every
 // toolchain; a change to the grammar moves the archetype it touches.
-// Taken on Clang 18 and reproduced by GCC 13 on 2026-09-25; MSVC has not run it yet.
+// Taken on Clang 18 and reproduced by GCC 13 on 2026-09-25, and by MSVC (debug) on 2026-12-24.
 constexpr u64 k_building_golden[k_shipped_archetypes] = {
     0xdbeb1c94e39fee15ull,  // apartment tower
     0x3b39a82a3ca81610ull,  // mid-rise over shops
