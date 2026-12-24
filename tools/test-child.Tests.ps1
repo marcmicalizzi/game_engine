@@ -227,7 +227,8 @@ Test-That 'a wrong answer' { `$r.Code -eq 1 }
 
   Write-Host 'the tools tests'
   # A test that starts a pwsh another way says why on that line or the one above.
-  $starts = '&\s+(pwsh|\$pwsh\w*)\s|Start-Process\s+(-FilePath\s+)?(pwsh|\$pwsh\w*|\$held)\s|ProcessStartInfo\]::new\((\(Get-Process -Id \$PID\)\.Path|\$pwsh\w*)'
+  $self = '\(?(\[(System\.)?Environment\]::ProcessPath|\(Get-Process -Id \$PID\)\.Path)'
+  $starts = "&\s*(pwsh\s|\`$pwsh\w*\s|$self)|Start-Process\s+(-FilePath\s+)?(pwsh\s|\`$pwsh\w*\s|\`$held\s|$self)|ProcessStartInfo\]::new\((\`$pwsh\w*|$self)"
   $bare = @()
   $looked = 0
   $open = @()
@@ -236,7 +237,7 @@ Test-That 'a wrong answer' { `$r.Code -eq 1 }
     $looked++
     $lines = @([IO.File]::ReadAllLines($file.FullName))
     # A fault is read by the next check, so a file's last one asks nothing but that.
-    if (@($lines) -match 'TestChild\.psm1' -and @($lines -match '^\s*(Test-That|Check) ')[-1] -notmatch 'no child was lost after the last check above') { $open += $file.Name }
+    if (@($lines) -match 'TestChild\.psm1' -and @($lines -match '^\s*(Test-That|Check|Expect) ')[-1] -notmatch 'no child was lost after the last check above') { $open += $file.Name }
     for ($i = 0; $i -lt $lines.Count; $i++) {
       if ($lines[$i] -match '^\s*#' -or $lines[$i] -notmatch $starts) { continue }
       if ($lines[$i] -match '# test-child: direct, \S' -or ($i -gt 0 -and $lines[$i - 1] -match '^\s*# test-child: direct, \S')) { continue }

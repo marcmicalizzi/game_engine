@@ -149,7 +149,7 @@ child beside the test, and in the test's own check function `Confirm-TestChild` 
 refused, since a value bound by a colon does not survive the second binding, and an error PowerShell
 raises about the call itself (a parameter the script does not have) is printed with the place it was
 called from, over several lines. `tools.test_child` holds all of this, and that every other tools test
-starts its pwsh this way or says why not on the line or the one above it
+(19 files start one) starts its pwsh this way or says why not on the line or the one above it
 (`# test-child: direct, <reason>`: five, four whose subject is the process itself and a stand-in's own
 text).
 
