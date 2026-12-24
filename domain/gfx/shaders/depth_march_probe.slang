@@ -1,6 +1,6 @@
-// The depth march's probe (tests/depth_march_probe_tests.cpp; roadmap R462):depth_march.slang over a made-up visibility buffer, one ray a thread, written out
-// so the test holds it to its mirror in domain/gfx/depth_march.h. A test's shader; no engine binary
-// embeds it.
+// The depth march's probe (tests/depth_march_probe_tests.cpp; roadmap R462): depth_march.slang over
+// a made-up visibility buffer, one ray a thread, written out so the test holds it to its mirror in
+// domain/gfx/depth_march.h. A test's shader; no engine binary embeds it.
 
 #include "depth_march.slang"
 
