@@ -127,12 +127,12 @@ struct Rig {
   }
 };
 
-struct View {
+struct Sight {
   Vec3 eye;
   Vec3 target;
 };
 
-FrameDesc frame_of(const View& v) {
+FrameDesc frame_of(const Sight& v) {
   FrameDesc frame;
   frame.camera.position = absolute(WorldPos::origin(), v.eye);
   frame.camera.target = absolute(WorldPos::origin(), v.target);
@@ -141,7 +141,7 @@ FrameDesc frame_of(const View& v) {
   return frame;
 }
 
-bool shoot(Rig& rig, const View& v, CapturedFrame& out) {
+bool shoot(Rig& rig, const Sight& v, CapturedFrame& out) {
   CaptureChannels channels;
   channels.color = false;
   channels.light = true;
@@ -150,7 +150,7 @@ bool shoot(Rig& rig, const View& v, CapturedFrame& out) {
 }
 
 // One picture through a pass made for it and gone after it.
-bool shoot_fog(Rig& rig, const View& v, const MediumDesc& desc, CapturedFrame& out,
+bool shoot_fog(Rig& rig, const Sight& v, const MediumDesc& desc, CapturedFrame& out,
                MediumStats* stats = nullptr) {
   MediumPass pass;
   if (!pass.create(rig.device, rig.renderer, rig.data, desc, {}, &rig.error)) return false;
@@ -165,7 +165,7 @@ struct Surface {
   f64 distance = 0.0;
   f64 height = 0.0;
 };
-Surface surface_at(const CapturedFrame& f, const View& v, u32 x, u32 y) {
+Surface surface_at(const CapturedFrame& f, const Sight& v, u32 x, u32 y) {
   const f64 depth = static_cast<f64>(f.depth[y * f.width + x]);
   const f64 t = std::tan(0.5 * static_cast<f64>(k_fov_y));
   const f64 sx = ((x + 0.5) / f.width * 2.0 - 1.0) * t * f.width / f.height;
@@ -184,7 +184,7 @@ Surface surface_at(const CapturedFrame& f, const View& v, u32 x, u32 y) {
 // The share of the bare picture's green a pixel keeps, the fog adding no light of its own; under
 // nought for a pixel too dark to read one from.
 f64 kept(const CapturedFrame& bare, const CapturedFrame& fogged, u32 x, u32 y) {
-  const usize i = (usize{y} * bare.width + x) * 3 + 1;
+  const u32 i = (y * bare.width + x) * 3 + 1;
   const f64 was = static_cast<f64>(bare.light[i]);
   return was > 0.01 ? static_cast<f64>(fogged.light[i]) / was : -1.0;
 }
@@ -211,7 +211,7 @@ TEST_CASE("volumetrics fog: the picture's visibility is the grounding page's at 
   }
   REQUIRE_MESSAGE(built, rig.error);
   // From the valley's floor at its side, in a fog far deeper than the valley.
-  const View view{Vec3{0.0f, 2.0f, 0.0f}, Vec3{100.0f, 25.0f, 0.0f}};
+  const Sight view{Vec3{0.0f, 2.0f, 0.0f}, Vec3{100.0f, 25.0f, 0.0f}};
   CapturedFrame bare;
   REQUIRE_MESSAGE(shoot(rig, view, bare), rig.error);
   const struct {
@@ -267,7 +267,7 @@ TEST_CASE("volumetrics fog: it sends out no more of the sun than it took from th
   REQUIRE_MESSAGE(built, rig.error);
   constexpr f64 k_sphere = 12.566370614359172;
   // Level along the valley's floor, which is flat for as far as it is read.
-  const View view{Vec3{0.0f, 2.0f, 0.0f}, Vec3{0.0f, 2.0f, 100.0f}};
+  const Sight view{Vec3{0.0f, 2.0f, 0.0f}, Vec3{0.0f, 2.0f, 100.0f}};
   CapturedFrame bare;
   REQUIRE_MESSAGE(shoot(rig, view, bare), rig.error);
   const LightingOptions sun{};  // the stand-in's, which the rig's settings leave as it is
@@ -305,7 +305,7 @@ TEST_CASE("volumetrics fog: it sends out no more of the sun than it took from th
         const Surface s = surface_at(bare, view, x, y);
         const f64 t = kept(bare, black, x, y);
         if (s.distance < 30.0 || s.distance > 100.0 || t <= 0.0) continue;
-        const usize i = (usize{y} * k_width + x) * 3 + 1;
+        const u32 i = (y * k_width + x) * 3 + 1;
         const f64 gained = static_cast<f64>(lit.light[i]) - static_cast<f64>(black.light[i]);
         // The ray falls from the eye's 2 m to the floor, and is taken at its middle.
         const f64 fall = (s.height - 2.0) / s.distance;
@@ -342,7 +342,7 @@ TEST_CASE("volumetrics fog: a pooled fog fills the valley and leaves the far rid
   }
   REQUIRE_MESSAGE(built, rig.error);
   // From 10 m over one ridge, across the valley at the other.
-  const View view{Vec3{-320.0f, 130.0f, 0.0f}, Vec3{0.0f, 60.0f, 0.0f}};
+  const Sight view{Vec3{-320.0f, 130.0f, 0.0f}, Vec3{0.0f, 60.0f, 0.0f}};
   CapturedFrame bare;
   REQUIRE_MESSAGE(shoot(rig, view, bare), rig.error);
   MediumDesc desc = black_fog(0.2f);
@@ -395,7 +395,7 @@ TEST_CASE("volumetrics fog: a scene that asks for none is made with none of it, 
     return;
   }
   REQUIRE_MESSAGE(built, rig.error);
-  const View view{Vec3{0.0f, 2.0f, 0.0f}, Vec3{100.0f, 25.0f, 0.0f}};
+  const Sight view{Vec3{0.0f, 2.0f, 0.0f}, Vec3{100.0f, 25.0f, 0.0f}};
   CapturedFrame bare;
   REQUIRE_MESSAGE(shoot(rig, view, bare), rig.error);
 

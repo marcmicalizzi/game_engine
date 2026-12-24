@@ -326,7 +326,7 @@ TEST_CASE("volumetrics: a scene's fog finds the scene's own water, and leaves a 
 // (volumetrics.md, "Water fog", "The light"). The shader's own is held to this function by
 // fog_gpu_tests.cpp.
 TEST_CASE("volumetrics: a droplet sends out the light it met and no more, however it is shared") {
-  constexpr f64 k_two_pi = 6.283185307179586;
+  constexpr f64 k_turn = 6.283185307179586;  // 2 pi, in double
   constexpr u32 k_steps = 40000;
   for (const f32 g : {-0.5f, 0.0f, 0.75f, 0.86f, 0.95f}) {
     for (const f32 spread : {0.0f, k_dust_multiple, 1.0f}) {
@@ -335,7 +335,7 @@ TEST_CASE("volumetrics: a droplet sends out the light it met and no more, howeve
         const f64 mu = -1.0 + 2.0 * (i + 0.5) / k_steps;
         sum += static_cast<f64>(fog_phase(static_cast<f32>(mu), g, spread));
       }
-      sum *= k_two_pi * 2.0 / k_steps;
+      sum *= k_turn * 2.0 / k_steps;
       CHECK_MESSAGE(std::fabs(sum - 1.0) < 1.0e-3, "g " << g << " spread " << spread << ": "
                                                         << sum);
     }
