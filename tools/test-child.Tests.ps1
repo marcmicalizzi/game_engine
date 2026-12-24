@@ -79,9 +79,9 @@ try {
   $r = Invoke-TestChild -Command "'said'; exit 5" -Quiet
   Test-That 'a -Command text is told apart the same way' { $r.Verdict -eq 'answered' -and $r.Code -eq 5 -and ($r.Lines -join '|') -eq 'said' } { $r | Out-String }
 
-  $r = Invoke-TestChild -Command "'said'; exit (" -Quiet
+  $r = Invoke-TestChild -Command "'said' )" -Quiet
   Test-That 'a -Command text that does not parse is never-ran: no statement of it ran, the mark''s included' {
-    $r.Verdict -eq 'never-ran' -and $r.Code -eq 1 -and $r.Lines.Count -eq 0 -and $r.Err -match 'ParserError'
+    $r.Verdict -eq 'never-ran' -and $r.Code -eq 1 -and $r.Lines.Count -eq 0 -and $r.Err -match 'Unexpected token'
   } { $r | Out-String }
 
   $r = Invoke-TestChild -Script $zero -HostPath (Join-Path $scratch 'no-such-host') -Quiet
@@ -209,14 +209,18 @@ Test-That 'a wrong answer' { `$r.Code -eq 1 }
   Test-That 'one still running is no fault, its output is in its log and its code its own' {
     $running -and $ended -and $p.ExitCode -eq 4 -and (Confirm-TestChild $true) -and [IO.File]::ReadAllText((Join-Path $scratch 'waits.log')).Trim() -eq 'two words'
   }
-  foreach ($n in 1, 2) { $p = Start-TestChild -Script $two -Log (Join-Path $scratch 'same.log'); $null = $p.WaitForExit(120000) }
-  $both = Confirm-TestChild $true
-  Test-That 'two that used one log, both ended before the check: two answers and no fault' { $both } { Get-TestChildReport }
   Write-Host '  (the next line is the case''s own: a started child whose host dies)'
   $p = Start-TestChild -Script $waits -Log (Join-Path $scratch 'dies.log') -HostPath $dying
   $ended = $p.WaitForExit(120000)
   $after = Confirm-TestChild $true
   $told = @(Get-TestChildReport) -join "`n"
+  # One log for both, and the second leaves no mark: the first one's must still be there to read.
+  Write-Host '  (and so is the next)'
+  $null = (Start-TestChild -Script $two -Log (Join-Path $scratch 'same.log')).WaitForExit(120000)
+  $null = (Start-TestChild -Script $two -Log (Join-Path $scratch 'same.log') -HostPath $dying).WaitForExit(120000)
+  $null = Confirm-TestChild $true
+  $lost = @(Get-TestChildReport | Where-Object { $_ -match '^the child never ran ' })
+  Test-That 'one that answered is not lost to a second child that used its log and died' { $lost.Count -eq 1 -and $lost[0] -match 'dying-host' } { $lost }
   Test-That 'one whose host died is a fault at the next check, with what its logs hold' { $ended -and -not $after -and $told -match '^the child never ran \(exit ' -and $told -match 'it said: Failed to create CoreCLR' } { $told }
 
   Write-Host 'the tools tests'
