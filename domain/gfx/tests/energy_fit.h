@@ -231,8 +231,8 @@ struct Coefficients {
 };
 
 // The fourth form's, as the fitter prints them ("brdf energy: the fitter prints its coefficients",
-// a skipped case of energy_fit_tests.cpp): made 2026-12-23 on Linux, Clang 18 and GCC 13 printing
-// the same digits. Not yet made again on MSVC; the figures it has to print are on the page.
+// a skipped case of energy_fit_tests.cpp): made 2026-12-23 on Linux, and Clang 18, GCC 13 and MSVC
+// print the same digits.
 inline constexpr Coefficients k_fit = {
     {0.610515727, 0, 0.978133235, -6.73635083, 11.7455668, -9.1794042, 8.18550096, 0},
     {2.97612213, 0, 0, 2.36782216, 0, 1.73801213, 0},

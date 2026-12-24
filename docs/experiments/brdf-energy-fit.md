@@ -5,7 +5,7 @@ Roadmap R386, first stage (written 2026-12-22; built, run and fitted 2026-12-23)
 for the sky, on dielectrics of every reflectance judged, F0 0 to 0.04. It is under its integral in
 places, by at most 3.7·10⁻⁴ of albedo where the limit is the integral's stated error, 5·10⁻⁴; on the
 darkest reflections, F0 0, that is up to 0.96 of a display code, where the same two codes are the
-limit. Clang and GCC on Linux print the same digits; MSVC has not run it. It follows
+limit. Clang and GCC on Linux and MSVC on Windows print the same digits. It follows
 [brdf energy grounding](brdf-energy-grounding.md) (R238), which found where the surface model gains
 and loses light and which remedies are published. This page is the one number pair every remedy
 needs: how much of the light that reaches it the engine's **own** lobe returns.
@@ -160,8 +160,9 @@ cost a dependent read on every pixel. The average adds nothing: no shading reads
 
 Taken 2026-12-23 from the skipped case below, on the 33 × 33 grid the fit is judged on and at each
 of the four reflectances the sky is judged at, all four forms fitted against all of it. Clang 18 in
-`linux-clang-debug` and GCC 13 in `linux-gcc-release` print these to the same nine digits. "Over" is
-the fit above its integral, in display codes.
+`linux-clang-debug` and GCC 13 in `linux-gcc-release` print these to the same nine digits; MSVC in
+`msvc-debug` prints the fourth's to the same nine and the others' to the digits below. "Over" is the
+fit above its integral, in display codes.
 
 | Form | Lamps | Sky, F0 0 | F0 0.01 | F0 0.02 | F0 0.04 | Worst on the whole grid | |
 |---|---|---|---|---|---|---|---|
@@ -385,17 +386,17 @@ before the page of the model itself is final: read at first hand, or said there 
 
 ## What is owed
 
-- **MSVC.** The coefficients in `k_fit` were made on Linux. The five cases that read them have to
-  pass there too, and the skipped fitter case has to print the fourth form's again. What it printed
-  on Linux, to be met, on the judging grid: lamps 1.54809804 codes over; the sky 1.57194606,
-  1.49914037, 1.46778922 and 1.4225099 at F0 0, 0.01, 0.02 and 0.04; 0.000365874409 (E1) and
-  0.000230121692 (B) under, and in codes under 0.0536550479 for the lamps and 0.963605307,
-  0.254081449, 0.202101086 and 0.150315008 for the sky at the same four. A difference in the last
-  digits is a finding about the C library's `cos` and `pow` and not a failure, as long as the cases
-  pass; `k_fit` is then left.
-- The seconds for `cmake/test-costs.txt` (`R386_PIN_OWED` there), measured with MSVC. On Linux,
-  beside other builds, the cases that run every time take about half a second in a debug build.
-- **Before the coefficients go into `brdf.slang` and `brdf_reference.h`**: MSVC's run is green;
+MSVC's run was owed here and is done (2026-12-23, `msvc-debug`). The coefficients in `k_fit` were
+made on Linux; the eight cases pass, and the skipped fitter case prints all 19 again and the fourth
+form's readings, digit for digit, on the judging grid: lamps 1.54809804 codes over; the sky
+1.57194606, 1.49914037, 1.46778922 and 1.4225099 at F0 0, 0.01, 0.02 and 0.04; 0.000365874409 (E1)
+and 0.000230121692 (B) under, and in codes under 0.0536550479 for the lamps and 0.963605307,
+0.254081449, 0.202101086 and 0.150315008 for the sky at the same four. A later toolchain that
+differs in the last digits is a finding about the C library's `cos` and `pow` and not a failure, as
+long as the cases pass; `k_fit` is then left. The cases that run every time take about half a second
+in a debug build on either system, and the fitter about six on MSVC, both beside other builds.
+
+- **Before the coefficients go into `brdf.slang` and `brdf_reference.h`**:
   `evaluate` moves with its shader twin in one commit; and the design, before any draft, says what
   an under-reading of the fit does to whatever is computed from it (a remedy that divides by a
   returned energy turns an under-reading into light gained), at F0 0 first, with the number.
