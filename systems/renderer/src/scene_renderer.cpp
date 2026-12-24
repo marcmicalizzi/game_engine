@@ -695,6 +695,9 @@ void SceneRenderer::Pipelines::destroy(const gfx::Device& device) noexcept {
   gfx::destroy_compute_pipeline(device, deform_alloc_tiles);
   gfx::destroy_compute_pipeline(device, deform_alloc_scan);
   gfx::destroy_compute_pipeline(device, deform_alloc_place);
+  gfx::destroy_compute_pipeline(device, live_fit_pyramid);
+  gfx::destroy_compute_pipeline(device, live_fit_spans);
+  gfx::destroy_compute_pipeline(device, live_fit_write);
   gfx::destroy_compute_pipeline(device, hiz);
   gfx::destroy_compute_pipeline(device, records);
   for (u32 v = 0; v < 2; ++v) {
@@ -1078,22 +1081,21 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   }
   if (!frames_.create(device, desc.frames_in_flight, error) ||
       // Every view records its own cull, raster, Hi-Z and resolve zones, so the pool grows with
-      // the layout; one view asks for exactly the 24 it always did.
-      // 28 per view: the two cull passes, the two hardware draws, the two Hi-Z builds, the three
-      // pool passes and the three allocations, the software raster, the six acceleration
-      // structure zones, the trace and the resolve, with room to spare. The shadow cascades add
-      // one cull zone and at most two per cascade plus two (index expansion, pool pass and its
-      // allocation, the depth raster), twelve; a streamed world's table update two more; a sky's
-      // tables, sky-view, air and sums four more; the frame passes eight (frame_pass.h), the encode
-      // after them one; the cluster cache's five passes and its build six; the chain's walk past
-      // its capacity one (R130, "ranges drop").
-      // And with sampling over time's inputs the motion pass one and the pool's second write three
-      // (the accumulation's zone is one of the frame passes' eight).
-      // Counted again on 2026-11-18 (batch 68, review A's open question): R173's instance passes
-      // add five (the mesh bounds, two a cull pass) and two with the cascades; R168's exposure is
-      // one of the frame passes' eight, beside the volumetrics' four, the collision's and the
-      // accumulation's. One view with every feature on and four cascades opens about 57 of the 67;
-      // not raised. R406: and with the frame's zones, a zone a class's draw a view.
+      // the layout. A zone past the pool's room is dropped without a word (gpu_timer.cpp).
+      // Counted from the begin sites on 2026-12-23, an upper bound (not every feature runs beside
+      // every other), for one view's steady frame at its fullest: the vertex path, rays near and
+      // maps far, sampling over time's inputs. The cull 7 (R188's nodes), the cascades' cull, pool,
+      // expansion and raster 9, the pool 7 (the static cache, then an allocation, a pass and the
+      // motion pool's for the drawn run and the casters'), the live bodies' fit 1 (W241), the
+      // terrain and table updates 5, the draws 3 (the expansion, the opaque, the masked), the
+      // Hi-Z 1, the structures 13 (the chain 7, the cluster cache 4, the far field 2), the sky 4,
+      // the motion pass to the resolve 8, the frame passes 8 (four at most, frame_pass.h: the
+      // volumetrics' four, the accumulation's two and two of one), the encode 1, the texture
+      // residency 1 and the live water's step 1.
+      // **69 of the 71 one view asks for with those inputs.** The room left is two, and the other
+      // three frame steps a host may register would take three: the next zone, or a third step
+      // beside the live water's, raises the capacity with it.
+      // R406: and with the frame's zones, a zone a class's draw a view.
       !timer_.create(device, desc.frames_in_flight,
                      63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
                          k_max_frame_steps +  // a zone a frame step (frame_step.h)
@@ -1231,6 +1233,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_opacity_micromap_bake_spirv_size);
   add_drawn_only_shader();  // R226's module, loaded only under its switch
   add_water_reflect_shaders();  // R380's four, one of them loaded only under its switch
+  add_live_fit_shader(shaders_);  // W241's, loaded only for a scene with a fitted body
   const std::string manifest = resolve_manifest_path(desc.shader_manifest);
   if (!manifest.empty()) {
     ENGINE_STARTUP_STAGE_DETAIL("shader manifest", manifest);
@@ -1362,6 +1365,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         device.caps(), timer_);
   cull_instances_->bind_nodes(pipelines_.cull_nodes, pipelines_.cull_node_instances,
                               pipelines_.cull_node_measure, pipelines_.cull_node_guard);
+  if (!create_live_fit(error)) {  // W241: nothing for a scene with no fitted body
+    destroy();
+    return false;
+  }
   fill_view_layout();
   sample_gpu_memory();
   return true;
@@ -1997,6 +2004,9 @@ SceneRenderer::PipelineSlotRef SceneRenderer::slot_in(Pipelines& p, ScenePipelin
     case ScenePipelineSlot::deform_alloc_tiles: out.compute = &p.deform_alloc_tiles; break;
     case ScenePipelineSlot::deform_alloc_scan: out.compute = &p.deform_alloc_scan; break;
     case ScenePipelineSlot::deform_alloc_place: out.compute = &p.deform_alloc_place; break;
+    case ScenePipelineSlot::live_fit_pyramid: out.compute = &p.live_fit_pyramid; break;
+    case ScenePipelineSlot::live_fit_spans: out.compute = &p.live_fit_spans; break;
+    case ScenePipelineSlot::live_fit_write: out.compute = &p.live_fit_write; break;
     case ScenePipelineSlot::motion: out.compute = &p.motion; break;
     case ScenePipelineSlot::clas_chunks: out.compute = &p.clas_chunks; break;
     case ScenePipelineSlot::tlas_references: out.compute = &p.tlas_references; break;
@@ -2237,6 +2247,7 @@ void SceneRenderer::destroy() noexcept {
     delete cull_instances_;
     cull_instances_ = nullptr;
   }
+  live_fit_.destroy(device);  // W241
   if (graph_ != nullptr) {
     graph_->reset();
     delete graph_;
@@ -2660,6 +2671,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.vertex_color = scene_->data().vertex_colors.any();
   facts.tint = scene_->data().tinted;
   facts.whitecaps = water_whitecaps_held(scene_->data());
+  facts.live_fit = live_fit_bodies(*scene_, nullptr, nullptr) != 0u;
   return facts;
 }
 
@@ -3050,7 +3062,9 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.gpu_deform_alloc = timer_.ms("deform alloc");
     // The static shape caches' rebuilds (R124): one dispatch per cached instance on a frame whose
     // morph weights changed, zero on every other.
-    last.gpu_deform_cache = timer_.ms("deform cache");
+    // And the live bodies' fitted levels (W241), as much a step before the frame's cut that only a
+    // deforming body has; no zone, and nothing added, where no body is fitted.
+    last.gpu_deform_cache = timer_.ms("deform cache") + timer_.ms("live fit");
     last.gpu_rt_records = timer_.ms("records");
     last.gpu_rt_ranges = timer_.ms("ranges");
     last.gpu_rt_drop = timer_.ms("ranges drop");
@@ -5905,6 +5919,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     tg.staging = graph.import_buffer("record staging", records_.staging, gfx::PipelineStage::Host,
                                      gfx::MemoryAccess::HostWrite);
   }
+  tg.lods = record_live_fit(graph, tg.lods);  // W241: the live bodies' errors, before any cull
   // The streamed scene's page pool and its feedback. The pool buffers have to be *declared*, not
   // only written: a page upload is a transfer into the same `clusters`, `quantized`, `attributes`
   // and `triangles` the cull pass, the rasterizers, the resolve and the CLAS builds read, and the

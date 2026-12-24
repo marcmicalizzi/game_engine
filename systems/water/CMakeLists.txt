@@ -70,6 +70,8 @@ engine_module_tests(NAME water PARTS 5
           tests/live_claim_trial_tests.cpp
           # W241: a live grid body's levels fit to its state, on the CPU; no device.
           tests/live_levels_tests.cpp
+          # W241: the pass that fits them on the card, against that rule, and a scene drawn with it.
+          tests/live_fit_tests.cpp
           # W360: a fall's foot at a live domain's edge is the grid body's plunge, drawn on its state.
           tests/live_plunge_tests.cpp
           # W190: an open body's plane meets its outline and its depth map's square as one surface.
