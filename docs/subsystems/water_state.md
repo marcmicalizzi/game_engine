@@ -419,6 +419,17 @@ front also stands) are two arrays made only for a solver with such a quantity, a
 configuration takes the arithmetic it took, which the slope's pinned bytes (two carried quantities,
 the first fed by the whole dissipation) hold.
 
+**Faces given by a finer grid** (W195, 2026-12-23, written as text and not yet built;
+[water-nested-tiles](../experiments/water-nested-tiles.md)). Where a grid of cells twice as wide
+meets a finer one, the finer grid's step computes the faces between them and the coarser takes the
+sum: `Solver::x_face` and `y_face` read a step's fluxes, `join_faces` (`levels.h`) makes two into
+one, and `Inputs::edge_faces` hands them, a run a side, to a side whose cells there are walls. They
+replace the wall's fluxes before the update and are counted in that edge's sum, so the ledger closes
+over them. Refused on cells that are no walls, past the side, not finite, or for a solver with
+carried quantities. A step given none runs two short loops over four empty lists and the arithmetic
+it ran. `coarsen` and `refine`, beside them, make four cells one and one four, keeping the water and
+the momentum. Held by `tests/levels_tests.cpp`; the seam at work is water_live's.
+
 ## The cases
 
 `domain/water_state/tests/water_state_tests.cpp` and `hollow_tests.cpp`, each with its bound and
@@ -932,7 +943,7 @@ Memory is not what limits a domain on any card the engine runs on; the step's ti
 
 ### Level of detail
 
-In the order the stages build it: **one domain, tiled from the start, at one cell size**; then **whole tiles asleep or awake** by need and by the observers' distance ([ADR-0010](../adr/0010-deterministic-sim-and-lod-contract.md)), a sleeping tile drawing its baked answer; then **nested tiles two to one**, a far tile at twice the cell, the coarse face receiving exactly the sum of what its fine faces sent over all of the fine side's sub-steps; and beyond every tile the baked far field. A tile retires when its state has settled to the baked answer within the bound W176's check states; an unsettled tile retires only beyond every observer's range (by distance with hysteresis, never a view frustum), its difference going to the ledger. Stepping far tiles less often and the cheaper waves where they are provably enough ([grounding §1](../experiments/water-state-grounding.md#what-hydrology-uses-instead-three-cheaper-waves)) are shortcuts and come after, each with its switch.
+In the order the stages build it: **one domain, tiled from the start, at one cell size**; then **whole tiles asleep or awake** by need and by the observers' distance ([ADR-0010](../adr/0010-deterministic-sim-and-lod-contract.md)), a sleeping tile drawing its baked answer; then **nested tiles two to one**, a far tile at twice the cell, the coarse face receiving exactly the sum of what its fine faces sent over all of the fine side's sub-steps (written in the reference with one sub-step length for both, W195, [water-nested-tiles](../experiments/water-nested-tiles.md)); and beyond every tile the baked far field. A tile retires when its state has settled to the baked answer within the bound W176's check states; an unsettled tile retires only beyond every observer's range (by distance with hysteresis, never a view frustum), its difference going to the ledger. Stepping far tiles less often and the cheaper waves where they are provably enough ([grounding §1](../experiments/water-state-grounding.md#what-hydrology-uses-instead-three-cheaper-waves)) are shortcuts and come after, each with its switch.
 
 **Steep ground stays baked.** What was read: a uniform flow on Manning friction breaks into roll waves past a Froude number of 1.5, which is physics a solver should show and cannot hold still; the wet and dry schemes read were tested on gentle slopes only (about 0.05); and a decimetre grid resolves neither a step's jet nor its clasts. What was not read: the slope at which the hydrostatic assumption itself fails (two sources reached only as search summaries, so no number is used here; one read on 2026-12-01 as far as its abstract, with a second paper's, under "The mixed tier" below). So the rule is by the steady solve's own classing of reaches: a step-pool or cascade reach keeps its reach-averaged answer, and its steps enter a live pool below them as sources of momentum, air and foam. The pools, the confluences, the water behind a dam and the shore are where the state runs.
 
