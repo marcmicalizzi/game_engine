@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <string>
 
 using namespace engine;
@@ -26,6 +27,50 @@ namespace {
 
 constexpr u32 k_downtown = static_cast<u32>(DistrictKind::Downtown);
 constexpr u32 k_point = static_cast<u32>(Archetype::PointTower);
+
+// The limits the first point towers were built to, every one set and written out here apart from
+// the named examples: the pins below are theirs. The ratio is this set's own choice, no source's.
+PointTowerLimits first_limits() {
+  PointTowerLimits l;
+  l.storey_area_max = 929.0304f;
+  l.short_side_max = 30.48f;
+  l.long_side_max = 39.62f;
+  l.side_ratio_max = 1.3f;
+  l.side_clearance = 6.1f;
+  l.coverage_max = 0.65f;
+  l.tall_coverage_max = 0.5f;
+  l.tall_height = 91.44f;
+  l.travel_max = 30.0f;
+  l.riser_max = 0.1778f;
+  l.tread_min = 0.2794f;
+  l.flight_width = 1.1176f;
+  l.dwelling_depth_max = 9.14f;
+  l.cars_per_hoistway = 4;
+  return l;
+}
+
+// A stair and nothing else, the least that sizes a core. The three figures are this file's own.
+PointTowerLimits stair_only() {
+  PointTowerLimits l;
+  l.riser_max = 0.18f;
+  l.tread_min = 0.28f;
+  l.flight_width = 1.1f;
+  return l;
+}
+
+PointTowerLimits example(const char* name) {
+  PointTowerLimits l;
+  REQUIRE(point_tower_example(name, l));
+  return l;
+}
+
+TowerLimits converted(const PointTowerLimits& limits) {
+  TowerLimits t;
+  std::string error;
+  const bool ok = convert_tower_limits(limits, t, error);
+  REQUIRE_MESSAGE(ok, error);
+  return t;
+}
 
 // The default island with the point tower's switch on: the weight the shipped downtown gives the
 // slab, beside the slab's. `lot_width_max` widens downtown's lots where a case wants wide ones.
@@ -44,21 +89,21 @@ IslandParams weighted_params_source(u64 seed, f32 radius, f32 lot_width_max = 0.
   return source;
 }
 
-Plan plan_of(const IslandParams& source) {
+Params params_of(const IslandParams& source, const PointTowerLimits& limits) {
   Params p;
   std::string error;
   const bool ok = params_from_schema(source, p, error);
   REQUIRE_MESSAGE(ok, error);
-  return make_plan(p);
+  p.rules.tower = converted(limits);
+  return p;
+}
+
+Plan plan_of(const IslandParams& source, const PointTowerLimits& limits = first_limits()) {
+  return make_plan(params_of(source, limits));
 }
 
 Params weighted_params(u64 seed, f32 radius, f32 lot_width_max = 0.0f) {
-  const IslandParams source = weighted_params_source(seed, radius, lot_width_max);
-  Params p;
-  std::string error;
-  const bool ok = params_from_schema(source, p, error);
-  REQUIRE_MESSAGE(ok, error);
-  return p;
+  return params_of(weighted_params_source(seed, radius, lot_width_max), first_limits());
 }
 
 const Plan& weighted_plan() {
@@ -75,18 +120,19 @@ Vector<u32> towers_of(const Plan& plan) {
   return lots;
 }
 
-// Every point tower of the weighted island, at the rooms stage.
+// Every point tower of a plan, at the rooms stage.
+Vector<Building> towers_on(const Plan& plan) {
+  const Vector<u32> lots = towers_of(plan);
+  Vector<Building> out;
+  std::string error;
+  const bool ok = generate_buildings(plan, std::span<const u32>(lots.data(), lots.size()),
+                                     Stage::Rooms, nullptr, out, &error);
+  REQUIRE_MESSAGE(ok, error);
+  return out;
+}
+
 const Vector<Building>& towers() {
-  static const Vector<Building> made = [] {
-    const Vector<u32> lots = towers_of(weighted_plan());
-    Vector<Building> out;
-    std::string error;
-    const bool ok =
-        generate_buildings(weighted_plan(), std::span<const u32>(lots.data(), lots.size()),
-                           Stage::Rooms, nullptr, out, &error);
-    REQUIRE_MESSAGE(ok, error);
-    return out;
-  }();
+  static const Vector<Building> made = towers_on(weighted_plan());
   return made;
 }
 
@@ -172,6 +218,23 @@ struct Walk {
 // and every point tower on it, every field, folded in lot order.
 constexpr u64 k_weighted_plan_golden = 0x3beb5d67f1d3694dull;
 constexpr u64 k_towers_golden = 0x7809d49290f9ac83ull;
+// The same island and its towers under England's example and `stair_only`'s stair.
+constexpr u64 k_england_plan_golden = 0x2d38849429e8bfdfull;
+constexpr u64 k_england_towers_golden = 0x6fda3981e83192a6ull;
+
+// Half the way round the ring by its centre line, which is what the travel limit is held to.
+i32 half_ring(const Building& b) {
+  Rect ring = b.footprint;
+  bool first = true;
+  for (const Space& s : b.spaces) {
+    if (s.kind != SpaceKind::Corridor) continue;
+    ring = first ? s.rect
+                 : Rect{std::min(ring.x0, s.rect.x0), std::min(ring.z0, s.rect.z0),
+                        std::max(ring.x1, s.rect.x1), std::max(ring.z1, s.rect.z1)};
+    first = false;
+  }
+  return ring.width() + ring.depth() - 2 * b.corridor_cm;
+}
 
 u64 fold(const Vector<Building>& made) {
   u64 h = 0;
@@ -259,9 +322,10 @@ TEST_CASE("city point tower: every one of a weighted town passes every validator
 }
 
 // Each bound is a source's own, converted to centimetres and rounded towards the strict side, and
-// is written here apart from the grammar's constants. Fails when a tower leaves one. The core's
-// share of a floor, the dwellings a floor and the slenderness have no bound here because no source
-// that gives one could be read (the grounding page lists them): the case prints what they are.
+// is written here apart from the limits the towers were built to. Fails when a tower leaves one.
+// The core's share of a floor, the dwellings a floor and the slenderness have no bound here because
+// no source that gives one could be read (the grounding page lists them): the case prints what they
+// are.
 TEST_CASE("city point tower: the plates are inside the limits their sources give") {
   f64 ratio_max = 0.0, share_min = 1.0, share_max = 0.0, slender_max = 0.0;
   i64 area_min = i64{1} << 40, area_max = 0;
@@ -433,6 +497,7 @@ TEST_CASE("city point tower: the coverage, the ratio and the walk each stop a pl
   Lot& l = plan.lots[lot];
   Style& style = plan.params.styles[k_downtown];
   style.setback_rear_cm = 0;
+  plan.params.rules.tower.travel_max_cm = 0;  // the walk here is the building rules' own
   const Rect at = l.rect;
   const bool along_x = l.front == 1 || l.front == 3;
   for (const Limits rules : {Limits{0.33f, 30.0f}, Limits{0.36f, 60.0f}, Limits{0.28f, 26.0f}}) {
@@ -454,16 +519,7 @@ TEST_CASE("city point tower: the coverage, the ratio and the walk each stop a pl
         ++built;
         const i64 fw = b.footprint.width();
         const i64 fd = b.footprint.depth();
-        Rect ring = b.footprint;
-        bool first = true;
-        for (const Space& s : b.spaces) {
-          if (s.kind != SpaceKind::Corridor) continue;
-          ring = first ? s.rect
-                       : Rect{std::min(ring.x0, s.rect.x0), std::min(ring.z0, s.rect.z0),
-                              std::max(ring.x1, s.rect.x1), std::max(ring.z1, s.rect.z1)};
-          first = false;
-        }
-        const i32 half = ring.width() + ring.depth() - 2 * b.corridor_cm;
+        const i32 half = half_ring(b);
         CHECK(fw * fd * 100 <= i64{w} * d * 65);
         CHECK(std::max(fw, fd) * 10 <= std::min(fw, fd) * 13);
         CHECK(half <= plan.params.rules.max_travel_cm);
@@ -477,6 +533,216 @@ TEST_CASE("city point tower: the coverage, the ratio and the walk each stop a pl
                       << " of the lot, " << ratio << " : 1, half the ring " << half_max << " cm");
     CHECK(built > 0);
     CHECK(refused > 0);
+  }
+}
+
+// Fails when a limit is not read, or when one left out still limits. One large hand-made lot, under
+// rules whose own figures are out of the way: a tower with a stair and no other limit breaks every
+// one of these, and the same with that one limit set keeps it.
+TEST_CASE("city point tower: each limit binds when it is set, and limits nothing when it is not") {
+  Plan plan = weighted_plan();
+  REQUIRE(!towers().empty());
+  const u32 lot = towers()[0].lot;
+  Lot& l = plan.lots[lot];
+  l.rect = Rect{l.rect.x0, l.rect.z0, l.rect.x0 + 6000, l.rect.z0 + 6000};
+  Style& style = plan.params.styles[k_downtown];
+  style.setback_rear_cm = 0;
+  style.coverage_q = k_q16;
+  style.floors_min = 40;
+  style.floors_max = 40;
+  style.height_max_cm = 20000;
+  plan.params.rules.max_travel_cm = 6000;
+  auto build = [&](const PointTowerLimits& limits) {
+    plan.params.rules.tower = converted(limits);
+    Grammar grammar(plan);
+    Building b;
+    std::string error;
+    REQUIRE_MESSAGE(grammar.generate(lot, Stage::Floors, b, &error), error);
+    return b;
+  };
+  auto sides = [](const Building& b, bool longer) {
+    const i32 w = b.footprint.width(), d = b.footprint.depth();
+    return f64(longer ? std::max(w, d) : std::min(w, d));
+  };
+  // The core's two rows, which is what a stair's length sets.
+  auto rows = [](const Building& b) {
+    return -f64(std::min(b.cores[0].rect.width(), b.cores[0].rect.depth())) -
+           f64(std::max(b.cores[0].rect.width(), b.cores[0].rect.depth()));
+  };
+  struct Limit {
+    const char* what;
+    void (*set)(PointTowerLimits&);
+    f64 most;  // the measure below is at most this with the limit, and more without
+  };
+  const Limit limits[] = {
+      {"storey_area_max", [](PointTowerLimits& x) { x.storey_area_max = 900.0f; }, 9.0e6},
+      {"short_side_max", [](PointTowerLimits& x) { x.short_side_max = 27.0f; }, 2700.0},
+      {"long_side_max", [](PointTowerLimits& x) { x.long_side_max = 35.0f; }, 3500.0},
+      {"side_ratio_max", [](PointTowerLimits& x) { x.side_ratio_max = 1.24f; }, 1.24},
+      {"side_clearance", [](PointTowerLimits& x) { x.side_clearance = 16.0f; }, -1600.0},
+      {"coverage_max", [](PointTowerLimits& x) { x.coverage_max = 0.25f; }, 0.25},
+      {"tall_height",
+       [](PointTowerLimits& x) {
+         x.tall_coverage_max = 0.25f;
+         x.tall_height = 40.0f;
+       },
+       4000.0},
+      {"travel_max", [](PointTowerLimits& x) { x.travel_max = 29.5f; }, 2950.0},
+      {"dwelling_depth_max", [](PointTowerLimits& x) { x.dwelling_depth_max = 7.0f; }, 700.0},
+      {"cars_per_hoistway", [](PointTowerLimits& x) { x.cars_per_hoistway = 1; }, 1.0},
+  };
+  auto measure = [&](u32 i, const Building& b) -> f64 {
+    switch (i) {
+      case 0: return f64(b.footprint.area());
+      case 1: return sides(b, false);
+      case 2: return sides(b, true);
+      case 3: return sides(b, true) / sides(b, false);
+      case 4: return -f64(std::min(b.footprint.x0, b.lot_rect.x1 - b.footprint.x1));
+      case 5: return f64(b.footprint.area()) / f64(b.lot_rect.area());
+      case 6: return f64(b.height_cm());
+      case 7: return f64(half_ring(b));
+      case 8: return f64(b.bay_x_cm);
+      default: break;
+    }
+    u32 cars = 0;
+    for (const Core& c : b.cores)
+      cars = std::max<u32>(cars, c.elevators);
+    return f64(cars);
+  };
+  const Building open = build(stair_only());
+  for (u32 i = 0; i < std::size(limits); ++i) {
+    PointTowerLimits one = stair_only();
+    limits[i].set(one);
+    const f64 without = measure(i, open);
+    const f64 with = measure(i, build(one));
+    CHECK_MESSAGE(without > limits[i].most, std::string(limits[i].what) << ": " << without);
+    CHECK_MESSAGE(with <= limits[i].most, std::string(limits[i].what) << ": " << with);
+  }
+  // A lower riser is more of them, a deeper tread and a wider landing a longer flight.
+  for (const auto change : {+[](PointTowerLimits& x) { x.riser_max = 0.15f; },
+                            +[](PointTowerLimits& x) { x.tread_min = 0.32f; },
+                            +[](PointTowerLimits& x) { x.flight_width = 1.4f; }}) {
+    PointTowerLimits one = stair_only();
+    change(one);
+    CHECK(rows(build(one)) < rows(open));
+  }
+  MESSAGE("a stair and no other limit: " << open.footprint.width() << " by "
+                                         << open.footprint.depth() << " cm, " << open.floors.size()
+                                         << " floors");
+}
+
+// Fails when the separation's arithmetic wraps on a very wide lot, which no area limit now stops:
+// stairs 0.97 of the diagonal apart need a core over 500 m long, and the squares pass 64 bits.
+TEST_CASE("city point tower: the stairs' separation holds on a plate half a kilometre long") {
+  Plan plan = weighted_plan();
+  REQUIRE(!towers().empty());
+  const u32 lot = towers()[0].lot;
+  Lot& l = plan.lots[lot];
+  l.rect = Rect{l.rect.x0, l.rect.z0, l.rect.x0 + 80000, l.rect.z0 + 80000};
+  Rules& r = plan.params.rules;
+  r.tower = converted(stair_only());
+  r.stair_separation_q = to_q16(0.97f);
+  r.max_travel_cm = 200000;
+  Grammar grammar(plan);
+  Building b;
+  std::string error;
+  REQUIRE_MESSAGE(grammar.generate(lot, Stage::Floors, b, &error), error);
+  auto middle = [](const Rect& q) { return Spot{(q.x0 + q.x1) / 2.0, (q.z0 + q.z1) / 2.0}; };
+  const Spot p = middle(b.cores[0].rect), q = middle(b.cores[2].rect);
+  const f64 apart = std::hypot(p.x - q.x, p.z - q.z) /
+                    std::hypot(f64(b.footprint.width()), f64(b.footprint.depth()));
+  CHECK_MESSAGE(apart >= 0.9699, "apart " << apart);
+  CHECK(std::max(b.footprint.width(), b.footprint.depth()) > 50000);
+}
+
+// Fails when a rule set that picks no limits builds a point tower or moves any other lot, when an
+// example gains or loses a figure that changes what it builds, or when a set that is out of range
+// or half given is taken.
+TEST_CASE("city point tower: nothing picked builds none, and each named example builds its own") {
+  const IslandParams source = weighted_params_source(k_golden_seed, 2000.0f);
+  auto same_as_default = [](const Plan& plan) {
+    const Plan& base = default_plan();
+    REQUIRE(plan.lots.size() == base.lots.size());
+    u32 moved = 0;
+    for (u32 i = 0; i < plan.lots.size(); ++i)
+      moved += plan.lots[i].archetype == base.lots[i].archetype ? 0u : 1u;
+    return moved == 0;
+  };
+  Params none;
+  std::string error;
+  REQUIRE_MESSAGE(params_from_schema(source, none, error), error);
+  Plan bare = make_plan(none);
+  CHECK(towers_of(bare).empty());
+  CHECK(same_as_default(bare));
+  // And a lot dealt one under other rules is refused, with the reason.
+  REQUIRE(!towers().empty());
+  bare.lots[towers()[0].lot].archetype = Archetype::PointTower;
+  Building b;
+  Grammar grammar(bare);
+  CHECK(!grammar.generate(towers()[0].lot, Stage::Massing, b, &error));
+  CHECK_MESSAGE(error.find("pick no limits") != std::string::npos, error);
+
+  REQUIRE(point_tower_examples().size() == 2);
+  // England's document sizes no stair, so alone it builds none.
+  const Plan england = plan_of(source, example("england"));
+  CHECK(towers_of(england).empty());
+  CHECK(same_as_default(england));
+  // With a stair of the scene's own it does; and New York's builds the first towers over again.
+  PointTowerLimits england_stair = stair_only();
+  england_stair.travel_max = example("england").travel_max;
+  struct Made {
+    const char* what;
+    PointTowerLimits limits;
+    u64 plan_golden, towers_golden;
+  };
+  const Made sets[] = {
+      {"new_york_city", example("new_york_city"), k_weighted_plan_golden, k_towers_golden},
+      {"england and a stair", england_stair, k_england_plan_golden, k_england_towers_golden},
+  };
+  Report report;
+  for (const Made& m : sets) {
+    const Plan plan = plan_of(source, m.limits);
+    const Vector<Building> made = towers_on(plan);
+    REQUIRE(!made.empty());
+    i64 least = i64{1} << 40, most = 0;
+    f64 ratio = 0.0;
+    u32 low = 1000, high = 0;
+    for (const Building& t : made) {
+      report.clear();
+      validate_building(plan, t, report);
+      CHECK_MESSAGE(report.passed(), std::string(m.what)
+                                         << " lot " << t.lot_id << ": " << rules_of(report));
+      const i64 w = t.footprint.width(), d = t.footprint.depth();
+      least = std::min(least, w * d);
+      most = std::max(most, w * d);
+      ratio = std::max(ratio, f64(std::max(w, d)) / f64(std::min(w, d)));
+      low = std::min(low, t.floors.size());
+      high = std::max(high, t.floors.size());
+    }
+    const u64 plan_hash = hash_plan(plan);
+    const u64 towers_hash = fold(made);
+    MESSAGE(std::string(m.what) << ": " << made.size() << " towers, plates " << least / 10000
+                                << " to " << most / 10000 << " m2, sides to " << ratio << " : 1, "
+                                << low << " to " << high << " floors; plan " << hex(plan_hash)
+                                << ", towers " << hex(towers_hash));
+    CHECK_MESSAGE(plan_hash == m.plan_golden, std::string(m.what) << ": " << hex(plan_hash));
+    CHECK_MESSAGE(towers_hash == m.towers_golden, std::string(m.what) << ": " << hex(towers_hash));
+  }
+
+  PointTowerLimits kept;
+  CHECK(!point_tower_example("nowhere", kept));
+  TowerLimits t;
+  for (const auto spoil : {+[](PointTowerLimits& x) { x.coverage_max = 1.5f; },
+                           +[](PointTowerLimits& x) { x.storey_area_max = -1.0f; },
+                           +[](PointTowerLimits& x) { x.travel_max = std::nanf(""); },
+                           +[](PointTowerLimits& x) { x.cars_per_hoistway = 0; },
+                           +[](PointTowerLimits& x) { x.tall_height.reset(); },
+                           +[](PointTowerLimits& x) { x.tread_min.reset(); }}) {
+    PointTowerLimits bad = first_limits();
+    spoil(bad);
+    error.clear();
+    CHECK(!convert_tower_limits(bad, t, error));
+    CHECK(!error.empty());
   }
 }
 

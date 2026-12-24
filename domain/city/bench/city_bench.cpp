@@ -105,6 +105,9 @@ const Plan& towers_plan() {
     Plan out;
     std::string error;
     (void)params_from_schema(source, p, error);
+    PointTowerLimits limits;  // a named example: without limits the rules build no point tower
+    (void)point_tower_example("new_york_city", limits);
+    (void)convert_tower_limits(limits, p.rules.tower, error);
     (void)generate_plan(p, out, error);
     return out;
   }();

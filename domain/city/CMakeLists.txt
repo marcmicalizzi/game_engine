@@ -27,7 +27,7 @@ engine_module(NAME city LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR placement:
   DEPS base containers math hash json schema schemas io log jobs city_schemas scene_gen tunables
   SOURCES src/params.cpp src/plan.cpp src/plan_io.cpp src/building.cpp src/walls.cpp
           src/interior.cpp src/interior_cells.cpp
-          src/point_tower.cpp
+          src/point_tower.cpp src/tower_limits.cpp
           src/validate.cpp src/fragment.cpp src/scene_generator.cpp)
 
 engine_module_tests(NAME city
