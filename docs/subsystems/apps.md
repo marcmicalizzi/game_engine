@@ -67,6 +67,8 @@ engine-cli --doc ./world doc.merge '{"base_layer":"base","ours_layer":"quest","t
 engine-cli gpu.adapters                       # what the machine's GPUs support (see gfx.md)
 engine-cli gpu.adapters --report adapters.json  # the same, as a file to send back
 engine-cli audio.devices                      # what it can play to, each endpoint's layout (see audio.md)
+engine-cli script.types '{"types":["engine.doc.Attribution"]}'   # the typed API as Luau definitions (scripting.md)
+engine-cli script.check '{"source":"local n = 1\nreturn n\n"}'   # whether a script compiles; it does not run
 
 # the day-one operations (protocol.md, "The day-one operations")
 engine-cli content.build '{"source":"prop.glb","output":"prop.clusters","jobs":8}'
@@ -99,7 +101,7 @@ engine-cli --doc ./world lease.list
 
 A method that lives in the host rather than on disk — a runtime world's tick, a loaded scene — starts fresh with every engine-cli call, because each call spawns its own host; `session.run_headless` twice through engine-cli runs two fresh worlds, and through one engine-host (or engine-mcp) the second continues the first. A save is how a world crosses that line: `session.save_game` after a run through one host, and `session.load_game` in another, continue it where it stopped ([world](world.md#save-and-load)). Through engine-cli a save takes the world of that call's own host, which has not run, so it saves the document and the store at tick 0; save through the host that ran the world.
 
-`audio.devices` is registered by engine-host only when the build has the audio capability (ADR-0027): the app links `domain/audio` when the target exists and defines `ENGINE_HOST_AUDIO` for the one registration line, as engine-view does for animation, and a minimal build's host answers it "method not found". An empty device list is a normal answer — a CI runner or the headless server has no audio device — exactly as an empty adapter list is.
+`audio.devices` is registered by engine-host only when the build has the audio capability (ADR-0027): the app links `domain/audio` when the target exists and defines `ENGINE_HOST_AUDIO` for the one registration line, as engine-view does for animation, and a minimal build's host answers it "method not found". An empty device list is a normal answer — a CI runner or the headless server has no audio device — exactly as an empty adapter list is. `script.types` and `script.check` ([scripting](scripting.md#checking-a-script-before-it-runs), roadmap G49; written, not yet compiled or run) are engine-host's the same way, over the scripting capability: `apps/engine_host/CMakeLists.txt` compiles `script_methods.cpp` where the capability is built and an empty registration where it is not, so a minimal build's host has neither.
 
 **engine-view.**
 ```
