@@ -218,8 +218,8 @@ TEST_CASE("scatter keep: a far tile is the near tile's placements the ring still
     const f32 kept[2] = {boulders, scrub};
     context.ring = ring;
     context.kept_scale = kept;
-    const bool ok = opened.desc->tile(opened.state, scene_gen::TileCoord{x, 1}, context, out,
-                                      &error);
+    const bool ok =
+        opened.desc->tile(opened.state, scene_gen::TileCoord{x, 1}, context, out, &error);
     context.kept_scale = {};
     return ok;
   };
