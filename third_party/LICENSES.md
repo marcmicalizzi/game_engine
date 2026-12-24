@@ -58,6 +58,7 @@ above, which `tools/license-check.ps1` holds to its list; it does not read this 
 | UnrealEngineSkyAtmosphere, `Resources/RenderSkyCommon.hlsl` (Sebastien Hillaire; github.com/sebh/UnrealEngineSkyAtmosphere) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | MIT: Copyright (c) 2020 Epic Games, Inc. (the repository's `LICENSE`; the file's own line, "Copyright Epic Games, Inc. All Rights Reserved.", names no licence of its own) | the sky-view table's zenith mapping, its horizon and its inverse | `domain/gfx/shaders/sky.slang` (`sky_horizon`, `sky_view_uv`, `sky_view_direction`) and its CPU mirror `domain/gfx/tests/sky_reference.h` |
 | "Gradient noise derivatives" (Inigo Quilez; iquilezles.org/articles/gradientnoise) | the article and the site's index of articles, read at iquilezles.org on 2026-12-24 | MIT: the index says so of the articles' technical code snippets; the article itself states no terms, and neither page gives a copyright line | 2D gradient noise with its analytic derivative: the quintic fade, the fade's derivative, the value and the gradient | `domain/gfx/shaders/water.slang` (`water_channel_noise`, and the value half in `water_channel_noise_wrapped`), `domain/gfx/shaders/ground_detail.slang` (`ground_gradient_noise3`); the CPU mirrors `domain/gfx/tests/water_live_detail_reference.h` (`channel_noise`) and `domain/gfx/tests/ground_detail_reference.h` (`gradient_noise3`), and `domain/gfx/tests/ground_detail_reference_v2.h`, which is frozen by its own rule and so is credited here alone |
 | pvlib python, `pvlib/clearsky.py` (github.com/pvlib/pvlib-python) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | BSD-3-Clause: Copyright (c) 2023 pvlib python Contributors; Copyright (c) 2014 PVLIB python Development Team; Copyright (c) 2013 Sandia National Laboratories | two clear-sky models at sea level: `bird` (Bird and Hulstrom 1981) and, in part, `ineichen` (Ineichen and Perez 2002) | `domain/gfx/tests/sky_balance_tests.cpp` (`bird`, `ineichen`), a test only |
+| meshoptimizer, `demo/clusterlod.h` (Arseny Kapoulkine; github.com/zeux/meshoptimizer), which the first table also records as a dependency | v1.2; licence read at raw.githubusercontent.com on 2026-12-24 | MIT: Copyright (c) 2016-2026 Arseny Kapoulkine | the cluster LOD builder's loop (`clodBuild`), its cap on an error by the longest edge, and the shell of its `simplify` | `domain/geometry/src/cluster_lod.cpp` (`build_lod_groups`, `limit_error_by_edges`, `simplify_regular`, `simplify_heightfield`, `simplify_loose`) |
 
 ### The notices
 
@@ -143,6 +144,9 @@ Copyright (c) 2020 Epic Games, Inc.
 
 Gradient noise derivatives:
 Inigo Quilez, iquilezles.org (the site gives no copyright line)
+
+meshoptimizer:
+Copyright (c) 2016-2026 Arseny Kapoulkine
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
