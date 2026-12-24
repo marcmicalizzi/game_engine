@@ -6,7 +6,7 @@
 .DESCRIPTION
   The reader over build trees written here, no compiler and no shader: one measurement, several (the
   largest, the sums, the two compilers' groups kept apart, the bytes beside each, what the configure
-  listed), a tree with none, a file that is not a measurement refused by its name in the tree, the
+  listed), a tree whose measurements are not what its configure listed, a tree with none, a file that is not a measurement refused by its name in the tree, the
   fixtures under Testing left out, and an output that names no path but the build tree it was given.
 
       pwsh tools/embed-costs.Tests.ps1
@@ -47,20 +47,22 @@ function Invoke-Tool([string[]]$arguments) {
   $text = ($out -join "`n")
   [pscustomobject]@{
     Code = $code; Text = $text; Error = [string](Get-Content -LiteralPath $errors -Raw)
-    Json = $(if ($code -eq 0) { $text | ConvertFrom-Json } else { $null })
+    Json = $(if ($text) { $text | ConvertFrom-Json } else { $null })
   }
 }
 
 try {
   Write-Host 'one measurement'
   Write-File 'one' 'domain/gfx/shaders/gfx/src/plain.spv.cpp.cost' "peak_mb 120`nseconds 0.1`n"
+  Write-File 'one' 'shaders/embed.txt' "ceiling_mb 1024`nembed plain|a|b|c`n"
+  Write-File 'one' 'shaders/pool.txt' "line_mb 1536`n"
   $r = Invoke-Tool @('-BuildDir', 'one')
   Test-That 'is read, its largest and its sum the same' {
     $r.Code -eq 0 -and $r.Json.embedded.measured -eq 1 -and $r.Json.embedded.largest.module -eq 'plain' -and
     $r.Json.embedded.largest.peak_mb -eq 120 -and $r.Json.embedded.sum_peak_mb -eq 120 -and $r.Json.embedded.sum_seconds -eq 0.1
   }
-  Test-That 'with nothing beside it: no bytes, no list and no compiler are made up' {
-    $null -eq $r.Json.embedded.largest.spirv_bytes -and $null -eq $r.Json.embedded.listed -and $null -eq $r.Json.compiler
+  Test-That 'with nothing beside it: no bytes and no compiler are made up' {
+    $null -eq $r.Json.embedded.largest.spirv_bytes -and $null -eq $r.Json.compiler
   }
   Test-That 'the group with no measurement says none and has no largest' {
     $r.Json.shaders.measured -eq 0 -and $null -eq $r.Json.shaders.largest -and $r.Json.shaders.sum_peak_mb -eq 0
@@ -77,7 +79,7 @@ try {
   # The meter writes its lines as they are on every system; a carriage return is still read.
   Write-File 'many' "$gfx/src/large.spv.cpp.cost" "peak_mb 652`r`nseconds 1.2`r`n"
   Write-File 'many' 'systems/water/shaders/water/src/other.spv.cpp.cost' "peak_mb 101`nseconds 0.2`n"
-  Write-File 'many' 'shaders/embed.txt' "ceiling_mb 1024`nheader_bytes 1024`nembed small|a|b|c`nembed large|a|b|c`nembed other|a|b|c`nembed later|a|b|c`n"
+  Write-File 'many' 'shaders/embed.txt' "ceiling_mb 1024`nheader_bytes 1024`nembed small|a|b|c`nembed large|a|b|c`nembed other|a|b|c`n"
   Write-File 'many' 'shaders/pool.txt' "line_mb 1536`nshader small|FALSE|a|b`nshader large|TRUE|a|b`n"
   Write-File 'many' 'CMakeFiles/3.28.3/CMakeCXXCompiler.cmake' "set(CMAKE_CXX_COMPILER_ID `"Clang`")`nset(CMAKE_CXX_COMPILER_VERSION `"18.1.3`")`nset(CMAKE_CXX_COMPILER_VERSION_INTERNAL `"`")`n"
   # A fixture of the tools' own tests, which is no measurement of this build and not even one.
@@ -95,8 +97,8 @@ try {
   Test-That 'each has its SPIR-V''s bytes, from either group' {
     $r.Json.embedded.largest.spirv_bytes -eq 4000 -and $r.Json.shaders.largest.spirv_bytes -eq 4000
   }
-  Test-That 'a tree built in part shows it: three measured of four listed' {
-    $r.Json.embedded.listed -eq 4 -and $r.Json.shaders.listed -eq 2
+  Test-That 'a whole tree: as many measured as listed, in both groups' {
+    $r.Json.embedded.listed -eq 3 -and $r.Json.shaders.listed -eq 2
   }
   Test-That 'the compiler and its version, as the configure found them' { $r.Json.compiler -eq 'Clang 18.1.3' }
   Test-That 'every module, the largest peak first' {
@@ -107,6 +109,30 @@ try {
   }
   Test-That 'no path of the machine is in the output: the build tree as it was given and nothing above it' {
     $r.Json.build_dir -eq 'many' -and -not $r.Text.Contains((Split-Path -Leaf $scratch))
+  }
+
+  Write-Host 'a tree that is not whole: the figures it has, a line that says so, and never exit 0'
+  # The embedded modules listed, measured, the shaders listed, measured; null is no list at all.
+  $partial = [ordered]@{
+    'no embedded module measured' = @('a b', '', 'a b', 'a b'); 'an embedded module missing' = @('a b', 'a', 'a b', 'a b')
+    'no shader measured' = @('a b', 'a b', 'a b', ''); 'a measurement the configure no longer lists' = @('a', 'a b', 'a b', 'a b')
+    'as many as listed, and not the same ones' = @('a b', 'a c', 'a b', 'a b')
+    'no list to hold it to' = @($null, 'a b', $null, 'a b')
+  }
+  $n = 0
+  foreach ($what in $partial.Keys) {
+    $n++
+    $p = $partial[$what]
+    $names = @($p | ForEach-Object { , @("$_".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) })
+    foreach ($m in $names[1]) { Write-File "part$n" "$gfx/src/$m.spv.cpp.cost" "peak_mb 90`nseconds 0.1`n" }
+    foreach ($m in $names[3]) { Write-File "part$n" "$gfx/$m.cost" "peak_mb 300`nseconds 0.1`n" }
+    if ($null -ne $p[0]) { Write-File "part$n" 'shaders/embed.txt' ("ceiling_mb 1024`n" + (@($names[0] | ForEach-Object { "embed $_|a|b|c`n" }) -join '')) }
+    if ($null -ne $p[2]) { Write-File "part$n" 'shaders/pool.txt' ("line_mb 1536`n" + (@($names[2] | ForEach-Object { "shader $_|FALSE|a|b`n" }) -join '')) }
+    $r = Invoke-Tool @('-BuildDir', "part$n")
+    Test-That "${what}: exit 1" {
+      $r.Code -eq 1 -and $r.Error.Contains('is not whole') -and $r.Json.embedded.measured -eq $names[1].Count -and
+      $r.Json.shaders.measured -eq $names[3].Count
+    }
   }
 
   Write-Host 'none'

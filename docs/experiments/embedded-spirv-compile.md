@@ -120,7 +120,9 @@ driver, for the smaller modules of its day, and what drives that time, which is 
 **Reading any build tree.** `tools/embed-costs.ps1` prints the largest and the sum as JSON, with the
 tree's compiler and version, and compiles nothing (`-Modules` lists every module). It prints two groups,
 never added together: `embedded`, the C++ compiler over the modules' bytes, and `shaders`, slangc over
-the shaders, so 711 and 2,087 for one module are two compilers' peaks. A tree with no measurement, or a file that is not one, is refused by name with exit 1; `tools.embed_costs`
+the shaders, so 711 and 2,087 for one module are two compilers' peaks. Exit 0
+says every module the configure listed is measured, in both groups; a tree that is not whole prints
+what it has and exits 1. A tree with no measurement, or a file that is not one, is refused by name with exit 1; `tools.embed_costs`
 (`tools/embed-costs.Tests.ps1`) holds that over trees written in the test:
 
 ```powershell

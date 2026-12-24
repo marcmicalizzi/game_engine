@@ -19,18 +19,22 @@
 
   Each group has `measured` (how many files), `listed` (how many the configure listed in
   shaders/embed.txt and shaders/pool.txt; null without them), `largest` (module, peak_mb, seconds,
-  spirv_bytes, and the file's path inside the build tree), `sum_peak_mb` and `sum_seconds`. `measured`
-  under `listed` is a tree built in part, and its sum is a part; a tree built at one commit and
-  configured at another still holds the older files, so read a tree whose build has finished. -Modules adds `modules`, every one,
-  the largest peak first. A peak is the compiler process's own: peak resident set on Linux, peak
-  private commit on Windows. The sum is of peaks that need not coincide, so it bounds what a build
-  holds at once and is not a measurement of it. `compiler` is the tree's C++ compiler and version, as
-  the configure found them: quote it beside a peak, which means nothing without it.
+  spirv_bytes, and the file's path inside the build tree), `sum_peak_mb` and `sum_seconds`. A tree
+  is whole when both groups have a list and measure exactly the modules on it. One that is not
+  (built in part, or holding a file of a shader since removed) still prints what it has, says so on
+  stderr and exits 1, because its largest and its sum are not the tree's. A tree configured at a new
+  commit and not built yet still holds the older figures under the same names, which nothing here
+  can tell: read a tree whose build has finished. -Modules adds `modules`, every one, the largest
+  peak first. A peak is the compiler process's own: peak resident set on Linux, peak private commit
+  on Windows. The sum is of peaks that need not coincide, so it bounds what a build holds at once
+  and is not a measurement of it. `compiler` is the tree's C++ compiler and version, as the
+  configure found them: quote it beside a peak, which means nothing without it.
 
   Files under the tree's Testing directory are fixtures of the tools' own tests and are not read.
 
-  Exit codes: 0 done, 1 no measurement in the tree or a file that is not one (named), 2 no -BuildDir or
-  one that is not a directory. A parameter it does not have is PowerShell's own error, exit 1.
+  Exit codes: 0 every module the configure listed is measured, in both groups; 1 the tree is not whole
+  (the JSON is printed), holds no measurement, or holds a file that is not one, named (no JSON); 2 no
+  -BuildDir or one that is not a directory. A parameter it does not have is PowerShell's own error, exit 1.
 #>
 [CmdletBinding()]
 param([string]$BuildDir, [switch]$Modules)
@@ -69,10 +73,22 @@ function Read-Cost([IO.FileInfo]$file, [string]$suffix) {
   }
 }
 
+# The modules the configure listed, by name (`<word> <module>|...`), or null without the list.
 function Get-Listed([string]$name, [string]$word) {
   $path = Join-Path $root "shaders/$name"
   if (-not (Test-Path -LiteralPath $path)) { return $null }
-  return @([IO.File]::ReadAllLines($path) | Where-Object { $_.StartsWith("$word ") }).Count
+  $names = @([IO.File]::ReadAllLines($path) | Where-Object { $_.StartsWith("$word ") } |
+      ForEach-Object { $_.Substring($word.Length + 1).Split('|')[0] })
+  return , $names
+}
+
+# Why a group is not whole, or nothing: the listed and the measured modules compared by name.
+function Get-Lack([string]$group, [object[]]$costs, $listed) {
+  if ($null -eq $listed) { return "$group has no list to hold its $($costs.Count) measured to" }
+  $extra = [Collections.Generic.List[string]]::new([string[]]@($costs | ForEach-Object { $_.module }))
+  $missing = @(foreach ($name in $listed) { if (-not $extra.Remove($name)) { $name } })
+  if ($missing.Count) { "$group has $($missing.Count) of $($listed.Count) listed not measured ($($missing[0]) first)" }
+  if ($extra.Count) { "$group has $($extra.Count) measured that the configure does not list ($($extra[0]) first)" }
 }
 
 function New-Group([object[]]$costs, $listed) {
@@ -82,7 +98,7 @@ function New-Group([object[]]$costs, $listed) {
   $sumSeconds = 0.0
   foreach ($c in $sorted) { $sumMb += $c.peak_mb; $sumSeconds += $c.seconds }
   $group = [ordered]@{
-    measured = $sorted.Count; listed = $listed
+    measured = $sorted.Count; listed = $(if ($null -eq $listed) { $null } else { $listed.Count })
     largest = $(if ($sorted.Count) { $sorted[0] } else { $null })
     sum_peak_mb = $sumMb; sum_seconds = [Math]::Round($sumSeconds, 1)
   }
@@ -106,11 +122,15 @@ foreach ($f in @(Get-ChildItem -Path (Join-Path $root 'CMakeFiles') -Recurse -De
   if ($id.Success -and $version.Success) { $compiler = "$($id.Groups[1].Value) $($version.Groups[1].Value)" }
 }
 
+$embeddedListed = Get-Listed 'embed.txt' 'embed'
+$shadersListed = Get-Listed 'pool.txt' 'shader'
 [ordered]@{
   tool = 'embed-costs'
   build_dir = $BuildDir
   compiler = $compiler
-  embedded = (New-Group $embedded (Get-Listed 'embed.txt' 'embed'))
-  shaders = (New-Group $shaders (Get-Listed 'pool.txt' 'shader'))
+  embedded = (New-Group $embedded $embeddedListed)
+  shaders = (New-Group $shaders $shadersListed)
 } | ConvertTo-Json -Depth 5
+$lacks = @(Get-Lack 'embedded' $embedded $embeddedListed) + @(Get-Lack 'shaders' $shaders $shadersListed)
+if ($lacks.Count) { Stop-With 1 "$BuildDir is not whole: $($lacks -join '; ')" }
 exit 0
