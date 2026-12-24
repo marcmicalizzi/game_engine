@@ -169,6 +169,7 @@ float sky_distance_to_top(float bottom, float top, float r, float h, float mu) {
 // ---- the tables' texels ------------------------------------------------------------------------
 
 // A unit range and the coordinate that puts 0 and 1 on the first and the last texel's centre.
+// Bruneton's pair; the source and its licence are at `sky_transmittance_uv`.
 float sky_tex_from_unit(float x, float n) { return 0.5 / n + x * (1.0 - 1.0 / n); }
 float sky_unit_from_tex(float u, float n) { return (u - 0.5 / n) / (1.0 - 1.0 / n); }
 
@@ -207,6 +208,11 @@ float4 sky_bilinear(uint64_t table, uint width, uint height, float2 uv, bool wra
 
 // ---- the transmittance table (Bruneton's parameterization) -------------------------------------
 
+// This mapping, its inverse below and `sky_tex_from_unit` with its own inverse follow the code of
+// Eric Bruneton's precomputed_atmospheric_scattering (atmosphere/functions.glsl): BSD-3-Clause,
+// Copyright (c) 2017 Eric Bruneton, Copyright (c) 2008 INRIA; the licence was read at
+// raw.githubusercontent.com on 2026-12-24. Its notices are kept in third_party/LICENSES.md,
+// "Routines that follow a source".
 float2 sky_transmittance_uv(SkyParams* sky, float r, float h, float mu) {
   const float bottom = sky->radii.x;
   const float top = sky->radii.y;

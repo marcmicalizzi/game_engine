@@ -43,6 +43,55 @@ each file (roadmap T86, 2026-11-11).
 | fdlibm (Sun Microsystems; netlib.org/fdlibm) | e_exp.c 1.6 and s_expm1.c 1.5 (04/04/22); e_log.c, s_log1p.c, s_tanh.c, s_asinh.c, k_sin.c, k_cos.c, s_sin.c, s_cos.c 1.3 and e_rem_pio2.c 1.4 (95/01/18) | Sun Microsystems' permission notice: use, copy, modify and distribute freely granted, provided that the notice is preserved (the 1993 notice, "Developed at SunSoft", and the 2004 notice; attribution only, so permissive in ADR-0014's sense) | `exp`, `expm1`, `log`, `log1p`, `tanh`, `asinh`, `sin`, `cos` and the medium pi/2 reduction: the algorithms, their reductions and kernels, the coefficients as bit patterns | `core/math/include/core/math/deterministic.h` |
 | fdlibm (Sun Microsystems; netlib.org/fdlibm) | s_atan.c 1.3 (95/01/18) | Sun Microsystems' permission notice, as above (the 1993 notice) | `atan`: the reduction against atan(0.5), atan(1), atan(1.5) and atan(inf) and the odd polynomial, the coefficients as bit patterns | `domain/flora/src/sward.cpp` (`sward_atan`) |
 
+## Routines that follow a source
+
+Nothing below is fetched or compiled as it was published: each is a routine or two of an engine
+source that follows published code under a licence that allows adaptation and asks for credit. A
+comment beside each routine names its source, and the notice each licence asks to be kept is quoted
+here, under the table (roadmap R490). A port whose notice stands at its own head belongs in the table
+above, which `tools/license-check.ps1` holds to its list; it does not read this one.
+
+| Work | Version | License | What follows it | Where |
+|---|---|---|---|---|
+| precomputed_atmospheric_scattering, `atmosphere/functions.glsl` (Eric Bruneton; github.com/ebruneton/precomputed_atmospheric_scattering) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | BSD-3-Clause: Copyright (c) 2017 Eric Bruneton; Copyright (c) 2008 INRIA | the transmittance table's mapping and its inverse, with the unit range to texel centre pair | `domain/gfx/shaders/sky.slang` (`sky_transmittance_uv`, `sky_transmittance_ray`, `sky_tex_from_unit`, `sky_unit_from_tex`) and its CPU mirror `domain/gfx/tests/sky_reference.h` |
+
+### The notices
+
+**precomputed_atmospheric_scattering**, whose file carries this text twice, once under each of its
+copyright lines:
+
+```
+Copyright (c) 2017 Eric Bruneton
+All rights reserved.
+
+Precomputed Atmospheric Scattering
+Copyright (c) 2008 INRIA
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holders nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+THE POSSIBILITY OF SUCH DAMAGE.
+```
 ## Consulted, not vendored
 
 Nothing below is fetched, linked, or compiled into anything; each is recorded because a published
