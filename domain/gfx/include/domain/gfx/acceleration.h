@@ -106,6 +106,11 @@ bool create_scratch(const Device& device, u64 bytes, BufferResource& out,
 // this is for the tests and tools that record a build outside a graph.
 void acceleration_build_barrier(CommandList commands, PipelineStage dst_stage,
                                 MemoryAccess dst_access) noexcept;
+// The same between a clear or a copy recorded outside a graph and what reads or writes the bytes
+// after it, a graph's passes in the same command list among them: a buffer's first contents, put
+// in at the head of the frame that first uses it (the cluster cache's growth, R268).
+void transfer_barrier(CommandList commands, PipelineStage dst_stage,
+                      MemoryAccess dst_access) noexcept;
 
 void destroy_acceleration_structure(const Device& device, AccelerationStructure& as) noexcept;
 

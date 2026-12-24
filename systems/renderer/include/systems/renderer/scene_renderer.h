@@ -53,6 +53,7 @@
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/overlay.h>
+#include <systems/renderer/rt_cache_growth.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
@@ -289,7 +290,7 @@ struct GiStats {
 //   motion         the motion pass and the pool's second write (R154)
 //   frame_steps    every registered frame step's zone (frame_step.h; R252)
 //   clas, blas, clas_cache  shares of `rt`: the cluster structures, the bottom-level build, the
-//                  cluster cache's build of the frame's misses
+//                  cluster cache's build of the frame's misses, both slot classes' (R268)
 //   rt_records, rt_ranges, rt_drop, rt_emit, rt_cache, tlas  the rest of `rt`, zone by zone (R130):
 //                  the bucketing, the ranges' scan, the walk a frame past its capacity makes and
 //                  the kept instances' scan after it (zero on a frame that did not record them),
@@ -413,10 +414,13 @@ struct FrameStats {
   // was folded — is not once a growth landed between the two (R128). Zero without the chain.
   u32 rt_built_capacity = 0;
   // The cluster cache's part of the frame (RtStats): its references, what it built into the cache
-  // (zero once the flight's clusters are resident), and the slots it evicted.
+  // (zero once the flight's clusters are resident), and the slots it evicted; the misses it had no
+  // slot for and, of those, the ones the frame's own set had no room for either (R444).
   u32 rt_references = 0;
   u32 rt_cache_built = 0;
   u32 rt_cache_evicted = 0;
+  u32 rt_cache_overflow = 0;
+  u32 rt_cache_unbuilt = 0;
   // The frame's drawn alpha-tested records named the scene's opacity micromaps (R120).
   bool rt_micromaps = false;
   // The water's traced reflection and refraction as this frame was recorded (`Stats::water_*`;
@@ -624,6 +628,10 @@ struct RtStats {
   u32 reference_shrinks = 0;
   u32 cache_misses = 0;
   u32 cache_built = 0;
+  // The last frame's own overflow and unbuilt misses (R444), which `cache_overflow` and
+  // `cache_unbuilt` below are the sums of: the fold adds these and reads the words once.
+  u32 cache_frame_overflow = 0;
+  u32 cache_frame_unbuilt = 0;
   u32 cache_occupied = 0;
   u64 cache_built_total = 0;
   u64 cache_build_frames = 0;
@@ -633,6 +641,12 @@ struct RtStats {
   // the guarantee that two orders of the same placements keep the same set.
   u64 cache_unbuilt_frames = 0;
   u64 cache_evictions = 0;
+  // **The cache grown from use** (R268; renderer.md, "The cache grown from use"): the MiB its slots
+  // stand under now, and over the run the growths taken and the ones the device had no room for.
+  // The last two are zero at the default `renderer.rt.cache_grow_mib`.
+  u32 cache_ceiling_mib = 0;
+  u32 cache_grows = 0;
+  u32 cache_grows_refused = 0;
 };
 
 struct Stats {
@@ -2152,6 +2166,16 @@ class SceneRenderer {
   void cancel_rt_step();
   void note_rt_step(u32 before, u32 references_before);
   void note_rt_bytes() noexcept;
+  // **The cluster cache grown from use** (R268; rt_cache_growth.h; renderer.md, "The cache grown
+  // from use"): the policy fed each folded frame's overflow, the MiB it last asked for (0: none),
+  // the submission number of the first frame recorded against the cache as it is, and the step a
+  // `begin_frame` that took none of the chain's asks of the worker or takes from it.
+  RtCacheGrowth rt_cache_growth_;
+  u32 rt_cache_grow_to_ = 0;
+  u64 rt_cache_grown_at_ = 0;
+  void reset_rt_cache_growth();
+  void note_rt_cache_grown() noexcept;
+  void step_rt_cache();
 };
 
 }  // namespace engine::renderer

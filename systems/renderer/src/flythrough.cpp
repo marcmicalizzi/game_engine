@@ -285,6 +285,8 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
   out.rt_cache_built = stats.rt_cache_built;
   out.rt_micromaps = stats.rt_micromaps;
   out.rt_cache_evicted = stats.rt_cache_evicted;
+  out.rt_cache_overflow = stats.rt_cache_overflow;  // R444
+  out.rt_cache_unbuilt = stats.rt_cache_unbuilt;
   out.water_reflect = stats.water_reflect;
   out.water_reflect_views = stats.water_reflect_views;
   out.water_reflect_level_m = stats.water_reflect_level_m;
@@ -412,6 +414,9 @@ void summarize_rt(const RtStats& stats, scene::FlythroughRt& out) {
   out.cache_overflow = stats.cache_overflow;
   out.cache_unbuilt_frames = stats.cache_unbuilt_frames;
   out.cache_evictions = stats.cache_evictions;
+  out.cache_ceiling_mib = stats.cache_ceiling_mib;
+  out.cache_grows = stats.cache_grows;
+  out.cache_grows_refused = stats.cache_grows_refused;
   out.peak_references_wanted = stats.peak_references_wanted;
   out.reference_capacity = stats.reference_capacity;
   out.reference_limit = stats.reference_limit;

@@ -14,9 +14,9 @@
 //         });
 //
 // **Barriers are not here.** A pass declares what it reads and writes and the render graph
-// derives every barrier and layout transition (render_graph.h); the two that are recorded by
-// hand have functions of their own (`acceleration_build_barrier` in acceleration.h, and the
-// backend's `image_barrier` for the RHI's own tests). Nor is anything the renderer does not
+// derives every barrier and layout transition (render_graph.h); the ones recorded by hand have
+// functions of their own (`acceleration_build_barrier` and `transfer_barrier` in acceleration.h,
+// the backend's `image_barrier` for the RHI's own tests). Nor is anything the renderer does not
 // record: a command is added here when something above the RHI needs it, and the RHI's own tests
 // reach the rest through the backend header set.
 //

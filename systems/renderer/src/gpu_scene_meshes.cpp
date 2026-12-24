@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <pending_copies.h>
 #include <renderer_log.h>
 #include <string>
 
@@ -573,6 +574,17 @@ void GpuScene::retire_mesh(u32 mesh) noexcept {
   desc.first_cluster = mesh_cluster_base_;
   desc.cluster_count = 0;
   pending_mesh_writes_.push_back(mesh);
+  // What it staged since the last recorded frame goes with its runs (R441; pending_copies.h): the
+  // mesh that takes them next stages copies into the same bytes.
+  const u64 c0 = slot.clusters.offset - mesh_cluster_base_;
+  GivenBack given;
+  given.clusters = {slot.clusters.offset, slot.clusters.count};
+  given.vertices = {mesh_vertex_base_ + c0 * mesh_cluster_vertices_,
+                    slot.clusters.count * mesh_cluster_vertices_};
+  given.triangles = {mesh_triangle_base_ + c0 * mesh_cluster_triangles_,
+                     slot.clusters.count * mesh_cluster_triangles_};
+  given.materials = {slot.materials.offset, slot.materials.count};
+  drop_pending_copies(pending_geometry_, *this, given);
   give_range(free_mesh_clusters_, slot.clusters);
   texture_bound_retired(static_cast<u32>(slot.materials.offset),
                         static_cast<u32>(slot.materials.count));

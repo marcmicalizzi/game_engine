@@ -42,6 +42,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <pending_copies.h>
 #include <renderer_log.h>
 
 namespace engine::renderer {
@@ -4637,8 +4638,7 @@ void GpuScene::terrain_chunk_show(u32 level, u32 s, bool on) noexcept {
     // **Turned on, the slot's instance stands at its chunk's corner** (renderer.md, "The ground's
     // tiles are placed at their corners"), written in the same frame as the record that names the
     // chunk's clusters — and flagged, since its UVs are from that corner too, so the material puts
-    // them back in the grid's frame. Turned off, it stays where it was: a slot with no clusters
-    // draws nothing.
+    // them back in the grid's frame. Turned off, it stays where it was and draws nothing.
     if (slot.on) {
       const u32 instance = ring.first_instance + s;
       gfx::set_terrain_corner(instance_table_[instance], slot.corner_x_mm, slot.corner_z_mm);
@@ -4646,9 +4646,9 @@ void GpuScene::terrain_chunk_show(u32 level, u32 s, bool on) noexcept {
       mark_instance_written(instance);
     }
     if (!on && slot.loaded) {
-      // Nothing recorded from the next frame on reads it, and the copy that reuses its ranges is
-      // ordered after the frames in flight that may (the frame imports the geometry as last read
-      // everywhere), so the slot and its arena ranges are free at once.
+      // Free at once: nothing recorded from the next frame on reads it, the copy that reuses it is
+      // ordered after the frames in flight that may, and its own copies still pending go (R441).
+      drop_chunk_copies(pending_geometry_, *this, ring, s);
       give_range(ring.free_vertices, slot.vertices);
       give_range(ring.free_triangles, slot.triangles);
       slot.vertices = slot.triangles = Range{};
@@ -6188,9 +6188,9 @@ bool GpuScene::build_static_forms(std::string* error) {
 // `gfx::k_cluster_cache_max_clusters` clusters, gets three keys a cluster; the slots are the
 // driver's most for one cluster each, as many as the cached clusters twice over (the drawn and the
 // caster forms) up to the ceiling — `renderer.rt.cache_mib`, or with it 0 a sixty-fourth of the
-// device (R114, `resolve_rt_cache_mib`) — made here once and never grown: a cache that fills
-// evicts, which is a cost the frame pays in builds and never a reallocation inside a flight, and
-// what a frame cannot place in it the frame builds in its own set (`cache_assign_main`). Slot 0 is
+// device (R114, `resolve_rt_cache_mib`) — made here at the load's size: a cache that fills evicts,
+// what a frame cannot place in it the frame builds in its own set (`cache_assign_main`), and only
+// frames that keep overflowing make it larger, under a cap (R268, `take_rt_cache_step`). Slot 0 is
 // built now, with no active triangle, for a reference neither had room for.
 bool GpuScene::create_rt_cache(std::string* error) {
   rt_cache_base_.clear();

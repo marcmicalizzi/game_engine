@@ -13,6 +13,7 @@
 //   - a tile set built ahead and read back from a derived-data cache draws the procedural one's
 //     picture, pixel for pixel: the renderer does not know who made a tile;
 //   - a long flight keeps the resident tiles bounded and never drops a rebuild;
+//   - tiles that came and went between two recorded frames leave none of their copies pending;
 //   - the translation suite's terrain: tiles and a ground of the test's own moved by whole cells
 //     with the camera draw the same ids, depth and normals on every rasterizer and the ray path;
 //   - the dunes behind an eye far from the scene's own grid cast their traced shadows into the view
@@ -1566,6 +1567,100 @@ TEST_CASE("world tiles: a long flight keeps what is resident bounded and drops n
     CHECK(swaps_counted > 10);
     CHECK(far_moves > 0);
     CHECK(frame_allocations == 0);
+  }
+}
+
+// **A slot turned off takes its pending copies with it** (R441; renderer.md, "Meshes that come and
+// go"). The tiles go there, back and there again with no frame recorded between, so the slots the
+// first move staged into are given back by the second and staged into again by the third. What a
+// frame would then be handed is read from the scene's own list: no two copies write a byte in
+// common, and there is as much of it as for tiles that went there once. No frame is recorded, since
+// a device that carries copies out in order draws the right picture either way.
+TEST_CASE("world tiles: tiles that came and went between two frames leave no copy pending") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_tiles_given_back"};
+  const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
+  const TerrainTilesDesc t = small_tiles();
+  jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
+  constexpr u32 k_width = 160;
+  constexpr u32 k_height = 120;
+  const Camera here = looking_down_at(Vec3{0.0f, 0.0f, 0.0f});
+  const Camera there = looking_down_at(Vec3{24.0f, 0.0f, 0.0f});  // three tiles east
+  struct Handed {
+    u32 tiles = 0;  // the copies into the clusters: one a tile
+    u32 copies = 0;
+    u32 overlaps = 0;  // the pairs of copies that write a byte in common
+    u64 bytes = 0;
+  };
+  // Taken as `record_frame` takes it; the rig is not drawn afterwards.
+  const auto handed = [&](TileRig& rig) {
+    GpuScene::TerrainUpdate update;
+    rig.scene.terrain_prepare(0, update);
+    for (gfx::BufferResource& staging : update.retire)
+      gfx::destroy_buffer(gpu.device, staging);
+    update.retire.clear();
+    Handed out;
+    out.copies = update.geometry.size();
+    for (u32 i = 0; i < update.geometry.size(); ++i) {
+      const GpuScene::TerrainUpdate::GeometryCopy& a = update.geometry[i];
+      out.tiles += a.dst == rig.scene.clusters.buffer ? 1u : 0u;
+      out.bytes += a.region.size;
+      for (u32 j = i + 1; j < update.geometry.size(); ++j) {
+        const GpuScene::TerrainUpdate::GeometryCopy& b = update.geometry[j];
+        const bool overlap = a.dst == b.dst &&
+                             a.region.dst_offset < b.region.dst_offset + b.region.size &&
+                             b.region.dst_offset < a.region.dst_offset + a.region.size;
+        out.overlaps += overlap ? 1u : 0u;
+      }
+    }
+    return out;
+  };
+  // Without the ray tracing chain, and with it: a tile then stages two streams more.
+  for (const ShadowMode shadows : {ShadowMode::Off, ShadowMode::RayTraced}) {
+    CAPTURE(static_cast<u32>(shadows));
+    RenderSettings settings;
+    settings.shadows = shadows;
+    TileRig once;
+    if (!once.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool, &t,
+                    here.position)) {
+      REQUIRE_MESSAGE((shadows == ShadowMode::RayTraced), once.error);
+      REQUIRE_MESSAGE(once.error == "unavailable", once.error);
+      MESSAGE(gpu.device.adapter().name << " cannot trace: the chain's two streams not read");
+      continue;
+    }
+    TileRig walked;
+    REQUIRE_MESSAGE(walked.build(gpu.device, desc, settings, k_width, k_height, still_lapse(),
+                                 &pool, &t, here.position),
+                    walked.error);
+    const u64 loaded = walked.scene.terrain_chunk_uploads();
+    once.follow(here);
+    once.follow(there);
+    walked.follow(here);
+    walked.follow(there);
+    walked.follow(here);
+    walked.follow(there);
+    REQUIRE(once.motion.ring_stats().failed == 0);
+    REQUIRE(walked.motion.ring_stats().failed == 0);
+    REQUIRE(walked.motion.ring_stats().swaps >= once.motion.ring_stats().swaps + 2);
+    const u64 staged = walked.scene.terrain_chunk_uploads() - loaded;
+    const Handed want = handed(once);
+    const Handed got = handed(walked);
+    MESSAGE(staged << " tiles staged, " << got.tiles << " of them handed over in " << got.copies
+                   << " copies; " << want.tiles << " tiles going there once");
+    REQUIRE(want.tiles > 0);
+    CHECK(want.overlaps == 0);
+    // Some of what was staged was given back before a frame: with its copies left in, every tile
+    // staged is still handed over.
+    CHECK(got.tiles < staged);
+    CHECK(got.overlaps == 0);
+    // And nothing that is still drawn lost a copy.
+    CHECK(got.tiles == want.tiles);
+    CHECK(got.copies == want.copies);
+    CHECK(got.bytes == want.bytes);
   }
 }
 

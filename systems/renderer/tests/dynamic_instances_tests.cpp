@@ -1238,6 +1238,22 @@ TEST_CASE("dynamic instances: runs sized by the frame draw the same, and a full 
   CHECK(short_runs.run_drops + short_runs.cascade_run_drops == 0);  // the frame returned drew all
   CHECK(dynamic.scene.run_capacity() > fullest / 2);
   CHECK(diff.ids + diff.depth + diff.color == 0);
+  // **The first frame after a reset counts its drops** (R444). Two settled frames, one a slot, are
+  // numbered 0 and 1 from a reset, and the frame after the next reset is 0 again in the slot that
+  // last summed 0: a reset that keeps that number leaves the frame's drops out of the sums while
+  // its redraw is counted.
+  dynamic.renderer.reset_stats();
+  for (u32 f = 0; f < 2; ++f)
+    REQUIRE_MESSAGE(dynamic.renderer.render_offscreen(frame_at(k_eye), &error), error);
+  REQUIRE(dynamic.renderer.stats().run_redraws == 0);  // two frames were two submissions
+  dynamic.renderer.reset_stats();
+  dynamic.renderer.wait_idle();
+  REQUIRE_MESSAGE(dynamic.scene.fit_runs(fullest / 2, nullptr, &error), error);
+  REQUIRE_MESSAGE(dynamic.scene.relayout(&error, nullptr), error);
+  REQUIRE_MESSAGE(dynamic.renderer.render_offscreen(frame_at(k_eye), &error), error);
+  CHECK(dynamic.renderer.stats().run_redraws > 0);
+  CHECK(dynamic.renderer.stats().run_drops_total > 0);
+  CHECK(dynamic.renderer.stats().run_drop_frames == dynamic.renderer.stats().run_redraws);
   // The policy on: nothing drops, and the picture is the loaded scene's.
   REQUIRE(tunables::apply_overrides("renderer.runs.by_frame=true"));
   diff = draw("the policy on again", 6);
