@@ -30,12 +30,13 @@ namespace engine::scripting {
 // MSVC's linker gives a thread.
 //
 // The rule: the deepest script uses at most half of that stack in `msvc-debug`, the build with the
-// largest frames that is not an instrument, and the limit is 256 or the largest round number below
-// it that does. The other half is for the frames above the compile. tests/nesting_stack_tests.cpp
+// largest frames that is not an instrument, with room to spare for a compiler whose frames nobody
+// has measured. The other half is for the frames above the compile. tests/nesting_stack_tests.cpp
 // measures it and fails where it does not hold; the answer to that is a smaller number here, not a
 // larger stack, which a linker option gives one executable's threads on one platform. Measured
-// 2026-12-23: 256 levels do not hold the rule and half the stack holds 200, so 192, which leaves a
-// page or two of the half unused. The page has the figures.
+// 2026-12-23: 256 levels do not hold the rule and half the stack holds 200. 192 holds it by a page
+// or two in that one build, which is no margin, so 128, about a third of the stack. The page has
+// the figures.
 //
 // A sanitizer's build is an instrument: its frames are larger for what it adds to them, so its
 // limit is smaller, by the same rule on its own frames, and says nothing of what ships. 64 is an
@@ -46,7 +47,7 @@ namespace engine::scripting {
 #if ENGINE_FAULT_UNDER_SANITIZER
 inline constexpr i32 k_max_script_nesting = 64;
 #else
-inline constexpr i32 k_max_script_nesting = 192;
+inline constexpr i32 k_max_script_nesting = 128;
 #endif
 
 struct CompileCheck {
