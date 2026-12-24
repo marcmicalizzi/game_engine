@@ -455,7 +455,7 @@ bounce reads a world-space cache. Once frames accumulate:
 
 ### The sun's ray on alternating pixels, as written
 
-R162, 2026-12-23: written, not compiled or run. [The renderer's
+R162, 2026-12-23; built 2026-12-24, not yet run on a card. [The renderer's
 page](../subsystems/renderer.md#the-suns-ray-on-alternating-pixels) has the rule; here is the
 arithmetic it was chosen by and what a flight has to show.
 

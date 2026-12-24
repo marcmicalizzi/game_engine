@@ -9733,7 +9733,7 @@ once and read by its two cases) and the palm 110 (a row in `cmake/test-costs.txt
 
 ### The sun's ray on alternating pixels
 
-Roadmap R162 (written 2026-12-23, not yet compiled or drawn on a card). Under
+Roadmap R162 (built 2026-12-24, not yet drawn on a card). Under
 `renderer.shadow.sun_alternate` (off, read at the load) the sun pass asks half its pixels a ray a
 frame and gives the rest the answer their surface's own ray had the frame before. It needs
 `renderer.shadow.sun_pass`, traced shadows and the accumulation `on`; without one of them it is
@@ -9763,14 +9763,17 @@ the depth the motion pass expects within the accumulation's tolerance. Anything 
   of a shadow, half the pixels it left are late by one frame and none by two. While light keeps
   moving, every frame has a checkered band along the shadow's edge, as wide as the edge moves in a
   frame, half of it a frame old. Nothing rejects that: the pair and the depth are the receiver's.
-  It holds for a moving caster, a swaying crown's mask, the sun as its hour moves, a jump of the
-  time and the change from the sun to the moon alike, and only the blend hides it.
+  It holds for a moving caster, a swaying crown's mask, the sun as its hour moves and a jump of the
+  time alike, and only the blend hides it.
   `renderer.reconstruction.light_follow` sees less of such an edge, whose 3×3 holds both lights.
 - **A pixel whose history was rejected traces**: what was hidden, off the picture or another
   surface's fails the same tests, and nothing stands behind such a pixel's one sample.
 - **The first frame, the one after a cut, a reset or a resize, one after a frame without the pass,
   one whose tables were written whole, and every frame whose motion pass is placed after the light
   or the resolve trace every pixel**: the sun pass's frame.
+- **A frame whose sun [reaches nothing](#a-sun-that-reaches-nothing-asks-no-ray) asks no ray**, and
+  the bits its other pixels carry are read by nobody, since the resolve's query stops at the sun's
+  bit first. It marks no pixel as asked, so in the frame that has the sun again every pixel traces.
 - A pixel the half pass's block answers asks nothing in either colour, as beside the sun pass. The
   water's own rays, the lamps', the reflections' and the bounce's are not touched.
 

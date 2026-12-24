@@ -9,8 +9,9 @@
 // on: the switch off keeps nothing; the first frame after a reset is the sun pass's own to the
 // byte; a held view asks about half its rays from the second frame on, a panned one not many more; a
 // replay draws the same bytes; and a shadow that has moved is gone from the answers two frames
-// later. And five bars' shadows, whose edges settle near the converged picture's. The bound the
-// accumulation itself was accepted at, on leaf-cards' crowns, is not held here.
+// later. And five bars' shadows, whose edges settle near the converged picture's; and under a sky,
+// a frame whose sun is left out (R450), which asks nothing and leaves no answer to the next. The
+// bound the accumulation itself was accepted at, on leaf-cards' crowns, is not held here.
 //
 // The rays are counted by reading back the bits the pass wrote (`sun_alternate_history`), so no
 // case here can pass with the pass tracing every pixel.
@@ -20,6 +21,8 @@
 #include <domain/gfx/commands.h>
 #include <domain/gfx/display.h>
 #include <domain/gfx/resources.h>
+#include <domain/scene_gen/scene_gen.h>
+#include <domain/scene_gen/sky.h>
 #include <foundation/tunables/tunables.h>
 
 #include <doctest/doctest.h>
@@ -128,8 +131,12 @@ struct Rig {
 
   // The sun alone, traced, no dither: a difference between two frames is the offsets' or the rays'.
   bool build(const gfx::Device& on, Over over = Over::box) {
+    return make_ground_scene(over, data, error) && build_loaded(on);
+  }
+
+  // The same over whatever `data` holds.
+  bool build_loaded(const gfx::Device& on) {
     device = &on;
-    if (!make_ground_scene(over, data, error)) return false;
     RenderSettings settings;
     settings.raster = RasterMode::Hardware;
     settings.shadows = ShadowMode::RayTraced;
@@ -285,6 +292,23 @@ f64 edge_error(const Vector<EdgePixel>& edges, const Vector<f32>& light,
     sum += d * d;
   }
   return edges.empty() ? 0.0 : std::sqrt(sum / static_cast<f64>(edges.size()));
+}
+
+// The first moment after noon, by steps of ten seconds, that `entry`'s sun stands at or under the
+// height whose sine is `below`.
+f64 moment_below(const scene::Sky& entry, f32 below) {
+  scene_gen::SkyProvider provider;
+  const scene_gen::SkyProviderDesc* desc = scene_gen::GeneratorRegistry::global().find_sky("earth");
+  REQUIRE(desc != nullptr);
+  std::string error;
+  REQUIRE_MESSAGE(desc->make(entry, provider, &error), error);
+  scene_gen::SkyState state;
+  for (f64 t = 12.0 * 3600.0; t < 30.0 * 3600.0; t += 10.0) {
+    provider.state(t, state);
+    if (state.sun.y <= below) return t;
+  }
+  REQUIRE_MESSAGE(false, "the sun never stands that low on this calendar");
+  return 0.0;
 }
 
 bool same_bytes(const CapturedFrame& a, const CapturedFrame& b) {
@@ -676,4 +700,83 @@ TEST_CASE("sun alternate: a shadow that moved is out of the answers two frames l
   CHECK(still[0] <= left * 3 / 5);
   CHECK(still[1] == 0);
   CHECK(still[2] == 0);
+}
+
+// **A frame whose sun R450 leaves out** (light_reach.h; `renderer.shadow.skip_unreaching`): two
+// frames of an afternoon, one of the night, and the afternoon again. The night's frame asks no ray,
+// in either colour, though the history could be taken from; and the frame after it finds no ray's
+// answer there, so every pixel traces and its two planes are the first frame's to the bit. One
+// offset a cycle, so that every frame draws one picture and the planes can be compared. The control
+// is the same flight with the rule off, whose night does ask.
+//
+// The built-in hills at 256 x 144 by arithmetic, over eight azimuths of the sun: 22,900 pixels
+// covered; at a sine of 0.3, 12,000 to 21,000 of them face it and 3,000 to 5,700 of those are
+// blocked; at -0.35, 1,400 to 9,800 face it, about half of which have their turn.
+TEST_CASE("sun alternate: a frame whose sun is left out asks nothing and leaves no answer") {
+  fixture::Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const ScopedTunable sun_pass("renderer.shadow.sun_pass", "true");
+  const ScopedTunable phases("renderer.reconstruction.phases", "1");
+  const ScopedTunable mode("renderer.reconstruction.accumulation", "on");
+  const ScopedTunable alternate("renderer.shadow.sun_alternate", "true");
+  scene::Sky entry;
+  entry.latitude_deg = 31.1f;
+  entry.day_of_year = 100.0f;
+  entry.moon = false;
+  SceneDesc desc;
+  desc.meshes.push_back("");
+  desc.heightfield_grid = 65;
+  desc.cache = false;
+  desc.sky = entry;
+  Rig rig;
+  REQUIRE_MESSAGE(load_scene(desc, rig.data, rig.error), rig.error);
+  const bool built = rig.build_loaded(gpu.device);
+  if (!rig.available) {
+    MESSAGE("skipped: " << rig.error);
+    return;
+  }
+  REQUIRE_MESSAGE(built, rig.error);
+  REQUIRE(rig.resolved.sun_alternate);
+  const f64 day = moment_below(entry, 0.3f);
+  const f64 night = moment_below(entry, -0.35f);
+  const f64 times[4] = {day, day, night, day};
+  FrameDesc frame;
+  frame.camera.position = WorldPos{0.0, 7.0, 13.0};
+  frame.camera.target = WorldPos{0.0, 0.0, 0.0};
+  frame.camera.fov_y = 0.9f;
+  for (const bool left_out : {false, true}) {
+    CAPTURE(left_out);
+    const ScopedTunable rule("renderer.shadow.skip_unreaching", left_out ? "true" : "false");
+    CapturedFrame shot;
+    Vector<u32> planes[4];
+    for (u32 k = 0; k < 4; ++k) {
+      frame.sky_time_s = times[k];
+      frame.history_reset = k == 0;
+      REQUIRE_MESSAGE(rig.shoot(frame, shot), rig.error);
+      // The night resets nothing, so what the last frame does is the bits' doing.
+      CHECK(rig.renderer.sun_alternate_carries() == (k > 0));
+      REQUIRE_MESSAGE(rig.planes(planes[k]), rig.error);
+    }
+    const u32 all = bits_set(planes[0], 0);
+    const u32 held = bits_set(planes[1], 0);
+    const u32 at_night = bits_set(planes[2], 0);
+    const u32 back = bits_set(planes[3], 0);
+    const std::string which = left_out ? "on" : "off";
+    MESSAGE("rays with the rule " << which << ": " << all << ", " << bits_set(planes[0], 1)
+                                  << " of them blocked; " << held << " held, " << at_night
+                                  << " at night, " << back << " after it");
+    REQUIRE(all > 6000);
+    REQUIRE(bits_set(planes[0], 1) > 1000);
+    CHECK(held <= all * 3 / 5);
+    if (!left_out) {
+      REQUIRE(at_night > 100);  // or the zero below would say nothing of the rule
+      continue;
+    }
+    CHECK(at_night == 0);
+    CHECK(back == all);
+    CHECK(std::memcmp(planes[3].data(), planes[0].data(), planes[0].size() * sizeof(u32)) == 0);
+  }
 }
