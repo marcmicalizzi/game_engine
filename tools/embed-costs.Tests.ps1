@@ -1,0 +1,146 @@
+#!/usr/bin/env pwsh
+<#
+.SYNOPSIS
+  Tests for tools/embed-costs.ps1 (roadmap F40). Runs under CTest as `tools.embed_costs`.
+
+.DESCRIPTION
+  The reader over build trees written here, no compiler and no shader: one measurement, several (the
+  largest, the sums, the two compilers' groups kept apart, the bytes beside each, what the configure
+  listed), a tree with none, a file that is not a measurement refused by its name in the tree, the
+  fixtures under Testing left out, and an output that names no path but the build tree it was given.
+
+      pwsh tools/embed-costs.Tests.ps1
+#>
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+$Tool = Join-Path $PSScriptRoot 'embed-costs.ps1'
+$Pwsh = (Get-Process -Id $PID).Path
+
+$failures = New-Object System.Collections.Generic.List[string]
+$checks = 0
+function Test-That([string]$what, [scriptblock]$condition) {
+  $script:checks++
+  $ok = $false
+  try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
+  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+}
+
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ("engine-embed-costs-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $scratch | Out-Null
+
+function Write-File([string]$tree, [string]$path, [string]$text) {
+  $full = Join-Path (Join-Path $scratch $tree) $path
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $full) | Out-Null
+  [IO.File]::WriteAllText($full, $text)
+}
+
+# Runs the tool with <arguments> in the scratch directory; its exit code, output and error.
+function Invoke-Tool([string[]]$arguments) {
+  $errors = Join-Path $scratch 'stderr.txt'
+  Push-Location $scratch
+  try {
+    $out = & $Pwsh -NoProfile -ExecutionPolicy Bypass -File $Tool @arguments 2> $errors
+    $code = $LASTEXITCODE
+  } finally { Pop-Location }
+  $text = ($out -join "`n")
+  [pscustomobject]@{
+    Code = $code; Text = $text; Error = [string](Get-Content -LiteralPath $errors -Raw)
+    Json = $(if ($code -eq 0) { $text | ConvertFrom-Json } else { $null })
+  }
+}
+
+try {
+  Write-Host 'one measurement'
+  Write-File 'one' 'domain/gfx/shaders/gfx/src/plain.spv.cpp.cost' "peak_mb 120`nseconds 0.1`n"
+  $r = Invoke-Tool @('-BuildDir', 'one')
+  Test-That 'is read, its largest and its sum the same' {
+    $r.Code -eq 0 -and $r.Json.embedded.measured -eq 1 -and $r.Json.embedded.largest.module -eq 'plain' -and
+    $r.Json.embedded.largest.peak_mb -eq 120 -and $r.Json.embedded.sum_peak_mb -eq 120 -and $r.Json.embedded.sum_seconds -eq 0.1
+  }
+  Test-That 'with nothing beside it: no bytes, no list and no compiler are made up' {
+    $null -eq $r.Json.embedded.largest.spirv_bytes -and $null -eq $r.Json.embedded.listed -and $null -eq $r.Json.compiler
+  }
+  Test-That 'the group with no measurement says none and has no largest' {
+    $r.Json.shaders.measured -eq 0 -and $null -eq $r.Json.shaders.largest -and $r.Json.shaders.sum_peak_mb -eq 0
+  }
+  Test-That 'the modules are listed only when asked for' { $null -eq $r.Json.embedded.PSObject.Properties['modules'] }
+
+  Write-Host 'several'
+  $gfx = 'domain/gfx/shaders/gfx'
+  Write-File 'many' "$gfx/small.spv" ('a' * 8)
+  Write-File 'many' "$gfx/large.spv" ('a' * 4000)
+  Write-File 'many' "$gfx/small.cost" "peak_mb 300`nseconds 2.5`n"
+  Write-File 'many' "$gfx/large.cost" "peak_mb 1784`nseconds 370.7`ncache hit`n"
+  Write-File 'many' "$gfx/src/small.spv.cpp.cost" "peak_mb 90`nseconds 0.1`n"
+  # The meter writes its lines as they are on every system; a carriage return is still read.
+  Write-File 'many' "$gfx/src/large.spv.cpp.cost" "peak_mb 652`r`nseconds 1.2`r`n"
+  Write-File 'many' 'systems/water/shaders/water/src/other.spv.cpp.cost' "peak_mb 101`nseconds 0.2`n"
+  Write-File 'many' 'shaders/embed.txt' "ceiling_mb 1024`nheader_bytes 1024`nembed small|a|b|c`nembed large|a|b|c`nembed other|a|b|c`nembed later|a|b|c`n"
+  Write-File 'many' 'shaders/pool.txt' "line_mb 1536`nshader small|FALSE|a|b`nshader large|TRUE|a|b`n"
+  Write-File 'many' 'CMakeFiles/3.28.3/CMakeCXXCompiler.cmake' "set(CMAKE_CXX_COMPILER_ID `"Clang`")`nset(CMAKE_CXX_COMPILER_VERSION `"18.1.3`")`nset(CMAKE_CXX_COMPILER_VERSION_INTERNAL `"`")`n"
+  # A fixture of the tools' own tests, which is no measurement of this build and not even one.
+  Write-File 'many' 'Testing/Temporary/work/fixture.spv.cpp.cost' "peak_mb 9999`n"
+  $r = Invoke-Tool @('-BuildDir', 'many', '-Modules')
+  Test-That 'the embedded modules: the largest, the sum and the seconds' {
+    $e = $r.Json.embedded
+    $r.Code -eq 0 -and $e.measured -eq 3 -and $e.largest.module -eq 'large' -and $e.largest.peak_mb -eq 652 -and
+    $e.largest.seconds -eq 1.2 -and $e.sum_peak_mb -eq 843 -and $e.sum_seconds -eq 1.5
+  }
+  Test-That 'the shader compiles are a group of their own, a cached one among them' {
+    $s = $r.Json.shaders
+    $s.measured -eq 2 -and $s.largest.module -eq 'large' -and $s.largest.peak_mb -eq 1784 -and $s.sum_peak_mb -eq 2084
+  }
+  Test-That 'each has its SPIR-V''s bytes, from either group' {
+    $r.Json.embedded.largest.spirv_bytes -eq 4000 -and $r.Json.shaders.largest.spirv_bytes -eq 4000
+  }
+  Test-That 'a tree built in part shows it: three measured of four listed' {
+    $r.Json.embedded.listed -eq 4 -and $r.Json.shaders.listed -eq 2
+  }
+  Test-That 'the compiler and its version, as the configure found them' { $r.Json.compiler -eq 'Clang 18.1.3' }
+  Test-That 'every module, the largest peak first' {
+    (@($r.Json.embedded.modules | ForEach-Object { $_.module }) -join ' ') -eq 'large other small'
+  }
+  Test-That 'a file is named by its place in the tree' {
+    $r.Json.embedded.largest.file -eq "$gfx/src/large.spv.cpp.cost"
+  }
+  Test-That 'no path of the machine is in the output: the build tree as it was given and nothing above it' {
+    $r.Json.build_dir -eq 'many' -and -not $r.Text.Contains((Split-Path -Leaf $scratch))
+  }
+
+  Write-Host 'none'
+  Write-File 'none' 'CMakeCache.txt' ''
+  $r = Invoke-Tool @('-BuildDir', 'none')
+  Test-That 'a tree with no measurement: exit 1, a line that says so, no JSON' {
+    $r.Code -eq 1 -and $r.Error.Contains('none holds no measurement') -and $r.Text -eq ''
+  }
+  $r = Invoke-Tool @('-BuildDir', 'absent')
+  Test-That 'a directory that is not there: exit 2' { $r.Code -eq 2 -and $r.Error.Contains('absent is not a directory') }
+  $r = Invoke-Tool @()
+  Test-That 'no build tree given: exit 2' { $r.Code -eq 2 -and $r.Error.Contains('-BuildDir') }
+
+  Write-Host 'a file that is not a measurement'
+  $bad = [ordered]@{
+    empty = ''; words = "peak_mb many`nseconds 1.0`n"; half = "peak_mb 90`n"; fraction = "peak_mb 90.5`nseconds 1.0`n"
+    swapped = "seconds 1.0`npeak_mb 90`n"; trailing = "peak_mb 90`nseconds 1.0`npeak_mb 91`n"
+  }
+  foreach ($name in $bad.Keys) {
+    Write-File "bad-$name" "$gfx/src/good.spv.cpp.cost" "peak_mb 90`nseconds 0.1`n"
+    Write-File "bad-$name" "$gfx/src/$name.spv.cpp.cost" $bad[$name]
+    $r = Invoke-Tool @('-BuildDir', "bad-$name")
+    Test-That "${name}: refused by name, with no figure" {
+      $r.Code -eq 1 -and $r.Error.Contains("$gfx/src/$name.spv.cpp.cost is not a measurement") -and $r.Text -eq ''
+    }
+  }
+} finally {
+  Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host ''
+if ($failures.Count -gt 0) {
+  Write-Host "tools.embed_costs: $($failures.Count) of $checks check(s) failed" -ForegroundColor Red
+  exit 1
+}
+Write-Host "tools.embed_costs: $checks check(s) passed"
+exit 0
