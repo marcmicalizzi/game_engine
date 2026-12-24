@@ -197,6 +197,11 @@ param([string]$Name, [int]$Slot, [switch]$Force, [Parameter(ValueFromRemainingAr
     ($told -join "`n") -match 'answered, exit 3 after' -and $told -contains '  it said: red caf\x07 <&> 50% `tick`' -and -not (($told -join "`n") -match '[\x00-\x09\x0b-\x1f]')
   } { $told }
 
+  # No child on Linux exits below 0, so the line is asked for with a call made up here.
+  $crashed = [pscustomobject]@{ Verdict = 'answered'; Code = -1073741819; Out = ''; Why = ''; Seconds = 1.0; Call = 'x'; LeftRunning = $false }
+  $told = @(& (Get-Module TestChild) { param($c) Format-Child $c } $crashed)
+  Test-That 'a code below 0 is printed with its hexadecimal, which is how a Windows crash is looked up' { $told[0] -eq 'last child: answered, exit -1073741819, 0xC0000005 after 1.0 s: x' } { $told }
+
   Write-Host 'a fault fails the next check'
   # Test-That as a tools test has it, in a pwsh of its own, over a host that cannot start. Every check
   # here holds of a child that never ran.

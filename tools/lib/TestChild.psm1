@@ -7,7 +7,7 @@
 # expected. Here a call ends in one of three verdicts:
 #
 #   answered    the script was reached and the process exited. Its code is the script's, unless a
-#               signal or a crash ended it part-way, which the code then says (137, 0xC0000005).
+#               signal or a crash ended it part-way, which the code then says (137; on Windows -1073741819, printed with its 0xC0000005).
 #   never-ran   the host could not be started, or it exited before the script's first statement.
 #   killed      it outlived -TimeoutSeconds and was stopped with everything it had started.
 #
@@ -109,7 +109,7 @@ function Format-Call([string]$HostName, [string[]]$HostArguments, [string[]]$Wha
 # The lines a verdict is told in.
 function Format-Child($Call) {
   $c = [cultureinfo]::InvariantCulture
-  $code = if ($null -eq $Call.Code) { 'no exit code' } else { "exit $($Call.Code)" }
+  $code = if ($null -eq $Call.Code) { 'no exit code' } elseif ($Call.Code -lt 0) { "exit $($Call.Code), 0x$($Call.Code.ToString('X8', $c))" } else { "exit $($Call.Code)" }
   $took = [string]::Format($c, '{0:F1} s', $Call.Seconds)
   $head = switch ($Call.Verdict) {
     'never-ran' { "the child never ran ($code after $took): $($Call.Call)" }
