@@ -774,8 +774,8 @@ retreats until stage C, so `step_yr` is recorded and not yet stepped):
    and the berm runs level `berm_width_m` (authored, 30 m) behind the face's top. A is the
    Coastal Engineering Manual's Table III-3-3 (Dean's values from 0.10 to 1.09 mm, read linearly;
    0.125 at 0.3 mm), carried past 1.09 mm by D^0.48 (authored: shingle is outside the table); tan β = 0.268 − 0.154 (D − 0.125)^−0.145 held to [0.01, 0.2] (Bujan,
-   Cox and Masselink 2019's form; **its coefficients are authored**: read only in a search's
-   snippet). `storm` defaults to 3 because Houston's 6.75 H̄ and Hallermeier's 2.28 He agree
+   Cox and Masselink 2019, read as restated in doi:10.13167/2021.23.4, p. 34; the hold is
+   authored). `storm` defaults to 3 because Houston's 6.75 H̄ and Hallermeier's 2.28 He agree
    there.
 4. **What may move**: under the sea the waves move sediment and not rock, so the surface becomes
    the section where it is above the rock and the rock shows where it stands higher; on land the
@@ -866,7 +866,7 @@ ecology, snow) reads:
   | `resistance` | u8 | the resistance of the rock at the surface, 0 to 255 | the bed of the sketch's formation the solved surface cuts ([structure](#structure)), or the sketch's uniform value. Where it is high a hard bed crops out: a ledge, a cliff band, the cap of a scarp |
 
   | `discharge` | u32 | the cells whose water passes through the point when flow divides on gentle ground ([flow that divides](#flow-that-divides)), rounded to whole cells | equal to `drainage_area` wherever nothing above the point divided. Where it is large over a width of points the river is that wide a braid or the fan that broad; where `drainage_area` is large and this is not, the one thread is a choice among many |
-  | `channel_width` | u32 | millimetres: the sketch's `channel_width_m` times the square root of `discharge` in square kilometres | the downstream hydraulic geometry's exponent of one half (Leopold and Maddock 1953, not read: the classical value) with an authoring coefficient, 5 m at one square kilometre by default. A channels solver that has its own relation reads `discharge` and ignores this |
+  | `channel_width` | u32 | millimetres: the sketch's `channel_width_m` times the square root of `discharge` in square kilometres | the downstream hydraulic geometry's exponent of one half (Leopold and Maddock 1953, pp. 16 and 26) with an authoring coefficient, 5 m at one square kilometre by default. A channels solver that has its own relation reads `discharge` and ignores this |
 
   | `ice` | u32 | millimetres of ice over the point at the last step the ice stood ([ice](#ice)) | the glacier's extent and thickness: with a sketch whose ice lasts to the run's end, the ice of today; with one whose ice ended, the last glaciation's reach (its trimline is where this meets zero). Zeros with no ice age |
   | `till` | u32 | millimetres of the sediment the ice left (lodged under it, or laid as a ridge at its snout) and nothing has removed since | never more than `sediment`. Less `moraine` it is the lodged sheet, ground moraine: never more than `lodged` (0.005) of `ice_max` |
