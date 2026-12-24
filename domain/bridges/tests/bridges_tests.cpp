@@ -179,6 +179,10 @@ TEST_CASE("bridges: the stringers' diameter is the handbook's table read straigh
   CHECK(stringer_diameter_mm(6700) == 300);
   CHECK(stringer_diameter_mm(8000) == 350);
   CHECK(stringer_diameter_mm(9000) == 379);
+  // Straight inside the first and the last pair of rows too: the shortest stringers built, 250 +
+  // 50 * 300 / 1700 = 258.82, and the pinned crossing's, 350 + 50 * 100 / 1750 = 352.86.
+  CHECK(stringer_diameter_mm(5300) == 259);
+  CHECK(stringer_diameter_mm(8100) == 353);
   // Held at both ends.
   CHECK(stringer_diameter_mm(4000) == 250);
   CHECK(stringer_diameter_mm(9750) == 400);

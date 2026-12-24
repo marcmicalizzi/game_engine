@@ -68,8 +68,9 @@ ground):
 - **Log stringers**: two logs whose diameter is the TCV's log table's (`k_stringer_logs`,
   `stringer_diameter_mm`): 250 mm to a span of 5.0 m, 300 mm at 6.7, 350 mm at 8.0 and 400 mm from
   9.75, straight between the rows ([the figures](../experiments/footbridges.md#the-stringers-diameter-by-span)).
-  The span it is read at is between the sills' middles, 300 mm over the clear span, so the
-  stringers built are 259 mm (5.3 m) to 387 mm (9.3 m) through. Each is hewn 50 mm for the planks'
+  The span it is read at is between the sills' middles, 300 mm over the clear span the 9 m limit is
+  of, so the stringers built are 259 mm (5.3 m) to 387 mm (9.3 m) through; which of the two spans
+  the handbook's table means is not settled (the same page). Each is hewn 50 mm for the planks'
   bearing (the specification), under 150 × 50 mm planks with 20 mm gaps across a 900 mm deck.
 - **Seats**: a timber bridge's underside stands where [the deck's height](#the-decks-height) puts
   it, and over the ground at both sills. A sill whose underside is in the ground under the whole of

@@ -129,13 +129,14 @@ neighbours").
 
 P70 (2026-12-24). S6's page "Design of superstructure" (conservationhandbooks.com) gives, for two
 logs under a deck 750 to 900 mm wide, the longest span each average log diameter serves: 5.0 m for
-250 mm, 6.7 m for 300, 8.0 m for 350 and 9.75 m for 400. It gives no load. The page was read on
-2026-12-24 through a fetch's account of it; the site carries a copyright notice, and what is taken
-is those figures, stated here in this page's own form.
+250 mm, 6.7 m for 300, 8.0 m for 350 and 9.75 m for 400. (Three logs under a 1200 mm deck reach
+5.5, 7.0, 8.5 and 10.0 m; the solver lays two.) It gives no load. The page was read on 2026-12-24
+through a fetch's account of it; the site carries a copyright notice, and what is taken is those
+figures, stated here in this page's own form.
 
 Until then the solver ran one straight line from 250 mm at 5 m to 400 mm at 10 m, the two ends a
-summary of the same page had given ("about 5 m", "about 10 m"). Against the table that line is
-right at 5 m, a millimetre thick at 6.7 m and up to 10 mm thin past it:
+summary of the same page had given ("about 5 m", "about 10 m"). With both read at one span, that
+line is right at 5 m, a millimetre thick at 6.7 m and up to 10 mm thin past it:
 
 | Span between the sills' middles | The table, straight between its rows | The line before it |
 |---|---|---|
@@ -145,12 +146,26 @@ right at 5 m, a millimetre thick at 6.7 m and up to 10 mm thin past it:
 | 9.0 m | 379 mm (between two rows) | 370 mm |
 | 9.3 m, the longest built | 387 mm (between two rows) | 379 mm |
 
-Two things here are choices. The diameter between two rows is read straight, where the rows read as
-limits ask for the next log up; under the first row and past the last it is held. And where S6
-measures its span was not noted when its page was read: the solver measures between the sills'
-middles, 300 mm over the clear span `k_stringers_max_span_mm` limits, which errs to the thicker
-log. So the stringers built run from 5.3 to 9.3 m, inside the table, and neither held end is
-reached by a plan.
+The straight reading between two rows is a choice: the rows read as limits ask for the next log up.
+Under the first row and past the last the diameter is held.
+
+**Not settled: which span the table's is.** Where S6 measures it, between the supports' faces or
+between their middles, was not noted when its page was read. The solver reads the table, as it read
+the line, between the sills' middles, 300 mm over the clear span, while it holds S6's nine metres
+(`k_stringers_max_span_mm`) against the clear span: two readings of one handbook's word. Read
+between the middles, the stringers built run from 5.3 to 9.3 m, inside the table, and neither held
+end is reached by a plan. If the table's span is the clear one, those logs are 8 to 12 mm thicker
+than it asks, and the old line, read at the middles, was already within a millimetre of it from
+8 m and up to 10 mm thick under that:
+
+| Clear span | The log built | The table, were its span the clear one | The log built before |
+|---|---|---|---|
+| 6.7 m | 312 mm | 300 mm | 310 mm |
+| 7.8 m (a 7 m stream) | 353 mm | 342 mm | 343 mm |
+| 9.0 m, the limit | 387 mm | 379 mm | 379 mm |
+
+So the reading taken is never thinner than the table by either meaning. The page's own words or
+drawing would settle it.
 
 ## What the sources say the forms are for
 
