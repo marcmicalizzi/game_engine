@@ -384,8 +384,9 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   `prepare` tool; and the adapter and driver `nvidia-smi` names, with the Windows session's state
   (locked or unlocked, a `LogonUI` process as `foundation/bench` reads it), which selects the
   budget rows a run is judged by ([bench](../subsystems/bench.md)). Keys are paths under the gate
-  worktree, so its own path is in no key; it is still in a release app's bytes (the PDB's absolute
-  path), so until T315 another worktree of the same commit gives another `digest`. Before it flies, a gate
+  worktree, so its own path is in no key, and since T315 a release app's PDB record does not name
+  it either (an included header's `__FILE__` still can: "What the bytes are in practice", below).
+  Before it flies, a gate
   or a `-Completes` looks through every `*-gate.verdict*.json` in its `-Logs` (and the verdict
   `-Completes` names) for the newest whose budgets were **decided** over the same digest, and
   carries that state: nothing is flown, `budgets.carried_from` and `sources.budgets` name the
@@ -429,9 +430,9 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
     whole image, so moves with the stamp: the COFF time stamp, the checksum, each debug entry's time
     stamp, the CodeView GUID and age, a reproducible link's 32-byte hash, and the export and
     resource directories' time stamps, each found through the image's own tables and checked to lie
-    inside the file. The code, the data, the imports, the PDB's path, the stamp section's padding
-    and every other byte are hashed as they are, so a change to one engine source is another digest
-    (and so, until T315, is another worktree: the PDB's path is absolute). An image whose stamp is
+    inside the file. The code, the data, the imports, the PDB's name, the stamp section's padding
+    and every other byte are hashed as they are, so a change to one engine source is another
+    digest. An image whose stamp is
     not one `.stamp` section of exactly 48 bytes, or whose headers do not hold their own tables, is
     hashed as it is, and so is a file that is no PE image (an ELF, a stand-in): what is skipped
     never grows past what the build stamp writes. The budgets fly on Windows.
@@ -442,6 +443,38 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   GUID stayed), a build two commits on that changed only scripts, tests and pages differed in
   those and the stamp's 40 bytes, and all three had one digest, as did `engine-content.exe`'s.
   The stand-in cases in `tools.gate` hold the same three promises over images written by the test.
+
+  **An app names its PDB by file name** (roadmap T315), so that another worktree of one commit can
+  give the same digest. MSVC's linker writes the PDB's absolute path into the image by default,
+  which named the worktree in bytes the digest hashes. The stamp library's usage requirements now
+  add `/PDBALTPATH:%_PDB%` beside `/INCREMENTAL:NO`: it changes what the image says and not where
+  the PDB is written ([the linker's page](https://learn.microsoft.com/en-us/cpp/build/reference/pdbaltpath-use-alternate-pdb-path)),
+  and the debuggers find the PDB beside the executable
+  ([platform](../subsystems/platform.md#every-fatal-fault-prints-one-line), "Resolving a line").
+  The digest was not taught to skip the path instead, because a skipped run is a byte no digest
+  watches, and the path also went out in every packaged `engine-view`. `engine_content`'s
+  `pdb_name_tests.cpp` reads the name back from the linked app, in `msvc-release` at the merge, and
+  a case in `tools.gate` holds the digest's half over stand-in images: one digest where the two name
+  their PDB alike, two where each names its own path. No case links two real trees.
+
+  *What this does not cover.* **An image still names checkouts through `__FILE__`**, which kept
+  assertions and log lines hold, the engine's and the fetched libraries'. With the compiler cache on,
+  a compiled source's name is relative to the build directory, the same in every worktree; a file
+  reached by `#include` keeps its absolute path, and a cached object keeps the path of the checkout
+  that compiled it first ([the caveat](local-linux.md#the-windows-half)). Read on 2026-12-22 in the
+  bytes of a worktree's `msvc-release` `engine-view.exe` built with the cache on: 130 relative names
+  and no header among them, and the containers' headers, `domain/gfx/pipeline.h` and files of SDL3,
+  flecs and Tracy under the absolute paths of at least seven checkouts. So two worktrees of one
+  commit give one digest only when both linked the same cached objects; an object with such a name
+  compiled afresh in one of them parts them, and so does a checkout built without the cache. With
+  the cache off every such name is absolute.
+
+  The option reaches the apps' optimized MSVC links and nothing else. Debug links, test and bench
+  executables, host tools and game modules keep the full path. The digest also covers every library
+  beside `engine-view` in `bin/`: there is none today, and one built there would carry its PDB's
+  path until it is given the option too. **The digest of every release app moves once, at the merge
+  that brings this in**: the record is shorter, so its bytes and what follows it in its section are
+  different, no earlier verdict's digest matches, and that gate flies its budgets.
 
   What a binary tells of its commit is unchanged: `engine-view --version`, the report's `build`,
   the crash record and every other app's `--version` read the stamp as before, and the verdict's

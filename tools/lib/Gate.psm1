@@ -722,8 +722,9 @@ function Get-BudgetInputs {
     every file a scene names, followed through the JSON and glTF files it reaches (a string that
     resolves to a file from the naming file's folder is a file it names); a run's `prepare` tool;
     and the adapter and its driver as nvidia-smi names them. Keys are the files' paths under Root
-    with forward slashes, so a worktree's own path is in no key (a release app's bytes still name
-    it, its PDB's path, so until T315 two worktrees of one commit give two digests). Carryable
+    with forward slashes, so a worktree's own path is in no key, and a release app names its PDB
+    by file name (T315), so the PDB's record does not name the worktree either (an included
+    header's __FILE__ still can: docs/ci/gate.md, "What the bytes are in practice"). Carryable
     is false, with Why, when engine-view or the budget file is missing or the file cannot be read:
     a digest over a missing binary carries nothing.
   #>
