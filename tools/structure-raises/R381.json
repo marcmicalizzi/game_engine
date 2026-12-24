@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R381",
+  "reason": "a host names the scene's pipeline list where each load path has read its scene file, before the early compile (one line a path, the option and an include), and the two pages say what the file a list is",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 7,
+    "engine_view.run_view.lines": 2,
+    "engine_view.run_offscreen.lines": 2,
+    "page:docs/subsystems/renderer.md": 1028,
+    "page:docs/subsystems/gfx.md": 2557,
+    "page:docs/ci/what-to-run.md": -2
+  }
+}
