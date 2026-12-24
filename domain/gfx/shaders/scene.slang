@@ -402,6 +402,9 @@ bool pair_masked(MaskTables tables, InstanceDesc instance, uint cluster) {
 // same bytes (gfx.md, "The frame's origin"). A whole read and a streamed one place an instance at
 // the same bits, so they hash alike; both sides of a transition are one instance, so their pixels
 // stay complementary.
+//
+// lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
+// domain/gfx/shaders/hex_lattice.slang.
 uint fade_mix(uint h) {  // lowbias32
   h ^= h >> 16;
   h *= 0x7feb352du;
