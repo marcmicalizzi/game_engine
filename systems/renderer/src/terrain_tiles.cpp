@@ -1954,8 +1954,8 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
       level_of.erase(packed(building_[k].x, building_[k].z));  // the far level draws it
     }
   }
-  // **Whole far tiles, after the budget and before the specs**: a tile the budget withheld takes its
-  // whole block with it, and what a block holds back is out of `level_of` when its neighbours ask.
+  // **Whole far tiles, after the budget and before the specs**: a tile the budget withheld takes
+  // its whole block with it, and a tile held back is out of `level_of` when its neighbours ask.
   if (whole_tiles_) hold_part_blocks(level_of);
   // Each level's tiles in tile order, with their specs and keys.
   struct Want {

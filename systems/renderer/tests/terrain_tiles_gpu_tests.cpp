@@ -1129,7 +1129,7 @@ TEST_CASE("world tiles: whole far tiles meet the rings with no crack and no seam
   REQUIRE_MESSAGE(rig.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool, &t,
                             absolute(WorldPos::origin(), centre)),
                   rig.error);
-  MESSAGE("drawn by the raster path " << raster_name(rig.resolved.settings.raster));
+  MESSAGE("drawn by the raster path " << std::string(raster_name(rig.resolved.settings.raster)));
   const f32 ground = rig.ground->height(centre.x, centre.z);
   Camera high = camera_between(Vec3{centre.x - 20.0f, 90.0f, centre.z + 30.0f},
                                Vec3{centre.x + 100.0f, 0.0f, centre.z - 90.0f});
@@ -1149,8 +1149,9 @@ TEST_CASE("world tiles: whole far tiles meet the rings with no crack and no seam
       REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &rig.error), rig.error);
       const Census c = census(shot, inverse(rig.renderer.views()[0].view_proj), eye_of(camera),
                               *rig.tiles, nullptr, 7, 6.0f);
-      MESSAGE((grazing ? "grazing" : "from 90 m")
-              << (lod == 0.0f ? ", the finest cut" : ", a pixel's cut") << ": " << c.covered
+      MESSAGE(std::string(grazing ? "grazing" : "from 90 m")
+              << std::string(lod == 0.0f ? ", the finest cut" : ", a pixel's cut") << ": "
+              << c.covered
               << " covered, " << c.holes << " holes; the normal's jump, largest: inside a tile "
               << percentile(c.inside_excess, 1.0) << ", across two levels' borders "
               << percentile(c.cross_level_excess, 1.0) << " (" << c.cross_level_pairs

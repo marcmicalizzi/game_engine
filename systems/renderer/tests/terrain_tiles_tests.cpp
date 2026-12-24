@@ -2090,11 +2090,9 @@ TEST_CASE("world tiles: with whole far tiles no far tile is built again for the 
 TEST_CASE("world tiles: with cut far tiles every key of a flight is the one it was") {
   // The rule off, the default: the sum over a flight of every drawn chunk's key with its level and
   // its step, so a tile more, less or keyed otherwise moves it and the lists' order does not.
-  // F6_PIN_OWED: the sum from this case run on the tree **before** the rule. This tree's own sum is
-  // not printed while the pin is owed, since a pin filled from it would hold nothing.
-  constexpr u64 k_cut_keys_pin_owed = 0;
-  REQUIRE_MESSAGE(k_cut_keys_pin_owed != 0,
-                  "the keys' sum is owed from the tree before the rule, never from this one");
+  // The pin is what this flight summed to on the tree **before** the rule (2026-12-24, MSVC). A key
+  // moved on purpose moves it: take it again with the rule's code out, or it holds nothing.
+  constexpr u64 k_cut_keys = 11447059931642848568ull;
   const TerrainDesc grid = grid_desc();  // the set keeps its address
   const TerrainTilesDesc t = small_far_tiles();
   TerrainTileSet set;
@@ -2116,7 +2114,7 @@ TEST_CASE("world tiles: with cut far tiles every key of a flight is the one it w
   MESSAGE(rebuilds << " rebuilds, the keys' sum " << keys);
   CHECK(rebuilds > 30);
   CHECK(part_cut(set) > 0);
-  CHECK(keys == k_cut_keys_pin_owed);
+  CHECK(keys == k_cut_keys);
 }
 
 TEST_CASE("world tiles: an outermost ring thinner than a far tile keeps the cut far tiles") {
