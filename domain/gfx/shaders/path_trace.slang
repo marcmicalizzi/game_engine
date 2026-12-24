@@ -531,7 +531,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float3 v_local = to_local(surface.view, tangent, bitangent, surface.normal);
     const float alpha = brdf_alpha(surface.roughness);
     const float3 fresnel = brdf_fresnel(surface, n_dot_v);
-    // The diffuse lobe is chosen by what it keeps (R270): any choice is unbiased, this one spends no
+    // The diffuse lobe is chosen by what it keeps (R270): any choice is unbiased, this spends no
     // samples on a lobe a pane gave up.
     const float p_specular = specular_probability(surface.albedo * surface.diffuse_keep,
                                                   surface.metallic, n_dot_v, fresnel);

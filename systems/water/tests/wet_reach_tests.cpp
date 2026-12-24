@@ -431,7 +431,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; twenty in all, and there is room.
+  // being set, or that takes another's place, is named; twenty-one in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
@@ -484,6 +484,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_scene_tint);
   full.whitecaps = true;  // W133: an open body of the scene carries whitecaps
   adds(gfx::k_spec_water_whitecaps);
-  CHECK(fullest.count == 20u);
+  full.pane_share = true;  // R270: a transmitting material, loaded with its share given up
+  adds(gfx::k_spec_transmit_share);
+  CHECK(fullest.count == 21u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

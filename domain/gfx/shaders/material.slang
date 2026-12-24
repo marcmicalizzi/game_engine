@@ -120,7 +120,7 @@ float4 material_specular(ResolveMaterial material) {
 }
 // **A pane gives up its transmitted share where nothing is seen through it**
 // (gfx::k_spec_transmit_share, R270; renderer.md, "A pane not seen through"): set true by a scene
-// with a transmitting material, loaded with `renderer.glass.share` on. The share of its diffuse lobe
+// with a transmitting material loaded with `renderer.glass.share` on. The share of its diffuse lobe
 // a surface keeps (BrdfSurface::diffuse_keep): 1 less the transmission of a material that states
 // one, by its record alone, and 1 for every other. Every reader that shades a material takes it
 // here, traced or not, so a pane is as dark in a mirror and to a bounce as it is to the eye. Unset,
