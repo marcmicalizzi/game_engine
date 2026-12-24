@@ -80,8 +80,8 @@ engine_module(NAME gfx LAYER domain
           src/bindless.cpp src/swapchain.cpp src/capture.cpp src/shader_library.cpp src/pipeline_cache.cpp
           src/pipeline_batch.cpp src/pipeline_queue.cpp src/pipeline_runner.cpp src/pipeline_swap.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
-          src/display_probe.cpp src/rt_keep.cpp src/image_chunks.cpp src/light_grid.cpp
-          src/wind_place.cpp)
+          src/display_probe.cpp src/rt_keep.cpp src/rt_cache_keep.cpp
+          src/image_chunks.cpp src/light_grid.cpp src/wind_place.cpp)
 target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx)
 # The display probe (display_probe.h, E39) asks DXGI for the outputs' luminances on Windows.
 if(WIN32)
@@ -164,6 +164,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # Which lights reach a point (light_grid.h, R87): the grid never leaves out a light that
           # reaches; no device.
           tests/light_grid_tests.cpp
+          # What a frame short of its structure cache and its own set keeps (rt_cache_keep.h, R190);
+          # no device.
+          tests/rt_cache_keep_tests.cpp
           # The pipeline queue's rules through a fake compiler (pipeline_queue.h, R402); no
           # device.
           tests/pipeline_queue_tests.cpp
@@ -183,6 +186,9 @@ engine_shaders(NAME gfx_tests
           shaders/formation_probe.slang shaders/exact_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
+          # R190: the structure cache's overflow kept by a key of the scene, with its two instance
+          # lookups. No frame records them; the one a frame takes moves to the module's own list.
+          shaders/clas_records_cache_keyed.slang shaders/clas_records_cache_keyed_runs.slang
   # R384: the layered ground's parts as measurement folds, a resolve module no engine binary
   # embeds or draws; a flight swaps its SPIR-V in by a --shaders manifest. Compiled as the resolve's
   # own twenty are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
@@ -208,6 +214,7 @@ if(TARGET engine_gfx_tests)
                                           tests/vertex_path_tests.cpp tests/cone_tests.cpp
                                           tests/rt_tests.cpp tests/rt_cluster_tests.cpp
                                           tests/clas_records_tests.cpp tests/scene_tests.cpp
+                                          tests/rt_cache_keyed_tests.cpp
                                           tests/deform_tests.cpp tests/skin_tests.cpp tests/morph_deform_tests.cpp
                                           tests/flora_deform_tests.cpp tests/deform_alloc_tests.cpp
                                           tests/sampling_tests.cpp tests/stream_tests.cpp
