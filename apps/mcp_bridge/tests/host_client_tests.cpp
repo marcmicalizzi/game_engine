@@ -257,6 +257,9 @@ TEST_CASE("mcp: a tool of several calls spends one timeout_s over all of them") 
     const std::string hint = mcp::text_of(*failed, "hint");
     if (sent_late) {
       CHECK(hint.find("still working on it") != std::string::npos);
+    } else {
+      MESSAGE("engine.info used the call's whole timeout_s: engine.ping was not sent, and the hint "
+              "was not read");
     }
     CHECK(bridge.host().running());
 
