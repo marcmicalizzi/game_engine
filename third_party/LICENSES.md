@@ -47,10 +47,12 @@ each file (roadmap T86, 2026-11-11).
 
 Nothing below is fetched or compiled as it was published: each is a routine or two of an engine
 source that follows published code under a licence that allows adaptation. A comment beside each
-routine names its source, whether or not the licence asks for credit, and the notice a licence asks
-to be kept is quoted here, under the table (roadmap R490). A port whose notice stands at its own head
-belongs in the table above, which `tools/license-check.ps1` holds to its list; it does not read this
-one.
+routine names its source, whether or not the licence asks for credit, except in two files:
+`domain/gfx/tests/ground_detail_reference_v1.h` and `domain/gfx/tests/ground_detail_reference_v2.h`
+are credited here alone, because they are frozen copies that later changes must not touch. The notice a
+licence asks to be kept is quoted here, under the table (roadmap R490). A port whose notice stands at
+its own head belongs in the table above, which `tools/license-check.ps1` holds to its list; it does
+not read this one.
 
 | Work | Version | License | What follows it | Where |
 |---|---|---|---|---|
