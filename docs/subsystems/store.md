@@ -105,6 +105,31 @@ The first events the engine itself writes. When the runtime world writes back wh
 
 Why both the journal and the log: the journal is the *document's* history — what the authoring state is and how to undo it — and the log is the *world's* ([ADR-0003](../adr/0003-event-sourced-persistent-state.md)): what happened, in tick order, replayable. A write-back is both a change to the document and a thing that happened in the world, and a reader of either should find it without consulting the other. The connection is opened for writing on the first flush that has something to log and kept for the session's world; `session.events` reads the same file through its own read-only connection, which WAL is what allows.
 
+## Edits made to a live session
+
+A client's edit to a document whose world is running is an input to that world: it changes what the next tick does, and the world did not compute it. With the tunable `host.log_agent_edits` on (**off by default**; roadmap D35, 2026-12-22), engine-host appends one event per patch committed, undone or redone while the session has a world and the document keeps a `world.db`, after the patch is journaled and saved and before the call is answered:
+
+| Field | Value |
+|---|---|
+| `type` | `schema::stable_type_id("engine.doc.AgentEdit")` |
+| `origin` | `Agent`: any client of the protocol, a person's editor or script included. The payload's `actor` is who made the patch; who undid or redid it is recorded nowhere |
+| `sim_tick` | the next tick to run, the first that sees the edit |
+| `game_time_us` | the game time after the last tick that ran |
+| `tile` | the recorded door's, which no world reaches ([world](world.md#the-door-in-the-store)): the rows are door entries, delivered between two ticks, in the order the host took them |
+| `payload` | the door's delivery byte, then the canonical JSON of an `engine.doc.AgentEdit` (`schemas/doc.schema`): `action` (`commit`, `undo`, `redo`), the journal's `patch`, the `layer`, the attribution's actor, role, task and rationale, and the `commands` in the order they were applied |
+
+**The commands are in the row, not only the patch's index**, because the journal forgets: an edit after an undo drops the undone patches and uses their indices again, while the world did run with them. **What the row never holds**: the wall clock, which would give two runs with the same edits two logs and two hashes, and the connection or the credential a call came on.
+
+**The log keeps what the journal drops.** A command is stored whole, its values included, as `journal.jsonl` in the same directory stores it; but an edit undone and then edited over leaves the journal and stays in the log. `session.events` says that an edit was logged, when and how large, and `store.query` reads the payload; both are reads every role may make, as `doc.journal` is. So with the switch on, a value written by mistake can still be read by every client after an undo and another edit have taken it out of the journal.
+
+**It is a replay's input, not an audit**: the switch is a tunable, which any role with `tunables.set` may turn. A save copies the rows, and its manifest names `AgentEdit`'s version when the log holds one of them and only then, so a save of a world that logged no edit is the bytes it was before the type existed (`systems/world/tests/save_tests.cpp`).
+
+**What is not logged**: an edit made before the session has a world, which is part of the document the world starts from; the world's own write-back, which is `Deterministic` above; a commit whose save failed, which the call reports; and a layer added, partitioned or made the edit layer, which is no command. An append that fails is a warning and the edit stands.
+
+**This does not make a session replayable yet**, and nothing here says it does. A replay needs every input at its tick. The edits are now there; still missing are the flush that ends each call, the observers a call declares and moves, the clips `animation.*` starts, a second start of the host (its world's clock begins at 0 again, and a door refuses a log whose ticks go back), and the host stepping through a `sim::Door` that hands all of them back ([world](world.md#the-door-in-the-store), "What a host must call"). What can be checked today is the part that is claimed: a copy of the starting document given the log's commands in order has the edited document's hash. Cases: `apps/engine_cli/tests/agent_events_tests.cpp`.
+
+**Off, it costs** a commit one call through the session's `CommitObserver` and one load of the tunable, beside the journal's append and the save; nothing per tick or per frame. On, it adds a transaction of one row to each commit, which is not measured.
+
 ## Tiles: projections and snapshots (the world)
 
 The first reader and writer of `projections` and `snapshots` that is not a test is the world capability's `WorldStore` ([world](world.md#the-consumers)), the `sim::TileStore` reconciliation reads a tile through when the tile ring activates it ([05 §5.5](../plan/05-simulation.md#55-reconciliation-when-a-tile-activates), [sim](sim.md#tile-reconciliation)). When a tile goes inactive it writes **one projection per record the tile held** — `kind` `schema::stable_type_id("engine.world.TileProjection")`, the entity the record's `Id128`, the blob the canonical JSON of an `engine.world.TileProjection` (`systems/world/schemas/world_tiles.schema`: the record, its type, its position from the document, its importance) — with `upsert_projections` (one transaction), then takes **the tile's snapshot** at the tick and game time it went — `snapshot`, which packs the tile's projections into one blob, as it always has. When the tile comes back, `tile_state` reads the snapshot (the tile is *known* when there is one; its last-active time is the snapshot's game time) and `load_records` the tile's projections of that kind, one `EntityRecord` each. The tile id is the write-back events' packing above, so a tile's events and its snapshot share one id. What a tile's simulation state is beyond its records' projections has no type yet, so the snapshot holds those and nothing else. The store itself learned nothing for this: the world keeps its own vocabulary in its own schema file, and the store stays the SQLite layer this page describes.

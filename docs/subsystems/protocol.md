@@ -286,6 +286,16 @@ All fifteen types were new, so nothing existing moved a version; they are schema
 
 `MaterializeResult` says whether the pass was full or followed the change feed, the document revision the world now reflects, and the counts — `visited`, `created`, `updated`, `unchanged` (looked at and already in sync), `dematerialized`, `relinked` (held records materialized again because their parent now has an entity), `skipped`, `live`, `orphans` (held records whose parent has none) — and the wall time and tier. Then **which types mapped and which records were skipped and why**: `types`, one `MaterializeTypeReport` per record type the pass met, with `mapped`, `records`, `materialized`, `skipped` and, when it skipped any, the first `reason` — `no mapping` (document-only by design), `unknown type` (not in this build's registry), `tier`, `missing component` (with the component in `detail`), `no entity store`, `no hook` — and `skips`, the first 64 skipped records by id. And `mappings`: every mapping this build compiled, whether or not the document uses it — the record type, its components, each field row with its conversion and write-back flag, the parent rule and the tiers — so a client learns what a record type becomes before it authors one. A `scope` that is not one of the three is 1004.
 
+### The host is told of a client's edits
+
+`SessionManager::set_commit_observer` gives a host one function, called after the save for every patch a client's call commits, undoes or redoes, with or without a subscriber to `event.journal` (roadmap D35), and never for the engine's own writer, `Session::apply` without a caller. engine-host's can log edits to a running world ([store](store.md#edits-made-to-a-live-session)).
+
+### `animation.library`, `animation.attach`, `animation.play`
+
+The clips a session's running world plays (roadmap S36; [animation](animation.md#through-the-protocol)); `schema.describe` has the fields. `animation.library` lists the world's skeletons and clips, none for a session with no world. `animation.attach` gives an entity a skeleton, with a clip or at rest, after loading `source` when it names one. `animation.play` cuts or fades to a clip. The two writes change the running world and not the document: no journal entry, and nothing for `doc.undo` to take back.
+
+The object must be an entity already (`session.materialize`, `session.run_headless`), else 1003; any other refusal is 1004 in words, and a build without the capability answers 1006. `source` is admitted against the host's roots and **must hold its own buffers**: the importer would open a buffer the file names by a path the roots never saw. A call refused after its file was loaded leaves it loaded. `session.run_headless` moves the playhead, and its `until` can wait on `time` of `engine.animation.AnimationPlayer`. Cases: `apps/engine_cli/tests/animation_methods_tests.cpp`.
+
 ### `engine.run_tests`
 
 `engine.run_tests` runs the engine's own checks that are safe inside a host and returns one report: each `TestCheck` has a `suite`, a stable `id`, a `subject`, a `severity` (error, warning, info), a `verdict` (pass, fail, skipped, info), a `message`, pathed `diagnostics` and a `value`, and the result counts them, with `ok` true when no error-severity check failed. **It never spawns a process** — ctest, the test executables and the benches are a CI job, which is where their machine state and their GPU lock are handled — **and never opens a socket.** Each input is optional:
@@ -441,6 +451,7 @@ A credential that may only read — one that names no role, or a role the host c
 | `session.close` | read | lets go of this connection's holds, leases and transactions — none, for a connection that may only read |
 | `session.events` | read | the journal, and the store opened read-only |
 | `session.state_hash` | read | hashes the world; makes none |
+| `animation.library` | read | the world's clips; makes no world |
 | `doc.layers`, `doc.objects`, `doc.get`, `doc.diff`, `doc.validate`, `doc.journal`, `doc.describe`, `doc.query`, `doc.blob`, `doc.checkpoints` | read | |
 | `doc.transactions`, `lease.list`, `task.list`, `review.list` | read | they drop what has lapsed (housekeeping, above) |
 | `tunables.list`, `log.tail`, `gpu.adapters`, `gpu.displays`, `audio.devices`, `schema.types`, `schema.describe` | read | |
@@ -455,6 +466,7 @@ A credential that may only read — one that names no role, or a role the host c
 | `session.save_game` | read that leaves a file | a new save directory |
 | `doc.save` | write | rewrites the document's files from this host's memory, over what another host saved since |
 | `session.materialize` | write | changes the session's running world, which every client of it runs |
+| `animation.attach`, `animation.play` | write | the same: what an entity of that world plays |
 | `session.load_game` | write | copies a save into a new directory and makes a running world there |
 | `render.unload` | write | the host's scenes are every client's: an id releases what another client loaded |
 | `profile.start`, `profile.stop` | write | the capture is one switch for the whole process, paid for by every frame and thread, and a stop ends whichever client's capture is running |
@@ -728,6 +740,7 @@ class Roots {
 | `content.build` `output` (and a manifest entry's) | write | the manifest's directory, else `--doc` | |
 | `session.events` `store` | read | session | |
 | `session.run_headless` `stream.player.log` | read | session | |
+| `animation.attach` `source` | read | session | one that names a buffer in another file is refused |
 | `session.save_game` `path`; `session.load_game` `dir` | make_directory, write | `--doc` | the loaded session is protected; `load_game`'s `dir` is refused where `session.open`'s `create` is (a root's own directory, a served or an open document's directory or one holding them, an open document's `out/`); a save's own directory holds `save.json` and its document's copy in `document/` below it, so it is never a document where it lands and asks nothing more |
 | `session.load_game` `path` | read | `--doc` | |
 | `engine.run_tests` `tissue`, `containers` | read | session, else `--doc` | |

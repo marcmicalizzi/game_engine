@@ -2000,6 +2000,113 @@ struct MaterializeResult @version(1) {
   mappings: MaterializeMapping[]
 }
 
+// ---- animation.* -------------------------------------------------------------------------------
+// The clips a session's running world plays (docs/subsystems/animation.md, "Through the protocol";
+// roadmap S36): what its library holds, a skeleton and a clip put on one of its entities, and a
+// clip started there. The world and its library live while the host runs: nothing here is in the
+// document, a save, the world's event log or `session.state_hash`. 1006 without the capability.
+
+/// One skeleton of a session's animation library.
+struct AnimationSkeletonInfo @version(1) {
+  id: id128
+  /// The name it is addressed by: the prefix its file was loaded under, a slash, and the skin's
+  /// own name.
+  name: string
+  joints: u32 = 0
+  /// How many of the standard humanoid skeleton's roles its joints were recognised as.
+  mapped_roles: u32 = 0
+}
+
+/// One clip of a session's animation library.
+struct AnimationClipInfo @version(1) {
+  id: id128
+  /// The prefix its file was loaded under, a slash, and the animation's own name.
+  name: string
+  /// The skeleton it moves, by name; empty for a clip of morph weights alone, which drives no
+  /// joint and cannot be played on an entity.
+  skeleton: string
+  /// Its length, seconds.
+  duration: f32 = 0
+}
+
+/// Result of `animation.library` (its parameters are a `SessionRef`); empty for a session with no running world, or with nothing
+/// loaded.
+struct AnimationLibraryResult @version(1) {
+  skeletons: AnimationSkeletonInfo[]
+  clips: AnimationClipInfo[]
+}
+
+/// What one entity plays, as it stands between two ticks.
+struct AnimationState @version(1) {
+  object: id128
+  /// The skeleton it rides, by name.
+  skeleton: string
+  /// The clip playing, by name; empty while it holds the rest pose.
+  clip: string
+  /// Seconds into `clip`.
+  time: f32 = 0
+  /// Playback rate, of `clip` and of `fade_clip` alike; negative plays backwards.
+  speed: f32 = 1
+  looping: bool = true
+  /// The clip being faded in, by name; empty when no cross-fade is in flight.
+  fade_clip: string
+  /// Seconds into `fade_clip`.
+  fade_time: f32 = 0
+  /// How far the cross-fade has got, and how long it lasts, seconds.
+  fade_elapsed: f32 = 0
+  fade_seconds: f32 = 0
+}
+
+/// Parameters of `animation.attach`.
+struct AnimationAttachParams @version(1) {
+  session: string
+  /// An object of the document that is an entity of the session's running world
+  /// (`session.materialize` or `session.run_headless` makes it one) and rides no skeleton yet.
+  object: id128
+  /// A glTF or GLB file whose skins and animations are loaded into the session's library first,
+  /// under the host's file roots, relative to the document. It must hold its own buffers: one that
+  /// names another file is refused. Empty: the library as it stands. A file already loaded under
+  /// the same prefix is not loaded again.
+  source: string
+  /// The first part of every name `source` adds; empty means the file's name without its
+  /// extension. A name the library already holds from other content is refused: pass another.
+  prefix: string
+  /// The skeleton, by name or by id. Empty: the one `clip` moves, else the only one `source` (or,
+  /// with no source, the library) holds.
+  skeleton: string
+  /// The clip to start, by name or by id, from its beginning, looping, with no fade. Empty: the
+  /// rest pose.
+  clip: string
+}
+
+/// Result of `animation.attach`.
+struct AnimationAttachResult @version(1) {
+  state: AnimationState
+  /// `source` was read into the library by this call, with these counts.
+  loaded: bool = false
+  skeletons: u32 = 0
+  clips: u32 = 0
+  /// Animation channels of `source` that move a node which is no joint of the clip's skeleton.
+  skipped_channels: u32 = 0
+}
+
+/// Parameters of `animation.play`.
+struct AnimationPlayParams @version(1) {
+  session: string
+  /// An entity `animation.attach` gave a skeleton.
+  object: id128
+  /// The clip, by name or by id; one of the skeleton the object rides.
+  clip: string
+  /// Cross-fade from what is playing over this many seconds; 0 cuts. A fade already in flight ends
+  /// at its target first.
+  fade_seconds: f32 = 0
+  looping: bool = true
+  /// Where in the clip it starts, seconds: 0 to its duration.
+  time: f32 = 0
+  /// Playback rate; negative plays backwards, 0 holds the pose at `time`.
+  speed: f32 = 1
+}
+
 // ---- session.run_headless ----------------------------------------------------------------------
 // 06 §6.9's `run_headless(seconds | until predicate)`: step the session's runtime world at the
 // fixed step with no rendering (06 §6.11's headless `sim` mode). The world is the host's, one per

@@ -564,8 +564,13 @@ bool Session::note_proposal_touches(const doc::Patch& patch, RpcError& error) {
 
 bool Session::apply(std::span<const doc::Command> commands, doc::Attribution attribution,
                     bool atomic, ApplyResult& result, RpcError& error) {
-  return commit_commands(commands, std::move(attribution), atomic, true, doc_.edit_layer(), nullptr,
-                         result, error);
+  // The one writer that is the engine's and not a client's. A null caller does not say so: a
+  // promotion's patches carry none either, and a client asked for those.
+  own_write_ = true;
+  const bool ok = commit_commands(commands, std::move(attribution), atomic, true, doc_.edit_layer(),
+                                  nullptr, result, error);
+  own_write_ = false;
+  return ok;
 }
 
 bool Session::apply(std::span<const doc::Command> commands, const Caller& caller, bool atomic,
@@ -709,6 +714,7 @@ bool Session::commit_commands(std::span<const doc::Command> commands, doc::Attri
   if (!persist(error)) return false;
   publish_journal("commit", static_cast<u32>(doc_.journal().size() - 1),
                   caller != nullptr ? caller->connection : 0);
+  tell_observer("commit", static_cast<u32>(doc_.journal().size() - 1));
   return note_proposal_touches(doc_.journal().back(), error);
 }
 
@@ -952,9 +958,11 @@ bool Session::step(bool backwards, u32 steps, const Caller* caller, StepResult& 
         error = std::move(save_error);
         return false;
       }
-      for (const u32 at : stepped)
+      for (const u32 at : stepped) {
         publish_journal(backwards ? "undo" : "redo", at,
                         caller != nullptr ? caller->connection : 0);
+        tell_observer(backwards ? "undo" : "redo", at);
+      }
     }
     return ok;
   };
@@ -1810,6 +1818,7 @@ Session* SessionManager::open(const SessionOpenParams& params, u64 holder, RpcEr
     parked_.erase_at(i - 1);
   }
   session->set_events(events_);
+  session->set_commit_observer(observer_);
   session->set_roots(roots_);
   // A ledger another process writes is pushed only where there is someone to push it to.
   session->watch_ledger(watches_ledgers() ? &ledger_waker_ : nullptr);
@@ -1829,6 +1838,12 @@ void SessionManager::set_events(Subscriptions* events) noexcept {
   for (const auto& s : sessions_)
     s->set_events(events);
   sync_ledger_watches();
+}
+
+void SessionManager::set_commit_observer(const CommitObserver& observer) noexcept {
+  observer_ = observer;
+  for (const auto& s : sessions_)
+    s->set_commit_observer(observer);
 }
 
 void SessionManager::set_roots(const io::Roots* roots) noexcept {

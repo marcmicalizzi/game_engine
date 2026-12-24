@@ -117,9 +117,10 @@ ENGINE_LOG_CATEGORY_DEFINE(log_ops, "host.ops");
 // capability: a flecs world (`ecs::SimWorld`) whose systems the scheduler runs inside its phases
 // (`ecs::ScheduledTick`, ADR-0038), the entity store's hook (`ecs::RecordMaterializer`) first in
 // the hooks table, and every ticking capability the host links installed into it — `kinematics`
-// (so `Mover` records move), `animation` (over an empty clip library) and `audio_system` (over a
-// mixer on the null backend). Without it: the scheduler alone, which still has the tick and the
-// game clock, and a driver with no target, which materializes nothing and says so in its report.
+// (so `Mover` records move), `animation` (over a clip library that starts empty) and
+// `audio_system` (over a mixer on the null backend). Without it: the scheduler alone, which still
+// has the tick and the game clock, and a driver with no target, which materializes nothing and says
+// so in its report.
 class RuntimeWorld {
  public:
   // A world starts at tick 0 and game time 0, or — loaded from a save — where the save was taken,
@@ -160,6 +161,8 @@ class RuntimeWorld {
   const Vector<std::string>& systems() const noexcept { return systems_; }
   // A live entity's component, by the schema's name, as JSON; false without one.
   bool component_json(const Id128& id, std::string_view component, JsonValue& out);
+  // What `animation.*` reaches (ops_methods.h): null pointers without the capability.
+  WorldAnimation& clips_played() noexcept { return clips_played_; }
 
 #if defined(ENGINE_HOST_AUDIO_SYSTEM)
   const audio::ClipStore& clips() const noexcept { return clips_; }
@@ -214,6 +217,9 @@ class RuntimeWorld {
   // open.
   store::Database* store_database() noexcept;
   store::EventLog* store_log() noexcept;
+  // The one to write events to: `store_log`, opened first when nothing has been and the document
+  // keeps a store. Null when it keeps none, or it does not open.
+  store::EventLog* writable_log();
 #endif
 
  private:
@@ -268,6 +274,7 @@ class RuntimeWorld {
   Vector<std::string> systems_;
   // The write-back cadence the last call ran at (the driver's own default until one does).
   u32 writeback_every_ = 1;
+  WorldAnimation clips_played_;
   sim::SimScheduler scheduler_;
 #if defined(ENGINE_HOST_ECS)
   ecs::SimWorld sim_;
@@ -284,8 +291,8 @@ class RuntimeWorld {
   sim::ObserverSet npc_observers_;
 #endif
 #if defined(ENGINE_HOST_ANIMATION)
-  // An empty library: the capability is installed and its three systems tick, over the instances
-  // something attaches — a record whose mapping names `AnimationPlayer`, once a clip is loaded.
+  // A library that starts empty: the capability is installed and its systems tick, over the
+  // instances `animation.attach` makes, which also loads the files their clips are in.
   animation::Library library_;
   animation::AnimationSystem animation_;
 #endif
@@ -303,7 +310,8 @@ class RuntimeWorld {
   std::unique_ptr<ecs::ScheduledTick> tick_;
 #endif
 #if defined(ENGINE_HOST_STORE)
-  // The document's `world.db`, opened for writing the first time a write-back has events to log.
+  // The document's `world.db`, opened for writing the first time a write-back, or a logged edit of
+  // a client's, has events for it.
   std::unique_ptr<store::Database> db_;
   std::unique_ptr<store::EventLog> log_;
   bool store_checked_ = false;
@@ -392,6 +400,8 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
 #endif
 #if defined(ENGINE_HOST_ANIMATION)
   animation_.install(sim_);
+  clips_played_.library = &library_;
+  clips_played_.system = &animation_;
 #endif
 #if defined(ENGINE_HOST_AUDIO_SYSTEM)
   audio_.install(sim_);
@@ -430,6 +440,8 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
 }
 
 RuntimeWorld::~RuntimeWorld() = default;
+
+WorldAnimation& world_animation(RuntimeWorld& world) noexcept { return world.clips_played(); }
 
 sim::MaterializeReport RuntimeWorld::materialize(const doc::Document& document,
                                                  const sim::MaterializeScope& scope) {
@@ -895,30 +907,8 @@ void RuntimeWorld::log_writeback([[maybe_unused]] const sim::WriteBackBatch& bat
   // The store's log is the persistent world's record of what happened (03 §3.5, ADR-0003): a
   // write-back happened, so it is an event there as well as a commit in the journal. Only where the
   // document keeps one — `session.events`' convention, `world.db` in its directory — and through
-  // the tile store's connection when the world is streamed with one (`store_log`).
-  store::EventLog* event_log = store_log();
-  if (event_log == nullptr && !store_checked_) {
-    store_checked_ = true;
-    std::string native;
-    const std::string wanted = io::join_path(session_ptr_->dir(), "world.db");
-    if (vfs_ != nullptr && vfs_->resolve(wanted, native) == io::Status::Ok && io::exists(native)) {
-      auto db = std::make_unique<store::Database>();
-      store::OpenOptions options;
-      options.create = false;
-      if (db->open(native, options) == store::Status::Ok) {
-        auto events = std::make_unique<store::EventLog>(*db);
-        if (events->open() == store::Status::Ok) {
-          db_ = std::move(db);
-          log_ = std::move(events);
-        }
-      }
-      if (log_ == nullptr) {
-        ENGINE_LOG_WARN(log_ops, "world.db is there but could not be opened for writing",
-                        log::field("path", native));
-      }
-    }
-  }
-  if (event_log == nullptr) event_log = log_.get();
+  // the tile store's connection when the world is streamed with one (`writable_log`).
+  store::EventLog* event_log = writable_log();
   if (event_log == nullptr) return;
   const doc::Document& document = session_ptr_->document();
   const u32 type = schema::stable_type_id(schema::type_of<world::WriteBack>().qualified_name);
@@ -975,10 +965,51 @@ store::Database* RuntimeWorld::store_database() noexcept {
 #endif
   return db_.get();
 }
+
+store::EventLog* RuntimeWorld::writable_log() {
+  if (store::EventLog* open = store_log(); open != nullptr) return open;
+  // Looked for once a world, and only when the world is bound to a session.
+  if (store_checked_ || session_ptr_ == nullptr) return nullptr;
+  store_checked_ = true;
+  std::string native;
+  const std::string wanted = io::join_path(session_ptr_->dir(), "world.db");
+  if (vfs_ == nullptr || vfs_->resolve(wanted, native) != io::Status::Ok || !io::exists(native))
+    return nullptr;
+  auto db = std::make_unique<store::Database>();
+  store::OpenOptions options;
+  options.create = false;
+  if (db->open(native, options) == store::Status::Ok) {
+    auto events = std::make_unique<store::EventLog>(*db);
+    if (events->open() == store::Status::Ok) {
+      db_ = std::move(db);
+      log_ = std::move(events);
+    }
+  }
+  if (log_ == nullptr) {
+    ENGINE_LOG_WARN(log_ops, "world.db is there but could not be opened for writing",
+                    log::field("path", native));
+  }
+  return log_.get();
+}
+
+WorldLog world_log(RuntimeWorld& world) {
+  return WorldLog{world.writable_log(), world.tick(), world.game_time_us()};
+}
+#else
+WorldLog world_log(RuntimeWorld& world) {
+  return WorldLog{nullptr, world.tick(), world.game_time_us()};
+}
 #endif
 
 OpsHost::OpsHost() noexcept = default;
 OpsHost::~OpsHost() = default;
+
+RuntimeWorld* OpsHost::held(std::string_view session) noexcept {
+  for (const std::unique_ptr<RuntimeWorld>& w : worlds_) {
+    if (w->session() == session) return w.get();
+  }
+  return nullptr;
+}
 
 RuntimeWorld* OpsHost::world_at(std::string_view session, const protocol::SessionManager& sessions,
                                 u64 tick, i64 game_time_us) {
@@ -3038,6 +3069,8 @@ void add_ops_methods(protocol::Dispatcher& d) {
       "and, when the host has the store capability and the document a world.db, the world's event "
       "log. Filter by kind and actor; pass next back as cursor to continue or to poll.")));
   add_store_query_method(d);
+  add_animation_methods(d);
+  add_agent_events(d);
   d.add(protocol::read_only(protocol::method<protocol::BudgetsParams, protocol::BudgetsResult,
                                              &engine_budgets>(
       "engine.budgets",
