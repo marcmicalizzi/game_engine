@@ -1,0 +1,16 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R490",
+  "reason": "the credit paragraph for routines that follow a source: whose lines the sky-view mapping follows, on whose terms, and what was and was not read",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -236,
+    "page:docs/subsystems/gfx.md": 1099,
+    "page:docs/subsystems/water.md": -15,
+    "page:docs/subsystems/scene_collision.md": -11,
+    "page:docs/experiments/README.md": -4,
+    "page:docs/subsystems/water_live.md": -15,
+    "page:docs/subsystems/water_state.md": -1
+  }
+}
