@@ -134,6 +134,8 @@ int64_t3 gi_point_mm(FrameEye eye, float3 from_eye) {
                   gi_axis_mm(eye.cell.z, eye.local.z, from_eye.z));
 }
 
+// MurmurHash3's 64-bit finalizer (Austin Appleby, public domain), as `mix64` in
+// core/hash/hash.h, where the credit is.
 uint64_t gi_mix(uint64_t h) {
   h ^= h >> 33;
   h *= 0xff51afd7ed558ccdULL;

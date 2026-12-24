@@ -848,6 +848,8 @@ constexpr i64 gi_floor_div(i64 a, i64 b) noexcept {
 
 // The hash of a cell: its three coordinates at `level`, the level and the face. The shader's
 // `gi_hash`; the bucket is its low word, the key its high word with the low bit set.
+// MurmurHash3's 64-bit finalizer (Austin Appleby, public domain), as `mix64` in
+// core/hash/hash.h, where the credit is.
 constexpr u64 gi_mix(u64 h) noexcept {
   h ^= h >> 33;
   h *= 0xff51afd7ed558ccdull;
