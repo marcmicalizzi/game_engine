@@ -468,6 +468,16 @@ int flora(int argc, char** argv) {
       crown.set("leaf_area_index", JsonValue(static_cast<f64>(tree.leaf_area_index)));
       summary.set("crown", std::move(crown));
     }
+    if (file.share_atlases) {
+      // What the recipe shares (G230; flora.md, "Atlases shared by a size class").
+      JsonValue shared = JsonValue::object();
+      shared.set("class_step", JsonValue(file.atlas_class_step));
+      shared.set("clear_class", JsonValue(tree.crown_clear_class));
+      shared.set("length_class", JsonValue(tree.crown_length_class));
+      shared.set("width_class", JsonValue(tree.crown_width_class));
+      shared.set("levels", JsonValue(tree.shared_levels));
+      summary.set("shared_atlases", std::move(shared));
+    }
   } else if (have_report) {
     // What the budget bought (flora.md, "The budget"); a cache hit did not run the solver.
     JsonValue budget = JsonValue::object();

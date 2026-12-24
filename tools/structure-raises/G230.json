@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G230",
+  "reason": "The shared atlases of a size class are a section of flora.md of their own (what a class is, its stand-in, its keys, how much ten trees share), and one clause of engine-content flora's line in apps.md.",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 264,
+    "page:docs/subsystems/flora.md": 2974
+  }
+}
