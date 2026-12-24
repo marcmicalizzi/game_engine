@@ -19,8 +19,12 @@ Everything marked "cited, not read" is a row under "Not verified" at the end.
 clastic sediments", J. Geology 30:377-392): sand 0.0625 to 2 mm, granule 2 to 4, pebble 4 to 64,
 cobble 64 to 256, boulder above 256 mm. Krumbein's phi (Krumbein 1934, "Size frequency
 distributions of sediments", J. Sedimentary Petrology): phi = -log2(D / 1 mm), so one phi is a
-factor of two. *Read (secondary): Wikipedia, "Grain size".* The recipe's `sorting_milliphi` and
-`truncate_milliphi` are in these units.
+factor of two. *Read 2026-12-23*: Bunte and Abt 2001, "Sampling surface and subsurface particle-size
+distributions in wadable gravel- and cobble-bed streams", USDA Forest Service RMRS-GTR-74,
+doi 10.2737/RMRS-GTR-74, sections 2.1.2.1 and 2.1.2.2 and Table 2.1, pp. 17-19 (the PDF's text; no
+licence stated, some of its figures reproduced by permission): the same classes, sand's lower limit
+rounded to 0.063 mm, and phi credited to Krumbein. Wentworth and Krumbein themselves were not opened.
+The recipe's `sorting_milliphi` and `truncate_milliphi` are in these units.
 
 **What a surface count states.** Wolman's pebble count (Wolman 1954, "A method of sampling coarse
 river-bed material", Trans. AGU 35(6)) picks about a hundred stones off the bed and measures each
@@ -64,8 +68,12 @@ A clast lies on its a-b plane, so the plan view shows a and b and the height c.
 
 **Roundness.** Krumbein's visual chart (1941) runs 0.1 to 0.9; Powers (1953, "A new roundness
 scale for sedimentary particles", J. Sedimentary Petrology 23:117-119) names six classes on a
-logarithmic scale. *Read (secondary): the six classes and their logarithmic spacing (Wikipedia,
-"Roundness (geology)"); the class limits commonly quoted (very angular 0.12 to 0.17, angular 0.17
+logarithmic scale. *Read 2026-12-23*: Krumbein's range in Bunte and Abt 2001 (above), section 2.2.3,
+pp. 90-91; the six classes, credited to Powers, in Hallsworth and Knox 1999, "Classification of
+sediments and sedimentary rocks", British Geological Survey RR 99-03, Figure 14, p. 44 (the PDF's
+text; © NERC 1999). *The logarithmic spacing is still secondary* (Wikipedia, "Roundness (geology)"):
+Powers' paper was not opened, its publisher's archive refused the request, and the spacing pins
+nothing new. *The class limits commonly quoted (very angular 0.12 to 0.17, angular 0.17
 to 0.25, subangular 0.25 to 0.35, subrounded 0.35 to 0.49, rounded 0.49 to 0.70, well rounded 0.70
 to 1.0) are cited, not read.* River transport rounds (alluvium of large rivers highly rounded,
 of small ones less; *read (secondary)*, qualitative). The defaults: 0.60 for the bed and 0.65 for
@@ -75,19 +83,30 @@ edges stand at the circle for 1 and at the inscribed polygon for 0) and the top 
 cap against a bevelled, ridged plateau).
 
 **Imbrication.** Clasts in a gravel bed dip upstream, a-b plane against the flow, and rolled
-clasts lie with the a-axis across it. *Read (secondary): Wikipedia, "Imbrication
-(sedimentology)", and a 2024 paper on a gravel bar's fabric.* The dip: the figures found tonight
-put fluvial means near 30 to 35 degrees with ranges of 12 to 55 (*read (secondary)*, search
-summaries only, low confidence; Rust 1972 and Johansson 1976 are the primaries, *cited, not
-read*). The default is 30 degrees, each clast between half and one and a half times that.
+clasts lie with the a-axis across it. *Read 2026-12-23*: Bunte and Abt 2001 (above), section 3.4.2 and
+Figure 3.18, p. 136: each stone rests partly on its downstream neighbour, the a-axis across the flow
+where stones roll singly at low to moderate transport and along it under traction carpets and debris
+flows; also a 2024 paper on a gravel bar's fabric (*secondary*). The dip: fluvial means near 30 to 35
+degrees, with a range of 12 to 55. *Read 2026-12-23*: Zhong et al. 2013, "Imbricate Structure of
+Fluvial Facies and its Petroleum Geological Significance", AAPG Annual Convention, Search and Discovery
+90163, abstract (© Datapages, all rights reserved): means of 34.5, 35.2 and 32.5 degrees over 107, 76
+and 90 stones of one river, and 12 to 55 degrees in another river's sandstone. Rust 1972 and Johansson
+1976 are *cited, not read*. The default is 30 degrees, each clast between half and one and a half times
+that.
 **Traded:** a set is a height field, and a top that leans cannot show more rise than the clast's
 own thickness, so each lean is capped at 0.8 c / a — about 20 degrees for the mean clast. The
 shingling reads; the true dip does not fit in a height field.
 
 **Scree.** Scree is sorted by fall, coarser toward the foot, and a slope stands near its angle of
-repose only where it is being fed or cut (*read (secondary)*: Wikipedia, "Scree", which cites
-Statham 1976, "A scree slope rockfall model", Earth Surface Processes 1:43-62, and Kirkby and
-Statham 1975, J. Geology 83:349-362; neither read). That talus is openwork — clast on clast, no
+repose only where it is being fed or cut. *Read 2026-12-23* for the sorting: Cooper, *Mass Movements in
+Great Britain*, Geological Conservation Review vol. 33, ch. 4, p. 131 (the PDF's text; no notice seen
+in the chapter), which also has a talus ease at its foot; and Bithell, Richards and Bithell 2014, *ESPL*
+39(12):1601-1610, doi 10.1002/esp.3548, introduction (the authors' manuscript; no notice in it),
+restating Statham 1976, Earth Surface Processes 1:43-62, and Kirkby and Statham 1975, J. Geology
+83:349-362, neither opened. **The second clause is not borne out**: by that restatement a scree lies
+*below* its repose angle while the cliff that feeds it is most of the slope's height, and nears it as
+the scree climbs the cliff. "Only where fed or cut" is a general encyclopaedia's ("Scree") and pins
+nothing. That talus is openwork — clast on clast, no
 matrix — and angular is the textbook description and was **not** confirmed in what was read
 tonight. The default (`rock/scree`): D50 110 mm, sorting 0.9 phi, roundness 0.2, flatter and
 longer blocks (b/a from 0.5, c/b 0.3 to 0.8), no imbrication, each block tilted up to 18 degrees
@@ -115,10 +134,13 @@ Spectral Library (version 7) and the ECOSTRESS library are where each should be 
 
 **Granite's minerals.** A granite has quartz as 20 to 60 % of quartz + alkali feldspar +
 plagioclase; a monzogranite has alkali feldspar as 35 to 65 % of its feldspar (the IUGS
-classification; Le Bas and Streckeisen 1991, J. Geol. Soc. 148:825-833). *Read (secondary):
-Wikipedia, "Granite".* The default's modal shares — quartz 28, alkali feldspar 30, plagioclase
-32, biotite 10 — give quartz 31 % of the three and alkali feldspar 48 % of the feldspar: a
-monzogranite. *Chosen inside the field.* The minerals' colours (grey quartz, a cream-pink alkali
+classification; Le Bas and Streckeisen 1991, J. Geol. Soc. 148:825-833, not opened). *Read 2026-12-23*:
+Gillespie and Styles 1999, "Classification of igneous rocks", BGS Rock Classification Scheme vol. 1,
+British Geological Survey RR 99-06, section 5.1.3 and Figures 10 and 11, after Streckeisen 1976 (the
+PDF's text; © NERC 1999): the text has the 60 % and the division into syenogranite and monzogranite,
+the 20 % and the 35 to 65 % are the diagram's marks. The default's modal shares — quartz 28, alkali
+feldspar 30, plagioclase 32, biotite 10 — give quartz 31 % of the three and alkali feldspar 48 % of the
+feldspar: a monzogranite. *Chosen inside the field.* The minerals' colours (grey quartz, a cream-pink alkali
 feldspar, white-grey plagioclase, black biotite) are hand-specimen descriptions; their albedos
 are *chosen*, and the weathered face's mean is held to the broadband granite range above.
 
@@ -279,10 +301,10 @@ numbers against them:
 
 | What | Source and how it was read | The generator's number |
 |---|---|---|
-| Norway spruce needles 15 to 25 mm (10 to 25), four-sided, about a millimetre across; a measured sample of shoots 5.6 to 20.8 mm long, 0.57 to 1.9 mm wide | Wikipedia, *Picea abies*, read; Palmroth et al. 2002 (*Tree Physiology* 22:1185), Table 3, **read** in the author's copy | `needle_min_um` 15,000, `needle_max_um` 25,000, `needle_width_um` 1,000, drawn at four texels (1.76 mm at 1,024 on 0.45 m) |
+| Norway spruce needles 15 to 25 mm (10 to 25), four-sided, about a millimetre across; a measured sample of shoots 5.6 to 20.8 mm long, 0.57 to 1.9 mm wide | Virginia Tech dendrology factsheet 99, *Picea abies* (Seiler, Jensen, Niemiera and Peterson; © 2025 Virginia Tech), **read** 2026-12-23: 13 to 25 mm, four-angled and somewhat flattened (its lower end is 13, the 10 was not confirmed); Palmroth et al. 2002 (*Tree Physiology* 22:1185), Table 3, **read** in the author's copy | `needle_min_um` 15,000, `needle_max_um` 25,000, `needle_width_um` 1,000, drawn at four texels (1.76 mm at 1,024 on 0.45 m) |
 | 9 to 33 needles a centimetre of spruce twig, all round the shoot | Palmroth et al. 2002, Table 3, **read** | 14 needles a centimetre **as drawn**, each 1.76 times a needle's width, at any azimuth round the shoot (`flat_permille` 300 lie in the spray's plane: a shade shoot is flat, Stenberg et al. 1999's abstract) |
 | A spruce shoot's silhouette is 0.10 to 0.21 of its needle area, about half its envelope | the same table; the arithmetic is on the coverage page | no number: the reason a shoot is drawn as a mass, the needles behind the shoot under the ones in front |
-| Scots pine needles 25 to 50 mm by 1 to 2 mm, in pairs, kept two to four years; one shoot's STAR 0.141 | Wikipedia, *Scots pine*, read; the pine shoot's paper, **read** in the author's copy | 32,000 to 50,000 µm, 1,500 µm wide (drawn at four texels), pairs 5 to 11 degrees apart, on the last 300 mm of each shoot (**chosen**: two to four years of a branch end's growth; no shoot length a year was read) |
+| Scots pine needles 25 to 50 mm by 1 to 2 mm, in pairs, kept two to four years; one shoot's STAR 0.141 | The length, width and years: a general encyclopaedia (Wikipedia, *Scots pine*), read. **The length differs from** Sullivan 1993, "Pinus sylvestris", Fire Effects Information System, USDA Forest Service (**read** 2026-12-23; no notice on the page): 45 to 90 mm, two to a bundle; and from the NC State Extension plant page (**read** the same day): 38 to 89 mm. Neither gives the width or the years. The pine shoot's paper, **read** in the author's copy | 32,000 to 50,000 µm, 1,500 µm wide (drawn at four texels), pairs 5 to 11 degrees apart, on the last 300 mm of each shoot (**chosen**: two to four years of a branch end's growth; no shoot length a year was read) |
 | A pine's laterals leave their parent in whorls | general botany, not read in a source | nodes 80 mm apart, six laterals a node evenly round the parent (**chosen**; a real whorl's year is longer and its laterals fewer: the card stands for a branch end several shoots deep, as flora's cards fold the laterals it does not build into the ones it does) |
 | Needle angles to the shoot, a frond's branching angles, the needles' colour | **not found**; needle reflectance in the visible (Lukeš et al. 2013, *Remote Sensing Letters* 4:667, located, its numbers not read) is *recalled* as about 0.10 green, 0.05 red, 0.04 blue | needles at 50 ± 12 degrees (pine 48 ± 16), side shoots at 55 ± 10 (pine ± 12); linear albedo (0.052, 0.096, 0.036) for spruce and (0.058, 0.102, 0.046) for pine, ± 30 % a needle, 0.5 to 1.1 of it by a needle's depth round its shoot and 1.35 at its tip, so the sets' means are (0.057, 0.106, 0.040) and (0.069, 0.121, 0.055), about the recalled reflectance; roughness 0.5 (all **chosen**) |
 | The opaque share | this repository's own measurement: a crown's coverage against its cards' opaque share (the coverage page's tables) | 53 % (spruce, conifer) and 57 % (pine), inside the 45 to 60 % the measurement asks; the test holds 45 to 62 % over seeds |
