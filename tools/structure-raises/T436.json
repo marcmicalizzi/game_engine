@@ -2,9 +2,9 @@
   "format": "engine.structure-raise.v1",
   "name": "T436",
   "reason": "what-to-run.md: the thread sanitizer's one suppression, what the longer history reaches and costs, and which tests are red under the preset and why, beside the preset they describe",
-  "date": "2026-12-23",
+  "date": "2026-12-24",
   "by": "Claude",
   "deltas": {
-    "page:docs/ci/what-to-run.md": 5372
+    "page:docs/ci/what-to-run.md": 6246
   }
 }

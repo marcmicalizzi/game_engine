@@ -8,5 +8,7 @@
 # before it holds the mutex, while the thread that holds it writes the id in `try_lock`, `lock` or
 # `unlock`. Only the calling thread ever writes its own id, so an old value cannot make the assert
 # fire wrongly. The function touches the id and the mutex alone, so what the mutex guards is still
-# checked; `JPH::SharedMutex` is another name and is not covered.
+# checked; `JPH::SharedMutex` is another name and is not covered. One real fault is hidden with it: a
+# race between a lock and the freeing of the object that holds the mutex (run on 2026-12-24: reported
+# without this line, silent with it), so a world freed while another thread locks in it is not seen.
 race:^JPH::Mutex::try_lock()$
