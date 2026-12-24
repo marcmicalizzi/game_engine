@@ -226,10 +226,13 @@ Test-That 'a wrong answer' { `$r.Code -eq 1 }
   Test-That 'a check that would hold of a child that never ran fails, once, and says so' {
     $said -match '(?m)^  FAIL refused, so not 0\n       the child never ran \(exit \d+ after \d+\.\d s\): .+two\.ps1$' -and $said -match '(?m)^  ok   and a second look$'
   } { $said }
+  # Windows gives its load and memory within 20 s or the line says that it did not, as a full machine may.
+  $stateRead = if ($IsWindows) { '(CPU \d+% busy on \d+ processors|\d+ processors, load not read); memory (\d+ of \d+ MB|not read)' }
+               else { 'load average [\d.]+ [\d.]+ [\d.]+ on \d+ processors; memory \d+ of \d+ MB' }
   Test-That 'with why, what the host said, when, that it was not tried again, and the machine''s load and memory' {
     $said -match '(?m)^         why: the host exited before the script''s first statement$' -and $said -match '(?m)^         it said: Failed to create CoreCLR' -and
       $said -match '(?m)^         started \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}; not tried again$' -and
-      $said -match "(?m)^         the machine then: .*$(if ($IsWindows) { '% busy on' } else { 'load average [\d.]+ [\d.]+ [\d.]+ on' }) \d+ processors; memory \d+ of \d+ MB"
+      $said -match "(?m)^         the machine then: $stateRead"
   } { $said }
   Test-That 'it was said once at the start too, in one line, for a test that stops before its check' { @($said -split "`n" | Where-Object { $_ -match '^  the child never ran .+; why: .+; the machine then: ' }).Count -eq 1 } { $said }
   Test-That 'a wrong answer is still a wrong answer: the child answered, with its code and its words' {
