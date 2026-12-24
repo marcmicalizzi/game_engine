@@ -324,7 +324,8 @@ the arithmetic without it. The card's step has no such input: its tiles are not 
 [water-tiles](../experiments/water-tiles.md#seams), which also says what the weight h^(5/3)/n
 supposes and what is still to be read for it (SOURCE-OWED). The case (`edge_run_values_tests.cpp`): a
 side told that it is half of an edge of twice its conveyance, its cells and its discharge steps the
-bytes of the side alone, wet and dry, and what does not fit is refused.
+bytes of the side alone, wet and dry (with the whole edge not read, both part from it), and what does
+not fit is refused.
 
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed

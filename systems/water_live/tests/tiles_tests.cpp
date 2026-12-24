@@ -657,11 +657,11 @@ TEST_CASE("water_live: a cut flux edge steps as one grid while the live depths a
   //   - a dry low tile: the baked answer 0.2 m deep over the high tile alone. The live water runs
   //     out over the low tile's dry floor, and once it is wet there the edge feeds it too, where
   //     the baked answer's part for it is nothing for good.
-  // One sub-step a tick: the limit is about 0.0187 s in the first (|u| + c 3.6 m/s at the critical
-  // edge's ghosts and |v| + c 2.45) and 0.0218 s in the second (2.4, and 2.8 at Ritter's tip), both
-  // estimated, over the tick's 0.0167. Past the limit the tiles take the length of the slowest tile
-  // and one grid that of its cells and ghosts together, which need not be one figure, so a sub-step
-  // a tick is required of both.
+  // One sub-step a tick, as both ran on 2026-12-24: by hand the limit is about 0.0187 s in the first
+  // (|u| + c 3.6 m/s at the critical edge's ghosts and |v| + c 2.45) and 0.0218 s in the second
+  // (2.4, and 2.8 at Ritter's tip), over the tick's 0.0167. Past the limit the tiles take the length
+  // of the slowest tile and one grid that of its cells and ghosts together, which need not be one
+  // figure, so a sub-step a tick is required of both.
   for (const bool dry_low : {false, true}) {
     CAPTURE(dry_low);
     for (const u32 low : {6u, 3u, 1u}) {
