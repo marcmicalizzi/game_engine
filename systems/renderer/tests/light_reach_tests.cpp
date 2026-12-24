@@ -11,6 +11,7 @@
 // **With one**, the pictures: a night drawn with the setting on is the bytes it is with it off,
 // with the bounce off and on and under the cascaded maps, while the sun's shadow view says the
 // sun's queries were left out. No run has seen these; every count they rest on is printed.
+#include "masked_card_scene.h"
 #include "sky_reference.h"
 #include "test_device.h"
 
@@ -29,10 +30,12 @@
 #include <systems/renderer/sky.h>
 
 #include <doctest/doctest.h>
+#include <test_temp_dir.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <string>
 
@@ -399,6 +402,9 @@ struct Ask {
   // its codes are neither black nor white, where a difference could not be seen.
   f32 stops = 6.0f;
   const char* setting = "false";
+  // A glTF of masked_card_scene.h's in place of the hills, square, from sun_region_tests.cpp's own
+  // camera, which stands the ground the card covers in the frame's outer thirds.
+  std::string card;
 };
 
 struct Shot {
@@ -416,7 +422,10 @@ void draw(const gfx::Device& device, const Ask& wanted, Shot& out) {
   const ScopedTunable tolerance("renderer.shadow.light_tolerance", "0");
   std::string error;
   SceneData data;
-  REQUIRE_MESSAGE(load_scene(hills(wanted.moon), data, error), error);
+  SceneDesc desc = hills(wanted.moon);
+  const bool card = !wanted.card.empty();
+  if (card) desc.meshes[0] = wanted.card;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
   RenderSettings settings;
   settings.shadows = wanted.shadows;
   settings.dither = false;
@@ -427,13 +436,17 @@ void draw(const gfx::Device& device, const Ask& wanted, Shot& out) {
   REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
   SceneRenderer renderer;
   SceneRenderer::Desc rd;
-  rd.width = k_width;
+  rd.width = card ? k_height : k_width;
   rd.height = k_height;
   REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
   FrameDesc frame;
   frame.camera.position = WorldPos{0.0, 7.0, 13.0};
   frame.camera.target = WorldPos{0.0, 0.0, 0.0};
   frame.camera.fov_y = 0.9f;
+  if (card) {
+    frame.camera.position = WorldPos{-2.5, 4.0, -2.5};
+    frame.camera.target = WorldPos{-0.4, 0.0, -0.4};
+  }
   frame.camera.znear = 0.05f;
   frame.sky_time_s = wanted.time_s;
   frame.exposure.compensation_ev = wanted.stops;
@@ -553,6 +566,62 @@ TEST_CASE("light reach: the bounce still runs on a night whose sun asks nothing"
     CAPTURE(name);
     wanted.gi = mode;
     check_pair(gpu, wanted, true);
+  }
+}
+
+// The bounce's open-sky ray asks with both lights' bits and is the sun's ray from there on
+// (`shadow_ray_blocked`, visibility_resolve.slang). What rests on that is the rule that takes the
+// sun's casters as solid (R139): on a night with the setting on, the moon and the lamps ask with
+// their own bit and the sun asks nothing, so that ray is the only one the rule can reach. Under a
+// masked card the open sky then closes with the rule on; were the ray no longer the sun's, the
+// rule would move nothing. With the bounce off there is no such ray, and nothing moves.
+TEST_CASE("light reach: the bounce's open-sky ray is the sun's, whose casters may be solid") {
+  Gpu gpu;
+  if (!gpu.ok || !gpu.traces) {
+    MESSAGE("skipped: " << (gpu.ok ? std::string("the device cannot trace") : gpu.why));
+    return;
+  }
+  test::TempDir tmp{"light_reach"};
+  const std::filesystem::path dir(tmp.path());
+  REQUIRE(renderer_test::write_mask_image(dir));
+  REQUIRE(renderer_test::write_card_scene(dir, "masked.gltf", "MASK"));
+  // A micromap's own holes stay open under the rule (sun_region_tests.cpp), so the card has none.
+  const ScopedTunable micromaps("renderer.shadow.micromaps", "false");
+  Ask wanted;
+  wanted.card = (dir / "masked.gltf").string();
+  wanted.time_s = moment_below(*hills(true).sky, -0.35f, true);
+  wanted.frames = 6;
+  wanted.setting = "true";
+  for (const char* mode : {"off", "sky"}) {
+    const std::string name = mode;
+    CAPTURE(name);
+    wanted.gi = mode;
+    Shot as_set;
+    Shot again;
+    Shot solid;
+    draw(gpu.device, wanted, as_set);
+    draw(gpu.device, wanted, again);
+    {
+      const ScopedTunable sides("renderer.shadow.solid_sides", "0");
+      draw(gpu.device, wanted, solid);
+    }
+    // Two runs of one setting are the same bytes, or a difference says nothing of the rule.
+    REQUIRE(same(as_set.picture.color, again.picture.color));
+    CHECK(as_set.picture.covered > k_height * k_height / 4);
+    CHECK(same(as_set.picture.ids, solid.picture.ids));
+    u32 moved = 0;
+    for (u32 i = 0; i < k_height * k_height; ++i) {
+      if (std::memcmp(&as_set.picture.color[4 * i], &solid.picture.color[4 * i], 4) != 0) ++moved;
+    }
+    MESSAGE("the bounce " << name << ": " << moved << " of " << as_set.picture.covered
+                          << " covered pixels moved with the sun's casters solid in the sides; "
+                          << as_set.gi_samples << " samples");
+    if (name == "off") {
+      CHECK(moved == 0);
+    } else {
+      CHECK(as_set.gi_samples > 0);
+      CHECK(moved > 0);
+    }
   }
 }
 
