@@ -33,7 +33,7 @@ Opened and read:
 | M. Kraus, M. Strengert, "Depth-of-field rendering by pyramidal image processing", Computer Graphics Forum 26(3), 2007 | cs.cit.tum.de (authors' institution) | the saved PDF as text: abstract, sections 1 and 2.1-2.2, and the key passages of 2.3-5 found by search, not every line | © The Eurographics Association and Blackwell Publishing 2007 | the lens ray, blurred slices with filled holes, timings |
 | D. C. Schedl, M. Wimmer, "A layered depth-of-field method for solving partial occlusion", 2012 | cg.tuwien.ac.at (authors' institution) | the saved PDF as text, whole | copying without fee for personal or classroom use, else by permission | peeled layers, the timings of three methods |
 | K. Garcia, "Circular separable convolution depth of field", SIGGRAPH 2017 Talks, 2 pages | history.siggraph.org | the saved PDF as text, whole | © 2017 the author, the usual ACM notice | a disc blur in two passes |
-| Y. W. Tan, N. Chua, N. Biette, A. Bhojan, "A hybrid system for real-time rendering of depth of field effect in games", arXiv 2210.06158, 2022 | arxiv.org | the saved PDF as text, whole | CC BY 4.0 | the half-size gather's sizes, rays at silhouettes, timings |
+| Y. W. Tan, N. Chua, N. Biette, A. Bhojan, "A hybrid system for real-time rendering of depth of field effect in games", arXiv 2210.06158, 2022 | scitepress.org (the publisher, GRAPP 2022) and arxiv.org | the publisher's PDF, through a fetch tool's answers, for every figure taken here; the preprint's saved PDF as text, whole | © 2022 SCITEPRESS, all rights reserved; the preprint CC BY 4.0 | the half-size gather's sizes, rays at silhouettes, timings |
 
 Not read. **None of these pins anything here**:
 
@@ -58,8 +58,8 @@ Not read. **None of these pins anything here**:
 
 Symbols, all lengths in metres unless said: `f` focal length; `N` f-number; `A = f / N` pupil diameter; `s` focus distance; `d` the point's distance, both measured from the lens **along the view axis**; `m = f / (s - f)` magnification at the focus; `c` the blur circle's diameter on the sensor; `w`, `h` the sensor's width and height; `W`, `H` the picture's in pixels.
 
-- **The circle**: `c = A · m · |1 - s/d|`. This is the thin-lens circle that Demers, Kraus and Strengert, and Schedl and Wimmer each print in their own form (all three from Potmesil and Chakravarty, 1981), rearranged here.
-- **The largest a background can reach**: `c_far = A · m`, as `d` goes to infinity. In front of the focus there is no limit: at `d = s/2` the circle is already `c_far`, and at `s/5` four times it. Nasse shows the same from photographs: with an 85 mm focused at 1.8 m the background's blur stops growing past about 10 m (p. 26).
+- **The circle**: `c = A · m · |1 - s/d|`. This is the thin-lens circle that Demers, Kraus and Strengert, and Schedl and Wimmer each print in their own form, rearranged here; the last two credit it to Potmesil and Chakravarty (1981, and the journal version of 1982).
+- **The largest a background can reach**: `c_far = A · m`, as `d` goes to infinity. In front of the focus there is no limit: at `d = s/2` the circle is already `c_far`, and at `s/5` four times it. Nasse's calculated chart shows the same: with an 85 mm focused at 1.8 m the blur hardly grows once the background is about 10 m behind the subject (p. 26).
 - **In pixels**: `c_px = c · W / w`.
 
 Two forms follow (derived here) that a pass will want:
@@ -73,9 +73,9 @@ Worked values, 3840 pixels across the sensor's width, 16:9 cropped from the widt
 |---|---|---|---|---|---|---|---|---|
 | 50 mm f/1.8, full frame, 2 m | 22.3° | 27.8 mm | 0.712 mm, 76 px | 76 px | 19 px | 15 px | 38 px | 1.974 to 2.027 m |
 | 50 mm f/1.8, S35, 2 m | 15.4° | 27.8 mm | 0.712 mm, 111 px | 111 px | 28 px | 22 px | 56 px | 1.982 to 2.018 m |
-| 50 mm f/5.6, full frame, 2 m | 22.3° | 8.9 mm | 0.229 mm, 25 px | 25 px | 6.1 px | 4.9 px | 12 px | 1.922 to 2.085 m |
+| 50 mm f/5.6, full frame, 2 m | 22.3° | 8.9 mm | 0.229 mm, 24 px | 24 px | 6.1 px | 4.9 px | 12 px | 1.922 to 2.085 m |
 | 50 mm f/8, full frame, 5 m | 22.6° | 6.2 mm | 0.063 mm, 6.8 px | 6.8 px | 1.7 px | 1.4 px | 3.4 px | 4.36 to 5.87 m |
-| 85 mm f/1.4, full frame, 2 m | 13.0° | 60.7 mm | 2.70 mm, 288 px | 288 px | 72 px | 58 px | 144 px | 1.993 to 2.007 m |
+| 85 mm f/1.4, full frame, 2 m | 13.0° | 60.7 mm | 2.69 mm, 288 px | 288 px | 72 px | 58 px | 144 px | 1.993 to 2.007 m |
 | 85 mm f/1.4, full frame, 1.8 m | 12.9° | 60.7 mm | 3.01 mm, 322 px | 322 px | 80 px | 64 px | 161 px | 1.794 to 1.806 m |
 | 19.4 mm f/2.8, full frame, 5 m | 54.8° | 6.9 mm | 0.027 mm, 2.9 px | 2.9 px | 0.7 px | 0.6 px | 1.4 px | 3.71 to 7.65 m |
 
@@ -121,9 +121,9 @@ What is seen:
 | Finding | Figure | Source |
 |---|---|---|
 | The least blur told from a sharp edge, as a Gaussian's standard deviation | about 0.4 to 1 arcmin over the studies fitted together: 0.4 the lowest, 0.6 another, 0.516 at contrast 0.2, near 1 in three | Watson and Ahumada |
-| One early study | 2 to 5 times lower than the rest; the authors treat it as the exception | the same |
-| The least **difference** told between two blurs | smallest near a blur of 1 arcmin, about 0.15 arcmin; then rising with the blur | the same |
-| The finest black-and-white pattern | 94 pixels a degree at the fovea; 40 at 10° out, 21 at 20° | Ashraf and others |
+| One early study | a half to a fifth of the others'; the authors set it aside as the exception | the same |
+| The least **difference** told between two blurs | smallest near a blur of 1 arcmin, then rising with the blur; about 0.15 arcmin there in the most sensitive study kept, and over all of them down to about half the least blur seen | the same |
+| The finest black-and-white pattern | 94 pixels a degree at the fovea (the median of 18 observers, at 100 cd/m²; 95% of them from 77 to 117); 40 at 10° out, 21 at 20° | Ashraf and others |
 | The photographer's criterion | diagonal/1500, 2 arcmin as viewed; diagonal/3000, 1 arcmin, the strictest worth using | Nasse, p. 19 |
 | The blur that parts a subject from its background | circles over about 1/100 of the diagonal | Nasse, p. 26 |
 
@@ -134,11 +134,11 @@ An even disc of diameter `c` has a standard deviation of `c/4` along any line th
 | Disc at the lowest threshold (0.4 arcmin) | 1.6 px | 3.2 px |
 | Disc at 0.516 arcmin | 2.1 px | 4.2 px |
 | Disc at 1 arcmin | 4.0 px | 8.0 px |
-| Diagonal/3000 and diagonal/1500 | 1.5 and 3.1 px at any distance | |
-| 1/100 of the diagonal | about 46 px at any distance | |
+| Diagonal/3000 and diagonal/1500, of the 16:9 picture | 1.5 and 2.9 px at any distance | |
+| 1/100 of the same diagonal | about 44 px at any distance | |
 
-- **A circle of 1 pixel or less is under every threshold but the exceptional study's at the nearest distance the recommendation gives.** A pass may leave such a pixel as it was. Tan and others treat under 2 pixels as in focus; at 1.6 P that lies between the two lowest thresholds.
-- Two cautions. The thresholds are for edges of ordinary contrast, by few observers; a highlight many times brighter than its surroundings is spread visibly by a circle that hides on an edge. And the least difference is finer than the least blur, so a **step** in blur between neighbouring pixels (between two slices, or at the skip's edge) is seen sooner than the blur itself: about 0.15 arcmin of deviation is a disc change of 0.6 arcmin, or 0.6 px at 1.6 P.
+- **A circle of 1 pixel or less is under every threshold but the exceptional study's at the nearest distance the recommendation gives.** A pass may leave such a pixel as it was. Tan and others treat a circle under √2 pixels, a pixel's own diagonal, as in focus; at 1.6 P that too is under the lowest threshold, 1.6 px.
+- Two cautions. The thresholds are for edges of ordinary contrast, by few observers; a highlight many times brighter than its surroundings is spread visibly by a circle that hides on an edge. And the least difference is finer than the least blur, so a **step** in blur between neighbouring pixels (between two slices, or at the skip's edge) is seen sooner than the blur itself: the most sensitive study's 0.15 arcmin of deviation is a disc change of 0.6 arcmin, or 0.6 px at 1.6 P. That study compared two separate edges, each of one blur; no source read measured a step inside one edge.
 
 ### 3.4 What a real lens does that an even disc does not
 
@@ -149,7 +149,7 @@ An even disc of diameter `c` has a standard deviation of `c/4` along any line th
 | **The bright rim** | rays through the lens's margin cross early (spherical aberration). Under-corrected: a bright ring in front of the focus, a soft fall behind it. Over-corrected: the reverse | in the calculated charts, within about -1 to 0 EV of the even disc with mild correction; up to about +4 EV at the rim with a stronger counter-correction (**read from the axes' ends, not from the curves**) | Nasse, pp. 36-39 |
 | | it fades as the blur grows, and with one stop closed; colours blur the peak in a real lens | one stop | Nasse, pp. 39-40 |
 | **The cat's eye** | the barrel cuts the slanted cone toward the frame's edge: the disc becomes the overlap of circles; a polygon a mixed shape; gone when stopped down | see below | Nasse, p. 31 |
-| **Colour along the axis** | each wavelength focuses at its own depth: behind the focus a purple core and a green rim, in front the reverse; it fades with strong blur and with stopping down | the focus moves over a range of about 0.1 mm between 400 and 700 nm, "similar" to the spherical error (**the axis's range**, one example) | Nasse, pp. 39-40 |
+| **Colour along the axis** | each wavelength focuses at its own depth: behind the focus a purple core and a green rim, in front the reverse; it fades with strong blur and with stopping down | the focus moves by the order of 0.1 mm between 400 and 700 nm, "similar" to the spherical error (**the chart's axis**, which runs from -0.04 to 0.1 mm; the curve was not looked at; one example) | Nasse, pp. 39-40 |
 
 - **The polygon's area** (geometry): an opening of `n` straight blades fills `(n/2π)·sin(2π/n)` of its circle: 0.76, 0.83, 0.87, 0.90, 0.92 for 5 to 9. An f-number is an amount of light, so a polygon that keeps it is larger across its corners than the disc by the inverse square root: 1.15 for five blades, 1.04 for nine.
 - **The cat's eye, one lens** (a 50 mm f/1.4, uncorrected raw files, the frame's corner): the light is down 2.16 EV at f/1.4, 1.59 at f/2, 0.97 at f/2.8, 0.48 at f/4 and 0.23 at f/5.6. The page's percentages (52% at f/1.4) are not the same quantity: 2.16 EV is 78% of the light, and the two agree only if the percentages are of the file's encoded values. The EV figures are used. If what is left at f/5.6 is the natural fall-off and the rest is the barrel's cut, and the cut is by a circle as wide as the pupil, then the corner's disc has the following shape (**inferred**, one lens):
@@ -176,11 +176,11 @@ Published costs are on the cards and picture sizes stated; **none is at 3840×21
 | **Rays through peeled depth layers** (Lee and others 2010, in Schedl and Wimmer's own version) | several depth layers | at 1024² on a GTX 480: 1,348 to 1,443 ms at 256 rays, 188 to 211 ms at 32 | hidden things, as far as the layers hold them | noise at few rays; closed meshes and back faces needed |
 | **Peeled layers, each blurred, blended** (Schedl and Wimmer 2012) | four peeled pictures, 17 to 22 depth slices | 98 to 102 ms at 1024² on a GTX 480, of which 40 to 46 the peeling | a sharp thing seen through a blurred one | the blur is Gaussian, so no highlight has a shape; surfaces seen edge-on across slices can still show steps |
 | **Slices of one picture, holes filled, blurred** (Kraus and Strengert 2007) | colour and depth | at 1024² on a GeForce 7900 GTX: 34.5 ms with 6 slices, 70.4 ms with 12 | few leaks, no dark outlines | what is behind is invented from its neighbours; Gaussian; smoothed depth edges make faults, so it wants depth that is **not** antialiased |
-| **Every pixel drawn as its disc** (splatting; Demers, Kraus and Strengert) | colour and depth, sorted | millions of discs; no time read | highlights exact in shape and energy | needs order; nothing known behind an edge |
-| **A gather at half size, front and back apart** (Jimenez 2014, as Tan and others built it) | colour, depth, the largest circle in each tile | a 9-read prefilter, 49 reads in 3 rings (Tan and others use 81), a 3×3 median, then up; 1.42 to 1.69 ms on an RTX 2080 Ti, the picture's size not stated in what was read | cheap, bounded | a blurred front grows outward over its background, which is not uncovered but guessed; thin shapes thicken; sparse reads make noise on highlights |
-| **The front's circle blurred, then a variable blur** (Hammon 2007) | colour, depth, a quarter-size circle map | about 9.6 reads a pixel; 1 to 1.5 ms at 1024×768 on 2006's cards | soft front edges with no line | not a lens: a sharp front bleeds onto a blurred back (called the least objectionable fault); a haze round near things; no highlight shape |
+| **Every pixel drawn as its disc** (splatting; Demers, Kraus and Strengert) | colour and depth, sorted | millions of discs; no time read | a highlight keeps its shape and its light, by construction | needs order; nothing known behind an edge |
+| **A gather at half size, front and back apart** (Jimenez 2014, as Tan and others built it) | colour, depth, the largest circle in each tile | a 9-read prefilter, 49 reads in 3 rings (Tan and others use 81), a 3×3 median, then up; 1.42 to 1.69 ms with the 81 on an RTX 2080 Ti, the picture's size not stated | cheap, bounded | a blurred front grows outward over its background, which is not uncovered but guessed; thin shapes thicken; sparse reads make noise on highlights |
+| **The front's circle blurred, then a variable blur** (Hammon 2007) | colour, depth, a quarter-size circle map | about 9.6 reads a pixel; 1 to 1.5 ms at 1024×768 on 2006's cards | soft front edges with no line | not a lens: a sharp front bleeds onto a blurred back (of such methods' faults the one Demers finds least objectionable); a haze round near things; no highlight shape |
 | **A disc in two passes with complex weights** (Garcia 2017) | colour and circle size | reads grow with the radius, not its square; one component for the front, two for the back; **no time printed** | large, flat, round discs | round only; banding with one component; needs care with precision; one radius a filter, so the size's changes are approximate |
-| **The gather, with rays where a front silhouette is** (Tan and others 2022) | the above, and the scene | 0.04 and 0.07 ms for each further ray a pixel allowed in two shots, at half size; the whole 2.19 to 6.26 ms on an RTX 2080 Ti | a true view past a blurred edge | as published it leans on **accumulation over frames**, which this engine may not: ghosts, and noise at 1 ray |
+| **The gather, with rays where a front silhouette is** (Tan and others 2022) | the above, and the scene | 0.04 and 0.07 ms for each further ray a pixel allowed in two shots, at half size; the whole 2.19 to 6.26 ms on an RTX 2080 Ti | a true view past a blurred edge | as published it leans on **accumulation over frames**, which no cost or picture here may count on (section 6): ghosts, and noise at 1 ray |
 
 ### 4.2 The three cases
 
@@ -213,12 +213,12 @@ Published costs are on the cards and picture sizes stated; **none is at 3840×21
 | sensor, full frame | 35.9 × 23.9 | | mm | the camera's page |
 | sensor, Super 35 at 16:9 | 24.58 × 13.82 | | mm | the camera's page |
 | circle a pass may leave alone | 1 | up to 1.6, the lowest threshold at 1.6 P | px | 3.3 |
-| step in blur that must not show | 0.6 | | px of disc at 1.6 P | 3.3 |
-| circle that parts a subject from its background | 1/100 of the diagonal, 46 px | | | Nasse, p. 26 |
+| step in blur that must not show | 0.6 | the most sensitive study's | px of disc at 1.6 P | 3.3 |
+| circle that parts a subject from its background | 1/100 of the diagonal, 44 px | | | Nasse, p. 26 |
 | blades | 7 to 9, curved | 5 to 9 | | 3.4 |
 | polygon's width for the same light | 1.15 to 1.04 times the disc's | 5 to 9 blades | | 3.4, geometry |
 | corner disc's short axis | 0.38 at f/1.4, 0.87 at f/4 | one lens | of the disc | 3.4, inferred |
-| axial colour | up to 0.1 | one example's axis | mm of focus | 3.4 |
+| axial colour | of the order of 0.1 | one example's axis, its curve unread | mm of focus | 3.4 |
 | branch's opacity | `4b/(πc)` at the middle, for `b` much under `c` | | | 4.2, for the row's closing test |
 
 No figure exists for these, and none is proposed: the rim's strength as a default (the source gives charts of unnamed corrections), how a common lens's view changes with focus, the circle at which a highlight needs its shape, and how much brighter than its surroundings a highlight must be to be treated apart.
@@ -227,7 +227,7 @@ What only a measurement can choose, taken as the row says: native 3840×2160, tr
 
 - **Reads against noise.** With no accumulation, whatever noise the gather leaves is in the picture. Measure 49 against 81 reads, each with its prefilter, at circles of 20, 76 and 288 px.
 - **Guessed background against rays past the silhouette.** The rays answer the row's hard case truly and cost by the blurred front's area. The published version is not evidence here, because its few rays are cleaned over frames. Measure the rays a pixel that look clean alone.
-- **The largest circle drawn.** A clamp bounds the tiles' search and the gather's spacing. The table says what a clamp loses: 100 px holds a 50 mm f/1.8 at 2 m and not an 85 mm f/1.4.
+- **The largest circle drawn.** A clamp bounds the tiles' search and the gather's spacing. The table says what a clamp loses: on full frame 100 px holds a 50 mm f/1.8 at 2 m and not an 85 mm f/1.4.
 - **Half size against full.** A half-size gather cannot hold a circle near 1 or 2 px, so the join to the sharp picture lies where the eye is most sensitive to a step.
 - **1 px against 1.6 px for the skip**, by the picture difference from a traced lens.
 
@@ -237,10 +237,10 @@ Read at `55eb8adda`. Facts, no design.
 
 - **The camera** is a position, a target, a vertical view of 55°, a near distance of 0.1 m and a roll (`systems/renderer/include/systems/renderer/view_set.h:43-51`). It has **no focal length, sensor, aperture, focus distance, shutter or sensitivity**, and neither have the protocol's `RenderCamera` (`schemas/protocol.schema:1008-1017`), a camera path's `CameraKey` (`schemas/scene.schema:2617-2631`) or the path's key in memory (`systems/renderer/include/systems/renderer/camera_path.h:31-36`). It is a pinhole.
 - **`K` of section 3.1 exists**: a view's `proj_scale` is `cot(fov_y/2)` times half the source's height (`view_set.h:216-219`), kept for the detail choice.
-- **Depth for each pixel exists in every shaded frame**: the high 32 bits of the visibility buffer's 64-bit word, a reversed-Z float, 0 where nothing was drawn (`systems/renderer/include/systems/renderer/frame_pass.h:77-81`, `:150-153`). The projection has no far plane (`core/math/include/core/math/math.h:586-601`), so the word is `near / d` with `d` in metres along the view axis: the form 3.1 asks for. It is one sample a pixel and not antialiased. A Panini view's region is wider than its rectangle and resampled (`frame_pass.h:85`), so the two do not match pixel for pixel there.
-- **What that depth does not know.** It is the nearest drawn surface's. A pane that is seen through is a surface of the resolve, whose ray goes on behind it ([glass seen through](../subsystems/renderer.md#glass-seen-through)), so the word holds the pane and the colour holds the room; the same is so of a mirror. A medium is composited on the colour and writes no depth ([frame passes](../subsystems/renderer.md#frame-passes)).
+- **Depth for each pixel exists in every shaded frame of a path with a visibility buffer** (every path but the direct one): the high 32 bits of the visibility buffer's 64-bit word, a reversed-Z float, 0 where nothing was drawn (`systems/renderer/include/systems/renderer/frame_pass.h:77-81`, `:150-153`). The projection has no far plane (`core/math/include/core/math/math.h:586-601`), so the word is `near / d` with `d` in metres along the view axis: the form 3.1 asks for. It is one sample a pixel and not antialiased. A Panini view's region is wider than its rectangle and resampled (`frame_pass.h:85`), so the two do not match pixel for pixel there.
+- **What that depth does not know.** It is the nearest drawn surface's. A pane that is seen through (`renderer.glass.through`, off by default) is a surface of the resolve, whose ray goes on behind it ([glass seen through](../subsystems/renderer.md#glass-seen-through)), so the word holds the pane and the colour holds the room; the same is so of a mirror. A medium is composited on the colour and writes no depth ([frame passes](../subsystems/renderer.md#frame-passes)).
 - **Motion for each pixel** exists only with `renderer.reconstruction.inputs` on, which is off by default: two half floats, in pixels since the last frame, x right and y down (`domain/gfx/include/domain/gfx/motion.h:10-24`, `frame_pass.h:154-161`). A lens's blur of one frame does not need it.
-- **Where such a pass would sit.** A frame pass is handed the picture as linear exposed light in `R16G16B16A16Sfloat`, before the display's curve, and the depth, and may hand on another image in its place (`frame_pass.h:67`, `:104-110`, `:135-153`). There are three stages, `AfterResolve`, `Exposure` and `Reconstruction`, and **none after the reconstruction** (`frame_pass.h:57-61`). At most four passes are held (`:64`), and the renderer itself registers up to four: the exposure, the white balance, the texture feedback and the accumulation (`systems/renderer/src/scene_renderer.cpp:1744`, `:1757`, `:1768`, `:1819`), beside a medium's (`systems/volumetrics/src/volumetrics.cpp:802`). A pass runs only in a shaded frame of a path with a visibility buffer.
+- **Where such a pass would sit.** A frame pass is handed the picture as linear exposed light in `R16G16B16A16Sfloat`, before the display's curve, and the depth, and may hand on another image in its place (`frame_pass.h:67`, `:104-110`, `:135-153`). There are three stages, `AfterResolve`, `Exposure` and `Reconstruction`, and **none after the reconstruction** (`frame_pass.h:57-61`). At most four passes are held (`:64`), and the renderer itself registers up to four: the exposure, the white balance, the texture feedback and the accumulation or a named provider in its place (`systems/renderer/src/scene_renderer.cpp:1744`, `:1757`, `:1768`, `:1819`; `systems/renderer/src/reconstruction_pass.cpp:27`), beside a medium's (`systems/volumetrics/src/volumetrics.cpp:802`) and the collision view's (`systems/scene_collision/src/collision_draw.cpp:425`). A pass runs only in a shaded frame of a path with a visibility buffer.
 - **The curve, the transfer and the dither come after every frame pass**, in one encode (`scene_renderer.cpp:8190-8211`), so a pass at any stage works in linear light. The linear picture is 8 bytes a pixel, 66 MB at 3840×2160; a half-size layer of the same format would be 16.6 MB.
 - **The plan** names the effect in one word, before the reconstruction ([plan 04 §4.2](../plan/04-renderer.md#42-frame-architecture), step 8). The row says that if it runs after, it needs the stage R473 adds.
 - **The exposure is metered from light and not from a camera** ([exposure](../subsystems/renderer.md#exposure)): `EV100 = log2(E/2.5)`, so an aperture stated today would change the blur and not the brightness.
