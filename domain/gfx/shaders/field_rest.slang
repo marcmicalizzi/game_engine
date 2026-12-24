@@ -133,6 +133,8 @@ bool field_rests_at(uint64_t field, InstanceDesc instance) {
 // the keep with a slack towards keeping, and drops only parts that are clearly collapsed. The
 // picture is the pool's either way: a pair the cull keeps is still posed part by part by the pool.
 
+// lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
+// domain/gfx/shaders/hex_lattice.slang.
 uint field_hash(uint x) {  // lowbias32, as flora_motion.cpp's hash32
   x ^= x >> 16;
   x *= 0x7feb352du;

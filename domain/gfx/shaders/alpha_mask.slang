@@ -93,6 +93,8 @@ float2 hit_uv(MaskTables tables, uint64_t triangles, ClusterDesc cluster, uint p
 // `fade_seed` in scene.slang, which both sides of a transition share, so their pixels are complementary — never the
 // pair, which differs across it), in 0 .. 65534. Nothing in it is the frame's, so a still view does
 // not shimmer.
+// The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
+// `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
 uint fade_hash(uint2 pixel, uint seed) {
   uint h = pixel.x * 0x8da6b343u ^ pixel.y * 0xd8163841u ^ seed * 0xcb1ab31fu;
   h ^= h >> 16;

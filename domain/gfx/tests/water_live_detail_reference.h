@@ -32,6 +32,9 @@ struct ChannelNoise {
   double value = 0.0;
   Slope2 slope;
 };
+// As in water.slang, it follows the code of Inigo Quilez's article "Gradient noise derivatives"
+// (MIT License, by the site's index of articles; read at iquilezles.org on 2026-12-24):
+// third_party/LICENSES.md, "Routines that follow a source".
 inline ChannelNoise channel_noise(double x, double z, u32 seed) {
   constexpr double r = 0.70710678;
   constexpr Slope2 gradients[8] = {{1.0, 0.0},  {r, r},   {0.0, 1.0},  {-r, r},

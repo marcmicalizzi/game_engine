@@ -173,6 +173,8 @@ tunables::Float flora_field_rest_fade_m{
 constexpr f32 k_tau = 6.28318530717958647692f;
 
 // A 32-bit integer hash (the "lowbias32" finalizer): the seed's phases, nothing that needs more.
+// lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
+// domain/gfx/shaders/hex_lattice.slang.
 u32 hash32(u32 x) noexcept {
   x ^= x >> 16;
   x *= 0x7feb352du;

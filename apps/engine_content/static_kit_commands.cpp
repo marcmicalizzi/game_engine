@@ -92,6 +92,8 @@ const Circle& circle() {
   return table;
 }
 
+// The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
+// `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
 u32 hash3(u32 x, u32 y, u32 seed) {
   u32 h = x * 0x8da6b343u ^ y * 0xd8163841u ^ seed * 0xcb1ab31fu;
   h ^= h >> 16;

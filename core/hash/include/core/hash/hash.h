@@ -26,6 +26,9 @@ namespace engine {
 inline constexpr u64 k_hash_seed = 0x9E3779B97F4A7C15ull;
 
 // MurmurHash3 64-bit finalizer: a bijection with full avalanche.
+// It is Austin Appleby's (smhasher, src/MurmurHash3.cpp), placed in the public domain by that
+// file's own header, read at raw.githubusercontent.com on 2026-12-24: third_party/LICENSES.md,
+// "Routines that follow a source".
 constexpr u64 mix64(u64 x) noexcept {
   x ^= x >> 33;
   x *= 0xff51afd7ed558ccdull;

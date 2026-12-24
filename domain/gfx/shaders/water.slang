@@ -2481,6 +2481,11 @@ float water_channel_cycle(float cycles, float tau, float time, float fixed) {
 
 // Gradient noise over the plane (quintic, eight gradients from `water_hash2`), its value and its
 // gradient: float3(value, d/dx, d/dy). `seed` moves the lattice.
+//
+// It follows the code of Inigo Quilez's article "Gradient noise derivatives"
+// (iquilezles.org/articles/gradientnoise): MIT License, which the site's index of articles gives
+// its technical snippets; read at iquilezles.org on 2026-12-24. third_party/LICENSES.md, "Routines
+// that follow a source", keeps the notice.
 float3 water_channel_noise(float2 x, uint seed) {
   const float2 i = floor(x);
   const float2 f = x - i;
@@ -2506,6 +2511,7 @@ float3 water_channel_noise(float2 x, uint seed) {
 // [-1, 1] with an rms of a half): what a pattern carried by the wrapped phase is drawn with (a
 // fall's strands, S108), since a lattice that repeats every `wrap` cells is the same either side
 // of the phase's wrap.
+// Its value is Quilez's too: the credit is at `water_channel_noise`.
 float water_channel_noise_wrapped(float2 x, int wrap, uint seed) {
   const float2 i = floor(x);
   const float2 f = x - i;

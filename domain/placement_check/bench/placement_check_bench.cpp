@@ -18,6 +18,8 @@ using namespace engine;
 namespace {
 
 // A deterministic, cheap hash: the same scatter every run.
+// lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
+// domain/gfx/shaders/hex_lattice.slang.
 u32 mix(u32 x) noexcept {
   x ^= x >> 16;
   x *= 0x7feb352du;
