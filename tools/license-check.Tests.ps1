@@ -245,7 +245,7 @@ try {
   Test-That 'a row naming a file that is gone fails, naming its line' {
     $r.Count -eq 1 -and $r[0] -match '^third_party/LICENSES\.md:\d+: alpha-hash is credited in `core/x/tests/a_reference\.h`, and there is no such file'
   }
-  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'domain/y/b.cpp' = $sourceFile.Replace('f32 gamma_noise(', "// gamma_noise was here`nf32 renamed(") }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'domain/y/b.cpp' = $sourceFile.Replace('f32 gamma_noise(', "// gamma_noise was here`n/* and gamma_noise`n   here */`nf32 renamed(") }
   $r = @(Get-CreditProblems $creditRoot)
   Test-That 'a row naming a routine that is gone fails, though a comment still names it' {
     @($r | Where-Object { $_ -match '^third_party/LICENSES\.md:\d+: gamma noise is credited for `gamma_noise` in `domain/y/b\.cpp`, whose code has no such name' }).Count -eq 1

@@ -544,7 +544,7 @@ function Test-FollowedSources {
         continue
       }
       # Code alone: a comment may still name a routine that is gone.
-      $code = [IO.File]::ReadAllText($file) -replace '//[^\n]*', ''
+      $code = [IO.File]::ReadAllText($file) -replace '//[^\n]*', '' -replace '(?s)/\*.*?\*/', ''
       $tags = @($credits | Where-Object { $_.Name -ceq $row.Name -and $_.File -ceq $entry.Path })
       foreach ($routine in $entry.Routines) {
         if (-not (Test-HoldsWord $code $routine)) {
