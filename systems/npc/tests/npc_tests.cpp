@@ -1580,8 +1580,8 @@ TEST_CASE("npc: an override the document refuses is kept, and said again until i
   CHECK(rig.npc.override_of(held) == first);
   CHECK(rig.npc.override_of(record) == first);
 
-  // The held one's replaced by another that differs in its end alone: the entity store, which
-  // compares with what it last said, would report only that.
+  // The held one's replaced by another that differs in its end alone: the document has heard of
+  // neither, so the whole of it is still to be said.
   const RoutineOverride second =
       errand(now, now + 6 * k_hour, ResidentState::Leisure, PlaceRole::Leisure);
   REQUIRE(rig.npc.set_override(held, second) == OverrideResult::Set);
@@ -2089,4 +2089,32 @@ TEST_CASE("npc: overrides are in the document at a flush, and a world loaded ami
     CAPTURE(hour);
     agree();
   }
+}
+
+TEST_CASE("npc: an author's edit of what the routine writes stands until the world reads it") {
+  // Roadmap S142, for the properties the routine owns: the edit is the document's until the next
+  // read, at which the routine decides again.
+  EditedWorld w;
+  const i64 now = w.now();
+  ResidentView view;
+  REQUIRE(w.rig.npc.find(w.held, view));
+  // Kept where it is, so that its record stays in a live tile.
+  const RoutineOverride ours =
+      errand(now, now + 5 * k_hour, ResidentState::AtHome, view.point.place);
+  REQUIRE(w.rig.npc.set_override(w.held, ours) == OverrideResult::Set);
+  REQUIRE(w.rig.npc.find(w.held, view));
+  const i64 authored = now + 7 * k_hour + 1;
+  REQUIRE(view.point.end_us != integer(w.d, w.held, "next_event"));  // the world has one to write
+  REQUIRE(view.point.end_us != authored);
+  REQUIRE(w.d.apply(doc::cmd_set(w.held, "next_event", JsonValue(authored)), nullptr, nullptr));
+  CHECK(w.flush() > 0);
+  CHECK(integer(w.d, w.held, "next_event") == authored);
+  CHECK(w.written(w.held) == ours);  // the rest of what the world had to say
+
+  w.pass();
+  w.flush();
+  REQUIRE(w.rig.driver.holds(w.held));
+  REQUIRE(w.rig.npc.find(w.held, view));
+  CHECK(view.point.end_us != authored);
+  CHECK(integer(w.d, w.held, "next_event") == view.point.end_us);
 }

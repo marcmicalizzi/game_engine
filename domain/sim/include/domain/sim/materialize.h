@@ -38,9 +38,10 @@
 // goes on refusing, docs/subsystems/sim.md, "Write-back"), the target reports which writable fields
 // changed since they were last materialized or written, and they become one transaction of
 // `SetProperty` commands attributed to `system`, handed to a sink that commits them — the host
-// commits them to its session (journal, save) and logs them in the store. What a capability knows
-// of a record no entity stands for joins the same transaction (`WriteBackSource`). Nothing else
-// writes the document from the world.
+// commits them to its session (journal, save) and logs them in the store. A property somebody
+// edited since the world last read or wrote it is left as edited, for the next pass to read. What a
+// capability knows of a record no entity stands for joins the same transaction (`WriteBackSource`).
+// Nothing else writes the document from the world.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -122,6 +123,13 @@ struct WriteBackChange {
   JsonValue value;
 };
 
+// Why a row goes back to the target (`MaterializeTarget::put_back`).
+enum class PutBack : u8 {
+  Refused,  // the document refused the flush: say it again at the next one
+  Edited,   // the document's own value stands: say no more of it until it is asked for or read
+  Ask,      // a row given back as `Edited`, whose record has been changed or read since: say it
+};
+
 // What the world the driver materializes into can take and give back, as function pointers so
 // this module does not depend on the entity store (ADR-0028 decision 7). `domain/ecs` provides one
 // (`ecs::RecordMaterializer::target()`); a test provides a fake.
@@ -136,6 +144,18 @@ struct MaterializeTarget {
   // Appends every writable field whose value changed since it was last materialized or collected,
   // sorted by (record id, row), and takes those values as the new baseline.
   void (*collect_writeback)(void* context, Vector<WriteBackChange>& out) = nullptr;
+  // Of a row the last `collect_writeback` reported, whether the document's `value` is still the
+  // baseline that report replaced: what the world last read from the document or wrote to it. False
+  // means somebody edited the property since. A target without this and `put_back` has every change
+  // it reports written, whatever the document holds (docs/subsystems/sim.md, "Write-back").
+  bool (*knew)(void* context, const Id128& record, u32 row, const JsonValue& value) = nullptr;
+  // Of such a row, that the document did not take it: the baseline is again what it was before the
+  // report. After `Refused` the next `collect_writeback` compares the row whether or not anything
+  // wrote it; after `Edited` none reports it, whatever the world does to it, until the record is
+  // materialized or let go or `Ask` says the document has changed, which is what makes a flush over
+  // an edit nobody reads cost no value and no question. A row that was not reported (for `Ask`, not
+  // given back as `Edited`) is ignored.
+  void (*put_back)(void* context, const Id128& record, u32 row, PutBack why) = nullptr;
 };
 
 // One write-back flush: the transaction the document receives, and the per-record changes behind
@@ -150,7 +170,9 @@ struct WriteBackBatch {
 
 // Where a flush goes. The host commits it to the session — journal, save, and an event in the
 // store's log when the document has one — and a test applies it to a `doc::Document`. Returns
-// false when the document refused it; the batch is then counted as refused and not retried.
+// false when the document refused it; the batch is then counted as refused, and what it said is
+// collected afresh by the next flush that is made (`MaterializeTarget::put_back`,
+// `WriteBackSource::settled`).
 struct WriteBackSink {
   void* context = nullptr;
   bool (*commit)(void* context, const WriteBackBatch& batch) = nullptr;
@@ -207,9 +229,8 @@ struct TileSource {
 // source forgets a change there and not in `collect`**, since nothing else in the world holds it:
 // after a refusal it says the same again at the next flush that is made, and while the document
 // goes on refusing one is made half as often each time (`writeback_every` below). It may then
-// name a held record too, for the target compares with what it last reported, refused or not; a row
-// both report is written once, as the source has it. A source with no `settled` forgets in
-// `collect`, and loses what is refused.
+// name a held record too; a row the target reports as well is written once, as the source has it. A
+// source with no `settled` forgets in `collect`, and loses what is refused.
 //
 // `look` begins the flush, before the target or any source is asked: the document as the
 // transaction will find it, which may have been edited since the world last read it. A source that
@@ -306,7 +327,10 @@ class Materializer {
   ~Materializer();
   ENGINE_NON_COPYABLE(Materializer);
 
-  void set_target(const MaterializeTarget& target) noexcept { target_ = target; }
+  void set_target(const MaterializeTarget& target) noexcept {
+    target_ = target;
+    left_.clear();  // rows the target before it keeps quiet
+  }
   void set_writeback_sink(const WriteBackSink& sink) noexcept { sink_ = sink; }
   const MaterializeConfig& config() const noexcept { return config_; }
   void set_writeback_every(u32 ticks) noexcept { config_.writeback_every = ticks; }
@@ -401,6 +425,12 @@ class Materializer {
     bool tiled = false;
     bool parent_linked = false;
   };
+  // A row left to an edit, and the document's revision of its record when that was decided.
+  struct Left {
+    Id128 record;
+    u64 revision = 0;
+    u32 row = 0;
+  };
   enum class Verdict : u8 { Skipped, Candidate };
   struct Candidate {
     Id128 id;
@@ -441,6 +471,13 @@ class Materializer {
                        MaterializeReport& report, bool relink);
   void dematerialize_ids(Vector<Id128>& ids, MaterializeReport& report);
   void relink_orphans(const doc::Document& document, MaterializeReport& report);
+  // Takes out of `changes_`, while they are the target's alone, those to a property somebody edited
+  // since the world last read or wrote it, and has the target put them back: the edit stands.
+  void leave_edits();
+  bool edited_since(const WriteBackChange& change);
+  // Has the target say again the rows left to an edit whose record the document has changed since,
+  // and forgets those the world has read or let go. The rest are as they were: no question.
+  void ask_again();
   bool in_scope(const MaterializeScope& scope, bool tiled, doc::TileCoord tile) const noexcept;
   // What is filed under one tile, or under none (`tiled` false); null when nothing is and `create`
   // is false.
@@ -476,6 +513,7 @@ class Materializer {
   // (keyed as `filed_` is), and a pass's scratch for what the sources place in its tile.
   Vector<TileSource> sources_;
   Vector<WriteBackSource> writeback_sources_;
+  Vector<Left> left_;
   HashSet<u64> live_tiles_;
   Vector<Id128> claims_;
   Vector<MappingState> mappings_;
