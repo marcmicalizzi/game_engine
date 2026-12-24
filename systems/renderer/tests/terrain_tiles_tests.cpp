@@ -1275,7 +1275,7 @@ TEST_CASE("world tiles: the ground's extent holds every tile drawn, and is the s
       REQUIRE_MESSAGE(set.update(ground_at(x, z), 0.0, target, {}, nullptr, moved, &error), error);
       worst = std::max(worst, farthest_corner_m(set, static_cast<f64>(x), static_cast<f64>(z)));
     }
-    MESSAGE((with_far ? "with far levels" : "rings alone")
+    MESSAGE(std::string(with_far ? "with far levels" : "rings alone")
             << ": the farthest corner drawn " << worst << " m from the camera, the extent "
             << extent << " m");
     CHECK(worst <= extent);
