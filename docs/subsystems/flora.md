@@ -1564,6 +1564,42 @@ into `flora_source_hash`, so a world recooks its birches' and ancient trees' con
 nothing else, the deadwood's keys included (the forest staging: 67 birch and 4 ancient of the
 3,159 flora containers it names). Nothing resident changes: the atlases are the same
 size, only which texels pass the mask.
+
+#### Atlases shared by a size class
+
+(G230, 2026-12-22; written, not yet measured.) A recipe bakes its own atlases, so a scene that shapes
+every tree pays textures by the recipe. **`FloraFile::share_atlases`** (off by default;
+`atlas_share.h`) draws its size class's instead. It needs a species that can be grown from a size
+alone, one with a growth profile (`FloraSpeciesInfo::profile`, the species that read `tree`), and
+refuses any other, and a `regeneration`: `broadleaf`, `conifer`, `birch` and `ancient` are drawn by a
+parameter block of their own, so no tree of the species stands for a class.
+
+- **The class** is three rungs measured on the solved crown: the clear stem, the leaves' height and
+  twice their farthest reach. A rung is **`atlas_class_step`** times the last, the recipe's (1.587 by
+  default, 1.25 to 4, anything else refused as it is read): a quantization step, and what its width
+  can move in the picture is
+  [worked out](../experiments/tree-allometry.md#the-size-class-of-a-crown). The edges are products of
+  the step, compared and never a logarithm, so every compiler finds the same class.
+- **The stand-in**, the tree baked for a class, is the species' profile asked for the middle of the
+  rungs, seeded by the class, with the recipe's materials, tile sizes and triangle budget and nothing
+  else of it (not its age or vitality). It depends on no other tree, so adding one cooks that one.
+- **Its images** are the same bytes in every container of the class, and a texture is keyed by its
+  bytes, so they are [one upload](renderer.md#one-upload-per-distinct-image). Each container keeps its
+  own copy on disk. The star's planes move to the stand-in's, scaled to this tree's height and reach
+  about its trunk, so the painted trunk stands on the trunk.
+- **A level is shared only** where both trees lay it out alike and the shared cards draw 0.75 to 1.25
+  of this tree's coverage (`k_shared_kept_tolerance`, authored); otherwise it keeps its own bake.
+
+**Keys.** Off, the step is not read, the canonical parameters leave both fields out and no version is
+mixed in: every key and byte is what it was. On, the canonical parameters name both and the
+container's key takes `k_atlas_share_version` and the step, so two steps never read each other's
+containers; a built texture is keyed by its bytes, which are the stand-in's. `flora_source_hash` and
+the deadwood's keys do not move.
+
+**Owed**: the saving (`engine-view`'s `textures` block over one scene cooked both ways, and
+`shared_atlases` in `engine-content flora`'s line), a source or a look for the two numbers, and the
+crown an instance would carry. `atlas_share_tests.cpp` holds the rest.
+
 ### The broadleaf
 
 An oak by default (12 m, `content/flora/oak.flora.json`). The **trunk** leans by `lean_deg` towards

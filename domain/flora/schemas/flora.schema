@@ -1130,7 +1130,7 @@ struct MeadowPlant @version(1) {
 /// A flora file, `<name>.flora.json`: the species and its parameters. A scene's mesh table names
 /// one as it names a glTF, and `engine-content flora` builds one into a container; either way the
 /// build is keyed by the chosen species' canonical parameters, materials and solver version.
-struct FloraFile @version(11) {
+struct FloraFile @version(12) @additive(12) {
   /// The species: "date_palm", "broadleaf", "conifer", "birch", "willow", "orchard", "ancient",
   /// "shrub", "fern", "tuft", "herb", "sward" or "roots" read their own parameter block. Named tree profiles
   /// in domain/geometry/flora_species.h read `tree`; the five named shrub profiles read `shrub_growth`.
@@ -1165,6 +1165,18 @@ struct FloraFile @version(11) {
   regeneration: Regeneration? @since(10)
   /// G167: a meadow's drift of herbs posed as a field; species must be meadow.
   meadow: MeadowPlant @since(11)
+  /// G230: the tree's baked card and far images are those of its species and crown's size class,
+  /// the same bytes in every tree of the class, wherever they stand for its leaves well enough;
+  /// off, its own. Only for a species with a growth profile (one that reads `tree`), which can be
+  /// grown from a size alone, and without `regeneration`.
+  share_atlases: bool = false @since(12)
+  /// G230: how much larger one of those size classes is than the last, 1.25 to 4; the classes'
+  /// edges are 1 m times its powers, on the clear stem and the crown's height and width alike. A
+  /// smaller step stands a closer tree for each and shares among fewer. Read only with
+  /// `share_atlases`, and part of the container's key then; without it, neither checked nor keyed.
+  /// The default is 4^(1/3), a quantization step and not a law of trees; that a viewer accepts it is
+  /// SOURCE-OWED (docs/experiments/tree-allometry.md, "The size class of a crown").
+  atlas_class_step: f64 = 1.5874010519681994 @since(12)
 }
 
 /// G137: a sward's growth form (Briske and Derner 1998: caespitose bunch grasses against
