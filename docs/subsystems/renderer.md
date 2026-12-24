@@ -2959,7 +2959,9 @@ are [clear coat grounding](../experiments/clear-coat-grounding.md).
 
 - **By the material alone.** Any imported material with a coat of strength over zero takes it. One that
   is alpha-tested, or is marked seen through by either glass switch, keeps its numbers in the coat's
-  word and draws without it; the load logs which and why ("a clear coat not drawn").
+  word and draws without it; the load logs which and why ("a clear coat not drawn"). A foliage
+  material draws without it too, logged the same way, and so do a layered ground's materials, whose
+  coat is dropped with nothing logged.
 - **Off, nothing of it is there.** No record is marked and no pipeline names `gfx::k_spec_scene_coat`.
   The modules' SPIR-V does change, by the constant and the branches on it, and folding those away is
   the driver's, as for R270's. On, and only in a scene whose load found a coat
@@ -2970,7 +2972,9 @@ are [clear coat grounding](../experiments/clear-coat-grounding.md).
   mirror ray: a smooth surface under it still does, dimmed by the coat, where the surface itself is
   smooth enough to. A coat over a matte surface is therefore bright in the sun and blind to the scene.
 - **Not done**: the extension's textures; a coated material that a tile brings to a scene whose load
-  had none, which draws without its coat until the next load; a coat under water or seen from there.
+  had none, which draws without its coat until the next load; a coat under water or seen from there;
+  a coat and R468's detail map on one material, which both want the same word of the record
+  ([what it leaves out](../experiments/clear-coat-grounding.md#what-it-leaves-out)).
 
 `scene_pipeline_list_tests.cpp` holds the constant to the pipelines that shade a material and to none
 by default, `clear_coat_tests.cpp` (gfx) the lobe and the resolve's bytes without it. What a default

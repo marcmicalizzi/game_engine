@@ -106,7 +106,11 @@ Each of these is a stage of its own, none is hidden in a constant:
 - a tint or an absorption in the coat, and an index other than 1.5;
 - the change of the base's own reflectance under a coat rather than under air, and the widening of its
   highlight by a rough coat;
-- a coat's glints: metallic flakes are another model.
+- a coat's glints: metallic flakes are another model;
+- a coat and a detail map (roadmap R468) on one material. The two keep their numbers in the same word
+  of the material's record, so a material may not carry both. Neither refuses the other yet, since
+  each was written without the other: whichever of the two rows joins second adds the refusal to both
+  setters, `set_clear_coat` and `set_detail_map`, with a case that tries both orders.
 
 ## What the other two need
 
