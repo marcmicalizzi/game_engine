@@ -124,6 +124,8 @@ try {
   $bad = [ordered]@{
     empty = ''; words = "peak_mb many`nseconds 1.0`n"; half = "peak_mb 90`n"; fraction = "peak_mb 90.5`nseconds 1.0`n"
     swapped = "seconds 1.0`npeak_mb 90`n"; trailing = "peak_mb 90`nseconds 1.0`npeak_mb 91`n"
+    # What the meter writes when the system would not say the peak: a failure and no figure.
+    zero = "peak_mb 0`nseconds 1.0`n"
   }
   foreach ($name in $bad.Keys) {
     Write-File "bad-$name" "$gfx/src/good.spv.cpp.cost" "peak_mb 90`nseconds 0.1`n"

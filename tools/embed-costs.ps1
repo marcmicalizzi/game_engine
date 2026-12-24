@@ -55,6 +55,8 @@ function Read-Cost([IO.FileInfo]$file, [string]$suffix) {
     Stop-With 1 "$relative is not a measurement (want 'peak_mb <whole MiB>' and 'seconds <seconds>', a line each)"
   }
   $peak = [int]$Matches[1]
+  # The meter writes 0 when its memory query fails; no compiler runs in under half a MiB.
+  if ($peak -eq 0) { Stop-With 1 "$relative is not a measurement (a peak of 0 is a memory query that failed)" }
   $seconds = [double]::Parse($Matches[2], $invariant)
   $module = $file.Name.Substring(0, $file.Name.Length - $suffix.Length)
   # The SPIR-V is beside the shader's measurement, and one directory up from the generated source's.
