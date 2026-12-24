@@ -33,7 +33,7 @@ engine_module_tests(NAME flora PARTS 3
           tests/impostor_tests.cpp tests/understory_tests.cpp tests/sward_tests.cpp tests/sward_exclusion_tests.cpp tests/sward_forms_tests.cpp tests/sward_cover_tests.cpp tests/sward_crowns_tests.cpp
           tests/determinism_tests.cpp tests/size_table.cpp tests/growth_rules_tests.cpp tests/maturity_tests.cpp tests/roots_tests.cpp tests/shrub_growth_tests.cpp tests/shrub_far_form_tests.cpp tests/alpine_tests.cpp
           tests/regeneration_tests.cpp tests/axis_taper_tests.cpp tests/skirt_tests.cpp
-          tests/sward_mix_tests.cpp tests/sward_far_share_tests.cpp)
+          tests/sward_mix_tests.cpp tests/sward_far_share_tests.cpp tests/sward_band_tests.cpp)
 # The growth-form tests read the meadow's recipes from content/test-scenes/meadow (G137). The target
 # is absent where the capability is switched off (ENGINE_MINIMAL, ENGINE_WITH_FLORA=OFF).
 if(TARGET engine_flora_tests)

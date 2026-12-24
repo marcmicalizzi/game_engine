@@ -1153,6 +1153,24 @@ bool open_steps(Entry& entry, const scene_gen::Context& context, std::string* er
   }
   return any || fail(error, "far_share needs a family that names steps");
 }
+// G246 (docs/experiments/sward-band-by-leaf-width.md): the entry's own hand-off band, declared on
+// every mesh of its families, near forms and cards alike, so the two forms of a patch share one
+// band. Called once every mesh is in the list; the community's have no role and are left as they
+// are. No placement is touched, with the band named or not. Nothing at all where it is not named.
+bool declare_band(Entry& entry, std::string* error) {
+  const auto& p = entry.params;
+  if (p.handoff_leaf_px == 0) return true;
+  if (!(p.handoff_leaf_px >= .1f && p.handoff_leaf_px <= 8))
+    return fail(error, "handoff_leaf_px must be 0 or 0.1..8");
+  if (!(p.leaf_width_mm >= .1f && p.leaf_width_mm <= 100))
+    return fail(error, "leaf_width_mm must be 0.1..100");
+  if (!(p.handoff_fade >= .05f && p.handoff_fade <= 1))
+    return fail(error, "handoff_fade must be 0.05..1");
+  const scene_gen::HandoffBand band{p.leaf_width_mm * .001f / p.handoff_leaf_px, p.handoff_fade};
+  for (scene_gen::PlacementMesh& mesh : entry.meshes)
+    if (mesh.name == "sward") mesh.handoff = band;
+  return true;
+}
 bool open(const JsonValue& params, const scene_gen::Context& context, void** state,
           std::string* error) {
   *state = nullptr;
@@ -1199,6 +1217,9 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   scene_gen::GroundMasks masks;
   if (!context.ground.masks(masks, error)) return false;
   if (!masks.valid()) return fail(error, "requires the cooked terrain mask level");
+  // Last, so that whatever this function opens before it is in the list: a mesh pushed after it
+  // would hand over in the session's band beside a patch that hands over in the entry's.
+  if (!declare_band(*entry, error)) return false;
   *state = entry.release();
   return true;
 }

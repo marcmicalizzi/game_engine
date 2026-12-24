@@ -399,6 +399,19 @@ f64 sward_kind_drawn_width_scale(const Sward& p, u32 kind) noexcept {
   const u32 n = sward_kinds(p, kinds);
   return kind < n ? kinds[kind].widen : 1;
 }
+f64 sward_drawn_leaf_width_m(const Sward& p) noexcept {
+  if (sward_profile(p.species) == nullptr || !sward_mix_in_range(p)) return 0;
+  SwardKind kinds[k_sward_mix_most + 1];
+  const u32 n = sward_kinds(p, kinds);
+  f64 widest = 0;
+  for (u32 k = 0; k < n; ++k) {
+    const SwardProfile& profile = *kinds[k].profile;
+    const f64 mean =
+        .5 * (static_cast<f64>(profile.width_min_m) + static_cast<f64>(profile.width_max_m));
+    widest = std::max(widest, mean * kinds[k].widen);
+  }
+  return widest;
+}
 namespace {
 // G265: whether leaf `i` of a sward drawn `widen` times its species' width is one of those drawn:
 // the first, and from there the first index past each further multiple of `widen`, so

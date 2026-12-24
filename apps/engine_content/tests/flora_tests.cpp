@@ -315,6 +315,9 @@ TEST_CASE("engine-content flora: a sward cook's provenance holds its cover targe
   CHECK(written("leaf_floor_m") == doctest::Approx(flora::k_sward_leaf_floor_m).epsilon(1e-12));
   CHECK(written("drawn_width_scale") ==
         doctest::Approx(flora::sward_drawn_width_scale(file.sward)).epsilon(1e-12));
+  // G246 (docs/experiments/sward-band-by-leaf-width.md): the width a placement entry's band reads.
+  CHECK(written("drawn_leaf_width_mm") ==
+        doctest::Approx(1000.0 * flora::sward_drawn_leaf_width_m(file.sward)).epsilon(1e-12));
 }
 
 // G275 (docs/experiments/grass-sward.md, "The far card's steps (G275)"): a recipe that names

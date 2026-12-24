@@ -858,6 +858,7 @@ void admission_after_meshes(SceneDesc& desc, SceneData& out, LoadAdmission& stat
       info.name = desc.mesh_info[m].name + " (proxy)";
       info.fit = desc.mesh_info[m].fit;  // placed as the mesh it stands in for
       info.caster_policy = desc.mesh_info[m].caster_policy;  // and cast as the scene says (T151)
+      info.handoff = desc.mesh_info[m].handoff;  // and hand over where its twin does (G246)
       desc.mesh_info.push_back(std::move(info));
     }
     out.sources.push_back(proxy_source(box));

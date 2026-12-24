@@ -23,7 +23,10 @@ param(
   # G275: named, cooks each class's far card at every sixteenth between it and the class below it
   # and writes the entry's `far_share` ('off' names the steps and leaves the pick, so one cook is
   # both sides of a comparison by one word of scene.json). Not named, the cook it always was.
-  [ValidateSet('','off','centred','moved','quartered')][string]$FarShare = ''
+  [ValidateSet('','off','centred','moved','quartered')][string]$FarShare = '',
+  # G246: the entry's own hand-off band, centred where its drawn leaf covers this many pixels
+  # (docs/experiments/sward-band-by-leaf-width.md); 0 writes nothing and keeps the session's band.
+  [ValidateRange(0,8)][double]$HandoffLeafPx = 0
 )
 $ErrorActionPreference = 'Stop'
 $swardRoot = Split-Path $PSScriptRoot
@@ -102,6 +105,11 @@ try {
 $scene = Get-Content -LiteralPath (Join-Path $swardRoot 'content/test-scenes/meadow/scene.json') -Raw | ConvertFrom-Json -AsHashtable
 $scene.placements[0].params.families=$swardFamilies
 if ($FarShare) { $scene.placements[0].params.far_share = $FarShare }
+if ($HandoffLeafPx -gt 0) {
+  $scene.placements[0].params.handoff_leaf_px = $HandoffLeafPx
+  $scene.placements[0].params.leaf_width_mm =
+    [double](Get-Content -LiteralPath (Join-Path $swardOut 'd100-v0/provenance.json') -Raw | ConvertFrom-Json).drawn_leaf_width_mm
+}
 $scene.terrain.materials.detail_near_m = $DetailNearM
 $scene.terrain.materials.detail_far_m = $DetailFarM
 # G141: the sward layer's far colour, the real canopy's, from the bake the layer names.

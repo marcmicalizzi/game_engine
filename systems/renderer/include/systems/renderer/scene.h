@@ -118,7 +118,8 @@ struct SceneInstance {
   u32 motion_key = ~0u;
   // **The hand-off role** (G136; renderer.md, "The hand-off by distance"):
   // `scene_gen::k_handoff_near` or `k_handoff_far` for a patch placed as both its forms, which the
-  // renderer gives the band `renderer.flora.sward_near_m`/`sward_fade_m` say; 0, everything else.
+  // renderer gives the band `renderer.flora.sward_near_m`/`sward_fade_m` say, or its mesh's own
+  // (G246; `SceneMeshInfo::handoff`); 0, everything else.
   // Bits 2-6: the sward's density share (G272; `scene_gen::handoff_thinning`).
   u8 handoff = 0;
   // **It stands on the ground** (G201 stage 2; renderer.md, "A tree seated by its footprint"): a
@@ -467,6 +468,10 @@ struct SceneMeshInfo {
   // **Built at one level** (W226): its generator's `scene_gen::PlacementMesh::finest_only`, which
   // the load's cluster build of a glTF honours (`geometry::ClusterLodOptions::finest_only`).
   bool finest_only = false;
+  // **Its own hand-off band, by size** (G246): its generator's `scene_gen::PlacementMesh::handoff`.
+  // Every mesh made from this one (a ring's form, a proxy) copies it, so a form hands over where
+  // its source does. Zero: the session's band (handoff_band.h).
+  scene_gen::HandoffBand handoff;
 };
 
 // **The scene's word over a mesh's materials, the one rule** (T150; `SceneMeshInfo::sampling`):
@@ -1363,6 +1368,9 @@ struct SceneData {
   // scene makes a terrain level of when the terrain moves (renderer.md, "The dunes in time-lapse").
   u32 terrain_mesh = ~0u;
   Vector<SceneMeshInfo> mesh_info;
+  // G246 (handoff_band.h): each mesh's own hand-off band under the load's projection, 0 for a mesh
+  // that declares none. Empty when no mesh of the scene declares one.
+  Vector<u32> handoff_bands;
   std::string name;
   u64 file_hash = 0;
   // Each mesh's fit (`MeshFit`) as the matrix every instance of it is placed through, identity for
