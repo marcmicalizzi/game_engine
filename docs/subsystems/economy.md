@@ -1,6 +1,6 @@
 # economy (domain, capability)
 
-**Purpose.** The consumer of world events that [05 §5.7](../plan/05-simulation.md#57-world-events-and-consequences) asks for: values that events push, that saturate, and that settle back to a baseline; stocks that are conserved; prices that follow a stock; standings between two parties. **The mechanism only** ([05 §5.1](../plan/05-simulation.md#51-principles)): which goods exist, what a fire does to flour, what a price means to a shopkeeper and who is whose enemy are the game's, which declares them and maps its own events onto pushes by a table of rules. Roadmap S54; the sources are on [the grounding page](../experiments/economy-grounding.md). Written 2026-12-22; not compiled or run.
+**Purpose.** The consumer of world events that [05 §5.7](../plan/05-simulation.md#57-world-events-and-consequences) asks for: values that events push, that saturate, and that settle back to a baseline; stocks that are conserved; prices that follow a stock; standings between two parties. **The mechanism only** ([05 §5.1](../plan/05-simulation.md#51-principles)): which goods exist, what a fire does to flour, what a price means to a shopkeeper and who is whose enemy are the game's, which declares them and maps its own events onto pushes by a table of rules. Roadmap S54; the sources are on [the grounding page](../experiments/economy-grounding.md). Built in `msvc-debug` with its cases green (2026-12-23); the other toolchains have not compiled it yet.
 
 It holds aggregates and never people. Its cost goes with how many of its values are away from rest, not with the population or with time.
 
@@ -114,7 +114,7 @@ The scheduler has one sink and the host owns it, so the economy cannot take it f
 
 ## Testing
 
-`tools/dev.ps1 test -Preset msvc-debug -Filter economy`. No case opens a device. Written 2026-12-22; not compiled or run.
+`tools/dev.ps1 test -Preset msvc-debug -Filter economy`. No case opens a device, and the 29 of them take under two seconds in `msvc-debug`. Each rule below was taken out of the code once and its case seen to fail (2026-12-23).
 
 - **The arithmetic** (`tests/decay_tests.cpp`): each table entry squared is the one before it; a half after a half-life, both signs; down to zero without a rise; one step against 720, inside the bound; the largest deviation and the longest half-life; the curve's points, between them and outside them.
 - **The economy alone** (`tests/economy_tests.cpp`): one step of a month and 720 of an hour to the same bytes, and a fast-forward to the same again; two thousand random pushes inside the range with every loss counted; a push that settles in ten half-lives and leaves the list; ten thousand random transfers with the sum unchanged; refusals that move nothing; a price up on a halved stock, under its bound, and back; standings one way and both; the largest legal values and one past them; the ledger and the counts of what was lost stopping at their ends; a push and a step that allocate nothing.

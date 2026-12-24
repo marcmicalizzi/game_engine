@@ -1,6 +1,6 @@
 # S54: what a price, a stock and a standing do when nothing pushes them
 
-Grounding for the `economy` capability ([its page](../subsystems/economy.md); [05 §5.7](../plan/05-simulation.md)). It asks four things of the literature: whether a price that is out of line comes back and along what curve, how fast, how a price answers a short stock, and whether any of it needs simulated traders. Read 2026-12-22 on the public web, most of it at second hand or as an abstract; each entry says how far. Every page was read through a fetch tool, which answers from a page's text and does not show it whole. Written 2026-12-22; not compiled or run.
+Grounding for the `economy` capability ([its page](../subsystems/economy.md); [05 §5.7](../plan/05-simulation.md)). It asks four things of the literature: whether a price that is out of line comes back and along what curve, how fast, how a price answers a short stock, and whether any of it needs simulated traders. Read 2026-12-22 on the public web, most of it at second hand or as an abstract; each entry says how far. Every page was read through a fetch tool, which answers from a page's text and does not show it whole. The rules that follow from it are built, and their cases green in `msvc-debug`, since 2026-12-23.
 
 No number below is taken from code. The papers are under their publishers' copyright; what is taken from them is a finding or a printed figure, with its citation.
 
@@ -53,7 +53,7 @@ Davenant printed, in 1699, how far the price of corn rises when a harvest falls 
 |---|---|---|---|---|---|---|
 | Price, of the common one | 1.0 | 1.3 | 1.8 | 2.6 | 3.8 | 5.5 |
 
-- Jevons, *The Theory of Political Economy*, at [econlib](https://www.econlib.org/library/YPDBooks/Jevons/jvnPE.html?chapter_num=8), read for the passage: the table above, and his fit price = 0.824 / (harvest − 0.12)², which gives 1.06, 1.36, 1.78, 2.45, 3.58 and 5.71. He remarks that a price does not sink to nothing in plenty.
+- Jevons, *The Theory of Political Economy*, at [econlib](https://www.econlib.org/library/YPDBooks/Jevons/jvnPE.html?chapter_num=8), read for the passage: the table above, and his fit price = 0.824 / (harvest − 0.12)², which gives 1.06, 1.35, 1.78, 2.45, 3.58 and 5.71. He remarks that a price does not sink to nothing in plenty.
 - [The History of Economic Thought's page](https://www.hetwebsite.net/het/essays/theorem/kingdavenant.htm), read whole: the same as defects and rises (1 tenth raises the price 3 tenths, 2 raise it 8, 3 raise it 16, 4 raise it 28, 5 raise it 45).
 
 It is a harvest against a price, for one crop in one country, and its makers' method is not known. The engine offers it as a named curve through the six printed points, with straight lines between them. It does not offer Jevons's formula: that needs a division by a square and is his smoothing of the same six numbers.

@@ -121,7 +121,7 @@ How it scales down: the banks are what it holds — 64 bytes a record and the ar
 
 ## What is left open
 
-- **One consumer, in no host.** The [economy](economy.md) (S54) subscribes, answers and raises; nothing outside its tests makes one. Written 2026-12-22; not compiled or run. What a handler calls to send a resident somewhere is there (S53, [npc](npc.md#an-override)), and no host installs a bus whose handler calls it. S55 (perception) and the world-mutation guard of 05 §5.9 are their rows' work.
+- **One consumer, in no host.** The [economy](economy.md) (S54) subscribes, answers and raises; nothing outside its tests makes one (built, its cases green in `msvc-debug`, 2026-12-23). What a handler calls to send a resident somewhere is there (S53, [npc](npc.md#an-override)), and no host installs a bus whose handler calls it. S55 (perception) and the world-mutation guard of 05 §5.9 are their rows' work.
 - **Not served over the protocol.** The report and the counters are a C++ API; a `session.events` beside engine-host's existing store events is the host's row.
 - **The store's event log** records write-backs and, through `DoorBinding` and the door, the bus's external raises with their origin (S18); no host makes a bus yet, so no host writes them.
 - **Parallel delivery.** Delivery is serial. Subscribers that declared which resources their handlers touch could be delivered to in waves, as systems are; nothing needs it at today's rates.
