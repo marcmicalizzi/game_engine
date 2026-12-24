@@ -11,7 +11,8 @@ $engineTestChildScript = $env:ENGINE_TEST_CHILD_SCRIPT
 # What the script starts is not this test's child.
 $env:ENGINE_TEST_CHILD_MARK = $null
 $env:ENGINE_TEST_CHILD_SCRIPT = $null
-if (-not (Test-Path -LiteralPath $engineTestChildScript -PathType Leaf)) {
+# Not Test-Path, which costs a start the load of a module: 74 ms of 486.
+if (-not [System.IO.File]::Exists($engineTestChildScript)) {
   [Console]::Error.WriteLine("test child: there is no script at '$engineTestChildScript'")
   exit 64
 }
