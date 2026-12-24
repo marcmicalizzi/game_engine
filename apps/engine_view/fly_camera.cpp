@@ -896,6 +896,8 @@ bool FlySession::start(const input::ActionMap& map, const SessionHeader& header,
   teleport_pending_ = false;
   teleports_ = 0;
   teleports_refused_ = 0;
+  teleports_asked_ = 0;
+  watch_teleport(0);
   // **A jump waits for its ground** (W239): the header's bound in ticks (0 lands at once), and
   // either the recording's ticks to land after or, live, a list this session records into.
   landing_ = Landing{};
@@ -1042,12 +1044,15 @@ void FlySession::land(u64 waited, bool resident) {
     // walker stands where it stood, so the camera keeps its place, heading and pitch, the frame
     // does not cut, and the session counts none (the walker's summary counts the refusal). The
     // landing's tick above is still recorded, so a replay reads the same entries. The refusal is
-    // counted beside the teleports, which is what answers a door's write by name (W353).
+    // counted beside the teleports (W353), and each end is told of the request that asked, which
+    // is what answers a door's write and no other's (W354).
     if (walker_->refused()) {
       ++teleports_refused_;
+      end_teleport(landing_.number, TeleportEnd::refused);
       return;
     }
     ++teleports_;
+    end_teleport(landing_.number, TeleportEnd::landed);
     teleport_view(landing_.heading, landing_.pitch);
     state_.position = landed;
     previous_ = state_;  // the frame cuts to the new place rather than smearing across
@@ -1104,6 +1109,7 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
       if (self.landing_.pending) {
         self.forget_landing();
         ++self.teleports_;
+        self.end_teleport(self.landing_.number, TeleportEnd::landed);
         self.teleport_view(self.landing_.heading, self.landing_.pitch);
         self.state_.position = self.landing_.at;
         self.previous_ = self.state_;
@@ -1209,9 +1215,11 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
     self.teleport_pending_ = false;
     if (self.walking_ && self.can_walk()) {
       // A walker's teleport lands when its ground is here (W239); a second request while one
-      // waits moves where it lands and keeps when it was first asked.
+      // waits moves where it lands and keeps when it was first asked: the first is replaced.
+      if (self.landing_.pending) self.end_teleport(self.landing_.number, TeleportEnd::replaced);
       Landing teleport;
       teleport.teleport = true;
+      teleport.number = self.teleports_asked_;
       teleport.at = self.teleport_position_;
       teleport.heading = self.teleport_heading_;
       teleport.pitch = self.teleport_pitch_;
@@ -1219,6 +1227,7 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
                          tick.value);
     } else {
       ++self.teleports_;
+      self.end_teleport(self.teleports_asked_, TeleportEnd::landed);
       self.teleport_view(self.teleport_heading_, self.teleport_pitch_);
       self.state_.position = self.teleport_position_;
       self.previous_ = self.state_;  // the frame cuts to the new place rather than smearing across

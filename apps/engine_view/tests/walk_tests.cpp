@@ -916,10 +916,15 @@ void ask_teleports(void* user, const view::FlySession& session, const input::Inp
 
 // A session over the stair scene from 5 m over the floor, started walking, with `asked`'s
 // teleports. `map` is the caller's and outlives the session: the session's input state keeps its
-// address (input.h `InputState::set_map`) and reads it every tick.
+// address (input.h `InputState::set_map`) and reads it every tick. `landings`, when given, are the
+// ticks each jump waits before it lands, in order, as a recording's header gives them (W239): this
+// scene has no ground to read, so without them every jump lands at once.
 void start_on_floor(view::FlySession& session, view::Walker& walker, GameTeleports& asked,
-                    const input::ActionMap& map) {
+                    const input::ActionMap& map, std::span<const u32> landings = {}) {
   view::SessionHeader header = walk_header();
+  header.has_landings = !landings.empty();
+  for (const u32 ticks : landings)
+    header.landings.push_back(ticks);
   header.start.position = WorldPos{0.0, 5.0, 3.0};
   header.start.yaw = 0.0f;
   header.start.pitch = 0.0f;
@@ -1054,7 +1059,7 @@ TEST_CASE("walk: with no terrain, a door's teleport over nothing is answered by 
   frame.before_ticks(session);
   for (u64 t = 10; t <= 15; ++t)
     cursor = session.run(no_events, cursor, SimTick{t});
-  frame.drawn(session.camera(), 1, view::CameraMode::walk, session.teleports());
+  frame.drawn(session.camera(), 1, view::CameraMode::walk);
   CHECK(session.teleports() == 0);
   CHECK(session.teleports_refused() == 1);
   CHECK(door.last_answer().number == n);
@@ -1072,12 +1077,145 @@ TEST_CASE("walk: with no terrain, a door's teleport over nothing is answered by 
   frame.before_ticks(session);
   for (u64 t = 16; t <= 30; ++t)
     cursor = session.run(no_events, cursor, SimTick{t});
-  frame.drawn(session.camera(), 2, view::CameraMode::walk, session.teleports());
+  frame.drawn(session.camera(), 2, view::CameraMode::walk);
   CHECK(session.teleports() == 1);
   CHECK(session.teleports_refused() == 1);
   CHECK(door.last_answer().number == m);
   CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
   CHECK(door.last_answer().frame == 2u);
+}
+
+TEST_CASE("walk: with no terrain, a door's teleport is answered by its own end beside a game's") {
+  // W354: until it the door read the session's two counts, which a game's teleports move as well,
+  // so a game's landing or refusal in the frame's ticks answered the door's write. Every frame
+  // below but the last was answered wrongly; each says how.
+  const renderer::SceneData scene = stair_scene();
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  if (std::string(k_collision) != "physics") {
+    MESSAGE("no physics in this build: a scene with no terrain has no walker to teleport");
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  const WorldPos over_nothing{50.0, 5.0, 0.0};  // 40 m past the floor's edge
+  const WorldPos over_landing{0.0, 5.0, -6.8};  // the stair's landing, its top at 1.26
+  const WorldPos over_floor{3.0, 5.0, 3.0};     // the floor, its top at 0
+  const WorldPos over_west{-3.0, 5.0, 3.0};     // the floor again, 6 m away
+  // The ticks each jump that begins to wait does wait, in the order they begin.
+  const u32 waits[] = {0, 0, 0, 3, 4, 4, 4};
+  GameTeleports asked;
+  const input::ActionMap map = view::default_fly_map();  // declared first: outlives the session
+  view::FlySession session;
+  start_on_floor(session, walker, asked, map, waits);
+  REQUIRE(session.walking());
+  view::CameraDoor door;
+  door.configure(false, true);
+  view::DoorFrame frame(&door);
+  u32 cursor = 0;
+  u64 at = 0;
+  const auto run_to = [&](u64 tick) {
+    while (at < tick)
+      cursor = session.run(std::span<const input::RawEvent>{}, cursor, SimTick{++at});
+  };
+  const auto post = [&](const WorldPos& to) {
+    view::CameraWrite write;
+    write.kind = view::CameraWriteKind::teleport;
+    write.position = to;
+    const u64 number = door.post(write);
+    frame.before_ticks(session);
+    return number;
+  };
+  const auto draw = [&](u64 index) {
+    frame.drawn(session.camera(), index, view::CameraMode::walk);
+  };
+  run_to(9);
+
+  // Frame 1: the door's is refused at tick 10, a game's lands at tick 12. Was `applied`.
+  asked.tick[0] = 12;
+  asked.to[0] = over_landing;
+  const u64 refused = post(over_nothing);
+  run_to(15);
+  draw(1);
+  CHECK(session.teleports() == 1);
+  CHECK(session.teleports_refused() == 1);
+  CHECK(door.last_answer().number == refused);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::refused_over_nothing);
+  CHECK(std::fabs(walker.feet().y - 1.26) < 0.05);
+
+  // Frame 2: a game asks at the tick that would have taken the door's, and stands in its place;
+  // the game's is refused. Was `refused_over_nothing`, of a place that has ground.
+  asked.tick[0] = 16;
+  asked.to[0] = over_nothing;
+  const u64 replaced = post(over_floor);
+  run_to(16);
+  draw(2);
+  CHECK(session.teleports() == 1);
+  CHECK(session.teleports_refused() == 2);
+  CHECK(door.last_answer().number == replaced);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::refused_replaced);
+
+  // Frame 3: a game's teleport asked at tick 20 is refused at tick 23, the tick that takes the
+  // door's, which waits four ticks more. Was `refused_over_nothing`, before it had landed.
+  asked.tick[0] = 20;
+  run_to(22);
+  CHECK(session.teleports_refused() == 2);
+  const u64 waiting = post(over_floor);
+  run_to(23);
+  draw(3);
+  CHECK(session.teleports_refused() == 3);
+  CHECK(session.teleports() == 1);
+  CHECK(door.last_answer().number == replaced);  // no answer yet
+  // Frame 4: landed at tick 27, and answered so. Was left at frame 3's refusal.
+  run_to(26);
+  CHECK(session.teleports() == 1);
+  run_to(30);
+  draw(4);
+  CHECK(session.teleports() == 2);
+  CHECK(door.last_answer().number == waiting);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
+  CHECK(door.last_answer().frame == 4u);
+  CHECK(std::fabs(walker.feet().x - 3.0) < 0.05);
+  CHECK(std::fabs(walker.feet().y) < 0.05);
+
+  // Frame 5: the door's, taken at tick 31, waits; a game's at tick 33 moves where the jump lands,
+  // at tick 35, four ticks after it was first asked for. Was `applied`, at the game's place.
+  asked.tick[0] = 33;
+  asked.to[0] = over_west;
+  const u64 moved = post(over_landing);
+  run_to(32);
+  draw(5);
+  CHECK(door.last_answer().number == waiting);  // no answer yet
+  run_to(36);
+  draw(6);
+  CHECK(session.teleports() == 3);
+  CHECK(door.last_answer().number == moved);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::refused_replaced);
+  CHECK(std::fabs(walker.feet().x + 3.0) < 0.05);
+
+  // Frame 7: the walk is left while the door's waits. Taken at tick 37 and due at tick 41, it lands
+  // at tick 39, the press's, as a flight's does: the camera at the place asked for, 5 m up and not
+  // at an eye's height over the landing, and the write `applied`. The counts answered this one
+  // rightly too; it fails if the walk's leaving does not tell the request its end (`on_tick`'s
+  // `end_teleport` beside `forget_landing`), which leaves the door waiting and frame 6's answer.
+  const input::RawEvent leave[] = {key(39, k_key_f, true), key(40, k_key_f, false)};
+  const u64 left = post(over_landing);
+  run_to(38);
+  draw(7);
+  CHECK(session.walking());
+  CHECK(door.last_answer().number == moved);  // no answer yet
+  u32 pressed = 0;
+  while (at < 40)
+    pressed = session.run(leave, pressed, SimTick{++at});
+  draw(8);
+  CHECK_FALSE(session.walking());
+  CHECK(session.teleports() == 4);
+  CHECK(session.teleports_refused() == 3);
+  CHECK(door.last_answer().number == left);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
+  CHECK(door.last_answer().frame == 8u);
+  CHECK(std::fabs(session.state().position.y - 5.0) < 0.05);
+  CHECK(std::fabs(session.state().position.z + 6.8) < 0.05);
 }
 
 TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next drop stands") {
