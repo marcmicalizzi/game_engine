@@ -1211,7 +1211,7 @@ float3 apply_normal_map_grad(ResolveMaterial material, float2 uv, float2 duv_dx,
 [vk::constant_id(261)] const bool k_scene_tint = false;
 // **Whether the scene lays its snow on things** (gfx::k_spec_scene_snow, W410; snow_cover.slang):
 // set true only where a scene's ground asks for it, so every other pipeline folds the cover away.
-// Here rather than there, because the half pass, which includes no ground, asks it too.
+// Here rather than there, because the sun pass, which includes no ground, asks it too.
 [vk::constant_id(410)] const bool k_scene_snow = false;
 ResolveMaterial tinted_material_of(SceneGeometry geo, InstanceDesc instance, uint cluster_index) {
   ResolveMaterial material = material_of(geo, instance, cluster_index);

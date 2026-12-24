@@ -159,8 +159,8 @@ struct MeshMaterialSnow @version(1) {
   /// The material's index in the file's `materials`. -1: every material of the mesh. An index past
   /// the file's materials refuses the load.
   material: i32 = -1
-  /// The share of the ground's cover this material keeps, 0 to 1. 0 never keeps snow (a warm flue);
-  /// a crown's measured interception is the share for a leaf or a branch.
+  /// The share of the ground's cover this material keeps, 0 to 1. 0 never keeps snow (a warm flue).
+  /// A crown's measured interception is not this share (docs/experiments/snow-on-things.md).
   hold: f32 = 1
   /// The slope snow slides off this material at, degrees, over 0 to 90, blended either side by the
   /// priors' `slope_blend_deg`. Absent: the ground's `snow_max_deg`. No default stands for a roof:

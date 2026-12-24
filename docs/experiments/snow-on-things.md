@@ -76,6 +76,8 @@ None of these is a share of a branch's upper side that is white, and none is tur
 5. **What stands overhead and how open a face is** are two factors that are 1 until something measures them.
 6. **The snow itself is the ground's layer**: its albedo by its grain, its lobe and its glints ([sand and snow](sand-and-snow-substrates-2026-11-02.md)), read from the same table entry.
 
+Three numbers of the function are choices and no findings: the bare surface's height in the blend, 0.5, as a layer without a map stands; the up-turn of 1e-4 under which a face counts as vertical; and the ten million metres either way the snowline is held to, which only keeps its cell a whole number of 32 bits.
+
 **Traded.** The cover follows the angle a face has now and not the fall that made it: no depth, no time since the fall, no temperature. Dry and wet snow differ only as a scene states different numbers for them. A thickness is the row's second stage.
 
 ## Sources

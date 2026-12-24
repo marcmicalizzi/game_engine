@@ -68,8 +68,9 @@ gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) n
   // bounce's sample are all given it. The bounce shades a puddle a ray meets; the sun passes' module
   // has no layered ground and declares no such constant, which changes nothing there.
   scene_standing_water_specialize(out, facts.standing_water);
-  // W410: snow bends the normal the two sun passes ask by and lies on what the bounce meets. Here,
-  // so that the pipelines a tile's facts bring (`make_fact_pipelines`) are told as the load's are.
+  // W410: snow bends the normal the sun pass turns a pixel away by, and lies on what the bounce
+  // meets; the half pass, made from the same word, reads nothing of it. Here, so that the pipelines
+  // a tile's facts bring (`make_fact_pipelines`) are told as the load's are.
   scene_snow_specialize(out, facts.snow);
   return out;
 }

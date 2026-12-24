@@ -12,8 +12,9 @@
 namespace engine::gfx {
 
 // The specialization constant material.slang's `k_scene_snow` is: given, true, to the resolve's, the
-// half pass's, the bounce's and the reference path tracer's pipelines where the scene's ground asks
-// for its snow on things, and to no pipeline otherwise. Unset, it is false.
+// sun pass's, the bounce's and the reference path tracer's pipelines where the scene's ground asks
+// for its snow on things, and to the half pass's, which is made from the sun pass's word and reads
+// nothing of it; to no pipeline otherwise. Unset, it is false.
 inline constexpr u32 k_spec_scene_snow = 410u;
 
 // **The scene's snow**, one material-table entry (128 bytes) no cluster names, at row 0, mirrored in
