@@ -506,6 +506,8 @@ R459's `gfx::k_spec_scene_lamp_pictures` (459, `lamp_picture.h`; `material.slang
 
 `gfx::k_spec_scene_wet` (408, W408): `k_scene_wet`, true where the scene has [a wet surface](materials.md#a-wet-surface).
 
+W409's `gfx::k_spec_scene_standing_water` (`standing_water.h`; not yet built, its number not yet given): `k_scene_standing_water`, true where the scene states [standing water](terrain.md#standing-water), on the resolve's family, the bounce's sample and the path tracer. The map it reads is named by `TerrainRecord::standing_water`, two of the record's pad words.
+
 W133's `gfx::k_spec_water_whitecaps` (133, `water_whitecaps.slang`'s `k_water_whitecaps`, false unless set) is on every water module's pipelines where an open body of the scene carries a whitecap record (`renderer.water.whitecaps`, off; [water](water.md#whitecaps-and-wind-streaks)).
 
 R270's `gfx::k_spec_transmit_share` (270, `material.slang`'s `k_transmit_share`, 2026-12-22) is false unless a pipeline sets it: with it, `material_diffuse_keep` gives up the transmitted share of a material that states one, and without it the function is the constant 1. It is set on the resolve's family, the bounce's sample and the reference path tracer, only in a scene with such a material loaded with `renderer.glass.share` on (off by default; [renderer](renderer.md#glass-seen-through), "A pane not seen through").

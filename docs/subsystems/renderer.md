@@ -2685,6 +2685,10 @@ and metal alike:
   normal map tilted past the view) is brought up to graze it, `k_reflect_graze` (the sine of
   0.57°) over the geometric plane: until the mend such a pixel dropped to the ambient, a speckle at
   grazing angles; now it traces the plane's horizon, continuous with its neighbours.
+- **A puddle's film, though it lies on the ground's layers** (W409, not yet built;
+  [standing water](terrain.md#standing-water)): at most one ray a pixel whose film is past about four
+  fifths, counted with the rest. A scene that states standing water is a reflecting scene whatever
+  its materials say, so it carries the eye's shell below.
 
 **The ray and its hit.** From the reconstructed point lifted along the geometric normal by
 `ray_offset` (the receiver's own grid, as a shadow ray leaves), along the view reflected off the
