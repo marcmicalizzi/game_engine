@@ -560,7 +560,8 @@ bool GpuScene::fill_material(const assets::Material& source, bool built, const T
     ENGINE_LOG_WARN(log_renderer, "a transmission not drawn: the material is alpha-tested",
                     log::field("material", source.name));
   // A clear coat (R469; renderer.md, "A clear coat"): after everything whose class or word it tests.
-  // Only with `renderer.material.clear_coat` on at the load: off, the record is the bytes it was.
+  // Only with `renderer.material.clear_coat` on at the load: off, nothing here writes the record,
+  // so it is expected to be the bytes it was (not yet run).
   // A coat of strength zero is none, so nothing is refused and nothing said of it.
   if ((source.extensions & assets::k_ext_clearcoat) != 0 && source.clearcoat > 0.0f &&
       clear_coat_enabled()) {

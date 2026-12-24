@@ -2019,7 +2019,8 @@ bool source_mesh_hash(std::string_view path, u64& out, u64& bytes_out, std::stri
   }
   // And for a file whose material states a clear coat (R469): section 55 now carries its two
   // factors, so an entry built before, which has no coat to draw, is rebuilt. A factor of 0 is no
-  // coat and moves neither the bytes nor the key.
+  // coat and is expected to move neither the bytes nor the key: not yet run, the determinism cases
+  // prove it when R469 is built (geometry.md, "A material's own reflectance").
   for (cgltf_size i = 0; i < document.data->materials_count; ++i) {
     const cgltf_material& material = document.data->materials[i];
     if (material.has_clearcoat != 0 && material.clearcoat.clearcoat_factor > 0.0f) {
@@ -2281,7 +2282,7 @@ geometry::ClusterFileMaterialSpecular cluster_file_specular(const Material& mate
   record.color = material.specular_color;
   record.transmission =
       (material.extensions & k_ext_transmission) != 0 ? material.transmission_factor : 0.0f;
-  // R469: a coat of strength 0 is none, and its record is what it was.
+  // R469: a coat of strength 0 is none, and its record is expected to be what it was (not yet run).
   if ((material.extensions & k_ext_clearcoat) != 0 && material.clearcoat > 0.0f) {
     record.extensions |= geometry::k_material_specular_clear_coat;
     record.clear_coat = geometry::pack_clear_coat(material.clearcoat, material.clearcoat_roughness);

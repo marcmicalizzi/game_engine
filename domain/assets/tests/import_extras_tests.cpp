@@ -878,7 +878,8 @@ TEST_CASE("gltf R469: KHR_materials_clearcoat round-trips through the container"
     CHECK((read.material_specular[m].clear_coat != 0u) == (source.clearcoat > 0.0f));
   }
 
-  // Coats of strength zero alone: no section 55, so the container is the bytes it was.
+  // Coats of strength zero alone: no section 55. That the container is then the bytes it was is
+  // expected, and the determinism cases' to prove when R469 is built; not yet run.
   MeshData none = mesh;
   for (Material& m : none.materials)
     m.clearcoat = 0.0f;

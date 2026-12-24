@@ -76,8 +76,9 @@ bool transmit_share_enabled() noexcept;
 // `renderer.material.clear_coat` (R469; renderer.md, "A clear coat"), **0 by default**, read at the
 // load: on, a material that states a coat has it packed into its record (`gfx::set_clear_coat`) and
 // the pipelines that shade a material are made with `gfx::k_spec_scene_coat`; off, neither, and a
-// scene compiles and draws what it did. What is loaded keeps what it was loaded with until the next
-// load; a tile's coated material in a scene loaded without one draws without its coat.
+// scene is expected to draw what it did (not yet run: pictures against the build before it will
+// say). What is loaded keeps what it was loaded with until the next load; a tile's
+// coated material in a scene loaded without one draws without its coat.
 bool clear_coat_enabled() noexcept;
 
 }  // namespace engine::renderer

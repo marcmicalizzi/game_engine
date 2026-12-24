@@ -278,7 +278,8 @@ enum class ClusterSection : u32 {
   // `Materials` — what `KHR_materials_ior` and `KHR_materials_specular` stated, validated, and which
   // of the two the source stated. A section of its own because the material record's 64 bytes are
   // all spoken for. **Written only when some material states either**, or a transmission (R235) or
-  // a clear coat (R469), like 49 to 54, so every other container is the bytes it was; a reader
+  // a clear coat (R469), like 49 to 54, so every other container is the bytes it was (with the
+  // coat, expected and not yet run: the determinism cases prove it when R469 is built); a reader
   // without it draws every material at the extensions' defaults, which is what a material that
   // states neither is. Resident.
   MaterialSpecular = 55,
@@ -555,8 +556,9 @@ struct ClusterFileUv1Slots {
 // one of the last two**, and in the 24-byte records it always had otherwise (the first 24 bytes of
 // each), so a file whose materials state neither is the bytes it was under the key it had — the
 // source hash takes its tags (`KHRTRAN1`, `KHRCOAT1`; assets.md, "Material extensions") exactly
-// when the records grow. A reader takes either size; a 24-byte record reads as no transmission and
-// no coat.
+// when the records grow. (For the coat that is expected and not yet run: the determinism cases of
+// geometry and engine_content prove it when R469 is built.) A reader takes either size; a 24-byte
+// record reads as no transmission and no coat.
 struct ClusterFileMaterialSpecular {
   u32 extensions = 0;
   f32 ior = 1.5f;

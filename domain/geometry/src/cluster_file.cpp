@@ -334,7 +334,8 @@ u64 encode(const ClusterFileData& data, std::string& out) {
   // KHR_materials_specular, or (R235) a transmission or (R469) a clear coat: every other container
   // is the bytes it was. The records are 32 bytes only where a material states one of the last two,
   // and the 24 they were otherwise (cluster_file.h), so the bytes change exactly when the source
-  // hash's tag does.
+  // hash's tag does. With the coat both are expected and not yet run: the determinism cases prove
+  // them when R469 is built.
   Vector<u8> specular_records;  // the 24-byte form, alive until the payloads are written
   if (!data.material_specular.empty()) {
     bool whole = false;
