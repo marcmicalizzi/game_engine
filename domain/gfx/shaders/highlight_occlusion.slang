@@ -8,10 +8,10 @@
 //
 //   * where the lobe looks: the mirror direction at no roughness, the normal at full roughness;
 //   * how much of the lobe the open part of the hemisphere holds. A cosine-weighted openness `open`
-//     (an occlusion map's value) is a cone about the normal of cosine sqrt(1 - open) (Jimenez et al.
-//     2016). In the half vector's slopes that cone is exactly a disc, and the GGX slopes' mass over
-//     a disc is closed; at full roughness the lobe times the cosine is n.l / (n.l + n.v), whose
-//     share of a cone about the normal is closed too.
+//     (an occlusion map's value) is a cone about the normal of cosine sqrt(1 - open) (Jimenez et
+//     al. 2016). In the half vector's slopes that cone is exactly a disc, and the GGX slopes' mass
+//     over a disc is closed; at full roughness the lobe times the cosine is n.l / (n.l + n.v),
+//     whose share of a cone about the normal is closed too.
 
 #pragma once
 
@@ -24,7 +24,7 @@ float3 highlight_direction(float3 normal, float3 view, float n_dot_v, float alph
   return normalize(lerp(mirror, normal, alpha));
 }
 
-// The GGX slopes' mass over the disc a cone of cosine `edge` about the normal is, seen at `n_dot_v`:
+// The GGX slopes' mass over the disc a cone of cosine `edge` about the normal is, from `n_dot_v`:
 // centre sin(view) / (edge + n.v), radius sin(cone) / (edge + n.v). `m` is alpha^2 plus the
 // centre's square less the radius', written so the two large squares never meet.
 float highlight_slope_mass(float edge, float n_dot_v, float alpha2) {

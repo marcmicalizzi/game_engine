@@ -3019,8 +3019,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // sun's, which the canopy's law and the casters take.
     if (k_sward_shade_fade != 0u) indirect *= vertex_sky;
     // R458: the highlight along the lobe's own direction, occluded by the lobe's own share
-    // (highlight_occlusion.slang). Not on a card under the law, whose lobe is its blades', nor where
-    // a ray brought the highlight (R71), which the map never darkened.
+    // (highlight_occlusion.slang). Not on a card under the law, whose lobe is its blades', nor
+    // where a ray brought the highlight (R71), which the map never darkened.
     if (k_highlight_occlusion != 0u && !card_law) {
 #ifdef RESOLVE_RAY_SHADOWS
       if (!traced)

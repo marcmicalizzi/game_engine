@@ -1,8 +1,8 @@
 // The resolve's indirect highlight with `gfx::k_spec_highlight_occlusion` unset and set (R458;
 // docs/experiments/highlight-occlusion.md), against the CPU reference (brdf_reference.h, `shade`
-// and its `highlight`). A level quad seen from 27 degrees up, so the reflected direction is far from
-// the normal, under a 2x2 occlusion map, as a smooth metal, a rough metal, a matte dielectric and a
-// smooth metal with no map. The quad is drawn through the device's own raster path (raster_path.h).
+// and its `highlight`). A level quad seen from 27 degrees up, so the reflected direction is far
+// from the normal, under a 2x2 occlusion map, as a smooth metal, a rough metal, a matte dielectric
+// and a smooth metal with no map. The quad is drawn through the device's own raster path (raster_path.h).
 // Skips only without 64-bit buffer atomics.
 #include "brdf_reference.h"
 #include "raster_path.h"

@@ -1,8 +1,9 @@
 // The indirect highlight's own direction and occlusion (R458; docs/experiments/
 // highlight-occlusion.md), with no device: the f32 forms the shader runs (gfx::highlight_direction
-// and highlight_open_share, shaders/highlight_occlusion.slang operation for operation) against their
-// doubles in brdf_reference.h, their exact limits, and the forms against brdf_reference.h's own lobe
-// summed over its half vectors (highlight_occlusion_reference.h). The bounds are the page's table's.
+// and highlight_open_share, shaders/highlight_occlusion.slang operation for operation) against
+// their doubles in brdf_reference.h, their exact limits, and the forms against brdf_reference.h's
+// own lobe summed over its half vectors (highlight_occlusion_reference.h). The bounds are the
+// page's table's.
 #include "highlight_occlusion_reference.h"
 
 #include <domain/gfx/highlight_occlusion.h>
@@ -171,7 +172,7 @@ TEST_CASE("gfx: the highlight's direction is the lobe's mean, summed") {
 // and a ground of 0.2, blended by the direction's height, times the share, against the lobe summed
 // over the two halves themselves. What is left is mostly the hemisphere's own blend, which is a
 // cosine lobe's and so wider than a smooth highlight's (the page, "What is left out").
-TEST_CASE("gfx: the highlight along its lobe is nearer the lobe's own light than along the normal") {
+TEST_CASE("gfx: the highlight read along its lobe is nearer the lobe's own light") {
   constexpr double k_ground = 0.2;
   constexpr u32 k_strata = 16;
   constexpr double k_half_root3 = 0.86602540378443864676;

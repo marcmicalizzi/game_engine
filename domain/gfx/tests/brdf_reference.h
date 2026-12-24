@@ -485,7 +485,7 @@ inline Dvec3 hemisphere_ambient(Dvec3 sky, Dvec3 ground, double normal_y) {
   return lerp(ground, sky, clamp01(normal_y * 0.5 + 0.5));
 }
 
-// ---- the indirect highlight's own direction and occlusion (highlight_occlusion.slang; R458) ------
+// ---- the indirect highlight's own direction and occlusion (highlight_occlusion.slang; R458) ----
 //
 // The double-precision twins of that file's functions; what the closed forms are worth against the
 // lobe itself is highlight_occlusion_reference.h's to say. docs/experiments/highlight-occlusion.md.
