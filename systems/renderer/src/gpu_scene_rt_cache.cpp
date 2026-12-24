@@ -133,26 +133,26 @@ bool GpuScene::rt_cache_step_inputs(u32 ceiling_mib, RtCacheStepInputs& out) con
   constexpr u64 k_most_slots = 0x7fffffffu;  // under a key's `k_cluster_cache_frame` bit
   const u64 ceiling_bytes = u64{ceiling_mib} * 1024 * 1024;
   const bool classed = rt_cache_small_slots_ != 0;
-  u64 slots = 0;
+  u64 first_slots = 0;  // the first block's: every slot, or with two classes the large one's
   u64 small_slots = 0;
   if (classed) {
     const RtCacheClassPlan plan =
         rt_cache_class_plan(rt_cache_small_clusters_, rt_cache_large_clusters_,
                             rt_cache_small_stride_, rt_cache_stride_, ceiling_bytes, k_most_slots);
-    slots = plan.large_slots;
+    first_slots = plan.large_slots;
     small_slots = plan.small_slots;
-    if (slots < 2 || small_slots < 2) return false;
+    if (first_slots < 2 || small_slots < 2) return false;
   } else {
-    slots = std::min<u64>(
+    first_slots = std::min<u64>(
         {2 * u64{rt_cache_clusters_} + 1, ceiling_bytes / rt_cache_stride_, k_most_slots});
   }
   const u64 held = u64{rt_cache_slots_} + rt_cache_small_slots_;
-  if (slots + small_slots <= held) return false;
-  if (slots < rt_cache_slots_ || small_slots < rt_cache_small_slots_) return false;
+  if (first_slots + small_slots <= held) return false;
+  if (first_slots < rt_cache_slots_ || small_slots < rt_cache_small_slots_) return false;
   out.ceiling_mib = ceiling_mib;
   out.from_slots = static_cast<u32>(held);
   out.limits = rt_cache_limits;
-  out.limits.max_clusters = static_cast<u32>(slots);
+  out.limits.max_clusters = static_cast<u32>(first_slots);
   out.small_limits = rt_cache_small_limits;
   out.small_limits.max_clusters = static_cast<u32>(small_slots);
   out.stride = rt_cache_stride_;
