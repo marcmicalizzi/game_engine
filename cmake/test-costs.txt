@@ -207,7 +207,6 @@ gfx deform_alloc_tests.cpp 1  # b103-msvc-debug
 gfx device_lost_tests.cpp 1  # b103-msvc-debug
 gfx device_tests.cpp 1  # b103-msvc-debug
 gfx display_tests.cpp 1  # b103-msvc-debug
-gfx energy_fit_tests.cpp 1  # msvc-debug, R386 (2026-12-23): 0.51 s beside other builds, no device
 gfx formation_tests.cpp 1  # b103-msvc-debug
 gfx frame_tests.cpp 1  # b103-msvc-debug
 gfx half_rate_tests.cpp 1  # b103-msvc-debug
