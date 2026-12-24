@@ -1,6 +1,7 @@
 # contacts (domain, capability)
 
-Status, 2026-12-23: the first stage of roadmap S176 (the sound), **not yet built or measured**.
+Status, 2026-12-24: the first stage of roadmap S176 (the sound). Its cases pass on MSVC in a debug
+build; **no host runs it yet** (S191) and its cost is not measured.
 
 **Purpose.** What happens at a contact. The physics reports that two bodies touched, a clip can say
 when a foot comes down, and this module turns either into one event that says what met what, how
@@ -104,8 +105,9 @@ place through a `SoundPort`, two calls a host binds to its stage
 its own answer subscribes to the same type, beside it or in place of it. A sound the scene's `sound`
 block does not declare is named once at `bind` and counted after.
 
-**What is still owed**: no host joins the parts yet. `engine-view` runs neither the bus nor
-`systems/bodies`, a game module cannot subscribe to the bus, and its ground sample names no surface.
+**What is still owed** (roadmap S191): no host joins the parts yet. `engine-view` runs neither the bus
+nor `systems/bodies`, a game module cannot subscribe to the bus, and its ground sample names no
+surface.
 
 ## Off
 
@@ -158,7 +160,8 @@ for byte, the empty table, the sound port. The generated gait's two marks are he
 ## Not yet
 
 - The particle burst (R474) and the projected mark (R467).
-- A body's surface on its own record: `BodySurfaces` is a function the host writes.
+- A body's surface on its own record: `BodySurfaces` is a function the host writes (S191).
+- Marks read from an imported file (S182).
 - Rolling and scraping, which are lasting contacts and another sound.
 - A row by mass, and a level that grows inside a band.
 
