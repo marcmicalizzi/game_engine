@@ -135,6 +135,8 @@ struct FractureOptions {
   u64 seed = 0;                                    // mixed with the solid's content
   u32 max_chunks = 2048;                           // past it: refused, `too_many_chunks`
   u32 max_facets = 1024;                           // planes the solid's surface may have
+  /// Raised past `k_physics_hull_points`, a chunk may have more corners than a physics hull keeps,
+  /// and the backend drops the rest without a word: for a caller with another use for the chunks.
   u32 max_chunk_vertices = k_physics_hull_points;  // past it: refused, `chunk_too_detailed`
   /// Every site keeps this distance to its chunk's own walls, so no chunk is a sliver: it holds a
   /// ball of this radius. A site too near the surface or an earlier site is left out and counted.

@@ -206,6 +206,9 @@ inline void check_promises(const SolidSource& source, const FractureLaw& law,
       for (u32 k = 0; k < face.count; ++k) {
         const u32 u = f.loops[face.first + k];
         const u32 v = f.loops[face.first + (k + 1) % face.count];
+        // A corner of a face that is not in the chunk's own list is one no hull is given.
+        const u32* const list = f.chunk_vertices.data() + chunk.first_vertex;
+        if (!std::binary_search(list, list + chunk.vertex_count, u)) ++wrong_vertices;
         if (std::fabs(beyond(plane, f.lattice[u])) > k_rounding) ++off_its_face;
         edges[u < v ? (u64{u} << 32) | v : (u64{v} << 32) | u] += u < v ? 1 : -1;
       }

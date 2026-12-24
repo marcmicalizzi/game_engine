@@ -10,9 +10,11 @@ using namespace engine::fracture::test;
 
 namespace {
 
-// Assumed, not derived: 1 mm on each axis, sqrt(3) of it over three, and the rest an f32's. If the
-// backend measures to its faces' planes, a corner past a sharp edge may stand farther off: judge a
-// red by the gap the case prints and the chunk's own corners, not by a wider constant.
+// Assumed, not derived: 1 mm on each axis, sqrt(3) of it over three, and the rest an f32's. The
+// backend (its hull builder's `AssignPointToFace`) leaves a corner out when it stands within 1 mm
+// of a face's plane and within 1 mm of that face's edges, so within 1.42 mm of the face; but the
+// bounds may miss a different corner on each axis, and faces move as the hull grows. Judge a red by
+// the gap the case prints and the chunk's own corners, not by a wider constant.
 constexpr f32 k_reach_tolerance = 0.00175f;
 
 }  // namespace

@@ -674,7 +674,7 @@ $editor = Join-Path $bin 'engine-editor.exe'
   Test-That 'a line-level allow-human-flag marker opts a line out' { (Invoke-Lint $root).Code -eq 0 }
 
   # libm (geometry.md, "The same bytes from every toolchain"; roadmap T248): the C library's
-  # transcendentals are refused in the engine code of the three modules whose bytes are the same
+  # transcendentals are refused in the engine code of the four modules whose bytes are the same
   # from every toolchain, and only there. What passes: core/math's deterministic ports and other
   # qualified names, a member, sqrt, a comment, the modules' tests, and another module.
   $root = New-Fixture
@@ -709,6 +709,10 @@ double sines(double x) { return explode(x) + cosine(x) + sincos_table[0] + Log(x
   $root = New-Fixture
   Set-FixtureFile $root 'domain/wind_field/include/domain/wind_field/profile.h' "#pragma once`n#include <cmath>`ninline double profile(double y) { return std::log(y) + std::expm1(y) + std::hypot(y, y) + std::cbrt(y); }`n"
   Test-Reports 'a public header of the wind field is held to it' $root 'domain/wind_field/include/domain/wind_field/profile.h:3: [libm]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/fracture/src/sites.cpp' "#include <cmath>`ndouble spoke(double turn) { return std::cos(turn); }`n"
+  Test-Reports 'the fracture kernel is held to it' $root 'domain/fracture/src/sites.cpp:2: [libm]'
 
   $root = New-Fixture
   Set-FixtureFile $root 'domain/texture/src/texture_build.cpp' "#include <cmath>`ndouble psnr(double mse) { return 10.0 * std::log10(65025.0 / mse); }  // engine-lint: allow-libm a report's number`n"
