@@ -14,7 +14,8 @@
 # hash_dir=false, so the build directory's own absolute path (which /Z7 debug information records)
 # is not hashed either. An object served from the cache therefore carries, in its debug information,
 # the build directory of the checkout that compiled it first, and its __FILE__ strings are relative
-# ("..\..\core\base\src\assert.cpp") rather than absolute. A debugger opened on such a build can show
+# ("..\..\core\base\src\assert.cpp") rather than absolute for the compiled source, while a header's
+# stays absolute and names that first checkout (T315). A debugger opened on such a build can show
 # another worktree's paths. So the launcher is **on by default only where nobody debugs**: in an
 # agent's worktree (a root under .claude\worktrees\) and in the merge gate's (branch `gate`). In the
 # owner's primary checkout, and in any other worktree, it is off unless ENGINE_CCACHE=1, so the

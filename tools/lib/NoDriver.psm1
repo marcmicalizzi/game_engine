@@ -24,13 +24,6 @@ function Set-ProcessVariable([string]$Name, $Value) {
   else { [Environment]::SetEnvironmentVariable($Name, [string]$Value) }
 }
 
-# Whether this is an elevated Windows process; false on every other system.
-function Test-ElevatedProcess {
-  if ([Environment]::OSVersion.Platform -ne 'Win32NT') { return $false }
-  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-  return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
 # The five, as name and value; a null value removes the variable.
 function Get-NoDriverEnvironment([string]$BuildDir) {
   $none = Join-Path $BuildDir 'no-vulkan-driver.json'
@@ -47,14 +40,14 @@ function Get-NoDriverEnvironment([string]$BuildDir) {
 # returns what they were, for Exit-NoDriver. With -When:$false it sets nothing and returns $null, so
 # a caller passes its switch straight through and calls Exit-NoDriver in a finally either way.
 # The fifth is set only for a caller that asks with -DropChains, and is removed for every other one,
-# so a caller that says nothing holds its chains whatever its shell had. In an elevated Windows
-# process it is removed too: the Vulkan loader ignores its driver variables there, so the run may
-# open devices after all. -Elevated is asked of the system when it is not given, as the tests give it.
+# so a caller that says nothing holds its chains whatever its shell had. In an elevated Windows process it throws Get-NoDriverRefusal's line and sets nothing: every no-driver run
+# passes through here, so none starts there. -Elevated is asked of the system when it is not given.
 function Enter-NoDriver([string]$BuildDir, [bool]$When = $true, [bool]$DropChains = $false, [Nullable[bool]]$Elevated = $null) {
   if (-not $When) { return $null }
+  $refused = Get-NoDriverRefusal -Elevated $Elevated
+  if ($refused) { throw $refused }
   $hide = Get-NoDriverEnvironment $BuildDir
-  if ($null -eq $Elevated) { $Elevated = Test-ElevatedProcess }
-  if ($Elevated -or -not $DropChains) { $hide['ENGINE_TEST_NO_DRIVER'] = $null }
+  if (-not $DropChains) { $hide['ENGINE_TEST_NO_DRIVER'] = $null }
   $saved = [ordered]@{}
   foreach ($name in $hide.Keys) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -70,4 +63,29 @@ function Exit-NoDriver($Saved) {
   foreach ($name in $Saved.Keys) { Set-ProcessVariable $name $Saved[$name] }
 }
 
-Export-ModuleMember -Function Get-NoDriverEnvironment, Enter-NoDriver, Exit-NoDriver
+# Whether this is an elevated Windows process; false on every other system. It asks and changes
+# nothing. An administrator's ordinary shell is not elevated (its token holds the group for denial
+# only); an elevated one is, and so is every shell of an administrator where Windows filters no
+# token, and LocalSystem. NetworkService and LocalService answer false. The loader's page does not
+# define elevation on Windows; this tests the process token. Elsewhere nothing is asked, so root's own
+# shell in a container answers false too.
+function Test-ElevatedProcess {
+  if ([Environment]::OSVersion.Platform -ne 'Win32NT') { return $false }
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Why a no-driver run may not start in this process, as one line, or '' when it may (roadmap T402).
+# Every test it starts inherits the elevation, and there the Vulkan loader ignores its three variables
+# above, by its own documentation (cited in docs/ci/what-to-run.md, "The no-driver form"; not
+# measured, and never to be by running elevated). The drivers would be found, the GPU cases would run
+# where the run says they skip, and with the lock's switch at 0 they would run beside whoever holds
+# the card.
+# -Elevated is the answer to use instead of asking, which is how the tests stand in for it.
+function Get-NoDriverRefusal([Nullable[bool]]$Elevated = $null) {
+  if ($null -eq $Elevated) { $Elevated = Test-ElevatedProcess }
+  if (-not $Elevated) { return '' }
+  return 'no-driver test run refused, nothing was run: this shell is elevated, where the Vulkan loader ignores the variables that hide its drivers, so the tests could open the card without the GPU lock. Use an ordinary shell.'
+}
+
+Export-ModuleMember -Function Get-NoDriverEnvironment, Get-NoDriverRefusal, Enter-NoDriver, Exit-NoDriver

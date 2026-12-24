@@ -371,10 +371,9 @@ in a `-NoDriver` run. CTest includes the script through the directory property
   run that had only that and dropped the chains would open two devices at once.
 - **The variable is not believed alone.** The script drops the chains when `ENGINE_TEST_NO_DRIVER` is
   `1` and `VK_DRIVER_FILES` names the form's own missing file, `no-vulkan-driver.json`; the variable
-  left in somebody's shell leaves them held. And in an elevated Windows process the form does not
-  set it, because the Vulkan loader ignores its driver variables there and the run may open devices
-  after all (from memory, to be checked against the loader's documentation by T402): such a run holds
-  its chains.
+  left in somebody's shell leaves them held. In an elevated Windows process, where the Vulkan loader
+  ignores its driver variables and the run could open devices after all, the form sets nothing and
+  [the run is refused](what-to-run.md#the-no-driver-form) (T402).
 
 A script CTest stopped reading would cost a run with a driver its chains, silently. `tools.no_driver`
 is what makes it loud: it reads the configured tree both ways, and fails unless every `gpu` test holds

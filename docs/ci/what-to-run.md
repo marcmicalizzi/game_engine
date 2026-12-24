@@ -1195,6 +1195,16 @@ two GPU chains out (T394, below). It prints one line saying so, and refuses any 
 test labelled `gpu` holds CPU cases too), so it does not refuse one: what it runs with a filter is
 those tests' CPU cases.
 
+**Refused in an elevated Windows shell** (T402): one line and exit 2, before the build, and the
+`-SkipInvariantGpu` pass below the same. The tests inherit the elevation, and a process with elevated
+privileges has the Vulkan loader ignore `VK_DRIVER_FILES`, `VK_ICD_FILENAMES` and
+`VK_ADD_DRIVER_FILES`, the three this form sets or removes (the loader's own documentation,
+`docs/LoaderInterfaceArchitecture.md` in its repository, "Elevated Privilege Caveats", read
+2026-12-23; not measured here, and nobody checks it by running elevated). So the GPU cases could run
+where this form says they skip, with the lock's switch at `0`, beside whoever holds the card. The
+loader's page does not define elevation on Windows; the tool tests the process token. Use an ordinary
+shell. `tools.no_driver` needs no elevation.
+
 **Why the loader's three set by hand still wait.** With the driver hidden, `gfx::Device::create`
 fails at the loader, before the hold it takes just before `vkCreateDevice` (ADR-0049), and asks for
 nothing. A Vulkan window does not get that far: it joins the process's hold *before it appears*
