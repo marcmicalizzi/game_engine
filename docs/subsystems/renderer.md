@@ -2669,7 +2669,7 @@ resolve declares the visible list written whenever the frame traces surfaces, as
 does.
 
 **A distance past which no mirror ray is traced** (R253, `renderer.reflect.cut_m`, **0 = off, the
-default**; written 2026-12-22, not yet compiled or run). A smooth pixel whose surface stands the cut's
+default**; built 2026-12-23, its cases on a device not yet run). A smooth pixel whose surface stands the cut's
 metres or more from the eye traces no ray and takes **the sky alone** along its mirror direction, as
 a ray that met nothing does (not R260's far field, which is a second ray): a far pane between
 buildings shows sky where its neighbour stands. Over the cut's last quarter
@@ -2890,7 +2890,7 @@ switch is turned on, and the off load's bytes at once when it is turned off afte
 on; and holds glass-street, which reflects and is not seen through, to the same bytes with the
 switch on and off.
 
-**A pane not seen through** (R270, 2026-12-22, written as text, not yet compiled or run; the Toronto
+**A pane not seen through** (R270, built 2026-12-23, its cases on a device not yet run; the Toronto
 proof of concept's gap G-T70). An exporter writes clear glass as a base colour of 0.6 to 0.9 with a
 transmission near 1: the colour is the tint of what passes through, not of anything the surface
 scatters. With nothing traced through the pane the engine draws that colour as an opaque diffuse, so
