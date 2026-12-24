@@ -21,7 +21,14 @@
   - an engine source this script lists as a port of a published work ($ported, below: fdlibm's
     transcendentals and arctangent) has no row in the record's "Ported, not vendored" table, a row
     there names a file the list does not hold, or the file no longer carries its work's notice
-    (roadmap T86).
+    (roadmap T86);
+  - a routine tagged `// engine-credit: <work>` has no row for that work, file and routine in the
+    record's "Routines that follow a source", a row there names a file or a routine the tree no
+    longer has or a file with no tag, or a work whose licence asks that its notice be kept has none
+    under "The notices" (roadmap T456). A routine that follows a source and carries no tag is not
+    found: docs/ci/licences.md says what that leaves to a reader.
+
+  It judges and never edits, opens no source and fetches nothing; a file it cannot read stops it.
 
   The rules are tools/lib/LicenseCheck.psm1's, tested by tools/license-check.Tests.ps1. It runs in
   `tools/dev.ps1 lint`, as the CTest test `lint.licenses` in every preset (with that preset's build
@@ -56,15 +63,24 @@ $ported = @(
   @{ Path = 'domain/flora/src/sward.cpp'; Notice = 'Permission to use, copy, modify, and distribute this' }
 )
 $portProblems = @(Test-PortedSources -Root $Root -Ported $ported)
+# **Files the record credits that carry no tag** (roadmap T456): frozen references, whose own rule is
+# that they are never edited. The check refuses an entry that is no longer needed.
+$pageOnly = @(
+  'domain/gfx/tests/ground_detail_reference_v1.h'
+  'domain/gfx/tests/ground_detail_reference_v2.h'
+)
+$followed = Test-FollowedSources -Root $Root -PageOnly $pageOnly
+$works = @($followed.Rows).Count
+$tags = @($followed.Credits).Count
 $rows = @($result.Rows).Count
 $decls = @($result.Declarations).Count
-$problems = @($result.Problems) + $portProblems
+$problems = @($result.Problems) + $portProblems + @($followed.Problems)
 foreach ($n in $result.Notes) { Write-Host "license-check: note: $n" }
 if ($problems.Count -gt 0) {
   foreach ($p in $problems) { Write-Host "license-check: $p" -ForegroundColor Red }
-  Write-Host "license-check: $($problems.Count) problem(s) over $rows recorded dependencies, $decls declarations and $($ported.Count) ported sources" -ForegroundColor Red
+  Write-Host "license-check: $($problems.Count) problem(s) over $rows recorded dependencies, $decls declarations, $($ported.Count) ported sources and $tags credits to $works followed works" -ForegroundColor Red
   exit 1
 }
 $read = $sources.Count
-Write-Host "license-check: $rows recorded dependencies, $decls declarations, $read dependencies' licence files read: every licence on ADR-0014's list; $($ported.Count) ported sources, each recorded and carrying its notice"
+Write-Host "license-check: $rows recorded dependencies, $decls declarations, $read dependencies' licence files read: every licence on ADR-0014's list; $($ported.Count) ported sources, each recorded and carrying its notice; $tags credits to $works followed works, each recorded with the notice its licence asks for"
 exit 0

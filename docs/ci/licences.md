@@ -1,0 +1,82 @@
+# Licences, and what the check holds
+
+[ADR-0014](../adr/0014-apache-2-license-and-dependency-policy.md) says what code may enter the
+engine and promises a check. `tools/license-check.ps1` is that check, its rules are
+`tools/lib/LicenseCheck.psm1`'s, and `tools/license-check.Tests.ps1` holds a case for each refusal
+over trees it writes in a scratch directory. The record it reads is
+[third_party/LICENSES.md](../../third_party/LICENSES.md).
+
+It judges and never edits. It opens no source, fetches nothing, and decides no licence: it reads what
+the record says of each one and compares that with ADR-0014's list. A file it cannot read, or a
+section that is not in the shape described here, stops it with an error. Exit code 0 is clean and
+anything else is not.
+
+It runs in `tools/dev.ps1 lint`, as the CTest test `lint.licenses` in every preset (which `-Affected`
+always selects), and in CI's documentation job, which has no build. `tools/lint.ps1` alone does not
+run it.
+
+## Dependencies
+
+The record's first table is held to ADR-0014's list, to every `FetchContent_Declare` under `cmake/`
+and in the `CMakeLists.txt` files, to every directory vendored under `third_party/`, and, given a
+configured build tree (`-BuildDir`), to each fetched dependency's own licence file.
+
+**Its first run found one dependency nobody had recorded** (2026-10-07, T20): Jolt Physics (v5.6.0,
+MIT), downloaded by `cmake/EnginePhysics.cmake` since the physics capability landed and absent from
+the record; its row is in now. Every other dependency's licence file agreed with its row, and SQLite's
+amalgamation carries no licence file (the record says public domain, which its source header states).
+
+## Ported sources
+
+A port is a published file rewritten into an engine file, function by function, with its notice at
+the head of the port. "Ported, not vendored" is held both ways to the list in
+`tools/license-check.ps1`, and each listed file must hold a line of its work's notice (T86).
+
+## Routines that follow a source
+
+Smaller than a port: a routine or two of an engine source written after published code. The notice
+stands in the record, once, instead of at the head of every file that has such a routine. That
+section was read by nothing until T456, so a deleted notice or a routine that had moved would have
+passed.
+
+**The tag.** A credited routine carries, in the comment above it, one line of its own:
+
+```cpp
+// engine-credit: pcg-c
+```
+
+The name is the row's first cell up to its first comma or bracket, without quotation marks. The tag
+exists because nothing else in these comments can be found by a machine. They were written for a
+reader: some give the licence in full, some say that the credit is at another routine, and their line
+breaks fall anywhere. Matching their words would tie the check to a phrasing, and matching an author's
+name would catch every comment that cites a paper. The reason for one name in both places, and no
+separate key, is that the row and the notice already use it.
+
+| Refused | The message names |
+|---|---|
+| a tag whose work has no row | the file and line of the tag, and the routine under it |
+| a tag in a file its work's row does not name, or over a routine left out where the row names routines in that file | the same, and the row's line |
+| the words `engine-credit` in a source on a line that is not a tag | the same; a tag that is not read would be a credit that is not checked |
+| a row naming a file that is gone, or a routine its file's code no longer has | the row's line, the file, the routine |
+| a row naming a file in which no comment carries the tag | the row's line and the file |
+| a work whose licence asks that its notice be kept, with none under "The notices", or one that lost the licence's text or its copyright line | the row's line, the work and its files |
+| a licence that ADR-0014 does not allow | the row's line and the licence |
+
+Every licence on ADR-0014's list except public domain counts as asking for its notice. Two files are
+credited in the record and carry no tag, because they are frozen references that are never edited:
+`tools/license-check.ps1` lists them, and refuses an entry in that list that is no longer needed.
+
+### What it cannot see
+
+- **A routine that follows a source and carries no tag.** Nothing mechanical tells such a routine from
+  one written from an equation. Whoever writes after published code adds the tag, the row and the
+  notice in the same commit, and whoever reviews a routine that cites code asks for them.
+- **Whether the credit is true**: that the work, its licence and its copyright lines are as the row
+  says. That was read at the source, on the date the row gives.
+- **How far one tag reaches.** It stands for its whole comment, which may speak for the inverse below
+  or a second function; only the routine directly under it is compared with the row.
+- **Code outside the engine's sources**: it reads `.h`, `.hpp`, `.cpp`, `.c`, `.inl`, `.inc`, `.slang`
+  and `.js` files under the layer directories, `tools/`, `tests/` and `templates/`.
+
+A comment that cites a paper for its method, an equation or a figure takes no tag. Copyright does not
+cover those, the citation is what is owed, and a tag there would be refused for want of a row.

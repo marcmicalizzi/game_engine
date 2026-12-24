@@ -292,5 +292,276 @@ function Test-PortedSources {
   return $problems.ToArray()
 }
 
+<#
+  **Routines that follow a source** (roadmap T456): a routine or two of an engine source written
+  after published code, credited in the record's section of that name. Two things say so, and the
+  check holds them to each other:
+
+  - The credit tag, a comment line of its own above the routine: `// engine-credit: <work>`. A
+    machine can find nothing else in a comment: "follows the code of" and "the credit is at" are
+    prose, and a comment that cites a paper owes nothing here.
+  - The section's table, a row a work. A row's name is its Work cell up to the first comma or
+    bracket, without quotation marks, and the tag gives exactly that name. In the last cell a
+    backticked word with a slash is a file; one without is a routine of the file before it.
+
+  Beneath the table, "### The notices" keeps the licence texts in fenced blocks. A work's notice is
+  the block whose lead-in names it in bold (**work**), or, in a block several works share, the lines
+  under `work:` up to a blank line, with the licence's text once in the block.
+#>
+$script:CreditSection = 'Routines that follow a source'
+$script:CreditRoots = @('core', 'foundation', 'domain', 'systems', 'apps', 'game', 'tools', 'tests', 'templates')
+$script:CreditExtensions = @('.h', '.hpp', '.cpp', '.c', '.inl', '.inc', '.slang', '.js')
+$script:CreditSkippedDirs = @('third_party', 'build', '_deps', 'node_modules', '.git')
+
+# The section's rows (Name, License, Files, Line; a file is its Path and the Routines the row names
+# in it) and its notices (Lead, Lines, Line). A page without the section has neither. A page it
+# cannot read as this shape is an error, never a page with nothing on it.
+function Read-CreditRecord {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Path)
+  # A module does not inherit its caller's preference, and a failed read must not become a pass.
+  $ErrorActionPreference = 'Stop'
+  $rows = New-Object System.Collections.Generic.List[object]
+  $notices = New-Object System.Collections.Generic.List[object]
+  $lines = [IO.File]::ReadAllLines($Path)
+  $inSection = $false
+  $inNotices = $false
+  $inTable = $false
+  $sectionLine = 0
+  $tables = 0
+  $fence = $null
+  $fenceLine = 0
+  $lead = ''
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    $line = $lines[$i]
+    $n = $i + 1
+    if ($null -ne $fence) {
+      if ($line -match '^```') {
+        if ($inNotices) { $notices.Add([pscustomobject]@{ Lead = $lead; Lines = $fence.ToArray(); Line = $fenceLine }) }
+        $fence = $null
+        $lead = ''
+      } else { $fence.Add($line) }
+      continue
+    }
+    if ($line -match '^```') {
+      $fence = New-Object System.Collections.Generic.List[string]
+      $fenceLine = $n
+      continue
+    }
+    if ($line -match '^##\s') {
+      $inSection = $line -match "^##\s+$([regex]::Escape($script:CreditSection))\s*$"
+      $inNotices = $false
+      $inTable = $false
+      if ($inSection) {
+        if ($sectionLine -gt 0) { throw "license-check: $Path line ${n}: a second ""$($script:CreditSection)"" (the first is at line $sectionLine)" }
+        $sectionLine = $n
+      }
+      continue
+    }
+    if (-not $inSection) { continue }
+    if ($line -match '^###\s') {
+      $inNotices = $line -match '^###\s+The notices\s*$'
+      $inTable = $false
+      $lead = ''
+      continue
+    }
+    if ($inNotices) { $lead += "$line`n"; continue }
+    if ($line -notmatch '^\|') { $inTable = $false; continue }
+    if (-not $inTable) {
+      if ($line -notmatch '^\|\s*Work\s*\|') { throw "license-check: $Path line ${n}: a table under ""$($script:CreditSection)"" whose first column is not Work" }
+      $inTable = $true
+      $tables++
+      continue
+    }
+    if ($line -match '^\|\s*-') { continue }
+    $cells = @($line.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+    if ($cells.Count -ne 5) { throw "license-check: $Path line ${n}: a row of $($cells.Count) cells where the table has 5 (work, version, license, what follows it, where)" }
+    $name = ($cells[0] -replace '\s*[,(].*$', '').Trim('"', '`', ' ')
+    if (-not $name) { throw "license-check: $Path line ${n}: a row whose first cell names no work before its first comma or bracket" }
+    $files = New-Object System.Collections.Generic.List[object]
+    foreach ($m in [regex]::Matches($cells[4], '`([^`]+)`')) {
+      $word = $m.Groups[1].Value
+      if ($word.Contains('/')) {
+        $files.Add([pscustomobject]@{ Path = $word; Routines = (New-Object System.Collections.Generic.List[string]) })
+      } elseif ($files.Count -gt 0) {
+        $files[$files.Count - 1].Routines.Add($word)
+      } else {
+        throw "license-check: $Path line ${n}: the row names ``$word`` before any file it could be in (a backticked path comes first, its routines after it)"
+      }
+    }
+    $rows.Add([pscustomobject]@{ Name = $name; License = $cells[2]; Files = $files.ToArray(); Line = $n })
+  }
+  if ($null -ne $fence) { throw "license-check: $Path line ${fenceLine}: a fenced block that nothing closes" }
+  if ($sectionLine -gt 0 -and $tables -eq 0) { throw "license-check: $Path line ${sectionLine}: ""$($script:CreditSection)"" has no table whose first column is Work" }
+  return @{ Rows = $rows.ToArray(); Notices = $notices.ToArray() }
+}
+
+# Every credit tag in the engine's own sources: Name (the work; empty when the line is not a tag as
+# it must be written), File, Line, the Routine line under the comment, and Code, its declaration.
+function Find-SourceCredits {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Root)
+  $ErrorActionPreference = 'Stop'
+  $paths = New-Object System.Collections.Generic.List[string]
+  $pending = New-Object System.Collections.Generic.Stack[string]
+  foreach ($top in $script:CreditRoots) {
+    $dir = Join-Path $Root $top
+    if (Test-Path -LiteralPath $dir) { $pending.Push((Resolve-Path -LiteralPath $dir).ProviderPath) }
+  }
+  while ($pending.Count -gt 0) {
+    $current = $pending.Pop()
+    foreach ($sub in [IO.Directory]::EnumerateDirectories($current)) {
+      if ($script:CreditSkippedDirs -notcontains [IO.Path]::GetFileName($sub)) { $pending.Push($sub) }
+    }
+    foreach ($file in [IO.Directory]::EnumerateFiles($current)) {
+      if ($script:CreditExtensions -contains [IO.Path]::GetExtension($file)) { $paths.Add($file) }
+    }
+  }
+  $paths.Sort([StringComparer]::Ordinal)
+  $base = (Resolve-Path -LiteralPath $Root).ProviderPath
+  $out = New-Object System.Collections.Generic.List[object]
+  foreach ($file in $paths) {
+    if ([IO.File]::ReadAllText($file).IndexOf('engine-credit', [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+    $rel = [IO.Path]::GetRelativePath($base, $file) -replace '\\', '/'
+    $lines = [IO.File]::ReadAllLines($file)
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      if ($lines[$i] -notmatch 'engine-credit') { continue }
+      $name = if ($lines[$i] -cmatch '^\s*(?://|/?\*)\s*engine-credit: (\S.*?)\s*$') { $Matches[1] } else { '' }
+      # The routine: the first line of code under the comment, and its declaration up to its body.
+      $j = $i + 1
+      while ($j -lt $lines.Count -and $lines[$j] -match '^\s*($|//|/?\*|\[.*\]\s*$|template\b.*>\s*$)') { $j++ }
+      $routine = if ($j -lt $lines.Count) { $lines[$j].Trim() } else { '' }
+      $code = ''
+      for ($k = $j; $k -lt $lines.Count -and $k -lt $j + 8; $k++) {
+        $code += $lines[$k] + "`n"
+        if ($lines[$k] -match '[{;]') { break }
+      }
+      $out.Add([pscustomobject]@{ Name = $name; File = $rel; Line = $i + 1; Routine = $routine; Code = $code })
+    }
+  }
+  return $out.ToArray()
+}
+
+# Whether a text holds a name as a whole word.
+function Test-HoldsWord([string]$Text, [string]$Word) {
+  return [regex]::IsMatch($Text, "(?<!\w)$([regex]::Escape($Word))(?!\w)")
+}
+
+# What is wrong with a row's notice, or '' when it is there: the work's own part of a block, a
+# copyright line in it where the row gives one, and the text of a licence the row names.
+function Test-CreditNotice([object]$Row, [object[]]$Notices) {
+  foreach ($notice in $Notices) {
+    $part = $null
+    if ($notice.Lead.Contains("**$($Row.Name)**")) {
+      $part = @($notice.Lines)
+    } else {
+      $at = [Array]::IndexOf([string[]]$notice.Lines, "$($Row.Name):")
+      if ($at -lt 0) { continue }
+      $part = @()
+      for ($i = $at + 1; $i -lt $notice.Lines.Count -and $notice.Lines[$i].Trim(); $i++) { $part += $notice.Lines[$i] }
+    }
+    $where = "the notice at line $($notice.Line)"
+    if (-not (($part -join '').Trim())) { return "$where names the work and says nothing under it" }
+    if ($Row.License -cmatch 'Copyright (\([cC]\) )?\d{4}' -and ($part -join "`n") -cnotmatch 'Copyright (\([cC]\) )?\d{4}') {
+      return "$where holds no copyright line, and the row gives one"
+    }
+    $text = ($notice.Lines -join ' ') -replace '\s+', ' '
+    $named = @(Get-LicenseFamilies $Row.License)
+    if (@(Get-LicenseFamilies -File $text | Where-Object { $_ -in $named }).Count -eq 0) {
+      return "$where does not hold the text of $($named -join ' or ')"
+    }
+    return ''
+  }
+  return '"The notices" holds none for it'
+}
+
+<#
+  The section against the tree, both ways. `-PageOnly` lists the files a row credits that carry no
+  tag because they may not be edited (frozen references). Returns @{ Problems; Rows; Credits }.
+
+  It judges a licence only as the record states it, by the rules the dependencies are held to. It
+  opens no source, and it cannot see a routine that follows one and carries no tag.
+#>
+function Test-FollowedSources {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Root, [string[]]$PageOnly = @())
+  $ErrorActionPreference = 'Stop'
+  $problems = New-Object System.Collections.Generic.List[string]
+  $page = 'third_party/LICENSES.md'
+  $record = Read-CreditRecord -Path (Join-Path $Root $page)
+  $rows = @($record.Rows)
+  $credits = @(Find-SourceCredits -Root $Root)
+
+  # A tag with no entry.
+  foreach ($credit in $credits) {
+    $at = "$($credit.File):$($credit.Line)"
+    $over = if ($credit.Routine) { " above ``$($credit.Routine)``" } else { '' }
+    if (-not $credit.Name) {
+      $problems.Add("${at}: an engine-credit tag$over that is not written as one: a comment line of its own, ``// engine-credit: <work>``")
+      continue
+    }
+    $named = @($rows | Where-Object { $_.Name -ceq $credit.Name })
+    if ($named.Count -eq 0) {
+      $problems.Add("${at}: the tag$over credits ``$($credit.Name)``, and ""$($script:CreditSection)"" in $page has no row of that name: add the row, with its licence, and the notice the licence asks to be kept")
+      continue
+    }
+    $entries = @($named | ForEach-Object { $_.Files } | Where-Object { $_.Path -ceq $credit.File })
+    if ($entries.Count -eq 0) {
+      $problems.Add("${at}: the tag$over credits ``$($credit.Name)``, and its row (${page}:$($named[0].Line)) does not name this file: add the file and the routine to the row")
+      continue
+    }
+    # A row that names routines in the file names all of them; one that names the file alone covers it.
+    if (@($entries | Where-Object { $_.Routines.Count -eq 0 }).Count -gt 0) { continue }
+    $listed = @($entries | ForEach-Object { $_.Routines })
+    if (@($listed | Where-Object { Test-HoldsWord $credit.Code $_ }).Count -eq 0) {
+      $problems.Add("${at}: the tag$over credits ``$($credit.Name)``, and its row (${page}:$($named[0].Line)) names only $($listed -join ', ') in this file: add the routine to the row")
+    }
+  }
+
+  # An entry the tree no longer answers, a licence the policy refuses, a notice that is missing.
+  foreach ($row in $rows) {
+    $at = "${page}:$($row.Line)"
+    if (@($row.Files).Count -eq 0) { $problems.Add("${at}: $($row.Name) names no file that follows it (a backticked path in its last column)") }
+    foreach ($entry in $row.Files) {
+      $file = Join-Path $Root $entry.Path
+      if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+        $problems.Add("${at}: $($row.Name) is credited in ``$($entry.Path)``, and there is no such file: correct the path or remove it")
+        continue
+      }
+      # Code alone: a comment may still name a routine that is gone.
+      $code = [IO.File]::ReadAllText($file) -replace '//[^\n]*', ''
+      foreach ($routine in $entry.Routines) {
+        if (-not (Test-HoldsWord $code $routine)) {
+          $problems.Add("${at}: $($row.Name) is credited for ``$routine`` in ``$($entry.Path)``, whose code has no such name: correct the routine or remove it")
+        }
+      }
+      $tagged = @($credits | Where-Object { $_.Name -ceq $row.Name -and $_.File -ceq $entry.Path }).Count -gt 0
+      if (-not $tagged -and $PageOnly -cnotcontains $entry.Path) {
+        $problems.Add("${at}: $($row.Name) is credited in ``$($entry.Path)``, and no comment there carries ``engine-credit: $($row.Name)``: tag the routine, or remove the file from the row if it follows the work no longer")
+      }
+    }
+    $verdict = Test-LicenseExpression -License $row.License
+    if (-not $verdict.Ok) { $problems.Add("${at}: $($row.Name) $($verdict.Why)"); continue }
+    # Public domain asks for no notice; every other licence on ADR-0014's list does.
+    $free = 'public-domain' -in $verdict.Families -and ($row.License -cmatch '\bOR\b' -or @($verdict.Families).Count -eq 1)
+    if ($free) { continue }
+    $fault = Test-CreditNotice -Row $row -Notices $record.Notices
+    if ($fault) {
+      $problems.Add("${at}: $($row.Name) is under $($verdict.Families -join ', '), which asks that its notice be kept, and $fault (routines in $(@($row.Files | ForEach-Object { $_.Path }) -join ', '))")
+    }
+  }
+
+  # The list of files credited on the page alone only shrinks.
+  foreach ($path in $PageOnly) {
+    if (@($rows | ForEach-Object { $_.Files } | Where-Object { $_.Path -ceq $path }).Count -eq 0) {
+      $problems.Add("${path}: listed in tools/license-check.ps1 as credited on the page alone, and no row of ""$($script:CreditSection)"" names it: remove it from the list")
+    } elseif (@($credits | Where-Object { $_.File -ceq $path }).Count -gt 0) {
+      $problems.Add("${path}: listed in tools/license-check.ps1 as credited on the page alone, and it carries a tag: remove it from the list")
+    }
+  }
+  return @{ Problems = $problems.ToArray(); Rows = $rows; Credits = $credits }
+}
+
 Export-ModuleMember -Function Get-LicenseFamilies, Test-LicenseExpression, Read-LicenseRecord,
-  Find-FetchContentDeclarations, Get-LicenseFiles, Invoke-LicenseCheck, Test-PortedSources
+  Find-FetchContentDeclarations, Get-LicenseFiles, Invoke-LicenseCheck, Test-PortedSources,
+  Read-CreditRecord, Find-SourceCredits, Test-FollowedSources

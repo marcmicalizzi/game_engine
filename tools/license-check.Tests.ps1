@@ -9,7 +9,9 @@
   here: the policy over licence expressions (alternatives, conjunctions, LGPL's one exception),
   a declaration nobody recorded, a record of nothing, vendored code, and a licence file that
   disagrees with its row — and that a licence text which only mentions the GPL in passing (the
-  Apache-2.0 LLVM exception does) is not read as the GPL. Then the script runs over this tree.
+  Apache-2.0 LLVM exception does) is not read as the GPL. The ported sources (T86) and the routines
+  that follow a source (T456) are held the same way, a case for each refusal. Then the script runs
+  over this tree.
 
       pwsh tools/license-check.Tests.ps1
 #>
@@ -162,13 +164,132 @@ try {
   }
   $portRoot = New-PortTree @() @{}
   Test-That 'a page with no ported section and an empty list is clean' { @(Test-PortedSources -Root $portRoot -Ported @()).Count -eq 0 }
+
+  # Routines that follow a source (T456): the credit tag in the code against the section's table,
+  # both ways, and the notice each licence asks to be kept.
+  $mitText = "Permission is hereby granted, free of`ncharge, to any person obtaining a copy"
+  $bsdText = "Redistribution and use in source and binary forms, with or without`nmodification, are permitted"
+  $fence = '```'
+  $heads = "**beta kit**, whose text stands alone:`n`n$fence`nCopyright (c) 2013 B. Author`n`n$bsdText`n$fence`n"
+  $shared = "**The works taken under the MIT License**, one text:`n`n$fence`nalpha-hash:`nCopyright 2014-2019 A. Author`n`ngamma noise:`nC. Author (no copyright line)`n`n$mitText`n$fence`n"
+  $alphaRow = '| alpha-hash, `src/alpha.c` (A. Author; example.invalid) | v1 | Apache-2.0 OR MIT, taken under MIT: Copyright 2014-2019 A. Author | a hash | `core/x/a.h` (`alpha_mix`) and its mirror `core/x/tests/a_reference.h` |'
+  $betaRow = '| beta kit, `beta.py` (B. Author) | v2 | BSD-3-Clause: Copyright (c) 2013 B. Author | a model | `domain/y/b.cpp` (`beta_model`) |'
+  $gammaRow = '| "gamma noise" (C. Author; example.invalid) | an article | MIT, by the site''s index | a noise | `domain/y/b.cpp` (`gamma_noise`) |'
+  $deltaRow = '| delta, `delta.c` (D. Author) | v1 | The Unlicense (public domain); it asks for no notice | a mixer | `core/x/a.h` (`delta_mix`) |'
+  $allRows = @($alphaRow, $betaRow, $gammaRow, $deltaRow)
+  $headerFile = "// A hash, after A. Author's.`n// engine-credit: alpha-hash`ninline u32 alpha_mix(u32 x) {`n  return x;`n}`n`n// engine-credit: delta`ntemplate <typename T>`n[[nodiscard]] constexpr T delta_mix(`n    T x) {`n  return x;`n}"
+  $sourceFile = "// engine-credit: beta kit`nf64 beta_model(f64 z) { return z; }`n// engine-credit: gamma noise`nf32 gamma_noise(f32 x) { return x; }"
+  function New-CreditTree([string[]]$creditRows, [string]$notices, [hashtable]$files = @{}) {
+    $p = New-Tree @((Row 'alpha' 'MIT')) @('alpha')
+    $md = Get-Content -Raw (Join-Path $p.Root 'third_party/LICENSES.md')
+    $section = (@('', '## Routines that follow a source', '', 'Prose.', '', '| Work | Version | License | What follows it | Where |', '|---|---|---|---|---|') + $creditRows + @('', '### The notices', '', $notices)) -join "`n"
+    $md.Replace("`n## Consulted, not vendored", "$section`n## Consulted, not vendored") | Set-Content (Join-Path $p.Root 'third_party/LICENSES.md')
+    $all = @{ 'core/x/a.h' = $headerFile; 'core/x/tests/a_reference.h' = "// engine-credit: alpha-hash`ninline u32 mix(u32 x) { return x; }"; 'domain/y/b.cpp' = $sourceFile }
+    foreach ($rel in $files.Keys) { $all[$rel] = $files[$rel] }
+    foreach ($rel in $all.Keys) {
+      if ($null -eq $all[$rel]) { continue }
+      $f = Join-Path $p.Root $rel
+      New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+      $all[$rel] | Set-Content $f
+    }
+    return $p.Root
+  }
+  function Get-CreditProblems([string]$at, [string[]]$pageOnly = @()) { return (Test-FollowedSources -Root $at -PageOnly $pageOnly).Problems }
+
+  $creditRoot = New-CreditTree $allRows ($heads + $shared)
+  $whole = Test-FollowedSources -Root $creditRoot
+  Test-That 'every credit recorded, with its notice, is clean: a notice of its own, a shared one, and none for public domain' {
+    @($whole.Problems).Count -eq 0 -and @($whole.Rows).Count -eq 4 -and @($whole.Credits).Count -eq 5
+  }
+  Test-That 'the section is read by neither the record nor the ported list' {
+    @((Invoke-LicenseCheck -Root $creditRoot).Rows).Count -eq 1 -and @(Test-PortedSources -Root $creditRoot -Ported @()).Count -eq 0
+  }
+
+  $creditRoot = New-CreditTree @($betaRow, $gammaRow, $deltaRow) ($heads + $shared)
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a tag whose work has no row fails, naming the file, the line and the routine' {
+    $r.Count -eq 2 -and $r[0] -match '^core/x/a\.h:2: the tag above `inline u32 alpha_mix\(u32 x\) \{` credits `alpha-hash`, .* has no row of that name' -and
+    $r[1] -match '^core/x/tests/a_reference\.h:1: '
+  }
+  # The script itself, over that tree: the refusal is printed and the exit code is the verdict.
+  $printed = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'license-check.ps1') -Root $creditRoot *>&1 | Out-String -Width 4096)
+  $code = $LASTEXITCODE
+  Test-That 'the script prints a missing credit and exits 1' { $code -eq 1 -and $printed -match 'license-check: core/x/a\.h:2: the tag above' }
+
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'systems/z/c.slang' = "// engine-credit: delta`nuint other(uint x) { return x; }" }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a tag in a file its work''s row does not name fails' {
+    $r.Count -eq 1 -and $r[0] -match '^systems/z/c\.slang:1: the tag above `uint other\(uint x\) .* does not name this file'
+  }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/a.h' = "$headerFile`n// engine-credit: delta`nu32 unlisted(u32 x) { return x; }" }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a tag over a routine the row does not name, in a file whose routines it names, fails' {
+    $r.Count -eq 1 -and $r[0] -match '^core/x/a\.h:\d+: the tag above `u32 unlisted\(u32 x\) .* names only delta_mix in this file'
+  }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/d.h' = "// The mix is delta's (engine-credit: delta).`nu32 d(u32 x) { return x; }" }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a tag inside a sentence is refused rather than passed over' { $r.Count -eq 1 -and $r[0] -match '^core/x/d\.h:1: an engine-credit tag above `u32 d\(u32 x\) .* not written as one' }
+
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/tests/a_reference.h' = $null }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a row naming a file that is gone fails, naming its line' {
+    $r.Count -eq 1 -and $r[0] -match '^third_party/LICENSES\.md:\d+: alpha-hash is credited in `core/x/tests/a_reference\.h`, and there is no such file'
+  }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'domain/y/b.cpp' = $sourceFile.Replace('f32 gamma_noise(', "// gamma_noise was here`nf32 renamed(") }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a row naming a routine that is gone fails, though a comment still names it' {
+    @($r | Where-Object { $_ -match '^third_party/LICENSES\.md:\d+: gamma noise is credited for `gamma_noise` in `domain/y/b\.cpp`, whose code has no such name' }).Count -eq 1
+  }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/tests/a_reference.h' = "// As alpha_mix, after A. Author's alpha-hash.`ninline u32 mix(u32 x) { return x; }" }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a row naming a file with no tag fails' { $r.Count -eq 1 -and $r[0] -match 'alpha-hash is credited in `core/x/tests/a_reference\.h`, and no comment there carries' }
+  Test-That 'unless the file is listed as credited on the page alone' { @(Get-CreditProblems $creditRoot @('core/x/tests/a_reference.h')).Count -eq 0 }
+  $r = @(Get-CreditProblems $creditRoot @('core/x/tests/a_reference.h', 'core/x/a.h', 'core/x/nobody.h'))
+  Test-That 'a file listed so that carries a tag, or that no row names, fails' {
+    $r.Count -eq 2 -and $r[0] -match '^core/x/a\.h: .* carries a tag' -and $r[1] -match '^core/x/nobody\.h: .* no row of'
+  }
+
+  $creditRoot = New-CreditTree $allRows $shared
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a licence that asks for its notice, with none kept, fails, naming the work and its file' {
+    $r.Count -eq 1 -and $r[0] -match '^third_party/LICENSES\.md:\d+: beta kit is under BSD, .*"The notices" holds none for it \(routines in domain/y/b\.cpp\)'
+  }
+  $creditRoot = New-CreditTree $allRows ($heads.Replace($bsdText, 'All rights reserved.') + $shared)
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a notice that lost the licence''s text fails' { $r.Count -eq 1 -and $r[0] -match 'beta kit .* does not hold the text of BSD' }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared.Replace('Copyright 2014-2019 A. Author', 'A. Author'))
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a notice that lost the copyright line its row gives fails' { $r.Count -eq 1 -and $r[0] -match 'alpha-hash .* holds no copyright line' }
+
+  $creditRoot = New-CreditTree ($allRows[0..2] + $deltaRow.Replace('The Unlicense (public domain); it asks for no notice', 'GPL-3.0')) ($heads + $shared)
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a work under a licence the policy refuses fails' { $r.Count -eq 1 -and $r[0] -match 'delta is under GPL, which ADR-0014 refuses' }
+
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/e.h' = "// The method is E. Author's, ""A paper"", 2005: its equation 2.4, and none of its text.`nf64 update(f64 a) { return a; }" }
+  Test-That 'a comment that only cites a paper is no finding' { @(Get-CreditProblems $creditRoot).Count -eq 0 }
+  $creditRoot = New-CreditTree @() ''
+  (Get-Content -Raw (Join-Path $creditRoot 'third_party/LICENSES.md')) -replace '(?s)## Routines that follow a source.*?(?=## Consulted)', '' | Set-Content (Join-Path $creditRoot 'third_party/LICENSES.md')
+  Test-That 'with the section gone, every tag fails' { @(Get-CreditProblems $creditRoot | Where-Object { $_ -match 'has no row of that name' }).Count -eq 5 }
+
+  # What cannot be read stops the check: a page of another shape, a page and a source held open.
+  $creditRoot = New-CreditTree @('| alpha-hash | v1 | MIT | `core/x/a.h` |') ($heads + $shared)
+  Test-That 'a row with a column missing stops the check with a sentence' {
+    try { Test-FollowedSources -Root $creditRoot | Out-Null; $false } catch { $_.Exception.Message -match 'a row of 4 cells where the table has 5' }
+  }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared)
+  foreach ($held in 'core/x/a.h', 'third_party/LICENSES.md') {
+    $lock = [IO.File]::Open((Join-Path $creditRoot $held), 'Open', 'ReadWrite', 'None')
+    try {
+      Test-That "a file it cannot read is a failure and not a pass: $held" { try { Test-FollowedSources -Root $creditRoot | Out-Null; $false } catch { $true } }
+    } finally { $lock.Dispose() }
+  }
 } finally {
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue
 }
 
 Write-Host 'this tree'
 $null = Invoke-TestScript (Join-Path $PSScriptRoot 'license-check.ps1') -Root $Root
-Test-That 'its record, declarations and vendored code pass the check' { $LASTEXITCODE -eq 0 }
+Test-That 'its record, declarations, vendored code, ports and credits pass the check' { $LASTEXITCODE -eq 0 }
 Test-That 'no child was lost after the last check above' { $true }
 
 Write-Host ''

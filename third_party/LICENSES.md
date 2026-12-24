@@ -52,8 +52,14 @@ routine names its source, whether or not the licence asks for credit, except in 
 `domain/gfx/tests/ground_detail_reference_v1.h` and `domain/gfx/tests/ground_detail_reference_v2.h`
 are credited here alone, because they are frozen copies that later changes must not touch. The notice a
 licence asks to be kept is quoted here, under the table (roadmap R490). A port whose notice stands at
-its own head belongs in the table above, which `tools/license-check.ps1` holds to its list; it does
-not read this one.
+its own head belongs in the table above.
+
+`tools/license-check.ps1` holds this section to the code, both ways (roadmap T456;
+[licences](../docs/ci/licences.md)). A credited routine's comment carries a line of its own,
+`// engine-credit: <work>`, the work spelled as its row's first cell has it before the first comma or
+bracket. In the last cell a backticked path is a file, and a backticked word after it is a routine in
+that file. A work's notice stands in a block below whose lead-in names it in bold, or under its name
+and a colon in the block the MIT works share.
 
 | Work | Version | License | What follows it | Where |
 |---|---|---|---|---|
