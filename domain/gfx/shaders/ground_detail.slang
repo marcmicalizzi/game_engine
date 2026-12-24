@@ -349,6 +349,10 @@ float2 ground_grain_gradient(uint h, uint channel) {
   return (float2(float(bits & 31u), float((bits >> 5u) & 31u)) - 15.5) * (1.0 / 15.5);
 }
 
+// The fade, its derivative and each channel's value and gradient follow the code of Inigo Quilez's
+// article "Gradient noise derivatives" (iquilezles.org/articles/gradientnoise): MIT License, which
+// the site's index of articles gives its technical snippets; read at iquilezles.org on 2026-12-24.
+// third_party/LICENSES.md, "Routines that follow a source", keeps the notice.
 GroundGrain ground_gradient_noise3(float2 p, float size, int2 base, float2 rem, uint seed,
                                    uint stream) {
   const GroundCell cell = ground_cell_at(p, size, base, rem);

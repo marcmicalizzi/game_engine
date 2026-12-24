@@ -247,6 +247,9 @@ inline void grain_gradient(u32 h, u32 channel, double& gx, double& gz) {
   gz = (static_cast<double>((bits >> 5u) & 31u) - 15.5) * (1.0 / 15.5);
 }
 
+// As in ground_detail.slang, it follows the code of Inigo Quilez's article "Gradient noise
+// derivatives" (MIT License, by the site's index of articles; read at iquilezles.org on
+// 2026-12-24): third_party/LICENSES.md, "Routines that follow a source".
 inline Grain3 gradient_noise3(double x, double z, double size, u32 seed, u32 stream) {
   const double qx = x / size;
   const double qz = z / size;
