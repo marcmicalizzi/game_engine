@@ -61,9 +61,9 @@
 
 L = v T = m α / 360
 
-A shutter angle is thus the smear as a fraction of the frame's own motion, at any frame rate. The angle is defined that way at RC (exposure times frame rate times 360), whose range is 1° to 360° and whose default is 180°.
+A shutter angle is thus the smear as a fraction of the frame's own motion, at any frame rate. The angle is defined that way at RC (exposure times frame rate times 360), whose range is 1° to 360° and whose default is 180°. C19 defines it the same way: 180° is a sensor exposed for half the time there is.
 
-| Angle | Exposure at 24 (read, RC) | at 30 | at 60 | at 120 | Share of the frame's motion |
+| Angle | Exposure at 24 (read, RC; the 360° row by its equation) | at 30 | at 60 | at 120 | Share of the frame's motion |
 |---|---|---|---|---|---|
 | 45° | 1/192 s | 1/240 | 1/480 | 1/960 | 0.125 |
 | 90° | 1/96 s | 1/120 | 1/240 | 1/480 | 0.25 |
@@ -99,7 +99,7 @@ The columns past 24 are derived.
 | 1.5 | 1.06′ | 57 | 61° |
 | 3 | 0.53′ | 113 | 33° |
 
-The ITU test's 32° a second is 1,920 px/s by its own two figures below, which is 1′ a pixel. **Its pixels are therefore this display's pixels at about 1.5 picture heights.** Nearer, the limits in pixels fall; farther, they rise.
+The ITU test's 32° a second is 1,920 px/s by its own two figures below, which is 1′ a pixel. **Its pixels are therefore this display's pixels at about 1.5 picture heights.** That is a reading and not a statement of the report's: it gives no viewing distance, picture size or number of viewers for the test, and does not say that the two exposures belong to its fastest speed. One minute a pixel is, though, the viewing it calls optimal, 1.5 heights for 3840 × 2160 (its table 1). Nearer, the limits in pixels fall; farther, they rise.
 
 | What | Figure | Conditions | Source |
 |---|---|---|---|
@@ -107,9 +107,9 @@ The ITU test's 32° a second is 1,920 px/s by its own two figures below, which i
 | Smear, limit of acceptance | 6 to 11 px | the same | ITU |
 | The report's own indices | **1.2 px perceptible, 6 px acceptable** | the same as 1/1600 s and 1/320 s | ITU |
 | Repeated images, unseen below | **5 to 10 px of motion a frame** | the report's own "might not be perceived" | ITU |
-| Shutter times matched right by eye | in 86.25 % of trials; 0, 25 and 50 % of the frame the ones taken for one another | 21 people, a traced sphere at 5, 10 and 15° a second, 30 fps, 640 × 360 | N11p |
+| Shutter times matched right by eye | in 86.25 % of trials; 0, 25 and 50 % of the frame the ones taken for one another | 16 people, a traced sphere at the middle of three speeds (5, 10 and 15° a second), 30 fps, 640 × 360 over 14.4° | N11p |
 
-In degrees at 1′ a pixel, 1.2 px is 0.02° and 6 px is 0.1°. The report notes that its limits are a little stricter than earlier ones, because its viewers compared motion with stillness directly. The same smear was judged less severely as the speed rose.
+In degrees at 1′ a pixel, 1.2 px is 0.02° and 6 px is 0.1°. The report notes that its limits are a little stricter than earlier ones, because its viewers compared motion with stillness directly. The same smear was judged less severely as the speed rose. N11p's sphere at 10° a second moves 15 px a frame, a 7 px smear at half the frame and 15 at the whole (derived).
 
 **Why blur can remove the need for more frames.** W83 models the eye as passing only a bounded window of spatial and temporal frequency, and a sampled motion as the true one plus copies spaced by the frame rate. The copies are unseen when
 
@@ -140,7 +140,7 @@ with d the share of the frame the display is lit. **A display lit for the whole 
 | Speeds in broadcast pictures at home | under 10° a second in 40 % of scenes, 10 to 20 in 30 %, 20 to 40 in 30 % | J15, quoting a survey not opened |
 | Eye's speed over the target's, about 20° a second | 0.57 to 0.64 predictable, 0.23 to 0.31 not; no difference across 16.5 to 165 Hz | D20 |
 
-**What a drawn blur adds to a held one, derived.** Two box smears of lengths m and m α/360 one after the other have variances that add, so the width of the followed object's smear grows by √(1 + (α/360)²): **12 % at 180°, 41 % at 360°**, on a display lit for the whole frame. On one lit for a quarter of it, the same 180° shutter multiplies the width by √5, 2.2. So a low-persistence display is where a drawn blur costs a followed object the most.
+**What a drawn blur adds to a held one, derived.** Two box smears of lengths m and m α/360 one after the other have variances that add, so the followed object's smear, **its width taken as a standard deviation**, grows by √(1 + (α/360)²): **12 % at 180°, 41 % at 360°**, on a display lit for the whole frame. Other measures of the same smear differ widely: from end to end it grows by α/360, 50 % at 180°, and at half its height not at all. Which of them an eye judges by, no source read says. On a display lit for a quarter of the frame, the same 180° shutter multiplies the deviation by √5, 2.2, and the whole length by 3. So a low-persistence display is where a drawn blur costs a followed object the most.
 
 The other half: for an eye that looks at something **still**, the display's hold does nothing for a thing going past, which jumps m pixels a frame; there the drawn blur is the only thing that joins the images. A renderer does not know which the eye is doing.
 
@@ -149,17 +149,17 @@ The other half: for an eye that looks at something **still**, the display's hold
 | Question | What was found | Conditions | Source |
 |---|---|---|---|
 | Is a half-frame shutter liked better than a whole one? | 50 % preferred to 100 % in 70 % of trials; the votes 119–125 for 50 %, 78–96 for 75 %, 38–46 for 100 % | 21 people, 30 fps, as in 3.2 | N11p |
-| How many samples a pixel until more is not seen? | 256, 384 and 512 one group; 128 between; 4 clearly worse | the same, path traced | N11p |
-| Does blur improve play? | no significant effect on enjoyment, satisfaction, perceived speed, lap time or crashes; most players noticed it (10 of 11, 15 of 23) | 68 people over five experiments, a driving game, 29.97 fps, 43° wide | S13 |
+| How many samples a pixel until more is not seen? | 256, 384 and 512 not told apart by preference; 128 not told from 256 and 384, but from 512; 4 clearly worse | 10 people, the same pictures, path traced | N11p |
+| Does blur improve play? | no significant effect on enjoyment, satisfaction, perceived speed, lap time or crashes; most players noticed it (10 of 11, 15 of 23). One experiment's enjoyment stood at p = 0.02, which its authors call a trend and not an effect | 57 people over the four experiments that varied it, a driving game, 29.97 fps, 43° wide | S13 |
 | Does the shutter's angle reduce judder? | **not significant** (F = 0.23, p = 0.63) at 0, 180 and 360° | 10 people, pans of 2 to 6.6° a second, 24, 30 and 60 fps, 3 picture heights | C19 |
 | The same question | judder falls as the angle grows, a small effect | conditions not in the answer | SJ |
-| What does reduce judder? | the frame rate first (F = 1017.5), then brightness (249.8), then speed (154.9); little is left at 60 and 120 fps | the same | C19 |
+| What does reduce judder? | the frame rate first (F = 1017.5), then brightness (249.8), then speed (154.9); little is left at 60 fps | the same; two more experiments, 12 and 11 people, found as little at 60 and at 120 | C19 |
 | Repeated images, exposure fixed at 1/240 s, against 240 Hz | 1 grade worse at 120 Hz, 1.5 to 2 at 80, 2 to 2.5 at 60 | five-grade scale, sports, 20 to 170° a second | ITU |
 | Does blurring turns reduce sickness in a headset? | mean score 51.4 to 42.1, **not significant** (p = 0.19); 8 of 15 better, 4 worse | a uniform blur driven by the mouse's acceleration, **not a smear along the motion** | B17 |
 
-**Where they disagree.** C19 and SJ differ on the angle, and share an author. C19 measured photographed pans no faster than 6.6° a second and averaged a single rating of "absence of smooth motion"; SJ summarises a study that set out to isolate non-smooth motion from the other parts of judder. Both put the frame rate far ahead. N11p's preference for 50 % is at 30 fps on a small picture, and its viewers disliked 100 % for lost detail and noise.
+**Where they disagree.** C19 and SJ differ on the angle, and share an author. C19 measured pans of one grey picture no faster than 6.6° a second and averaged a single rating of "absence of smooth motion"; SJ summarises a study that set out to isolate non-smooth motion from the other parts of judder. Both put the frame rate far ahead. N11p's preference for 50 % is at 30 fps on a small picture, and its viewers disliked 100 % for lost detail and noise.
 
-**The two ITU limits cannot both be met at 60 fps.** Acceptable sharpness wants v T ≤ 6 px and unseen repeats want v / f ≤ 10 px at the most. At 60 fps and 180° the first holds to 720 px/s and the second to 600 (derived). Above that a picture is either sharper and stepping, or joined and soft, and which is better is a preference the sources do not settle for 60 fps at this resolution.
+**The two ITU limits cannot both be met at 60 fps past about 600 px a second.** Acceptable sharpness wants v T ≤ 6 px and unseen repeats want v / f ≤ 10 px at the most. At 60 fps and 180° the first holds to 720 px/s and the second to 600 (derived). Above that a picture is either sharper and stepping, or joined and soft, and which is better is a preference the sources do not settle for 60 fps at this resolution. This counts the drawn smear alone: on a display lit for the whole frame, a thing the eye follows is already past 6 px at 360 px/s (derived from 3.3), with nothing drawn.
 
 **A cinema rule of thumb**, quoted by C19 from a cinematographer's manual that was not opened: a pan should take at least about 7 s to cross the screen. At 3840 px that is 549 px/s, 23 px a frame at 24 fps and an 11 px smear at 180° (derived). C19's model puts 24 fps at 2.5 cd/m² level with about 31 fps at 10 cd/m²: a brighter screen needs more frames.
 
@@ -169,10 +169,10 @@ The other half: for an eye that looks at something **still**, the display's hold
 
 | Method | Inputs | Cost as published | Right | Wrong |
 |---|---|---|---|---|
-| **A. Average along the pixel's own motion** (R08) | colour, depth or a velocity | one pass, a handful of reads a pixel | a camera moving through a still scene, away from depth edges | a moving thing's edge stays hard, since a still pixel beside it gathers nothing; its colours leak into it. R08 masks things out by hand |
+| **A. Average along the pixel's own motion** (R08) | colour, and depth with both frames' cameras, or a velocity | one pass; the number of reads is left to the caller, and no time is given | a camera moving through a still scene, away from depth edges | a moving thing's outline stays sharp and the thing looks shrunk (T22), since a still pixel beside it gathers nothing. From depth alone it knows the camera's motion only; R08 gives moving things a velocity of their own or masks them out |
 | **B. Tiles and one dominant motion** (McGuire and others 2012, through G14 and T22) | colour, depth, motion | two small passes for the tile's and its neighbours' fastest motion, then N reads of each input a pixel | a moving thing smears past its outline over a still ground; a still thing in front stays sharp, by depth and speed weights | two motions in one neighbourhood: one direction wins; steps at tile edges; **thin things ghost**; turning things; features smaller than a tile |
-| **C. B with two directions** (G14) | the same, plus a normalised direction for each tile | 720p 1.11, 1.41, 1.68, 2.18 ms at N = 19, 27, 35, 47; **1080p 1.96, 3.17, 3.77, 4.91 ms**; GTX 780, every pixel moving. One direction: 3.44 at 1080p, N = 35 | B's faults much reduced: half the reads go along the pixel's own motion, tile edges are dithered, depths are compared relatively | noise; about twice the reads for equal quality where all moves one way; straight, constant motion only; **shadows not handled** |
-| **D. B with the background traced** (T22) | the same, plus rays behind the moving edge | RTX 2080 Ti: mask 0.05–0.38 ms, rays 0.59–0.65, tiles 1.43–1.48, gather 0.82–0.85; the picture's size was not found in the text | what the thing uncovers is the real background: 25.7 dB against 24.2 for B, SSIM 0.92 against 0.91, reference 200 rays a pixel | less transparent at the edge than the reference; one hidden layer; straight motion |
+| **C. B with two directions** (G14) | the same; a measure for each tile of how far its neighbours' directions spread was tried and left off | 720p 1.11, 1.41, 1.68, 2.18 ms at N = 19, 27, 35, 47; **1080p 1.96, 3.17, 3.77, 4.91 ms**; GTX 780, every pixel moving. One direction: 3.44 at 1080p, N = 35 | B's faults much reduced: half the reads go along the pixel's own motion, tile edges are dithered, depths are compared relatively | noise; about twice the reads for equal quality where all moves one way; straight, constant motion only; **shadows not handled** |
+| **D. B with the background traced** (T22) | the same, plus rays behind the moving edge | RTX 2080 Ti: mask 0.33–0.38 ms, rays 0.59–0.65, tiles 1.43–1.48, gather 0.82–0.85; the picture's size was not found in the text | what the thing uncovers is the real background: 25.7 dB against 24.2 for B, SSIM 0.92 against 0.91, reference 200 rays a pixel | less transparent at the edge than the reference; one hidden layer; straight motion |
 | **E. Average whole pictures over the shutter** (the accumulation buffer; N11s) | the scene at K moments | K frames; N11s shows 23 passes for one blurred picture | everything that moves: outlines, shadows, reflections, curves | distinct images where K is small for the smear; the cost |
 | **F. A time for each ray** (distributed ray tracing, 1984; N11s, T22) | geometry that can be hit at any time in the exposure | 200 rays a pixel at 13 fps, against D's 205 (T22) | everything, with noise instead of repeats | noise; the structure has to hold motion |
 
@@ -187,31 +187,31 @@ The other half: for an eye that looks at something **still**, the display's hold
 | Thin things: a pole, a wire, a blade | ghosts in B; C better, its case a pole | not reported | right with enough samples |
 | Fast start or stop | smears past where the thing was (G14) | not reported | right |
 
-**The chord's error, derived.** A point at R pixels from the centre of a thing turning at Ω radians a second leaves its chord by at most R (1 − cos(ΩT/2)), nearly R (ΩT)²/8. A wheel of 200 px turning twice a second: **0.3 px at 60 fps and 180°, 4.4 px at 30 fps and 360°**. So straight motion is under the 1.2 px limit at a short exposure and not at a long one.
+**The chord's error, derived.** A point at R pixels from the centre of a thing turning at Ω radians a second leaves the chord of its own exposure by at most R (1 − cos(ΩT/2)), nearly R (ΩT)²/8. A wheel of 200 px turning twice a second: 0.3 px at 60 fps and 180°, 4.4 px at 30 fps and 360°. That is the best a straight line can do, and a filter does not have that line: it has the last frame's motion, whose error is the next paragraph's.
 
-**The error of a vector that looks back, derived.** With a constant acceleration of a pixels a frame a frame, the vector is the motion of the frame that has ended; the point a fraction s of a frame away is misplaced by a s (1 + s) / 2. A shutter that closes at the drawn moment (s from −0.5 to 0) is wrong by at most a/8; one centred on it (−0.25 to 0.25) by 0.16 a. The two differ also in where the smear lies by L/2, which matters where something unblurred is drawn over it.
+**The error of a vector that looks back, derived.** With a constant acceleration of a pixels a frame a frame, the vector is the motion of the frame that has ended; the point a fraction s of a frame away is misplaced by a s (1 + s) / 2. A shutter that closes at the drawn moment (s from −0.5 to 0) is wrong by at most a/8; one centred on it (−0.25 to 0.25) by 0.16 a. For the wheel above, a is R (Ω/f)², 8.8 px at 60 fps, so the error is **1.1 px and 1.4 px at 180°**: at the 1.2 px limit already, and past it for a wider or faster wheel. At 30 fps and 360° it is 4.4 and 13 px. The two shutters differ also in where the smear lies by L/2, which matters where something unblurred is drawn over it.
 
-**Parameters read, C** (G14, at 1280 × 720): 35 reads, a largest blur radius of 40 px, which is also the tile, and a motion under half a pixel drawn unblurred. Forty pixels is 1/32 of that width, so **120 px at 3840** covers the same share of the picture (derived). By section 3.1 a 90° a second turn at 60 fps and 180° smears 50 px at the edge, 25 to each side of a centred gather. The motion must be clamped by its length: clamping x and y apart turns fast motion to a diagonal.
+**Parameters read, C** (G14, at 1280 × 720): 35 reads, a largest blur radius of 40 px, which is also the tile, and a neighbourhood whose longest reach is under half a pixel returned unblurred. The radius and that half pixel are both a reach **to each side** of the pixel, so the smear left out is up to 1 px long from end to end. Forty pixels is 1/32 of that width, so **120 px at 3840** covers the same share of the picture (derived). By section 3.1 a 90° a second turn at 60 fps and 180° smears 50 px at the edge, 25 to each side of a centred gather. The motion must be clamped by its length: clamping x and y apart turns fast motion to a diagonal.
 
-**Cost carried to 3840 × 2160.** C's cost grew 2.24 times for 2.25 times the pixels, so it goes as the pixels; at N = 35 a full frame at 3840 × 2160 is 290 million reads of each input (derived). **No time is given here for the engine's own card**: the figures are from cards several generations old, and with a radius three times as long the reads are farther apart. It has to be measured.
+**Cost carried to 3840 × 2160.** C's cost grew 2.24 to 2.25 times for 2.25 times the pixels at 27 to 47 reads (1.77 at 19), so there it goes as the pixels; at N = 35 a full frame at 3840 × 2160 is 290 million reads of each input (derived). **No published time here is a cost at 3840 × 2160 on today's hardware, and none pins a budget**: the figures are from cards several generations old, and with a radius three times as long the reads are farther apart. The engine's own has to be measured.
 
 **With depth of field.** G14 tried both orders and found motion blur first a little better, on one difficult scene, by eye.
 
-**A traced reference.** F is what the literature judges by; E reaches the same picture as K grows. For E the images stand L / K pixels apart, so K of at least L keeps them within a pixel, under ITU's 1.2 px (derived): 25 moments for a 25 px smear. N11p's viewers stopped seeing a difference at 256 samples a pixel in all.
+**A traced reference.** F is what the literature judges by; E reaches the same picture as K grows. For E the images stand L / K pixels apart, so K of at least L keeps them within a pixel, under ITU's 1.2 px (derived): 25 moments for a 25 px smear. N11p's viewers stopped preferring more at 256 samples a pixel in all, on smears of 7 to 15 px; a longer smear spreads the same samples thinner.
 
 ## 5. What the engine should take
 
 | Name | Value | Range | Unit | From |
 |---|---|---|---|---|
-| Shutter angle, when no camera states one | 180 | 0 to 360 | degrees | RC's default; preferred to 360 at 30 fps (N11p) |
+| Shutter angle, when no camera states one | 180 | 0 to 360 | degrees | preferred to 360 at 30 fps (N11p); a cinema camera's default (RC) |
 | Smear drawn for a frame's motion m | m α / 360 | | px | 3.1, by definition |
-| Smear not worth drawing | below 0.5 | to 1.2 | px | G14's cut; ITU's limit of perception |
-| Smear past which softness is objected to | 6 | 6 to 11 | px at 1.5 picture heights | ITU |
+| Smear not worth drawing | below 0.5 | to 1.2 | px, end to end | the low end is G14's number, which there is a reach to each side (1 px in all); the high end is ITU's limit of perception |
+| Smear past which softness is objected to | 6 | 6 to 11 | px at about 1.5 picture heights (3.2), a followed thing's hold included | ITU |
 | Motion a frame past which repeats may show | 5 | 5 to 10 | px a frame | ITU |
 | Longest smear to each side | 120 | **to be measured** | px at 3840 wide | G14's share of the width; covers a 90° a second turn (3.1) |
 | Reads a pixel | 35 | 19 to 47, **to be measured** | reads | G14's range |
 | Moments for a reference made of whole pictures | at least the longest smear in px | | pictures | derived, section 4 |
-| Samples a pixel in that reference, in all | 256 at least | | samples | N11p; the engine's own noise floor asks more (section 6) |
+| Samples a pixel in that reference, in all | 256 at least | | samples | N11p, for smears of 7 to 15 px at 640 × 360; the engine's own noise floor asks more (section 6) |
 | Rolling shutter | **none proposed** | | | one surveillance camera is not a default |
 | The exposure's curve | a box | | | the common practice (N11s); no measured curve was found |
 
@@ -219,7 +219,7 @@ The other half: for an eye that looks at something **still**, the display's hold
 
 - The strength is an angle, a share of the frame's motion, and not a length: it then follows the frame rate as a camera's does. A game whose frame rate varies would see its smear vary with it; an exposure in seconds would not, and past the frame's own length would need motion the frame does not hold. Nothing read says which players prefer.
 - Everything keys on a pixel's motion, depth and colour, so it holds for any asset.
-- A blur drawn at 60 fps is not shown to improve play (S13) and softens what the eye follows (3.3). That supports a switch that is off and a person's choice of strength; it does not support a claim of comfort.
+- Blur is not shown to improve play (S13, at 29.97 fps; nothing read tried 60) and softens what the eye follows (3.3). That supports a switch that is off and a person's choice of strength; it does not support a claim of comfort.
 
 **Where a budget decides**, and what to measure, at native 3840 × 2160 under traced primaries and shadows with the bounce on, reconstruction and accumulation off:
 
@@ -251,7 +251,9 @@ Facts read from the tree at `55eb8adda`. No design.
 
 The last two rows follow from the pass reading the visibility buffer alone. A frame marked `history_reset`, a cut or a teleport, measures zero (renderer.md:8889), so it would draw no blur.
 
-**What turning it on brings.** All of it is behind `renderer.reconstruction.inputs`, off by default (renderer.md:8859; `settings.h`:513). The same switch **moves the picture by an eight-phase sub-pixel offset** and keeps last frame's visibility buffer. With no accumulation to average the phases, the picture is drawn at a different offset each frame. The motion alone, without the offset, is not something the switch offers today.
+**What turning it on brings.** All of it is behind `renderer.reconstruction.inputs`, off by default (renderer.md:8859; `settings.h`:513). The same switch **moves the picture by an eight-phase sub-pixel offset** and keeps last frame's visibility buffer. With no accumulation to average the phases, the picture is drawn at a different offset each frame, up to 0.44 px from the pixel's centre along an axis and never at it (`sample_offset`, `systems/renderer/src/view_set.cpp`:346), so **a still wall shifts from frame to frame with nothing moving**. The motion has the offset taken out, so a blur would neither see that shift nor hide it.
+
+For a pass at native resolution the offset must therefore not come along with the motion. No setting separates them today: whenever the motion pass exists the frame takes its phase's offset (`systems/renderer/src/scene_renderer.cpp`:4163), and `renderer.reconstruction.phases` is read only under the accumulation (`systems/renderer/src/settings.cpp`:1453). The motion pass itself does not need one: its block holds the offset as a number, zero for none (motion.h:84). A cost or a picture taken with the switch as it stands is of the offset picture.
 
 **Its cost, measured earlier** (renderer.md:9076; RTX 5090, 3840 × 2160, traced, bounce on, the processor shared): `gpu_ms.motion` 0.067 ms at the median on the desert overlook, 0.088 to 0.095 on the grove. Memory at that size: 33 MB for the motion and 66 MB for last frame's visibility, and the pool's bytes again. A frame with the inputs on and no provider still counts as native, and names the motion's share (renderer.md:8839).
 
@@ -265,7 +267,7 @@ The last two rows follow from the pass reading the visibility buffer alone. A fr
 - A view may be a Panini view, resampled from a wider source (`FramePassView::panini`, frame_pass.h:85). The motion is in the **source's** pixels there.
 - The medium is drawn into the picture before a later pass sees it, so fog over a moving thing carries the thing's motion.
 
-**The reference** ([renderer](../subsystems/renderer.md#reference-renderer), `reference.h`). One ordinary frame, then N dispatches of a path tracer against that frame's structures. It takes one camera and one pair of clocks (`world_time_s`, `sky_time_s`, reference.h:78); no ray carries a time, so it draws **no motion blur today**. It gives back a linear buffer, and a pixel's Nth sample depends on the pixel, N and a seed alone, so method E is an average of its linear pictures at several moments. The caller has to set the camera, the clocks, the moved instances and the poses at each. Its default is 64 samples (reference.h:52); its noise floor by sample count is in the table at renderer.md:6088.
+**The reference** ([renderer](../subsystems/renderer.md#reference-renderer), `reference.h`). One ordinary frame, then N dispatches of a path tracer against that frame's structures. It takes one camera and one pair of clocks (`world_time_s`, `sky_time_s`, reference.h:78); no ray carries a time, so it draws **no motion blur today**. It gives back a linear buffer, and a pixel's Nth sample depends on the pixel, N and a seed alone, so method E is an average of its linear pictures at several moments, each with a seed of its own: under one seed every moment repeats the same samples and their noise does not average away. The caller has to set the camera, the clocks, the moved instances and the poses at each. Its default is 64 samples (reference.h:52); its noise floor by sample count is in the table at renderer.md:6088.
 
 **The one shutter the engine draws**: the sand's ripples in time-lapse, whose travel in a frame counts as footprint, whole at a quarter of a wavelength a frame and gone at a half (renderer.md:7004).
 
@@ -276,10 +278,10 @@ The last two rows follow from the pass reading the visibility buffer alone. A fr
 **The figures to lean on**, gathered:
 
 1. **180°**: half the frame's motion; 1/120 s at 60 fps.
-2. **1.2 px** of smear is about where a careful eye sees it, and **6 px** about where softness is objected to, at 1.5 picture heights from a 2160-row picture.
+2. **1.2 px** of smear is about where a careful eye sees it, and **6 px** about where softness is objected to, at about 1.5 picture heights from a 2160-row picture, the distance being this page's reading of the test (3.2).
 3. **5 to 10 px a frame** is where stepping may begin to show; at 60 fps that is 300 to 600 px/s, and a 90° a second turn is 3,000.
-4. A display lit for the whole frame already smears what the eye follows by the frame's whole motion; a 180° blur adds 12 % to that width.
-5. **3.77 ms** at 1920 × 1080 on a GTX 780 is the best published cost of a filter that handles crossing motions, and it goes as the pixels.
+4. A display lit for the whole frame already smears what the eye follows by the frame's whole motion; a 180° blur adds 12 % to that smear's standard deviation, and half again to its length from end to end.
+5. **3.77 ms** at 1920 × 1080 and 35 reads, on a GTX 780 in a paper of 2014, is the one cost read for a filter that handles crossing motions. **It is not a cost at 3840 × 2160 on today's hardware and pins nothing**; it says how the cost grows, with the reads and with the pixels.
 
 **What this page could not answer.**
 
@@ -292,4 +294,4 @@ The last two rows follow from the pass reading the visibility buffer alone. A fr
 - How dense, thin, swaying leaves fare: every published case read is a pole, a wheel or a figure. The row looks at leaves, and nothing here predicts them.
 - A surround of 11520 × 2160 puts its sides far from the centre of vision, where the eye's window is smaller (W12) and a turn moves fastest. No source read says how much softness passes there.
 
-**What a second reading should look for**: the four papers over the size limit, first the 2012 filter and the 2022 traced one with a denoiser; the two broadcast studies of shutter against frame rate; and Burr and Morgan's thresholds for a moving edge, which would say how much smear an eye forgives while a thing is moving.
+**What a second reading should look for**: the four papers over the size limit, first the 2012 filter and the 2022 traced one with a denoiser; the two broadcast studies of shutter against frame rate; a 2020 user study of a synthetic shutter's effect on judder (SMPTE Motion Imaging Journal 129/1, known from a listing alone); and Burr and Morgan's thresholds for a moving edge, which would say how much smear an eye forgives while a thing is moving.
