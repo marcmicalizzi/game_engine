@@ -14,6 +14,8 @@
 
 #include <cstring>
 #include <shaders/clas_records.spv.h>
+#include <shaders/clas_records_cache_keyed.spv.h>
+#include <shaders/clas_records_cache_keyed_runs.spv.h>
 #include <shaders/clas_records_field_out.spv.h>
 #include <shaders/clas_records_trail.spv.h>
 #include <shaders/clas_records_trail_field_out.spv.h>
@@ -205,17 +207,30 @@ TEST_CASE("exact arithmetic: the keep key is exact in every records module") {
     check_keep_key(records.name, "ranges_main", records.words);
     check_keep_key(records.name, "ranges_cached_main", records.words);
   }
+  // The keyed cache passes key an instance once more, for its structures' ranks (R190). Named here
+  // and not left to the case below: the two modules are the tests' own, not of domain/gfx's list.
+  const Module cache_keyed[] = {
+      {"clas_records_cache_keyed", words_of(shaders::k_clas_records_cache_keyed_spirv,
+                                            shaders::k_clas_records_cache_keyed_spirv_size)},
+      {"clas_records_cache_keyed_runs",
+       words_of(shaders::k_clas_records_cache_keyed_runs_spirv,
+                shaders::k_clas_records_cache_keyed_runs_spirv_size)}};
+  for (const Module& records : cache_keyed)
+    check_keep_key(records.name, "cache_key_ranges_main", records.words);
 }
 
 TEST_CASE("exact arithmetic: the keep key is exact in every built module that has its entries") {
-  // No list to keep: a module that compiles clas_records.slang has the two entries by name.
+  // No list to keep: a module that compiles clas_records.slang has the two entries by name, and one
+  // that keys the cache's overflow a third.
   u32 keyed = 0;
   const bool listed = each_built_module([&](const std::string& name, std::span<const u32> words) {
     std::vector<std::string> entries;
     REQUIRE(spirv_exact::entry_names(words, entries));
     bool keys = false;
     for (const std::string& entry : entries) {
-      if (entry != "ranges_main" && entry != "ranges_cached_main") continue;
+      if (entry != "ranges_main" && entry != "ranges_cached_main" &&
+          entry != "cache_key_ranges_main")
+        continue;
       check_keep_key(name, entry, words);
       keys = true;
     }
