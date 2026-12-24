@@ -175,25 +175,19 @@ try {
     $after.ENGINE_TEST_NO_DRIVER -eq '<absent>'
   }
 
-  $saved = Enter-NoDriver -BuildDir $buildDir -DropChains $true -Elevated $true
-  $raised = Get-ChildView
-  Exit-NoDriver $saved
-  Test-That 'an elevated process, whose loader ignores its variables, gets the other four and keeps its chains' {
-    $raised.ENGINE_TEST_NO_DRIVER -eq '<absent>' -and $raised.ENGINE_GPU_LOCK_ON_DEVICE -eq '0' -and
-    $raised.VK_DRIVER_FILES -eq $hide.VK_DRIVER_FILES
-  }
-
-  # An elevated process (roadmap T402): refused by the one function every no-driver run passes.
+  # An elevated process, whose loader ignores its variables (roadmap T402): refused by the one function every no-driver run passes.
   $line = Get-NoDriverRefusal -Elevated $true
   Test-That 'an elevated process is refused in one line that says why and names an ordinary shell' {
     $line -match 'refused' -and $line -match 'elevated' -and $line -match 'Use an ordinary shell\.$' -and $line -notmatch '[\r\n]'
   }
   Test-That 'an ordinary one is not refused' { '' -eq (Get-NoDriverRefusal -Elevated $false) }
   Test-That 'asked of the system, the answer is one of the two, whatever this shell is' { (Get-NoDriverRefusal) -in @('', $line) }
-  $threw = ''
-  try { Exit-NoDriver (Enter-NoDriver -BuildDir $buildDir -Elevated $true) } catch { $threw = $_.Exception.Message }
-  Test-That 'Enter-NoDriver throws that line there, and has set none of the variables' {
-    $threw -eq $line -and (Get-ChildView | ConvertTo-Json -Compress) -eq ($before | ConvertTo-Json -Compress)
+  foreach ($drop in $false, $true) {
+    $threw = ''
+    try { Exit-NoDriver (Enter-NoDriver -BuildDir $buildDir -DropChains $drop -Elevated $true) } catch { $threw = $_.Exception.Message }
+    Test-That "Enter-NoDriver throws that line there and has set none of the five, $($drop ? 'asked to drop the chains' : 'asked to keep the chains')" {
+      $threw -eq $line -and (Get-ChildView | ConvertTo-Json -Compress) -eq ($before | ConvertTo-Json -Compress)
+    }
   }
   Test-That 'without the switch an elevated process is as any other' {
     $null -eq (Enter-NoDriver -BuildDir $buildDir -When $false -Elevated $true)
