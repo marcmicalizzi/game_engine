@@ -2,10 +2,10 @@
   "format": "engine.structure-raise.v1",
   "name": "S54",
   "reason": "S54: plan 05 section 5.7 gains a status note that the saturating variables and the conservation check are written as the economy capability, and the experiments index a row for its grounding page",
-  "date": "2026-12-22",
+  "date": "2026-12-23",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/README.md": 479,
-    "page:docs/plan/05-simulation.md": 574
+    "page:docs/plan/05-simulation.md": 574,
+    "page:docs/experiments/README.md": 479
   }
 }
