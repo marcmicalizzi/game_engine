@@ -21,6 +21,9 @@ using brdf_ref::Dvec3;
 
 inline constexpr double k_two_pi = 6.28318530717958647692;
 
+// ground_detail.slang's `ground_pcg`: it follows the code of Melissa O'Neill's pcg-c (Apache-2.0 OR
+// MIT, taken under MIT; licence read at raw.githubusercontent.com on 2026-12-24):
+// third_party/LICENSES.md, "Routines that follow a source".
 inline u32 pcg(u32 v) {
   const u32 state = v * 747796405u + 2891336453u;
   const u32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;

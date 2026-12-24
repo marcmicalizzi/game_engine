@@ -1208,6 +1208,9 @@ TEST_CASE("gi cache key: the guide's bins tile the sphere in equal solid angles"
   // here so the bins' own axis is not the sampler's) land in every bin alike: 128,000 of them,
   // 1,000 a bin expected, a deviation of 31.6, held to five.
   std::vector<u32> hits(k_gi_guide_bins, 0u);
+  // The draw is `rng_next`'s of sampling.slang: it follows the code of Melissa O'Neill's pcg-c
+  // (Apache-2.0 OR MIT, taken under MIT; licence read at raw.githubusercontent.com on 2026-12-24):
+  // third_party/LICENSES.md, "Routines that follow a source".
   u32 state = 12345u;
   const auto next = [&state]() {
     state = state * 747796405u + 2891336453u;
@@ -1252,6 +1255,7 @@ TEST_CASE("gi cache key: the guide's bins tile the sphere in equal solid angles"
 // simulation, scratch guidesim.py, gives 7.6 times less at these numbers); and the heaviest
 // hundredth of them carries a third or less of the share of the light it carried unguided.
 TEST_CASE("gi cache key: a guided sample keeps the mean and loses its heavy tail") {
+  // pcg-c's generator again, credited at the draw of the case that fills every bin alike.
   u32 state = 99u;
   const auto next = [&state]() {
     state = state * 747796405u + 2891336453u;

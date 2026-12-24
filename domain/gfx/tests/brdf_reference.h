@@ -566,6 +566,10 @@ inline u8 display(double linear) {
 // The generator is mirrored bit for bit rather than replaced by `<random>`, because it is the
 // one part of the sampler whose *exact* values a capture's determinism depends on.
 
+// As in sampling.slang, `pcg_hash` and `rng_next` follow the code of Melissa O'Neill's pcg-c
+// (include/pcg_variants.h): Apache-2.0 OR MIT, taken under MIT, Copyright 2014-2019 Melissa O'Neill
+// and the PCG Project contributors; the licence was read at raw.githubusercontent.com on 2026-12-24.
+// Its notice is kept in third_party/LICENSES.md, "Routines that follow a source".
 inline u32 pcg_hash(u32 v) {
   const u32 state = v * 747796405u + 2891336453u;
   const u32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -577,6 +581,7 @@ inline u32 rng_seed(u32 pixel_x, u32 pixel_y, u32 sample_index, u32 seed) {
   return pcg_hash(mixed + sample_index * 2654435761u);
 }
 
+// The same permutation over a carried state (pcg-c, as `pcg_hash` above).
 inline double rng_next(u32& state) {
   state = state * 747796405u + 2891336453u;
   u32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;

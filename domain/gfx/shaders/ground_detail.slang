@@ -149,6 +149,9 @@ GroundLane* ground_lanes(uint64_t block) { return (GroundLane*)(block + k_ground
 
 // PCG, as sampling.slang's `pcg_hash`: one multiply-add and a permutation, the same bits on every
 // device and in the CPU mirror.
+// It follows the code of Melissa O'Neill's pcg-c (Apache-2.0 OR MIT, taken under MIT; licence read
+// at raw.githubusercontent.com on 2026-12-24): third_party/LICENSES.md, "Routines that follow a
+// source".
 uint ground_pcg(uint v) {
   const uint state = v * 747796405u + 2891336453u;
   const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
