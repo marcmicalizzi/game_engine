@@ -157,6 +157,8 @@ TEST_CASE("fracture: a law short of a number, out of range or not brittle is ref
   law.ring_growth = 1.5f;
   law.centre_m = Vec3{2.0f, 0.5f, 0.5f};
   CHECK(attempt(source, law) == Refusal::centre_outside);
+  law.centre_m = Vec3{1.0f, 0.5f, 0.5f};  // on a face, where the grid still reaches
+  CHECK(attempt(source, law) == Refusal::centre_outside);
   law.centre_m = Vec3{0.5f, 0.5f, 0.5f};
   CHECK(attempt(source, law) == Refusal::none);
 }
