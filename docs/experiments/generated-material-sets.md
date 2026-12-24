@@ -44,8 +44,9 @@ in its limit) and hold D50, D84 / D50 and D50 / D16 to the stated ones. The dist
 `truncate` phi either side of the median (two, by default), symmetric in phi so the median stays;
 a normal cut at two sigma has its 16th and 84th percentiles at 0.933 sigma, which is the ratio the
 test expects. That a gravel surface is near-normal in phi is the usual working approximation
-(*cited, not read*: Folk and Ward 1957 for the graphic measures; Bunte and Abt 2001, USDA
-RMRS-GTR-74, for gravel-bed practice).
+(Folk and Ward 1957, for the graphic measures, is *cited, not read*: no open copy was found on 2026-12-24;
+Bunte and Abt 2001, USDA RMRS-GTR-74, p. 17, takes a gravel surface as lognormal in size, *read* for
+[the channels' page](channels.md)).
 
 **The default bed** (`gravel/bed`). D50 45 mm, sorting 1 phi, so D16 23.6 mm, D84 85.9 mm, the
 cut at 11 and 180 mm: very coarse pebbles to small cobbles, the "rounded cobbles 5 to 20 cm" the
@@ -60,10 +61,12 @@ read tonight.
 **Form.** Zingg's classes split b/a and c/b at two thirds into discs, spheres, blades and rods;
 Sneed and Folk's maximum projection sphericity is (c^2 / (a b))^(1/3) (Sneed and Folk 1958,
 "Pebbles in the lower Colorado River, Texas", J. Geology 66:114-150). *Read (secondary): both
-formulas, in summaries; Zingg 1935 itself not confirmed.* The generator draws b/a from 0.55 to
+formulas, in summaries; Zingg 1935 itself not confirmed.* On 2026-12-24 Sneed and Folk's publisher refused the
+request, and Zingg was found only as a third party's copy, not opened. The generator draws b/a from 0.55 to
 0.90 and c/b from 0.40 to 0.85, independently (*chosen*: across the sphere and disc and blade
 classes about the two-thirds lines), which gives a mean sphericity of 0.65 to 0.66; the test
-holds it to 0.60 to 0.75, the range river pebbles are usually quoted in (*cited, not read*).
+holds it to 0.60 to 0.75, the range river pebbles are usually quoted in (*cited, not read*: no source opened
+gives it; the exercise named under Roundness has 0.3 to 0.9 for most sedimentary grains, on Krumbein's index and not this one).
 A clast lies on its a-b plane, so the plan view shows a and b and the height c.
 
 **Roundness.** Krumbein's visual chart (1941) runs 0.1 to 0.9; Powers (1953, "A new roundness
@@ -75,7 +78,9 @@ text; © NERC 1999). *The logarithmic spacing is still secondary* (Wikipedia, "R
 Powers' paper was not opened, its publisher's archive refused the request, and the spacing pins
 nothing new. *The class limits commonly quoted (very angular 0.12 to 0.17, angular 0.17
 to 0.25, subangular 0.25 to 0.35, subrounded 0.35 to 0.49, rounded 0.49 to 0.70, well rounded 0.70
-to 1.0) are cited, not read.* River transport rounds (alluvium of large rivers highly rounded,
+to 1.0) are cited, not read*, but for the first: a university's sedimentology exercise ("Particle Shape
+Analysis", GEL 324, the Science Education Resource Center at Carleton College, *read 2026-12-24*) says after Powers that the scale is logarithmic
+and starts at 0.12, natural grains being rounder than that. River transport rounds (alluvium of large rivers highly rounded,
 of small ones less; *read (secondary)*, qualitative). The defaults: 0.60 for the bed and 0.65 for
 the bar's pebbles (rounded), 0.20 for scree (angular: it fell, it was not carried). *Chosen
 within the classes.* In the generator roundness sets the outline (a circle cut by a polygon whose
@@ -91,7 +96,8 @@ degrees, with a range of 12 to 55. *Read 2026-12-23*: Zhong et al. 2013, "Imbric
 Fluvial Facies and its Petroleum Geological Significance", AAPG Annual Convention, Search and Discovery
 90163, abstract (© Datapages, all rights reserved): means of 34.5, 35.2 and 32.5 degrees over 107, 76
 and 90 stones of one river, and 12 to 55 degrees in another river's sandstone. Rust 1972 and Johansson
-1976 are *cited, not read*. The default is 30 degrees, each clast between half and one and a half times
+1976 are *cited, not read*: on 2026-12-24 Rust's archive refused the request and no copy of Johansson was
+found at a host of its own. The default is 30 degrees, 2.5 to 5 under Zhong's means, each clast between half and one and a half times
 that.
 **Traded:** a set is a height field, and a top that leans cannot show more rise than the clast's
 own thickness, so each lean is capped at 0.8 c / a — about 20 degrees for the mean clast. The
@@ -106,9 +112,13 @@ restating Statham 1976, Earth Surface Processes 1:43-62, and Kirkby and Statham 
 83:349-362, neither opened. **The second clause is not borne out**: by that restatement a scree lies
 *below* its repose angle while the cliff that feeds it is a large share of the slope's height, and nears it as
 the scree climbs the cliff. "Only where fed or cut" is a general encyclopaedia's ("Scree") and pins
-nothing. That talus is openwork — clast on clast, no
+nothing. *Read 2026-12-24* for the angle: Ballantyne (2018, "After the ice", *Earth and Environmental
+Science Transactions of the RSE*, the accepted manuscript at the University of St Andrews), section
+3.2.3: a talus's upper slope is nearly straight at 33 to 39 degrees over a concave foot. That talus is openwork — clast on clast, no
 matrix — and angular is the textbook description and was **not** confirmed in what was read
-tonight. The default (`rock/scree`): D50 110 mm, sorting 0.9 phi, roundness 0.2, flatter and
+tonight; the same section has coarse debris dominating but **27 to 30 % of the top few metres by weight finer
+than 2 mm** on Scotland's old, vegetated taluses, so openwork is a fresh surface's and not a relict
+one's depth. The default (`rock/scree`): D50 110 mm, sorting 0.9 phi, roundness 0.2, flatter and
 longer blocks (b/a from 0.5, c/b 0.3 to 0.8), no imbrication, each block tilted up to 18 degrees
 about any axis, and `openwork` 1: the gaps are voids over a lower layer of blocks, not a filled
 matrix. One set cannot follow the fall sorting down a slope; that is the placement's (rocks.md,
@@ -120,6 +130,11 @@ Dorf 1988, "Why some things are darker when wet", Applied Optics 27:1278-1280, e
 Angstrom 1925); Twomey, Bohren and Mergenthaler (1986, Applied Optics 25:431-437) explain it by
 more forward scattering, which Zhang and Voss (2006) did not find borne out. *Read (secondary):
 abstracts and summaries; the one number read is Angstrom's sand, albedo 0.182 dry and 0.091 wet.*
+*Read 2026-12-24*: Lekner and Dorf's abstract at the publisher (© 1988 Optical Society of America; no
+figure in it), and the text of Zhang and Voss (the University of Miami's copy; © 2006 Optical Society of
+America), who find neither theory sufficient: wetting takes about 10 % off an ooid sand of albedo 0.6,
+35 % off a volcanic sand and almost nothing off a black one, and darkens translucent grains the most.
+**The factor of 0.5 is Angstrom's one sand**; each loss their text puts a number to is smaller.
 The generator multiplies every albedo by `1 - 0.5 wet` and moves roughness toward `0.2 + 0.25
 roughness` (the film's highlight over the stone's). **Not modelled:** a dark surface darkens
 proportionally less than a pale one (the models above say so; one factor is used for all).
@@ -129,6 +144,14 @@ granite 0.20 to 0.35, limestone 0.35 to 0.55, dry sand 0.35 to 0.42 — which ar
 band figures and were read on course and reference pages, not in a spectral library. Basalt
 (0.07), vein quartz (0.63), schist (0.12) have no figure read at all. *Cited, not read*: the USGS
 Spectral Library (version 7) and the ECOSTRESS library are where each should be checked.
+*Looked for 2026-12-24, and no lithology's visible albedo was found as a number*: Watson 1971 (*Remote
+Sensing of Environment*, the abstract at the US Geological Survey) has limestone brighter than dolomite from
+380 to 1550 nm, and weathering and lichen each changing a granite's reflectance; Rautiainen and others 2024
+(*Ecology and Evolution*, doi 10.1002/ece3.11110, Aalto University's copy) that lichen can raise, lower
+or leave a rock's reflectance at 400 to 1100 nm; Kuusinen and others 2020 (*Remote Sensing of
+Environment*, doi 10.1016/j.rse.2020.111955, Aalto's copy, CC BY-NC-ND) measures ground lichens, *Cladonia
+stellaris* the brightest in the visible, in figures and not in a table. The albedos are unchanged and rest on
+the broadband ranges above.
 
 ## A rock face
 
@@ -144,9 +167,13 @@ feldspar: a monzogranite. *Chosen inside the field.* The minerals' colours (grey
 feldspar, white-grey plagioclase, black biotite) are hand-specimen descriptions; their albedos
 are *chosen*, and the weathered face's mean is held to the broadband granite range above.
 
-**Grain.** 3.5 mm, medium-grained by the usual limits for phaneritic rocks (fine under 1 mm,
-medium 1 to 5, coarse above; *cited, not read* — the BGS Rock Classification Scheme is where to
-check). At a 1.5 m tile and 1,024 texels a crystal is 2.4 texels; at 2,048, 4.8.
+**Grain.** 3.5 mm. This page called it medium-grained by fine under 1 mm, medium 1 to 5 and coarse
+above. *Read 2026-12-24*: Gillespie and Styles 1999 (above), section 3.2, names 5 mm and 1 mm as the
+**traditional** limits and replaces them: medium is 0.25 to 2 mm, **coarse 2 to 16 mm**, very coarse from
+16. It moves the first because rocks geologists call coarse, granites among them, often average under
+5 mm, and its own example is a 3 mm granite. So 3.5 mm is **coarse-grained** in the Survey's scheme,
+and an ordinary granite's; the value is unchanged. At a 1.5 m tile and 1,024 texels a crystal is 2.4
+texels; at 2,048, 4.8.
 
 **Joints and relief.** Two joint sets across each other, their traces 0.67 m apart on a 1.5 m
 tile (*chosen*; a granite outcrop's joint spacing was **not** found tonight), each trace shown
@@ -339,17 +366,20 @@ was not read in its source on 2026-11-10; each should be checked, and the defaul
 source says otherwise:
 
 - A measured gravel-bed surface distribution (D16, D50, D84) and its sorting, to replace the
-  chosen D50 and one phi (Milhous 1973; Parker and Klingeman 1982; Bunte and Abt 2001).
+  chosen D50 and one phi (Milhous 1973; Parker and Klingeman 1982). Bunte and Abt 2001 has been
+  read ([channels](channels.md)): 1.5 to 2 phi in mountain gravel-bed streams, about 0.5 after long
+  transport, so the one phi stands between the two.
 - The mean sphericity of river pebbles, and the roundness of river gravel against talus as
-  numbers (Sneed and Folk 1958; Powers 1953's class limits).
-- The imbrication dip's mean and range from a primary source (Rust 1972; Johansson 1976).
-- Talus as openwork and angular, its block size range, and its repose angle (Statham 1976;
-  Kirkby and Statham 1975).
-- A wet-to-dry albedo factor by dry albedo, in place of one 0.5 (Lekner and Dorf 1988, read whole).
+  numbers (Sneed and Folk 1958; Powers 1953's class limits): neither could be opened on 2026-12-24.
+- The imbrication dip's mean and range from a second primary source (Rust 1972; Johansson 1976):
+  neither could be opened on 2026-12-24. Zhong et al. 2013 stands alone.
+- Talus as openwork, its block size range (Statham 1976; Kirkby and Statham 1975). Its angle is read
+  (above).
+- A wet-to-dry albedo factor by dry albedo, in place of one 0.5 (Lekner and Dorf 1988; its table and
+  equations are on [the wet ground's page](wet-ground-grounding.md)).
 - Visible-band albedos of every lithology, mineral, lichen, moss and litter here, from a spectral
-  library.
-- Granite's grain-size class limits, joint spacing in outcrop, and lichen cover against exposure
-  age.
+  library: looked for again on 2026-12-24 and **not found as numbers** in anything opened (above).
+- Granite's joint spacing in outcrop, and lichen cover against exposure age.
 - (G149 to G153, 2026-11-11; none of these was read in its primary either.) Platts, Megahan and
   Minshall 1983's embeddedness classes, read whole; a talus's void fraction and how fast fines
   fill it with age (Sass 2006; Scapozza et al. 2015 read whole); crustose thallus size
