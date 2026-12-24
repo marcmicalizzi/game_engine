@@ -49,8 +49,8 @@ than" 6 m (20 ft) wide (buildinghistory.org, *Vernacular*, whole); a cruck truss
 chapter of 1972, p. 139, and his paper of 1969) as G. Trienekens cites it in "Characteristics of
 households in the eastern part of North Brabant, 1810-1920" (University of Groningen Press's host,
 PDF text read 2026-12-24), who found the same in his own province. **Laslett himself was not opened**:
-the 1969 paper's host refused (403), and the 1972 chapter's page gives a summary with no figure. Used only to centre the filler's table on a household of four
-or five in a hall and parlour.
+the 1969 paper's host refused (403), and the 1972 chapter's page gives a summary with no figure. Used
+only to centre the filler's table on a household of four or five in a hall and parlour.
 
 ## The stair
 
