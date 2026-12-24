@@ -30,8 +30,9 @@ engine_module(NAME water LAYER systems OPTIONAL WHOLE_ARCHIVE
 # and 478 s (docs/ci/parts-and-the-line.md, "The water suite in four parts"). A day on, with the
 # estimates of files not yet measured, the rows are 2,179 s and four parts 545 s, one new test file
 # from the line; five are 453 s at the most, which is one file ("The renderer's suite in seven
-# parts, the water's in five", the same page). By the rows of 2026-12-24 five are about 532 s each
-# and no file is more than 305 s ("The water's three long files, split", the same page).
+# parts, the water's in five", the same page). By the rows of 2026-12-24 five are about 572 s each,
+# 200 s of the suite an estimate of R344's file, and no file is more than 305 s ("The water's three
+# long files, split", the same page).
 engine_module_tests(NAME water PARTS 5
   SOURCES tests/water_tests.cpp tests/query_tests.cpp tests/water_scene_tests.cpp tests/fill_tests.cpp tests/shore_scene_tests.cpp tests/size_table.cpp tests/swash_tests.cpp tests/swash_scene_tests.cpp
           tests/channel_tests.cpp tests/channel_scene_tests.cpp tests/reflect_scene_tests.cpp

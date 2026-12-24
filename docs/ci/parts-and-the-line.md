@@ -140,6 +140,10 @@ file divides. By the last column the suite is 2,658 s, 532 a part in five parts 
 By the column before it the same files are at most 331 s. The rows in `cmake/test-costs.txt` for the
 eight files are these sums and not a run of the files, marked so until a gate writes them.
 
+R344's file came beside them the same day with an estimate of 200 s: the rows are then 2,859 s and
+the deal gives a part 572 s at the most, 28 under the line, so the next file of that size needs a
+sixth part.
+
 ## The viewer in eight parts (T399)
 
 `engine_view`'s end-to-end tests are `engine_view.1` to `engine_view.8` since 2026-12-22, four parts
