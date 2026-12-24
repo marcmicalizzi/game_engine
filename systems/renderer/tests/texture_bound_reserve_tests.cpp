@@ -145,6 +145,9 @@ TEST_CASE("texture reserve: reads in flight never pass the lists' reserve, and a
 }
 
 TEST_CASE("texture reserve: a tile's admission is bounded by the rooms it takes from") {
+  // Five streams of the clusters, two the ray tracing chain reads, and the clusters' materials with
+  // the records: a copy more in `admit_mesh` is one more here.
+  CHECK(k_mesh_copies == 5 + 2 + 2);
   CHECK(mesh_arrival_copies(4096, 100000) == 4096 * k_mesh_copies);
   CHECK(mesh_arrival_copies(4096, 300) == 300 * k_mesh_copies);  // a mesh has a cluster at least
   CHECK(mesh_arrival_copies(0, 300) == 0);

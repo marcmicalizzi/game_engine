@@ -1189,7 +1189,10 @@ TEST_CASE("mesh textures: a held texture swapped in the frame a tile's mesh arri
 //
 // With no ceiling nothing of this is reserved: the same scene's ring is the terrain's own size, and
 // its pending lists have not the room the admissions' bound asks for.
-TEST_CASE("mesh textures: under a ceiling a tile's admission allocates nothing in a second pass") {
+//
+// `by_runs`: the ceiling's frames record their copies by runs (R440), whose two lists take their
+// room from the pending list's own.
+static void admit_beside_swaps(bool by_runs) {
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("renderer unavailable here: " << gpu.why);
@@ -1209,6 +1212,7 @@ TEST_CASE("mesh textures: under a ceiling a tile's admission allocates nothing i
   const Scope cap("renderer.textures.ceiling_mib", "0.001");
   const Scope hold("renderer.textures.hold_s", "0.25");
   const Scope floor("renderer.textures.floor", "4");
+  const Scope runs("renderer.flight_only.geometry_copy_runs", by_runs ? "true" : "false");
   Rig held;
   REQUIRE_MESSAGE(held.build(gpu.device, describe(tmp, false, look, look), plain(), true, look),
                   held.error);
@@ -1335,4 +1339,12 @@ TEST_CASE("mesh textures: under a ceiling a tile's admission allocates nothing i
   CHECK(d.depth == 0);
   CHECK(d.ids == 0);
   CHECK(d.color == 0);
+}
+
+TEST_CASE("mesh textures: under a ceiling a tile's admission allocates nothing in a second pass") {
+  admit_beside_swaps(false);
+}
+
+TEST_CASE("mesh textures: an admission under a ceiling allocates nothing recorded by runs either") {
+  admit_beside_swaps(true);
 }
