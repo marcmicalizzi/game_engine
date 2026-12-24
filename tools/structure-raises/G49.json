@@ -2,7 +2,7 @@
   "format": "engine.structure-raise.v1",
   "name": "G49",
   "reason": "G49: apps.md shows the two script methods beside audio.devices with how a build without scripting leaves them out, and protocol.md's table of what a read may do gains their row",
-  "date": "2026-12-22",
+  "date": "2026-12-23",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/apps.md": 607,
