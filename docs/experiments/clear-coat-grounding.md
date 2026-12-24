@@ -21,8 +21,8 @@ its terms as found:
   texture of the coat's own; without one the coat takes no normal map even where the surface under it
   has one. The coat's reflectance is fixed at 4 % (an index of 1.5), its lobe is the core model's GGX.
   The specification layers it as a mix by the coat's Fresnel at n·v, and dims the emission by the
-  same share. The coat is infinitely thin: no refraction, no absorption, no light bounced between
-  the two layers.
+  same share. The coat is infinitely thin: no refraction, and no light scattered between the two
+  layers. It gives the coat no colour and no absorption to state.
 - **A. Conty Estevez and C. Kulla, "Production Friendly Microfacet Sheen BRDF"**, 2017, course notes,
   read as text; ACM's notice, personal and classroom use, © 2017 ACM. Its section on layering scales
   what is under a lobe by one less the lobe's *directional albedo*, after Kelemen and Szirmay-Kalos
@@ -122,5 +122,5 @@ fit.
 needs a tangent at every reader, on a material with no normal map too; today a tangent frame is solved
 for a normal map's sake, and the sampler's local frame is an arbitrary turn about the normal. So it
 needs the frame carried to the lobe, GGX and Smith with two widths, a sampler that knows them, and a
-strength and a turn in the record. Its albedo depends on the view's azimuth too, so any scaling by an albedo needs another
-dimension or an argued mean. It is the largest of the three.
+strength and a turn in the record. Its albedo depends on the view's azimuth too, so any scaling by an
+albedo needs another dimension or an argued mean. It is the largest of the three.

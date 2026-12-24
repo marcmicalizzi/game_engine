@@ -136,7 +136,7 @@ TEST_CASE("clear coat: what scales the surface under it is the fit of the lobe's
   CHECK(under <= energy_fit::k_integral_error);
 }
 
-TEST_CASE("clear coat: no more light leaves than arrives, from the eye's side") {
+TEST_CASE("clear coat: no more light leaves than arrives from the eye's side") {
   // The draw alone first: over a black surface that reflects nothing it is the coat's own integral.
   for (const double roughness : {0.1, 0.4, 1.0}) {
     for (const double n_dot_v : {1.0, 0.5, 0.2, 0.05}) {
@@ -208,7 +208,7 @@ TEST_CASE("clear coat: no more light leaves than arrives, from the eye's side") 
                                                                      << ")");
 }
 
-TEST_CASE("clear coat: reciprocal where the normals are one, and nothing at strength zero") {
+TEST_CASE("clear coat: reciprocal where the normals are one and nothing at strength zero") {
   const ref::Dvec3 up{0.0, 0.0, 1.0};
   double worst = 0.0;
   u32 pairs = 0;
@@ -302,7 +302,7 @@ TEST_CASE("clear coat: the record holds it in a word no copy can change") {
   }
 }
 
-TEST_CASE("clear coat: the resolve draws the reference's coated sphere, and only when told to") {
+TEST_CASE("clear coat: the resolve draws the reference's coated sphere and only when told to") {
   gfx::Device device;
   std::string error;
   if (!gfx_test::open_device(device)) return;

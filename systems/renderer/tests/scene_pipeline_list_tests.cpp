@@ -401,7 +401,7 @@ TEST_CASE("renderer: a pane's share is a constant of the pipelines that shade it
 // R469 (renderer.md, "A clear coat"): the same promise for a coat's constant. The switch is off and
 // no scene holds a coat, so no description names it; where one does, the resolve and the bounce's
 // sample do and nothing else moves. Off any device.
-TEST_CASE("renderer: a clear coat is a constant of the pipelines that shade it, only when set") {
+TEST_CASE("renderer: a clear coat is a constant of the pipelines that shade it only when set") {
   CHECK_FALSE(clear_coat_enabled());
   const auto held = [](const gfx::Specialization& s) {
     for (u32 i = 0; i < s.count; ++i)

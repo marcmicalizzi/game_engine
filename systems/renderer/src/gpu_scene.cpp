@@ -5350,7 +5350,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         }
         bool record_entry = false;  // the terrain's record: an entry no cluster names
         if (m == data_->terrain_mesh && data_->terrain.materials.has_value()) {
-          material.flags &= ~gfx::k_material_may_reflect;  // R71: the ground's class, not a surface
+          material.flags &= ~(gfx::k_material_may_reflect | gfx::k_material_coat);  // R71: a ground
           // The native terrain's entries (renderer.md, "Native authored terrain materials",
           // "Ground materials by place"): the root, an ordinary material that names its record by
           // one word; the layers (the palette, with masks); then the record, which no cluster
