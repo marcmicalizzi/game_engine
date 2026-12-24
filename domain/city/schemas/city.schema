@@ -94,6 +94,10 @@ enum Archetype : u8 {
   /// A hospital, a station, a university or a government building: massing, cores and corridors,
   /// departments as zones without room graphs.
   CivicShell = 6
+  /// A tall dwelling block near square in plan: two stairs, the elevators and the shaft in a
+  /// central core, a corridor round it, dwellings on all four sides. No shipped district gives it
+  /// a weight.
+  PointTower = 7
 }
 
 enum ParkKind : u8 {
@@ -354,8 +358,39 @@ struct RoomMinimum @version(1) {
   depth: f32 = 2.8 @unit(m)
 }
 
+/// What a point tower is held to beside the building rules (docs/subsystems/city.md, "The point
+/// tower's limits"). A limit left out limits nothing: none has a default, because each is some
+/// place's regulation or somebody's choice. The three of the stair are what the core is sized by,
+/// so an island that weighs the archetype without them is refused.
+struct PointTowerLimits @version(1) {
+  /// A storey's largest area, square metres.
+  storey_area_max: f32?
+  /// The plate's shorter side and its longer one at most, and the longer over the shorter.
+  short_side_max: f32? @unit(m)
+  long_side_max: f32? @unit(m)
+  side_ratio_max: f32? @unit(ratio)
+  /// Kept clear at each side line of the lot, where the district's setback is less.
+  side_clearance: f32? @unit(m)
+  /// The share of the lot the plate covers at most; and the share over which the tower stands no
+  /// higher than `tall_height`. The last two go together.
+  coverage_max: f32? @unit(ratio)
+  tall_coverage_max: f32? @unit(ratio)
+  tall_height: f32? @unit(m)
+  /// From a dwelling's door to either stair, along the corridor.
+  travel_max: f32? @unit(m)
+  /// A stair's tallest riser, its shortest tread, and the width of a flight, which its landings
+  /// have too. All three or none.
+  riser_max: f32? @unit(m)
+  tread_min: f32? @unit(m)
+  flight_width: f32? @unit(m)
+  /// A dwelling's depth from the facade to the corridor.
+  dwelling_depth_max: f32? @unit(m)
+  /// Elevators in one hoistway.
+  cars_per_hoistway: u32?
+}
+
 /// The grammar's building-wide rules and the validators' limits.
-struct BuildingRules @version(1) {
+struct BuildingRules @version(2) @additive(2) {
   module: f32 = 2 @unit(m)
   floor_height: f32 = 3.2 @unit(m)
   ground_floor_height: f32 = 4.2 @unit(m)
@@ -404,6 +439,12 @@ struct BuildingRules @version(1) {
   industrial_area: f32 = 80 @unit(m)
   civic_area: f32 = 20 @unit(m)
   minimums: RoomMinimum[]
+  /// What a point tower is held to. A district that weighs the archetype needs at least the
+  /// stair's three, here or from `tower_example`; there is no default.
+  tower: PointTowerLimits? @since(2)
+  /// The named example the limits start from, `new_york_city` or `england`: each field `tower`
+  /// gives takes the place of the example's.
+  tower_example: string? @since(2)
 }
 
 /// One authored pin: an id of the plan, and what it is pinned to. Everything not pinned is

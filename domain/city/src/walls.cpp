@@ -37,7 +37,7 @@ struct Edge {
 
 bool is_bar(Archetype a) noexcept {
   return a == Archetype::ApartmentTower || a == Archetype::MidRiseOverShops ||
-         a == Archetype::Office || a == Archetype::CivicShell;
+         a == Archetype::Office || a == Archetype::CivicShell || a == Archetype::PointTower;
 }
 
 bool is_core_space(SpaceKind k) noexcept {
@@ -169,10 +169,20 @@ u32 facade_of(const Building& b, const Wall& w) noexcept {
 struct Doors {
   Building& b;
   const Rules& r;
+  // The openings of each wall as a chain, so that keeping one clear of its wall's reads that wall's
+  // and never the building's: a wall's newest opening, and the one before each on its wall.
+  Vector<u32> newest;
+  Vector<u32> before;
+  u64 read = 0;  // openings `overlaps` has looked at
 
-  bool overlaps(u32 wall, i32 at, i32 width) const noexcept {
-    for (const Opening& o : b.openings) {
-      if (o.wall != wall) continue;
+  Doors(Building& building, const Rules& rules) : b(building), r(rules) {
+    newest.resize(b.walls.size(), k_no_id);
+  }
+
+  bool overlaps(u32 wall, i32 at, i32 width) noexcept {
+    for (u32 i = newest[wall]; i != k_no_id; i = before[i]) {
+      const Opening& o = b.openings[i];
+      ++read;
       const i32 gap = (static_cast<i32>(o.width_cm) + width) / 2 + k_door_margin;
       if (at > o.at_cm - gap && at < o.at_cm + gap) return true;
     }
@@ -187,6 +197,8 @@ struct Doors {
     o.width_cm = static_cast<u16>(width);
     o.sill_cm = static_cast<u16>(sill);
     o.head_cm = static_cast<u16>(head);
+    before.push_back(newest[wall]);
+    newest[wall] = static_cast<u32>(b.openings.size());
     b.openings.push_back(o);
   }
 
@@ -221,6 +233,20 @@ struct Doors {
     return true;
   }
 
+  // A door from `space` onto the stretch of a ring of corridors it shares the longest wall with:
+  // a stair in the core's corner touches two.
+  bool ring_door(u32 space, const u32 (&ring)[4], u32 stretches) {
+    u32 best = k_no_id;
+    i32 len = 0;
+    for (u32 k = 0; k < stretches; ++k) {
+      const u32 w = between(space, ring[k]);
+      if (w == k_no_id || wall_length(b.walls[w]) <= len) continue;
+      len = wall_length(b.walls[w]);
+      best = ring[k];
+    }
+    return best != k_no_id && door(space, best);
+  }
+
   // A door from the outside on `facade` into `space`, at its facade wall's centre — or, with
   // `at_end`, at the wall's start, leaving the rest of the wall to the windows.
   bool exterior(u32 space, u32 facade, OpeningKind kind, i32 width, bool at_end = false) {
@@ -247,7 +273,7 @@ struct Doors {
 
 }  // namespace
 
-void make_walls_and_openings(const Plan& plan, Building& b, const Rules& r) {
+u64 make_walls_and_openings(const Plan& plan, Building& b, const Rules& r) {
   (void)plan;
   b.walls.clear();
   b.openings.clear();
@@ -296,8 +322,17 @@ void make_walls_and_openings(const Plan& plan, Building& b, const Rules& r) {
   for (u32 f = 0; f < b.floors.size(); ++f) {
     const Floor& fl = b.floors[f];
     u32 corridor = k_no_id;
+    // A point tower's corridor is four stretches round its core, each opening onto the next.
+    const bool ringed = b.archetype == Archetype::PointTower;
+    u32 ring[4] = {k_no_id, k_no_id, k_no_id, k_no_id};
+    u32 stretches = 0;
     for (u32 s = fl.first_space; s < fl.first_space + fl.space_count; ++s) {
-      if (b.spaces[s].kind == SpaceKind::Corridor) corridor = s;
+      if (b.spaces[s].kind != SpaceKind::Corridor) continue;
+      corridor = s;
+      if (!ringed || stretches == 4) continue;
+      for (u32 k = 0; k < stretches; ++k)
+        doors.door(ring[k], s);
+      ring[stretches++] = s;
     }
     if (corridor == k_no_id) continue;
     for (u32 s = fl.first_space; s < fl.first_space + fl.space_count; ++s) {
@@ -310,7 +345,8 @@ void make_walls_and_openings(const Plan& plan, Building& b, const Rules& r) {
         const Unit& u = b.units[sp.unit];
         opens = u.entry == s && u.kind != UnitKind::Shop;
       }
-      if (opens) doors.door(s, corridor);
+      if (opens && ringed) doors.ring_door(s, ring, stretches);
+      if (opens && !ringed) doors.door(s, corridor);
     }
   }
 
@@ -368,6 +404,7 @@ void make_walls_and_openings(const Plan& plan, Building& b, const Rules& r) {
       doors.add(w, OpeningKind::Window, at, width, r.window_sill_cm, r.window_head_cm);
     }
   }
+  return doors.read;
 }
 
 void make_zones(Building& b, const Rules& r) {

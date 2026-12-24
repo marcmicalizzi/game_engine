@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "P28",
+  "reason": "P28: docs/experiments/README.md indexes point-tower-grounding.md, the page that says from which clause of which code the point tower's limits are taken, how each source was read, and which figures no readable source gave",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/experiments/README.md": 455
+  }
+}

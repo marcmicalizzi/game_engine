@@ -199,7 +199,10 @@ void build_tile_index(Plan& plan);
 // ---- identity ----------------------------------------------------------------------------------
 
 // The plan's derived-data key: the canonical JSON of the parameters, hashed with the generator
-// version. Nothing about the machine: the same parameters are the same key everywhere.
+// version. Nothing about the machine: the same parameters are the same key everywhere. A key
+// does not move because a type gained a field nobody set: a member of the building rules that is
+// null, at any depth in them, is left out of what is hashed. The building rules alone; everything
+// else is hashed as it is written.
 u64 plan_key(const IslandParams& params);
 // "<ddc_root>/city/<key as 16 hex digits>".
 std::string plan_cache_dir(std::string_view ddc_root, u64 key);

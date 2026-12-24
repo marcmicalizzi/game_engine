@@ -404,8 +404,8 @@ TEST_CASE("engine-content: ruins laid block by block are the committed blocks on
 // hold on every toolchain. A change to the plan's or the grammar's rules or draws moves them; say
 // so in the commit and take the new numbers from a failing run's messages.
 //
-// Taken on Clang 18 (linux-clang-debug) and reproduced by GCC 13 (linux-gcc-release) on 2026-09-25;
-// MSVC has not run them yet, and its first run is the third toolchain's check.
+// Taken on Clang 18 (linux-clang-debug) and reproduced by GCC 13 (linux-gcc-release) on 2026-09-25,
+// and by MSVC (msvc-debug) on 2026-12-24.
 constexpr u64 k_city_plan_golden = 0x32c30ea2fc92c422ull;
 constexpr u64 k_city_fragment_golden = 0x1c9ac28f0ac7f795ull;
 constexpr u64 k_city_yield_golden = 0x84abd2d90209a7f4ull;

@@ -2,8 +2,8 @@
 // plan, which is made once per parameter set and cached; one building, which is what materializing
 // a lot costs at each LOD stage; the validators over one building, which is what the E18 loop pays
 // per building on top; and a district's proxy fragment, which is what the owner's fly-through
-// reads. The island is the default one (a 2 km radius) at the golden seed, in memory; the buildings
-// are E18's lots, across the archetypes.
+// reads; and the two tall dwelling blocks beside each other. The island is the default one (a 2 km
+// radius) at the golden seed, in memory; the buildings are E18's lots, across the archetypes.
 #include <core/jobs/job_system.h>
 #include <domain/city/city.h>
 #include <foundation/bench/bench.h>
@@ -84,6 +84,61 @@ ENGINE_BENCH_ARGS(city_building, "city.building", 0, 1, 2) {
   }
   bench::keep(spaces);
   state.set_items(1);
+}
+
+namespace {
+
+// The default island with the point tower's switch on in downtown at the slab's own weight, which
+// no shipped table does: one island that holds both tall dwelling blocks.
+const Plan& towers_plan() {
+  static const Plan plan = [] {
+    IslandParams source = default_island_params();
+    source.seed = 2026;
+    for (DistrictStyle& s : source.styles) {
+      if (s.kind != DistrictKind::Downtown) continue;
+      ArchetypeWeight w;
+      w.archetype = Archetype::PointTower;
+      w.weight = 5.0f;
+      s.archetypes.push_back(w);
+    }
+    Params p;
+    Plan out;
+    std::string error;
+    source.building.tower_example = "new_york_city";  // a weight without limits is refused
+    (void)params_from_schema(source, p, error);
+    (void)generate_plan(p, out, error);
+    return out;
+  }();
+  return plan;
+}
+
+}  // namespace
+
+// One tall dwelling block at the rooms stage, cycling through every one of its archetype on that
+// island: 0 the slab, 1 the point tower, to be read against each other. The items are the mean
+// dwellings a building, since a slab and a tower do not hold the same number.
+ENGINE_BENCH_ARGS(city_building_tall, "city.building.tall", 0, 1) {
+  const Archetype kind = state.arg() == 0 ? Archetype::ApartmentTower : Archetype::PointTower;
+  const Plan& plan = towers_plan();
+  Vector<u32> lots;
+  for (u32 l = 0; l < plan.lots.size(); ++l) {
+    if (plan.lots[l].use == LotUse::Building && plan.lots[l].archetype == kind) lots.push_back(l);
+  }
+  Grammar grammar(plan);
+  Building b;
+  std::string error;
+  u64 dwellings = 0;
+  for (const u32 l : lots) {
+    (void)grammar.generate(l, Stage::Floors, b, &error);
+    dwellings += b.occupancy.dwellings;
+  }
+  u32 next = 0;
+  while (state.keep_running()) {
+    (void)grammar.generate(lots[next], Stage::Rooms, b, &error);
+    next = next + 1 == lots.size() ? 0 : next + 1;
+    bench::keep(b.spaces.data());
+  }
+  state.set_items(dwellings / lots.size());
 }
 
 // The validators over one building at the rooms stage, the buildings made beforehand.

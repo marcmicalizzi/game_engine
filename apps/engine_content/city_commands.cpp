@@ -522,7 +522,9 @@ int yield_command(int argc, char** argv) {
       by.set(archetype_name(static_cast<Archetype>(a)), row_json(table.by_archetype[a]));
   }
   line.set("archetypes", std::move(by));
-  // The table as one number, for the determinism test: every count of every row, in order.
+  // The table as one number, for the determinism test: every count of every row, in order. The
+  // point tower's row, which no shipped island fills, counts only when it holds a building, so a
+  // table without one is the number it was before the archetype.
   u64 h = hash_combine(k_hash_seed, table.all.buildings);
   auto mix = [&](const YieldRow& row) {
     h = hash_combine(h, u64{row.buildings} << 32 | row.passed);
@@ -533,8 +535,10 @@ int yield_command(int argc, char** argv) {
       h = hash_combine(h, n);
   };
   mix(table.all);
-  for (const YieldRow& row : table.by_archetype)
-    mix(row);
+  for (u32 a = 0; a < k_archetypes; ++a) {
+    const bool opt_in = static_cast<Archetype>(a) == Archetype::PointTower;
+    if (!opt_in || table.by_archetype[a].buildings != 0) mix(table.by_archetype[a]);
+  }
   line.set("hash", JsonValue(hex16(h)));
   line.set("ms", JsonValue(static_cast<f64>(elapsed) / 1.0e6));
   line.set("threads", JsonValue(pool.worker_count(jobs::Pool::Performance) + 1));

@@ -2,7 +2,7 @@
 // description, stage by stage — footprint, structural grid, type, floors, cores, entrances, shafts,
 // floor plans, units, room graphs, doors and windows, furniture zones — and the occupancy summary.
 //
-// Two layouts cover the seven archetypes. **Bars** (the apartment tower, mid-rise over shops, the
+// Two layouts cover seven archetypes. **Bars** (the apartment tower, mid-rise over shops, the
 // office and the civic shell): a corridor down the footprint's long axis, units on one side or
 // both, stair cores on the street side at the positions the egress rules ask for, the main core
 // holding the elevators and the shaft, and a lobby beside it on the ground floor. **Houses**
@@ -10,7 +10,11 @@
 // rooms in columns across the rest, front and back. The warehouse is a hall behind an office strip.
 // Every dimension is integer centimetres in the building's frame (x along the front, z away from
 // the street), every choice a draw of the lot's seed.
+//
+// The **point tower** is the third: a core in the middle, a corridor round it and dwellings on all
+// four sides, on the plate point_tower.h sizes.
 #include "grid.h"
+#include "point_tower.h"
 #include "walls.h"
 
 #include <core/hash/hash.h>
@@ -43,7 +47,7 @@ constexpr i32 k_ez_z[4] = {0, 1, 0, -1};
 
 bool is_bar(Archetype a) noexcept {
   return a == Archetype::ApartmentTower || a == Archetype::MidRiseOverShops ||
-         a == Archetype::Office || a == Archetype::CivicShell;
+         a == Archetype::Office || a == Archetype::CivicShell || a == Archetype::PointTower;
 }
 
 WorkKind civic_work(CivicKind c) noexcept {
@@ -457,6 +461,171 @@ struct Maker {
     return true;
   }
 
+  // ---- the point tower ----------------------------------------------------------------------
+
+  static Rect turned(const Rect& q) noexcept { return Rect{q.z0, q.x0, q.z1, q.x1}; }
+
+  // A corner dwelling: two or three bedrooms by the style's mix where the width takes them, else
+  // the widest program that fits. The draw names the corner and not the floor, so the floors
+  // repeat.
+  void corner_unit(u16 floor, const Rect& rect, u32 corner) {
+    const i32 w = rect.width();
+    u32 prog = 0;
+    while (prog < 3 && program_width(static_cast<UnitKind>(prog + 1)) <= w)
+      ++prog;
+    const i32 two = std::max(style.unit_mix_q[2], 0);
+    const i32 three = std::max(style.unit_mix_q[3], 0);
+    if (prog == 3 && two > 0 &&
+        static_cast<i32>(pick(seed(k_purpose_program, (u64{2} << 32) | corner),
+                              static_cast<u32>(two + three))) < two)
+      prog = 2;
+    Unit u;
+    u.rect = rect;
+    u.floor = floor;
+    u.floor_to = floor;
+    u.kind = static_cast<UnitKind>(prog);
+    b.units.push_back(u);
+  }
+
+  // One floor's dwellings: two at each of the front and the back, meeting in the middle (or, on the
+  // ground, at the lobby), whose far ends are the corners; and the runs down the two sides, cut by
+  // the bars' own rule with x and z exchanged.
+  void point_tower_units(u16 floor, const PointTowerPlate& plate, const Rect* lobby) {
+    const Rect& f = b.footprint;
+    const i32 mid = (f.x0 + f.x1) / 2;
+    corner_unit(floor, Rect{f.x0, f.z0, lobby != nullptr ? lobby->x0 : mid, plate.ring.z0}, 0);
+    corner_unit(floor, Rect{lobby != nullptr ? lobby->x1 : mid, f.z0, f.x1, plate.ring.z0}, 1);
+    const u32 first_unit = b.units.size();
+    const u32 first_space = b.spaces.size();
+    units_in_run(floor, plate.ring.z0, plate.ring.z1, f.x0, plate.ring.x0, true, UnitKind::Studio,
+                 WorkKind::Retail, u64{1} << 20);
+    units_in_run(floor, plate.ring.z0, plate.ring.z1, plate.ring.x1, f.x1, true, UnitKind::Studio,
+                 WorkKind::Retail, (u64{1} << 20) | 1);
+    for (u32 u = first_unit; u < b.units.size(); ++u)
+      b.units[u].rect = turned(b.units[u].rect);
+    for (u32 s = first_space; s < b.spaces.size(); ++s)
+      b.spaces[s].rect = turned(b.spaces[s].rect);
+    corner_unit(floor, Rect{f.x0, plate.ring.z1, mid, f.z1}, 2);
+    corner_unit(floor, Rect{mid, plate.ring.z1, f.x1, f.z1}, 3);
+  }
+
+  bool point_tower() {
+    if (!sizes_point_tower(r))
+      return fail("the building rules pick no limits that size a point tower's stair");
+    PointTowerPlate plate;
+    if (!fit_point_tower(r, style, b.lot_rect.width(), b.lot_rect.depth(), plate))
+      return fail("the lot leaves no room for a point tower");
+    const i32 c = r.corridor_cm;
+    b.corridor_cm = c;
+    b.footprint = plate.footprint;
+    // The longest clear span is a dwelling's, the facade to the ring.
+    b.bay_x_cm = plate.depth_cm;
+    b.bay_z_cm = plate.depth_cm;
+    u32 n = floor_count(k_point_tower_floors_min, k_point_tower_floors_max, r.ground_floor_cm,
+                        r.floor_cm);
+    n = std::max<u32>(1, std::min(n, floors_under(r, plate.height_max_cm)));
+
+    // The core's two rows: a stair and then the main cars and the shaft in the first, the other
+    // cars and then the other stair in the second, at most as many cars to a hoistway as the limits
+    // allow and as `Core::elevators` can count.
+    constexpr u32 k_core_cars_max = 255;
+    static_assert(static_cast<decltype(Core::elevators)>(k_core_cars_max) == k_core_cars_max);
+    const i32 length = plate.along_z ? plate.core.depth() : plate.core.width();
+    auto fit = [&](i32 room) {
+      const u32 n_fit =
+          std::min(static_cast<u32>(std::max(room, 0) / r.elevator_cm), k_core_cars_max);
+      return r.tower.cars_per_hoistway > 0 ? std::min(n_fit, r.tower.cars_per_hoistway) : n_fit;
+    };
+    const u32 fit_main = fit(length - r.stair_cm - r.shaft_cm);
+    const u32 fit_other = fit(length - r.stair_cm);
+    // Cars: the rules' one per so many dwellings above the ground, and never fewer than two, so
+    // one can be out of service. The floors come down until they fit; the dwellings are counted
+    // only where a floor of nothing but studios could ask for more than the core holds.
+    auto cars = [&](u32 floors, u32 a_floor) {
+      const u32 above = (floors - 1) * a_floor;
+      return std::max<u32>(2, (above + r.units_per_elevator - 1) / r.units_per_elevator);
+    };
+    // `program_width` reads the rules alone here. A form of it that reads something only `bar()`
+    // sets needs that set above this line, once the plate is known.
+    const u32 most = 4 + 2 * static_cast<u32>(plate.ring.depth() / program_width(UnitKind::Studio));
+    u32 a_floor = 0;
+    if (stage != Stage::Massing || cars(n, most) > fit_main + fit_other) {
+      point_tower_units(1, plate, nullptr);
+      a_floor = b.units.size();
+      b.units.clear();
+      b.spaces.clear();
+      while (n > 1 && cars(n, a_floor) > fit_main + fit_other)
+        --n;
+    }
+    make_floors(n, r.ground_floor_cm, r.floor_cm);
+    if (stage == Stage::Massing) return true;
+
+    const u32 all = std::min(cars(n, a_floor), fit_main + fit_other);
+    const u32 main_cars =
+        std::min(fit_main, std::max((all + 1) / 2, all - std::min(all, fit_other)));
+    const u32 other_cars = all - main_cars;
+    // The core's own frame: u along its length, v across its two rows.
+    auto place = [&](i32 u0, i32 v0, i32 u1, i32 v1) {
+      const Rect& q = plate.core;
+      return plate.along_z ? Rect{q.x0 + v0, q.z0 + u0, q.x0 + v1, q.z0 + u1}
+                           : Rect{q.x0 + u0, q.z0 + v0, q.x0 + u1, q.z0 + v1};
+    };
+    const i32 row = plate.row_cm;
+    auto add_core = [&](const Rect& rect, u32 stair, u32 elevators, u32 main) {
+      Core core;
+      core.rect = rect;
+      core.floor_to = static_cast<u16>(n - 1);
+      core.stair = static_cast<u8>(stair);
+      core.elevators = static_cast<u8>(elevators);
+      core.shaft = static_cast<u8>(main);
+      core.main = static_cast<u8>(main);
+      b.cores.push_back(core);
+    };
+    add_core(place(0, 0, r.stair_cm, row), 1, 0, 0);
+    add_core(place(r.stair_cm, 0, length, row), 0, main_cars, 1);
+    add_core(place(length - r.stair_cm, row, length, 2 * row), 1, 0, 0);
+    add_core(place(0, row, length - r.stair_cm, 2 * row), 0, other_cars, 0);
+
+    const i32 mid = (b.footprint.x0 + b.footprint.x1) / 2;
+    // Two modules wide, and never under a lobby's least width.
+    const i32 lobby_half =
+        std::max(r.module_cm, (r.min_width_cm[static_cast<u32>(SpaceKind::Lobby)] + 1) / 2);
+    const Rect lobby{mid - lobby_half, b.footprint.z0, mid + lobby_half, plate.ring.z0};
+    const Rect& g = plate.ring;
+    const i32 store_min = r.door_cm + 60;  // a store holds a door and a pier either side
+    for (u32 f = 0; f < n; ++f) {
+      const u16 fl = static_cast<u16>(f);
+      b.floors[f].first_space = b.spaces.size();
+      add_space(fl, Rect{g.x0, g.z0, g.x1, g.z0 + c}, SpaceKind::Corridor);
+      add_space(fl, Rect{g.x0, g.z0 + c, g.x0 + c, g.z1 - c}, SpaceKind::Corridor);
+      add_space(fl, Rect{g.x1 - c, g.z0 + c, g.x1, g.z1 - c}, SpaceKind::Corridor);
+      add_space(fl, Rect{g.x0, g.z1 - c, g.x1, g.z1}, SpaceKind::Corridor);
+      add_space(fl, b.cores[0].rect, SpaceKind::Stair, k_no_id, 0);
+      add_space(fl, b.cores[2].rect, SpaceKind::Stair, k_no_id, 2);
+      // The main row past its stair: the cars, the shaft, and what is left a store (or, too short
+      // for a door, more shaft).
+      i32 at = r.stair_cm;
+      for (u32 e = 0; e < main_cars; ++e, at += r.elevator_cm)
+        add_space(fl, place(at, 0, at + r.elevator_cm, row), SpaceKind::Elevator, k_no_id, 1);
+      const i32 shaft_end = length - at - r.shaft_cm >= store_min ? at + r.shaft_cm : length;
+      add_space(fl, place(at, 0, shaft_end, row), SpaceKind::Shaft, k_no_id, 1);
+      if (shaft_end < length)
+        add_space(fl, place(shaft_end, 0, length, row), SpaceKind::Storage, k_no_id, 1);
+      // The other row up to its stair: a store where there is room for one, and the cars.
+      const i32 stair = length - r.stair_cm;
+      i32 car = stair - static_cast<i32>(other_cars) * r.elevator_cm;
+      const bool store = car >= store_min || (car > 0 && other_cars == 0);
+      if (store) add_space(fl, place(0, row, car, 2 * row), SpaceKind::Storage, k_no_id, 3);
+      for (u32 e = 0; e < other_cars; ++e, car += r.elevator_cm)
+        add_space(fl, place(e == 0 && !store ? 0 : car, row, car + r.elevator_cm, 2 * row),
+                  SpaceKind::Elevator, k_no_id, 3);
+      if (f == 0) add_space(fl, lobby, SpaceKind::Lobby);
+      point_tower_units(fl, plate, f == 0 ? &lobby : nullptr);
+      b.floors[f].space_count = b.spaces.size() - b.floors[f].first_space;
+    }
+    return true;
+  }
+
   // ---- houses -------------------------------------------------------------------------------
 
   bool house() {
@@ -670,6 +839,24 @@ struct Maker {
     u.space_count = b.spaces.size() - u.first_space;
   }
 
+  // A point tower's unit: the front's and the back's are a bar's, and a side's is a bar's with x
+  // and z exchanged, the footprint with it.
+  void point_tower_unit_rooms(u32 ui) {
+    const Rect& q = b.units[ui].rect;
+    if (q.z0 == b.footprint.z0 || q.z1 == b.footprint.z1) {
+      unit_rooms(ui);
+      return;
+    }
+    const u32 first = b.spaces.size();
+    b.footprint = turned(b.footprint);
+    b.units[ui].rect = turned(b.units[ui].rect);
+    unit_rooms(ui);
+    b.footprint = turned(b.footprint);
+    b.units[ui].rect = turned(b.units[ui].rect);
+    for (u32 s = first; s < b.spaces.size(); ++s)
+      b.spaces[s].rect = turned(b.spaces[s].rect);
+  }
+
   // ---- occupancy ----------------------------------------------------------------------------
 
   void occupancy() {
@@ -735,6 +922,9 @@ struct Maker {
       case Archetype::Warehouse:
         if (!warehouse()) return false;
         break;
+      case Archetype::PointTower:
+        if (!point_tower()) return false;
+        break;
       default:
         if (!bar()) return false;
         break;
@@ -742,12 +932,25 @@ struct Maker {
     if (stage == Stage::Massing) return true;
     occupancy();
     if (stage == Stage::Floors) return true;
+    return lay_rooms();
+  }
+
+  // Everything past the floors stage, over whatever units `b` holds: the whole building's (`run`),
+  // or one floor's (`Grammar::generate_floor`, P30). One function, so a floor made alone cannot
+  // drift from the same floor of the whole.
+  bool lay_rooms() {
     if (is_bar(lot.archetype)) {
       // Rooms unit by unit, then each floor's spaces in floor order: the units' rooms were appended
       // after every floor's circulation, so the spaces are regrouped by floor here.
       const u32 circulation = b.spaces.size();
-      for (u32 ui = 0; ui < b.units.size(); ++ui)
-        unit_rooms(ui);
+      const bool point = lot.archetype == Archetype::PointTower;
+      for (u32 ui = 0; ui < b.units.size(); ++ui) {
+        if (point) {
+          point_tower_unit_rooms(ui);
+        } else {
+          unit_rooms(ui);
+        }
+      }
       regroup_by_floor(circulation);
     }
     make_walls_and_openings(plan, b, r);
@@ -868,6 +1071,68 @@ bool Grammar::generate(u32 lot_index, Stage stage, Building& out, std::string* e
   }
   scratch_.clear();
   return ok;
+}
+
+bool splits_by_floor(Archetype archetype) noexcept { return is_bar(archetype); }
+
+bool Grammar::generate_floor(const Building& shell, u32 floor, Building& out, std::string* error) {
+  ENGINE_ASSERT(&shell != &out, "a floor is made beside its shell, not over it");
+  out.clear();
+  const char* why = nullptr;
+  if (shell.lot >= plan_.lots.size()) {
+    why = "the building is not one of this plan's";
+  } else if (!splits_by_floor(shell.archetype)) {
+    why = "this archetype is made whole";
+  } else if (shell.stage != Stage::Floors) {
+    why = "a floor is made from the building at the floors stage";
+  } else if (floor >= shell.floors.size()) {
+    why = "the building has no such floor";
+  }
+  if (why != nullptr) {
+    if (error != nullptr) {
+      *error = "lot " + std::to_string(shell.lot_id) + ", floor " + std::to_string(floor) + ": ";
+      *error += why;
+    }
+    return false;
+  }
+  const Lot& lot = plan_.lots[shell.lot];
+  out.lot = shell.lot;
+  out.lot_id = shell.lot_id;
+  out.seed = shell.seed;
+  out.archetype = shell.archetype;
+  out.civic = shell.civic;
+  out.stage = Stage::Rooms;
+  out.front = shell.front;
+  out.origin_x = shell.origin_x;
+  out.origin_z = shell.origin_z;
+  out.footprint = shell.footprint;
+  out.lot_rect = shell.lot_rect;
+  out.bay_x_cm = shell.bay_x_cm;
+  out.bay_z_cm = shell.bay_z_cm;
+  out.corridor_cm = shell.corridor_cm;
+  for (u32 k = 0; k < 4; ++k)
+    out.exposed[k] = shell.exposed[k];
+  // Every floor's record, so a wall's `floor` still names its elevation, and nothing on any floor
+  // but this one: the walls, the doors and the windows then find no space, wall or unit there and
+  // make none.
+  out.floors = shell.floors;
+  for (Floor& f : out.floors) {
+    f.first_space = f.space_count = 0;
+    f.first_wall = f.wall_count = 0;
+  }
+  out.cores = shell.cores;
+  const Floor& own = shell.floors[floor];
+  for (u32 s = own.first_space; s < own.first_space + own.space_count; ++s)
+    out.spaces.push_back(shell.spaces[s]);
+  // The units stand in floor order.
+  const Unit* unit = std::lower_bound(shell.units.begin(), shell.units.end(), floor,
+                                      [](const Unit& u, u32 f) { return u.floor < f; });
+  for (; unit != shell.units.end() && unit->floor == floor; ++unit)
+    out.units.push_back(*unit);
+  const Params& p = plan_.params;
+  const Style& style = p.styles[static_cast<u32>(plan_.districts[lot.district].kind)];
+  Maker maker{plan_, p, p.rules, lot, style, out, Stage::Rooms, error, {}};
+  return maker.lay_rooms();
 }
 
 bool generate_buildings(const Plan& plan, std::span<const u32> lots, Stage stage,

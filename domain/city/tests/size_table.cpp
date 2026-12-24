@@ -5,6 +5,7 @@
 #include <core/base/size_table.h>
 #include <domain/city/building.h>
 #include <domain/city/fragment.h>
+#include <domain/city/interior_cells.h>
 #include <domain/city/plan.h>
 
 using namespace engine;
@@ -34,3 +35,6 @@ ENGINE_EXPECT_SIZE(24, 4, city::Floor);
 ENGINE_EXPECT_SIZE(8, 4, city::Link);
 // Position and size (24), lot, mesh, a spare byte, floor.
 ENGINE_EXPECT_SIZE(32, 4, city::Proxy);
+// An interior cell, walked every update for every floor of every building held (P30): score,
+// version, state, want, the refusal's flag, a spare byte.
+ENGINE_EXPECT_SIZE(12, 4, city::CellRecord);
