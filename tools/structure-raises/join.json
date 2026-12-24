@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "join",
+  "reason": "W84's sentences on the world's page say it is built and what it still owes",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/world.md": 31,
+    "page:docs/subsystems/scene_gen.md": -9
+  }
+}
