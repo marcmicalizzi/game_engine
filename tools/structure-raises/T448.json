@@ -2,7 +2,7 @@
   "format": "engine.structure-raise.v1",
   "name": "T448",
   "reason": "T448: the frame timer's room, what a full one means and the fields that say so, on the pages that own the timer, the record and the report",
-  "date": "2026-12-23",
+  "date": "2026-12-24",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/renderer.md": 834,

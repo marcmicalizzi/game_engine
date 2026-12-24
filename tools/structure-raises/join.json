@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "join",
+  "reason": "one line of the experiments index reworded, three bytes longer; the other pages drop by sentences reworded after their rows were measured",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -6,
+    "page:docs/subsystems/animation.md": -14,
+    "page:docs/experiments/README.md": 3,
+    "page:docs/experiments/frame-waits-on-the-card.md": -1,
+    "page:docs/experiments/resolve-in-passes.md": -15,
+    "page:docs/experiments/grass-shadows-g249.md": -3
+  }
+}

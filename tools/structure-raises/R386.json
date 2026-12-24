@@ -2,7 +2,7 @@
   "format": "engine.structure-raise.v1",
   "name": "R386",
   "reason": "The gfx page's paragraph and the experiments index's line on what the specular lobe returns and the fit of it, new with this row's first stage, with what each side of the fit is held to",
-  "date": "2026-12-23",
+  "date": "2026-12-24",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/gfx.md": 534,

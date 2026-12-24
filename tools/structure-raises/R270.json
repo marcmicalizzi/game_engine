@@ -2,7 +2,7 @@
   "format": "engine.structure-raise.v1",
   "name": "R270",
   "reason": "a pane's share of its diffuse: its section on renderer.md, its constant on gfx.md, one fact of the scene and its accessor",
-  "date": "2026-12-23",
+  "date": "2026-12-24",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.gpu_scene_cpp.lines": 6,
