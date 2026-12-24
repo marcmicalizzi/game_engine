@@ -146,6 +146,23 @@ try {
   $r = Invoke-Tool @()
   Test-That 'no build tree given: exit 2' { $r.Code -eq 2 -and $r.Error.Contains('-BuildDir') }
 
+  Write-Host 'two compiler files, as a tree has after its CMake changed'
+  $file = 'CMakeCXXCompiler.cmake'
+  foreach ($tree in 'same', 'differ') {
+    Write-File $tree "$gfx/src/plain.spv.cpp.cost" "peak_mb 90`nseconds 0.1`n"
+    Write-File $tree 'shaders/embed.txt' "embed plain|a|b|c`n"
+    Write-File $tree 'shaders/pool.txt' "line_mb 1536`n"
+    Write-File $tree "CMakeFiles/3.28.3/$file" "set(CMAKE_CXX_COMPILER_ID `"Clang`")`nset(CMAKE_CXX_COMPILER_VERSION `"18.1.3`")`n"
+    $version = if ($tree -eq 'same') { '18.1.3' } else { '19.1.0' }
+    Write-File $tree "CMakeFiles/3.31.0/$file" "set(CMAKE_CXX_COMPILER_ID `"Clang`")`nset(CMAKE_CXX_COMPILER_VERSION `"$version`")`n"
+  }
+  $r = Invoke-Tool @('-BuildDir', 'same')
+  Test-That 'that agree: the one compiler' { $r.Code -eq 0 -and $r.Json.compiler -eq 'Clang 18.1.3' }
+  $r = Invoke-Tool @('-BuildDir', 'differ')
+  Test-That 'that disagree: refused with both named, and no figure beside a guess' {
+    $r.Code -eq 1 -and $r.Text -eq '' -and $r.Error.Contains('Clang 18.1.3') -and $r.Error.Contains('Clang 19.1.0')
+  }
+
   Write-Host 'a file that is not a measurement'
   $bad = [ordered]@{
     empty = ''; words = "peak_mb many`nseconds 1.0`n"; half = "peak_mb 90`n"; fraction = "peak_mb 90.5`nseconds 1.0`n"

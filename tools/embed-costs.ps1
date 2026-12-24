@@ -32,9 +32,10 @@
 
   Files under the tree's Testing directory are fixtures of the tools' own tests and are not read.
 
-  Exit codes: 0 every module the configure listed is measured, in both groups; 1 the tree is not whole
-  (the JSON is printed), holds no measurement, or holds a file that is not one, named (no JSON); 2 no
-  -BuildDir or one that is not a directory. A parameter it does not have is PowerShell's own error, exit 1.
+  Exit codes: 0 every module the configure listed is measured, in both groups; 1 the tree is not
+  whole (the JSON is printed), holds no measurement, names two compilers, or holds a file that is
+  not a measurement, named (no JSON); 2 no -BuildDir or one that is not a directory. A parameter it
+  does not have is PowerShell's own error, exit 1.
 #>
 [CmdletBinding()]
 param([string]$BuildDir, [switch]$Modules)
@@ -114,13 +115,18 @@ if ($files.Count -eq 0) {
 $embedded = @($files | Where-Object { $_.Name.EndsWith('.spv.cpp.cost') } | ForEach-Object { Read-Cost $_ '.spv.cpp.cost' })
 $shaders = @($files | Where-Object { -not $_.Name.EndsWith('.spv.cpp.cost') } | ForEach-Object { Read-Cost $_ '.cost' })
 
-$compiler = $null
-foreach ($f in @(Get-ChildItem -Path (Join-Path $root 'CMakeFiles') -Recurse -Depth 1 -File -Filter 'CMakeCXXCompiler.cmake' -ErrorAction SilentlyContinue)) {
+# One compiler, or none said. A tree whose CMake changed keeps a file for each CMake, and a copied
+# tree's write times need not say which is current, so two that disagree are refused and not chosen from.
+$compilers = @(foreach ($f in @(Get-ChildItem -Path (Join-Path $root 'CMakeFiles') -Recurse -Depth 1 -File -Filter 'CMakeCXXCompiler.cmake' -ErrorAction SilentlyContinue)) {
   $text = [IO.File]::ReadAllText($f.FullName)
   $id = [regex]::Match($text, 'set\(CMAKE_CXX_COMPILER_ID "([^"]+)"\)')
   $version = [regex]::Match($text, 'set\(CMAKE_CXX_COMPILER_VERSION "([^"]+)"\)')
-  if ($id.Success -and $version.Success) { $compiler = "$($id.Groups[1].Value) $($version.Groups[1].Value)" }
+  if ($id.Success -and $version.Success) { "$($id.Groups[1].Value) $($version.Groups[1].Value)" }
+}) | Sort-Object -Unique
+if (@($compilers).Count -gt 1) {
+  Stop-With 1 "$BuildDir names more than one C++ compiler ($(@($compilers) -join ', ')) under CMakeFiles: remove the older CMake's directory there"
 }
+$compiler = @($compilers)[0]
 
 $embeddedListed = Get-Listed 'embed.txt' 'embed'
 $shadersListed = Get-Listed 'pool.txt' 'shader'
