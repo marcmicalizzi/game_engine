@@ -57,6 +57,7 @@
 #include "canopy.slang"
 #include "display.slang"
 #include "ground_detail.slang"
+#include "highlight_occlusion.slang"
 #include "material.slang"
 #include "scene.slang"
 #include "sky.slang"
@@ -382,6 +383,9 @@ static const uint k_diagnose_canopy = 2147483648u;
 // gfx::k_spec_sward_card_law (G305): 0 shades a sward's card as the plane it is and the driver
 // folds the law, its test of a pixel and its reads out (sward_card.slang).
 [vk::constant_id(305)] const uint k_sward_card_law = 0u;
+// gfx::k_spec_highlight_occlusion (R458): 0 gives the indirect highlight the ambient at the normal
+// times the occlusion map and the driver folds the rest out (highlight_occlusion.slang).
+[vk::constant_id(458)] const uint k_highlight_occlusion = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -3005,13 +3009,32 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic) +
                             brdf_env_specular_of(surface, n_dot_v));
     }
+    float openness = 1.0;  // R458 reads what the two lines below multiplied by
     if (material.occlusion_texture != k_no_texture) {
-      indirect *= projected ? sample_occlusion_projected(material, projection)
-                            : sample_occlusion(material, uv, duv_dx, duv_dy);
+      openness = projected ? sample_occlusion_projected(material, projection)
+                           : sample_occlusion(material, uv, duv_dx, duv_dy);
+      indirect *= openness;
     }
     // G245: the vertex's share of the sky, as a map's: the sky's light and the bounce's, never the
     // sun's, which the canopy's law and the casters take.
     if (k_sward_shade_fade != 0u) indirect *= vertex_sky;
+    // R458: the highlight along the lobe's own direction, occluded by the lobe's own share
+    // (highlight_occlusion.slang). Not on a card under the law, whose lobe is its blades', nor where
+    // a ray brought the highlight (R71), which the map never darkened.
+    if (k_highlight_occlusion != 0u && !card_law) {
+#ifdef RESOLVE_RAY_SHADOWS
+      if (!traced)
+#endif
+      {
+        const float3 lobe = highlight_direction(surface.normal, surface.view, n_dot_v,
+                                                brdf_alpha(surface.roughness));
+        float3 raw_normal, raw_along, against;
+        foliage_raw_ambient_pair(params, sky, has_sky, surface.normal, raw_normal, against);
+        foliage_raw_ambient_pair(params, sky, has_sky, lobe, raw_along, against);
+        indirect = highlight_indirect(surface, n_dot_v, indirect, ambient, raw_normal, raw_along,
+                                      openness * vertex_sky);
+      }
+    }
 #ifdef RESOLVE_RAY_SHADOWS
     // R71: after the occlusion map. The constant first, so a pipeline without it drops the line and
     // the variable at the driver's first fold rather than after its value is propagated.

@@ -147,6 +147,10 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # G305): the f32 form the shader runs against the leaves summed one by one, the patch's
           # turn, and the near form's mean at the sward's three suns; no device.
           tests/sward_card_tests.cpp
+          # The indirect highlight's direction and its own occlusion (highlight_occlusion.h,
+          # highlight_occlusion_reference.h, R458): the f32 form the shader runs against the lobe
+          # summed over its half vectors; no device.
+          tests/highlight_occlusion_tests.cpp
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
@@ -202,6 +206,7 @@ if(TARGET engine_gfx_tests)
                                           tests/shader_library_tests.cpp tests/cull_tests.cpp
                                           tests/visibility_tests.cpp tests/occlusion_tests.cpp tests/occlusion_lod_tests.cpp
                                           tests/shading_tests.cpp tests/attributes_tests.cpp
+                                          tests/highlight_resolve_tests.cpp
                                           tests/dielectric_specular_tests.cpp
                                           tests/transmission_tests.cpp
                                           tests/authored_tangent_tests.cpp tests/tangent_convention_tests.cpp

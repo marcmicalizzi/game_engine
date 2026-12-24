@@ -14,6 +14,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -22,6 +23,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_pipeline_descs.h>
@@ -208,6 +210,43 @@ TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while
         CHECK(value(off.specialization, gfx::k_spec_sward_shade) ==
               value(on.specialization, gfx::k_spec_sward_shade));
         CHECK(on.specialization.count == off.specialization.count + 1u);
+        CHECK(std::string(on.module) == std::string(off.module));
+      }
+    }
+  }
+}
+
+// R458 (docs/experiments/highlight-occlusion.md): off, no pipeline of any tier carries the constant
+// and every id and value of its word is the one it was; on, the word is the same with that one more.
+TEST_CASE("renderer: renderer.ambient.highlight is off, and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec, u32 id) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == id) return spec.values[i];
+    return ~0u;
+  };
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.ambient.highlight=false"); }
+  } restore;
+  CHECK_FALSE(highlight_occlusion_tunable());  // the default
+  ScenePipelineFacts facts;
+  for (const bool water : {false, true}) {
+    for (const bool terrain : {false, true}) {
+      for (const bool shadows : {false, true}) {
+        CAPTURE(water);
+        CAPTURE(terrain);
+        CAPTURE(shadows);
+        facts.water = water;
+        facts.terrain = terrain;
+        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=false"));
+        const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
+        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=true"));
+        const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+        CHECK(value(off.specialization, gfx::k_spec_highlight_occlusion) == ~0u);
+        CHECK(value(on.specialization, gfx::k_spec_highlight_occlusion) == 1u);
+        CHECK(on.specialization.count == off.specialization.count + 1u);
+        for (u32 i = 0; i < off.specialization.count; ++i) {
+          CHECK(value(on.specialization, off.specialization.ids[i]) == off.specialization.values[i]);
+        }
         CHECK(std::string(on.module) == std::string(off.module));
       }
     }
