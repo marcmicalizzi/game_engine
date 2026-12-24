@@ -154,9 +154,13 @@ starts its pwsh this way or says why not on the line or the one above it
 text).
 
 **Load alone has not brought one about** (2026-12-23, pwsh 7.4.12 on Linux, 4 processors, 16 GB with 13 GB
-or more free whenever it was read). 2,360 starts of `slot.ps1 claim` with no `-Owner` all exited 2 with their mark: 360 of
-them 30 and 40 at a time with an empty home folder shared by each batch, as in a fresh container, and
-2,000 twelve at a time; and about 5,900 children of the tools tests, run eight tests at a time, all
-reached their scripts. The load average was 20 to 60 for most of it and 207 at the most. What that does
-not cover is a machine short of memory or of processes, which is where a start is known to fail: 300 MB
-of address space gives the lines quoted above.
+or more free in the readings kept). 2,360 starts of `slot.ps1 claim` with no `-Owner` all exited 2 with
+their mark: 360 of them 30 and 40 at a time with an empty home folder shared by each batch, as in a fresh
+container, and 2,000 twelve at a time. Beside the 2,000 and after them 17 tools tests were set to run twenty times
+each, eight at a time. No check of theirs said that a child never ran, and 5,966 marks were counted; that
+is a count of the children that arrived, so it cannot show one that did not. `tools.gpu_pass_metrics`
+timed out there at CTest's 1,500 s with 65 of its 146 checks passed and none failed, beside the extra
+starts, and what its child was doing at the end is not known; run by itself afterwards, four at a time, it
+passed 20 of 20. The one-minute load average was 20 to 60 for most of it and 104 at the highest reading
+kept; none was kept for the 360. What all this does not cover is a machine short of memory or of
+processes, which is where a start is known to fail: 300 MB of address space gives the lines quoted above.

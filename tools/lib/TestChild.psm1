@@ -330,7 +330,7 @@ function Update-Started {
     try { $r.Call.Seconds = ($r.Process.ExitTime - $r.Call.Started).TotalSeconds } catch { }
     if (Test-Mark $r.Mark) { $r.Call.Verdict = 'answered'; continue }
     # Start-Process copies the output into the files from this process on Linux, and its last lines may
-    # come after the exit: 214 of 1600 looks at a load of 50 found the file still empty, none after this.
+    # come after the exit: 258 of 1600 looks at a load of 8 found the file still empty, none after this.
     try { $null = $r.Process.WaitForExitAsync().Wait(5000) } catch { }
     $r.Call.Out = @($r.Log, "$($r.Log).err" | ForEach-Object { try { [System.IO.File]::ReadAllText($_) } catch { } }) -join "`n"
     $r.Call.Why = Get-NeverRanWhy $r.Call.Out
