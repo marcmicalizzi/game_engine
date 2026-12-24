@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R162",
+  "reason": "the sun's ray on alternating pixels: the pattern, what a pixel out of its turn may take, what lags, and a frame whose sun is left out",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": -3,
+    "page:docs/subsystems/renderer.md": 4000
+  }
+}

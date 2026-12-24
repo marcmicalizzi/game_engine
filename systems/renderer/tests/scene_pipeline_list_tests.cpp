@@ -1061,3 +1061,108 @@ TEST_CASE("renderer: the kept-structure constant is on the cull's instance passe
   }
   CHECK(carried == 16u * 2u);
 }
+
+// R162: the sun's ray on alternating pixels takes the sun pass's slot and nothing else. Off, no
+// description names its module; on, the descriptions and the hand-written list are the same but for
+// that slot's module and entry, with the push constant and the constants of the pass it stands for;
+// and with no sun pass described the switch moves nothing. Off any device.
+TEST_CASE("renderer: the alternating sun pass is described only in the sun pass's place") {
+  for (u32 bits = 0; bits < 8; ++bits) {
+    ScenePipelineFacts facts;
+    facts.water = (bits & 1u) != 0;
+    facts.foliage = (bits & 2u) != 0;
+    ScenePipelineOptions options;
+    options.diagnose = (bits & 4u) != 0 ? gfx::k_resolve_diagnose_sun_pass : 0u;
+    ResolvedSettings off;
+    off.settings.raster = RasterMode::Hardware;
+    off.shadows = true;
+    ResolvedSettings on = off;
+    on.sun_alternate = true;
+    INFO("bits " << bits);
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(facts, off, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(facts, on, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 changed = 0;
+    u32 named_off = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      named_off += base[i].module != nullptr && std::strcmp(base[i].module, "sun_alternate") == 0
+                       ? 1u
+                       : 0u;
+      CHECK(base[i].slot == with[i].slot);
+      CHECK(base[i].push_bytes == with[i].push_bytes);
+      const bool same = scene_pipeline_of(base[i]) == scene_pipeline_of(with[i]);
+      if (same) continue;
+      ++changed;
+      CHECK(with[i].slot == ScenePipelineSlot::sun_pass);
+      CHECK(std::strcmp(with[i].module, "sun_alternate") == 0);
+      CHECK(std::strcmp(with[i].entry, "sun_alternate_main") == 0);
+      CHECK(with[i].bindless_set == base[i].bindless_set);
+    }
+    CHECK(named_off == 0);
+    CHECK(changed == (options.diagnose != 0u ? 1u : 0u));
+    const Vector<ScenePipeline> listed_off = scene_pipeline_list(facts, off, options);
+    const Vector<ScenePipeline> listed_on = scene_pipeline_list(facts, on, options);
+    CHECK(count_of(listed_off, "sun_alternate") == 0);
+    CHECK(count_of(listed_on, "sun_alternate") == changed);
+    CHECK(count_of(listed_on, "resolve_half_sun") + changed ==
+          count_of(listed_off, "resolve_half_sun"));
+    CHECK(listed_on.size() == listed_off.size());
+  }
+}
+
+// R162: **whatever specializes the sun pass specializes the alternating one**, or the two leave
+// different pixels unasked and the resolve reads an answer nobody traced. Every description's
+// constants are compared across the switch, plainly and with G267's blade section on, whose
+// constant only the sun pass and the resolve carry; that half waits for the tunable to be in the
+// tree and says so. It holds the descriptions. The queue makes the same pipeline by its own lines
+// (`make_fact_pipelines`), which no case off a device reaches.
+TEST_CASE("renderer: the alternating sun pass carries every constant the sun pass does") {
+  ScenePipelineOptions options;
+  options.diagnose = gfx::k_resolve_diagnose_sun_pass;
+  ResolvedSettings off;
+  off.settings.raster = RasterMode::Hardware;
+  off.shadows = true;
+  ResolvedSettings on = off;
+  on.sun_alternate = true;
+  // How many constants the sun pass has, after holding the two descriptions alike.
+  const auto constants = [&](const ScenePipelineFacts& facts) {
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(facts, off, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(facts, on, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 count = 0;
+    u32 sun_passes = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      const gfx::Specialization& a = base[i].specialization;
+      const gfx::Specialization& b = with[i].specialization;
+      bool same = a.count == b.count;
+      for (u32 k = 0; same && k < a.count; ++k)
+        same = a.ids[k] == b.ids[k] && a.values[k] == b.values[k];
+      INFO("description " << i);
+      CHECK(same);
+      if (base[i].slot != ScenePipelineSlot::sun_pass) continue;
+      ++sun_passes;
+      count = a.count;
+    }
+    CHECK(sun_passes == 1);
+    return count;
+  };
+  tunables::Tunable* section = tunables::find("renderer.sward.blade_section");
+  if (section == nullptr) MESSAGE("no renderer.sward.blade_section in this tree: compared plainly");
+  for (const bool water : {false, true}) {
+    ScenePipelineFacts facts;
+    facts.water = water;
+    INFO("water " << water);
+    const u32 plain = constants(facts);
+    if (section == nullptr) continue;
+    std::string previous;
+    section->append_value(previous);
+    REQUIRE(section->set_from_text("true"));
+    const u32 sectioned = constants(facts);
+    REQUIRE(section->set_from_text(previous));
+    CHECK(sectioned == plain + 1);  // or the comparison above compared nothing new
+  }
+}

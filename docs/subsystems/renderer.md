@@ -9780,6 +9780,57 @@ whose frames vary (a noise texture, the bounce) against `mean` mode's cycle. In 
 the RTX 5090 the box takes 61 s, the still edge 17, the varying view 26 (its flights are flown
 once and read by its two cases) and the palm 110 (a row in `cmake/test-costs.txt`).
 
+### The sun's ray on alternating pixels
+
+Roadmap R162 (built 2026-12-24, not yet drawn on a card). Under
+`renderer.shadow.sun_alternate` (off, read at the load) the sun pass asks half its pixels a ray a
+frame and gives the rest the answer their surface's own ray had the frame before. It needs
+`renderer.shadow.sun_pass`, traced shadows and the accumulation `on`; without one of them it is
+refused with one log line naming which, and under a Panini layout it goes with the sun pass. **It
+is refused under `mean`**, which is the reference, and beside `renderer.reconstruction.light_moments`
+above 0: that witness restarts a pixel whose sample strays two frames running, and a carried answer
+repeats every stray once. The pass
+(`sun_alternate.slang`, `src/sun_alternate.h`) takes the sun pass's pipeline slot, its zone and its
+mask, so the resolve is not told. What it saves is not measured: [what a pair must
+show](../experiments/temporal-sampling.md#the-suns-ray-on-alternating-pixels-as-written).
+
+**The pattern** is a function of the pixel and the frames since the history began: (x, y) traces in
+frame n where x + y + n is even (`sun_alternate_turn`). The offsets are the same cycle in another
+order (`paired_phase`), because a pixel that saw every other offset of the Halton order would only
+see one side of itself. **The picture settles on something else than the full form's**: over an even
+cycle a pixel's own rays only ever take half the offsets, eight of sixteen, so where a shadow's edge
+crosses it, it settles on those eight's coverage ([by how
+much](../experiments/temporal-sampling.md#the-suns-ray-on-alternating-pixels-as-written)). Off an
+edge every offset has the same answer and so does the picture.
+
+**What a pixel out of its turn may take** (`sun_carried`): the bit at the pixel nearest where its
+motion vector says its point was, or at that pixel's neighbour towards the point where the nearest
+asked no ray, provided that place asked a ray of its own last frame, showed the same pair, and held
+the depth the motion pass expects within the accumulation's tolerance. Anything else traces now. So:
+
+- **An answer is one frame old at most**, since a carried bit is never carried again. After one jump
+  of a shadow, half the pixels it left are late by one frame and none by two. While light keeps
+  moving, every frame has a checkered band along the shadow's edge, as wide as the edge moves in a
+  frame, half of it a frame old. Nothing rejects that: the pair and the depth are the receiver's.
+  It holds for a moving caster, a swaying crown's mask, the sun as its hour moves and a jump of the
+  time alike, and only the blend hides it.
+  `renderer.reconstruction.light_follow` sees less of such an edge, whose 3×3 holds both lights.
+- **A pixel whose history was rejected traces**: what was hidden, off the picture or another
+  surface's fails the same tests, and nothing stands behind such a pixel's one sample.
+- **The first frame, the one after a cut, a reset or a resize, one after a frame without the pass,
+  one whose tables were written whole, and every frame whose motion pass is placed after the light
+  or the resolve trace every pixel**: the sun pass's frame.
+- **A frame whose sun [reaches nothing](#a-sun-that-reaches-nothing-asks-no-ray) asks no ray**, and
+  the bits its other pixels carry are read by nobody, since the resolve's query stops at the sun's
+  bit first. It marks no pixel as asked, so in the frame that has the sun again every pixel traces.
+- A pixel the half pass's block answers asks nothing in either colour, as beside the sun pass. The
+  water's own rays, the lamps', the reflections' and the bounce's are not touched.
+
+**What it keeps**: two bits a pixel for each of two frames, 4.15 MB at 3840×2160 and 12.4 MB at
+11520×2160, and a 56-byte block a view and frame slot; nothing with the switch off, where the frame
+records the sun pass or the resolve's own query as it did. Held by `tests/sun_alternate_tests.cpp`
+and the pipeline list's case.
+
 ## Sampling over time: a reconstruction provider
 
 Roadmap R159, stage 3 of [the design](../experiments/temporal-sampling.md#part-4-the-plan-in-stages):

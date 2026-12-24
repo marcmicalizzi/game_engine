@@ -189,6 +189,12 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
       ScenePipelineDesc sun = half;
       sun.slot = Slot::sun_pass;
       sun.entry = "sun_pass_main";
+      // R162: another module in the same slot, with the same push constant. The constants are set
+      // below for both: whatever specializes the sun pass specializes the alternating one.
+      if (resolved.sun_alternate) {
+        sun.module = "sun_alternate";
+        sun.entry = "sun_alternate_main";
+      }
       sun.specialization = resolve_diagnosed(scene_fact_specialization(facts),
                                              facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
       out.push_back(sun);

@@ -73,6 +73,7 @@
 #include <shaders/resolve_half_sun.spv.h>
 #include <shaders/tlas_references.spv.h>
 #include <shaders/vertex_expand.spv.h>
+#include <sun_alternate.h>
 #include <texture_feedback.h>
 #include <white_balance_pass.h>
 
@@ -1235,6 +1236,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_ray_visibility_spirv_size);
   shaders_.add_embedded("resolve_half_sun", shaders::k_resolve_half_sun_spirv,
                         shaders::k_resolve_half_sun_spirv_size);
+  embed_sun_alternate();
   shaders_.add_embedded("resolve_classify", shaders::k_resolve_classify_spirv,
                         shaders::k_resolve_classify_spirv_size);
   shaders_.add_embedded("resolve_classify_water", shaders::k_resolve_classify_water_spirv,
@@ -1853,6 +1855,7 @@ bool SceneRenderer::create_motion(std::string* error) {
                   log::field("device_bytes", accumulation_->device_bytes()),
                   log::field("linear_bytes", u64{width_} * height_ * 8),
                   log::field("inputs_bytes", motion_->device_bytes()));
+  if (!create_sun_alternate(error)) return false;  // R162: nothing without its switch
   return batch.end(error);
 }
 
@@ -2242,6 +2245,7 @@ void SceneRenderer::destroy() noexcept {
   delete rt_freer_;
   rt_freer_ = nullptr;
   free_retired_tlas(true);
+  destroy_sun_alternate();
   if (accumulation_ != nullptr) {
     accumulation_->destroy();
     delete accumulation_;
@@ -2415,6 +2419,7 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
   }
   if (motion_ != nullptr && !motion_->resize(*device_, views_, error)) return false;
   if (accumulation_ != nullptr && !accumulation_->resize(width_, height_, error)) return false;
+  if (sun_alternate_ != nullptr && !sun_alternate_->resize(views_, error)) return false;
   if (reconstruction_ != nullptr && !reconstruction_->resize(width_, height_, error)) return false;
   // The frame passes' linear image and the overlay's UI layer are the target's size (frame_pass.h).
   if (ui_layer_.image.valid() && !create_ui_layer(error)) return false;
@@ -7908,12 +7913,16 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     };
     if (half_on || sun_on || water_reflect_on)
       rg_half = graph.import_buffer("half sun", targets_.half);
+    const bool alternate = sun_on && sun_alternate_ != nullptr;  // R162
+    if (alternate)
+      sun_alternate_->begin(graph, slot, motion_on && !motion_after_gi && !motion_after_resolve);
     if (half_on || sun_on) {
       // The half pass where it runs; else the sun pass alone, R283's frame as it was.
       graph.add_pass(
           "half sun", gfx::PassKind::Compute,
           [&](gfx::PassBuilder& b) {
             sun_reads(b);
+            if (alternate && !half_on) sun_alternate_->declare(b, rg_motion, rg_motion_depth);
             b.write(rg_half, gfx::Access::ComputeWrite);
           },
           [&](gfx::CommandList cb, gfx::RenderGraph&) {
@@ -7921,13 +7930,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             cb.bind_pipeline(gfx::BindPoint::Compute, pass.pipeline);
             bindless.bind(cb, gfx::BindPoint::Compute);
             timer.begin(cb, "half sun");
-            for (u32 v = 0; v < views && !half_on; ++v) {
-              cb.push_constants(pass.layout, gfx::ShaderStage::Compute, 0, sizeof(u64),
-                                &view_frames[v].resolve_address);
-              cb.dispatch(gfx::sun_pass_words_per_row(view_frames[v].width),
-                          (view_frames[v].height + gfx::k_sun_pass_rows - 1) / gfx::k_sun_pass_rows,
-                          1);
-            }
+            for (u32 v = 0; v < views && !half_on; ++v)
+              dispatch_sun_pass(cb, v, view_frames[v].resolve_address, view_frames[v].width,
+                                view_frames[v].height);
             for (u32 v = 0; v < views && half_on; ++v) {
               if (half_windows[v].columns == 0) continue;
               cb.push_constants(pipelines.half_sun.layout, gfx::ShaderStage::Compute, 0,
@@ -7948,19 +7953,16 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             "sun pass", gfx::PassKind::Compute,
             [&](gfx::PassBuilder& b) {
               sun_reads(b);
+              if (alternate) sun_alternate_->declare(b, rg_motion, rg_motion_depth);
               b.write(rg_half, gfx::Access::ComputeReadWrite);
             },
             [&](gfx::CommandList cb, gfx::RenderGraph&) {
               cb.bind_pipeline(gfx::BindPoint::Compute, pipelines.sun_pass.pipeline);
               bindless.bind(cb, gfx::BindPoint::Compute);
               timer.begin(cb, "half sun");
-              for (u32 v = 0; v < views; ++v) {
-                cb.push_constants(pipelines.sun_pass.layout, gfx::ShaderStage::Compute, 0,
-                                  sizeof(u64), &view_frames[v].resolve_address);
-                cb.dispatch(
-                    gfx::sun_pass_words_per_row(view_frames[v].width),
-                    (view_frames[v].height + gfx::k_sun_pass_rows - 1) / gfx::k_sun_pass_rows, 1);
-              }
+              for (u32 v = 0; v < views; ++v)
+                dispatch_sun_pass(cb, v, view_frames[v].resolve_address, view_frames[v].width,
+                                  view_frames[v].height);
               timer.end(cb);
             });
       }
