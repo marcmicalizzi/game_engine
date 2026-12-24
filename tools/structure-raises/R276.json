@@ -1,13 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R276",
-  "reason": "R276: the reflections' far field's top level kept from frame to frame: three one-line calls in gpu_scene.cpp that mark it stale when an instance it holds is written and latch that mark when a frame stages the record; one sentence in gfx.md on its origin and the function that moves a ray there; two lines in renderer.md on when it is kept; and its section in reflection-reach.md, with the origin, the rebuild rule, the precision, the probe and the refused frame",
+  "reason": "R276: the reflections' far field's top level kept from frame to frame where asked, off by default: three one-line calls in gpu_scene.cpp that mark it stale when an instance it holds is written and latch that mark when a frame stages the record; one sentence in gfx.md on its origin and the function that moves a ray there; two lines in renderer.md on when it is kept; and its section in reflection-reach.md, with the default, the origin, the rebuild rule, the precision, the probe and the refused frame",
   "date": "2026-12-24",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.gpu_scene_cpp.lines": 3,
-    "page:docs/subsystems/renderer.md": 207,
+    "page:docs/subsystems/renderer.md": 260,
     "page:docs/subsystems/gfx.md": 277,
-    "page:docs/experiments/reflection-reach.md": 6504
+    "page:docs/ci/what-to-run.md": -2,
+    "page:docs/experiments/reflection-reach.md": 6801
   }
 }
