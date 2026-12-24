@@ -7,7 +7,7 @@
 # scene.slang, and visibility_resolve.slang (which visibility_resolve_rt.slang includes with the
 # shadow rays defined in, and the two _water modules with the water branch) reach exactly the
 # shaders that include them (cmake/EngineShaders.cmake).
-# The material resolve's sixteen modules are LARGE_FUNCTION_SOURCES: slangc inlines each into one
+# The material resolve's modules are LARGE_FUNCTION_SOURCES: slangc inlines each into one
 # function of up to 300,000 instructions, and spirv-opt's global redundancy elimination over a
 # function that size was the build's largest memory cost (30 GB for the largest variant), so they
 # compile with Slang's -O2 with that pass made block-local (roadmap F31, cmake/EngineShaders.cmake,
@@ -211,7 +211,7 @@ engine_shaders(NAME gfx_tests
           shaders/clas_records_cache_keyed.slang shaders/clas_records_cache_keyed_runs.slang
   # R384: the layered ground's parts as measurement folds, a resolve module no engine binary
   # embeds or draws; a flight swaps its SPIR-V in by a --shaders manifest. Compiled as the resolve's
-  # own twenty are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
+  # own are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
   LARGE_FUNCTION_SOURCES shaders/visibility_resolve_rt_terrain_stochastic_parts.slang)
 if(TARGET engine_gfx_tests)
   target_sources(engine_gfx_tests PRIVATE tests/compute_tests.cpp tests/frame_tests.cpp

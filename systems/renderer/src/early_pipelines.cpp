@@ -1218,8 +1218,9 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
         differs += what;
       };
       if (key.module != stats_.key.module) add("module");
-      // R267: a module is four facts (`resolve_module_name`); the line names each that differs,
-      // so a wrong guess says which fact it was ("module, stochastic"), not only that it was one.
+      // R267: a module is four facts (`resolve_module_name`) and R462's switch
+      // (`water_march_module`); the line names each that differs, so a wrong guess
+      // says which fact it was ("module, stochastic"), not only that it was one.
       const auto part_of = [](const std::string& m, std::string_view part) {
         return m.find(part) != std::string::npos;
       };
@@ -1228,7 +1229,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
           {"_water", "water"},
           {"_terrain", "terrain"},
           {"_stochastic", "stochastic"},
-          {"_march", "water_march"}};  // R462
+          {"_march", "water_march"}};
       for (const auto& [part, fact] : k_module_facts) {
         if (part_of(key.module, part) != part_of(stats_.key.module, part)) add(fact);
       }

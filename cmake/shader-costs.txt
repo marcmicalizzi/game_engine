@@ -40,6 +40,10 @@ visibility_resolve_rt_stochastic 516 9.3  # b80-F31, large-function optimizer
 visibility_resolve_water_stochastic 515 18.1  # b80-F31, large-function optimizer
 visibility_resolve_water 511 15.5  # b80-F31, large-function optimizer
 visibility_resolve_rt 484 7.7  # b80-F31, large-function optimizer
+visibility_resolve_water_terrain_stochastic_march 1382 78.1  # R462 (2026-12-24), compiled alone, msvc-debug, others' builds beside it
+visibility_resolve_water_terrain_march 1381 68.0  # R462 (2026-12-24), the same
+visibility_resolve_water_stochastic_march 933 38.6  # R462 (2026-12-24), the same
+visibility_resolve_water_march 901 36.0  # R462 (2026-12-24), the same
 visibility_resolve_terrain_stochastic 420 8.1  # b80-F31, large-function optimizer
 visibility_resolve_terrain 420 6.2  # b80-F31, large-function optimizer
 visibility_resolve 419 4.0  # b80-F31, large-function optimizer

@@ -1,6 +1,6 @@
 # A ray marched through the frame's own depth: what it can answer, and the water's first use of it (R462)
 
-(2026-12-24, roadmap R462. Read and designed, and the first stage **written as text: not built, not run, not measured**. The tables marked owed are filled from the first run on a card.) Where the resolve traces no rays, the water reflects the sky and nothing standing round it ([water](../subsystems/water.md#reflections-without-rays)). The frame itself holds the nearest surface of every pixel, and a mirrored view may be walked through that.
+(2026-12-24, roadmap R462. Read and designed, and the first stage **built, its cases without a device green; nothing drawn or timed on a card**. What the table marks owed is filled from the first run on one.) Where the resolve traces no rays, the water reflects the sky and nothing standing round it ([water](../subsystems/water.md#reflections-without-rays)). The frame itself holds the nearest surface of every pixel, and a mirrored view may be walked through that.
 
 ## What was read
 
@@ -36,6 +36,17 @@ So the march needs no pass, no buffer and no change of the frame's order, and it
 
 **Where the code is.** In four modules of its own, the untraced water modules' source with one define more (`RESOLVE_WATER_MARCH`), drawn with only while the switch is on. Every other module, the untraced water ones included, is the bytes it was. A constant the driver folds would have left those longer for everyone.
 
+What the four cost the build, each compiled alone in `msvc-debug` with other builds beside it (2026-12-24), against the module without the walk:
+
+| `visibility_resolve_water…` | slangc's peak, MiB | seconds | SPIR-V, bytes | without the walk, bytes |
+|---|---:|---:|---:|---:|
+| `_march` | 901 | 36.0 | 4,498,832 | 3,116,560 |
+| `_stochastic_march` | 933 | 38.6 | 4,735,648 | 3,175,840 |
+| `_terrain_march` | 1,381 | 68.0 | 6,163,040 | 4,025,712 |
+| `_terrain_stochastic_march` | 1,382 | 78.1 | 6,399,636 | 4,084,772 |
+
+The march is half as much again: the second surface's shading, written out wherever water is shaded.
+
 ## What is chosen
 
 - **Steps**: samples even in pixels, no more than the path has pixels. The default is 0, off; 32 is the first value to try, over the paper's 25.
@@ -61,6 +72,5 @@ A thing thinner than a step can be stepped over, and the sky shows: missing, nev
 |---|---|
 | The resolve, off / 32 steps | owed |
 | **The met surface's second shading**: what is left of the difference once the walk's part, read from 8, 32 and 64 steps, is taken out | owed |
-| The four `_march` modules: slangc's peak and seconds, SPIR-V bytes | owed |
 | The far shore in a lake, off / on | owed |
 | The largest step of the belief along the picture's border | owed |

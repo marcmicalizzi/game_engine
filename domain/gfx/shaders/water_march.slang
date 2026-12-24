@@ -3,8 +3,8 @@
 // view reflected off the wave's normal is marched through this view's own visibility buffer
 // (depth_march.slang), and the surface of the pixel it meets is shaded anew towards the water by
 // the function a traced reflection's hit is shaded by (`shade_hit`, hit_shade.slang), then seen
-// through the air between. Where the march meets nothing, or is not to be believed, the sky stands as it
-// did, and between the two the answer is their mix by the belief, so nothing ends in a line.
+// through the air between. Where the march meets nothing, or is not to be believed, the sky stands
+// as it did, and between the two the answer is their mix by the belief, so nothing ends in a line.
 //
 // **Why the met pixel is shaded and not read.** The resolve is one draw that writes each pixel's
 // colour encoded and dithered for the display: while the water shades there is no lit colour of the
