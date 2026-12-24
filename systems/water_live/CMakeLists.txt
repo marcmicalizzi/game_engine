@@ -16,7 +16,10 @@ engine_capability_requires(water_live water_state)
 # what puts SPIR-V's NoContraction on every float operation: Slang 2026.17's `precise` alone, with
 # -emit-spirv-directly, emits none (docs/experiments/water-step-on-the-card.md, "Contraction").
 # shaders/water_fall.slang is a fall's ring beside the step (W255), under the same flag.
+# shaders/water_step_wet.slang is the step's own source again with the wet workgroups' lines in it
+# (W403): a module of its own, so the plain one's bytes are what they were.
 engine_shaders(NAME water_live SOURCES shaders/water_step.slang shaders/water_fall.slang
+    shaders/water_step_wet.slang
   FLAGS -fp-mode precise)
 
 engine_module(NAME water_live LAYER systems OPTIONAL
@@ -37,6 +40,7 @@ engine_module_tests(NAME water_live
     tests/mixed_area_tests.cpp tests/mixed_area_device_tests.cpp tests/edge_runs_device_tests.cpp
     tests/tiles_tests.cpp tests/mixed_area_live_tests.cpp tests/tile_bodies_tests.cpp
     tests/tiles_steady_tests.cpp tests/live_water_trial_tests.cpp
+    tests/wet_groups_tests.cpp tests/wet_groups_device_tests.cpp
     tests/live_water_trial_device_tests.cpp tests/edge_run_values_device_tests.cpp
     tests/wet_cells_tests.cpp tests/live_region_fill_tests.cpp tests/wet_piece_tests.cpp
     tests/live_fall_tests.cpp tests/device_fall_tests.cpp tests/carried_device_tests.cpp
@@ -44,6 +48,7 @@ engine_module_tests(NAME water_live
   # from its ridges and basins, the waves' own arithmetic.
   DEPS scene_gen
   DEVICE_FILES water_live_device_tests.cpp live_water_device_tests.cpp live_front_device_tests.cpp
+    wet_groups_device_tests.cpp
     water_live_edge_device_tests.cpp riser_device_tests.cpp mixed_area_device_tests.cpp
     edge_runs_device_tests.cpp mixed_area_live_tests.cpp live_water_trial_device_tests.cpp
     edge_run_values_device_tests.cpp still_pool_settled_tests.cpp device_fall_tests.cpp
