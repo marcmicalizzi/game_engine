@@ -76,6 +76,8 @@ At 10^6 LOD3 NPCs with about 5 events per game-day each, running at one game-min
 
 **Status (2026-11-17, roadmap S12).** Built as the capability `domain/events` ([events](../subsystems/events.md)): schema-typed events delivered at `EventsIn` and `EventsOut` in an order sorted by (tick, phase, source, key, sequence), whatever the thread count; every measure above is a count over that order and counted per tick, except the saturating variables and conservation checks, which are the consumers' (S53–S55). A subscriber's wall time is reported, never acted on. What an event does to a resident's day is an override its routine's closed form consults first (S53, [npc](../subsystems/npc.md#an-override)).
 
+**Status (2026-12-22, roadmap S54).** The saturating variables and the conservation check are written as the capability `domain/economy` ([economy](../subsystems/economy.md), [its sources](../experiments/economy-grounding.md)): bounded values in fixed point that events push and that settle back by a half-life, stocks only a transfer, a production or a consumption moves, prices from a stock's cover of a need, standings between two parties. The mechanism alone; goods, rules and meanings are the game's ([§5.1](#51-principles)). Built, its cases green in `msvc-debug`, 2026-12-23.
+
 ## 5.8 Destruction
 
 **Representation.** A destructible object is: mesh variants (damage states) + a **support graph** (nodes are structural elements, edges are load paths with capacities) + a pre-fractured chunk hierarchy for elements that fracture + gameplay dependencies (nav, quest predicates, contents).
