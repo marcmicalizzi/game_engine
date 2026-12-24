@@ -99,6 +99,17 @@ struct TerrainRingLayout {
   bool operator==(const TerrainRingLayout&) const = default;
 };
 
+struct WorldDesc;
+class TerrainLevelSet;
+
+// **How far the sun's sweep must reach for the ground that is drawn** (R436; caster_volume.h,
+// "Whose bounds"), metres from the eye, decided once when a GPU scene is made: `levels`' own extent
+// (null: the scene draws none), and for a scene whose instances come and go the extent of the rings
+// its tail stands on, whichever is larger. 0 — the scene's bounds alone — with
+// `renderer.shadow.sweep_ground` off, and for a scene with neither. In terrain_tiles.cpp.
+f32 swept_ground_m(const TerrainLevelSet* levels, bool streamed_tail,
+                   const WorldDesc& world) noexcept;
+
 class TerrainLevelSet {
  public:
   virtual ~TerrainLevelSet();
@@ -122,6 +133,10 @@ class TerrainLevelSet {
   virtual const scene_gen::TileSource* source() const noexcept { return nullptr; }
   // The far levels drawn past the outermost ring (ADR-0051): the tiles' own, none for the rings.
   virtual u32 far_levels() const noexcept { return 0; }
+  // How far from the camera the levels' ground is drawn, metres, where it goes with the camera out
+  // of the scene's own bounds (the tiles: `terrain_extent_m`; R436). 0 for the rings, whose squares
+  // stay inside the scene's grid.
+  virtual f64 extent_m() const noexcept { return 0.0; }
 
   // The layout as built last. What the frame draws may be an older one, which its holder keeps.
   virtual TerrainRingLayout layout() const noexcept = 0;

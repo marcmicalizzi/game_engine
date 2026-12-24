@@ -4535,10 +4535,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     fit.distance = settings.shadow_distance;
     // Under the hybrid no surface nearer than the ray distance reads the maps, so with
     // `renderer.shadow.hybrid_fit` the cascades begin there (R103; renderer.md, "Rays near, maps
-    // far"). Off by default until the hybrid's test, which holds its far pixels to the `csm`
-    // picture's bytes, is given a reference drawn from the same fit.
+    // far"), off until the hybrid's test has a reference drawn from the same fit.
     fit.begin_distance =
         resolved_.hybrid && shadow_hybrid_fit_tunable() ? settings.shadow_ray_distance_m : 0.0f;
+    fit.ground_reach_m = scene.sweep_ground_m();  // ground past the load's bounds (R436); 0 none
     // The maps follow the key light: the sun, or on a sky's night the moon, the array's light 0
     // (`gfx::ShadowMapParams::light` is its index plus one).
     const Vec3 key =
@@ -4556,9 +4556,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   //
   // What every view's volume is swept towards: the key light the maps would follow — the sun, or
   // on a sky's night the moon, light 0 — unless it has set: a sun past the end of its twilight
-  // lights nothing a shadow could take away, and its volume would be all ground. The scene's bounds
-  // close each frustum and cap each sweep, measured from the eye like everything in the frame's
-  // space.
+  // lights nothing a shadow could take away, and its volume would be all ground. The bounds, from
+  // the eye, close each frustum and cap each sweep; the key light's hold the drawn ground (R436).
   const Vec3 key_light =
       frame_sky_.moon_key ? lighting.lights[0].position_radius.xyz() : lighting.sun.xyz();
   const bool key_light_casts =
@@ -4567,6 +4566,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                     -static_cast<f32>(std::sin(k_sun_twilight_deg * 3.14159265358979323846 / 180.0))
               : lighting.sun.w > 0.0f);
   const CasterBounds caster_bounds{relative(data.center, frame.camera.position), data.radius};
+  const CasterBounds sweep_bounds = bounds_about_eye(caster_bounds, scene.sweep_ground_m());
 
   // ---- the water reflects the scene (R129; water_reflect.h, water.md "Shading") ----------------
   //
@@ -4900,7 +4900,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if (settings.off_frustum_casters) {
         if (key_light_casts &&
             fit_directional_caster_volume(view.view_proj, key_light, settings.shadow_distance,
-                                          caster_bounds, volumes[count])) {
+                                          sweep_bounds, volumes[count])) {
           ++count;
         }
         // Every light of the array casts a traced shadow too, so a point or spot light's caster
@@ -5433,7 +5433,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     cull.cone_cull = 0;
     cull.cascade =
         c + 1;  // the caster policy's nearest cascades (renderer.md, "The caster policy")
-    set_cascade_caster_volumes(views_, settings, scene.has_water(), key_light, caster_bounds,
+    set_cascade_caster_volumes(views_, settings, scene.has_water(), key_light, sweep_bounds,
                                cascade.texel_world, cull);  // only what can shadow a pixel (R49)
     cull.clusters = scene.clusters.address;
     cull.lods = scene.lods.address;

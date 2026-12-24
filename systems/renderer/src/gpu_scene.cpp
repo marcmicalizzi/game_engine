@@ -746,6 +746,7 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
     pair_stride_ = pair_count_;
     run_capacity_ = pair_stride_;
   }
+  sweep_ground_m_ = swept_ground_m(ring_slots_.empty() ? nullptr : rings, dynamic_, data.world);
   // Room for the meshes that arrive with their tiles, after the rings' slots: mesh records, an
   // arena of clusters and the vertices and triangles it owns, and no instance or pair — a tile's
   // instances are the tail's (gpu_scene_meshes.cpp; renderer.md, "Meshes that come and go").
