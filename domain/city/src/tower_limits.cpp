@@ -1,7 +1,7 @@
 // A point tower's limits as data (docs/subsystems/city.md, "The point tower's limits"): the
-// conversion of the authored set, and the named examples a caller may pick. Every figure below is
-// cited by clause in docs/experiments/point-tower-grounding.md, which also says which of them have
-// been compared with their publisher's page.
+// conversion of the authored set, and the named examples an island's parameters may pick. Every
+// figure below is cited by clause in docs/experiments/point-tower-grounding.md, which also says
+// which of them have been compared with their publisher's page.
 #include <domain/city/params.h>
 
 #include <cmath>

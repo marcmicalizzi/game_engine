@@ -232,8 +232,10 @@ struct Walk {
   }
 };
 
-// Clang 18 and GCC 13, 2026-12-23; MSVC has not run them. The weighted island's plan, every field;
-// and every point tower on it, every field, folded in lot order.
+// Clang 18 and GCC 13, 2026-12-23; MSVC has not run them. The weighted island's plan, every
+// record, and every point tower on it, every field, folded in lot order. Each plan's number is
+// taken with the key its island has without limits (`hash_without_limits`), the key it was first
+// taken with, since the plain hash starts from a key that the limits move.
 constexpr u64 k_weighted_plan_golden = 0x3beb5d67f1d3694dull;
 constexpr u64 k_towers_golden = 0x7809d49290f9ac83ull;
 // The same island and its towers under England's example and `stair_only`'s stair.
@@ -1093,7 +1095,8 @@ TEST_CASE("city point tower: the floors tile the plate and repeat, and the stage
 }
 
 // Fails when a thread count, a toolchain or a change to the grammar moves a weighted town or a
-// tower. The numbers are the same draws and integers as every other archetype's.
+// tower. The numbers are the same draws and integers as every other archetype's, the plan's taken
+// with the key its island has without limits.
 TEST_CASE("city point tower: a weighted town is the committed one, on any pool") {
   const Params p = weighted_params(k_golden_seed, 2000.0f);
   const u64 plan_hash = hash_without_limits(weighted_plan());
