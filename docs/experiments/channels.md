@@ -282,7 +282,10 @@ it. The reels looked at before the design: r03 and r49, and the motion sheets
   walls* with *channel-spanning accumulations*, not a sentence of the paper.
 - **A step's height against its length and the slope**: Abrahams, Li & Atkinson (1995, *Water
   Resources Research* 31: 2593-2602), **abstract only**: `1 <= (H/L)/S <= 2`. The layer's
-  `step_height_ratio` 1.5 is the middle of that range; **the paper's own mean was not found**.
+  `step_height_ratio` 1.5 is the middle of that range; **the paper's own mean was not found**. *Read
+  2026-12-24*, the authors' own earlier abstract (*Hydraulic Engineering '94*, p. 816, on Oregon State
+  University's Andrews Forest site): the same one to two, from a flume at slopes of 0.05 to 0.20, and 18
+  mountain reaches all inside it. That 1.5 itself resists the flow most is not in it.
 - **Steps form where the channel narrows.** Saletti & Hassan (2020, *Earth Surface Dynamics* 8:
   855), a flume study, **read**: narrowing segments are "the predominant place where steps form
   and remain stable". Zimmermann, Church & Hassan (2010, *JGR Earth Surface*), **abstract only**:
@@ -378,8 +381,8 @@ summarize it; Chin 1999, *Geomorphology* 27, 191–204; Chartrand & Whiting 2000
 steeper beds closer). The rule `L/w = clamp(2.5 sqrt(0.03 / S), 1, 4)` is a fit to that range, not a
 published regression: 2.5 widths at S = 0.03, 1.7 at 0.065, 1 from about 0.19. **Step height**:
 Abrahams, Li & Atkinson (1995), "Step-pool streams: adjustment to maximum flow resistance", *Water
-Resources Research* 31(10): steps satisfy 1 ≤ (H / L) / S ≤ 2, the maximum of flow resistance near
-the upper half; pinned at 1.5 (`step_height_ratio`, range 1–2). A step-forming clast is of the step's
+Resources Research* 31(10): steps satisfy 1 ≤ (H / L) / S ≤ 2, the band where the flow resistance is
+greatest (their abstract; not where in it); pinned at 1.5 (`step_height_ratio`, range 1–2). A step-forming clast is of the step's
 height (Chin 1999), which sizes the boulders. The 1 m fall height (`fall_min_m`) is a design choice
 for what the water draws as a fall rather than a ramp.
 
