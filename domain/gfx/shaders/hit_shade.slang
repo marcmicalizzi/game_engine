@@ -123,15 +123,26 @@ bool trace_scene_hit(ResolveParams* params, RayDesc ray, out SceneHit hit) {
   return trace_hit_in(params, params->scene, k_ray_mask_caster, ray, hit);
 }
 
+// **The reflections' far field, along `ray`** (R260, R276): `far_word`'s structure, whose origin is
+// the corner of the eye's cell and not the eye, so the ray's origin is taken there and the caller
+// keeps its own ray, which is what a hit is shaded by. **Every ray that meets the far field goes
+// through this or `far_sun_blocked`**: one traced against it with the frame's own origin reads it
+// up to a cell away from where it stands, and nothing but a picture would say so.
+bool trace_far_hit(ResolveParams* params, RayDesc ray, out SceneHit hit) {
+  RayDesc from_corner = ray;
+  from_corner.Origin = far_field_origin(ray.Origin, params->eye);
+  return trace_hit_in(params, params->far_word & 0xffffffu, 0xffu, from_corner, hit);
+}
+
 // A far hit's sun ray (R260): blocked by anything of the far field, every candidate opaque, the
 // field being the scene's rigid instances at one coarse cut of their own, so a far surface is
 // shadowed by its coarse neighbours and never by a finer copy of itself. `t_min`: 0 from a far
 // hit; the cut's band (`far_self_m`) from a hit the frame holds, which its own coarse copy may
-// stand over by up to the cut's error.
+// stand over by up to the cut's error. `origin` is the frame's, as `trace_far_hit`'s is.
 bool far_sun_blocked(ResolveParams* params, float3 origin, float3 direction, float t_min) {
   if (diagnosed(k_diagnose_sun)) return false;  // R283's mask (R316's word): the sun's rays lit
   RayDesc ray;
-  ray.Origin = origin;
+  ray.Origin = far_field_origin(origin, params->eye);
   ray.Direction = direction;
   ray.TMin = t_min;
   ray.TMax = 1e30;
