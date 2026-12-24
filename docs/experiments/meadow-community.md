@@ -50,8 +50,9 @@ value, with why).
   1992, *British Plant Communities* vol. 3, pp. 49-55): its constants include *Conopodium majus*,
   *Geranium sylvaticum*, *Ranunculus acris* and *Sanguisorba officinalis* among the grasses; "dense
   growth of grasses and herbaceous dicotyledons up to 60-80 cm high", *Geranium sylvaticum* "usually
-  the most prominent and exceptionally may account for 90 % of the cover" (**secondary**: the
-  publisher's chapter page quoting the book). It is the mesic sward and the shade edge here.
+  the most prominent and exceptionally may account for 90 % of the cover" (**read in part**,
+  2026-12-24: the chapter's own opening text on its publisher's page; the rest, the tables with it, is
+  behind a purchase). It is the mesic sward and the shade edge here.
 - **MG8, *Cynosurus cristatus - Caltha palustris* grassland**, the wet margin's flood meadow
   (Floodplain Meadows Partnership's constancy table for MG8, **read** but its text extraction pairs
   names and numbers about a row apart, so these are approximate): *Ranunculus acris* about 73 %,
@@ -185,16 +186,18 @@ trefoils carries 32 heads in its square metre, and of eight ox-eye daisies eight
 the right order and the daisy, at one head a shoot, a quarter of it — a daisy stand is denser than
 its crown says, or carries several shoots a plant.
 
-**The flowering months** (`bloom_from`, `bloom_to`). PLANTATT, the BSBI atlas and Stace were not
-read (their tables could not be fetched); what was read, secondary except where said: *Caltha
+**The flowering months** (`bloom_from`, `bloom_to`). PLANTATT (Hill, Preston and Roy 2004, its text
+searched whole on 2026-12-24) **records no flowering month**, so it cannot settle this table; the BSBI
+atlas and Stace were not read. What was read, secondary except where said: *Caltha
 palustris* March to May (the Floodplain Meadows Partnership; the Wildlife Trusts give March to July,
 NatureSpot to August: the specialist's is taken), *Filipendula ulmaria* June to September,
 *Cardamine pratensis* April to June, *Ranunculus acris* April to October, *Trifolium pratense* May to
 October, *Conopodium majus* May to June, *Leucanthemum vulgare* June to September, *Lotus
 corniculatus* May to September, *Thymus polytrichus* June to September (the Wildlife Trusts' "when to
 see" pages, which cite no flora), and *Geranium sylvaticum* June to August (Fitter and Peat 1994, as
-quoted by Wagner et al. 2026, read; in a Pennine Dales hay meadow its flowering had ended by 5 July
-1988, Smith and Jones 1991 as quoted there). On the community scene's day 200 (19 July) the wet
+quoted by Wagner et al. 2026, read, and again on 2026-12-24; in a Pennine Dales hay meadow its flowering
+had ended by 5 July 1988, Smith and Jones 1991 as quoted there).
+On the community scene's day 200 (19 July) the wet
 margin's marsh marigold and cuckooflower and the mesic sward's pignut are past flowering; meadowsweet,
 buttercup, clover, wood cranesbill, ox-eye daisy, trefoil and thyme are in flower.
 
