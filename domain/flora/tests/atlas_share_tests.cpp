@@ -337,12 +337,12 @@ TEST_CASE("shared atlases: a recipe that does not ask builds and keys as it did"
       flora::build_flora_container(absent, {}, 0, data, nullptr, error, nullptr, &report), error);
   CHECK(report.shared_levels == 0);
   // The whole container, key and bytes, as it was before sharing existed: `cluster_file_hash` of
-  // this recipe's container and its source hash, both read from a build of this same tree without
-  // G230 and written here. Zero until then, and the case fails.
-  constexpr u64 G230_PIN_OWED_container = 0;
-  constexpr u64 G230_PIN_OWED_source = 0;
-  CHECK(geometry::cluster_file_hash(data) == G230_PIN_OWED_container);
-  CHECK(data.source_hash == G230_PIN_OWED_source);
+  // this recipe's container and its source hash, both read from a build of the tree G230 joined,
+  // without G230 (MSVC, 2026-12-23). A change that means to move a tree's bytes takes them again.
+  constexpr u64 k_container_before = 738705759500730258ull;
+  constexpr u64 k_source_before = 2325071618233816474ull;
+  CHECK(geometry::cluster_file_hash(data) == k_container_before);
+  CHECK(data.source_hash == k_source_before);
 }
 
 TEST_CASE("shared atlases: the classes' step is in the key when a recipe shares, and only then") {
