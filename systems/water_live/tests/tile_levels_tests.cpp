@@ -540,6 +540,251 @@ TEST_CASE("water_live: a flux edge over a coarse tile and a fine one feeds each 
   }
 }
 
+TEST_CASE("water_live: a coarse tile on a flux edge takes its part of the declared discharge") {
+  // W380 with W195: a tile's part is read from the area's own cells, which a level does not change,
+  // so a coarse tile is declared the same part as a fine one. The floor above, 96 cells across in
+  // tiles of 64 and 32, its baked momenta 0.9 of what its west side declares: two thirds and one
+  // third of the declared discharge, whichever is coarse. The momenta's own sum would be a tenth
+  // short. The first cell starts a tenth slow. Its ghost carries the part in at the depth the cell's
+  // own outgoing wave gives it, so the face between the two passes the part itself but for the
+  // square of the step between them, 0.04 of 2.2 m/s: 3 in 10,000. A thousandth is allowed.
+  constexpr f64 k_h = 0.5;
+  constexpr f64 k_q = 0.2;
+  const f64 whole = k_q * 96.0 * k_cell;
+  DomainDesc d = area_of(32, 96, 0);
+  d.depth_m.assign(d.bed_m.size(), k_h);
+  d.hu_m2s.assign(d.bed_m.size(), 0.9 * k_q);
+  d.hv_m2s.assign(d.bed_m.size(), 0.0);
+  d.edges.west = water_state::Edge::flux;
+  d.edges.east = water_state::Edge::stage;
+  d.edge_discharge_m3s[water_live::k_edge_west] = whole;
+  d.edge_level_m[water_live::k_edge_east] = k_h;
+  const f64 parts[2] = {2.0 / 3.0, 1.0 / 3.0};
+  for (const u32 coarse_tile : {0u, 1u}) {
+    INFO("coarse tile " << coarse_tile);
+    TiledArea tiles;
+    make(tiles, d);
+    REQUIRE(tiles.tile_count() == 2u);
+    REQUIRE(tiles.rect(1).ny == 32u);
+    // Each tile's own part: its edge while the other sleeps (W379 hands the awake ones their sum).
+    for (u32 t = 0; t < 2; ++t) {
+      const f64 declared = tiles.tile_edges(t).discharge_m3s[water_live::k_edge_west];
+      CHECK(std::fabs(declared - parts[t] * whole) <= 1e-13 * whole);
+    }
+    wake_all(tiles);
+    REQUIRE(tiles.set_coarse(coarse_tile, true));
+    for (u32 k = 0; k < 60; ++k)
+      tiles.advance(k_tick_s);
+    REQUIRE(tiles.coarse(coarse_tile));
+    // The two together: awake, they share the edge by their live depths (W379), which the two cells
+    // part a little, so neither's inflow is its baked part to a thousandth.
+    const f64 low = -tiles.lip_out_m3(0, water_live::k_edge_west);
+    const f64 high = -tiles.lip_out_m3(1, water_live::k_edge_west);
+    MESSAGE("a second's inflow: tile 0 " << low << " m3, tile 1 " << high << " m3, of " << whole);
+    CHECK(std::fabs(low + high - whole) <= 1e-3 * whole);
+  }
+}
+
+namespace {
+
+// The case above's floor: 32 cells long, 96 across in tiles of 64 and 32, fed 0.2 m^2/s over its
+// west side, 0.5 m deep, its baked momenta 0.9 of what that side declares.
+constexpr f64 k_uneven_m3s = 0.2 * 96.0 * k_cell;
+
+DomainDesc uneven_floor() {
+  DomainDesc d = area_of(32, 96, 0);
+  d.depth_m.assign(d.bed_m.size(), 0.5);
+  d.hu_m2s.assign(d.bed_m.size(), 0.9 * 0.2);
+  d.hv_m2s.assign(d.bed_m.size(), 0.0);
+  d.edges.west = water_state::Edge::flux;
+  d.edges.east = water_state::Edge::stage;
+  d.edge_discharge_m3s[water_live::k_edge_west] = k_uneven_m3s;
+  d.edge_level_m[water_live::k_edge_east] = 0.5;
+  return d;
+}
+
+f64 handed_west(const TiledArea& tiles, u32 tile) {
+  return tiles.tile_edges(tile).discharge_m3s[water_live::k_edge_west];
+}
+
+f64 entered_west(const TiledArea& tiles, u32 tile) {
+  return -tiles.lip_out_m3(tile, water_live::k_edge_west);
+}
+
+// Tile 0's part of the west side by the law itself, h^(5/3) over the area's own cells, which a
+// coarse tile's water is laid back on: nothing here knows a tile's level.
+f64 low_part_by_depth(const TiledArea& tiles, u32 low_cells, u32 cells) {
+  f64 low = 0.0;
+  f64 all = 0.0;
+  for (u32 y = 0; y < cells; ++y) {
+    const f64 k = std::pow(tiles.depth(0, y), 5.0 / 3.0);
+    all += k;
+    low += y < low_cells ? k : 0.0;
+  }
+  return low / all;
+}
+
+}  // namespace
+
+TEST_CASE("water_live: a coarse tile awake alone on a flux edge takes its own part of it") {
+  // W380 with W195, tiles of unequal length. Beside a sleeping tile the awake one is handed its own
+  // part, two thirds or one third of the declared discharge, and at twice the cell it is handed the
+  // same; a second of it enters within the thousandth the case above derives. Once the other wakes
+  // the coarse tile is handed the declared discharge to the bit, for its cells to take a share of.
+  const DomainDesc d = uneven_floor();
+  const f64 parts[2] = {2.0 / 3.0, 1.0 / 3.0};
+  for (const u32 t : {0u, 1u}) {
+    INFO("tile " << t << " awake and coarse");
+    TiledArea tiles;
+    make(tiles, d);
+    REQUIRE(tiles.tile_count() == 2u);
+    REQUIRE(tiles.rect(0).ny == 64u);
+    REQUIRE(tiles.rect(1).ny == 32u);
+    tiles.wake(t, TileWake::event);
+    REQUIRE(tiles.set_coarse(t, true));
+    CHECK(std::fabs(handed_west(tiles, t) - parts[t] * k_uneven_m3s) <= 1e-13 * k_uneven_m3s);
+    for (u32 k = 0; k < 60; ++k)
+      tiles.advance(k_tick_s);
+    REQUIRE(tiles.account().substeps >= 60u);
+    REQUIRE(tiles.coarse(t));
+    REQUIRE(tiles.awake_count() == 1u);
+    const f64 entered = entered_west(tiles, t);
+    MESSAGE("a second's inflow: " << entered << " m3 of " << parts[t] * k_uneven_m3s);
+    CHECK(std::fabs(entered - parts[t] * k_uneven_m3s) <= 1e-3 * parts[t] * k_uneven_m3s);
+    tiles.wake(1 - t, TileWake::event);
+    REQUIRE(tiles.coarse(t));
+    CHECK(handed_west(tiles, t) == k_uneven_m3s);
+    CHECK(handed_west(tiles, 1 - t) == k_uneven_m3s);
+  }
+}
+
+TEST_CASE("water_live: coarse and fine tiles of unequal length each take their own share") {
+  // W379 with W195: the two tiles above awake together, either coarse, both, or neither. The first
+  // sub-step's inflow a tile is the all-fine area's to rounding, since the water is level. After it
+  // a tile's share is its cells' part of the live conveyance, summed here by the law over the
+  // area's own cells before each tick, and a second of it enters within the same thousandth. The
+  // two inflows' sum alone does not see a wrong split of the right discharge: 0.7 and 0.3 of it.
+  const DomainDesc d = uneven_floor();
+  f64 fine[2] = {};
+  for (const u32 coarse : {0u, 1u, 2u, 3u}) {  // a bit a coarse tile
+    INFO("coarse tiles " << coarse);
+    TiledArea tiles;
+    make(tiles, d);
+    REQUIRE(tiles.tile_count() == 2u);
+    REQUIRE(tiles.rect(1).ny == 32u);
+    wake_all(tiles);
+    for (u32 t = 0; t < 2; ++t) {
+      if (((coarse >> t) & 1u) == 0) continue;
+      REQUIRE(tiles.set_coarse(t, true));
+    }
+    f64 share[2] = {};
+    for (u32 k = 0; k < 60; ++k) {
+      const f64 low = low_part_by_depth(tiles, 64, 96);
+      share[0] += low * k_uneven_m3s * k_tick_s;
+      share[1] += (1.0 - low) * k_uneven_m3s * k_tick_s;
+      tiles.advance(k_tick_s);
+      if (k != 0) continue;
+      for (u32 t = 0; t < 2; ++t) {
+        if (coarse == 0) fine[t] = entered_west(tiles, t);
+        CHECK(std::fabs(entered_west(tiles, t) - fine[t]) <= 1e-12 * k_uneven_m3s * k_tick_s);
+      }
+    }
+    REQUIRE(tiles.account().substeps == 60u);  // a sub-step a tick: each share was the step's own
+    for (u32 t = 0; t < 2; ++t) {
+      const f64 entered = entered_west(tiles, t);
+      MESSAGE("tile " << t << ": a second's inflow " << entered << " m3, " << share[t]
+                      << " by its depths");
+      CHECK(std::fabs(entered - share[t]) <= 1e-3 * share[t]);
+    }
+  }
+}
+
+TEST_CASE("water_live: a dry flux edge is shared by the cells' width whichever tile is coarse") {
+  // W379 with W195: with no wet cell along the edge there is no conveyance to share by, and the
+  // discharge goes over the edge's cells alike, a coarse one counting for two. Tiles of 64 and 32
+  // cells of a dry floor: two thirds and one third of the first tick, whichever is coarse. A ghost
+  // on a dry cell stands at a Froude number of 2 (its depth is where 2 sqrt(g h) carries the
+  // share), so the face takes its flux and nothing else, and the share enters to rounding. A
+  // coarse grid told the count in the area's cells would let in half its part.
+  DomainDesc d = area_of(32, 96, 0);
+  d.edges.west = water_state::Edge::flux;
+  d.edge_discharge_m3s[water_live::k_edge_west] = k_uneven_m3s;
+  const f64 parts[2] = {2.0 / 3.0, 1.0 / 3.0};
+  for (const u32 coarse : {0u, 1u, 2u, 3u}) {  // a bit a coarse tile
+    INFO("coarse tiles " << coarse);
+    TiledArea tiles;
+    make(tiles, d);
+    REQUIRE(tiles.tile_count() == 2u);
+    REQUIRE(tiles.rect(1).ny == 32u);
+    wake_all(tiles);
+    for (u32 t = 0; t < 2; ++t) {
+      if (((coarse >> t) & 1u) == 0) continue;
+      REQUIRE(tiles.set_coarse(t, true));
+    }
+    REQUIRE(tiles.volume_m3() == 0.0);
+    tiles.advance(k_tick_s);
+    REQUIRE(tiles.account().substeps == 1u);  // the one sub-step that starts from a dry edge
+    for (u32 t = 0; t < 2; ++t) {
+      const f64 entered = entered_west(tiles, t) / (k_uneven_m3s * k_tick_s);
+      MESSAGE("tile " << t << " took " << entered << " of the first tick's discharge");
+      CHECK(std::fabs(entered - parts[t]) <= 1e-12);
+    }
+  }
+}
+
+TEST_CASE("water_live: a flux edge is shared by the live depths whichever tile is coarse") {
+  // W379 with W195: the awake tiles' one sum counts a coarse cell for the two it is wide. The floor
+  // above, two tiles of 64 cells, the baked answer 0.5 m deep over both and the live water 0.7 m
+  // over the second: by h^(5/3) the first takes 1 / (1 + 1.4^(5/3)) = 0.3634 of the discharge and
+  // not the baked half. Each tile is level, so its coarse cells hold what its fine ones do, and the
+  // first sub-step's inflow is the all-fine area's to rounding, one tile coarse or both. A coarse
+  // cell counted once would leave the sum short, and the edge would bring in more than it declares.
+  constexpr f64 k_h = 0.5;
+  constexpr f64 k_q = 0.2;
+  const f64 whole = k_q * 128.0 * k_cell;
+  DomainDesc d = area_of(32, 128, 0);
+  d.depth_m.assign(d.bed_m.size(), k_h);
+  d.hu_m2s.assign(d.bed_m.size(), k_q);
+  d.hv_m2s.assign(d.bed_m.size(), 0.0);
+  d.edges.west = water_state::Edge::flux;
+  d.edges.east = water_state::Edge::stage;
+  d.edge_discharge_m3s[water_live::k_edge_west] = whole;
+  d.edge_level_m[water_live::k_edge_east] = k_h;
+  const f64 part = 1.0 / (1.0 + std::pow(1.4, 5.0 / 3.0));
+  f64 fine[2] = {};
+  for (const u32 coarse : {0u, 1u, 2u, 3u}) {  // a bit a coarse tile
+    INFO("coarse tiles " << coarse);
+    TiledArea tiles;
+    make(tiles, d);
+    REQUIRE(tiles.tile_count() == 2u);
+    wake_all(tiles);
+    for (f64& h : tiles.page_depth(1))
+      h = 0.7;
+    for (u32 t = 0; t < 2; ++t) {
+      if (((coarse >> t) & 1u) == 0) continue;
+      REQUIRE(tiles.set_coarse(t, true));
+    }
+    tiles.advance(k_tick_s);
+    REQUIRE(tiles.account().substeps == 1u);
+    f64 entered[2] = {};
+    for (u32 t = 0; t < 2; ++t) {
+      entered[t] = -tiles.lip_out_m3(t, water_live::k_edge_west);
+      if (coarse == 0) fine[t] = entered[t];
+      CHECK(std::fabs(entered[t] - fine[t]) <= 1e-12 * whole * k_tick_s);
+    }
+    const f64 took = entered[0] / (entered[0] + entered[1]);
+    MESSAGE("the first tile took " << took << " of the first tick's inflow, " << part
+                                   << " by its depth");
+    CHECK(std::fabs(took - part) <= 1e-2);
+    // And a second of it is the declared discharge, the two together.
+    for (u32 k = 1; k < 60; ++k)
+      tiles.advance(k_tick_s);
+    const f64 second = -tiles.lip_out_m3(0, water_live::k_edge_west) -
+                       tiles.lip_out_m3(1, water_live::k_edge_west);
+    CHECK(std::fabs(second - whole) <= 1e-2 * whole);
+  }
+}
+
 TEST_CASE("water_live: the observers give a tile its level at the tick's start") {
   // Four tiles in a row over still water, woken by an event at the first tick, so that no observer
   // has to hold them. Coarse past 20 m and 4 m more; an observer at x stands 0, 16 - x, 32 - x and

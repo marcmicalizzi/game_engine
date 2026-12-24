@@ -20,12 +20,16 @@ struct MediumClouds @version(1) {
 }
 
 /// The dust haze the wind holds over the ground.
-struct MediumDust @version(1) {
+struct MediumDust @version(2) @additive(2) {
   enabled: bool = true
   /// A multiplier on its density.
   scale: f32 = 1
   /// Its scale height at the record's mean wind: a fifth of it in a calm, more in a storm.
   height_m: f32 = 15 @unit(m)
+  /// Absent: one height of ground a frame, the terrain under the eye. Given, the dust lies on the
+  /// terrain under each place, taken this share of the way (0 to 1) down to the low ground round
+  /// it: 0 lies along the ground, 1 fills a basin level (`Medium.pool_reach_m`).
+  pool: f32? @since(2)
 }
 
 /// The sand blowing off the dune crests downwind (roadmap W45).
@@ -35,10 +39,43 @@ struct MediumPlumes @version(1) {
   strength: f32 = 1
 }
 
+/// A water fog, or a mist, which is a thinner one (roadmap R466;
+/// docs/experiments/fog-grounding.md): droplets over the terrain, whole up to `depth_m` over what
+/// the fog lies on and falling off by e every `height_m` above that. Refused with a sentence: water
+/// out of [0, 5] g/m^3, a droplet out of [2, 100] um, a height under 0.5 m, a depth under 0, a
+/// noise cell out of [5, 16384] m.
+struct MediumFog @version(1) {
+  /// The liquid water in its densest air, g/m^3: 0.02 is seen through for about a kilometre, 0.1
+  /// for about 200 m. 0 is no fog.
+  water_g_m3: f32 = 0.05
+  /// The droplets' effective diameter, micrometres: the same water in smaller droplets hides more.
+  droplet_um: f32 = 14
+  /// The share of the light a droplet meets that it scatters rather than takes, 0 to 1.
+  albedo: f32 = 1
+  /// How far forward they scatter it: the Henyey-Greenstein g.
+  phase_g: f32 = 0.86
+  /// How deep the fog stands at its full density, and the height it falls off over above that.
+  depth_m: f32 = 0 @unit(m)
+  height_m: f32 = 15 @unit(m)
+  /// 0 lies along the ground, 1 fills low ground to a level and leaves what stands over it clear
+  /// (`Medium.pool_reach_m`).
+  pool: f32 = 0
+  /// How far its density varies about its mean, 0 even to 1, over cells `noise_m` wide that the
+  /// scene's wind carries, and the pattern's seed.
+  noise: f32 = 0
+  noise_m: f32 = 300 @unit(m)
+  seed: u32 = 1
+}
+
 /// A scene's medium. Present, the dust and the plumes are on at their defaults unless a block says
-/// otherwise, and the clouds only where `clouds` is given.
-struct Medium @version(1) {
+/// otherwise, and the clouds and the fog only where `clouds` and `fog` are given.
+struct Medium @version(2) @additive(2) {
   clouds: MediumClouds?
   dust: MediumDust
   plumes: MediumPlumes
+  fog: MediumFog? @since(2)
+  /// How far a place looks for the low ground a pooled fog or dust fills: about the width, ridge to
+  /// ridge, of the valley it should fill, since a place is level with a floor within half of this
+  /// of it. Refused out of [1, 20000] m.
+  pool_reach_m: f32 = 400 @since(2) @unit(m)
 }

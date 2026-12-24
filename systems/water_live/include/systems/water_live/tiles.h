@@ -138,6 +138,7 @@ struct TileEdges {
   water_state::Edges edges{};
   bool halo[4] = {};
   bool area_edge[4] = {};
+  /// A flux seam's own discharge; on the area's flux edge, what its awake tiles share (W379).
   f64 discharge_m3s[4] = {};
   f64 level_datum_m[4] = {};  // a stage edge's level over the area's datum
 };
@@ -178,9 +179,12 @@ class TiledArea {
 
   /// **The one function that hands a tile its edges' kinds** (W253; a kind per border cell would
   /// replace the one kind a side here and nowhere else). A side on the area's edge
-  /// takes the area's kind (a flux edge its share of the discharge, the baked answer's across the
-  /// tile's own cells, outflow-only where that is dry); a side facing an awake tile is a halo; a
-  /// side facing a sleeping tile is W251's edge with the baked answer outside it (decision 4):
+  /// takes the area's kind. An area's flux edge brings in the discharge the area declares: a
+  /// sleeping tile's part of it stays the baked answer's (its inflow across the tile's cells
+  /// against the whole edge's, W380), and the awake tiles share the rest by the live conveyance of
+  /// all their cells of the edge (W379), so each is handed that rest whole; outflow-only where the
+  /// sleeping tiles keep it all. A side facing an awake tile is a halo; a side facing a
+  /// sleeping tile is W251's edge with the baked answer outside it (decision 4):
   /// outflow-only where the baked answer is dry along the seam, a flux edge of its discharge where
   /// it runs in, a stage edge at its mean level where it runs out subcritical, the copying edge
   /// where it runs out supercritical.
@@ -298,6 +302,13 @@ class TiledArea {
     return (y + off_y_) / k_tile_cells * tiles_x_ + (x + off_x_) / k_tile_cells;
   }
   i32 neighbour(u32 tile, u32 side) const noexcept;
+  /// The part of the declared discharge that the awake tiles on the area's flux edge on `side`
+  /// bring in together, `tile` counted as awake, 0 to 1: all but the sleeping tiles' parts (W380).
+  f64 awake_flux_part(u32 tile, u32 side) const noexcept;
+  /// The live conveyance of those tiles' cells of the edge, and their count (W379), in the area's
+  /// own cells: one at twice the cell counts for two. Nothing for fewer than two awake tiles.
+  water_state::EdgeWhole awake_conveyance(u32 side) const noexcept;
+  void flux_sharers_changed(u32 tile) noexcept;
   f64 bound_at(u32 i) const noexcept;
   f64 tile_distance(u32 tile, const TileObserver& o) const noexcept;
   bool tile_touches(u32 tile, const TileEvent& e) const noexcept;
@@ -317,7 +328,7 @@ class TiledArea {
   void make_coarse_grid(u32 tile);
   void load_coarse_grid(u32 tile);
   void gather_faces(u32 tile, u32 side);
-  bool step_coarse(f64& dt, bool& again);
+  bool step_coarse(std::span<const water_state::EdgeWhole, 4> whole, f64& dt, bool& again);
   void keep_coarse(u32 tile);
 
   DomainDesc desc_;

@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R466",
+  "reason": "the experiments index takes the row of the fog's grounding page, the sources and figures the water fog is built from",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -36,
+    "page:docs/ci/what-to-run.md": -2,
+    "page:docs/experiments/README.md": 205
+  }
+}

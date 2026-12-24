@@ -8,6 +8,7 @@ A write-up is not a benchmark log. It is the page a future contributor reads ins
 
 | Experiment | Page | Settles |
 |---|---|---|
+| R466 | [fog-grounding.md](fog-grounding.md) | What mist and fog are made of: water, droplets, visibility and depth by kind, held to a fit of observations within 15%; nothing measured here (2026-12-23) |
 | S47 | [fracture-grounding.md](fracture-grounding.md) | What stone, concrete, brickwork, glass and timber break into before the blow is known, read and nothing measured (2026-12-23): a power law of sizes for rock and concrete and what contradicts it, the brick, a pane's spokes and rings, the grain; measured rock has about 6.6 faces where a Voronoi cell has 15.5; every field with no source left to the caller |
 | R237 | [exact-arithmetic-in-shaders.md](exact-arithmetic-in-shaders.md) | What `NoContraction` promises and leaves open, why Slang's `precise` marks nothing, and which shader computations claim to be exact; the modules read, the keep key's case green on a card (2026-12-23) |
 | P28 | [point-tower-grounding.md](point-tower-grounding.md) | What a point tower's plate, core and stairs are held to (2026-12-23): New York's zoning, housing and building laws and England's Approved Document B, cited by clause as two named examples, the building code's figures still waiting to be compared with their publisher's page, what each builds, and the figures no readable source gave (the core's share, dwellings a floor, slenderness, cars) |

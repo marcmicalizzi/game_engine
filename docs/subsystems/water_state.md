@@ -310,6 +310,23 @@ two streams, and a west side of two flux runs of one kind given 0.02 and 0.06, t
 W175's bounds as the split case is (the depth in L1; the momenta reported, since the streams
 turn).
 
+**An edge wider than its grid** (W379, 2026-12-24). An area cut into
+grids that step side by side may have a flux edge that runs over several of them, and the edge has
+one discharge. `Inputs::edge_whole` names that whole edge to a grid, a side: the conveyance summed
+over all the edge's flux cells and their count, both in this grid's own cells (one twice as wide, of
+a grid at twice the cell, counts for two). The side's discharge is then the whole edge's, and a
+cell takes q c / S over that sum S, or q over that count where nothing on the edge is wet. The
+caller takes the sum with `flux_conveyance`, the step's own expression, from the state the step
+starts from; taken in the edge's order it is one grid's sum to the bit, and so are the shares. It is
+refused with a count under the side's own flux cells, a sum that is negative or not finite, or values
+a run on the same side, and is not read on a side with no flux cell. A count of 0, the default, is
+the arithmetic without it. The card's step has no such input: its tiles are not built. The user is
+[water-tiles](../experiments/water-tiles.md#seams), which also says what the weight h^(5/3)/n
+supposes and what is still to be read for it (SOURCE-OWED). The case (`edge_run_values_tests.cpp`): a
+side told that it is half of an edge of twice its conveyance, its cells and its discharge steps the
+bytes of the side alone, wet and dry (with the whole edge not read, both part from it), and what does
+not fit is refused.
+
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed
 whose ripples made it rougher. The state does not move with the bed: each cell keeps its depth (its

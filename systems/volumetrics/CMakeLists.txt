@@ -19,8 +19,10 @@ engine_capability_requires(volumetrics terrain)
 engine_schema_library(NAME volumetrics_schemas SCHEMAS schemas/volumetrics.schema CAPABILITY volumetrics)
 
 # The medium's shader (shaders/medium.slang): it includes domain/gfx's sky.slang and view_ray.slang
-# by their paths, as the renderer's encode includes display.slang.
-engine_shaders(NAME volumetrics SOURCES shaders/medium.slang)
+# by their paths, as the renderer's encode includes display.slang. medium_fog.slang is the same file
+# with the water fog and the ground under each froxel (R466), embedded in every build and made into
+# pipelines only for a scene whose block asks for one of them.
+engine_shaders(NAME volumetrics SOURCES shaders/medium.slang shaders/medium_fog.slang)
 
 engine_module(NAME volumetrics LAYER systems OPTIONAL WHOLE_ARCHIVE
   DEPS base containers math hash log time tunables json schema schemas gfx renderer scene_gen
@@ -32,7 +34,8 @@ if(TARGET engine_volumetrics_impl AND TARGET engine_shaders_volumetrics)
 endif()
 
 engine_module_tests(NAME volumetrics
-  SOURCES tests/volumetrics_tests.cpp tests/size_table.cpp tests/volumetrics_gpu_tests.cpp tests/plume_tests.cpp tests/cloud_tests.cpp)
+  SOURCES tests/volumetrics_tests.cpp tests/size_table.cpp tests/volumetrics_gpu_tests.cpp tests/plume_tests.cpp tests/cloud_tests.cpp
+          tests/fog_tests.cpp tests/fog_gpu_tests.cpp)
 # The GPU cases draw a scene naming a sky where the sky capability is linked, as the renderer's own
 # sky tests do: its registrar is what makes "earth" a sky the reader knows.
 if(TARGET engine_volumetrics_tests AND TARGET engine::sky)
