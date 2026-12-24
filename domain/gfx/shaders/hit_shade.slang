@@ -335,6 +335,8 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   float3 emissive = float3(0.0);
   bool sampled_here = true;
 #ifdef MATERIAL_TERRAIN
+  // W409: a puddle at the hit. Zero, and folded out, without the scene's constant.
+  StandingWater pool = (StandingWater)0;
   if ((material.flags & k_material_terrain_layers) != 0 && (lite & k_hit_lite_root) == 0u) {
     // The shore's wet band (S99) where the bank meets the water, as the resolve finds it for a
     // ground pixel: the first thing a reflection of a shore shows. Only in the water modules, which
@@ -347,6 +349,12 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
     shore_s = wet.s;
     shore_film = (params->shadow_flags & k_shadow_wet_film_off) != 0 ? -1.0 : wet.film;
 #endif
+    if (k_scene_standing_water) {
+      pool = standing_water_at(geo, material, surf.position);
+      if ((params->shadow_flags & k_shadow_wet_film_off) != 0) shore_film = -1.0;
+      standing_water_wet(pool, shore_s, shore_film);
+      if (shore_film < 0.0) pool.cover = 0.0;
+    }
     MaterialSample ground;
     if (terrain_hit_material(geo, material, surf.position, footprint_m, ground, shore_s,
                              shore_film)) {
@@ -407,6 +415,10 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   }
   float3 n = surf.normal;
   if (dot(n, surf.geometric) < 0.0) n = -n;
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water)
+    standing_water_lay(pool, standing_water_rings(geo, surf.position, pool), n, roughness, metallic);
+#endif
   BrdfSurface surface;
   surface.albedo = albedo;
   surface.normal = n;
@@ -414,6 +426,9 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   surface.roughness = roughness;
   surface.metallic = metallic;
   surface.specular = material_specular(material);  // R234, as the resolve reads it
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);
+#endif
   surface.diffuse_keep = material_diffuse_keep(material);  // R235: whole at a hit, but for R270's
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;

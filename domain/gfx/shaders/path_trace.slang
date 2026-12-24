@@ -524,14 +524,23 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     MaterialSample sampled = projected ? sample_material_projected(material, projection, false)
                                        : sample_material(material, uv);
     float3 shading_normal = s.normal;
+    // W409: a puddle at the hit, the resolve's functions. Zero, and folded out, without the
+    // scene's constant.
+    StandingWater pool = (StandingWater)0;
+    float pool_s = 0.0;
+    float pool_film = 0.0;
     if ((material.flags & k_material_terrain_layers) != 0) {
+      if (k_scene_standing_water) {
+        pool = standing_water_at(geo, material, s.position);
+        standing_water_wet(pool, pool_s, pool_film);
+      }
       sampled = sample_terrain_material(geo, material, surface_uv, float2(0), float2(0),
                                         s.position, s.normal, float3(0), float3(0),
                                         length(s.position - params->camera.xyz), false,
 #ifdef PATH_TRACE_WATER
                                         shading_normal, true, wet.s, wet.film, s.geometric);
 #else
-                                        shading_normal, true, 0.0, 0.0, s.geometric);
+                                        shading_normal, true, pool_s, pool_film, s.geometric);
 #endif
     }
 #else
@@ -577,6 +586,15 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       albedo = ground.albedo;
       roughness = ground.roughness;
     }
+#ifdef MATERIAL_TERRAIN
+    if (k_scene_standing_water && pool.cover > 0.0) {
+      standing_water_lay(pool, standing_water_rings(geo, s.position, pool), shading_normal,
+                         roughness, sampled.metallic);
+      // The way out at the ray's own cosine, as the resolve takes it for the eye's; every light's
+      // way in stays the diffuse one the albedo holds (the resolve corrects a direct light's).
+      albedo = wet_ground_film_top(albedo, pool.cover, dot(shading_normal, -direction));
+    }
+#endif
 
     // R469: the clear coat over the surface, as the resolve builds it, unfiltered (above); what the
     // surface gives off comes through it.
@@ -604,6 +622,9 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     surface.roughness = roughness;
     surface.metallic = sampled.metallic;
     surface.specular = material_specular(material);  // R234, as the resolve reads it
+#ifdef MATERIAL_TERRAIN
+    if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);
+#endif
     // R235: the path tracer draws a pane opaque; with R270's switch on, less its transmitted share.
     surface.diffuse_keep = material_diffuse_keep(material);
 

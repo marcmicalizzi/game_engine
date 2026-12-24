@@ -1350,6 +1350,31 @@ struct TerrainSpace @version(1) {
   water: string[]
 }
 
+/// **Water standing in the ground's small hollows** (docs/subsystems/terrain.md, "Standing water";
+/// roadmap W409): puddles. Over a square of the ground the load samples the terrain's own heights
+/// on the world's lattice at `cell_mm`, finds every hollow, and lets each fill from the water that
+/// fell on it to a level; where the water then stands, the ground is drawn under a still, level
+/// film. The amount is stated and constant: nothing here rains, dries or flows from one hollow to
+/// the next. A hollow the water would fill deeper than a tenth of a metre is left dry and counted
+/// in the log, because water that deep is a body of water (`Scene.water`) and not a film; ground
+/// inside a hole, a water channel or a body holds none. Needs `materials` (the film is drawn where
+/// the ground's layers are) and a ground that does not move. Shading only: no height, triangle or
+/// cache key moves.
+struct TerrainStandingWater @version(1) {
+  /// The water that has neither soaked in nor run off, as a depth over level ground, millimetres.
+  /// 0.1 to 100; it has no default, and a file that leaves it out is refused.
+  amount_mm: f32 = 0 @unit(mm)
+  /// The middle of the square that is searched (x and z; y is not read). Its edge drains: a hollow
+  /// the edge cuts holds only what stands below the edge's lowest point.
+  center: worldpos @unit(m)
+  /// Half the square's side, metres. Above zero; the square is at most 2048 cells a side.
+  half_m: f32 = 0 @unit(m)
+  /// The lattice the heights are asked on, millimetres, 50 to 1000. No hollow narrower than about
+  /// two cells is found, so it is the scene's to state: there is no default, and a file that leaves
+  /// it out is refused.
+  cell_mm: i64 = 0 @unit(mm)
+}
+
 /// Terrain built into the native cluster LOD DAG. It is built into a cluster LOD DAG like any mesh,
 /// and its derived-data cache entry is keyed by these fields, so it is content-addressed like a
 /// file; every default added later is the record as it was, to the bit. Version 2 added the
@@ -1358,8 +1383,9 @@ struct TerrainSpace @version(1) {
 /// authored tile sets, version 8 authored materials, version 9 `masks`, ground materials by
 /// place, version 10 a material layer's `response` (sand and snow, R99), version 11 `holes`
 /// (W87), and version 12 `spaces` (W323), which enters no cache key: it changes no height and no
-/// triangle. Absent optional blocks preserve the earlier behavior.
-struct Terrain @version(12) @additive(12) {
+/// triangle. The version after it: `standing_water` (W409). Absent optional blocks preserve the
+/// earlier behavior.
+struct Terrain @version(12) @additive(12) @W409_TERRAIN_VERSION_OWED(version, additive) {
   /// Vertices a side. 2 to 4097.
   size: u32 = 1025
   /// Half the side, in metres: the terrain spans [-extent, extent] in x and z.
@@ -1437,6 +1463,9 @@ struct Terrain @version(12) @additive(12) {
   /// Spaces under the ground (`TerrainSpace`; a station, a cellar, W323). Empty, the default: every
   /// reader of the ground answers as it did. No cache key reads it, empty or not.
   spaces: TerrainSpace[] @since(12)
+  /// Water standing in the ground's small hollows (`TerrainStandingWater`; W409). Absent, the
+  /// default: the picture as it was, and nothing searched, stored or read for it.
+  standing_water: TerrainStandingWater? @W409_TERRAIN_VERSION_OWED(since)
 }
 
 

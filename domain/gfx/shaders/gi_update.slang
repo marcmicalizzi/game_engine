@@ -217,6 +217,17 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   MaterialSample sampled = gi_grey_sample();
   bool ground = grey;
 #ifdef MATERIAL_TERRAIN
+  // W409: a puddle at the hit, at the hit's own point and not the ray's footprint. Zero, and folded
+  // out, without the scene's constant.
+  StandingWater pool = (StandingWater)0;
+  float pool_s = 0.0;
+  float pool_film = 0.0;
+  if (k_scene_standing_water && !grey && (material.flags & k_material_terrain_layers) != 0) {
+    pool = standing_water_at(geo, material, hit.position);
+    if ((params->shadow_flags & k_shadow_wet_film_off) != 0) pool_film = -1.0;
+    standing_water_wet(pool, pool_s, pool_film);
+    if (pool_film < 0.0) pool.cover = 0.0;
+  }
   // **A hit on the ground takes the ground's own material** (stage 5; R129's
   // `terrain_hit_material`, terrain_material.slang: the masks' weights at the hit blending the
   // layers' mean colours and roughness, the root under a thin cover, the snow's and the beach's
@@ -232,7 +243,8 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
         k_gi_cell_min_m *
         float(1u << gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale));
     ground = terrain_hit_material(geo, material, hit.position,
-                                  max(cell, 0.05 * query.CommittedRayT()), sampled);
+                                  max(cell, 0.05 * query.CommittedRayT()), sampled, pool_s,
+                                  pool_film);
   }
 #endif
   if (!ground) {
@@ -261,6 +273,11 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   }
   float3 n = hit.normal;
   if (dot(n, hit.geometric) < 0.0) n = -n;
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water)
+    standing_water_lay(pool, standing_water_rings(geo, hit.position, pool), n, sampled.roughness,
+                       sampled.metallic);
+#endif
   BrdfSurface surface;
   surface.albedo = sampled.albedo;
   surface.normal = n;
@@ -268,6 +285,9 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   surface.roughness = sampled.roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234, as the resolve reads it
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);
+#endif
   surface.diffuse_keep = material_diffuse_keep(material);  // R235: whole at a hit, but for R270's
   float3 light = sampled.emissive;
   // R469: the clear coat over the hit's surface, as a traced hit's (hit_shade.slang).

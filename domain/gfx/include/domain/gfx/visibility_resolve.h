@@ -503,8 +503,12 @@ struct TerrainRecord {
   // block, read by a layer with `k_material_terrain_formation`; zero is none. Two of the eight pad
   // words this record always had, so a scene without a formation uploads the bytes it did.
   u64 formation = 0;
-  // Six pad words, and four more since the entry grew to 128 bytes (R234's `specular`), all zero.
-  u32 pad[10] = {};
+  // Water standing in the ground's hollows (W409; `StandingWaterParams`, standing_water.h): the
+  // device address of its buffer, zero for none. Two more of the pad words, so a scene that states
+  // none uploads the bytes it did.
+  u64 standing_water = 0;
+  // Four pad words, and four more since the entry grew to 128 bytes (R234's `specular`), all zero.
+  u32 pad[8] = {};
 };
 static_assert(sizeof(TerrainRecord) == sizeof(ResolveMaterial),
               "a terrain record is one material-table entry");

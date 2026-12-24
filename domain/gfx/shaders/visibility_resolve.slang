@@ -2260,9 +2260,28 @@ BrdfSurface wet_lit(BrdfSurface surface, float film_light, float cos_view, float
 #ifdef RESOLVE_WATER
   if (film_light > 0.0)
     surface.diffuse_keep *= wet_ground_film_light(film_light, dot(surface.normal, l), cos_view);
+#else
+#ifdef MATERIAL_TERRAIN
+  // W409: standing water is the one film of a module without the water stage.
+  if (k_scene_standing_water && film_light > 0.0)
+    surface.diffuse_keep *= wet_ground_film_light(film_light, dot(surface.normal, l), cos_view);
+#endif
 #endif
   return surface;
 }
+
+#ifdef MATERIAL_TERRAIN
+// **What a puddle mirrors where no ray is traced** (W409; terrain.md, "Standing water"): the sky
+// along the mirrored view, or the stand-in's two halves, which is what the mirror ray's own miss
+// reads (surface_reflect.slang), so a pixel past the ray's reach in roughness or share meets the
+// ones that trace.
+float3 standing_water_sky(ResolveParams* params, SkyParams* sky, bool has_sky, BrdfSurface surface) {
+  const float3 r = reflect(-surface.view, surface.normal);
+  if (has_sky) return sky_environment(sky, (SkyFrame*)sky->frame, r);
+  return environment_radiance(params->sky.rgb,
+                              ground_radiance(params->sky.rgb, params->ground.rgb, params->sun), r);
+}
+#endif
 
 #ifndef RESOLVE_HALF_PASS
 #ifdef RESOLVE_RAY_SHADOWS
@@ -2571,8 +2590,17 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // term"); now one or the other.
   MaterialSample sampled;
   float3 terrain_normal = s.normal;
+  // W409: the puddle here (standing_water.slang). Zero, and folded out, without the scene's
+  // constant.
+  StandingWater pool = (StandingWater)0;
   if ((material.flags & k_material_terrain_layers) != 0) {
     wet_applied = true;
+    if (k_scene_standing_water) {
+      pool = standing_water_at(geo, material, s.position);
+      if ((params->shadow_flags & k_shadow_wet_film_off) != 0) wet_film = -1.0;
+      standing_water_wet(pool, wet_s, wet_film);
+      if (wet_film < 0.0) pool.cover = 0.0;  // darkened, and no film: `renderer.water.wet_film`
+    }
     float3 dp_dx;
     float3 dp_dy;
     screen_position_gradients_at(tri, at, dp_dx, dp_dy);
@@ -2675,6 +2703,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     roughness = ground.roughness;
   }
   if (params->mode == 9) return float4(0.0, 0.0, 0.0, 1.0);
+#ifdef MATERIAL_TERRAIN
+  // W409: the water's level surface, over the ground's own detail and before the film's top, whose
+  // cosine is the level's.
+  if (k_scene_standing_water)
+    standing_water_lay(pool, standing_water_rings(geo, s.position, pool), shading_normal, roughness,
+                       sampled.metallic);
+#endif
   // A film's share and the view's cosine with its normal, for each direct light's way in (W164,
   // `wet_lit`): no film, a constant, in a module without the water stage.
   float film_light = 0.0;
@@ -2700,6 +2735,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     wet_bed = wet_ground_untop(albedo, film_light);
     albedo = wet_ground_film_top(albedo, film_light, film_cos_view);
   }
+#else
+#ifdef MATERIAL_TERRAIN
+  // W409: the same top for the one film a module without the water stage has.
+  if (k_scene_standing_water && wet_s > 0.0) {
+    film_light = wet_ground_film(wet_s, wet_film);
+    film_cos_view = max(dot(shading_normal, normalize(-from_eye)), k_min_n_dot_v);
+    albedo = wet_ground_film_top(albedo, film_light, film_cos_view);
+  }
+#endif
 #endif
   // W408: a surface the rain or a waterline has wet, last of what the material gives.
   if (k_scene_wet) {
@@ -2724,6 +2768,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   surface.roughness = roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234: zero but where the material declares its own
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);
+#endif
   surface.diffuse_keep = material_diffuse_keep(material);  // R270: 1 unless its switch is on
 #ifdef RESOLVE_RAY_SHADOWS
   // R235: a pane seen through keeps 1 - t of its diffuse lobe (brdf.slang), which every light and
@@ -3034,6 +3081,33 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       float3 reflected = ambient;
       const float3 share = brdf_env_specular_of(surface, n_dot_v);
       float left = 0.0;  // R456: the share a glossy pixel leaves the ambient
+#ifdef MATERIAL_TERRAIN
+      // **A puddle mirrors by the same ray** (W409; terrain.md, "Standing water"), leaving the
+      // water's level and not the ground under it, with the sky along the mirrored view, not the
+      // hemisphere, wherever none leaves. One call for both kinds of pixel, so the module holds one
+      // ray. The pool's share is counted as traced either way: it is no part of the ambient that an
+      // occlusion map darkens.
+      const bool pooled = k_scene_standing_water && pool.cover > 0.0;
+      Surface mirror_at = s;
+      reflected = along_lobe;  // R458: the light the ray's own fade ends in, below
+      if (pooled) {
+        reflected = lerp(along_lobe, standing_water_sky(params, sky, has_sky, surface), pool.cover);
+        mirror_at.position.y += pool.depth_m;
+        mirror_at.geometric = float3(0.0, 1.0, 0.0);
+      }
+      if (k_scene_reflect && (pooled || surface_reflect_material(material))) {
+        // R456's band is the other pixels': water is a mirror, and what a glossy pixel leaves goes
+        // to the ambient, where a puddle's goes to the sky above.
+        if (k_scene_glossy && !pooled) {
+          reflected = glossy_reflection(params, mirror_at, surface, share, ray_bias, reflected, left,
+                                        traced);
+        } else {
+          reflected =
+              surface_reflection(params, mirror_at, surface, share, ray_bias, reflected, traced);
+        }
+      }
+      if (pooled) traced = true;
+#else
       if (k_scene_reflect && surface_reflect_material(material)) {
         // `along_lobe`, the light the highlight takes: `ambient` itself but under R458's switch.
         if (k_scene_glossy) {
@@ -3043,6 +3117,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
           reflected = surface_reflection(params, s, surface, share, ray_bias, along_lobe, traced);
         }
       }
+#endif
       if (traced) {
         // The traced share is added after the occlusion map, which darkens what the ambient
         // brings and not what the ray saw (below).
@@ -3062,6 +3137,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #endif
       indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic) +
                             brdf_env_specular_of(surface, n_dot_v));
+#ifdef MATERIAL_TERRAIN
+#ifndef RESOLVE_RAY_SHADOWS
+      // W409: with no ray to trace, the puddle mirrors the sky in its share.
+      if (k_scene_standing_water && pool.cover > 0.0)
+        indirect += brdf_env_specular_of(surface, n_dot_v) * pool.cover *
+                    (standing_water_sky(params, sky, has_sky, surface) - ambient);
+#endif
+#endif
     }
     float openness = 1.0;  // R458 reads what the two lines below multiplied by
     if (material.occlusion_texture != k_no_texture) {
@@ -3098,7 +3181,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #ifdef RESOLVE_RAY_SHADOWS
     // R71: after the occlusion map. The constant first, so a pipeline without it drops the line and
     // the variable at the driver's first fold rather than after its value is propagated.
+#ifdef MATERIAL_TERRAIN
+    if ((k_scene_reflect || k_scene_standing_water) && traced) indirect += traced_specular;  // W409
+#else
     if (k_scene_reflect && traced) indirect += traced_specular;
+#endif
     // R235: what lies behind a pane seen through, in the share its surface does not reflect
     // (surface_reflect.slang, `surface_through`), after the occlusion map as the traced share is.
     if (k_scene_transmit && transmission > 0.0) {
@@ -3341,7 +3428,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // radiance there (R129's traced reflection where the module traces) by water's Fresnel, in
     // place of the cosine-weighted hemisphere's by the BSDF's. Then the swash's foam over the lit
     // pixel, as S94 laid it. The water stage's: a measurement that skips it skips this too.
-    const float film_w = wet_s > 0.0 ? wet_ground_film(wet_s, wet_film) : 0.0;
+    float film_w = wet_s > 0.0 ? wet_ground_film(wet_s, wet_film) : 0.0;
+#ifdef MATERIAL_TERRAIN
+    // W409: a puddle's share has its mirror already (above); what a shore's film adds is the rest.
+    if (k_scene_standing_water) film_w = max(film_w - pool.cover, 0.0);
+#endif
     // **Under a lifted body's sheet the ground is that body's thin water** (S102, second pass;
     // water.md, "One sheet"; water.slang, `water_sheet_over_ground`): what `water_pixel_volume`
     // draws at no depth, by the same two functions — the level surface's Fresnel and glitter at

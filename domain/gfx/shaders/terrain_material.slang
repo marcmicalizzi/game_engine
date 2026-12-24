@@ -55,8 +55,7 @@ struct TerrainRecord {
   float wetness;
   float height_blend;
   uint2 formation;  // W85: the FormationParams block's device address, low word first; 0 none
-  uint pad2;
-  uint pad3;
+  uint2 standing_water;  // W409: the StandingWaterParams buffer's address, low word first; 0 none
   uint pad4;
   uint pad5;
   uint pad6;
@@ -1429,4 +1428,6 @@ bool terrain_hit_material(SceneGeometry geo, ResolveMaterial root, float3 point,
   result = terrain_wet(result, shore_s, shore_film, shore_porosity);
   return true;
 }
+
+#include "standing_water.slang"  // W409: puddles, by the record's address and the mask's axes
 #endif
