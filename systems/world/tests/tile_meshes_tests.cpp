@@ -2258,10 +2258,11 @@ void check_landed_and_shelved(HeldWorld& w, const RockSizes& sizes) {
 // What makes it fail: without the taking (`release_farther_reservation` out of the loop in
 // `PlacementTiles::admit_meshes`) the nearer rock never goes in; if the taking shelved a mesh
 // still building (its test for a collected, built mesh gone) the counts read one shelved, with
-// its build in flight; if a built mesh went to the sink without the room being asked (`room_for`
-// before the admission in `TileMeshes::admit`) the nearer rock goes in with nothing taken, and the
-// landed one's records are then written over its own; and if the refused one were not withheld its
-// streams would wait in host memory.
+// its build in flight; if a budgeted commit sent a built mesh to the sink without asking the room
+// (`room_for` before the admission in `TileMeshes::admit`; asked in no commit at all, the shut room
+// already lets the rock in and the case stops at its set-up) the nearer rock goes in with nothing
+// taken, and the landed one's records are then written over its own; and if a refused one were not
+// withheld the case stops at its set-up, with nothing shelved.
 TEST_CASE("tile meshes: a build whose room was taken and filled lands, and is shelved") {
   test::TempDir tmp{"engine_world_tile_meshes_held_after"};
   const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
@@ -2310,9 +2311,10 @@ TEST_CASE("tile meshes: a build whose room was taken and filled lands, and is sh
 // at all: the room is the nearer rock's, which is still being built, and the landed one stays out
 // of it.
 //
-// What makes it fail: the same taking out of the loop; and a built mesh going to the sink without
-// the room being asked (`room_for` before the admission in `TileMeshes::admit`), which lets the
-// landed rock into the empty room, and the nearer one's records then over its own.
+// What makes it fail: the same taking out of the loop; and a budgeted commit that sends a built
+// mesh to the sink without asking the room (`room_for` before the admission in
+// `TileMeshes::admit`), which lets the landed rock into the empty room, and the nearer one's
+// records then over its own.
 TEST_CASE("tile meshes: a build whose room was taken lands before it is filled, and is shelved") {
   test::TempDir tmp{"engine_world_tile_meshes_held_before"};
   const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
