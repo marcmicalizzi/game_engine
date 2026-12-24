@@ -177,6 +177,35 @@ TEST_CASE("sward band: every sward mesh of an entry with a community has it, and
   CHECK(meshes.size() == swards + 2u);
 }
 
+// The far card's steps (G275) are meshes of the entry's too, opened after its forms: a step without
+// the band would hand over at the session's distance beside blades that hand over at the entry's,
+// and leave bare ground between.
+TEST_CASE("sward band: every step mesh of an entry whose far cards are stepped has it") {
+  flora::SwardPlacements p;
+  p.handoff_leaf_px = 1;
+  p.leaf_width_mm = 5;
+  p.far_share = flora::SwardFarShare::centred;
+  flora::SwardFamily quarter;  // under the fixture's two, which name no steps
+  quarter.density = .25f;
+  quarter.near.push_back("quarter-0.near.clusters");
+  quarter.cards.push_back("quarter-0.cards.clusters");
+  for (const char* step : {"quarter-0.s14.clusters", "quarter-0.s15.clusters"})
+    quarter.steps.push_back(step);
+  p.families.push_back(quarter);
+  BandMeadow meadow(p, 255);
+  REQUIRE_MESSAGE(meadow.state != nullptr, meadow.error);
+  const auto meshes = meadow.meshes();
+  REQUIRE(meshes.size() == 12u);  // two forms of one variant, eight of the fixture's, two steps
+  u32 steps = 0;
+  for (const scene_gen::PlacementMesh& mesh : meshes) {
+    CAPTURE(mesh.path);
+    steps += mesh.path.find(".s1") != std::string::npos ? 1u : 0u;
+    CHECK(mesh.handoff.pixel_m == doctest::Approx(.005).epsilon(1e-6));
+    CHECK(mesh.handoff == meshes[0].handoff);
+  }
+  CHECK(steps == 2u);
+}
+
 TEST_CASE("sward band: a number out of its range is refused by the field's name") {
   const auto refused = [](const flora::SwardPlacements& p, const char* field) {
     BandMeadow meadow(p, 255);
