@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string_view>
 
 namespace engine::city {
@@ -515,11 +516,32 @@ constexpr NamedRule k_areas[] = {
     {&BuildingRules::industrial_area, "industrial_area"},
     {&BuildingRules::civic_area, "civic_area"},
 };
+// The lengths a building's records keep in 16 bits of centimetres (`Wall::thickness_cm`,
+// `Opening::width_cm`, `sill_cm` and `head_cm`): every rule `walls.cpp` narrows to a `u16`.
+constexpr NamedRule k_wall_lengths[] = {
+    {&BuildingRules::exterior_wall, "exterior_wall"},
+    {&BuildingRules::core_wall, "core_wall"},
+    {&BuildingRules::party_wall, "party_wall"},
+    {&BuildingRules::partition, "partition"},
+    {&BuildingRules::door_width, "door_width"},
+    {&BuildingRules::entrance_width, "entrance_width"},
+    {&BuildingRules::loading_width, "loading_width"},
+    {&BuildingRules::window_width, "window_width"},
+    {&BuildingRules::window_sill, "window_sill"},
+    {&BuildingRules::window_head, "window_head"},
+};
 
 bool convert_rules(const BuildingRules& r, Rules& out, std::string& error) {
   for (const NamedRule& rule : k_lengths) {
     if (const char* fault = length_fault(r.*rule.field)) {
       error = std::string("building: ") + rule.name + " " + fault;
+      return false;
+    }
+  }
+  for (const NamedRule& rule : k_wall_lengths) {
+    if (to_cm(r.*rule.field) > i32{std::numeric_limits<u16>::max()}) {
+      error = std::string("building: ") + rule.name + " of " + metres(r.*rule.field) +
+              " is longer than 655.35 m, the most a wall's record holds";
       return false;
     }
   }

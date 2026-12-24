@@ -560,6 +560,56 @@ TEST_CASE("city params hostile: a building rule past 100 km is refused by name")
   }
 }
 
+// Hostile (P73): a wall's thickness and an opening's width, sill and head are kept in 16 bits of
+// centimetres, and a rule past 655.35 m was cast to them unchecked: an `exterior_wall` of 700 m was
+// recorded as 4,464 cm. Each rule that reaches one is refused past what the record holds, and at it
+// the record says what the rule said.
+TEST_CASE("city params hostile: a wall's or an opening's length past its record is refused") {
+  CHECK(static_cast<u16>(70'000) == 4'464);  // the wall the old cast made
+  std::string error;
+  for (const char* name :
+       {"exterior_wall", "core_wall", "party_wall", "partition", "door_width", "entrance_width",
+        "loading_width", "window_width", "window_sill", "window_head"}) {
+    CHECK_MESSAGE(!takes_rule(name, 655.36, error), std::string(name));
+    CHECK(error == "building: " + std::string(name) +
+                       " of 655.36 m is longer than 655.35 m, the most a wall's record holds");
+    // A sill at the limit has no head above it to go with: it is taken a centimetre under, below.
+    if (std::string(name) != "window_sill")
+      CHECK_MESSAGE(takes_rule(name, 655.35, error), error);
+  }
+  // A length no wall's record holds is not held to it.
+  CHECK_MESSAGE(takes_rule("max_travel", 700.0, error), error);
+
+  IslandParams source = default_island_params();
+  source.radius = 900.0f;
+  source.building.exterior_wall = 655.35f;
+  source.building.window_sill = 655.34f;
+  source.building.window_head = 655.35f;
+  Params p;
+  REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
+  Plan plan;
+  REQUIRE_MESSAGE(generate_plan(p, plan, error), error);
+  Vector<u32> lots;
+  choose_yield_lots(plan, 1, lots);
+  REQUIRE(lots.size() == 1);
+  Building b;
+  REQUIRE_MESSAGE(Grammar(plan).generate(lots[0], Stage::Rooms, b, &error), error);
+  u32 walls = 0, windows = 0;
+  for (const Wall& w : b.walls) {
+    if (w.kind != WallKind::Exterior) continue;
+    ++walls;
+    CHECK(w.thickness_cm == 65'535);
+  }
+  for (const Opening& o : b.openings) {
+    if (o.kind != OpeningKind::Window) continue;
+    ++windows;
+    CHECK(o.sill_cm == 65'534);
+    CHECK(o.head_cm == 65'535);
+  }
+  CHECK(walls > 0);
+  CHECK(windows > 0);
+}
+
 // Hostile (P28): inside the range a module can still be too long for its island. One of 100 km took
 // an axis' arterials to one line, and the central park's size divided by the superblocks' mean
 // area, none. Before the mend making this plan ended the process.
