@@ -515,6 +515,13 @@ bool generate_gait_clip(const SkeletonAsset& asset, const anim::JointMapping& ma
     error = "the procedural gait built a track the clip refused";
     return false;
   }
+
+  // The footfalls (S176): the cycle runs from one right heel strike to the next, and the left side
+  // is half a cycle later, so the marks are the phases the curves above were laid out by.
+  const i32 right_foot = mapping[SJ::RightFoot];
+  const i32 left_foot = mapping[SJ::LeftFoot];
+  if (right_foot >= 0) out.clip.add_mark(static_cast<u32>(right_foot), 0.0f);
+  if (left_foot >= 0) out.clip.add_mark(static_cast<u32>(left_foot), 0.5f * cycle.cycle_s);
   return out.clip.validate(&error);
 }
 

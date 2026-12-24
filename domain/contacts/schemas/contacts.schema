@@ -1,0 +1,137 @@
+// What happens at a contact (roadmap S176; docs/subsystems/contacts.md): the surface kinds, the
+// document's table, and the event a contact or a footfall raises. The strength's unit, the pair's
+// symmetry and the fallback's order are grounded in docs/experiments/contact-sound-grounding.md.
+namespace engine.contacts
+
+/// What a surface is, for a sound, a mark or a puff of dust: a closed list, and the only one. The
+/// ground's layers and a mesh's material roles both map to it, by name (`ContactTable.surfaces`).
+/// Append only: a table and a saved event store the number.
+enum SurfaceKind : u8 {
+  /// Nothing said what it is. In a row it stands for any surface.
+  Unknown = 0
+  Snow = 1
+  /// Cloth, carpet, hide.
+  Cloth = 2
+  /// Leaf litter, needles, straw.
+  Litter = 3
+  Grass = 4
+  Sand = 5
+  /// Earth, mud, clay.
+  Soil = 6
+  /// Loose stones: gravel, scree, shingle.
+  Gravel = 7
+  /// Plastic and rubber: a shoe's sole.
+  Plastic = 8
+  Wood = 9
+  Concrete = 10
+  Stone = 11
+  /// Ceramic and glass.
+  Ceramic = 12
+  Metal = 13
+}
+
+/// What made the contact. The two are not one scale of strength, so each has rows of its own.
+enum ContactSource : u8 {
+  /// Two bodies of the physics world met. Its strength is the speed they closed at along the
+  /// contact's normal.
+  Impact = 0
+  /// A foot came down. Its strength is the walker's speed over the ground.
+  Step = 1
+}
+
+/// Which row answered a contact, and by which rule.
+enum RowMatch : u8 {
+  /// No row at all: the event is raised with no row, and counted.
+  None = 0
+  /// The pair's own row.
+  Exact = 1
+  /// The softer kind's row against any surface.
+  Softer = 2
+  /// The harder kind's row against any surface.
+  Harder = 3
+  /// The row for any two surfaces.
+  Any = 4
+  /// The pair has rows and the contact was under the first one's edge: silent by the table's word.
+  Below = 5
+}
+
+/// A name and the kind it stands for. The name is a ground layer's (`TerrainMaterialLayer.name`) or
+/// a material role's (`rock/granite`), or a role's leading part (`rock`), which every role under it
+/// takes unless a longer name says otherwise.
+struct SurfaceName @version(1) {
+  name: string
+  kind: SurfaceKind = Unknown
+}
+
+/// What a contact between two kinds does from one strength up. The pair has no order: a row for
+/// Wood on Stone is the row for Stone on Wood, and a table naming both at one edge is refused.
+struct ContactRow @version(1) {
+  source: ContactSource = Impact
+  a: SurfaceKind = Unknown
+  b: SurfaceKind = Unknown
+  /// The strength the row starts at; it runs to the pair's next row.
+  from_mps: f32 = 0 @unit("m/s")
+  /// The sound, by the name the scene's `sound` block declares it under. Empty: deliberately
+  /// silent.
+  sound: string
+  /// Decibels added to that sound's own level, at most 24.
+  level_db: f32 = 0
+  /// The particle burst's name (R474). Nothing reads it yet.
+  burst: string
+  /// The projected mark's name (R467). Nothing reads it yet.
+  mark: string
+}
+
+/// The document's table. At most one record of this type is live in a document; with none, no
+/// contact is looked at.
+struct ContactTable @version(1) @kind(record) {
+  surfaces: SurfaceName[]
+  rows: ContactRow[]
+  /// Impacts that close slower than this make no event. Needed with any `Impact` row, and with no
+  /// default because nothing published gives one: what a step of gravity adds to a resting body's
+  /// speed (0.16 m/s at 60 Hz) is the least that keeps a resting stack silent.
+  impact_min_mps: f32? @unit("m/s")
+  /// Two bodies that met make no second event for this long. Needed with any `Impact` row.
+  impact_repeat_s: f32? @unit(s)
+  /// One foot of one walker makes no second event for this long. Needed with any `Step` row.
+  step_repeat_s: f32? @unit(s)
+}
+
+/// One moment a joint comes down.
+struct FootfallMark @version(1) {
+  /// Seconds into the clip.
+  time_s: f32 = 0 @unit(s)
+  /// The joint, by its name in the skeleton the clip was authored against.
+  joint: string
+}
+
+/// An imported clip's footfalls, as an author states them: glTF has no field for a moment on an
+/// animation, so an importer finds none. The generated gait marks its own.
+struct ClipFootfalls @version(1) @kind(record) {
+  /// The clip's name, as the file gives it.
+  clip: string
+  /// In time order.
+  marks: FootfallMark[]
+}
+
+/// A contact worth an answer: raised in `PostPhysics`, delivered at the same tick's `EventsOut`.
+struct Contact @version(1) @kind(event) {
+  /// Where they met.
+  position: worldpos @unit(m)
+  /// The surface's normal there: from `other` towards `subject`.
+  normal: vec3
+  /// `ContactSource` says what of.
+  strength: f32 = 0 @unit("m/s")
+  /// An impact: the first body's user data. A step: the walker.
+  subject: u64 = 0
+  /// An impact: the second body's user data. A step: the foot, the joint the clip's mark names.
+  other: u64 = 0
+  /// The row of `ContactTable.rows`; 4294967295 for none.
+  row: u32 = 4294967295
+  /// The surface of `subject`: a body's, or what the foot wears.
+  subject_surface: SurfaceKind = Unknown
+  /// The surface of `other`: a body's, or the ground's under the foot.
+  other_surface: SurfaceKind = Unknown
+  source: ContactSource = Impact
+  match: RowMatch = None
+}

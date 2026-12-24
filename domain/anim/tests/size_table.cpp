@@ -24,6 +24,10 @@ ENGINE_EXPECT_SIZE(20, 4, anim::Track);
 // against hundreds of `Track`s, so 24 bytes buys clarity at no measurable footprint.
 ENGINE_EXPECT_SIZE(24, 4, anim::WeightTrack);
 
+// One per footfall of a clip (S176), two for a walk's cycle: a time and a joint. Walked once a
+// tick for each clip that is playing and has any.
+ENGINE_EXPECT_SIZE(8, 4, anim::ClipMark);
+
 // The per-joint offsets of a retarget, one per target joint: a source index, the source's bind
 // rotation inverse and translation, and the target's own bind transform.
 ENGINE_EXPECT_SIZE(72, 4, anim::RetargetJoint);

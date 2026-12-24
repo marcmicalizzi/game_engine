@@ -235,6 +235,18 @@ TEST_CASE("gltf skins: a broken skin fails with a sentence rather than a wrong l
   CHECK(mesh.positions.empty());
 }
 
+TEST_CASE("gltf animations: a key at no finite time is refused - it would be the duration") {
+  TempDir tmp("engine_assets_endless_key");
+  test_fixture::SkinnedGlbOptions options;
+  options.endless_key = true;
+  const std::string path = tmp.file("endless.glb");
+  REQUIRE(test_fixture::write_skinned_glb(path, options));
+  MeshData mesh;
+  std::string error;
+  CHECK_FALSE(load_gltf(path, mesh, &error));
+  CHECK(error.find("keyframe time that is not finite") != std::string::npos);
+}
+
 TEST_CASE("gltf morph targets: deltas, names, default weights, and a weights track") {
   TempDir tmp("engine_assets_morph_tests");
   const std::string path = tmp.file("bar_morph.glb");
