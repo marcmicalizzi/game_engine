@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T228",
+  "reason": "The page's testing section says how a case holds a build open, what the two cases show and that they do not reach bytes on the card",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/world.md": 1520
+  }
+}
