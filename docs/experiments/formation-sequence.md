@@ -13,7 +13,7 @@ field itself (the coordinate, the fold, the box filter) is grounded on
 
 **How the sources were read.** One evening, through abstracts, records and secondary summaries: the
 full texts of Talling, Krumbein and Dacey, Gibling, Rothman and others were behind publishers'
-walls. Each line below says what was read. Where a number is the generator's own choice inside a
+walls. They were looked for again on 2026-12-24, and what was opened then says so. Each line below says what was read. Where a number is the generator's own choice inside a
 range a source gives, or a choice no source was read for, the line says so; nothing here is quoted
 as measured that was not.
 
@@ -30,15 +30,20 @@ as measured that was not.
   generator's floor is the centimetre (`generate_formation` clamps a draw to 10 mm).
 - **The distribution is skewed and long-tailed, and which law fits depends on the setting.**
   Lognormal, or a mixture of lognormals, for turbidites: Talling (2001, *Sedimentology*
-  48:1297-1329, the bibliographic record and later summaries) on the Marnoso-arenacea; Sylvester
-  (2007, *Sedimentology*, summary only) on the Tarcau Sandstone, with a warning that log-log least
-  squares is the wrong way to fit these. A power law for the number of beds thicker than h, with an
+  48:1297-1329, not opened) on the Marnoso-arenacea; Sylvester
+  (2007, *Sedimentology*, **read 2026-12-24**, the author's own copy; © 2007 the author) on 1,817 beds of the Tarcau Sandstone, where two lognormals
+  describe the beds better than a power law, with a warning that log-log least
+  squares is by itself the wrong way to fit these. He restates Talling: beds of one basal grain size are lognormal, and their
+  mixture looks like a broken power law. A power law for the number of beds thicker than h, with an
   exponent near 1 and reported between about 1/2 and 2 from deposit to deposit: Rothman, Grotzinger
-  and Flemings (1994, *J. Sedimentary Research* 64:59-67, abstract summaries). Exponential frequency
+  and Flemings (1994, *J. Sedimentary Research* 64:59-67, not opened). Two of its authors' own abstracts, *read
+  2026-12-24*, have both figures: Grotzinger and Rothman (1994, AAPG, Search and Discovery 90986; © Datapages, all rights reserved), near 1 and
+  1.1 to 1.4 in two of four sets; Rothman and Grotzinger (1995, *Nonlinear Processes in Geophysics* 2:178-185, CC BY-NC-SA 2.5), 1/2 to 2. Exponential frequency
   (many thin beds, few thick) across lithofacies, named units and peritidal cycles: Drummond and
-  Wilkinson (1996, *J. Geology* 104:1-18, abstract). Carlson and Grotzinger (2001, *Sedimentology*
-  48:1331-1351, abstract) read the lognormal as a power-law input filtered by erosion and
-  amalgamation.
+  Wilkinson (1996, *J. Geology* 104:1-18, not opened; their 1995 AAPG abstract of the same title, Search and Discovery 91020, read 2026-12-24, says so),
+  though Sylvester notes such measurements miss the thinnest beds. Carlson and Grotzinger (2001, *Sedimentology*
+  48:1331-1351, abstract, read again 2026-12-24 at the California Institute of Technology's repository) find both laws
+  and model erosion and amalgamation as a filter on a power-law input.
 - **What the generator takes.** A lognormal about a median, per lithology, per member: the one
   family all four lines of work allow, with two numbers an author can read off an outcrop (the
   typical bed, and how unequal the beds are). **The parameters are not from a source**: no median or
@@ -117,7 +122,11 @@ as measured that was not.
 - **Lenses have a width for their thickness.** Gibling (2006, *J. Sedimentary Research*
   76:731-770, abstract and secondary summaries; the class table was not read): over 1,500 fluvial
   bodies, width-to-thickness from a few (valley fills, 2.5) through about 10 for channel fills to 70
-  to 250 for point-bar sheets and several hundred for incised valleys. The generator's lens is a
+  to 250 for point-bar sheets and several hundred for incised valleys. The paper was not opened on 2026-12-24 either (no copy at a
+  host of its own). *Read that day*: Colombera and others 2019 (*AAPG Bulletin* 103:905-929, the accepted
+  version at the University of Leeds's repository; © 2019 AAPG, all rights reserved), Table 4: 924 channel
+  bodies in 30 sets average **52.9**, the sets' least and greatest averaging 10.5 and 169.8, the most likely 23. Wide bodies have
+  the larger ratios, and thickness alone does not predict one. The generator's lens is a
   bed that stands whole for a stretch and is gone for a stretch, each about a cell of the lateral
   field: with the default 150 m cell and a 1 m bed that is a width-to-thickness near 150, inside
   the sheet range and above a single channel's. `lateral_m` is the author's (10 m to 100 km).
