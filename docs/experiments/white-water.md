@@ -13,19 +13,19 @@ foam line) is kept whole as the **low tier** ("The quality setting", below).
 
 | Source | What it gives | Read |
 |---|---|---|
-| Chanson (1996), *Air Bubble Entrainment in Free-Surface Turbulent Shear Flows*; Cummings & Chanson (1999) | entrainment at a plunging jet and at a free surface needs a speed of about a metre a second (inception 0.74 to 1.58 m/s); nappe flow on a stepped cascade strikes each step and is white past it | as [flowing-water](flowing-water.md) and [steep-streams](steep-streams.md) cite them: summaries, not reread tonight |
-| Valle & Pasternack (2006), "Air concentrations of submerged and unsubmerged hydraulic jumps in a bedrock step-pool channel", *JGR* 111, F03016; Pasternack's field notes on the American River | natural jumps in a step-pool channel: air content skewed by the roller's submergence, varying by up to 20 % across a jump's width; the classical jump a poor analogue for surface air; air content in time over the whole 0 to 100 %, about 25 % on average | the abstract and the project's pages |
+| Chanson (1996), *Air Bubble Entrainment in Free-Surface Turbulent Shear Flows*; Cummings & Chanson (1999) | entrainment where a jet plunges needs a speed of about a metre a second (0.73 to 1.58 m/s on three sizes of round jet, Chanson, Aoki and Hoque 2004; about 0.8 m/s for a rough plane jet and 3.5 for a very smooth one, Cummings and Chanson), and an open surface more ([flowing-water](flowing-water.md#aeration-white-water-from-the-critical-flow)); nappe flow on a stepped cascade strikes each step and is white past it | the 1999 and 2004 papers read 2026-12-24 as text on the author's own page; the 1996 book not opened; nappe flow as [steep-streams](steep-streams.md) cites it |
+| Valle & Pasternack (2006), "Air concentrations of submerged and unsubmerged hydraulic jumps in a bedrock step-pool channel", *JGR* 111, F03016; Pasternack's field notes on the American River | natural jumps in a step-pool channel: air content skewed by the roller's submergence, varying by up to 20 % across a jump's width; the classical jump a poor analogue for surface air; air content in time over the whole 0 to 100 %, about 25 % on average | the abstract, read again 2026-12-24 on a reference database's record: it has the 20 % and **no mean**; the 0 to 100 % and the 25 % are the project's pages' alone, whose host refused the fetch that day |
 | Smetana's roller, L = 6 (y2 − y1) (as `domain/channels`' hydraulics.h already gives it; Hager, Bremen & Kawagoshi 1990 for the roller's length) | the aerated roller of a jump is a few of its downstream depths long | the engine's own; Hager et al.'s abstract |
-| Clift, Grace & Weber (1978), *Bubbles, Drops and Particles* | the terminal rise of a millimetre to a few millimetres air bubble in water is about 0.2 to 0.3 m/s | recalled, not reread: labelled so where it is used |
+| Clift, Grace & Weber (1978), *Bubbles, Drops and Particles* | the terminal rise of a millimetre to a few millimetres air bubble in water is about 0.2 to 0.3 m/s | the book not opened; the range read 2026-12-24 in two papers that name it or Comolet (1979): Chanson, Aoki and Maruyama 2002 (*Coastal Eng.* 46, 139–157), about 0.2, and Chanson, Aoki and Hoque 2004, 0.25 to 0.3 for 0.5 to 5 mm; Falvey and Ervine (1988) take 0.25 |
 | Craig, Ninham & Pashley (1993), "Effect of electrolytes on bubble coalescence", *Nature* 364 | salt above about 0.1 M stops bubbles coalescing; fresh water's bubbles merge and burst | recalled: why a stream's white clears in a metre or two and the sea's foam persists |
 | Monahan & O'Muircheartaigh (1980), *J. Phys. Oceanogr.* 10, 2094 (as Andreas & Monahan 2000 cite it) | whitecap cover W = 3.84 × 10⁻⁶ U₁₀^3.41 (a fraction; U₁₀ in m/s), the sum of stage A (the active crests) and stage B (the decaying patches) | Andreas & Monahan (2000) and a conference summary |
-| Callaghan, Deane & Stokes (2012), *JGR*; Callaghan (2024) | a whitecap's foam decays with e-folding times of 0.2 to 10.4 s an event, longer for larger patches | the abstract and search summaries |
-| Koepke (1984), "Effective reflectance of oceanic whitecaps", *Applied Optics* 23, 1816; Frouin, Iacobellis & Deschamps (1996, 2000) | fresh foam reflects about 55 % of visible light, isotropically; a whitecap's reflectance averaged over its life is about 22 %, because it thins as it ages; bubbles under the surface brighten the water's own colour | search summaries of both; the papers not reached |
+| Callaghan, Deane & Stokes (2012), *JGR*; Callaghan (2024) | a whitecap's foam decays with e-folding times of 0.2 to 10.4 s an event, longer for larger patches | 2012's abstract (its university's copy refused the fetch, 2026-12-24); 2024 read as text that day (*JGR Oceans*, doi 10.1029/2023JC020193, CC BY 4.0): with 2012's field data, a whitecap's whole life about 2 to 20 s at sea, 1 to 5 s in filtered laboratory water and up to 10 with a surfactant |
+| Koepke (1984), "Effective reflectance of oceanic whitecaps", *Applied Optics* 23, 1816; Frouin, Iacobellis & Deschamps (2001), *Geophys. Res. Lett.* 28, 1523 | dense fresh foam reflects at most about 55 % of visible light, isotropically; a whitecap's reflectance averaged over its life is about 22 %, because it thins as it ages; bubbles under the surface brighten the water's own colour | read 2026-12-24: Koepke's abstract and two tables on the publisher's page (the text is for subscribers), which have the 22 %, and a patch's effective 41 % at one second old and 16 % at ten; Frouin and others whole, as text, who credit the 55 % to earlier measurements. Dierssen (2019, *Front. Earth Sci.* 7, 14) calls it the maximum Koepke assumed |
 | Battjes (1974), Galvin (1968): the surf similarity parameter | ξ₀ = tan β / √(H₀/L₀): spilling under 0.5, plunging 0.5 to 3.3, surging and collapsing over 3.3 | recalled; the classification is textbook |
 | Ihmsen, Akinci, Akinci & Teschner (2012), "Unified spray, foam and air bubbles for particle-based fluids", *The Visual Computer* | the graphics literature's split of white water into spray (in the air), foam (on the surface) and bubbles (under it), each with its own motion and life | the title page and the abstract |
 | Vlachos (2010), Portal 2's flow maps; Gonzalez-Ochoa (2016), "Rendering rapids in Uncharted 4" (SIGGRAPH course) | games draw a river's foam as textures carried by a flow map, two phases cross-faded, and the white's place from a painted or simulated mask | the engine's own flow map is Vlachos's ([flowing-water](flowing-water.md)); the Uncharted talk from a summary |
 
-**Not reached**: Koepke's and Callaghan's full texts; the decay time of stage B whitecaps as a
+**Not reached**: Koepke's and Callaghan's (2012) full texts; the decay time of stage B whitecaps as a
 number from a paper (recalled as about 3.5 s, labelled so below; since 2026-12-22 from an abstract,
 "Whitecaps and streaks, as built", which lists that row's own reading); Andreas's spume threshold (recalled
 as about 9 m/s of wind at 10 m). A row that pins one of these numbers reads its source first.
@@ -35,8 +35,8 @@ as about 9 m/s of wind at 10 m). A row that pins one of these numbers reads its 
 **Air drawn into water, seen from above.** Water turns white where air is entrained faster than it
 leaves: under a plunging jet (a nappe's foot, a step, a breaking lip), in a jump's roller, and where
 fast shallow water piles against a stone. Entrainment needs energy: the surface's turbulence must
-beat surface tension and gravity, which on a free surface or at a jet's impact is a speed of about a
-metre a second (Cummings & Chanson), and in a stream's reach-averaged terms a dissipation g S V over
+beat surface tension and gravity, which at a jet's impact is a speed of about a metre a second
+(Cummings & Chanson; an open surface needs more, Falvey & Ervine 1988), and in a stream's reach-averaged terms a dissipation g S V over
 about 0.02 m²/s³ (Ulseth et al. 2019's bubbly regime, as [steep-streams](steep-streams.md) has it).
 Under that speed a step's water falls as glass and breaks nothing.
 
@@ -50,13 +50,13 @@ so a centimetre of it (optical thickness 1.5) is a translucent veil through whic
 R = τ(1 − g) / (2 + τ(1 − g)) (Kubelka–Munk with no absorption), and what it does not reflect it
 passes on to the water and the bed under it. That is the edge every photograph shows: **thin white
 is translucent and takes the colour of what is under it; thick white is opaque; and the brightest
-fresh foam reflects about 55 %** (Koepke), not the 80 to 100 % a white paint does. In shade it is
+fresh foam reflects about 55 %** (Koepke's assumed maximum), not the 80 to 100 % a white paint does. In shade it is
 lit by the sky alone and reads grey-blue (the reel `dusk-rough-shorebreak`), and a thin film of foam
 over water full of bubbles is turquoise: the bubbles under the surface lift the water's own colour
 (Frouin et al.).
 
 **It clears as fast as the bubbles rise.** A bubble of a few millimetres rises at about 0.25 m/s
-(Clift et al., recalled). Water carried at a speed V out of a plume d deep clears over about
+(the table's secondary readings). Water carried at a speed V out of a plume d deep clears over about
 L = V d / u_r: a step's plume 0.2 m deep at 1 m/s is clear in under a metre, a jump's 0.5 m roller
 at 2 m/s in four. In fresh water the bubbles also merge and burst at the surface within a second
 (Craig et al., recalled: no salt to stop coalescence; laboratory foam in fresh water took 2.54 s to fade
@@ -131,7 +131,7 @@ and nothing names a scene or a generator):
 | A stone in fast shallow water | a supercritical reach (Froude over 1) at small relative submergence | spots behind the stones the bed would have, hashed on the world's lattice; **not** the whole reach |
 
 **2. The white carried and cleared downstream**: a(x) = Σ sources × e^(−(x − xₛ)/L) along the line,
-L = V d / u_r with u_r = 0.25 m/s (Clift et al., recalled), so each source's white is a band a metre
+L = V d / u_r with u_r = 0.25 m/s (as above), so each source's white is a band a metre
 or two long that fades: the stream between steps is dark water (need 147), and a supercritical
 reach at Froude 3 is white only behind its stones and at its steps.
 
@@ -462,7 +462,8 @@ behind (stage B). The law gives their sum; the share is an active cover of 2.92 
 20. Left foam lives 8 s, in under its crest over the first second and out over the last quarter, its
 lace thinning by e in 7 s, which makes its white fall by e in about 3.4 s: inside the 1.4 to 4.8 s of Callaghan, Deane, Stokes and Ward (2012, *J. Geophys. Res.* 117,
 C09015, abstract; single events 0.2 to 10.4 s). A fifth to a quarter of a whitecap's 5.3 s is its
-growth (Callaghan 2013, abstract), the second's birth here.
+growth (Callaghan 2013, abstract), the second's birth here. That is the short end: Monahan and Callaghan's
+conference abstract of 2015 (read 2026-12-24) has growth take from a fifth of the decay to as long as it.
 
 **How white.** The laws count the water that looks white, old foam with new, so the patches cover the
 law's share and are as white as their age leaves them: 0.29 of fresh foam in the mean over a life, and
@@ -486,7 +487,10 @@ Wagner et al. 2022, arXiv:2201.12688); foam's own was not found. At 20 m/s a pat
 streaks at force 7, 14.4 to 17.0 m/s, and lie in dense ones at force 9, 21.1 to 24.2 (the Hong Kong
 Observatory's table); 13 is the first streaks' wind in Wang et al. (2018, *Sensors* 18, 3306), from
 another paper. They lie **two thirds of the sea's dominant wavelength apart**, the spacing Smith (1992,
-*J. Geophys. Res.* 97, abstract) saw rows form at, 16 m under a 13 m/s wind: over 60 km that is 32 m at
+*J. Geophys. Res.* 97, abstract, read again 2026-12-24) saw rows form at, 16 m under a 13 m/s wind. That
+is the spacing **at the start**: the same abstract has it grow by about 40 m an hour for the next hour, and
+Smith (1998, *J. Geophys. Res.* 103, 12649, read as text that day) has it settle at 2 to 2.5 depths of the
+mixed layer. Two thirds held for good is the engine's choice: over 60 km that is 32 m at
 12 m/s and 46 at 20, inside what others report (20 m at 14 m/s, Weller et al. 1985, as Stewart's
 textbook; two to three times the depth of the mixed water or the bed, Thorpe 2004, as Kempema and
 Dethleff 2006; three to six in a shallow sea, Gargett and Wells 2007, abstract). The length is taken to
