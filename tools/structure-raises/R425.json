@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R425",
+  "reason": "The pages say what the rows guarantee: a changed static shape told a frame place at a time and what a refused recording owes (R425), the pose bound that follows the weights and the static shape caches handed to the nearest (R25), each under its own bold lead-in beside the morph section it amends",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": -8,
+    "renderer.gpu_scene_cpp.lines": -112,
+    "page:docs/subsystems/renderer.md": 8372,
+    "page:docs/subsystems/gfx.md": 141
+  }
+}
