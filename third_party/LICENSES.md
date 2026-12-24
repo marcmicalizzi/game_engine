@@ -46,9 +46,9 @@ each file (roadmap T86, 2026-11-11).
 ## Routines that follow a source
 
 Nothing below is fetched or compiled as it was published: each is a routine or two of an engine
-source that follows published code under a licence that allows adaptation and asks for credit. A
-comment beside each routine names its source, and the notice each licence asks to be kept is quoted
-here, under the table (roadmap R490). A port whose notice stands at its own head belongs in the table
+source that follows published code under a licence that allows adaptation. A comment beside each
+routine names its source, whether or not the licence asks for credit, and the notice a licence asks to
+be kept is quoted here, under the table (roadmap R490). A port whose notice stands at its own head belongs in the table
 above, which `tools/license-check.ps1` holds to its list; it does not read this one.
 
 | Work | Version | License | What follows it | Where |
@@ -59,6 +59,7 @@ above, which `tools/license-check.ps1` holds to its list; it does not read this 
 | "Gradient noise derivatives" (Inigo Quilez; iquilezles.org/articles/gradientnoise) | the article and the site's index of articles, read at iquilezles.org on 2026-12-24 | MIT: the index says so of the articles' technical code snippets; the article itself states no terms, and neither page gives a copyright line | 2D gradient noise with its analytic derivative: the quintic fade, the fade's derivative, the value and the gradient | `domain/gfx/shaders/water.slang` (`water_channel_noise`, and the value half in `water_channel_noise_wrapped`), `domain/gfx/shaders/ground_detail.slang` (`ground_gradient_noise3`); the CPU mirrors `domain/gfx/tests/water_live_detail_reference.h` (`channel_noise`) and `domain/gfx/tests/ground_detail_reference.h` (`gradient_noise3`), and `domain/gfx/tests/ground_detail_reference_v2.h`, which is frozen by its own rule and so is credited here alone |
 | pvlib python, `pvlib/clearsky.py` (github.com/pvlib/pvlib-python) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | BSD-3-Clause: Copyright (c) 2023 pvlib python Contributors; Copyright (c) 2014 PVLIB python Development Team; Copyright (c) 2013 Sandia National Laboratories | two clear-sky models at sea level: `bird` (Bird and Hulstrom 1981) and, in part, `ineichen` (Ineichen and Perez 2002) | `domain/gfx/tests/sky_balance_tests.cpp` (`bird`, `ineichen`), a test only |
 | meshoptimizer, `demo/clusterlod.h` (Arseny Kapoulkine; github.com/zeux/meshoptimizer), which the first table also records as a dependency | v1.2; licence read at raw.githubusercontent.com on 2026-12-24 | MIT: Copyright (c) 2016-2026 Arseny Kapoulkine | the cluster LOD builder's loop (`clodBuild`), its cap on an error by the longest edge, and the shell of its `simplify` | `domain/geometry/src/cluster_lod.cpp` (`build_lod_groups`, `limit_error_by_edges`, `simplify_regular`, `simplify_heightfield`, `simplify_loose`) |
+| hash-prospector, `README.md` (Chris Wellons; github.com/skeeto/hash-prospector) | default branch; `UNLICENSE` read at raw.githubusercontent.com on 2026-12-24 | The Unlicense (public domain); it asks for no credit and no notice | the 32-bit integer mixer lowbias32, its shifts and multipliers | in `domain/gfx/shaders`: `hex_lattice.slang` (`hex_hash`, where the credit stands), `formation.slang`, `water_waves.slang`, `alpha_mask.slang`, `scene.slang`, `field_rest.slang` and `hit_shade.slang`; their CPU sides in `domain/gfx` and `systems/renderer`; and the benches, tests and content commands that hash the same way, each named beside its routine |
 
 ### The notices
 

@@ -17,6 +17,9 @@
 #define ENGINE_HEX_LATTICE_SLANG
 
 // Wellons' lowbias32: integer only, so the CPU reference reproduces it bit for bit.
+// It is from the README of hash-prospector, Chris Wellons, under The Unlicense (public domain; read
+// at raw.githubusercontent.com on 2026-12-24): third_party/LICENSES.md, "Routines that follow a
+// source".
 uint hex_hash(uint x) {
   x ^= x >> 16;
   x *= 0x7feb352du;

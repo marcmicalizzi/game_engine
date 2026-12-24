@@ -67,6 +67,8 @@ inline Params params_of(const gfx::ResolveMaterial& m) {
   return p;
 }
 
+// The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
+// `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
 inline double phase(u32 seed, u32 wave) {
   u32 h = seed * 0x9E3779B9u + (wave + 1u) * 0x85EBCA6Bu;
   h ^= h >> 16;
@@ -835,6 +837,8 @@ inline bool live_sheets(const gfx::WaterLiveGrid& g) { return g.material != 0xff
 // ----------------------- `field` is the WaterSurface's field as the CPU holds it: (depth, arrival)
 // per texel.
 
+// The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
+// `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
 inline u32 hash2(i32 x, i32 y) {
   u32 h = static_cast<u32>(x) * 0x8DA6B343u ^ static_cast<u32>(y) * 0xD8163841u;
   h ^= h >> 16;

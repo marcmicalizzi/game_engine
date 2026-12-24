@@ -147,6 +147,8 @@ float formation_reduce(int64_t s, uint period_mm) {
 }
 
 // gfx::formation_hash, the lateral fields' lattice: the same integers on both sides.
+// lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
+// domain/gfx/shaders/hex_lattice.slang.
 uint formation_hash(uint x) {
   x ^= x >> 16;
   x *= 0x7feb352du;
