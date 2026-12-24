@@ -2,7 +2,7 @@
 
 Status, 2026-12-23: the grounding of W409. Nothing here is a measurement of the engine. Its first stage takes the numbers of the last table ([standing water](../subsystems/terrain.md#standing-water)); it is written and not yet built.
 
-W409 stands rain water in the small hollows of a ground: a road, a lane, a yard. This page holds what was measured about such water by other people: how much of it a surface holds, how deep and wide it stands along a kerb and in a rut, how fast it goes, and how a hollow is found and filled from heights. A number the code takes is in the last table with its source; a number nobody was found to have measured is said to be missing, and the code holds none for it.
+W409 stands rain water in the small hollows of a ground: a road, a lane, a yard. This page holds what was measured about such water by other people: how much of it a surface holds, how deep and wide it stands along a kerb and in a rut, how fast it goes, and how a hollow is found and filled from heights. A number the code takes is in the last table with its source; a number nobody was found to have measured is said to be missing, and the code holds none for it, or is said to be this project's own choice.
 
 ## The short answers
 
@@ -10,7 +10,7 @@ W409 stands rain water in the small hollows of a ground: a road, a lane, a yard.
 |---|---|---|
 | How much does a sound paved surface hold? | Tenths of a millimetre to about 2.5 mm, spread over the area | [Storage](#how-much-a-surface-holds) |
 | How much does soil under grass or litter hold? | 2.5 to 7.6 mm, spread over the area | the same |
-| How deep does it stand where it stands? | About a centimetre on a sound road, 2 to 3 cm in a rut or a rough patch, up to 10 cm against a kerb by design | [Depth](#how-deep-it-stands) |
+| How deep does it stand where it stands? | About a centimetre on a sound road, 2 to 3 cm in a rut or a rough patch, up to 10 cm against a kerb by one paper's design criterion | [Depth](#how-deep-it-stands) |
 | How wide does it stand along a kerb? | 0.4 to 2.6 m for 1 to 20 litres a second, by the cross slope and the long slope | [The kerb](#along-a-kerb) |
 | Does a cambered road's crown hold any? | Not from the cross slope: water leaves it. Ruts stopped holding water at a lateral slope of 6 to 8 % | the same |
 | How long does it last? | A centimetre: hours to days into the air; minutes into sand, more than a day into clay | [Drying](#how-it-goes) |
@@ -120,6 +120,8 @@ Pavements, from the review: asphalt 0.007 to 0.01 mm/h, bituminous macadam about
 
 **A hollow that is not full.** Barnes, Callaghan and Wickert give the level a volume V stands at: take the hollow's cells in rising order until those taken can hold V under the next cell's height; then level = (V + the sum of their heights) / their number, V in cell areas times height. What does not fit spills to the neighbour, and two full neighbours merge.
 
+**The first stage keeps the outermost hollow only**, and this is a limit of it. The filled surface gives every point of a basin the basin's own rim, so a low place inside it, with a lower rim of its own, is not known as a hollow: the basin has one volume, one level and one test of its depth. Take a puddle 30 mm deep inside a basin 300 mm deep. Where the basin's water would stand over 100 mm at its lowest point, the whole basin is left dry and the puddle with it. Where it would stand 50 mm, the puddle holds water only if its floor is under that common level; standing higher, it is left dry however shallow the water, and the rain that fell on it is counted at the bottom. Nothing spills from one hollow to the next either. A world that needs puddles inside a basin needs a follow-up row.
+
 **The size of the cell decides which puddles there are.** Water 7 2293 measured one surface whose storage went to nothing at 30 mm cells and another at 200 mm, and 2,235 puddles gone from one surface between cells of 2 and 3 mm. A map of cells a decimetre or more across holds a road's sags, ruts and kerbs, and none of the wet in a pavement's grain. That is the film of [wet ground](../subsystems/terrain.md#wet-ground), not a puddle.
 
 ## What the code takes
@@ -127,8 +129,8 @@ Pavements, from the review: asphalt 0.007 to 0.01 mm/h, bituminous macadam about
 | Number | Value | From |
 |---|---|---|
 | The spill rule | the filled surface; depth is level minus ground | *Priority-Flood*; PLoS ONE 15 e0243952 |
-| The level of a hollow part full | (V + Σz) / n | *Fill–Spill–Merge* |
-| The depth past which standing water is a body's and not a puddle's | 100 mm | the most a kerb design lets stand, Applied Sciences 12 11196. **A design limit borrowed as a boundary**, not a measured difference between a puddle and a pond |
+| The level of a hollow part full, the outermost hollow only | (V + Σz) / n | *Fill–Spill–Merge* |
+| The depth past which standing water is a body's and not a puddle's | 100 mm | **chosen by this project**: no source was found for a depth that parts a puddle from a pond. It is `k_standing_water_body_mm` (`systems/renderer/standing_water.h`), a constant today and not a setting. The same figure is the most one paper lets stand against a kerb, its own design criterion (Applied Sciences 12 11196) |
 | The depth at which the film drowns the ground's grain | the shallow film's own 2 mm | [live water](live-water-surface-grounding.md), not opened for this row |
 | Water's reflectance, the film's roughness, the soil's darkening | the wet ground's own | [wet ground](shore.md), not opened for this row |
 | Absorption by depth | water's 0.340, 0.057 and 0.0064 per metre at 650, 550 and 440 nm: at most 7 % of the red over the two ways through 100 mm, so the stage draws none | Pope and Fry 1997, as cited on [live water](live-water-surface-grounding.md), not opened for this row |
@@ -138,7 +140,7 @@ Pavements, from the review: asphalt 0.007 to 0.01 mm/h, bituminous macadam about
 
 ## Not settled
 
-- **The damp margin.** Nothing found measures how far the ground stays dark round a puddle. The nearest is irrigation: from a furrow, 105 mm of water wetted silty loam some 60 cm sideways in five to six days, and that paper cites 35 to 50 and 80 to 100 cm from others (Agronomy 13 2267). A furrow fed for hours is not a puddle, so no margin is drawn and no number stands in for one.
+- **The damp margin.** Nothing found measures how far the ground stays dark round a puddle. The nearest is irrigation: from a furrow, 105 mm of water wetted silty loam some 60 cm sideways in five to six days, and that paper cites 35 to 50 and 80 to 100 cm from others (Agronomy 13 2267). A furrow fed for hours is not a puddle, so how high above the water a margin reaches is this project's to choose, with no source behind it. No value for it exists today, as a constant or as a setting: `standing_water_damp` (`standing_water.slang`) answers none at every height, and no margin is drawn. The map would also cut one short: it keeps the ground's height above the level only at the dry points next to a wet one, so any margin would end about one lattice cell from the water, everywhere.
 - **How fast a puddle dries**, and **how wide puddles are** on a real road: not found.
 - **Mud.** The colour of a puddle's water is its suspended soil; no figure for a puddle was found, so the water is clear.
 - **Water over a material's own relief.** No layer of a ground states its height map in metres, so the hollows between stones cannot be found from it; only the heights are read.
