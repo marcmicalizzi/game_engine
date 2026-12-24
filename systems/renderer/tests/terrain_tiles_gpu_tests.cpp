@@ -14,6 +14,7 @@
 //     picture, pixel for pixel: the renderer does not know who made a tile;
 //   - a long flight keeps the resident tiles bounded and never drops a rebuild;
 //   - tiles that came and went between two recorded frames leave none of their copies pending;
+//   - tiles whose copies are recorded by runs draw what they draw recorded one by one (R440);
 //   - the translation suite's terrain: tiles and a ground of the test's own moved by whole cells
 //     with the camera draw the same ids, depth and normals on every rasterizer and the ray path;
 //   - the dunes behind an eye far from the scene's own grid cast their traced shadows into the view
@@ -1638,6 +1639,93 @@ TEST_CASE("world tiles: a long flight keeps what is resident bounded and drops n
     CHECK(swaps_counted > 10);
     CHECK(far_moves > 0);
     CHECK(frame_allocations == 0);
+  }
+}
+
+// **A frame's copies by runs land what they land one by one** (R440; renderer.md, "A frame's
+// geometry copies, one command a pair of buffers"): the same walk over the same tiles, the runs off
+// and then on, draws the same ids, depth, normals and colour at every stop, without the ray tracing
+// chain and with its two streams more. geometry_copies_tests.cpp holds the bytes with no device;
+// this holds the commands. A region dropped or landed elsewhere is a tile missing or in shards.
+TEST_CASE("world tiles: copies recorded by runs draw what they draw one by one") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  struct RestoreRuns {
+    ~RestoreRuns() {
+      if (tunables::Tunable* t = tunables::find("renderer.flight_only.geometry_copy_runs"))
+        t->reset();
+    }
+  } restore;
+  test::TempDir tmp{"engine_renderer_tiles_copy_runs"};
+  const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
+  const TerrainTilesDesc t = small_tiles();
+  jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
+  constexpr u32 k_width = 160;
+  constexpr u32 k_height = 120;
+  constexpr u32 k_frames = 24;  // 4 m each: 12 tiles east, past everything the load drew
+  constexpr u32 k_every = 6;
+  constexpr u32 k_stops = k_frames / k_every;
+  for (const ShadowMode shadows : {ShadowMode::Off, ShadowMode::RayTraced}) {
+    CAPTURE(static_cast<u32>(shadows));
+    RenderSettings settings;
+    settings.shadows = shadows;
+    CapturedFrame shots[2][k_stops];
+    u64 staged[2] = {};
+    bool drawn = true;
+    for (u32 runs = 0; runs < 2 && drawn; ++runs) {
+      CAPTURE(runs);
+      REQUIRE(tunables::apply_overrides(std::string("renderer.flight_only.geometry_copy_runs=") +
+                                        (runs == 1 ? "true" : "false")));
+      TileRig rig;
+      if (!rig.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool, &t,
+                     WorldPos::origin())) {
+        REQUIRE_MESSAGE((shadows == ShadowMode::RayTraced), rig.error);
+        REQUIRE_MESSAGE(rig.error == "unavailable", rig.error);
+        MESSAGE(gpu.device.adapter().name << " cannot trace: the chain's two streams not drawn");
+        drawn = false;
+        continue;
+      }
+      const u64 loaded = rig.scene.terrain_chunk_uploads();
+      for (u32 f = 0; f < k_frames; ++f) {
+        FrameDesc frame;
+        frame.camera = looking_down_at(Vec3{4.0f * static_cast<f32>(f + 1), 0.0f, 0.0f}, 30.0f);
+        frame.frame_index = f;
+        rig.follow(frame.camera);
+        rig.renderer.begin_frame();
+        REQUIRE_MESSAGE(rig.renderer.submit_frame(frame, &rig.error) != 0, rig.error);
+        if (f % k_every != k_every - 1) continue;
+        CaptureChannels channels;
+        channels.ids = true;
+        channels.depth = true;
+        channels.normals = true;
+        REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shots[runs][f / k_every], &rig.error),
+                        rig.error);
+      }
+      REQUIRE(rig.motion.ring_stats().failed == 0);
+      staged[runs] = rig.scene.terrain_chunk_uploads() - loaded;
+    }
+    if (!drawn) continue;
+    MESSAGE(staged[1] << " tiles staged along the walk");
+    // The premise: the walk's ground was copied in by the frames and not by the load.
+    CHECK(staged[0] > 100);
+    CHECK(staged[1] == staged[0]);
+    for (u32 stop = 0; stop < k_stops; ++stop) {
+      CAPTURE(stop);
+      const CapturedFrame& one = shots[0][stop];
+      const CapturedFrame& by_runs = shots[1][stop];
+      CHECK(one.covered == k_width * k_height);
+      const auto same = [](const auto& a, const auto& b) {
+        return a.size() == b.size() && !a.empty() &&
+               std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0;
+      };
+      CHECK(same(one.ids, by_runs.ids));
+      CHECK(same(one.depth, by_runs.depth));
+      CHECK(same(one.normals, by_runs.normals));
+      CHECK(same(one.color, by_runs.color));
+    }
   }
 }
 
