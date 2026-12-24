@@ -2,7 +2,7 @@
 
 **Purpose.** Sparks and dust: small things thrown from a place that fly by drag, gravity and the wind until their lives end (roadmap R474, [04 §4.2](../plan/04-renderer.md)). An entity with a `world::Transform` and an `Emitter` throws them, and a document authors one as an `engine.particles.ParticleEmitter`. What each figure rests on, and which have no source at all, is [sparks and dust as measured](../experiments/particles-grounding.md).
 
-**Status, 2026-12-23: the first stage, written and not yet built, run or measured.** It ends at the simulated state. **Nothing draws a particle**: the forward pass their sprites need is R46's and does not exist, and [what the drawing stage needs](#what-the-drawing-stage-needs) says what else it will want. It is off by default (`particles.enabled`), and no host installs it.
+**Status, 2026-12-24: the first stage, built and tested with no device; its three cases on a card have not run, and nothing is measured.** It ends at the simulated state. **Nothing draws a particle**: the forward pass their sprites need is R46's and does not exist, and [what the drawing stage needs](#what-the-drawing-stage-needs) says what else it will want. It is off by default (`particles.enabled`), and no host installs it.
 
 ## What it costs a world that has none
 
@@ -113,9 +113,9 @@ Every tier's emitters throw, and the pool bounds them. An emitter whose record i
 | LOD policy | above | decided |
 | Determinism | `particles::k_determinism` = `derived` | a case holds the replay |
 | Zero cost when unused | above | cases hold it, but for what is said there to be read |
-| Tests and size table | `tests/`, `tests/size_table.cpp` | written |
-| Bench | `bench/particles_bench.cpp` | written, not run |
-| Removal proof | `ENGINE_WITH_PARTICLES`, off in the minimal build and with the ECS | to be shown by the first build |
+| Tests and size table | `tests/`, `tests/size_table.cpp` | green with no device; three cases need a card |
+| Bench | `bench/particles_bench.cpp` | runs as the suite's smoke test; no time taken |
+| Removal proof | `ENGINE_WITH_PARTICLES`, off in the minimal build and with the ECS | not built yet |
 
 ## Testing
 
