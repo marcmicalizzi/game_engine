@@ -536,8 +536,12 @@ TEST_CASE("city params hostile: a building rule that rounds to nothing is refuse
   });
   // The least that is something: a centimetre, which half of one rounds up to.
   CHECK_MESSAGE(takes_rule("elevator_width", 0.0051, error), error);
-  CHECK_MESSAGE(takes_rule("max_span_house", 0.0051, error), error);
   CHECK_MESSAGE(takes_rule("office_area", 0.0001, error), error);
+  // A house's span has a floor above that (P73): a bedroom's least width.
+  CHECK_MESSAGE(takes_rule("max_span_house", 2.6, error), error);
+  CHECK(!takes_rule("max_span_house", 2.59, error));
+  CHECK(error ==
+        "building: max_span_house of 2.59 m is shorter than a bedroom's least width, 2.60 m");
 }
 
 // Hostile (P28): nor was a rule asked to be short. A floor 1,100 km high is 1.1 x 10^8 cm, and with
@@ -625,6 +629,27 @@ TEST_CASE("city params hostile: a wall's or an opening's length past its record 
   }
   CHECK(walls > 0);
   CHECK(windows > 0);
+}
+
+// Hostile (P73): a span of a centimetre was taken and cut a house into about a thousand columns of
+// rooms. A house asks its width to take one bedroom and cuts it into columns no wider than the
+// span, so under a bedroom's least width no house could pass, whatever its lot.
+TEST_CASE("city params hostile: a house's span under a bedroom's least width is refused") {
+  std::string error;
+  CHECK_MESSAGE(takes_rule("max_span_house", 2.6, error), error);
+  CHECK(!takes_rule("max_span_house", 2.59, error));
+  CHECK(error ==
+        "building: max_span_house of 2.59 m is shorter than a bedroom's least width, 2.60 m");
+  CHECK(!takes_rule("max_span_house", 0.0051, error));
+
+  // The bound is the island's own bedroom, not the default's.
+  IslandParams source = default_island_params();
+  source.building.max_span_house = 2.6f;
+  for (RoomMinimum& m : source.building.minimums) {
+    if (m.kind == SpaceKind::Bedroom) m.width = 2.7f;
+  }
+  Params p;
+  CHECK(!params_from_schema(source, p, error));
 }
 
 // Hostile (P28): inside the range a module can still be too long for its island. One of 100 km took

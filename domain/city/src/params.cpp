@@ -622,6 +622,16 @@ bool convert_rules(const BuildingRules& r, Rules& out, std::string& error) {
     out.min_width_cm[k] = to_cm(m.width);
     out.min_depth_cm[k] = to_cm(m.depth);
   }
+  // A house cuts its width into columns no wider than its span, having asked only that the width
+  // take one bedroom: under a bedroom's least width every column is too narrow for one.
+  const i32 bedroom = out.min_width_cm[static_cast<u32>(SpaceKind::Bedroom)];
+  if (out.max_span_house_cm < bedroom) {
+    char least[32];
+    std::snprintf(least, sizeof least, "%d.%02d m", bedroom / 100, bedroom % 100);
+    error = "building: max_span_house of " + metres(r.max_span_house) +
+            " is shorter than a bedroom's least width, " + least;
+    return false;
+  }
   return true;
 }
 
