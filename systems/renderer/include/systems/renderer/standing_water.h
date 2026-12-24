@@ -34,7 +34,9 @@ inline constexpr f32 k_standing_water_max_amount_mm = 100.0f;
 inline constexpr i64 k_standing_water_min_cell_mm = 50;
 inline constexpr i64 k_standing_water_max_cell_mm = 1000;
 inline constexpr u32 k_standing_water_max_cells = 2048;  // a side of the square
-// The deepest water a film stands for, millimetres (puddles-grounding.md, "How deep it stands").
+// The deepest water a film stands for, millimetres: the most a kerb's design lets stand, borrowed
+// as a boundary; no measured difference between a puddle and a pond was found
+// (puddles-grounding.md, "What the code takes").
 inline constexpr i32 k_standing_water_body_mm = 100;
 // A stored tile's side in cells: (32 + 1)^2 points in 2,180 bytes, and four bytes a page.
 inline constexpr u32 k_standing_water_tile_cells = 32;

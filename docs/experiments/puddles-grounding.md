@@ -1,6 +1,6 @@
 # Puddles: how deep, how wide, and how long
 
-Status, 2026-12-23: the grounding of W409, written before its design. Nothing here is a measurement of the engine; the stage that reads this page is not yet built.
+Status, 2026-12-23: the grounding of W409. Nothing here is a measurement of the engine. Its first stage takes the numbers of the last table ([standing water](../subsystems/terrain.md#standing-water)); it is written and not yet built.
 
 W409 stands rain water in the small hollows of a ground: a road, a lane, a yard. This page holds what was measured about such water by other people: how much of it a surface holds, how deep and wide it stands along a kerb and in a rut, how fast it goes, and how a hollow is found and filled from heights. A number the code takes is in the last table with its source; a number nobody was found to have measured is said to be missing, and the code holds none for it.
 
