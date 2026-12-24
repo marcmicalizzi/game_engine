@@ -10,12 +10,13 @@ using namespace engine::fracture::test;
 namespace {
 
 // Owed (S47): the value MSVC gives and GCC and Clang reproduce (docs/subsystems/fracture.md,
-// "Determinism"). Each is zero until then, and its CHECK fails naming the value to put here. A
-// change that moves one takes the next `k_fracture_version`.
-constexpr u64 k_S47_GOLDEN_BLOCKS_PIN_OWED = 0;
-constexpr u64 k_S47_GOLDEN_GRAIN_PIN_OWED = 0;
-constexpr u64 k_S47_GOLDEN_UNITS_PIN_OWED = 0;
-constexpr u64 k_S47_GOLDEN_RADIAL_PIN_OWED = 0;
+// "Determinism"). Each is zero until then, and its CHECK fails naming the value to put here. The
+// value beside each is what MSVC's debug build gave on 2026-12-24. A change that moves one takes
+// the next `k_fracture_version`.
+constexpr u64 k_S47_GOLDEN_BLOCKS_PIN_OWED = 0;  // 7060393261641701032
+constexpr u64 k_S47_GOLDEN_GRAIN_PIN_OWED = 0;   // 13564978738074643621
+constexpr u64 k_S47_GOLDEN_UNITS_PIN_OWED = 0;   // 16093863116258594749
+constexpr u64 k_S47_GOLDEN_RADIAL_PIN_OWED = 0;  // 6023943128095184635
 
 u64 hash_of(const SolidSource& source, const FractureLaw& law, const FractureOptions& options) {
   Fracture f;

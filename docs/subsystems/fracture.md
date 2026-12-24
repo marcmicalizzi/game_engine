@@ -2,7 +2,7 @@
 
 **Purpose.** `domain/fracture` breaks a solid into convex chunks at build time, so that a thing that breaks at run time has its pieces ready ([05 §5.8](../plan/05-simulation.md#58-destruction), roadmap S47). A closed convex triangle mesh and a material's law go in; chunks that fill it, each a hull the physics backend takes as it is, come out. It is a pattern by material and size and **never a claim about one impact**: where a blow lands and how hard are known only at run time ([the grounding](../experiments/fracture-grounding.md#what-a-build-cannot-know)).
 
-**Status (2026-12-23).** The kernel alone. Its golden hashes are owed. Nothing calls it.
+**Status (2026-12-24).** The kernel alone, built and tested with MSVC. Its golden hashes wait for GCC and Clang to give the same values. Nothing calls it.
 
 **Why this shape.** Three choices carry the rest.
 
