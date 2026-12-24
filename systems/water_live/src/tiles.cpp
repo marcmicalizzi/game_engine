@@ -165,6 +165,15 @@ bool TiledArea::land(const water_state::Foot& foot, f64 tick_s) {
   return true;
 }
 
+bool TiledArea::land_toe(const water_state::Foot& foot, const water_state::FootWall& wall,
+                         std::span<const f64> behind_m, f64 tick_s) {
+  if (!feet_) return false;
+  const f64 cell = static_cast<f64>(desc_.grid.cell_m);
+  return water_state::add_foot_toe(foot, wall, behind_m, tick_s, cell * cell,
+                                   {land_x_.data(), land_x_.size()},
+                                   {land_y_.data(), land_y_.size()});
+}
+
 f64 TiledArea::asleep_share(std::span<const u32> cells) const noexcept {
   if (cells.empty()) return 1.0;
   u32 asleep = 0;

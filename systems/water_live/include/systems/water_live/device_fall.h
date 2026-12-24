@@ -72,6 +72,28 @@ struct FallParams {
   u32 pad = 0;
 };
 
+/// The toe's pass's push constants (`WaterFallToeParams` in shaders/water_fall_toe.slang, W377).
+/// Pinned in tests/size_table.cpp.
+struct FallToeParams {
+  u64 ring = 0;
+  u64 source = 0;
+  u64 cells = 0;
+  u64 state = 0;
+  u64 bed = 0;
+  u32 foot_cells = 0;
+  u32 pool_cells = 0;
+  u32 toe = 0;
+  u32 pad = 0;
+  f32 gravity = 9.81f;
+  f32 wall_m = 0.0f;
+  f32 per_drop = 0.0f;
+  f32 per_lip = 0.0f;
+  f32 per_cell = 0.0f;
+  f32 direction_x = 0.0f;
+  f32 direction_y = 0.0f;
+  f32 spare = 0.0f;
+};
+
 struct DeviceFallDesc {
   u64 id = 0;                   // the order feet are landed in; two falls never share one
   DeviceStep* upper = nullptr;  // both outlive the fall
@@ -85,6 +107,10 @@ struct DeviceFallDesc {
   f64 direction_x = 0.0;  // a unit vector along the grids' x and y
   f64 direction_y = 0.0;
   f64 gravity = 9.81;
+  /// What the foot is given beside the jet (W377; live_fall.h's fall_foot_toe), and the wall it
+  /// drops over, the lip's bed less the foot's: read only for a toe that is not the jet's alone.
+  water_state::FootToe toe = water_state::FootToe::jet;
+  f64 wall_m = 0.0;
 };
 
 /// The card's account in double, water_state::FallLinkLedger's names where they mean the same.
@@ -114,7 +140,7 @@ class DeviceFall {
   /// accepts no feet, a foot outside it, a direction that is no unit vector, a delay, width or
   /// discharge that is not positive and finite, or a side that is no lip: the card keeps one sum an
   /// edge (WaterLedger), so of the side's runs one alone may be other than a wall (the reference
-  /// keeps a sum a run, water_state::Solver::edge_run_out_m3).
+  /// keeps a sum a run, water_state::Solver::edge_run_out_m3); and for a toe's branch with no wall.
   bool create(const gfx::Device& device, const DeviceFallDesc& desc, std::string* error = nullptr);
   void destroy() noexcept;
   bool valid() const noexcept { return device_ != nullptr; }
@@ -135,6 +161,8 @@ class DeviceFall {
   FallParams params() const noexcept;
   void add_pass(gfx::RenderGraph& graph, const char* name, Entry entry, const FallParams& p,
                 gfx::RgBuffer ring, const gfx::RgBuffer* ledger, const gfx::RgBuffer* source);
+  void add_toe_pass(gfx::RenderGraph& graph, f64 tick_s, gfx::RgBuffer ring,
+                    const StepBuffers& lower);
 
   const gfx::Device* device_ = nullptr;
   u64 id_ = 0;
@@ -147,13 +175,17 @@ class DeviceFall {
   f64 direction_x_ = 0.0;
   f64 direction_y_ = 0.0;
   f64 gravity_ = 9.81;
+  water_state::FootToe toe_ = water_state::FootToe::jet;
+  f64 wall_m_ = 0.0;
   water_state::FallWindows windows_;
   bool running_ = false;
   f64 resting_s_ = 0.0;
   gfx::ShaderModuleHandle module_;
   gfx::ComputePipeline pipelines_[static_cast<u32>(Entry::count)];
+  gfx::ShaderModuleHandle toe_module_;  // made, with its pipeline, only for a toe's branch
+  gfx::ComputePipeline toe_pipeline_;
   gfx::BufferResource ring_;
-  gfx::BufferResource cells_;    // host visible, written once
+  gfx::BufferResource cells_;    // host visible, written once; a toe's back cells behind the foot's
   gfx::BufferResource staging_;  // host visible: read()'s
 };
 

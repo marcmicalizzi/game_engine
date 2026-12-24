@@ -2,6 +2,7 @@
 // two ends"): the four ways its tiles may sleep or wake, a retirement, a save, and the sleeping
 // end's three policies. No device. The fall is the live-falls grounding's tall one, 1 m^3/s over
 // 3 m dropping 10 m into 1.5 m of water, 1.428 s in the air: 85.7 ticks at a world rate of 1.
+#include <foundation/tunables/tunables.h>
 #include <systems/water_live/live_fall.h>
 #include <systems/water_live/tiles.h>
 
@@ -11,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,7 @@ using water_live::TileRanges;
 using water_live::TileTick;
 using water_live::TileWake;
 using water_state::Edge;
+using water_state::FootToe;
 using water_state::SleepingEnd;
 
 namespace {
@@ -83,7 +86,7 @@ struct Rig {
   u64 tick = 0;
   u64 stepped = 0;
 
-  explicit Rig(const Ends& ends) {
+  explicit Rig(const Ends& ends, FootToe toe = FootToe::jet) {
     // An observer holds only the area it stands in: 1 m to wake, 1 m more to hold.
     const TileRanges ranges{1.0, 1.0};
     std::string error;
@@ -98,6 +101,9 @@ struct Rig {
     d.width_m = k_width;
     d.solved_m3s = k_q;
     d.direction_x = 1.0;
+    d.toe = toe;
+    // The grids' beds are each at their own zero, so the wall is the drop's figure here.
+    d.wall_m = toe == FootToe::jet ? 0.0 : k_drop;
     // The landing: v_b sqrt(2H/g) = 2.96 m out, the pool's twelfth column.
     const f64 out = water_state::brink_speed_m_per_s(k_q / k_width, d.gravity) *
                     water_state::free_fall_delay_s(k_drop, d.gravity);
@@ -432,6 +438,183 @@ TEST_CASE("water_live: fall ends: a lip over two tiles counts each cell once") {
   check_accounts(cut);
 }
 
+TEST_CASE("water_live: fall ends: a floor under a fall runs out at the toe's speed when asked to") {
+  // The tall fall onto a floor with no friction and a free edge, fed the solved discharge (W377;
+  // water_state.md, "The toe's branch"). By hand, a metre of lip: q 0.333, d_c 0.225 m, so y_1 =
+  // 0.54 x 10 x (1.13e-5)^0.425 = 0.0427 m at 7.81 m/s. With the jet alone the run-out has 0.692 of
+  // force, less than the critical section's 0.742, and leaves near 1.5 m/s. The pool's form adds
+  // g y_p^2 / 2 to that, y_p = 10 x (1.13e-5)^0.22 = 0.816 m, so 3.96 of force: 0.0281 m deep at
+  // 11.87 m/s. Three speeds far enough apart that no value of the setting passes for another.
+  Ends ends = raw_ends();
+  ends.lower = area(k_pool, k_across, static_cast<i32>(k_reach), 0.05);
+  ends.lower.manning = 0.0;
+  ends.lower.edges.east = Edge::critical;
+  const f64 q = k_q / k_width;
+  const f64 toe_speed = q / water_state::toe_depth_m(q, k_drop, 9.81);
+  CHECK(std::fabs(toe_speed - 7.81) < 0.01);
+  // The fast depth that carries the pool form's force, by halving under the critical depth.
+  const f64 y_p = k_drop * std::pow(q * q / (9.81 * k_drop * k_drop * k_drop), 0.22);
+  const f64 force = q * water_state::brink_speed_m_per_s(q, 9.81) + 0.5 * 9.81 * y_p * y_p;
+  f64 thin = 1e-4;
+  f64 deep = std::cbrt(q * q / 9.81);
+  for (u32 k = 0; k < 100; ++k) {
+    const f64 h = 0.5 * (thin + deep);
+    (q * q / h + 0.5 * 9.81 * h * h > force ? thin : deep) = h;
+  }
+  const f64 pool_speed = q / deep;
+  CHECK(std::fabs(pool_speed - 11.87) < 0.02);
+  const std::array<FootToe, 3> toes{FootToe::jet, FootToe::toe, FootToe::pool};
+  std::array<f64, 3> speed{};
+  for (u32 k = 0; k < 3; ++k) {
+    CAPTURE(k);
+    Rig rig(ends, toes[k]);
+    CHECK_FALSE(rig.fall.deep_foot());
+    // 40 s, as settled() takes: by the jet alone the 2.75 m behind the foot fill from 0.05 to 0.13 m
+    // and the run-out lacks that water while they do, 1.8 % of q at 15 s and 0.14 % here (measured).
+    rig.run(2400, false, true);
+    MESSAGE("setting " << k << ": " << rig.lower.depth(10, 6) << " m behind the foot, "
+                       << rig.lower.depth(0, 6) << " m at the wall");
+    // Halfway from the foot, column 11, to the free edge.
+    const f64 depth = rig.lower.depth(17, 6);
+    REQUIRE(depth > 0.0);
+    speed[k] = rig.lower.momentum_x(17, 6) / depth;
+    // The flow is the fall's, and even across it: every foot cell has the same share.
+    CHECK(std::fabs(speed[k] * depth - q) < 0.01 * q);
+    CHECK(std::fabs(rig.lower.momentum_x(17, 0) - rig.lower.momentum_x(17, 6)) < 1e-3 * q);
+    check_accounts(rig);
+  }
+  MESSAGE("past the foot " << speed[0] << " m/s with the jet alone, " << speed[1]
+                           << " m/s by the toe, Rand's " << toe_speed << ", " << speed[2]
+                           << " m/s by his pool, the balance's " << pool_speed);
+  CHECK(speed[0] < 0.5 * toe_speed);
+  // The scheme's face behind the foot loses about a hundredth of the toe's force (fall_foot_tests).
+  CHECK(std::fabs(speed[1] - toe_speed) < 0.05 * toe_speed);
+  CHECK(std::fabs(speed[2] - pool_speed) < 0.05 * pool_speed);
+}
+
+TEST_CASE("water_live: fall ends: the foot's setting gives each of its three values by name") {
+  tunables::Tunable* setting = tunables::find("water_live.fall.toe");
+  REQUIRE(setting != nullptr);
+  CHECK(water_live::fall_foot_toe() == FootToe::jet);  // the default
+  CHECK(setting->set_from_text("toe"));
+  CHECK(water_live::fall_foot_toe() == FootToe::toe);
+  CHECK(setting->set_from_text("pool"));
+  CHECK(water_live::fall_foot_toe() == FootToe::pool);
+  CHECK(setting->set_from_text("jet"));
+  CHECK(water_live::fall_foot_toe() == FootToe::jet);
+  setting->reset();
+}
+
+TEST_CASE("water_live: fall ends: over a deep pool the toe's branch is the jet's, to the bit") {
+  // The push the tall fall's toe asks for is what 0.63 m of water gives, and the pool is 1.5 m
+  // deep, so the step has all of it and nothing is added.
+  Rig jet(settled());
+  Rig toe(settled(), FootToe::toe);
+  jet.run(120, true, true);
+  toe.run(120, true, true);
+  u32 differ = 0;
+  for (u32 y = 0; y < k_across; ++y)
+    for (u32 x = 0; x < k_pool; ++x) {
+      differ += jet.lower.depth(x, y) != toe.lower.depth(x, y) ? 1u : 0u;
+      differ += jet.lower.momentum_x(x, y) != toe.lower.momentum_x(x, y) ? 1u : 0u;
+    }
+  CHECK(differ == 0u);
+}
+
+TEST_CASE("water_live: fall ends: the water behind a foot at a tile line is read from fine cells") {
+  // A floor of two tiles with the foot in the second one's first column, so the cell behind each
+  // foot cell is the first tile's last. The observer stands 4 m past the line, inside the first
+  // tile's coarse range of 1 m and 1 m more: with no fall that tile goes to twice the cell (W195),
+  // and the depth read there would be two columns' mean. An area a fall lands in is fine throughout,
+  // a tile already coarse when the fall is made included, so the state is, to the bit, that of an
+  // area that knows no coarse range.
+  constexpr u32 k_floor = 128;
+  constexpr u32 k_line = 64;
+  DomainDesc floor = area(k_floor, k_across, 64, 0.05);
+  floor.manning = 0.0;
+  floor.edges.east = Edge::critical;
+  const Ends above = raw_ends();
+  const TileObserver o{36.0, 1.5};
+  const TileRanges coarse{64.0, 1.0, 1.0};
+  const TileRanges fine{64.0, 1.0};
+  const auto tick_at = [&o](u64 k) {
+    TileTick t;
+    t.tick = k;
+    t.length_s = k_tick_s;
+    t.observers = std::span<const TileObserver>(&o, 1);
+    return t;
+  };
+  std::string error;
+  TiledArea alone;
+  REQUIRE_MESSAGE(alone.create(floor, coarse, &error), error);
+  REQUIRE(alone.tile_count() == 2u);
+  alone.tick(tick_at(1));
+  CHECK(alone.coarse(0));
+  CHECK_FALSE(alone.coarse(1));
+
+  struct Run {
+    TiledArea upper;  // asleep throughout: the foot is fed the solved discharge
+    TiledArea lower;
+    LiveFall fall;
+  };
+  const auto run = [&](Run& r, const TileRanges& ranges, FootToe toe) {
+    REQUIRE_MESSAGE(r.upper.create(above.upper, TileRanges{1.0, 1.0}, &error), error);
+    REQUIRE_MESSAGE(r.lower.create(floor, ranges, &error), error);
+    r.lower.wake(0, TileWake::event);
+    if (ranges.coarse_m > 0.0) {
+      REQUIRE(r.lower.set_coarse(0, true));
+      REQUIRE(r.lower.coarse(0));
+    }
+    LiveFallDesc d;
+    d.id = 1;
+    d.upper = &r.upper;
+    d.side = water_live::k_edge_east;
+    d.lower = &r.lower;
+    d.drop_m = k_drop;
+    d.width_m = k_width;
+    d.solved_m3s = k_q;
+    d.direction_x = 1.0;
+    d.toe = toe;
+    d.wall_m = k_drop;
+    for (u32 y = 0; y < k_across; ++y)
+      d.cells.push_back(y * k_floor + k_line);
+    REQUIRE_MESSAGE(r.fall.create(d, &error), error);
+    REQUIRE(r.lower.coarse_count() == 0u);
+    REQUIRE_FALSE(r.lower.can_coarsen(0));
+    std::array<TiledArea*, 2> areas{&r.upper, &r.lower};
+    std::array<LiveFall*, 1> falls{&r.fall};
+    for (u64 k = 1; k <= 300; ++k) {
+      REQUIRE(water_live::tick_falls(areas, falls, tick_at(k), SleepingEnd::seam_count));
+      REQUIRE(r.lower.coarse_count() == 0u);
+    }
+    REQUIRE(r.lower.awake_count() == 2u);
+  };
+  Run asked;
+  Run plain;
+  Run jet;
+  run(asked, coarse, FootToe::toe);
+  run(plain, fine, FootToe::toe);
+  run(jet, fine, FootToe::jet);
+  CHECK(asked.lower.account().refined == 1u);
+  u32 differ = 0;
+  for (u32 y = 0; y < k_across; ++y)
+    for (u32 x = 0; x < k_floor; ++x) {
+      differ += asked.lower.depth(x, y) != plain.lower.depth(x, y) ? 1u : 0u;
+      differ += asked.lower.momentum_x(x, y) != plain.lower.momentum_x(x, y) ? 1u : 0u;
+      differ += asked.lower.momentum_y(x, y) != plain.lower.momentum_y(x, y) ? 1u : 0u;
+    }
+  CHECK(differ == 0u);
+  // And the branch was at work: halfway to the free edge the run-out is the toe's and not the jet's.
+  const auto speed = [](const Run& r) {
+    const f64 depth = r.lower.depth(96, 6);
+    return depth > 0.0 ? r.lower.momentum_x(96, 6) / depth : 0.0;
+  };
+  MESSAGE("behind the foot " << asked.lower.depth(k_line - 1, 6) << " m (its neighbour "
+                             << asked.lower.depth(k_line - 2, 6) << "), past it " << speed(asked)
+                             << " m/s, by the jet alone " << speed(jet));
+  CHECK(speed(asked) > 2.0 * speed(jet));
+}
+
 TEST_CASE("water_live: fall ends: what is no fall is refused with a sentence") {
   TiledArea upper;
   TiledArea lower;
@@ -476,6 +659,11 @@ TEST_CASE("water_live: fall ends: what is no fall is refused with a sentence") {
   d = good;
   d.drop_m = -1.0;  // a far end higher than the near one
   CHECK(refused(d));
+  d = good;
+  d.toe = FootToe::toe;  // with no wall
+  CHECK(refused(d));
+  d.wall_m = k_drop;
+  CHECK_FALSE(refused(d));
   // Two falls of one id are not ticked.
   LiveFall twin;
   REQUIRE(twin.create(good, &error));
