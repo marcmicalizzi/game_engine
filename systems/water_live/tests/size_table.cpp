@@ -22,3 +22,6 @@ ENGINE_EXPECT_SIZE(80, 4, water_live::CarriedParams);
 // multiple of eight, so the entries behind it, a float2 each, stand aligned) and WaterFallParams.
 ENGINE_EXPECT_SIZE(80, 4, water_live::FallRecord);
 ENGINE_EXPECT_SIZE(104, 8, water_live::FallParams);
+// W377: the toe's pass, shaders/water_fall_toe.slang's WaterFallToeParams: five addresses, three
+// counts and a pad, eight floats.
+ENGINE_EXPECT_SIZE(88, 8, water_live::FallToeParams);

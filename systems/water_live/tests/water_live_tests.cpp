@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstring>
 #include <shaders/water_fall.spv.h>
+#include <shaders/water_fall_toe.spv.h>
 #include <shaders/water_step.spv.h>
 #include <shaders/water_step_wet.spv.h>
 #include <string>
@@ -69,6 +70,13 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   CHECK(offsetof(water_live::FallRecord, roundoff_hi) == 48u);
   CHECK(offsetof(water_live::FallRecord, seen_hi) == 56u);
   CHECK(offsetof(water_live::FallRecord, pushes) == 76u);
+  // shaders/water_fall_toe.slang's (W377).
+  CHECK(offsetof(water_live::FallToeParams, bed) == 32u);
+  CHECK(offsetof(water_live::FallToeParams, foot_cells) == 40u);
+  CHECK(offsetof(water_live::FallToeParams, toe) == 48u);
+  CHECK(offsetof(water_live::FallToeParams, gravity) == 56u);
+  CHECK(offsetof(water_live::FallToeParams, per_lip) == 68u);
+  CHECK(offsetof(water_live::FallToeParams, direction_x) == 76u);
 }
 
 TEST_CASE("water_live: a step that was never created refuses every call") {
@@ -162,4 +170,7 @@ TEST_CASE("water_live: the fall ring's SPIR-V forbids contraction as the step's 
   // An entry's split is exact only with no fused multiply-add (W255).
   check_no_contraction(shaders::k_water_fall_spirv, shaders::k_water_fall_spirv_size,
                        "water_fall.spv");
+  // And the toe's push is the same bits on every device for the same reason (W377).
+  check_no_contraction(shaders::k_water_fall_toe_spirv, shaders::k_water_fall_toe_spirv_size,
+                       "water_fall_toe.spv");
 }
