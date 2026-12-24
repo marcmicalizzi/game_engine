@@ -19,10 +19,10 @@ namespace {
 // (docs/experiments/contact-sound-grounding.md). Its own array and not the enumerators' values, so
 // a kind appended to the schema can take its place in the middle.
 constexpr SurfaceKind k_soft_to_hard[] = {
-    SurfaceKind::Unknown,  SurfaceKind::Snow,  SurfaceKind::Cloth,   SurfaceKind::Litter,
-    SurfaceKind::Grass,    SurfaceKind::Sand,  SurfaceKind::Soil,    SurfaceKind::Gravel,
-    SurfaceKind::Plastic,  SurfaceKind::Wood,  SurfaceKind::Concrete, SurfaceKind::Stone,
-    SurfaceKind::Ceramic,  SurfaceKind::Metal,
+    SurfaceKind::Unknown, SurfaceKind::Snow,  SurfaceKind::Cloth,    SurfaceKind::Litter,
+    SurfaceKind::Grass,   SurfaceKind::Sand,  SurfaceKind::Soil,     SurfaceKind::Gravel,
+    SurfaceKind::Plastic, SurfaceKind::Wood,  SurfaceKind::Concrete, SurfaceKind::Stone,
+    SurfaceKind::Ceramic, SurfaceKind::Metal,
 };
 static_assert(std::size(k_soft_to_hard) == k_surface_kinds,
               "contacts: every surface kind has one place in the order from soft to hard");
