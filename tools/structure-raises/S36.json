@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S36",
+  "reason": "S36 and D35's first stage: protocol.md gains the commit observer, the three animation methods and their rows in the read, write and path tables; animation.md gains the section on what a client plays through the protocol",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/protocol.md": 1839,
+    "page:docs/subsystems/world.md": -10,
+    "page:docs/subsystems/animation.md": 830
+  }
+}
