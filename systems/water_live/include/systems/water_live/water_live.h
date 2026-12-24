@@ -20,8 +20,10 @@
 //   [x] render passes     a frame step the host registers (ADR-0081): LiveWater::record
 //   [-] derived data      none
 //   [-] protocol methods  none
-//   [x] tunables          water_live.fall.sleeping_end (W255, live_fall.h); the step's run-time
-//                         parameters arrive in water_state::Config
+//   [x] tunables          water_live.fall.sleeping_end (W255, live_fall.h),
+//                         water_live.step.wet_groups (W403, live_water.cpp) and water_live.tiles.*
+//                         (W195, tile_levels.cpp); the step's run-time parameters arrive in
+//                         water_state::Config
 //   [-] LOD policy        none: one grid at one resolution; the water's LOD is W173's design
 //   [x] determinism       k_determinism below: derived (ADR-0080 decision 11)
 //   [x] zero cost unused  nothing is allocated or recorded until a DeviceStep is created

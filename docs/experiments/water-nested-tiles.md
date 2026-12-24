@@ -1,6 +1,6 @@
 # A far tile at twice the cell (W195)
 
-Roadmap W195, under W194 and beside [W253's tiles](water-tiles.md); the design is [water_state, "Level of detail"](../subsystems/water_state.md#level-of-detail). This page grounds the seam between a tile of cells and a tile of cells twice as wide, says what is written of it, what each part of it holds and against what bound, and what it saves by count. **It is written as text (2026-12-23) and has not been built or run**: every figure below is derived or counted, none is measured. The card has no tiles yet, so this is the CPU reference's half, the law the card's form will be held to.
+Roadmap W195, under W194 and beside [W253's tiles](water-tiles.md); the design is [water_state, "Level of detail"](../subsystems/water_state.md#level-of-detail). This page grounds the seam between a tile of cells and a tile of cells twice as wide, says what is written of it, what each part of it holds and against what bound, and what it saves by count. **It is built and its cases have run** (2026-12-24, `msvc-debug`, no device): a figure below is derived or counted unless it says it was run, and none is a time. The card has no tiles yet, so this is the CPU reference's half, the law the card's form will be held to.
 
 It is **off by default**: `water_live.tiles.coarse_m` is 0, and then no tile is coarse and no byte of any state moves.
 
@@ -92,7 +92,18 @@ Cells stepped a sub-step are 4,096 a fine tile and 1,024 a coarse one (`TileAcco
 
 **The reach's 1.41 mm is an allowance and not a derived bound.** Two of its three parts are derived: a level laid flat over two fine cells is S dx / 2 off each, 0.49 mm, and the seam's push S dx / (4 (1 − Fr²)), 0.35 mm. The third, how much more the coarse cells' own first-order error is than the fine ones', is not. What the case allows is one fine cell's fall over 1 − Fr², a round figure 1.7 times the two together, chosen before any run.
 
-**A reckoning apart from the engine** (2026-12-23): the page's formulae written again in one dimension, no line of the engine's code run, give for the reach 0.78 mm at most over its 30 s; for the wave 0.032 of its height apart with the crest in the tile, 0.028 past it and 0.001 left behind; for the bore the same cell at 24 s and at most one cell apart on the way; and for the shore cells that wet and dry in all three arms. The cases' own figures take their place when they have run.
+**What the cases gave** (2026-12-24, `msvc-debug`):
+
+| case | run | allowed |
+|---|---|---|
+| the reach, at most apart over its 30 s | 0.776 mm | 1.41 mm |
+| the wave, of its height: the crest in the tile, past it, left behind | 0.0323, 0.0284, 0.0009 | 0.064, 0.064, 0.01 |
+| the bore's middle at 24 s, all fine and through the tile | cell 347 and cell 347 | 4 cells apart |
+| the lake over an inexact bed: level, speed | 2.2e-16 m, 2.0e-15 m/s | 1e-13 m, 1e-11 m/s |
+| the stirred shore's energy of motion | 2.9e-5 m⁵/s² | 3.0e-4 |
+| the shared flux edge, a second's inflow a tile | 3.2 and 3.2 m³ of 6.4 | half each, to 1e-9 |
+
+The shore's cells that wet and then dry were 11 with every tile fine, 5 with the beach coarse and 12 with the floor coarse. A reckoning apart from the engine, the page's formulae written again in one dimension before any run (2026-12-23), had given the same figures for the reach, the wave, the bore and the shore.
 
 ## Not yet built
 

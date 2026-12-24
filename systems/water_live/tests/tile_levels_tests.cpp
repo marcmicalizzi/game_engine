@@ -147,18 +147,10 @@ TEST_CASE("water_live: water crossing seams to coarse tiles is neither made nor 
   CHECK(a.coarsened == 3u);
   CHECK(a.refined == 1u);
   // The water did cross: 2 m past the dam's sides and past its corner, inside each tile (a front
-  // faster than 1 m/s from a 0.5 m dam, over 3 s). The deepest of sixteen cells there, since one
-  // cell alone may be a lump of the bed that stands out of the water.
-  const auto deepest = [&tiles](u32 x0, u32 y0) {
-    f64 most = 0.0;
-    for (u32 y = y0; y < y0 + 4; ++y)
-      for (u32 x = x0; x < x0 + 4; ++x)
-        most = std::fmax(most, tiles.depth(x, y));
-    return most;
-  };
-  CHECK(deepest(84, 60) > 1e-3);
-  CHECK(deepest(60, 84) > 1e-3);
-  CHECK(deepest(84, 84) > 1e-3);
+  // faster than 1 m/s from a 0.5 m dam, over 3 s).
+  CHECK(tiles.depth(84, 60) > 1e-3);
+  CHECK(tiles.depth(60, 84) > 1e-3);
+  CHECK(tiles.depth(84, 84) > 1e-3);
   u32 negative = 0;
   for (u32 y = 0; y < 128; ++y)
     for (u32 x = 0; x < 128; ++x)

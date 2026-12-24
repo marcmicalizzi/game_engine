@@ -419,7 +419,7 @@ front also stands) are two arrays made only for a solver with such a quantity, a
 configuration takes the arithmetic it took, which the slope's pinned bytes (two carried quantities,
 the first fed by the whole dissipation) hold.
 
-**Faces given by a finer grid** (W195, 2026-12-23, written as text and not yet built;
+**Faces given by a finer grid** (W195, 2026-12-24;
 [water-nested-tiles](../experiments/water-nested-tiles.md)). Where a grid of cells twice as wide
 meets a finer one, the finer grid's step computes the faces between them and the coarser takes the
 sum: `Solver::x_face` and `y_face` read a step's fluxes, `join_faces` (`levels.h`) makes two into
