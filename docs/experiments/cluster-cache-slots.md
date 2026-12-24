@@ -36,7 +36,7 @@ A structure built and then packed to its real size (`create_packed_cluster_set`)
 
 ## The cache grown from use
 
-R268's second stage (2026-12-22, written as text and not yet built or flown): the cache may grow from the frames' own overflow, under a cap that is off by default ([the rule](../subsystems/renderer.md#the-cache-grown-from-use)).
+R268's second stage (built 2026-12-24, not yet flown): the cache may grow from the frames' own overflow, under a cap that is off by default ([the rule](../subsystems/renderer.md#the-cache-grown-from-use)).
 
 **The flight it stands on.** The Toronto proof of concept's street, 3840 × 2160, primaries and shadows traced with the bounce, RTX 5090 (32,404 MiB), two flights an arm, daytime on a shared machine: upper bounds, not costs. The median and the 95th percentile a frame:
 
