@@ -1461,8 +1461,13 @@ TEST_CASE("sim: a property cleared since is an edit, and a record deleted since 
   REQUIRE(y.d.property(id_of(10), "position") != nullptr);
   CHECK(*y.d.property(id_of(10), "position") == vec3(6, 0, 6));
 
-  // A deleted record the world still holds: a command to it would have B's refused as well.
+  // A deleted record the world still holds: a command to it would have B's refused as well. A stood
+  // at its type's default, which is what a property of a record that is gone reads as, so the value
+  // alone would say that nobody edited it.
   world.known[id_of(10)] = vec3(6, 0, 6);
+  y.moved(1, vec3(0, 0, 0));
+  CHECK(y.flush() == 1);
+  world.known[id_of(1)] = vec3(0, 0, 0);
   world.returned.clear();
   y.author(doc::cmd_delete(id_of(1)));
   y.moved(1, vec3(4, 0, 4));
