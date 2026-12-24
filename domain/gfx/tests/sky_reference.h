@@ -364,9 +364,11 @@ inline Table build_multiscatter(const Sky& s, const Tables& tables) {
 // ---- the sky-view parameterization --------------------------------------------------------------
 
 // As in sky.slang, `horizon` and the zenith half of `view_uv` and `view_direction` follow the code
-// of Sebastien Hillaire's UnrealEngineSkyAtmosphere (Resources/RenderSkyCommon.hlsl): MIT License,
-// Copyright (c) 2020 Epic Games, Inc.; the licence was read at raw.githubusercontent.com on
-// 2026-12-24. Its notice is kept in third_party/LICENSES.md, "Routines that follow a source".
+// of Sebastien Hillaire's UnrealEngineSkyAtmosphere (Resources/RenderSkyCommon.hlsl), read on
+// 2026-12-24. The file's own header reserves all rights, and it governs the file over the
+// repository's MIT License, so these lines are to be rewritten from the published mathematics:
+// third_party/LICENSES.md, "Routines that follow a source"; what was read is in
+// docs/subsystems/gfx.md, "The sky".
 inline void horizon(const Sky& s, double h, double& zenith_horizon, double& beta) {
   const double r = s.bottom + h;
   const double v = std::sqrt(std::max(h * (2.0 * s.bottom + h), 0.0));

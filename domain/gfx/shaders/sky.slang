@@ -282,9 +282,11 @@ float3 sky_multiscatter(SkyParams* sky, float h, float mu_light) {
 
 // The zenith angle of the horizon from a height h, and the angle between the horizon and the nadir.
 // `sky_horizon` and the zenith half of `sky_view_uv` and `sky_view_direction` follow the code of
-// Sebastien Hillaire's UnrealEngineSkyAtmosphere (Resources/RenderSkyCommon.hlsl): MIT License,
-// Copyright (c) 2020 Epic Games, Inc.; the licence was read at raw.githubusercontent.com on
-// 2026-12-24. Its notice is kept in third_party/LICENSES.md, "Routines that follow a source".
+// Sebastien Hillaire's UnrealEngineSkyAtmosphere (Resources/RenderSkyCommon.hlsl), read on
+// 2026-12-24. The file's own header reserves all rights, and it governs the file over the
+// repository's MIT License, so these lines are to be rewritten from the published mathematics:
+// third_party/LICENSES.md, "Routines that follow a source"; what was read is in
+// docs/subsystems/gfx.md, "The sky".
 void sky_horizon(SkyParams* sky, float h, out float zenith_horizon, out float beta) {
   const float bottom = sky->radii.x;
   const float r = bottom + h;
