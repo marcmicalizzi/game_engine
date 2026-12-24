@@ -360,8 +360,8 @@ struct SolvedSward {
 void solve_with_parts(const flora::Sward& recipe, SolvedSward& out) {
   flora::TreeReport report;
   std::string error;
-  REQUIRE_MESSAGE(
-      flora::solve_sward(recipe, out.mesh, &report, &error, &out.motion, &out.levels), error);
+  REQUIRE_MESSAGE(flora::solve_sward(recipe, out.mesh, &report, &error, &out.motion, &out.levels),
+                  error);
   REQUIRE(out.levels.levels.size() == 2);
   REQUIRE(!out.levels.levels[0].indices.empty());
 }
@@ -458,10 +458,9 @@ TEST_CASE("sward cover: coarse blades on drawn leaves show what the near leaves 
     for (u32 leaf = 0; leaf < 16384u; ++leaf)
       near_top = std::max(near_top, s->mesh.positions[s->mesh.indices[leaf * 3 + 2]].y);
     CHECK(astray == 0);
-    MESSAGE("coarse blades by their leaf's rank: " << of_rank[0] << ", " << of_rank[1] << ", "
-                                                   << of_rank[2] << ", " << of_rank[3] << "; top "
-                                                   << coarse_top << " m of the near leaves' "
-                                                   << near_top);
+    MESSAGE("coarse blades by their leaf's rank: "
+            << of_rank[0] << ", " << of_rank[1] << ", " << of_rank[2] << ", " << of_rank[3]
+            << "; top " << coarse_top << " m of the near leaves' " << near_top);
     // The stand keeps its height: a blade on the leaves' mean axis would end two thirds of the
     // way up it.
     CHECK(coarse_top > .9f * near_top);
@@ -494,8 +493,8 @@ TEST_CASE("sward cover: coarse blades on drawn leaves show what the near leaves 
     const u32 tip = shoots[b * 3 + 2];
     const Vec3 at = first.mesh.positions[tip];
     const Vec3 own = first.mesh.positions[first.mesh.indices[b * 4 * 3 + 2]];
-    const bool on_first = first.motion.vertex_part[tip] == b * 4 && at.x == own.x &&
-                          at.y == own.y && at.z == own.z;
+    const bool on_first =
+        first.motion.vertex_part[tip] == b * 4 && at.x == own.x && at.y == own.y && at.z == own.z;
     elsewhere += on_first ? 0u : 1u;
   }
   CHECK(elsewhere == 0);
@@ -557,8 +556,8 @@ TEST_CASE("sward cover: the fitted crown blades' cover at a walker's elevation (
       REQUIRE(cover[on][0] > 0);
     }
     const f64 was = cover[0][1] / cover[0][0], is = cover[1][1] / cover[1][0];
-    MESSAGE("crown blades' cover over the near leaves' at "
-            << elevation << " degrees: first leaf " << was << ", drawn leaf " << is);
+    MESSAGE("crown blades' cover over the near leaves' at " << elevation << " degrees: first leaf "
+                                                            << was << ", drawn leaf " << is);
     if (elevation == 6.0 || elevation == 60.0) CHECK(std::abs(is - 1) < std::abs(was - 1));
   }
 }
