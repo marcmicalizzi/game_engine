@@ -92,8 +92,8 @@ u64 sixty_ticks(bool installed, bool emitters) {
   register_particles_components(sim.world());
   if (installed) system.install(sim);
   for (u64 i = 0; i < 100; ++i) {
-    const flecs::entity e = place(sim, i + 1, WorldPos{static_cast<f64>(i), 0.0, 0.0},
-                                  ember_emitter());
+    const flecs::entity e =
+        place(sim, i + 1, WorldPos{static_cast<f64>(i), 0.0, 0.0}, ember_emitter());
     if (!emitters) e.remove<Emitter>();
   }
   for (int i = 0; i < 5; ++i)

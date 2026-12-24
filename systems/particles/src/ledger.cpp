@@ -187,10 +187,10 @@ void make_particle(const EmitterDesc& e, const Air& air, u64 tick, u32 index, f6
 
   const f64 diameter = draw(e.diameter_m, draws.unit(k_draw_diameter));
   birth.diameter_m = static_cast<f32>(diameter);
-  birth.follow_per_s = static_cast<f32>(18.0 * air.viscosity_pa_s /
-                                        (e.density_kg_m3 * diameter * diameter));
-  birth.drag_root = static_cast<f32>(
-      std::sqrt(air.density_kg_m3 * diameter / air.viscosity_pa_s) / k_drag_delta);
+  birth.follow_per_s =
+      static_cast<f32>(18.0 * air.viscosity_pa_s / (e.density_kg_m3 * diameter * diameter));
+  birth.drag_root =
+      static_cast<f32>(std::sqrt(air.density_kg_m3 * diameter / air.viscosity_pa_s) / k_drag_delta);
   birth.fall_m_s2 =
       static_cast<f32>(air.gravity_m_s2 * (1.0 - air.density_kg_m3 / e.density_kg_m3));
   birth.updraft_m_s = static_cast<f32>(e.updraft_m_s);

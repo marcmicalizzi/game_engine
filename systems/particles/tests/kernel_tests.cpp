@@ -13,7 +13,6 @@
 #include <cstring>
 #include <shaders/particle_step.spv.h>
 #include <string>
-#include <string_view>
 #include <vector>
 
 using namespace engine;
