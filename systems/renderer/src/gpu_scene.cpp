@@ -49,7 +49,7 @@ namespace engine::renderer {
 
 // R71: gpu_scene_textures.cpp's, the least a texture can give at its level nearest 32 x 32.
 namespace detail {
-bool built_texture_least_of(const texture::TextureData& t, Vec4& least);
+bool built_texture_least_of(const texture::TextureData& t, Vec4& least, Vector<u8>& rgba);
 bool decoded_texture_least_of(const image::Image& decoded, bool srgb, Vec4& least);
 }  // namespace detail
 
@@ -259,7 +259,7 @@ struct SceneTexture {
 // level's mean is the image's to within that kernel's and the block encoding's rounding — and
 // decoding at most 256 texels costs nothing at load, where reading level 0 back would cost a
 // decode of the whole image. False for a chain that will not decode.
-bool built_texture_mean(const texture::TextureData& t, Vec4& mean) {
+bool built_texture_mean(const texture::TextureData& t, Vec4& mean, Vector<u8>& rgba) {
   if (t.levels.empty()) return false;
   u32 level = t.levels.size() - 1u;
   for (u32 l = 0; l < t.levels.size(); ++l) {
@@ -268,7 +268,6 @@ bool built_texture_mean(const texture::TextureData& t, Vec4& mean) {
       break;
     }
   }
-  Vector<u8> rgba;
   if (!texture::decode_level(t.format, t.level_bytes(level), t.levels[level].width,
                              t.levels[level].height, rgba))
     return false;
@@ -576,8 +575,8 @@ namespace detail {
 gfx::Format built_texture_format(const texture::TextureData& t) noexcept {
   return texture_gpu_format(t);
 }
-bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean) {
-  return built_texture_mean(t, mean);
+bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean, Vector<u8>& rgba) {
+  return built_texture_mean(t, mean, rgba);
 }
 gfx::SamplerDesc material_sampler_desc(const geometry::TextureSampler& sampler, bool mipmapped) {
   return sampler_desc(sampler, mipmapped);
@@ -3147,6 +3146,10 @@ GpuScene::PageStage GpuScene::page_stage_layout(u32 page) const noexcept {
   out.triangles =
       align16(out.attributes + u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
   out.total = align16(out.triangles + u64{desc.triangle_count} * sizeof(u32));
+  if (page_sward_at_ != 0) {  // G313
+    out.sward = out.total;
+    out.total += align16(u64{desc.vertex_count} * sizeof(geometry::ClusterFileSwardVertex));
+  }
   if (!ray_tracing_) return out;
   // The float positions a CLAS build reads, and their 8-bit indices.
   out.vertices = out.total;
@@ -4707,6 +4710,9 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   if (page_slots_ == 0) page_slots_ = 1;
   if (page_slots_ > page_count_) page_slots_ = page_count_;
 
+  // Every tail of it, each from the last one's end (G313); before any page's layout is asked for.
+  const u64 attribute_bytes = lay_out_page_sward(u64{page_slots_} * slot_vertices_ *
+                                                 sizeof(geometry::VertexAttributes));
   u64 largest_payload = 0;
   for (u32 p = 0; p < page_count_; ++p)
     largest_payload = std::max(largest_payload, page_payload_bytes(p));
@@ -4733,8 +4739,7 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   bool ok =
       gfx::create_buffer(device, slot_vertices * 3 * sizeof(u16), k_pool, false, quantized,
                          error) &&
-      gfx::create_buffer(device, slot_vertices * sizeof(geometry::VertexAttributes), k_pool, false,
-                         attributes, error) &&
+      gfx::create_buffer(device, attribute_bytes, k_pool, false, attributes, error) &&
       gfx::create_buffer(device, slot_triangles * sizeof(u32), k_pool, false, triangles, error) &&
       gfx::upload_buffer(device, table.pages.data(),
                          u64{page_count_} * sizeof(geometry::ClusterPageDesc), k_storage,
@@ -5081,8 +5086,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                gfx::create_image_view(device, uploaded, view, &image_error);
           if (!ok && uploaded.image.valid()) destroy_held_image(chunks, uploaded);
           if (ok) ++textures_built_;
-          if (ok) made.has_mean = built_texture_mean(t, made.mean);
-          if (ok) made.has_least = detail::built_texture_least_of(t, made.least);  // R71
+          Vector<u8> small_level;  // decoded by both
+          if (ok) made.has_mean = built_texture_mean(t, made.mean, small_level);
+          if (ok) made.has_least = detail::built_texture_least_of(t, made.least, small_level);
         } else {
           // The encoded bytes — embedded, or the file as it is now — are what a decoded texture
           // is keyed by, so they are read and hashed before anything is decoded: a repeat costs
@@ -7456,7 +7462,7 @@ void GpuScene::destroy() noexcept {
   mesh_policy_.clear();
   page_count_ = page_slots_ = slot_vertices_ = slot_triangles_ = max_requests_ = 0;
   upload_budget_bytes_ = 0;
-  page_budget_bytes_ = stream_bytes_ = geometry_bytes_ = 0;
+  page_budget_bytes_ = stream_bytes_ = geometry_bytes_ = page_sward_at_ = 0;
 }
 
 bool GpuScene::place_instances(std::span<const u32> indices,

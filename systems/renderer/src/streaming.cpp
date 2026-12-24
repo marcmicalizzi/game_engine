@@ -1,4 +1,5 @@
 #include <core/base/assert.h>
+#include <systems/renderer/page_sward.h>
 #include <systems/renderer/streaming.h>
 
 #include <algorithm>
@@ -244,6 +245,7 @@ void GeometryStreamer::copy_page(u32 page, u32 slot, u8* dst) {
       u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
   put(mesh.triangles.data() + desc.first_triangle, stage.triangles,
       u64{desc.triangle_count} * sizeof(u32));
+  stage_page_sward(data, page, stage.sward, dst);  // G313
   if (!stage.ray_tracing) return;
   put(mesh.vertices.data() + desc.first_vertex, stage.vertices,
       u64{desc.vertex_count} * sizeof(Vec3));
@@ -391,9 +393,11 @@ GeometryStreamer::Stage GeometryStreamer::stage_page(u32 page, u8* ring, u64 rin
   std::memcpy(dst, source_->bytes(handle), static_cast<usize>(bytes));
   // The two blocks the host owns, written over whatever the read left: the descriptors have to
   // carry *this* slot's offsets, and the 8-bit indices are packed from the triangles that just
-  // landed rather than read a second time.
+  // landed rather than read a second time. And the sward's records, where the scene keeps any: the
+  // host has them whatever the source, and no source writes their block (G313).
   patch_clusters(page, pool_slot, dst);
   pack_indices(page, dst);
+  stage_page_sward(scene_->data(), page, scene_->page_stage_layout(page).sward, dst);
   source_->release(handle);
   load_of_page_[page] = PageSource::k_no_load;
   uploads_.push_back(Upload{page, pool_slot, ring_base + at});
@@ -661,6 +665,11 @@ void GeometryStreamer::record_uploads(gfx::CommandList commands) {
          u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
     copy(scene_->triangles.buffer, stage.triangles, triangle_base * sizeof(u32),
          u64{desc.triangle_count} * sizeof(u32));
+    if (stage.sward != 0) {  // G313: into the attributes' tail, a record a pool vertex
+      constexpr u64 k_record = sizeof(geometry::ClusterFileSwardVertex);
+      copy(scene_->attributes.buffer, stage.sward, scene_->page_sward_at() + vertex_base * k_record,
+           u64{desc.vertex_count} * k_record);
+    }
     if (!rt) continue;
     copy(scene_->vertices.buffer, stage.vertices, vertex_base * sizeof(Vec3),
          u64{desc.vertex_count} * sizeof(Vec3));

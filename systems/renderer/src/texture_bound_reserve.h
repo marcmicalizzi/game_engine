@@ -4,10 +4,13 @@
 // texture.md, "Stage 3: the bytes go back to the device", item 7). A scene whose textures are held
 // by level swaps images inside its frames, and a swap allocates nothing: every list it touches is
 // reserved at the load to a bound stated here, and a swap or a read past its bound waits a frame. A
-// tile's admission is not covered: it grows lists of its own. gpu_scene_texture_bound.cpp reserves
-// by these and tests against them; texture_bound_reserve_tests.cpp holds them with no device.
+// tile's admission under a ceiling pushes to the same lists and to a few of its own, and theirs are
+// bounded by the mesh room and the texture room (W385, item 8). gpu_scene_texture_bound.cpp
+// reserves by these and tests against them; texture_bound_reserve_tests.cpp holds them with no
+// device.
 
 #include <core/base/types.h>
+#include <domain/geometry/material_sampling.h>
 
 #include <algorithm>
 
@@ -65,5 +68,37 @@ constexpr bool staging_ring_fits(u64 capacity, u64 head, u64 tail, u64 bytes) no
 // the rest of it nor its front long enough, and would wait for ever; one of half or less always
 // finds one of the two.
 constexpr u64 texture_ring_bytes(u64 largest) noexcept { return 2 * largest; }
+
+// ---- a tile's admission under a ceiling (W385) ----
+
+// The buffer copies one admitted mesh pushes, at the most (`GpuScene::admit_mesh`, which asserts
+// it): clusters, their LODs, positions, attributes, triangles, the two streams the ray tracing
+// chain reads, the clusters' materials and the records. A stream added there is added here.
+inline constexpr u32 k_mesh_copies = 9;
+
+// The textures one of a mesh's materials can name, so the references a mesh holds are at most this
+// many an entry of the material arena it takes, and have their places by the entry.
+inline constexpr u32 k_mesh_textures_a_material = geometry::k_material_slots;
+
+// The copies the meshes admitted between two frames push, at the most: a resident mesh takes a slot
+// and a cluster of the room, so no more than either are admitted. (A slot emptied and filled again
+// before one frame is counted once: a commit's allowance is two meshes, a room's slots thousands.)
+constexpr u32 mesh_arrival_copies(u32 slots, u32 clusters) noexcept {
+  return k_mesh_copies * std::min(slots, clusters);
+}
+
+// The images the textures admitted between two frames upload, at the most: each takes a free pair
+// of the texture room, which comes back only at a frame, and a normal map brings its variance.
+constexpr u32 texture_arrival_uploads(u32 room_pairs) noexcept { return 2 * room_pairs; }
+
+// **The ring shared with arrivals.** A swap leaves `arrivals` bytes in one piece behind it
+// (`staging_ring_fits` of both together), on a ring twice the largest swap and them. Then whatever
+// is admitted finds room, as long as what the frames in flight still read of arrivals and the new
+// ones come to no more than `arrivals`: beside a swap still read they are all in the piece left
+// behind the last one, and beside none the ring holds arrivals alone, at least twice as many bytes
+// as they are, so its longer free piece is long enough. 0: the ring is the swaps' as it was.
+constexpr u64 texture_shared_ring_bytes(u64 largest, u64 arrivals) noexcept {
+  return largest == 0 ? 0 : texture_ring_bytes(largest + arrivals);
+}
 
 }  // namespace engine::renderer

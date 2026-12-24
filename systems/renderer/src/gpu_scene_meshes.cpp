@@ -23,6 +23,8 @@
 // budget counts (`MeshRoom::cluster_bytes` is the worst case): a refusal is then a statement about
 // clusters alone, which is what the world's residency decides by.
 
+#include "texture_bound_reserve.h"  // W385: what an admission pushes and names, at the most
+
 #include <core/base/assert.h>
 #include <core/hash/hash.h>
 #include <core/log/log.h>
@@ -72,6 +74,7 @@ bool GpuScene::lay_out_mesh_slots(std::string* error) {
   mesh_room_ = MeshRoom{};
   mesh_use_ = MeshUse{};
   mesh_slots_.clear();
+  mesh_texture_keys_ = Vector<u64>{};
   free_mesh_clusters_.clear();
   free_mesh_materials_.clear();
   specular_refusals_said_.clear();  // a scene's life: said again by the next scene, never this one
@@ -191,6 +194,13 @@ u32 GpuScene::mesh_cluster_count(u32 mesh) const noexcept {
   return mesh < data_->parts.size() + slot_parts_.size() ? part_of(mesh).cluster_count : 0u;
 }
 
+// Where a mesh's texture keys are kept: by the first of its material entries, five an entry, which
+// is the most textures an entry's material names.
+u32 GpuScene::mesh_keys_at(const MeshSlot& slot) const noexcept {
+  return static_cast<u32>(slot.materials.offset - mesh_material_base_arena_) *
+         k_mesh_textures_a_material;
+}
+
 bool GpuScene::stage_bytes(u64 bytes, gfx::BufferResource& staging, u64& at, std::string* error) {
   at = 0;
   if (ring_take(bytes, at)) {
@@ -256,14 +266,23 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
                 " clusters of at most " + std::to_string(mesh_cluster_vertices_) + " and " +
                 std::to_string(mesh_cluster_triangles_) + ")");
   }
+  if (data.textures.size() > nm * k_mesh_textures_a_material) {
+    return fail(name + ": it names " + std::to_string(data.textures.size()) +
+                " textures, and its " + std::to_string(nm - 1) + " materials sample at most " +
+                std::to_string(k_mesh_textures_a_material) + " each");
+  }
   // **The materials, made as the load makes its own** (`fill_material`; texture.md, "Textures that
   // arrive after the load"): with their textures when every image a material samples is in the
   // scene's table — the caller acquired them, or the load holds them — and with their constants
   // otherwise, all or none as the load's rule is. Made before any room is taken, so a failure
-  // leaves nothing to give back.
+  // leaves nothing to give back. The two lists are the scene's, kept from one admission to the next
+  // (W385): under a texture ceiling they are reserved at the load, and without one they grow to the
+  // largest mesh and stay.
   const assets::MeshData& mesh_data = data.source.data;
   const u32 own = nm - 1;
-  Vector<TextureInfo> image_info(mesh_data.images.size());
+  Vector<TextureInfo>& image_info = admit_images_;
+  image_info.clear();
+  image_info.resize(mesh_data.images.size());
   bool built = !data.textures.empty();
   for (const PlacementTexture& texture : data.textures) {
     if (texture.image < image_info.size() && find_texture(texture.key, image_info[texture.image]))
@@ -290,7 +309,9 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
                ? image_info[static_cast<u32>(image)]
                : TextureInfo{};
   };
-  Vector<gfx::ResolveMaterial> made(nm);
+  Vector<gfx::ResolveMaterial>& made = admit_records_;
+  made.clear();  // every record from its defaults, none from the mesh before
+  made.resize(nm);
   u32 zeroed = 0;  // materials whose declared reflectance the record drops (R234)
   u32 first_zeroed = 0;
   u32 projection_refused = 0;  // materials whose projection is refused (R236), said once a mesh
@@ -494,17 +515,24 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
   }
   std::memcpy(base + at_materials, made.data(), u64{nm} * sizeof(gfx::ResolveMaterial));
   // A reference on each texture its materials sample, for as long as the mesh is resident: the
-  // caller's own (taken to have the texture in before the mesh) can go once this returns.
-  slot.textures.clear();
+  // caller's own (taken to have the texture in before the mesh) can go once this returns. The keys
+  // are kept at the place the mesh's run of the material arena gives them, five an entry, so no
+  // slot has a list to grow (W385).
+  slot.textures = 0;
   if (built) {
+    const u32 at = mesh_keys_at(slot);
+    if (mesh_texture_keys_.size() < at + data.textures.size())
+      mesh_texture_keys_.resize(at + data.textures.size());
     for (const PlacementTexture& texture : data.textures) {
       PlacementTexture named;  // the key alone: it is resident, so no bytes are asked for
       named.image = texture.image;
       named.key = texture.key;
-      if (acquire_texture(named, nullptr) == TextureAdmit::held) slot.textures.push_back(named.key);
+      if (acquire_texture(named, nullptr) == TextureAdmit::held)
+        mesh_texture_keys_[at + slot.textures++] = named.key;
     }
   }
 
+  [[maybe_unused]] const u32 copies_before = pending_geometry_.size();
   const auto copy = [&](const gfx::BufferResource& dst, u64 src, u64 dst_offset, u64 size) {
     if (size == 0) return;
     pending_geometry_.push_back(TerrainUpdate::GeometryCopy{
@@ -525,6 +553,8 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
   copy(cluster_materials, at_cluster_materials, c0 * sizeof(u32), u64{nc} * sizeof(u32));
   copy(materials, at_materials, slot.materials.offset * sizeof(gfx::ResolveMaterial),
        u64{nm} * sizeof(gfx::ResolveMaterial));
+  ENGINE_ASSERT(pending_geometry_.size() - copies_before <= k_mesh_copies,
+                "a mesh's copies are what the pending list is reserved by (W385)");
   pending_geometry_bytes_ += total;
   // W167: records naming a texture the residency holds are kept with it, so a swap rewrites them.
   texture_bound_admitted(static_cast<u32>(slot.materials.offset),
@@ -591,8 +621,8 @@ void GpuScene::retire_mesh(u32 mesh) noexcept {
   give_range(free_mesh_materials_, slot.materials);
   // Its textures' references back: one nobody else holds leaves the table now and its image once
   // the frames in flight are done (gpu_scene_textures.cpp).
-  for (const u64 key : slot.textures)
-    release_texture(key);
+  for (u32 k = 0; k < slot.textures; ++k)
+    release_texture(mesh_texture_keys_[mesh_keys_at(slot) + k]);
   slot = MeshSlot{};
 }
 

@@ -2,6 +2,7 @@
 // docs/subsystems/renderer.md, "Reflections on smooth surfaces"): the least an image can give,
 // found from a decoded image and from a built one, and `renderer.reflect.cut_m`'s word on the
 // resolve's pipelines. No case opens a device.
+#include <core/containers/vector.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/reflect_cut.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -18,7 +19,7 @@
 
 namespace engine::renderer::detail {
 // gpu_scene_textures.cpp's, declared here as gpu_scene.cpp declares them.
-bool built_texture_least_of(const texture::TextureData& t, Vec4& least);
+bool built_texture_least_of(const texture::TextureData& t, Vec4& least, Vector<u8>& rgba);
 bool decoded_texture_least_of(const image::Image& decoded, bool srgb, Vec4& least);
 }  // namespace engine::renderer::detail
 
@@ -146,15 +147,16 @@ TEST_CASE("surface reflect: a built image's least is read at its first level of 
   for (u32 i = 0; i < 64u * 64u * 4u; ++i)
     built.data[i] = 15;
   Vec4 least{};
-  REQUIRE(load::built_texture_least_of(built, least));
+  Vector<u8> texels;  // one for every read, as the scene keeps one (W385): none leaves a trace
+  REQUIRE(load::built_texture_least_of(built, least, texels));
   CHECK(least.y == unit(204));
   // One chain of nothing but larger levels is read at its last.
   built.levels.resize(1);
-  REQUIRE(load::built_texture_least_of(built, least));
+  REQUIRE(load::built_texture_least_of(built, least, texels));
   CHECK(least.y == unit(15));
   // No level: no answer, and the material's bound is then the unknown one, which flags.
   built.levels.clear();
-  CHECK_FALSE(load::built_texture_least_of(built, least));
+  CHECK_FALSE(load::built_texture_least_of(built, least, texels));
 }
 
 // The words a pipeline is given, which is all a case with no device can see: what the driver makes

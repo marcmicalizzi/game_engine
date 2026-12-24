@@ -9,8 +9,11 @@
 // second, its image a few recorded frames later, in bytes; a texture let go and wanted again
 // before then comes back without an upload; the room's refusal names its bound and the mesh draws
 // its constants; an alpha-tested rock draws its holes, as the whole read does, only in a scene
-// told to expect one; on the ray path the textured rocks are the whole read's; and a foliage
-// material a tile hands after the first frame is lit from both sides whatever was declared.
+// told to expect one; on the ray path the textured rocks are the whole read's; a foliage material a
+// tile hands after the first frame is lit from both sides whatever was declared; and under a
+// texture ceiling a tile's mesh shares the load's held textures, follows their swaps, and allocates
+// nothing as it arrives.
+#include "../src/texture_bound_reserve.h"
 #include "test_device.h"
 
 #include <core/memory/memory.h>
@@ -482,8 +485,9 @@ TEST_CASE("mesh textures: a shared texture is uploaded once and leaves after the
   // What an admission costs the committing thread — the frame's, in a windowed host — counted as
   // the frame loop's allocation test counts (renderer.md, "The frame loop allocates nothing"): an
   // admission is not steady state and has its allowance, so these are stated, and bounded by what
-  // the code makes (the material records, the slot's keys, the key list's growth): no device
-  // buffer while the staging ring has room, since an image is not one.
+  // the code makes (the kept scratch's growth, the pending copies', the key list's): no device
+  // buffer while the staging ring has room, since an image is not one. Under a texture ceiling
+  // they are reserved at the load (W385), which the last case of this file holds at zero.
   PlacementMeshData second_rock;
   REQUIRE_MESSAGE(rig.make(2, second_rock), rig.error);
   const u64 allocations_before = mem::allocations_on_thread();
@@ -1170,4 +1174,177 @@ TEST_CASE("mesh textures: a held texture swapped in the frame a tile's mesh arri
   CHECK(d.depth == 0);
   CHECK(d.ids == 0);
   CHECK(d.color == 0);
+}
+
+// **A tile's admission under a ceiling allocates nothing in the frame loop** (roadmap W385;
+// texture.md, "Stage 3: the bytes go back to the device", item 8). The renderer's half, counted on
+// the frame's thread over the hand-over, the retirement, the textures, the mesh and the frame:
+// tile 2's rock, whose two maps are the load's held ones, goes out and in again before every frame,
+// and every eighth frame tiles 1 and 3 go, with the map the scene had no other use for, to come
+// back five frames later, when its image has gone and it is uploaded again. All the while the
+// camera looks away past the hold and back, so the held textures are trimmed and promoted beside
+// the arrivals. The first pass is the warm-up, as in engine-view's frame loop flights; the second
+// makes no engine allocation and no device buffer. The meshes are built outside the count, as a
+// world builds them on its workers. The last frame is the scene read whole.
+//
+// With no ceiling nothing of this is reserved: the same scene's ring is the terrain's own size, and
+// its pending lists have not the room the admissions' bound asks for.
+//
+// `by_runs`: the ceiling's frames record their copies by runs (R440), whose two lists take their
+// room from the pending list's own.
+static void admit_beside_swaps(bool by_runs) {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const u32 look = test::k_tile_rock_textured;
+  test::TempDir tmp{"engine_renderer_mesh_textures_admission"};
+  Rig whole;
+  REQUIRE_MESSAGE(whole.build(gpu.device, describe(tmp, true, look, look), plain(), false, look),
+                  whole.error);
+  CapturedFrame w;
+  REQUIRE_MESSAGE(whole.shoot(w), whole.error);
+  Rig none;
+  REQUIRE_MESSAGE(none.build(gpu.device, describe(tmp, false, look, look), plain(), true, look),
+                  none.error);
+  REQUIRE_FALSE(none.scene.texture_bound_active());
+  const Scope cap("renderer.textures.ceiling_mib", "0.001");
+  const Scope hold("renderer.textures.hold_s", "0.25");
+  const Scope floor("renderer.textures.floor", "4");
+  const Scope runs("renderer.flight_only.geometry_copy_runs", by_runs ? "true" : "false");
+  Rig held;
+  REQUIRE_MESSAGE(held.build(gpu.device, describe(tmp, false, look, look), plain(), true, look),
+                  held.error);
+  REQUIRE(held.scene.texture_bound_active());
+  REQUIRE(held.scene.texture_bound_use().managed == 2);
+  const GpuScene::MeshRoom& room = held.scene.mesh_room();
+  const u64 arrival_copies = mesh_arrival_copies(room.slots, room.clusters);
+  CHECK(held.scene.pending_copy_room() >= arrival_copies);
+  CHECK(none.scene.pending_copy_room() < arrival_copies);
+  CHECK(held.scene.terrain_staging_bytes() > none.scene.terrain_staging_bytes());
+
+  PlacementMeshData built[k_tiles];
+  for (u32 t = 0; t < k_tiles; ++t) {
+    REQUIRE_MESSAGE(held.make(t, built[t]), held.error);
+    REQUIRE_MESSAGE(built[t].textures.size() == 2, built[t].textures_why);
+  }
+  // The world's order, with no build in it.
+  const auto put_in = [&](u32 tile, u32 slot) {
+    for (const PlacementTexture& texture : built[tile].textures) {
+      REQUIRE_MESSAGE(
+          held.renderer.acquire_texture(texture, &held.error) == GpuScene::TextureAdmit::held,
+          held.error);
+    }
+    REQUIRE_MESSAGE(held.renderer.admit_mesh(room.first_mesh + slot, built[tile], &held.error),
+                    held.error);
+    for (const PlacementTexture& texture : built[tile].textures)
+      held.renderer.release_texture(texture.key);
+    held.slot_of_tile[tile] = slot;
+  };
+  const auto take_out = [&](u32 tile) {
+    REQUIRE_MESSAGE(
+        held.renderer.retire_mesh(room.first_mesh + held.slot_of_tile[tile], &held.error),
+        held.error);
+  };
+  for (u32 t = 0; t < k_tiles; ++t)
+    put_in(t, t);
+  REQUIRE_MESSAGE(held.hand_over(k_in_order), held.error);
+
+  u32 step = 0;
+  const auto fly_one = [&](bool away) {
+    const u32 phase = step++ % 8;
+    const u32 only_0[1] = {0};
+    const u32 all_but_2[3] = {0, 1, 3};
+    const u32 all_but_pair[2] = {0, 2};
+    // What stays drawn while tile 2's mesh goes: tiles 1 and 3 too, unless they are out or going.
+    REQUIRE_MESSAGE(held.hand_over(phase > 5 ? std::span<const u32>(all_but_2)
+                                             : std::span<const u32>(only_0)),
+                    held.error);
+    if (phase == 0) {
+      take_out(1);
+      take_out(3);
+    }
+    const u32 from = held.slot_of_tile[2];
+    take_out(2);
+    put_in(2, from == 2 ? 4 : 2);
+    if (phase == 5) {
+      put_in(1, 1);
+      put_in(3, 3);
+    }
+    REQUIRE_MESSAGE(held.hand_over(phase < 5 ? std::span<const u32>(all_but_pair)
+                                             : std::span<const u32>(k_in_order)),
+                    held.error);
+    FrameDesc frame;
+    frame.camera.position = WorldPos{-9.0, 13.0, 17.0};
+    frame.camera.target = away ? WorldPos{-19.0, 25.0, 33.0} : WorldPos{1.0, 0.5, 1.0};
+    held.renderer.begin_frame();
+    REQUIRE_MESSAGE(held.renderer.submit_frame(frame, &held.error) != 0, held.error);
+  };
+  // Away until the trim has swapped, and back until the promotions have: at least a second each on
+  // the residency's clock (1/60 s a frame), four times the hold, and as many whole rounds of eight
+  // as the reader's thread takes to bring the levels.
+  struct Pass {
+    u64 demotions = 0;
+    u64 promotions = 0;
+    u64 uploaded = 0;
+    u32 frames = 0;
+  };
+  const auto pass = [&] {
+    constexpr u32 k_least = 64;
+    constexpr u32 k_most = 8000;
+    const TextureBoundUse& bound = held.scene.texture_bound_use();
+    const u64 demotions = bound.demotions;
+    const u64 promotions = bound.promotions;
+    const u64 uploaded = held.scene.texture_use().uploaded;
+    const u32 from = step;
+    for (u32 f = 0; f < k_least || f % 8 != 0 || (f < k_most && bound.demotions == demotions); ++f)
+      fly_one(true);
+    for (u32 f = 0; f < k_least || f % 8 != 0 || (f < k_most && bound.promotions == promotions);
+         ++f)
+      fly_one(false);
+    return Pass{bound.demotions - demotions, bound.promotions - promotions,
+                held.scene.texture_use().uploaded - uploaded, step - from};
+  };
+  const Pass first = pass();
+  const u64 overflows = held.scene.terrain_staging_overflows();
+  const u64 allocations_before = mem::allocations_on_thread();
+  const u64 buffers_before = gfx::buffers_created_on_thread();
+  const Pass second = pass();
+  const u64 allocations = mem::allocations_on_thread() - allocations_before;
+  const u64 buffers = gfx::buffers_created_on_thread() - buffers_before;
+  MESSAGE("the second pass, " << second.frames << " frames (the first " << first.frames
+                              << "), each with a mesh out and in: " << second.uploaded
+                              << " textures uploaded, " << second.demotions << " demotions, "
+                              << second.promotions << " promotions; " << allocations
+                              << " allocations and " << buffers << " device buffers");
+  // The premises: both kinds of swap, and a tile's own texture, came inside the counted pass.
+  CHECK(second.demotions >= 1);
+  CHECK(second.promotions >= 1);
+  CHECK(second.uploaded >= second.frames / 8);
+  CHECK(allocations == 0);
+  CHECK(buffers == 0);
+  CHECK(held.scene.terrain_staging_overflows() == overflows);
+  std::string why;
+  CHECK_MESSAGE(held.scene.validate_tables(&why), why);
+
+  // Every tile is in at the end of a round of eight; the levels the picture asks for settle.
+  CapturedFrame last;
+  for (u32 f = 0; f < 90; ++f)
+    REQUIRE_MESSAGE(held.shoot(last), held.error);
+  const Difference d = compare(w, whole, last, held);
+  MESSAGE("against the whole read: " << d.depth << " depths, " << d.color << " colours, " << d.ids
+                                     << " ids over " << d.rock_pixels << " rock pixels");
+  CHECK(d.rock_pixels > 3000);
+  CHECK(d.depth == 0);
+  CHECK(d.ids == 0);
+  CHECK(d.color == 0);
+}
+
+TEST_CASE("mesh textures: under a ceiling a tile's admission allocates nothing in a second pass") {
+  admit_beside_swaps(false);
+}
+
+TEST_CASE("mesh textures: an admission under a ceiling allocates nothing recorded by runs either") {
+  admit_beside_swaps(true);
 }

@@ -1273,10 +1273,10 @@ class GpuScene {
   u32 flora_motion_vertices() const noexcept {
     return flora() ? static_cast<u32>(flora_motion_.size / 4u) : 0u;
   }
-  // The vertices' own shade (G245): section 41's record a scene-wide vertex, as far as the last
-  // mesh that has them, the neutral record between; 0 and 0 for none kept and for a streamed scene.
-  u64 sward_shade() const noexcept { return sward_shade_.address; }
-  u32 sward_shade_vertices() const noexcept { return static_cast<u32>(sward_shade_.size / 4u); }
+  // The vertices' own shade (G245): section 41's record a scene-wide vertex, up to the last mesh
+  // that has them, or a pool vertex of a streamed scene (G313, page_sward.h); 0 and 0 for none.
+  u64 sward_shade() const noexcept;
+  u32 sward_shade_vertices() const noexcept;
   // Poses every tree's parts into the region of the frame's place (frame_places.h: the renderer's,
   // the one index of every table a later frame reads; never `slot`'s, which keeps the sway caps
   // alone: T383, R419) and returns its address (0 with no
@@ -1821,6 +1821,7 @@ class GpuScene {
   u32 page_count() const noexcept { return page_count_; }
   u32 page_slots() const noexcept { return page_slots_; }
   u32 slot_vertices() const noexcept { return slot_vertices_; }
+  u64 page_sward_at() const noexcept { return page_sward_at_; }  // in `attributes`; 0: none (G313)
   u32 slot_triangles() const noexcept { return slot_triangles_; }
   u32 max_requests() const noexcept { return max_requests_; }
   u64 page_budget_bytes() const noexcept { return page_budget_bytes_; }
@@ -1873,6 +1874,7 @@ class GpuScene {
     u64 triangles = 0;   // one packed u32 a triangle
     u64 vertices = 0;    // float positions, only when the frame builds acceleration structures
     u64 indices8 = 0;    // and their 8-bit form, packed on the host from `triangles`
+    u64 sward = 0;       // G313: geometry::ClusterFileSwardVertex a vertex; 0 when none was kept
     u64 total = 0;
     bool ray_tracing = false;
   };
@@ -2116,6 +2118,7 @@ class GpuScene {
   bool create_terrain(const ResolvedSettings& resolved, std::string* error);
   bool create_flora(std::string* error);
   bool create_sward_shade(std::string* error);  // gpu_scene_place.cpp (G245)
+  u64 lay_out_page_sward(u64 attribute_bytes) noexcept;  // page_sward.cpp (G313)
   bool make_flora_poses(std::string* error);
   bool make_deform_tables(bool frames, std::string* error);
   // W192: the live bodies' grids and their slot copies; `live_of[i]` the instance's live body.
@@ -2232,7 +2235,7 @@ class GpuScene {
     Range materials;  // of the material table, absolute entries
     u64 payload = 0;
     bool loaded = false;
-    Vector<u64> textures;  // the keys it holds a reference on (`acquire_texture`)
+    u32 textures = 0;  // the keys it holds a reference on, in `mesh_texture_keys_` (W385)
   };
   // ---- textures that arrive after the load (gpu_scene_textures.cpp) ----
   // What a material needs of a texture the scene holds, the load's or an admitted one.
@@ -2291,14 +2294,12 @@ class GpuScene {
                           const gfx::ImageResource& image, gfx::ImageViewHandle view);
   u32 texture_bound_place_variance(u64 key, const gfx::ImageResource& image,
                                    gfx::ImageViewHandle view);
-  // W167: the chunks a held texture's image is placed in (null with no state), which the load's
-  // upload of a held texture names and whose `destroy_image` frees one it could not place.
+  // W167: the chunks held images are placed in (null: no state); the load names them too.
   gfx::ImageChunks* texture_bound_chunks() noexcept;
   void destroy_held_image(gfx::ImageChunks* chunks, gfx::ImageResource& image) noexcept;
   u64 texture_bound_ring_bytes() const noexcept;  // W169: the least staging ring its swaps need
-  // W167: under a ceiling alone (no bound) a held texture is offered to the meshes tiles hand, at
-  // its current pair's slot (~0u: not held, or the bound on, where a tile's mesh brings its own),
-  // and an admitted mesh's records that name a held pair are kept with it: a swap rewrites them.
+  // W167: under a ceiling alone a held texture is offered to tiles' meshes at its current pair's
+  // slot (~0u: not held, or the bound on), and their records that name it follow its swaps.
   u32 texture_bound_slot(u64 key) const noexcept;
   void texture_bound_admitted(u32 first_material, std::span<const gfx::ResolveMaterial> made);
   void texture_bound_retired(u32 first_material, u32 count) noexcept;
@@ -2316,15 +2317,13 @@ class GpuScene {
   // R378: a tile's undeclared facts (gpu_scene_meshes.cpp): each (mesh, fact) counted once, sorted.
   void take_undeclared_facts() noexcept;  // at create: the record's, under the mesh room
   void note_undeclared(u64 mesh_identity, u32 fact);
-  // Each of `bits` noted for the mesh `data` names (by its source and its path).
-  void note_undeclared_facts(const PlacementMeshData& data, u32 bits);
+  void note_undeclared_facts(const PlacementMeshData& data, u32 bits);  // each of `bits`, for it
   FactGate fact_gate_;  // R402
   u32 admit_held_ = 0;
   void record_undeclared() noexcept;  // at destroy: into the record, best effort
   Vector<u64> undeclared_said_;
   std::string facts_record_;
-  u32 undeclared_facts_ = 0;
-  u32 undeclared_count_ = 0;
+  u32 undeclared_facts_ = 0, undeclared_count_ = 0;
   mutable std::mutex texture_keys_mutex_;
   Vector<u64> texture_keys_;  // every key the table holds, sorted: `texture_resident`'s
   bool lay_out_mesh_slots(std::string* error);
@@ -2339,8 +2338,12 @@ class GpuScene {
   MeshRoom mesh_room_;
   MeshUse mesh_use_;
   Vector<MeshSlot> mesh_slots_;
-  Vector<Range> free_mesh_clusters_;
-  Vector<Range> free_mesh_materials_;
+  u32 mesh_keys_at(const MeshSlot& slot) const noexcept;
+  Vector<u64> mesh_texture_keys_;               // five a material entry of the arena (W385)
+  Vector<TextureInfo> admit_images_;            // an admission's scratch, kept for the next:
+  Vector<gfx::ResolveMaterial> admit_records_;  // its images' textures, its records, and the
+  Vector<u8> admit_texels_;                     // decoded level a texture's means are taken from
+  Vector<Range> free_mesh_clusters_, free_mesh_materials_;
   u32 mesh_part_base_ = 0;      // slot 0's place in `slot_parts_`
   u32 mesh_cluster_base_ = 0;   // the arena's first cluster
   u64 mesh_vertex_base_ = 0;    // the arenas' first vertex and triangle: cluster c of the arena
@@ -2404,6 +2407,7 @@ class GpuScene {
   u32 flora_parts_ = 0;
   gfx::BufferResource flora_motion_;  // geometry::ClusterFileMotionVertex per scene-wide vertex
   gfx::BufferResource sward_shade_;   // geometry::ClusterFileSwardVertex per scene-wide vertex
+  u64 page_sward_at_ = 0;             // or a streamed scene's: their first byte in `attributes`
   gfx::BufferResource flora_poses_;   // k_joint_slots regions of gfx::FloraPartPose[flora_parts_]
   std::unique_ptr<TerrainSampler> flora_ground_;
   FloraStats flora_stats_;

@@ -1074,8 +1074,8 @@ float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch t
 // where the instance's own hand-off band starts** (`InstanceDesc::band`, which the scene gave it:
 // G136), whichever of the two forms it is, and at the constant's distance for an instance with no
 // role, whose band says nothing of a distance (gfx::sward_shade_end_m is this choice on the CPU).
-// A streamed scene hands over no records (`GpuScene::create_sward_shade`): its vertices are its
-// page slots'.
+// A streamed scene's records are laid out by its page slots' vertices, which are the ones its
+// triangles name (`GpuScene::sward_shade`, G313).
 SwardShade sward_vertex_shade(ResolveParams* params, InstanceDesc instance, TriangleFetch tri,
                               float3 b, float distance_m) {
   if (k_sward_shade_fade == 0u || params->sward_shade == 0) return sward_shade_none();
@@ -1094,8 +1094,7 @@ SwardShade sward_vertex_shade(ResolveParams* params, InstanceDesc instance, Tria
 // of the field kind (`sward_canopy`'s test) whose triangle carries a sward's vertex records, a
 // corner at least away from the neutral one, under a material with a normal map, which in such a
 // mesh is the picture of the blades the card stands for; a modelled blade has its own normals and
-// none. A scene streamed in pages has no records (`sward_vertex_shade`), so its cards stay the
-// planes they were, as do the ones that page's "What is not told" lists.
+// none. The cards that page's "What is not told" lists stay the planes they were.
 bool sward_card_pixel(ResolveParams* params, InstanceDesc instance, TriangleFetch tri,
                       ResolveMaterial material) {
   if (k_sward_card_law == 0u || params->sward_shade == 0) return false;

@@ -5,6 +5,7 @@
 // that sample each one, the material records that name each one, the images leaving, and the one
 // thread that reads a promotion's levels off the frame. gpu_scene_texture_bound.cpp is its code.
 
+#include "texture_bound_names.h"
 #include "texture_bound_reserve.h"
 
 #include <core/base/types.h>
@@ -49,10 +50,9 @@ struct TextureBoundState {
     gfx::ImageViewHandle view;
     gfx::ImageResource variance_image;
     gfx::ImageViewHandle variance_view;
-    Vector<u32> materials;  // indices into `materials` below: the records that name it
-    bool placed = false;    // the load uploaded it (a key no mesh's built set reached is not)
-    bool late = false;      // counted late at the current `now_top`
-    bool unread = false;    // a read of its file failed, which is said once and not at each ask
+    bool placed = false;  // the load uploaded it (a key no mesh's built set reached is not)
+    bool late = false;    // counted late at the current `now_top`
+    bool unread = false;  // a read of its file failed, which is said once and not at each ask
     // Stage 2, the residency (R172; texture.md, "Stage 2: the trim under a ceiling"). On the
     // residency's clock (`now`): the last time level `l` or a finer one was asked by the feedback
     // or made resident, so the levels' times never fall towards the coarse end, and a level is
@@ -112,10 +112,14 @@ struct TextureBoundState {
   Vector<Vector<User>> mesh_users;  // per mesh of the scene
   Vector<Vec4> mesh_sphere;         // per mesh: mesh-space centre, radius
   Vector<MaterialCopy> materials;
-  // W167: the copies of records an admitted tile mesh wrote (under a ceiling alone), by the
-  // material index, and the copies its retirement freed for the next.
-  HashMap<u32, u32> copy_of_material;
+  TextureNames names;  // which of `materials` name each texture (W385; texture_bound_names.h)
+  // W167: the copies of records an admitted tile mesh wrote (under a ceiling alone), by the entry
+  // of the mesh room's material arena (~0u: none kept; empty with no arena), and the copies its
+  // retirement freed for the next. An arrival allocates for none of these (W385): each is reserved
+  // at the load, `materials` and `names` to the load's records and the arena's.
+  Vector<u32> copy_of_entry;
   Vector<u32> free_materials;
+  u64 arrivals = 0;  // the ring's bytes a swap leaves for tiles' stagings (W385), 0: none kept
   Vector<Leaving> leaving;
   Vector<u32> free_pairs;
   u32 first_slot = 0;

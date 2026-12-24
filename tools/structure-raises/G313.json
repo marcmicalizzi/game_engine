@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G313",
+  "reason": "a page's sward block and its tail in gpu_scene, whose work is page_sward.cpp's, and the renderer page's section on them",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 6,
+    "renderer.gpu_scene_h.lines": 4,
+    "page:docs/subsystems/renderer.md": 3020,
+    "page:docs/subsystems/flora.md": -35,
+    "page:docs/experiments/grass-kinds.md": -17,
+    "page:docs/experiments/grass-sward.md": -33
+  }
+}

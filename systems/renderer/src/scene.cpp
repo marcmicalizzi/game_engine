@@ -42,6 +42,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
 #include <systems/renderer/handoff_band.h>
+#include <systems/renderer/page_sward.h>
 #include <systems/renderer/pair_account.h>  // mesh_casters
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
@@ -654,7 +655,12 @@ void lay_out_pages(const SceneDesc& desc, const char* what, u32 page_bytes, Sour
   std::string page_error;
   geometry::ClusterPagesOptions options;
   if (page_bytes > 0) options.page_bytes = page_bytes;
+  // A sward's records go with the vertices they belong to (G313; page_sward.h).
+  Vector<geometry::ClusterDesc> before;
+  if (!out.sward_vertices.empty()) before = lod.mesh.clusters;
   if (geometry::build_cluster_pages(lod, options, pages, &page_error, &source_of_cluster)) {
+    move_sward_records({before.data(), before.size()},
+                       {source_of_cluster.data(), source_of_cluster.size()}, out.sward_vertices);
     geometry::permute_cluster_array(source_of_cluster, out.part_of_cluster);
     if (!out.lod_coverage.empty())
       geometry::permute_cluster_array(source_of_cluster, out.lod_coverage);
@@ -791,11 +797,12 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
     pages = std::move(container_data.pages);
     if (pages.pages.empty()) {
       lay_out_pages(desc, container.c_str(), 0, out, lod, pages);
-      // The layout renumbers the vertices, and the motion records are the container's order.
+      // The layout renumbers the vertices, and the motion records are the container's order. A
+      // sward's are not dropped: the layout moved them (G313), and its far cards' container, which
+      // the cook writes without a table, is told as cards by nothing else.
       out.motion_parts.clear();
       out.motion_vertices.clear();
       out.structural_parts.clear();
-      out.sward_vertices.clear();
     }
   }
   ENGINE_LOG_INFO(log_renderer, "mesh loaded", log::field("path", container),

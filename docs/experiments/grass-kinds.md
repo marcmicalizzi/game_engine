@@ -1364,11 +1364,10 @@ of a kind was one flat tone, its base as bright under the sky as its tip. Behind
 without one is neutral, and a neutral record (all the sky, the material's own chlorophyll, live)
 returns the pixel's bytes unchanged. Nothing asks for a species or a generator.
 
-**A scene streamed in pages draws none yet: that is the row's second stage.** The records are laid
-out by scene-wide vertex, and the streamer rewrites a resident cluster's vertices to its page's slot
-of the pool, so they would be read at some other vertex's place. Until the pages carry the records
-themselves a streamed scene uploads none (`GpuScene::create_sward_shade`) and its picture is the one
-with the switch off.
+**A scene streamed in pages carries them in its pages** (G313, built 2026-12-24, not yet drawn on a
+card). A whole scene's records are laid out by scene-wide vertex, and the streamer rewrites a resident
+cluster's vertices to its page's slot of the pool, so a streamed scene's are laid out by pool vertex
+and arrive with the page ([renderer](../subsystems/renderer.md#a-page-carries-its-vertices-shade)).
 
 **The occlusion is the sky's and the bounce's, never the sun's.** The byte is `89 + 166 · arc`, 0.35
 at the root to 1 at the tip. It multiplies the indirect light where a material's occlusion map does;
