@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R268",
+  "reason": "the rule for a cluster cache grown from the frames' own overflow, its swap and what holds it (renderer.md), and the transfer barrier it records with (gfx.md)",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2354,
+    "page:docs/subsystems/gfx.md": 18
+  }
+}
