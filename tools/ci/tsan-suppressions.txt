@@ -8,7 +8,14 @@
 # before it holds the mutex, while the thread that holds it writes the id in `try_lock`, `lock` or
 # `unlock`. Only the calling thread ever writes its own id, so an old value cannot make the assert
 # fire wrongly. The function touches the id and the mutex alone, so what the mutex guards is still
-# checked; `JPH::SharedMutex` is another name and is not covered. One real fault is hidden with it: a
-# race between a lock and the freeing of the object that holds the mutex (run on 2026-12-24: reported
-# without this line, silent with it), so a world freed while another thread locks in it is not seen.
+# checked; `JPH::SharedMutex` is another name and is not covered. Two real faults are hidden with it
+# (run on 2026-12-24, each reported without this line and silent with it): a lock taken on a mutex
+# inside an object already freed, whether the free and the lock were ordered or not, so a world
+# freed before or while another thread locks in it is not seen; and an unordered access to the
+# mutex's own bytes where the access it meets is try_lock's (one that meets lock's or unlock's is
+# still reported).
+#
+# Take this line away when the pin of Jolt (ENGINE_JOLT_TAG in cmake/EnginePhysics.cmake, 5.6.0
+# when this was written) moves to 5.7.0 or later: from that release `Jolt/Core/Mutex.h` holds the
+# id in an atomic, read and written with relaxed loads and stores, so the assert is no race.
 race:^JPH::Mutex::try_lock()$
