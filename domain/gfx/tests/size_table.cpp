@@ -19,6 +19,7 @@
 #include <domain/gfx/ray_visibility.h>
 #include <domain/gfx/resources.h>
 #include <domain/gfx/rhi.h>
+#include <domain/gfx/rt_cache_keep.h>
 #include <domain/gfx/rt_keep.h>
 #include <domain/gfx/sky.h>
 #include <domain/gfx/vertex_color.h>
@@ -164,6 +165,9 @@ ENGINE_EXPECT_SIZE(136, 8, gfx::ClusterCacheTables);
 // four addresses and the keys' length, read by `clas_records.slang`'s keep passes through
 // `ClusterRecordParams::keep`.
 ENGINE_EXPECT_SIZE(88, 8, gfx::ClusterKeepTables);
+// The key block of a frame short of its structure cache and its own set (rt_cache_keep.h, R190):
+// six indirect dispatches, the cut and the counts it was made from, 32 words the device writes.
+ENGINE_EXPECT_SIZE(128, 4, gfx::ClusterCacheKeyBlock);
 // tlas_references.slang's push block: two addresses and the count (2026-10-04).
 // 80, not 24: the instance table and the frame's eye, because the dispatch writes each record's
 // transform from the eye every frame as well as its reference (ADR-0053, 2026-10-05).
