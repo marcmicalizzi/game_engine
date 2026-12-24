@@ -49,7 +49,13 @@ function Use-Temp([string]$path, [scriptblock]$what) {
   try {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $path) }
     & $what
-  } finally { for ($i = 0; $i -lt $names.Count; $i++) { [Environment]::SetEnvironmentVariable($names[$i], $saved[$i]) } }
+  } finally {
+    # A null given to a .NET string parameter arrives as '', which from .NET 9 on sets an empty variable.
+    for ($i = 0; $i -lt $names.Count; $i++) {
+      if ($null -eq $saved[$i]) { Remove-Item -LiteralPath "Env:$($names[$i])" -ErrorAction SilentlyContinue }
+      else { [Environment]::SetEnvironmentVariable($names[$i], $saved[$i]) }
+    }
+  }
 }
 
 # A pwsh that starts and dies before it reads a script: the program is there, and its runtime cannot
@@ -151,6 +157,13 @@ exit 0
   Test-That 'one that answered and left a process holding its output: its code, and a fault at the next check that says so' {
     $r.Verdict -eq 'answered' -and $r.Code -eq 0 -and $r.LeftRunning -and $heard -and $told -match '^the child left a process running \(exit 0 after 1[5-9]' -and $told -match 'that process was not stopped'
   } { $r | Out-String; $told }
+
+  $before = $env:TMP
+  try {
+    Remove-Item -LiteralPath Env:TMP -ErrorAction SilentlyContinue
+    $within = Use-Temp $scratch { $env:TMP }
+    Test-That 'the three variables are put back, one that was not set by its absence' { $within -eq $scratch -and -not (Test-Path -LiteralPath Env:TMP) }
+  } finally { if ($null -ne $before) { $env:TMP = $before } }
 
   Write-Host 'the script sees what `pwsh -File` gives it'
   $echo = New-Script 'echo.ps1' @'
