@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F40",
+  "reason": "what-to-run.md: whose figure the embedded unit's 46 MiB is, Clang's beside it, and the script that reads the cost files, a clause each",
+  "date": "2026-12-24",
+  "by": "F40",
+  "deltas": {
+    "page:docs/ci/what-to-run.md": 142
+  }
+}
