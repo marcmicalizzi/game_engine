@@ -881,13 +881,19 @@ u32 thinning_code(f32 share, f64 unit) {
 // over a finer ladder, and that pick exactly where a class names no steps. A low `unit` takes the
 // denser rung, as it takes the denser thinning code, so the near form and the card round together.
 // `k_card_none` where the cell draws no card. `random` picks the variant, as every ring's does.
-u32 far_card(const Entry& entry, const Vector<u32>& list, f32 density, u64 random, f64 unit) {
+// G168: the class above and the one below are each drawn by the cell's wetness, `wet_unit` the near
+// form's own draw for it. A wetter family has its class's density, so the rungs are the list's.
+u32 far_card(const Entry& entry, const Vector<u32>& list, f32 density, u64 random, f64 unit,
+             f64 wet, f64 wet_unit) {
   if (!(density > 0)) return k_card_none;
   const auto& families = entry.params.families;
   u32 upper = 0;
   while (upper + 1 < list.size() && families[list[upper]].density < density)
     ++upper;
-  const u32 above = list[upper];
+  const auto grown = [&](u32 first) {
+    return entry.wetter_count != 0 ? wet_family(entry, first, wet, wet_unit) : first;
+  };
+  const u32 above = grown(list[upper]);
   // In sixteenths of the class above.
   const f64 whole = static_cast<f64>(k_sward_card_sixteenths);
   const f64 at = static_cast<f64>(families[above].density);
@@ -909,7 +915,7 @@ u32 far_card(const Entry& entry, const Vector<u32>& list, f32 density, u64 rando
   }
   const u32 step = unit * (high - low) < wanted - low ? high_step : low_step;
   if (step == 0 && upper == 0) return k_card_none;
-  const u32 family = step == 0 ? list[upper - 1] : above;
+  const u32 family = step == 0 ? grown(list[upper - 1]) : above;
   const u32 variants = families[family].near.size();
   const u32 variant = static_cast<u32>(random % variants);
   if (step == 0 || step == k_sward_card_sixteenths)
@@ -1584,7 +1590,8 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       bool laid = false;  // G308: a block lays the paint below the cell
       // G275: the card this cell draws past the pool's reach, rounded by the near form's own draw.
       const u32 far_mesh = far_share ? far_card(entry, entry.form_families[form], density, random,
-                                                unit_of(random, 13))
+                                                unit_of(random, 13), at_cell.wet,
+                                                unit_of(random, 15))
                                      : k_card_none;
       if (shared) {
         f32 share = 1.0f;
