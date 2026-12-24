@@ -1,6 +1,7 @@
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/render_graph.h>
 #include <domain/sim/scheduler.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/water_live/live_water.h>
 
 #include <algorithm>
@@ -897,6 +898,20 @@ water_state::Config step_config(const DomainDesc& domain, const LiveOptions& opt
   return config;
 }
 
+// W403: a flight turns the wet workgroups on by name, with no rebuild; a host that sets the option
+// has them whatever this says. Read once, as a domain is made.
+tunables::Bool g_wet_groups{
+    "water_live.step.wet_groups", false,
+    "Whether a live domain's step runs only the workgroups its water is in or can reach (W403): "
+    "the same bytes as stepping every cell; read when the domain is made"};
+
+// The step's form, the same for the trial and for the domain, as step_config is.
+StepOptions step_options(const LiveOptions& options) noexcept {
+  StepOptions step = options.step;
+  step.wet_groups = step.wet_groups || (g_wet_groups.get() && !step.stored_faces);
+  return step;
+}
+
 }  // namespace
 
 bool try_live_step(const gfx::Device& device, const DomainDesc& domain, const LiveOptions& options,
@@ -904,7 +919,7 @@ bool try_live_step(const gfx::Device& device, const DomainDesc& domain, const Li
   DeviceStep step;  // let go at the end of the scope: the trial keeps nothing on the device
   if (options.foam && !(options.foam_plume_m > 0.0))
     return fail(why, "water_live: a foam whose plume has no depth");
-  return step.create(device, step_config(domain, options), options.step, why);
+  return step.create(device, step_config(domain, options), step_options(options), why);
 }
 
 bool try_live_step(const gfx::Device& device, const scene::LiveWater& block,
@@ -938,7 +953,7 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
       (!domain.hu_m2s.empty() && domain.hu_m2s.size() != cells) ||
       domain.hv_m2s.size() != domain.hu_m2s.size())
     return fail(error, "water_live: a domain whose bed, water or sources do not fit its grid");
-  if (!step_.create(device, config, options_.step, error)) return false;
+  if (!step_.create(device, config, step_options(options_), error)) return false;
   device_ = &device;
   Vector<f64> zero;
   zero.resize(cells, 0.0);

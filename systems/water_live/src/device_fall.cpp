@@ -154,6 +154,9 @@ bool DeviceFall::create(const gfx::Device& device, const DeviceFallDesc& desc, s
         },
         error);
   }
+  // Every cell this fall ever writes in the lower grid's planes is one of the foot's: a grid that
+  // steps its wet workgroups alone is told which (W403).
+  if (made) made = lower_->add_feet(desc.cells, error);
   if (!made) destroy();
   return made;
 }

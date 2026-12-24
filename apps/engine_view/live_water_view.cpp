@@ -703,7 +703,7 @@ bool look_start(State& s, std::string* error) {
   s.look_recordings = 0;  // a repeat's summary is that repeat's alone, as its ticks are
   s.look_mismatches = 0;
   s.look_walker_ticks = 0;
-  if (!s.tiles->create(s.look_desc, water_live::TileRanges{}, error)) return false;
+  if (!s.tiles->create(s.look_desc, water_live::tile_ranges(), error)) return false;
   const renderer::GpuScene& scene = s.renderer->scene();
   Vector<water_live::TileBodyGrid> grids;
   for (u32 k = 0; k < scene.water_live_count(); ++k) {

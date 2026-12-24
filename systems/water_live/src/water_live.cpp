@@ -11,6 +11,7 @@
 #include <cstring>
 #include <limits>
 #include <shaders/water_step.spv.h>
+#include <shaders/water_step_wet.spv.h>
 
 // The host half of the step on the card (docs/subsystems/water_live.md, "Running it"). Every pass
 // goes through a render graph, so no barrier is written by hand (gfx.md, "Render graph v0"); the
@@ -129,6 +130,11 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
     return fail(error, "water_live: stored faces carry no quantities");
   if (config.carried != 0 && !(config.front_rise > 0.0))
     return fail(error, "water_live: a front's rise is not positive");
+  // The wet workgroups' form (W403): what it cannot keep to the bytes of the whole grid's.
+  if (options.wet_groups && options.stored_faces)
+    return fail(error, "water_live: stored faces are a pass over the whole grid, not its wet part");
+  if (options.wet_groups && !(static_cast<f32>(config.dry_depth_m) > 0.0f))
+    return fail(error, "water_live: wet workgroups need a dry depth above zero");
   config_ = config;
   options_ = options;
   source_every_ = 1;
@@ -199,9 +205,17 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   ghost_edges_ = ghost_edges_ || by_cell_;
   current_ = 0;
   device_ = &device;
+  // Said once nothing above can refuse, so a refused create leaves no step that claims the form:
+  // from here on every failure goes through destroy, which takes it back.
+  wet_ = options.wet_groups && wet_groups_fit(config.nx, config.ny);
+  feet_named_ = false;
+  wet_inputs_.clear();
+  if (wet_) wet_inputs_.resize(group_count(), 0u);
 
-  module_ = gfx::create_shader_module(device, shaders::k_water_step_spirv,
-                                      shaders::k_water_step_spirv_size, error);
+  module_ = wet_ ? gfx::create_shader_module(device, shaders::k_water_step_wet_spirv,
+                                             shaders::k_water_step_wet_spirv_size, error)
+                 : gfx::create_shader_module(device, shaders::k_water_step_spirv,
+                                             shaders::k_water_step_spirv_size, error);
   if (!module_.valid()) {
     destroy();
     return false;
@@ -222,7 +236,9 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
       !gfx::create_compute_pipeline(device, module_, "faces_y_main", {}, push, spec, faces_y_,
                                     error) ||
       (ghost_edges_ && !gfx::create_compute_pipeline(device, module_, "edges_main", {}, push, spec,
-                                                     edges_pipeline_, error))) {
+                                                     edges_pipeline_, error)) ||
+      (wet_ && !gfx::create_compute_pipeline(device, module_, "mark_main", {}, push, spec, mark_,
+                                             error))) {
     destroy();
     return false;
   }
@@ -265,14 +281,39 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
     destroy();
     return false;
   }
+  // The wet workgroups' words and the indirect dispatch made from them (W403): two buffers, since a
+  // pass reads the one as arguments and writes the other. Neither is made without the form.
+  if (wet_ &&
+      (!gfx::create_buffer(device, u64{group_count()} * k_wet_words_a_group * sizeof(u32),
+                           k_state_usage, false, wet_words_, error) ||
+       !gfx::create_buffer(device, 16, k_state_usage | gfx::BufferUsage::Indirect, false, wet_args_,
+                           error))) {
+    destroy();
+    return false;
+  }
   // A dry grid over a bed of zero, an empty ledger, and the records of that state.
   WaterLedger empty;
   empty.remaining_s = infinity();
   const bool made = run_graph(
       device,
       [&](gfx::RenderGraph& graph) {
-        const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                      staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
+        Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
+                                staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
+        import_wet(graph, im);
+        const bool wet = wet_;
+        if (wet) {
+          // No workgroup holds water in either copy, none has an input, and none has run.
+          graph.add_pass(
+              "water.wet.clear", gfx::PassKind::Transfer,
+              [&](gfx::PassBuilder& b) {
+                b.write(im.wet_words, gfx::Access::TransferWrite);
+                b.write(im.wet_args, gfx::Access::TransferWrite);
+              },
+              [im](gfx::CommandList commands, gfx::RenderGraph& g) {
+                commands.fill_buffer(g.buffer(im.wet_words).buffer, 0, gfx::k_whole_size, 0);
+                commands.fill_buffer(g.buffer(im.wet_args).buffer, 0, gfx::k_whole_size, 0);
+              });
+        }
         graph.add_pass(
             "water.clear", gfx::PassKind::Transfer,
             [&](gfx::PassBuilder& b) {
@@ -299,6 +340,7 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
             [&](gfx::PassBuilder& b) {
               b.read(im.state[0], gfx::Access::ComputeRead);
               b.write(im.partials, gfx::Access::ComputeWrite);
+              if (wet) b.write(im.wet_words, gfx::Access::ComputeReadWrite);
             },
             [this, p](gfx::CommandList commands, gfx::RenderGraph&) {
               commands.bind_pipeline(gfx::BindPoint::Compute, prime_.pipeline);
@@ -370,10 +412,13 @@ void DeviceStep::destroy() noexcept {
   if (device_ == nullptr) return;
   for (gfx::BufferResource* b :
        {&state_[0], &state_[1], &bed_, &manning_, &source_, &partials_, &ledger_, &staging_,
-        &faces_x_buffer_, &faces_y_buffer_, &ghosts_}) {
+        &faces_x_buffer_, &faces_y_buffer_, &ghosts_, &wet_words_, &wet_args_}) {
     if (b->buffer.valid()) gfx::destroy_buffer(*device_, *b);
     *b = {};
   }
+  if (mark_.pipeline.valid()) gfx::destroy_compute_pipeline(*device_, mark_);
+  mark_ = {};
+  wet_ = false;
   if (edges_pipeline_.pipeline.valid()) gfx::destroy_compute_pipeline(*device_, edges_pipeline_);
   edges_pipeline_ = {};
   if (faces_y_.pipeline.valid()) gfx::destroy_compute_pipeline(*device_, faces_y_);
@@ -411,7 +456,70 @@ StepParams DeviceStep::params(u32 from) const noexcept {
   p.faces_y = faces_y_buffer_.address;
   p.edges = edges_;
   p.ghosts = ghosts_.address;
+  if (wet_) {
+    // The stored faces' two addresses are this form's, which refuses them (W403).
+    p.faces_x = wet_words_.address;
+    p.faces_y = wet_args_.address;
+    if (from == 1u) p.flags |= k_flag_second_copy;
+  }
   return p;
+}
+
+void DeviceStep::import_wet(gfx::RenderGraph& graph, StepBuffers& buffers) const {
+  if (!wet_) return;
+  constexpr gfx::PipelineStage stage = gfx::PipelineStage::ComputeShader;
+  buffers.wet_words = graph.import_buffer("water.wet.words", wet_words_, stage,
+                                          gfx::MemoryAccess::ShaderWrite);
+  // Last read as arguments by an earlier recording's update, which this one's list must follow.
+  buffers.wet_args = graph.import_buffer(
+      "water.wet.args", wet_args_, stage | gfx::PipelineStage::DrawIndirect,
+      gfx::MemoryAccess::ShaderWrite | gfx::MemoryAccess::IndirectCommandRead);
+}
+
+bool DeviceStep::upload_wet_inputs(std::string* error) {
+  if (!wet_) return true;
+  const u64 bytes = u64{group_count()} * sizeof(u32);
+  return upload(wet_words_, wet_inputs_.data(), bytes, error, 2 * bytes);
+}
+
+bool DeviceStep::add_feet(std::span<const u32> cells, std::string* error) {
+  if (!wet_) return true;
+  if (!accepts_feet()) return fail(error, "water_live: a grid no fall lands in has no feet");
+  for (const u32 cell : cells)
+    if (cell >= cells_) return fail(error, "water_live: a foot outside the grid");
+  if (!feet_named_)
+    for (u32& input : wet_inputs_)
+      input &= ~k_flag_feet;
+  feet_named_ = true;
+  for (const u32 cell : cells) {
+    const u32 x = cell % config_.nx;
+    const u32 y = cell / config_.nx;
+    wet_inputs_[y / k_group_side * groups_x_ + x / k_group_side] |= k_flag_feet;
+  }
+  return upload_wet_inputs(error);
+}
+
+bool DeviceStep::read_wet_groups(std::span<u32> words, u32& ran, std::string* error) {
+  if (!valid()) return fail(error, "water_live: no device");
+  if (!wet_) return fail(error, "water_live: this step runs every workgroup");
+  if (words.size() != usize{group_count()} * k_wet_words_a_group)
+    return fail(error, "water_live: workgroups' words of the wrong count");
+  const u64 bytes = u64{words.size()} * sizeof(u32);
+  const auto copy_back = [&](const gfx::BufferResource& from_buffer, void* to, u64 size) {
+    const bool ok = run_graph(
+        *device_,
+        [&](gfx::RenderGraph& graph) {
+          const gfx::RgBuffer from =
+              graph.import_buffer("water.wet", from_buffer, gfx::PipelineStage::ComputeShader,
+                                  gfx::MemoryAccess::ShaderWrite);
+          const gfx::RgBuffer staging = graph.import_buffer("water.staging", staging_);
+          add_copy(graph, from, staging, size);
+        },
+        error);
+    if (ok) std::memcpy(to, staging_.mapped, static_cast<usize>(size));
+    return ok;
+  };
+  return copy_back(wet_words_, words.data(), bytes) && copy_back(wet_args_, &ran, sizeof ran);
 }
 
 bool DeviceStep::set_edges(const std::array<f64, water_state::k_edge_count>& discharge_m3_per_s,
@@ -555,8 +663,10 @@ bool DeviceStep::write_state(std::span<const f64> depth, std::span<const f64> mo
   return run_graph(
       *device_,
       [&](gfx::RenderGraph& graph) {
-        const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                      staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
+        Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
+                                staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
+        import_wet(graph, im);
+        const bool wet = wet_;
         const u32 cur = current_;
         add_copy(graph, im.staging, im.state[cur], bytes);
         graph.add_pass(
@@ -571,6 +681,7 @@ bool DeviceStep::write_state(std::span<const f64> depth, std::span<const f64> mo
             [&](gfx::PassBuilder& b) {
               b.read(im.state[cur], gfx::Access::ComputeRead);
               b.write(im.partials, gfx::Access::ComputeWrite);
+              if (wet) b.write(im.wet_words, gfx::Access::ComputeReadWrite);
             },
             [this, p](gfx::CommandList commands, gfx::RenderGraph&) {
               commands.bind_pipeline(gfx::BindPoint::Compute, prime_.pipeline);
@@ -591,6 +702,14 @@ bool DeviceStep::write_carried(u32 k, std::span<const f64> amount, std::string* 
   for (u32 i = 0; i < cells_; ++i)
     values[i] = static_cast<f32>(amount[i]);
   const u64 plane = u64{cells_} * sizeof(f32);
+  if (wet_) {
+    // This writes a copy of the state with no shader to say where: every workgroup counts as wet in
+    // it until a step has written it over (W403). Said first, so no failure leaves it unsaid.
+    Vector<u32> all;
+    all.resize(group_count(), k_wet_all);
+    const u64 bytes = u64{group_count()} * sizeof(u32);
+    if (!upload(wet_words_, all.data(), bytes, error, current_ * bytes)) return false;
+  }
   return upload(state_[current_], values.data(), plane, error, (k_state_planes + k) * plane);
 }
 
@@ -784,7 +903,18 @@ bool DeviceStep::set_source(std::span<const f64> source_m_per_s, u32 every, bool
     values[i] = static_cast<f32>(source_m_per_s[i]);
   if (!upload(source_, values.data(), u64{cells_} * sizeof(f32), error)) return false;
   flags_ |= k_flag_source;
-  return true;
+  if (wet_) {
+    // A source that is zero or takes leaves a dry cell as it is; anything else is an input (W403).
+    for (u32& input : wet_inputs_)
+      input &= ~k_flag_source;
+    for (u32 i = 0; i < cells_; ++i) {
+      if (values[i] <= 0.0f) continue;
+      const u32 x = i % config_.nx;
+      const u32 y = i / config_.nx;
+      wet_inputs_[y / k_group_side * groups_x_ + x / k_group_side] |= k_flag_source;
+    }
+  }
+  return upload_wet_inputs(error);
 }
 
 struct DeviceStep::GraphImports {
@@ -792,8 +922,7 @@ struct DeviceStep::GraphImports {
 };
 
 void DeviceStep::record(gfx::RenderGraph& graph, u32 count, f32 max_dt, gfx::GpuTimer* timer) {
-  const GraphImports imports{import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                        staging_, faces_x_buffer_, faces_y_buffer_, ghosts_)};
+  const GraphImports imports{import_buffers(graph)};
   for (u32 s = 0; s < count; ++s)
     add_step(graph, imports, max_dt, timer);
 }
@@ -831,12 +960,17 @@ bool DeviceStep::accept_feet(std::string* error) {
   gfx::destroy_buffer(*device_, source_);
   source_ = planes;
   flags_ |= k_flag_feet;
-  return true;
+  // Water may land anywhere until add_feet says where (W403).
+  for (u32& input : wet_inputs_)
+    input |= k_flag_feet;
+  return upload_wet_inputs(error);
 }
 
 StepBuffers DeviceStep::import_buffers(gfx::RenderGraph& graph) const {
-  return import_all(graph, state_, bed_, manning_, source_, partials_, ledger_, staging_,
-                    faces_x_buffer_, faces_y_buffer_, ghosts_);
+  StepBuffers buffers = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
+                                   staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
+  import_wet(graph, buffers);
+  return buffers;
 }
 
 void DeviceStep::record_tick(gfx::RenderGraph& graph, const StepBuffers& buffers, f32 length_s,
@@ -882,8 +1016,7 @@ StepImports DeviceStep::import_for_reader(gfx::RenderGraph& graph) const {
 StepImports DeviceStep::record_ticks(gfx::RenderGraph& graph, std::span<const f32> lengths,
                                      u32 slots, const gfx::BufferResource& readback,
                                      u64 readback_offset, gfx::GpuTimer* timer, const char* zone) {
-  const GraphImports imports{import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                        staging_, faces_x_buffer_, faces_y_buffer_, ghosts_)};
+  const GraphImports imports{import_buffers(graph)};
   const Imports& im = imports.im;
   const gfx::RgBuffer rb = graph.import_buffer("water.readback", readback);
   u32 last = 0;
@@ -1013,9 +1146,12 @@ void DeviceStep::add_step(gfx::RenderGraph& graph, const GraphImports& imports, 
             if (timer != nullptr) timer->end(commands);
           });
     }
+    const bool wet = wet_;
+    if (wet) add_mark_pass(graph, im, p, timer);
     graph.add_pass(
         "water.update", gfx::PassKind::Compute,
         [&](gfx::PassBuilder& b) {
+          if (wet) b.read(im.wet_args, gfx::Access::IndirectRead);
           if (stored) {
             b.read(im.faces_x, gfx::Access::ComputeRead);
             b.read(im.faces_y, gfx::Access::ComputeRead);
@@ -1030,16 +1166,39 @@ void DeviceStep::add_step(gfx::RenderGraph& graph, const GraphImports& imports, 
           if (ghosts && (!stored || by_cell_)) b.read(im.ghosts, gfx::Access::ComputeRead);
           b.write(im.state[to], gfx::Access::ComputeWrite);
           b.write(im.partials, gfx::Access::ComputeWrite);
+          // The list is read, the occupancy written: one use that says both.
+          if (wet) b.write(im.wet_words, gfx::Access::ComputeReadWrite);
         },
-        [this, p, timer](gfx::CommandList commands, gfx::RenderGraph&) {
+        [this, p, timer, wet](gfx::CommandList commands, gfx::RenderGraph&) {
           if (timer != nullptr) timer->begin(commands, "water.update");
           commands.bind_pipeline(gfx::BindPoint::Compute, update_.pipeline);
           commands.push_constants(update_.layout, gfx::ShaderStage::Compute, 0, sizeof p, &p);
-          commands.dispatch(groups_x_, groups_y_, 1);
+          if (wet)
+            commands.dispatch_indirect(wet_args_.buffer, 0);
+          else
+            commands.dispatch(groups_x_, groups_y_, 1);
           if (timer != nullptr) timer->end(commands);
         });
     current_ = to;
   }
+}
+
+void DeviceStep::add_mark_pass(gfx::RenderGraph& graph, const StepBuffers& buffers,
+                               const StepParams& p, gfx::GpuTimer* timer) {
+  graph.add_pass(
+      "water.mark", gfx::PassKind::Compute,
+      [&](gfx::PassBuilder& b) {
+        if (ghost_edges_) b.read(buffers.ghosts, gfx::Access::ComputeRead);
+        b.write(buffers.wet_words, gfx::Access::ComputeReadWrite);
+        b.write(buffers.wet_args, gfx::Access::ComputeWrite);
+      },
+      [this, p, timer](gfx::CommandList commands, gfx::RenderGraph&) {
+        if (timer != nullptr) timer->begin(commands, "water.mark");
+        commands.bind_pipeline(gfx::BindPoint::Compute, mark_.pipeline);
+        commands.push_constants(mark_.layout, gfx::ShaderStage::Compute, 0, sizeof p, &p);
+        commands.dispatch(1, 1, 1);
+        if (timer != nullptr) timer->end(commands);
+      });
 }
 
 bool DeviceStep::run_steps(u32 count, f32 max_dt, std::string* error) {

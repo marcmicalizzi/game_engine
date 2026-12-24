@@ -20,8 +20,10 @@
 //   [x] render passes     a frame step the host registers (ADR-0081): LiveWater::record
 //   [-] derived data      none
 //   [-] protocol methods  none
-//   [x] tunables          water_live.fall.sleeping_end (W255, live_fall.h); the step's run-time
-//                         parameters arrive in water_state::Config
+//   [x] tunables          water_live.fall.sleeping_end (W255, live_fall.h),
+//                         water_live.step.wet_groups (W403, live_water.cpp) and water_live.tiles.*
+//                         (W195, tile_levels.cpp); the step's run-time parameters arrive in
+//                         water_state::Config
 //   [-] LOD policy        none: one grid at one resolution; the water's LOD is W173's design
 //   [x] determinism       k_determinism below: derived (ADR-0080 decision 11)
 //   [x] zero cost unused  nothing is allocated or recorded until a DeviceStep is created
@@ -35,6 +37,7 @@
 #include <domain/gfx/render_graph.h>
 #include <domain/gfx/resources.h>
 #include <domain/water_state/water_state.h>
+#include <systems/water_live/wet_groups.h>
 
 #include <array>
 #include <span>
@@ -86,8 +89,9 @@ struct StepParams {
   f32 source_scale = 1.0f;  // this step applies source * dt * source_scale (set_source's clock)
   u32 edges = 0;    // each edge's water_state::Edge, four bits an edge, west in the lowest (W251),
                     // or k_edge_by_cell for a side split by cells (W305)
-  u64 faces_x = 0;  // with k_flag_stored_faces: (nx + 1) * ny faces of four floats
-  u64 faces_y = 0;  // nx * (ny + 1) faces
+  u64 faces_x = 0;  // with k_flag_stored_faces: (nx + 1) * ny faces of four floats; with
+                    // StepOptions::wet_groups, which refuses those, the workgroups' words (W403)
+  u64 faces_y = 0;  // nx * (ny + 1) faces; with wet_groups, the update's indirect dispatch
   u64 ghosts = 0;   // the baked edges' values, their ghosts' speeds and their ghosts (W251)
 };
 
@@ -117,6 +121,13 @@ struct StepOptions {
   /// false: each cell computes its own four faces (one pass); true: every face is computed once
   /// into a buffer and the update reads it (three passes). The two give the same bytes.
   bool stored_faces = false;
+  /// true: before each update one workgroup lists the workgroups water is in or can come into, and
+  /// the update is dispatched over the list alone (W403, "Only the wet workgroups"). Both copies of
+  /// the state, the records and the ledger are the bytes of the form that steps every cell. Refused
+  /// with stored_faces, whose faces are a pass over the whole grid, and with a dry depth that
+  /// rounds to zero (a dry cell would divide by its depth, and leave no zero behind). For a scene's
+  /// domain the tunable `water_live.step.wet_groups` (off) turns it on as well (live_water.cpp).
+  bool wet_groups = false;
 };
 
 /// A value a run of each side's list (W316; water_state::Inputs' two spans of the same names):
@@ -182,6 +193,7 @@ inline constexpr u64 k_carried_params_at = 80;
 
 /// The workgroup's side: 16 x 16 cells.
 inline constexpr u32 k_group_side = 16;
+static_assert(k_group_side == k_wet_group_side);
 
 /// The water's account as the card kept it, in the reference's terms (water_state::Ledger).
 struct Ledger {
@@ -206,6 +218,7 @@ struct StepImports {
 struct StepBuffers {
   gfx::RgBuffer state[2];
   gfx::RgBuffer bed, manning, source, partials, ledger, staging, faces_x, faces_y, ghosts;
+  gfx::RgBuffer wet_words, wet_args;  // the wet workgroups' (W403); imported only by that form
 };
 
 /// One rectangle of water on a device: two copies of the state (each cell gathers from one and
@@ -318,6 +331,17 @@ class DeviceStep {
   /// A grid no fall lands in keeps one plane and the step it had.
   bool accept_feet(std::string* error = nullptr);
   bool accepts_feet() const noexcept { return (flags_ & k_flag_feet) != 0u; }
+  /// The cells a fall lands on (W403): with StepOptions::wet_groups their workgroups run at every
+  /// step, wet or not. Until a first call every workgroup of a grid that accepts feet does; each
+  /// call adds to those before it. DeviceFall::create makes it; whoever else writes the feet's
+  /// planes must name every cell it writes. Nothing to do, and true, without wet_groups.
+  bool add_feet(std::span<const u32> cells, std::string* error = nullptr);
+  /// Whether the update runs over the wet workgroups alone: asked for (StepOptions::wet_groups) and
+  /// the grid within an indirect dispatch's reach (wet_groups_fit). A larger one steps every cell.
+  bool runs_wet_groups() const noexcept { return wet_; }
+  /// Diagnosis: the workgroups' words as the card holds them, k_wet_words_a_group * group_count()
+  /// (wet_groups.h), and how many workgroups the last update ran. Refused without that form.
+  bool read_wet_groups(std::span<u32> words, u32& ran, std::string* error = nullptr);
   /// A recording pass by pass: the step's buffers, imported once a graph; one tick of `length_s`
   /// in `slots` steps, as record_ticks records it; and the last step's sums folded into the ledger,
   /// which leaves the state's bytes and the ledger's sums what they would have been.
@@ -366,6 +390,13 @@ class DeviceStep {
   bool set_remaining(f32 remaining_s, std::string* error);
   bool read_plane(u32 plane, std::span<f64> values, std::string* error);
   StepParams params(u32 from) const noexcept;
+  // The wet workgroups' form (W403): its two buffers into a graph that primes or steps; the pass
+  // that lists the workgroups the step's update will run; the inputs' words to the card. Each does
+  // nothing without the form.
+  void import_wet(gfx::RenderGraph& graph, StepBuffers& buffers) const;
+  void add_mark_pass(gfx::RenderGraph& graph, const StepBuffers& buffers, const StepParams& p,
+                     gfx::GpuTimer* timer);
+  bool upload_wet_inputs(std::string* error);
 
   const gfx::Device* device_ = nullptr;
   water_state::Config config_{};
@@ -407,6 +438,15 @@ class DeviceStep {
   gfx::BufferResource faces_x_buffer_;
   gfx::BufferResource faces_y_buffer_;
   gfx::BufferResource staging_;  // host visible: uploads and readbacks
+  // The wet workgroups' form (W403), all of it empty without: whether the step runs it, whether a
+  // fall has named its cells, each workgroup's inputs as the card holds them, and its own pipeline
+  // and buffers.
+  bool wet_ = false;
+  bool feet_named_ = false;
+  Vector<u32> wet_inputs_;
+  gfx::ComputePipeline mark_;
+  gfx::BufferResource wet_words_;
+  gfx::BufferResource wet_args_;
 };
 
 /// FNV-1a over float bytes, in order: the hash the device cases compare.
