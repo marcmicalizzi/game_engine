@@ -8,14 +8,18 @@ namespace engine::renderer {
 namespace {
 
 // **For one pair of flights, and gone once it is flown** (R440): the same bytes land either way, so
-// there is nothing here for a scene or a person to choose. It is on so that every case runs what
-// ships.
+// there is nothing here for a scene or a person to choose. It is off, the pass as it was, until the
+// flights have shown a saving.
 tunables::Bool copy_runs{
-    "renderer.flight_only.geometry_copy_runs", true,
+    "renderer.flight_only.geometry_copy_runs", false,
     "MEASUREMENT ONLY, to be removed once R440 is flown: record a frame's geometry copies as one "
-    "command a pair of buffers; false is a command a copy, as before. The same bytes land"};
+    "command a pair of buffers; false, the default, is a command a copy. The same bytes land"};
 
 }  // namespace
+
+void ready_geometry_copies(u32 copies, Vector<u32>& order, Vector<gfx::BufferCopy>& regions) {
+  if (copy_runs.get()) reserve_geometry_copies(copies, order, regions);
+}
 
 void reserve_geometry_copies(u32 copies, Vector<u32>& order, Vector<gfx::BufferCopy>& regions) {
   order.reserve(copies);

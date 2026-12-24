@@ -1,10 +1,10 @@
-// R440 (renderer.md, "What a frame waits for"): a frame's geometry copies as one command a pair of
-// buffers, with no device. A frame's list as the scene stages it — a rebuild's tiles, a tile's mesh
-// with its materials, a texture swap's records, out of the staging ring and out of buffers of their
-// own — is shuffled, and its runs, carried out on bytes here, leave every destination as the copies
-// one by one leave it: each pair of buffers in one run, each copy in it once. A list with two
-// copies into the same bytes is not put into runs at all. The handles are made from bits, which
-// only a test with no device may do: nothing here reaches a backend.
+// R440 (renderer.md, "A frame's geometry copies, one command a pair of buffers"): the runs, with no
+// device. A frame's list as the scene stages it — a rebuild's tiles, a tile's mesh with its
+// materials, a texture swap's records, out of the staging ring and out of buffers of their own — is
+// shuffled, and its runs, carried out on bytes here, leave every destination as the copies one by
+// one leave it: each pair of buffers in one run, each copy in it once. A list with two copies into
+// the same bytes is not put into runs at all, and the runs are off by default. The handles are made
+// from bits, which only a test with no device may do: nothing here reaches a backend.
 
 #include "../src/geometry_copies.h"
 
@@ -12,6 +12,7 @@
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <foundation/tunables/tunables.h>
 
 #include <doctest/doctest.h>
 
@@ -175,9 +176,10 @@ TEST_CASE("geometry copies: a shuffled frame's runs land the bytes its copies la
   }
 }
 
-// A mesh admitted and retired, and another admitted into its room, before a frame is recorded: the
-// stale copy and the later one share bytes (geometry_copies.h). The list is recorded as it was
-// staged, a command a copy, so the later one is still the last.
+// Two copies that share bytes, the stale one staged first. No walk of the scene is known to stage
+// such a list, since a range given back takes its pending copies with it (pending_copies.h); this
+// holds the guard. The list is recorded as it was staged, a command a copy, so the later one is
+// still the last.
 TEST_CASE("geometry copies: two copies into the same bytes leave the list as it was staged") {
   struct Overlap {
     u32 stale;  // the source of the copy staged first
@@ -227,6 +229,28 @@ TEST_CASE("geometry copies: two copies into the same bytes leave the list as it 
     CHECK(by_runs.bytes[k_clusters] == one_by_one.bytes[k_clusters]);
     CHECK(by_runs.bytes[k_lods] == one_by_one.bytes[k_lods]);
   }
+}
+
+// Off is the pass as it was: a command a copy, and not even the two lists held.
+TEST_CASE("geometry copies: the runs are off by default and then hold no list") {
+  tunables::Tunable* const runs = tunables::find("renderer.flight_only.geometry_copy_runs");
+  REQUIRE(runs != nullptr);
+  REQUIRE(runs->kind() == tunables::Kind::Bool);
+  CHECK_FALSE(static_cast<const tunables::Bool*>(runs)->default_value());
+  struct Restore {
+    tunables::Tunable* tunable;
+    ~Restore() { tunable->reset(); }
+  } const restore{runs};
+  runs->reset();
+  Vector<u32> order;
+  Vector<gfx::BufferCopy> regions;
+  ready_geometry_copies(600, order, regions);
+  CHECK(order.capacity() == 0);
+  CHECK(regions.capacity() == 0);
+  REQUIRE(tunables::apply_overrides("renderer.flight_only.geometry_copy_runs=true"));
+  ready_geometry_copies(600, order, regions);
+  CHECK(order.capacity() >= 600);
+  CHECK(regions.capacity() >= 600);
 }
 
 TEST_CASE("geometry copies: with room for the staged list, a frame's runs allocate nothing") {

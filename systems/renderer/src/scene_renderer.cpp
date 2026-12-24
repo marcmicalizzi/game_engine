@@ -4307,7 +4307,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   scene.texture_bound_frame(frame.camera.position, frame.camera.fov_y, frame.camera.znear, width_,
                             height_, frame.history_reset, frame.dt_s);
   scene.terrain_prepare(slot, terrain_frame_);
-  reserve_geometry_copies(terrain_frame_.geometry.capacity(), geometry_order_, geometry_regions_);
+  ready_geometry_copies(terrain_frame_.geometry.capacity(), geometry_order_, geometry_regions_);
   // The instance records moved since the last frame (`move_instances` in a scene read whole) and
   // the ring slots' records, staged in this slot's own staging for the "record upload" pass below,
   // which copies them into the tables before anything reads them (GpuScene::prepare_records).

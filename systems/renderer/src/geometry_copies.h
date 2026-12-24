@@ -1,22 +1,21 @@
 #pragma once
 
-// **A frame's geometry copies, one command for each pair of buffers** (R440; renderer.md, "What a
-// frame waits for"). What was staged since the last frame — a rebuild's tiles, a tile's mesh, the
-// material records a texture swap rewrites — is a list of copies in the order it was staged, a copy
-// a stream a tile (`GpuScene::TerrainUpdate::geometry`). The "terrain upload" pass used to record a
-// command for each; it records one for each (source, destination) pair now, the pair's regions
-// handed over together, as the "record upload" pass beside it always has. The regions are the
-// copies' own.
+// **A frame's geometry copies, one command for each pair of buffers** (R440; renderer.md, "A
+// frame's geometry copies, one command a pair of buffers"). What was staged since the last frame —
+// a rebuild's tiles, a tile's mesh, the material records a texture swap rewrites — is a list of
+// copies in the order it was staged, a copy a stream a tile (`GpuScene::TerrainUpdate::geometry`).
+// The "terrain upload" pass records a command for each. With
+// `renderer.flight_only.geometry_copy_runs`, off until a pair of flights has shown a saving, it
+// records one for each (source, destination) pair, the pair's regions handed over together, as the
+// "record upload" pass beside it always has. The regions are the copies' own.
 //
 // **When the order may change: when no two copies write the same byte**, which is checked and not
-// assumed. The ranges that tiles and meshes hold are disjoint, and the texture bound never adds a
-// second copy of a record (gpu_scene_texture_bound.cpp). But a range given back is free at once,
-// and its copies stay in the list: a mesh admitted, retired, and another admitted into its room
-// before a frame is recorded leaves two copies into the same bytes, the stale one first. Nothing
-// orders those on the device, one by one either; a card that carries copies out as they were
-// recorded ends with the later one, and a sort by buffers could put the stale one last (the two
-// have different sources when the ring filled up between them). So a list with such a pair is
-// recorded as it was staged, a command a copy: what the pass did before there were runs.
+// assumed. The ranges that tiles and meshes hold are disjoint, a range given back takes its pending
+// copies with it (pending_copies.h), and the texture bound never adds a second copy of a record
+// (gpu_scene_texture_bound.cpp), so no walk of the scene is known to stage such a pair. Were one
+// staged, nothing would order the two on the device, and a sort by buffers could put the stale one
+// last (the two have different sources when the ring filled up between them). So a list with such a
+// pair is recorded as it was staged, a command a copy: what the pass does with the runs off.
 //
 // Nothing here makes a command list or a device: `each_geometry_run` hands the runs to its caller,
 // which is how the cases with no device read them (geometry_copies_tests.cpp).
@@ -33,9 +32,12 @@ namespace engine::renderer {
 
 using GeometryCopy = GpuScene::TerrainUpdate::GeometryCopy;
 
-// Room for `copies` copies in the two kept lists. Called every frame with the staged list's
-// capacity, straight after the frame takes that list, so the lists grow in the frame the staged
-// list itself grew in and in no other (renderer.md, "The frame loop allocates nothing").
+// Room for `copies` copies in the two kept lists, where runs are recorded; with them off the lists
+// hold nothing and stay as they are. Called every frame with the staged list's capacity, straight
+// after the frame takes that list, so the lists grow in the frame the staged list itself grew in
+// and in no other (renderer.md, "The frame loop allocates nothing").
+void ready_geometry_copies(u32 copies, Vector<u32>& order, Vector<gfx::BufferCopy>& regions);
+// The same whatever the tunable says.
 void reserve_geometry_copies(u32 copies, Vector<u32>& order, Vector<gfx::BufferCopy>& regions);
 
 // `order`: the copies' indices by destination, then source, then offset in the destination. False,
