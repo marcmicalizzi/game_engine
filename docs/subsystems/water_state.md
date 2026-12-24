@@ -410,9 +410,9 @@ and the deep side of a jump, which is where the loss falls, moves slowly.
 *The foam* is `foam_config(config, water, plume_depth)`: amounts are metres of air (a volume an area),
 made at 0.2 / (ρ g d) a joule for a plume d deep, where the water enters at 1 m/s or faster, and
 fading in d / 0.25 m/s in fresh water (one second for 0.25 m) or in 2.6 s in salt. **The share of
-0.2, the metre a second and the quarter metre a second are the engine's own**; the last two stand
-inside ranges read on 2026-12-24 and the share a little over the one study read; the grounding page
-has the ranges published for each and how each was read ([the foam's numbers](../experiments/water-state-grounding.md#the-foams-numbers)).
+0.2, the metre a second and the quarter metre a second are the engine's own**; the grounding
+page has the ranges published for each (the one study read puts the share lower) and how each
+was read ([the foam's numbers](../experiments/water-state-grounding.md#the-foams-numbers)).
 
 *What it costs when no quantity asks*: nothing. The per-face speeds (w, its sign negative where the
 front also stands) are two arrays made only for a solver with such a quantity, and every other
@@ -888,7 +888,7 @@ Read on 2026-11-25 through the fetch tool, as HTML renderings; equations only we
 | Manning's law, critical depth and the gradually varied flow equation (W251's cases) | h_n = (q n / √S)^(3/5) for a wide channel, h_c = (q²/g)^(1/3) and E_c = 3/2 h_c, the M2 drawdown dx/dh = (1 − Fr²)/(S₀ − S_f) | not read anew on 2026-12-03: the standard forms, *derived* here from Manning's law (already the step's friction) and the specific energy, and named after Chow, *Open-Channel Hydraulics* (1959), ch. 3, 5 and 9, where they are set out; the boundary conditions are *derived* from the Riemann invariants above | no text taken |
 | Green and Ampt (1911), Bélanger's jump, Rawls et al. (1993) | the infiltration rate, the jump's head loss, the soils' K and ψ | through the grounding page (§3, §4), which read the 1911 paper, an EPA report, Ponce and TxDOT's manual | as the grounding page records |
 | Sun, Xing (2023), arXiv 2308.09265 | the artifact at a discontinuous bed: numerical viscosity, not shrinking under refinement, wrong convergence for subsonic flow | abstract | arXiv's non-exclusive distribution licence |
-| Berthon, Michel-Dansac (2025), arXiv 2501.03975 | a fully well-balanced extension of the hydrostatic reconstruction, named as the candidate; for W199's cases (2026-11-26) the facts of §6.2.1–6.2.2: the beds, starts, edges, run lengths, g, the error measure and the printed errors of Tables 3, 4, 6–8 | abstract; §6 through a note of the arXiv HTML's own markup taken on 2026-11-26, numbers only; §6.1–6.2.2 read again on 2026-12-24, every figure here as printed | CC BY-NC-ND 4.0: numbers and facts, no text |
+| Berthon, Michel-Dansac (2025), arXiv 2501.03975 | a fully well-balanced extension of the hydrostatic reconstruction, named as the candidate; for W199's cases (2026-11-26) the facts of §6.2.1–6.2.2: the beds, starts, edges, run lengths, g, the error measure and the printed errors of Tables 3, 4, 6–8 | abstract; §6 through a note of the arXiv HTML's own markup taken on 2026-11-26, numbers only; §6 again 2026-12-24, as printed | CC BY-NC-ND 4.0: numbers and facts, no text |
 | SWASHES §3.1 (Delestre et al., arXiv 1110.0288) | the bumps' cases, as the paper above runs them; g 9.81; the cubics' signs, which agree with the form re-derived here from Bernoulli's head | §3.1 through a note of two fetches of the ar5iv rendering, 2026-11-26 | the paper's text arXiv's |
 | W176's specification of the hollow | the geometry, the closed form at the crest, the bounds, the settling time | the roadmap row's own page section | the engine's |
 
@@ -1046,7 +1046,7 @@ Cell for cell: each of the edge's cells is asked the predicate the rule beside b
 
 | source | what is taken | read | licence |
 |---|---|---|---|
-| Costabile, Maranzoni (2026), *Water Resources Research* 62(5), doi 10.1029/2025WR041653 | conventional 2-D equations derived for bed slopes under about 10 %; differences from a steep-slope form substantial past about 20°; the remedy it proposes, a slope-dependent, anisotropic adjustment to Manning's coefficient for an unmodified solver (named, not used) | the abstract, through the University of Parma's repository record; the publisher's page refused the fetch; the second author's university has a record and no file either (2026-12-24) | the records: all rights reserved, no text filed; numbers and facts only |
+| Costabile, Maranzoni (2026), *Water Resources Research* 62(5), doi 10.1029/2025WR041653 | conventional 2-D equations derived for bed slopes under about 10 %; differences from a steep-slope form substantial past about 20°; the remedy it proposes, a slope-dependent, anisotropic adjustment to Manning's coefficient for an unmodified solver (named, not used) | the abstract, through the University of Parma's repository record; the publisher's page refused the fetch | the record: all rights reserved, no text filed; numbers and facts only |
 | Maranzoni, Tomirotti (2022), *Advances in Water Resources* 166, doi 10.1016/j.advwatres.2022.104255 | the steep-slope form: depth vertical, flow parallel to the bed, a pressure linear along the vertical, no curvature; reduces to the conventional equations on small slopes; no slope number | the abstract, through the same repository's record; the post-print (listed Creative Commons, version not stated) came back as unreadable bytes | numbers and facts only |
 | Denlinger, O'Connell (2008), *J. Hydraulic Engineering* 134(11), 1590–1602 | — | **not read**: both USGS pages refused the fetch (403 and 503); a search summary says it tested a non-hydrostatic model at 31° and 0.3°, not used | — |
 | the pressure and gravity on a slope (cos²θ, sin θ against tan θ) | the error by slope | *derived* here from the abstracts' assumptions, not read in a source | — |
