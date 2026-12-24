@@ -16,11 +16,12 @@ Through the fetch and search tools only. Several publishers refused. Of the PDFs
 
 | Source | Read | Terms, as its own page states them |
 |---|---|---|
-| Qu and James 2019, "On the Impact of Ground Sound", arXiv:1909.09235 | [F], the record, an HTML rendering, and the paper's own text from its PDF | CC BY 4.0 on the record; the text itself says CC BY 3.0 |
-| He and Wettlaufer 2013, "Hertz Beyond Belief" (its second version's text is headed "Hertz beyond expectations"), arXiv:1306.4952 | [F], the record, an HTML rendering, and the paper's own text from its PDF | arXiv's non-exclusive licence to distribute |
+| Qu and James 2019, "On the Impact of Ground Sound", arXiv:1909.09235 | [F], the record, an HTML rendering, and the paper's own text from its PDF | CC BY 3.0 Unported, by the paper's own text (its arXiv record links CC BY 4.0) |
+| He and Wettlaufer 2013, "Hertz beyond expectations" (second version; its arXiv record is titled "Hertz Beyond Belief"), arXiv:1306.4952 | [F], the record, an HTML rendering, and the paper's own text from its PDF | none stated in the paper's own text; its record gives arXiv's non-exclusive licence to distribute |
 | King, White, Maxwell and Menon 2002, a sphere's inelastic impact on a plane, arXiv:cond-mat/0209490 | [A] | arXiv's assumed licence, 1991 to 2003 |
 | Clarke and others 2023, "RealImpact", arXiv:2306.09944 | [F], the record and the HTML text; the recordings were not opened | arXiv's non-exclusive licence to distribute |
 | Owens and others 2015, "Visually Indicated Sounds", arXiv:1512.08512 | [F], the record and an HTML rendering | arXiv's non-exclusive licence to distribute |
+| Liu and Ando 2016, "Metal Sounds Stiffer than Drums for Ears, but Not Always for Hands: Low-Level Auditory Features Affect Multisensory Stiffness Perception More than High-Level Categorical Information", PLOS ONE, [10.1371/journal.pone.0167023](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0167023) | [F], at the journal | CC BY 4.0 |
 | Giordano and others 2014, "The Production and Perception of Emotionally Expressive Walking Sounds", PLOS ONE, [10.1371/journal.pone.0115587](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0115587) | [F]; its tables' values did not come through | CC BY |
 | Visell and others 2011, "Vibration Influences Haptic Perception of Surface Compliance During Walking", PLOS ONE, [10.1371/journal.pone.0017697](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0017697) | [F], all but the last twentieth | CC BY |
 | Stanton and Spence 2020, "The Influence of Auditory Cues on Bodily and Movement Perception", Frontiers in Psychology, [10.3389/fpsyg.2019.03001](https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2019.03001/full) | [F], its first third and its licence | CC BY |
@@ -37,7 +38,7 @@ Through the fetch and search tools only. Several publishers refused. Of the PDFs
 
 with m the mass, R the radius of curvature at the contact, v the normal speed at which they meet, and E* the pair's stiffness, 1/E* = (1 − ν₁²)/E₁ + (1 − ν₂²)/E₂ (Qu and James, He and Wettlaufer, who write 2.8683 **[F]**; the pair's stiffness is the standard form of the same theory). He and Wettlaufer find the time well predicted even where some 40 % of the energy is lost, because it depends so weakly on the speed **[F]**, and an excerpt of King and others' measurement on spheres and a plate gives the same power of the speed **[S]** (their abstract, which was read, speaks of the restitution).
 
-**What that does to the sound.** A shorter push holds higher frequencies, so the contact's time bounds the top of the spectrum the blow can excite. RealImpact's authors saw it with a steel tip and a vinyl cap on one ceramic bowl: the cap's push is longer and its peak much lower **[F]**.
+**What that does to the sound.** A shorter push holds higher frequencies, so the contact's time bounds the top of the spectrum the blow can excite. Liu and Ando's discussion reports two findings of others that agree, neither paper read here: the contact shortens as the hammer or the struck object gets stiffer (Chaigne and Doutaut), and the mean of the spectrum's centre of gravity best predicts how hard a mallet is heard to be (Freed) **[F]**. RealImpact's authors saw it with a steel tip and a vinyl cap on one ceramic bowl: the cap's push is longer and its peak much lower **[F]**.
 
 Derived here, a steel ball of 10 mm radius (33 g) on the grounds Qu and James tabulate, with their moduli:
 
@@ -61,7 +62,7 @@ Three things a table can rest on follow, all derived here:
 
 **The ground sounds too, on soft ground.** In Qu and James's model of a small steel ball the ground's own sound stands 19 dB *above* the ball's on soil, 4 above on plastic, and 6 below on wood, 12 below on concrete, 19 below on granite and 30 below on steel; they take about −13 dB as the point at which it can be heard at all **[F]**. For a wooden ball the same row reads −1.5 on soil and −32 on concrete. So on soil, sand or snow (the last two are not in their table) the *ground* is what is heard, and on stone and metal the *object* is: both kinds matter, and a table keyed by the ground alone would give a crate and an anvil one sound.
 
-**How long it rings** is the bodies' damping. What a listener makes of it is **not grounded on this page**, and nothing here rests on it: a recording carries the ring, and the table does not have to.
+**How long it rings** is the bodies' damping, and listeners use it. With synthesized metal and drum sounds and small groups (10 listeners by ear alone, 9 by ear and hand), Liu and Ando found that within one material a higher frequency or a shorter decay was judged stiffer, that by ear alone metal was judged stiffer than drum, and that the material was named from frequency and damping together **[F]**. No row or constant rests on this: a recording carries the ring, and the table does not have to.
 
 ## A footstep
 
@@ -77,7 +78,7 @@ Three things a table can rest on follow, all derived here:
 
 ## What tells a listener the surface
 
-- **First, whether the ground is one piece or many.** Giordano and others (2012) sort what is walked on into *solids* (marble) and *aggregates* (gravel); listeners name both better than by chance and the aggregates better than the solids **[A]**. Natural loose materials give "inelastic, unrecoverable deformations with energy distributed over a broad frequency band" (Visell and others, of snow, wood and gravel **[F]**): a crunch, not a knock.
+- **First, whether the ground is one piece or many.** Giordano and others (2012) sort what is walked on into *solids* (marble) and *aggregates* (gravel); listeners name both better than by chance and the aggregates better than the solids **[A]**. Snow, wood and gravel give way underfoot without springing back, and spread the energy over a wide range of frequencies (Visell and others **[F]**): a crunch, not a knock.
 - **Then, less surely, which.** Turchet and others' four walked surfaces, as Stanton and Spence report them, were wood and metal, snow and gravel, and the sound settled what was perceived when the feet were told otherwise **[F]**.
 - **For struck objects**, people sorting recorded hits often confused concrete with rock, cardboard with paper, cloth with cushion and rubber with plastic, so Owens and others merged those pairs; a classifier over the 17 that were left was right 46 % of the time against 6 % by chance. They call leaf, grass, cloth, plastic bag and carpet *soft*, and gravel, rock, tile, wood, ceramic, plastic, drywall, glass and metal *hard*, and found cloth's hits to hold more low-frequency energy than rock's **[F]**.
 
