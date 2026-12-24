@@ -1317,7 +1317,7 @@ the age of the deglaciation is not read, and `supply_m` stays the knob for it.
 
 ### A supply read from the site
 
-G193 (2026-12-22, written as text and not built; `DepositLayer` version 5, `DepositClimate`;
+G193 (2026-12-22, first built 2026-12-24; `DepositLayer` version 5, `DepositClimate`;
 [grounding](../experiments/deposit-climate-grounding.md)). A layer may name a `climate`: **each face
 sample's share of `supply_m` is a function of the yearly mean temperature of the wall where the
 sample stands**. The evidence for the pattern is divided, so it is an author's choice, and **no scene

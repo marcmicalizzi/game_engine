@@ -4,7 +4,8 @@ Sources read 2026-12-22 for `DepositLayer::climate`
 ([rocks: A supply read from the site](../subsystems/rocks.md#a-supply-read-from-the-site)): one
 `supply_m` over a kilometre and a half of relief lays the same talus under a crag in the meadow and
 under a summit wall, and with a `climate` a face's share of the supply follows its wall's mean annual
-temperature. Written as text: nothing here has been built, run or measured, and no picture was made.
+temperature. Built 2026-12-24, and its cases hold the rule to this page's numbers, not the numbers to
+their papers. Nothing was measured on a mountain's ground, and no picture was made.
 
 **How the sources were read.** Through a tool that answers questions about a paper and does not show
 its text, so nobody on this project has yet seen these numbers in their papers. Two markers say where
