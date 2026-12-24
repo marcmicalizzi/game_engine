@@ -357,3 +357,40 @@ a third of the room.
 Not found, and looked for: a published runout of talus below the base of a transit slope; a law for
 the volume a pile at the foot of a slope at its own repose holds (the wedge law gives zero section,
 and the model under-holds there, 37% of the supply at 35 degrees; rocks.md says so).
+
+## G193: a supply read from the site (2026-12-22)
+
+G193 ([rocks: A supply read from the site](../subsystems/rocks.md#a-supply-read-from-the-site)), for
+the forest proof of concept's gap 46: one `supply_m` over 0 to 1,590 m of relief. A face's share of
+the supply by its wall's temperature has a page of its own, with its sources, what they disagree on
+and what is owed before a scene names one: [a wall's debris supply by its
+temperature](deposit-climate-grounding.md).
+
+## G192: a layer that tiles itself (2026-12-22)
+
+G192 ([rocks: A layer that tiles itself](../subsystems/rocks.md#a-layer-that-tiles-itself)), for the
+forest proof of concept's gap 45: nineteen layers over 38 km², cut where `max_samples` said and not
+where the ground did, left 0.63 km² of faces with their feet in another layer. Nothing about a
+deposit changes; the question is how far a piece of the plan has to look to be the whole's. **Written
+as text: nothing here is measured**, and no new source was needed, since every reach is a rule this
+page already grounds.
+
+| What a sample's deposit depends on | How far it reaches | What the cell does |
+|---|---|---|
+| The pile's own run-out | `runout_m`, 40 m by default, either side of its apex: a pile that reaches the cell may cover ground at twice that from it, its sorting is by its farthest sample and its place is judged on its whole rim | refuses an apron under twice the run-out and a spacing |
+| The face that feeds the pile | the face's width in plan: a wall at 63 degrees and 20 m high, 10 m; a mountainside at 55 degrees and 300 m high, 210 m | `apron_m`, 128 m by default; a longer face is counted and warned of |
+| The channel threshold | a catchment, without limit | compares against the threshold only, and an apron of samples passes it: 128 m² of flow at a metre against `channel_area_m2` 24 |
+| Piles side by side, sharing volume | the along-wall kernel's, a pile's reach at a time, 16 times a round and for up to 32 rounds; a pile moved or refused there changes its neighbours' | nothing: no finite apron holds an unbroken wall, so a difference inside the cell, none at its edge |
+| Shed blocks | to 1,000 m, their chance falling as `exp(-d / block_decay_m)` | nothing: a block from a face past the window is missing |
+
+**What was traded.** A fixed apron was taken over following each fall line to its crest, which would
+hold every face and make a cell's cost depend on the relief beside it. Cells cost
+`(1 + 2 apron_m / cell_m)²` of the region's ground reads and plan, spent over the walk and not at the
+load, for a memory that is a limit and not the region's area: a 38 km² layer at a metre planned
+whole would be 38 million samples, about 1.06 GB at 28 bytes each, where the entry keeps 117 MB. No
+triangle is added or moved.
+
+**Owed**: the walk's cost, as a pair of flights of one path over one region small enough to be
+planned whole, `cell_m` 0 against 256, frame times and the longest tile's wait beside each other; and
+the share of the forest's faces an apron of 128 m holds, which is the count of the log's
+warnings over a walk.
