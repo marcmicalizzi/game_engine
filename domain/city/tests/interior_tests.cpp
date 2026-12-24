@@ -329,11 +329,9 @@ TEST_CASE("city interior: what a tower holds, and what one of its floors does") 
 }
 
 TEST_CASE("city interior: the cells' proxies add up to what the building draws today") {
-  const Plan& plan = default_plan();
-  Grammar grammar(plan);
-  std::string error;
-  for (u32 a = 0; a < k_shipped_archetypes; ++a) {
-    const Archetype archetype = static_cast<Archetype>(a);
+  const auto hold = [](const Plan& plan, Archetype archetype) {
+    Grammar grammar(plan);
+    std::string error;
     const u32 lot = tallest_of(plan, archetype);
     REQUIRE_MESSAGE(lot != k_no_id, std::string(archetype_name(archetype)));
     const std::string name(archetype_name(archetype));
@@ -385,7 +383,10 @@ TEST_CASE("city interior: the cells' proxies add up to what the building draws t
     CHECK_MESSAGE(sorted_hash(bands) == sorted_hash(today_floors), name);
     CHECK(built.size() == today_rooms.size());
     CHECK_MESSAGE(sorted_hash(built) == sorted_hash(today_rooms), name);
-  }
+  };
+  for (u32 a = 0; a < k_shipped_archetypes; ++a)
+    hold(default_plan(), static_cast<Archetype>(a));
+  hold(point_tower_plan(), Archetype::PointTower);
 }
 
 TEST_CASE("city interior: a walk up a tower makes the floors ahead and lets the floors behind go") {
