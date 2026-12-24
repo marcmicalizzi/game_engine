@@ -3438,8 +3438,8 @@ alone: a card under its own law (G305), water, a traced hit, and the reference p
 applies no occlusion map.
 
 **Off, the default**, no pipeline is given constant 458, so the driver folds the call out, and the
-occlusion's line is the same product it was: the picture should be the same bytes, which is the
-builder's to show with a capture from each side. **On**, every resolve pipeline is another compile and a
+occlusion's line is the same product it was: the picture should be the same bytes, which a
+capture from each side is still to show. **On**, every resolve pipeline is another compile and a
 pixel pays two more evaluations of the ambient, two square roots and two logarithms, and a second read
 of the occlusion map where it has one. The switch is read when the pipelines are chosen, so it is set
 before the renderer is made.
