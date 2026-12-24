@@ -323,9 +323,12 @@ TEST_CASE("engine-view: a ground mask region naming a claimed body keeps its out
       (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
   std::string synth_output;
   {
-    const std::vector<std::string> args = {
-        "terrain-synth", tmp.file("flat.json"), "--kind", "flat", "--size",      "33",
-        "--spacing-mm",  "1000",                "--seed", "0",    "--origin-mm", "-16000,-16000"};
+    const std::vector<std::string> args = {"terrain-synth", tmp.file("flat.json"),
+                                           "--kind",        "flat",
+                                           "--size",        "33",
+                                           "--spacing-mm",  "1000",
+                                           "--seed",        "0",
+                                           "--origin-mm",   "-16000,-16000"};
     (void)view_test::run_program(content, args, synth_output);
   }
   std::string text = scene_text("Live", true, true);
@@ -380,9 +383,12 @@ TEST_CASE("engine-view: a ground mask region naming a live area takes its wet ce
       (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
   std::string synth_output;
   {
-    const std::vector<std::string> args = {
-        "terrain-synth", tmp.file("flat.json"), "--kind", "flat", "--size",      "33",
-        "--spacing-mm",  "1000",                "--seed", "0",    "--origin-mm", "-16000,-16000"};
+    const std::vector<std::string> args = {"terrain-synth", tmp.file("flat.json"),
+                                           "--kind",        "flat",
+                                           "--size",        "33",
+                                           "--spacing-mm",  "1000",
+                                           "--seed",        "0",
+                                           "--origin-mm",   "-16000,-16000"};
     (void)view_test::run_program(content, args, synth_output);
   }
   const auto scene_with = [&](const char* area) {
@@ -527,9 +533,9 @@ TEST_CASE("engine-view: a live mask region under a world block takes the load's 
   std::string synth_output;
   {
     const std::vector<std::string> args = {
-        "terrain-synth", tmp.file("steps.json"), "--kind", "steps",  "--size", "129",
-        "--spacing-mm",  "250",                  "--seed", "0",      "--origin-mm",
-        "-16000,-16000"};
+        "terrain-synth", tmp.file("steps.json"), "--kind", "steps",  "--size",
+        "129",           "--spacing-mm",         "250",    "--seed", "0",
+        "--origin-mm",   "-16000,-16000"};
     (void)view_test::run_program(content, args, synth_output);
   }
   std::string text = R"({"format": "engine.scene.v1", "name": "world terraces",

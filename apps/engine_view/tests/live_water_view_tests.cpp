@@ -546,9 +546,9 @@ TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, a
   const std::string field = tmp.file("basin.json");
   std::string synth_output;
   {
-    const std::vector<std::string> args = {
-        "terrain-synth", field,  "--kind", "basin", "--size",      "33",
-        "--spacing-mm",  "1000", "--seed", "0",     "--origin-mm", "-16000,-16000"};
+    const std::vector<std::string> args = {"terrain-synth", field, "--kind",       "basin",
+                                           "--size",        "33",  "--spacing-mm", "1000",
+                                           "--seed",        "0",   "--origin-mm",  "-16000,-16000"};
     (void)view_test::run_program(content, args, synth_output);
   }
   // origin.y is 16 m below zero, so a level_m is the world's level plus 16.
