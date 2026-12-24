@@ -150,7 +150,7 @@ The frame's median, p95 and p99 over the path's 2,401 frames; the rows and the c
 
 ## The sun's sweep and the ground drawn round the eye
 
-Roadmap R436, 2026-12-22. **Read from the code and worked out by arithmetic; nothing here was built, run or measured.** It is on this page because the maps and the rays take one volume.
+Roadmap R436, 2026-12-22. **Read from the code and worked out by arithmetic; the loss was seen on a card on 2026-12-24 (the last paragraph), the cost is not measured.** It is on this page because the maps and the rays take one volume.
 
 **The bounds are the load's.** `update_scene_bounds` takes a sphere over the instances a scene was loaded with, once. A world's tiles, its far levels and a streamed tail are placed round the eye afterwards and never widen it. The caster volume (`caster_volume.h`) reads that sphere twice: it closes the frustum at the depth `|c| + R` (c the sphere's centre from the eye, R its radius), and it caps the sweep towards the light L at `max(L·c + R, H)`, where H is the frustum's highest corner along L.
 
@@ -176,7 +176,7 @@ Three things hide it. With the bounce on, everything within `renderer.gi.shell_m
 
 **What it could cost, by arithmetic.** `desert-endless` draws about 12,900 ring tiles and 3,700 far ones. With a low sun behind a view 84 degrees wide the swept region is most of the disc less the view, about three quarters of them. At one cluster a tile, 18.6 ns a structure (two runs' cluster builds, 1.85 and 0.95 ms, over the structures between them, [the chain's walk](rt-chain-walk-2026-11-12.md)) and 6,280 bytes a cluster ([the pair accounting](rt-pair-accounting-2026-10-26.md)) that is 0.23 ms and 75 MiB; near tiles hold more than one, and a surround keeps a run of casters for each view. Only a flight says.
 
-**What holds it.** Without a card: `caster volume: the bounds about the eye lose nothing the scene's bounds held`, `caster volume: an eye far from the load's bounds still sweeps towards the light`, `renderer: the cascades hold the ground laid round an eye far from the scene's bounds` and `world tiles: the ground's extent holds every tile drawn, and is the sweep's reach`. On a card: `terrain shadows: a world's dunes behind an eye far from the load cast into the view` holds the traced picture with the switch on to the one the same dunes give with the load's bounds round the eye, requires that ground outside the view shades some of it, and **records** the switch off beside it, which will confirm the loss or refute it.
+**What holds it.** Without a card: `caster volume: the bounds about the eye lose nothing the scene's bounds held`, `caster volume: an eye far from the load's bounds still sweeps towards the light`, `renderer: the cascades hold the ground laid round an eye far from the scene's bounds` and `world tiles: the ground's extent holds every tile drawn, and is the sweep's reach`. On a card: `terrain shadows: a world's dunes behind an eye far from the load cast into the view` holds the traced picture with the switch on to the one the same dunes give with the load's bounds round the eye, requires that ground outside the view shades some of it, and **records** the switch off beside it. **That confirmed the loss** (RTX 5090, 2026-12-24): of 39,541 pixels of sand, 13,480 are black with the switch on (87 casters) and 243 with it off (33 casters) or with no caster outside the view.
 
 ## Caveats
 

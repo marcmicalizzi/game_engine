@@ -1849,11 +1849,9 @@ struct RestoreSweepGround {
 //
 // **On must be here, byte for byte and caster for caster**: the switch gives a far eye what an eye
 // by the load always had. **On must shade sand that none lights.** **Off is recorded and not
-// checked**: whether the default loses these shadows is a reading of the code that no run had
-// confirmed when this was written (2026-12-22). Sand black on and lit off confirms it; the same
-// counts refute it, and then the row's reason is gone and this comment is to say so. Casters fewer
-// and the picture the same is neither: a cluster that crosses the cap still casts, and the dunes
-// past it may be too low to reach the view, so try a lower sun.
+// checked**: it confirmed on an RTX 5090 (2026-12-24) that the default loses these shadows, 13,237
+// pixels of them. Where the eye stands between two crests decides whether the dunes behind it reach
+// the view at all: 12 m nearer the load, at z = -1000, they do not until the sun is 3 degrees up.
 TEST_CASE("terrain shadows: a world's dunes behind an eye far from the load cast into the view") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1876,7 +1874,7 @@ TEST_CASE("terrain shadows: a world's dunes behind an eye far from the load cast
   std::string error;
   REQUIRE_MESSAGE(load_scene(desc, probe, error), error);
   const TerrainSampler dunes(probe.terrain);
-  constexpr f32 k_eye_z = -1000.0f;
+  constexpr f32 k_eye_z = -1012.0f;
   Camera camera =
       camera_between(Vec3{0.0f, dunes.height(0.0f, k_eye_z) + 2.0f, k_eye_z},
                      Vec3{0.0f, dunes.height(0.0f, k_eye_z + 16.0f) - 1.0f, k_eye_z + 16.0f});
