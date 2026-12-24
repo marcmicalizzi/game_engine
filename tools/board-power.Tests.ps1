@@ -259,7 +259,10 @@ try {
       'Start-Sleep -Milliseconds 700'
       '[Environment]::Exit(0)'
     ) | Set-Content $child
-    $null = Invoke-TestScript $child
+    # Its output goes to files and only the process is waited for: the sampler inherits the child's
+    # output, and a call that reads a pipe to its end would wait for the sampler and hide it.
+    $abrupt = Start-TestChild -Script $child -Log (Join-Path $scratch 'abrupt.log')
+    $null = $abrupt.WaitForExit(120000)
     Start-Sleep -Milliseconds 500
     Test-That 'the sampler is gone with the tool that started it' { (Test-Path (Join-Path $scratch 'abrupt.power.csv')) -and (Get-Stubs).Count -eq 0 }
 
