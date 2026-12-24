@@ -513,7 +513,7 @@ worth its default only if the third arm's frame is shorter than **both** others'
 repeats' spread, in both flights, read as the frame less the bounce's trace, which wanders by a
 quarter of a millisecond between flights; the zones `half sun` and `resolve` say where. The share of
 pixels that traced is reported beside it, or a null result has no reason; the pass's history holds
-it (`SceneRenderer::sun_alternate_history`), which only a test reads today, so a flight needs a
+it (`SceneRenderer::sun_alternate_history`), which only a test reads, so a flight needs a
 reader first, off in the timed arms: a count or a read-back costs time of its own. A frame that
 accumulates is reported under `reconstructed` and never as a budget.
 
