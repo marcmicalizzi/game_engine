@@ -164,16 +164,14 @@ including its license and other licensing options, visit
 ```
 
 **The works taken under the MIT License**: one permission notice, under each work's own copyright
-line:
+line. UnrealEngineSkyAtmosphere is not among them: its repository's MIT notice is not relied on for a
+file whose own header reserves all rights:
 
 ```
 pcg-c:
 Copyright 2014-2019 Melissa O'Neill <oneill@pcg-random.org>,
                     and the PCG Project contributors.
 Copyright (c) 2014-2017 Melissa O'Neill and PCG Project contributors
-
-UnrealEngineSkyAtmosphere:
-Copyright (c) 2020 Epic Games, Inc.
 
 Gradient noise derivatives:
 Inigo Quilez, iquilezles.org (MIT by the index page, iquilezles.org/articles; no copyright line there)
