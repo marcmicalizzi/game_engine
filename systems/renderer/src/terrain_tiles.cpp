@@ -44,6 +44,11 @@ tunables::Float far_error_per_m{
 tunables::Int far_ratio_tunable{
     "renderer.terrain.far_ratio", 0, 0, 128,
     "Explicit far spacing / outer-ring spacing; zero derives or uses 4"};
+// Read when a host makes its tile description, as the far levels' count is.
+tunables::Bool far_whole_tunable{
+    "renderer.terrain.far_whole_tiles", false,
+    "Draw a tile of the finest far level whole or not at all: the rings leave it their tiles "
+    "until they can draw every one under it, so coarser ground starts up to its diagonal nearer"};
 
 i64 floor_div(i64 a, i64 b) noexcept {
   const i64 q = a / b;
@@ -143,6 +148,7 @@ TerrainTilesDesc terrain_tiles_desc(const WorldDesc& world, i32 far_levels) noex
   TerrainTilesDesc t;
   t.far_levels = far_levels < 0 ? terrain_far_levels_default()
                                 : std::min<u32>(static_cast<u32>(far_levels), k_max_far_levels);
+  t.far_whole_tiles = far_whole_tunable.get() ? 1u : 0u;
   if (!world.enabled) return t;
   t.tile_size = world.tile_size;
   t.hysteresis = world.hysteresis;
@@ -237,6 +243,28 @@ TerrainFarLevel terrain_far_level(const TerrainTilesDesc& desc, u32 k) noexcept 
   return f;
 }
 
+u32 terrain_far_block(const TerrainTilesDesc& desc) noexcept {
+  const i64 tile = std::llround(static_cast<f64>(desc.tile_size) * 1000.0);
+  return tile > 0 ? static_cast<u32>(terrain_far_level(desc, 1).tile / tile) : 0u;
+}
+
+bool terrain_whole_far_tiles(const TerrainTilesDesc& desc) noexcept {
+  if (desc.far_whole_tiles == 0 || desc.far_levels == 0 || desc.ring_count == 0) return false;
+  const u32 side = terrain_far_block(desc);
+  if (side < 2) return false;  // a far tile of one world tile is whole or absent already
+  // The outermost ring at least a block's diagonal thick; and no inner tile ever held back: the
+  // tile a block waits for has its centre past the outermost radius, the block's others have theirs
+  // at most the diagonal between its corner tiles' centres nearer, and the inner ring keeps a tile
+  // out to its radius past the hysteresis.
+  const u32 outer = desc.ring_count - 1;
+  const f64 radius = static_cast<f64>(desc.radius[outer]);
+  const f64 inner = outer > 0 ? static_cast<f64>(desc.radius[outer - 1]) : 0.0;
+  const f64 diagonal = std::sqrt(2.0);
+  return radius - inner >= diagonal * static_cast<f64>(side) &&
+         radius - inner * (1.0 + static_cast<f64>(desc.hysteresis)) >=
+             diagonal * static_cast<f64>(side - 1);
+}
+
 f64 terrain_far_reach_m(const TerrainTilesDesc& desc) noexcept {
   if (desc.far_levels == 0 || desc.ring_count == 0)
     return static_cast<f64>(desc.radius[desc.ring_count == 0 ? 0 : desc.ring_count - 1]) *
@@ -271,10 +299,14 @@ f32 swept_ground_m(const TerrainLevelSet* levels, bool streamed_tail,
 f64 terrain_far_start_m(const TerrainTilesDesc& desc, u32 k) noexcept {
   if (k == 0 || k > desc.far_levels || desc.ring_count == 0) return 0.0;
   if (k == 1) {
-    // Inward hysteresis and a tile's half-diagonal rounded upwards, on the circular rings' edge.
+    // Inward hysteresis and a tile's half-diagonal rounded upwards, on the circular rings' edge;
+    // and with whole far tiles the block's diagonal, how far inside that edge one may begin.
+    const f64 block = terrain_whole_far_tiles(desc)
+                          ? std::sqrt(2.0) * static_cast<f64>(terrain_far_block(desc))
+                          : 0.0;
     return std::max(0.0, (static_cast<f64>(desc.radius[desc.ring_count - 1]) *
                               (1.0 - static_cast<f64>(desc.hysteresis)) -
-                          0.75) *
+                          0.75 - block) *
                              static_cast<f64>(desc.tile_size));
   }
   const TerrainFarLevel inner = terrain_far_level(desc, k - 1);
@@ -1069,6 +1101,100 @@ void TerrainTileSet::index_chunks() {
   built_ring_.clear();
   for (u32 k = 0; k < building_.size(); ++k)
     built_ring_.insert(packed(building_[k].x, building_[k].z), building_[k].ring);
+  if (!whole_tiles_) return;
+  // With whole far tiles a ring's level counts the tiles it may draw, drawn or held back, so the
+  // slots' budget sees what it sees without the rule.
+  for (u32 level = far_ + 1; level < levels_; ++level)
+    count_[level] = 0;
+  for (u32 k = 0; k < drawable_.size(); ++k)
+    ++count_[drawable_.value_at(k)];
+  held_back_ = drawable_.size() - level_of_.size();
+}
+
+u64 TerrainTileSet::block_of(u64 tile) const noexcept {
+  const TerrainTile t = tile_of(tile, 0);
+  return packed(static_cast<i32>(floor_div(t.x, block_side_)),
+                static_cast<i32>(floor_div(t.z, block_side_)));
+}
+
+bool TerrainTileSet::whole_block(u32 drawable) const noexcept {
+  return drawable == static_cast<u32>(block_side_ * block_side_);
+}
+
+u8 TerrainTileSet::drawn_level(u64 tile) const noexcept {
+  const u8* level = drawable_.find_value(tile);
+  if (level == nullptr) return 0;
+  const FarBlock* b = blocks_.find_value(block_of(tile));
+  return b != nullptr && b->drawn ? *level : u8{0};
+}
+
+void TerrainTileSet::note_drawable(u64 tile, u8 level) {
+  const u8* held = drawable_.find_value(tile);
+  const u8 before = held != nullptr ? *held : u8{0};
+  if (level == before) return;
+  if (before != 0) --count_[before];
+  if (level != 0) {
+    ++count_[level];
+    drawable_.insert_or_assign(tile, level);
+  } else {
+    drawable_.erase(tile);
+  }
+  if (before != 0 && level != 0) return;  // another ring's now: its block holds as many
+  const u64 block = block_of(tile);
+  FarBlock& b = blocks_[block];
+  if (level != 0) {
+    ++b.drawable;
+  } else {
+    --b.drawable;
+  }
+  block_keys_.push_back(block);
+}
+
+void TerrainTileSet::turn_blocks() {
+  std::sort(block_keys_.begin(), block_keys_.end());
+  block_keys_.erase(std::unique(block_keys_.begin(), block_keys_.end()), block_keys_.end());
+  for (const u64 key : block_keys_) {
+    FarBlock& b = blocks_[key];
+    const bool drawn = whole_block(b.drawable);
+    if (drawn != b.drawn) {
+      b.drawn = drawn;
+      // Its other tiles changed hands too, though nothing else about them did.
+      const TerrainTile first = tile_of(key, 0);
+      for (i32 z = 0; z < block_side_; ++z) {
+        for (i32 x = 0; x < block_side_; ++x)
+          touched_.insert(packed(first.x * block_side_ + x, first.z * block_side_ + z),
+                          k_tile_gone);
+      }
+    }
+    if (b.drawable == 0) blocks_.erase(key);
+  }
+  block_keys_.clear();
+  for (u32 k = 0; k < touched_.size(); ++k) {
+    const u64 key = touched_.key_at(k);
+    const u8 level = drawn_level(key);
+    const u8* drawn = level_of_.find_value(key);
+    if (level == (drawn != nullptr ? *drawn : u8{0})) continue;
+    if (level != 0) {
+      level_of_.insert_or_assign(key, level);
+    } else {
+      level_of_.erase(key);
+    }
+    changed_keys_.push_back(key);
+  }
+}
+
+void TerrainTileSet::hold_part_blocks(HashMap<u64, u8>& level_of) {
+  drawable_.clear();
+  blocks_.clear();
+  for (u32 k = 0; k < level_of.size(); ++k) {
+    drawable_.insert(level_of.key_at(k), level_of.value_at(k));
+    ++blocks_[block_of(level_of.key_at(k))].drawable;
+  }
+  for (u32 k = 0; k < blocks_.size(); ++k)
+    blocks_.value_at(k).drawn = whole_block(blocks_.value_at(k).drawable);
+  for (u32 k = 0; k < drawable_.size(); ++k) {
+    if (drawn_level(drawable_.key_at(k)) == 0) level_of.erase(drawable_.key_at(k));
+  }
 }
 
 f64 TerrainTileSet::padding(u32 level, std::span<const f32> field,
@@ -1115,6 +1241,17 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
   uv_size_mm_ = uv.size_mm;
   far_ = tiles.far_levels;
   levels_ = far_ + tiles.ring_count + 1;
+  whole_tiles_ = terrain_whole_far_tiles(tiles);
+  block_side_ = static_cast<i32>(terrain_far_block(tiles));
+  if (whole_tiles_) {
+    ENGINE_LOG_INFO(log_renderer, "far tiles are drawn whole or not at all",
+                    log::field("block_tiles", static_cast<u32>(block_side_)));
+  } else if (tiles.far_whole_tiles != 0 && block_side_ > 1) {
+    ENGINE_LOG_WARN(log_renderer,
+                    "far tiles keep their holes: the outermost ring is too thin to draw them whole",
+                    log::field("block_tiles", static_cast<u32>(block_side_)),
+                    log::field("outer_radius_tiles", tiles.radius[tiles.ring_count - 1]));
+  }
   lattice_[0] = terrain_scene_lattice(terrain);
   level_cells_[0] = 0;
   const f64 t = static_cast<f64>(tiles.tile_size);
@@ -1193,6 +1330,22 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
   change_at_.clear();
   change_at_.reserve(2 * most_held_);
   changes_full_said_ = false;
+  drawable_.clear();
+  blocks_.clear();
+  block_keys_.clear();
+  held_back_ = 0;
+  if (whole_tiles_) {
+    // The blocks the outermost ring's reach can touch, and both maps twice over as the held tiles
+    // are: a jump's new tiles are noted before its old ones go.
+    const f64 reach = static_cast<f64>(tiles.radius[tiles.ring_count - 1]) *
+                          (1.0 + static_cast<f64>(tiles.hysteresis)) +
+                      0.7072;
+    const u32 across =
+        static_cast<u32>(std::ceil(2.0 * reach / static_cast<f64>(block_side_))) + 1u;
+    drawable_.reserve(2 * most_held_);
+    blocks_.reserve(2 * across * across);
+    block_keys_.reserve(2 * most_held_);
+  }
   generation_ = 0;
   set_tiles(std::span<const TerrainTile>(first.data(), first.size()));
   changes_.clear();  // the first fill is built whole, below
@@ -1426,6 +1579,10 @@ bool TerrainTileSet::rebuild_changes(const TerrainRingLayout& target, f64 time_s
         new_level = static_cast<u8>(l);
       }
     }
+    if (whole_tiles_) {
+      note_drawable(key, new_level);  // the level it may be drawn at: its block decides, below
+      continue;
+    }
     if (new_level == old_level) continue;
     if (old_level != 0) {
       level_of_.erase(key);
@@ -1437,6 +1594,7 @@ bool TerrainTileSet::rebuild_changes(const TerrainRingLayout& target, f64 time_s
     }
     changed_keys_.push_back(key);
   }
+  if (whole_tiles_) turn_blocks();
   for (u32 level = 1; level < levels_; ++level) {
     if (capacity_[level].slots != 0 && count_[level] > capacity_[level].slots / 2) {
       // Past half a level's slots: the whole rebuild decides which to withhold.
@@ -1610,6 +1768,7 @@ bool TerrainTileSet::rebuild_changes(const TerrainRingLayout& target, f64 time_s
   withheld_ = 0;
   for (u32 level = 1; level < levels_; ++level)
     withheld_ += window_withheld_[level];
+  held_back_ = whole_tiles_ ? drawable_.size() - level_of_.size() : 0u;
   last_built_ = todo.size();
   last_kept_ = 0;
   for (u32 level = 1; level < levels_; ++level)
@@ -1748,6 +1907,7 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
   u32 withheld = 0;
   // A tile its level's window does not cover is withheld: nothing could draw it right.
   Vector<u8> tile_level(building_.size(), u8{0});
+  u32 covered[k_max_terrain_levels] = {};  // each level's tiles, before its budget
   for (u32& w : window_withheld_)
     w = 0;
   for (u32 k = 0; k < building_.size(); ++k) {
@@ -1763,8 +1923,40 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
       continue;
     }
     tile_level[k] = static_cast<u8>(level);
+    ++covered[level];
     level_of.insert(packed(tile.x, tile.z), static_cast<u8>(level));
   }
+  // A level draws at most half its slots' worth of tiles, so a rebuild's new tiles always find
+  // free slots beside the ones drawn: past it — a world whose budget deferred the deactivations
+  // behind a fast camera — the tiles farthest from the level's window centre are withheld.
+  // **Before any tile's spec is asked** (R442; renderer.md, "Slots and room"): a spec names what
+  // draws the ground beside its tile, and beside a withheld one that is the far level. Asked before
+  // this, as it was until 2026-12-22, a kept tile kept its own spacing along the far level's.
+  budget_withheld_ = 0;
+  for (u32 level = far_ + 1; level < levels_; ++level) {
+    const u32 most = capacity_[level].slots / 2;
+    if (most == 0 || covered[level] <= most) continue;
+    Vector<std::pair<i64, u32>> by_distance;  // and the tile's place in `building_`
+    by_distance.reserve(covered[level]);
+    for (u32 k = 0; k < building_.size(); ++k) {
+      if (tile_level[k] != level) continue;
+      const TerrainTile& tile = building_[k];
+      const i64 dx = (static_cast<i64>(tile.x) * tile_mm_ + tile_mm_ / 2) - target.cx[level];
+      const i64 dz = (static_cast<i64>(tile.z) * tile_mm_ + tile_mm_ / 2) - target.cz[level];
+      by_distance.push_back({dx * dx + dz * dz, k});
+    }
+    std::sort(by_distance.begin(), by_distance.end());
+    for (u32 d = most; d < by_distance.size(); ++d) {
+      const u32 k = by_distance[d].second;
+      ++withheld;
+      ++budget_withheld_;
+      tile_level[k] = 0;
+      level_of.erase(packed(building_[k].x, building_[k].z));  // the far level draws it
+    }
+  }
+  // **Whole far tiles, after the budget and before the specs**: a tile the budget withheld takes
+  // its whole block with it, and a tile held back is out of `level_of` when its neighbours ask.
+  if (whole_tiles_) hold_part_blocks(level_of);
   // Each level's tiles in tile order, with their specs and keys.
   struct Want {
     TerrainTileMeshSpec spec;
@@ -1774,44 +1966,11 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
   for (u32 k = 0; k < building_.size(); ++k) {
     if (tile_level[k] == 0) continue;
     const TerrainTile& tile = building_[k];
+    if (whole_tiles_ && level_of.find_value(packed(tile.x, tile.z)) == nullptr) continue;
     Want w;
     w.spec = spec_of(tile.x, tile.z, tile_level[k], level_of, target);
     w.key = terrain_tile_key(w.spec);
     want[w.spec.level].push_back(w);
-  }
-  // A level draws at most half its slots' worth of tiles, so a rebuild's new tiles always find
-  // free slots beside the ones drawn: past it — a world whose budget deferred the deactivations
-  // behind a fast camera — the tiles farthest from the level's window centre are withheld.
-  budget_withheld_ = 0;
-  for (u32 level = 1; level < levels_; ++level) {
-    const u32 most = capacity_[level].slots / 2;
-    Vector<Want>& list = want[level];
-    if (most == 0 || list.size() <= most) continue;
-    Vector<std::pair<i64, u32>> by_distance;
-    by_distance.reserve(list.size());
-    for (u32 w = 0; w < list.size(); ++w) {
-      const i64 dx =
-          (static_cast<i64>(list[w].spec.x) * tile_mm_ + tile_mm_ / 2) - target.cx[level];
-      const i64 dz =
-          (static_cast<i64>(list[w].spec.z) * tile_mm_ + tile_mm_ / 2) - target.cz[level];
-      by_distance.push_back({dx * dx + dz * dz, w});
-    }
-    std::sort(by_distance.begin(), by_distance.end());
-    Vector<u8> keep(list.size(), u8{0});
-    for (u32 k = 0; k < most; ++k)
-      keep[by_distance[k].second] = 1;
-    Vector<Want> kept_list;
-    kept_list.reserve(most);
-    for (u32 w = 0; w < list.size(); ++w) {
-      if (keep[w] != 0) {
-        kept_list.push_back(list[w]);
-      } else {
-        ++withheld;
-        ++budget_withheld_;
-        level_of.erase(packed(list[w].spec.x, list[w].spec.z));  // the far level draws it
-      }
-    }
-    list = std::move(kept_list);
   }
   // The far levels round what the rings draw (renderer.md, "Ground to the horizon").
   for (u32 level = 1; level <= far_; ++level) {

@@ -1013,7 +1013,150 @@ void check_tiling(const TerrainTileSet& set, const char* where) {
   CHECK(t.area2 == 2 * side * side);
 }
 
+// `round`, and ring `ring` holding every tile of the square of tiles `lo` to `hi` a side that no
+// finer ring holds: a world that let none of them go.
+Vector<TerrainTile> crowded_ring(const Vector<TerrainTile>& round, u8 ring, i32 lo, i32 hi) {
+  Vector<TerrainTile> out;
+  for (const TerrainTile& r : round) {
+    const bool inside = r.x >= lo && r.x <= hi && r.z >= lo && r.z <= hi;
+    if (!inside || r.ring < ring) out.push_back(r);
+  }
+  for (i32 x = lo; x <= hi; ++x) {
+    for (i32 z = lo; z <= hi; ++z) {
+      bool finer = false;
+      for (const TerrainTile& r : round)
+        finer = finer || (r.x == x && r.z == z && r.ring < ring);
+      if (!finer) out.push_back(TerrainTile{x, z, ring});
+    }
+  }
+  return out;
+}
+
+// The world's tiles handed over whole to a camera that stands still, and the rebuild they ask for.
+void hand_over(TerrainTileSet& set, const Vector<TerrainTile>& tiles, WorldPos camera) {
+  REQUIRE(set.set_tiles(std::span<const TerrainTile>(tiles.data(), tiles.size())));
+  const TerrainRingLayout target = set.next_layout(camera, set.layout());
+  set.prepare(target);
+  u32 moved = 0;
+  std::string error;
+  REQUIRE_MESSAGE(set.update(camera, 0.0, target, {}, nullptr, moved, &error), error);
+}
+
+// Every edge between a tile of `held` the set does not draw and a ring's tile it does: the drawn
+// tile must have been built (its chunk's key, not only the spec derived now) with the far level
+// that draws the other's ground named along that edge.
+struct WithheldEdges {
+  u32 withheld = 0;
+  u32 edges = 0;
+  u32 wrong = 0;
+};
+WithheldEdges withheld_edges(const TerrainTileSet& set, const Vector<TerrainTile>& held) {
+  // The drawn tile from the withheld one, for each of its edges -x, +x, -z, +z the two share.
+  const i32 dx[4] = {1, -1, 0, 0};
+  const i32 dz[4] = {0, 0, 1, -1};
+  WithheldEdges out;
+  for (const TerrainTile& n : held) {
+    u32 level = 0;
+    u32 index = 0;
+    if (set.find(n.x, n.z, level, index)) continue;
+    ++out.withheld;
+    const u8 far = set.far_level_at(set.layout(), n.x, n.z);
+    REQUIRE(far != 0);
+    for (u32 e = 0; e < 4; ++e) {
+      if (!set.find(n.x + dx[e], n.z + dz[e], level, index)) continue;
+      ++out.edges;
+      TerrainTileMeshSpec spec;
+      REQUIRE(set.chunk_spec(level, index, spec));
+      const bool named = spec.neighbours.edge[e] == far;
+      out.wrong += !named || terrain_tile_key(spec) != set.chunks(level)[index].key ? 1u : 0u;
+    }
+  }
+  return out;
+}
+
+// The chunks of `a` that `b` does not draw at the same level, in the same place and under the same
+// key, and how far apart the levels' counts are: 0 when the two draw the same.
+u32 drawn_apart(const TerrainTileSet& a, const TerrainTileSet& b) {
+  REQUIRE(a.level_count() == b.level_count());
+  u32 apart = 0;
+  for (u32 l = 1; l < a.level_count(); ++l) {
+    for (const TerrainChunk& c : a.chunks(l)) {
+      bool same = false;
+      for (const TerrainChunk& d : b.chunks(l))
+        same = same || (c.i == d.i && c.j == d.j && c.key == d.key);
+      apart += same ? 0u : 1u;
+    }
+    apart += std::max(a.chunks(l).size(), b.chunks(l).size()) -
+             std::min(a.chunks(l).size(), b.chunks(l).size());
+  }
+  return apart;
+}
+
 }  // namespace
+
+// **Past a level's budget the ground stays seamed** (roadmap R442; renderer.md, "Slots and room").
+// A ring holding more than half its level's slots has its farthest tiles withheld by the whole
+// rebuild, and the far level draws their ground. The kept tiles beside them were keyed before the
+// budget until 2026-12-22, so they kept their own spacing along the far level's. `check_tiling`
+// builds its meshes from the specs derived **now**, so what it says of that fault is its keys: with
+// every chunk's key the derived spec's, the seams it finds whole are the seams of what is drawn.
+TEST_CASE("world tiles: past a level's budget a kept tile is seamed to the far level beside it") {
+  const TerrainDesc grid = grid_desc();
+  const TerrainTilesDesc t = small_far_tiles();
+  const WorldPos camera = ground_at(1.0f, 2.0f);
+  Vector<TerrainTile> round;
+  terrain_tiles_round(t, camera, round);
+  Vector<TerrainTile> crowd;
+  SUBCASE("the outermost ring") { crowd = crowded_ring(round, 2, -9, 9); }
+  // Its withheld tiles have the outermost ring's beside them too, where a far level now stands
+  // between two rings.
+  SUBCASE("the ring inside it") { crowd = crowded_ring(round, 1, -4, 4); }
+  TerrainTileSet set;
+  std::string error;
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, camera, nullptr, &error), error);
+
+  hand_over(set, crowd, camera);
+  REQUIRE_FALSE(set.changed_only());  // the premise: the whole rebuild, and tiles withheld
+  const WithheldEdges past = withheld_edges(set, crowd);
+  MESSAGE(crowd.size() << " tiles held, " << past.withheld << " withheld, " << past.edges
+                       << " edges beside a tile drawn");
+  REQUIRE(past.withheld > 0);
+  REQUIRE(past.edges > 0);
+  CHECK(set.withheld() == past.withheld);
+  CHECK(past.wrong == 0);
+  check_tiling(set, "past the budget");
+
+  // **The two rebuilds are one rule**: a set that was only ever handed the tiles kept, by a rebuild
+  // of what changed, draws the same chunks under the same keys, the far levels' too.
+  Vector<TerrainTile> kept;
+  for (const TerrainTile& c : crowd) {
+    u32 level = 0;
+    u32 index = 0;
+    if (set.find(c.x, c.z, level, index)) kept.push_back(c);
+  }
+  TerrainTileSet changes;
+  REQUIRE_MESSAGE(changes.build(grid, t, k_waves, camera, nullptr, &error), error);
+  hand_over(changes, kept, camera);
+  REQUIRE(changes.changed_only());
+  CHECK(changes.withheld() == 0);
+  CHECK(drawn_apart(set, changes) == 0);
+
+  // The world lets the withheld tiles go. None was drawn, so nothing is asked again and nothing
+  // built: a wrong edge would stand here.
+  hand_over(set, kept, camera);
+  REQUIRE(set.changed_only());
+  CHECK(set.last_built() == 0);
+  CHECK(set.withheld() == 0);
+  CHECK(drawn_apart(set, changes) == 0);
+  check_tiling(set, "the withheld tiles let go");
+
+  // And the rest: what a set built afresh draws.
+  hand_over(set, round, camera);
+  CHECK(set.changed_only());
+  TerrainTileSet whole;
+  REQUIRE_MESSAGE(whole.build(grid, t, k_waves, camera, nullptr, &error), error);
+  CHECK(drawn_apart(set, whole) == 0);
+}
 
 TEST_CASE("world tiles: derive far spacing from measured error at every level's start") {
   const TerrainTilesDesc original = small_far_tiles();
@@ -1127,7 +1270,13 @@ TEST_CASE("world tiles: the forest envelope refuses one and two pixels and prese
 
 TEST_CASE("world tiles: the far levels tile the ground to their outermost square, seamed") {
   const TerrainDesc grid = grid_desc();
-  const TerrainTilesDesc t = small_far_tiles();
+  TerrainTilesDesc t = small_far_tiles();
+  // Both ways to meet the rings, the whole case for each.
+  SUBCASE("a far tile with the rings' tiles cut out of it") {}
+  SUBCASE("a far tile whole or not at all") {
+    t.far_whole_tiles = 1;
+    REQUIRE(terrain_whole_far_tiles(t));
+  }
   std::string error;
   REQUIRE_MESSAGE(validate_terrain_tiles(t, &error), error);
   // The far levels' arithmetic: twice the spacing, the tile and the reach each, the first square
@@ -1173,6 +1322,7 @@ TEST_CASE("world tiles: the far levels tile the ground to their outermost square
   CHECK(set.lattice(3).filter_mm == 4000);  // a far level's heights are filtered to its spacing
   CHECK(set.lattice(4).filter_mm == 0);     // a ring's are the ground's own
   CHECK(set.withheld() == 0);
+  CHECK((set.held_back() > 0) == (t.far_whole_tiles != 0));
   for (u32 l = 1; l <= 3; ++l) {
     CHECK(set.capacity(l).slots >= 2 * set.chunks(l).size());
     CHECK(set.field_capacity(l) >=
@@ -1658,4 +1808,403 @@ TEST_CASE("world tiles: four rings ask a tile set for the far levels of their ou
   CHECK(set.lattice(1).spacing_mm == 16000);  // the coarsest far level
   CHECK(set.lattice(2).filter_mm == 8000);
   check_tiling(set, "four rings");
+}
+
+// ---- a far tile whole or not at all (roadmap F6 and W18; renderer.md, "Ground to the horizon") --
+
+namespace {
+
+// `renderer.terrain.far_whole_tiles` back at its default however a case leaves.
+struct RestoreFarWholeTiles {
+  ~RestoreFarWholeTiles() {
+    if (tunables::Tunable* t = tunables::find("renderer.terrain.far_whole_tiles")) t->reset();
+  }
+};
+
+TerrainTilesDesc whole_far_tiles() {
+  TerrainTilesDesc t = small_far_tiles();
+  t.far_whole_tiles = 1;
+  return t;
+}
+
+// An outer ring eight tiles thick and a far tile of four world tiles a side: 8 m tiles, rings of
+// 1.5, 4 and 12 tiles, and two far levels at 4 and 8 m on tiles of eight cells.
+TerrainTilesDesc wide_tiles(u32 far_levels, u32 far_whole_tiles) {
+  TerrainTilesDesc t = small_tiles();
+  t.radius[1] = 4.0f;
+  t.radius[2] = 12.0f;
+  t.far_levels = far_levels;
+  t.far_cells = 8;
+  t.far_ratio = 2;
+  t.far_whole_tiles = far_whole_tiles;
+  return t;
+}
+
+u64 place_of(const TerrainChunk& c) noexcept {
+  return (static_cast<u64>(static_cast<u32>(c.i)) << 32) | static_cast<u64>(static_cast<u32>(c.j));
+}
+
+// `set` follows a camera to (x, z) as a host has it do: the first-fill rule's tiles there, handed
+// over as what changed since `held`, and the rebuild they ask for. False when they ask for none.
+bool fly_to(TerrainTileSet& set, Vector<TerrainTile>& held, f32 x, f32 z) {
+  Vector<TerrainTile> next;
+  terrain_tiles_round(set.tiles_desc(), ground_at(x, z), next);
+  Vector<TerrainTile> changes;
+  ring_events(held, next, changes);
+  std::swap(held, next);
+  (void)set.change_tiles(std::span<const TerrainTile>(changes.data(), changes.size()));
+  const TerrainRingLayout target = set.next_layout(ground_at(x, z), set.layout());
+  if (target == set.layout()) return false;
+  set.prepare(target);
+  u32 moved = 0;
+  std::string error;
+  REQUIRE_MESSAGE(set.update(ground_at(x, z), 0.0, target, {}, nullptr, moved, &error), error);
+  return true;
+}
+
+// Whether levels `first` to `last` - 1 of two sets draw other tiles, or the same under other keys:
+// 0 where they are the same, and otherwise at least 1.
+u32 chunks_differ(const TerrainTileSet& a, const TerrainTileSet& b, u32 first, u32 last) {
+  u32 differ = 0;
+  for (u32 l = first; l < last; ++l) {
+    HashMap<u64, u64> keys;
+    for (const TerrainChunk& c : a.chunks(l))
+      keys.insert(place_of(c), c.key);
+    for (const TerrainChunk& c : b.chunks(l)) {
+      const u64* key = keys.find_value(place_of(c));
+      differ += key == nullptr || *key != c.key ? 1u : 0u;
+    }
+    differ += a.chunks(l).size() != b.chunks(l).size() ? 1u : 0u;
+  }
+  return differ;
+}
+
+// The finest far level's tiles with world tiles cut out of them.
+u32 part_cut(const TerrainTileSet& set) {
+  const u32 l = set.far_count();
+  u32 cut = 0;
+  for (u32 c = 0; c < set.chunks(l).size(); ++c) {
+    TerrainTileMeshSpec spec;
+    REQUIRE(set.chunk_spec(l, c, spec));
+    cut += spec.hole_mask != 0 ? 1u : 0u;
+  }
+  return cut;
+}
+
+// Whether two layouts have every one of `far` far levels' squares in one place.
+bool same_squares(const TerrainRingLayout& a, const TerrainRingLayout& b, u32 far) {
+  for (u32 l = 1; l <= far; ++l) {
+    if (a.cx[l] != b.cx[l] || a.cz[l] != b.cz[l] || a.half[l] != b.half[l]) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+TEST_CASE("world tiles: far tiles are whole where the outermost ring is wide enough, if asked") {
+  // Off unless the tunable says otherwise, through the one description every host makes.
+  const WorldDesc world{};
+  CHECK(terrain_tiles_desc(world, 3).far_whole_tiles == 0);
+  {
+    RestoreFarWholeTiles restore;
+    REQUIRE(tunables::apply_overrides("renderer.terrain.far_whole_tiles=1"));
+    CHECK(terrain_tiles_desc(world, 3).far_whole_tiles == 1);
+  }
+  CHECK(terrain_tiles_desc(world, 3).far_whole_tiles == 0);
+
+  TerrainTilesDesc t = small_far_tiles();
+  CHECK(terrain_far_block(t) == 2);
+  CHECK_FALSE(terrain_whole_far_tiles(t));  // not asked
+  t.far_whole_tiles = 1;
+  CHECK(terrain_whole_far_tiles(t));  // 3 tiles thick, and a block's diagonal is 2.83
+  // The first start gives up the block's diagonal, 2.83 tiles of 8 m; the later ones are squares'.
+  CHECK(terrain_far_start_m(t, 1) == doctest::Approx(34.8 - 2.0 * std::sqrt(2.0) * 8.0));
+  CHECK(terrain_far_start_m(t, 2) == 128.0);
+  t.hysteresis = 0.8f;  // the ring inside keeps tiles to 5.4: a waiting block could hold one
+  CHECK_FALSE(terrain_whole_far_tiles(t));
+  t = whole_far_tiles();
+  t.far_levels = 0;
+  CHECK(terrain_far_block(t) == 0);
+  CHECK_FALSE(terrain_whole_far_tiles(t));
+  t = whole_far_tiles();
+  t.far_ratio = 1;  // a far tile is one world tile: whole or absent already
+  CHECK(terrain_far_block(t) == 1);
+  CHECK_FALSE(terrain_whole_far_tiles(t));
+  CHECK(terrain_far_start_m(t, 1) == doctest::Approx(34.8));
+  // Three tiles thick under a far tile of four: today's rule, and today's start.
+  t = four_rings();
+  const f64 start = terrain_far_start_m(t, 1);
+  t.far_whole_tiles = 1;
+  CHECK(terrain_far_block(t) == 4);
+  CHECK_FALSE(terrain_whole_far_tiles(t));
+  CHECK(terrain_far_start_m(t, 1) == start);
+  // The forest's world of 64 m tiles: 1,040 m less four tiles' diagonal.
+  t = TerrainTilesDesc{};
+  t.tile_size = 64.0f;
+  t.ring_count = 4;
+  t.far_levels = 6;
+  t.far_whole_tiles = 1;
+  const f32 radii[] = {0.75f, 3.0f, 10.0f, 20.0f};
+  for (u32 r = 0; r < 4; ++r) {
+    t.radius[r] = radii[r];
+    t.cells[r] = 128u >> r;
+  }
+  CHECK(terrain_far_block(t) == 4);
+  REQUIRE(terrain_whole_far_tiles(t));
+  CHECK(terrain_far_start_m(t, 1) == doctest::Approx(1040.0 - 256.0 * std::sqrt(2.0)));
+
+  // **The measured-error rule reads that start**: on this table a lattice of 4 m is within a pixel
+  // from 20 m on, which a start of 34.8 m allows and one of 12.2 m does not, so the first far level
+  // goes to the ring's own spacing — whose far tile is one world tile, and the start 34.8 m again.
+  const TerrainFarError measured[] = {{2000, 0.01}, {4000, 0.02}, {8000, 0.04}, {16000, 0.08}};
+  std::string error;
+  t = small_far_tiles();
+  REQUIRE_MESSAGE(derive_terrain_far(t, measured, 1.0, 1000.0, 0, &error), error);
+  CHECK(t.far_ratio == 2);
+  t = whole_far_tiles();
+  REQUIRE_MESSAGE(derive_terrain_far(t, measured, 1.0, 1000.0, 0, &error), error);
+  CHECK(t.far_ratio == 1);
+  CHECK(t.far_whole_tiles == 1);
+}
+
+TEST_CASE("world tiles: with whole far tiles a rebuild of changes draws what a whole build does") {
+  // The block's count is kept as tiles come and go, and a set built afresh counts it from nothing:
+  // both must hold back the same tiles, so the same chunks with the same keys — the rings' and, as
+  // long as the far squares stand in one place, every far level's.
+  const TerrainDesc grid = grid_desc();
+  const TerrainTilesDesc t = whole_far_tiles();
+  TerrainTileSet set;
+  std::string error;
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  Vector<TerrainTile> held;
+  terrain_tiles_round(t, ground_at(1.0f, 2.0f), held);
+  const auto hold = [&](f32 x, f32 z, bool far_too) {
+    TerrainTileSet whole;
+    REQUIRE_MESSAGE(whole.build(grid, t, k_waves, ground_at(x, z), nullptr, &error), error);
+    CAPTURE(x);
+    CAPTURE(z);
+    CHECK(chunks_differ(set, whole, set.far_count() + 1, set.level_count()) == 0);
+    CHECK(set.held_back() == whole.held_back());
+    CHECK(set.held_back() > 0);
+    CHECK(set.withheld() == 0);
+    CHECK(part_cut(set) == 0);
+    if (!far_too) return;
+    REQUIRE(same_squares(set.layout(), whole.layout(), set.far_count()));
+    CHECK(chunks_differ(set, whole, 1, set.far_count() + 1) == 0);
+  };
+  hold(1.0f, 2.0f, true);
+  // Round a circle of 14 m, inside the finest far square's snap of 32 m, so that no square moves:
+  // blocks turn both ways on every side of the camera. The last step is a jump back across it.
+  u32 rebuilds = 0;
+  for (u32 step = 0; step <= 24; ++step) {
+    const f32 a = static_cast<f32>(step) * 0.2618f;
+    const f32 x = 14.0f * std::cos(a);
+    const f32 z = 14.0f * std::sin(a);
+    rebuilds += fly_to(set, held, x, z) ? 1u : 0u;
+    if (step % 4 == 0) hold(x, z, true);
+  }
+  CHECK(rebuilds > 12);
+  REQUIRE(fly_to(set, held, -14.0f, 0.0f));
+  REQUIRE(set.changed_only());  // the premise: none of these fell back to the whole rebuild
+  hold(-14.0f, 0.0f, true);
+  // Then 160 m out, past the finest square's margin: the rings against a set built there, whose far
+  // squares may stand elsewhere, and the far levels by the tiling.
+  for (u32 step = 1; step <= 60; ++step) {
+    const f32 x = -14.0f + 2.7f * static_cast<f32>(step);
+    const f32 z = 1.1f * static_cast<f32>(step);
+    (void)fly_to(set, held, x, z);
+    if (step % 15 != 0) continue;
+    REQUIRE(set.changed_only());
+    hold(x, z, false);
+    check_tiling(set, "whole far tiles, in flight");
+  }
+}
+
+TEST_CASE("world tiles: with whole far tiles no far tile is built again for the rings' edge") {
+  // One flight in three worlds: far tiles whole, far tiles cut, and no far level at all.
+  struct Count {
+    u32 rebuilds = 0;
+    u32 outer = 0;      // the outermost ring's tiles built
+    u32 far = 0;        // the finest far level's, while no far square moved
+    u32 far_again = 0;  // of those, the ones that were drawn before the rebuild
+    u32 coarser = 0;    // and the coarser far levels'
+  };
+  const auto fly = [](const TerrainTilesDesc& t) {
+    Count n;
+    const TerrainDesc grid = grid_desc();  // the set keeps its address
+    TerrainTileSet set;
+    std::string error;
+    REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+    Vector<TerrainTile> held;
+    terrain_tiles_round(t, ground_at(1.0f, 2.0f), held);
+    const u32 finest = set.far_count();
+    for (u32 step = 1; step <= 60; ++step) {
+      const TerrainRingLayout before = set.layout();
+      HashMap<u64, u8> drawn;
+      if (finest > 0) {
+        for (const TerrainChunk& c : set.chunks(finest))
+          drawn.insert(place_of(c), u8{1});
+      }
+      if (!fly_to(set, held, 1.0f + 4.0f * static_cast<f32>(step),
+                  2.0f + 1.5f * static_cast<f32>(step)))
+        continue;
+      REQUIRE(set.changed_only());
+      ++n.rebuilds;
+      n.outer += static_cast<u32>(set.added(set.level_of_ring(t.ring_count - 1)).size());
+      if (finest == 0 || !same_squares(before, set.layout(), finest)) continue;
+      for (u32 l = 1; l < finest; ++l)
+        n.coarser += static_cast<u32>(set.added(l).size());
+      for (const u32 c : set.added(finest)) {
+        ++n.far;
+        n.far_again += drawn.find_value(place_of(set.chunks(finest)[c])) != nullptr ? 1u : 0u;
+      }
+    }
+    return n;
+  };
+  REQUIRE(terrain_far_block(wide_tiles(2, 1)) == 4);
+  REQUIRE(terrain_whole_far_tiles(wide_tiles(2, 1)));
+  const Count whole = fly(wide_tiles(2, 1));
+  const Count cut = fly(wide_tiles(2, 0));
+  const Count none = fly(wide_tiles(0, 0));
+  MESSAGE("the outermost ring's tiles built: " << whole.outer << " with whole far tiles over "
+                                               << whole.rebuilds << " rebuilds, " << cut.outer
+                                               << " with cut ones over " << cut.rebuilds << ", "
+                                               << none.outer << " with no far level; far tiles "
+                                               << whole.far << " and " << cut.far << ", of them "
+                                               << whole.far_again << " and " << cut.far_again
+                                               << " drawn already");
+  REQUIRE(none.outer > 0);
+  CHECK(cut.far_again > 0);  // the premise: what W18 is about happens on this flight
+  CHECK(whole.far > 0);      // and blocks do turn
+  // A far tile is built when its block turns to it, and never for what the rings do beside it.
+  CHECK(whole.far_again == 0);
+  CHECK(whole.coarser == 0);
+  CHECK(whole.outer < cut.outer);
+  // The most the outermost ring may build, in percent of the flight with no far level: 1,455 tiles
+  // against 1,028 is 142, rounded up to the next ten (2026-12-24). With cut far tiles it is 421.
+  constexpr u32 k_outer_percent = 150;
+  CHECK(whole.outer * 100 <= k_outer_percent * none.outer);
+}
+
+TEST_CASE("world tiles: with cut far tiles every key of a flight is the one it was") {
+  // The rule off, the default: the sum over a flight of every drawn chunk's key with its level and
+  // its step, so a tile more, less or keyed otherwise moves it and the lists' order does not.
+  // The pin is what this flight summed to on the tree **before** the rule (2026-12-24, MSVC). A key
+  // moved on purpose moves it: take it again with the rule's code out, or it holds nothing.
+  constexpr u64 k_cut_keys = 11447059931642848568ull;
+  const TerrainDesc grid = grid_desc();  // the set keeps its address
+  const TerrainTilesDesc t = small_far_tiles();
+  TerrainTileSet set;
+  std::string error;
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  Vector<TerrainTile> held;
+  terrain_tiles_round(t, ground_at(1.0f, 2.0f), held);
+  u64 keys = 0;
+  u32 rebuilds = 0;
+  for (u32 step = 1; step <= 60; ++step) {
+    const f32 along = static_cast<f32>(step);
+    if (!fly_to(set, held, 1.0f + 2.7f * along, 2.0f + 1.1f * along)) continue;
+    ++rebuilds;
+    for (u32 l = 1; l < set.level_count(); ++l) {
+      for (const TerrainChunk& c : set.chunks(l))
+        keys += hash_combine(hash_combine(u64{step}, u64{l}), c.key);
+    }
+  }
+  MESSAGE(rebuilds << " rebuilds, the keys' sum " << keys);
+  CHECK(rebuilds > 30);
+  CHECK(part_cut(set) > 0);
+  CHECK(keys == k_cut_keys);
+}
+
+TEST_CASE("world tiles: an outermost ring thinner than a far tile keeps the cut far tiles") {
+  const TerrainTilesDesc cut = four_rings();
+  TerrainTilesDesc asked = cut;
+  asked.far_whole_tiles = 1;
+  REQUIRE_FALSE(terrain_whole_far_tiles(asked));
+  const TerrainDesc grid = grid_desc();  // both sets keep its address
+  TerrainTileSet a;
+  TerrainTileSet b;
+  std::string error;
+  REQUIRE_MESSAGE(a.build(grid, cut, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  REQUIRE_MESSAGE(b.build(grid, asked, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  Vector<TerrainTile> held_a;
+  terrain_tiles_round(cut, ground_at(1.0f, 2.0f), held_a);
+  Vector<TerrainTile> held_b = held_a;
+  CHECK(chunks_differ(a, b, 1, a.level_count()) == 0);
+  for (u32 step = 1; step <= 12; ++step) {
+    const f32 x = 1.0f + 4.0f * static_cast<f32>(step);
+    CHECK(fly_to(a, held_a, x, 2.0f) == fly_to(b, held_b, x, 2.0f));
+    CHECK(chunks_differ(a, b, 1, a.level_count()) == 0);
+    CHECK(b.held_back() == 0);
+  }
+  CHECK(part_cut(b) > 0);
+}
+
+TEST_CASE("world tiles: tiles held back for their block ask a standing camera for nothing") {
+  // A tile its window does not cover asks for the window to move to the camera's tile. A tile its
+  // block holds back is covered, and must not be counted with those: no move would draw it, and
+  // every ring's window would move at each tile the camera crosses. So the second stand is on
+  // another tile than the windows' centre.
+  const TerrainDesc grid = grid_desc();  // the set keeps its address
+  const TerrainTilesDesc t = whole_far_tiles();
+  TerrainTileSet set;
+  std::string error;
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  Vector<TerrainTile> held;
+  terrain_tiles_round(t, ground_at(1.0f, 2.0f), held);
+  const auto stands = [&](f32 x, f32 z) {
+    CHECK(set.held_back() > 0);
+    CHECK(set.withheld() == 0);
+    CHECK_FALSE(set.set_tiles(std::span<const TerrainTile>(held.data(), held.size())));
+    CHECK(set.next_layout(ground_at(x, z), set.layout()) == set.layout());
+  };
+  stands(1.0f, 2.0f);  // after the whole first fill
+  REQUIRE(fly_to(set, held, 9.0f, 5.0f));
+  REQUIRE(set.changed_only());
+  stands(9.0f, 5.0f);  // and after a rebuild of what changed
+}
+
+TEST_CASE("world tiles: whole far tiles are decided after a level's budget") {
+  // A world that lets nothing go: the outermost ring holds every tile of a square 19 a side, past
+  // half its slots, so the rebuild is a whole one that withholds the farthest. A tile it withholds
+  // leaves its block short, and the whole block is the far level's.
+  const TerrainDesc grid = grid_desc();  // both sets keep its address
+  const TerrainTilesDesc t = whole_far_tiles();
+  TerrainTileSet set;
+  std::string error;
+  const WorldPos camera = ground_at(1.0f, 2.0f);
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, camera, nullptr, &error), error);
+  Vector<TerrainTile> round;
+  terrain_tiles_round(t, camera, round);
+  Vector<TerrainTile> crowd = round;
+  for (i32 z = -9; z <= 9; ++z) {
+    for (i32 x = -9; x <= 9; ++x) {
+      bool there = false;
+      for (const TerrainTile& r : round)
+        there = there || (r.x == x && r.z == z);
+      if (!there) crowd.push_back(TerrainTile{x, z, 2});
+    }
+  }
+  const auto hand = [&](const Vector<TerrainTile>& tiles) {
+    REQUIRE(set.set_tiles(std::span<const TerrainTile>(tiles.data(), tiles.size())));
+    const TerrainRingLayout target = set.next_layout(camera, set.layout());
+    set.prepare(target);
+    u32 moved = 0;
+    REQUIRE_MESSAGE(set.update(camera, 0.0, target, {}, nullptr, moved, &error), error);
+  };
+  hand(crowd);
+  REQUIRE_FALSE(set.changed_only());  // the premise: the budget's path
+  CHECK(set.withheld() > 0);
+  CHECK(set.held_back() > 0);
+  CHECK(part_cut(set) == 0);
+  check_tiling(set, "whole far tiles, past the budget");
+  // The world catches up, and the count kept from there draws what a set built afresh draws.
+  hand(round);
+  CHECK(set.changed_only());
+  CHECK(set.withheld() == 0);
+  TerrainTileSet whole;
+  REQUIRE_MESSAGE(whole.build(grid, t, k_waves, camera, nullptr, &error), error);
+  CHECK(chunks_differ(set, whole, set.far_count() + 1, set.level_count()) == 0);
+  CHECK(set.held_back() == whole.held_back());
+  check_tiling(set, "whole far tiles, after the budget");
 }
