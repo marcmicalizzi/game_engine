@@ -13,7 +13,9 @@ struct PuddleProbePoint {
 };
 
 struct PuddleProbeParams {
-  uint64_t output;  // three float4 a point: the pool, the laid normal and roughness, the specular
+  // Four float4 a point: the pool; the laid normal and roughness; the specular; and what dry ground
+  // is wetted by, its saturation, its film, the film's weight, and the film where films are off.
+  uint64_t output;
   uint64_t record;  // one TerrainRecord
   uint64_t points;  // PuddleProbePoint[]
   uint count;
@@ -36,8 +38,15 @@ void puddle_probe_main(uint3 id : SV_DispatchThreadID) {
   float roughness = p.roughness;
   float metallic = p.metallic;
   standing_water_lay(pool, standing_water_rings(geo, p.local, pool), normal, roughness, metallic);
+  float s = 0.0;
+  float film = 0.0;
+  standing_water_wet(pool, s, film);
+  float s_off = 0.0;
+  float film_off = -1.0;
+  standing_water_wet(pool, s_off, film_off);
   float4* output = (float4*)g_puddle_probe.output;
-  output[3 * id.x] = float4(pool.cover, pool.depth_m, pool.damp, metallic);
-  output[3 * id.x + 1] = float4(normal, roughness);
-  output[3 * id.x + 2] = standing_water_specular(pool, p.specular);
+  output[4 * id.x] = float4(pool.cover, pool.depth_m, pool.damp, metallic);
+  output[4 * id.x + 1] = float4(normal, roughness);
+  output[4 * id.x + 2] = standing_water_specular(pool, p.specular);
+  output[4 * id.x + 3] = float4(s, film, wet_ground_film(s, film), film_off);
 }

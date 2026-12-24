@@ -1,7 +1,8 @@
 // The puddles' shader (roadmap W409; shaders/standing_water.slang; docs/subsystems/terrain.md,
 // "Standing water") against its double mirror (standing_water_reference.h) at places named by their
-// frame: the depth, the film's weight, and the surface laid by it. And the same module without the
-// scene's constant, which reads nothing and gives back what it was handed, bit for bit.
+// frame: the depth, the film's weight, the surface laid by it, and the wetness it gives dry ground,
+// whose film is that weight and no more. And the same module without the scene's constant, which
+// reads nothing and gives back what it was handed, bit for bit.
 
 #include "standing_water_reference.h"
 
@@ -98,7 +99,7 @@ TEST_CASE("gfx: a puddle's shader agrees with its double reference, and without 
   std::memcpy(record.mapped, &rec, sizeof(rec));
   REQUIRE(gfx::create_buffer(device, u64{count} * sizeof(Point), storage, true, input, &error));
   std::memcpy(input.mapped, points.data(), u64{count} * sizeof(Point));
-  REQUIRE(gfx::create_buffer(device, u64{count} * 3 * sizeof(Vec4), storage, true, output, &error));
+  REQUIRE(gfx::create_buffer(device, u64{count} * 4 * sizeof(Vec4), storage, true, output, &error));
   struct Params {
     u64 output;
     u64 record;
@@ -108,7 +109,7 @@ TEST_CASE("gfx: a puddle's shader agrees with its double reference, and without 
   };
   const Params params{output.address, record.address, input.address, count, 0};
   const auto run = [&](const gfx::ComputePipeline& pipeline) {
-    std::memset(output.mapped, 0xFF, u64{count} * 3 * sizeof(Vec4));
+    std::memset(output.mapped, 0xFF, u64{count} * 4 * sizeof(Vec4));
     REQUIRE_MESSAGE(gfx::submit_immediate(
                         device,
                         [&](gfx::CommandList cb) {
@@ -124,7 +125,8 @@ TEST_CASE("gfx: a puddle's shader agrees with its double reference, and without 
 
   run(stated);
   f64 worst_depth = 0.0, worst_cover = 0.0, worst_normal = 0.0, worst_material = 0.0;
-  u32 whole = 0, part = 0, dry = 0;
+  f64 worst_film = 0.0;
+  u32 whole = 0, part = 0, dry = 0, filmed = 0;
   for (u32 i = 0; i < count; ++i) {
     const Point& p = points[i];
     // The place the floats name, metres turned to millimetres as the reference reads them.
@@ -134,7 +136,13 @@ TEST_CASE("gfx: a puddle's shader agrees with its double reference, and without 
     const bool has = sr::depth(level, x_mm, z_mm, depth);
     const f64 cover = has ? sr::cover(depth) : 0.0;
     ++(cover >= 1.0 ? whole : (cover > 0.0 ? part : dry));
-    const Vec4 pool = got[3 * i], laid = got[3 * i + 1], specular = got[3 * i + 2];
+    const Vec4 pool = got[4 * i], laid = got[4 * i + 1], specular = got[4 * i + 2];
+    // Dry ground's film is the cover at every depth, a thin film no whole one; and none where the
+    // switch for every film is off.
+    const Vec4 wetted = got[4 * i + 3];
+    worst_film = std::max(worst_film, std::abs(static_cast<f64>(wetted.y) - cover));
+    worst_film = std::max(worst_film, std::abs(static_cast<f64>(wetted.z) - cover));
+    filmed += wetted.w == -1.0f ? 0u : 1u;
     worst_depth = std::max(worst_depth,
                            std::abs(static_cast<f64>(pool.y) - (has ? std::max(depth, 0.0) : 0.0)));
     worst_cover = std::max(worst_cover, std::abs(static_cast<f64>(pool.x) - cover));
@@ -158,7 +166,8 @@ TEST_CASE("gfx: a puddle's shader agrees with its double reference, and without 
   MESSAGE("puddles, GPU against double: " << whole << " whole, " << part << " at an edge, " << dry
                                           << " dry; depth " << worst_depth << " m, cover "
                                           << worst_cover << ", normal " << worst_normal
-                                          << ", material " << worst_material);
+                                          << ", material " << worst_material << ", film "
+                                          << worst_film);
   CHECK(whole > 500u);
   CHECK(part > 100u);
   CHECK(dry > 1000u);
@@ -168,14 +177,19 @@ TEST_CASE("gfx: a puddle's shader agrees with its double reference, and without 
   CHECK(worst_cover < 1e-3);
   CHECK(worst_normal < 1e-3);
   CHECK(worst_material < 1e-3);
+  CHECK(worst_film < 1e-3);
+  CHECK(filmed == 0u);
 
   // Turned red by one line: `if (!k_scene_standing_water) return pool;` in `standing_water_at`.
   run(plain);
   u32 changed = 0;
   for (u32 i = 0; i < count; ++i) {
     const Point& p = points[i];
-    const Vec4 pool = got[3 * i], laid = got[3 * i + 1], specular = got[3 * i + 2];
+    const Vec4 pool = got[4 * i], laid = got[4 * i + 1], specular = got[4 * i + 2];
+    const Vec4 wetted = got[4 * i + 3];
     const bool same = pool.x == 0.0f && pool.y == 0.0f && pool.z == 0.0f && pool.w == p.metallic &&
+                      wetted.x == 0.0f && wetted.y == 0.0f && wetted.z == 0.0f &&
+                      wetted.w == -1.0f &&
                       laid.x == p.normal[0] && laid.y == p.normal[1] && laid.z == p.normal[2] &&
                       laid.w == p.roughness && specular.x == p.specular[0] &&
                       specular.y == p.specular[1] && specular.z == p.specular[2] &&

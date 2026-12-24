@@ -45,11 +45,12 @@ static const float k_standing_water_whole_m = 2e-3;
 struct StandingWater {
   float cover;    // the film's weight, [0, 1]
   float depth_m;  // of water over the ground here; 0 where none
-  float damp;     // the saturation of ground beside the water: the seam below, none on this base
+  float damp;     // the saturation of ground at the water's edge: the seam below, none on this base
 };
 
 // **The seam for the damp ground round a puddle** (the wetness of every surface is another row's,
-// W408): the saturation of ground `above_m` over the level of the water beside it. None.
+// W408): the saturation of ground `above_m` over the level of the water beside it, negative under
+// it. None.
 float standing_water_damp(float above_m) { return 0.0; }
 
 // **The seam for the rain's rings** (W407): the slope of the water's surface, d(height) over
@@ -98,16 +99,18 @@ StandingWater standing_water_at(SceneGeometry geo, ResolveMaterial root, float3 
   pool.cover = saturate((depth - k_standing_water_from_m) /
                         (k_standing_water_whole_m - k_standing_water_from_m));
   pool.depth_m = max(depth, 0.0);
-  pool.damp = depth > 0.0 ? 1.0 : standing_water_damp(-depth);
+  pool.damp = standing_water_damp(-depth);
   return pool;
 }
 
 // The saturation and the film a pool gives the ground's own material, beside what a shore gave it
 // (`sample_terrain_material` and `terrain_hit_material` take the pair; `terrain_wet`). A negative
-// film is the switch that turns every film off, and stays.
+// film is the switch that turns every film off, and stays. The damp stops where a saturation alone
+// starts a film (`k_wet_film_from`), so what stands here is `cover` and nothing beside it: the
+// film's weight on dry ground, `wet_ground_film` of the pair, is `cover` at every depth.
 void standing_water_wet(StandingWater pool, inout float s, inout float film) {
   if (!(pool.cover > 0.0 || pool.damp > 0.0)) return;
-  s = max(s, max(pool.cover, saturate(pool.damp)));
+  s = max(s, max(pool.cover, min(saturate(pool.damp), k_wet_film_from)));
   if (film >= 0.0) film = max(film, pool.cover);
 }
 
