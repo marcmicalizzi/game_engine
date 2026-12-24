@@ -122,7 +122,7 @@ A client's edit to a document whose world is running is an input to that world: 
 
 **The log keeps what the journal drops.** A command is stored whole, its values included, as `journal.jsonl` in the same directory stores it; but an edit undone and then edited over leaves the journal and stays in the log. `session.events` says that an edit was logged, when and how large, and `store.query` reads the payload; both are reads every role may make, as `doc.journal` is. So with the switch on, a value written by mistake can still be read by every client after an undo and another edit have taken it out of the journal.
 
-**It is a replay's input, not an audit**: the switch is a tunable, which any role with `tunables.set` may turn. A save made with it on copies the rows and does not name `AgentEdit`'s version in its manifest yet.
+**It is a replay's input, not an audit**: the switch is a tunable, which any role with `tunables.set` may turn. A save copies the rows, and its manifest names `AgentEdit`'s version when the log holds one of them and only then, so a save of a world that logged no edit is the bytes it was before the type existed (`systems/world/tests/save_tests.cpp`).
 
 **What is not logged**: an edit made before the session has a world, which is part of the document the world starts from; the world's own write-back, which is `Deterministic` above; a commit whose save failed, which the call reports; and a layer added, partitioned or made the edit layer, which is no command. An append that fails is a warning and the edit stands.
 

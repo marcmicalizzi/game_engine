@@ -3,9 +3,11 @@
 #include <core/json/json_value.h>
 #include <core/log/log.h>
 #include <core/schema/json_reflect.h>
+#include <core/schema/materialize.h>
 #include <core/schema/type_info.h>
 #include <foundation/io/vfs.h>
 #include <foundation/store/event_log.h>
+#include <systems/world/door_events.h>
 #include <systems/world/save_game.h>
 #include <systems/world/state_hash.h>
 
@@ -220,10 +222,31 @@ void add_type(Vector<SaveVersion>& out) {
   add_version(out, schema::type_of<T>().qualified_name, schema::type_of<T>().version);
 }
 
+// Whether the store's log holds a client's edit (store.md, "Edits made to a live session"). They
+// are the recorded door's entries, all under its one tile, so no other tile's events are read.
+store::Status holds_agent_edit(store::Database& db, bool& out) {
+  struct Look {
+    u32 type = 0;
+    bool found = false;
+  };
+  Look look;
+  look.type = schema::stable_type_id(schema::type_of<doc::AgentEdit>().qualified_name);
+  store::EventLog log(db);
+  const store::Status status = log.replay(
+      k_door_tile, 0,
+      [](const store::EventRecord& row, void* user) {
+        auto* l = static_cast<Look*>(user);
+        l->found = l->found || row.type == l->type;
+      },
+      &look);
+  out = look.found;
+  return status;
+}
+
 // Every format the save's pieces are written in, sorted by name so the manifest's bytes are a
-// function of what it holds.
-void collect_versions(const SaveInputs& inputs, const SaveManifest& manifest,
-                      Vector<SaveVersion>& out) {
+// function of what it holds. Fails only when the store's log cannot be read.
+store::Status collect_versions(const SaveInputs& inputs, const SaveManifest& manifest,
+                               Vector<SaveVersion>& out) {
   out.clear();
   add_type<SaveManifest>(out);
   add_type<SaveFile>(out);
@@ -251,14 +274,21 @@ void collect_versions(const SaveInputs& inputs, const SaveManifest& manifest,
       if (info != nullptr) add_version(out, info->qualified_name, info->version);
     }
   }
-  // The store: its tables, and the two payloads written into them today.
+  // The store: its tables, and the two payloads a world writes into them. A client's edit is named
+  // only where the log holds one: logging them is off by default (`host.log_agent_edits`, roadmap
+  // D35), and a save of a world that logged none is the bytes it was before the type existed.
   if (inputs.store != nullptr) {
     add_version(out, k_store_tables, static_cast<u32>(store::EventLog::schema_version()));
     add_type<TileProjection>(out);
     add_type<WriteBack>(out);
+    bool edits = false;
+    const store::Status status = holds_agent_edit(*inputs.store, edits);
+    if (status != store::Status::Ok) return status;
+    if (edits) add_type<doc::AgentEdit>(out);
   }
   std::sort(out.begin(), out.end(),
             [](const SaveVersion& a, const SaveVersion& b) { return a.name < b.name; });
+  return store::Status::Ok;
 }
 
 // ---- @since, for a save written at an older version -------------------------------------------
@@ -455,7 +485,12 @@ bool write_save(std::string_view dir, const SaveInputs& inputs, SaveManifest& ma
 
   manifest.format = k_save_format;
   manifest.version = SaveManifest::k_schema_version;
-  collect_versions(inputs, manifest, manifest.versions);
+  const store::Status versions = collect_versions(inputs, manifest, manifest.versions);
+  if (versions != store::Status::Ok) {
+    error = std::string("the store's log could not be read for the types it holds: ") +
+            store::status_name(versions) + " " + std::string(inputs.store->last_error());
+    return false;
+  }
 
   // Every file, then the manifest that names them, last.
   Vector<std::string> paths;
