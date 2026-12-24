@@ -200,6 +200,7 @@ Test-That 'a wrong answer' { `$r.Code -eq 1 }
   $running = Confirm-TestChild $true
   [IO.File]::WriteAllText($go, 'go')
   $ended = $p.WaitForExit(120000)
+  $null = $p.WaitForExitAsync().Wait(5000)   # its output is copied by this process on Linux, and may end after it
   Test-That 'one still running is no fault, its output is in its log and its code its own' {
     $running -and $ended -and $p.ExitCode -eq 4 -and (Confirm-TestChild $true) -and [IO.File]::ReadAllText((Join-Path $scratch 'waits.log')).Trim() -eq 'two words'
   }
