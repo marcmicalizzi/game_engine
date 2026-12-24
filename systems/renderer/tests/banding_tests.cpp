@@ -205,6 +205,9 @@ const char* noise_name(Noise n) {
 }
 
 // pcg2d (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020): two 32-bit words a pixel.
+// No terms for the paper's code could be read on 2026-12-24: its page at jcgt.org came back empty,
+// the authors' university repository (mdsoar.org) answered 400, and their centre's page at
+// irc.umbc.edu names no licence. So this routine is to be rewritten; it is unchanged until then.
 void pcg2d(u32& x, u32& y) {
   x = x * 1664525u + 1013904223u;
   y = y * 1664525u + 1013904223u;
