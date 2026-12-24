@@ -70,8 +70,8 @@ need not coincide, so it bounds what a build could hold at once and measures not
 few kilobytes already costs Clang 82 MiB and GCC 17.
 
 **The old form**, at the base the first table names (64ed993a4), whose sixteen modules slangc wrote
-here at the same 38,790,104 bytes, the largest at the same 7,074,944. One compile each, load average
-8 to 12:
+here at the same 38,790,104 bytes, the largest at the same 7,074,944. One compile each, the load
+average between 7.7 and 11.8 over the six:
 
 | Compile | Clang 18.1.3, `linux-clang-debug`: peak MiB, seconds | GCC 13.3.0, `linux-gcc-release`: peak MiB, seconds |
 |---|---|---|
@@ -79,18 +79,20 @@ here at the same 38,790,104 bytes, the largest at the same 7,074,944. One compil
 | the largest module's header alone, a list of values (64ed993a4) | 1,220, 11.0 | 1,159, 15.2 |
 | `early_pipelines.cpp`, the headers declaring (55eb8adda) | **280**, 3.7 | **438**, 6.2 |
 
-So the old form cost these two about a third and a little over a quarter of MSVC's 18.5 GB, at about
-160 bytes and 130 a byte of SPIR-V above what the file takes without them, and the change took Clang's largest compile of
-embedded bytes from 6.2 GiB to under 0.7. The compile was the base's own `compile_commands.json`
+So the old form cost these two about a third and a little over a quarter of MSVC's 18.5 GB, each as
+its own system counts it (a resident set here, a private commit there), at about 160 bytes and 130 a
+byte of SPIR-V above what the file takes without them, and the change took Clang's largest compile
+of embedded bytes from 6.2 GiB to under 0.7. The compile was the base's own `compile_commands.json`
 entry for the file, its compiler cache taken off the front and `-o` sent to a scratch object, after a
-build of the shader headers and the generated schema headers alone
-(`engine_shaders_gfx_build`, `engine_shaders_renderer_build`), run as
-`shader-meter <cost file> <that command>`.
+build of the headers it includes and nothing else: the shaders' by the targets
+`engine_shaders_gfx_build` and `engine_shaders_renderer_build`, and the schemas', which those two do
+not make, by naming the sixteen files `schemas/generated/schemas/include/schemas/*.h` to `ninja`. It
+ran as `shader-meter <cost file> <that command>`.
 
 **What a byte costs.** Clang's peak is a straight line in the module's bytes: over the nine modules
-of 3 to 8.4 MB, 79 MiB and **about 75 MiB a million bytes** of SPIR-V, each within half a MiB of the
+of 3 to 8.4 MB, 79.0 MiB and **75.2 MiB a million bytes** of SPIR-V, each within 0.6 MiB of the
 line; and the largest module of d9568e43e padded with its own bytes and compiled alone read
-794 MiB at 9.5 million bytes, 869 at 10.5 and 975 at 11.9, on the same line with no step. **It
+794 MiB at 9.5 million bytes, 869 at 10.5 and 975 at 11.9, within 1.2 MiB of the same line, with no step. **It
 crosses the 1,024 MiB ceiling at about 12.5 million bytes**, half as much again as the largest module
 today. GCC's line is 16 MiB and about 11 a million bytes, which no module size in sight brings near
 the ceiling. So the ceiling is Clang's in practice.
@@ -110,17 +112,19 @@ little until it says which: slangc's peak over the shader (`<stem>.cost`, ceilin
 | `visibility_resolve_rt_water_terrain_stochastic` | 55eb8adda, 2026-12-24 | 8,406,556 | 2,087 | 711 | |
 
 **The last column is owed by every row that is flown**: it needs a graphics card, none was here, and
-whoever flies the binaries fills it. One figure is known without its card's and driver's names, so it
-is not in the column: a graphics driver took about 13 minutes, the processor busy, to compile the
-resolve's water-and-terrain pipeline cold once, its SPIR-V 7.25 to 8.00 MB. That is why the size has
+whoever flies the binaries fills it. One figure was given for these sizes on 2026-12-23, not measured
+for this page and without its card's and driver's names, so it is not in the column: a graphics
+driver took about 13 minutes, the processor busy, to compile the resolve's water-and-terrain pipeline
+cold once, its SPIR-V 7.25 to 8.00 MB. That is why the size has
 a second cost: **a row adding 2 MB of SPIR-V to each heavy module adds about 150 MiB to Clang's peak
 for each, and also adds to what a driver compiles at a first launch**
-([the resolve's cold compile](resolve-cold-compile.md) has what drives that time, which is not the
-size alone).
+([the resolve's cold compile](resolve-cold-compile.md) has cold compiles measured on a named card and
+driver, for the smaller modules of its day, and what drives that time, which is not the size alone).
 
 **Reading any build tree.** `tools/embed-costs.ps1` prints the largest and the sum as JSON, with the
-tree's compiler and version, and compiles nothing (`-Modules` lists every module). A tree with no
-measurement, or a file that is not one, is refused by name with exit 1; `tools.embed_costs`
+tree's compiler and version, and compiles nothing (`-Modules` lists every module). It prints two groups,
+never added together: `embedded`, the C++ compiler over the modules' bytes, and `shaders`, slangc over
+the shaders, so 711 and 2,087 for one module are two compilers' peaks. A tree with no measurement, or a file that is not one, is refused by name with exit 1; `tools.embed_costs`
 (`tools/embed-costs.Tests.ps1`) holds that over trees written in the test:
 
 ```powershell
