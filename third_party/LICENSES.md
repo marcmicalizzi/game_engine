@@ -57,6 +57,7 @@ above, which `tools/license-check.ps1` holds to its list; it does not read this 
 | pcg-c, `include/pcg_variants.h` (Melissa O'Neill and the PCG Project contributors; github.com/imneme/pcg-c) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | Apache-2.0 OR MIT, taken here under MIT: Copyright 2014-2019 Melissa O'Neill and the PCG Project contributors (the file's own line; `LICENSE-MIT.txt` says 2014-2017) | the 32-bit RXS-M-XS output permutation and its constants, as a hash and as a generator | `domain/gfx/shaders/sampling.slang` (`pcg_hash`, `rng_next`), `domain/gfx/shaders/ground_detail.slang` (`ground_pcg`), `domain/gfx/shaders/gi_cache.slang` (`gi_shell_hash`); the CPU mirrors `domain/gfx/tests/brdf_reference.h` and `domain/gfx/tests/ground_detail_reference.h`; `domain/gfx/tests/gi_cache_key_tests.cpp`; and `domain/gfx/tests/ground_detail_reference_v1.h` and `domain/gfx/tests/ground_detail_reference_v2.h` (`pcg`), which are frozen by their own rule and so are credited here alone |
 | UnrealEngineSkyAtmosphere, `Resources/RenderSkyCommon.hlsl` (Sebastien Hillaire; github.com/sebh/UnrealEngineSkyAtmosphere) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | MIT: Copyright (c) 2020 Epic Games, Inc. (the repository's `LICENSE`; the file's own line, "Copyright Epic Games, Inc. All Rights Reserved.", names no licence of its own) | the sky-view table's zenith mapping, its horizon and its inverse | `domain/gfx/shaders/sky.slang` (`sky_horizon`, `sky_view_uv`, `sky_view_direction`) and its CPU mirror `domain/gfx/tests/sky_reference.h` |
 | "Gradient noise derivatives" (Inigo Quilez; iquilezles.org/articles/gradientnoise) | the article and the site's index of articles, read at iquilezles.org on 2026-12-24 | MIT: the index says so of the articles' technical code snippets; the article itself states no terms, and neither page gives a copyright line | 2D gradient noise with its analytic derivative: the quintic fade, the fade's derivative, the value and the gradient | `domain/gfx/shaders/water.slang` (`water_channel_noise`, and the value half in `water_channel_noise_wrapped`), `domain/gfx/shaders/ground_detail.slang` (`ground_gradient_noise3`); the CPU mirrors `domain/gfx/tests/water_live_detail_reference.h` (`channel_noise`) and `domain/gfx/tests/ground_detail_reference.h` (`gradient_noise3`), and `domain/gfx/tests/ground_detail_reference_v2.h`, which is frozen by its own rule and so is credited here alone |
+| pvlib python, `pvlib/clearsky.py` (github.com/pvlib/pvlib-python) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | BSD-3-Clause: Copyright (c) 2023 pvlib python Contributors; Copyright (c) 2014 PVLIB python Development Team; Copyright (c) 2013 Sandia National Laboratories | two clear-sky models at sea level: `bird` (Bird and Hulstrom 1981) and, in part, `ineichen` (Ineichen and Perez 2002) | `domain/gfx/tests/sky_balance_tests.cpp` (`bird`, `ineichen`), a test only |
 
 ### The notices
 
@@ -94,6 +95,39 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
 THE POSSIBILITY OF SUCH DAMAGE.
+```
+**pvlib python**, whose text numbers no condition:
+
+```
+Copyright (c) 2023 pvlib python Contributors
+Copyright (c) 2014 PVLIB python Development Team
+Copyright (c) 2013 Sandia National Laboratories
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    Redistributions of source code must retain the above copyright notice, this
+    list of conditions and the following disclaimer.
+
+    Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+
+    Neither the name of the copyright holder nor the names of its contributors
+    may be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 **The works taken under the MIT License**: one permission notice, under each work's own copyright
 line:
