@@ -354,6 +354,7 @@ renderer terrain_rings_tests.cpp 1  # b103-msvc-debug
 renderer texture_bound_reserve_tests.cpp 1  # estimate, W169 (2026-12-23), to measure: three cases with no device
 renderer tile_layout_tests.cpp 1  # b103-msvc-debug
 renderer vertex_id_tests.cpp 1  # b103-msvc-debug
+water wet_reference_scene_tests.cpp 200  # R344 estimate, to measure: 5 loads and GPU scenes, 14 renderers, 10 references, and the first compiles of the wet path tracer (two keys) and of a traced water pipeline
 water swash_scene_tests.cpp 148  # b103-msvc-debug
 water wind_scene_tests.cpp 113  # b103-msvc-debug
 water open_seam_scene_tests.cpp 48  # b103-msvc-debug

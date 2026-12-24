@@ -2,10 +2,16 @@
 // reach table"; gfx/wet_reach.h, which builds it and says why a clear answer is exact). One read of
 // one cell before the wet ground's walk: the heights between which some shore record can wet the
 // ground there. No entry point: visibility_resolve.slang includes it beside
-// `water_ground_wetness_of`, in the water modules alone.
+// `water_ground_wetness_of` (water_ground.slang), in the water modules alone, and the reference path
+// tracer's wet module beside the same (path_trace_wet.slang, R344), where the constant is never set.
 
 #ifndef WET_REACH_SLANG
 #define WET_REACH_SLANG 1
+
+// The parameter block's type (water_ground.slang says what it holds): the resolve's unless said.
+#ifndef WATER_GROUND_PARAMS
+#define WATER_GROUND_PARAMS ResolveParams
+#endif
 
 // gfx::k_spec_water_wet_reach, set where the scene holds the table (`renderer.water.wet_reach` on at
 // its load). False, its default, the driver folds the read and its branch away.
@@ -32,7 +38,7 @@ static const uint64_t k_water_shore_bytes = 112;  // sizeof(gfx::WaterShore)
 // lower or higher than any record of its cell can wet. gfx::wet_reach_holds, step for step. Asked
 // only under the constant and with a shore record (`water_shore_count` above 0), whose buffer then
 // has the header.
-bool water_wet_reach_holds(ResolveParams* params, float3 position) {
+bool water_wet_reach_holds(WATER_GROUND_PARAMS* params, float3 position) {
   const uint64_t at =
       params->water_shores + uint64_t(params->water_shore_count) * k_water_shore_bytes;
   const WetReach reach = ((WetReach*)at)[0];
