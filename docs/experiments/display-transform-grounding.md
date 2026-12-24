@@ -140,8 +140,8 @@ What none of them holds: that the look is **better to an eye**, which is picture
 
 | Source | Read | Terms |
 |---|---|---|
-| B. Ottosson, "A perceptual color space for image processing", 2020 | the author's page through a fetch's summary; the matrices and the error table | public domain, or MIT (its licence file read) |
-| W3C, CSS Color Module Level 4 | §§ on hue, clipping and gamut mapping, through a fetch's summary | W3C document licence |
+| B. Ottosson, "A perceptual color space for image processing", 2020 | the author's page through a fetch's summary; the matrices and the error table | in the public domain, as the author states, or MIT (its licence file read) |
+| W3C, CSS Color Module Level 4 | §§ on hue, clipping and gamut mapping, through a fetch's summary | copyright the World Wide Web Consortium, under its [permissive document license](https://www.w3.org/copyright/software-license/), as the specification's own copyright line names it |
 | Report ITU-R BT.2390-8, 2020 | the sections cited, as text from the union's PDF, which the fetch saved | ITU, all rights reserved: its notice allows no part to be reproduced without written permission. Facts are cited by section; no text and no table of it is copied |
 | Recommendation ITU-R BT.2100-2 | fetched, **not read** | ITU copyright |
 | Khronos PBR Neutral Tone Mapper Specification | the specification, the repository's read-me | the read-me CC BY 4.0, Copyright 2024 The Khronos Group Inc.; its repository's licence file Apache-2.0, read first. The shoulder and the share of white are its forms, [credited above](#published-display-transforms) |

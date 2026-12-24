@@ -127,7 +127,8 @@ inline void look_tone(const f32 exposed[3], f32 ceiling, const LookTerms& t, f32
   const f32 held = t.fade * (asked - shown);
   const f32 white = std::max(held / std::max(shown + held, k_look_tiny), 0.0f);
 
-  // Oklab's matrices (Ottosson 2020, public domain), as look.slang writes them.
+  // Oklab's matrices (Ottosson 2020, in the public domain as the author states), as look.slang
+  // writes them.
   const f32 rg = c[0] - c[1];
   const f32 bg = c[2] - c[1];
   const f32 root[3] = {look_root(c[1] + 0.4122214708f * rg + 0.0514459929f * bg),
