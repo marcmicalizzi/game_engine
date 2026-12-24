@@ -45,8 +45,9 @@ Not repeated here, linked:
 ## How the sources were read
 
 One pass over the web on the evening of 2026-11-25, through the fetch and search tools only, as
-text; nothing was saved or opened from disk. **No PDF was read**: FLIP's paper was past the fetch's
-size limit and stelaCSF's came back as compressed bytes, so a paper is read here only where an HTML
+text; nothing was saved or opened from disk. **No PDF was read** that evening: FLIP's paper was past
+the fetch's size limit (its authors' smaller copy was read as text on 2026-12-24, and the entries
+below say what it gave) and stelaCSF's came back as compressed bytes, so a paper is read here only where an HTML
 page carries it — an arXiv or ar5iv rendering, an abstract page, a repository's README or licence
 file, a project page, a manual. Each source in [the list](#the-sources-and-how-far-each-was-read)
 says how far it was read: **read** (the HTML text, for what is taken), **abstract** (an abstract or
@@ -71,13 +72,17 @@ permits redistribution and commercial use.
 *Proc. ACM Comput. Graph. Interact. Tech.* 3(2), DOI 10.1145/3406183). **Claims** a per-pixel map
 that approximates the difference a person perceives **when alternating between two images**
 (abstract, read); in [0, 1], about 0.1 where a person starts to notice ([image](../subsystems/image.md),
-written from the paper). **Viewing geometry**: a pixel density, the paper's reference condition
-67.02 pixels a degree, a 3840-pixel screen 0.7 m wide seen from 0.7 m (the image page); **no
+written from the paper). **Viewing geometry**: a pixel density, the paper's default 67 pixels a
+degree, a 3840-pixel screen **0.69 m** wide seen from 0.70 m (§4.1.1, equation 1, read 2026-12-24);
+the engine's 67.02 is the same condition with the screen taken 0.7 m wide, where 0.69 m works out at
+68.0, so what is shared is the 67 the paper prints and uses; **no
 absolute luminance** (sRGB in, differences in a colour space relative to the display's white), **no
 eccentricity** (every pixel filtered by one contrast-sensitivity Gaussian set), **no time** beyond
 the alternation the observer is assumed to make. **Validated**: over a thousand image pairs
 inspected by the authors and a user study in which it did substantially better on average than the
-other algorithms (abstract; the study's design was not read). **Cost**: the engine's own CPU form
+other algorithms (read 2026-12-24: 42 people, mostly graphics experts, over the web on uncalibrated
+displays, graded each metric's map from 0 to 3 on 21 pairs, 11 rendered and 10 natural; FLIP's mean
+2.1). **Cost**: the engine's own CPU form
 above. **Licences**: paper under ACM's copyright (personal and classroom copies; NVIDIA's page,
 read); code BSD-3-Clause (the repository, read); no weights.
 
@@ -498,7 +503,7 @@ implementation's; a dash where there is none.
 
 | source | what is taken | read | text | code | weights |
 |---|---|---|---|---|---|
-| Andersson et al. (2020), LDR-FLIP, HPG, DOI 10.1145/3406183 | the claim (alternation map), the validation in outline; the model through the engine's image page | abstract (NVIDIA's page); the PDF too large | ACM copyright | BSD-3-Clause (NVlabs/flip, read) | none |
+| Andersson et al. (2020), LDR-FLIP, HPG, DOI 10.1145/3406183 | the claim (alternation map), the validation in outline; the model through the engine's image page | the paper, 2026-12-24, as the text of the authors' version; its constants are the ones `metrics.cpp` has | ACM copyright | BSD-3-Clause (NVlabs/flip, read) | none |
 | Andersson, Nilsson, Shirley, Akenine-Möller (2021), HDR-FLIP, EG short | the claim; the tool's exposure example | abstract; C++ README | Eurographics copyright | BSD-3-Clause | none |
 | Wang, Bovik, Sheikh, Simoncelli (2004), SSIM, IEEE TIP 13(4) | the scale's dependence on distance; F = max(1, round(N/256)) at 3–5 heights | the authors' page | not read | permission notice: use and modify with citation | none |
 | Wang, Simoncelli, Bovik (2003), MS-SSIM | named | not read | — | — | none |
@@ -520,4 +525,4 @@ implementation's; a dash where there is none.
 | Netflix, VMAF repository and `models_v0.md` | licence; models' viewing conditions; training conditions | read | — | BSD+Patent (Apache-2.0 before February 2020) | the models are the repository's |
 | Later papers on VMAF's features (arXiv 2310.15578 and others) | VIF at four scales, DLM/ADM, motion, SVR | secondary | — | — | — |
 | Dougherty et al. (2003), cortical magnification | named as FovVideoVDP's (secondary) | not read | — | — | — |
-| Not read at all | FLIP's and FovVideoVDP's papers, stelaCSF's paper, castleCSF's article, the Ray Tracing Gems II chapter on FLIP, Netflix's 2016 post on VMAF (refused), Kim et al. (2013), Wolski et al. (2018), Ye et al. (2019) | — | — | — | — |
+| Not read at all | FovVideoVDP's paper, stelaCSF's paper, castleCSF's article, the Ray Tracing Gems II chapter on FLIP, Netflix's 2016 post on VMAF (refused), Kim et al. (2013), Wolski et al. (2018), Ye et al. (2019) | — | — | — | — |
