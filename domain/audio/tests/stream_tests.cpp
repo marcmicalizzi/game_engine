@@ -14,6 +14,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <tuple>
@@ -441,4 +442,148 @@ TEST_CASE("a stream is topped up to its ring when it has less than the fill-ahea
   for (u32 i = 0; i < filled_at.size(); ++i)
     CHECK(filled_at[i] == 32u * (i + 1u));
   CHECK(mixer.stats().underrun_frames == 0u);
+}
+
+// The failure paths of a decoder's open (backend.cpp), each of which has to let go of exactly what
+// it had: under AddressSanitizer a leak or a second free on any of them fails the run.
+namespace {
+
+constexpr u32 k_whole_frames = 9000;
+
+Vector<u8> whole_wav(u32 channels) {
+  return wav_s16(to_s16(test_signal(k_whole_frames, channels, 41 + channels)), channels,
+                 k_sample_rate);
+}
+
+Vector<u8> first_bytes(const Vector<u8>& data, u32 count) {
+  Vector<u8> out;
+  out.append(std::span<const u8>(data.data(), count));
+  return out;
+}
+
+Vector<u8> not_audio() {
+  Vector<u8> out;
+  for (u32 i = 0; i < 4096; ++i)
+    out.push_back(static_cast<u8>((i * 2654435761u) >> 24));
+  return out;
+}
+
+bool silent(const Vector<f32>& samples) {
+  for (const f32 s : samples) {
+    if (s != 0.0f) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+TEST_CASE("a file that is missing, empty, cut in its header or not audio fails to load") {
+  const engine::test::TempDir tmp("audio_stream_load");
+  REQUIRE(tmp.ok());
+  ClipStore store(streaming_store());
+  CHECK(store.state(store.load_file(Id128{2, 1}, tmp.file("missing.wav"))) == ClipState::Failed);
+
+  const std::string empty = tmp.file("empty.wav");
+  REQUIRE(write_bytes(empty, Vector<u8>{}));
+  CHECK(store.state(store.load_file(Id128{2, 2}, empty)) == ClipState::Failed);
+
+  // Inside the "fmt " chunk of a file that is otherwise good.
+  const std::string cut = tmp.file("cut.wav");
+  REQUIRE(write_bytes(cut, first_bytes(whole_wav(1), 20)));
+  CHECK(store.state(store.load_file(Id128{2, 3}, cut)) == ClipState::Failed);
+
+  const std::string noise = tmp.file("noise.wav");
+  REQUIRE(write_bytes(noise, not_audio()));
+  CHECK(store.state(store.load_file(Id128{2, 4}, noise)) == ClipState::Failed);
+  CHECK(store.state(store.load(Id128{2, 5}, bytes(not_audio()))) == ClipState::Failed);
+  CHECK(store.resident_bytes() == 0u);
+}
+
+TEST_CASE("a clip of more than two channels streams folded, to the bytes it decodes to stored") {
+  // The decoder is opened, closed and opened again over the same source, for the fold.
+  const Vector<u8> wav = whole_wav(6);
+  PlayParams params;
+  params.bus = k_bus_music;
+  ClipStore stored;
+  ClipStore streamed(streaming_store());
+  const ClipHandle a = stored.load(Id128{3, 1}, bytes(wav));
+  const ClipHandle b = streamed.load(Id128{3, 1}, bytes(wav));
+  REQUIRE(stored.state(a) == ClipState::Ready);
+  REQUIRE(streamed.state(b) == ClipState::Ready);
+  REQUIRE(streamed.info(b).streamed);
+  CHECK(streamed.info(b).channels == 2u);
+  CHECK(streamed.info(b).source_channels == 6u);
+  const Played expected = play_blocks(stored, a, params, 25);
+  const Played got = play_blocks(streamed, b, params, 25, small_ring());
+  CHECK_FALSE(silent(expected.out));
+  CHECK(got.out == expected.out);
+  CHECK(got.streams_in_use == 0u);
+}
+
+TEST_CASE("a stream whose file changed since it was loaded ends, and its stream plays the next") {
+  // The store read the format when it loaded the clip; the decoder is opened again when a voice
+  // plays it, and by then the file may be anything.
+  const engine::test::TempDir tmp("audio_stream_changed");
+  REQUIRE(tmp.ok());
+  struct Change {
+    const char* name;
+    bool removed;
+    Vector<u8> data;
+    bool plays;  // something is heard before the voice ends
+  };
+  Vector<Change> changes;
+  changes.push_back({"removed", true, {}, false});
+  changes.push_back({"empty", false, {}, false});
+  changes.push_back({"cut in its header", false, first_bytes(whole_wav(1), 20), false});
+  changes.push_back({"cut in its samples", false, first_bytes(whole_wav(1), 44 + 2 * 3000), true});
+  changes.push_back({"not audio", false, not_audio(), false});
+  // These two open: the decoder is live when the stream is found to be the wrong shape.
+  changes.push_back({"two channels", false, whole_wav(2), false});
+  changes.push_back({"six channels", false, whole_wav(6), false});
+
+  for (const Change& change : changes) {
+    CAPTURE(change.name);
+    const std::string path = tmp.file("changing.wav");
+    const std::string good_path = tmp.file("good.wav");
+    REQUIRE(write_bytes(path, whole_wav(1)));
+    REQUIRE(write_bytes(good_path, whole_wav(1)));
+    ClipStore store(streaming_store());
+    const ClipHandle clip = store.load_file(Id128{4, 1}, path);
+    const ClipHandle good = store.load_file(Id128{4, 2}, good_path);
+    REQUIRE(store.info(clip).streamed);
+    REQUIRE(store.info(good).streamed);
+    if (change.removed) {
+      REQUIRE(std::filesystem::remove(path));
+    } else {
+      REQUIRE(write_bytes(path, change.data));
+    }
+
+    MixerConfig config = small_ring();
+    config.streams = 1;  // so the good clip gets the stream the changed one failed in
+    Mixer mixer(store, config);
+    Vector<f32> block;
+    block.resize_exact(k_block * mixer.channels());
+    PlayParams params;
+    params.bus = k_bus_music;
+    params.clip = clip;
+    REQUIRE_FALSE(mixer.play(params).is_null());
+    bool heard = false;
+    for (u32 b = 0; b < 25; ++b) {
+      mixer.update();
+      mixer.render(block.data(), k_block);
+      heard = heard || !silent(block);
+    }
+    mixer.update();
+    CHECK(heard == change.plays);
+    CHECK(mixer.stats().voices_playing == 0u);
+    CHECK(mixer.streams_in_use() == 0u);
+
+    params.clip = good;
+    REQUIRE_FALSE(mixer.play(params).is_null());
+    mixer.update();
+    mixer.render(block.data(), k_block);
+    CHECK_FALSE(silent(block));
+    CHECK(mixer.streams_in_use() == 1u);
+    // The mixer goes with the stream playing: its decoder and then its file are closed by it.
+  }
 }

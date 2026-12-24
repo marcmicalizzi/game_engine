@@ -450,6 +450,34 @@ TEST_CASE("a device change reopens the output, and the mixer carries on where it
   log::remove_sink(&ring);
 }
 
+// The one failure of a device's open that a machine with speakers and a machine with none both
+// reach, and it opens no endpoint on either: a name no device has is refused from the platform's
+// list, before anything is probed (backend.cpp, `open_device`).
+TEST_CASE("an output named after no device opens none, and lets go of what it asked with") {
+  ClipStore clips;
+  Mixer mixer(clips);
+  Output output(mixer);
+  OutputConfig config;
+  config.backend = OutputBackend::Device;
+  config.device = "no playback device has this name";
+  config.fall_back_to_null = false;
+  CHECK_FALSE(output.open(config));
+  CHECK_FALSE(output.is_open());
+  CHECK_FALSE(output.fallback_reason().empty());
+
+  config.fall_back_to_null = true;
+  REQUIRE(output.open(config));
+  CHECK(output.backend() == OutputBackend::Null);
+  CHECK(output.device().name.empty());
+  // Reopening asks for the same name again, and lets go again.
+  output.notify(DeviceEvent::Lost);
+  CHECK(output.update());
+  CHECK(output.backend() == OutputBackend::Null);
+  Vector<f32> block(960, 1.0f);
+  output.render(block.data(), 480);
+  CHECK(block[0] == 0.0f);
+}
+
 TEST_CASE(
     "the device backend pulls the mix on its own thread (opt-in: ENGINE_AUDIO_DEVICE_TEST=1)") {
   // Opening a real endpoint is a side effect on somebody's machine, so the suite does it only when
