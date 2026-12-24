@@ -62,7 +62,7 @@ Three things a table can rest on follow, all derived here:
 
 **The ground sounds too, on soft ground.** In Qu and James's model of a small steel ball the ground's own sound stands 19 dB *above* the ball's on soil, 4 above on plastic, and 6 below on wood, 12 below on concrete, 19 below on granite and 30 below on steel; they take about −13 dB as the point at which it can be heard at all **[F]**. For a wooden ball the same row reads −1.5 on soil and −32 on concrete. So on soil, sand or snow (the last two are not in their table) the *ground* is what is heard, and on stone and metal the *object* is: both kinds matter, and a table keyed by the ground alone would give a crate and an anvil one sound.
 
-**How long it rings** is the bodies' damping, and listeners use it. With synthesized metal and drum sounds and small groups (10 listeners by ear alone, 9 by ear and hand), Liu and Ando found that within one material a higher frequency or a shorter decay was judged stiffer, that by ear alone metal was judged stiffer than drum, and that the material was named from frequency and damping together **[F]**. No row or constant rests on this: a recording carries the ring, and the table does not have to.
+**How long it rings** is the bodies' damping, and listeners use it. Liu and Ando had two groups, of 10 and 9, judge synthesized metal and drum sounds. In the smaller group, by ear alone, metal was judged stiffer than drum, and within each material the sound of higher frequency *and* shorter decay the stiffer; the two were changed together, so neither is shown alone. Both groups named the material from frequency and damping jointly **[F]**. No row or constant rests on this: a recording carries the ring, and the table does not have to.
 
 ## A footstep
 
