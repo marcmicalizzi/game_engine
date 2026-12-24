@@ -2593,14 +2593,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // W409: the puddle here (standing_water.slang). Zero, and folded out, without the scene's
   // constant.
   StandingWater pool = (StandingWater)0;
+  if (k_scene_standing_water && (material.flags & k_material_terrain_layers) != 0) {
+    pool = standing_water_at(geo, material, s.position);
+    if ((params->shadow_flags & k_shadow_wet_film_off) != 0) wet_film = -1.0;
+    standing_water_wet(pool, wet_s, wet_film);
+    if (wet_film < 0.0) pool.cover = 0.0;  // darkened, and no film: `renderer.water.wet_film`
+  }
   if ((material.flags & k_material_terrain_layers) != 0) {
     wet_applied = true;
-    if (k_scene_standing_water) {
-      pool = standing_water_at(geo, material, s.position);
-      if ((params->shadow_flags & k_shadow_wet_film_off) != 0) wet_film = -1.0;
-      standing_water_wet(pool, wet_s, wet_film);
-      if (wet_film < 0.0) pool.cover = 0.0;  // darkened, and no film: `renderer.water.wet_film`
-    }
     float3 dp_dx;
     float3 dp_dy;
     screen_position_gradients_at(tri, at, dp_dx, dp_dy);
