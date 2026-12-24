@@ -53,10 +53,6 @@ const char* k_scene = R"({
              "wave_amplitude_m": 0, "wet_m": 0, "foam_m": 0}]
 })";
 
-struct RestoreReflect {
-  ~RestoreReflect() { (void)tunables::apply_overrides("renderer.water.reflect=1"); }
-};
-
 }  // namespace
 
 TEST_CASE(

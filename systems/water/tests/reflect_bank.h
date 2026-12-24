@@ -11,6 +11,7 @@
 #include <domain/gfx/device.h>
 #include <domain/scene_gen/ground_masks.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <foundation/tunables/tunables.h>
 
 #include <doctest/doctest.h>
 
@@ -123,6 +124,11 @@ inline bool ray_queries_here(const gfx::DeviceOptions& options = gfx::DeviceOpti
   if (!ok) MESSAGE("no 64-bit atomics or ray queries here: the water reflects the sky alone");
   return ok;
 }
+
+// The reflection's own default put back when a case that set it ends.
+struct RestoreReflect {
+  ~RestoreReflect() { (void)tunables::apply_overrides("renderer.water.reflect=1"); }
+};
 
 inline f64 linear(u8 code) {
   const f64 c = static_cast<f64>(code) / 255.0;
