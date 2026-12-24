@@ -8,7 +8,8 @@
 //   array (`add_fire_lights`), its intensity and colour flickering by a function of the world's one
 //   clock and the fire's seed — no history, so the same clock is the same light — shadowed as the
 //   array's point lights are (a ray under `--shadows rt`, nothing under the cascaded maps, which
-//   shadow only the key light). It is in the frame whether or not the scene has a medium.
+//   shadow the key light and, with R461's switch, the nearest spot lamps: lamp_shadow_maps.h). It
+//   is in the frame whether or not the scene has a medium.
 // - **a flame and its smoke**, which are the medium's (systems/volumetrics): the frame's fires are
 //   handed to the frame passes (`FramePassContext::fires`) as `FrameFire`s, and nothing here draws
 //   them. A scene with fires and no `medium` is lit by them and shows no flame.

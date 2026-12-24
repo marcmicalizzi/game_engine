@@ -479,7 +479,7 @@ struct ShadowCascade {
 // Mirrors gfx::ShadowMapParams (400 bytes).
 struct ShadowMapParams {
   ShadowCascade cascades[4];  // gfx::k_max_shadow_cascades
-  float4 light_right;
+  float4 light_right;  // w: how many lamps' maps follow this block (R461), 0 for no block
   float4 light_up;
   float4 light_dir;  // towards the light
   uint cascade_count;
@@ -863,6 +863,9 @@ float cascade_visibility(ShadowMapParams* maps, float3 position, float3 geometri
   }
   return 1.0;
 }
+#ifndef RESOLVE_RAY_SHADOWS
+#include "lamp_shadow_map.slang"  // R461: a spot lamp's own tile of the same atlas
+#endif
 
 // **The resolve's shadow query: one function, two implementations** (04 §4.4). How much of a
 // light reaches the surface, from 0 (blocked) to 1 (lit). `k_shadow_cascades` in `shadow_flags`
@@ -872,9 +875,10 @@ float cascade_visibility(ShadowMapParams* maps, float3 position, float3 geometri
 // it offset along the geometric normal by `offset` — `ray_offset`'s, `shadow_bias` plus
 // `shadow_bias_steps` of the receiver's own grid — and the map is looked up at it unmoved.
 //
-// The maps are drawn from one light, `ShadowMapParams::light`: the sun (0) — every map before a sky
-// was, and the only one the lights array ever had — or, on a sky's night, the moon, a directional
-// light of the array (`owner` is the light's index plus one, 0 for the sun).
+// The cascades are drawn from one light, `ShadowMapParams::light`: the sun (0) — every map before a
+// sky was, and the only one the lights array ever had — or, on a sky's night, the moon, a
+// directional light of the array (`owner` is the light's index plus one, 0 for the sun). Any other
+// light is lit, but for a spot lamp the frame drew a map of its own (R461; lamp_shadow_map.slang).
 //
 // **Rays near, maps far** (`k_shadow_hybrid` beside `k_shadow_cascades`; renderer.md, "Rays near,
 // maps far"): the surface's distance from this view's eye picks the implementation — the ray
@@ -886,7 +890,14 @@ float cascade_visibility(ShadowMapParams* maps, float3 position, float3 geometri
 float map_visibility(ResolveParams* params, uint owner, float3 position, float3 geometric) {
   if (params->shadow_maps == 0) return 1.0;
   ShadowMapParams* maps = (ShadowMapParams*)params->shadow_maps;
-  if (maps->light != owner) return 1.0;
+  if (maps->light != owner) {
+#ifndef RESOLVE_RAY_SHADOWS
+    // R461: a lamp's own map, where the frame drew it one; folded out without the constant.
+    if (k_scene_lamp_maps)
+      return lamp_map_visibility(params->shadow_maps, owner, position, geometric);
+#endif
+    return 1.0;
+  }
   return cascade_visibility(maps, position, geometric);
 }
 

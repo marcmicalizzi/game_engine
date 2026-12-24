@@ -56,6 +56,7 @@
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/shadow_cascades.h>
 #include <systems/renderer/sky.h>
 #include <systems/renderer/streaming.h>
@@ -692,6 +693,13 @@ struct Stats {
   u32 shadow_pairs = 0;
   u32 shadow_fallback = 0;
   u32 shadow_pairs_per_cascade[gfx::k_max_shadow_cascades] = {};
+  // **Lamps in the maps** (R461; renderer.md, the section of that name): the lamps given a map this
+  // frame, the lit spots given none for a cone too wide for one (`k_lamp_map_min_cos`), and the
+  // pairs the lamps' runs drew, which `shadow_pairs` and `shadow_fallback` count too, one frame
+  // late as they are. All zero with `renderer.shadow.lamp_maps` at 0.
+  u32 lamp_maps = 0;
+  u32 lamp_maps_too_wide = 0;
+  u32 lamp_map_pairs = 0;
   u32 visible_min = ~u32{0};
   u32 visible_max = 0;
   // **The visible list's runs, sized by the frame** (W51-5; renderer.md, "The visible list's runs
@@ -1080,6 +1088,8 @@ class SceneRenderer {
   // maps. The fit is the CPU's (`fit_shadow_cascades`), so this is what the frame used, not a
   // readback.
   const ShadowCascades& shadow_cascades() const noexcept { return cascades_; }
+  // The lamps with a map in the frame last recorded (R461); none with the switch off.
+  const LampShadowMaps& lamp_shadow_maps() const noexcept { return lamp_maps_; }
   // The scene's sky (sky.h): inactive for a scene that names none. Its buffers are what the
   // reference path tracer reads after a frame has built them.
   const SkyPass& sky() const noexcept { return sky_; }
@@ -1904,6 +1914,10 @@ class SceneRenderer {
   u32 shadow_texture_slot_ = gfx::BindlessSet::k_invalid_slot;
   u32 shadow_sampler_slot_ = gfx::BindlessSet::k_invalid_slot;
   ShadowCascades cascades_;
+  // R461: this frame's lamps with a map, whose runs follow the cascades', and per frame slot how
+  // many cascades it drew, which is where they began.
+  LampShadowMaps lamp_maps_;
+  Vector<u32> slot_cascades_;
   // The scene's fires (fire.h): its own and its placed props', found again when the tail changes,
   // and this frame's burnt at the world's clock (reserved once: a frame allocates nothing).
   FireSet fires_;

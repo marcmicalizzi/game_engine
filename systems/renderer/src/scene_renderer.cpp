@@ -227,6 +227,37 @@ constexpr u64 light_grid_offset(u32 views) noexcept {
   return (sky_params_offset(views) + sizeof(gfx::SkyParams) + 15) & ~u64{15};
 }
 constexpr u64 k_light_grid_room = sizeof(gfx::LightGrid) + u64{gfx::k_light_grid_words} * 4;
+// **Where a slot's shadow maps' block is** (`gfx::ShadowMapParams`): behind the views' blocks and
+// the lights, as it has always been; and where lamps may have maps (R461) behind the light grid
+// instead, because the lamps' block has to follow it and the ground's detail follows the first
+// place. With `lamp_maps` 0 both of these are what they were.
+constexpr u64 shadow_maps_offset(u32 views, u32 lamp_maps) noexcept {
+  if (lamp_maps != 0) return (light_grid_offset(views) + k_light_grid_room + 15) & ~u64{15};
+  return sizeof(gfx::ResolveParams) * views + k_view_lights * sizeof(gfx::ResolveLight);
+}
+// The bytes of a slot's resolve buffer.
+constexpr u64 resolve_block_bytes(u32 views, u32 lamp_maps) noexcept {
+  if (lamp_maps == 0) return light_grid_offset(views) + k_light_grid_room;
+  return shadow_maps_offset(views, lamp_maps) + sizeof(gfx::ShadowMapParams) +
+         sizeof(gfx::LampMapParams);
+}
+// **Lamps in the maps** (R461; lamp_shadow_maps.h): this frame's maps fit to the last `lamps` of
+// `lighting`'s array, and their block written behind `block`, where the caller writes `maps`. With
+// the switch off, nothing.
+void fit_lamp_maps(const ResolvedSettings& resolved, const FrameLighting& lighting, u32 lamps,
+                   LampShadowMaps& fitted, gfx::ShadowMapParams& maps, u8* block, Stats& stats,
+                   TransferCounter& transfer) noexcept {
+  if (resolved.lamp_maps == 0) return;
+  fit_lamp_shadow_maps(std::span<const gfx::ResolveLight>(lighting.lights, lighting.light_count),
+                       lighting.light_count - lamps, resolved.lamp_maps, resolved.shadow_cascades,
+                       resolved.settings.shadow_map, fitted);
+  gfx::LampMapParams params;
+  lamp_map_params(fitted, maps, params);
+  std::memcpy(block + sizeof(maps), &params, sizeof(params));
+  transfer.add(TransferPath::Params, sizeof(params));
+  stats.lamp_maps = fitted.count;
+  stats.lamp_maps_too_wide = fitted.too_wide;
+}
 // **Lights by reach** (renderer.md, "Lights by reach"; R87): off, no grid is built and every pixel
 // walks the whole light array, which is the same picture; the comparison's other side.
 tunables::Bool light_grid_on{
@@ -973,8 +1004,9 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   }
   const u32 views = views_.size();
   // The same for the shadow cascades: each has a run of the scene's visible list, so a renderer
-  // that draws maps needs a scene built for them.
-  if (resolved.csm && scene.shadow_cascades() != resolved.shadow_cascades) {
+  // that draws maps needs a scene built for them; and each lamp that may have one (R461).
+  if (resolved.csm && (scene.shadow_cascades() != resolved.shadow_cascades ||
+                       scene.shadow_runs() != resolved.shadow_runs())) {
     if (error != nullptr) {
       *error =
           "the shadow cascades do not match the ones the scene was built with; pass the same "
@@ -1111,7 +1143,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   }
   stats_.timer = TimerStats{};
   stats_.timer.capacity = timer_zones;
-  const u32 cascades = resolved.csm ? scene.shadow_cascades() : 0u;
+  const u32 cascades = resolved.csm ? scene.shadow_runs() : 0u;  // the lamps' among them (R461)
   params_.resize(desc.frames_in_flight);
   resolves_.resize(desc.frames_in_flight);
   stat_blocks_.resize(desc.frames_in_flight);
@@ -1131,6 +1163,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   slot_rt_references_.assign(desc.frames_in_flight, 0);
   slot_water_.assign(desc.frames_in_flight, SlotWater{});
   slot_gi_frame_.assign(desc.frames_in_flight, 0u);  // R327
+  slot_cascades_.assign(desc.frames_in_flight, 0u);  // R461
   scene.transfer().arm(frame_transfer_tunable());  // R227: read once, here; off keeps no slots
   slot_transfer_.assign(scene.transfer().on() ? desc.frames_in_flight : 0u, FrameTransferCounts{});
   slot_terrain_bytes_.assign(desc.frames_in_flight, 0);
@@ -1154,7 +1187,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                             sizeof(gfx::CullParams) * (2 * views + cascades) +
                                 u64{views} * gfx::k_hidden_words * sizeof(u32),
                             k_address, true, params_[slot], error) &&
-         gfx::create_buffer(device, light_grid_offset(views) + k_light_grid_room, k_address,
+         gfx::create_buffer(device, resolve_block_bytes(views, resolved_.lamp_maps), k_address,
                             true, resolves_[slot], error) &&
          gfx::create_buffer(device, stat_bytes, gfx::BufferUsage::TransferDst, true,
                             stat_blocks_[slot], error);
@@ -1402,9 +1435,10 @@ bool SceneRenderer::create_shadow_maps(std::string* error) {
   if (!resolved_.csm) return true;
   const gfx::Device& device = *device_;
   const u32 cascades = scene_->shadow_cascades();
+  const u32 tiles = shadow_atlas_tiles(cascades, resolved_.lamp_maps);  // the lamps' square (R461)
   const u32 map = resolved_.settings.shadow_map;
   gfx::BindlessSet& bindless = scene_->bindless();
-  if (!gfx::create_image_2d(device, map * cascades, map, k_shadow_format,
+  if (!gfx::create_image_2d(device, map * tiles, map, k_shadow_format,
                             gfx::ImageUsage::DepthStencilAttachment | gfx::ImageUsage::Sampled,
                             shadow_atlas_, error) ||
       !gfx::create_image_view(device, shadow_atlas_, shadow_view_, error) ||
@@ -1420,7 +1454,8 @@ bool SceneRenderer::create_shadow_maps(std::string* error) {
   }
   ENGINE_LOG_INFO(log_renderer, "cascaded shadow maps", log::field("cascades", cascades),
                   log::field("texels", map),
-                  log::field("atlas_bytes", u64{map} * map * cascades * sizeof(f32)));
+                  log::field("lamp_maps", resolved_.lamp_maps),
+                  log::field("atlas_bytes", u64{map} * map * tiles * sizeof(f32)));
   return true;
 }
 
@@ -2777,6 +2812,8 @@ void SceneRenderer::fold_visible(u32 slot) {
   // indexed draw what its index budget sent to the fallback.
   stats_.shadow_pairs = 0;
   stats_.shadow_fallback = 0;
+  stats_.lamp_map_pairs = 0;
+  u32 lamp_high = 0;  // the fullest of the lamps' runs, for the runs' capacity below
   for (u32& pairs : stats_.shadow_pairs_per_cascade)
     pairs = 0;
   // R405's invariant, which every reader of the count here and in `record_frame` rests on: the
@@ -2786,10 +2823,18 @@ void SceneRenderer::fold_visible(u32 slot) {
   if (resolved_.csm) {
     const u32* shadow = stats + shadow_stat_base(view_count());
     const u32 count_word = resolved_.vertex_path ? 1u : 0u;
-    for (u32 c = 0; c < scene_->shadow_cascades(); ++c) {
+    // The lamps' runs (R461) begin at the count of cascades that slot's frame drew.
+    const u32 lamps_from =
+        resolved_.lamp_maps != 0 ? slot_cascades_[slot] : scene_->shadow_cascades();
+    for (u32 c = 0; c < scene_->shadow_runs(); ++c) {
       const u32* block = shadow + u64{c} * k_shadow_stat_words;
       stats_.shadow_pairs += block[count_word];
-      stats_.shadow_pairs_per_cascade[c] = block[count_word];
+      if (c >= lamps_from) {
+        stats_.lamp_map_pairs += block[count_word];
+        lamp_high = std::max(lamp_high, block[count_word]);
+      } else {
+        stats_.shadow_pairs_per_cascade[c] = block[count_word];
+      }
       if (resolved_.vertex_indexed) stats_.shadow_fallback += block[4];
     }
     if (stats_.shadow_fallback > 0 && !shadow_fallback_warned_) {
@@ -2801,7 +2846,7 @@ void SceneRenderer::fold_visible(u32 slot) {
     }
   }
   // The fullest run and the drops (W51-5): what the runs' capacity is sized by.
-  u32 high = 0;
+  u32 high = lamp_high;
   for (u32 v = 0; v < view_count(); ++v) {
     const ViewStats& view = stats_.views[v];
     high =
@@ -3193,7 +3238,7 @@ void SceneRenderer::collect_slot(u32 slot) {
 // at and what it was metered from.
 void SceneRenderer::fold_sky(u32 slot) {
   if (!sky_.active() || resolved_.direct) return;
-  const u32 cascades = resolved_.csm ? scene_->shadow_cascades() : 0u;
+  const u32 cascades = resolved_.csm ? scene_->shadow_runs() : 0u;
   gfx::SkyFrame sums;
   std::memcpy(
       &sums,
@@ -3213,7 +3258,7 @@ void SceneRenderer::fold_gi(u32 slot) {
   // frame's block holds an older frame's words, which are not this frame's to fold.
   const u32 counted = slot < slot_gi_frame_.size() ? slot_gi_frame_[slot] : 0u;
   if (counted == 0) return;
-  const u32 cascades = resolved_.csm ? scene_->shadow_cascades() : 0u;
+  const u32 cascades = resolved_.csm ? scene_->shadow_runs() : 0u;
   u32 words[gfx::k_gi_stat_copy_words];
   std::memcpy(
       words,
@@ -3262,7 +3307,7 @@ FrameGiCounts SceneRenderer::frame_gi(u32 slot) const noexcept {
   FrameGiCounts out;
   if (!gi_cache_.buffer.valid() || slot >= slot_gi_frame_.size() || slot_gi_frame_[slot] == 0)
     return out;
-  const u32 cascades = resolved_.csm ? scene_->shadow_cascades() : 0u;
+  const u32 cascades = resolved_.csm ? scene_->shadow_runs() : 0u;
   u32 words[gfx::k_gi_stat_copy_words];
   std::memcpy(
       words,
@@ -4235,7 +4280,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     mask_tables.cluster_materials = scene.cluster_materials.address;
     mask_tables.attributes = scene.attributes.address;
   }
-  const u32 cascade_runs = csm ? scene.shadow_cascades() : 0u;
+  const u32 cascade_runs = csm ? scene.shadow_runs() : 0u;  // and the lamps' behind them (R461)
   if (!cull_instances_->prepare(*device_, frames_, cull_instances_tunable() && settings.cull, views,
                                 cascade_runs, cull_retest_tunable() && occlusion, instance_count,
                                 pair_count, scene.meshes.size, scene.meshes.address,
@@ -4525,8 +4570,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // which is what makes a receiver's own triangle land in the map at the depth the resolve's
   // receiver plane predicts, and a caster outside the frustum by the LOD the camera would draw it
   // at from where it stands.
-  const u64 shadow_maps_address =
-      resolves_[slot].address + sizeof(gfx::ResolveParams) * views + sizeof(lighting.lights);
+  const u64 shadow_maps_at = shadow_maps_offset(views, resolved_.lamp_maps);
+  const u64 shadow_maps_address = resolves_[slot].address + shadow_maps_at;
   // ---- the sand's detail (renderer.md, "The sand close up") -----------------------------------
   //
   // One block for every view, behind the shadow maps': the scene's numbers and the wind its ground
@@ -4560,7 +4605,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   }
   if (csm) {
     ShadowFit fit;
-    fit.cascades = cascade_runs;
+    fit.cascades = scene.shadow_cascades();
     fit.resolution = settings.shadow_map;
     fit.distance = settings.shadow_distance;
     // Under the hybrid no surface nearer than the ray distance reads the maps, so with
@@ -4575,11 +4620,13 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         frame_sky_.moon_key ? lighting.lights[0].position_radius.xyz() : lighting.sun.xyz();
     fit_shadow_cascades(views_, frame.camera, key, data.center, data.radius, fit, cascades_);
     gfx::ShadowMapParams maps;
-    shadow_map_params(cascades_, shadow_texture_slot_, cascade_runs, shadow_sampler_slot_, maps);
+    const u32 tiles = shadow_atlas_tiles(fit.cascades, resolved_.lamp_maps);
+    shadow_map_params(cascades_, shadow_texture_slot_, tiles, shadow_sampler_slot_, maps);
     if (settings.shadow_normal_offset >= 0.0f) maps.normal_offset = settings.shadow_normal_offset;
     maps.light = frame_sky_.moon_key ? 1u : 0u;
-    std::memcpy(resolve_bytes + sizeof(gfx::ResolveParams) * views + sizeof(lighting.lights), &maps,
-                sizeof(maps));
+    fit_lamp_maps(resolved_, lighting, stats_.lamp_lights, lamp_maps_, maps,
+                  resolve_bytes + shadow_maps_at, stats_, transfer);  // R461
+    std::memcpy(resolve_bytes + shadow_maps_at, &maps, sizeof(maps));
   }
 
   // ---- the off-frustum shadow casters (caster_volume.h, renderer.md "Shadows") -----------------
@@ -5230,7 +5277,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       // Or the sun's cascaded maps: the same query, filtered out of the atlas, and the sun alone.
       resolve.shadow_flags = gfx::k_shadow_sun | gfx::k_shadow_cascades;
       // On a sky's night the maps are the moon's, a light of the array, which the query then asks.
-      if (frame_sky_.moon_key) resolve.shadow_flags |= gfx::k_shadow_lights;
+      // So are the lamps, where any has a map of its own (R461).
+      if (frame_sky_.moon_key || lamp_maps_.count != 0)
+        resolve.shadow_flags |= gfx::k_shadow_lights;
       resolve.shadow_maps = shadow_maps_address;
     }
     // The water's reflection rays (R129; water_reflect.slang), and the rate their hits' shadow
@@ -5397,7 +5446,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     if (write_tables && !tables_.whole) mf.fresh = tables_.fresh;  // R194 leg 2
     motion_->prepare(mf, views_, scene, places_);
   }
-  count_block_writes(transfer, views, ray_path, csm, cascades_.count, sky_on,
+  count_block_writes(transfer, views, ray_path, csm, cascades_.count + lamp_maps_.count, sky_on,
                      ground_detail_address != 0);
 
   // ---- the shadow cascades' cull blocks, draws, index expansions and pool passes ---------------
@@ -5406,15 +5455,18 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // normal cones (a caster's facing to the camera says nothing about the light), no occlusion
   // (there is no Hi-Z from the light) and no pair-to-entry table (the resolve decodes the picture's
   // pairs, never a cascade's). Everything goes to the hardware run, which the cascade's own draw
-  // reads.
+  // reads. **A lamp's map is one more turn of the loop** (R461): its view for the cascade's, its
+  // tile for the cascade's, the camera's cut, and the caster policy of the nearest cascade.
   const u32 cascades_drawn = csm ? cascades_.count : 0u;
-  gfx::ClusterDrawParams shadow_draws[gfx::k_max_shadow_cascades];
-  gfx::VertexExpandParams shadow_expand[gfx::k_max_shadow_cascades];
-  gfx::DeformParams shadow_deform[gfx::k_max_shadow_cascades];
+  const u32 runs_drawn = csm ? cascades_drawn + lamp_maps_.count : 0u;
+  slot_cascades_[slot] = cascades_drawn;
+  gfx::ClusterDrawParams shadow_draws[k_max_shadow_runs];
+  gfx::VertexExpandParams shadow_expand[k_max_shadow_runs];
+  gfx::DeformParams shadow_deform[k_max_shadow_runs];
   gfx::DeformAllocParams shadow_alloc{};
   const u32 shadow_map = settings.shadow_map;
-  for (u32 c = 0; c < cascades_drawn; ++c) {
-    const gfx::ShadowCascade& cascade = cascades_.cascades[c];
+  for (u32 c = 0; c < runs_drawn; ++c) {
+    const gfx::ShadowCascade cascade = shadow_run_view(cascades_, lamp_maps_, c);
     const View& lod_view = views_[shadow_lod_view];
     const u32 base = scene.cascade_base(c);
     const u64 run_address = scene.visible.address + u64{base} * 2 * sizeof(u32);
@@ -5461,10 +5513,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     cull.cluster_count = cluster_count;
     cull.count_index = count_index;
     cull.cone_cull = 0;
-    cull.cascade =
-        c + 1;  // the caster policy's nearest cascades (renderer.md, "The caster policy")
-    set_cascade_caster_volumes(views_, settings, scene.has_water(), key_light, sweep_bounds,
-                               cascade.texel_world, cull);  // only what can shadow a pixel (R49)
+    // The caster policy's nearest cascades (renderer.md, "The caster policy").
+    cull.cascade = c < cascades_drawn ? c + 1 : 1u;
+    if (c < cascades_drawn)  // the volumes are swept towards the key light, never a lamp
+      set_cascade_caster_volumes(views_, settings, scene.has_water(), key_light, sweep_bounds,
+                                 cascade.texel_world, cull);  // only what can shadow a pixel (R49)
     cull.clusters = scene.clusters.address;
     cull.lods = scene.lods.address;
     cull.visible = run_address;
@@ -5512,7 +5565,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     draw.visible = vertex_indexed ? cull.vertex_records : run_address;
     draw.visible_offset = base;
     draw.visibility = 0;  // depth only: no fragment stage reads it
-    draw.extent = gfx::draw_extent(shadow_map, shadow_map);
+    const u32 tile_side = shadow_run_tile(cascades_, lamp_maps_, shadow_map, c).side;
+    draw.extent = gfx::draw_extent(tile_side, tile_side);
 
     if (resolved_.deform_pass) {
       gfx::DeformParams& d = shadow_deform[c];
@@ -5522,7 +5576,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       d.visible_offset = base;
     }
   }
-  if (resolved_.deform_pass && cascades_drawn > 0) {
+  if (resolved_.deform_pass && runs_drawn > 0) {
     // The cascades' runs, in one dispatch after the camera's three have been allocated, carrying
     // the frame's cursor on: every cascade entry of a deformed instance gets its own block.
     shadow_alloc.clusters = scene.clusters.address;
@@ -5533,7 +5587,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     shadow_alloc.alloc = scene.deform_alloc.address;
     shadow_alloc.pool_vertices = scene.deform_pool_vertices();
     shadow_alloc.pair_count = run_length;
-    shadow_alloc.views = cascades_drawn;
+    shadow_alloc.views = runs_drawn;
     shadow_alloc.first_entry = scene.cascade_base(0);
     shadow_alloc.reset = 0;
     // **The cascades at rest** (renderer.md, "The caster policy"): a species whose policy says so
@@ -5551,12 +5605,12 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     shadow_alloc.eye = params_[slot].address + sizeof(gfx::CullParams) * (views * 2) +
                        gfx::k_cull_params_eye_offset;
     shadow_alloc.blocks = scene.deform_blocks.address;
-    shadow_alloc.groups = gfx::deform_alloc_group_count(cascades_drawn, run_length);
+    shadow_alloc.groups = gfx::deform_alloc_group_count(runs_drawn, run_length);
     shadow_alloc.field = field_block;
     if (dense)
       shadow_alloc.dense =
           dense_list(scene, shadow_deform[0], k_visible_runs, shadow_alloc.first_entry,
-                     cascades_drawn * run_length, dense_params[k_visible_runs]);
+                     runs_drawn * run_length, dense_params[k_visible_runs]);
   }
 
   // ---- the pool's allocator, one block per run ------------------------------------------------
@@ -6909,7 +6963,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // resolve, which reads the atlas. Each stage is one graph pass with a loop over the cascades, as
   // the views' stages are, because the cascades write disjoint slices of the same buffers.
   auto add_shadow_maps = [&]() {
-    const u32 count = cascades_drawn;
+    const u32 count = runs_drawn;
     if (count == 0) return;
     cull_instances_->add_instance_pass(graph, k_shadow_cull_zones, CullRetest::none,
                                        params_[slot].address, views * 2, 1, count, gfx::RgBuffer{},
@@ -7062,8 +7116,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             cb.bind_pipeline(gfx::BindPoint::Graphics, main_pipeline);
             bindless.bind(cb, gfx::BindPoint::Graphics);
             for (u32 c = 0; c < count; ++c) {
-              // Cascade c's tile of the atlas, flipped like every raster pass's viewport.
-              set_view_viewport(cb, c * shadow_map, 0, shadow_map, shadow_map);
+              // Run c's tile of the atlas, flipped like every raster pass's viewport.
+              const ShadowTile tile = shadow_run_tile(cascades_, lamp_maps_, shadow_map, c);
+              set_view_viewport(cb, tile.x, tile.y, tile.side, tile.side);
               cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0,
                                 sizeof(gfx::ClusterDrawParams), &shadow_draws[c]);
               if (vertex_indexed) {
@@ -7977,7 +8032,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             b.read(sb_sky.aerial, gfx::Access::FragmentRead);
             b.read(sb_sky.frame, gfx::Access::FragmentRead);
           }
-          if (csm && cascades_drawn > 0) b.read(rg_atlas, gfx::Access::SampledRead);
+          if (csm && runs_drawn > 0) b.read(rg_atlas, gfx::Access::SampledRead);
           // A pixel's pair decodes through the scene's pair table, which no pass writes; the entry
           // it was drawn as is read only for a deformed instance's pool block.
           if (cull_on && deform_on) b.read(rg_pair_entries, gfx::Access::FragmentRead);

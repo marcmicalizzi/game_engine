@@ -689,7 +689,7 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
   view_count_ = resolved.view_count > 0 ? resolved.view_count : 1;
   // Before anything is sized: a cascade's run is part of the visible list, and so of the pool's
   // per-entry table.
-  cascade_count_ = resolved.csm ? resolved.shadow_cascades : 0u;
+  cascade_count_ = resolved.shadow_runs();  // the cascades', and the lamps' behind them (R461)
   cluster_count_ = data.cluster_count();
   leaf_count_ = data.leaf_count();
   instance_count_ = data.instances.size();

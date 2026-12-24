@@ -147,7 +147,7 @@ u32 GpuScene::pool_vertices_for(u32 cascades) const noexcept {
 // blocks the cascades alone size, the same way: everything new made beside the old, the old
 // destroyed only once all of it is, and a failure leaves the scene as it was. The device is idle.
 bool GpuScene::fit_cascades(const ResolvedSettings& resolved, std::string* error) {
-  const u32 cascades = resolved.csm ? resolved.shadow_cascades : 0u;
+  const u32 cascades = resolved.shadow_runs();
   if (cascades == cascade_count_) {
     copy_map_settings(resolved_, resolved);
     return true;
