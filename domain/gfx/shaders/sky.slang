@@ -281,6 +281,10 @@ float3 sky_multiscatter(SkyParams* sky, float h, float mu_light) {
 // planet (`zenith_horizon`) says.
 
 // The zenith angle of the horizon from a height h, and the angle between the horizon and the nadir.
+// `sky_horizon` and the zenith half of `sky_view_uv` and `sky_view_direction` follow the code of
+// Sebastien Hillaire's UnrealEngineSkyAtmosphere (Resources/RenderSkyCommon.hlsl): MIT License,
+// Copyright (c) 2020 Epic Games, Inc.; the licence was read at raw.githubusercontent.com on
+// 2026-12-24. Its notice is kept in third_party/LICENSES.md, "Routines that follow a source".
 void sky_horizon(SkyParams* sky, float h, out float zenith_horizon, out float beta) {
   const float bottom = sky->radii.x;
   const float r = bottom + h;
@@ -295,6 +299,7 @@ float sky_azimuth(float3 dir) {
 }
 
 // A direction's coordinate in a table of this parameterization, from an eye at height h.
+// The zenith half is UnrealEngineSkyAtmosphere's: the credit is at `sky_horizon`.
 float2 sky_view_uv(SkyParams* sky, float h, float3 dir) {
   float zenith_horizon;
   float beta;
@@ -312,6 +317,7 @@ float2 sky_view_uv(SkyParams* sky, float h, float3 dir) {
 }
 
 // The direction a table coordinate stands for.
+// The zenith half is UnrealEngineSkyAtmosphere's: the credit is at `sky_horizon`.
 float3 sky_view_direction(SkyParams* sky, float h, float2 uv) {
   float zenith_horizon;
   float beta;
