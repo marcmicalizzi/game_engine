@@ -44,6 +44,7 @@ struct ScenePipelineFacts {
   bool specular = false;     // a declared reflectance (`has_specular_materials`, R234)
   bool reflect = false;      // a smooth material (`has_reflective_materials`, R71)
   bool transmit = false;     // a material seen through (`has_transmitting_materials`, R235)
+  bool pane_share = false;   // a pane gives up its share (`gives_transmitted_share`, R270)
   bool projection = false;   // a projected material (`has_projected_materials`, R236)
   bool masked = false;       // an alpha-tested material (`has_masked`)
   bool morphed = false;      // morph targets (`GpuScene::morphed`)

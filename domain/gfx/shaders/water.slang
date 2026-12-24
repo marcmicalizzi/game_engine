@@ -1835,7 +1835,7 @@ WaterWetGround water_swash_saturation(WaterShore s, float2 p, float h, float t, 
   return g;
 }
 
-// ---- thin live water on the ground (R273; water.md, "Thin live water on the ground";
+// ---- thin live water on the ground (R273; water-shading.md, "Thin live water on the ground";
 // docs/experiments/live-water-surface-grounding.md, "What each reader of a live body reads") ------
 // A live body's grid as the resolve reads it (gfx::WaterLiveGrid, water_live_grid.h: the 64 bytes
 // deform.slang's `WaterLiveGrid` mirrors for the pool, its last four words named here): `state` the
@@ -1878,9 +1878,9 @@ float water_live_film(float depth) {
 // `water_live_film` (visibility_resolve.slang, `water_pixel`). Set only off the default.
 [vk::constant_id(373)] const uint k_water_shore_fade = 0u;  // gfx::k_spec_water_shore_fade
 // **The film by the ground's relief** (R273, 2026-12-16, behind `renderer.water.live_relief_mm`,
-// off; water.md, "Thin live water on the ground"): the same weight with its knee at the depth
-// `knee` that drowns the ground's own relief, the layer's word where one is carried. Whole at the
-// knee, so a film thinner than the grains stand is wet ground and not yet the sheet.
+// off; water-shading.md, "Thin live water on the ground"): the same weight with its knee at the
+// depth `knee` that drowns the ground's own relief, the layer's word where one is carried. Whole
+// at the knee, so a film thinner than the grains stand is wet ground and not yet the sheet.
 float water_live_film_to(float depth, float knee) {
   return saturate((depth - k_live_wet_m) / (knee - k_live_wet_m));
 }
@@ -1907,7 +1907,7 @@ float water_live_slope_rms(float froude) {
               saturate((froude - k_live_calm_froude) / (k_live_broken_froude - k_live_calm_froude)));
 }
 // **The same slope from a flume's runs** (W365, 2026-12-22, `renderer.water.live_flume_slope`, off;
-// water.md, "The lobe by a flume's runs"; docs/experiments/live-water-surface-grounding.md,
+// water-shading.md, "The lobe by a flume's runs"; docs/experiments/live-water-surface-grounding.md,
 // "How steep a flowing surface is: a flume's runs"). False unless a pipeline sets it, so off is
 // R273's policy above and none of what follows.
 [vk::constant_id(365)] const bool k_water_live_flume = false;  // gfx::k_spec_water_live_flume
@@ -1974,10 +1974,11 @@ float water_live_dropped(WaterLiveRecord g, float depth, float2 slope) {
   return sigma * sigma;
 }
 
-// **The flow's own surface, drawn** (R274, 2026-12-22, `renderer.water.live_detail`, off; water.md,
-// "The flow's own surface"): with it the lobe's variance is the law's at the **state's** speed and
-// not Manning's, and water_live_detail.slang draws a part of it as ripples and takes that part out
-// of the lobe. False unless a pipeline sets it, so off is the lobe above and no load of a momentum.
+// **The flow's own surface, drawn** (R274, 2026-12-22, `renderer.water.live_detail`, off;
+// water-shading.md, "The flow's own surface"): with it the lobe's variance is the law's at the
+// **state's** speed and not Manning's, and water_live_detail.slang draws a part of it as ripples
+// and takes that part out of the lobe. False unless a pipeline sets it, so off is the lobe above
+// and no load of a momentum.
 [vk::constant_id(274)] const bool k_water_live_detail = false;  // gfx::k_spec_water_live_detail
 // The state's flow at a point: the depth's mean velocity along the body's x and z, m/s, and the
 // wet corners' mean depth, metres; all 0 where there is none.
@@ -2200,7 +2201,7 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
 // sample and not the pixel's, since the flow is the cells'), as the live arm's is. `relief` is the
 // ground's relief carried by its layers (R273, 2026-12-16, behind `renderer.water.live_relief_mm`;
 // 0, the default, where none is): the film's knee is the larger of it and `k_live_film_m`.
-// **The drawn ground is not the bed** (W374, 2026-12-20; water.md, "Thin live water on the
+// **The drawn ground is not the bed** (W374, 2026-12-20; water-shading.md, "Thin live water on the
 // ground"): the ground's triangles stand off the state's bed by the drawing's error (a quarter of
 // a drawn cell's twist, 15 mm on the forest's overflow), which under a sheet a few millimetres deep
 // cut it into dry stripes a cell wide. So the pixel is lowered (or raised) toward the bed by an

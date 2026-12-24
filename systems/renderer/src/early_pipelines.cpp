@@ -1068,22 +1068,24 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // `destroy` joins it.
   // R235: the switch as the load will read it, here on the calling thread. Off, no material is
   // marked seen through, so the fact is known (false) before any file is read.
+  // R270's switch the same way; either one makes the files' transmission a fact to read.
   const bool through = surface_transmit_enabled();
+  const bool share = transmit_share_enabled();
   // G237: the blades' switch the same way, as the load will read it.
   const bool blades = sward_transmission_tunable();
   // R378: the scene's facts record, where the caller named one (scene_facts.h).
   SceneFactsLookup lookup;
   if (facts_lookup != nullptr) lookup = *facts_lookup;
-  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through, blades,
-                         records = std::move(records), lookup = std::move(lookup)] {
+  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through, share,
+                         blades, records = std::move(records), lookup = std::move(lookup)] {
     // The mesh files' declarations (`read_declarations`), from what the scene file said.
     MeshDeclarations predicted_facts;
     predicted_facts.specular = predicted.specular;
     predicted_facts.stochastic = predicted.stochastic;
     predicted_facts.foliage = predicted.foliage;  // R240
     predicted_facts.projection = predicted.projection;
-    predicted_facts.transmit = through && predicted.transmit;  // R235
-    predicted_facts.reflect = predicted.reflect;               // R263
+    predicted_facts.transmit = (through || share) && predicted.transmit;  // R235, R270
+    predicted_facts.reflect = predicted.reflect;                          // R263
     DeclarationReads reads;
     SceneFactsReads with_facts;
     const u64 identities_before = mesh_identity_reads();
@@ -1091,8 +1093,8 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
       // R378: from the scene's facts record where there is one (no mesh file opened), else the
       // files, and then the record written; with no root, the files as before.
-      with_facts =
-          read_declarations_with_facts(files, records, predicted_facts, through, blades, lookup);
+      with_facts = read_declarations_with_facts(files, records, predicted_facts, through || share,
+                                                blades, lookup);
       reads = with_facts.reads;
       profiling::trace_items(reads.opened);
     }
@@ -1109,6 +1111,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.specular = declared.specular;
     facts.reflect = declared.reflect;
     facts.transmit = through && declared.transmit;
+    facts.pane_share = share && declared.transmit;  // R270
     facts.projection = declared.projection;
     facts.wet_reach = stats_.key.wet_reach;
     facts.water_reflect_pass = stats_.key.water_reflect_pass;
@@ -1133,6 +1136,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       stats_.key.specular = declared.specular;
       stats_.key.foliage = declared.foliage;               // R240
       stats_.key.transmit = through && declared.transmit;  // R235: off at the load, none
+      stats_.key.pane_share = share && declared.transmit;  // R270: the same
       stats_.key.projection = declared.projection;         // R236
       stats_.key.reflect = declared.reflect;               // R263
       stats_.reflect_record = reads.reflect_record;        // R263: removed if proven wrong
@@ -1224,6 +1228,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.specular != stats_.key.specular) add("specular");
       if (key.reflect != stats_.key.reflect) add("reflect");
       if (key.transmit != stats_.key.transmit) add("transmit");  // R235
+      if (key.pane_share != stats_.key.pane_share) add("pane_share");  // R270
       if (key.projection != stats_.key.projection) add("projection");
       if (key.diagnose != stats_.key.diagnose) add("diagnose");  // R283
       if (key.wet_reach != stats_.key.wet_reach) add("wet_reach");
@@ -1259,7 +1264,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
           part_of(key.module, "_stochastic") != part_of(stats_.key.module, "_stochastic") ||
           key.foliage != stats_.key.foliage || key.specular != stats_.key.specular ||
           key.reflect != stats_.key.reflect || key.transmit != stats_.key.transmit ||
-          key.projection != stats_.key.projection;
+          key.pane_share != stats_.key.pane_share || key.projection != stats_.key.projection;
       if (fact_differs && stats_.facts == "read" && !stats_.facts_record.empty()) {
         const io::Status removed = io::remove_file(stats_.facts_record);
         ENGINE_LOG_INFO(log_renderer, "a wrong scene facts record was removed",

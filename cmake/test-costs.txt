@@ -217,6 +217,7 @@ gfx pipeline_log_tests.cpp 1  # b103-msvc-debug
 gfx pipeline_queue_tests.cpp 1  # b103-msvc-debug
 gfx pipeline_swap_tests.cpp 1  # b103-msvc-debug
 gfx raster_tests.cpp 1  # b103-msvc-debug
+gfx reflect_cut_tests.cpp 1  # estimate, R253 (2026-12-23), to measure: arithmetic, no device
 gfx render_graph_tests.cpp 1  # b103-msvc-debug
 gfx requirements_tests.cpp 1  # b103-msvc-debug
 gfx rt_keep_tests.cpp 1  # b103-msvc-debug
@@ -309,6 +310,7 @@ renderer ground_parts_tests.cpp 2  # b103-msvc-debug
 renderer lamp_web_tests.cpp 2  # b103-msvc-debug
 renderer named_parts_tests.cpp 2  # b103-msvc-debug
 renderer reference_tests.cpp 2  # b103-msvc-debug
+renderer reflect_switch_tests.cpp 1  # estimate, R253 (2026-12-23), to measure: arithmetic, no device
 renderer terrain_clock_tests.cpp 2  # b103-msvc-debug
 renderer terrain_generator_tests.cpp 2  # b103-msvc-debug
 renderer terrain_shadow_tests.cpp 2  # b103-msvc-debug

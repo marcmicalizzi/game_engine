@@ -1,7 +1,7 @@
 #pragma once
 
 // **A live body's lobe by a flume's runs, on the renderer's side** (roadmap W365;
-// docs/subsystems/water.md, "The lobe by a flume's runs"): the switch and the specialization
+// docs/water-shading.md, "The lobe by a flume's runs"): the switch and the specialization
 // constant it sets on the water modules' pipelines. The law, its source and the engine's own
 // choices round it are water.slang's (`water_live_flume_rms`).
 

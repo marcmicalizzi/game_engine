@@ -223,8 +223,8 @@ TEST_CASE("renderer: a sward vertex's neutral word is the container's default re
   CHECK(word == gfx::k_sward_shade_neutral);
 }
 
-// W365 (`renderer.water.live_flume_slope`; water.md, "The lobe by a flume's runs"): off, its
-// default, no pipeline's word carries its constant; on, the water modules' pipelines of a scene
+// W365 (`renderer.water.live_flume_slope`; water-shading.md, "The lobe by a flume's runs"): off,
+// its default, no pipeline's word carries its constant; on, the water modules' pipelines of a scene
 // with a live body carry it, one entry more than off, and no other pipeline does.
 TEST_CASE("renderer: a live body's lobe by a flume's runs keys its water pipelines alone") {
   struct Held {
@@ -282,9 +282,10 @@ TEST_CASE("renderer: a live body's lobe by a flume's runs keys its water pipelin
   }
 }
 
-// R274 (`renderer.water.live_detail`; water.md, "The flow's own surface"): off, its default, no
-// pipeline's word carries its constant and the word is the one without it; on, the water modules'
-// pipelines of a scene with a live body carry it, one entry more, and no other pipeline does.
+// R274 (`renderer.water.live_detail`; water-shading.md, "The flow's own surface"): off, its
+// default, no pipeline's word carries its constant and the word is the one without it; on, the
+// water modules' pipelines of a scene with a live body carry it, one entry more, and no other
+// pipeline does.
 TEST_CASE("renderer: a live body's flow detail keys its water pipelines alone") {
   struct Held {
     tunables::Tunable* tunable = tunables::find("renderer.water.live_detail");
@@ -338,6 +339,60 @@ TEST_CASE("renderer: a live body's flow detail keys its water pipelines alone") 
     water_live_detail_specialize_class(off, live, c);
     CHECK(off.count == 0u);
     REQUIRE(held.tunable->set_from_text("true"));
+  }
+}
+
+// R270 (renderer.md, "A pane not seen through"): the default path pays nothing for the switch,
+// because no description names its constant; with the fact set, exactly the pipelines that shade a
+// material's diffuse do, the resolve and the bounce's sample, and every other description is the
+// one it was. Off any device.
+TEST_CASE("renderer: a pane's share is a constant of the pipelines that shade it, only when set") {
+  // Named at all, at any value: a constant set to 0 is not one that is absent.
+  const auto names = [](const gfx::Specialization& s) {
+    for (u32 i = 0; i < s.count; ++i)
+      if (s.ids[i] == gfx::k_spec_transmit_share) return true;
+    return false;
+  };
+  const auto value = [](const gfx::Specialization& s) {
+    for (u32 i = 0; i < s.count; ++i)
+      if (s.ids[i] == gfx::k_spec_transmit_share) return s.values[i];
+    return 0u;
+  };
+  const auto same_words = [](const gfx::Specialization& a, const gfx::Specialization& b) {
+    return a.count == b.count && std::memcmp(a.ids, b.ids, sizeof(u32) * a.count) == 0 &&
+           std::memcmp(a.values, b.values, sizeof(u32) * a.count) == 0;
+  };
+  for (u32 bits = 0; bits < 8; ++bits) {
+    CAPTURE(bits);
+    ScenePipelineFacts off;
+    off.transmit = (bits & 1u) != 0;  // R235's switch is apart from this one
+    off.water = (bits & 2u) != 0;
+    ScenePipelineFacts on = off;
+    on.pane_share = true;
+    ResolvedSettings resolved;
+    resolved.shadows = (bits & 4u) != 0;
+    resolved.gi_mode = GiMode::Bounce;
+    ScenePipelineOptions options;
+    options.diagnose = gfx::k_resolve_diagnose_sun_pass;  // so the sun pass is described too
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(off, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(on, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 given = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      INFO(scene_pipeline_of(base[i]).shader << " " << scene_pipeline_of(base[i]).entry);
+      CHECK(scene_pipeline_of(base[i]) == scene_pipeline_of(with[i]));
+      CHECK_FALSE(names(base[i].specialization));
+      const bool shades = with[i].slot == ScenePipelineSlot::resolve ||
+                          with[i].slot == ScenePipelineSlot::gi_sample;
+      CHECK(names(with[i].specialization) == shades);
+      if (shades) CHECK(value(with[i].specialization) == 1u);
+      const bool same = same_words(base[i].specialization, with[i].specialization);
+      CHECK(same == !shades);
+      given += shades ? 1u : 0u;
+    }
+    CHECK(given == 2u);
   }
 }
 

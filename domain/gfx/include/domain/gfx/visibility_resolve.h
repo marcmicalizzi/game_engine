@@ -174,7 +174,7 @@ inline constexpr u32 k_water_reflect_workgroup = 8u;
 // What a plane's first float holds where the pixel's ray was not asked or met nothing: the resolve
 // keeps its own sky there. Mirrored by water_reflect.slang.
 inline constexpr f32 k_water_reflect_none = -1.0f;
-// **A live body's flow, drawn** (roadmap R274; water.md, "The flow's own surface";
+// **A live body's flow, drawn** (roadmap R274; water-shading.md, "The flow's own surface";
 // `renderer.water.live_detail`, off). The specialization constant water.slang's
 // `k_water_live_detail` is: 1 where the switch is on, and then the resolve reads the momenta of the
 // body's state (`WaterLiveGrid::state`'s second and third planes), draws ripples by them and takes
@@ -182,8 +182,8 @@ inline constexpr f32 k_water_reflect_none = -1.0f;
 // before R274; set only with the switch on, on the water modules' pipelines of a scene with a live
 // body, so with it on every grid that names a Manning's n must have those planes.
 inline constexpr u32 k_spec_water_live_detail = 274u;
-// **A live body's lobe by a flume's runs** (roadmap W365; water.md, "The lobe by a flume's runs";
-// `renderer.water.live_flume_slope`, off). The specialization constant water.slang's
+// **A live body's lobe by a flume's runs** (roadmap W365; water-shading.md, "The lobe by a
+// flume's runs"; `renderer.water.live_flume_slope`, off). The specialization constant water.slang's
 // `k_water_live_flume` is: 1 where the switch is on, and then the rms slope a flow gives its lobe
 // is `water_live_flume_rms`'s and not R273's judgement. Unset, it is false, so a pipeline made
 // without it is the one made before W365; set only with the switch on, on the water modules'
@@ -544,12 +544,12 @@ struct TerrainLayerFields {
   f32 lobe = 0.0f;           // snow: the specular lobe's weight, in multiples of F0 = 0.04
   f32 thickness = 0.0f;      // snow: its height in the height blend (a layer without a map: 0.5)
   f32 wet_darkening = 0.0f;  // beach: the share of Lekner and Dorf's darkening at saturation
-  // **The ground's relief** (R273, 2026-12-16; water.md, "Thin live water on the ground"): the
-  // depth of water, metres, that drowns the layer's grains, carried in the entry's `specular.x`,
-  // a word no layer reads otherwise (R234's reflectance is the pixel's own material's, which on a
-  // layered ground is the root). Read by thin live water's film as its knee, only where
-  // `ResolveParams::water_live_flags` asks. 0, the default, writes nothing, so a palette without it
-  // packs the table it packed.
+  // **The ground's relief** (R273, 2026-12-16; water-shading.md, "Thin live water on the ground"):
+  // the depth of water, metres, that drowns the layer's grains, carried in the entry's
+  // `specular.x`, a word no layer reads otherwise (R234's reflectance is the pixel's own
+  // material's, which on a layered ground is the root). Read by thin live water's film as its knee,
+  // only where `ResolveParams::water_live_flags` asks. 0, the default, writes nothing, so a palette
+  // without it packs the table it packed.
   f32 relief_m = 0.0f;
 };
 inline void set_terrain_layer(ResolveMaterial& layer, const TerrainLayerFields& f) noexcept {
@@ -741,6 +741,12 @@ inline f32 material_transmission(const ResolveMaterial& material) noexcept {
 // has a material that is seen through (`GpuScene::has_transmitting_materials`), so every other
 // scene's resolve has none of the through ray's lines. Unset, it is 0.
 inline constexpr u32 k_spec_scene_transmit = 235u;
+// The specialization constant material.slang's `k_transmit_share` is (R270; renderer.md, "A pane
+// not seen through"): 1 only where the scene has a material that states a transmission and was
+// loaded with `renderer.glass.share` on (`GpuScene::gives_transmitted_share`), and then such a
+// material keeps 1 - t of its diffuse lobe wherever it is shaded, with or without a ray through
+// it. Unset, it is 0 and every surface keeps the whole.
+inline constexpr u32 k_spec_transmit_share = 270u;
 // Set, a pixel of a material that is seen through gives up its diffuse share to what lies behind
 // it, traced straight through the pane (`surface_through`); clear, it draws what it drew before
 // R235. Only the ray-traced modules read it, and only in a pipeline whose `k_spec_scene_transmit`
@@ -1794,10 +1800,10 @@ struct ResolveParams {
   u64 sward_shade = 0;
   u32 sward_shade_vertices = 0;
   u32 sward_shade_pad = 0;
-  // **Thin live water on the ground** (R273; water.md, "Thin live water on the ground"): this
-  // frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its last
-  // words the body's instance, its water material and the scene's terrain mesh) and their count; 0
-  // and 0 for none. Read only by the resolve's water modules under the diagnose word's
+  // **Thin live water on the ground** (R273; water-shading.md, "Thin live water on the ground"):
+  // this frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its
+  // last words the body's instance, its water material and the scene's terrain mesh) and their
+  // count; 0 and 0 for none. Read only by the resolve's water modules under the diagnose word's
   // `k_resolve_diagnose_water_live`, and by the classify pass. A new 16-byte row: the block grew
   // from 656 to 672 bytes, and the row sits at 688 since G250's and G245's. `water_live_flags`
   // (the row's last word, its pad until 2026-12-16): `k_water_live_relief` where the scene's
@@ -2036,12 +2042,12 @@ inline constexpr u32 k_resolve_diagnose_water_reflect_lite =
 static_assert((k_resolve_diagnose_water_reflect_lite &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
                 k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u))) == 0u);
-// **R273's switch** (water.md, "Thin live water on the ground"): bit 23 of this word, set on every
-// resolve pipeline of a scene with a live body (`GpuScene::water_live_count`), read by the water
-// modules: a ground pixel inside a live body's rectangle reads the state's depth, and a live body's
-// own pixel takes its depth from the state. A bit of the pipeline's key, so that a scene with no
-// live body compiles the pipelines it compiled before, the reading folded away by the driver; not a
-// measurement bit, and neither the sweep's nor `renderer.resolve.diagnose`'s to set.
+// **R273's switch** (water-shading.md, "Thin live water on the ground"): bit 23 of this word, set
+// on every resolve pipeline of a scene with a live body (`GpuScene::water_live_count`), read by the
+// water modules: a ground pixel inside a live body's rectangle reads the state's depth, and a live
+// body's own pixel takes its depth from the state. A bit of the pipeline's key, so that a scene
+// with no live body compiles the pipelines it compiled before, the reading folded away by the
+// driver; not a measurement bit, and neither the sweep's nor `renderer.resolve.diagnose`'s to set.
 inline constexpr u32 k_resolve_diagnose_water_live = 8388608u;
 static_assert((k_resolve_diagnose_water_live &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |

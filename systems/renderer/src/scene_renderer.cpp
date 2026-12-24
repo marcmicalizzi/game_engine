@@ -2133,6 +2133,7 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .layout = scene_->bindless().capacity(),
                     .reflect = scene_->has_reflective_materials(),
                     .transmit = scene_->has_transmitting_materials(),
+                    .pane_share = scene_->gives_transmitted_share(),  // R270
                     .projection = scene_->has_projected_materials(),
                     .diagnose = resolve_diagnose_,                       // R283
                     .wet_reach = scene_->water_reach().width != 0u,      // R330
@@ -2646,6 +2647,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.specular = scene_->has_specular_materials();
   facts.reflect = scene_->has_reflective_materials();
   facts.transmit = scene_->has_transmitting_materials();
+  facts.pane_share = scene_->gives_transmitted_share();  // R270
   facts.projection = scene_->has_projected_materials();
   facts.masked = scene_->has_masked();
   facts.morphed = scene_->morphed();

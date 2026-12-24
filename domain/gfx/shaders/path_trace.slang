@@ -505,7 +505,8 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     surface.roughness = roughness;
     surface.metallic = sampled.metallic;
     surface.specular = material_specular(material);  // R234, as the resolve reads it
-    surface.diffuse_keep = 1.0;  // R235: the path tracer draws a pane opaque
+    // R235: the path tracer draws a pane opaque; with R270's switch on, less its transmitted share.
+    surface.diffuse_keep = material_diffuse_keep(material);
 
     // Every ray from here leaves the surface by the resolve's own offset (`ray_offset`): the hit
     // is rebuilt off the mesh's grid by `fetch_triangle` exactly as a rasterized pixel is, so it
@@ -530,8 +531,10 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float3 v_local = to_local(surface.view, tangent, bitangent, surface.normal);
     const float alpha = brdf_alpha(surface.roughness);
     const float3 fresnel = brdf_fresnel(surface, n_dot_v);
-    const float p_specular =
-        specular_probability(surface.albedo, surface.metallic, n_dot_v, fresnel);
+    // The diffuse lobe is chosen by what it keeps (R270): any choice is unbiased, this spends no
+    // samples on a lobe a pane gave up.
+    const float p_specular = specular_probability(surface.albedo * surface.diffuse_keep,
+                                                  surface.metallic, n_dot_v, fresnel);
     // Foliage samples the back hemisphere half the time (cosine about the sheet's back), and
     // weighs every direction by the mixture's density and `brdf_foliage_eval_cos`; the front half
     // is the lobe sampling below, unchanged.

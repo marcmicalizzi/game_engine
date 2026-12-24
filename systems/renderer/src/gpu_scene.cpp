@@ -28,6 +28,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/terrain_materials.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
@@ -5603,9 +5604,14 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   if (projected != 0)
     ENGINE_LOG_INFO(log_renderer, "projected materials", log::field("materials", projected));
   has_reflective_materials_ = reflective != 0;
-  has_transmitting_materials_ = transmitting != 0;
-  if (transmitting != 0)  // R235: which scenes compile the through ray, said by the load
+  // Either glass switch marks a pane; each has its own constant (R235's ray, R270's share).
+  has_transmitting_materials_ = transmitting != 0 && surface_transmit_enabled();
+  gives_transmitted_share_ = transmitting != 0 && transmit_share_enabled();
+  if (has_transmitting_materials_)  // R235: which scenes compile the through ray, said by the load
     ENGINE_LOG_INFO(log_renderer, "materials seen through", log::field("materials", transmitting));
+  if (gives_transmitted_share_)
+    ENGINE_LOG_INFO(log_renderer, "materials that give up their transmitted share",
+                    log::field("materials", transmitting));
   if (reflective != 0)  // R71: which scenes compile the reflection, said by the load
     ENGINE_LOG_INFO(log_renderer, "materials that may reflect",
                     log::field("materials", reflective));

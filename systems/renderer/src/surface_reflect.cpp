@@ -1,3 +1,4 @@
+#include <domain/gfx/reflect_cut.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/surface_reflect.h>
@@ -18,6 +19,14 @@ tunables::Float shell_m{
     "Metres round the eye whose geometry the frame's ray tracing structures hold as casters "
     "whatever the frustum, for the smooth surfaces' reflections, in a scene that has one (0: none, "
     "the frame's cut alone) (renderer.md, Reflections on smooth surfaces; R71)"};
+// At most the ray's own reach (surface_reflect.slang, `k_surface_reflect_m`).
+tunables::Int cut_m{
+    "renderer.reflect.cut_m", 0, 0, 4000,
+    "Metres from the eye at which a smooth surface stops tracing its mirror ray and takes the sky "
+    "alone along it, the ray's picture faded to that sky over the distance's last quarter: 0, the "
+    "default, every smooth pixel traces and nothing of the cut is compiled. Read when the "
+    "resolve's pipelines are made: set it before the renderer is (renderer.md, A distance past "
+    "which no mirror ray is traced; R253)"};
 // Off by default (R235 stage A lands switched off; renderer.md, "Glass seen through", says why):
 // read at the load, which then compiles the through ray's variant and marks the panes; turned off
 // later, the frame's bit goes at once; turned on later, it waits for the next load.
@@ -28,6 +37,14 @@ tunables::Int through{
     "drawn "
     "opaque, as before, and nothing of it compiled); 1 on from the next load (renderer.md, Glass "
     "seen through; R235)"};
+// Off by default (R270): on, a scene with a transmitting material changes. Read at the load.
+tunables::Int share{
+    "renderer.glass.share", 0, 0, 1,
+    "A material that states a transmission (KHR_materials_transmission) keeps only the rest of its "
+    "diffuse where nothing is traced through it, so a pane is dark and not painted with its tint: "
+    "0 off, the default (its whole base colour is drawn as an opaque diffuse, as before, and "
+    "nothing of this is compiled); 1 on from the next load (renderer.md, A pane not seen through; "
+    "R270)"};
 
 }  // namespace
 
@@ -48,10 +65,19 @@ u32 surface_reflect_flags(u64 frame_index) noexcept {
 
 f32 surface_reflect_shell_m() noexcept { return static_cast<f32>(shell_m.get()); }
 
+u32 surface_reflect_cut_m() noexcept { return static_cast<u32>(cut_m.get()); }
+
+void surface_reflect_cut_specialize(gfx::Specialization& spec, bool reflects) noexcept {
+  const u32 cut = surface_reflect_cut_m();
+  if (reflects && cut != 0u) spec.set(gfx::k_spec_reflect_cut, cut);
+}
+
 bool surface_transmit_enabled() noexcept { return through.get() != 0; }
 
 u32 surface_transmit_flags() noexcept {
   return through.get() != 0 ? gfx::k_shadow_surface_transmit : 0u;
 }
+
+bool transmit_share_enabled() noexcept { return share.get() != 0; }
 
 }  // namespace engine::renderer

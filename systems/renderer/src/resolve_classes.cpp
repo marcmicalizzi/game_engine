@@ -8,6 +8,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/view_set.h>
 #include <systems/renderer/water_caps.h>
@@ -250,6 +251,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
         } else {
           folded.specialization = resolve_diagnosed(
               spec, resolve_diagnose_ | ((c + 1u) << gfx::k_resolve_diagnose_class_shift));
+          // R253: the choice's mirror cut (`resolve_pipeline_choice`), which `spec` predates.
+          surface_reflect_cut_specialize(folded.specialization,
+                                         resolved_.shadows && scene_->has_reflective_materials());
           // W369: the choice's own switch (`resolve_pipeline_choice`), which `spec` predates.
           if (resolved_.shadows && water && water_refract_objects_tunable())
             folded.specialization.set(gfx::k_spec_water_refract_objects, 1u);
@@ -257,6 +261,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           water_live_flume_specialize_class(folded.specialization, resolve_diagnose_, c);
           // R274: its flow drawn, on the same classes, with its switch on.
           water_live_detail_specialize_class(folded.specialization, resolve_diagnose_, c);
+          // R270: the choice's pane share, on every class.
+          if (scene_->gives_transmitted_share())
+            folded.specialization.set(gfx::k_spec_transmit_share, 1u);
           // W373: the choice's other water switch, on the water classes alone, off the default.
           water_shore_fade_specialize_class(folded.specialization, c);
           // R330: the same, where the scene holds the table.

@@ -22,6 +22,7 @@
 // Everything is in the frame's space, the eye at the origin (ADR-0053).
 
 #include <core/base/types.h>
+#include <domain/gfx/pipeline.h>
 
 namespace engine::renderer {
 
@@ -38,6 +39,19 @@ u32 surface_reflect_flags(u64 frame_index) noexcept;
 // a reflection holds what the frame's cut and its other casters hold.
 f32 surface_reflect_shell_m() noexcept;
 
+// `renderer.reflect.cut_m` (R253; gfx/reflect_cut.h; renderer.md, "A distance past which no mirror
+// ray is traced"), **0 by default**: the distance from the eye, in whole metres, from which a
+// smooth surface traces no mirror ray and takes the sky alone; 0, every smooth pixel traces. Read
+// each time a resolve pipeline is chosen (`resolve_pipeline_choice`), as W373's switch is, so it is
+// set before the renderer is made: changed later, the pipelines there are keep their distance and
+// one made after (a shader's reload, a frame pass's first, a tile's queued set) takes the new one.
+// The eye's shell and its casters are what they were.
+u32 surface_reflect_cut_m() noexcept;
+// Sets `gfx::k_spec_reflect_cut` on `spec` where the switch is over 0 and `reflects` (the resolve
+// traces and the scene has a smooth material), and leaves `spec` as it was otherwise, so with the
+// switch off every pipeline's words are the ones before R253.
+void surface_reflect_cut_specialize(gfx::Specialization& spec, bool reflects) noexcept;
+
 // `renderer.glass.through` (R235; renderer.md, "Glass seen through"), **0 by default**. The load
 // reads it (`surface_transmit_enabled`): off, no material is marked seen through, the resolve's
 // family is made without `gfx::k_spec_scene_transmit` and the early compile predicts none, so a
@@ -48,5 +62,15 @@ f32 surface_reflect_shell_m() noexcept;
 // load. Its rays meet what a reflection's meet, the shell included.
 bool surface_transmit_enabled() noexcept;
 u32 surface_transmit_flags() noexcept;
+
+// `renderer.glass.share` (R270; renderer.md, "A pane not seen through"), **0 by default**, read at
+// the load: on, a material that states a transmission keeps 1 - t of its diffuse lobe wherever it
+// is shaded, so where no ray goes through it the pane is dark and not painted with its tint. Its
+// record is marked as `renderer.glass.through` marks it, and the pipelines that shade it are made
+// with `gfx::k_spec_transmit_share`; off, neither, and a scene compiles and draws what it did. What
+// is loaded keeps what it was loaded with until the next load, both ways; a mesh a tile brings
+// after a change is marked by the switch as it then stands, beside panes marked by the old value.
+// The two switches are apart: either, both or neither.
+bool transmit_share_enabled() noexcept;
 
 }  // namespace engine::renderer

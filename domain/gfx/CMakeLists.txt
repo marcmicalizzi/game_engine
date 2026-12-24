@@ -155,6 +155,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           tests/rt_keep_tests.cpp
           # A lost device's names and its test seam's reading (device_lost.h, T212); no device.
           tests/device_lost_tests.cpp
+          # The mirror ray's cut by distance and the may-reflect bit's guard by class (reflect_cut.h,
+          # visibility_resolve.h, R253); no device.
+          tests/reflect_cut_tests.cpp
           # Which lights reach a point (light_grid.h, R87): the grid never leaves out a light that
           # reaches; no device.
           tests/light_grid_tests.cpp

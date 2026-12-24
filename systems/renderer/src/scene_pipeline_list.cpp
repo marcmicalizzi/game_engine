@@ -9,6 +9,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_eye.h>
@@ -46,6 +47,9 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
       resolve_diagnosed(resolve_specialization(facts.foliage, facts.light_cap, facts.specular,
                                                facts.reflect, facts.transmit, facts.projection),
                         diagnose);
+  // R253 (`renderer.reflect.cut_m`, 0): only where the resolve traces and a material may reflect;
+  // at 0 every pipeline's words are the ones they were.
+  surface_reflect_cut_specialize(out.specialization, shadows && facts.reflect);
   // W369 (`renderer.water.refract_objects`, on): only the traced water modules declare it, so
   // only their pipelines carry it; off, every pipeline's word is the one it was.
   if (shadows && facts.water && water_refract_objects_tunable())
@@ -55,6 +59,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   water_live_flume_specialize(out.specialization, facts.water, diagnose);
   // R274 (`renderer.water.live_detail`, off): the same pipelines; off, nothing is set.
   water_live_detail_specialize(out.specialization, facts.water, diagnose);
+  // R270 (`renderer.glass.share`, off): every module declares it, traced or not.
+  if (facts.pane_share) out.specialization.set(gfx::k_spec_transmit_share, 1u);
   // W373 (`renderer.water.shore_fade`, `baked`): every water module declares it, traced or not;
   // set only off the default, so at the default every pipeline's word is the one it was.
   water_shore_fade_specialize(out.specialization, facts.water);
