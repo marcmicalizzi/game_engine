@@ -11,8 +11,8 @@ tunables::Bool water_live_detail{
     "renderer.water.live_detail", false,
     "A look, off until the owner has judged it: running live water draws ripples carried by its "
     "current and crests that stand still over the bed, where the default only blurs its mirror; "
-    "still water is unchanged. Read when the resolve's pipelines are made (water.md, The flow's "
-    "own surface; R274)"};
+    "still water is unchanged. Read when the resolve's pipelines are made (water-shading.md, The "
+    "flow's own surface; R274)"};
 
 }  // namespace
 

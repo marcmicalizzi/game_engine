@@ -1,5 +1,5 @@
 // Thin live water's waterline and surface on the ground (roadmap R273, 2026-12-10;
-// docs/subsystems/water.md, "Thin live water on the ground";
+// docs/water-shading.md, "Thin live water on the ground";
 // docs/experiments/live-water-track-regime.md, §4 and §5 step 1): the water's surface a ground
 // pixel reads is taken from the wet cells only, so the waterline is where the water's level meets
 // the drawn ground and never a band past it to the dry cells' centres; and its slope is one field
@@ -1108,8 +1108,9 @@ TEST_CASE("water reference: the flume case's streams part from the mirror and th
 }
 
 // **The law from a flume's runs, by hand** (W365, 2026-12-22; water.slang, `water_live_flume_rms`;
-// water.md, "The lobe by a flume's runs"), with no device. `mean_at` gives the depth's mean speed
-// at a surface Froude number, so the case states the source's quantity and the law makes its own:
+// water-shading.md, "The lobe by a flume's runs"), with no device. `mean_at` gives the depth's mean
+// speed at a surface Froude number, so the case states the source's quantity and the law makes its
+// own:
 // - 0 at rest and on a dry sample;
 // - 0.048 at surface Froude numbers 0.41, 0.55 and 0.68, 10 cm deep, inside the source's range, and
 //   at the depth and the surface speed of each of its twelve runs with waves (Table II), so neither
@@ -1692,8 +1693,8 @@ TEST_CASE("material resolve: live water's flow detail") {
   device.destroy();
 }
 
-// **A thin sheet's depth on the drawn ground is the state's** (W374, 2026-12-20; water.md, "Thin
-// live water on the ground"), with no device, on the reference the shader mirrors:
+// **A thin sheet's depth on the drawn ground is the state's** (W374, 2026-12-20; water-shading.md,
+// "Thin live water on the ground"), with no device, on the reference the shader mirrors:
 // - over the twisted ground, every point of a lattice over [-4.4, 4.4] on both axes, all four of
 //   whose cells hold water, reads the state's own depth (the live arm's) within 1e-9, and some of
 //   them stand over the state's surface, where the rule before it read none;
@@ -1778,12 +1779,13 @@ TEST_CASE("water reference: a thin sheet's depth on the drawn ground is the stat
   CHECK(at_dry < 1.0e-8);
 }
 
-// **The lowering fades out from the bound to twice it** (W374, 2026-12-21; water.md, "A thin sheet
-// over the drawn ground"), with no device, on the reference the shader mirrors. The twist's state
-// with every cell 0.2 m deep (D), so the share is 1 at every point of the lattice, and the ground
-// set at a stated height over the bilinear bed, in metres and not in `k_live_drawn_m`, so the case
-// goes red if the bound is raised or lowered or the fade taken out. With k = 0.05 the height read
-// is the bed's for d <= k, the bed's plus 2 (d - k) from k to 2k, and the ground's own past 2k:
+// **The lowering fades out from the bound to twice it** (W374, 2026-12-21; water-shading.md,
+// "A thin sheet over the drawn ground"), with no device, on the reference the shader mirrors. The
+// twist's state with every cell 0.2 m deep (D), so the share is 1 at every point of the lattice,
+// and the ground set at a stated height over the bilinear bed, in metres and not in
+// `k_live_drawn_m`, so the case goes red if the bound is raised or lowered or the fade taken out.
+// With k = 0.05 the height read is the bed's for d <= k, the bed's plus 2 (d - k) from k to 2k, and
+// the ground's own past 2k:
 // - d = 0.04 (0.8 k): the state's depth, D = 0.2;
 // - d = 0.075 (1.5 k): the lowering half faded, k - (d - k) = 0.025, so the height read is the
 //   bed's plus 0.05 and the depth D - 0.05 = 0.15 (the clamp it replaced read 0.175; the bound

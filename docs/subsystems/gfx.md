@@ -462,9 +462,9 @@ Outside the resolve's family, `gfx::k_spec_gi_sample_diagnose` (431, `gi_cache.h
 
 **R380's constant.** `gfx::k_spec_water_reflect_pass` (380, `water_reflect.slang`'s `k_water_reflect_pass`) joins those on the traced water modules' pipelines of a renderer that draws the reflection in a pass of its own (`renderer.water.reflect_pass`, off; [water](water.md#the-reflection-in-a-pass-of-its-own)).
 
-**W365's constant** (2026-12-22): `gfx::k_spec_water_live_flume` (365), `water.slang`'s `k_water_live_flume`, false unless set, on the water modules' pipelines of a scene with a live body where `renderer.water.live_flume_slope` is on (off by default, when no pipeline is given it; [water](water.md#the-lobe-by-a-flumes-runs)).
+**W365's constant** (2026-12-22): `gfx::k_spec_water_live_flume` (365), `water.slang`'s `k_water_live_flume`, false unless set, on the water modules' pipelines of a scene with a live body where `renderer.water.live_flume_slope` is on (off by default, when no pipeline is given it; [water](../water-shading.md#the-lobe-by-a-flumes-runs)).
 
-**R274's constant** (2026-12-22): `gfx::k_spec_water_live_detail` (274), `water.slang`'s `k_water_live_detail`, false unless set, on the same pipelines where `renderer.water.live_detail` is on (off by default, when no pipeline is given it; [water](water.md#the-flows-own-surface)). A pipeline given it reads `hu` and `hv` behind the depths of every `WaterLiveGrid` with a Manning's n.
+**R274's constant** (2026-12-22): `gfx::k_spec_water_live_detail` (274), `water.slang`'s `k_water_live_detail`, false unless set, on the same pipelines where `renderer.water.live_detail` is on (off by default, when no pipeline is given it; [water](../water-shading.md#the-flows-own-surface)). A pipeline given it reads `hu` and `hv` behind the depths of every `WaterLiveGrid` with a Manning's n.
 
 `gfx::k_spec_kept_unlisted` (435), on the cull's two instance passes: [R435](renderer.md#a-kept-structures-instance-leaves-the-traced-lists).
 
