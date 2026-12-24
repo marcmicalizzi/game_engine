@@ -878,8 +878,8 @@ ribbons' did, the frame does not.
 
 ### A coarse blade on a leaf drawn from its crown (G258)
 
-Written 2026-12-23, not yet compiled or run; every figure below is worked by hand and none is
-measured. **It changes a form that is itself off**: `coarse_crown` and `sliver` are off by default, so
+Built 2026-12-24 and seen in no picture yet; the figures are worked by hand but where one is said to be
+the solved patch's. **It changes a form that is itself off**: `coarse_crown` and `sliver` are off by default, so
 this makes the cheaper form fit to use and speeds up no recipe drawn today.
 
 **Where the row's two halves stand.** Its figures (20,383 near pairs, `trace` 11.9 to 12.5 ms) are of
@@ -902,9 +902,11 @@ the fit, and with none hiding another, it shows this over what the near leaves s
 | 30° (the fit's) | 1.17 | 0.89 | 1 |
 | from above | 0.55 | 1.00 | 1 |
 
-The fit scales one width for the patch until 30° agrees, so the first leaf's blade is left at 1.29 of
-the near leaves level, 1.12 at 22° and 0.47 from above: taller and fuller at a walker's eye, as was
-seen.
+The solved patch agrees (red fescue, 16,384 leaves and 1,131 blades a m², unfitted): on the first leaf
+1.51, 1.32, 1.18 and 0.55, on a drawn leaf 0.99 to 1.00 at each, its tallest blade at 0.99 of the near
+leaves' top. The fit scales one width for the patch until 30° agrees, so the first leaf's blade is left
+at 1.29 of the near leaves level, 1.12 at 22° and 0.47 from above: taller and fuller at a walker's
+eye, as was seen.
 
 **The mean axis there is the leaves' mean rise with their mean reach**, headed as the first leaf is.
 A vector mean of a crown's axes would be worse: the ranks stand opposite and the shoots turn freely,
@@ -927,7 +929,7 @@ and the refusal, the near leaves unmoved, each blade ending at the tip of its pa
 ranks drawn alike, the top within a tenth, the shown area within 6 % at six elevations (4 % for a
 blade a shoot, 10 % for a mown stand) where the first leaf's is over 1.35 level and under 0.7 from
 above, a shoot's blade on its first leaf with the field off, and a crown of one leaf unmoved. The
-fitted cover at 6° to 60° is a long case beside G256's.
+fitted cover at 6° to 60° is a long case beside G256's, not run yet.
 
 **What is still to show.** The step on a card, by [G236's measure](grass-sward.md#the-measure): the
 strip at the first hand-off's distance with the near rung and then the coarse one, for its coverage

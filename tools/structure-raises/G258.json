@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G258",
+  "reason": "the drawn leaf's reasoning and figures, and the field's rule beside the crown's it changes",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 492,
+    "page:docs/experiments/grass-kinds.md": 4850
+  }
+}

@@ -198,12 +198,11 @@ Both are left out of the canonical text when off
 The suite's case holds their counts; their covers, which need the fit and four views of every rung
 (minutes in `msvc-debug`), are a case skipped unless `ENGINE_SWARD_LONG_CASES=1`, which no suite,
 gate or CI sets: run it on a change to the coarse rung, the crown's blade or `fit_lods`.
-**`coarse_drawn_axis` (G258, off, needs `sliver`)**, written 2026-12-23, not yet compiled or run: a
-coarse blade stands on one of the leaves it stands for, drawn by the seed in proportion to their
-widths, and not on the first and most upright, so the blades lean and reach as the near leaves do at
-the same triangles; it is that leaf's part, hue and age too, and a blade that stands for one leaf does
-not move. Left out of the canonical text when off
-([why, and what it leaves](../experiments/grass-kinds.md#a-coarse-blade-on-a-leaf-drawn-from-its-crown-g258)).
+**`coarse_drawn_axis` (G258, off, needs `sliver`)**: a coarse blade stands on one of the leaves it stands
+for, drawn by the seed in proportion to their widths, not on the first and most upright, so the blades
+lean and reach as the near leaves do at the same triangles; it takes that leaf's part, hue and age, and
+a blade that stands for one leaf does not move. Left out of the canonical text when off
+([why](../experiments/grass-kinds.md#a-coarse-blade-on-a-leaf-drawn-from-its-crown-g258)).
 **`species_habit` (G261, off)**: each leaf rises up its shoot's erect sheath and its blade leaves at
 its species' angle from upright, the youngest near upright and the oldest at the species' widest,
 in place of the lean and droop from the root that splay a short shoot flat; only for the species
