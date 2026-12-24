@@ -3685,7 +3685,7 @@ struct OcclusionCheck @version(1) {
 /// without the chain. Version 2 (2026-10-25) adds the static structures of rigid forms (renderer.md,
 /// "Static structures for rigid forms"): the forms built once, their clusters and bytes, and the
 /// instance slots and pairs that referenced one at the end.
-struct FlythroughRt @version(7) {
+struct FlythroughRt @version(8) @additive(8) {
   /// R100: admission fallback and the compact chain's capacity arithmetic.
   caster_index_fallbacks: u32 = 0 @since(3)
   frame_estimate: u64 = 0 @since(3)
@@ -3766,6 +3766,12 @@ struct FlythroughRt @version(7) {
   /// had room for, which stand outside the guarantee that two orders of the same placements keep
   /// the same structures (docs/subsystems/renderer.md, "The cache's misses, and the guarantee").
   cache_unbuilt_frames: u64 = 0 @since(7)
+  /// Version 8 (R268): the MiB the cache's slots stand under at the end, and the growths taken and
+  /// refused since the counts were last reset (docs/subsystems/renderer.md, "The cache grown from
+  /// use"). A growth's buffers are made on a worker, so no frame's `buffers` counts them.
+  cache_ceiling_mib: u32 = 0 @since(8)
+  cache_grows: u32 = 0 @since(8)
+  cache_grows_refused: u32 = 0 @since(8)
 }
 
 /// The materials' textures a scene holds on the device (`renderer::GpuScene`): the distinct

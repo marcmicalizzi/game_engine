@@ -53,6 +53,7 @@
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/overlay.h>
+#include <systems/renderer/rt_cache_growth.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
@@ -633,6 +634,12 @@ struct RtStats {
   // the guarantee that two orders of the same placements keep the same set.
   u64 cache_unbuilt_frames = 0;
   u64 cache_evictions = 0;
+  // **The cache grown from use** (R268; renderer.md, "The cache grown from use"): the MiB its slots
+  // stand under now, and over the run the growths taken and the ones the device had no room for.
+  // The last two are zero at the default `renderer.rt.cache_grow_mib`.
+  u32 cache_ceiling_mib = 0;
+  u32 cache_grows = 0;
+  u32 cache_grows_refused = 0;
 };
 
 struct Stats {
@@ -2152,6 +2159,16 @@ class SceneRenderer {
   void cancel_rt_step();
   void note_rt_step(u32 before, u32 references_before);
   void note_rt_bytes() noexcept;
+  // **The cluster cache grown from use** (R268; rt_cache_growth.h; renderer.md, "The cache grown
+  // from use"): the policy fed each folded frame's overflow, the MiB it last asked for (0: none),
+  // the submission number of the first frame recorded against the cache as it is, and the step a
+  // `begin_frame` that took none of the chain's asks of the worker or takes from it.
+  RtCacheGrowth rt_cache_growth_;
+  u32 rt_cache_grow_to_ = 0;
+  u64 rt_cache_grown_at_ = 0;
+  void reset_rt_cache_growth();
+  void note_rt_cache_grown() noexcept;
+  void step_rt_cache();
 };
 
 }  // namespace engine::renderer
