@@ -55,7 +55,7 @@ containers or the GPU server. Clang is 18.1.3 (`1ubuntu1`), the containers' rele
 (`6ubuntu2~24.04.2`); slangc is 2026.17.1. The peak is the meter's on Linux, `wait4`'s `ru_maxrss`: the
 peak resident set of the largest single process of the compile, the driver's children included. It
 is the process's own, so the other build on the machine (a load average of 6.6 to 7.4 over the four
-cores for the new form) does not move it; it does move the seconds, which are upper bounds and are
+cores for the new form) does not move it unless memory runs short; it does move the seconds, which are upper bounds and are
 not to be set beside the first table's. Nor is a resident set the same measure as MSVC's private commit.
 
 **The new form**, every module of the tree's 92 at main 55eb8adda, from the builds' own `.cost` files:
@@ -71,7 +71,8 @@ few kilobytes already costs Clang 82 MiB and GCC 17.
 
 **The old form**, at the base the first table names (64ed993a4), whose sixteen modules slangc wrote
 here at the same 38,790,104 bytes, the largest at the same 7,074,944. One compile each, the load
-average between 7.7 and 11.8 over the six:
+average between 7.7 and 11.8 over the six; of the machine's 16,087 MiB, 14,406 were available as Clang's
+largest started and 14,164 as GCC's, over twice what either took:
 
 | Compile | Clang 18.1.3, `linux-clang-debug`: peak MiB, seconds | GCC 13.3.0, `linux-gcc-release`: peak MiB, seconds |
 |---|---|---|
