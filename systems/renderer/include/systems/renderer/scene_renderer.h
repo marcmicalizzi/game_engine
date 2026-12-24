@@ -2074,6 +2074,10 @@ class SceneRenderer {
   GpuScene::TableUpdate tables_;  // the frame being recorded's table update; its copies are kept
   // The frame being recorded's terrain levels: its table, the fields it copies in and reads.
   GpuScene::TerrainUpdate terrain_frame_;
+  // Its geometry copies by pair of buffers, and one pair's regions (R440, src/geometry_copies.h):
+  // both kept, and given the staged list's capacity each frame, so a frame of tiles allocates none.
+  Vector<u32> geometry_order_;
+  Vector<gfx::BufferCopy> geometry_regions_;
   // The frame being recorded's record upload: instances moved and ring slots' records since the
   // last frame (GpuScene::prepare_records); its lists are kept, so a frame of moves allocates none.
   GpuScene::RecordUpdate records_;

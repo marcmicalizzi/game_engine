@@ -38,6 +38,7 @@
 #include <cstring>
 #include <cull_instances.h>
 #include <exposure_pass.h>
+#include <geometry_copies.h>
 #include <memory>
 #include <motion_pass.h>
 #include <reconstruction_pass.h>
@@ -4306,6 +4307,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   scene.texture_bound_frame(frame.camera.position, frame.camera.fov_y, frame.camera.znear, width_,
                             height_, frame.history_reset, frame.dt_s);
   scene.terrain_prepare(slot, terrain_frame_);
+  reserve_geometry_copies(terrain_frame_.geometry.capacity(), geometry_order_, geometry_regions_);
   // The instance records moved since the last frame (`move_instances` in a scene read whole) and
   // the ring slots' records, staged in this slot's own staging for the "record upload" pass below,
   // which copies them into the tables before anything reads them (GpuScene::prepare_records).
@@ -6485,8 +6487,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             cb.copy_buffer(copy.staging.buffer, copy.field.buffer,
                            gfx::BufferCopy{copy.offset, copy.offset, copy.bytes});
           }
-          for (const GpuScene::TerrainUpdate::GeometryCopy& copy : terrain_frame_.geometry)
-            cb.copy_buffer(copy.src, copy.dst, copy.region);
+          record_geometry_copies(cb, terrain_frame_.geometry, geometry_order_, geometry_regions_);
           for (const GpuScene::TerrainUpdate::ImageUpload& upload : terrain_frame_.images) {
             gfx::record_image_levels_upload(
                 cb, upload.image, upload.staging,

@@ -41,6 +41,8 @@ engine_module(NAME renderer LAYER systems
           # R268: when the cluster structure cache grows and how far (rt_cache_growth.h).
           src/rt_cache_growth.cpp
           src/terrain_time.cpp
+          # R440: a frame's geometry copies, one command a pair of buffers (geometry_copies.h).
+          src/geometry_copies.cpp
           src/terrain_rings.cpp src/terrain_tiles.cpp src/sky.cpp src/request.cpp
           src/overlay.cpp src/scene_leaves.cpp src/scene_water.cpp src/water_surf.cpp src/scene_wind.cpp src/wind_places.cpp src/scene_flora.cpp src/flora_motion.cpp src/flora_water.cpp src/trail_field.cpp
           src/flora_poser.cpp src/flora_census.cpp src/motion_census.cpp src/sway_lod.cpp src/scene_fire.cpp src/far_forest.cpp src/far_tile.cpp src/far_offered.cpp src/water_reflect.cpp
@@ -153,6 +155,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/sun_arc_tests.cpp
                     # The sun's masks by region and by distance (R139).
                     tests/sun_region_tests.cpp
+                    # R440: a frame's geometry copies by runs land the same bytes; no device.
+                    tests/geometry_copies_tests.cpp
                     # The serialized frame: the pass audit's guard check 3 (R186, R189).
                     tests/serialized_frame_tests.cpp
                     # The caster policy's untraced species under a traced picture (R110).
