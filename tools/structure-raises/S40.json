@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S40",
+  "reason": "S40 (2026-12-24): audio.md gains the vector-base panner: how its spans are found and made into a table before the audio thread runs, what a direction no span holds gives, the ramp that ends at silence, the decoder's two new members, its cases and its bench rows",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/audio.md": 8442
+  }
+}
