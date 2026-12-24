@@ -2,6 +2,7 @@
 // building per archetype pinned by a golden hash, the same buildings on any thread count, the LOD
 // stages as prefixes of one another, a floor's spaces tiling its footprint, walls between exactly
 // two spaces, the occupancy summary, and the description as a file.
+#include "../src/walls.h"
 #include "city_fixtures.h"
 
 #include <core/jobs/job_system.h>
@@ -11,6 +12,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -195,6 +197,30 @@ TEST_CASE("city building: a floor's spaces tile its footprint, and walls part ex
     CHECK(on_plan.x1 <= lot_rect.x1);
     CHECK(on_plan.z0 >= lot_rect.z0);
     CHECK(on_plan.z1 <= lot_rect.z1);
+  }
+}
+
+// Fails when keeping an opening clear reads more than the openings of its own wall (P72). The scan
+// read every opening of the building for each one placed, so a building's walls cost the square of
+// its openings. The count is the grammar's own, over the walls and openings it made; no time is
+// asked of anything.
+TEST_CASE("city building: an opening is kept clear by reading its own wall's openings") {
+  const Plan& plan = default_plan();
+  for (u32 a = 0; a < k_shipped_archetypes; ++a) {
+    const Building made = make(plan, first_of(plan, static_cast<Archetype>(a)), Stage::Rooms);
+    Building again = made;
+    const u64 read = make_walls_and_openings(plan, again, plan.params.rules);
+    CHECK(hash_building(again) == hash_building(made));
+    Vector<u32> on_wall(made.walls.size(), 0u);
+    u32 fullest = 0;
+    for (const Opening& o : made.openings)
+      fullest = std::max(fullest, ++on_wall[o.wall]);
+    const u64 openings = made.openings.size();
+    REQUIRE(openings > 0);
+    MESSAGE(std::string(archetype_name(made.archetype))
+            << ": " << openings << " openings, " << fullest << " on the fullest wall, " << read
+            << " read");
+    CHECK(read <= openings * fullest);
   }
 }
 
