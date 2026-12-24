@@ -87,7 +87,8 @@ Planning*, the eastern United States curves: about 3–4 m wide and 0.3 m deep a
 ## The bed
 
 - **Pool–riffle rhythm.** Pools and riffles alternate every **5–7 widths** (Leopold, Wolman & Miller
-  1964; Keller & Melhorn 1978, *GSA Bulletin* 89: 723–730): **6 widths** (range 2–20). Above the
+  1964; Keller & Melhorn 1978, *GSA Bulletin* 89: 723–730, not opened; Montgomery & Buffington 1997,
+  Table 1, read): **6 widths** (range 2–20). Above the
   step-pool slope the rhythm is step to step, **1–4 widths** in Montgomery & Buffington's survey:
   **2.5** (range 1–10). The riffle stands **0.2** of the depth over the pool (range 0–1, authoring
   inside the riffle–pool depth differences the 1964 text shows).
@@ -95,7 +96,8 @@ Planning*, the eastern United States curves: about 3–4 m wide and 0.3 m deep a
   number** τ*bf = h S / (R D50) is nearly constant across single-thread gravel-bed rivers, about
   **0.049** (Parker 2004; **Parker, Wilcock, Paola, Dietrich & Pitlick 2007**, *JGR Earth Surface* 112,
   F04005, "Physical basis for quasi-universal relations describing bankfull hydraulic geometry of
-  single-thread gravel bed rivers"; Dong et al. 2019 quote 0.049 and note later data show it varies),
+  single-thread gravel bed rivers"; Dong et al. 2019 quote 0.049 and note later data show it varies; the
+  2007 paper itself was not opened, and its abstract, read 2026-12-24, has no figure),
   with R = 1.65 the submerged specific gravity of quartz. So **D50 = h S / (1.65 · 0.049)**: a 0.3 m
   deep bed on 3 % has D50 ≈ 11 cm, cobble; a 0.1 m rill on 10 % about 12 cm, coarse; a 0.5 m stream on
   0.6 % about 4 cm, gravel. The skin's relief is up to one median grain, **clamped to 0.5–3 cm** (the mesh
@@ -136,7 +138,13 @@ Planning*, the eastern United States curves: about 3–4 m wide and 0.3 m deep a
   gravel bed rivers", *ESPL* 31). 45° sits between the two; an author sets a layer's `bank_slope` per
   material (0.7 for a sandy bank at 35°, 3 or more for a vegetated one). **Read for this**: the
   sources' abstracts and the secondary summaries of them; the ranges are those, and no constant here
-  was fitted.
+  was fitted. *2026-12-24*: none of the three was opened (Eaton's own page links only to the
+  publisher; no copy of the other two was found at a host of their own). Two of their authors' other papers were
+  read, and neither gives a bank's angle: Langendoen, Simon and others (1999, the US Agricultural
+  Research Service's copy) measured friction angles of 28.1 and 28.5° in a clayey and a blocky silt
+  bank, whose steepness is its cohesion's; Eaton's "Hydraulic geometry" chapter (2010 draft, the
+  author's page) carries a vegetated bank's strength as an added cohesion. **The 30–40° for sand and gravel
+  is unchecked.**
 - **The stage, 0.5 of the thalweg (W86's).** Bankfull is a flood (a recurrence of one to two years);
   the water an explorer sees most days is a fraction of it. At a station depth grows about as
   discharge to the 0.4 (Leopold & Maddock 1953), so a flow a tenth to a third of bankfull stands
@@ -169,7 +177,9 @@ slumping top and whose inner side is a pale gravel bar rising out of the water.)
   pools are shallower than a bend's, and no ratio was read.
 - **Pool to pool, 5 to 7 widths.** Keller & Melhorn (1978, *GSA Bulletin* 89: 723-730, "Rhythmic
   spacing and origin of pools and riffles"), as its readers cite it (re-checked 2026-11-10 against
-  two reviews that quote the range; the paper's own mean was not found): `pool_riffle_widths`, 6,
+  two reviews that quote the range; the paper's own mean was not found, and on 2026-12-24 no copy of
+  it was found at a host of its own, so **the range rests on Montgomery & Buffington 1997, Table 1**,
+  read in full, below: 5 to 7 for a pool-riffle reach): `pool_riffle_widths`, 6,
   is W86's and unchanged. A meander's bend is half of 10.9 widths long, so pools at its apexes
   stand 5.45 apart, inside the range. **Measured**: over 12 seeds on the test valley, 172 spacings,
   mean **6.0 widths** (the test holds the mean to 5 to 7; single spacings run from 1.7 to 22,
@@ -343,7 +353,8 @@ it. The reels looked at before the design: r03 and r49, and the motion sheets
 drainage basins", *GSA Bulletin* 109(5), 596–611: seven reach types, colluvial and bedrock and five
 alluvial ones (cascade, step-pool, plane-bed, pool-riffle, dune-ripple), ordered by falling slope
 and rising drainage area, with overlapping slope distributions in their field data. The bounds as the
-paper's synthesis is cited by its readers (the paper's own table could not be fetched tonight; the
+paper's synthesis is cited by its readers (the paper's own table could not be fetched that night; the paper
+was read for [the steep reaches](#the-steep-reaches-the-pools-place-and-three-numbers-read-again), above, and has these field slopes; the
 bounds below are the ones its citations agree on, and each is a layer field the author may move):
 
 | bound | value pinned | range reported | source |
@@ -384,7 +395,7 @@ every steep reach. Re-read for this row:
   capacity exceeds supply) and **colluvial** channels are the headwater hollows filled from the
   hillslopes, with no fluvial bedforms. So: steps on step-pool reaches alone; clusters on cascades;
   neither on bedrock nor colluvial reaches. Read from the paper's synthesis as its readers cite it (the
-  full text was not fetched, as for W90).
+  full text was not fetched that night, as for W90; it has been read since, above).
 - **The step relations' range.** Abrahams, Li & Atkinson (1995) and Chin (1989, 1999) measured
   step-pool channels of slope about 0.03–0.2; the relations are not extended past it. The pinned rule
   on step-pool reaches (0.03–0.065) gives H/(L S) = 1.5 by construction, inside Abrahams et al.'s 1–2
@@ -402,11 +413,15 @@ every steep reach. Re-read for this row:
   **The window, the 1 m and the chute's 0.9 are design choices**, not the papers' numbers: their DEMs
   are fifty times coarser than the 0.5 m line.
 - **The riser's angle, 38°.** A boulder step's face stands at about its clasts' angle of repose: about
-  35° on natural talus (Carson 1977, "Angles of repose, angles of shearing resistance and angles of
-  talus slopes", *Earth Surface Processes* 2, 363–380, as cited), steeper for coarse angular clasts
-  (the mass angle of repose of riprap rises with angularity, size and non-uniformity: "Mass angle of
-  repose of open-graded rock riprap", *J. Irrig. Drain. Eng.* 2011, abstract). 38° sits in the 35–40°
-  the brief named and below the 45° at which the water leaves its bed; range 20–44.
+  35° on natural talus, steeper for coarse angular clasts. *Read 2026-12-24*: Ballantyne (2018, "After the
+  ice", *Earth and Environmental Science Transactions of the RSE*; the accepted manuscript at the
+  University of St Andrews, section 3.2.3) gives a talus's straight upper slope as **33–39°**, and
+  Francou (*Biuletyn Peryglacjalny*, "Les chutes de pierres sur les éboulis recouverts de neige", the
+  journal's own copy) 35° as the commonest. Carson 1977 (*Earth Surface Processes* 2, 363–380), cited
+  for the 35, was **not opened** (its publisher refuses the journal's pages), nor was "Mass angle of
+  repose of open-graded rock riprap" (*J. Irrig. Drain. Eng.* 2011, abstract; the publisher refused the
+  request), for the rise with angularity, size and non-uniformity. 38° sits at the steep end of what was
+  read and below the 45° at which the water leaves its bed; range 20–44.
 - **Cascade clusters.** The spacing's exponential (mean 1.5 widths) and the clasts' one to two
   bankfull depths are **design choices** for "no regular sequence" and "clasts protruding through the
   flow"; no published spacing distribution was read.
@@ -441,15 +456,15 @@ choice, or from memory, said so).
 | Relative roughness d90/h, the most | pool-riffle 0.3, plane-bed and step-pool 0.8, cascade, bedrock and colluvial 1 | Montgomery & Buffington 1997 (pool-riffle under ~0.3; plane-bed 0.2–0.8; step-pool 0.3–0.8; a cascade's largest clasts near the bankfull depth) | full text |
 | The surface's size distribution | lognormal in size, so D84/D50 = D50/D16 = 2^sigma | Bunte & Abt 2001, USDA RMRS-GTR-74, p. 17 | full text |
 | Sorting sigma (phi units) | dune-ripple 0.6, pool-riffle 1.2, plane-bed 1.5, steeper 1.75 | Bunte & Abt 2001 p. 68: ~0.5 after long transport, 1.5–2 in mountain gravel-bed streams; Finney Creek's D84/D50 3.1–3.4 is sigma 1.6–1.8 | full text; **the value a reach takes inside that range is this row's choice** |
-| The median | D50 = h S / (1.65 tau*), tau* = 0.15 S^0.25 | Lamb, Dietrich & Venditti 2008, *JGR* 113 F02008, eq. 3 (the critical Shields number rising with slope over S 0.001–0.1, r² 0.41) | full text; taking the bankfull flow as just moving the median (a threshold channel) is Parker et al. 2007's quasi-universal gravel river, **secondary** (its 0.049 not confirmed in the paper) |
+| The median | D50 = h S / (1.65 tau*), tau* = 0.15 S^0.25 | Lamb, Dietrich & Venditti 2008, *JGR* 113 F02008, eq. 3 (the critical Shields number rising with slope over S 0.001–0.1, r² 0.41) | full text; taking the bankfull flow as just moving the median (a threshold channel) is Parker et al. 2007's quasi-universal gravel river, **abstract**: on 2026-12-24 the record at Utah State University's repository was read, which has no file and no figure, so **its 0.049 is still not confirmed**; Francalanci and others 2020 (*JGR Earth Surface* 125, e2019JF005286, the University of Florence's copy, read that day) cite it for its relations and do not give the figure |
 | The armour | the surface median is about twice the subsurface's (1 with high supply, 3+ in high-energy mountain streams) | Bunte & Abt 2001 §3.3.1.1 p. 131 | full text; the surface is what is drawn, so the ratio sets nothing here: it says the drawn surface is coarser than what a cut face would show |
-| A bar's sorting | the surface median fines by a third from head to tail: 1.2 of the reach's at the head, 0.8 at the tail | Rice & Church 2010, *Sedimentology* 57: 232–251 (Fraser River: 33 % surface, 17 % subsurface) | abstract |
+| A bar's sorting | the surface median fines by a third from head to tail: 1.2 of the reach's at the head, 0.8 at the tail | Rice & Church 2010, *Sedimentology* 57: 232–251 (Fraser River: 33 % surface, 17 % subsurface) | abstract; the paper could not be opened on 2026-12-24 (its first author's university repository refused the request) |
 | The flood bed's surface | the bar tail's, 0.8 | none | **design choice** |
-| A step's clasts | the reach's D84 to D97.7; a step's keystone about its D84, the step's height of its order | a 2021 synthesis in *Earth-Science Reviews* and a thesis | secondary (Chin 1999 and Grant et al. 1990 not read) |
+| A step's clasts | the reach's D84 to D97.7; a step's keystone about its D84, the step's height of its order | Grant, Swanson & Wolman 1990, *GSA Bulletin* 102: 340-352 | **read 2026-12-24** (the experimental forest's own copy; no notice seen): the clasts that make the steps are the bed's **90th percentile or larger**, so the drawn range starts below the source's, at D84. The risers' boulders lie with the intermediate axis along the flow and dip 5° or less, so a step stands about as high as their **short** axis; mean step height 0.22 m. Nickolotsky 2005 (MS thesis, Missouri State University, read that day) takes the mean of a step's five largest clasts as about D84 in one passage and D90, after Chin 1999, in another, and finds step height and clast size poorly correlated (r² 0.14). Chin 1999 not read; the 2021 synthesis in *Earth-Science Reviews* not opened (its authors' repository refused the request). The values are unchanged |
 | Boulder cover on steep reaches | not pinned: the lognormal's own cover above the drawn size | Yager et al. 2007, Nitsche et al. 2011 | **not found** |
-| Imbrication | the a-b plane dips upstream 10–30° (tan 0.176–0.577), the a axis across the flow within ~20° | often quoted; one study measures 12–55°, mean 34.5° | secondary (a search snippet); the primary papers (Johansson 1963, Rust 1972, Laronne & Carson 1976) **not read** |
-| Protrusion | 0.36 of the b axis on average, drawn 0.15–0.57; never over 0.9 of the clast's height | Vázquez-Tarrío et al. 2024, *JGR Earth Surface*: 0.04–1.0, means 0.35–0.38 | secondary (a search snippet); Kirchner et al. 1990 read in its abstract only (the spread within one size exceeds the difference between surfaces) |
-| Shape | b/a 0.7 ± 0.15, c/b 0.6 ± 0.2 | Zingg 1935, Sneed & Folk 1958 | **not read: from memory**, a design choice inside the usual river-gravel range |
+| Imbrication | the a-b plane dips upstream 10–30° (tan 0.176–0.577), the a axis across the flow within ~20° | often quoted; Zhong et al. 2013 measure means of 34.5, 35.2 and 32.5° in one river, and 12–55° in another's sandstone | the range is **secondary** (a search excerpt). Zhong's abstract was read on 2026-12-23 ([generated material sets](generated-material-sets.md)): **its means lie 2.5 to 5° above the range's top**, and the value drawn is unchanged. Johansson 1963, Rust 1972 and Laronne & Carson 1976 **not read** (2026-12-24: Rust's archive refused the request; no copy of the other two was found at a host of their own). A step's boulders lie flatter: 5° or less upstream (Grant and others 1990, read, below) |
+| Protrusion | 0.36 of the b axis on average, drawn 0.15–0.57; never over 0.9 of the clast's height | Vázquez-Tarrío et al. 2024, *JGR Earth Surface*: 0.04–1.0, means 0.35–0.38 | **a search excerpt alone**: on 2026-12-24 four searches did not find the paper by its title, so the figures have no opened source. Read that day: Smith and others 2023, *ESPL*, doi 10.1002/esp.5599, sections 2.7 and 3.2 (the PDF at the US National Science Foundation's repository; © 2023 John Wiley & Sons): a grain's median protrusion over its own axis is **not one number**, it rises with the grain's size over the patch's median, along one logarithmic line for three kinds of patch. One mean for every size is therefore a simplification here. Kirchner et al. 1990 read in its abstract only (the spread within one size exceeds the difference between surfaces); Buffington, Dietrich & Kirchner 1992, *WRR* 28(2): 411-425 (the US Forest Service's library), restates it: protrusion, exposure and friction angle do not correlate grain by grain |
+| Shape | b/a 0.7 ± 0.15, c/b 0.6 ± 0.2 | Zingg 1935, Sneed & Folk 1958 | **not read: from memory**, a design choice inside the usual river-gravel range. 2026-12-24: Sneed and Folk's publisher refused the request, and Zingg was found only as a third party's copy, not opened; no second source for the two ranges was found |
 | Roundness by transport | `1 - exp(-x / 1 km)` of x metres of channel upstream, 0.05 to 0.95 | Domokos et al. 2014, *PLOS ONE* 9: e88657: edges round with almost no loss of axis length first (phase I), about 1 km of transport; "within the first few kilometres" in the field | full text (the arXiv preprint) |
 | The normal's tail | `1 / (1 + e^(-1.702 x))` | a logistic approximation, from memory | **checked by test instead**: the size test compares the drawn bands against `erfc` within 0.05 |
 
