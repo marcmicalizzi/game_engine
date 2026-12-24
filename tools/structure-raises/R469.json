@@ -7,9 +7,9 @@
   "deltas": {
     "renderer.gpu_scene_cpp.lines": 2,
     "renderer.gpu_scene_h.lines": 3,
-    "page:docs/subsystems/renderer.md": 2375,
+    "page:docs/subsystems/renderer.md": 2701,
     "page:docs/subsystems/gfx.md": 2464,
-    "page:docs/subsystems/geometry.md": 243,
+    "page:docs/subsystems/geometry.md": 984,
     "page:docs/experiments/README.md": 438
   }
 }
