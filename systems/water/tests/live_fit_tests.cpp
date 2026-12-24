@@ -185,6 +185,8 @@ TEST_CASE("live fit: the plan's table is the rule's, bit for bit, and each word 
   };
   const Body bodies[] = {{"still", 64, 64, 0.5f, Kind::Still},
                          {"dam", 64, 64, 0.5f, Kind::Dam},
+                         // Covers clamped to its 64 rows are a texel wide exactly, under the top.
+                         {"wide dam", 128, 64, 0.5f, Kind::Dam},
                          {"bowl", 64, 64, 0.5f, Kind::Bowl},
                          {"odd sides", 61, 37, 0.25f, Kind::Bowl}};
   for (const Body& body : bodies) {
