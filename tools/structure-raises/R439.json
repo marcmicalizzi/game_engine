@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R439",
+  "reason": "The bottom-level set sized by its frames is a section of the renderer's page, a third capacity in the gfx page's records chain, and one more case to name in what to run",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 6153,
+    "page:docs/subsystems/gfx.md": 623,
+    "page:docs/ci/what-to-run.md": 136
+  }
+}
