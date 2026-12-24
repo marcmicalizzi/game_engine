@@ -322,7 +322,7 @@ not read).
 2006, *J. Fluid Mech.* 568:425–449, abstract): their field video of wheat and alfalfa found the waves'
 frequency and wavelength set by the plants' stiffness, locked in near their natural frequency, not the
 mixing layer alone. The eddies' spacing of about 8 shear lengths and convection at about 1.8 U(h)
-(Raupach, Finnigan and Brunet 1996) are R95's, with its 1.4 m wave at 1.8 m/s (grass-sward.md, "Engine
+(Raupach, Finnigan and Brunet 1996, read as arXiv:1601.07960 restates it) are R95's, with its 1.4 m wave at 1.8 m/s (grass-sward.md, "Engine
 hand-back: field sway"). What the near sward lacks is not the wave but its **look from afar**: past the
 cards a honami is a moving brightness on the ground (the blades' sheen tilting), which the far ground does
 not draw ("far-ground wind sheen", flora.md).
@@ -556,8 +556,9 @@ three leaves is 15,000–22,000 leaves a m². So a closed sward of any of these 
 1 to 10 % of the leaves, and for a fine grass at most a twentieth.
 
 **Its cover from above.** A canopy's gap from straight above is `exp(−k L)` for a leaf area index `L`
-(Monsi and Saeki 1953), `k` = 0.5 for a spherical spread of leaf angles (Campbell and Norman 1998, the
-convention the ground under a sward already uses, grass-sward.md; a book, not read again here); an
+(Monsi and Saeki 1953, read as Bailey and Fu 2022 restate it), `k` = 0.5 for a spherical spread of leaf
+angles (the convention the ground under a sward already uses, grass-sward.md; Campbell and Norman 1998,
+a book, not opened; read as `0.5 / sin β` in Liu and others 2021, which is 0.5 straight down); an
 erect canopy's `k` straight down is lower, so the figures below are an upper bound of the cover where
 the leaves stand up. At the read grassland range, L 0.29–5.0, the ground hidden from above is
 **0.13 to 0.92**, 0.57 at the mean 1.71; at the forms' design leaf area indices (1.5 to 4,
@@ -1408,7 +1409,7 @@ forms carry the cook's occlusion too), a step at the ring's edge.
 **The hue is chlorophyll, and moves green alone.** The byte over 128 is the leaf's chlorophyll over
 its material's. The reciprocal of a leaf's reflectance less its near-infrared one's is linear in its
 chlorophyll over 525 to 555 nm, r² above 0.94 (Gitelson, Gritz and Merzlyak 2003, *J. Plant
-Physiol.* 160:271–282, the abstract read: maple, chestnut, a wild vine and beech, **no grass**).
+Physiol.* 160:271–282, the abstract alone read, the text refused 2026-12-24: maple, chestnut, a wild vine and beech, **no grass**).
 With the pixel's own green `g` and a grass leaf's near-infrared `n`, 0.35 (CLM 5.0's technical note,
 table 2.3.1), the green at `c` times the material's chlorophyll is `g / (g/n + (1 − g/n) c)`. **It
 starts from the pixel's green and not from a multiplier worked out for one leaf**, so a material of
@@ -1503,12 +1504,12 @@ divisions. Its milliseconds are a flight's to measure.
 | a 1968 survey of seven temperate forage grasses' foliage angles (the BES record refused) | mean foliage angles by species (an excerpt says they differed little) |
 | a leaf angle distribution study of natural plant populations, PMC4359433 (refused) | measured leaf inclinations, perhaps of grassland species |
 | Sandmeier and others 1998, *RSE* 66, full text; Kimes 1983 | a lawn's hot spot and forward scatter, by band |
-| Gitelson, Gritz and Merzlyak 2003 past its abstract; Asner and others 1998, *RSE* 63:243–257 (the PDF would not parse); the USGS spectral library's dry grass and lawn (refused, values and licence unread) | the reciprocal law's constants for a grass, and a senesced grass blade's reflectance by band (section 10) |
+| Gitelson, Gritz and Merzlyak 2003 past its abstract (its publisher refused, 403, 2026-12-24); Asner and others 1998, *RSE* 63:243–257 (the PDF would not parse); the USGS spectral library's dry grass and lawn (refused, values and licence unread) | the reciprocal law's constants for a grass, and a senesced grass blade's reflectance by band (section 10) |
 | maize and wheat leaf transmittance papers (Al-Abbas and others 1973 and Gausman and Allen 1973 scanned, Woolley 1971 refused, two NASA and Purdue reports' PDFs would not parse); Slapikas and others 2024 (reflectance only); LOPEX93, ANGERS (licences unread) | a grass leaf's visible transmittance by band, species and age (G237 took Majasalmi and Bright's means, section 7) |
 | Moeller 2008; Razmjoo and others 1995; the 1978 *Agronomy Journal* study of 62 bluegrass cultivars | shoots a dm² and leaves a tiller of a lawn by mowing height |
 | OMAFRA, USGA, GMA and Edinburgh standards (refused or unreadable) | read values of Ontario's mix and the sports heights given above as excerpts |
 | Wheeler and others 2017 and its data | clover and weed cover in residential lawns |
 | Toronto's parks turf standard | Toronto's own park heights and cycles (Brampton's and Guelph's stand in) |
-| Inoue 1955; Finnigan 1979, 2000; Py and others 2006 full text; Dupont and others 2010 | honami wavelength, frequency and speed in metres and hertz |
+| Inoue 1955; Finnigan 1979, 2000 (the second refused, 403, 2026-12-24); Py and others 2006 full text; Dupont and others 2010 | honami wavelength, frequency and speed in metres and hertz |
 | Rodwell 1992's MG1, MG3–MG5 tables in full; Natural England TIN147 | heights, cut dates and standing dead of hay meadows and verges |
 | *Glyceria*, *Carex acuta* and *nigra*, lyme grass, wood melick, *Luzula*, alpine fescues, *Festuca valesiaca*, *Stipa pennata* | their dimensions (no source reached) |
