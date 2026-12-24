@@ -1236,8 +1236,7 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
     const bool wetter = !entry->form_families[form].empty() && family.density == previous[form] &&
                         family.site_wet > p.families[last[form]].site_wet;
     if (!((family.density > previous[form] || wetter) && family.density <= 1) ||
-        family.near.empty() || family.near.size() > 16 ||
-        family.cards.size() != family.near.size())
+        family.near.empty() || family.near.size() > 16 || family.cards.size() != family.near.size())
       return fail(error, "families need ascending density and equal near/cards lists (1..16)");
     previous[form] = family.density;
     if (wetter) {
@@ -1589,10 +1588,10 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       f32 thinnest = 0;  // G282: an edge's thinnest painted point, drawn beneath it
       bool laid = false;  // G308: a block lays the paint below the cell
       // G275: the card this cell draws past the pool's reach, rounded by the near form's own draw.
-      const u32 far_mesh = far_share ? far_card(entry, entry.form_families[form], density, random,
-                                                unit_of(random, 13), at_cell.wet,
-                                                unit_of(random, 15))
-                                     : k_card_none;
+      const u32 far_mesh = far_share
+                               ? far_card(entry, entry.form_families[form], density, random,
+                                          unit_of(random, 13), at_cell.wet, unit_of(random, 15))
+                               : k_card_none;
       if (shared) {
         f32 share = 1.0f;
         const bool even = share_family(p, entry.form_families[form], density, upper, share);
