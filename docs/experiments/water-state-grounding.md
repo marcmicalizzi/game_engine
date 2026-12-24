@@ -357,8 +357,8 @@ page's symbols; Green and Ampt's own paper of 1911, §11, read, integrates the s
   (how short is itself disputed, as a search summary of Vrugt and Hopmans says: not read).
 - **Kostiakov**: f = a k t^(a−1), which goes to zero; a second form (Mezencev's in the report,
   Kostiakov–Lewis elsewhere) adds a final rate.
-- **Richards' equation**: the general unsaturated-flow equation these approximate; nonlinear, expensive,
-  and by the encyclopaedia only, which pins nothing, not guaranteed to converge.
+- **Richards' equation**: the general unsaturated-flow equation these approximate; nonlinear and costly
+  to solve (that a solver may fail to settle on an answer is the encyclopaedia's only, and pins nothing).
 
 **Constants by soil** (Rawls, Brakensiek and Miller 1983 and Rawls et al. 1993 as two manuals tabulate
 them, both read whole for the table, neither stating a licence; the source itself **not read**, W176
@@ -537,19 +537,18 @@ read, for the classes; Ponce's pages, read 2026-12-22, for the two relations): B
 h₂/h₁ = ½(√(1 + 8 Fr₁²) − 1) and the head loss (h₂ − h₁)³ / (4 h₁ h₂), in metres, Fr₁ and the loss's q
 (§4 above) in the frame the jump stands in:
 
-| Fr₁ | h₂/h₁ | jump | energy dissipated |
+| jump | from Fr₁ | there, h₂/h₁ | there, the share of the energy lost |
 |---|---|---|---|
-| ≤ 1 | 1 | none | 0 |
-| 1–1.7 | 1–2 | undular | < 5 % |
-| 1.7–2.5 | 2–3.1 | weak | 5–15 % |
-| 2.5–4.5 | 3.1–5.9 | oscillating | 15–45 % |
-| 4.5–9 | 5.9–12 | steady | 45–70 % |
-| > 9 | > 12 | strong | 70–85 % |
+| undular | 1 | 1 | 0 |
+| weak | 1.7 | 1.96 | 4.6 % |
+| oscillating | 2.5 | 3.07 | 17.5 % |
+| steady | 4.5 | 5.88 | 44 % |
+| strong | 9 | 12.2 | 70 % |
 
-The report sets the bounds at 1.7, 2.5, 4.5 and 9 and says they overlap; its own losses are about 7 % at
-Fr₁ 2, 45 to 70 % from 4.5 to 9 and up to 85 % above, and the names undular to strong are not all its
-own. The two relations give 4.6, 17.5, 44 and 70 % at the four bounds (*derived*), so the table's 15 % at
-2.5 is a little low. A jump is about 4 (weak) to 6.2 (steady and strong) downstream depths long: the report
+The last two columns are the two relations at each class's lower bound (*derived*). The bounds are the
+report's, which says they overlap; the losses it measured are about 7 % at Fr₁ 2, 45 to 70 % from 4.5 to 9
+and up to 85 % above, and the names are not all its own. (This page had 15 % at 2.5, an encyclopaedia's
+rounding.) A jump is about 4 (weak) to 6.2 (steady and strong) downstream depths long: the report
 measured the length (its fig. 7, a curve that did not read; an example has 6.1 at Fr₁ 6.3), so the range
 is still the encyclopaedia's and pins nothing. The engine's
 solve already places jumps and Smetana's roller length ([stream-profile](stream-profile.md#sources)), and natural jumps in a step-pool bed are submerged and aerated unevenly
