@@ -411,7 +411,7 @@ and the deep side of a jump, which is where the loss falls, moves slowly.
 made at 0.2 / (ρ g d) a joule for a plume d deep, where the water enters at 1 m/s or faster, and
 fading in d / 0.25 m/s in fresh water (one second for 0.25 m) or in 2.6 s in salt. **The share of
 0.2, the metre a second and the quarter metre a second are the engine's own**; the grounding
-page has the ranges published for each (the one study read puts the share lower) and how each
+page has the ranges published for each (the one study read has the share lower) and how each
 was read ([the foam's numbers](../experiments/water-state-grounding.md#the-foams-numbers)).
 
 *What it costs when no quantity asks*: nothing. The per-face speeds (w, its sign negative where the
