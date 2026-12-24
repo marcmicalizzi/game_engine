@@ -309,7 +309,8 @@ struct Tables {
     u32 total[2] = {0, 0};
     for (u32 i = 0; i < n; ++i) {
       const Scene::Instance& instance = scene.instances[i];
-      std::memcpy(mapped<gfx::InstanceDesc>(instances) + i, &instance.desc, sizeof(instance.desc));
+      std::memcpy(static_cast<void*>(mapped<gfx::InstanceDesc>(instances) + i), &instance.desc,
+                  sizeof(instance.desc));
       const u32 drawn = static_cast<u32>(instance.drawn.size());
       const u32 casters = static_cast<u32>(instance.casters.size());
       const u32 kind = instance.cached ? 1u : 0u;
@@ -671,7 +672,7 @@ u32 check_frames(const gfx::Device& device, const Modules& modules, const Scene&
           differing += got[k] != kept[k] ? 1u : 0u;
         CHECK(differing == 0);
         gfx::ClusterCacheKeyBlock block;
-        std::memcpy(&block, t.key_block.mapped, sizeof(block));
+        std::memcpy(static_cast<void*>(&block), t.key_block.mapped, sizeof(block));
         CHECK(block.cut == rule.cut);
         CHECK(block.room == s.room.room);
         CHECK((block.args[0] != 0) == rule.is_short);
@@ -796,7 +797,7 @@ TEST_CASE("clas records: a frame that is not short goes through the keyed assign
           CHECK(keyed[b] == base[b]);
         }
         gfx::ClusterCacheKeyBlock block;
-        std::memcpy(&block, t.key_block.mapped, sizeof(block));
+        std::memcpy(static_cast<void*>(&block), t.key_block.mapped, sizeof(block));
         CHECK(block.cut == gfx::k_rt_cache_ranks);
         for (u32 p = 0; p < gfx::k_cluster_cache_key_passes; ++p)
           CHECK(block.args[3 * p] == 0);
