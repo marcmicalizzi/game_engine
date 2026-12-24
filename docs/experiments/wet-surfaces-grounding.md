@@ -176,7 +176,7 @@ Drying goes in two stages. While water still reaches the surface it leaves at th
 | No wind; any wind of 0.7 m/s or more | +11.6; −11.6 |
 | Asphalt; concrete | +3.9; −3.9 |
 
-Under a clear sun the wind's term is left out, because the two together overshoot below zero. The authors put the range at about 5 to 60 minutes; the shortest measured was 7. More wind than a breath changed nothing, and neither did the surface's texture or colour. In that air, which the report puts at within 1 °C of the dew point, drying did not start, and a road wetted on a summer night stayed wet until after dawn. One surface lost 0.47 mm in 46 minutes, 0.61 kg/(m² h), nine tenths of it in the first 25: several times the still-air rates above. Rain's runoff comes before the clock and the report allows 5 minutes for it.
+Under a clear sun the wind's term is left out, because the two together overshoot below zero. The authors put the range at about 5 to 60 minutes; the shortest measured was 7. More wind than a breath changed nothing, and neither did the surface's texture or colour. In nearly saturated air, which the report puts at within 1 °C of its dew point, drying did not start, and a road wetted on a summer night stayed wet until after dawn. One surface lost 0.47 mm in 46 minutes, 0.61 kg/(m² h), nine tenths of it in the first 25: several times the still-air rates above. Rain's runoff comes before the clock and the report allows 5 minutes for it.
 
 **Other clocks to a dry look**, none of them a shower on a wall:
 
