@@ -177,12 +177,12 @@ $rules = @(
      AllowedPaths = @('domain/protocol/src/policy.cpp')
      Message = 'Role::human is read only in domain/protocol/src/policy.cpp; a check that a caller is a person reads Caller::human_via (domain/protocol/policy.h), never the role''s flag, see docs/subsystems/protocol.md "The task ledger and review items"' },
   # docs/subsystems/geometry.md, "The same bytes from every toolchain"; roadmap T248 (W215's
-  # independent read, 2026-11-30). A cluster container, a built texture and a wind-field tile are
-  # functions of their source and options, not of the C library that built the tool, and the C
+  # independent read, 2026-11-30). A cluster container, a built texture, a wind-field tile and a
+  # broken solid (roadmap S47) are functions of their source and options, not of the C library that built the tool, and the C
   # library's transcendentals are not correctly rounded: MSVC's CRT, glibc and LLVM's libc differ
   # in the last bit, and a last bit can move a decision. A golden only records the bytes three
   # toolchains agree on: with std::pow and std::log put back, the wind field's did not move on
-  # MSVC. So the call itself is refused on these three modules' engine code (their tests and
+  # MSVC. So the call itself is refused on these four modules' engine code (their tests and
   # benches make inputs and references, and are not read). The way out is core/math's
   # deterministic ports (engine::det, <core/math/deterministic.h>: the same bits everywhere), sqrt,
   # which IEEE rounds correctly, or a reviewed marker on a use that decides no byte (a measurement
@@ -191,7 +191,7 @@ $rules = @(
   # builders call none today. Comments are not read, and the names are matched case-sensitively
   # (`Log(`, `Exp(` would be the engine's own).
   @{ Name = 'libm'; Marker = 'allow-libm'; Scope = 'engine'; CodeOnly = $true; MarkerReason = $true; CaseSensitive = $true
-     PathPattern = '^domain/(geometry|texture|wind_field)/'
+     PathPattern = '^domain/(geometry|texture|wind_field|fracture)/'
      Pattern = '(?:(?<![\w:.>])|(?<=\bstd::)|(?<=(?<![\w>])::))(?:a?sinh?|a?cosh?|a?tanh?|atan2|sincos|pow|exp|exp2|expm1|log|log2|log10|log1p|hypot|cbrt|erfc?|tgamma|lgamma)[fl]?\s*\('
      # The Loop limit operator's masks (seven lines) are a build output through the C library's
      # cos, sin and tan. Enumerated against engine::det over every valence to 65,536 (the fans to
