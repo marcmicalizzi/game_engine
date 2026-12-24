@@ -107,7 +107,7 @@ The parameters are an `engine.city.CityEntry` (`city.schema`, read with the sche
 
 ## The building grammar
 
-`Grammar::generate(lot, stage, building)`, in the order 13 §13.2 writes it: footprint → structural grid → building type → floor count → vertical cores → entrances → service shafts → floor plans → units → room graphs → doors and windows → furniture zones. The building's frame puts its origin on the lot corner at the street's left, x along the front, z away from the street (`to_plan` maps a point to the plan, a rotation and never a reflection). Two layouts cover the seven archetypes.
+`Grammar::generate(lot, stage, building)`, in the order 13 §13.2 writes it: footprint → structural grid → building type → floor count → vertical cores → entrances → service shafts → floor plans → units → room graphs → doors and windows → furniture zones. The building's frame puts its origin on the lot corner at the street's left, x along the front, z away from the street (`to_plan` maps a point to the plan, a rotation and never a reflection). Two layouts cover the seven archetypes the shipped tables deal, and a third the [point tower](#the-point-tower), which none does.
 
 **Bars** — the apartment tower, mid-rise apartments over shops, the office, the civic shell:
 
@@ -121,6 +121,22 @@ The parameters are an `engine.city.CityEntry` (`city.schema`, read with the sche
 **Houses** — terraced (built to both side lines, whose side walls are party walls) and detached (inside its side setbacks, exposed on four sides): a strip along one party wall holds the hall, the stair and the landings; the rest of the width is columns of rooms no wider than a house's span, front and back. The ground floor's front column is the kitchen and the rest living rooms, a WC behind the stair; an upper floor is bedrooms front and back, the first back one behind a bathroom. Two or three floors; a house is one unit spanning them.
 
 **The warehouse**: a hall of 12 m bays behind a 6 m office strip (reception, WC, office), one floor twice the ground floor's height, loading doors on the back facade.
+
+### The point tower
+
+A tall dwelling block near square in plan: the stairs, the cars and the shaft in a core in the middle, a corridor round it, dwellings on all four sides, the floors above the ground alike (roadmap P28). **No shipped district gives it a weight**, so no default island holds one; a style that lists it does, `{"archetype": "PointTower", "weight": 5}`. Its limits are read from New York's zoning resolution and building code and England's Approved Document B, and [the grounding page](../experiments/point-tower-grounding.md) says from which clause, how each was read, and what no readable source gave.
+
+- **The plate** (`src/point_tower.h`): the deepest dwellings, the same on all four sides, whose plate the lot takes. It keeps the setbacks and at least 6.1 m to each side line, at most 929 m² (10,000 sq ft), the longer side at most 1.3 of the shorter, at most 65 % of the lot, and the district's own coverage. No draw is in it.
+- **The core**: two rows, a stair at the opposite end of each, each row a stair's two flights deep (4.8 m at a 3.2 m floor). The core is as long as the stairs' separation asks. One row holds up to four cars and the shaft, the other up to four more; a remainder is a store. There are never fewer than two cars, and the floors come down until the cars the building rules ask for fit.
+- **The ring**: four stretches of corridor, each opening onto the next, so there are two ways from any door to either stair. `egress.travel` measures the shorter way round it.
+- **The dwellings**: two across the front and two across the back, each with a corner, of two or three bedrooms by the district's mix where the width takes them; the runs down the two sides are cut as a bar's are. On the ground a 4 m lobby parts the front two.
+- **The floors**: 8 to 60 and the district's range, drawn, under the district's height, and under 91.4 m where the plate covers more than half its lot.
+
+**Which lots take one.** A lot whose plate exists, whose street side is too narrow for a slab of the slab's full length (36 m of building between 6 m sides, so under 48 m), and whose plate may stand at least 8 floors. Among those lots the district's weights and the lot's own draw decide, as for every archetype. The plan asks the same function the grammar builds from, so a lot dealt a tower is one it can be built on. **Downtown's lots are at most 44 m wide, so there the width half refuses nothing** and the plate decides alone: it asks for a lot some 38 m wide and 1,280 m² at least. On an island whose downtown lots run to 80 m it refused 106.
+
+**What it gives**, at the slab's own weight on the default island at seed 2026: 11 point towers beside 190 slabs. Plates 832 to 924 m² and up to 1.25 : 1, dwellings 6.4 to 7.0 m deep and 8 to 11 a floor, 15 to 28 floors, up to 5 cars; every dwelling is at most 13.4 m from the nearer stair and 27.0 m from the farther. The core is 17 to 18 % of a floor and the tallest is 3.5 times its shorter side: **those two, the dwellings a floor and the cars are what the grammar makes, not what a source asks**. Few lots take one because few are both wide and deep enough. Over 21 seeds, with the archetype outweighing the rest of downtown, 489 stood on the default lots (none on 8 of the islands) and 1,187 on lots to 80 m, and every one passed every validator (measured once, 2026-12-23).
+
+**What it does not do.** It has no base wider than the tower, no balconies and no shops. A district whose `unit_depth_min` is under the service band and a living room's 4 m gets rooms the fit rule reports, since the plate starts from that depth.
 
 **Walls from the tiling.** A floor's spaces tile its footprint exactly (a test asserts it for every floor of 40 buildings), so every edge of every space is shared with another or on the facade. Each line is swept once; its stretches are labelled with the space on either side, and consecutive stretches with the same two spaces are one wall — a centre line between exactly two spaces (or one and the outside), which is what an opening needs to say what it connects. Its thickness follows from those two: exterior, core, party (between units, or a unit and circulation) or partition.
 
@@ -232,7 +248,7 @@ They are choices and not findings; E16 (P37) is what measures them. `interior_tu
 
 ## Determinism
 
-`city::k_determinism` = `derived`: the plan and every building are content made from the parameters, never state the simulation ticks; what happens to a building afterwards is the persistent store's. And bit for bit on every toolchain: `plan_tests.cpp` pins the default island at seed 2026 (`0x0a734487921d1072`), `building_tests.cpp` one building per archetype on it, and `apps/engine_content/tests/determinism_tests.cpp` a 1.2 km island's plan on one thread and three, a district's proxy fragment and E18's yield over 70 of its buildings on one thread and three. Taken on Clang 18 (`linux-clang-debug`) and reproduced by GCC 13 (`linux-gcc-release`) on 2026-09-25; the owner's MSVC run is the third toolchain, and until it has passed the numbers are two compilers' agreement, not three.
+`city::k_determinism` = `derived`: the plan and every building are content made from the parameters, never state the simulation ticks; what happens to a building afterwards is the persistent store's. And bit for bit on every toolchain: `plan_tests.cpp` pins the default island at seed 2026 (`0x0a734487921d1072`), `building_tests.cpp` one building per shipped archetype on it, `point_tower_tests.cpp` that island with the point tower's weight on and its towers (`0x3beb5d67f1d3694d`, `0x7809d49290f9ac83`; Clang 18 and GCC 13, 2026-12-23), and `apps/engine_content/tests/determinism_tests.cpp` a 1.2 km island's plan on one thread and three, a district's proxy fragment and E18's yield over 70 of its buildings on one thread and three. Taken on Clang 18 (`linux-clang-debug`) and reproduced by GCC 13 (`linux-gcc-release`) on 2026-09-25; the owner's MSVC run is the third toolchain, and until it has passed the numbers are two compilers' agreement, not three.
 
 ## Invariants
 
@@ -240,7 +256,7 @@ Each is a test in `tests/` unless it says otherwise.
 
 - One set of parameters is one plan, bit for bit, on one thread or on a pool of one worker or five beside the caller (`plan_tests.cpp`); one lot is one building, alone or among sixty, on any pool (`building_tests.cpp`).
 - Blocks are on land, short of the city limit (greenbelt blocks, short of the mountain); their lots lie inside their buildable rectangles and never overlap; every segment lies on its street's line between two distinct nodes.
-- The default island has every district kind, park kind, civic kind, archetype and street class; a civic reservation outside a campus is its block's only lot.
+- The default island has every district kind, park kind, civic kind, street class and archetype but the point tower, of which it has none; a civic reservation outside a campus is its block's only lot.
 - The plan's own validators pass on islands of 900 m, 2 km and 3 km at five seeds.
 - A tile's lots are exactly the lots whose closed rectangle touches it; a tile's proxies are the whole plan's restricted to it, materializing a tile twice gives the same proxies, and the tiles together are the whole (every tile of the small island, at massing and at floors).
 - Each pin does what the table says, the rest of the plan is what the rules made, and a pin naming nothing refuses the plan.
@@ -250,6 +266,7 @@ Each is a test in `tests/` unless it says otherwise.
 - A plan file's records stay within 2^24 cm of the centre (the plan's reach: every honest record lies inside its coastline, at most 100 km out), a block's district is the plan's own, and the tile index, which is not hashed, is built after the hash is checked and only once its entries are counted: at most 2^28, the order of the largest honest island's (T198, "city plan hostile: rectangles stay in the plan's reach and the tile index is counted").
 - The key is the parameters' and not their spelling.
 - Each LOD stage is a prefix of the next; a floor's spaces tile its footprint; every wall parts two different spaces and an exterior wall lies on a facade; openings lie in their walls and zones in their rooms; the footprint lies in its lot.
+- With the point tower's weight on, one stands only on a lot the rule admits; each passes every validator and is inside the limits its sources give; every dwelling has an outside wall and a window, and its door is within 30 m of both stairs, walked through the doors the building has; the floors above the first repeat it (`point_tower_tests.cpp`, over every point tower of the island at seed 2026).
 - The occupancy summary counts the units' homes and jobs, and only dwellings have residents.
 - Every validator passes a building as generated and fails the same building with what it guards taken away (`validate_tests.cpp`); every plan rule fails on a fixture that breaks it.
 - A floor made alone is that floor of the building made whole, and a building put together from its floors, made in any order, has the whole one's hash; its cells' proxies are the building's at `floors` and at `rooms`; `Planned` and `Built` have the same outside; an update that moves nothing allocates nothing, nor does one that moves floors through the job system once its lists have grown, and cells let go leave nothing held (`interior_tests.cpp`).
@@ -271,7 +288,7 @@ Each is a test in `tests/` unless it says otherwise.
 
 ## Testing
 
-`tools/dev.ps1 test -Filter city` runs `tests/plan_tests.cpp`, `tests/building_tests.cpp`, `tests/validate_tests.cpp`, `tests/interior_tests.cpp` (the floors, the policy, the budget and the jobs) and `tests/scene_generator_tests.cpp` (the generator through the registry, the plan written into a `TempDir`; no device, no files but the plan file's round trip in a `TempDir`; the islands in `tests/city_fixtures.h`, the default one at seed 2026 and a 900 m one), `engine-content`'s `city_tests.cpp` (the commands end to end into the test's scratch directory, the cache hit, the refusals) and the city row of its `determinism_tests.cpp`. Benchmarks: `tools/dev.ps1 bench -Filter 'city.*'`.
+`tools/dev.ps1 test -Filter city` runs `tests/plan_tests.cpp`, `tests/building_tests.cpp`, `tests/validate_tests.cpp`, `tests/interior_tests.cpp` (the floors, the policy, the budget and the jobs), `tests/point_tower_tests.cpp` and `tests/scene_generator_tests.cpp` (the generator through the registry, the plan written into a `TempDir`; no device, no files but the plan file's round trip in a `TempDir`; the islands in `tests/city_fixtures.h`, the default one at seed 2026 and a 900 m one), `engine-content`'s `city_tests.cpp` (the commands end to end into the test's scratch directory, the cache hit, the refusals) and the city row of its `determinism_tests.cpp`. Benchmarks: `tools/dev.ps1 bench -Filter 'city.*'`.
 
 ## Performance notes
 
@@ -293,7 +310,8 @@ Measured 2026-09-25 in this change's cloud session — **not** the development m
 
 - **The kits.** A kit in the ruins' socket convention attaches to the walls' centre lines on the module grid; the attachment, the kit's corner and opening members, and a facade's far tier are unbuilt.
 - **Furniture and clutter.** Zones exist; the furnisher that fills them by the room's meaning ([07 §7.6](../plan/07-content-pipeline.md#76-procedural-generation-volume-content)) does not.
-- **Point towers, courtyards, L-shaped footprints.** A tower is a slab (a bar at most twice as wide as it is deep); a perimeter block's courtyard is the space between lots, not a building's own; footprints are rectangles.
+- **The point tower's weight.** The archetype exists and no shipped district deals it ([the point tower](#the-point-tower)); turning it on moves the default plan, so it waits for the default town to be settled.
+- **Courtyards, L-shaped footprints.** A perimeter block's courtyard is the space between lots, not a building's own; footprints are rectangles.
 - **The station** is the civic shell's bar of departments with a transport workplace kind, not a concourse.
 - **Terrain.** The plan reads the coastline and a mountain axis, not a heightfield; everything stands at y = 0. The island's terrain is the next generator's, and the building bases will ask it for heights the way the ruins ask theirs.
 - **Interiors streamed by the tile.** A streamed tile in the inner ring generates its buildings at `rooms` on activation, 127 µs a building ([Performance notes](#performance-notes)); a tile of towers is where the per-floor [interior cells](#interior-cells) will pay. They exist and no world calls them yet, and nothing measures a ring of the city yet.
@@ -313,8 +331,8 @@ Measured 2026-09-25 in this change's cloud session — **not** the development m
 | LOD policy | `stage_for_distance`: rooms within 1.5 tiles, floors within 6, massing beyond; `nearest_floors`, a floor at a time, which no world calls yet | done; the second tested, and called by nothing |
 | Determinism | `city::k_determinism` = `derived`, and bit for bit on every toolchain | done |
 | Zero cost when unused | nothing calls the module unless `engine-content city` does or a scene names `city`; switched off, it is not linked | done |
-| Tests and size table | `tests/plan_tests.cpp`, `tests/building_tests.cpp`, `tests/validate_tests.cpp`, `tests/interior_tests.cpp`, `tests/scene_generator_tests.cpp`, `tests/size_table.cpp` (`Lot` 36 bytes, `Block` 72, `Street` 32, `Space` 28, `Wall` 32, `Opening` 20, `Proxy` 32, `CellRecord` 12, …) | done |
-| Bench | `bench/city_bench.cpp`: `city.plan`, `city.building`, `city.validate`, `city.fragment.district`; `bench/interior_bench.cpp`: `city.interiors.floor`, `city.interiors.update` | done; nothing measured with the second file yet |
+| Tests and size table | `tests/plan_tests.cpp`, `tests/building_tests.cpp`, `tests/validate_tests.cpp`, `tests/interior_tests.cpp`, `tests/point_tower_tests.cpp`, `tests/scene_generator_tests.cpp`, `tests/size_table.cpp` (`Lot` 36 bytes, `Block` 72, `Street` 32, `Space` 28, `Wall` 32, `Opening` 20, `Proxy` 32, `CellRecord` 12, …) | done |
+| Bench | `bench/city_bench.cpp`: `city.plan`, `city.building`, `city.building.tall`, `city.validate`, `city.fragment.district`; `bench/interior_bench.cpp`: `city.interiors.floor`, `city.interiors.update` | done; nothing measured with the second file yet |
 | Removal proof | `ENGINE_WITH_CITY`, off in the minimal build | works |
 
 **Removing it.** `cmake --preset linux-clang-minimal` (or `-DENGINE_WITH_CITY=OFF`) drops the module, its schema library, its tests and its bench; it disappears from `build/<preset>/modules.json` and is listed there under `disabled_capabilities`, and `engine-content city` says the build has no city capability.

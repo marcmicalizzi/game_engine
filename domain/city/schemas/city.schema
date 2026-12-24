@@ -94,6 +94,10 @@ enum Archetype : u8 {
   /// A hospital, a station, a university or a government building: massing, cores and corridors,
   /// departments as zones without room graphs.
   CivicShell = 6
+  /// A tall dwelling block near square in plan: two stairs, the elevators and the shaft in a
+  /// central core, a corridor round it, dwellings on all four sides. No shipped district gives it
+  /// a weight.
+  PointTower = 7
 }
 
 enum ParkKind : u8 {

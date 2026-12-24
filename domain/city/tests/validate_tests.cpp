@@ -77,7 +77,7 @@ void drop_openings(Building& b, auto&& pred) {
 
 TEST_CASE("city validators: every archetype as generated passes every rule") {
   const Plan& plan = default_plan();
-  for (u32 a = 0; a < k_archetypes; ++a) {
+  for (u32 a = 0; a < city::test::k_shipped_archetypes; ++a) {
     const Building b = make(plan, lot_of(plan, static_cast<Archetype>(a)));
     const Report r = check(plan, b);
     CHECK_MESSAGE(r.passed(), std::string(archetype_name(b.archetype)) << ": " << rules_of(r));
@@ -314,8 +314,8 @@ TEST_CASE("city yield: the default island's 200 E18 buildings all pass, on any t
   u32 per[k_archetypes] = {};
   for (const u32 l : lots)
     ++per[static_cast<u32>(plan.lots[l].archetype)];
-  for (u32 a = 0; a < k_archetypes; ++a)
-    CHECK(per[a] >= 200 / k_archetypes - 1);  // every archetype about equally
+  for (u32 a = 0; a < city::test::k_shipped_archetypes; ++a)
+    CHECK(per[a] >= 200 / city::test::k_shipped_archetypes - 1);  // every archetype about equally
   YieldTable one;
   std::string error;
   REQUIRE_MESSAGE(
