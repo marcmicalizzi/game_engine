@@ -112,11 +112,7 @@ little until it says which: slangc's peak over the shader (`<stem>.cost`, ceilin
 | `visibility_resolve_rt_water_terrain_stochastic` | 55eb8adda, 2026-12-24 | 8,406,556 | 2,087 | 711 | |
 
 **The last column is owed by every row that is flown**: it needs a graphics card, none was here, and
-whoever flies the binaries fills it. One figure was given for these sizes on 2026-12-23, not measured
-for this page and without its card's and driver's names, so it is not in the column: a graphics
-driver took about 13 minutes, the processor busy, to compile the resolve's water-and-terrain pipeline
-cold once, its SPIR-V 7.25 to 8.00 MB. That is why the size has
-a second cost: **a row adding 2 MB of SPIR-V to each heavy module adds about 150 MiB to Clang's peak
+whoever flies the binaries fills it. The size has a second cost: **a row adding 2 MB of SPIR-V to each heavy module adds about 150 MiB to Clang's peak
 for each, and also adds to what a driver compiles at a first launch**
 ([the resolve's cold compile](resolve-cold-compile.md) has cold compiles measured on a named card and
 driver, for the smaller modules of its day, and what drives that time, which is not the size alone).
