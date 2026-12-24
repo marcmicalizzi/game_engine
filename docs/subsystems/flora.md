@@ -1567,7 +1567,7 @@ size, only which texels pass the mask.
 
 #### Atlases shared by a size class
 
-(G230, 2026-12-22; written, not yet measured.) A recipe bakes its own atlases, so a scene that shapes
+(G230, 2026-12-23.) A recipe bakes its own atlases, so a scene that shapes
 every tree pays textures by the recipe. **`FloraFile::share_atlases`** (off by default;
 `atlas_share.h`) draws its size class's instead. It needs a species that can be grown from a size
 alone, one with a growth profile (`FloraSpeciesInfo::profile`, the species that read `tree`), and
@@ -1596,8 +1596,13 @@ container's key takes `k_atlas_share_version` and the step, so two steps never r
 containers; a built texture is keyed by its bytes, which are the stand-in's. `flora_source_hash` and
 the deadwood's keys do not move.
 
-**Owed**: the saving (`engine-view`'s `textures` block over one scene cooked both ways, and
-`shared_atlases` in `engine-content flora`'s line), a source or a look for the two numbers, and the
+**How much is shared**, over the ten trees of `content/flora/species/` cooked with their bakes on: at
+1.587, 34 of 39 levels (elm keeps three of its five, ash and beech one each); at 1.26, 29 of 39. An
+18 m maple 300 years old and its unaged twin fall in one class and hold six images in common, 3.9 MB
+of the older's 4.4.
+
+**Owed**: the saving in a scene (`engine-view`'s `textures` block, one scene cooked both ways; the
+command's line says `shared_atlases` a tree), a source or a look for the two numbers, and the
 crown an instance would carry. `atlas_share_tests.cpp` holds the rest.
 
 ### The broadleaf
