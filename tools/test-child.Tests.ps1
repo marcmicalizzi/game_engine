@@ -112,12 +112,9 @@ param([string]`$Depth = 'first')
 if (`$Depth -eq 'first') { & '$((Get-Process -Id $PID).Path)' -NoProfile -File `$PSCommandPath second } else { Start-Sleep 600 }
 "@
   # A killed .NET process leaves its diagnostic pipes in the temp folder: here in this test's own.
-  $savedTemp = $env:TMPDIR
-  try {
-    if (-not $IsWindows) { $env:TMPDIR = $scratch }
-    $r = Invoke-TestChild -Script $sleeper -TimeoutSeconds 20 -Quiet
-    $marks = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'engine-test-child-*.mark' -File | Where-Object { [IO.File]::ReadAllText($_.FullName) -eq "$($r.Id)" })
-  } finally { $env:TMPDIR = $savedTemp }
+  # The marks are listed there too: in the shared folder another test's come and go.
+  $r, $markFolder = Use-Temp $scratch { Invoke-TestChild -Script $sleeper -TimeoutSeconds 20 -Quiet; [IO.Path]::GetTempPath() }
+  $marks = @(Get-ChildItem -LiteralPath $markFolder -Filter 'engine-test-child-*.mark' -File)
   # The kill is sent to both and only the child is waited for, so the other may be seen ending.
   $asleep = { @(([IO.File]::ReadAllText($ids)).Trim() -split ' ' | Where-Object { $sleeping = Get-Process -Id $_ -ErrorAction SilentlyContinue; $sleeping -and $sleeping.ProcessName -like 'pwsh*' }) }
   $until = [DateTime]::UtcNow.AddSeconds(60)
@@ -126,7 +123,9 @@ if (`$Depth -eq 'first') { & '$((Get-Process -Id $PID).Path)' -NoProfile -File `
   Test-That 'one that outlives its timeout: killed, saying it had reached the script, and no process of its left' {
     $r.Verdict -eq 'killed' -and $r.Seconds -ge 20 -and $r.Why -match 'after the 20 s this test gives a child, and had reached the script' -and $left.Count -eq 0
   } { $r | Out-String; "ids: $([IO.File]::ReadAllText($ids)); left: $($left -join ' ')" }
-  Test-That 'and its mark is gone from the temp folder' { $marks.Count -eq 0 }
+  Test-That 'and its mark is gone from the temp folder, which is this test''s own while it looks' {
+    $marks.Count -eq 0 -and $markFolder.TrimEnd('\', '/') -eq $scratch
+  } { $markFolder; $marks }
 
   Write-Host 'the script sees what `pwsh -File` gives it'
   $echo = New-Script 'echo.ps1' @'
