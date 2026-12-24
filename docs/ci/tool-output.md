@@ -154,6 +154,6 @@ text).
 or more free whenever it was read). 2,360 starts of `slot.ps1 claim` with no `-Owner` all exited 2 with their mark: 360 of
 them 30 and 40 at a time with an empty home folder shared by each batch, as in a fresh container, and
 2,000 twelve at a time; and about 5,900 children of the tools tests, run eight tests at a time, all
-reached their scripts. The load average was 40 to 100 for most of it and 207 at the most. What that does
+reached their scripts. The load average was 20 to 60 for most of it and 207 at the most. What that does
 not cover is a machine short of memory or of processes, which is where a start is known to fail: 300 MB
 of address space gives the lines quoted above.
