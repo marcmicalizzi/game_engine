@@ -47,6 +47,8 @@ engine_module(NAME renderer LAYER systems
           src/water_reach.cpp
           # W370: what an eye under a body's surface sees, its switch and its constant.
           src/water_eye.cpp
+          # R462: the water's reflection through the frame's own depth, where nothing is traced.
+          src/water_march.cpp
           # R244: the meshes' vertex colours, collected at the load and uploaded behind the streams.
           src/vertex_colors.cpp
           # W133: whitecaps and wind streaks on open water: the switch and the pipelines' constant.

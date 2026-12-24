@@ -1160,6 +1160,8 @@ void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sk
 #ifdef RESOLVE_RAY_SHADOWS
 #include "water_reflect.slang"
 #include "water_refract.slang"  // S86: what is under the water
+#else
+#include "water_march.slang"  // R462: the reflection through the frame's own depth
 #endif
 #include "wet_reach.slang"  // R330: where the wet ground's walk can find anything
 #include "water_whitecaps.slang"  // W133: the open sea's white by the wind
@@ -1366,6 +1368,10 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
       }
     }
   }
+#else
+  // R462 (`renderer.water.march_steps`, off): the top's own reflection, where nothing is traced.
+  if (k_water_march != 0u && top > 0.0)
+    reflected = water_march_reflection(params, s, r, ray_bias, reflected);
 #endif
   float3 under = water_volume(o, path, n_b, albedo, params->sun.xyz, sun, sun_surface,
                               sun_bottom, ambient, top);
@@ -1438,6 +1444,9 @@ float3 water_pixel_low(ResolveParams* params, Surface s, float3 n, float3 view, 
   } else {
     reflected = water_reflection(params, s, r, ray_bias, reflected, true);
   }
+#else
+  if (k_water_march != 0u)  // R462, as the volume tier's
+    reflected = water_march_reflection(params, s, r, ray_bias, reflected);
 #endif
   const float3 radiance =
       water_radiance(w, n, view, float2(edge, depth), params->sun.xyz, sun, ambient, reflected);

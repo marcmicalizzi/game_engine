@@ -259,7 +259,17 @@ The fix is the waves' (S100's `water.slang`): an irregular field with a spread o
 
 ### What it does not do
 
-One plane a frame (above). Everything a ray needs a device to trace; a device without ray queries reflects the sky. The hit's shadow at half rate; no point lights, normal maps or ground detail on the hit. No second bounce: a reflected surface is lit by the sun, the sky and the cache, and a reflection of the water itself (another body's surface, met from above) is that material shaded as a plain dielectric. The ray leaves the level surface: what the waves would hide behind a crest, and the reflection's own distortion by a wave's height (the waves are slopes on a flat mesh), are not drawn. A water pixel farther than 4 km from what it would reflect, or a mirrored object past 4 km of the eye, takes the sky. Under the surface, what the volume tier's refracted view meets is [What is under the water](#what-is-under-the-water)'s (S86); the reflection is not refracted again.
+One plane a frame (above). Everything a ray needs a device to trace; a device without ray queries reflects the sky, or what the picture itself holds ([Reflections without rays](#reflections-without-rays), off). The hit's shadow at half rate; no point lights, normal maps or ground detail on the hit. No second bounce: a reflected surface is lit by the sun, the sky and the cache, and a reflection of the water itself (another body's surface, met from above) is that material shaded as a plain dielectric. The ray leaves the level surface: what the waves would hide behind a crest, and the reflection's own distortion by a wave's height (the waves are slopes on a flat mesh), are not drawn. A water pixel farther than 4 km from what it would reflect, or a mirrored object past 4 km of the eye, takes the sky. Under the surface, what the volume tier's refracted view meets is [What is under the water](#what-is-under-the-water)'s (S86); the reflection is not refracted again.
+
+### Reflections without rays
+
+(R462, 2026-12-24, written as text: not built, not run.) Where the resolve traces nothing, `renderer.water.march_steps` (0, off; 32 is the first value to try) walks the mirrored view through the frame's own depth, in both tiers and the open sea, and shades the surface it meets with the traced hit's function. `renderer.water.march_thickness_m` (0.1) is how thick a surface is taken to be. Both are read when the resolve's pipelines are made. Off, no pipeline is given the constant, and the ray-traced modules do not hold the code.
+
+- **It never shows what the ray passed behind**: past the depth one pixel cannot resolve and the thickness, a surface is walked behind and the search goes on; the belief falls to nothing before that, at the picture's border and at a surface seen from its other side, and what it leaves is the sky's.
+- **It reads the visibility buffer and the sun's shadow maps**, whole before the resolve; there is no lit colour to read, so the met surface is shaded again.
+- **It leaves**, beside what no picture holds (behind the camera, outside the border, behind a nearer thing): the lamps' light on the met surface, the mirror of a film on wet ground, and things thinner than a step.
+
+The design, its sources and what a solid or a rough surface would need: [the grounding](../experiments/depth-march-grounding.md). `depth_march_tests.cpp` holds the walk over made-up depths, `depth_march_probe_tests.cpp` the shader to it on a card, `water_march_tests.cpp` the pipelines, a box on a pool's far shore, and the traced frame's bytes.
 
 ### The reflection in a pass of its own
 

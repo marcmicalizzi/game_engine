@@ -164,6 +164,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # Which lights reach a point (light_grid.h, R87): the grid never leaves out a light that
           # reaches; no device.
           tests/light_grid_tests.cpp
+          # A ray marched through a frame's own depth: what it meets, what it refuses and how its
+          # answer runs out, over made-up depths (depth_march.h, R462); no device.
+          tests/depth_march_tests.cpp
           # The pipeline queue's rules through a fake compiler (pipeline_queue.h, R402); no
           # device.
           tests/pipeline_queue_tests.cpp
@@ -181,6 +184,8 @@ engine_shaders(NAME gfx_tests
           shaders/world_eye_probe.slang shaders/terrain_material_probe.slang shaders/micromap_probe.slang
           shaders/terrain_mask_probe.slang shaders/deform_alloc_reference.slang
           shaders/formation_probe.slang shaders/exact_probe.slang
+          # R462: the depth march over a made-up buffer.
+          shaders/depth_march_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
   # R384: the layered ground's parts as measurement folds, a resolve module no engine binary
@@ -219,7 +224,9 @@ if(TARGET engine_gfx_tests)
                                           tests/water_live_ground_tests.cpp
                                           tests/wet_ground_tests.cpp
                                           tests/stochastic_material_tests.cpp
-                                          tests/formation_tests.cpp)
+                                          tests/formation_tests.cpp
+                                          # R462: the depth march on a card against its mirror.
+                                          tests/depth_march_probe_tests.cpp)
   # ENGINE_SOURCE_DIR is where the morph test looks for the Khronos samples tools/fetch-samples.ps1
   # fetches into content/samples (through tests/support/test_paths.h, so a bundle made with
   # -WithSamples finds its own copy); without them that case says so and passes.

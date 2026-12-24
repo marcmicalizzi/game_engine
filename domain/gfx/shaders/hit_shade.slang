@@ -35,7 +35,10 @@
 // Included by water_reflect.slang, inside visibility_resolve.slang with RESOLVE_RAY_SHADOWS and
 // RESOLVE_WATER, and by surface_reflect.slang in every other ray-traced module (R71: a smooth
 // surface's reflection shades its hit here too, behind `k_scene_reflect`, so a scene with no smooth
-// material folds it out). The modules without ray queries never include it.
+// material folds it out). And by water_march.slang in the water modules without ray queries (R462),
+// for the pixel a march through the frame's depth met: there `SceneHit::geometry` is that pixel's
+// scene pair, the two queries below are not compiled, and the sun's shadow at the hit is the
+// resolve's own (`shadow_visibility`: the cascaded maps, or none).
 
 // The nearest surface a ray met: the query's committed hit.
 struct SceneHit {
@@ -53,6 +56,15 @@ struct SceneHit {
   bool far_shadow;
 };
 
+#ifndef RESOLVE_RAY_SHADOWS
+// The {instance, cluster} of a pixel's scene pair, and the entry it was drawn as this frame, which
+// a deformed instance's pool block is found by: `fs_resolve`'s own decode (R462).
+uint2 screen_hit_entry(ResolveParams* params, uint pair, out uint visible_index) {
+  visible_index = entry_of_pair(params->pair_entries, pair);
+  if (params->pairs != 0) return ((uint2*)params->pairs)[pair];
+  return visible_entry(params->visible, visible_index);
+}
+#else
 // The nearest surface along `ray` in top-level structure `scene` under `mask`, with the shadow
 // rays' rule for a non-opaque candidate (above). False when the ray met nothing before `ray.TMax`.
 bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out SceneHit hit) {
@@ -140,6 +152,7 @@ bool far_sun_blocked(ResolveParams* params, float3 origin, float3 direction, flo
   query.Proceed();
   return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
+#endif  // RESOLVE_RAY_SHADOWS
 
 // The hemisphere ambient a normal `x` receives before the scene's cache scales it: the sky's
 // harmonics, or the stand-in's two halves, as `fs_resolve` takes it.
@@ -267,11 +280,16 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
                  uint lite) {
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
+#ifdef RESOLVE_RAY_SHADOWS
   const uint visible_index =
       hit_visible_entry(params->hit_entries, params->instances, hit.geometry, hit.instance_id);
   bool is_static = false;
   const uint2 entry = hit_pair(params->visible, params->instances, params->mesh, visible_index,
                                hit.instance_id, is_static);
+#else
+  uint visible_index;
+  const uint2 entry = screen_hit_entry(params, hit.geometry, visible_index);  // R462
+#endif
   const InstanceDesc instance = instances[entry.x];
   const TriangleFetch tri =
       fetch_triangle(geo, instance, visible_index, entry.y, hit.primitive & 0xff);
@@ -369,6 +387,16 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   const float spread = foliage ? material_foliage_spread(material) : 0.0;
   if (foliage ? brdf_foliage_lights(surface, sun_dir, transmit, spread) : dot(n, sun_dir) > 0.0) {
     bool blocked = false;
+#ifndef RESOLVE_RAY_SHADOWS
+    // R462: what the resolve's own pixel takes, a share and not a yes or no.
+    float share = 1.0;
+    if (shadow) {
+      const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
+      const float3 side = foliage ? ray_side(surf.geometric, sun_dir) : surf.geometric;
+      share = shadow_visibility(params, k_shadow_sun, 0u, surf.position, side, bias, sun_dir, 1e30);
+      blocked = !(share > 0.0);
+    }
+#else
     if (shadow) {
       const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
       const float3 side = foliage ? ray_side(surf.geometric, sun_dir) : surf.geometric;
@@ -389,9 +417,13 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
         }
       }
     }
+#endif
     if (!blocked) {
       float3 sun = float3(params->sun.w);
       if (has_sky) sun = sky_light_at(sky, surf.position, sun_dir, sky->sun_illuminance.rgb);
+#ifndef RESOLVE_RAY_SHADOWS
+      sun *= share;
+#endif
       light += foliage ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
                        : brdf_direct(surface, sun_dir, sun);
     }

@@ -5440,6 +5440,8 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 
 R270's `gfx::k_spec_transmit_share` (270) is one more on the resolve's family, the bounce's sample and the reference's pipeline, in a scene with a transmitting material loaded with `renderer.glass.share` on, and on none by default ("Glass seen through", "A pane not seen through").
 
+R462's `gfx::k_spec_water_march` (462) is one more where a scene has water, the resolve traces nothing and `renderer.water.march_steps` is over 0, on every class of the fold: the open sea past its mesh is drawn by the sky's ([water](water.md#reflections-without-rays)).
+
 R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.reflect.cut_m` is over 0, the resolve traces and the scene has a smooth material. Its value is the distance, so each distance is a compile of its own.
 
 | id | constant | read in | set where |
