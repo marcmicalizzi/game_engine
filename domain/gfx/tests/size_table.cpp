@@ -448,8 +448,15 @@ static_assert(offsetof(gfx::RayVisibilityParams, tie_counts) == 264);  // R298, 
 // row.
 // 384, not 368: the frame's fires and lamps, an address and a count where the frame uploaded them
 // for the resolve, and a pad (R346, 2026-12-10). The block had no spare word, so it grew a row.
-ENGINE_EXPECT_SIZE(384, 8, gfx::PathTraceParams);
+// 432, not 384: what the ground's wetness is read by, the resolve's words by its names (R344,
+// 2026-12-22): two addresses, six words, the two measurement bits and a pad, three rows that the
+// wet module alone declares.
+ENGINE_EXPECT_SIZE(432, 8, gfx::PathTraceParams);
 static_assert(offsetof(gfx::PathTraceParams, lamps) == 368);
+static_assert(offsetof(gfx::PathTraceParams, water_shores) == 384);
+static_assert(offsetof(gfx::PathTraceParams, water_shore_count) == 400);
+static_assert(offsetof(gfx::PathTraceParams, water_time_s) == 416);
+static_assert(offsetof(gfx::PathTraceParams, shadow_flags) == 424);
 
 // 112, not 64: the occlusion and emissive textures, the occlusion strength, a sampler for each
 // slot (two 16-bit halves per word, the base colour keeping `sampler`) and one UV transform (a

@@ -147,7 +147,7 @@ Vec3 to_reference(const World& w, u32 i, Vec3 p) {
   return Vec3{p.x - zero.x, p.y - zero.y, p.z - zero.z};
 }
 
-// Whether the walk (visibility_resolve.slang, `water_ground_wetness_of`) asks a record's formula at
+// Whether the walk (water_ground.slang, `water_ground_wetness_of`) asks a record's formula at
 // a point of the reference's frame: a body's own height test in its box, or a bank that wets it. A
 // body asked may still answer nothing (a swash's front is elsewhere): the table has to hold it.
 bool walk_asks(const World& w, Vec3 p) {
