@@ -89,6 +89,8 @@ struct TowerLimits {
   i32 flight_width = 0;
   i32 dwelling_depth_max_cm = 0;
   u32 cars_per_hoistway = 0;
+
+  bool operator==(const TowerLimits&) const = default;
 };
 
 // The building rules, converted.
@@ -133,8 +135,10 @@ struct Rules {
   // Minimum clear width (the smaller side) and depth per space kind; zero where there is none.
   i32 min_width_cm[k_space_kinds] = {};
   i32 min_depth_cm[k_space_kinds] = {};
-  // Empty from every parameter file: `BuildingRules` has no field for them yet, so a caller sets
-  // them (docs/subsystems/city.md, "The point tower's limits").
+  // Empty from every parameter file: `BuildingRules` has no field for them yet, so a caller gives
+  // them to `params_from_schema` (docs/subsystems/city.md, "The point tower's limits"). They are in
+  // no authored parameter, so `plan_key` does not see them: a plan made with any is not to be
+  // cached by its key.
   TowerLimits tower;
 };
 
@@ -197,13 +201,20 @@ BuildingRules default_building_rules();
 // with `out` as it was, for a name that is not one.
 std::span<const char* const> point_tower_examples() noexcept;
 bool point_tower_example(std::string_view name, PointTowerLimits& out);
-// Converts and checks one set of limits, into `Rules::tower`. False with a sentence naming the
-// field when a number is out of range, or when one of a group is given without the others.
+// Converts and checks one set of limits, into `Rules::tower`; a figure between two of its units
+// goes to the stricter. False with a sentence naming the field when a number is out of range, or
+// when one of a group is given without the others.
 bool convert_tower_limits(const PointTowerLimits& source, TowerLimits& out, std::string& error);
+// Whether every district style that weighs the point tower has limits that size its stair in
+// `Rules::tower`. False with a sentence naming the district and the limits that are missing.
+// `params_from_schema` and `generate_plan` both ask it.
+bool check_tower_limits(const Params& params, std::string& error);
 
-// Converts and checks. False with a sentence naming the field when a number is out of range or a
-// table names the same kind twice.
-bool params_from_schema(const IslandParams& source, Params& out, std::string& error);
+// Converts and checks. False with a sentence naming the field when a number is out of range, a
+// table names the same kind twice, or a style weighs the point tower and `tower` does not size its
+// stair. `tower` is the point tower's limits, which no parameter file can give yet; null is none.
+bool params_from_schema(const IslandParams& source, Params& out, std::string& error,
+                        const PointTowerLimits* tower = nullptr);
 bool read_params_file(const std::string& path, Params& out, std::string& error);
 bool write_params_file(const std::string& path, const IslandParams& params, std::string* error);
 

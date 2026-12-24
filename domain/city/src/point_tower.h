@@ -27,8 +27,8 @@ struct PointTowerPlate {
   i32 height_max_cm = 0;  // the lowest of the style's height and the limits' tall height
 };
 
-// Whether the rules say how long a stair is. The core cannot be drawn without it, so rules that
-// pick no limits build no point tower.
+// Whether the rules say how long a stair is. The core cannot be drawn without it; a plan whose
+// parameters weigh the archetype without it is refused (`check_tower_limits`).
 bool sizes_point_tower(const Rules& r) noexcept;
 
 // The deepest plate the lot takes, or false when it takes none.

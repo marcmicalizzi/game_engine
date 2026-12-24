@@ -199,7 +199,9 @@ void build_tile_index(Plan& plan);
 // ---- identity ----------------------------------------------------------------------------------
 
 // The plan's derived-data key: the canonical JSON of the parameters, hashed with the generator
-// version. Nothing about the machine: the same parameters are the same key everywhere.
+// version. Nothing about the machine: the same parameters are the same key everywhere. It does not
+// see a point tower's limits (`Rules::tower`), which no authored parameter carries: never cache a
+// plan made with any by its key.
 u64 plan_key(const IslandParams& params);
 // "<ddc_root>/city/<key as 16 hex digits>".
 std::string plan_cache_dir(std::string_view ddc_root, u64 key);

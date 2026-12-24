@@ -413,7 +413,7 @@ struct BuildingRules @version(1) {
 /// What a point tower is held to beside the building rules (docs/subsystems/city.md, "The point
 /// tower's limits"). A limit left out limits nothing: none has a default, because each is some
 /// place's regulation or somebody's choice. The three of the stair are what the core is sized by,
-/// so rules without them build no point tower.
+/// so an island that weighs the archetype without them is refused.
 struct PointTowerLimits @version(1) {
   /// A storey's largest area, square metres.
   storey_area_max: f32?

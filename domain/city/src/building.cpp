@@ -527,10 +527,13 @@ struct Maker {
 
     // The core's two rows: a stair and then the main cars and the shaft in the first, the other
     // cars and then the other stair in the second, at most as many cars to a hoistway as the limits
-    // allow.
+    // allow and as `Core::elevators` can count.
+    constexpr u32 k_core_cars_max = 255;
+    static_assert(static_cast<decltype(Core::elevators)>(k_core_cars_max) == k_core_cars_max);
     const i32 length = plate.along_z ? plate.core.depth() : plate.core.width();
     auto fit = [&](i32 room) {
-      const u32 n_fit = static_cast<u32>(std::max(room, 0) / r.elevator_cm);
+      const u32 n_fit =
+          std::min(static_cast<u32>(std::max(room, 0) / r.elevator_cm), k_core_cars_max);
       return r.tower.cars_per_hoistway > 0 ? std::min(n_fit, r.tower.cars_per_hoistway) : n_fit;
     };
     const u32 fit_main = fit(length - r.stair_cm - r.shaft_cm);
