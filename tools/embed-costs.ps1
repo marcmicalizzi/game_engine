@@ -29,7 +29,8 @@
 
   Files under the tree's Testing directory are fixtures of the tools' own tests and are not read.
 
-  Exit codes: 0 done, 1 no measurement in the tree or a file that is not one (named), 2 usage error.
+  Exit codes: 0 done, 1 no measurement in the tree or a file that is not one (named), 2 no -BuildDir or
+  one that is not a directory. A parameter it does not have is PowerShell's own error, exit 1.
 #>
 [CmdletBinding()]
 param([string]$BuildDir, [switch]$Modules)
