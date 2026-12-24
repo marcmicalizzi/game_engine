@@ -1,0 +1,121 @@
+// particles component and record types (ADR-0007, ADR-0027; docs/subsystems/particles.md). The
+// capability's own types live with the capability, so adding them touches no shared file, and
+// ENGINE_WITH_PARTICLES=OFF takes them out of the build with everything else it owns. `Transform`
+// is not here: it is the world's (schemas/world.schema).
+//
+// **No field here has a default that means anything.** A zero in a size, a density, a speed's
+// maximum, a life or a hot particle's temperature is "not stated", and an emitter that states none
+// emits nothing and is counted as refused, with the field's name in the sentence. What is measured
+// of each is docs/experiments/particles-grounding.md's; what no source gave is the author's.
+namespace engine.particles
+import "world.schema"
+
+/// What a particle's temperature does.
+enum Thermal : u8 {
+  /// The air's own: dust, spray, ash.
+  Cold = 0
+  /// Held for the particle's life: an ember that glows because it is burning.
+  Burning = 1
+  /// Falls toward the air's by an e-fold every `cooling`: a hot speck that has gone out.
+  Cooling = 2
+}
+
+/// What makes an entity throw particles from its `Transform`. Without one an entity costs nothing
+/// (plan 11 §11.10). A range is three numbers, the least, the mean and the most; all three equal is
+/// one value, and otherwise the mean lies strictly between.
+struct Emitter @version(1) @kind(component) {
+  /// Tells two emitters' particles apart beside the entity's id.
+  seed: u32 = 0
+  /// Particles a second while the emitter runs.
+  rate_per_s: f32 = 0
+  /// Particles thrown at once on the emitter's first tick.
+  burst: u32 = 0
+  /// The world's game time the emitter starts at: it throws from the first tick past it, so one
+  /// made with the time it is made at throws on the next tick, and a burst whose start has gone by
+  /// never does.
+  start: f64 = 0 @unit(s)
+  /// How long it runs; 0 is for ever. A burst is thrown whatever this says.
+  duration: f32 = 0 @unit(s)
+  /// The leaving speed.
+  speed_min: f32 = 0 @unit("m/s")
+  speed_mean: f32 = 0 @unit("m/s")
+  speed_max: f32 = 0 @unit("m/s")
+  /// The half angle of the cone particles leave in, about the entity's +y: 0 a line, a half turn
+  /// every way. Even over the cone's solid angle.
+  spread: f32 = 0 @unit(rad)
+  /// The particle's diameter, taken as a sphere's.
+  diameter_min: f32 = 0 @unit(m)
+  diameter_mean: f32 = 0 @unit(m)
+  diameter_max: f32 = 0 @unit(m)
+  /// The particle's density, kg/m^3.
+  density_kg_m3: f32 = 0
+  life_min: f32 = 0 @unit(s)
+  life_mean: f32 = 0 @unit(s)
+  life_max: f32 = 0 @unit(s)
+  /// How fast the air itself rises round the particles, over the wind: a fire's plume.
+  updraft: f32 = 0 @unit("m/s")
+  thermal: Thermal = Cold
+  /// What a burning or cooling particle leaves at.
+  temperature: f32 = 0 @unit(K)
+  cooling: f32 = 0 @unit(s)
+  /// How fast a puff's own turbulence spreads it, m^2/s; 0 is not at all.
+  diffusivity_m2_s: f32 = 0
+}
+
+/// A thing that throws particles: a fire's sparks, a grinder's, the dust where something landed.
+/// Authored in the units a designer types: degrees for the cone and millimetres for the sizes.
+struct ParticleEmitter @version(1) @kind(record) {
+  name: string
+  position: worldpos @unit(m)
+  orientation: quat
+  seed: u32 = 0
+  rate_per_s: f32 = 0
+  burst: u32 = 0
+  start: f64 = 0 @unit(s)
+  duration: f32 = 0 @unit(s)
+  speed_min: f32 = 0 @unit("m/s")
+  speed_mean: f32 = 0 @unit("m/s")
+  speed_max: f32 = 0 @unit("m/s")
+  spread: f32 = 0 @unit(deg)
+  diameter_min: f32 = 0 @unit(mm)
+  diameter_mean: f32 = 0 @unit(mm)
+  diameter_max: f32 = 0 @unit(mm)
+  density_kg_m3: f32 = 0
+  life_min: f32 = 0 @unit(s)
+  life_mean: f32 = 0 @unit(s)
+  life_max: f32 = 0 @unit(s)
+  updraft: f32 = 0 @unit("m/s")
+  thermal: Thermal = Cold
+  temperature: f32 = 0 @unit(K)
+  cooling: f32 = 0 @unit(s)
+  diffusivity_m2_s: f32 = 0
+}
+
+/// An emitter is a transform and what it throws. Nothing is written back: the particles are
+/// nobody's state, and what the emitter is stays its author's.
+materialize ParticleEmitter {
+  Transform.position = position
+  Transform.orientation = orientation
+  Emitter.seed = seed
+  Emitter.rate_per_s = rate_per_s
+  Emitter.burst = burst
+  Emitter.start = start
+  Emitter.duration = duration
+  Emitter.speed_min = speed_min
+  Emitter.speed_mean = speed_mean
+  Emitter.speed_max = speed_max
+  Emitter.spread = spread
+  Emitter.diameter_min = diameter_min
+  Emitter.diameter_mean = diameter_mean
+  Emitter.diameter_max = diameter_max
+  Emitter.density_kg_m3 = density_kg_m3
+  Emitter.life_min = life_min
+  Emitter.life_mean = life_mean
+  Emitter.life_max = life_max
+  Emitter.updraft = updraft
+  Emitter.thermal = thermal
+  Emitter.temperature = temperature
+  Emitter.cooling = cooling
+  Emitter.diffusivity_m2_s = diffusivity_m2_s
+  parent = ChildOf
+}

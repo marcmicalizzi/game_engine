@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R474",
+  "reason": "The experiments index gains the row of the sparks and dust grounding page, which a new page there must have",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/ci/what-to-run.md": -2,
+    "page:docs/experiments/README.md": 341
+  }
+}
