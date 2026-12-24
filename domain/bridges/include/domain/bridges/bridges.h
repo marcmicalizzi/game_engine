@@ -56,8 +56,10 @@ namespace engine::bridges {
 
 // The solver's version, in every recipe's source hash: a change that moves a member bumps it.
 // 3 (G186): three materials, the timber's UVs along its grain. 4 (G186): a small timber bridge at
-// the bank, and steps at a deck's ends.
-inline constexpr u32 k_bridge_version = 4;
+// the bank, and steps at a deck's ends. The step after 4 (P70): the stringers' diameter by the
+// handbook's log table. Its number is owed: the name below is declared nowhere, so nothing that
+// includes this header compiles until the number stands in its place.
+inline constexpr u32 k_bridge_version = P70_BRIDGE_VERSION_OWED;
 
 // ---- the grounded constants (docs/experiments/footbridges.md, each against its source) ---------
 
@@ -84,11 +86,20 @@ inline constexpr i32 k_pier_found_mm = 200;
 inline constexpr i32 k_clapper_min_d84_mm = 256;
 inline constexpr i32 k_clapper_max_width_mm = 8000;
 // The foot log: at least 457 mm (18 in) through, its top hewn flat at least 250 mm (10 in) wide
-// (the notebook), over up to this span; log stringers past it (the TCV: 250 mm logs at about 5 m
-// to 400 mm at about 10 m; designs past 9 m want an engineer).
+// (the notebook), over up to this span; log stringers past it (the TCV: designs past 9 m want an
+// engineer). Both limits are the clear span's.
 inline constexpr i32 k_foot_log_mm = 480;
 inline constexpr i32 k_foot_log_max_span_mm = 5000;
 inline constexpr i32 k_stringers_max_span_mm = 9000;
+// The stringers' logs: the longest span two logs of a diameter carry under a 750 to 900 mm deck
+// (the TCV's handbook, "Design of superstructure"; footbridges.md, "The stringers' diameter by
+// span"). `stringer_diameter_mm` reads it straight between the rows, which is a choice.
+struct StringerLog {
+  i32 span_mm;
+  i32 diameter_mm;
+};
+inline constexpr StringerLog k_stringer_logs[] = {
+    {5000, 250}, {6700, 300}, {8000, 350}, {9750, 400}};
 // The stringer deck: the Forest Service's least clear width for hikers (3 ft, 914 mm), the TCV's
 // 900 mm; planks 150 by 50 mm with 20 mm gaps (the TCV's boards; the notebook's 3/4 in gaps).
 inline constexpr i32 k_deck_mm = 900;
@@ -208,6 +219,9 @@ bool crossing_in_range(const Crossing& crossing, std::string& why);
 i64 profile_at(const Crossing& crossing, i64 x_mm) noexcept;
 // The bankfull depth: the lower of the two banks' tops at the bankfull width's edges, over the bed.
 i32 bankfull_depth_mm(const Crossing& crossing) noexcept;
+// A stringer's diameter for a span between its sills' middles: `k_stringer_logs` read straight
+// between its rows and held at its ends. Integer arithmetic, rounded to nearest.
+i32 stringer_diameter_mm(i32 span_mm) noexcept;
 // **The form rule** (bridges.md, "The form").
 BridgeForm choose_form(const Crossing& crossing) noexcept;
 // A crossing's seed: the layer's mixed with its route, line and station, never its tile.

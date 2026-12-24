@@ -65,9 +65,12 @@ ground):
   whichever is highest): a clapper keeps no freeboard, and floods go over it.
 - **A foot log**: a 480 mm log hewn flat on top to about 250 mm (the notebook's 18 in and 10 in),
   overhanging each sill by 250 mm; the sills are 300 mm logs across the path.
-- **Log stringers**: two logs, 250 mm through at a 5 m span to 400 mm at 10 m (the TCV), hewn 50 mm
-  for the planks' bearing (the specification), under 150 × 50 mm planks with 20 mm gaps across a
-  900 mm deck.
+- **Log stringers**: two logs whose diameter is the TCV's log table's (`k_stringer_logs`,
+  `stringer_diameter_mm`): 250 mm to a span of 5.0 m, 300 mm at 6.7, 350 mm at 8.0 and 400 mm from
+  9.75, straight between the rows ([the figures](../experiments/footbridges.md#the-stringers-diameter-by-span)).
+  The span it is read at is between the sills' middles, 300 mm over the clear span, so the
+  stringers built are 259 mm (5.3 m) to 387 mm (9.3 m) through. Each is hewn 50 mm for the planks'
+  bearing (the specification), under 150 × 50 mm planks with 20 mm gaps across a 900 mm deck.
 - **Seats**: a timber bridge's underside stands where [the deck's height](#the-decks-height) puts
   it, and over the ground at both sills. A sill whose underside is in the ground under the whole of
   it lies there, sunk at most a third of its diameter (the specification's mud sills); one that
@@ -268,6 +271,9 @@ recipe (the same size again), and a bridge's mesh exists only while its tile is 
 ## Invariants
 
 - The form rule at each form's smallest and largest crossing (`bridges: the form rule …`).
+- The stringers' diameter is the log table's at its rows, straight between them and held at its
+  ends, asked of the function and of solved bridges to the longest span built
+  (`… the stringers' diameter …`, P70).
 - Every member rests on the member it names or in the ground, and a spanning member has a support
   under each end; nothing below bankfull in the channel but a pier or a stone, no sill or abutment
   inside the bankfull width; a timber deck's underside where the deck's height puts it, and higher

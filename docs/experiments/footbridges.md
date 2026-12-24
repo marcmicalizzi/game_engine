@@ -16,7 +16,7 @@ table with the source it was checked against, and the numbers that are choices s
 | S3 | USDA Forest Service MTDC, *Locating Your Trail Bridge for Longevity* (1023-2808, 2010), pages 2 to 5, 12 and 13 (page 12 reproduces FSH 7709.56b ch. 7, the trail bridge design criteria) | full text of the pages |
 | S4 | USDA Forest Service, *Trail Bridge Catalog* (MTDC 0823-2W01): deck girder, single span, rail systems, abutments | full text of the pages |
 | S5 | USDA Forest Service, *Forest Trail Handbook*, section X, Bridges, §55 and table 5 (undated; a search dated it 1935, not confirmed) | the page, its table garbled in the fetch |
-| S6 | The Conservation Volunteers (formerly BTCV), *Footpaths* handbook, online edition: types of bridge, footbridges, abutments and end seats, design of superstructure, stone slab paths | full text, except the superstructure tables (a summary) |
+| S6 | The Conservation Volunteers (formerly BTCV), *Footpaths* handbook, online edition: types of bridge, footbridges, abutments and end seats, design of superstructure, stone slab paths | full text; the superstructure page's log table read 2026-12-24 (a summary until then) |
 | S7 | Historic England list entries: Tarr Steps 1247822 (via the Exmoor HER), Postbridge clapper bridge 1105432 | full text; 1002508 (Postbridge's scheduling) a search summary only |
 | S8 | Murray et al.'s gait values (step length on level ground), from a university gait page | a secondary page |
 | S9 | USDA Forest Service, low-volume roads best practices, chapter 10, Bridges | full text of the extracted chapter; a road guide |
@@ -110,8 +110,8 @@ neighbours").
 | Foot log diameter, `k_foot_log_mm` | 480 mm | S1: a single foot log at least 457 mm (18 in) through, its walking surface hewn at least 250 mm (10 in) wide | from the source |
 | Foot log's longest span, `k_foot_log_max_span_mm` | 5 m | S4: a foot log spans 3 to 12 m (10 to 40 ft); the 18 in minimum makes the short end realistic | **a choice** within the source's range |
 | Stringers' longest span, `k_stringers_max_span_mm` | 9 m | S6: its designs suit spans "under nine metres", longer want an engineer; S4: log deck girders 3 to 15 m | from the source |
-| Stringer diameter by span | 250 mm at 5 m to 400 mm at 10 m, straight between | S6 (summary): round log mains of 250 mm at about 5 m to 400 mm at about 10 m; S5's 1930s table (4 logs of 12 in at 36 ft) agrees with a bending check at 1,200 psi | from the source; the straight line between is a choice |
-| Two stringers under a 900 mm deck | — | S6 (summary): two logs for the narrower decks, three for 1200 mm | from the source |
+| Stringer diameter by span, `k_stringer_logs` (P70) | 250 mm to 5.0 m, 300 mm at 6.7, 350 mm at 8.0, 400 mm from 9.75; straight between | S6's log table, read 2026-12-24 ([below](#the-stringers-diameter-by-span)); S5's 1930s table (4 logs of 12 in at 36 ft) agrees with a bending check at 1,200 psi | the four rows from the source; the straight line between them is a choice |
+| Two stringers under a 900 mm deck | — | S6, the same table: two logs for decks of 750 to 900 mm, three for 1200 mm | from the source |
 | Deck width, `k_deck_mm` | 900 mm | S3 (FSH 7709.56b): hiker clear width at least 3 ft (914 mm); S6: 750 / 900 / 1200 mm | from the sources |
 | Planks, `k_plank_mm`, `k_plank_thick_mm`, `k_plank_gap_mm` | 150 × 50 mm, 20 mm gaps | S6: deck boards 150 × 50 mm softwood; S1 and S2: puncheon decking with 3/4 in (20 mm) gaps | from the sources |
 | Stringers hewn 50 mm for the planks | 50 mm | S2 §961: stringers hewn up to 2 in (50 mm) for plank bearing | from the source |
@@ -124,6 +124,33 @@ neighbours").
 | The minor span, `k_minor_span_mm` (G186) | 6.1 m clear | S11: a minor trail bridge is a wood bridge of 20 ft clear span or less (an inspection class) | the number from the source; **its use as the line a choice** |
 | An approach's steps: `k_riser_mm`, `k_step_going_mm`, `k_max_steps` (G186) | 200 mm, 300 mm, 4 an end | none: no footbridge source gives a step | **choices** |
 | An approach keeps the path's grade cap | the route's `grade_cap` | none: no approach grade for a bridge that is not accessible was found; S1: approaches climb a short way above high water and drain away from the deck; S11: a deck's grade at most 5 % | **a choice** |
+
+### The stringers' diameter by span
+
+P70 (2026-12-24). S6's page "Design of superstructure" (conservationhandbooks.com) gives, for two
+logs under a deck 750 to 900 mm wide, the longest span each average log diameter serves: 5.0 m for
+250 mm, 6.7 m for 300, 8.0 m for 350 and 9.75 m for 400. It gives no load. The page was read on
+2026-12-24 through a fetch's account of it; the site carries a copyright notice, and what is taken
+is those figures, stated here in this page's own form.
+
+Until then the solver ran one straight line from 250 mm at 5 m to 400 mm at 10 m, the two ends a
+summary of the same page had given ("about 5 m", "about 10 m"). Against the table that line is
+right at 5 m, a millimetre thick at 6.7 m and up to 10 mm thin past it:
+
+| Span between the sills' middles | The table, straight between its rows | The line before it |
+|---|---|---|
+| 5.0 m | 250 mm | 250 mm |
+| 6.7 m | 300 mm | 301 mm |
+| 8.0 m | 350 mm | 340 mm |
+| 9.0 m | 379 mm (between two rows) | 370 mm |
+| 9.3 m, the longest built | 387 mm (between two rows) | 379 mm |
+
+Two things here are choices. The diameter between two rows is read straight, where the rows read as
+limits ask for the next log up; under the first row and past the last it is held. And where S6
+measures its span was not noted when its page was read: the solver measures between the sills'
+middles, 300 mm over the clear span `k_stringers_max_span_mm` limits, which errs to the thicker
+log. So the stringers built run from 5.3 to 9.3 m, inside the table, and neither held end is
+reached by a plan.
 
 ## What the sources say the forms are for
 

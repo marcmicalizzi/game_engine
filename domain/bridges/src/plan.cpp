@@ -232,11 +232,9 @@ void plan_timber(const Crossing& c, Draws& d, BridgePlan& p, bool foot_log) {
     p.x_start = log.x0;
     p.x_end = log.x1;
   } else {
-    // The stringers' diameter by span: the TCV's 250 mm at about 5 m to 400 mm at about 10 m,
-    // straight between and held at the ends.
-    const i32 span = s1 - s0;
-    const i32 dia = std::clamp(
-        250 + static_cast<i32>(div_round(static_cast<i64>(span - 5000) * 150, 5000)), 250, 400);
+    // The stringers' diameter by the TCV's log table (`k_stringer_logs`), at the span between the
+    // sills' middles: a sill's 300 mm over the clear span, which errs to the thicker log.
+    const i32 dia = stringer_diameter_mm(s1 - s0);
     const i32 length = k_deck_mm + 400;
     const i32 a = timber_seat(p, d, c, s0, sill, length, soffit);
     timber_seat(p, d, c, s1, sill, length, soffit);
@@ -410,6 +408,20 @@ i32 bankfull_depth_mm(const Crossing& c) noexcept {
   const i64 half = static_cast<i64>(c.width_mm) / 2;
   const i64 top = std::min(profile_at(c, -half), profile_at(c, half));
   return static_cast<i32>(std::max<i64>(top - c.bed_mm, 0));
+}
+
+i32 stringer_diameter_mm(i32 span_mm) noexcept {
+  StringerLog below = k_stringer_logs[0];
+  if (span_mm <= below.span_mm) return below.diameter_mm;
+  for (const StringerLog& row : k_stringer_logs) {
+    if (span_mm <= row.span_mm)
+      return below.diameter_mm +
+             static_cast<i32>(div_round(static_cast<i64>(span_mm - below.span_mm) *
+                                            (row.diameter_mm - below.diameter_mm),
+                                        row.span_mm - below.span_mm));
+    below = row;
+  }
+  return below.diameter_mm;
 }
 
 BridgeForm choose_form(const Crossing& c) noexcept {

@@ -168,6 +168,45 @@ TEST_CASE("bridges: the form rule at the smallest and the largest crossing of ea
   CHECK(none.members.empty());
 }
 
+// P70: the logs' diameter is the handbook's table (footbridges.md, "The stringers' diameter by
+// span"), its four rows and straight between them. Between the last two rows:
+//   9.0 m: 350 + 50 * (9000 - 8000) / (9750 - 8000) = 350 + 28.57 = 379 mm
+//   9.3 m: 350 + 50 * (9300 - 8000) / (9750 - 8000) = 350 + 37.14 = 387 mm
+// One straight line from 250 mm at 5 m to 400 mm at 10 m, the rule before it, gives 250, 301, 340,
+// 370 and 379 mm at 5.0, 6.7, 8.0, 9.0 and 9.3 m: right at the first and wrong at the other four.
+TEST_CASE("bridges: the stringers' diameter is the handbook's table read straight between rows") {
+  CHECK(stringer_diameter_mm(5000) == 250);
+  CHECK(stringer_diameter_mm(6700) == 300);
+  CHECK(stringer_diameter_mm(8000) == 350);
+  CHECK(stringer_diameter_mm(9000) == 379);
+  // Held at both ends.
+  CHECK(stringer_diameter_mm(4000) == 250);
+  CHECK(stringer_diameter_mm(9750) == 400);
+  CHECK(stringer_diameter_mm(12000) == 400);
+  // And in a solved bridge, whose sills' middles stand 1100 mm further apart than the stream is
+  // wide (a 400 mm setback and half a 300 mm sill each side). The last is the widest stream
+  // stringers cross: a clear span of 9 m, 9.3 m between the sills' middles. A span of 5.0 m is a
+  // foot log's, so no plan reaches the first row.
+  struct Planned {
+    i32 width, span, diameter;
+  };
+  const Planned planned[] = {
+      {5600, 6700, 300}, {6900, 8000, 350}, {7900, 9000, 379}, {8200, 9300, 387}};
+  for (const Planned& want : planned) {
+    CAPTURE(want.width);
+    const BridgePlan p = solved(stream(want.width, 900));
+    REQUIRE(p.form == BridgeForm::stringers);
+    CHECK(p.span + 300 == want.span);
+    u32 stringers = 0;
+    for (const Member& m : p.members) {
+      if (m.kind != MemberKind::stringer) continue;
+      CHECK(m.y1 - m.y0 == want.diameter);
+      ++stringers;
+    }
+    CHECK(stringers == 2);
+  }
+}
+
 // Hostile (T198, fuzzing-design.md's fifth list): a crossing is a writer's, and its heights were
 // held only as water above bed. A clapper's water 10^9 mm over its bed stacks its piers from below
 // the bed to the soffit above the water, 10^9 / 300 = 3.3 x 10^6 stones a pier (that arithmetic,
@@ -588,12 +627,16 @@ TEST_CASE(
 
 TEST_CASE("bridges: the same bytes on every toolchain, pinned") {
   // Pinned on MSVC (x64, msvc-debug) 2026-11-11; GCC and Clang at v3 and GCC at v2 reproduce them.
+  // The fourth, stringers over 7 m, moved with P70: its logs are 353 mm through where they were
+  // 343, and the deck on them 10 mm higher. Its two values are owed: zero fails both checks, and
+  // the failure prints the plan's and the mesh's.
+  constexpr u64 P70_PIN_OWED = 0;
   const Crossing cases[] = {stream(3000, 400), stream(6000, 800, 400, 300), stream(3000, 800),
                             stream(7000, 900, 0, 300)};
   const u64 plan_pins[] = {0x1599dbc7f6e3f185ull, 0xbb3f59df948f2011ull, 0x934862ac4dcaca46ull,
-                           0x4b3550ca63cc3a80ull};
+                           P70_PIN_OWED};
   const u64 mesh_pins[] = {0xf63ee472b509b0bdull, 0x4a47a8084a7606a5ull, 0x35f44210eb8fc628ull,
-                           0xc9c9bc502972a785ull};
+                           P70_PIN_OWED};
   for (u32 i = 0; i < 4; ++i) {
     MeshPart parts[k_materials];
     BridgePlan plan;
