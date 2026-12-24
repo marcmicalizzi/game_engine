@@ -442,6 +442,9 @@ struct ResolvedSettings {
   u32 lamp_maps = 0;
   // The shadow maps' runs of the visible list: a cascade each, then a lamp each.
   u32 shadow_runs() const noexcept { return csm ? shadow_cascades + lamp_maps : 0u; }
+  // Whether a cascade may be kept between frames (R49's cache): never beside the lamps' maps, whose
+  // tiles are cleared with the whole atlas. The cache yields, said once by `resolve_lamp_maps`.
+  bool may_keep_cascades() const noexcept { return lamp_maps == 0; }
   // The cascades are cut by their own texels as well as the picture's LOD (R103): `csm`, the
   // setting and the `renderer.shadow.texel_lod` tunable all on. `shadow_texel_error` is the world
   // error a cascade accepts, in its texels: `renderer.shadow.texel_error`, by default

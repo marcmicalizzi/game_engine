@@ -8,6 +8,7 @@
 #include "shadow_fixture.h"
 
 #include <core/base/macros.h>
+#include <core/log/log.h>
 #include <domain/gfx/lamp_shadow_map.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/fire.h>
@@ -20,8 +21,10 @@
 #include <brdf_reference.h>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -128,6 +131,59 @@ TEST_CASE("renderer: a change of the lamps' maps is a rebuild and one of the cas
   REQUIRE(two.lamp_maps == 2u);
   CHECK(settings_change(none, four) == SettingsChange::rebuild);
   CHECK(settings_change(four, two) == SettingsChange::swap);
+}
+
+TEST_CASE("renderer: kept cascades are refused in one line while the lamps have maps") {
+  constexpr const char* k_cache = "renderer.shadow.cascade_cache";
+  // The switch is R49's: a build without it has this one for the length of the case.
+  std::optional<tunables::Bool> stand_in;
+  if (tunables::find(k_cache) == nullptr) stand_in.emplace(k_cache, false, "a case's stand-in");
+  struct CacheOff {
+    ~CacheOff() { (void)tunables::apply_overrides("renderer.shadow.cascade_cache=false"); }
+  } cache_off;
+  struct CaptureLog {
+    log::RingSink sink{256};
+    CaptureLog() { log::add_sink(&sink); }
+    ~CaptureLog() { log::remove_sink(&sink); }
+  } capture;
+  const auto refusals = [&capture] {
+    u32 lines = 0;
+    capture.sink.for_each(0, [&lines](const log::RingSink::Entry& entry) {
+      if (entry.message.find("renderer.shadow.cascade_cache") == std::string_view::npos) return;
+      ++lines;
+      CHECK(entry.level == log::Level::Warn);
+      CHECK(entry.message.find("renderer.shadow.lamp_maps") != std::string_view::npos);
+    });
+    return lines;
+  };
+
+  const LampMaps on(2);
+  const ResolvedSettings lamps = resolved_for(ShadowMode::Cascaded, maps_device());
+  REQUIRE(lamps.lamp_maps == 2u);
+  CHECK_FALSE(lamps.may_keep_cascades());
+  CHECK(refusals() == 0u);  // nobody asked for the cache
+
+  // The cache asked for second: one line, and what is drawn is what was drawn.
+  REQUIRE(tunables::apply_overrides("renderer.shadow.cascade_cache=true"));
+  const ResolvedSettings both = resolved_for(ShadowMode::Cascaded, maps_device());
+  CHECK(refusals() == 1u);
+  CHECK(both.lamp_maps == 2u);
+  CHECK(both.shadow_runs() == lamps.shadow_runs());
+  CHECK_FALSE(both.may_keep_cascades());
+  CHECK(settings_change(lamps, both) == SettingsChange::unchanged);
+
+  // The cache alone may keep, and nothing is said; nor is it where no lamp can have a map.
+  LampMaps::set(0);
+  CHECK(resolved_for(ShadowMode::Cascaded, maps_device()).may_keep_cascades());
+  CHECK(refusals() == 1u);
+  LampMaps::set(1);
+  CHECK(resolved_for(ShadowMode::RayTraced, ray_device()).may_keep_cascades());
+  CHECK(refusals() == 1u);
+  // The lamps asked for second: the cache yields all the same.
+  const ResolvedSettings second = resolved_for(ShadowMode::Cascaded, maps_device());
+  CHECK(refusals() == 2u);
+  CHECK(second.lamp_maps == 1u);
+  CHECK_FALSE(second.may_keep_cascades());
 }
 
 TEST_CASE("renderer: the lamps' maps move no pipeline while off and never a traced one") {
