@@ -21,7 +21,7 @@ foam line) is kept whole as the **low tier** ("The quality setting", below).
 | Monahan & O'Muircheartaigh (1980), *J. Phys. Oceanogr.* 10, 2094 (as Andreas & Monahan 2000 cite it) | whitecap cover W = 3.84 × 10⁻⁶ U₁₀^3.41 (a fraction; U₁₀ in m/s), the sum of stage A (the active crests) and stage B (the decaying patches) | Andreas & Monahan (2000) and a conference summary |
 | Callaghan, Deane & Stokes (2012), *JGR*; Callaghan (2024) | a whitecap's foam decays with e-folding times of 0.2 to 10.4 s an event, longer for larger patches | 2012's abstract (its university's copy refused the fetch, 2026-12-24); 2024 read as text that day (*JGR Oceans*, doi 10.1029/2023JC020193, CC BY 4.0): with 2012's field data, a whitecap's whole life about 2 to 20 s at sea, 1 to 5 s in filtered laboratory water and up to 10 with a surfactant |
 | Koepke (1984), "Effective reflectance of oceanic whitecaps", *Applied Optics* 23, 1816; Frouin, Iacobellis & Deschamps (2001), *Geophys. Res. Lett.* 28, 1523 | dense fresh foam reflects at most about 55 % of visible light, isotropically; a whitecap's reflectance averaged over its life is about 22 %, because it thins as it ages; bubbles under the surface brighten the water's own colour | read 2026-12-24: Koepke's abstract and two tables on the publisher's page (the text is for subscribers), which have the 22 %, and a patch's effective 41 % at one second old and 16 % at ten; Frouin and others whole, as text, who credit the 55 % to earlier measurements. Dierssen (2019, *Front. Earth Sci.* 7, 14) calls it the maximum Koepke assumed |
-| Battjes (1974), Galvin (1968): the surf similarity parameter | ξ₀ = tan β / √(H₀/L₀): spilling under 0.5, plunging 0.5 to 3.3, surging and collapsing over 3.3 | recalled; the classification is textbook |
+| Battjes (1974), Galvin (1968): the surf similarity parameter | ξ₀ = tan β / √(H₀/L₀): spilling under 0.5, plunging 0.5 to 3.3, surging and collapsing over 3.3 (offshore; 0.4 and 2.0 at the breaker), from Galvin's tests on slopes of 1:5 to 1:20, the change gradual | Battjes read 2026-12-23 on the conference's site, pp. 469–470; Galvin not opened |
 | Ihmsen, Akinci, Akinci & Teschner (2012), "Unified spray, foam and air bubbles for particle-based fluids", *The Visual Computer* | the graphics literature's split of white water into spray (in the air), foam (on the surface) and bubbles (under it), each with its own motion and life | the title page and the abstract |
 | Vlachos (2010), Portal 2's flow maps; Gonzalez-Ochoa (2016), "Rendering rapids in Uncharted 4" (SIGGRAPH course) | games draw a river's foam as textures carried by a flow map, two phases cross-faded, and the white's place from a painted or simulated mask | the engine's own flow map is Vlachos's ([flowing-water](flowing-water.md)); the Uncharted talk from a summary |
 
@@ -397,7 +397,9 @@ sheet, drew the band between the still waterline and the run-up's front as one m
 surf's lace and the sheet's met on the still waterline as a ruled seam; and one octave drew holes of
 one size. The numbers chosen: the foam a front laid covers (t1 / t)^(2/3) of what it did as the
 sheet stretches (Ritter's dam break, whose velocity gradient is 2 / (3 t), carried to a slope by
-Shen and Meyer 1963, as Peregrine and Williams 2001 use it: recalled, not read), from a collapse
+Shen and Meyer 1963: not opened, but read 2026-12-24 as Hu, Li, He, Pähtz and Yue 2015, *Coastal
+Eng.* 96, 27–37, arXiv 1412.7711, §3.2.1, restate it, for a plane beach without friction; the 2/3 power is
+*derived* from it), from a collapse
 `k_swash_spread_t0` = 0.03 of a period; lines of foam 9 to 27 cm wide, broken by a 3 m field, on the zero line of a 1.5 m field
 drawn out along the run, the density a quarter between and 1.75 times on them; the lace's cell 0.1 m + 1.5 times the
 depth, to the raft's 0.6 H; three octaves a factor of two apart, the finer at 0.35; the surf's and
