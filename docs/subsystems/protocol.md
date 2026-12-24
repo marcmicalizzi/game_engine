@@ -455,6 +455,7 @@ A credential that may only read — one that names no role, or a role the host c
 | `doc.layers`, `doc.objects`, `doc.get`, `doc.diff`, `doc.validate`, `doc.journal`, `doc.describe`, `doc.query`, `doc.blob`, `doc.checkpoints` | read | |
 | `doc.transactions`, `lease.list`, `task.list`, `review.list` | read | they drop what has lapsed (housekeeping, above) |
 | `tunables.list`, `log.tail`, `gpu.adapters`, `gpu.displays`, `audio.devices`, `schema.types`, `schema.describe` | read | |
+| `script.types`, `script.check` | read | text in, text out: the script is compiled and never run ([scripting](scripting.md#checking-a-script-before-it-runs)) |
 | `render.benchmark`, `render.progress`, `render.scenes` | read | GPU work and the host's counts; `render.benchmark` writes no file (its only path is `camera_path`, read) |
 | `editor.state` | read | |
 | `session.open` | read that leaves a file, with `create` | makes a document directory |

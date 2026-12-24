@@ -11,7 +11,7 @@ engine_app(NAME engine_cli OUTPUT engine-cli
             tests/cli_tests.cpp tests/render_tests.cpp tests/ops_tests.cpp tests/policy_tests.cpp
             tests/save_tests.cpp tests/npc_replay_tests.cpp tests/console_tests.cpp
             tests/content_build_parity_tests.cpp tests/content_build_clips_tests.cpp
-            tests/profile_tests.cpp
+            tests/profile_tests.cpp tests/script_methods_tests.cpp
   # The engine-host these tests start opens a GPU device for render.* (render_tests.cpp, and
   # console_tests.cpp's captured frame) and for engine.budgets' device memory (ops_tests.cpp), and
   # so can wait for the machine-wide GPU lock (ADR-0049): those three files are `engine_cli.gpu`, in
@@ -86,8 +86,10 @@ if(TARGET engine_engine_cli_tests)
   endif()
   # console_tests.cpp runs Luau scripts through `engine-host --console` and `engine-cli --console`
   # (apps.md, "The console") when the host has the scripting capability; without it the case checks
-  # that --console says so and exits 2. The scripts are content/console/'s.
+  # that --console says so and exits 2. The scripts are content/console/'s. script_methods_tests.cpp
+  # nests a script to the module's own limit, which is not one number in every build.
   if(TARGET engine::scripting)
+    target_link_libraries(engine_engine_cli_tests PRIVATE engine::scripting)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_SCRIPTING=1)
   endif()
   # engine-content, which the tissue case below makes its fixture with and the parity case
