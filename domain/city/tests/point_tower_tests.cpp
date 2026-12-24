@@ -118,15 +118,16 @@ const Plan& weighted_plan() {
   return plan;
 }
 
-// A plan's hash under the key its island has with no limits written. `hash_plan` starts from the
-// key, which moves with the limits; the numbers pinned here are older than the fields that hold
-// them, so what they pin is every record of the plan and not what its island was written with.
-u64 hash_without_limits(Plan plan) {
-  IslandParams bare = plan.params.source;
-  bare.building.tower.reset();
-  bare.building.tower_example.reset();
-  plan.key = plan_key(bare);
-  return hash_plan(plan);
+// What a plan holds, as its file writes it: every member but the island it was made from, that
+// island's key and the hash that starts from the key. For plans of two islands whose limits differ,
+// whose hashes differ with their keys whatever the plans hold.
+JsonValue records_of(const Plan& plan) {
+  PlanFile file;
+  plan_to_schema(plan, file);
+  JsonValue records = schema::to_json(file);
+  for (const char* name : {"params", "key", "hash"})
+    REQUIRE(records.as_object().erase(name) == 1);
+  return records;
 }
 
 Vector<u32> towers_of(const Plan& plan) {
@@ -232,14 +233,21 @@ struct Walk {
   }
 };
 
-// Clang 18 and GCC 13, 2026-12-23; MSVC has not run them. The weighted island's plan, every
-// record, and every point tower on it, every field, folded in lot order. Each plan's number is
-// taken with the key its island has without limits (`hash_without_limits`), the key it was first
-// taken with, since the plain hash starts from a key that the limits move.
-constexpr u64 k_weighted_plan_golden = 0x3beb5d67f1d3694dull;
+// Clang 18 and GCC 13, 2026-12-23. A plan's number is its `hash_plan`; a town's towers are every
+// field of every one, folded in lot order.
+//
+// The weighted island under `first_limits`: the town names its limits, which the key hashes, and
+// the hash starts from the key. To be confirmed under MSVC at the row's build.
+constexpr u64 k_weighted_plan_golden = 0xdd5115731821ab48ull;
+// The same island under the `new_york_city` example's limits: the town names them, so its key and
+// its hash are its own though its records are the town's above. To be confirmed under MSVC at the
+// row's build.
+constexpr u64 k_new_york_plan_golden = 0xe1deb6a8f158c6c6ull;
+// The towers of either.
 constexpr u64 k_towers_golden = 0x7809d49290f9ac83ull;
-// The same island and its towers under England's example and `stair_only`'s stair.
-constexpr u64 k_england_plan_golden = 0x2d38849429e8bfdfull;
+// The same island under `stair_only`'s stair and England's walk to one: the town names its limits,
+// which the key hashes. To be confirmed under MSVC at the row's build.
+constexpr u64 k_england_plan_golden = 0xbb11fa787e5469f7ull;
 constexpr u64 k_england_towers_golden = 0x6fda3981e83192a6ull;
 
 // Half the way round the ring by its centre line, which is what the travel limit is held to.
@@ -861,7 +869,21 @@ TEST_CASE("city point tower: at the default weight limits are not asked for and 
   source.building.tower_example = "new_york_city";
   REQUIRE_MESSAGE(params_from_schema(source, given, error), error);
   CHECK(given.rules.tower != TowerLimits{});
-  CHECK(hash_plan(make_plan(bare)) == hash_without_limits(make_plan(given)));
+  // Two islands, so two keys and two hashes; one town, record for record and building for building.
+  const Plan without = make_plan(bare);
+  const Plan with = make_plan(given);
+  CHECK(without.key != with.key);
+  CHECK(records_of(without) == records_of(with));
+  Vector<u32> lots;
+  for (u32 l = 0; l < without.lots.size(); l += 16) {
+    if (without.lots[l].use != LotUse::Park) lots.push_back(l);
+  }
+  const std::span<const u32> sample(lots.data(), lots.size());
+  Vector<Building> plain, limited;
+  REQUIRE_MESSAGE(generate_buildings(without, sample, Stage::Rooms, nullptr, plain, &error), error);
+  REQUIRE_MESSAGE(generate_buildings(with, sample, Stage::Rooms, nullptr, limited, &error), error);
+  CHECK(!plain.empty());
+  CHECK(fold(plain) == fold(limited));
   // An entry of zero is no weight.
   IslandParams zero = weighted_params_source(k_golden_seed, 900.0f);
   for (DistrictStyle& s : zero.styles) {
@@ -936,6 +958,7 @@ TEST_CASE("city point tower: a limit between two units goes to the stricter") {
 
 // Fails when an example gains or loses a figure that changes what it builds, when a building can be
 // made under rules that size no stair, or when a set that is out of range or half given is taken.
+// New York's town is held to the first limits' record for record, beside its own hash.
 // The new_york_city example's stair and its cars a hoistway are the Building Code's by clause and
 // have not been compared with its publisher's page yet, so what is pinned for it is what those
 // figures build and no statement that they are right.
@@ -965,7 +988,7 @@ TEST_CASE("city point tower: each named example builds its own") {
     u64 plan_golden, towers_golden;
   };
   const Made sets[] = {
-      {"new_york_city", example("new_york_city"), k_weighted_plan_golden, k_towers_golden},
+      {"new_york_city", example("new_york_city"), k_new_york_plan_golden, k_towers_golden},
       {"england and a stair", england_stair, k_england_plan_golden, k_england_towers_golden},
   };
   Report report;
@@ -988,7 +1011,7 @@ TEST_CASE("city point tower: each named example builds its own") {
       low = std::min(low, t.floors.size());
       high = std::max(high, t.floors.size());
     }
-    const u64 plan_hash = hash_without_limits(plan);
+    const u64 plan_hash = hash_plan(plan);
     const u64 towers_hash = fold(made);
     MESSAGE(std::string(m.what) << ": " << made.size() << " towers, plates " << least / 10000
                                 << " to " << most / 10000 << " m2, sides to " << ratio << " : 1, "
@@ -997,6 +1020,9 @@ TEST_CASE("city point tower: each named example builds its own") {
     CHECK_MESSAGE(plan_hash == m.plan_golden, std::string(m.what) << ": " << hex(plan_hash));
     CHECK_MESSAGE(towers_hash == m.towers_golden, std::string(m.what) << ": " << hex(towers_hash));
   }
+
+  CHECK(records_of(plan_of(source, example("new_york_city"))) == records_of(weighted_plan()));
+  CHECK(records_of(plan_of(source, england_stair)) != records_of(weighted_plan()));
 
   PointTowerLimits kept;
   CHECK(!point_tower_example("nowhere", kept));
@@ -1095,11 +1121,10 @@ TEST_CASE("city point tower: the floors tile the plate and repeat, and the stage
 }
 
 // Fails when a thread count, a toolchain or a change to the grammar moves a weighted town or a
-// tower. The numbers are the same draws and integers as every other archetype's, the plan's taken
-// with the key its island has without limits.
+// tower. The numbers are the same draws and integers as every other archetype's.
 TEST_CASE("city point tower: a weighted town is the committed one, on any pool") {
   const Params p = weighted_params(k_golden_seed, 2000.0f);
-  const u64 plan_hash = hash_without_limits(weighted_plan());
+  const u64 plan_hash = hash_plan(weighted_plan());
   const u64 towers_hash = fold(towers());
   const Vector<u32> lots = towers_of(weighted_plan());
   REQUIRE(!lots.empty());
@@ -1109,14 +1134,13 @@ TEST_CASE("city point tower: a weighted town is the committed one, on any pool")
     Plan plan;
     std::string error;
     REQUIRE_MESSAGE(generate_plan(p, plan, error, &js), error);
-    CHECK(hash_plan(plan) == hash_plan(weighted_plan()));
+    CHECK(hash_plan(plan) == plan_hash);
     Vector<Building> made;
     REQUIRE_MESSAGE(generate_buildings(plan, std::span<const u32>(lots.data(), lots.size()),
                                        Stage::Rooms, &js, made, &error),
                     error);
     CHECK(fold(made) == towers_hash);
   }
-  MESSAGE("with the limits in its key " << hex(hash_plan(weighted_plan())));
   MESSAGE("weighted plan " << hex(plan_hash) << ", " << lots.size() << " towers "
                            << hex(towers_hash));
   CHECK_MESSAGE(plan_hash == k_weighted_plan_golden, "this build's is " << hex(plan_hash));
