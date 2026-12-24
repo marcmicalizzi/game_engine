@@ -12,13 +12,15 @@ namespace {
 
 tunables::Int shadow_lamp_maps{
     "renderer.shadow.lamp_maps", 0, 0, static_cast<i64>(gfx::k_max_lamp_maps),
-    "On a card that traces no shadow ray, at most this many spot lamps nearest the eye cast shadows "
-    "from a depth map of their own, one more cascade's square of the atlas for all of them; 0 "
-    "leaves every lamp unshadowed under the maps (R461; renderer.md, Lamps in the maps)"};
+    "On a card that traces no shadow ray, at most this many spot lamps nearest the eye cast "
+    "shadows from a depth map of their own, one more cascade's square of the atlas for all of "
+    "them; 0 leaves every lamp unshadowed under the maps (R461; renderer.md, Lamps in the maps)"};
 
 // The light is lit at all: `add_lamp_lights` leaves an unlit lamp out, so this is a caller's own.
+// The kind is read by the ranges `light_sample` reads it by (material.slang), not by equality.
 bool lit_spot(const gfx::ResolveLight& light) noexcept {
-  return light.direction_type.w == gfx::k_light_spot && light.color_intensity.w > 0.0f;
+  const f32 kind = light.direction_type.w;
+  return kind >= 0.5f && kind < 1.5f && light.color_intensity.w > 0.0f;
 }
 
 f32 near_plane(const gfx::ResolveLight& light) noexcept {

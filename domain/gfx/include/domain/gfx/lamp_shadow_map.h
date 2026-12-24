@@ -114,8 +114,8 @@ struct LampMapLookup {
   f32 dzdv = 0.0f;
 };
 
-// lamp_shadow_map.slang's `lamp_map_lookup`, operation for operation, without the constant bias and
-// the normal offset, which are the caller's there.
+// The lookup in lamp_shadow_map.slang's `lamp_tile_visibility`, operation for operation, without
+// the normal offset before it and the constant bias after it.
 inline LampMapLookup lamp_map_lookup(const LampShadowMap& map, u32 side, Vec3 point, Vec3 normal,
                                      f32 max_slope) noexcept {
   LampMapLookup out;

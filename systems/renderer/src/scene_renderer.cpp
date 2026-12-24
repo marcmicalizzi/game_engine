@@ -1453,8 +1453,7 @@ bool SceneRenderer::create_shadow_maps(std::string* error) {
     return false;
   }
   ENGINE_LOG_INFO(log_renderer, "cascaded shadow maps", log::field("cascades", cascades),
-                  log::field("texels", map),
-                  log::field("lamp_maps", resolved_.lamp_maps),
+                  log::field("texels", map), log::field("lamp_maps", resolved_.lamp_maps),
                   log::field("atlas_bytes", u64{map} * map * tiles * sizeof(f32)));
   return true;
 }
@@ -1512,6 +1511,9 @@ void SceneRenderer::destroy_shadow_maps() noexcept {
   shadow_view_ = {};
   shadow_atlas_ = gfx::ImageResource{};
   cascades_ = ShadowCascades{};
+  // R461: with the switch off nothing writes these again, and a frame records a run a lamp in them.
+  lamp_maps_ = LampShadowMaps{};
+  stats_.lamp_maps = stats_.lamp_maps_too_wide = 0;
 }
 
 // ---- frame passes (frame_pass.h, renderer.md "Frame passes") ------------------------------------

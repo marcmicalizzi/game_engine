@@ -88,7 +88,7 @@ bool has_constant(const gfx::Specialization& spec, u32 id) {
 
 }  // namespace
 
-TEST_CASE("renderer: lamps have no maps by default, and only the cascaded maps may give them any") {
+TEST_CASE("renderer: lamps have no maps by default and only the cascaded maps may give them any") {
   CHECK(shadow_lamp_maps_tunable() == 0u);
   const ResolvedSettings off = resolved_for(ShadowMode::Cascaded, maps_device());
   REQUIRE(off.csm);
@@ -119,7 +119,7 @@ TEST_CASE("renderer: lamps have no maps by default, and only the cascaded maps m
   CHECK(resolved_for(ShadowMode::Cascaded, maps_device(), 3, k_max_shadow_map).lamp_maps == 3u);
 }
 
-TEST_CASE("renderer: a change of the lamps' maps is a rebuild, of the cascades beside them not") {
+TEST_CASE("renderer: a change of the lamps' maps is a rebuild and one of the cascades is not") {
   const ResolvedSettings none = resolved_for(ShadowMode::Cascaded, maps_device());
   const LampMaps on(2);
   const ResolvedSettings four = resolved_for(ShadowMode::Cascaded, maps_device());
@@ -130,7 +130,7 @@ TEST_CASE("renderer: a change of the lamps' maps is a rebuild, of the cascades b
   CHECK(settings_change(four, two) == SettingsChange::swap);
 }
 
-TEST_CASE("renderer: renderer.shadow.lamp_maps off moves no pipeline, and on no traced one") {
+TEST_CASE("renderer: the lamps' maps move no pipeline while off and never a traced one") {
   ScenePipelineFacts facts;
   for (const bool water : {false, true}) {
     for (const bool shadows : {false, true}) {
@@ -148,7 +148,7 @@ TEST_CASE("renderer: renderer.shadow.lamp_maps off moves no pipeline, and on no 
   }
 }
 
-TEST_CASE("renderer: a spot lamp's map holds its cone, near to far, inside the filter's guard") {
+TEST_CASE("renderer: a spot lamp's map holds its cone from near to far inside the filter's guard") {
   constexpr u32 k_map = 2048;
   const Vec3 at{1.0f, 3.0f, -5.0f};
   const Vec3 axis = normalize(Vec3{0.3f, -1.0f, 0.2f});
@@ -230,7 +230,7 @@ TEST_CASE("renderer: a flat receiver's depth over a lamp's tile is a plane its n
   }
 }
 
-TEST_CASE("renderer: the nearest spot lamps get the maps, past those that cannot have one") {
+TEST_CASE("renderer: the nearest spot lamps get the maps past those that cannot have one") {
   const Vec3 down{0.0f, -1.0f, 0.0f};
   gfx::ResolveLight lights[8] = {
       spot(Vec3{0.0f, 1.0f, 0.0f}, down, 30.0f, 8.0f),    // 0: before the lamps, not one of them
@@ -276,9 +276,16 @@ TEST_CASE("renderer: the nearest spot lamps get the maps, past those that cannot
   globe.spot.z = 5.0f;
   CHECK_FALSE(lamp_map_candidate(globe));
   CHECK(lamp_map_candidate(lights[6]));
+  // The kind is a range, as the shader reads it: a value a little over a spot's is a spot, and a
+  // light at infinity is none.
+  gfx::ResolveLight kind = lights[6];
+  kind.direction_type.w = 1.001f;
+  CHECK(lamp_map_candidate(kind));
+  kind.direction_type.w = gfx::k_light_directional;
+  CHECK_FALSE(lamp_map_candidate(kind));
 }
 
-TEST_CASE("renderer: the lamps' runs follow the cascades', with a view and a tile of their own") {
+TEST_CASE("renderer: the lamps' runs follow the cascades' with a view and a tile of their own") {
   const Vec3 down{0.0f, -1.0f, 0.0f};
   const gfx::ResolveLight light = spot(Vec3{0.0f, 3.0f, -6.0f}, down, 30.0f, 8.0f);
   LampShadowMaps lamps;
@@ -509,6 +516,11 @@ void lamp_casts(RasterMode raster, bool deform) {
   CHECK(dark.renderer.stats().lamp_maps == 0u);
   CHECK(dark.renderer.stats().lamp_map_pairs == 0u);
 
+  // A renderer let go keeps no map: made again with the switch off it would draw their runs.
+  lit.renderer.destroy();
+  CHECK(lit.renderer.lamp_shadow_maps().count == 0u);
+  CHECK(lit.renderer.stats().lamp_maps == 0u);
+
   // The other side: the same scene with the switch off, where the lamp shines through the cube.
   LampMaps::set(0);
   Rig through;
@@ -568,11 +580,11 @@ void lamp_casts(RasterMode raster, bool deform) {
 
 }  // namespace
 
-TEST_CASE("renderer: a spot lamp's map shadows what the reference says, on the hardware path") {
+TEST_CASE("renderer: a spot lamp's map shadows what the reference says on the hardware path") {
   lamp_casts(RasterMode::Hardware, false);
 }
 
-TEST_CASE("renderer: a spot lamp's map shadows what the reference says, on the vertex path") {
+TEST_CASE("renderer: a spot lamp's map shadows what the reference says on the vertex path") {
   lamp_casts(RasterMode::Vertex, false);
 }
 

@@ -50,13 +50,13 @@
 #include <systems/renderer/frame_step.h>
 #include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/overlay.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
-#include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/shadow_cascades.h>
 #include <systems/renderer/sky.h>
 #include <systems/renderer/streaming.h>
