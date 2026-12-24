@@ -185,6 +185,10 @@ BakeTriangle load_triangle(uint t) {
   return out;
 }
 
+// `mix32` and `finish32` are the body step and the 32-bit finalizer of MurmurHash3's x86_32
+// function: Austin Appleby's (smhasher, src/MurmurHash3.cpp), placed in the public domain by that
+// file's own header, read at raw.githubusercontent.com on 2026-12-24: third_party/LICENSES.md,
+// "Routines that follow a source".
 uint mix32(uint h, uint k) {
   k *= 0xcc9e2d51u;
   k = (k << 15) | (k >> 17);
