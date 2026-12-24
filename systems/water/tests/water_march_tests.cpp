@@ -73,8 +73,13 @@ TEST_CASE("water march: the switch is off and moves only the water that nothing 
     const bool marches = facts.water && !traced;
     CHECK(spec_value(on.specialization, gfx::k_spec_water_march) ==
           (marches ? gfx::pack_water_march(32u, 0.1f) : ~0u));
-    // Nothing else of the choice moves: the same module, and every other constant at its value.
-    CHECK(std::string(on.module) == std::string(off.module));
+    // Off, the module without the walk; on, the same module's `_march` twin and nothing else's.
+    const std::string plain = std::string("visibility_resolve") + (traced ? "_rt" : "") +
+                              (facts.water ? "_water" : "") + (facts.terrain ? "_terrain" : "") +
+                              (facts.stochastic ? "_stochastic" : "");
+    CHECK(std::string(off.module) == plain);
+    CHECK(std::string(on.module) == plain + (marches ? "_march" : ""));
+    // Nothing else of the choice moves: every other constant is at its value.
     CHECK(on.specialization.count == off.specialization.count + (marches ? 1u : 0u));
     for (u32 i = 0; i < off.specialization.count; ++i)
       CHECK(spec_value(on.specialization, off.specialization.ids[i]) ==

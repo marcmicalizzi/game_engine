@@ -472,7 +472,7 @@ Outside the resolve's family, `gfx::k_spec_gi_sample_diagnose` (431, `gi_cache.h
 
 And R244's `gfx::k_spec_scene_vertex_color` (244), `material.slang`'s `k_scene_vertex_color`, **false unless a pipeline sets it**: set where the scene holds vertex colours, on the resolve's modules, its folded classes, the bounce's sample and the reference path tracer ("A mesh's vertex colour", above).
 
-R462's `gfx::k_spec_water_march` (462, `water_march.slang`'s `k_water_march`; 2026-12-24, not yet built) is declared by the water modules that trace nothing and holds the walk's steps and thickness; set only where `renderer.water.march_steps` is over 0 ([water](water.md#reflections-without-rays)).
+R462's `gfx::k_spec_water_march` (462, `water_march.slang`'s `k_water_march`; 2026-12-24, not yet built) holds the walk's steps and thickness, and chooses nothing: it is declared by the four `visibility_resolve_water*_march` modules alone, large-function sources too, which are drawn with only where `renderer.water.march_steps` is over 0 ([water](water.md#reflections-without-rays)).
 
 `gfx::k_spec_scene_tint` (261, R261): `k_scene_tint`, true where an instance has [a tint](renderer.md#an-instances-tint).
 

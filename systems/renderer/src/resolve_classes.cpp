@@ -267,7 +267,7 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
             folded.specialization.set(gfx::k_spec_transmit_share, 1u);
           // W373: the choice's other water switch, on the water classes alone, off the default.
           water_shore_fade_specialize_class(folded.specialization, c);
-          // R462: on every class, as W133's below: the open sea's plane past its mesh reflects too.
+          // R462: the walk's constant, on every class, since each is made from the choice's module.
           water_march_specialize(folded.specialization, water, resolved_.shadows);
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,

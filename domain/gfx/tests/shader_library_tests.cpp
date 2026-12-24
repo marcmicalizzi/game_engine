@@ -33,9 +33,13 @@
 #include <shaders/visibility_resolve_terrain.spv.h>
 #include <shaders/visibility_resolve_terrain_stochastic.spv.h>
 #include <shaders/visibility_resolve_water.spv.h>
+#include <shaders/visibility_resolve_water_march.spv.h>
 #include <shaders/visibility_resolve_water_stochastic.spv.h>
+#include <shaders/visibility_resolve_water_stochastic_march.spv.h>
 #include <shaders/visibility_resolve_water_terrain.spv.h>
+#include <shaders/visibility_resolve_water_terrain_march.spv.h>
 #include <shaders/visibility_resolve_water_terrain_stochastic.spv.h>
+#include <shaders/visibility_resolve_water_terrain_stochastic_march.spv.h>
 #include <string>
 
 using namespace engine;
@@ -439,9 +443,13 @@ TEST_CASE("embedded SPIR-V: each module is its build's file, byte for byte") {
       ENGINE_EMBEDDED(visibility_resolve_terrain),
       ENGINE_EMBEDDED(visibility_resolve_terrain_stochastic),
       ENGINE_EMBEDDED(visibility_resolve_water),
+      ENGINE_EMBEDDED(visibility_resolve_water_march),
       ENGINE_EMBEDDED(visibility_resolve_water_stochastic),
+      ENGINE_EMBEDDED(visibility_resolve_water_stochastic_march),
       ENGINE_EMBEDDED(visibility_resolve_water_terrain),
+      ENGINE_EMBEDDED(visibility_resolve_water_terrain_march),
       ENGINE_EMBEDDED(visibility_resolve_water_terrain_stochastic),
+      ENGINE_EMBEDDED(visibility_resolve_water_terrain_stochastic_march),
   };
 #undef ENGINE_EMBEDDED
   usize compared = 0;

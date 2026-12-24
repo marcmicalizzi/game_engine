@@ -28,6 +28,16 @@ u32 water_march_word() noexcept {
                                static_cast<f32>(water_march_thickness.get()));
 }
 
+const char* water_march_module(bool water, bool traced, bool terrain, bool stochastic) noexcept {
+  if (!water || traced || water_march_word() == 0u) return nullptr;
+  if (terrain) {
+    return stochastic ? "visibility_resolve_water_terrain_stochastic_march"
+                      : "visibility_resolve_water_terrain_march";
+  }
+  return stochastic ? "visibility_resolve_water_stochastic_march"
+                    : "visibility_resolve_water_march";
+}
+
 void water_march_specialize(gfx::Specialization& spec, bool water, bool traced) noexcept {
   if (!water || traced) return;
   const u32 word = water_march_word();

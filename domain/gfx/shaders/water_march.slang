@@ -2,8 +2,8 @@
 // `renderer.water.march_steps`, off; docs/subsystems/water.md, "Reflections without rays"). The
 // view reflected off the wave's normal is marched through this view's own visibility buffer
 // (depth_march.slang), and the surface of the pixel it meets is shaded anew towards the water by
-// the function a traced reflection's hit is shaded by (`shade_hit`, hit_shade.slang), then seen through
-// the air between. Where the march meets nothing, or is not to be believed, the sky stands as it
+// the function a traced reflection's hit is shaded by (`shade_hit`, hit_shade.slang), then seen
+// through the air between. Where the march meets nothing, or is not to be believed, the sky stands as it
 // did, and between the two the answer is their mix by the belief, so nothing ends in a line.
 //
 // **Why the met pixel is shaded and not read.** The resolve is one draw that writes each pixel's
@@ -16,14 +16,17 @@
 // It reads the depth and the id of the pixels it walks and nothing else of the frame's: never the
 // visible list's order, which reaches it only as the place of a deformed instance's pool block.
 //
-// Included by visibility_resolve.slang with RESOLVE_WATER and without RESOLVE_RAY_SHADOWS: the
-// water modules that trace nothing. The ray-traced modules are the text they were.
+// Included by visibility_resolve.slang with RESOLVE_WATER_MARCH alone, which the four modules
+// visibility_resolve_water*_march.slang define over the untraced water module of their name. They
+// are drawn with only while the switch is on; no other module reaches this file, so each of them,
+// the untraced water modules included, is the bytes it was.
 
 #include "depth_march.slang"
 #include "hit_shade.slang"
 
-// 0: no march, and the driver drops the call with the constant. Else the steps in the low byte and
-// the thickness in centimetres above it (gfx::pack_water_march).
+// The walk's two quantities: the steps in the low byte and the thickness in centimetres above it
+// (gfx::pack_water_march). It chooses nothing: the module does. Every pipeline of these modules is
+// given it; the 0 a pipeline without it would read is no steps, and the sky.
 [vk::constant_id(462)] const uint k_water_march = 0u;  // gfx::k_spec_water_march
 
 // The march's reach, metres: the traced reflection's (gfx::k_water_reflect_m).

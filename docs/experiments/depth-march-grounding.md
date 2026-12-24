@@ -30,7 +30,11 @@ Methods and figures are taken from them and cited; no listing of either is follo
 | The sun's shadow maps | whole before the resolve | the met surface's sunlight |
 | The lit colour of the far shore | **nowhere**: the resolve is one draw a class that writes encoded, dithered colour | nothing to read |
 
-So the march needs no pass, no buffer and no change of the frame's order, and it cannot read a lit pixel. What stands in is the met pixel's surface, shaded a second time towards the water by the function a traced hit is shaded by. That is dearer than a read of colour, by how much is not measured, and it is right where a read is not: the light a surface sends to the water and not to the eye.
+So the march needs no pass, no buffer and no change of the frame's order, and it cannot read a lit pixel. What stands in is the met pixel's surface, shaded a second time towards the water by the function a traced hit is shaded by. It is right where a read is not: the light a surface sends to the water and not to the eye.
+
+**What is shaded twice.** The far shore's surface is shaded once in its own pixel, and again in every water pixel whose walk meets it: its triangle fetched and rebuilt, its material's textures read, the sun with the shadow maps, the ambient and the air between. That stands for this first form. It is dearer than a read of colour and **no figure for it exists yet**: it goes in the table under [Owed](#owed) when the switch first flies.
+
+**Where the code is.** In four modules of its own, the untraced water modules' source with one define more (`RESOLVE_WATER_MARCH`), drawn with only while the switch is on. Every other module, the untraced water ones included, is the bytes it was. A constant the driver folds would have left those longer for everyone.
 
 ## What is chosen
 
@@ -56,6 +60,7 @@ A thing thinner than a step can be stepped over, and the sky shows: missing, nev
 | | At 3840x2160, no ray queries, accumulation off |
 |---|---|
 | The resolve, off / 32 steps | owed |
-| The same at 8 and 64 steps, for the walk's share against the shading's | owed |
+| **The met surface's second shading**: what is left of the difference once the walk's part, read from 8, 32 and 64 steps, is taken out | owed |
+| The four `_march` modules: slangc's peak and seconds, SPIR-V bytes | owed |
 | The far shore in a lake, off / on | owed |
 | The largest step of the belief along the picture's border | owed |

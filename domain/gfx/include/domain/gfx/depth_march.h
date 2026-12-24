@@ -15,12 +15,11 @@
 
 namespace engine::gfx {
 
-// The specialization constant water_march.slang's `k_water_march` is, declared by the water modules
-// of the resolve that trace no rays: 0, the module's default, reflects the sky alone and compiles
-// no march; else the steps in the low byte and the thickness in centimetres above it
-// (`pack_water_march`). Set only with `renderer.water.march_steps` above 0, on the pipelines of a
-// scene with water whose resolve traces nothing, so a pipeline made without it is the one made
-// before R462.
+// The specialization constant water_march.slang's `k_water_march` is: the walk's steps in the low
+// byte and its thickness in centimetres above it (`pack_water_march`). Declared by the resolve's
+// four `_march` modules alone and set on every pipeline made from one, so it turns nothing on: the
+// module does. The two quantities stay a constant and not a field of the resolve's parameters,
+// which every module reads, nor numbers in the source, where each pair to compare is a compile.
 inline constexpr u32 k_spec_water_march = 462u;
 inline constexpr u32 k_water_march_max_steps = 255u;
 inline constexpr u32 k_water_march_max_thickness_cm = 65535u;

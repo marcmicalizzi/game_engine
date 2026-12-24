@@ -66,6 +66,13 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/visibility_resolve_rt_terrain_stochastic_ground.slang
                              shaders/visibility_resolve_rt_water_sky.slang
                              shaders/visibility_resolve_rt_water_ground.slang
+                             # R462: the four untraced water modules with the reflection marched
+                             # through the frame's own depth, drawn only under
+                             # renderer.water.march_steps.
+                             shaders/visibility_resolve_water_march.slang
+                             shaders/visibility_resolve_water_terrain_march.slang
+                             shaders/visibility_resolve_water_stochastic_march.slang
+                             shaders/visibility_resolve_water_terrain_stochastic_march.slang
                              # R380: the water's reflection as a compute pass, over the resolve's own
                              # source; drawn only under renderer.water.reflect_pass. One module for
                              # each traced water variant of the resolve.

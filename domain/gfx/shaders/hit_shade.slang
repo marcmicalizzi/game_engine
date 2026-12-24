@@ -35,7 +35,7 @@
 // Included by water_reflect.slang, inside visibility_resolve.slang with RESOLVE_RAY_SHADOWS and
 // RESOLVE_WATER, and by surface_reflect.slang in every other ray-traced module (R71: a smooth
 // surface's reflection shades its hit here too, behind `k_scene_reflect`, so a scene with no smooth
-// material folds it out). And by water_march.slang in the water modules without ray queries (R462),
+// material folds it out). And by water_march.slang in the untraced `_march` water modules (R462),
 // for the pixel a march through the frame's depth met: there `SceneHit::geometry` is that pixel's
 // scene pair, the two queries below are not compiled, and the sun's shadow at the hit is the
 // resolve's own (`shadow_visibility`: the cascaded maps, or none).
