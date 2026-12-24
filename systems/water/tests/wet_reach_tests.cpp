@@ -147,7 +147,7 @@ Vec3 to_reference(const World& w, u32 i, Vec3 p) {
   return Vec3{p.x - zero.x, p.y - zero.y, p.z - zero.z};
 }
 
-// Whether the walk (visibility_resolve.slang, `water_ground_wetness_of`) asks a record's formula at
+// Whether the walk (water_ground.slang, `water_ground_wetness_of`) asks a record's formula at
 // a point of the reference's frame: a body's own height test in its box, or a bank that wets it. A
 // body asked may still answer nothing (a swash's front is elsewhere): the table has to hold it.
 bool walk_asks(const World& w, Vec3 p) {
@@ -432,14 +432,14 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; twenty-two in all, and there is room.
+  // being set, or that takes another's place, is named; twenty-three in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
           "renderer.water.shore_fade=baked,renderer.water.underwater=false,"
           "renderer.sward.vertex_shade=false,renderer.sward.card_law=false,"
           "renderer.water.live_flume_slope=false,renderer.water.live_detail=false,"
-          "renderer.reflect.cut_m=0");
+          "renderer.reflect.cut_m=0,renderer.water.channel_flume=false");
     }
   } restore;
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
@@ -491,6 +491,9 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // R253's switch (0), on every traced module where a material may reflect.
   REQUIRE(tunables::apply_overrides("renderer.reflect.cut_m=100"));
   adds(gfx::k_spec_reflect_cut);
-  CHECK(fullest.count == 22u);
+  // W387's switch (off), on every water module.
+  REQUIRE(tunables::apply_overrides("renderer.water.channel_flume=true"));
+  adds(gfx::k_spec_water_channel_flume);
+  CHECK(fullest.count == 23u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

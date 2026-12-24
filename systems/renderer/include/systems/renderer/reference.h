@@ -139,6 +139,10 @@ class ReferenceRenderer {
 
   u32 width() const noexcept { return width_; }
   u32 height() const noexcept { return height_; }
+  // The module the scene's paths are traced with: "path_trace", "path_trace_terrain" for a layered
+  // ground, or "path_trace_water" where the scene's water can wet its ground (R344); empty before
+  // `create`. A scene with no shore record and no live body never runs the wet one.
+  const char* shader_name() const noexcept { return shader_name_; }
 
   // One converged picture. Renders the real-time frame first (so the structures exist), then
   // `ceil(spp / batch)` dispatches, then the tonemap and the two readbacks.
@@ -151,6 +155,8 @@ class ReferenceRenderer {
   bool resize(std::string* error = nullptr);
 
  private:
+  // Whether the scene's water can wet its ground: what picks the module and fills its block's words.
+  bool ground_wets() const noexcept;
   bool create_pipelines(std::string* error);
   bool create_targets(std::string* error);
 
@@ -170,6 +176,7 @@ class ReferenceRenderer {
   gfx::BufferResource coverage_;
   gfx::BufferResource params_;  // one host-visible gfx::PathTraceParams
   gfx::BufferResource lights_;  // the frame's gfx::ResolveLight array, host-visible
+  const char* shader_name_ = "";
   u32 width_ = 0;
   u32 height_ = 0;
 };

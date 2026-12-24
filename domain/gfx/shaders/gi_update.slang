@@ -55,6 +55,13 @@ static const uint k_gi_stat_followed = 14u;
 static const uint k_gi_stat_guided = 15u;
 uint gi_now(ResolveParams* params) { return params->gi_frame + g_push.gi_step; }
 
+// **What says that the frame traces** (R450): either light's bit, for a frame whose sun reaches
+// nothing asks no ray of it (`k_shadow_sun` clear) and still has a sky and lamps to bounce.
+// Wherever this pass runs, the renderer sets both or neither before that. The sky's own visibility
+// ray asks with the two together, which `shadow_ray_blocked` takes for the sun's in this file's
+// modules alone.
+static const uint k_gi_traced = k_shadow_sun | k_shadow_lights;
+
 // **The sample pass with its terms out** (R431; gfx::k_spec_gi_sample_diagnose, the bits
 // gfx::k_gi_diagnose_*; docs/experiments/frame-waits-on-the-card.md §20). A measurement and a wrong
 // picture by design. 0 unless a pipeline is given it, and then every test below is a constant the
@@ -518,7 +525,7 @@ uint gi_trace_and_add(ResolveParams* params, uint2 p, Surface s, InstanceDesc in
     // Nothing to trace.
   } else if ((params->gi_flags & k_gi_bounce) != 0u) {
     radiance = gi_bounce(params, origin, dir, base);
-  } else if (!shadow_ray_blocked(params, k_shadow_sun, origin, dir, 1e30)) {
+  } else if (!shadow_ray_blocked(params, k_gi_traced, origin, dir, 1e30)) {
     radiance = gi_environment(params, dir);
   }
   const float3 ratio = min(radiance / base, float3(k_gi_ratio_max)) * counts;
@@ -762,7 +769,7 @@ void gi_sample_main(uint3 id : SV_DispatchThreadID) {
   ResolveParams* params = (ResolveParams*)g_push.params;
   // The cache's first frame: the fold clears what the buffer held, so nothing is added before it.
   if (params->gi_cells == 0 || params->gi_stride == 0) return;
-  if ((params->shadow_flags & k_shadow_sun) == 0 || params->scene == k_no_scene) return;
+  if ((params->shadow_flags & k_gi_traced) == 0 || params->scene == k_no_scene) return;
   uint t = id.y * k_gi_dispatch_pitch * 64u + id.x;
   if (params->gi_shell_rays != 0u) {
     // Stage 8: the directions are the pass's first threads (`gfx::k_gi_shell_first`), so their

@@ -22,6 +22,7 @@
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/eye_shell.h>
 #include <systems/renderer/gi_preroll.h>
+#include <systems/renderer/light_reach.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
@@ -4548,8 +4549,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   if (scene.water_lifted() && scene.has_frame_table()) {
     gfx::DeformDesc* table = scene.deform_frame(place);
     const f32 clock = gfx::water_clock(frame.world_time_s);
-    const f64 tide_cycles = frame.world_time_s / gfx::k_water_m2_period_s;
-    const f32 tide_phase = static_cast<f32>(tide_cycles - std::floor(tide_cycles));
+    const f32 tide_phase = gfx::water_tide_phase(frame.world_time_s);
     for (const u32 d : scene.water_deforms()) {
       table[d].first_part = std::bit_cast<u32>(clock);
       table[d].first_channel = std::bit_cast<u32>(tide_phase);
@@ -5268,12 +5268,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     resolve.water_live_flags = scene.water_live_relief() ? gfx::k_water_live_relief : 0u;
     eye_water_resolve(frame.eye_water, frame.camera.position.y, resolve);  // W370 (water_eye.h)
     resolve.water_ground_mesh = scene.water_ground_mesh();  // W369: the refraction's ground
-    // The tide's phase (S94; water.md, "The shore"): the world clock over the M2 period, in double,
-    // since the water's clock above wraps every 1,024 s.
-    {
-      const f64 cycles = frame.world_time_s / gfx::k_water_m2_period_s;
-      resolve.water_tide_phase = static_cast<f32>(cycles - std::floor(cycles));
-    }
+    // The tide's phase (S94; water.md, "The shore").
+    resolve.water_tide_phase = gfx::water_tide_phase(frame.world_time_s);
     // The resolve's split (R115; renderer.md, "Where the resolve's time goes"): 0, the picture,
     // unless `renderer.resolve.stop_after` measures a stage.
     resolve.resolve_stop = resolve_stop_word(frame.frame_index);  // and R316's sweep above it
@@ -5420,11 +5416,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // And the volume tier's refraction rays (S86; water_refract.slang).
     if (water_refract && resolve.scene != gfx::k_no_scene)
       resolve.shadow_flags |= gfx::k_shadow_water_refract;
-    // The wet ground's film, unless a measurement turned it off (S99; water.md, "The shore").
-    if (!water_wet_film_tunable()) resolve.shadow_flags |= gfx::k_shadow_wet_film_off;
-    // And its banks, unless a measurement skips them this frame.
-    if (!water_banks_tunable(frame.frame_index))
-      resolve.shadow_flags |= gfx::k_shadow_wet_banks_off;
+    // The wet ground's film (S99; water.md, "The shore") and its banks, unless a measurement turned
+    // one off this frame.
+    resolve.shadow_flags |= wet_ground_flags(frame.frame_index);
     // And no wet class, under the split's own measurement switch (R151; resolve_class.slang).
     if (resolve_class_measure_tunables().wet_plain)
       resolve.shadow_flags |= gfx::k_shadow_wet_class_off;
@@ -5456,8 +5450,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         resolve.half_x1 = target.width;
       }
     }
-    // The world-space cache (R69): what the sample and fold passes read from this same block, and
-    // what the resolve's ambient reads (`scene_ambient`, material.slang).
+    // The world-space cache (R69): what its passes and the ambient (`scene_ambient`) read here.
     if (gi_on) {
       resolve.gi_cells = gi_cache_.address;
       resolve.gi_flags = gi_flags;
@@ -5479,6 +5472,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if ((gi_flags & gfx::k_gi_read) != 0u && foliage_backlit_tier_tunable() == 0u)
         resolve.shadow_flags |= gfx::k_shadow_foliage_backlit_estimate;  // R177's low tier
     }
+    drop_unreaching_sun(resolve, sky_, frame_sky_, scene, frame.camera.position.y);  // R450
     std::memcpy(resolve_bytes + sizeof(gfx::ResolveParams) * v, &resolve, sizeof(resolve));
 
     // ---- the deformed-vertex pool, one block per run ------------------------------------------

@@ -363,6 +363,7 @@ water resolve_class_water_tests.cpp 544  # b105-msvc-debug
 water refract_scene_tests.cpp 511  # b105-msvc-debug
 water reflect_scene_tests.cpp 437  # b105-msvc-debug
 water still_pool_pair_tests.cpp 210  # b105-msvc-debug
+water wet_reference_scene_tests.cpp 200  # R344 estimate, to measure: 5 loads and GPU scenes, 14 renderers, 10 references, and the first compiles of the wet path tracer (two keys) and of a traced water pipeline
 water wet_reach_scene_tests.cpp 154  # b105-msvc-debug
 water open_seam_scene_tests.cpp 139  # b105-msvc-debug
 water swash_scene_tests.cpp 121  # b105-msvc-debug

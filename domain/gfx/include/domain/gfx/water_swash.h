@@ -39,6 +39,13 @@ inline constexpr f64 k_swash_g = 9.81;
 // The principal lunar semidiurnal constituent's period: 12.4206012 h (M2; Doodson 1921, the
 // constituent's speed 28.9841042 degrees an hour).
 inline constexpr f64 k_water_m2_period_s = 12.4206012 * 3600.0;
+// The tide's phase at the world clock, cycles in [0, 1) (`ResolveParams::water_tide_phase`): in
+// double, since the water's own clock (`water_clock`) wraps every 1,024 s. The one rule the pool's
+// lift, the resolve and the reference path tracer take (R344).
+inline f32 water_tide_phase(f64 world_time_s) noexcept {
+  const f64 cycles = world_time_s / k_water_m2_period_s;
+  return static_cast<f32>(cycles - std::floor(cycles));
+}
 // The swash's shape (water.md, "The shore"): waves a group, the uprush's share of the period, and
 // how far below the still level the backwash runs as a share of R.
 inline constexpr u32 k_swash_group = 7;

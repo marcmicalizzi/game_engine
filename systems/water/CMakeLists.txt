@@ -47,6 +47,8 @@ engine_module_tests(NAME water PARTS 5
           # W172: the surface over a channel's clasts, its limits and its packing, and on a GPU
           # a riffle 12 cm deep over flat ground with and without them.
           tests/channel_relief_tests.cpp
+          # W387: that surface's wave held to a flume's table, behind its switch; a probe on a GPU.
+          tests/channel_flume_tests.cpp
           # W188: a harbour's outline of any shape, as a polygon and as a fill bounded by one.
           tests/outline_tests.cpp
           # W192: a live body drawn by every rasterizer and the ray path, which agree.
@@ -88,6 +90,8 @@ engine_module_tests(NAME water PARTS 5
           tests/water_reflect_pass_tests.cpp
           # W133: whitecaps and wind streaks, their cover counted over the double mirror; no device.
           tests/whitecap_tests.cpp
+          # R344: the reference path tracer's wet ground against the resolve's.
+          tests/wet_reference_scene_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -98,8 +102,9 @@ if(TARGET engine_water_tests)
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)
 endif()
 # W172: water.slang's waves over the clasts, read back from a compute probe and held to their
-# double mirror in channel.h (channel_relief_tests.cpp; tests/shaders/clast_probe.slang). W338 stage
-# 2: its reading of the ripples' bit and the gust word (gust_tests.cpp; gust_probe.slang).
+# double mirror in channel.h (channel_relief_tests.cpp and W387's channel_flume_tests.cpp;
+# tests/shaders/clast_probe.slang). W338 stage 2: its reading of the ripples' bit and the gust word
+# (gust_tests.cpp; gust_probe.slang).
 engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang
                                         tests/shaders/gust_probe.slang)
 if(TARGET engine_water_tests AND TARGET engine_shaders_water_tests)

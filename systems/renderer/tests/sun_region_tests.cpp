@@ -19,12 +19,12 @@
 // The frames are lit by the sun alone (shoot): the rule is the sun's, and the stand-in's point
 // lights cast their own shadows through the mask.
 
+#include "masked_card_scene.h"
 #include "test_device.h"
 
 #include <core/math/math.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/visibility_resolve.h>
-#include <foundation/image/png.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -38,11 +38,8 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <map>
-#include <span>
 #include <string>
-#include <vector>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -51,106 +48,6 @@ namespace {
 
 constexpr u32 k_height = 128;
 constexpr f32 k_fov = 0.9599310886f;  // Camera's default, radians(55)
-constexpr u32 k_texels = 8;
-
-bool write_file(const std::string& path, const void* data, usize size) {
-  std::ofstream f(path, std::ios::binary);
-  f.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
-  return f.good();
-}
-
-void put_f32(std::vector<u8>& out, f32 v) {
-  u32 bits = 0;
-  std::memcpy(&bits, &v, 4);
-  for (u32 i = 0; i < 4; ++i)
-    out.push_back(static_cast<u8>((bits >> (8 * i)) & 0xffu));
-}
-
-// The mask: 2x2-texel blocks of an 8x8 image in a checker, kept where white.
-bool write_mask_image(const std::filesystem::path& dir) {
-  std::vector<u8> rgba(k_texels * k_texels * 4);
-  for (u32 y = 0; y < k_texels; ++y) {
-    for (u32 x = 0; x < k_texels; ++x) {
-      const bool keep = ((x / 2 + y / 2) & 1u) == 0;
-      u8* t = &rgba[(y * k_texels + x) * 4];
-      t[0] = t[1] = t[2] = keep ? 255 : 0;
-      t[3] = keep ? 255 : 0;
-    }
-  }
-  Vector<u8> png;
-  if (!image::encode_png(k_texels, k_texels, 4, std::span<const u8>(rgba.data(), rgba.size()), png))
-    return false;
-  return write_file((dir / "mask.png").string(), png.data(), png.size());
-}
-
-// A ground 6 metres across at y = 0 and the card, 2 metres square, flat 1 metre above it, its
-// material `alpha_mode` ("MASK" or "OPAQUE").
-bool write_scene(const std::filesystem::path& dir, const char* name, const char* alpha_mode) {
-  std::vector<u8> bin;
-  const f32 card_positions[12] = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0};
-  const f32 card_normals[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
-  const f32 card_uvs[8] = {0, 1, 1, 1, 1, 0, 0, 0};
-  const f32 ground_positions[12] = {-3, 0, 3, 3, 0, 3, 3, 0, -3, -3, 0, -3};
-  const f32 ground_normals[12] = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0};
-  const f32 ground_uvs[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-  for (const f32 v : card_positions)
-    put_f32(bin, v);  // 0
-  for (const f32 v : card_normals)
-    put_f32(bin, v);  // 48
-  for (const f32 v : card_uvs)
-    put_f32(bin, v);  // 96
-  for (const f32 v : ground_positions)
-    put_f32(bin, v);  // 128
-  for (const f32 v : ground_normals)
-    put_f32(bin, v);  // 176
-  for (const f32 v : ground_uvs)
-    put_f32(bin, v);                          // 224
-  const u16 indices[6] = {0, 1, 2, 0, 2, 3};  // 256
-  for (const u16 i : indices) {
-    bin.push_back(static_cast<u8>(i & 0xff));
-    bin.push_back(static_cast<u8>(i >> 8));
-  }
-  for (u32 i = 0; i < 4; ++i)
-    bin.push_back(0);  // 268: pad to 272
-  if (!write_file((dir / "scene.bin").string(), bin.data(), bin.size())) return false;
-  const std::string json =
-      std::string(
-          "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0,1]}],"
-          "\"nodes\":[{\"mesh\":0,\"translation\":[0,1,0],"
-          "\"rotation\":[-0.70710678,0,0,0.70710678]},{\"mesh\":1}],"
-          "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,"
-          "\"TEXCOORD_0\":2},\"indices\":6,\"material\":0}]},"
-          "{\"primitives\":[{\"attributes\":{\"POSITION\":3,\"NORMAL\":4,\"TEXCOORD_0\":5},"
-          "\"indices\":6,\"material\":1}]}],"
-          "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},"
-          "\"metallicFactor\":0,\"roughnessFactor\":1},\"doubleSided\":true,\"alphaMode\":\"") +
-      alpha_mode +
-      "\",\"alphaCutoff\":0.5},"
-      "{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.9,0.9,0.9,1],\"metallicFactor\":0,"
-      "\"roughnessFactor\":1},\"doubleSided\":true}],"
-      "\"samplers\":[{\"magFilter\":9728,\"minFilter\":9728}],"
-      "\"textures\":[{\"source\":0,\"sampler\":0}],"
-      "\"images\":[{\"uri\":\"mask.png\"}],"
-      "\"accessors\":["
-      "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\","
-      "\"min\":[-1,-1,0],\"max\":[1,1,0]},"
-      "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
-      "{\"bufferView\":2,\"componentType\":5126,\"count\":4,\"type\":\"VEC2\"},"
-      "{\"bufferView\":3,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\","
-      "\"min\":[-3,0,-3],\"max\":[3,0,3]},"
-      "{\"bufferView\":4,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
-      "{\"bufferView\":5,\"componentType\":5126,\"count\":4,\"type\":\"VEC2\"},"
-      "{\"bufferView\":6,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}],"
-      "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
-      "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
-      "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":32},"
-      "{\"buffer\":0,\"byteOffset\":128,\"byteLength\":48},"
-      "{\"buffer\":0,\"byteOffset\":176,\"byteLength\":48},"
-      "{\"buffer\":0,\"byteOffset\":224,\"byteLength\":32},"
-      "{\"buffer\":0,\"byteOffset\":256,\"byteLength\":12}],"
-      "\"buffers\":[{\"uri\":\"scene.bin\",\"byteLength\":272}]}";
-  return write_file((dir / name).string(), json.data(), json.size());
-}
 
 struct Fixture {
   test::TempDir tmp{"sun_region"};
@@ -158,9 +55,9 @@ struct Fixture {
   std::string opaque;
   Fixture() {
     const std::filesystem::path dir(tmp.path());
-    REQUIRE(write_mask_image(dir));
-    REQUIRE(write_scene(dir, "masked.gltf", "MASK"));
-    REQUIRE(write_scene(dir, "opaque.gltf", "OPAQUE"));
+    REQUIRE(renderer_test::write_mask_image(dir));
+    REQUIRE(renderer_test::write_card_scene(dir, "masked.gltf", "MASK"));
+    REQUIRE(renderer_test::write_card_scene(dir, "opaque.gltf", "OPAQUE"));
     masked = (dir / "masked.gltf").string();
     opaque = (dir / "opaque.gltf").string();
   }

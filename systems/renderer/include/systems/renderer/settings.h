@@ -887,6 +887,10 @@ bool water_wet_film_tunable() noexcept;
 // `gfx::k_shadow_wet_banks_off`), `cycle` when (f / 8) % 2 is 0, so one flight measures the
 // banks' cost against the same frames without them.
 bool water_banks_tunable(u64 frame_index) noexcept;
+// The two switches above as the bits the wet ground's readers take in their `shadow_flags`: 0 at the
+// defaults. The resolve's block and the reference path tracer's take them from here (R344), so a
+// measurement that turns one off turns it off in both pictures.
+u32 wet_ground_flags(u64 frame_index) noexcept;
 // `renderer.material.normal_filter` (true), read once per scene at its material upload: a built
 // normal map's normal-variance chain is uploaded beside it and widens the GGX roughness by what the
 // pixel's footprint no longer resolves (R97; renderer.md, "Normal filtering"). False uploads no

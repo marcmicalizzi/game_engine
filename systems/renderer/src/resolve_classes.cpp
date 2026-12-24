@@ -12,6 +12,7 @@
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/view_set.h>
 #include <systems/renderer/water_caps.h>
+#include <systems/renderer/water_channel_flume.h>
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
@@ -286,6 +287,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R244: on every class, where the scene holds colours; R261: where it holds a tint.
           vertex_color_specialize(folded.specialization, scene_->data().vertex_colors.any());
           scene_tint_specialize(folded.specialization, scene_->data().tinted);
+          // W387: the choice's switch for the baked channels' wave, on the water classes alone.
+          water_channel_flume_specialize_class(folded.specialization, c);
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {
