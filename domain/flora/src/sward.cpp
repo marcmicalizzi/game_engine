@@ -790,6 +790,8 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "triangle_budget (0..100000)";
   else if (p.card_px < 32 || p.card_px > 256 || (p.card_px & (p.card_px - 1)) != 0)
     field = "card_px (power of two 32..256)";
+  else if (p.card_steps >= k_sward_card_sixteenths)
+    field = "card_steps (0..15)";  // G275
   // G299 (sward-crowns-grounding.md, section 3.2): the crown pattern's fields, a tussock's only.
   else if (p.crown_pattern == CrownPattern::corners && p.tussock_spacing_m == 0)
     field = "crown_pattern (corners is a tussock's only)";

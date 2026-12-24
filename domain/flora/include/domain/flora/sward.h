@@ -4,6 +4,7 @@
 #include <domain/flora/impostor.h>
 #include <domain/flora/motion.h>
 #include <domain/flora/trees.h>
+#include <domain/geometry/cluster_file.h>
 
 #include <schemas/flora.h>
 #include <span>
@@ -276,4 +277,34 @@ f64 sward_canopy_transmission(f64 leaf_area_index) noexcept;
 bool bake_sward_ground_over(const Sward& params, const assets::MeshData& mesh,
                             const TreeLevels& levels, f64 leaf_area_index, const SwardFloor& floor,
                             u32 pixels, SwardGround& out, std::string* error);
+// **G275, the far card's steps** (grass-sward.md, "The far card's steps (G275)"): the card of a
+// patch is one group of three cards a bake group (16 a square metre), and a step is that card with
+// some groups left out, so a class's far form can be drawn at a share of its density with no pose,
+// no shader and no word an instance. A step is named in sixteenths of the patch's drawn leaves.
+inline constexpr u32 k_sward_card_sixteenths = 16;
+struct SwardCardStep {
+  // The groups kept, by their place among the card level's occupied groups, ascending.
+  Vector<u32> groups;
+  Vector<u32> indices;  // the kept cards' triangles, over the solver's vertices
+  // The share of the patch's drawn leaves whose groups are kept: the step's sixteenths to within
+  // half a group's leaves (exactly them where every group holds the same leaves).
+  f64 share = 0;
+};
+// Step `sixteenths` (1..16; 16 is the whole card) of the card level `levels` ends in. One order of
+// the groups is drawn from the patch's seed and variant, spread over the patch as an ordered
+// dither's thresholds are, and a step keeps the start of it whose leaves are nearest its share, at
+// least one group: so every step's groups are among the next one's. Integers alone.
+bool sward_card_step(const Sward& params, const TreeLevels& levels, u32 sixteenths,
+                     SwardCardStep& out, std::string* error);
+// The step's container: `patch` (the whole patch's, `build_flora_container`'s) with its mesh
+// replaced by the kept cards, at one level that every distance draws, in the card's own material.
+// The materials, the texture records and the images are the patch's, so the steps of a class share
+// its one built atlas; the build key is the step's own. `mesh`, `motion`, `levels` and `attributes`
+// are the solve's `patch` was built from, `lod` the options it was built with.
+bool build_sward_card_step(const Sward& params, const geometry::ClusterFileData& patch,
+                           const assets::MeshData& mesh, const Motion& motion,
+                           const TreeLevels& levels,
+                           std::span<const geometry::ClusterFileSwardVertex> attributes,
+                           u32 sixteenths, const geometry::ClusterLodOptions& lod,
+                           geometry::ClusterFileData& out, SwardCardStep* kept, std::string* error);
 }  // namespace engine::flora

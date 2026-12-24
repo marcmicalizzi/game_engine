@@ -289,15 +289,19 @@ ground is the top view composed over a floor of thatch, moss and soil (G141, "Th
 sward", below), its blades at the blade's roughness 0.7 and the floor between them at the floor's.
 The deliberately
 permissive cut selects the authored card rung; the cook rejects any retained non-card cluster.
-This is a ring policy, **not** a one-pixel error guarantee. Blades and cards keep
-roughness 0.7. External material overrides are refused for sward to preserve the bake's source.
+This is a ring policy, **not** a one-pixel error guarantee.
+A recipe's `card_steps` (G275; 0 to 15, 0 none and out of the key) adds that many thinner cards,
+`distance-sNN.clusters`, NN sixteenths of the drawn leaves, nested, over the card's one atlas.
+Blades and cards keep roughness 0.7. External material overrides are refused for sward to preserve the bake's source.
 Generated files stay outside
 the checkout. The optional `bake_level` depth output leaves existing atlas bytes unchanged.
 
 The `sward` placement generator reads `SwardPlacements`: a bounded tile window, 1/2 m cells,
 the mask's **palette** layer index, and ascending density families of near/card mesh paths.
 The same cooked `TerrainMaskPaint` is the runtime density field. Ring 1 picks a class by
-cell hash; ring 0 and a whole read draw the class above, thinned in the cell (G272), and a 1 m
+cell hash, or with `far_share` on (G275, off by default; its families name `steps`) draws the card's
+cooked step nearest the paint's share, which is then an even inner cell's card too
+([the far card's steps](../experiments/grass-sward.md#the-far-cards-steps-g275)); ring 0 and a whole read draw the class above, thinned in the cell (G272), and a 1 m
 cell a painted edge crosses draws the class at its densest point with a feathered line across
 its square, fit to the paint at nine points (G278, bit 7 of `Placement::handoff`, its card
 thinned evenly to the line's mean; [grass sward](../experiments/grass-sward.md#a-painted-edge-that-is-not-the-cell-grid)).

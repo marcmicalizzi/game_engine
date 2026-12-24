@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G275",
+  "reason": "The far card in cooked steps: its design, hand counts, memory, search of the per-mesh loops and cases on grass-sward.md, and the recipe and placement fields on flora.md",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 447,
+    "page:docs/experiments/grass-sward.md": 7487
+  }
+}
