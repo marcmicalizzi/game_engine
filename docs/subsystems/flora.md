@@ -262,7 +262,7 @@ parts. Section 36 is linear arc fraction, not squared flex; the posing formula a
 Section 37 has no load-bearing or collider flags. Section 41 is ao/thickness/hue/age, four
 unorm8 bytes per **cluster** vertex after page reordering. Phase needs no stored attribute.
 The resolve reads its ao, hue and age behind `renderer.sward.vertex_shade`, off by default (G245,
-[grass kinds](../experiments/grass-kinds.md), section 10), but for a scene streamed in pages;
+[grass kinds](../experiments/grass-kinds.md), section 10);
 thickness is read by nothing. `renderer.sward.card_law`, off, tells a card by them (G305, [the
 law](../experiments/grass-sward.md#the-cards-law-g305)). UVs cover each blade, and cards address
 their own atlas rectangle.

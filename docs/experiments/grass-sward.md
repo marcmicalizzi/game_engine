@@ -1973,8 +1973,8 @@ asset declares, never which generator made it; an asset of modelled blades that 
 records and a normal map would be taken for a card. The records are G245's, loaded when either
 switch is on. No cooked byte, atlas or coverage moves, and no version steps.
 
-**What is not told.** A card the test misses is drawn as today, with no word said. **A scene streamed
-in pages** uploads no records, so none of its cards is told (G313). Nor is a card
+**What is not told.** A card the test misses is drawn as today, silently. A scene streamed
+in pages has its records in them (G313). Not told is a card
 
 - under `renderer.flora.caster_policy=false`, which gives no instance the field kind's flags;
 - of a copy the far offering makes of a mesh (`far_offered.cpp`), whose records it clears;

@@ -133,8 +133,7 @@ tunables::Bool sward_vertex_shade{
     "A mesh's vertices that carry a sward's shade (the container's section 41) draw it: the base "
     "takes less of the sky's and the bounce's light, fading out by the start of the hand-off to "
     "the cards, and a blade its own green or its straw (G245); read at the load and when the "
-    "renderer is made; a scene streamed in pages draws none. false, the default, keeps no record "
-    "and draws one tone a kind"};
+    "renderer is made. false, the default, keeps no record and draws one tone a kind"};
 // **A sward's card shaded as its blades** (G305; docs/experiments/grass-sward.md, "The card's law
 // (G305)"): off until the owner has walked it.
 tunables::Bool sward_card_law{
@@ -142,8 +141,7 @@ tunables::Bool sward_card_law{
     "A sward's distant cards take the sun, the lights and the sky as the mean of the blades they "
     "stand for, turned every way about the patch's up axis, so a card's brightness does not move "
     "as its patch turns and meets the blades' at the hand-off (G305); read at the load and when "
-    "the renderer is made; a scene streamed in pages keeps its cards as they are. false, the "
-    "default, shades a card as the plane it is"};
+    "the renderer is made. false, the default, shades a card as the plane it is"};
 
 // **The trees' shadows stop swaying past a distance** (renderer.md, "The caster policy"; R95):
 // a cascade's texel past a few tens of metres is larger than a twig's travel, so a tree there can

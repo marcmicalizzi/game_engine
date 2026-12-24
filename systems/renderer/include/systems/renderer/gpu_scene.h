@@ -1273,10 +1273,10 @@ class GpuScene {
   u32 flora_motion_vertices() const noexcept {
     return flora() ? static_cast<u32>(flora_motion_.size / 4u) : 0u;
   }
-  // The vertices' own shade (G245): section 41's record a scene-wide vertex, as far as the last
-  // mesh that has them, the neutral record between; 0 and 0 for none kept and for a streamed scene.
-  u64 sward_shade() const noexcept { return sward_shade_.address; }
-  u32 sward_shade_vertices() const noexcept { return static_cast<u32>(sward_shade_.size / 4u); }
+  // The vertices' own shade (G245): section 41's record a scene-wide vertex, up to the last mesh
+  // that has them, or a pool vertex of a streamed scene (G313, page_sward.h); 0 and 0 for none.
+  u64 sward_shade() const noexcept;
+  u32 sward_shade_vertices() const noexcept;
   // Poses every tree's parts into the region of the frame's place (frame_places.h: the renderer's,
   // the one index of every table a later frame reads; never `slot`'s, which keeps the sway caps
   // alone: T383, R419) and returns its address (0 with no
@@ -1821,6 +1821,7 @@ class GpuScene {
   u32 page_count() const noexcept { return page_count_; }
   u32 page_slots() const noexcept { return page_slots_; }
   u32 slot_vertices() const noexcept { return slot_vertices_; }
+  u64 page_sward_at() const noexcept { return page_sward_at_; }  // in `attributes`; 0: none (G313)
   u32 slot_triangles() const noexcept { return slot_triangles_; }
   u32 max_requests() const noexcept { return max_requests_; }
   u64 page_budget_bytes() const noexcept { return page_budget_bytes_; }
@@ -1873,6 +1874,7 @@ class GpuScene {
     u64 triangles = 0;   // one packed u32 a triangle
     u64 vertices = 0;    // float positions, only when the frame builds acceleration structures
     u64 indices8 = 0;    // and their 8-bit form, packed on the host from `triangles`
+    u64 sward = 0;       // G313: geometry::ClusterFileSwardVertex a vertex; 0 when none was kept
     u64 total = 0;
     bool ray_tracing = false;
   };
@@ -2116,6 +2118,7 @@ class GpuScene {
   bool create_terrain(const ResolvedSettings& resolved, std::string* error);
   bool create_flora(std::string* error);
   bool create_sward_shade(std::string* error);  // gpu_scene_place.cpp (G245)
+  u64 lay_out_page_sward(u64 attribute_bytes) noexcept;  // page_sward.cpp (G313)
   bool make_flora_poses(std::string* error);
   bool make_deform_tables(bool frames, std::string* error);
   // W192: the live bodies' grids and their slot copies; `live_of[i]` the instance's live body.
@@ -2404,6 +2407,7 @@ class GpuScene {
   u32 flora_parts_ = 0;
   gfx::BufferResource flora_motion_;  // geometry::ClusterFileMotionVertex per scene-wide vertex
   gfx::BufferResource sward_shade_;   // geometry::ClusterFileSwardVertex per scene-wide vertex
+  u64 page_sward_at_ = 0;             // or a streamed scene's: their first byte in `attributes`
   gfx::BufferResource flora_poses_;   // k_joint_slots regions of gfx::FloraPartPose[flora_parts_]
   std::unique_ptr<TerrainSampler> flora_ground_;
   FloraStats flora_stats_;
