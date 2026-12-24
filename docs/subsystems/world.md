@@ -184,7 +184,7 @@ The stats count the drawn tiles the budget let go (`released`) and of them the o
 
 ## The tiles that changed
 
-Roadmap S138, 2026-12-22 (**written, not yet built or measured**). For a reader that keeps a table by tile, as [the canopy table](world_sound.md#the-wind-in-the-trees-and-at-the-ears-s112) does: `tile_changes(cursor, keys)` names the tiles whose `tile_own` entry may have changed since it last asked, and `tile_own_of(key)` is one as it stands.
+Roadmap S138, 2026-12-24 (**built, not yet measured**). For a reader that keeps a table by tile, as [the canopy table](world_sound.md#the-wind-in-the-trees-and-at-the-ears-s112) does: `tile_changes(cursor, keys)` names the tiles whose `tile_own` entry may have changed since it last asked, and `tile_own_of(key)` is one as it stands.
 
 - **The rule**: what changes a tile's own run or version lists its key there. A version comes only from the list (`TileChanges::next_version(key)`), `withheld` changes only in `set_withheld`, and `recycle` lists a tile let go. A key says "look again", so one read late or twice is still right.
 - **The bound**: the last entries, as many as the ring may hold tiles (a power of two, at least 64; 8 bytes each), made at `set_ring`. Each reader has its own cursor and takes nothing from another.
