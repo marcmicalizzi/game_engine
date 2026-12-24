@@ -93,6 +93,8 @@ void GpuTimer::destroy() noexcept {
   stamps_.clear();
   device_ = nullptr;
   depth_ = 0;
+  zones_opened_ = 0;
+  zones_dropped_ = 0;
 }
 
 void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
@@ -158,8 +160,11 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
     vkResetQueryPool(h.device, vk::native(slot.pool), 0, slot.used);
   }
   if (slot.marks != 0) vkResetQueryPool(h.device, vk::native(slot.pool), mark, 2);
+  zones_opened_ = slot.used / 2 + slot.dropped;
+  zones_dropped_ = slot.dropped;
   slot.marks = 0;
   slot.used = 0;
+  slot.dropped = 0;
   slot.names.clear();
   slot.depths.clear();
   current_ = slot_index;
@@ -184,7 +189,7 @@ void GpuTimer::begin(CommandList commands, const char* name) {
   ENGINE_VERIFY(device_ != nullptr && depth_ < k_max_depth,
                 "GpuTimer::begin: not created or zones nested too deep");
   Slot& slot = slots_[current_];
-  u32 end_query = k_no_query;  // out of queries: the zone is silently dropped, its end too
+  u32 end_query = k_no_query;  // out of queries: the zone is dropped, its end too, and counted
   if (slot.used + 2 <= max_zones_ * 2) {
     slot.names.push_back(name);
     slot.depths.push_back(depth_);
@@ -192,6 +197,8 @@ void GpuTimer::begin(CommandList commands, const char* name) {
                          vk::native(slot.pool), slot.used);
     end_query = slot.used + 1;
     slot.used += 2;
+  } else {
+    ++slot.dropped;  // `zones_dropped`, read back with the frame's results (T448)
   }
   open_ends_[depth_++] = end_query;
 }

@@ -1886,7 +1886,7 @@ void describe_run(const renderer::SceneData& scene_data, const Options& options,
   summary.pairs = scene_data.pair_count;
   summary.pair_breakdown = gpu_scene.pair_summary();
   summary.clusters = scene_data.cluster_count();
-  if (view.valid()) renderer::summarize_rt(view.stats().rt, summary.rt);
+  if (view.valid()) renderer::summarize_stats(view.stats(), summary);
   renderer::summarize_textures(gpu_scene, summary.textures);
   // Offscreen's target; a window's run puts its swapchain's in after this.
   summary.output = output_summary(view, resolved, options, nullptr);
@@ -3648,7 +3648,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         view::with_micromaps(load_summary(scene_data.load, device, early_resolve), scene);  // R207
     if (JsonValue* made = summary.load.find("pipelines"))  // R402: the queue's, beside them
       made->set("queue", view_renderer.pipeline_queue_json());
-    summary.runs = g_report.runs = renderer::runs_summary(view_renderer.stats());  // T216
+    summary.runs = g_report.note_renderer(view_renderer.stats());  // T216
     if (startup.on()) {
       std::string why;
       summary.startup = startup.finish(&why);
@@ -6511,8 +6511,8 @@ int run_view(int argc, char** argv) {
   // The chain's bytes move with its capacity, so the figure is the run's last, not the load's.
   if (stats.rt.bytes > 0) rt_bytes = stats.rt.bytes;
   const std::string rt_text = write_json(rt_summary(stats.rt), JsonWriteOptions{.pretty = false});
-  g_report.runs = renderer::runs_summary(stats);  // T216: the report carries the runs too
-  const std::string runs_text = write_json(g_report.runs, {.pretty = false});
+  // T216: the report carries the runs too, and the timer's room (T448).
+  const std::string runs_text = write_json(g_report.note_renderer(stats), {.pretty = false});
   const std::string pairs_text =
       write_json(scene.pair_summary(), JsonWriteOptions{.pretty = false});
   const std::string shadow_fit_text = shadow_fit_json(resolved, view_renderer);

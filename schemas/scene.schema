@@ -3170,8 +3170,12 @@ struct FrameTransfer @version(1) {
 /// kept binaries (bench.md). Version 6 (R227): `transfer`, the bytes the frame wrote for the card,
 /// staged for it and copied back, by path (`FrameTransfer`), null with `renderer.frame.transfer`
 /// off. It is a CPU count and stands here because it is read against the frame's span; a frame whose
-/// span did not come back has no block of either.
-struct FrameGpu @version(6) @additive(2, 3, 4, 6) {
+/// span did not come back has no block of either. Version 7 (T448; docs/subsystems/renderer.md, "The
+/// timer says when it is full"): the timer zones the frame opened (`timer_zones`) and those of them
+/// past the timer's room (`timer_zones_lost`), which nobody timed: `gpu_ms` is short by them, and
+/// their time is in `untimed_ms`. `zones_ns.dropped` is another count: zones the timer timed and
+/// the record could not carry.
+struct FrameGpu @version(7) @additive(2, 3, 4, 6, 7) {
   span_ms: f64 = 0
   untimed_ms: f64 = 0
   calibrated: bool = false
@@ -3186,6 +3190,8 @@ struct FrameGpu @version(6) @additive(2, 3, 4, 6) {
   first_ns: i64 = 0 @since(3)
   zones_ns: FrameZones? = null @since(4)
   transfer: FrameTransfer? = null @since(6)
+  timer_zones: u32 = 0 @since(7)
+  timer_zones_lost: u32 = 0 @since(7)
 }
 
 /// **The bounce's counts of one frame** (R327; docs/experiments/frame-waits-on-the-card.md, "The
@@ -4082,6 +4088,16 @@ struct FlythroughTransfer @version(1) {
   captures: Percentiles
 }
 
+/// **The GPU timer's room and the most a frame asked of it** (T448; docs/subsystems/renderer.md, "The
+/// timer says when it is full"): the zones a frame has room for, the most zones any one frame opened
+/// and the most any one lost, over every frame the renderer read back since it was made, warm-up and
+/// census included. `most_lost` above 0 says some frame's pass times are short.
+struct FlythroughTimer @version(1) {
+  capacity: u32 = 0
+  most_zones: u32 = 0
+  most_lost: u32 = 0
+}
+
 /// The last line of a flythrough benchmark's `.jsonl`, and engine-view's summary line. An
 /// interactive session measured with `--benchmark` ends its `.jsonl` with one too.
 ///
@@ -4126,7 +4142,10 @@ struct FlythroughTransfer @version(1) {
 ///
 /// Version 28 (R227): `transfer`, the bytes the frames wrote for the card, staged for it and copied
 /// back (`FlythroughTransfer`).
-struct FlythroughSummary @version(28) @additive(24, 25, 26, 27, 28) {
+///
+/// Version 29 (T448): `timer`, the GPU timer's room and the most a frame opened and lost
+/// (`FlythroughTimer`).
+struct FlythroughSummary @version(29) @additive(24, 25, 26, 27, 28, 29) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -4289,4 +4308,7 @@ struct FlythroughSummary @version(28) @additive(24, 25, 26, 27, 28) {
   /// Version 28 (R227): the bytes a frame wrote for the card, staged for it and copied back, by path
   /// (see `FlythroughTransfer`). Null when no record carries them: `renderer.frame.transfer` off.
   transfer: FlythroughTransfer? = null @since(28)
+  /// Version 29 (T448): the GPU timer's room and the most a frame opened and lost (see
+  /// `FlythroughTimer`). Null in a run that ended with no renderer.
+  timer: FlythroughTimer? = null @since(29)
 }
