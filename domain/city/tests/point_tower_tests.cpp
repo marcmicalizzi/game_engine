@@ -874,6 +874,9 @@ TEST_CASE("city point tower: at the default weight limits are not asked for and 
   const Plan with = make_plan(given);
   CHECK(without.key != with.key);
   CHECK(records_of(without) == records_of(with));
+  // The street graph is made again from the streets and is not in the file.
+  CHECK(without.nodes.size() == with.nodes.size());
+  CHECK(without.segments.size() == with.segments.size());
   Vector<u32> lots;
   for (u32 l = 0; l < without.lots.size(); l += 16) {
     if (without.lots[l].use != LotUse::Park) lots.push_back(l);
