@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R442",
+  "reason": "the page says that the tiles a level's budget withholds are chosen before any tile is keyed, and why the old order left a crack",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 333
+  }
+}
