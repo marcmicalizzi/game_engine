@@ -114,5 +114,6 @@ One page per module, created in the same change that creates the module. Templat
 | water: the live surface's shading (no module of its own) | systems | [water-shading.md](../water-shading.md) |
 | world_sound | systems | [world_sound.md](world_sound.md) |
 | water_live | systems | [water_live.md](water_live.md) |
+| particles (capability) | systems | [particles.md](particles.md) |
 | engine_host, engine_cli, engine_view, engine_editor, engine_content, engine_input, engine_image, mcp_bridge (engine-mcp) | apps | [apps.md](apps.md) |
 | engine_shell (static files served by engine-host --listen) | apps | [engine_shell.md](engine_shell.md) |
