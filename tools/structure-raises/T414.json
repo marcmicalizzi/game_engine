@@ -5,11 +5,10 @@
   "date": "2026-12-23",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": -204,
+    "page:docs/subsystems/renderer.md": 33,
     "page:docs/subsystems/apps.md": 11,
-    "page:docs/subsystems/gfx.md": 13,
-    "page:docs/subsystems/water.md": -40819,
-    "page:docs/subsystems/scene_collision.md": -11,
+    "page:docs/subsystems/gfx.md": 22,
+    "page:docs/subsystems/water.md": -40804,
     "page:docs/experiments/live-water-surface-grounding.md": -15
   }
 }
