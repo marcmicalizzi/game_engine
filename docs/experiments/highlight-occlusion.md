@@ -1,8 +1,8 @@
 # An indirect highlight that respects creases and the direction it reflects
 
 Roadmap R458, the grounding and a first stage (2026-12-24): sources read, forms derived and checked by
-small sums outside the engine. **The code beside it is written and not yet compiled, run or seen.** It
-is off by default (`renderer.ambient.highlight`).
+small sums outside the engine. **The code beside it is built and its cases without a device pass; no
+card has drawn it yet.** It is off by default (`renderer.ambient.highlight`).
 
 Today the resolve multiplies the whole indirect term by one occlusion value, and gives a rough
 highlight the ambient at the surface's normal. Both are right for the diffuse part and wrong for the
@@ -134,7 +134,8 @@ since the light a mirror ray fades to is wanted before the first.
 The engine's lobe was summed over a stratified grid of half vectors, 40 by 40 over half a turn, for
 roughness 0.3 to 1, n·v 0.1 to 0.95 and A 0.1 to 0.9: 245 cells. Each entry is the root mean square and
 the worst error in the open share. The sums were made by a script outside the tree. The same grid is a
-test (`highlight_occlusion_tests.cpp`) whose bounds are these figures and a little; it has not run.
+test (`highlight_occlusion_tests.cpp`) whose bounds are these figures and a little, and its
+first run gave the same figures.
 
 | Form | F0 1 | F0 0.5 | F0 0.2 | F0 0.04 |
 |---|---:|---:|---:|---:|
@@ -168,7 +169,7 @@ display code, so the resolve is expected to meet `brdf_reference.h` within the 2
 shading case is held to. `highlight_resolve_tests.cpp` asks it, and `highlight_fade_tests.cpp` asks it
 of a traced pixel at the end of R71's fade and of its neighbour past it, where the shader and the
 reference should agree within one code by the formulas. How far they do agree is not known: neither has
-run.
+met a card.
 
 ## What is left out
 
