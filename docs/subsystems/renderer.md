@@ -6312,7 +6312,7 @@ rebuild into the held storage. Distance forms change meshes without changing the
 No instance, pair, motion key or rendered byte changes. See the
 [allocation hunt](../experiments/streamed-tree-allocations-2026-10-26.md).
 
-**A tile's mesh under a texture ceiling** (2026-12-23, W385; written, not yet run): what
+**A tile's mesh under a texture ceiling** (2026-12-24, W385; not yet run on a card): what
 `admit_mesh`, `acquire_texture` and `retire_mesh` grow is reserved at the load to the mesh and
 texture rooms' own bounds, and the staging ring keeps a part no swap takes
 ([texture](texture.md#stage-3-the-bytes-go-back-to-the-device), item 8). With no ceiling nothing is
