@@ -48,16 +48,20 @@
 #include <shaders/visibility_resolve_terrain.spv.h>
 #include <shaders/visibility_resolve_terrain_stochastic.spv.h>
 #include <shaders/visibility_resolve_water.spv.h>
+#include <shaders/visibility_resolve_water_march.spv.h>
 #include <shaders/visibility_resolve_water_stochastic.spv.h>
+#include <shaders/visibility_resolve_water_stochastic_march.spv.h>
 #include <shaders/visibility_resolve_water_terrain.spv.h>
+#include <shaders/visibility_resolve_water_terrain_march.spv.h>
 #include <shaders/visibility_resolve_water_terrain_stochastic.spv.h>
+#include <shaders/visibility_resolve_water_terrain_stochastic_march.spv.h>
 #include <string_view>
 #include <utility>
 
 namespace engine::renderer {
 
-// The sixteen resolve modules, embedded: the renderer's library and the early compile's are given
-// the same bytes, so the two keys agree on a module's hash.
+// The sixteen resolve modules and R462's four, embedded: the renderer's library and the early
+// compile's are given the same bytes, so the two keys agree on a module's hash.
 void add_resolve_modules(gfx::ShaderLibrary& library) {
 #define ENGINE_RESOLVE_MODULE(name) \
   library.add_embedded(#name, shaders::k_##name##_spirv, shaders::k_##name##_spirv_size)
@@ -85,6 +89,12 @@ void add_resolve_modules(gfx::ShaderLibrary& library) {
   ENGINE_RESOLVE_MODULE(visibility_resolve_rt_terrain_stochastic);
   ENGINE_RESOLVE_MODULE(visibility_resolve_water_terrain_stochastic);
   ENGINE_RESOLVE_MODULE(visibility_resolve_rt_water_terrain_stochastic);
+  // R462: the four untraced water modules with the reflection marched through the frame's depth,
+  // asked for only under `renderer.water.march_steps` (`water_march_module`).
+  ENGINE_RESOLVE_MODULE(visibility_resolve_water_march);
+  ENGINE_RESOLVE_MODULE(visibility_resolve_water_terrain_march);
+  ENGINE_RESOLVE_MODULE(visibility_resolve_water_stochastic_march);
+  ENGINE_RESOLVE_MODULE(visibility_resolve_water_terrain_stochastic_march);
 #undef ENGINE_RESOLVE_MODULE
 }
 
@@ -1208,8 +1218,9 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
         differs += what;
       };
       if (key.module != stats_.key.module) add("module");
-      // R267: a module is four facts (`resolve_module_name`); the line names each that differs,
-      // so a wrong guess says which fact it was ("module, stochastic"), not only that it was one.
+      // R267: a module is four facts (`resolve_module_name`) and R462's switch
+      // (`water_march_module`); the line names each that differs, so a wrong guess
+      // says which fact it was ("module, stochastic"), not only that it was one.
       const auto part_of = [](const std::string& m, std::string_view part) {
         return m.find(part) != std::string::npos;
       };
@@ -1217,7 +1228,8 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
           {"_rt", "shadows"},
           {"_water", "water"},
           {"_terrain", "terrain"},
-          {"_stochastic", "stochastic"}};
+          {"_stochastic", "stochastic"},
+          {"_march", "water_march"}};
       for (const auto& [part, fact] : k_module_facts) {
         if (part_of(key.module, part) != part_of(stats_.key.module, part)) add(fact);
       }

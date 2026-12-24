@@ -17,6 +17,7 @@
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
+#include <systems/renderer/water_march.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
@@ -66,6 +67,13 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // W373 (`renderer.water.shore_fade`, `baked`): every water module declares it, traced or not;
   // set only off the default, so at the default every pipeline's word is the one it was.
   water_shore_fade_specialize(out.specialization, facts.water);
+  // R462 (`renderer.water.march_steps`, 0): the untraced water modules' `_march` twin with the
+  // walk's constant; off, the module and the word are the ones above.
+  if (const char* march =
+          water_march_module(facts.water, shadows, facts.terrain, facts.stochastic)) {
+    out.module = march;
+    water_march_specialize(out.specialization, facts.water, shadows);
+  }
   // R330: on every water module's pipeline too, where the scene holds the table that
   // `renderer.water.wet_reach` (off) builds, so no pipeline reads a table that is not there.
   water_wet_reach_specialize(out.specialization, facts.water && facts.wet_reach);

@@ -7,7 +7,7 @@
 # scene.slang, and visibility_resolve.slang (which visibility_resolve_rt.slang includes with the
 # shadow rays defined in, and the two _water modules with the water branch) reach exactly the
 # shaders that include them (cmake/EngineShaders.cmake).
-# The material resolve's sixteen modules are LARGE_FUNCTION_SOURCES: slangc inlines each into one
+# The material resolve's modules are LARGE_FUNCTION_SOURCES: slangc inlines each into one
 # function of up to 300,000 instructions, and spirv-opt's global redundancy elimination over a
 # function that size was the build's largest memory cost (30 GB for the largest variant), so they
 # compile with Slang's -O2 with that pass made block-local (roadmap F31, cmake/EngineShaders.cmake,
@@ -70,6 +70,13 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/visibility_resolve_rt_terrain_stochastic_ground.slang
                              shaders/visibility_resolve_rt_water_sky.slang
                              shaders/visibility_resolve_rt_water_ground.slang
+                             # R462: the four untraced water modules with the reflection marched
+                             # through the frame's own depth, drawn only under
+                             # renderer.water.march_steps.
+                             shaders/visibility_resolve_water_march.slang
+                             shaders/visibility_resolve_water_terrain_march.slang
+                             shaders/visibility_resolve_water_stochastic_march.slang
+                             shaders/visibility_resolve_water_terrain_stochastic_march.slang
                              # R380: the water's reflection as a compute pass, over the resolve's own
                              # source; drawn only under renderer.water.reflect_pass. One module for
                              # each traced water variant of the resolve.
@@ -175,6 +182,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # What a frame short of its structure cache and its own set keeps (rt_cache_keep.h, R190);
           # no device.
           tests/rt_cache_keep_tests.cpp
+          # A ray marched through a frame's own depth: what it meets, what it refuses and how its
+          # answer runs out, over made-up depths (depth_march.h, R462); no device.
+          tests/depth_march_tests.cpp
           # The pipeline queue's rules through a fake compiler (pipeline_queue.h, R402); no
           # device.
           tests/pipeline_queue_tests.cpp
@@ -192,6 +202,8 @@ engine_shaders(NAME gfx_tests
           shaders/world_eye_probe.slang shaders/terrain_material_probe.slang shaders/micromap_probe.slang
           shaders/terrain_mask_probe.slang shaders/deform_alloc_reference.slang
           shaders/formation_probe.slang shaders/exact_probe.slang
+          # R462: the depth march over a made-up buffer.
+          shaders/depth_march_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
           # R190: the structure cache's overflow kept by a key of the scene, with its two instance
@@ -199,7 +211,7 @@ engine_shaders(NAME gfx_tests
           shaders/clas_records_cache_keyed.slang shaders/clas_records_cache_keyed_runs.slang
   # R384: the layered ground's parts as measurement folds, a resolve module no engine binary
   # embeds or draws; a flight swaps its SPIR-V in by a --shaders manifest. Compiled as the resolve's
-  # own twenty are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
+  # own are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
   LARGE_FUNCTION_SOURCES shaders/visibility_resolve_rt_terrain_stochastic_parts.slang)
 if(TARGET engine_gfx_tests)
   target_sources(engine_gfx_tests PRIVATE tests/compute_tests.cpp tests/frame_tests.cpp
@@ -238,7 +250,9 @@ if(TARGET engine_gfx_tests)
                                           tests/water_live_ground_tests.cpp
                                           tests/wet_ground_tests.cpp
                                           tests/stochastic_material_tests.cpp
-                                          tests/formation_tests.cpp)
+                                          tests/formation_tests.cpp
+                                          # R462: the depth march on a card against its mirror.
+                                          tests/depth_march_probe_tests.cpp)
   # ENGINE_SOURCE_DIR is where the morph test looks for the Khronos samples tools/fetch-samples.ps1
   # fetches into content/samples (through tests/support/test_paths.h, so a bundle made with
   # -WithSamples finds its own copy); without them that case says so and passes.

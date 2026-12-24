@@ -1184,6 +1184,9 @@ float3 highlight_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, Br
 #include "water_reflect.slang"
 #include "water_refract.slang"  // S86: what is under the water
 #endif
+#ifdef RESOLVE_WATER_MARCH
+#include "water_march.slang"  // R462: the untraced `_march` modules alone
+#endif
 #include "wet_reach.slang"  // R330: where the wet ground's walk can find anything
 #include "water_ground.slang"  // R344: that walk, one function with the reference path tracer
 #include "water_whitecaps.slang"  // W133: the open sea's white by the wind
@@ -1388,6 +1391,10 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
     }
   }
 #endif
+#ifdef RESOLVE_WATER_MARCH
+  // R462 (`renderer.water.march_steps`, off): the top's own reflection, where nothing is traced.
+  if (top > 0.0) reflected = water_march_reflection(params, s, r, ray_bias, reflected);
+#endif
   float3 under = water_volume(o, path, n_b, albedo, params->sun.xyz, sun, sun_surface,
                               sun_bottom, ambient, top);
 #ifdef RESOLVE_RAY_SHADOWS
@@ -1459,6 +1466,9 @@ float3 water_pixel_low(ResolveParams* params, Surface s, float3 n, float3 view, 
   } else {
     reflected = water_reflection(params, s, r, ray_bias, reflected, true);
   }
+#endif
+#ifdef RESOLVE_WATER_MARCH
+  reflected = water_march_reflection(params, s, r, ray_bias, reflected);  // R462, as the volume's
 #endif
   const float3 radiance =
       water_radiance(w, n, view, float2(edge, depth), params->sun.xyz, sun, ambient, reflected);
