@@ -44,7 +44,7 @@ Inline SPIR-V is what Slang calls an internal compiler feature, open to change b
 | `display_stored`, `display_dithered` (`display.slang`) | `display.h` | the keyword; a disagreement is the neighbouring code for a value within a rounding of an edge |
 | `light_cap_weight` (`visibility_resolve.slang`) | itself, in the walk that ranks and the walk that fills | the keyword, and its dots would stay bare under a release that honours it; a light on the cut may change sides and is still added once |
 | `terrain_uv_offset` (`scene.slang`) | `gfx::terrain_uv_offset` | the keyword; its terms are whole millimetres, so its sum is exact within 16.7 km |
-| `water_step.slang`, `water_fall.slang` | the same bytes on every device, which is not shown yet | `-fp-mode precise` |
+| `water_step.slang`, `water_fall.slang`, `water_fall_toe.slang` | the same bytes on every device, which is not shown yet | `-fp-mode precise` |
 
 ## What the test reads
 
