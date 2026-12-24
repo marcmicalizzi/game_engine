@@ -363,10 +363,12 @@ bool open_from_keep(Handles& h, PipelineCacheReport& report, DeviceKeep& keep_st
   info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
   info.initialDataSize = f->bytes.size();
   info.pInitialData = f->bytes.data();
-  if (vkCreatePipelineCache(h.device, &info, nullptr, &h.pipeline_cache) != VK_SUCCESS) {
+  VkPipelineCache cache = VK_NULL_HANDLE;
+  if (vkCreatePipelineCache(h.device, &info, nullptr, &cache) != VK_SUCCESS) {
     h.pipeline_cache = VK_NULL_HANDLE;
     return false;
   }
+  h.pipeline_cache = cache;
   keep_state.generation = f->generation;
   report.loaded = true;
   report.loaded_bytes = f->bytes.size();
@@ -398,33 +400,22 @@ void note_opened(Handles& h, const PipelineCacheReport& report, const FileStamp&
   keep_state.generation = f->generation;
 }
 
-void open_pipeline_cache(const DeviceOptions& options, Handles& h, PipelineCacheReport& report,
-                         u64& cache_bytes, DeviceKeep& keep_state) {
-  const std::string switch_value = pipeline_cache_switch();
-  const std::string dir = effective_pipeline_cache_dir(options.pipeline_cache_dir, switch_value);
-  if (dir.empty()) return;
-  const PipelineCacheIdentity identity = pipeline_cache_identity(h.physical);
-  report.enabled = true;
-  report.path = pipeline_cache_file(dir, identity);
-  keep_state.on = run_directory(dir, switch_value);
-  if (keep_state.on && open_from_keep(h, report, keep_state)) {
-    size_t size = 0;
-    if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) == VK_SUCCESS)
-      cache_bytes = size;
-    ENGINE_LOG_INFO(log_device, "pipeline cache", log::field("path", report.path),
-                    log::field("loaded", report.loaded), log::field("bytes", report.loaded_bytes),
-                    log::field("from_process", true));
-    return;
-  }
-  const FileStamp stamp = keep_state.on ? file_stamp(report.path) : FileStamp{};
-  // A temporary copy a crash left between the write and its rename (pipeline_cache.h).
+// A temporary copy a crash left in `dir` between the write and its rename (pipeline_cache.h).
+void sweep_stale_cache_temps(std::string_view dir) {
   const i64 now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count();
   if (const u32 swept = sweep_pipeline_cache_temps(dir, now_ms); swept != 0)
     ENGINE_LOG_INFO(log_device, "pipeline cache: stale temporary files removed",
                     log::field("count", static_cast<u64>(swept)));
-  std::string bytes;
+}
+
+// A cache made from `report.path` when that file is this device's, and an empty one otherwise,
+// `report` saying which; `bytes` is what was read and used. VK_NULL_HANDLE, with the report turned
+// off, when the driver makes none at all.
+VkPipelineCache cache_from_file(const Handles& h, const PipelineCacheIdentity& identity,
+                                PipelineCacheReport& report, std::string& bytes) {
+  bytes.clear();
   if (io::exists(report.path)) {
     if (io::read_file(report.path, bytes) != io::Status::Ok) {
       report.ignored = "unreadable";
@@ -442,23 +433,76 @@ void open_pipeline_cache(const DeviceOptions& options, Handles& h, PipelineCache
   info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
   info.initialDataSize = bytes.size();
   info.pInitialData = bytes.empty() ? nullptr : bytes.data();
-  VkResult r = vkCreatePipelineCache(h.device, &info, nullptr, &h.pipeline_cache);
+  VkPipelineCache cache = VK_NULL_HANDLE;
+  VkResult r = vkCreatePipelineCache(h.device, &info, nullptr, &cache);
   if (r != VK_SUCCESS && !bytes.empty()) {
     // The driver refused what the header promised: start empty, as with any other bad file.
     report.ignored = "refused by the driver";
     bytes.clear();
     info.initialDataSize = 0;
     info.pInitialData = nullptr;
-    r = vkCreatePipelineCache(h.device, &info, nullptr, &h.pipeline_cache);
+    r = vkCreatePipelineCache(h.device, &info, nullptr, &cache);
   }
   if (r != VK_SUCCESS) {
-    h.pipeline_cache = VK_NULL_HANDLE;
     report.enabled = false;
     ENGINE_LOG_WARN(log_device, "pipeline cache not made", log::field("error", result_name(r)));
-    return;
+    return VK_NULL_HANDLE;
   }
   report.loaded = !bytes.empty();
   report.loaded_bytes = bytes.size();
+  return cache;
+}
+
+// **A cache a list** (R381; device.h, `open_pipeline_list`; gfx.md, "A file a list"). Each opened
+// list has a `VkPipelineCache` of its own rather than a share of one: the entries of a cache can be
+// neither listed nor dropped, so a cache two lists were merged into would write both lists' files
+// as their union, which is the growth this is for ending. All stay until the device goes, because a
+// creation on another thread may still be in the one it read, and so a list loaded again is not
+// read again. The open list's report and size are the device's own (`Impl::pipeline_cache`,
+// `cache_bytes`); `use_list` puts them back here when another is opened.
+struct ListCache {
+  u64 list = 0;
+  VkPipelineCache cache = VK_NULL_HANDLE;
+  PipelineCacheReport report;
+  u64 cache_bytes = 0;
+};
+
+struct ListCaches {
+  bool on = false;
+  std::string dir;
+  Vector<ListCache> opened;
+  u32 current = 0;  // of `opened`, when that is not empty
+};
+
+void open_pipeline_cache(const DeviceOptions& options, Handles& h, PipelineCacheReport& report,
+                         u64& cache_bytes, DeviceKeep& keep_state, ListCaches& lists) {
+  const std::string switch_value = pipeline_cache_switch();
+  const std::string dir = effective_pipeline_cache_dir(options.pipeline_cache_dir, switch_value);
+  if (dir.empty()) return;
+  keep_state.on = run_directory(dir, switch_value);
+  if (options.pipeline_cache_by_list && !keep_state.on) {
+    // No file and no cache until a list is named.
+    lists.on = true;
+    lists.dir = dir;
+    return;
+  }
+  const PipelineCacheIdentity identity = pipeline_cache_identity(h.physical);
+  report.enabled = true;
+  report.path = pipeline_cache_file(dir, identity);
+  if (keep_state.on && open_from_keep(h, report, keep_state)) {
+    size_t size = 0;
+    if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) == VK_SUCCESS)
+      cache_bytes = size;
+    ENGINE_LOG_INFO(log_device, "pipeline cache", log::field("path", report.path),
+                    log::field("loaded", report.loaded), log::field("bytes", report.loaded_bytes),
+                    log::field("from_process", true));
+    return;
+  }
+  const FileStamp stamp = keep_state.on ? file_stamp(report.path) : FileStamp{};
+  sweep_stale_cache_temps(dir);
+  std::string bytes;
+  h.pipeline_cache = cache_from_file(h, identity, report, bytes);
+  if (h.pipeline_cache == VK_NULL_HANDLE) return;
   if (keep_state.on) note_opened(h, report, stamp, keep_state, std::move(bytes));
   size_t size = 0;
   if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) == VK_SUCCESS)
@@ -559,6 +603,21 @@ struct Device::Impl {
   u64 cache_bytes = 0;
   // Under a run's directory, the device's part in its process's keep (T272).
   DeviceKeep keep;
+  // R381: the opened lists' caches, when the device keeps one a list.
+  ListCaches lists;
+  // Makes `lists.opened[index]` the device's cache. A list being left keeps what its saves compare
+  // against; `current` may be the list itself, whose report then goes back and comes out again.
+  void use_list(u32 index) {
+    if (handles.pipeline_cache != VK_NULL_HANDLE) {
+      lists.opened[lists.current].report = pipeline_cache;
+      lists.opened[lists.current].cache_bytes = cache_bytes;
+    }
+    lists.current = index;
+    const ListCache& now = lists.opened[index];
+    pipeline_cache = now.report;
+    cache_bytes = now.cache_bytes;
+    handles.pipeline_cache = now.cache;
+  }
   // Every pipeline creation's time and the open batch (pipeline_batch.h); `handles.pipelines`.
   std::unique_ptr<detail::PipelineRecorder> pipelines;
   // The host's turn on a lost device (device_lost.h, T212), and whether a loss was reported.
@@ -685,6 +744,38 @@ bool Device::save_pipeline_cache() noexcept {
                   log::field("ms", static_cast<f64>(time::monotonic_ns() - write_start) / 1e6));
   pipeline_cache_saved(bytes.size());
   return true;
+}
+
+bool Device::pipeline_cache_by_list() const noexcept { return impl_ != nullptr && impl_->lists.on; }
+
+bool Device::open_pipeline_list(u64 list) noexcept {
+  if (!pipeline_cache_by_list()) return false;
+  ListCaches& lists = impl_->lists;
+  for (u32 i = 0; i < lists.opened.size(); ++i) {
+    if (lists.opened[i].list != list) continue;
+    if (i != lists.current) impl_->use_list(i);
+    return impl_->handles.pipeline_cache != VK_NULL_HANDLE;
+  }
+  const Handles& h = impl_->handles;
+  const PipelineCacheIdentity identity = pipeline_cache_identity(h.physical);
+  ListCache opened;
+  opened.list = list;
+  opened.report.enabled = true;
+  opened.report.path = pipeline_list_cache_file(lists.dir, identity, list);
+  sweep_stale_cache_temps(io::parent_path(opened.report.path));
+  std::string bytes;
+  opened.cache = cache_from_file(h, identity, opened.report, bytes);
+  size_t size = 0;
+  if (opened.cache != VK_NULL_HANDLE &&
+      vkGetPipelineCacheData(h.device, opened.cache, &size, nullptr) == VK_SUCCESS)
+    opened.cache_bytes = size;
+  ENGINE_LOG_INFO(log_device, "pipeline cache of a list", log::field("path", opened.report.path),
+                  log::field("loaded", opened.report.loaded),
+                  log::field("bytes", opened.report.loaded_bytes),
+                  log::field("ignored", opened.report.ignored));
+  lists.opened.push_back(std::move(opened));
+  impl_->use_list(lists.opened.size() - 1);
+  return impl_->handles.pipeline_cache != VK_NULL_HANDLE;
 }
 
 void Device::wait_idle() noexcept {
@@ -1369,7 +1460,7 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   }
 
   // ---- pipeline cache (pipeline_cache.h): never a reason to fail ----
-  open_pipeline_cache(options, h, impl->pipeline_cache, impl->cache_bytes, impl->keep);
+  open_pipeline_cache(options, h, impl->pipeline_cache, impl->cache_bytes, impl->keep, impl->lists);
   impl->pipelines = std::make_unique<detail::PipelineRecorder>();
   impl->pipelines->shader_salt = shader_salt_switch();  // R377: set once, read by every module
   if (!impl->pipelines->shader_salt.empty()) {
@@ -1405,6 +1496,14 @@ void Device::destroy() noexcept {
   if (impl_ == nullptr) return;
   Handles& h = impl_->handles;
   if (h.device != VK_NULL_HANDLE) vkDeviceWaitIdle(h.device);
+  // R381: every opened list's cache but the last, each into its own file; the last is the
+  // device's one cache by then, and goes as that does.
+  for (u32 i = 0; i < impl_->lists.opened.size(); ++i) {
+    impl_->use_list(i);
+    if (i + 1 == impl_->lists.opened.size() || h.pipeline_cache == VK_NULL_HANDLE) continue;
+    (void)save_pipeline_cache();
+    vkDestroyPipelineCache(h.device, h.pipeline_cache, nullptr);
+  }
   if (h.pipeline_cache != VK_NULL_HANDLE) {
     (void)save_pipeline_cache();
     vkDestroyPipelineCache(h.device, h.pipeline_cache, nullptr);
