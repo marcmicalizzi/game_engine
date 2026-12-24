@@ -471,6 +471,23 @@ TEST_CASE("city params hostile: a district size that rounds to nothing is refuse
   CHECK(plan.districts.size() > small_plan().districts.size());
 }
 
+// Hostile (P73): the walk to a park was the one length of the island asked only to be positive, so
+// 2^30 m became 0 cm by the arithmetic above: the longest walk allowed no walk at all, and lot after
+// lot was given over to pocket parks.
+TEST_CASE("city params hostile: a walk to a park past 100 km is refused") {
+  IslandParams source = default_island_params();
+  Params p;
+  std::string error;
+  source.parks.walk_distance = 100'000.0f;
+  CHECK_MESSAGE(params_from_schema(source, p, error), error);
+  CHECK(p.walk_distance_cm == 10'000'000);
+  source.parks.walk_distance = 100'001.0f;
+  CHECK_FALSE(params_from_schema(source, p, error));
+  CHECK(error == "parks: walk_distance of 100001 m is longer than 100 km");
+  source.parks.walk_distance = static_cast<f32>(1u << 30);
+  CHECK_FALSE(params_from_schema(source, p, error));
+}
+
 // Every length and area of the building rules, by the name the schema gives it: its numbers but the
 // counts and the one fraction, so a length added to the rules is asked for here without a line.
 template <class Fn>

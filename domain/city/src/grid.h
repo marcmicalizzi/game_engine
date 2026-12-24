@@ -14,10 +14,10 @@
 namespace engine::city::grid {
 
 // The longest length an island's parameters give, metres: the island's own, a style's, the building
-// rules' and a point tower's limits are held to it before they become centimetres, all but
-// `parks.walk_distance`, which is asked only to be positive. Every length the plan keeps in
-// centimetres is an `i32`, and `to_cm` casts it there unchecked: a length held only from below took
-// 2^30 m to a tile of 0 cm and an infinite one to whatever `llround` gives (T198). 100 km is twice
+// rules' and a point tower's limits are all held to it, or to a shorter one of their own, before
+// they become centimetres. Every length the plan keeps in centimetres is an `i32`, and `to_cm`
+// casts it there unchecked: a length held only from below took 2^30 m to a tile of 0 cm and an
+// infinite one to whatever `llround` gives (T198). 100 km is twice
 // the largest island's radius, so no honest length is longer, and 10^7 cm leaves the planner's sums
 // and products of them far inside `i32` and `i64`.
 inline constexpr f32 k_max_length_m = 100'000.0f;

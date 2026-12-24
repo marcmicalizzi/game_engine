@@ -787,6 +787,10 @@ bool params_from_schema(const IslandParams& source, Params& out, std::string& er
     error = "parks: walk_distance must be positive and central_share a fraction";
     return false;
   }
+  if (!length_in_range(p.parks.walk_distance)) {
+    error = "parks: walk_distance of " + metres(p.parks.walk_distance) + " is longer than 100 km";
+    return false;
+  }
   out.walk_distance_cm = to_cm(p.parks.walk_distance);
   out.central_share_q = to_q16(p.parks.central_share);
   out.civic_count[static_cast<u32>(CivicKind::Hospital)] = p.civic.hospitals;
