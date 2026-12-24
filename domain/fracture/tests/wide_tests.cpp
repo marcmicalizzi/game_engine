@@ -67,19 +67,24 @@ TEST_CASE("fracture: a cut keeps the near side, shares its corners and closes") 
   CutScratch scratch;
   cell.reset_box();
   // One corner of the box off: a triangle for a cap, and three corners where there was one.
-  CHECK(cut_cell(cell, Plane{1, 1, 1, 2 * k_grid_half}, 7, scratch) == CutResult::cut);
+  // Named in full: core/math has an engine::Plane.
+  const fracture::Plane off{1, 1, 1, 2 * k_grid_half};
+  CHECK(cut_cell(cell, off, 7, scratch) == CutResult::cut);
   REQUIRE(cell.faces.size() == 7);
   CHECK(cell.corners.size() == 10);
   CHECK(cell.faces.back().label == 7);
   CHECK(cell.faces.back().count == 3);
 
   // A plane that only touches changes nothing; one that leaves nothing empties it.
-  CHECK(cut_cell(cell, Plane{-1, 0, 0, k_grid_half}, 8, scratch) == CutResult::untouched);
-  CHECK(cut_cell(cell, Plane{1, 0, 0, -k_grid_half}, 9, scratch) == CutResult::emptied);
+  const fracture::Plane touching{-1, 0, 0, k_grid_half};
+  CHECK(cut_cell(cell, touching, 8, scratch) == CutResult::untouched);
+  const fracture::Plane nothing{1, 0, 0, -k_grid_half};
+  CHECK(cut_cell(cell, nothing, 9, scratch) == CutResult::emptied);
 
   // Through corners that are already there: the diagonal of a box makes no new one.
   cell.reset_box();
-  CHECK(cut_cell(cell, Plane{1, 1, 0, 0}, 3, scratch) == CutResult::cut);
+  const fracture::Plane diagonal{1, 1, 0, 0};
+  CHECK(cut_cell(cell, diagonal, 3, scratch) == CutResult::cut);
   CHECK(cell.corners.size() == 6);
   CHECK(cell.faces.size() == 5);
 }

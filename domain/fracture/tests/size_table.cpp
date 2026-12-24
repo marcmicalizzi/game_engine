@@ -13,6 +13,6 @@ ENGINE_EXPECT_SIZE(24, 4, ChunkFace);
 ENGINE_EXPECT_SIZE(16, 4, Facet);
 ENGINE_EXPECT_SIZE(24, 8, Wide);
 ENGINE_EXPECT_SIZE(96, 8, Corner);
-ENGINE_EXPECT_SIZE(32, 8, Plane);
+ENGINE_EXPECT_SIZE(32, 8, fracture::Plane);  // core/math has an engine::Plane
 ENGINE_EXPECT_SIZE(12, 4, CellFace);
 ENGINE_EXPECT_SIZE(16, 4, Site);
