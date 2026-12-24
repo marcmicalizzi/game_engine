@@ -2,7 +2,8 @@
 // point-tower-grounding.md): that no shipped table deals one, that a table which does puts them on
 // the lots the rule admits and nowhere else, that each is inside the limits its sources give, that
 // every dwelling has a window and reaches both stairs, and that the whole is the same on any
-// thread count and, by the pinned numbers, on any toolchain.
+// thread count and, by the pinned numbers, on every toolchain that has run them (the pins say
+// which).
 #include "city_fixtures.h"
 
 #include <core/hash/hash.h>
@@ -233,8 +234,8 @@ struct Walk {
   }
 };
 
-// Clang 18 and GCC 13, 2026-12-23. A plan's number is its `hash_plan`; a town's towers are every
-// field of every one, folded in lot order.
+// Two compilers, one standard library: Clang 18 and GCC 13, both on libstdc++, 2026-12-23. A plan's
+// number is its `hash_plan`; a town's towers are every field of every one, folded in lot order.
 //
 // The weighted island under `first_limits`: the town names its limits, which the key hashes, and
 // the hash starts from the key. To be confirmed under MSVC at the row's build.
