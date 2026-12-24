@@ -568,8 +568,8 @@ inline u8 display(double linear) {
 
 // As in sampling.slang, `pcg_hash` and `rng_next` follow the code of Melissa O'Neill's pcg-c
 // (include/pcg_variants.h): Apache-2.0 OR MIT, taken under MIT, Copyright 2014-2019 Melissa O'Neill
-// and the PCG Project contributors; the licence was read at raw.githubusercontent.com on 2026-12-24.
-// Its notice is kept in third_party/LICENSES.md, "Routines that follow a source".
+// and the PCG Project contributors; the licence was read at raw.githubusercontent.com on
+// 2026-12-24. Its notice is kept in third_party/LICENSES.md, "Routines that follow a source".
 inline u32 pcg_hash(u32 v) {
   const u32 state = v * 747796405u + 2891336453u;
   const u32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
