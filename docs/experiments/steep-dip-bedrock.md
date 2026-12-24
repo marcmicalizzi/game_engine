@@ -24,10 +24,11 @@ a **hogback**; where streams cross a hogback at intervals the resistant bed's di
 | Landform | Dip | Source | How far read |
 |---|---|---|---|
 | cuesta | under 20 degrees ("escarpment slopes much steeper than the dip slopes") | MIT courseware, PGT 7.4.1 "Hogback" | opened |
-| homoclinal ridge | 10 to 30 degrees | Wikipedia "Homoclinal ridge", citing Simonett 1968, Huggett 2011, Thornbury 1954 | opened (a lead; the textbooks not opened) |
+| cuesta; hogback | under 10 degrees; over about 25 | Hawley and Parsons 1980, *Glossary of Selected Geomorphic and Geologic Terms*, USDA Soil Conservation Service, entries "cuesta" and "hogback" | opened 2026-12-23 (the scan's text; no notice found in it). It names no class between the two: "homoclinal" there is any strata dipping one way at one angle |
+| homoclinal ridge | 10 to 30 degrees | Wikipedia "Homoclinal ridge", citing Simonett 1968, Huggett 2011, Thornbury 1954 | opened (a lead; the textbooks not opened, so the range pins nothing) |
 | hogback | over 20 degrees; "the dip slope is approximately equal to the escarpment slope" | MIT PGT 7.4.1 | opened |
-| hogback | over 30 to 40 degrees, "steep slopes of nearly equal inclination on both flanks" | Wikipedia "Hogback", citing Huggett 2011, Cotton 1952, Fairbridge 1968 | opened (a lead) |
-| flatiron | caprock about 2 m thick, rarely 5 m; on a dip slope cut by regularly spaced streams | Wikipedia "Flatiron", citing Schmidt 1989, Ollier 1985 | opened (a lead; Schmidt not opened) |
+| hogback | over 30 to 40 degrees, both flanks steep and about equally so | Wikipedia "Hogback", citing Huggett 2011, Cotton 1952, Fairbridge 1968 | opened (a lead; the textbooks not opened). **Differs from** the glossary's 25 above |
+| flatiron | caprock about 2 m thick, rarely 5 m; on a dip slope cut by regularly spaced streams | Wikipedia "Flatiron", citing Schmidt 1989 (doi 10.1002/esp.3290140202), Ollier 1985 | opened (a lead; Schmidt not opened, 2026-12-23, so the thickness pins nothing) |
 | Boulder's Flatirons | 50 to 60 degrees east | secondary pages | snippet |
 
 The thresholds disagree by 20 degrees between sources, and one says outright that they are
@@ -110,7 +111,7 @@ model a second joint set's wedges; see "What is not done".
 Where the strike runs up a slope, the resistant members stand as **ribs** along it and the weak
 members between them are cut into **strike valleys and gullies**: the main streams follow the weak
 beds and short tributaries drain the ribs at about right angles, a trellis (the UNT review,
-opened; Wikipedia "Flatiron", a lead). *Not reached in an opened source*: on near-vertical beds a
+opened). *Not reached in an opened source*: on near-vertical beds a
 rib narrows to the resistant member's outcrop width, `thickness / sin(dip)` across the strike, and
 its crest is serrated where cross-joints and gullies cut it. That is geometry and the engine takes
 it as such.
