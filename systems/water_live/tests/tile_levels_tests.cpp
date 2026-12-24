@@ -566,18 +566,75 @@ TEST_CASE("water_live: a coarse tile on a flux edge takes its part of the declar
     make(tiles, d);
     REQUIRE(tiles.tile_count() == 2u);
     REQUIRE(tiles.rect(1).ny == 32u);
+    // Each tile's own part: its edge while the other sleeps (W379 hands the awake ones their sum).
+    for (u32 t = 0; t < 2; ++t) {
+      const f64 declared = tiles.tile_edges(t).discharge_m3s[water_live::k_edge_west];
+      CHECK(std::fabs(declared - parts[t] * whole) <= 1e-13 * whole);
+    }
     wake_all(tiles);
     REQUIRE(tiles.set_coarse(coarse_tile, true));
     for (u32 k = 0; k < 60; ++k)
       tiles.advance(k_tick_s);
     REQUIRE(tiles.coarse(coarse_tile));
+    // The two together: awake, they share the edge by their live depths (W379), which the two cells
+    // part a little, so neither's inflow is its baked part to a thousandth.
+    const f64 low = -tiles.lip_out_m3(0, water_live::k_edge_west);
+    const f64 high = -tiles.lip_out_m3(1, water_live::k_edge_west);
+    MESSAGE("a second's inflow: tile 0 " << low << " m3, tile 1 " << high << " m3, of " << whole);
+    CHECK(std::fabs(low + high - whole) <= 1e-3 * whole);
+  }
+}
+
+TEST_CASE("water_live: a flux edge is shared by the live depths whichever tile is coarse") {
+  // W379 with W195: the awake tiles' one sum counts a coarse cell for the two it is wide. The floor
+  // above, two tiles of 64 cells, the baked answer 0.5 m deep over both and the live water 0.7 m
+  // over the second: by h^(5/3) the first takes 1 / (1 + 1.4^(5/3)) = 0.3634 of the discharge and
+  // not the baked half. Each tile is level, so its coarse cells hold what its fine ones do, and the
+  // first sub-step's inflow is the all-fine area's to rounding, one tile coarse or both. A coarse
+  // cell counted once would leave the sum short, and the edge would bring in more than it declares.
+  constexpr f64 k_h = 0.5;
+  constexpr f64 k_q = 0.2;
+  const f64 whole = k_q * 128.0 * k_cell;
+  DomainDesc d = area_of(32, 128, 0);
+  d.depth_m.assign(d.bed_m.size(), k_h);
+  d.hu_m2s.assign(d.bed_m.size(), k_q);
+  d.hv_m2s.assign(d.bed_m.size(), 0.0);
+  d.edges.west = water_state::Edge::flux;
+  d.edges.east = water_state::Edge::stage;
+  d.edge_discharge_m3s[water_live::k_edge_west] = whole;
+  d.edge_level_m[water_live::k_edge_east] = k_h;
+  const f64 part = 1.0 / (1.0 + std::pow(1.4, 5.0 / 3.0));
+  f64 fine[2] = {};
+  for (const u32 coarse : {0u, 1u, 2u, 3u}) {  // a bit a coarse tile
+    INFO("coarse tiles " << coarse);
+    TiledArea tiles;
+    make(tiles, d);
+    REQUIRE(tiles.tile_count() == 2u);
+    wake_all(tiles);
+    for (f64& h : tiles.page_depth(1))
+      h = 0.7;
     for (u32 t = 0; t < 2; ++t) {
-      const f64 declared = tiles.tile_edges(t).discharge_m3s[water_live::k_edge_west];
-      CHECK(std::fabs(declared - parts[t] * whole) <= 1e-13 * whole);
-      const f64 entered = -tiles.lip_out_m3(t, water_live::k_edge_west);
-      MESSAGE("tile " << t << ": a second's inflow " << entered << " m3 of " << parts[t] * whole);
-      CHECK(std::fabs(entered - parts[t] * whole) <= 1e-3 * parts[t] * whole);
+      if (((coarse >> t) & 1u) == 0) continue;
+      REQUIRE(tiles.set_coarse(t, true));
     }
+    tiles.advance(k_tick_s);
+    REQUIRE(tiles.account().substeps == 1u);
+    f64 entered[2] = {};
+    for (u32 t = 0; t < 2; ++t) {
+      entered[t] = -tiles.lip_out_m3(t, water_live::k_edge_west);
+      if (coarse == 0) fine[t] = entered[t];
+      CHECK(std::fabs(entered[t] - fine[t]) <= 1e-12 * whole * k_tick_s);
+    }
+    const f64 took = entered[0] / (entered[0] + entered[1]);
+    MESSAGE("the first tile took " << took << " of the first tick's inflow, " << part
+                                   << " by its depth");
+    CHECK(std::fabs(took - part) <= 1e-2);
+    // And a second of it is the declared discharge, the two together.
+    for (u32 k = 1; k < 60; ++k)
+      tiles.advance(k_tick_s);
+    const f64 second = -tiles.lip_out_m3(0, water_live::k_edge_west) -
+                       tiles.lip_out_m3(1, water_live::k_edge_west);
+    CHECK(std::fabs(second - whole) <= 1e-2 * whole);
   }
 }
 

@@ -4,7 +4,8 @@
 // Every awake tile takes one sub-step length. In a sub-step the fine tiles step first, each with a
 // halo that holds, beside a coarse tile, the coarse cells' own bed, depth and momenta; then the
 // coarse tiles step, taking on such a seam the faces the fine tile's step computed (join_faces)
-// and, beside another coarse tile, a halo of its coarse cells.
+// and, beside another coarse tile, a halo of its coarse cells. An area's flux edge is shared over
+// both by one sum taken before either steps (W379, awake_conveyance).
 
 #include <foundation/tunables/tunables.h>
 #include <systems/water_live/tiles.h>
@@ -360,8 +361,11 @@ void TiledArea::gather_faces(u32 tile, u32 side) {
 
 // The coarse tiles' half of a sub-step, after every fine tile has stepped by `dt`. False when a
 // grid refuses its inputs; `again`, with the shorter length in `dt`, when a baked edge's ghost is
-// faster than the cells (the sub-step is then taken again by every tile, as for a fine one).
-bool TiledArea::step_coarse(f64& dt, bool& again) {
+// faster than the cells (the sub-step is then taken again by every tile, as for a fine one). `whole`
+// is the area's flux edges in the area's cells (awake_conveyance, W379), half as many of a coarse
+// grid's.
+bool TiledArea::step_coarse(std::span<const water_state::EdgeWhole, 4> whole, f64& dt,
+                            bool& again) {
   for (u32 i = 0; i < tile_count() && !again; ++i) {
     Tile& t = tiles_[i];
     if (!t.awake || !t.coarse) continue;
@@ -374,6 +378,8 @@ bool TiledArea::step_coarse(f64& dt, bool& again) {
     for (u32 e = 0; e < 4; ++e) {
       in.edge_discharge_m3_per_s[e] = t.edges.discharge_m3s[e];
       in.edge_level_m[e] = t.edges.level_datum_m[e];
+      if (t.edges.area_edge[e])
+        in.edge_whole[e] = {0.5 * whole[e].conveyance, 0.5 * whole[e].cells};
       if (c.given[e].empty()) continue;
       gather_faces(i, e);
       in.edge_faces[e].faces = {c.given[e].data(), c.given[e].size()};
