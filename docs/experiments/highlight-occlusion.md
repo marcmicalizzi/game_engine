@@ -28,7 +28,10 @@ where today's is wrong by 0.237. Neither form holds a fitted number.
   lobe's reflectance of a uniform surrounding, which already leaves out what the lobe loses under the
   horizon.
 - Smooth surfaces are another matter: under roughness 0.20 a traced frame sends a ray along the
-  mirrored view (R71), and the map does not darken what the ray saw. This page is about the rest.
+  mirrored view (R71), and the map does not darken what the ray saw. This page is about the rest, and
+  about the light that ray fades to between roughness 0.10 and 0.20: with the switch on that is the
+  light along D, as it is just past the fade. Left at the normal, it would step there: on a level floor
+  under a sky of 1 and a ground of 0.2, from 1 to 0.81 at n·v 0.5.
 - Nothing stores which way a material's relief is open. The occlusion map is one number a texel, and
   the material generator writes none: it darkens the base colour in hollows instead
   ([matgen](../subsystems/matgen.md), "Hollows").
@@ -42,7 +45,7 @@ the page's or the PDF's own text.
 |---|---|---|---|
 | Jiménez, Wu, Pesce, Jarabo 2016, "Practical Realtime Strategies for Accurate Indirect Occlusion", the technical memo on the first author's site | the PDF's text | a copyright line on its figures, no licence | specular occlusion defined; the visible cone; what is measured |
 | Oat, Sander 2007, "Ambient Aperture Lighting", on the second author's university page | the PDF's text | none seen | the area where two spherical caps meet, exact and by a smooth step |
-| Mazonka 2012, "Solid Angle of Conical Surfaces, Polyhedral Cones, and Intersecting Spherical Caps", arXiv:1205.1396 | the PDF's text | not read | the same area, exact |
+| Mazonka 2012, "Solid Angle of Conical Surfaces, Polyhedral Cones, and Intersecting Spherical Caps", arXiv:1205.1396 | the PDF's text | arXiv's own licence to distribute, no other | the same area, exact |
 | Heidrich, Daubert, Kautz, Seidel 2000, "Illuminating Micro Geometry Based on Precomputed Visibility", on an author's site | the PDF's text | none found by a search of the text | small relief shadowing itself |
 | Dupuy, Benyoub 2023, "Sampling Visible GGX Normals with Spherical Caps", arXiv:2306.05044 | the PDF's text | CC BY | a hemispherical mirror sends parallel light evenly into a cap |
 
@@ -137,7 +140,7 @@ test (`highlight_occlusion_tests.cpp`) whose bounds are these figures and a litt
 | two caps about R, the published constant | 0.137, 0.472 | 0.125, 0.417 | 0.102, 0.317 | 0.060, 0.213 |
 | two caps about D | 0.091, 0.277 | 0.088, 0.254 | 0.090, 0.254 | 0.129, 0.313 |
 | the slopes' disc alone | 0.111, 0.315 | 0.100, 0.267 | 0.080, 0.188 | 0.049, 0.184 |
-| **the form above** | **0.071, 0.237** | **0.060, 0.189** | **0.044, 0.111** | **0.055, 0.151** |
+| **the form above** | **0.071, 0.237** | **0.060, 0.189** | **0.044, 0.111** | **0.055, 0.162** |
 
 The worst cell on a metal is roughness 0.5, n·v 0.1, A 0.9: a nearly open hollow seen from the side,
 where the form takes too much.
@@ -166,11 +169,16 @@ shading case is held to. `highlight_resolve_tests.cpp` asks it, and has not run.
 
 - **The ambient is a cosine's.** Every read is of light already spread over a cosine lobe, wider than
   the highlight's below full roughness, so a sharp horizon in a smooth highlight is too soft. This is
-  most of what is left in the last table. The lobe's mean vector is 0.96 long at roughness 0.3, 0.82 at
-  0.5 and 0.60 at 1, where a cosine lobe's is ⅔; the same harmonics convolved with a narrower
-  lobe would sharpen it, and need a second set.
+  most of what is left in the last table. The lobe's mean vector, at n·v 0.5, is 0.97 long at roughness
+  0.3, 0.84 at 0.5 and 0.61 at 1, where a cosine lobe's is ⅔; the same harmonics convolved with a
+  narrower lobe would sharpen it, and need a second set.
 - **The bounce's share is the normal's.** The cache is read once, at the normal, and its ratio scales
-  the light along D. A wall's bounce on the reflected side is not seen.
+  the light along D. A wall's bounce on the reflected side is not seen. Where the bounce lifts a dark
+  side, the ratio is over one, and a lobe that leans to the sky takes the sky times that: an underside
+  over a bright floor, seen at a grazing view, can come out too bright.
+- **The map still ends where R71's ray begins.** A traced pixel's highlight is added after the map, as
+  before, what the ray fades to included; just past the fade the map takes its share of it. That step
+  is there with the switch off too.
 - **The opening has no direction.** The cone stands on the shading normal, so a crease open to the left
   and one open to the right are the same. With an axis b in place of the normal the region in slopes
   becomes an ellipse, 2 (sx + v)(b · (x, y, 1)) ≥ (c + b · v)(1 + x² + y²), with no sum this simple; the

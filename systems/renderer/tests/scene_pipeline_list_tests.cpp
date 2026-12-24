@@ -218,7 +218,7 @@ TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while
 
 // R458 (docs/experiments/highlight-occlusion.md): off, no pipeline of any tier carries the constant
 // and every id and value of its word is the one it was; on, the word is the same and that one more.
-TEST_CASE("renderer: renderer.ambient.highlight is off, and moves no pipeline while it is off") {
+TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline while it is off") {
   const auto value = [](const gfx::Specialization& spec, u32 id) {
     for (u32 i = 0; i < spec.count; ++i)
       if (spec.ids[i] == id) return spec.values[i];

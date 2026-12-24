@@ -104,14 +104,14 @@ TEST_CASE("gfx: the highlight's forms are exact at both ends of the roughness an
   }
 }
 
-TEST_CASE("gfx: the highlight's share of an opening is the lobe's, summed") {
+TEST_CASE("gfx: the highlight's share of an opening is the summed lobe's") {
   struct Row {
     double f0;
     double rms;
     double worst;
   };
   // docs/experiments/highlight-occlusion.md, "What the forms are worth": 0.071 and 0.237 for a
-  // metal, 0.055 and 0.151 for a dielectric, on this grid.
+  // metal, 0.055 and 0.162 for a dielectric, on this grid.
   constexpr Row k_rows[] = {{1.0, 0.075, 0.25}, {0.04, 0.060, 0.17}};
   constexpr u32 k_strata = 40;
   for (const Row& row : k_rows) {
@@ -142,7 +142,7 @@ TEST_CASE("gfx: the highlight's share of an opening is the lobe's, summed") {
   }
 }
 
-TEST_CASE("gfx: the highlight's direction is the lobe's mean, summed") {
+TEST_CASE("gfx: the highlight's direction is the summed lobe's mean") {
   constexpr u32 k_strata = 40;
   Spread form;
   Spread normal;

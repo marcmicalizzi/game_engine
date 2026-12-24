@@ -52,17 +52,13 @@ float highlight_open_share(float n_dot_v, float alpha, float open) {
   return saturate(lerp(slopes, rough, alpha));
 }
 
-// The resolve's whole change, one call after its occlusion: `indirect` with the highlight it holds
-// (`ambient` times the lobe's reflectance times `open`) taken out, and the highlight along the
-// lobe's own direction, under the lobe's own share of the opening, put in. `raw_normal` and
-// `raw_along` are the environment's ambient at the normal and along the lobe before the scene's
-// cache scales it; what the cache let through at the normal scales both, as foliage's back is.
+// The resolve's change after its occlusion: `indirect` with the highlight it holds (`ambient` times
+// the lobe's reflectance times `open`) taken out, and the highlight of `along` — the ambient in the
+// lobe's own direction, as the scene lets it through (visibility_resolve.slang,
+// `highlight_ambient`) — under the lobe's own share of the opening put in.
 float3 highlight_indirect(BrdfSurface s, float n_dot_v, float3 indirect, float3 ambient,
-                          float3 raw_normal, float3 raw_along, float open) {
-  const float3 gain =
-      select(raw_normal > float3(1e-9), ambient / max(raw_normal, float3(1e-9)), float3(1.0));
+                          float3 along, float open) {
   const float share = highlight_open_share(n_dot_v, brdf_alpha(s.roughness), open);
-  return max(indirect + brdf_env_specular_of(s, n_dot_v) * (gain * raw_along * share -
-                                                            ambient * open),
+  return max(indirect + brdf_env_specular_of(s, n_dot_v) * (along * share - ambient * open),
              float3(0.0));
 }

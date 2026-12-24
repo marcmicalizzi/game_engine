@@ -1151,6 +1151,20 @@ void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sk
   against = max(even - odd, float3(0.0));
 }
 
+// R458: the ambient along the indirect highlight's own lobe (highlight_occlusion.slang), scaled by
+// what the scene let through at the normal: `ambient` over the hemisphere it was scaled from, which
+// is evaluated again here for the reason foliage's is (R164-2).
+float3 highlight_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, BrdfSurface s,
+                         float n_dot_v, float3 ambient) {
+  const float3 lobe = highlight_direction(s.normal, s.view, n_dot_v, brdf_alpha(s.roughness));
+  float3 raw_normal, raw_along, against;
+  foliage_raw_ambient_pair(params, sky, has_sky, s.normal, raw_normal, against);
+  foliage_raw_ambient_pair(params, sky, has_sky, lobe, raw_along, against);
+  const float3 gain =
+      select(raw_normal > float3(1e-9), ambient / max(raw_normal, float3(1e-9)), float3(1.0));
+  return gain * raw_along;
+}
+
 // **A water pixel** (water.slang; docs/subsystems/water.md, "Shading"): the waves' normal at the
 // body-local point — the surface point less the instance's own place in the frame, so the waves
 // belong to the body and not to the eye or the world (ADR-0053) — faded by this pixel's footprint
@@ -2941,6 +2955,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #endif
     }
     const float n_dot_v = card_law ? card.n_dot_v : max(dot(surface.normal, surface.view), 0.0);
+    // R458: the light the highlight takes: `ambient` itself with the switch off and on a card under
+    // the law, whose lobe is its blades'. Here, before R71's ray, whose fade ends in this light.
+    float3 along_lobe = ambient;
+    if (k_highlight_occlusion != 0u && !card_law)
+      along_lobe = highlight_ambient(params, sky, has_sky, surface, n_dot_v, ambient);
     float3 indirect;
 #ifdef RESOLVE_RAY_SHADOWS
     bool traced = false;  // R71: a smooth surface's ray left, and its share is `traced_specular`
@@ -2997,7 +3016,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       float3 reflected = ambient;
       const float3 share = brdf_env_specular_of(surface, n_dot_v);
       if (k_scene_reflect && surface_reflect_material(material)) {
-        reflected = surface_reflection(params, s, surface, share, ray_bias, ambient, traced);
+        reflected = surface_reflection(params, s, surface, share, ray_bias, along_lobe, traced);
       }
       if (traced) {
         // The traced share is added after the occlusion map, which darkens what the ambient
@@ -3019,19 +3038,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // sun's, which the canopy's law and the casters take.
     if (k_sward_shade_fade != 0u) indirect *= vertex_sky;
     // R458: the highlight along the lobe's own direction, occluded by the lobe's own share
-    // (highlight_occlusion.slang). Not on a card under the law, whose lobe is its blades', nor
-    // where a ray brought the highlight (R71), which the map never darkened.
+    // (highlight_occlusion.slang). Not on a card under the law, nor where a ray brought the
+    // highlight (R71): its share, what its fade left to `along_lobe` included, is added below, and
+    // the map never darkened it.
     if (k_highlight_occlusion != 0u && !card_law) {
 #ifdef RESOLVE_RAY_SHADOWS
       if (!traced)
 #endif
       {
-        const float3 lobe = highlight_direction(surface.normal, surface.view, n_dot_v,
-                                                brdf_alpha(surface.roughness));
-        float3 raw_normal, raw_along, against;
-        foliage_raw_ambient_pair(params, sky, has_sky, surface.normal, raw_normal, against);
-        foliage_raw_ambient_pair(params, sky, has_sky, lobe, raw_along, against);
-        indirect = highlight_indirect(surface, n_dot_v, indirect, ambient, raw_normal, raw_along,
+        indirect = highlight_indirect(surface, n_dot_v, indirect, ambient, along_lobe,
                                       openness * vertex_sky);
       }
     }

@@ -3368,12 +3368,14 @@ normal by roughness, and an occlusion map takes from it the part of that lobe th
 forms, their sources and what they are worth against the lobe summed are on
 [the grounding page](../experiments/highlight-occlusion.md).
 
-**One call, after the occlusion** (`highlight_indirect`, `highlight_occlusion.slang`): the highlight
-the branches above it added is taken out and the new one put in, so the diffuse share, foliage's
-included, is what it was. What the bounce's cache let through at the normal scales the light along the
-lobe, as it scales foliage's back. A map's value and a sward vertex's own (G245) are one opening here,
-their product. Left alone: a card under its own law (G305), a pixel whose highlight a ray brought
-(R71), water, a traced hit, and the reference path tracer, which applies no occlusion map.
+**The light first, the exchange after the occlusion.** `highlight_ambient` (`visibility_resolve.slang`)
+reads the light along the lobe; what the bounce's cache let through at the normal scales it, as it
+scales foliage's back. After the occlusion `highlight_indirect` (`highlight_occlusion.slang`) takes out
+the highlight the branches above it added and puts the new one in, so the diffuse share, foliage's
+included, is what it was. A map's value and a sward vertex's own (G245) are one opening here, their
+product. A pixel whose highlight a ray brought (R71) skips the exchange, but its ray fades to the light
+along the lobe, so nothing steps where the fade ends. Left alone: a card under its own law (G305),
+water, a traced hit, and the reference path tracer, which applies no occlusion map.
 
 **Off, the default**, no pipeline is given constant 458, so the driver folds the call out, and the
 occlusion's line is the same product it was: the picture should be the same bytes, which is the
