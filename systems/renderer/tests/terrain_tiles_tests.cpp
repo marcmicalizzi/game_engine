@@ -1013,7 +1013,150 @@ void check_tiling(const TerrainTileSet& set, const char* where) {
   CHECK(t.area2 == 2 * side * side);
 }
 
+// `round`, and ring `ring` holding every tile of the square of tiles `lo` to `hi` a side that no
+// finer ring holds: a world that let none of them go.
+Vector<TerrainTile> crowded_ring(const Vector<TerrainTile>& round, u8 ring, i32 lo, i32 hi) {
+  Vector<TerrainTile> out;
+  for (const TerrainTile& r : round) {
+    const bool inside = r.x >= lo && r.x <= hi && r.z >= lo && r.z <= hi;
+    if (!inside || r.ring < ring) out.push_back(r);
+  }
+  for (i32 x = lo; x <= hi; ++x) {
+    for (i32 z = lo; z <= hi; ++z) {
+      bool finer = false;
+      for (const TerrainTile& r : round)
+        finer = finer || (r.x == x && r.z == z && r.ring < ring);
+      if (!finer) out.push_back(TerrainTile{x, z, ring});
+    }
+  }
+  return out;
+}
+
+// The world's tiles handed over whole to a camera that stands still, and the rebuild they ask for.
+void hand_over(TerrainTileSet& set, const Vector<TerrainTile>& tiles, WorldPos camera) {
+  REQUIRE(set.set_tiles(std::span<const TerrainTile>(tiles.data(), tiles.size())));
+  const TerrainRingLayout target = set.next_layout(camera, set.layout());
+  set.prepare(target);
+  u32 moved = 0;
+  std::string error;
+  REQUIRE_MESSAGE(set.update(camera, 0.0, target, {}, nullptr, moved, &error), error);
+}
+
+// Every edge between a tile of `held` the set does not draw and a ring's tile it does: the drawn
+// tile must have been built (its chunk's key, not only the spec derived now) with the far level
+// that draws the other's ground named along that edge.
+struct WithheldEdges {
+  u32 withheld = 0;
+  u32 edges = 0;
+  u32 wrong = 0;
+};
+WithheldEdges withheld_edges(const TerrainTileSet& set, const Vector<TerrainTile>& held) {
+  // The drawn tile from the withheld one, for each of its edges -x, +x, -z, +z the two share.
+  const i32 dx[4] = {1, -1, 0, 0};
+  const i32 dz[4] = {0, 0, 1, -1};
+  WithheldEdges out;
+  for (const TerrainTile& n : held) {
+    u32 level = 0;
+    u32 index = 0;
+    if (set.find(n.x, n.z, level, index)) continue;
+    ++out.withheld;
+    const u8 far = set.far_level_at(set.layout(), n.x, n.z);
+    REQUIRE(far != 0);
+    for (u32 e = 0; e < 4; ++e) {
+      if (!set.find(n.x + dx[e], n.z + dz[e], level, index)) continue;
+      ++out.edges;
+      TerrainTileMeshSpec spec;
+      REQUIRE(set.chunk_spec(level, index, spec));
+      const bool named = spec.neighbours.edge[e] == far;
+      out.wrong += !named || terrain_tile_key(spec) != set.chunks(level)[index].key ? 1u : 0u;
+    }
+  }
+  return out;
+}
+
+// The chunks of `a` that `b` does not draw at the same level, in the same place and under the same
+// key, and how far apart the levels' counts are: 0 when the two draw the same.
+u32 drawn_apart(const TerrainTileSet& a, const TerrainTileSet& b) {
+  REQUIRE(a.level_count() == b.level_count());
+  u32 apart = 0;
+  for (u32 l = 1; l < a.level_count(); ++l) {
+    for (const TerrainChunk& c : a.chunks(l)) {
+      bool same = false;
+      for (const TerrainChunk& d : b.chunks(l))
+        same = same || (c.i == d.i && c.j == d.j && c.key == d.key);
+      apart += same ? 0u : 1u;
+    }
+    apart += std::max(a.chunks(l).size(), b.chunks(l).size()) -
+             std::min(a.chunks(l).size(), b.chunks(l).size());
+  }
+  return apart;
+}
+
 }  // namespace
+
+// **Past a level's budget the ground stays seamed** (roadmap R442; renderer.md, "Slots and room").
+// A ring holding more than half its level's slots has its farthest tiles withheld by the whole
+// rebuild, and the far level draws their ground. The kept tiles beside them were keyed before the
+// budget until 2026-12-22, so they kept their own spacing along the far level's. `check_tiling`
+// builds its meshes from the specs derived **now**, so what it says of that fault is its keys: with
+// every chunk's key the derived spec's, the seams it finds whole are the seams of what is drawn.
+TEST_CASE("world tiles: past a level's budget a kept tile is seamed to the far level beside it") {
+  const TerrainDesc grid = grid_desc();
+  const TerrainTilesDesc t = small_far_tiles();
+  const WorldPos camera = ground_at(1.0f, 2.0f);
+  Vector<TerrainTile> round;
+  terrain_tiles_round(t, camera, round);
+  Vector<TerrainTile> crowd;
+  SUBCASE("the outermost ring") { crowd = crowded_ring(round, 2, -9, 9); }
+  // Its withheld tiles have the outermost ring's beside them too, where a far level now stands
+  // between two rings.
+  SUBCASE("the ring inside it") { crowd = crowded_ring(round, 1, -4, 4); }
+  TerrainTileSet set;
+  std::string error;
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, camera, nullptr, &error), error);
+
+  hand_over(set, crowd, camera);
+  REQUIRE_FALSE(set.changed_only());  // the premise: the whole rebuild, and tiles withheld
+  const WithheldEdges past = withheld_edges(set, crowd);
+  MESSAGE(crowd.size() << " tiles held, " << past.withheld << " withheld, " << past.edges
+                       << " edges beside a tile drawn");
+  REQUIRE(past.withheld > 0);
+  REQUIRE(past.edges > 0);
+  CHECK(set.withheld() == past.withheld);
+  CHECK(past.wrong == 0);
+  check_tiling(set, "past the budget");
+
+  // **The two rebuilds are one rule**: a set that was only ever handed the tiles kept, by a rebuild
+  // of what changed, draws the same chunks under the same keys, the far levels' too.
+  Vector<TerrainTile> kept;
+  for (const TerrainTile& c : crowd) {
+    u32 level = 0;
+    u32 index = 0;
+    if (set.find(c.x, c.z, level, index)) kept.push_back(c);
+  }
+  TerrainTileSet changes;
+  REQUIRE_MESSAGE(changes.build(grid, t, k_waves, camera, nullptr, &error), error);
+  hand_over(changes, kept, camera);
+  REQUIRE(changes.changed_only());
+  CHECK(changes.withheld() == 0);
+  CHECK(drawn_apart(set, changes) == 0);
+
+  // The world lets the withheld tiles go. None was drawn, so nothing is asked again and nothing
+  // built: a wrong edge would stand here.
+  hand_over(set, kept, camera);
+  REQUIRE(set.changed_only());
+  CHECK(set.last_built() == 0);
+  CHECK(set.withheld() == 0);
+  CHECK(drawn_apart(set, changes) == 0);
+  check_tiling(set, "the withheld tiles let go");
+
+  // And the rest: what a set built afresh draws.
+  hand_over(set, round, camera);
+  CHECK(set.changed_only());
+  TerrainTileSet whole;
+  REQUIRE_MESSAGE(whole.build(grid, t, k_waves, camera, nullptr, &error), error);
+  CHECK(drawn_apart(set, whole) == 0);
+}
 
 TEST_CASE("world tiles: derive far spacing from measured error at every level's start") {
   const TerrainTilesDesc original = small_far_tiles();
