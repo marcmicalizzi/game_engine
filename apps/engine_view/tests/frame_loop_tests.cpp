@@ -1147,14 +1147,14 @@ void write_panels(const test::TempDir& tmp) {
 
 // **A swap under a texture ceiling allocates nothing either** (roadmap W169; texture.md,
 // "Stage 3: the bytes go back to the device", item 7). The scene is read whole and admits no tile
-// in either flight, so this says nothing of what an admission allocates under a ceiling, which is
-// not covered yet. Six panels, each with a 512-texel map of its
-// own, walked past and back under a 10 KiB ceiling with a hold of 0.05 s (three frames of the
-// residency's clock): a panel out of view is trimmed to its floor and one that comes back is
-// promoted, all along both flights, into chunks of 1 MiB. The first flight is the warm-up, as in
-// the cases above; the second holds the rule with no exception: no engine allocation and no device
-// buffer on the frame's thread, in the frames that trim, promote and move included. The premise is
-// the flights' own account: textures did go and come back.
+// in either flight, so its zero is the swaps' alone: what an admission allocates under a ceiling is
+// W385's (item 8), held in the renderer's mesh_texture_tests.cpp and by no flight of a world yet.
+// Six panels, each with a 512-texel map of its own, walked past and back under a 10 KiB ceiling
+// with a hold of 0.05 s (three frames of the residency's clock): a panel out of view is trimmed to
+// its floor and one that comes back is promoted, all along both flights, into chunks of 1 MiB. The
+// first flight is the warm-up, as in the cases above; the second holds the rule with no exception:
+// no engine allocation and no device buffer on the frame's thread, in the frames that trim, promote
+// and move included. The premise is the flights' own account: textures did go and come back.
 //
 // **A CTest test of its own**, `engine_view.frame_loop_ceiling`, beside `engine_view.frame_loop`,
 // whose budget its cases fill: so its name does not begin with "frame loop", which is that test's

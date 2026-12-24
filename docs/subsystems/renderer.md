@@ -6312,6 +6312,12 @@ rebuild into the held storage. Distance forms change meshes without changing the
 No instance, pair, motion key or rendered byte changes. See the
 [allocation hunt](../experiments/streamed-tree-allocations-2026-10-26.md).
 
+**A tile's mesh under a texture ceiling** (2026-12-23, W385; written, not yet run): what
+`admit_mesh`, `acquire_texture` and `retire_mesh` grow is reserved at the load to the mesh and
+texture rooms' own bounds, and the staging ring keeps a part no swap takes
+([texture](texture.md#stage-3-the-bytes-go-back-to-the-device), item 8). With no ceiling nothing is
+reserved, and an admission's scratch is kept from one to the next.
+
 **A list a hand-over grows is sized by a bound no grouping of hand-overs can pass, never by what
 the first flight reached** (2026-12-01, F37). How the world's tiles bunch into hand-overs is
 timing, so a list grown to its first flight's high-water mark grows again in some later one: the

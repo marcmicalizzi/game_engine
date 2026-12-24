@@ -93,8 +93,8 @@ u64 mesh_waiting_bytes_tunable() noexcept {
 }
 
 // One mesh some tile names, or named: its slot is its index. The job that builds it touches
-// `mesh`, `data`, `error`, `build_ns` and `state`, and nothing else; the committing thread reads
-// them only once `ran` is done.
+// `mesh`, `data`, `held`, `error`, `build_ns` and `state`, and nothing else; the committing thread
+// reads them only once `ran` is done.
 struct TileMeshes::Entry {
   TileMeshes* owner = nullptr;
   u64 identity = 0;
@@ -125,7 +125,9 @@ struct TileMeshes::Entry {
   u64 wait_epoch = 0;
   u64 promised = 0;
   // Its textures (R147): how many of `data.textures` are in the scene, and the references the
-  // table holds on them until the mesh is admitted and holds its own.
+  // table holds on them until the mesh is admitted and holds its own. The list has its room from
+  // the build, which knows how many there are, so a commit that takes them allocates nothing for
+  // it (W385): it holds none while a build runs.
   u32 textures_in = 0;
   Vector<u64> held;
   jobs::Counter ran;
@@ -133,6 +135,7 @@ struct TileMeshes::Entry {
   void build() noexcept {
     const i64 start = time::monotonic_ns();
     const bool ok = renderer::load_placement_mesh(mesh, owner->options_, data, error);
+    held.reserve(data.textures.size());
     build_ns = time::monotonic_ns() - start;
     state.store(ok ? State::built : State::failed, std::memory_order_release);
   }

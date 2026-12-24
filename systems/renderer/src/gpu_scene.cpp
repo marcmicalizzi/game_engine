@@ -49,7 +49,7 @@ namespace engine::renderer {
 
 // R71: gpu_scene_textures.cpp's, the least a texture can give at its level nearest 32 x 32.
 namespace detail {
-bool built_texture_least_of(const texture::TextureData& t, Vec4& least);
+bool built_texture_least_of(const texture::TextureData& t, Vec4& least, Vector<u8>& rgba);
 bool decoded_texture_least_of(const image::Image& decoded, bool srgb, Vec4& least);
 }  // namespace detail
 
@@ -259,7 +259,7 @@ struct SceneTexture {
 // level's mean is the image's to within that kernel's and the block encoding's rounding — and
 // decoding at most 256 texels costs nothing at load, where reading level 0 back would cost a
 // decode of the whole image. False for a chain that will not decode.
-bool built_texture_mean(const texture::TextureData& t, Vec4& mean) {
+bool built_texture_mean(const texture::TextureData& t, Vec4& mean, Vector<u8>& rgba) {
   if (t.levels.empty()) return false;
   u32 level = t.levels.size() - 1u;
   for (u32 l = 0; l < t.levels.size(); ++l) {
@@ -268,7 +268,6 @@ bool built_texture_mean(const texture::TextureData& t, Vec4& mean) {
       break;
     }
   }
-  Vector<u8> rgba;
   if (!texture::decode_level(t.format, t.level_bytes(level), t.levels[level].width,
                              t.levels[level].height, rgba))
     return false;
@@ -576,8 +575,8 @@ namespace detail {
 gfx::Format built_texture_format(const texture::TextureData& t) noexcept {
   return texture_gpu_format(t);
 }
-bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean) {
-  return built_texture_mean(t, mean);
+bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean, Vector<u8>& rgba) {
+  return built_texture_mean(t, mean, rgba);
 }
 gfx::SamplerDesc material_sampler_desc(const geometry::TextureSampler& sampler, bool mipmapped) {
   return sampler_desc(sampler, mipmapped);
@@ -5081,8 +5080,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                gfx::create_image_view(device, uploaded, view, &image_error);
           if (!ok && uploaded.image.valid()) destroy_held_image(chunks, uploaded);
           if (ok) ++textures_built_;
-          if (ok) made.has_mean = built_texture_mean(t, made.mean);
-          if (ok) made.has_least = detail::built_texture_least_of(t, made.least);  // R71
+          Vector<u8> small_level;  // decoded by both
+          if (ok) made.has_mean = built_texture_mean(t, made.mean, small_level);
+          if (ok) made.has_least = detail::built_texture_least_of(t, made.least, small_level);
         } else {
           // The encoded bytes — embedded, or the file as it is now — are what a decoded texture
           // is keyed by, so they are read and hashed before anything is decoded: a repeat costs
