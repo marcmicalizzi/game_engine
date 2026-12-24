@@ -42,7 +42,7 @@ No number on this page is taken from any source's code: every number below was c
 ## How the numbers were made
 
 A scratch integrator (Python, standard library, one core, outside the repository and not
-committed; under `$env:ENGINE_LOCAL_ROOT\coordinator\b92\R238\`) evaluates `brdf_reference.h`'s
+committed; kept in the local folder with R238's other scratch) evaluates `brdf_reference.h`'s
 stand-in branch (no declared reflectance: F0 0.04 for a dielectric, the base colour for a metal,
 F90 1) term for term — `alpha_of`, `d_ggx`, `v_smith`, `f_schlick`, the n·v clamp at 10⁻⁴ — and
 integrates the directional albedo E(μ_o) = ∫ f μ_i dω_i:
