@@ -11,9 +11,11 @@
 //   live_fit_write_main    a thread a transition: the largest of its own and those of the
 //                          transitions under it, written to every cluster that reads it.
 //
-// **The floats are the CPU's.** Every operation is one addition or subtraction, each its own
-// `precise` value (NoContraction, so none is fused or moved), which Vulkan rounds correctly, or a
-// lesser or greater of two; the covers, which need a division, were found on the CPU at the load.
+// **The floats are the CPU's.** Every operation is one addition or subtraction, with no product
+// beside it to fuse, which Vulkan rounds correctly, or a lesser or greater of two; the covers, which
+// need a division, were found on the CPU at the load. The `precise` keyword guarantees none of it:
+// what holds the agreement is the device case "live fit: the card's table is the rule's"
+// (systems/water/tests/live_fit_tests.cpp).
 // And if a device rounded one differently, the cut would still be a cut: `live_fit_write_main`
 // computes a transition's error once, in one thread, and stores that word in the parent error of
 // the finer side and the own error of the coarser, so the two sides of a border cannot disagree,

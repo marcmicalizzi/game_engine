@@ -1092,12 +1092,12 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       // the motion pass to the resolve 8, the frame passes 8 (four at most, frame_pass.h: the
       // volumetrics' four, the accumulation's two and two of one), the encode 1, the texture
       // residency 1 and the live water's step 1.
-      // **69 of the 71 one view asks for with those inputs.** The room left is two, and the other
-      // three frame steps a host may register would take three: the next zone, or a third step
-      // beside the live water's, raises the capacity with it.
+      // **69 of the 72 one view asks for with those inputs**, the live bodies' fit bringing its own.
+      // The room left is the three other frame steps a host may register: the next zone raises the
+      // capacity with it.
       // R406: and with the frame's zones, a zone a class's draw a view.
       !timer_.create(device, desc.frames_in_flight,
-                     63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
+                     64 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
                          k_max_frame_steps +  // a zone a frame step (frame_step.h)
                          (frame_zones_ ? gfx::k_resolve_classes * views : 0u),
                      error)) {

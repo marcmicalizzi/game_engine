@@ -179,9 +179,11 @@ thread stores it in the parent error of the finer side (`children`) and the own 
 counts. So a cut is crack-free by what is written and by nothing about the floats.
 
 **The floats are the CPU's.** Per cell the shader does `level_offset + bed`, `+ h` and `- park`, and
-a transition one subtraction; each is a `precise` value of its own, so no compiler fuses or reorders
-it, and Vulkan requires the addition and subtraction of 32-bit floats correctly rounded; the rest is
-the lesser and the greater of two. What is left is the sign of a zero and a denormal span, which a
+a transition one subtraction, with no product beside any of them to fuse, and Vulkan requires the
+addition and subtraction of 32-bit floats correctly rounded; the rest is the lesser and the greater
+of two. The shader writes each as a `precise` value, and that keyword guarantees nothing here: what
+holds the agreement is the device case "live fit: the card's table is the rule's, and a rigid mesh's
+slice does not move" (`live_fit_tests.cpp`). What is left is the sign of a zero and a denormal span, which a
 device may flush: neither moves a cut, since both are under any error the builder gives a coarse
 cluster, and the device case compares the errors as numbers. A device that rounded otherwise would
 still draw a cut, by the paragraph above and because each list holds the lists under it.
