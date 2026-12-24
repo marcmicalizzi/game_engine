@@ -24,6 +24,7 @@
 #include <domain/gfx/resources.h>
 #include <domain/gfx/rhi.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -51,8 +52,11 @@ struct Handles {
   VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
   VkCommandPool immediate_pool = VK_NULL_HANDLE;  // graphics family, transient
   // Every pipeline the device makes is made through this (pipeline_cache.h); VK_NULL_HANDLE when
-  // the device has no cache directory, which the create calls take as "no cache".
-  VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
+  // the device has no cache directory, which the create calls take as "no cache". Atomic because a
+  // device that keeps a cache a list (R381, `Device::open_pipeline_list`) changes it while another
+  // thread may be creating a pipeline: that creation uses the cache it read, which lives until the
+  // device goes. Read once a creation; nothing on a frame reads it.
+  std::atomic<VkPipelineCache> pipeline_cache{VK_NULL_HANDLE};
   // The device's record of its pipeline creations and its open batch (pipeline_batch.h), owned by
   // the device; reached through the handles because a create call has only a `const Device&`.
   detail::PipelineRecorder* pipelines = nullptr;

@@ -457,6 +457,22 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.gpu_pass_metrics PROPERTIES LABELS "tools")
 
+  # The startup trace's reader (T308, docs/subsystems/profiling.md) over traces written in the test:
+  # every time counts from `main`, one trace alone and a pair. No engine binary runs.
+  add_test(NAME tools.startup_trace_summary
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/startup-trace-summary.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.startup_trace_summary PROPERTIES LABELS "tools")
+
+  # What an image holds and what a launch of it costs (T308): an image and a linker's map written in
+  # the test, and launches of a stand-in. No engine binary, no linker, no device.
+  add_test(NAME tools.launch_image
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/launch-image.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.launch_image PROPERTIES LABELS "tools")
+
   # The miscompile scan's matcher (T197, docs/experiments/msvc-ob2-avx2-miscompile.md) over canned
   # listings: no compiler runs, so it holds on every system though the scan itself is MSVC's.
   add_test(NAME tools.miscompile_scan

@@ -132,6 +132,40 @@ TEST_CASE("stages nest per thread, and a wait names what it waited for") {
   CHECK(trace_acyclic(std::span<const TraceEvent>(events.data(), events.size())));
 }
 
+TEST_CASE("a stage already over is recorded at the times it had, and opens nothing") {
+  CHECK(trace_stage_at("off", 1, 2) == k_trace_none);  // the trace is off
+  Recording recording;
+  const i64 origin = trace_origin_ns();
+  const u32 past = trace_stage_at("command line", origin + 1000, origin + 5000, "read before");
+  REQUIRE(past != k_trace_none);
+  CHECK(trace_current() == k_trace_none);  // nothing nests in it
+  const u32 backwards = trace_stage_at("backwards", origin + 9000, origin + 3000);
+  REQUIRE(backwards != k_trace_none);
+  {
+    TraceStage device("device");
+    CHECK(trace_current() == device.id());
+  }
+  Vector<TraceEvent> events;
+  trace_snapshot(events);
+  const TraceEvent* line = by_name(events, "command line");
+  const TraceEvent* turned = by_name(events, "backwards");
+  const TraceEvent* device = by_name(events, "device");
+  REQUIRE(line != nullptr);
+  REQUIRE(turned != nullptr);
+  REQUIRE(device != nullptr);
+  CHECK(line->kind == TraceKind::stage);
+  CHECK(line->begin_ns == 1000);
+  CHECK(line->end_ns == 5000);
+  CHECK(line->cpu_ns == 0);
+  CHECK(line->read_bytes == 0);
+  CHECK(std::strcmp(line->detail, "read before") == 0);
+  CHECK(line->parent == k_trace_none);
+  CHECK(line->thread == device->thread);
+  CHECK(turned->begin_ns == 9000);
+  CHECK(turned->end_ns == 9000);
+  CHECK(device->parent == k_trace_none);
+}
+
 TEST_CASE("a dependency on a stage that began later is refused, so the graph stays acyclic") {
   Recording recording;
   const u32 first = trace_begin("first");

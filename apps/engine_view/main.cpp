@@ -107,6 +107,7 @@ struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 #include <systems/renderer/reference.h>
 #include <systems/renderer/request.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_pipeline_cache.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/temporal_change.h>
@@ -2078,6 +2079,7 @@ gfx::DeviceOptions device_options_of(const Options& options) {
   device_options.adapter_index = options.adapter;
   device_options.validation = options.validation;
   device_options.pipeline_cache_dir = pipeline_cache_dir(options);
+  device_options.pipeline_cache_by_list = renderer::pipeline_cache_by_list_tunable();  // R381
   device_options.overrides = gfx::test_device_overrides();
   return device_options;
 }
@@ -2139,6 +2141,7 @@ int run_reference(Options& options) {
     } else {
       desc.meshes.push_back(options.mesh);
     }
+    renderer::open_scene_pipeline_list(device, desc, options.settings, offscreen_format(options));
 #if ENGINE_VIEW_ANIMATION
     // The same three steps the windowed path takes, in the same order and through the same
     // functions: which instances are skinned (before the load, because the deform table is laid
@@ -2520,11 +2523,13 @@ int run_offscreen(Options& options, Interactive& interactive) {
         break;
       }
       read_rules(options, desc);
+      renderer::open_scene_pipeline_list(device, desc, options.settings, offscreen_format(options));
       desc.facts_from_early =  // R411: the facts key formed once, on the worker
           renderer::start_early_resolve(early_resolve, device, desc, options.settings,
                                         offscreen_format(options), options.shaders);
     } else {
       desc.meshes.push_back(options.mesh);
+      renderer::open_scene_pipeline_list(device, desc, options.settings, offscreen_format(options));
     }
     if (options.world && !desc.world.enabled) {
       exit_code = fail("world", "--world streams a scene file's ruins; name one with --scene");
@@ -4983,11 +4988,13 @@ int run_view(int argc, char** argv) {
           return false;
         }
         read_rules(options, desc);
+        renderer::open_scene_pipeline_list(device, desc, options.settings, swapchain.format());
         desc.facts_from_early =  // R411: the facts key formed once, on the worker
             renderer::start_early_resolve(early_resolve, device, desc, options.settings,
                                           swapchain.format(), options.shaders);
       } else {
         desc.meshes.push_back(options.mesh);  // empty: the procedural heightfield
+        renderer::open_scene_pipeline_list(device, desc, options.settings, swapchain.format());
       }
       if (options.world && !desc.world.enabled) {
         exit_code = fail("world", "--world streams a scene file's ruins; name one with --scene");

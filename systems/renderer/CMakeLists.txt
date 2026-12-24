@@ -76,6 +76,8 @@ engine_module(NAME renderer LAYER systems
           src/scene_pipeline_list.cpp
           # R383: the list as descriptions, what create_pipelines creates (scene_pipeline_descs.h).
           src/scene_pipeline_descs.cpp
+          # R381: the list as the name of its pipeline cache's file (scene_pipeline_cache.h).
+          src/scene_pipeline_cache.cpp
           # R378: the scene's facts, a derived node written at the content build (scene_facts.h).
           src/scene_facts.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
@@ -276,6 +278,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R377: the device's creations are the scene's list, and none after the first
                     # frame but a late registration's.
                     tests/scene_pipeline_list_tests.cpp tests/settings_swap_tests.cpp
+                    # R381: the list as the name of its pipeline cache's file.
+                    tests/scene_pipeline_cache_tests.cpp
                     # R378: the scene's facts record: its bytes, its key, a load that opens no mesh
                     # file with it, and a tile's undeclared fact counted and made the next load.
                     tests/scene_facts_tests.cpp

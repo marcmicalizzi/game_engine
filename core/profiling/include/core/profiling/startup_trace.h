@@ -106,6 +106,12 @@ i64 trace_origin_ns() noexcept;
 // A stage begins: its id, or `k_trace_none` when the trace is off or full. `detail` is copied.
 u32 trace_begin(const char* name, std::string_view detail = {}) noexcept;
 void trace_end(u32 stage) noexcept;
+// A stage already over on this thread, between two times of `trace_now_ns`'s clock: what a host
+// did before it could know to record (its command line; T308). Its CPU time and reads are zero,
+// since nobody counted them, and it feeds no progress. An end before the beginning is the
+// beginning.
+u32 trace_stage_at(const char* name, i64 begin_ns, i64 end_ns,
+                   std::string_view detail = {}) noexcept;
 // `stage` waited for `on`; refused (false) unless `on` began before `stage` — the edge that keeps
 // the graph acyclic — or when either is `k_trace_none`, or the stage has `k_trace_max_deps` edges.
 bool trace_depends(u32 stage, u32 on) noexcept;
