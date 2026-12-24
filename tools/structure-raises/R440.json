@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R440",
+  "reason": "renderer.md says, beside the staging's paragraph, that a frame's geometry copies are one command a pair of buffers, which lists are not reordered, and that the saving is not measured yet",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1328
+  }
+}
