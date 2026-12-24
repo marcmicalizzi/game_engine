@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "T297",
-  "reason": "what a tools test's failure that says the child never ran means, and what to do with it",
+  "reason": "what a tools test's failure that says the child never ran means and what to do with it, and that a changed test script selects tools.test_child",
   "date": "2026-12-24",
   "by": "Claude",
   "deltas": {
-    "page:docs/ci/what-to-run.md": 835
+    "page:docs/ci/what-to-run.md": 881
   }
 }

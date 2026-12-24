@@ -27,7 +27,8 @@
 #                           (a C++ tool), every tools test; and the modules whose files start it or
 #                           one of those by its path (`"tools/x.ps1`, `${CMAKE_SOURCE_DIR}/tools/
 #                           x.ps1`; a module's CMakeLists, its tests alone), or name tools/ alone. A
-#                           test script (`*.Tests.ps1`) is its own test and nothing else (T313);
+#                           test script (`*.Tests.ps1`) is its own test (T313) and tools.test_child, which
+#                           reads every one for how it starts a pwsh (T297), and nothing else;
 #       tests/support/*.h   the modules whose files include it, or a support header that does;
 #       a shader            also every module whose shaders include it, through relative paths;
 #       cmake/<file>.cmake  the modules whose CMakeLists call what it defines, when all it holds is
@@ -432,6 +433,8 @@ function Get-AffectedByEdges {
     }
     $hit = @(foreach ($name in $ToolTests.Keys) { if (@($ToolTests[$name] | Where-Object { $reach.Contains($_) }).Count -gt 0) { $name } })
     foreach ($n in $hit) { [void]$toolSelected.Add($n) }
+    # tools.test_child reads the text of every test script (T297), which no command line shows.
+    if ($tp -like '*.Tests.ps1' -and $ToolTests.Keys -contains 'tools.test_child') { [void]$toolSelected.Add('tools.test_child') }
     if ($hit.Count -eq 0) { $notes.Add("no test runs $tp, nor a script that names it") }
   }
   if ($script:edgeTools) { $tools = $true }

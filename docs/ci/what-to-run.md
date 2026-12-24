@@ -221,7 +221,7 @@ by them, and one that cannot be written never fails a run.
     tools test; any of them builds the apps. It reaches the modules whose files start that script,
     or one that names it, **by its path** (`"/tools/gpu-lock.ps1"`; `tools/` alone reaches every
     script; a module's `CMakeLists.txt`, its own tests only). **A test script (`*.Tests.ps1`) is
-    its own test alone**: nothing runs another's, so its name is not followed (T313: batch 86's
+    its own test and `tools.test_child`**, which reads each one (T297): nothing runs another's, so its name is not followed (T313: batch 86's
     one test script had selected 16 modules and 25 tools tests).
   - A `tests/support` header reaches the files that include it, through the support headers that
     do; a support source no test target lists runs everything.
