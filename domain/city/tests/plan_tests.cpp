@@ -450,6 +450,134 @@ TEST_CASE("city params hostile: a length past 100 km is refused before it become
   refused(source, "an infinite block_max");
 }
 
+// Every length and area of the building rules, by the name the schema gives it: its numbers but the
+// counts and the one fraction, so a length added to the rules is asked for here without a line.
+template <class Fn>
+void each_rule(Fn&& fn) {
+  const JsonValue rules = schema::to_json(default_building_rules());
+  u32 lengths = 0;
+  for (const auto [name, value] : rules.as_object()) {
+    f64 number = 0.0;
+    if (!value.get_f64(number) || name == "stair_separation" || name == "two_stair_floors" ||
+        name == "elevator_floors" || name == "units_per_elevator" ||
+        name == "workplaces_per_elevator")
+      continue;
+    ++lengths;
+    fn(std::string(name), name.ends_with("_area"));
+  }
+  CHECK(lengths == 32);  // 28 lengths and 4 areas
+}
+
+// The default island with one building rule set, and whether it is taken.
+bool takes_rule(const std::string& name, f64 value, std::string& error) {
+  JsonValue one = JsonValue::object();
+  one.set(name, JsonValue(value));
+  IslandParams source = default_island_params();
+  schema::ReadContext ctx;
+  REQUIRE(schema::from_json(source.building, one, ctx));
+  Params p;
+  error.clear();
+  return params_from_schema(source, p, error);
+}
+
+// Hostile (P28): a rule was asked only to be positive, and 0.004 m is positive and 0 cm. The point
+// tower's core divided by the elevator's width and a house's rooms by its largest span, so the
+// first building of either ended the process; a workplace's area did the same to its floor. Before
+// the mend each of these read as a valid island.
+TEST_CASE("city params hostile: a building rule that rounds to nothing is refused by name") {
+  std::string error;
+  each_rule([&](const std::string& name, bool area) {
+    CHECK_MESSAGE(!takes_rule(name, area ? 0.00004 : 0.004, error), name);
+    CHECK(error ==
+          "building: " + name +
+              (area ? " rounds to zero square centimetres" : " rounds to zero centimetres"));
+    if (name == "elevator_width" || name == "max_span_house" || name == "office_area")
+      MESSAGE(error);
+    CHECK_MESSAGE(!takes_rule(name, 0.0, error), name);
+    CHECK(error == "building: " + name + " must be positive");
+  });
+  // The least that is something: a centimetre, which half of one rounds up to.
+  CHECK_MESSAGE(takes_rule("elevator_width", 0.0051, error), error);
+  CHECK_MESSAGE(takes_rule("max_span_house", 0.0051, error), error);
+  CHECK_MESSAGE(takes_rule("office_area", 0.0001, error), error);
+}
+
+// Hostile (P28): nor was a rule asked to be short. A floor 1,100 km high is 1.1 x 10^8 cm, and with
+// the lowest riser and the deepest tread a tower's limits may give, its stair is the count below,
+// which was cast to an `i32`. The top is the one the tower's limits have, 100 km, and 10^10 m2 for
+// an area; at it the same stair is under a tenth of what an `i32` holds.
+TEST_CASE("city params hostile: a building rule past 100 km is refused by name") {
+  const auto stair_cm = [](i64 floor_cm) {
+    const i64 risers = floor_cm * 100 / 500;  // 0.05 m, in tenths of a millimetre
+    return (risers / 2 - 1) * 20'000 / 100;   // treads of 2 m
+  };
+  CHECK(stair_cm(110'000'000) > std::numeric_limits<i32>::max());
+  CHECK(stair_cm(10'000'000) < std::numeric_limits<i32>::max() / 10);
+
+  std::string error;
+  CHECK(!takes_rule("floor_height", 1.1e6, error));
+  CHECK(error == "building: floor_height is longer than 100 km");
+  MESSAGE(error);
+  each_rule([&](const std::string& name, bool area) {
+    const std::string past = area ? " is larger than 10^10 m2" : " is longer than 100 km";
+    for (const f64 value : {area ? 1.001e10 : 100'001.0, 1.0e30}) {
+      CHECK_MESSAGE(!takes_rule(name, value, error), name);
+      CHECK(error == "building: " + name + past);
+    }
+  });
+  MESSAGE(error);
+  CHECK_MESSAGE(takes_rule("floor_height", 100'000.0, error), error);
+  CHECK_MESSAGE(takes_rule("civic_area", 1.0e10, error), error);
+  // What no file can write and a caller can set.
+  for (const f32 value :
+       {std::numeric_limits<f32>::infinity(), std::numeric_limits<f32>::quiet_NaN()}) {
+    IslandParams source = default_island_params();
+    source.building.max_span_house = value;
+    Params p;
+    CHECK(!params_from_schema(source, p, error));
+    CHECK_MESSAGE(error.find("building: max_span_house") == 0, error);
+  }
+}
+
+// Hostile (P28): inside the range a module can still be too long for its island. One of 100 km took
+// every arterial to one line, and the central park's size divided by the superblocks' mean area,
+// none. Before the mend making this plan ended the process.
+TEST_CASE("city plan hostile: a module that leaves the island no block is refused") {
+  IslandParams source = default_island_params();
+  source.building.module = 100'000.0f;
+  Params p;
+  std::string error;
+  REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
+  Plan plan;
+  CHECK(!generate_plan(p, plan, error));
+  CHECK_MESSAGE(error.find("building: module") == 0, error);
+  MESSAGE(error);
+}
+
+// Hostile (P28): a room's least size is a length of the rules too. One that rounded to nothing was
+// kept as a room with no least size.
+TEST_CASE("city params hostile: a room's least size is held to the same range") {
+  const f32 k_nan = std::numeric_limits<f32>::quiet_NaN();
+  struct Bad {
+    f32 width, depth;
+    const char* what;
+  };
+  for (const Bad& bad :
+       {Bad{0.004f, 3.0f, "rounds to zero centimetres"}, Bad{3.0f, 1.0e6f, "is longer than 100 km"},
+        Bad{3.0f, k_nan, "must be positive"}}) {
+    IslandParams source = default_island_params();
+    for (RoomMinimum& m : source.building.minimums) {
+      if (m.kind != SpaceKind::Bedroom) continue;
+      m.width = bad.width;
+      m.depth = bad.depth;
+    }
+    Params p;
+    std::string error;
+    CHECK(!params_from_schema(source, p, error));
+    CHECK(error == std::string("building.minimums[bedroom]: a side ") + bad.what);
+  }
+}
+
 // Hostile (T198): a plan's rectangles were never ranged and its tile index was built, one entry a
 // tile each lot touches, before the hash was checked and with no count. Every lot of the small
 // island stretched over +/-2^24 cm on its 64 m tiles asks for the count below, about 2.8 x 10^7

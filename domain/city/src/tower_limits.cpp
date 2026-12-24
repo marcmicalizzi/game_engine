@@ -2,6 +2,8 @@
 // conversion of the authored set, and the named examples an island's parameters may pick. Every
 // figure below is cited by clause in docs/experiments/point-tower-grounding.md, which also says
 // which of them have been compared with their publisher's page.
+#include "grid.h"
+
 #include <domain/city/params.h>
 
 #include <cmath>
@@ -108,9 +110,11 @@ bool convert_tower_limits(const PointTowerLimits& source, TowerLimits& out, std:
     field = static_cast<std::remove_reference_t<decltype(field)>>(units);
     return true;
   };
-  constexpr f64 k_longest = 100'000.0;
+  constexpr f64 k_longest = static_cast<f64>(grid::k_max_length_m);
+  constexpr f64 k_largest = static_cast<f64>(grid::k_max_area_m2);
   const bool ok =
-      take(source.storey_area_max, 1.0, 1.0e10, 1.0e4, to.storey_area_max_cm2, "storey_area_max") &&
+      take(source.storey_area_max, 1.0, k_largest, 1.0e4, to.storey_area_max_cm2,
+           "storey_area_max") &&
       take(source.short_side_max, 1.0, k_longest, 100.0, to.short_side_max_cm, "short_side_max") &&
       take(source.long_side_max, 1.0, k_longest, 100.0, to.long_side_max_cm, "long_side_max") &&
       take(source.side_ratio_max, 1.0, 1000.0, 1.0e4, to.side_ratio_max, "side_ratio_max") &&

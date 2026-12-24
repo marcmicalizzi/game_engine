@@ -1,3 +1,5 @@
+#include "grid.h"
+
 #include <core/json/json.h>
 #include <core/schema/json_reflect.h>
 #include <domain/city/params.h>
@@ -80,12 +82,7 @@ ArchetypeWeight weight(Archetype a, f32 w) {
 bool positive(f32 v) { return v > 0.0f && std::isfinite(v); }
 bool fraction(f32 v) { return v >= 0.0f && v <= 1.0f; }
 
-// Every length the plan keeps in centimetres is an `i32`, and `to_cm` casts it there unchecked: a
-// length held only from below took 2^30 m to a tile of 0 cm and an infinite one to whatever
-// `llround` gives (T198). 100 km is twice the largest island's radius, so no honest length is
-// longer, and 10^7 cm leaves the planner's sums and products of them far inside `i32` and `i64`.
-constexpr f32 k_max_length_m = 100'000.0f;
-bool length_in_range(f32 v) { return v >= -k_max_length_m && v <= k_max_length_m; }
+bool length_in_range(f32 v) { return v >= -grid::k_max_length_m && v <= grid::k_max_length_m; }
 
 }  // namespace
 
@@ -452,21 +449,75 @@ bool convert_style(const DistrictStyle& s, Style& out, std::string& error) {
   return true;
 }
 
+i64 to_cm2(f32 m2) noexcept { return static_cast<i64>(std::llround(static_cast<f64>(m2) * 1.0e4)); }
+
+// What is wrong with a building rule's length or area, or null when nothing is. The grammar divides
+// by some of them and adds and multiplies the rest, so each is at least one unit once it is
+// converted (a width under half a centimetre is positive and rounds to none) and no longer than a
+// tower's limit may be.
+const char* length_fault(f32 v) {
+  if (!(v > 0.0f)) return "must be positive";
+  if (!length_in_range(v)) return "is longer than 100 km";
+  return to_cm(v) < 1 ? "rounds to zero centimetres" : nullptr;
+}
+const char* area_fault(f32 v) {
+  if (!(v > 0.0f)) return "must be positive";
+  if (!(v <= grid::k_max_area_m2)) return "is larger than 10^10 m2";
+  return to_cm2(v) < 1 ? "rounds to zero square centimetres" : nullptr;
+}
+
+struct NamedRule {
+  f32 BuildingRules::*field;
+  const char* name;
+};
+// Every length and every area of the rules; plan_tests.cpp walks the schema's members against them.
+constexpr NamedRule k_lengths[] = {
+    {&BuildingRules::module, "module"},
+    {&BuildingRules::floor_height, "floor_height"},
+    {&BuildingRules::ground_floor_height, "ground_floor_height"},
+    {&BuildingRules::exterior_wall, "exterior_wall"},
+    {&BuildingRules::core_wall, "core_wall"},
+    {&BuildingRules::party_wall, "party_wall"},
+    {&BuildingRules::partition, "partition"},
+    {&BuildingRules::corridor_width, "corridor_width"},
+    {&BuildingRules::civic_corridor_width, "civic_corridor_width"},
+    {&BuildingRules::service_band, "service_band"},
+    {&BuildingRules::unit_depth_min, "unit_depth_min"},
+    {&BuildingRules::unit_depth_max, "unit_depth_max"},
+    {&BuildingRules::max_travel, "max_travel"},
+    {&BuildingRules::stair_width, "stair_width"},
+    {&BuildingRules::elevator_width, "elevator_width"},
+    {&BuildingRules::shaft_width, "shaft_width"},
+    {&BuildingRules::max_span, "max_span"},
+    {&BuildingRules::max_span_house, "max_span_house"},
+    {&BuildingRules::max_span_hall, "max_span_hall"},
+    {&BuildingRules::door_width, "door_width"},
+    {&BuildingRules::entrance_width, "entrance_width"},
+    {&BuildingRules::loading_width, "loading_width"},
+    {&BuildingRules::window_width, "window_width"},
+    {&BuildingRules::window_sill, "window_sill"},
+    {&BuildingRules::window_head, "window_head"},
+    {&BuildingRules::bed_width, "bed_width"},
+    {&BuildingRules::bed_length, "bed_length"},
+    {&BuildingRules::bed_clearance, "bed_clearance"},
+};
+constexpr NamedRule k_areas[] = {
+    {&BuildingRules::office_area, "office_area"},
+    {&BuildingRules::retail_area, "retail_area"},
+    {&BuildingRules::industrial_area, "industrial_area"},
+    {&BuildingRules::civic_area, "civic_area"},
+};
+
 bool convert_rules(const BuildingRules& r, Rules& out, std::string& error) {
-  const f32 lengths[] = {r.module,          r.floor_height,   r.ground_floor_height,
-                         r.exterior_wall,   r.core_wall,      r.party_wall,
-                         r.partition,       r.corridor_width, r.civic_corridor_width,
-                         r.service_band,    r.unit_depth_min, r.unit_depth_max,
-                         r.max_travel,      r.stair_width,    r.elevator_width,
-                         r.shaft_width,     r.max_span,       r.max_span_house,
-                         r.max_span_hall,   r.door_width,     r.entrance_width,
-                         r.loading_width,   r.window_width,   r.window_sill,
-                         r.window_head,     r.bed_width,      r.bed_length,
-                         r.bed_clearance,   r.office_area,    r.retail_area,
-                         r.industrial_area, r.civic_area};
-  for (const f32 v : lengths) {
-    if (!positive(v)) {
-      error = "building: every length and area must be positive";
+  for (const NamedRule& rule : k_lengths) {
+    if (const char* fault = length_fault(r.*rule.field)) {
+      error = std::string("building: ") + rule.name + " " + fault;
+      return false;
+    }
+  }
+  for (const NamedRule& rule : k_areas) {
+    if (const char* fault = area_fault(r.*rule.field)) {
+      error = std::string("building: ") + rule.name + " " + fault;
       return false;
     }
   }
@@ -516,11 +567,10 @@ bool convert_rules(const BuildingRules& r, Rules& out, std::string& error) {
   out.bed_width_cm = to_cm(r.bed_width);
   out.bed_length_cm = to_cm(r.bed_length);
   out.bed_clearance_cm = to_cm(r.bed_clearance);
-  auto area = [](f32 m2) { return static_cast<i64>(std::llround(static_cast<f64>(m2) * 1.0e4)); };
-  out.office_area_cm2 = area(r.office_area);
-  out.retail_area_cm2 = area(r.retail_area);
-  out.industrial_area_cm2 = area(r.industrial_area);
-  out.civic_area_cm2 = area(r.civic_area);
+  out.office_area_cm2 = to_cm2(r.office_area);
+  out.retail_area_cm2 = to_cm2(r.retail_area);
+  out.industrial_area_cm2 = to_cm2(r.industrial_area);
+  out.civic_area_cm2 = to_cm2(r.civic_area);
   for (u32 k = 0; k < k_space_kinds; ++k) {
     out.min_width_cm[k] = 0;
     out.min_depth_cm[k] = 0;
@@ -530,6 +580,12 @@ bool convert_rules(const BuildingRules& r, Rules& out, std::string& error) {
     if (k >= k_space_kinds || !positive(m.width) || m.depth < m.width) {
       error = "building.minimums: a minimum names no space kind, or its depth is below its width";
       return false;
+    }
+    for (const f32 v : {m.width, m.depth}) {
+      if (const char* fault = length_fault(v)) {
+        error = std::string("building.minimums[") + space_kind_name(m.kind) + "]: a side " + fault;
+        return false;
+      }
     }
     out.min_width_cm[k] = to_cm(m.width);
     out.min_depth_cm[k] = to_cm(m.depth);
