@@ -241,8 +241,8 @@ namespace {
 // One declared box in the world: `m_in` is the instance's 3x4 from its mesh space to `origin`
 // (rows), so its columns are the instance's axes with the scale in them. A turned box (W220) has
 // its own axes: the box's turn is applied to the columns first, so the field sees the box as it
-// stands (an upright box, as it sees every one: a turn that tilts the box is read by its first
-// axis's bearing).
+// stands (an upright box, as it sees every one: a box a turn tilts is its eight corners' extent on
+// its most nearly level axis's bearing, W270).
 bool wind_box(const PropCollider& box, const WorldPos& origin, const f64 (&m_in)[3][4],
               gfx::WindFieldBox& w) noexcept {
   if (box.shape != PropShape::box) return false;

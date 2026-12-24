@@ -2802,26 +2802,26 @@ bool read_scene_file(const std::string& path, SceneDesc& out, std::string& error
 namespace {
 
 // A declared body (`engine.scene.PropCollision`): a prop's (P45) and, since `Instance` version 5,
-// an instance's (W206). False for a box that is not one: a half extent at or under zero, or a
-// number that is not finite.
+// an instance's (W206). False for a box that is not one: a half extent at or under zero, a rotation
+// too short to say a turn, or a number that is not finite.
 constexpr const char* k_box_refused =
-    "a box's half_extents must each be above zero, its rotation a turn (not zero), and the box "
-    "finite";
+    "a box's half_extents must each be above zero, its rotation a turn (a quaternion longer than "
+    "0.000001), and the box finite";
 // One box (W220: since `PropCollision` version 2 it turns): `rotation`, then `yaw_deg` about +y,
 // about its centre. A box with neither is turned by the identity, so a box written before reads to
 // the same corners. The yaw's half angle through `portable_sin_cos`, so a turned box is the same
-// bits on every compiler.
+// bits on every compiler. **A rotation `normalize` would answer with the identity is refused**
+// (W270): the test is its own, `length` above `k_epsilon`, so no turn an author wrote is dropped.
 bool read_box(Vec3 half_extents, Vec3 center, Quat rotation, f32 yaw_deg,
               PropCollider& out) noexcept {
   out.half_extents = half_extents;
   out.center = center;
   const Vec3 h = half_extents;
-  const f32 length2 = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z +
-                      rotation.w * rotation.w;
+  const f32 turn_length = length(rotation);
   if (!(h.x > 0.0f && h.y > 0.0f && h.z > 0.0f && std::isfinite(h.x) && std::isfinite(h.y) &&
         std::isfinite(h.z) && std::isfinite(center.x) && std::isfinite(center.y) &&
-        std::isfinite(center.z) && std::isfinite(yaw_deg) && length2 > 0.0f &&
-        std::isfinite(length2)))
+        std::isfinite(center.z) && std::isfinite(yaw_deg) && turn_length > k_epsilon &&
+        std::isfinite(turn_length)))
     return false;
   if (yaw_deg == 0.0f && rotation == Quat::identity()) {
     out.turn = Quat::identity();
