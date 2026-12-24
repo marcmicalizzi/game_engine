@@ -358,8 +358,8 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
       }
       stairs += c.stair;
     }
-    // BC 1006.3.1: two exits a storey. Approved Document B vol. 1, 3.28 and 3.59, the same past
-    // 11 m.
+    // BC 1006.3.1: two exits a storey. Approved Document B vol. 1, 3.30, the same from a top storey
+    // 18 m up.
     CHECK(stairs == 2);
     // BC 3002.4: an elevator from five storeys.
     CHECK(cars >= 1);
@@ -407,8 +407,8 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
 
 // Fails when a dwelling is laid out with no wall on the outside or no window in one, when the ring
 // stops joining up, or when a door ends up farther from a stair than Approved Document B vol. 1
-// allows a flat whose escape goes two ways: 30 m from its entrance door to the stair (3.27,
-// Diagram 3.8). Both stairs are held to it, not only the nearer. And when the two stairs' doors
+// allows a flat whose escape goes two ways: 30 m from its entrance door to the stair (3.36,
+// Table 3.1). Both stairs are held to it, not only the nearer. And when the two stairs' doors
 // come nearer each other than a third of the plate's diagonal, which is New York's Building Code
 // 1007.1.1 with sprinklers, measured between the doorways' centres as its 1007.1.1.1 says.
 TEST_CASE("city point tower: every dwelling has a window and walks to both stairs") {
