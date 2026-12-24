@@ -267,7 +267,7 @@ void PlacementTiles::split_near(TileBlock& block) {
   for (NearCell& cell : set.cells)
     cell.reserved = renderer::reserved_tile_pairs(cell.pairs);
   set.count = count;
-  set.version = ++next_version_;
+  set.version = changes_.next_version_unlisted();  // the cells', which no own run holds (S138)
   ++stats_.handoff_splits;
   stats_.handoff_ns += time::monotonic_ns() - start;
 }
