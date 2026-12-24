@@ -832,8 +832,8 @@ Vector<f32> run_session_714(std::span<const u32> calls) {
   return all;
 }
 
-// Owed: this case has not been run. The value it prints on MSVC goes here, and GCC and Clang must
-// give the same one.
+// Owed: MSVC's debug build gave 0xdb480f4fd6ee375b on 2026-12-24, and it goes here once GCC and
+// Clang have given the same.
 constexpr u64 S40_SESSION_HASH_714_PIN_OWED = 0;
 
 }  // namespace
