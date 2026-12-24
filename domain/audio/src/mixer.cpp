@@ -406,6 +406,10 @@ Mixer::Mixer(ClipStore& clips, const MixerConfig& config)
   if (fill_frames_ > ring_frames_ - 2u) fill_frames_ = ring_frames_ - 2u;
   if (stream_count_ != 0) streams_ = std::make_unique<Stream[]>(stream_count_);
   decoder_state_.resize_exact(voices * decoder_->state_floats, 0.0f);
+  if (decoder_->prepare != nullptr) {
+    decoder_table_.resize_exact(decoder_->table_floats, 0.0f);
+    decoder_->prepare(*layout_, decoder_table_.data());
+  }
   scratch_.resize_exact(k_max_block_frames * 2u, 0.0f);
   air_db_per_m_8k_ = config.air_db_per_m_8k > 0.0f ? config.air_db_per_m_8k : 0.0f;
   air_db_per_m_1k_ = config.air_db_per_m_1k > 0.0f ? config.air_db_per_m_1k : 0.0f;
@@ -1277,6 +1281,7 @@ void Mixer::mix_block(f32* out, u32 frames) noexcept {
     in.pan = v.pan;
     in.source = &source;
     in.listener = &listener_;
+    in.table = decoder_table_.data();
     if (!two_d) {
       in.spatial = spatialize(source, listener_);
       in.gain *= in.spatial.attenuation;

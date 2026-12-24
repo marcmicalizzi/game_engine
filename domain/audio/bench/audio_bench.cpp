@@ -29,6 +29,18 @@
 //                      instead of its clip. The fills run between blocks with the clock stopped,
 //                      so the row is the audio thread's cost alone, beside `audio.mix.3d`'s
 //
+// The decoders beside each other (S40), 64 sources round and above the listener on 7.1.4, the same
+// sources through each, so the difference between the rows is the decoder's:
+//
+//   audio.decode.stereo_714
+//                      the stereo panner, which feeds the front pair whatever the layout
+//   audio.decode.vbap_714
+//                      the vector-base panner, the sources and the listener at rest: the solve
+//                      every block, and up to three speakers a source (all of the ring below it)
+//   audio.decode.stereo_714_turning, audio.decode.vbap_714_turning
+//                      the same with the listener turning a little every block, so every source has
+//                      a ramp in flight and some cross from span to span
+//
 // The clips are a second long and loop, so the pool is full for every block measured.
 //
 // And the other half of a stream, the decode job (docs/subsystems/audio.md, "Streaming"): one
@@ -321,6 +333,63 @@ void run_fill(bench::State& state, Source kind) {
 }  // namespace
 
 ENGINE_BENCH_ARGS(mix_stream, "audio.mix.stream", 1, 16, 64) { run_streamed(state); }
+
+namespace {
+
+// `audio.decode.*`: N sources through `decoder` on 7.1.4, `audio.mix.3d`'s clip and pitches with
+// heights from the floor to well overhead, so the triplets are used as well as the ring.
+void run_decoder(bench::State& state, const Decoder& decoder, bool turning) {
+  const u32 voices = static_cast<u32>(state.arg());
+  ClipStore clips;
+  MixerConfig config;
+  config.voices = voices;
+  config.layout = ChannelLayout::Surround714;
+  config.decoder = &decoder;
+  config.limiter = LimiterMode::Off;
+  Mixer mixer(clips, config);
+  const ClipHandle clip = clips.add_pcm(Id128{4, 1}, noise(k_sample_rate, 1, 1234), 1);
+  for (u32 v = 0; v < voices; ++v) {
+    PlayParams p;
+    p.clip = clip;
+    p.loop = true;
+    p.start_frame = v * 997u;
+    p.pitch = 0.8f + 0.013f * static_cast<f32>(v % 31u);
+    p.source.position =
+        Vec3{static_cast<f32>(v % 11u) - 5.0f, static_cast<f32>(v % 5u) * 1.5f - 1.0f,
+             static_cast<f32>(v % 7u) - 3.5f};
+    p.source.max_distance = 40.0f;
+    mixer.play(p);
+  }
+  Vector<f32> out;
+  out.resize_exact(480u * mixer.channels());
+  mixer.render(out.data(), 480);  // applies the plays
+  u32 turn = 0;
+  while (state.keep_running()) {
+    if (turning) {
+      Listener listener;
+      listener.forward = Vec3{0.01f * static_cast<f32>(++turn % 64u), 0.0f, -1.0f};
+      mixer.set_listener(listener);
+    }
+    mixer.render(out.data(), 480);
+    bench::keep(out[0]);
+  }
+  state.set_items(voices);
+}
+
+}  // namespace
+
+ENGINE_BENCH_ARGS(decode_stereo_714, "audio.decode.stereo_714", 64) {
+  run_decoder(state, k_stereo_panner, false);
+}
+ENGINE_BENCH_ARGS(decode_vbap_714, "audio.decode.vbap_714", 64) {
+  run_decoder(state, k_vbap_panner, false);
+}
+ENGINE_BENCH_ARGS(decode_stereo_714_turning, "audio.decode.stereo_714_turning", 64) {
+  run_decoder(state, k_stereo_panner, true);
+}
+ENGINE_BENCH_ARGS(decode_vbap_714_turning, "audio.decode.vbap_714_turning", 64) {
+  run_decoder(state, k_vbap_panner, true);
+}
 
 ENGINE_BENCH(stream_fill_wav, "audio.stream.fill_wav") { run_fill(state, Source::Wav); }
 ENGINE_BENCH(stream_fill_wav_file, "audio.stream.fill_wav_file") {

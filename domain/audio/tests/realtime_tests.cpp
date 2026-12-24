@@ -301,6 +301,70 @@ TEST_CASE("a streamed voice's reads allocate nothing and log nothing, running dr
   log::remove_sink(&sink);
 }
 
+// The same contract with the vector-base panner mixing (S40), on the layout with heights: mono and
+// stereo sources moving over and under the listener, a wide one, a 2D one. Fails when a decode
+// works its spans out in memory of its own, or logs a direction no span holds. Its table is made
+// when the mixer is, before anything is counted.
+TEST_CASE("the vector-base panner allocates nothing and logs nothing on the audio thread") {
+  CountingSink sink;
+  log::add_sink(&sink);
+  log::set_global_min_level(log::Level::Trace);
+  std::string spec_error;
+  REQUIRE(log::apply_level_spec("trace", &spec_error));
+
+  ClipStore clips;
+  MixerConfig config;
+  config.voices = 4;
+  config.layout = ChannelLayout::Surround714;
+  config.decoder = &k_vbap_panner;
+  Mixer mixer(clips, config);
+  const Vector<f32> tone = exact_sine(4800, 48, 0.3f);
+  const Vector<f32> pair = exact_sine(4800, 48, 0.2f, 2);
+  const ClipHandle tone_clip = clips.add_pcm(Id128{9, 4}, tone, 1);
+  const ClipHandle pair_clip = clips.add_pcm(Id128{9, 5}, pair, 2);
+  VoiceHandle voices[4];
+  for (u32 v = 0; v < 4; ++v) {
+    PlayParams p;
+    p.clip = v == 1u ? pair_clip : tone_clip;
+    p.loop = true;
+    p.source.flags = v == 3u ? k_source_2d : u8{0};
+    p.source.position = Vec3{1.0f, 0.0f, -2.0f};
+    voices[v] = mixer.play(p);
+    REQUIRE_FALSE(voices[v].is_null());
+  }
+
+  Vector<f32> out;
+  out.resize_exact(4000u * mixer.channels());
+  Counted total;
+  f32 heard_above = 0.0f;  // what the first top speaker was given: the panner did mix
+  for (u32 block = 0; block < 40; ++block) {
+    mixer.update();
+    for (u32 v = 0; v < 3; ++v) {
+      SourceSpatial s;
+      s.position = Vec3{static_cast<f32>((block + v) % 9u) - 4.0f,
+                        static_cast<f32>((block * 2u + v) % 11u) - 5.0f,
+                        static_cast<f32>((block * 3u + v) % 7u) - 3.0f};
+      s.spread = v == 2u ? 0.5f : 0.0f;
+      mixer.set_source(voices[v], s);
+    }
+    const u32 frames = block % 2u == 0 ? 480u : 4000u;
+    const Counted c = render_counted(mixer, out.data(), frames, sink);
+    total.new_calls += c.new_calls;
+    total.engine_allocations += c.engine_allocations;
+    total.log_records += c.log_records;
+    for (u32 i = 0; i < frames; ++i) {
+      const f32 sample = out[i * mixer.channels() + 8u];
+      heard_above = sample > heard_above ? sample : heard_above;
+    }
+  }
+  CHECK(heard_above > 0.0f);
+  CHECK(total.new_calls == 0u);
+  CHECK(total.engine_allocations == 0u);
+  CHECK(total.log_records == 0u);
+  log::reset_levels();
+  log::remove_sink(&sink);
+}
+
 TEST_CASE("the null backend is the same mix, pulled by the caller") {
   ClipStore clips;
   Mixer direct(clips);
