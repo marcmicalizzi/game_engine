@@ -7,8 +7,8 @@
 // a pixel tracing every other frame still sees them spread over itself, and what the switch is
 // refused beside. On a card, a box 4 m above a still ground with the accumulation and the sun pass
 // on: the switch off keeps nothing; the first frame after a reset is the sun pass's own to the
-// byte; a held view asks about half its rays from the second frame on, a panned one not many more; a
-// replay draws the same bytes; and a shadow that has moved is gone from the answers two frames
+// byte; a held view asks about half its rays from the second frame on, a panned one not many more;
+// a replay draws the same bytes; and a shadow that has moved is gone from the answers two frames
 // later. And five bars' shadows, whose edges settle near the converged picture's; and under a sky,
 // a frame whose sun is left out (R450), which asks nothing and leaves no answer to the next. The
 // bound the accumulation itself was accepted at, on leaf-cards' crowns, is not held here.

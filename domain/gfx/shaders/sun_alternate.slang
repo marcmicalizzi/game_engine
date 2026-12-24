@@ -1,6 +1,7 @@
 // **The sun's ray on alternating pixels, under accumulation** (docs/subsystems/renderer.md, "The
 // sun's ray on alternating pixels"; docs/experiments/temporal-sampling.md, "What the rays could
-// give back"; roadmap R162): the sun pass (resolve_half_sun.slang, `sun_pass_main`) with half its rays.
+// give back"; roadmap R162): the sun pass (resolve_half_sun.slang, `sun_pass_main`) with half its
+// rays.
 //
 // In frame n since the history began a pixel (x, y) traces where x + y + n is even, and every other
 // pixel takes the answer its surface's own ray gave the frame before, found through the motion
@@ -23,8 +24,9 @@
 // **Why a list.** The pixels that trace are half of every row, so without one every warp would hold
 // some, and a warp runs until its slowest lane is done. A group of 256 pixels decides first, lists
 // those that trace, and only its first `count` threads go on, packed; the rest end at the last
-// barrier, and nothing waits behind the rays: a traced bit reaches the buffers by an atomic. This is
-// meant to let the idle lanes' warps go while the rays run; what it returns has not been measured.
+// barrier, and nothing waits behind the rays: a traced bit reaches the buffers by an atomic. This
+// is meant to let the idle lanes' warps go while the rays run; what it returns has not been
+// measured.
 
 #define RESOLVE_SUN_ALTERNATE 1
 #include "resolve_half_sun.slang"
