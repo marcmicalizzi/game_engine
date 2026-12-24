@@ -1265,8 +1265,9 @@ it, next.
 
 ### The far card's steps (G275)
 
-Written 2026-12-22 as a design with its code and cases; **nothing here has been compiled, cooked or
-drawn yet**, every number below is arithmetic, and the switch is off. The fault: past the inner ring
+Written 2026-12-22 and built on 2026-12-24, its cases passing with no driver; **no meadow has been
+cooked with the steps and nothing has been drawn**, every number below is arithmetic, and the switch
+is off. The fault: past the inner ring
 a field painted thick to thin is a mosaic of light and dark 1 m squares, seen from 98 m up at 64
 degrees down and from standing (the roadmap's G275 row), because each cell draws one whole class or
 the one below it.

@@ -1,7 +1,7 @@
 # A sward's own hand-off band, by its leaf's width (G246)
 
-Roadmap G246, 2026-12-23. **Written as text: nothing here has been compiled, run or looked at.** Every
-figure below is worked by hand from the code's own counts and is marked where it is a choice. No
+Roadmap G246, 2026-12-23; built on 2026-12-24, its cases passing with no driver. **Nothing here has
+been drawn or looked at.** Every figure below is worked by hand from the code's own counts and is marked where it is a choice. No
 frame time is claimed, and no picture has been taken; what would decide the default is the last
 section.
 

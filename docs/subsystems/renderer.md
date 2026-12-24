@@ -7905,7 +7905,7 @@ more.
 
 ### A band of a mesh's own
 
-Roadmap G246 (2026-12-23, written and not yet built;
+Roadmap G246 (2026-12-24, built and off, no picture taken;
 [the derivation and the counts](../experiments/sward-band-by-leaf-width.md)). The hand-off's band is
 the session's for every patch, 21 to 29 m, whatever stands in it. **A mesh may declare its own, by
 size**: `scene_gen::PlacementMesh::handoff` (`HandoffBand`) names `pixel_m`, the size one pixel is to
