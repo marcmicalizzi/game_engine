@@ -304,6 +304,16 @@ FlyState fly_state_from_camera(const renderer::Camera& camera) noexcept;
 
 // A recorded jump that never landed (W239, `SessionHeader::landings`).
 inline constexpr u32 k_landing_never = 0xFFFF'FFFFu;
+// **A run of held ticks** (W200, `SessionHeader::holds`): the walker was not stepped on `ticks`
+// ticks from `tick` on.
+struct HoldRun {
+  u64 tick = 0;
+  u32 ticks = 0;
+};
+// The runs a live session has room for, made at its start so a tick that records one allocates
+// nothing. A full list holds no more: what is not recorded could not be replayed. The ring takes
+// in tiles at an edge every 16 m walked, so this is 65 km of a walk held at every one.
+inline constexpr u32 k_hold_runs = 4096;
 
 // The `session` block of a recorded `input::InputLog` (foundation/input/input_log.h): everything
 // a replay needs besides the events and the map, whose hash the log's own header carries.
@@ -347,6 +357,17 @@ struct SessionHeader {
   // before the field): a replay decides as a live session does.
   bool has_landings = false;
   Vector<u32> landings;
+  // **The ticks the walker was held** (W200; scene_collision.md, "The walker held, not the frame"):
+  // a session whose walk block has a `hold_s` keeps the walker where it stands on a tick whose
+  // collision ring wants a tile no worker has finished, which is a matter of timing, so a live
+  // session records the runs of held ticks, in order, as the walk block's `holds` (`[tick, ticks]`
+  // each), and a replay holds on exactly those ticks and no others, whatever its own builds do. The
+  // landings above cannot say it: they are one number a jump, counted from its press, and a hold
+  // falls on a tick of a walk with nothing pressed. A tick held because a teleport waits is in no
+  // run (its landing's entry says it). `has_holds` false (a header written by hand, or before the
+  // field): a replay decides as a live session does.
+  bool has_holds = false;
+  Vector<HoldRun> holds;
   // **The game module** a `--game` session ran (game_runner.h; apps.md, "The game contract"),
   // written as the header's `game` block when `has_game`: the module's name and the build it
   // started with. A module's calls can move the walker (`walker_set`, `walker_teleport`), so a
@@ -417,6 +438,17 @@ JsonValue session_to_json(const SessionHeader& header);
 // **another integration version**, which is refused rather than misread. Version 1 is read and
 // flown as version 2 (`k_fly_version`, above).
 bool session_from_json(const JsonValue& value, SessionHeader& out, std::string* error);
+// The header of a journal a session left when it died (T216; apps.md, "When the process faults"),
+// run to `through`, the tick it last reached. **Its header was written as the session began, so it
+// has none of the ticks its walker was held on** (W200): an empty list would hold the replay
+// nowhere, so the lists are taken away and the replay decides its holds and its landings as a live
+// session does. True when it does so, and the walk may then not be the recording's: a caller says
+// so (`k_journal_holds_note`). A header with no holds has its `ticks` alone changed.
+bool run_journal_to(SessionHeader& header, u64 through);
+inline constexpr const char* k_journal_holds_note =
+    "engine-view: this journal's session could hold its walker (hold_s), and a session that ends "
+    "early leaves no record of the ticks it held: the replay holds by its own builds, so its walk "
+    "may not be the recording's\n";
 // Whether a session's recorded trajectory can be compared with what this build flies from it:
 // false for a version 1 session, whose recording rounded every tick to float32.
 inline bool trajectory_comparable(const SessionHeader& header) noexcept {
@@ -572,12 +604,29 @@ class FlySession {
   // (held to the header's limit), and cuts the frame's interpolation to the new place. The last
   // request of a tick stands. `set_walk_scale` goes to the walker (walk.h) and takes effect from
   // the next step.
-  void request_teleport(const WorldPos& position, f32 heading, f32 pitch) noexcept {
+  //
+  // The request's number comes back, 1 for the session's first, for an asker that wants to know
+  // how it ended (`watch_teleport`); a game does not ask.
+  u64 request_teleport(const WorldPos& position, f32 heading, f32 pitch) noexcept {
+    if (teleport_pending_) end_teleport(teleports_asked_, TeleportEnd::replaced);
     teleport_pending_ = true;
     teleport_position_ = position;
     teleport_heading_ = heading;
     teleport_pitch_ = pitch;
+    return ++teleports_asked_;
   }
+  // **How one request ended** (W354), for `--listen`'s door, whose client is owed the answer to
+  // its own write: `teleports` and `teleports_refused` below count a game's beside it. A request
+  // is `waiting` until the tick that ends it: `landed` moved the camera, `refused` found nothing
+  // to stand on (W303), `replaced` gave way to a later request before it landed. The session keeps
+  // the end of the last request watched, so the asker reads it after any number of ticks; watched
+  // before the tick that takes it, none is missed.
+  enum class TeleportEnd : u32 { waiting = 0, landed, refused, replaced };
+  void watch_teleport(u64 number) noexcept {
+    watched_teleport_ = number;
+    watched_end_ = TeleportEnd::waiting;
+  }
+  TeleportEnd watched_teleport_end() const noexcept { return watched_end_; }
   void set_walk_scale(f32 speed, f32 sprint) noexcept;
   // **A camera from outside's lens** (camera_door.h, `camera.set`; T241): the field of view and
   // near plane the session draws with from now on, each kept where it is 0. Only a live session
@@ -593,8 +642,8 @@ class FlySession {
   }
   // The teleports that moved the camera: a walker's refused over nothing (W303) is not one (W310).
   u32 teleports() const noexcept { return teleports_; }
-  // Beside them, the walker's teleports refused over nothing (W353): what `--listen`'s door reads
-  // to answer a `camera.teleport` with the refusal rather than wait for a count that never comes.
+  // Beside them, the walker's teleports refused over nothing (W353). Both count every asker's; who
+  // asked for one reads its own end (`watched_teleport_end`, W354).
   u32 teleports_refused() const noexcept { return teleports_refused_; }
   // **The live wind** (W151; wind_controls.h): started from the header's `wind` block, stepped on
   // every tick by the wind keys' presses and the gust key held — before the tick observer, so a
@@ -609,20 +658,29 @@ class FlySession {
   // (a press of `walk`) or a game's teleport while walking, posted to the walker's read-ahead and
   // taken at the head of the first tick its ground is resident, the header's bound reached, or —
   // replaying a recording — the recorded tick come. While a drop waits the camera holds where it
-  // was pressed and only looks about; while a teleport waits the walker walks on where it is.
+  // was pressed and only looks about; while a teleport waits the walker walks on where it is, or,
+  // in a session that holds (W200), stands there: the jump then waits for its collision ring too,
+  // and the builds ahead go round one place, the target.
   struct Landing {
     bool pending = false;
     bool teleport = false;
     WorldPos at{};
     f32 heading = 0.0f;
     f32 pitch = 0.0f;
-    u64 since = 0;  // the tick it was asked for
+    u64 since = 0;   // the tick it was asked for
+    u64 number = 0;  // the teleport's (`request_teleport`); 0 for a drop
   };
+  // Request `number` ended so: kept when it is the one watched (W354).
+  void end_teleport(u64 number, TeleportEnd end) noexcept {
+    if (number != 0 && number == watched_teleport_) watched_end_ = end;
+  }
   void begin_landing(const Landing& landing, u64 since, u64 now);
   bool landing_due(u64 waited, bool& resident);
   void land(u64 waited, bool resident);
   void forget_landing();
   void teleport_view(f32 heading, f32 pitch) noexcept;
+  // **Whether this walking tick is held** (W200), and why: asked only where `hold_most_` is not 0.
+  bool hold_due(u64 tick, WalkHold& why);
 
   input::InputState input_;
   FlyActions actions_;
@@ -648,10 +706,17 @@ class FlySession {
   f32 teleport_pitch_ = 0.0f;
   u32 teleports_ = 0;
   u32 teleports_refused_ = 0;
+  u64 teleports_asked_ = 0;  // the pending request's number, while one is pending
+  u64 watched_teleport_ = 0;
+  TeleportEnd watched_end_ = TeleportEnd::waiting;
   Landing landing_;
   u32 landing_most_ = 0;           // ticks; 0 lands every jump at once
   bool landing_recorded_ = false;  // a replay of a recording: the header's `landings` rule
   u32 next_landing_ = 0;
+  u32 hold_most_ = 0;           // ticks in a row; 0 never holds
+  bool hold_recorded_ = false;  // a replay of a recording: the header's `holds` rule
+  bool hold_spent_ = false;     // a run reached the bound: none until a step finds its ring whole
+  u32 next_hold_ = 0;
   WindControls wind_;
 };
 

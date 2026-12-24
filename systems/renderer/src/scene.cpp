@@ -2802,26 +2802,26 @@ bool read_scene_file(const std::string& path, SceneDesc& out, std::string& error
 namespace {
 
 // A declared body (`engine.scene.PropCollision`): a prop's (P45) and, since `Instance` version 5,
-// an instance's (W206). False for a box that is not one: a half extent at or under zero, or a
-// number that is not finite.
+// an instance's (W206). False for a box that is not one: a half extent at or under zero, a rotation
+// too short to say a turn, or a number that is not finite.
 constexpr const char* k_box_refused =
-    "a box's half_extents must each be above zero, its rotation a turn (not zero), and the box "
-    "finite";
+    "a box's half_extents must each be above zero, its rotation a turn (a quaternion longer than "
+    "0.000001), and the box finite";
 // One box (W220: since `PropCollision` version 2 it turns): `rotation`, then `yaw_deg` about +y,
 // about its centre. A box with neither is turned by the identity, so a box written before reads to
 // the same corners. The yaw's half angle through `portable_sin_cos`, so a turned box is the same
-// bits on every compiler.
+// bits on every compiler. **A rotation `normalize` would answer with the identity is refused**
+// (W270): the test is its own, `length` above `k_epsilon`, so no turn an author wrote is dropped.
 bool read_box(Vec3 half_extents, Vec3 center, Quat rotation, f32 yaw_deg,
               PropCollider& out) noexcept {
   out.half_extents = half_extents;
   out.center = center;
   const Vec3 h = half_extents;
-  const f32 length2 = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z +
-                      rotation.w * rotation.w;
+  const f32 turn_length = length(rotation);
   if (!(h.x > 0.0f && h.y > 0.0f && h.z > 0.0f && std::isfinite(h.x) && std::isfinite(h.y) &&
         std::isfinite(h.z) && std::isfinite(center.x) && std::isfinite(center.y) &&
-        std::isfinite(center.z) && std::isfinite(yaw_deg) && length2 > 0.0f &&
-        std::isfinite(length2)))
+        std::isfinite(center.z) && std::isfinite(yaw_deg) && turn_length > k_epsilon &&
+        std::isfinite(turn_length)))
     return false;
   if (yaw_deg == 0.0f && rotation == Quat::identity()) {
     out.turn = Quat::identity();
@@ -3260,6 +3260,13 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       error = path + ": " + error;
       return false;
     }
+    // Spaces under it (`Terrain.spaces`, W323; terrain.md, "Spaces under the ground"): compiled
+    // beside the holes, each one's water looked up in the file's, and refused with a sentence.
+    if (!out.terrain.spaces.build({t.spaces.data(), t.spaces.size()},
+                                  {file.water.data(), file.water.size()}, &error)) {
+      error = path + ": " + error;
+      return false;
+    }
     out.terrain.generator = t.generator == scene::TerrainGenerator::Dunes || t.provider == "dunes"
                                 ? TerrainGenerator::dunes
                                 : TerrainGenerator::waves;
@@ -3457,6 +3464,20 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     const std::span<const i64> z_mm(zs.data(), n);
     const std::span<f32> heights(instance_ground.data(), n);
     scene_gen::heights_by_place(ground.provider(), out.terrain.time_s, x_mm, z_mm, heights);
+  }
+  // **A room's furniture is not buried** (W323; renderer.md, "Instances off the ground"): an
+  // instance the count below would call buried that stands in a space the scene declares under its
+  // terrain is held against its own height there, and counted apart. One test, here, for a scene
+  // that declares none; `ground: true` is a height over the surface by the author's word, and is.
+  if (!out.terrain.spaces.empty()) {
+    for (u32 i = 0; i < instance_ground.size(); ++i) {
+      const scene::Instance& entry = file.instances[i];
+      const f64 under = static_cast<f64>(instance_ground[i]) - entry.translation.y;
+      if (entry.ground || !(under > k_off_ground_m)) continue;
+      if (!out.terrain.spaces.contains(entry.translation)) continue;
+      instance_ground[i] = static_cast<f32>(entry.translation.y);
+      ++out.instances_under_space;
+    }
   }
   const auto instance_ground_at = [&](u32 i) {
     return out.terrain.enabled ? static_cast<f64>(instance_ground[i]) : 0.0;
@@ -3678,6 +3699,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         log::field("buried_first",
                    out.instances_buried > 0 ? named(out.buried_first) : std::string()),
         log::field("in_structures", out.instances_in_structures),
+        log::field("under_space", out.instances_under_space),
         log::field("threshold_m", k_off_ground_m));
   }
   profiling::TraceStage water_stage("water");
@@ -3870,6 +3892,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.load.instances_floating = resolved.instances_floating;
   out.load.instances_in_structures = resolved.instances_in_structures;
   out.load.instances_buried = resolved.instances_buried;
+  out.load.instances_under_space = resolved.instances_under_space;
   content_build::ImageIdentities identities(resolved.cache ? resolved.ddc : std::string(),
                                             materials::pack_at(resolved.materials));
   {

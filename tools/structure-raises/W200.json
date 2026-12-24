@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W200",
+  "reason": "The landing hold: what a held walker does and does not do, where the frame still waits, and the two fields and the version a held walk's log carries",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 1146,
+    "page:docs/subsystems/scene_collision.md": 7910,
+    "page:docs/subsystems/tileset.md": 280
+  }
+}

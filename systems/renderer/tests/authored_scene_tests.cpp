@@ -615,6 +615,11 @@ TEST_CASE("scene file: a declared box turns, and an instance's body is several b
        R"("props":[{"name":"crate","mesh":"crate.glb","collision":{"shape":"Box",)"
        R"("half_extents":[1,1,1],"more_boxes":[{"half_extents":[1,1,1]}]}}],)",
        "a prop's body is one box"},
+      // W270: a `None` has no box to add to, as a `Mesh` has none.
+      {"none-more.json",
+       R"({"mesh":0,"translation":[0,0,0]},{"mesh":0,"translation":[4,0,0],)"
+       R"("collision":{"shape":"None","more_boxes":[{"half_extents":[1,1,1]}]}})",
+       "", "instance 1: collision: more_boxes belongs to a Box"},
   };
   for (const auto& r : refused) {
     CAPTURE(r.name);
@@ -623,4 +628,103 @@ TEST_CASE("scene file: a declared box turns, and an instance's body is several b
     MESSAGE(error);
     CHECK(error.find(r.says) != std::string::npos);
   }
+}
+
+// **A rotation too short to say a turn is refused, not read as none** (W270). [0, 1e-7, 0, 1e-7] is
+// a quarter turn about +y written a ten-millionth of its length: 1.4e-7 long, under the 1e-6
+// (`k_epsilon`) at which `normalize` gives up and answers the identity, so until W270 the box read
+// as unturned with no message. Refused for an instance's first box, a further box and a prop's,
+// each named. The same turn at [0, 2e-6, 0, 2e-6] is 2.8e-6 long and reads as the quarter turn it
+// is: y and w both the square root of a half.
+TEST_CASE("scene file: a box's rotation too short to be a turn is refused by name") {
+  const test::TempDir tmp("renderer_short_rotation");
+  REQUIRE(tmp.ok());
+  const auto write = [&](const char* name, const std::string& instances, const char* props = "") {
+    const std::string path = tmp.file(name);
+    std::ofstream f(path, std::ios::binary);
+    f << R"({"format":"engine.scene.v1","name":"short-turn","meshes":[{"name":"a","path":"a.glb"}],)"
+      << props << R"("instances":[)" << instances << "]}";
+    return path;
+  };
+  std::string error;
+  SceneDesc kept;
+  REQUIRE_MESSAGE(
+      read_scene_file(write("kept.json",
+                            R"({"mesh":0,"translation":[0,0,0],"collision":{"shape":"Box",)"
+                            R"("half_extents":[2,1,1],"rotation":[0,2e-6,0,2e-6]}})"),
+                      kept, error),
+      error);
+  REQUIRE(kept.colliders.size() == 1);
+  CHECK(kept.colliders[0].turn.x == 0.0f);
+  CHECK(kept.colliders[0].turn.y == doctest::Approx(0.70710678).epsilon(1e-6));
+  CHECK(kept.colliders[0].turn.z == 0.0f);
+  CHECK(kept.colliders[0].turn.w == doctest::Approx(0.70710678).epsilon(1e-6));
+
+  const struct {
+    const char* name;
+    const char* instances;
+    const char* props;
+    const char* says;
+  } refused[] = {
+      {"first-box.json",
+       R"({"mesh":0,"translation":[0,0,0]},{"mesh":0,"translation":[4,0,0],"collision":)"
+       R"({"shape":"Box","half_extents":[2,1,1],"rotation":[0,1e-7,0,1e-7]}})",
+       "", "instance 1: collision: a box's half_extents must each be above zero, its rotation"},
+      {"further-box.json",
+       R"({"mesh":0,"translation":[0,0,0],"collision":{"shape":"Box","half_extents":[2,1,1],)"
+       R"("more_boxes":[{"half_extents":[1,1,1]},)"
+       R"({"half_extents":[2,1,1],"rotation":[0,1e-7,0,1e-7]}]}})",
+       "",
+       "instance 0: collision: more_boxes 1: a box's half_extents must each be above zero, its "
+       "rotation"},
+      {"prop.json", R"({"mesh":0,"translation":[0,0,0]})",
+       R"("props":[{"name":"crate","mesh":"crate.glb","collision":{"shape":"Box",)"
+       R"("half_extents":[2,1,1],"rotation":[0,1e-7,0,1e-7]}}],)",
+       "props 0 (\"crate\"): collision: a box's half_extents must each be above zero, its "
+       "rotation"},
+  };
+  for (const auto& r : refused) {
+    CAPTURE(std::string(r.name));
+    SceneDesc out;
+    error.clear();
+    CHECK_FALSE(read_scene_file(write(r.name, r.instances, r.props), out, error));
+    MESSAGE(error);
+    CHECK(error.find(r.says) != std::string::npos);
+  }
+}
+
+// **A body whose run would cross the table's 65,535 boxes is refused whole, by name** (W270): an
+// instance names its body in two bytes. A lone box and then a body of 65,534 (a first box and
+// 65,533 further) fill the table to its last entry and are read; one box more in the second body
+// and its first box would still fit where its last would not, and the read is refused naming the
+// instance. Read only: a file of about 1.7 MB each way.
+TEST_CASE("scene file: a body whose boxes would cross the table's end is refused") {
+  const test::TempDir tmp("renderer_box_table");
+  REQUIRE(tmp.ok());
+  const auto write = [&](const char* name, u32 further) {
+    const std::string path = tmp.file(name);
+    std::string text =
+        R"({"format":"engine.scene.v1","name":"box-table","meshes":[{"name":"a","path":"a.glb"}],)"
+        R"("instances":[{"mesh":0,"translation":[0,0,0],)"
+        R"("collision":{"shape":"Box","half_extents":[1,1,1]}},{"mesh":0,"translation":[9,0,0],)"
+        R"("collision":{"shape":"Box","half_extents":[1,1,1],"more_boxes":[)";
+    for (u32 k = 0; k < further; ++k)
+      text += k == 0 ? R"({"half_extents":[1,1,1]})" : R"(,{"half_extents":[1,1,1]})";
+    text += "]}}]}";
+    std::ofstream f(path, std::ios::binary);
+    f << text;
+    return path;
+  };
+  std::string error;
+  SceneDesc full;
+  REQUIRE_MESSAGE(read_scene_file(write("full.json", 65533), full, error), error);
+  CHECK(full.colliders.size() == 65535);
+  REQUIRE(full.instances.size() == 2);
+  CHECK(full.instances[1].collider == 2);
+  CHECK(full.colliders[1].parts == 65534);
+  SceneDesc over;
+  error.clear();
+  CHECK_FALSE(read_scene_file(write("over.json", 65534), over, error));
+  MESSAGE(error);
+  CHECK(error.find("instances declare more than 65535 boxes (instance 1)") != std::string::npos);
 }

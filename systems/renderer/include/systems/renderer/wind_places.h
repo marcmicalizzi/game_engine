@@ -99,7 +99,9 @@ WorldPos wind_place_of(const gfx::InstanceDesc& d, Vec3 p) noexcept;
 // The boxes the scene's instances declare (`Instance.collision` with shape `Box`), in the world:
 // each instance's box, turned and scaled as the instance is, its footprint in the ground plane by
 // the instance's x and z axes and its height by its y axis. Instances that collide by their mesh
-// or not at all are not obstacles to the field tonight (W216 takes a mesh's proxy).
+// or not at all are not obstacles to the field tonight (W216 takes a mesh's proxy), and neither is
+// a box under the roof of a space the scene declares under its terrain (W323; terrain.md, "Spaces
+// under the ground": its middle over the footprint and its top at or under the roof).
 void scene_wind_boxes(const SceneData& data, Vector<gfx::WindFieldBox>& out);
 // The same from a scene file as read (`read_scene_file`), before any mesh is built: the cases'.
 void scene_wind_boxes(const SceneDesc& desc, Vector<gfx::WindFieldBox>& out);

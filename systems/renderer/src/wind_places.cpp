@@ -15,6 +15,7 @@
 #include <cstring>
 #include <iterator>
 #include <renderer_log.h>
+#include <utility>
 
 namespace engine::renderer {
 
@@ -240,8 +241,8 @@ namespace {
 // One declared box in the world: `m_in` is the instance's 3x4 from its mesh space to `origin`
 // (rows), so its columns are the instance's axes with the scale in them. A turned box (W220) has
 // its own axes: the box's turn is applied to the columns first, so the field sees the box as it
-// stands (an upright box, as it sees every one: a turn that tilts the box is read by its first
-// axis's bearing).
+// stands (an upright box, as it sees every one: a box a turn tilts is its eight corners' extent on
+// its most nearly level axis's bearing, W270).
 bool wind_box(const PropCollider& box, const WorldPos& origin, const f64 (&m_in)[3][4],
               gfx::WindFieldBox& w) noexcept {
   if (box.shape != PropShape::box) return false;
@@ -317,6 +318,20 @@ bool wind_box(const PropCollider& box, const WorldPos& origin, const f64 (&m_in)
   return true;
 }
 
+// **What stands under a space's roof is not a building to the wind** (W323; terrain.md, "Spaces
+// under the ground"): a platform and its walls under a street would be an obstacle standing on the
+// field's ground. A box that reaches over the roof (a stair's housing) is kept. Before the boxes
+// are stacked, so nothing on the street takes a platform's foot for its own.
+void leave_out_under_ground(const scene_gen::TerrainSpaces& spaces,
+                            Vector<gfx::WindFieldBox>& boxes) {
+  if (spaces.empty()) return;
+  Vector<gfx::WindFieldBox> kept;
+  kept.reserve(boxes.size());
+  for (const gfx::WindFieldBox& b : boxes)
+    if (!spaces.roofs(b.x, b.z, b.top_y)) kept.push_back(b);
+  boxes = std::move(kept);
+}
+
 }  // namespace
 
 void stand_stacked_boxes(std::span<gfx::WindFieldBox> boxes) {
@@ -369,6 +384,7 @@ void scene_wind_boxes(const SceneData& data, Vector<gfx::WindFieldBox>& out) {
       if (wind_box(data.colliders[c - 1u + b], origin, m, w)) out.push_back(w);
     }
   }
+  leave_out_under_ground(data.terrain.spaces, out);
   stand_stacked_boxes(std::span<gfx::WindFieldBox>(out.data(), out.size()));
 }
 
@@ -387,6 +403,7 @@ void scene_wind_boxes(const SceneDesc& desc, Vector<gfx::WindFieldBox>& out) {
       if (wind_box(desc.colliders[first + b], inst.origin, m, w)) out.push_back(w);
     }
   }
+  leave_out_under_ground(desc.terrain.spaces, out);
   stand_stacked_boxes(std::span<gfx::WindFieldBox>(out.data(), out.size()));
 }
 bool scene_wind_tile(std::span<const gfx::WindFieldBox> boxes, const WindFieldOptIn& opt_in,

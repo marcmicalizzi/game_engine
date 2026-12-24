@@ -44,6 +44,8 @@ entry naming no community places no plants
 
 **Holes** (`engine.scene.Terrain.holes`, W87): circles and polygons where the ground has no surface, part of the entry like the ridges and basins and compiled once into `TerrainHoles` (`include/domain/scene_gen/terrain_holes.h`), which the renderer's meshes and the collision both ask: a cell of any lattice is a hole when its four corners lie strictly inside one ([terrain](terrain.md#holes)).
 
+**Spaces** (`engine.scene.Terrain.spaces`, W323): the prisms under the terrain inside which its heightfield is not the ground, compiled once into `TerrainSpaces` (`include/domain/scene_gen/terrain_spaces.h`), which a reader that holds a point asks before it takes the heightfield for that point's ground; a provider and a generator are told nothing, and no key reads them ([terrain](terrain.md#spaces-under-the-ground)).
+
 ## Owned data
 
 The table of descriptors: `GroundProviderDesc` and `PlacementGeneratorDesc`, by name, in two lists. It owns the descriptors' *registration*, not the descriptors — each is a `constexpr` object in its capability's own source — and holds no state of any generator: a generator's state is what its `make` or `open` allocated, owned by the handle the caller holds (`GroundProvider`, a placement generator's `void*` it closes).
@@ -402,6 +404,7 @@ engine_host_generators(engine_view _view_deps)   # [EXCLUDE <module> "<reason>"]
 
 `include/domain/scene_gen/terrain_features.h`: `TerrainFeatures`, `terrain_features`, `ridge_weight`, `basin_weight` — the scene's ridges and basins.
 `include/domain/scene_gen/terrain_holes.h`: `TerrainHoles` — the scene's holes, the cell rule and the window hash a tile's key takes.
+`include/domain/scene_gen/terrain_spaces.h`: `TerrainSpaces` — the scene's spaces under its terrain: `find`, `contains`, `names_body`, `roofs`, one bin of the world's 64 m cells a question.
 `include/domain/scene_gen/exclusion.h`: `Exclusion` (`add_footprints`, `footprint_distance_mm` since W98), `ExclusionKind`, `k_riparian_floor`, `k_riparian_reach_m` -- where nothing is placed ([Exclusion](#exclusion), G135); `Footprint` (`band`, `polygon`, `edge_m`, `covers_mm`), `FootprintPoint`, `FootprintShape` -- a placement's footprint ([Footprints as shapes](#footprints-as-shapes), W98).
 `include/domain/scene_gen/footprint_list.h`: `FootprintList` -- footprints that own their polygons' points; `Placements::shapes`, `GroundPlan` and `PlacementGeneratorDesc::plan_ground` in `scene_gen.h` ([What an entry plans for the ground](#what-an-entry-plans-for-the-ground), [The shapes a tile occupies](#the-shapes-a-tile-occupies), R144).
 `include/domain/scene_gen/site.h`: `Site`, `SiteSample`, `SiteField`, `k_site_step_mm`, `k_site_water_reach_m`, `k_site_default_latitude_deg`, `k_site_max_latitude_deg` -- what the ground is like at a point ([The site](#the-site), G144); `Context::site`, `Context::site_mm`.

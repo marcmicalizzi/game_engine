@@ -1371,8 +1371,8 @@ int prepare_interactive(Options& options, Interactive& it) {
       return fail("replay", options.replay_input + ": " + error);
     }
     // A journal a session left when it died (T216) runs to the tick it last reached.
-    if (it.log.has_through() && it.log.through().value > it.header.ticks)
-      it.header.ticks = it.log.through().value;
+    if (it.log.has_through() && view::run_journal_to(it.header, it.log.through().value))
+      std::fputs(view::k_journal_holds_note, stderr);
     if (!view::trajectory_comparable(it.header)) {
       std::fprintf(stderr,
                    "engine-view: %s was recorded with fly camera integration version %u (float32 "
@@ -1644,6 +1644,7 @@ struct Wading {
     if (scene.terrain.enabled) {
       terrain = std::make_unique<renderer::TerrainSampler>(scene.terrain);
       if (terrain->ok()) ground = terrain->provider().view();
+      if (!scene.terrain.spaces.empty()) ground.spaces = &scene.terrain.spaces;  // dry rooms (W323)
     }
     // A body that fills is flooded over the same ground the scene's reader flooded it over
     // (water.md, "A body that fills"), so the walker wades in its region and not in every hollow
@@ -2025,6 +2026,7 @@ JsonValue load_summary(const renderer::SceneLoadReport& load, const gfx::Device&
   out.set("instances_floating", JsonValue(load.instances_floating));
   out.set("instances_in_structures", JsonValue(load.instances_in_structures));  // need 153 (f)
   out.set("instances_buried", JsonValue(load.instances_buried));
+  out.set("instances_under_space", JsonValue(load.instances_under_space));  // W323
   JsonValue textures = JsonValue::object();
   textures.set("references", JsonValue(load.references));
   textures.set("distinct", JsonValue(load.textures));
@@ -3332,8 +3334,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         door.drawn(frame.camera, f,
                    have_path      ? view::CameraMode::path
                    : door.holds() ? view::CameraMode::still
-                                  : view::CameraMode::orbit,
-                   0);
+                                  : view::CameraMode::orbit);
         frame.frame_index = f;
         frame.sky_time_s = sun_at(frame.frame_index);
         frame.world_time_s = clock.world_at(frame.frame_index);
@@ -6005,8 +6006,7 @@ int run_view(int argc, char** argv) {
             frame.camera, session.third_person());
         frame.frame_index = session.frame_index();
         door.drawn(frame.camera, frame.frame_index,
-                   session.walking() ? view::CameraMode::walk : view::CameraMode::fly,
-                   session.teleports());
+                   session.walking() ? view::CameraMode::walk : view::CameraMode::fly);
         view::set_frame_walker(walker, session.walking(), frame.flora);  // the trees' push
 #if ENGINE_VIEW_WATER
         frame.flora.water = &Wading::flora;  // the trees' water (W182), asked when it is on
@@ -6054,8 +6054,7 @@ int run_view(int argc, char** argv) {
         door.drawn(frame.camera, rendered,
                    !window_path.keys.empty() ? view::CameraMode::path
                    : door.holds()            ? view::CameraMode::still
-                                             : view::CameraMode::orbit,
-                   0);
+                                             : view::CameraMode::orbit);
         frame.frame_index = rendered;
         // As offscreen: a sixtieth of a second a frame, so frame f is lit as `--frames` lights it.
         sun.time_s =

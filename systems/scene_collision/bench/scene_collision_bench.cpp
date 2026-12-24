@@ -491,7 +491,7 @@ ENGINE_BENCH(scene_collision_tree_sheet_2km, "scene_collision.tree_sheet.2km") {
 // `flight_ms`: before the hover, the camera flies 1 km from the west to the middle at 240 Hz in
 // that many milliseconds, `prefetch` handed its place and velocity every tick, as engine-view's
 // walker is while flying (`look_ahead`).
-static void landing_ahead(bench::State& state, i64 hover_ms, i64 flight_ms);
+static void landing_ahead(bench::State& state, i64 hover_ms, i64 flight_ms, bool hold = false);
 
 ENGINE_BENCH_ARGS(scene_collision_landing_ahead, "scene_collision.landing_ahead", 0, 250, 1000) {
   landing_ahead(state, state.arg(0), 0);
@@ -501,8 +501,19 @@ ENGINE_BENCH_ARGS(scene_collision_landing_ahead, "scene_collision.landing_ahead"
 ENGINE_BENCH_ARGS(scene_collision_landing_flight, "scene_collision.landing_flight", 10000, 3333) {
   landing_ahead(state, 0, state.arg(0));
 }
+// **The same landings with the walker held** (`walk.collision.hold_s`; docs: "The walker held, not
+// the frame"): after the flight the drop waits, a tick each 4,167 us as engine-view's 240 Hz,
+// `prefetch` at the landing a tick, until `ring_ready` says every tile is built. Only the ring's
+// fill is timed, the tick that would have blocked. **`items` is the ticks held** in the last round,
+// not triangles: what the walker waited instead. A held row's time beside `landing_flight`'s is
+// what the frame no longer pays, and its `items` what the walker does. The proxies a tile's
+// placements name are made in its build, so a finished tile has them; its bodies are still made
+// in the fill.
+ENGINE_BENCH_ARGS(scene_collision_landing_held, "scene_collision.landing_held", 10000, 3333) {
+  landing_ahead(state, 0, state.arg(0), true);
+}
 
-static void landing_ahead(bench::State& state, i64 hover_arg, i64 flight_arg) {
+static void landing_ahead(bench::State& state, i64 hover_arg, i64 flight_arg, bool hold) {
   const bool small = bench::smoke_mode();
   const i64 hover_ms = small ? 0 : hover_arg;
   const i64 flight_ms = small ? 0 : flight_arg;
@@ -529,6 +540,7 @@ static void landing_ahead(bench::State& state, i64 hover_arg, i64 flight_arg) {
   sim::ObserverSet at;
   at.add(middle, 1.0f);
   u32 triangles = 0;
+  u64 held = 0;
   while (state.keep_running()) {
     state.pause_timing();
     {
@@ -557,6 +569,13 @@ static void landing_ahead(bench::State& state, i64 hover_arg, i64 flight_arg) {
         std::this_thread::sleep_for(std::chrono::microseconds(4167));
       }
       collision.prefetch(middle);
+      // At most the 10 s the tunable allows, so a pool that never answers ends the round.
+      held = 0;
+      while (hold && held < 2400 && !collision.ring_ready(middle)) {
+        std::this_thread::sleep_for(std::chrono::microseconds(4167));
+        collision.prefetch(middle);
+        ++held;
+      }
       state.resume_timing();
       ring.update(at, 0, true);
       state.pause_timing();
@@ -565,7 +584,7 @@ static void landing_ahead(bench::State& state, i64 hover_arg, i64 flight_arg) {
     }
     state.resume_timing();
   }
-  state.set_items(triangles);
+  state.set_items(hold ? held : triangles);
 }
 
 ENGINE_BENCH(scene_collision_follow, "scene_collision.follow") {
