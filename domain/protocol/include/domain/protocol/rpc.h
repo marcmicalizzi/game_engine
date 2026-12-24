@@ -70,8 +70,9 @@ inline constexpr i32 k_lease_conflict = 1009;
 inline constexpr i32 k_lease_required = 1010;
 // Superseded: the call was taken, and a newer request took its place before it had its effect, so
 // it never will (W354: engine-view's camera writes). A code of its own rather than k_unavailable,
-// so a client can tell "ask again if you still want it" from "this host cannot do this".
-inline constexpr i32 k_superseded = 1011;
+// so a client can tell "ask again if you still want it" from "this host cannot do this". 1012,
+// because 1011 is `ContentAboveViewPolicy`'s (ADR-0073), which roadmap C66 builds.
+inline constexpr i32 k_superseded = 1012;
 }  // namespace codes
 
 RpcError make_error(i32 code, std::string message, JsonValue data = {});
