@@ -50,13 +50,14 @@ figures and the GPU server's are still not read out**.
 
 ## Clang and GCC (F40, 2026-12-24)
 
-Whose figures: a Linux cloud machine with four cores, 16 GB and no graphics card, never the project's
-containers or the GPU server. Clang is 18.1.3 (`1ubuntu1`), the containers' release; GCC is 13.3.0
-(`6ubuntu2~24.04.2`); slangc is 2026.17.1. The peak is the meter's on Linux, `wait4`'s `ru_maxrss`: the
-peak resident set of the largest single process of the compile, the driver's children included. It
-is the process's own, so the other build on the machine (a load average of 6.6 to 7.4 over the four
-cores for the new form) does not move it unless memory runs short; it does move the seconds, which are upper bounds and are
-not to be set beside the first table's. Nor is a resident set the same measure as MSVC's private commit.
+Whose figures: a Linux cloud machine with four cores, 16 GB and no graphics card, never the
+project's containers or the GPU server. Clang is 18.1.3 (`1ubuntu1`), the containers' release; GCC
+is 13.3.0 (`6ubuntu2~24.04.2`); slangc is 2026.17.1. The peak is the meter's on Linux, `wait4`'s
+`ru_maxrss`: the peak resident set of the largest single process of the compile, the driver's
+children included. It is the process's own, so the other build on the machine (a load average of 6.6
+to 7.4 over the four cores for the new form) does not move it unless memory runs short; it does move
+the seconds, which are upper bounds and are not to be set beside the first table's. Nor is a
+resident set the same measure as MSVC's private commit.
 
 **The new form**, every module of the tree's 92 at main 55eb8adda, from the builds' own `.cost` files:
 
@@ -90,16 +91,16 @@ build of the headers it includes and nothing else: the shaders' by the targets
 not make, by naming the sixteen files `schemas/generated/schemas/include/schemas/*.h` to `ninja`. It
 ran as `shader-meter <cost file> <that command>`.
 
-**What a byte costs.** Clang's peak is a straight line in the module's bytes: over the nine modules
-of 3 to 8.4 MB, 79.0 MiB and **75.2 MiB a million bytes** of SPIR-V, each within 0.6 MiB of the
-line; and the largest module of d9568e43e padded with its own bytes and compiled alone read
-794 MiB at 9.5 million bytes, 869 at 10.5 and 975 at 11.9, within 1.2 MiB of the same line, with no step. **It
-crosses the 1,024 MiB ceiling at about 12.5 million bytes**, half as much again as the largest module
-today. GCC's line, in `linux-gcc-release`, is 16 MiB and about 11 a million bytes, which no module size
-in sight brings near the ceiling. So of these two builds the ceiling is Clang's in practice. **Clang's
-line is `linux-clang-debug`'s alone**: `build.shader_pool` holds the same ceiling in every preset that
-builds the tests, the address sanitizer's (`linux-clang-asan`) among them, and what Clang takes with
-those presets' flags was not measured.
+**What a byte costs.** Clang's peak is a straight line in the module's bytes: over main's nine
+modules of 3 to 8.4 MB at 55eb8adda, 79.0 MiB and **75.2 MiB a million bytes** of SPIR-V, each
+within 0.6 MiB of the line; and the largest module of d9568e43e padded with its own bytes and
+compiled alone read 794 MiB at 9.5 million bytes, 869 at 10.5 and 975 at 11.9, within 1.2 MiB of the
+same line, with no step. **It crosses the 1,024 MiB ceiling at about 12.5 million bytes**, half as
+much again as the largest module today. GCC's line, in `linux-gcc-release`, is 16 MiB and about 11 a
+million bytes, which no module size in sight brings near the ceiling. So of these two builds the
+ceiling is Clang's in practice. **Clang's line is `linux-clang-debug`'s alone**: `build.shader_pool`
+holds the same ceiling in every preset that builds the tests, the address sanitizer's
+(`linux-clang-asan`) among them, and what Clang takes with those presets' flags was not measured.
 
 **What `build.shader_pool` reads** is two measurements against two ceilings, and a figure from it means
 little until it says which: slangc's peak over the shader (`<stem>.cost`, ceiling 4,096 MiB,
@@ -116,18 +117,19 @@ little until it says which: slangc's peak over the shader (`<stem>.cost`, ceilin
 | `visibility_resolve_rt_water_terrain_stochastic` | 55eb8adda, 2026-12-24 | 8,406,556 | 2,087 | 711 | |
 
 **The last column is owed by every row that is flown**: it needs a graphics card, none was here, and
-whoever flies the binaries fills it. The size has a second cost: **a row adding 2 MB of SPIR-V to each heavy module adds about 150 MiB to Clang's peak
-for each, and also adds to what a driver compiles at a first launch**
-([the resolve's cold compile](resolve-cold-compile.md) has cold compiles measured on a named card and
-driver, for the smaller modules of its day, and what drives that time, which is not the size alone).
+whoever flies the binaries fills it. The size has a second cost: **a row adding 2 MB of SPIR-V to
+each heavy module adds about 150 MiB to Clang's peak for each, and also adds to what a driver
+compiles at a first launch** ([the resolve's cold compile](resolve-cold-compile.md) has cold
+compiles measured on a named card and driver, for the smaller modules of its day, and what drives
+that time, which is not the size alone).
 
 **Reading any build tree.** `tools/embed-costs.ps1` prints the largest and the sum as JSON, with the
-tree's compiler and version, and compiles nothing (`-Modules` lists every module). It prints two groups,
-never added together: `embedded`, the C++ compiler over the modules' bytes, and `shaders`, slangc over
-the shaders, so 711 and 2,087 for one module are two compilers' peaks. Exit 0
-says every module the configure listed is measured, in both groups; a tree that is not whole prints
-what it has and exits 1. A tree with no measurement, or a file that is not one, is refused by name with exit 1; `tools.embed_costs`
-(`tools/embed-costs.Tests.ps1`) holds that over trees written in the test:
+tree's compiler and version, and compiles nothing (`-Modules` lists every module). It prints two
+groups, never added together: `embedded`, the C++ compiler over the modules' bytes, and `shaders`,
+slangc over the shaders, so 711 and 2,087 for one module are two compilers' peaks. Exit 0 says every
+module the configure listed is measured, in both groups; a tree that is not whole prints what it has
+and exits 1. A tree with no measurement, or a file that is not one, is refused by name with exit 1;
+`tools.embed_costs` (`tools/embed-costs.Tests.ps1`) holds that over trees written in the test:
 
 ```powershell
 pwsh tools/embed-costs.ps1 -BuildDir build/linux-clang-debug
