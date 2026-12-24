@@ -20,7 +20,8 @@ found no device and passes; that is the expected answer, not a failure.
 
 Some tests open a window for a moment.  Let them.
 
-The programs hold other people's work.  third_party\LICENSES.md lists it, and
+The programs are the engine's, under the Apache License 2.0 (LICENSE and NOTICE).
+They hold other people's work too: third_party\LICENSES.md lists it, and
 third_party\licenses holds each work's own licence text.
 
 Details: bundle.json lists every test, and the tests left out of the bundle with

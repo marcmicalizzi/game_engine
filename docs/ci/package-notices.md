@@ -1,21 +1,28 @@
 # The third-party notices a package carries
 
-Two scripts send the engine's binaries to other people: `tools/package-tests.ps1` (the tests, for a
-machine with no toolchain, [self-hosted runners](self-hosted-runners.md)) and `tools/package-game.ps1`
-(a playable build, [apps](../subsystems/apps.md#package-game-a-zip-somebody-else-double-clicks)). The
+Three scripts send the engine's binaries to other people: `tools/package-tests.ps1` (the tests, for a
+machine with no toolchain, [self-hosted runners](self-hosted-runners.md)), `tools/package-game.ps1`
+(a playable build, [apps](../subsystems/apps.md#package-game-a-zip-somebody-else-double-clicks)) and
+`tools/export-game-sdk.ps1` (the game author's SDK, [game authoring](../game-authoring.md)). The
 binaries hold other people's code, and the licences
 [ADR-0014](../adr/0014-apache-2-license-and-dependency-policy.md) allows mostly ask one thing back:
 that the notice go with what is distributed. MIT asks it of "all copies or substantial portions", the
 BSD licences name the binary form, and Apache-2.0 asks for the licence and for a `NOTICE` file where
-the work has one. Until 2026-12-24 neither package held any (roadmap T458).
+the work has one. Until 2026-12-24 the two packages held none, not even the engine's own licence,
+and the SDK held the list without the texts (roadmap T458).
 
-Both now call one module, `tools/lib/ThirdPartyNotices.psm1`, and a package without its notices is
-not made.
+All three now call one module, `tools/lib/ThirdPartyNotices.psm1`, and a package or an SDK without
+its notices is not made.
 
 ## Where they are in a package
 
-| Path in the zip's folder | What |
+The same paths in both zips and in the SDK. The module is given the package's own folder and is the
+only file that spells them: the exporter writes an SDK's and `package-game.ps1` reads them back
+through it.
+
+| Path in the package's folder | What |
 |---|---|
+| `LICENSE`, `NOTICE` | the engine's own, as they are in the tree. In a game's package they cover engine-view and not the game, whose licence is its author's; its `README.txt` says so |
 | `third_party/LICENSES.md` | the record, [as it is in the tree](../../third_party/LICENSES.md): every component, its version and its licence, and any notice quoted on the page itself |
 | `third_party/licenses/<component>/…` | the component's own files, byte for byte, at their paths in its sources. The folder is the name the component is declared under, so two files called `LICENSE` never meet |
 | `third_party/licenses/<component>/notices-in-source.txt` | the notices that stand only in a source's comment, each once, with the file it stands in |
@@ -57,7 +64,7 @@ holds none; `index.json` says `public_domain`.
 Exit 2, every fault named at once with the component and the folder it was looked for in, and nothing
 written to `-Out` (a zip already there is an earlier run's):
 
-- `third_party/LICENSES.md` is missing;
+- `third_party/LICENSES.md`, or the engine's own `LICENSE` or `NOTICE`, is missing;
 - a listed component this build has holds no licence text, an empty one, or none under a licence its
   row names; where the row says "A plus B", each needs its own;
 - a component is on disk, fetched or vendored, that the record does not list. A folder left in
@@ -67,16 +74,26 @@ written to `-Out` (a zip already there is an earlier run's):
   the Linux container's shared fetch cache, which leaves no trace of where they were
   (`tools/ci/fetch-cache.cmake`).
 
-A file that cannot be read stops the script. The module only reads the tree: it writes into a folder
-that did not exist, and refuses one that does.
+A file that cannot be read stops the script. The module only reads the tree: it writes over nothing,
+and refuses a folder that has any of these files already.
 
-## From an exported SDK
+## The SDK
 
-`package-game.ps1` also runs from an [exported SDK](../game-authoring.md), which has no build to
-collect from. There it copies the SDK's own `third_party/` after checking it against its
-`index.json`. **`tools/export-game-sdk.ps1` does not write the texts yet**: it carries `LICENSES.md`
-alone, and not the module, so a package made from such an SDK is refused.
+`tools/export-game-sdk.ps1` collects the notices before it touches `-Out`, and the same faults
+refuse the export:
 
+- **the folder** is not made, and an SDK already at `-Out` stays whole, with `-Force` too: it is
+  removed only once every text is found;
+- **the `-Zip`** is not written, and one already there is an earlier export's.
+
+The notices are then the first thing written. An export that stops later for another reason leaves a
+folder without `sdk.json`, the file by which `new-game-repo.ps1`, a game's scripts and
+`package-game.ps1` know an SDK, so it is not taken for one.
+
+An SDK has no build to collect from, so `package-game.ps1` run from one copies the SDK's own notices,
+checked against their `index.json` before and after. The exporter puts the module in the SDK's
+`tools/lib/` for that. An SDK exported before 2026-12-24 has the list alone and makes no package:
+export it again.
 ## What it does not see
 
 - A notice in a source that is not C or C++, or in a comment that does not use the licence's usual
@@ -87,8 +104,11 @@ alone, and not the module, so a package made from such an SDK is refused.
 
 ## Testing
 
-`tools/package-notices.Tests.ps1`, under CTest as `tools.package_notices`: the rules and both package
+`tools/package-notices.Tests.ps1`, under CTest as `tools.package_notices`: the rules and the three
 scripts over fixture trees in its own scratch directory, then this tree's record and ported sources.
+The exporter is run there up to its scenes, since a whole export starts engine-view, and a package is
+made from what it wrote; `tools.game_sdk` ([game authoring](../game-authoring.md#testing)) has the
+whole export from a build, the package made from it, and an export refused.
 Each component's own text is in a build's fetched sources, so that half needs one, and CTest passes
 its own:
 

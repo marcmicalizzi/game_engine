@@ -43,6 +43,7 @@
     content/samples     the Khronos glTF models, with -WithSamples only. They
                         are hundreds of megabytes and nothing in the suite
                         needs them.
+    LICENSE, NOTICE     the engine's own.
     third_party/        LICENSES.md and, under licenses/, the licence text of every
                         component this build fetched (docs/ci/package-notices.md).
                         A text that cannot be found refuses the bundle: exit 2,
@@ -285,13 +286,14 @@ foreach ($rel in $dataDirs) {
   Write-Host ("data:     {0} ({1:N1} MB)" -f $rel, ($bytes / 1MB))
 }
 
-# ---- third-party notices ------------------------------------------------------------------------
+# ---- the licences ---------------------------------------------------------------------------------
 #
-# The licences of what these executables hold ask for their notice in what is sent, so a bundle
-# without them is not made (roadmap T458, docs/ci/package-notices.md).
+# The engine's own LICENSE and NOTICE, and the notices of what these executables hold, whose licences
+# ask for them in what is sent: a bundle without them is not made (roadmap T458,
+# docs/ci/package-notices.md).
 
 Import-Module (Join-Path $PSScriptRoot 'lib/ThirdPartyNotices.psm1') -Force
-try { $notices = Write-ThirdPartyNotices -Root $Root -BuildDir $BuildDir -Destination (Join-Path $stage 'third_party') }
+try { $notices = Write-ThirdPartyNotices -Root $Root -BuildDir $BuildDir -Destination $stage }
 catch {
   Remove-Item -Recurse -Force $stageRoot -ErrorAction SilentlyContinue
   Write-Error "package-tests: refused, nothing was written to -Out: $($_.Exception.Message)" -ErrorAction Continue
@@ -328,7 +330,7 @@ $bundle = [ordered]@{
   }
   executables = $executables
   data = $data
-  notices = [ordered]@{ path = 'third_party'; files = $notices.Files.Count; bytes = $notices.Bytes }
+  notices = [ordered]@{ path = $notices.Place; files = $notices.Files.Count; bytes = $notices.Bytes }
   tests = $tests
   excluded_tests = $excluded
 }

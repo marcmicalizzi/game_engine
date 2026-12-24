@@ -602,8 +602,8 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.license_check PROPERTIES LABELS "tools")
 
-  # The third-party notices a package carries (tools/lib/ThirdPartyNotices.psm1, roadmap T458): the
-  # rules and both package scripts over fixture trees, then this preset's fetched sources, so a
+  # The notices a package and an SDK carry (tools/lib/ThirdPartyNotices.psm1, roadmap T458): the
+  # rules and the three scripts over fixture trees, then this preset's fetched sources, so a
   # dependency whose licence text no package could find fails here and not at the packaging.
   add_test(NAME tools.package_notices
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass

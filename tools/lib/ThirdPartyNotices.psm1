@@ -1,26 +1,34 @@
 #requires -Version 7
 <#
 .SYNOPSIS
-  The third-party notices a package carries: collected from a build's sources, or refused (roadmap
-  T458; docs/ci/package-notices.md).
+  The notices a package or an exported SDK carries, the engine's own and those of the third-party
+  code its binaries hold: collected from a build's sources, or refused (roadmap T458;
+  docs/ci/package-notices.md).
 
 .DESCRIPTION
-  tools/package-tests.ps1 and tools/package-game.ps1 send binaries to other people, and the licences
-  of what those binaries hold ask for their notice in what is sent. The two scripts need one rule, so
-  it lives here once:
+  tools/package-tests.ps1, tools/package-game.ps1 and tools/export-game-sdk.ps1 send binaries to
+  other people, and the licences of what those binaries hold ask for their notice in what is sent.
+  The three scripts need one rule, so it lives here once:
 
-    Write-ThirdPartyNotices -Root <tree> -BuildDir <build/<preset>> -Destination <stage>/third_party
-        third_party/LICENSES.md, the licence files of every component it lists that this build
-        fetched or the tree vendors, the notices of the works ported into engine sources, and
-        licenses/index.json, which says what was carried and what was not
-    Copy-ThirdPartyNotices -From <folder> -Destination <folder>
-        the same folder again, from one already collected (an exported game SDK has no build)
-    Test-ThirdPartyNotices -Folder <folder>
+    Get-ThirdPartyNotices -Root <tree> -BuildDir <build/<preset>>
+        everything there is to carry, found and not written
+    Write-ThirdPartyNotices -Root <tree> -BuildDir <build/<preset>> -Destination <package folder>
+        the tree's LICENSE and NOTICE, third_party/LICENSES.md, the licence files of every component
+        it lists that this build fetched or the tree vendors, the notices of the works ported into
+        engine sources, and third_party/licenses/index.json, which says what was carried and what
+        was not. -Collected <what Get-ThirdPartyNotices returned> in place of -BuildDir
+    Copy-ThirdPartyNotices -From <package folder> -Destination <package folder>
+        the same files again, from a folder that has them (an exported game SDK has no build)
+    Test-ThirdPartyNotices -Folder <package folder>
         what is missing from such a folder, as sentences
+
+  **Every folder is the package's own top**, never the notices' place in it: where they sit is said
+  below, once, and the script that writes them and the one that reads them back name no path.
 
   **Whole or not at all.** Everything is found before anything is written, and one fault throws with
   every fault named. A file that cannot be read throws too: nothing here turns a failed read into a
-  shorter list. A destination that exists is refused, so no call can write over a file of the tree.
+  shorter list. A destination that has any of these files is refused, so no call can write over a
+  file of the tree.
 
   **Which components.** Every one the record lists, except one this build did not fetch. That is not
   a judgement: FetchContent writes FETCHCONTENT_SOURCE_DIR_<NAME> into CMakeCache.txt for each
@@ -34,6 +42,10 @@ Set-StrictMode -Version Latest
 
 Import-Module (Join-Path $PSScriptRoot 'LicenseCheck.psm1')
 
+# Where the notices sit in a package, as in the tree: the engine's two files at the top, and the path
+# NOTICE names for the rest.
+$script:EngineFiles = @('LICENSE', 'NOTICE')
+$script:Place = 'third_party'
 $script:Listing = 'LICENSES.md'
 $script:TextsDir = 'licenses'
 $script:IndexName = 'index.json'
@@ -295,9 +307,9 @@ function Get-ComponentTexts([object]$Component, [string]$Dir) {
 }
 
 <#
-  Everything a package of this build carries, found and not written: @{ Entries; Problems }. An entry
-  is its Component, Folder, License, State (`carried`, `not_in_this_build` or `public_domain`), Files
-  and InSource, the notices found in sources' comments.
+  Everything of other people's that a package of this build carries, found and not written, or a
+  throw that names every fault. An entry is its Component, Folder, License, State (`carried`,
+  `not_in_this_build` or `public_domain`), Files and InSource, the notices found in sources' comments.
 #>
 function Get-ThirdPartyNotices {
   [CmdletBinding()]
@@ -305,9 +317,10 @@ function Get-ThirdPartyNotices {
   $ErrorActionPreference = 'Stop'
   $problems = New-Object System.Collections.Generic.List[string]
   $entries = New-Object System.Collections.Generic.List[object]
+  foreach ($p in (Get-EngineFileProblems $Root)) { $problems.Add($p) }
   $plan = Read-NoticePlan -Root $Root
   foreach ($p in $plan.Problems) { $problems.Add($p) }
-  if ($plan.Components.Count -eq 0) { return @{ Entries = @(); Problems = $problems.ToArray() } }
+  if ($plan.Components.Count -eq 0) { Assert-NoProblem $problems.ToArray() $script:Incomplete }
 
   $sources = Get-FetchedSources -BuildDir $BuildDir
   foreach ($dir in [IO.Directory]::EnumerateDirectories((Join-Path $Root 'third_party'))) { $sources[[IO.Path]::GetFileName($dir).ToLowerInvariant()] = $dir }
@@ -347,23 +360,38 @@ function Get-ThirdPartyNotices {
     }
     $entries.Add([pscustomobject]@{ Component = $w.Component; Folder = $w.Folder; License = $w.License; State = 'carried'; Files = @(); InSource = $text.ToString() })
   }
-  return @{ Entries = $entries.ToArray(); Problems = $problems.ToArray() }
+  Assert-NoProblem $problems.ToArray() $script:Incomplete
+  return , $entries.ToArray()
 }
+
+# The engine's own licence and notice, which are as much a package's as anyone else's.
+function Get-EngineFileProblems([string]$Folder) {
+  foreach ($name in $script:EngineFiles) {
+    $path = Join-Path $Folder $name
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or [IO.FileInfo]::new($path).Length -eq 0) { "the engine's own ${name}: $path is missing or empty" }
+  }
+}
+
+$script:Incomplete = 'the third-party notices are not complete'
 
 function Assert-NoProblem([object[]]$Problems, [string]$What) {
   if ($Problems.Count -eq 0) { return }
   throw "$What ($($Problems.Count) fault(s); docs/ci/package-notices.md):`n  - $($Problems -join "`n  - ")"
 }
 
-function Assert-NewFolder([string]$Path) {
-  if (Test-Path -LiteralPath $Path) { throw "$Path exists: notices are written into a new folder and over nothing" }
+function Assert-NoNoticesYet([string]$Folder) {
+  foreach ($name in $script:EngineFiles + $script:Place) {
+    $path = Join-Path $Folder $name
+    if (Test-Path -LiteralPath $path) { throw "$path exists: notices are written over nothing" }
+  }
 }
 
-# What a folder of notices came to, for the caller's own manifest.
+# What a package's notices came to, for the caller's own manifest: Files are relative to the package.
 function Get-NoticeSummary([string]$Folder) {
-  $index = [IO.File]::ReadAllText((Join-Path $Folder "$script:TextsDir/$script:IndexName")) | ConvertFrom-Json -Depth 16
-  $files = Get-FilesUnder $Folder
+  $index = [IO.File]::ReadAllText((Join-Path $Folder "$script:Place/$script:TextsDir/$script:IndexName")) | ConvertFrom-Json -Depth 16
+  $files = @($script:EngineFiles | ForEach-Object { Join-Path $Folder $_ }) + (Get-FilesUnder (Join-Path $Folder $script:Place))
   return [pscustomobject]@{
+    Place = $script:Place
     Carried = @($index.components | Where-Object { $_.state -eq 'carried' }).Count
     NotInBuild = @($index.components | Where-Object { $_.state -eq 'not_in_this_build' } | ForEach-Object { $_.component })
     Files = @($files | ForEach-Object { [IO.Path]::GetRelativePath($Folder, $_).Replace('\', '/') })
@@ -373,17 +401,17 @@ function Get-NoticeSummary([string]$Folder) {
 
 function Write-ThirdPartyNotices {
   [CmdletBinding()]
-  param([Parameter(Mandatory)] [string]$Root, [Parameter(Mandatory)] [string]$BuildDir, [Parameter(Mandatory)] [string]$Destination)
+  param([Parameter(Mandatory)] [string]$Root, [Parameter(Mandatory, ParameterSetName = 'Build')] [string]$BuildDir,
+        [Parameter(Mandatory, ParameterSetName = 'Collected')] [object[]]$Collected, [Parameter(Mandatory)] [string]$Destination)
   $ErrorActionPreference = 'Stop'
-  Assert-NewFolder $Destination
-  $found = Get-ThirdPartyNotices -Root $Root -BuildDir $BuildDir
-  Assert-NoProblem $found.Problems 'the third-party notices are not complete'
+  Assert-NoNoticesYet $Destination
+  if ($PSCmdlet.ParameterSetName -eq 'Build') { $Collected = Get-ThirdPartyNotices -Root $Root -BuildDir $BuildDir }
   $utf8 = New-Object System.Text.UTF8Encoding($false)
-  $texts = Join-Path $Destination $script:TextsDir
+  $texts = Join-Path $Destination "$script:Place/$script:TextsDir"
   [void][IO.Directory]::CreateDirectory($texts)
-  [IO.File]::Copy((Join-Path $Root "third_party/$script:Listing"), (Join-Path $Destination $script:Listing))
+  foreach ($name in $script:EngineFiles + "$script:Place/$script:Listing") { [IO.File]::Copy((Join-Path $Root $name), (Join-Path $Destination $name)) }
   $index = New-Object System.Collections.Generic.List[object]
-  foreach ($e in $found.Entries) {
+  foreach ($e in $Collected) {
     $names = New-Object System.Collections.Generic.List[string]
     foreach ($f in $e.Files) {
       $target = Join-Path $texts "$($e.Folder)/$($f.Rel)"
@@ -408,11 +436,11 @@ function Copy-ThirdPartyNotices {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$From, [Parameter(Mandatory)] [string]$Destination)
   $ErrorActionPreference = 'Stop'
-  Assert-NewFolder $Destination
+  Assert-NoNoticesYet $Destination
   Assert-NoProblem @(Test-ThirdPartyNotices -Folder $From) "$From does not hold the third-party notices"
-  [void][IO.Directory]::CreateDirectory($Destination)
-  [IO.File]::Copy((Join-Path $From $script:Listing), (Join-Path $Destination $script:Listing))
-  Copy-Item -LiteralPath (Join-Path $From $script:TextsDir) -Destination $Destination -Recurse
+  [void][IO.Directory]::CreateDirectory((Join-Path $Destination $script:Place))
+  foreach ($name in $script:EngineFiles + "$script:Place/$script:Listing") { [IO.File]::Copy((Join-Path $From $name), (Join-Path $Destination $name)) }
+  Copy-Item -LiteralPath (Join-Path $From "$script:Place/$script:TextsDir") -Destination (Join-Path $Destination $script:Place) -Recurse
   Assert-NoProblem @(Test-ThirdPartyNotices -Folder $Destination) 'the third-party notices were not copied whole'
   return Get-NoticeSummary $Destination
 }
@@ -422,8 +450,9 @@ function Test-ThirdPartyNotices {
   param([Parameter(Mandatory)] [string]$Folder)
   $ErrorActionPreference = 'Stop'
   $problems = New-Object System.Collections.Generic.List[string]
-  $listing = Join-Path $Folder $script:Listing
-  $indexPath = Join-Path $Folder "$script:TextsDir/$script:IndexName"
+  foreach ($p in (Get-EngineFileProblems $Folder)) { $problems.Add($p) }
+  $listing = Join-Path $Folder "$script:Place/$script:Listing"
+  $indexPath = Join-Path $Folder "$script:Place/$script:TextsDir/$script:IndexName"
   foreach ($path in @($listing, $indexPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $problems.Add("no $path") }
   }
@@ -440,7 +469,7 @@ function Test-ThirdPartyNotices {
     if ($c['state'] -notin 'carried', 'not_in_this_build', 'public_domain') { $problems.Add("$($c['component']): $script:IndexName gives it the state '$($c['state'])'") }
     if ($c['state'] -eq 'carried' -and $files.Count -eq 0) { $problems.Add("$($c['component']): said to be carried, with no file") }
     foreach ($rel in $files) {
-      $path = Join-Path $Folder "$script:TextsDir/$rel"
+      $path = Join-Path $Folder "$script:Place/$script:TextsDir/$rel"
       if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or [IO.FileInfo]::new($path).Length -eq 0) { $problems.Add("$($c['component']): $path is missing or empty") }
     }
   }

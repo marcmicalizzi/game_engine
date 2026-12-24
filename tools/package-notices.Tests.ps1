@@ -8,7 +8,9 @@
   The rules over fixture trees written here: a listing file, components with licence files, and a
   build folder in the shape FetchContent leaves (CMakeCache.txt and _deps/<name>-src). Then the two
   package scripts themselves, copied into a fixture tree whose programs are a few bytes and whose
-  ctest is a script: the zip holds the notices, and with a licence text gone there is no zip.
+  ctest is a script: the zip holds the notices, and with a licence text gone there is no zip. Then
+  the SDK's exporter over the same tree, as far as it goes without starting a program, and a package
+  made from the folder it wrote; the whole export is tools/export-game-sdk.Tests.ps1's.
 
   Then this tree: its record read as a package reads it, and the notices in its ported sources. The
   tree vendors nothing, so every component's own text is in a build's fetched sources: that half runs
@@ -61,10 +63,12 @@ function New-Tree([string[]]$Rows, [hashtable]$Deps = @{}, [string[]]$Absent = @
   foreach ($name in $Deps.Keys) {
     foreach ($rel in $Deps[$name].Keys) { Set-File (Join-Path $build "_deps/$name-src/$rel") $Deps[$name][$rel] }
   }
-  return [pscustomobject]@{ Root = $t; Build = $build; Out = (Join-Path $t 'stage/third_party') }
+  Set-File (Join-Path $t 'LICENSE') 'the engine''s licence'
+  Set-File (Join-Path $t 'NOTICE') 'the engine''s notice'
+  return [pscustomobject]@{ Root = $t; Build = $build; Out = (Join-Path $t 'stage'); Notices = (Join-Path $t 'stage/third_party') }
 }
 function Write-Notices([object]$tree) { Write-ThirdPartyNotices -Root $tree.Root -BuildDir $tree.Build -Destination $tree.Out }
-function Read-Out([object]$tree, [string]$rel) { [IO.File]::ReadAllText((Join-Path $tree.Out $rel)) }
+function Read-Out([object]$tree, [string]$rel) { [IO.File]::ReadAllText((Join-Path $tree.Notices $rel)) }
 
 $mit = "MIT License`n`nCopyright (c) 2020 Alpha`n`nPermission is hereby granted, free of charge, to any person obtaining a copy"
 $zlib = "Copyright (c) 2021 Beta`n`nAltered source versions must be plainly marked as such."
@@ -76,19 +80,22 @@ try {
   $t = New-Tree @((Row 'alpha' 'MIT'), (Row 'beta' 'zlib')) @{ alpha = @{ 'LICENSE' = $mit; 'NOTICE' = 'alpha asks for this too'; 'src/a.cpp' = 'int a;' }; beta = @{ 'LICENSE' = $zlib } }
   $r = Write-Notices $t
   Test-That 'the listing goes in as it is' { (Read-Out $t 'LICENSES.md') -ceq [IO.File]::ReadAllText((Join-Path $t.Root 'third_party/LICENSES.md')) }
+  Test-That 'and the engine''s own licence and notice, at the package''s top' {
+    [IO.File]::ReadAllText((Join-Path $t.Out 'LICENSE')) -ceq 'the engine''s licence' -and [IO.File]::ReadAllText((Join-Path $t.Out 'NOTICE')) -ceq 'the engine''s notice'
+  }
   Test-That 'two components whose files share a name keep one each, in a folder of their own' {
     (Read-Out $t 'licenses/alpha/LICENSE') -ceq $mit -and (Read-Out $t 'licenses/beta/LICENSE') -ceq $zlib
   }
   Test-That 'a NOTICE beside a licence goes in with it' { (Read-Out $t 'licenses/alpha/NOTICE') -ceq 'alpha asks for this too' }
-  Test-That 'code does not' { -not (Test-Path (Join-Path $t.Out 'licenses/alpha/src')) }
-  Test-That 'the summary counts them, and the folder passes its own check' { $r.Carried -eq 2 -and $r.Files.Count -eq 5 -and @(Test-ThirdPartyNotices -Folder $t.Out).Count -eq 0 }
+  Test-That 'code does not' { -not (Test-Path (Join-Path $t.Notices 'licenses/alpha/src')) }
+  Test-That 'the summary counts them, and the folder passes its own check' { $r.Carried -eq 2 -and $r.Files.Count -eq 7 -and @(Test-ThirdPartyNotices -Folder $t.Out).Count -eq 0 }
 
   $t = New-Tree @((Row 'alpha' 'MIT')) @{ alpha = @{ 'LICENSE.txt' = $mit; 'src/inner/LICENSE-BSD.txt' = $bsd; 'LICENSES/zlib.txt' = $zlib; 'tools/license.py' = 'x' } }
   [void](Write-Notices $t)
   Test-That 'a licence file of a directory within, and a folder of licences, keep their paths' {
     (Read-Out $t 'licenses/alpha/src/inner/LICENSE-BSD.txt') -ceq $bsd -and (Read-Out $t 'licenses/alpha/LICENSES/zlib.txt') -ceq $zlib
   }
-  Test-That 'a script named after a licence is not one' { -not (Test-Path (Join-Path $t.Out 'licenses/alpha/tools')) }
+  Test-That 'a script named after a licence is not one' { -not (Test-Path (Join-Path $t.Notices 'licenses/alpha/tools')) }
 
   $charted = "/*`nMIT License`nCopyright (c) 2018 Alpha`n$grant`n*/`n#include <x>`n/*`n * Copyright (c) 2004 Solver`n * Redistribution and use in source and binary forms`n */`nint a;`n"
   $t = New-Tree @((Row 'alpha' 'MIT (alpha) plus BSD-3-Clause (the solver inside it)')) @{ alpha = @{ 'LICENSE' = $mit; 'source/alpha.cpp' = $charted; 'source/copy.cpp' = $charted } }
@@ -104,7 +111,7 @@ try {
   [void](Write-Notices $t)
   Test-That 'a component inside another''s checkout has the file its row names, or that checkout''s own' {
     (Read-Out $t 'licenses/inner_thing/deps/inner/LICENSE') -ceq "$mit, inner" -and (Read-Out $t 'licenses/sibling/LICENSE') -ceq $mit -and
-    -not (Test-Path (Join-Path $t.Out 'licenses/inner_thing/LICENSE'))
+    -not (Test-Path (Join-Path $t.Notices 'licenses/inner_thing/LICENSE'))
   }
 
   $t = New-Tree @((Row 'alpha' 'MIT'), (Row 'data' 'public domain'), (Row 'off' 'MIT')) @{ alpha = @{ 'LICENSE' = $mit }; data = @{ 'data.c' = 'int d;' } }
@@ -152,6 +159,10 @@ try {
     $why -match 'stray is on disk at .*stray-src, and third_party/LICENSES\.md does not list it' -and -not (Test-Path $t.Out)
   }
 
+  $t = New-Tree @((Row 'alpha' 'MIT')) @{ alpha = @{ 'LICENSE' = $mit } }
+  Remove-Item -LiteralPath (Join-Path $t.Root 'NOTICE')
+  Test-That 'the engine''s own notice gone: refused, and nothing written' { (Get-Refusal { Write-Notices $t }) -match 'the engine''s own NOTICE' -and -not (Test-Path $t.Out) }
+
   $t = New-Tree @((Row 'alpha' 'MIT'), (Row 'beta' 'zlib')) @{ alpha = @{ 'LICENSE' = $mit } } @('beta')
   Test-That 'one the build fetched whose sources are gone is not taken for one it never fetched' { (Get-Refusal { Write-Notices $t }) -match 'beta: this build fetched it and its sources are not at' }
   $t = New-Tree @((Row 'alpha' 'MIT (the `LICENSE.txt` file)')) @{ alpha = @{ 'LICENSE' = $mit } }
@@ -171,8 +182,9 @@ try {
   Set-File (Join-Path $t.Build 'CMakeCache.txt') 'ENGINE_FETCH_CACHE:PATH=/fetch'
   Test-That 'nor one whose sources came from the shared fetch cache' { (Get-Refusal { Write-Notices $t }) -match 'shared fetch cache' }
   $t = New-Tree @((Row 'alpha' 'MIT')) @{ alpha = @{ 'LICENSE' = $mit } }
-  Set-File (Join-Path $t.Out 'LICENSES.md') 'mine'
-  Test-That 'a folder that is there already is not written over' { (Get-Refusal { Write-Notices $t }) -match 'over nothing' -and (Read-Out $t 'LICENSES.md') -ceq 'mine' }
+  Set-File (Join-Path $t.Notices 'LICENSES.md') 'mine'
+  Test-That 'notices that are there already are not written over' { (Get-Refusal { Write-Notices $t }) -match 'over nothing' -and (Read-Out $t 'LICENSES.md') -ceq 'mine' }
+  Test-That 'nor is the tree itself, whose own files those are' { (Get-Refusal { Write-ThirdPartyNotices -Root $t.Root -BuildDir $t.Build -Destination $t.Root }) -match 'over nothing' -and -not (Test-Path (Join-Path $t.Root 'third_party/licenses')) }
   if ($IsWin) {
     $t = New-Tree @((Row 'alpha' 'MIT')) @{ alpha = @{ 'LICENSE' = $mit } }
     $held = [IO.File]::Open((Join-Path $t.Build '_deps/alpha-src/LICENSE'), 'Open', 'Read', 'None')
@@ -182,18 +194,18 @@ try {
   Write-Host 'a folder already collected'
   $t = New-Tree @((Row 'alpha' 'MIT'), (Row 'off' 'MIT')) @{ alpha = @{ 'LICENSE' = $mit } }
   [void](Write-Notices $t)
-  $again = Join-Path $t.Root 'again/third_party'
+  $again = Join-Path $t.Root 'again'
   $r = Copy-ThirdPartyNotices -From $t.Out -Destination $again
-  Test-That 'is copied whole' { $r.Files.Count -eq 3 -and [IO.File]::ReadAllText((Join-Path $again 'licenses/alpha/LICENSE')) -ceq $mit }
-  Remove-Item -LiteralPath (Join-Path $again 'licenses/alpha/LICENSE')
+  Test-That 'is copied whole' { $r.Files.Count -eq 5 -and [IO.File]::ReadAllText((Join-Path $again 'third_party/licenses/alpha/LICENSE')) -ceq $mit }
+  Remove-Item -LiteralPath (Join-Path $again 'third_party/licenses/alpha/LICENSE')
   Test-That 'and refused once a text is gone from it' { (Get-Refusal { Copy-ThirdPartyNotices -From $again -Destination (Join-Path $t.Root 'third') }) -match 'alpha: .*LICENSE is missing or empty' }
-  Test-That 'as is a listing with no texts beside it' { (Get-Refusal { Copy-ThirdPartyNotices -From (Join-Path $t.Root 'third_party') -Destination (Join-Path $t.Root 'third') }) -match 'no .*index\.json' }
+  Test-That 'as is a listing with no texts beside it' { (Get-Refusal { Copy-ThirdPartyNotices -From $t.Root -Destination (Join-Path $t.Root 'third') }) -match 'no .*index\.json' }
 
   Write-Host 'the package scripts'
   # A tree with the scripts themselves in it, whose programs are never run: the scripts copy them.
   $t = New-Tree @((Row 'alpha' 'MIT')) @{ alpha = @{ 'LICENSE' = $mit } }
   [void][IO.Directory]::CreateDirectory((Join-Path $t.Root 'tools'))
-  foreach ($name in 'package-game.ps1', 'package-tests.ps1', 'lib', 'bundle', 'ci') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $t.Root 'tools') -Recurse }
+  foreach ($name in 'package-game.ps1', 'package-tests.ps1', 'export-game-sdk.ps1', 'lib', 'bundle', 'ci') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $t.Root 'tools') -Recurse }
   foreach ($rel in "bin/engine-view$exe", "bin/engine-cli$exe", "bin/engine_x_tests$exe", "bin/game/a_game$dll") { Set-File (Join-Path $t.Build $rel) ('not a program ' * 8) }
   Set-File (Join-Path $t.Root 'content/scene.json') '{}'
   $listing = @{ tests = @(@{ name = 'x'; command = @((Join-Path $t.Build "bin/engine_x_tests$exe")); properties = @() }) } | ConvertTo-Json -Depth 6 -Compress
@@ -203,7 +215,8 @@ try {
     $saved = $env:PATH
     $env:PATH = (Join-Path $t.Root 'fake') + [IO.Path]::PathSeparator + $env:PATH
     try { $output = & pwsh -NoProfile -File (Join-Path $root "tools/$script") @arguments 2>&1 | Out-String -Width 4000 } finally { $env:PATH = $saved }
-    return [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output }
+    # Said: the same on one line, since an error's text is wrapped at the console's width.
+    return [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output; Said = ($output -replace '\s+(\|\s+)?', ' ') }
   }
   # An entry of a zip under its one top folder, or $null; -Names lists them.
   function Read-Zip([string]$zip, [string]$rel) {
@@ -226,15 +239,16 @@ try {
     $zip = Join-Path $t.Root "$($p.Name).zip"
     $run = Invoke-Package $t.Root $p.Script ($p.Arguments + $zip)
     if ($run.Code -ne 0) { Write-Host $run.Output }
-    Test-That "$($p.Name): the zip holds the listing and the licence text, and its README.txt points at them" {
-      $run.Code -eq 0 -and (Read-Zip $zip 'third_party/LICENSES.md') -match 'alpha' -and (Read-Zip $zip 'third_party/licenses/alpha/LICENSE') -ceq $mit -and
+    Test-That "$($p.Name): the zip holds the engine's licence, the listing and the licence text, and its README.txt points at them" {
+      $run.Code -eq 0 -and (Read-Zip $zip 'LICENSE') -ceq 'the engine''s licence' -and (Read-Zip $zip 'NOTICE') -ceq 'the engine''s notice' -and
+      (Read-Zip $zip 'third_party/LICENSES.md') -match 'alpha' -and (Read-Zip $zip 'third_party/licenses/alpha/LICENSE') -ceq $mit -and
       (Read-Zip $zip 'README.txt') -match 'third_party\\LICENSES\.md'
     }
   }
   Test-That 'the game package lists the notices among its files' { ((Read-Zip (Join-Path $t.Root 'package-game.zip') 'package.json') | ConvertFrom-Json).files.path -contains 'third_party/licenses/alpha/LICENSE' }
 
-  # An SDK in the layout package-game.ps1 knows by sdk.json.
-  $sdk = Join-Path $t.Root 'sdk'
+  # An SDK in the layout package-game.ps1 knows by sdk.json, as one was exported before the texts were.
+  $sdk = Join-Path $t.Root 'old-sdk'
   Set-File (Join-Path $sdk 'sdk.json') '{"preset":"fixture-release","commit":"0123456789","dirty":false}'
   Copy-Item -LiteralPath (Join-Path $t.Root 'tools') -Destination $sdk -Recurse
   Copy-Item -LiteralPath (Join-Path $t.Build 'bin') -Destination $sdk -Recurse
@@ -243,19 +257,46 @@ try {
   $fromSdk = @('-Module', 'a_game', '-Scene', (Join-Path $sdk 'content/scene.json'), '-Out')
   $zip = Join-Path $t.Root 'sdk.zip'
   $run = Invoke-Package $sdk 'package-game.ps1' ($fromSdk + $zip)
-  Test-That 'package-game from an SDK that carries the listing alone: exit 2, no zip' { $run.Code -eq 2 -and $run.Output -match 'index\.json' -and -not (Test-Path $zip) }
-  Remove-Item -LiteralPath (Join-Path $sdk 'third_party/LICENSES.md')
-  Remove-Item -LiteralPath (Join-Path $sdk 'third_party')
-  [void](Write-ThirdPartyNotices -Root $t.Root -BuildDir $t.Build -Destination (Join-Path $sdk 'third_party'))
-  $run = Invoke-Package $sdk 'package-game.ps1' ($fromSdk + $zip)
-  if ($run.Code -ne 0) { Write-Host $run.Output }
-  Test-That 'and from one that carries the texts: the zip holds them' { $run.Code -eq 0 -and (Read-Zip $zip 'third_party/licenses/alpha/LICENSE') -ceq $mit }
+  Test-That 'package-game from an SDK that carries the listing alone: exit 2, no zip' { $run.Code -eq 2 -and $run.Said -match 'index\.json' -and -not (Test-Path $zip) }
 
+  # The exporter itself over the same tree. A whole export runs engine-view, and these programs are a
+  # few bytes, so it is stopped by a scene that is not there: after the notices and the binaries are
+  # written, and before a program is started. What it wrote is then what a package is made from.
+  foreach ($rel in "bin/engine-content$exe", "bin/engine-host$exe", "bin/game/walk_poc$dll", "bin/schemac$exe", 'shell/index.html') { Set-File (Join-Path $t.Build $rel) ('not a program ' * 8) }
+  Set-File (Join-Path $t.Root 'schemas/a.schema') 'x'
+  Set-File (Join-Path $t.Root 'core/x/include/core/x/a.h') '#pragma once'
+  Set-File (Join-Path $t.Root 'cmake/EngineGameModuleBuild.cmake') '# x'
+  $gm = [ordered]@{ GM_CXX = 'cl'; GM_FLAGS = '/W4'; GM_DEFINES = ''; GM_INCLUDES = (Join-Path $t.Root 'core/x/include'); GM_SCHEMAC = (Join-Path $t.Build "bin/schemac$exe"); GM_SCHEMA_ROOT = (Join-Path $t.Root 'schemas'); GM_SUFFIX = $dll }
+  Set-File (Join-Path $t.Build 'game_modules/build_config.cmake') (($gm.Keys | ForEach-Object { "set($_ [==[$($gm[$_])]==])" }) -join "`n")
+  # Outside the fixture tree, since an export into the tree is refused.
+  $sdk = Join-Path $scratch 'exported-sdk'
+  $export = @('-Preset', 'fixture-release', '-Out', $sdk, '-Zip', (Join-Path $scratch 'exported-sdk.zip'), '-Scenes', 'content/none.json')
+  $run = Invoke-Package $t.Root 'export-game-sdk.ps1' $export
+  Test-That 'export-game-sdk writes the notices first, and a folder it did not finish has no sdk.json' {
+    $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and @(Test-ThirdPartyNotices -Folder $sdk).Count -eq 0 -and -not (Test-Path (Join-Path $sdk 'sdk.json'))
+  }
+  # What the exporter writes after its scenes: the packing script, and the file that makes it an SDK.
+  foreach ($rel in 'package-game.ps1', 'lib/GameContent.psm1') { Copy-Item -LiteralPath (Join-Path $t.Root "tools/$rel") -Destination (Join-Path $sdk "tools/$rel") }
+  Set-File (Join-Path $sdk 'sdk.json') '{"preset":"fixture-release","commit":"0123456789","dirty":false}'
+  Set-File (Join-Path $sdk 'content/scene.json') '{}'
+  $zip = Join-Path $t.Root 'exported.zip'
+  $run = Invoke-Package $sdk 'package-game.ps1' @('-Module', 'walk_poc', '-Scene', (Join-Path $sdk 'content/scene.json'), '-Out', $zip)
+  if ($run.Code -ne 0) { Write-Host $run.Output }
+  Test-That 'and package-game finds them there, with the module the exporter carried: the zip holds them' {
+    $run.Code -eq 0 -and (Read-Zip $zip 'third_party/licenses/alpha/LICENSE') -ceq $mit -and (Read-Zip $zip 'LICENSE') -ceq 'the engine''s licence'
+  }
   Remove-Item -LiteralPath (Join-Path $t.Build '_deps/alpha-src/LICENSE')
   foreach ($p in $packages) {
     $zip = Join-Path $t.Root "$($p.Name)-refused.zip"
     $run = Invoke-Package $t.Root $p.Script ($p.Arguments + $zip)
-    Test-That "$($p.Name): with a licence text gone, exit 2 naming the component, and no zip" { $run.Code -eq 2 -and $run.Output -match 'alpha: no licence text in' -and -not (Test-Path $zip) }
+    Test-That "$($p.Name): with a licence text gone, exit 2 naming the component, and no zip" { $run.Code -eq 2 -and $run.Said -match 'alpha: no licence text in' -and -not (Test-Path $zip) }
+  }
+  foreach ($case in @(@{ Out = (Join-Path $scratch 'refused-sdk'); Extra = @() }, @{ Out = $sdk; Extra = @('-Force') })) {
+    $run = Invoke-Package $t.Root 'export-game-sdk.ps1' (@('-Preset', 'fixture-release', '-Out', $case.Out, '-Zip', (Join-Path $scratch 'refused-sdk.zip')) + $case.Extra)
+    Test-That "export-game-sdk$(if ($case.Extra) { ' -Force' }): the same, $(if ($case.Extra) { 'and the SDK it would have replaced is whole' } else { 'and no folder' })" {
+      $run.Code -eq 2 -and $run.Said -match 'nothing was exported' -and $run.Said -match 'alpha: no licence text in' -and -not (Test-Path (Join-Path $scratch 'refused-sdk.zip')) -and
+      $(if ($case.Extra) { (Test-Path (Join-Path $sdk 'sdk.json')) -and @(Test-ThirdPartyNotices -Folder $sdk).Count -eq 0 } else { -not (Test-Path $case.Out) })
+    }
   }
 
   Write-Host 'this tree'
@@ -274,7 +315,7 @@ try {
     Write-Host '  --   the components'' own texts were not read: this build took its sources from the shared fetch cache, and no package is made from it'
   }
   else {
-    $real = Join-Path $scratch 'this-tree/third_party'
+    $real = Join-Path $scratch 'this-tree'
     $why = ''
     try { $r = Write-ThirdPartyNotices -Root $Root -BuildDir ([IO.Path]::GetFullPath($BuildDir)) -Destination $real } catch { $why = $_.Exception.Message }
     if ($why) { Write-Host $why } else { Write-Host ("       {0} works, {1} files, {2:N1} MB; not in this build: {3}" -f $r.Carried, $r.Files.Count, ($r.Bytes / 1MB), ($r.NotInBuild -join ', ')) }
