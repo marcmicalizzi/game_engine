@@ -294,7 +294,7 @@ Nothing is met where the whole scene has nothing at any heading of either fixtur
 
 ### The top level is kept
 
-(R276's first cut, 2026-12-23. **Written as text: not built, not run on a card, no cost measured.**)
+(R276's first cut, 2026-12-24. **Built, its cases with no device green; not run on a card, no cost measured.**)
 
 **Off by default**: `renderer.reflect.far_keep` is 0 and every frame builds the structure, until the device case below has shown on a card that the kept one draws what the rebuilt one draws. What follows is what it does at 1.
 
