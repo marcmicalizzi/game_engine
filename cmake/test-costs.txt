@@ -155,6 +155,7 @@ flora growth_rules_tests.cpp 38  # b103-msvc-debug
 flora sward_forms_tests.cpp 36  # b103-msvc-debug
 flora maturity_tests.cpp 32  # b103-msvc-debug
 flora shrub_far_form_tests.cpp 31  # b103-msvc-debug
+flora atlas_share_tests.cpp 14  # estimate, G230 (2026-12-23), to measure: its ten cases beside other builds, no device
 flora determinism_tests.cpp 7  # b103-msvc-debug
 flora skirt_tests.cpp 7  # b103-msvc-debug
 flora shrub_growth_tests.cpp 5  # b103-msvc-debug
