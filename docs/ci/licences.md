@@ -66,11 +66,28 @@ Every licence on ADR-0014's list except public domain counts as asking for its n
 credited in the record and carry no tag, because they are frozen references that are never edited:
 `tools/license-check.ps1` lists them, and refuses an entry in that list that is no longer needed.
 
+### A routine that is to be rewritten
+
+A source may turn out to grant nothing for the lines that follow it: its file's own header reserves
+all rights, say, whatever its repository's licence is. Until the routine is rewritten the tree still
+has it, and the record says so: the row's licence cell opens with a bold mark that ends in the words,
+`**All rights reserved, to be rewritten**`.
+
+Such a row is held to its files, its routines and its tags like any other, so the routine cannot drop
+out of sight. Its licence and its notice are not judged, because there is no grant to judge. It does
+not fail the check: a red check on every branch until somebody rewrites the routine would teach people
+to pass over it. Instead the last line of a clean run names the work and its files, every time. Without
+the mark, a cell that says all rights are reserved is refused, even where it names an allowed licence
+as well. When the routine has been rewritten, its row and its tags go in the same commit.
+
 ### What it cannot see
 
 - **A routine that follows a source and carries no tag.** Nothing mechanical tells such a routine from
   one written from an equation. Whoever writes after published code adds the tag, the row and the
   notice in the same commit, and whoever reviews a routine that cites code asks for them.
+- **A routine whose comment alone says it is to be rewritten.** The mark is the row's, so one with no
+  row and no tag is not named: `pcg2d` in `systems/renderer/tests/banding_tests.cpp` is such a routine
+  (its paper's terms could not be read).
 - **Whether the credit is true**: that the work, its licence and its copyright lines are as the row
   says. That was read at the source, on the date the row gives.
 - **How far one tag reaches.** It stands for its whole comment, which may speak for the inverse below

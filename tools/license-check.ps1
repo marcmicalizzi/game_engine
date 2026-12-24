@@ -26,7 +26,8 @@
     record's "Routines that follow a source", a row there names a file or a routine the tree no
     longer has or a file with no tag, or a work whose licence asks that its notice be kept has none
     under "The notices" (roadmap T456). A routine that follows a source and carries no tag is not
-    found: docs/ci/licences.md says what that leaves to a reader.
+    found: docs/ci/licences.md says what that leaves to a reader. A row marked **to be rewritten** is
+    held to its tags like any other and named in the last line of a clean run; it is not a failure.
 
   It judges and never edits, opens no source and fetches nothing; a file it cannot read stops it.
 
@@ -82,5 +83,5 @@ if ($problems.Count -gt 0) {
   exit 1
 }
 $read = $sources.Count
-Write-Host "license-check: $rows recorded dependencies, $decls declarations, $read dependencies' licence files read: every licence on ADR-0014's list; $($ported.Count) ported sources, each recorded and carrying its notice; $tags credits to $works followed works, each recorded with the notice its licence asks for"
+Write-Host "license-check: $rows recorded dependencies, $decls declarations, $read dependencies' licence files read: every licence on ADR-0014's list; $($ported.Count) ported sources, each recorded and carrying its notice; $(Get-FollowedSummary -Followed $followed)"
 exit 0

@@ -64,7 +64,7 @@ function Get-LicenseFamilies {
     @{ Family = 'GPL'; Pattern = '(?<![AL])\bGPL|(?<!Lesser |Library |Affero )General Public License' },
     @{ Family = 'SSPL'; Pattern = '\bSSPL|Server Side Public' },
     @{ Family = 'BUSL'; Pattern = '\bBUSL|Business Source License' },
-    @{ Family = 'proprietary'; Pattern = '(?i)\bproprietary\b|source-available|\bcommons clause\b' },
+    @{ Family = 'proprietary'; Pattern = '(?i)\bproprietary\b|source-available|\bcommons clause\b|\ball rights reserved\b' },
     @{ Family = 'Apache-2.0'; Pattern = 'Apache[- ]2(\.0)?|Apache License,? Version 2' },
     @{ Family = 'BSL-1.0'; Pattern = '\bBSL-1\.0\b|Boost Software License' },
     @{ Family = 'BSD'; Pattern = '\bBSD\b|\bBSD-\d-Clause|Redistribution and use in source and binary forms' },
@@ -307,15 +307,20 @@ function Test-PortedSources {
   Beneath the table, "### The notices" keeps the licence texts in fenced blocks. A work's notice is
   the block whose lead-in names it in bold (**work**), or, in a block several works share, the lines
   under `work:` up to a blank line, with the licence's text once in the block.
+
+  A row whose licence cell says **... to be rewritten**, in bold, is a routine the tree still has and
+  should not: its source grants nothing that covers it. The row and the tags are held as any other's,
+  so the routine cannot be lost sight of; its licence and notice are not judged, because there is no
+  grant to judge, and the summary names it on every run until the routine is gone.
 #>
 $script:CreditSection = 'Routines that follow a source'
 $script:CreditRoots = @('core', 'foundation', 'domain', 'systems', 'apps', 'game', 'tools', 'tests', 'templates')
 $script:CreditExtensions = @('.h', '.hpp', '.cpp', '.c', '.inl', '.inc', '.slang', '.js')
 $script:CreditSkippedDirs = @('third_party', 'build', '_deps', 'node_modules', '.git')
 
-# The section's rows (Name, License, Files, Line; a file is its Path and the Routines the row names
-# in it) and its notices (Lead, Lines, Line). A page without the section has neither. A page it
-# cannot read as this shape is an error, never a page with nothing on it.
+# The section's rows (Name, License, Files, Line, ToBeRewritten; a file is its Path and the Routines
+# the row names in it) and its notices (Lead, Lines, Line). A page without the section has neither. A
+# page it cannot read as this shape is an error, never a page with nothing on it.
 function Read-CreditRecord {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Path)
@@ -389,7 +394,8 @@ function Read-CreditRecord {
         throw "license-check: $Path line ${n}: the row names ``$word`` before any file it could be in (a backticked path comes first, its routines after it)"
       }
     }
-    $rows.Add([pscustomobject]@{ Name = $name; License = $cells[2]; Files = $files.ToArray(); Line = $n })
+    $rewrite = $cells[2] -cmatch '\*\*[^*]*\bto be rewritten\*\*'
+    $rows.Add([pscustomobject]@{ Name = $name; License = $cells[2]; Files = $files.ToArray(); Line = $n; ToBeRewritten = $rewrite })
   }
   if ($null -ne $fence) { throw "license-check: $Path line ${fenceLine}: a fenced block that nothing closes" }
   if ($sectionLine -gt 0 -and $tables -eq 0) { throw "license-check: $Path line ${sectionLine}: ""$($script:CreditSection)"" has no table whose first column is Work" }
@@ -540,6 +546,8 @@ function Test-FollowedSources {
         $problems.Add("${at}: $($row.Name) is credited in ``$($entry.Path)``, and no comment there carries ``engine-credit: $($row.Name)``: tag the routine, or remove the file from the row if it follows the work no longer")
       }
     }
+    # Nothing is granted for these, so there is no licence to judge; Get-FollowedSummary names them.
+    if ($row.ToBeRewritten) { continue }
     $verdict = Test-LicenseExpression -License $row.License
     if (-not $verdict.Ok) { $problems.Add("${at}: $($row.Name) $($verdict.Why)"); continue }
     # Public domain asks for no notice; every other licence on ADR-0014's list does.
@@ -562,6 +570,17 @@ function Test-FollowedSources {
   return @{ Problems = $problems.ToArray(); Rows = $rows; Credits = $credits }
 }
 
+# What a clean result says of the section, with every work that is to be rewritten by name.
+function Get-FollowedSummary {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [hashtable]$Followed)
+  $owed = @($Followed.Rows | Where-Object { $_.ToBeRewritten })
+  $text = "$(@($Followed.Credits).Count) credits to $(@($Followed.Rows).Count) followed works, each recorded with the notice its licence asks for"
+  if ($owed.Count -eq 0) { return $text }
+  $names = @($owed | ForEach-Object { "$($_.Name) ($(@($_.Files | ForEach-Object { $_.Path }) -join ', '))" })
+  return "$text, except $($owed.Count) TO BE REWRITTEN, recorded and its licence not judged: $($names -join '; ')"
+}
+
 Export-ModuleMember -Function Get-LicenseFamilies, Test-LicenseExpression, Read-LicenseRecord,
   Find-FetchContentDeclarations, Get-LicenseFiles, Invoke-LicenseCheck, Test-PortedSources,
-  Read-CreditRecord, Find-SourceCredits, Test-FollowedSources
+  Read-CreditRecord, Find-SourceCredits, Test-FollowedSources, Get-FollowedSummary

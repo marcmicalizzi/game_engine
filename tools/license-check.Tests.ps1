@@ -265,6 +265,28 @@ try {
   $r = @(Get-CreditProblems $creditRoot)
   Test-That 'a work under a licence the policy refuses fails' { $r.Count -eq 1 -and $r[0] -match 'delta is under GPL, which ADR-0014 refuses' }
 
+  # A work whose source grants nothing for the routine: marked to be rewritten, it is held and named,
+  # and it does not fail.
+  $owedRow = '| epsilon map, `e.hlsl` (E. Author) | v1 | **All rights reserved, to be rewritten**: the file''s own line; the repository is MIT, Copyright (c) 2020 E. Author | a mapping | `systems/z/e.slang` (`epsilon_map`) |'
+  $owedFile = "// These lines are to be rewritten.`n// engine-credit: epsilon map`nfloat epsilon_map(float x) { return x; }"
+  $creditRoot = New-CreditTree ($allRows + $owedRow) ($heads + $shared) @{ 'systems/z/e.slang' = $owedFile }
+  $owed = Test-FollowedSources -Root $creditRoot
+  Test-That 'a work marked to be rewritten passes with its row and tag, and the summary names it and its file' {
+    @($owed.Problems).Count -eq 0 -and (Get-FollowedSummary -Followed $owed) -cmatch '^6 credits to 5 followed works, .* except 1 TO BE REWRITTEN, .*: epsilon map \(systems/z/e\.slang\)$'
+  }
+  Test-That 'with none marked, the summary speaks of none' { (Get-FollowedSummary -Followed $whole) -notmatch '(?i)rewritten' }
+  $creditRoot = New-CreditTree ($allRows + $owedRow) ($heads + $shared) @{ 'systems/z/e.slang' = 'float epsilon_map(float x) { return x; }' }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'the mark does not excuse a missing tag' { $r.Count -eq 1 -and $r[0] -match 'epsilon map is credited in `systems/z/e\.slang`, and no comment there carries' }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'systems/z/e.slang' = $owedFile }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'nor a missing row, whatever the comment says' { $r.Count -eq 1 -and $r[0] -match '^systems/z/e\.slang:2: .* has no row of that name' }
+  $creditRoot = New-CreditTree ($allRows + $owedRow.Replace('**All rights reserved, to be rewritten**', 'All rights reserved, to be rewritten')) ($heads + $shared) @{ 'systems/z/e.slang' = $owedFile }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'all rights reserved without the mark is refused, though the cell also names MIT' {
+    $r.Count -eq 1 -and $r[0] -match 'epsilon map is under proprietary, which ADR-0014 refuses'
+  }
+
   $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/e.h' = "// The method is E. Author's, ""A paper"", 2005: its equation 2.4, and none of its text.`nf64 update(f64 a) { return a; }" }
   Test-That 'a comment that only cites a paper is no finding' { @(Get-CreditProblems $creditRoot).Count -eq 0 }
   $creditRoot = New-CreditTree @() ''
