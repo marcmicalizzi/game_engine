@@ -31,7 +31,12 @@
 #include <doctest/doctest.h>
 
 #if ENGINE_RENDERER_TESTS_FLORA
+#include <core/schema/json_reflect.h>
+#include <domain/flora/flora.h>
+#include <domain/flora/sward.h>
+#include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
+#include <domain/scene_gen/scene_gen.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -798,6 +803,353 @@ TEST_CASE("sward steps: the card's law closes the step and takes the patch's tur
     ++measured;
   }
   MESSAGE(measured << " configurations measured at " << width << " x " << height);
+  CHECK(measured > 0);
+}
+
+// The far card's steps (G275; docs/experiments/grass-sward.md, "The far card's steps (G275)") on
+// either side of the inner ring's edge. One patch is cooked with all fifteen steps, and three 16 m
+// tiles painted evenly at 42, 100 and 200 of 255 stand past the hand-off's band (34 m and farther;
+// the band ends at 29). Every mesh, place, turn and role is the sward generator's own answer for
+// ring 0 and for ring 1, so the test is never compared with itself. **Side A** is what the inner
+// ring places: each cell's near form with its share, which draws nothing out here, and its card
+// with the far role. **Side B** is what ring 1 places: the card alone, no role. Under `centred` and
+// `quartered` the two frames are the same card triangles and the same colours, pixel for pixel;
+// under `off` they must differ, which is what the row mends; under `moved` they are not expected to
+// agree and the count is printed. The cards stand first in both sides' lists, so a pair has one
+// number in both frames and an instance's sway one key. The last run is a gradient painted across
+// one tile under `centred`, its two sides' step printed: a bound on it is owed (G275_PIN_OWED).
+namespace {
+
+constexpr const char* k_patch_steps =
+    R"({"species":"sward","sward":{"species":"perennial_ryegrass","seed":8801,"card_steps":15}})";
+constexpr u32 k_paint_cells = 16;  // a tile's edge, metres and cells
+constexpr u32 k_first_card = 2;    // the ground and the anchor stand before the cards
+
+struct PaintedGround {
+  scene_gen::GroundMaskInfo info;
+  Vector<u32> words;
+};
+const scene_gen::GroundMaskOps k_painted_masks{
+    .present = [](const void*, i32, i32) noexcept { return true; },
+    .info =
+        [](const void* state, scene_gen::GroundMaskInfo& out) noexcept {
+          out = static_cast<const PaintedGround*>(state)->info;
+          return true;
+        },
+    .tile =
+        [](const void* state, i32, i32, std::span<u32> out) noexcept {
+          const auto& ground = *static_cast<const PaintedGround*>(state);
+          for (u32 i = 0; i < ground.words.size(); ++i)
+            out[i] = ground.words[i];
+          return true;
+        }};
+
+// Cooks the patch, its whole card and its fifteen steps into `tmp`, and returns the family that
+// names them. The whole card is the sixteenth step (`sward_card_step`), not the content tool's
+// `distance.clusters`; no paint here draws it but under `off`.
+flora::SwardFamily cook_steps(const test::TempDir& tmp) {
+  flora::FloraFile file;
+  std::string error;
+  REQUIRE_MESSAGE(flora::read_flora_file(k_patch_steps, file, error), error);
+  const geometry::ClusterLodOptions lod{};
+  geometry::ClusterFileData patch;
+  REQUIRE_MESSAGE(flora::build_flora_container(file, lod, 0, patch, nullptr, error), error);
+  assets::MeshData mesh;
+  flora::Motion motion;
+  flora::TreeLevels levels;
+  Vector<geometry::ClusterFileSwardVertex> attributes;
+  REQUIRE_MESSAGE(
+      flora::solve_sward(file.sward, mesh, nullptr, &error, &motion, &levels, &attributes), error);
+  flora::SwardFamily family;
+  family.density = 1.0f;
+  const std::string near_path = slashes(tmp.file("patch.clusters"));
+  REQUIRE_MESSAGE(geometry::write_cluster_file(near_path, patch, &error), error);
+  family.near.push_back(near_path);
+  for (u32 k = 1; k <= flora::k_sward_card_sixteenths; ++k) {
+    CAPTURE(k);
+    geometry::ClusterFileData step;
+    REQUIRE_MESSAGE(
+        flora::build_sward_card_step(
+            file.sward, patch, mesh, motion, levels,
+            std::span<const geometry::ClusterFileSwardVertex>(attributes.data(), attributes.size()),
+            k, lod, step, nullptr, &error),
+        error);
+    const std::string path = slashes(tmp.file("card-s" + std::to_string(k) + ".clusters"));
+    REQUIRE_MESSAGE(geometry::write_cluster_file(path, step, &error), error);
+    if (k == flora::k_sward_card_sixteenths) {
+      family.cards.push_back(path);
+    } else {
+      family.steps.push_back(path);
+    }
+  }
+  return family;
+}
+
+struct PlacedSide {
+  Vector<std::string> meshes;    // the entry's list, in its order
+  Vector<SceneInstance> cards;   // the far forms, tile by tile
+  Vector<SceneInstance> nears;   // the near forms (ring 0 alone)
+  Vector<u32> tile_end;          // the cards' count after each tile
+};
+
+// What `ring` places in one tile, set down `east` metres to the side and 50 m ahead of the eye.
+void place_painted(const flora::SwardPlacements& entry, u8 ring, u32 paint, bool gradient, f64 east,
+                   PlacedSide& out) {
+  PaintedGround ground;
+  ground.info.cells = k_paint_cells;
+  ground.info.spacing_mm = 1000;
+  ground.info.palette = 2;
+  ground.info.tile_max_x = 0;
+  ground.info.tile_max_z = 0;
+  ground.words.resize(scene_gen::mask_tile_words(k_paint_cells), 0);
+  ground.words[0] = 0xffff0001u;  // the grass is palette 1, channel 0
+  for (u32 m = 0; m < scene_gen::mask_mips(k_paint_cells); ++m) {
+    const u32 side = scene_gen::mask_mip_side(k_paint_cells, m);
+    const u32 base = scene_gen::mask_mip_offset(k_paint_cells, m);
+    for (u32 i = 0; i < side * side; ++i)
+      ground.words[base + i + 1] = gradient ? (i % side) * 255u / (side - 1) : paint;
+  }
+  scene_gen::Context ctx;
+  ctx.tile_size = static_cast<f32>(k_paint_cells);
+  ctx.ring = ring;
+  ctx.ground.context = &ground;
+  ctx.ground.surface_fn = [](const void*, i64, i64) noexcept -> f64 { return 0.0; };
+  ctx.ground.masks_fn = [](const void* state, scene_gen::GroundMasks& masks, std::string*) {
+    masks = {&k_painted_masks, state};
+    return true;
+  };
+  const scene_gen::PlacementGeneratorDesc* gen =
+      scene_gen::GeneratorRegistry::global().find_placement("sward");
+  REQUIRE(gen != nullptr);
+  std::string error;
+  void* state = nullptr;
+  REQUIRE_MESSAGE(gen->open(schema::to_json(entry), ctx, &state, &error), error);
+  Vector<scene_gen::PlacementMesh> meshes;
+  scene_gen::Placements placed;
+  const bool read = gen->meshes(state, ctx, meshes, &error) &&
+                    gen->tile(state, scene_gen::TileCoord{0, 0}, ctx, placed, &error);
+  gen->close(state);
+  REQUIRE_MESSAGE(read, error);
+  out.meshes.clear();
+  for (const scene_gen::PlacementMesh& mesh : meshes)
+    out.meshes.push_back(mesh.path);
+  for (const scene_gen::Placement& p : placed.instances) {
+    SceneInstance instance;
+    instance.mesh = 1 + p.mesh;  // the ground is the scene's first mesh
+    instance.transform = p.turn();
+    instance.origin = WorldPos{p.position.x + east, p.position.y, p.position.z - 50.0};
+    instance.handoff = p.handoff;
+    instance.lift = p.lift;
+    instance.motion_key = p.id;
+    if (scene_gen::handoff_role(p.handoff) == scene_gen::k_handoff_near) {
+      out.nears.push_back(instance);
+    } else {
+      out.cards.push_back(instance);
+    }
+  }
+  out.tile_end.push_back(out.cards.size());
+}
+
+struct SideShot {
+  CapturedFrame eye[2];    // a walker's eye, and one 10 m up
+  u32 card_px[2][3] = {};  // each tile's cards' pixels
+  u32 near_px[2] = {};     // the near forms', which stand past their band
+};
+
+// One side drawn from both eyes. False where the path is not on this device, with a line saying so.
+bool draw_side(const gfx::Device& device, const test::TempDir& tmp, const std::string& ground,
+               const PlacedSide& side, bool traced, u32 width, u32 height, SideShot& out) {
+  SceneDesc desc;
+  desc.meshes.push_back(ground);
+  for (const std::string& path : side.meshes)
+    desc.meshes.push_back(path);
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  desc.instances.push_back(SceneInstance{});
+  // A near form of no role behind the eye on both sides, so the scene's extent, which the cascades
+  // are fitted to, does not follow whether a side has near forms.
+  SceneInstance anchor;
+  anchor.mesh = 1;
+  anchor.origin = WorldPos{0.0, 0.0, 60.0};
+  desc.instances.push_back(anchor);
+  for (const SceneInstance& card : side.cards)
+    desc.instances.push_back(card);
+  const u32 cards_end = desc.instances.size();
+  for (const SceneInstance& blades : side.nears)
+    desc.instances.push_back(blades);
+  SceneData data;
+  std::string error;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  RenderSettings settings;
+  settings.raster = traced ? RasterMode::RayTrace : RasterMode::Hardware;
+  settings.shadows = traced ? ShadowMode::RayTraced : ShadowMode::Cascaded;
+  settings.lights = false;
+  settings.lod_fade = 0.0f;
+  settings.sun_azimuth_deg = 90.0f;
+  settings.sun_elevation_deg = 60.0f;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
+    MESSAGE(std::string(traced ? "traced" : "maps") << ": not on this device");
+    return false;
+  }
+  if (!resolved.flora_motion) {
+    MESSAGE(std::string(traced ? "traced" : "maps") << ": the field is not posed here");
+    return false;
+  }
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+  SceneRenderer renderer;
+  SceneRenderer::Desc rd;
+  rd.width = width;
+  rd.height = height;
+  REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+  CaptureChannels channels;
+  channels.color = true;
+  channels.ids = true;
+  for (u32 e = 0; e < 2; ++e) {
+    FrameDesc frame;
+    frame.camera.position = WorldPos{0.0, e == 0 ? 1.7 : 10.0, 0.0};
+    frame.camera.target = WorldPos{0.0, 0.0, -42.0};
+    REQUIRE_MESSAGE(renderer.capture(frame, channels, out.eye[e], &error), error);
+    REQUIRE_MESSAGE(renderer.capture(frame, channels, out.eye[e], &error), error);
+    for (u32 px = 0; px < width * height; ++px) {
+      const u32 instance = out.eye[e].ids[px * k_id_words];
+      if (instance == k_no_id || instance < k_first_card) continue;
+      if (instance >= cards_end) {
+        ++out.near_px[e];
+        continue;
+      }
+      u32 tile = 0;
+      while (tile + 1 < side.tile_end.size() && instance - k_first_card >= side.tile_end[tile])
+        ++tile;
+      ++out.card_px[e][std::min(tile, 2u)];
+    }
+  }
+  renderer.destroy();
+  scene.destroy();
+  return true;
+}
+
+// The pixels whose instance, cluster or triangle differs, and those whose colour does.
+struct Apart {
+  u32 ids = 0, colours = 0;
+};
+Apart apart(const CapturedFrame& a, const CapturedFrame& b) {
+  Apart out;
+  REQUIRE(a.ids.size() == b.ids.size());
+  REQUIRE(a.color.size() == b.color.size());
+  for (u32 px = 0; px * 4 < a.color.size(); ++px) {
+    out.ids += std::memcmp(&a.ids[px * k_id_words], &b.ids[px * k_id_words],
+                           k_id_words * sizeof(u32)) != 0
+                   ? 1u
+                   : 0u;
+    out.colours += std::memcmp(&a.color[px * 4], &b.color[px * 4], 4) != 0 ? 1u : 0u;
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("sward steps: a cell's stepped card draws the same on both sides of the ring's edge") {
+  // The cook and the placement need no device and come first, as in the first case above.
+  const test::TempDir tmp("renderer_sward_far_share");
+  REQUIRE(tmp.ok());
+  const std::string ground = slashes(tmp.file("ground.gltf"));
+  REQUIRE(write_ground(ground));
+  flora::SwardPlacements entry;
+  entry.layer = 1;
+  entry.families.push_back(cook_steps(tmp));
+  const u32 height = frame_height();
+  const u32 width = height * 16 / 9;
+  constexpr u32 k_paints[3] = {42, 100, 200};
+
+  struct Word {
+    const char* name;
+    flora::SwardFarShare far;
+    bool gradient;
+  };
+  const Word words[] = {{"centred", flora::SwardFarShare::centred, false},
+                        {"quartered", flora::SwardFarShare::quartered, false},
+                        {"moved", flora::SwardFarShare::moved, false},
+                        {"off", flora::SwardFarShare::off, false},
+                        {"centred, a gradient", flora::SwardFarShare::centred, true}};
+  constexpr u32 k_words = sizeof(words) / sizeof(words[0]);
+  PlacedSide sides[k_words][2];
+  for (u32 w = 0; w < k_words; ++w) {
+    CAPTURE(words[w].name);
+    entry.far_share = words[w].far;
+    for (u32 ring = 0; ring < 2; ++ring) {
+      if (words[w].gradient) {
+        place_painted(entry, static_cast<u8>(ring), 0, true, -8.0, sides[w][ring]);
+      } else {
+        for (u32 t = 0; t < 3; ++t) {
+          place_painted(entry, static_cast<u8>(ring), k_paints[t], false, 18.0 * t - 26.0,
+                        sides[w][ring]);
+        }
+      }
+      CHECK(sides[w][ring].cards.size() > 0);
+    }
+    CHECK(sides[w][0].nears.size() > 0);  // the inner ring places both forms
+    CHECK(sides[w][1].nears.size() == 0);
+    CHECK(sides[w][0].meshes.size() == sides[w][1].meshes.size());
+  }
+
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  u32 measured = 0;
+  for (const bool traced : {true, false}) {
+    for (u32 w = 0; w < k_words; ++w) {
+      CAPTURE(traced);
+      CAPTURE(words[w].name);
+      SideShot shots[2];
+      if (!draw_side(gpu.device, tmp, ground, sides[w][0], traced, width, height, shots[0])) break;
+      REQUIRE(draw_side(gpu.device, tmp, ground, sides[w][1], traced, width, height, shots[1]));
+      const u32 tiles = words[w].gradient ? 1u : 3u;
+      for (u32 e = 0; e < 2; ++e) {
+        CAPTURE(e);
+        const Apart found = apart(shots[0].eye[e], shots[1].eye[e]);
+        const std::string at = std::string(traced ? "traced" : "maps") +
+                               (e == 0 ? " from 1.7 m" : " from 10 m") + " | " + words[w].name;
+        MESSAGE("RING EDGE | " << at << " | cards' px inner " << shots[0].card_px[e][0] << "/"
+                               << shots[0].card_px[e][1] << "/" << shots[0].card_px[e][2]
+                               << ", ring 1 " << shots[1].card_px[e][0] << "/"
+                               << shots[1].card_px[e][1] << "/" << shots[1].card_px[e][2]
+                               << " | pixels apart: ids " << found.ids << ", colours "
+                               << found.colours);
+        for (u32 side = 0; side < 2; ++side) {
+          CAPTURE(side);
+          CHECK(shots[side].near_px[e] == 0);  // every near form stands past its band
+          for (u32 t = 0; t < tiles; ++t) {
+            CAPTURE(t);
+            CHECK(shots[side].card_px[e][t] > 0);  // two empty frames are no agreement
+          }
+        }
+        if (words[w].gradient) {
+          const u32 cards = std::max(sides[w][0].cards.size(), sides[w][1].cards.size());
+          const u32 end = k_first_card + cards;
+          const sward_steps::Step s = sward_steps::measure_step(
+              shots[0].eye[e], shots[1].eye[e], width, height, k_first_card, end, 10.0);
+          MESSAGE("RING EDGE STEP | " << at << " | px " << s.pixels_a << " -> " << s.pixels_b
+                                      << " (x" << s.coverage_ratio << ") | dE covered "
+                                      << s.de_covered << " (L* " << s.l_covered_a << " -> "
+                                      << s.l_covered_b << ") | dE window " << s.de_window
+                                      << " | changed >10 dE " << 100.0 * s.changed_share << " %");
+        } else if (words[w].far == flora::SwardFarShare::off) {
+          CHECK(found.ids > 0);
+          CHECK(found.colours > 0);
+        } else if (words[w].far != flora::SwardFarShare::moved) {
+          CHECK(found.ids == 0);
+          CHECK(found.colours == 0);
+        }
+      }
+      ++measured;
+    }
+  }
+  MESSAGE(measured << " pairs of sides measured at " << width << " x " << height);
   CHECK(measured > 0);
 }
 

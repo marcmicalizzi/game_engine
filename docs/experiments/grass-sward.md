@@ -1346,7 +1346,11 @@ sides of the ring's edge; and off, an entry that names steps has the meshes and 
 that names none, and a recipe without `card_steps` its key. **`off` in the cook script is not the
 cook it always was**: it asks for the steps, so the patches' recipes and keys move (their meshes do
 not) and only the drawing is the pick's. The files of before are the script's with no `-FarShare`.
-Not held yet: the two forms of one cell drawn on a device either side of the ring's edge.
+The two sides of the ring's edge drawn on a device are `sward_steps_tests.cpp`'s: three evenly
+painted tiles past the hand-off, as the inner ring places them and as ring 1 does, from a walker's
+eye and from 10 m, traced and with the maps. Under `centred` and `quartered` no pixel may differ,
+under `off` some must, `moved` prints its count, and a painted gradient prints its step with no bound
+yet. It has not been run on a card.
 
 **What is owed before it is on**: the look from both stands, from the window (offscreen captures draw
 the far sward otherwise, T378), and the walked meadow's frame at 3840 x 2160 under traced primaries,
