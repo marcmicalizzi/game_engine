@@ -57,7 +57,8 @@ separate key, is that the row and the notice already use it.
 | a tag whose work has no row | the file and line of the tag, and the routine under it |
 | two rows of one name, or of names that differ by case alone | both lines of the record |
 | a tag in a file its work's row does not name, or over a routine left out where the row names routines in that file | the same, and the row's line |
-| the words `engine-credit` in a source on a line that is not a tag | the same; a tag that is not read would be a credit that is not checked |
+| the words `engine-credit`, or a near spelling, on a line that is not a tag: in a sentence, a string or a block comment, after code, beside a lint marker | the same; a tag that is not read would be a credit that is not checked |
+| a tag with no code under it | the file and line of the tag |
 | a row naming a file that is gone, or a routine its file's code no longer has | the row's line, the file, the routine |
 | a row naming a file in which no comment carries the tag | the row's line and the file |
 | a row naming a routine that no tag stands over, in a file that has others | the row's line, the file, the routine |
@@ -95,8 +96,9 @@ as well. When the routine has been rewritten, its row and its tags go in the sam
 - **What a row that names a file alone covers.** Where it names routines, each has a tag of its own and
   each tag one of those routines. Where it names the file alone, as for the CPU mirrors and the copies
   of the small mixer, one tag anywhere in the file answers it, and a second that is lost is not missed.
-- **Code outside the engine's sources**: it reads `.h`, `.hpp`, `.cpp`, `.c`, `.inl`, `.inc`, `.slang`
-  and `.js` files under the layer directories, `tools/`, `tests/` and `templates/`.
+- **Code outside the engine's sources**: it reads C and C++, shader, JavaScript, style, page, Luau and
+  schema files under the layer directories, `tools/`, `tests/` and `templates/`. It does not read
+  scripts (`.ps1`, `.psm1`, `.sh`, `.cmake`), `content/`, or a folder named `third_party` or `build`.
 
 A comment that cites a paper for its method, an equation or a figure takes no tag. Copyright does not
 cover those, the citation is what is owed, and a tag there would be refused for want of a row.

@@ -239,6 +239,43 @@ try {
   $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/d.h' = "// The mix is delta's (engine-credit: delta).`nu32 d(u32 x) { return x; }" }
   $r = @(Get-CreditProblems $creditRoot)
   Test-That 'a tag inside a sentence is refused rather than passed over' { $r.Count -eq 1 -and $r[0] -match '^core/x/d\.h:1: an engine-credit tag above `u32 d\(u32 x\) .* not written as one' }
+  $nearly = [ordered]@{
+    'in a string'                   = 'const char* k_text = "// engine-credit: delta";'
+    'in a block comment'            = '/* engine-credit: delta */'
+    'on a block comment''s own line' = "/*`n * engine-credit: delta`n */"
+    'after code'                    = 'u32 before(); // engine-credit: delta'
+    'before a lint marker'          = '// engine-credit: delta engine-lint: allow-libm no byte'
+    'after a lint marker'           = '// engine-lint: allow-libm no byte engine-credit: delta'
+    'misspelt'                      = '// engine-credits: delta'
+    'with another joint'            = '// engine_credit: delta'
+    'with no work'                  = '// engine-credit:'
+  }
+  foreach ($how in $nearly.Keys) {
+    $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/d.h' = "$($nearly[$how])`nu32 d(u32 x) { return x; }" }
+    $r = @(Get-CreditProblems $creditRoot)
+    Test-That "a tag $how is refused" { $r.Count -eq 1 -and $r[0] -match '^core/x/d\.h:[12]: an engine-credit tag.* not written as one' }
+  }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/a.h' = "$headerFile`n// engine-credit: delta" }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a tag with no code under it fails' { $r.Count -eq 1 -and $r[0] -match '^core/x/a\.h:\d+: the tag credits `delta` and no code follows it' }
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{
+    'apps/shell/page.css' = "/* engine-credit: delta */`nb { top: 0; }"; 'domain/y/c.hlsl' = "// engine-credit: delta`nuint c(uint x) { return x; }"
+    'tools/t/third_party/copy.h' = '// engine-credit: nobody'; 'docs/page.md' = 'engine-credit: nobody'
+  }
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a style sheet and a shader of another language are read; vendored code and pages are not' {
+    $r.Count -eq 2 -and $r[0] -match '^apps/shell/page\.css:1: .* not written as one' -and $r[1] -match '^domain/y/c\.hlsl:1: .* does not name this file'
+  }
+  # A file in an older encoding, with a byte that is not UTF-8 before the tag, and one with a mark and
+  # Windows line ends: the tag is ASCII, and is found in both.
+  $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/d.h' = 'u32 d();'; 'core/x/e.h' = 'u32 e();' }
+  $tagged = "// engine-credit: delta`r`nu32 f(u32 x) { return x; }`r`n"
+  [IO.File]::WriteAllBytes((Join-Path $creditRoot 'core/x/d.h'), [byte[]](@(0x2F, 0x2F, 0x20, 0xE9, 0x0A) + [Text.Encoding]::ASCII.GetBytes($tagged)))
+  [IO.File]::WriteAllBytes((Join-Path $creditRoot 'core/x/e.h'), [byte[]](@(0xEF, 0xBB, 0xBF) + [Text.Encoding]::ASCII.GetBytes($tagged)))
+  $r = @(Get-CreditProblems $creditRoot)
+  Test-That 'a tag is found in a file that is not UTF-8, and behind a byte order mark' {
+    $r.Count -eq 2 -and $r[0] -match '^core/x/d\.h:2: .* `delta`, .* does not name this file' -and $r[1] -match '^core/x/e\.h:1: .* does not name this file'
+  }
 
   $creditRoot = New-CreditTree $allRows ($heads + $shared) @{ 'core/x/tests/a_reference.h' = $null }
   $r = @(Get-CreditProblems $creditRoot)

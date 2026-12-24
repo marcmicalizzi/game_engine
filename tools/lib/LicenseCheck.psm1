@@ -315,7 +315,8 @@ function Test-PortedSources {
 #>
 $script:CreditSection = 'Routines that follow a source'
 $script:CreditRoots = @('core', 'foundation', 'domain', 'systems', 'apps', 'game', 'tools', 'tests', 'templates')
-$script:CreditExtensions = @('.h', '.hpp', '.cpp', '.c', '.inl', '.inc', '.slang', '.js')
+$script:CreditExtensions = @('.h', '.hh', '.hpp', '.hxx', '.ipp', '.inl', '.inc', '.c', '.cc', '.cpp', '.cxx',
+                             '.slang', '.hlsl', '.glsl', '.js', '.mjs', '.ts', '.css', '.html', '.luau', '.schema')
 $script:CreditSkippedDirs = @('third_party', 'build', '_deps', 'node_modules', '.git')
 
 # The section's rows (Name, License, Files, Line, ToBeRewritten; a file is its Path and the Routines
@@ -404,6 +405,8 @@ function Read-CreditRecord {
 
 # Every credit tag in the engine's own sources: Name (the work; empty when the line is not a tag as
 # it must be written), File, Line, the Routine line under the comment, and Code, its declaration.
+# A tag has one form, and whatever comes near it is reported rather than passed over: the words in a
+# sentence, a string, a block comment, after code or beside a lint marker, or misspelt.
 function Find-SourceCredits {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Root)
@@ -423,16 +426,18 @@ function Find-SourceCredits {
       if ($script:CreditExtensions -contains [IO.Path]::GetExtension($file)) { $paths.Add($file) }
     }
   }
+  $near = '(?i)\bengine[-_]?credit'
   $paths.Sort([StringComparer]::Ordinal)
   $base = (Resolve-Path -LiteralPath $Root).ProviderPath
   $out = New-Object System.Collections.Generic.List[object]
   foreach ($file in $paths) {
-    if ([IO.File]::ReadAllText($file).IndexOf('engine-credit', [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+    if ([IO.File]::ReadAllText($file) -notmatch $near) { continue }
     $rel = [IO.Path]::GetRelativePath($base, $file) -replace '\\', '/'
     $lines = [IO.File]::ReadAllLines($file)
     for ($i = 0; $i -lt $lines.Count; $i++) {
-      if ($lines[$i] -notmatch 'engine-credit') { continue }
-      $name = if ($lines[$i] -cmatch '^\s*(?://|/?\*)\s*engine-credit: (\S.*?)\s*$') { $Matches[1] } else { '' }
+      if ($lines[$i] -notmatch $near) { continue }
+      $name = if ($lines[$i] -cmatch '^\s*// engine-credit: (\S.*?)\s*$') { $Matches[1] } else { '' }
+      if ($name -match 'engine-lint') { $name = '' }
       # The routine: the first line of code under the comment, and its declaration up to its body.
       $j = $i + 1
       while ($j -lt $lines.Count -and $lines[$j] -match '^\s*($|//|/?\*|\[.*\]\s*$|template\b.*>\s*$)') { $j++ }
@@ -513,6 +518,10 @@ function Test-FollowedSources {
     $over = if ($credit.Routine) { " above ``$($credit.Routine)``" } else { '' }
     if (-not $credit.Name) {
       $problems.Add("${at}: an engine-credit tag$over that is not written as one: a comment line of its own, ``// engine-credit: <work>``")
+      continue
+    }
+    if (-not $credit.Routine) {
+      $problems.Add("${at}: the tag credits ``$($credit.Name)`` and no code follows it: put it above the routine, or remove it")
       continue
     }
     $named = @($rows | Where-Object { $_.Name -ceq $credit.Name })
