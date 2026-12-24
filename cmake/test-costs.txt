@@ -339,6 +339,7 @@ renderer hostile_scene_tests.cpp 1  # b105-msvc-debug
 renderer imported_streams_tests.cpp 1  # b105-msvc-debug
 renderer motion_census_tests.cpp 1  # b105-msvc-debug
 renderer node_layout_tests.cpp 1  # b105-msvc-debug
+renderer page_sward_tests.cpp 1  # G313 estimate, to measure: five cases with no device
 renderer reflect_switch_tests.cpp 1  # b105-msvc-debug
 renderer request_tests.cpp 1  # b105-msvc-debug
 renderer ruins_scene_tests.cpp 1  # b105-msvc-debug
