@@ -94,8 +94,11 @@ of 3 to 8.4 MB, 79.0 MiB and **75.2 MiB a million bytes** of SPIR-V, each within
 line; and the largest module of d9568e43e padded with its own bytes and compiled alone read
 794 MiB at 9.5 million bytes, 869 at 10.5 and 975 at 11.9, within 1.2 MiB of the same line, with no step. **It
 crosses the 1,024 MiB ceiling at about 12.5 million bytes**, half as much again as the largest module
-today. GCC's line is 16 MiB and about 11 a million bytes, which no module size in sight brings near
-the ceiling. So the ceiling is Clang's in practice.
+today. GCC's line, in `linux-gcc-release`, is 16 MiB and about 11 a million bytes, which no module size
+in sight brings near the ceiling. So of these two builds the ceiling is Clang's in practice. **Clang's
+line is `linux-clang-debug`'s alone**: `build.shader_pool` holds the same ceiling in every preset that
+builds the tests, the address sanitizer's (`linux-clang-asan`) among them, and what Clang takes with
+those presets' flags was not measured.
 
 **What `build.shader_pool` reads** is two measurements against two ceilings, and a figure from it means
 little until it says which: slangc's peak over the shader (`<stem>.cost`, ceiling 4,096 MiB,
