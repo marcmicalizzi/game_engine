@@ -480,6 +480,8 @@ R270's `gfx::k_spec_transmit_share` (270, `material.slang`'s `k_transmit_share`,
 
 R253's `gfx::k_spec_reflect_cut` (253, `reflect_cut.h`; `surface_reflect.slang`'s `k_reflect_cut_m`) holds a quantity and not a choice: the distance in whole metres past which a smooth surface traces no mirror ray, 0 and unset by default ([renderer](renderer.md#reflections-on-smooth-surfaces)).
 
+W387's `gfx::k_spec_water_channel_flume` (387, `water.slang`'s `k_water_channel_flume`, false) is set on every water module's pipelines while `renderer.water.channel_flume` (off) is on ([water](water.md#the-surface-over-the-clasts)).
+
 ## The frame's origin
 
 **No shader holds or computes an absolute world position** ([ADR-0053](../adr/0053-world-positions-are-f64-and-the-gpu-sees-none.md), 2026-10-05). Until then the passes worked on absolute float32: the instance's world matrix, every pass's `camera`, the cull's planes and spheres, the acceleration structure's instance transforms, the shadow rays' origins, the cascades and the lights. At 420 km a float steps by 3.1 cm, and the rasterizers put triangle edges centimetres from where they are: the resolve clamped 44 to 577 pixels a 160×160 view onto an edge there, against 0 to 6 near the origin ([far from the origin](../experiments/far-from-origin-2026-10-04.md), Part 2). Now a frame has **one origin, its eye**, and everything a pass computes is relative to it.

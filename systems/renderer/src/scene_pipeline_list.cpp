@@ -12,6 +12,7 @@
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/water_caps.h>
+#include <systems/renderer/water_channel_flume.h>
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
@@ -80,6 +81,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R244: on every module, where the scene holds colours (`renderer.material.vertex_color`, off).
   vertex_color_specialize(out.specialization, facts.vertex_color);
   scene_tint_specialize(out.specialization, facts.tint);  // R261
+  // W387 (`renderer.water.channel_flume`, off): on every water module's pipeline, only while on.
+  water_channel_flume_specialize(out.specialization, facts.water);
   return out;
 }
 

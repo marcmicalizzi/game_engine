@@ -51,6 +51,8 @@ engine_module(NAME renderer LAYER systems
           src/vertex_colors.cpp
           # W133: whitecaps and wind streaks on open water: the switch and the pipelines' constant.
           src/water_caps.cpp
+          # W387: the baked channels' wave held to a flume's table, a switch on the water modules.
+          src/water_channel_flume.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           # W365: a live body's lobe by a flume's runs, its switch and its constant.
           src/water_live_slope.cpp

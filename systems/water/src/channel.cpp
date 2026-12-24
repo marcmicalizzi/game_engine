@@ -274,6 +274,45 @@ f64 channel_clast_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m
          channel_clast_fade(speed);
 }
 
+namespace {
+// The Froude number of `speed` over the depth as the shader floors it.
+f64 floored_froude(f64 speed, f64 depth_m) noexcept {
+  return speed /
+         std::sqrt(k_gravity * std::max(depth_m, static_cast<f64>(k_channel_depth_min_m)));
+}
+}  // namespace
+
+f64 channel_wave_speed(f64 mean, f64 depth_m) noexcept {
+  constexpr f64 k_end = k_channel_flume_froude_last / k_channel_surface_factor;
+  const f64 t = std::clamp(
+      (floored_froude(mean, depth_m) - k_end) / (k_channel_wave_froude_lo - k_end), 0.0, 1.0);
+  constexpr f64 k_near = k_channel_flume_current * k_channel_surface_factor;
+  return mean * (k_near + (1.0 - k_near) * t);
+}
+
+f64 channel_flume_share(f64 mean, f64 depth_m) noexcept {
+  const f64 rise = (k_channel_surface_factor * floored_froude(mean, depth_m) -
+                    k_channel_flume_froude_from) /
+                   (k_channel_flume_froude_full - k_channel_flume_froude_from);
+  return std::clamp(rise, 0.0, 1.0) * channel_clast_fade(channel_wave_speed(mean, depth_m));
+}
+
+f64 channel_flume_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
+                           f64 mean) noexcept {
+  const f64 bed = channel_clast_height_m(wavenumber, sigma_m, grain_m, depth_m,
+                                         channel_wave_speed(mean, depth_m));
+  const f64 peak = k_channel_flume_slope * std::sqrt(2.0 * k_channel_flume_standing) *
+                   channel_flume_share(mean, depth_m);
+  return std::max(bed, std::min(peak / wavenumber,
+                                k_channel_relief_depth_share * std::max(depth_m, 0.0)));
+}
+
+f64 channel_flume_lobe(f64 wavenumber, f64 height_m, f64 depth_m, f64 mean) noexcept {
+  const f64 rms = k_channel_flume_slope * channel_flume_share(mean, depth_m);
+  const f64 peak = height_m * wavenumber;
+  return std::max(rms * rms - 0.5 * peak * peak, 0.0);
+}
+
 f64 channel_convey_width(f64 discharge_m3s, f64 speed_mps, f64 froude) noexcept {
   if (!(speed_mps > 0.0) || !(froude > 0.0)) return 1e30;
   return discharge_m3s * k_gravity * froude * froude / (speed_mps * speed_mps * speed_mps);
