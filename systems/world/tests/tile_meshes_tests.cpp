@@ -2148,10 +2148,8 @@ struct RecordRoom : Recorder {
   // Every mesh admitted holds, byte for byte, the records it was admitted with.
   bool intact() const {
     for (const Run& run : runs_in) {
-      if (std::memcmp(records.data() + run.first, run.as_admitted.data(),
-                      run.as_admitted.size()) != 0) {
-        return false;
-      }
+      const u8* held_now = records.data() + run.first;
+      if (std::memcmp(held_now, run.as_admitted.data(), run.as_admitted.size()) != 0) return false;
     }
     return true;
   }
