@@ -341,9 +341,16 @@ void compare_direct(WaterQuality quality) {
     REQUIRE(module == "path_trace_water");
     REQUIRE(scene.set_water_live_source(0, state.depth.address, state.bed.address));
     resolve_light(device, scene, day, on);
-    resolve_light(device, scene, night, off);
     reference_of(device, scene, day, direct_only(), wet, module);
     REQUIRE(module == "path_trace_water");
+  }
+  {
+    // A renderer draws by the settings its scene was made with (`SceneRenderer::create`), not by
+    // those it is handed, so the sun under the horizon takes a scene of its own.
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(device, data, night, &error), error);
+    REQUIRE(scene.set_water_live_source(0, state.depth.address, state.bed.address));
+    resolve_light(device, scene, night, off);
   }
   state.destroy(device);
 
@@ -382,9 +389,10 @@ void compare_direct(WaterQuality quality) {
   }
   const char* names[3] = {"10 mm", "0.5 mm", "dry"};
   for (u32 r = 0; r < 3; ++r) {
-    CAPTURE(names[r]);
+    const std::string name = names[r];  // a string prints, a pointer to characters its address
+    CAPTURE(name);
     REQUIRE(count[r] > 300u);
-    MESSAGE(names[r] << ": " << count[r] << " px, the sun's green " << mean_resolve[r] / count[r]
+    MESSAGE(name << ": " << count[r] << " px, the sun's green " << mean_resolve[r] / count[r]
                      << " by the resolve, " << mean_reference[r] / count[r]
                      << " by the path tracer; worst apart " << worst[r] << "; " << moved[r]
                      << " px off the dry state's reference");
@@ -537,7 +545,7 @@ TEST_CASE("wet reference: a uniform environment comes back from wet ground as it
     }
     for (u32 r = 0; r < 3; ++r) {
       REQUIRE(count[r] > 300u);
-      MESSAGE((quality == WaterQuality::High ? "high" : "low")
+      MESSAGE(std::string(quality == WaterQuality::High ? "high" : "low")
               << " tier, third " << r << ": returned " << mean[r][0] / (count[r] * sky[0]) << ", "
               << mean[r][1] / (count[r] * sky[1]) << ", " << mean[r][2] / (count[r] * sky[2]));
       for (u32 ch = 0; ch < 3; ++ch) {
