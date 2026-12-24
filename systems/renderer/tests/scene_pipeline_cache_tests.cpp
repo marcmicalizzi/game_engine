@@ -39,6 +39,22 @@ SceneDesc plain_hills(const test::TempDir& tmp) {
   return desc;
 }
 
+struct ScopedTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  ScopedTunable(const char* name, const char* value) {
+    tunable = tunables::find(name);
+    REQUIRE_MESSAGE(tunable != nullptr, name);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~ScopedTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+  ScopedTunable(const ScopedTunable&) = delete;
+  ScopedTunable& operator=(const ScopedTunable&) = delete;
+};
+
 }  // namespace
 
 TEST_CASE("renderer: a pipeline cache a list is off unless it is asked for") {
@@ -81,6 +97,31 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   const u64 with_water = scene_pipeline_list_key(lake, resolved, k_target);
   CHECK(with_water != key);
   CHECK(with_water != with_sky);
+
+  // What the file says that a constant or a pass answers. A tint (R261) is another resolve.
+  SceneDesc tinted = hills;
+  tinted.tints.push_back(InstanceTint{0, 1});
+  CHECK(scene_pipeline_list_key(tinted, resolved, k_target) != key);
+  // Whitecaps (W133) are water's: the switch names nothing on dry ground.
+  {
+    const ScopedTunable caps("renderer.water.whitecaps", "true");
+    CHECK(scene_pipeline_list_key(lake, resolved, k_target) != with_water);
+    CHECK(scene_pipeline_list_key(hills, resolved, k_target) == key);
+  }
+  CHECK(scene_pipeline_list_key(lake, resolved, k_target) == with_water);
+  // A live grid body's fitted levels (W241) bring three passes over the same grid without them,
+  // and a body the grid's own test refuses is not live and brings none.
+  SceneDesc live = lake;
+  SceneWater& body = *live.mesh_info.back().water;
+  body.body.shape.grid.emplace();
+  body.body.shape.grid->nx = 64;
+  body.body.shape.grid->nz = 64;
+  body.body.shape.grid->cell_m = 0.5f;
+  const u64 finest = scene_pipeline_list_key(live, resolved, k_target);
+  body.live_levels = true;
+  CHECK(scene_pipeline_list_key(live, resolved, k_target) != finest);
+  body.body.shape.grid->nx = 1;
+  CHECK(scene_pipeline_list_key(live, resolved, k_target) == with_water);
 
   // The settings that pick modules, and the format every colour attachment is made for.
   ResolvedSettings traced = resolved;

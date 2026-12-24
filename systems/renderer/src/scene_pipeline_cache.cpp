@@ -4,12 +4,15 @@
 #include <core/hash/hash.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/shader_library.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_pipeline_cache.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 
@@ -45,8 +48,23 @@ u64 mix_description(u64 h, const ScenePipelineDesc& desc) noexcept {
   return h;
 }
 
+// W241: a body of the description whose levels the renderer will fit (`live_fit_bodies`). The word
+// the reader left on the body, and the grid's own test through the bit the prediction set by it
+// (R273). As there, a body no instance places is read as drawn.
+bool live_levels_fitted(const SceneDesc& desc, const ResolveVariant& variant) noexcept {
+  if ((variant.diagnose & gfx::k_resolve_diagnose_water_live) == 0u) return false;
+  for (const SceneMeshInfo& info : desc.mesh_info)
+    if (info.water.has_value() && info.water->live_levels) return true;
+  return false;
+}
+
 // The scene file's facts, as the early compile's key reads them (`EarlyPipelines::start`), with
-// the two more a description names outright: its sky, and whether its instances come and go.
+// the three more a description decides: its sky, whether its instances come and go, and a live
+// body's fitted levels. **A fact added to `ScenePipelineFacts` that the scene file or a tunable
+// decides is copied here by hand**; one forgotten is two lists in one file, never a wrong pipeline.
+// Left out, because only the load knows them: masked materials, morph targets, the trail, the
+// cluster cache's room, what the sky's provider answers (the adaptation, the glow), and the vertex
+// colours (R244), which the meshes hold and the early compile does not guess either.
 ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& variant) {
   ScenePipelineFacts facts;
   facts.water = variant.water;
@@ -56,12 +74,18 @@ ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& 
   facts.light_cap = variant.light_cap;
   facts.specular = variant.specular;
   facts.reflect = variant.reflect;
-  facts.transmit = variant.transmit;
+  // R235, R270: a transmission is a mesh file's to declare, so today's prediction never has one and
+  // both are false; written as the early compile's worker writes them for the day it does.
+  facts.transmit = surface_transmit_enabled() && variant.transmit;
+  facts.pane_share = transmit_share_enabled() && variant.transmit;
   facts.projection = variant.projection;
   facts.sky = desc.sky.has_value();
   facts.dynamic = world_is_dynamic(desc.world, !desc.streamed.empty());
   facts.wet_reach = variant.water && water_wet_reach_tunable();
   facts.water_reflect_pass = variant.water && variant.shadows && water_reflect_pass_tunable();
+  facts.tint = variant.tint;                                     // R261
+  facts.whitecaps = variant.water && water_whitecaps_tunable();  // W133
+  facts.live_fit = live_levels_fitted(desc, variant);            // W241
   return facts;
 }
 
