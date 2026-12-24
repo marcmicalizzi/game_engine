@@ -101,7 +101,9 @@ for each, and also adds to what a driver compiles at a first launch**
 size alone).
 
 **Reading any build tree.** `tools/embed-costs.ps1` prints the largest and the sum as JSON, with the
-tree's compiler and version, and compiles nothing (`-Modules` lists every module):
+tree's compiler and version, and compiles nothing (`-Modules` lists every module). A tree with no
+measurement, or a file that is not one, is refused by name with exit 1; `tools.embed_costs`
+(`tools/embed-costs.Tests.ps1`) holds that over trees written in the test:
 
 ```powershell
 pwsh tools/embed-costs.ps1 -BuildDir build/linux-clang-debug
