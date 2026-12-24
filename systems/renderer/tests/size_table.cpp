@@ -7,6 +7,7 @@
 // commit.
 #include "../src/accumulation_pass.h"
 #include "../src/exposure_pass.h"
+#include "../src/sun_alternate.h"
 #include "../src/white_balance_pass.h"
 
 #include <core/base/size_table.h>
@@ -31,3 +32,5 @@ ENGINE_EXPECT_SIZE(224, 8, renderer::AccumulateParams);  // R317: the second wit
 ENGINE_EXPECT_SIZE(32, 4, renderer::LiveFitTransition);
 ENGINE_EXPECT_SIZE(104, 8, renderer::LiveFitBody);
 ENGINE_EXPECT_SIZE(32, 8, renderer::LiveFitPush);
+// R162: the sun's alternating rays' block a view (sun_alternate.slang).
+ENGINE_EXPECT_SIZE(56, 8, renderer::SunAlternateParams);

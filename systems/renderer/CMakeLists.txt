@@ -60,6 +60,8 @@ engine_module(NAME renderer LAYER systems
           src/water_live_detail.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
+          # R162: the sun's ray on alternating pixels, under renderer.shadow.sun_alternate.
+          src/sun_alternate.cpp
           # R391: the white balance, a frame pass under renderer.display.white.
           src/white_balance_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
@@ -105,6 +107,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/trail_tests.cpp
                     # R272: light that moves over a still surface under the accumulation.
                     tests/light_trail_tests.cpp
+                    # R162: the sun's ray on alternating pixels under the accumulation.
+                    tests/sun_alternate_tests.cpp
                     tests/shadow_map_tests.cpp tests/texture_tests.cpp tests/imported_streams_tests.cpp tests/imported_stochastic_tests.cpp tests/named_parts_tests.cpp
                     # R244: a mesh's vertex colour, collected, uploaded and drawn.
                     tests/vertex_color_tests.cpp

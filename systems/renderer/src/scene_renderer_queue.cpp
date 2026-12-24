@@ -156,6 +156,10 @@ void SceneRenderer::request_fact_set(u32 lack) {
   set.resolve = shaders_.get(choice.module, &why);
   if (set.resolve != nullptr && resolved_.shadows)
     set.half = shaders_.get("resolve_half_sun", &why);
+  // R162: the sun pass's slot made from the alternating module, by the renderer's own test.
+  const bool sun_alternates = sun_alternate_ != nullptr;
+  if (set.half != nullptr && sun_alternates)
+    set.sun_alternate = shaders_.get("sun_alternate", &why);
   if (set.resolve != nullptr && resolved_.gi_mode != GiMode::Off)
     set.gi =
         shaders_.get(scene_->has_terrain_materials() ? "gi_update_terrain" : "gi_update", &why);
@@ -166,6 +170,7 @@ void SceneRenderer::request_fact_set(u32 lack) {
   set.one_draw = true;  // `create_pipeline_queue` keeps the queue off otherwise
   set.linear = linear_wanted();
   if (set.resolve == nullptr || (resolved_.shadows && set.half == nullptr) ||
+      (sun_alternates && set.sun_alternate == nullptr) ||
       (resolved_.gi_mode != GiMode::Off && set.gi == nullptr) ||
       (reflect_pass && set.water_reflect == nullptr)) {
     set.refused = true;  // the meshes stay held, as for a failed entry (decision 6)
@@ -177,6 +182,7 @@ void SceneRenderer::request_fact_set(u32 lack) {
   set.key = hash_combine(set.resolve->hash, set.half != nullptr ? set.half->hash : 0u);
   set.key = hash_combine(set.key, set.gi != nullptr ? set.gi->hash : 0u);
   if (set.water_reflect != nullptr) set.key = hash_combine(set.key, set.water_reflect->hash);
+  if (set.sun_alternate != nullptr) set.key = hash_combine(set.key, set.sun_alternate->hash);
   set.key = hash_combine(set.key, static_cast<u64>(set.facts));
   set.key = hash_combine(set.key, fact_generation_);
   gfx::PipelineQueueEntryDesc entry;
@@ -237,9 +243,13 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
                                       sizeof(u64), spec, set.made.half_sun, error)) {
       return false;
     }
+    // One creation for both modules (R162), as `describe_scene_pipelines` has one description:
+    // whatever specializes the sun pass specializes the alternating one.
     if ((resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u &&
         !gfx::create_compute_pipeline(
-            device, set.half->module, "sun_pass_main", layouts, sizeof(u64),
+            device, set.sun_alternate != nullptr ? set.sun_alternate->module : set.half->module,
+            set.sun_alternate != nullptr ? "sun_alternate_main" : "sun_pass_main", layouts,
+            sizeof(u64),
             resolve_diagnosed(spec,
                               set.pipeline_facts.water ? gfx::k_resolve_diagnose_pass_water : 0u),
             set.made.sun_pass, error)) {

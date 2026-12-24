@@ -1295,6 +1295,13 @@ class SceneRenderer {
   u32 resolve_diagnose() const noexcept { return resolve_diagnose_; }
   // Whether the sun pass's pipeline was made, which a frame that shades then records (R283).
   bool sun_pass_built() const noexcept { return pipelines_.sun_pass.pipeline.valid(); }
+  // **The sun's ray on alternating pixels** (R162; src/sun_alternate.h): the device bytes it keeps,
+  // zero without `renderer.shadow.sun_alternate`; the bits the last submitted frame wrote — each
+  // view's plane of the pixels whose own ray was asked, then of those it was blocked for — or null;
+  // and whether that frame could take answers from the one before it. For a test and a report.
+  u64 sun_alternate_bytes() const noexcept;
+  const gfx::BufferResource* sun_alternate_history() const noexcept;
+  bool sun_alternate_carries() const noexcept;
   // Whether the water's reflection is a pass of its own in this renderer (R380): the switch as its
   // creation read it, where nothing refused it, and the pass's pipeline made.
   bool water_reflect_pass_built() const noexcept {
@@ -1656,6 +1663,16 @@ class SceneRenderer {
   // The engine's own accumulation (src/accumulation_pass.h): null unless
   // `renderer.reconstruction.accumulation` is on or mean.
   class AccumulationPass* accumulation_ = nullptr;
+  // The sun's ray on alternating pixels (src/sun_alternate.h; R162): null unless
+  // `renderer.shadow.sun_alternate` is on beside what it needs (settings.cpp says what). The
+  // functions are sun_alternate.cpp's; `dispatch_sun_pass` records one view of the sun pass, with
+  // whichever of the two pipelines its slot holds.
+  class SunAlternate* sun_alternate_ = nullptr;
+  void embed_sun_alternate();
+  bool create_sun_alternate(std::string* error);
+  void destroy_sun_alternate() noexcept;
+  void dispatch_sun_pass(gfx::CommandList cb, u32 view, u64 resolve_address, u32 width,
+                         u32 height) const;
   // A provider found by name (src/reconstruction_pass.h; R159): null unless
   // `renderer.reconstruction.provider` names one other than the engine's own.
   class ReconstructionPass* reconstruction_ = nullptr;
@@ -1775,6 +1792,7 @@ class SceneRenderer {
     ScenePipelineFacts pipeline_facts;
     const gfx::Shader* resolve = nullptr;
     const gfx::Shader* half = nullptr;  // where the resolve traces shadows
+    const gfx::Shader* sun_alternate = nullptr;  // where the sun pass alternates (R162)
     const gfx::Shader* gi = nullptr;    // where the bounce is on
     const gfx::Shader* water_reflect = nullptr;  // where the reflection is a pass (R380)
     bool one_draw = false;

@@ -460,6 +460,12 @@ tunables::Bool shadow_sun_pass{
     "renderer.shadow.sun_pass", false,
     "The sun's shadow ray in a pass of its own before the resolve, a bit a pixel, which the "
     "resolve reads instead of tracing; the picture is the same (R283; renderer.md, Shadows)"};
+tunables::Bool shadow_sun_alternate{
+    "renderer.shadow.sun_alternate", false,
+    "The sun pass's ray on alternating pixels while frames accumulate: a pixel traces every other "
+    "frame and takes its surface's last answer between; needs renderer.shadow.sun_pass, traced "
+    "shadows and renderer.reconstruction.accumulation=on, not mean, with light_moments 0 (R162; "
+    "renderer.md, The sun's ray on alternating pixels)"};
 tunables::Bool resolve_half_rate_centre{
     "renderer.resolve.half_rate_centre", false,
     "The centre's sun ray at half rate too, so the whole frame's (renderer.md, A shading rate by "
@@ -1473,6 +1479,28 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.accumulation_light_moments = static_cast<f32>(reconstruction_light_moments.get());
   out.accumulation_witness_view = reconstruction_witness_view.get();
   out.accumulation_head_rows = static_cast<u32>(reconstruction_accumulate_head_rows.get());
+  // R162: half the sun pass's rays, which only a blend can answer for. Refused with its reason, and
+  // the frame is then the one the other switches give. `mean` is what a picture is held to, and a
+  // pixel under the switch sees half the cycle's offsets; the second light witness restarts a pixel
+  // whose sample strays two frames running, and a carried answer repeats every stray.
+  if (shadow_sun_alternate.get()) {
+    const char* refused = nullptr;
+    if (!out.shadows || s.raster == RasterMode::Direct)
+      refused = "the resolve traces no sun ray";
+    else if (!shadow_sun_pass.get())
+      refused = "renderer.shadow.sun_pass is off";
+    else if (out.accumulation == Accumulation::Mean)
+      refused = "renderer.reconstruction.accumulation is mean, the reference: it has every ray";
+    else if (out.accumulation != Accumulation::On)
+      refused = "the accumulation is off, or a named provider stands in its place";
+    else if (out.accumulation_light_moments > 0.0f)
+      refused = "renderer.reconstruction.light_moments is on, and reads a carried answer as change";
+    out.sun_alternate = refused == nullptr;
+    if (refused != nullptr) {
+      ENGINE_LOG_WARN(log_renderer, "the sun's ray not on alternating pixels",
+                      log::field("reason", refused));
+    }
+  }
   out.gi_shell_clip = gi_shell_clip.get();
   out.gi_shell_first = gi_shell_first.get();
   out.gi_preroll = static_cast<u32>(gi_preroll.get());

@@ -420,6 +420,28 @@ TEST_CASE("frame loop: the desert overlook with the sun pass allocates nothing i
   CHECK(flown.buffers == 0);
 }
 
+// Roadmap R162 (renderer.md, "The sun's ray on alternating pixels"): the same with half the pass's
+// rays, whose two histories and blocks are made at the load; a frame swaps them and writes a block
+// a view. The premise is the provider's name and the pass's bit; that the rays alternate is
+// systems/renderer's own cases'.
+TEST_CASE("frame loop: the desert overlook with the sun's alternating rays allocates nothing" *
+          doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_sun_alternate");
+  const std::string file = overlook_scene(tmp);
+  if (file.empty()) return;
+  const Flown flown =
+      fly(tmp, "desert-overlook sun alternate", file,
+          committed_dir("desert-overlook") + "/camera-path.json",
+          {"--shadows", "rt", "--tunable", "renderer.shadow.sun_pass=true", "--tunable",
+           "renderer.shadow.sun_alternate=true", "--tunable",
+           "renderer.reconstruction.accumulation=on"});
+  if (!flown.ran) return;
+  REQUIRE(flown.provider == "engine");
+  REQUIRE(number(flown.summary, "resolve_diagnose") == 8u);  // gfx::k_resolve_diagnose_sun_pass
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
+
 // Whether this engine-view reads a scene with water: defined for this target, 0 or 1
 // (CMakeLists.txt).
 constexpr bool k_view_has_water = ENGINE_VIEW_WATER != 0;
