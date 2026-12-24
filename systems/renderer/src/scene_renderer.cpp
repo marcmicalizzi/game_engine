@@ -2157,7 +2157,8 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .water_reflect_pass = water_reflect_pass_,           // R380
                     .vertex_color = scene_->data().vertex_colors.any(),  // R244
                     .tint = scene_->data().tinted,                       // R261
-                    .whitecaps = water_whitecaps_held(scene_->data())};  // W133
+                    .whitecaps = water_whitecaps_held(scene_->data()),   // W133
+                    .coat = scene_->has_coated_materials()};             // R469
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -2683,6 +2684,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.tint = scene_->data().tinted;
   facts.whitecaps = water_whitecaps_held(scene_->data());
   facts.live_fit = live_fit_bodies(*scene_, nullptr, nullptr) != 0u;
+  facts.coat = scene_->has_coated_materials();  // R469
   return facts;
 }
 

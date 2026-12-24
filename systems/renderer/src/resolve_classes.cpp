@@ -286,6 +286,7 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R244: on every class, where the scene holds colours; R261: where it holds a tint.
           vertex_color_specialize(folded.specialization, scene_->data().vertex_colors.any());
           scene_tint_specialize(folded.specialization, scene_->data().tinted);
+          scene_coat_specialize(folded.specialization, scene_->has_coated_materials());  // R469
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

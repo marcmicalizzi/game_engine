@@ -488,9 +488,11 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_water_whitecaps);
   full.pane_share = true;  // R270: a transmitting material, loaded with its share given up
   adds(gfx::k_spec_transmit_share);
+  full.coat = true;  // R469: a material with a clear coat, loaded with its switch on
+  adds(gfx::k_spec_scene_coat);
   // R253's switch (0), on every traced module where a material may reflect.
   REQUIRE(tunables::apply_overrides("renderer.reflect.cut_m=100"));
   adds(gfx::k_spec_reflect_cut);
-  CHECK(fullest.count == 22u);
+  CHECK(fullest.count == 23u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

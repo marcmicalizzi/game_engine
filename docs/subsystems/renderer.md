@@ -2951,6 +2951,31 @@ where the bounce lights it, which is what a reflection's hit and a bounce's shad
 pane marked; a metallic pane and glass-street to the bytes they had; and both switches on, with the
 through ray then turned off, to the bytes of this one alone. No case reaches a hit through water.
 
+**A clear coat** (R469's first stage, 2026-12-24, written as text and not yet built or drawn).
+**`renderer.material.clear_coat`** (0 off, the default; 1 on from the next load) draws the coat a
+material states through `KHR_materials_clearcoat`: varnish, lacquer, a painted body, wet stone. The
+lobe, the bound it holds and where the record keeps it are [gfx](gfx.md), "A clear coat"; the sources
+are [clear coat grounding](../experiments/clear-coat-grounding.md).
+
+- **By the material alone.** Any imported material with a coat of strength over zero takes it. One that
+  is alpha-tested, or is marked seen through by either glass switch, keeps its numbers in the coat's
+  word and draws without it; the load logs which and why ("a clear coat not drawn").
+- **Off, nothing of it is there.** No record is marked and no pipeline names `gfx::k_spec_scene_coat`.
+  The modules' SPIR-V does change, by the constant and the branches on it, and folding those away is
+  the driver's, as for R270's. On, and only in a scene whose load found a coat
+  (`GpuScene::has_coated_materials`), the constant is set on the resolve's family and its folded
+  classes, the bounce's `gi_sample_main` and the reference's `path_trace_main`. The early compile does
+  not guess it, so such a scene makes its resolve at the load (`ResolveKey::coat`).
+- **What the coat reflects** is the lights and the ambient, along the surface's normal. It traces no
+  mirror ray: a smooth surface under it still does, dimmed by the coat, where the surface itself is
+  smooth enough to. A coat over a matte surface is therefore bright in the sun and blind to the scene.
+- **Not done**: the extension's textures; a coated material that a tile brings to a scene whose load
+  had none, which draws without its coat until the next load; a coat under water or seen from there.
+
+`scene_pipeline_list_tests.cpp` holds the constant to the pipelines that shade a material and to none
+by default, `clear_coat_tests.cpp` (gfx) the lobe and the resolve's bytes without it. What a default
+needs is its cost and pictures of a sample model beside the same without it, neither yet taken.
+
 ## Alpha-tested geometry
 
 Roadmap R65 (plan 04 §4.3). A material whose glTF `alphaMode` is `MASK` draws nothing where its base
@@ -5441,6 +5466,8 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 R270's `gfx::k_spec_transmit_share` (270) is one more on the resolve's family, the bounce's sample and the reference's pipeline, in a scene with a transmitting material loaded with `renderer.glass.share` on, and on none by default ("Glass seen through", "A pane not seen through").
 
 R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.reflect.cut_m` is over 0, the resolve traces and the scene has a smooth material. Its value is the distance, so each distance is a compile of its own.
+
+R469's `gfx::k_spec_scene_coat` is one more on the pipelines 270 goes on, in a scene with a coated material loaded with `renderer.material.clear_coat` on, and on none by default ("Glass seen through", "A clear coat").
 
 | id | constant | read in | set where |
 |---:|---|---|---|

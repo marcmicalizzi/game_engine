@@ -151,6 +151,18 @@ float specular_probability(float3 albedo, float metallic, float n_dot_v, float3 
   return clamp(specular / total, 0.05, 0.95);
 }
 
+// How often a clear coat's lobe is sampled (R469; brdf.slang, "a clear coat"): its share of the view
+// against what the surface under it has left to return, clamped as the pick above and unbiased for
+// the same reason. `albedo` is what the diffuse lobe keeps of the base colour.
+float coat_probability(float share, float3 albedo, float metallic, float3 fresnel) {
+  const float specular = sampling_luminance(fresnel);
+  const float under =
+      specular + (1.0 - metallic) * sampling_luminance(albedo) * (1.0 - specular);
+  const float total = share + (1.0 - share) * under;
+  if (total <= 1e-6) return 0.5;
+  return clamp(share / total, 0.05, 0.95);
+}
+
 // The density of a direction under the two-lobe mixture, which is what the estimator divides by:
 // one sample of a mixture is weighted by the *mixture's* density, never by the density of the
 // lobe that happened to produce it.

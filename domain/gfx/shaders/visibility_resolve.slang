@@ -2719,6 +2719,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   if (k_scene_transmit && transmission > 0.0)
     surface.diffuse_keep = brdf_transmitting_keep(transmission);
 #endif
+  // R469: a clear coat over the surface, which no other line builds; none in a pipeline without the
+  // constant. Its lobe is widened by the pixel's footprint where the surface's is.
+  float coat_alpha2 = 0.0;
+  if (material_coated(material) && sampled.normal_filter)
+    coat_alpha2 = screen_geometric_alpha2_at(geo, instance, tri, at);
+  const BrdfCoat coat =
+      material_coat(material, s.normal, s.geometric, surface.view, coat_alpha2);
   // **Foliage optics** (R164; brdf.slang, "foliage"; renderer.md, "Foliage lit from both sides"):
   // a material that declares them takes a light from behind its sheet (transmitted) and, for the
   // share of it whose normals are a sphere's, from any side; its shadow ray leaves from the side of
@@ -2878,6 +2885,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
           color = brdf_direct(wet_lit(surface, film_light, film_cos_view, params->sun.xyz),
                               params->sun.xyz, sun * v);
           if (foliage) color = foliage_direct(material, surface, params->sun.xyz, sun * v, color);
+          if (k_scene_coat && coat.weight > 0.0)
+            color = brdf_coat_over(coat, surface, params->sun.xyz, sun * v, color);
         }
       }
     }
@@ -3005,6 +3014,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic) +
                             brdf_env_specular_of(surface, n_dot_v));
     }
+    // R469: the coat's share of the ambient, and the rest under it. The coat itself reflects the
+    // ambient, not a traced ray; what the surface under it traced keeps the rest too.
+    if (k_scene_coat && coat.weight > 0.0) {
+      indirect = brdf_coat_ambient(coat, indirect, ambient);
+#ifdef RESOLVE_RAY_SHADOWS
+      traced_specular *= 1.0 - coat.share;
+#endif
+    }
     if (material.occlusion_texture != k_no_texture) {
       indirect *= projected ? sample_occlusion_projected(material, projection)
                             : sample_occlusion(material, uv, duv_dx, duv_dy);
@@ -3038,7 +3055,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                        (params->shadow_flags & (k_shadow_lights | k_shadow_cascades)) ==
                            k_shadow_lights;
     const float3 k_luma = float3(0.2126, 0.7152, 0.0722);
-    const float rest = params->light_tolerance * dot(color + indirect + sampled.emissive, k_luma);
+    float3 emitted = sampled.emissive;
+    if (k_scene_coat && coat.weight > 0.0) emitted *= 1.0 - coat.share;  // R469: through the coat
+    const float rest = params->light_tolerance * dot(color + indirect + emitted, k_luma);
     // The analytic lights: inverse square windowed to zero at the radius, spots by their cone, and
     // a shadow ray that stops short of the light itself; a directional light (the moon) has neither
     // falloff nor end. The cascaded maps shadow only the light they were drawn from.
@@ -3151,6 +3170,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         lit = brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir), light_dir,
                           radiance);
         if (foliage) lit = foliage_direct(material, surface, light_dir, radiance, lit);
+        if (k_scene_coat && coat.weight > 0.0)
+          lit = brdf_coat_over(coat, surface, light_dir, radiance, lit);
       }
       float v = 1.0;
       if ((card_law || (foliage ? foliage_lights(material, surface, light_dir)
@@ -3198,6 +3219,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         float3 shaded = brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir),
                                     light_dir, radiance * v);
         if (foliage) shaded = foliage_direct(material, surface, light_dir, radiance * v, shaded);
+        if (k_scene_coat && coat.weight > 0.0)
+          shaded = brdf_coat_over(coat, surface, light_dir, radiance * v, shaded);
         color += shaded;
       }
     }
@@ -3224,7 +3247,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     color += indirect;
     // Emission — the factor times the emissive texture — is radiance the surface gives off, added
     // after the lighting and touched by no shadow and no occlusion.
-    color += sampled.emissive;
+    color += emitted;
 #ifdef RESOLVE_WATER
     // The wet ground's film (S99; wet_ground.slang; water.md, "The swash"): the material took the
     // saturation before the lighting (darker, smoother); what a single-lobe hemisphere cannot give a

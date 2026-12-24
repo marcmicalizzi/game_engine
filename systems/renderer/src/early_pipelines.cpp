@@ -1236,6 +1236,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.vertex_color != stats_.key.vertex_color) add("vertex_color");  // R244
       if (key.tint != stats_.key.tint) add("tint");                          // R261
       if (key.whitecaps != stats_.key.whitecaps) add("whitecaps");
+      if (key.coat != stats_.key.coat) add("coat");  // R469
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

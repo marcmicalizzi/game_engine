@@ -11,7 +11,8 @@ and loses light and which remedies are published. This page is the one number pa
 needs: how much of the light that reaches it the engine's **own** lobe returns.
 
 The code is `domain/gfx/tests/energy_fit.h` and its cases, `energy_fit_tests.cpp`. Nothing the
-engine draws changes, and no engine target compiles a new line.
+engine draws changes, and no engine target compiles a new line. (Written 2026-12-24 and off: R469's
+[clear coat](clear-coat-grounding.md) reads the fit in `brdf.slang`, to scale what is under it.)
 
 ## What is integrated
 

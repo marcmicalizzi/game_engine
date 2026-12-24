@@ -39,6 +39,10 @@ void scene_tint_specialize(gfx::Specialization& spec, bool tinted) noexcept {
   if (tinted) spec.set(gfx::k_spec_scene_tint, 1u);
 }
 
+void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept {
+  if (coated) spec.set(gfx::k_spec_scene_coat, 1u);
+}
+
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
                                               u32 diagnose) noexcept {
   ResolvePipelineChoice out;
@@ -80,6 +84,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R244: on every module, where the scene holds colours (`renderer.material.vertex_color`, off).
   vertex_color_specialize(out.specialization, facts.vertex_color);
   scene_tint_specialize(out.specialization, facts.tint);  // R261
+  scene_coat_specialize(out.specialization, facts.coat);  // R469 (`renderer.material.clear_coat`)
   return out;
 }
 

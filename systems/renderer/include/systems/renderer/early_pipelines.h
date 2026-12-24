@@ -287,6 +287,9 @@ struct ResolveKey {
   bool vertex_color = false;
   bool tint = false;  // R261's (`gfx::k_spec_scene_tint`)
   bool whitecaps = false;           // W133's: an open body of the scene carries whitecaps
+  // R469's (`gfx::k_spec_scene_coat`): not guessed either, so a scene with a clear coat under
+  // `renderer.material.clear_coat` makes its resolve at creation.
+  bool coat = false;
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

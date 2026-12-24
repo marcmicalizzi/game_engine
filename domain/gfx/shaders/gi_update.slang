@@ -256,6 +256,9 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   surface.specular = material_specular(material);  // R234, as the resolve reads it
   surface.diffuse_keep = material_diffuse_keep(material);  // R235: whole at a hit, but for R270's
   float3 light = sampled.emissive;
+  // R469: the clear coat over the hit's surface, as a traced hit's (hit_shade.slang).
+  const BrdfCoat coat = material_coat(material, n, hit.geometric, surface.view, 0.0);
+  if (k_scene_coat && coat.weight > 0.0) light *= 1.0 - coat.share;
   const float3 sun_dir = params->sun.xyz;
   // **A foliage hit is lit as the resolve lights it** (R177; renderer.md, "Foliage lit from both
   // sides"; brdf.slang, "foliage"): the sun from behind its sheet through `transmit` and, for its
@@ -275,8 +278,10 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
         SkyParams* sky = (SkyParams*)params->sky_params;
         sun = sky_light_at(sky, hit.position, sun_dir, sky->sun_illuminance.rgb);
       }
-      light += optics ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
-                      : brdf_direct(surface, sun_dir, sun);
+      float3 lit = optics ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
+                          : brdf_direct(surface, sun_dir, sun);
+      if (k_scene_coat && coat.weight > 0.0) lit = brdf_coat_over(coat, surface, sun_dir, sun, lit);
+      light += lit;
     }
   }
   // **R347: the fires and lamps at the hit** (hit_shade.slang, `hit_lamps`; renderer.md, "What a
@@ -286,7 +291,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u ^
                                      asuint(dir.x) ^ hit_lamps_hash(asuint(dir.z)));
-    light += hit_lamps(params, surface, hit.position, hit.geometric, optics, transmit, spread,
+    light += hit_lamps(params, surface, coat, hit.position, hit.geometric, optics, transmit, spread,
                        bias, true, seed);
   }
   // The cache at the hit, and **nothing** where its cells are empty: only the picture's pixels
@@ -345,6 +350,9 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
         brdf_foliage_share(sampled.albedo, transmit), spread);
     return light + diffuse * env_albedo * (1.0 - sampled.metallic);
   }
+  // R469: under a coat the diffuse keeps what the coat leaves it. The coat's own share of the
+  // ambient is left out with the surface's specular share, which this bounce never added.
+  if (k_scene_coat && coat.weight > 0.0) ambient *= 1.0 - coat.share;
   return light + ambient * env_albedo * (1.0 - sampled.metallic);
 }
 

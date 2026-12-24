@@ -63,6 +63,7 @@ struct ScenePipelineFacts {
   bool tint = false;          // an instance declares a tint (`SceneData::tinted`, R261)
   bool whitecaps = false;  // an open body carries whitecaps (`water_whitecaps_held`, W133)
   bool live_fit = false;   // a live body's levels are fitted to its state (live_fit.h, W241)
+  bool coat = false;       // a clear coat (`has_coated_materials`, R469)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 
@@ -83,6 +84,9 @@ ResolvePipelineChoice water_reflect_pass_choice(const ScenePipelineFacts& facts,
 // was otherwise: the one rule the choice above, the resolve's class folds, the bounce's sampling
 // pass and the reference path tracer take, so no reader of a tinted scene is made without it.
 void scene_tint_specialize(gfx::Specialization& spec, bool tinted) noexcept;
+// R469: `gfx::k_spec_scene_coat` where a material of the scene holds a clear coat, by the same rule
+// and for the same four readers.
+void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept;
 
 // The settings read at the load that choose pipelines beyond the resolved settings.
 struct ScenePipelineOptions {

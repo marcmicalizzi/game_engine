@@ -63,6 +63,11 @@ struct Surface {
   // The share of the diffuse lobe kept (R235, brdf.slang's `diffuse_keep`): 1 but on a pane seen
   // through, which gives the rest to what lies behind it; the albedo stays whole for the F0.
   double diffuse_keep = 1.0;
+  // A clear coat (R469; brdf.slang, `BrdfCoat`): its strength, 0 for none, its roughness, and its
+  // unit normal, the surface's with no normal map. `coat_share` below is what it returns to the eye.
+  double coat = 0.0;
+  double coat_roughness = 0.0;
+  Dvec3 coat_normal{0.0, 0.0, 1.0};
 };
 
 // Mirrors gfx::ResolveLight, plus what the resolve's shadow ray decides about it: `shadowed`
@@ -306,10 +311,80 @@ inline Dvec3 foliage_eval_cos(const Surface& s, Dvec3 light_dir) {
   return sheet * (1.0 - s.spread) + diffuse * (back * (1.0 - s.spread) + sphere * s.spread);
 }
 
-// What the resolve calls for a light: `brdf_direct`, or `brdf_foliage_direct` for foliage.
+// ---- a clear coat (brdf.slang, "a clear coat"; R469) -------------------------------------------
+
+// `brdf_lobe_albedo`: E1 and B, what a GGX lobe returns towards one direction for a reflectance of
+// one and by Schlick's fifth power alone. R386's fit as the shader spells it out;
+// clear_coat_tests.cpp holds it to energy_fit.h's `evaluate`, which the fitter's cases hold to the
+// integral.
+struct LobeAlbedo {
+  double e1 = 0.0;
+  double b = 0.0;
+};
+inline LobeAlbedo lobe_albedo(double roughness, double n_dot_x) {
+  const double r =
+      roughness < k_min_roughness ? k_min_roughness : (roughness > 1.0 ? 1.0 : roughness);
+  const double x = n_dot_x < k_min_n_dot_v ? k_min_n_dot_v : (n_dot_x > 1.0 ? 1.0 : n_dot_x);
+  const double y = r * r;
+  const double y2 = y * y;
+  const double root = std::sqrt(x);
+  const double p = 0.610515727 + 0.978133235 * y - 6.73635083 * root * y + 11.7455668 * y2 -
+                   9.1794042 * root * y2 + 8.18550096 * x * y;
+  const double q = 2.97612213 * y + 2.36782216 * root * r * y + 1.73801213 * x;
+  const double white = 1.0 - x * y2 * p / (x * x * x + y2 * q);
+  const double v = y + 1.09331281 * x - 0.377439946 * root * r;
+  const double n = 15.2421712 + 25.8469763 * y + 7.46308342 * r - 38.6963527 * root * r;
+  const double d = 19.3196725 + 16.527085 * x + 70.1868359 * y - 58.2202225 * root * r;
+  const double w = ((1.0 - x) * v + y2 * n) / (v + y2 * d);
+  const double w2 = w * w;
+  LobeAlbedo out;
+  out.e1 = white < 1.0 ? white : 1.0;
+  const double b = out.e1 * (w2 * w2 * w);
+  out.b = b > 0.0 ? (b < out.e1 ? b : out.e1) : 0.0;
+  return out;
+}
+
+inline constexpr double k_coat_f0 = 0.04;
+
+// `brdf_coat_albedo`: the coat's directional albedo at strength one.
+inline double coat_albedo(double roughness, double n_dot_x) {
+  const LobeAlbedo lobe = lobe_albedo(roughness, n_dot_x);
+  return k_coat_f0 * lobe.e1 + (1.0 - k_coat_f0) * lobe.b;
+}
+
+// `BrdfCoat::share`: what the coat returns towards the eye, its strength in it.
+inline double coat_share(const Surface& s) {
+  return s.coat > 0.0 ? s.coat * coat_albedo(s.coat_roughness, dot(s.coat_normal, s.view)) : 0.0;
+}
+
+// `brdf_coat_lobe`: the coat's lobe with its strength and without the cosine.
+inline double coat_lobe(const Surface& s, Dvec3 light_dir, double n_dot_l) {
+  const double raw_n_dot_v = dot(s.coat_normal, s.view);
+  const double n_dot_v = raw_n_dot_v > k_min_n_dot_v ? raw_n_dot_v : k_min_n_dot_v;
+  const Dvec3 half_sum = light_dir + s.view;
+  const Dvec3 h = dot(half_sum, half_sum) > 1e-12 ? normalize(half_sum) : s.coat_normal;
+  const double alpha = alpha_of(s.coat_roughness);
+  const double f = f_schlick(splat(k_coat_f0), clamp01(dot(s.view, h))).x;
+  return s.coat * f *
+         (d_ggx(clamp01(dot(s.coat_normal, h)), alpha) * v_smith(n_dot_v, n_dot_l, alpha));
+}
+
+// `brdf_coat_over`: one light's answer with the coat over it, `under` the surface's own.
+inline Dvec3 coat_over(const Surface& s, Dvec3 light_dir, Dvec3 radiance, Dvec3 under) {
+  if (s.coat <= 0.0 || dot(s.normal, light_dir) <= 0.0) return under;
+  const double n_dot_l = dot(s.coat_normal, light_dir);
+  const double towards_eye = coat_share(s);
+  const double towards_light = s.coat * coat_albedo(s.coat_roughness, n_dot_l);
+  const Dvec3 kept = under * (1.0 - (towards_eye > towards_light ? towards_eye : towards_light));
+  if (n_dot_l <= 0.0) return kept;
+  return kept + radiance * (coat_lobe(s, light_dir, n_dot_l) * n_dot_l);
+}
+
+// What the resolve calls for a light: `brdf_direct`, `brdf_foliage_direct` for foliage, or
+// `brdf_coat_over` the first for a coated surface, which is never foliage (`set_clear_coat`).
 inline Dvec3 direct(const Surface& s, Dvec3 light_dir, Dvec3 radiance) {
-  if (!is_foliage(s)) return sheet_direct(s, light_dir, radiance);
-  return foliage_eval_cos(s, light_dir) * radiance;
+  if (is_foliage(s)) return foliage_eval_cos(s, light_dir) * radiance;
+  return coat_over(s, light_dir, radiance, sheet_direct(s, light_dir, radiance));
 }
 
 // `brdf_foliage_ambient`: the diffuse weights of the hemisphere for foliage; `transmit` is the
@@ -526,7 +601,11 @@ inline Dvec3 shade(const Surface& s, Dvec3 sun_dir, double sun_intensity, Dvec3 
     return color + (diffuse * albedo * (1.0 - s.metallic) + ambient * specular) * occlusion +
            emissive;
   }
-  color = color + ambient * (albedo * (1.0 - s.metallic) + specular) * occlusion + emissive;
+  // R469: the coat's share of the ambient before the occlusion, and the emission through the coat.
+  const double share = coat_share(s);
+  const Dvec3 under = ambient * (albedo * (1.0 - s.metallic) + specular);
+  const Dvec3 indirect = under * (1.0 - share) + ambient * share;
+  color = color + indirect * occlusion + emissive * (1.0 - share);
   return color;
 }
 
@@ -711,6 +790,62 @@ inline bool sample_bsdf(const Surface& s, Dvec3 v_local, double u_lobe, double u
   local.normal = Dvec3{0.0, 0.0, 1.0};
   local.view = v_local;
   out.weight = eval(local, l_local) * (l_local.z / out.pdf);
+  return true;
+}
+
+// sampling.slang's `coat_probability`: how often the coat's lobe is drawn, its share of the view
+// against what the surface under it has left to return.
+inline double coat_probability(double share, Dvec3 albedo, double metallic, Dvec3 fresnel) {
+  const double specular = luminance(fresnel);
+  const double under = specular + (1.0 - metallic) * luminance(albedo) * (1.0 - specular);
+  const double total = share + (1.0 - share) * under;
+  if (total <= 1e-6) return 0.5;
+  const double p = share / total;
+  return p < 0.05 ? 0.05 : (p > 0.95 ? 0.95 : p);
+}
+
+// path_trace.slang's draw on a coated surface (R469): the coat's visible normals about the coat's
+// own normal with `coat_probability`, the two-lobe mixture above otherwise, and every direction
+// weighed by the whole mixture's density. The local frame is the surface's shading normal's, z up,
+// and `coat_local` the coat's normal in it. `u` is four uniforms: the coat's choice, the lobe's and
+// the direction's two. Returns false where the shader ends the path.
+inline bool sample_coated_bsdf(const Surface& s, Dvec3 v_local, Dvec3 coat_local, const double u[4],
+                               BsdfSample& out) {
+  if (v_local.z <= 0.0) return false;
+  const double alpha = alpha_of(s.roughness);
+  const double coat_alpha = alpha_of(s.coat_roughness);
+  const Dvec3 fresnel = fresnel_of(s, v_local.z);
+  const double p_specular = specular_probability(s.albedo * s.diffuse_keep, s.metallic, v_local.z,
+                                                 fresnel);
+  Dvec3 tangent;
+  Dvec3 bitangent;
+  onb_from_normal(coat_local, tangent, bitangent);
+  const Dvec3 v_coat = to_local(v_local, tangent, bitangent, coat_local);
+  Surface local = s;
+  local.normal = Dvec3{0.0, 0.0, 1.0};
+  local.view = v_local;
+  local.coat_normal = coat_local;
+  const double p_coat = v_coat.z > 0.0 ? coat_probability(coat_share(local),
+                                                          s.albedo * s.diffuse_keep, s.metallic,
+                                                          fresnel)
+                                       : 0.0;
+  Dvec3 l_local;
+  if (u[0] < p_coat) {
+    const Dvec3 h = sample_ggx_vndf(v_coat, coat_alpha, u[2], u[3]);
+    l_local = to_world(h * (2.0 * dot(v_coat, h)) - v_coat, tangent, bitangent, coat_local);
+  } else if (u[1] < p_specular) {
+    const Dvec3 h = sample_ggx_vndf(v_local, alpha, u[2], u[3]);
+    l_local = h * (2.0 * dot(v_local, h)) - v_local;
+  } else {
+    l_local = sample_cosine_hemisphere(u[2], u[3]);
+  }
+  if (l_local.z <= 0.0) return false;
+  out.pdf = p_coat * ggx_vndf_pdf(v_coat, to_local(l_local, tangent, bitangent, coat_local),
+                                  coat_alpha) +
+            (1.0 - p_coat) * bsdf_pdf(v_local, l_local, alpha, p_specular);
+  if (!(out.pdf > 0.0)) return false;
+  out.direction = l_local;
+  out.weight = direct(local, l_local, splat(1.0)) * (1.0 / out.pdf);
   return true;
 }
 

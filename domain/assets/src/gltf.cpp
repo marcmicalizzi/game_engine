@@ -1125,12 +1125,12 @@ bool collect_images(const cgltf_data& data, MeshData& out, std::string* error) {
 // - `KHR_materials_ior` and `_specular` are read and **drawn** (R234): the BSDF (brdf.slang) takes
 //   the dielectric's F0 and F90 from them as the specifications define them; their textures are
 //   not read.
-// - `_clearcoat`, `_transmission`, `_volume` and `_sheen` are read
-//   into the record and **not drawn**: the BSDF has no coat lobe, no sheen lobe, and a visibility
-//   buffer with no sorted transmission or volume. Mapping any of them onto what is there would
-//   change the picture in a way the source did not ask for (a clearcoat folded into roughness makes
-//   lacquer matte), so each is kept for the BSDF row that adds its term, and the import says which
-//   a file uses.
+// - `_transmission`'s factor is drawn as a pane seen through (R235), and `_clearcoat`'s two factors as
+//   a coat over the surface (R469), each behind a switch of the renderer's that is off by default.
+// - `_volume` and `_sheen` are read into the record and **not drawn**: the BSDF has no sheen lobe,
+//   and a visibility buffer has no thick volume. Mapping either onto what is there would change the
+//   picture in a way the source did not ask for, so each is kept for the BSDF row that adds its
+//   term, and the import says which a file uses.
 void read_material_extensions(const cgltf_data& data, const cgltf_material& source,
                               Material& entry) {
   if (source.has_emissive_strength != 0) {
@@ -1162,10 +1162,18 @@ void read_material_extensions(const cgltf_data& data, const cgltf_material& sour
         source.specular.specular_color_texture.texture != nullptr)
       entry.extensions |= k_ext_specular_textures;
   }
+  // R469: drawn as a coat over the surface (gfx.md, "A clear coat"), its two factors validated here
+  // as external input: each 0..1, a NaN 0. Its three textures are not read: the coat is drawn at its
+  // factors, which the first two maps could only lower, on the surface's own normal.
   if (source.has_clearcoat != 0) {
     entry.extensions |= k_ext_clearcoat;
-    entry.clearcoat = source.clearcoat.clearcoat_factor;
-    entry.clearcoat_roughness = source.clearcoat.clearcoat_roughness_factor;
+    const auto unit = [](f32 v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; };
+    entry.clearcoat = unit(source.clearcoat.clearcoat_factor);
+    entry.clearcoat_roughness = unit(source.clearcoat.clearcoat_roughness_factor);
+    if (source.clearcoat.clearcoat_texture.texture != nullptr ||
+        source.clearcoat.clearcoat_roughness_texture.texture != nullptr ||
+        source.clearcoat.clearcoat_normal_texture.texture != nullptr)
+      entry.extensions |= k_ext_clearcoat_textures;
   }
   // R235: drawn as a thin-walled pane (renderer.md, "Glass seen through"), the factor validated
   // here as external input: 0..1, a NaN 0. Its texture is not read yet: the pane is seen through
@@ -1684,7 +1692,7 @@ void log_g2_import(const MeshData& mesh, std::string_view name) {
   if (not_drawn != 0) {
     ENGINE_LOG_INFO(log_assets, "glTF material extensions read and not drawn",
                     log::field("file", name), log::field("materials", not_drawn),
-                    log::field("clearcoat", (kinds & k_ext_clearcoat) != 0),
+                    log::field("clearcoat_textures", (kinds & k_ext_clearcoat_textures) != 0),
                     log::field("transmission_texture", (kinds & k_ext_transmission_texture) != 0),
                     log::field("volume", (kinds & k_ext_volume) != 0),
                     log::field("sheen", (kinds & k_ext_sheen) != 0),
@@ -2009,6 +2017,16 @@ bool source_mesh_hash(std::string_view path, u64& out, u64& bytes_out, std::stri
       break;
     }
   }
+  // And for a file whose material states a clear coat (R469): section 55 now carries its two
+  // factors, so an entry built before, which has no coat to draw, is rebuilt. A factor of 0 is no
+  // coat and moves neither the bytes nor the key.
+  for (cgltf_size i = 0; i < document.data->materials_count; ++i) {
+    const cgltf_material& material = document.data->materials[i];
+    if (material.has_clearcoat != 0 && material.clearcoat.clearcoat_factor > 0.0f) {
+      hash = hash_combine(hash, u64{0x4b4852434f415431ull});  // "KHRCOAT1"
+      break;
+    }
+  }
   // And for a file whose default scene has two named nodes or more carrying geometry (G225): its
   // container now carries sections 56 to 58, so an entry built before, which names no part, is
   // rebuilt; a file of one named object or of none keeps its key and its bytes.
@@ -2196,13 +2214,12 @@ void write_import_sections(const MeshData& mesh, geometry::ClusterFileData& data
     }
   }
   // Section 55 (R234): one record per entry when any material states its own reflectance or (R235)
-  // a transmission; a material that states none, and a default the caller appended, hold the
-  // extensions' defaults.
+  // a transmission or (R469) a clear coat; a material that states none, and a default the caller
+  // appended, hold the extensions' defaults.
   data.material_specular.clear();
   bool any_specular = false;
   for (const Material& m : mesh.materials)
-    any_specular =
-        any_specular || (m.extensions & (k_ext_ior | k_ext_specular | k_ext_transmission)) != 0;
+    any_specular = any_specular || cluster_file_specular(m).extensions != 0;
   if (any_specular) {
     data.material_specular.resize(data.materials.size(), geometry::ClusterFileMaterialSpecular{});
     for (u32 i = 0; i < mesh.materials.size() && i < data.materials.size(); ++i)
@@ -2253,6 +2270,8 @@ void write_named_parts(const MeshData& mesh, std::span<const u32> primitive_of_c
 static_assert(
     geometry::k_material_specular_transmission == k_ext_transmission,
     "section 55's transmission bit is the import's: the writer picks the record size by it");
+static_assert(geometry::k_material_specular_clear_coat == k_ext_clearcoat,
+              "section 55's coat bit is the import's: the writer picks the record size by it");
 
 geometry::ClusterFileMaterialSpecular cluster_file_specular(const Material& material) noexcept {
   geometry::ClusterFileMaterialSpecular record;
@@ -2262,18 +2281,26 @@ geometry::ClusterFileMaterialSpecular cluster_file_specular(const Material& mate
   record.color = material.specular_color;
   record.transmission =
       (material.extensions & k_ext_transmission) != 0 ? material.transmission_factor : 0.0f;
+  // R469: a coat of strength 0 is none, and its record is what it was.
+  if ((material.extensions & k_ext_clearcoat) != 0 && material.clearcoat > 0.0f) {
+    record.extensions |= geometry::k_material_specular_clear_coat;
+    record.clear_coat = geometry::pack_clear_coat(material.clearcoat, material.clearcoat_roughness);
+  }
   return record;
 }
 
 void set_material_specular(Material& material,
                            const geometry::ClusterFileMaterialSpecular& record) noexcept {
-  constexpr u32 kept = k_ext_ior | k_ext_specular | k_ext_transmission;
+  constexpr u32 kept = k_ext_ior | k_ext_specular | k_ext_transmission | k_ext_clearcoat;
   material.extensions = (material.extensions & ~kept) | (record.extensions & kept);
   material.ior = record.ior;
   material.specular = record.specular;
   material.specular_color = record.color;
   material.transmission_factor =
       (record.extensions & k_ext_transmission) != 0 ? record.transmission : 0.0f;
+  const bool coated = (record.extensions & k_ext_clearcoat) != 0;
+  material.clearcoat = coated ? geometry::clear_coat_factor(record.clear_coat) : 0.0f;
+  material.clearcoat_roughness = coated ? geometry::clear_coat_roughness(record.clear_coat) : 0.0f;
 }
 
 }  // namespace engine::assets

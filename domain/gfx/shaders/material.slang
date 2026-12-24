@@ -85,7 +85,7 @@ struct ResolveMaterial {
   uint samplers_occlusion_emissive; // low half occlusion, high half emissive
   float4 uv_transform;              // u' = x u + y v + offset.x, v' = z u + w v + offset.y
   float4 uv_offset;                 // xy; z an alpha-tested material's cutoff or a stochastic one's
-                                    // means, w the alpha-tested one's factor alpha
+                                    // means, w the alpha-tested one's factor alpha or a coat's bits
   float4 specular;                  // R234: rgb the dielectric's F0 - 0.04, w 1 - its F90; 0 none
 };
 
@@ -134,6 +134,31 @@ float material_diffuse_keep(ResolveMaterial material) {
       k_material_transmits)
     return 1.0;
   return brdf_transmitting_keep(material.uv_offset.w);
+}
+// **A clear coat** (gfx::set_clear_coat, R469; gfx.md, "A clear coat"; brdf.slang, "a clear coat"):
+// bit 7 of the flags word on the surface class, the coat's strength and roughness in `uv_offset.w`'s
+// bits. `k_scene_coat` (gfx::k_spec_scene_coat) is set true only where the scene holds a coated
+// material and was loaded with `renderer.material.clear_coat` on. Unset, which is the default, no
+// material is coated, and every line below a `material_coated` folds out of the pipeline.
+static const uint k_material_coat = 1u << 7;  // gfx::k_material_coat
+[vk::constant_id(R469_SPEC_SCENE_COAT_OWED)] const bool k_scene_coat = false;
+bool material_coated(ResolveMaterial material) {
+  // The surface class alone: bit 7 of the water class is its open body's (gfx::material_coated).
+  return k_scene_coat && (material.flags & (k_material_water | 512u | 0xFF000000u |
+                                            k_material_coat)) == k_material_coat;
+}
+// The coat over a point: `normal` the surface's interpolated normal with no normal map, turned to
+// the side of its plane, and `geometric_alpha2` what the pixel's footprint widens its lobe by, as
+// the surface's own is widened (0 at a ray's hit, which has no pixel). A material with no coat has
+// `brdf_coat_none`, whose weight is 0.
+BrdfCoat material_coat(ResolveMaterial material, float3 normal, float3 geometric, float3 view,
+                       float geometric_alpha2) {
+  if (!material_coated(material)) return brdf_coat_none();
+  const uint bits = asuint(material.uv_offset.w);
+  const float weight = float(bits & 0xffffu) / 65535.0;
+  const float roughness = float((bits >> 16u) - 0x80u) / 32511.0;
+  return brdf_coat_of(weight, brdf_filter_roughness(roughness, 0.0, geometric_alpha2),
+                      dot(normal, geometric) < 0.0 ? -normal : normal, view);
 }
 float material_foliage_transmit(ResolveMaterial material) {
   return float((material.flags >> 24u) & 15u) / 15.0;
