@@ -1746,7 +1746,7 @@ for every later open.
 
 ### A layer that tiles itself
 
-G192 (2026-12-22, written as text and not built; `DepositLayer` version 6, `cell_m` and `apron_m`;
+G192 (2026-12-22, first built 2026-12-24; `DepositLayer` version 6, `cell_m` and `apron_m`;
 [grounding](../experiments/rockfall-deposits.md#g192-a-layer-that-tiles-itself-2026-12-22)). One
 plan holds at most `max_samples`, about a kilometre square at a metre, so a world was cut into
 layers and every face a seam crossed lost its foot. With `cell_m` above zero the region is planned

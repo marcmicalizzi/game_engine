@@ -371,8 +371,8 @@ temperature](deposit-climate-grounding.md).
 G192 ([rocks: A layer that tiles itself](../subsystems/rocks.md#a-layer-that-tiles-itself)), for the
 forest proof of concept's gap 45: nineteen layers over 38 km², cut where `max_samples` said and not
 where the ground did, left 0.63 km² of faces with their feet in another layer. Nothing about a
-deposit changes; the question is how far a piece of the plan has to look to be the whole's. **Written
-as text: nothing here is measured**, and no new source was needed, since every reach is a rule this
+deposit changes; the question is how far a piece of the plan has to look to be the whole's. **Built
+2026-12-24; no walk is measured**, and no new source was needed, since every reach is a rule this
 page already grounds.
 
 | What a sample's deposit depends on | How far it reaches | What the cell does |
@@ -389,6 +389,12 @@ hold every face and make a cell's cost depend on the relief beside it. Cells cos
 load, for a memory that is a limit and not the region's area: a 38 km² layer at a metre planned
 whole would be 38 million samples, about 1.06 GB at 28 bytes each, where the entry keeps 117 MB. No
 triangle is added or moved.
+
+**What the cases show** (`deposits_tiling_tests.cpp`, 2026-12-24, on small test grounds). With an
+apron as long as the face the cells are the region's plan to the bit. With one of 32 m under a face
+of 60, 545 of 10,465 samples differ, by up to 0.78 m, and 93 feet are reported. Two layers with
+their seam through a face feed 3,695 m² of it to its feet, where one plan feeds 6,927 and the cells
+feed the same 6,927.
 
 **Owed**: the walk's cost, as a pair of flights of one path over one region small enough to be
 planned whole, `cell_m` 0 against 256, frame times and the longest tile's wait beside each other; and
