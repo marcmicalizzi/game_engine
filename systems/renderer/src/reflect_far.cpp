@@ -46,11 +46,11 @@ tunables::Int far_sun{
     "Whether a reflected hit in the far field takes its sun ray against the far field (1, its "
     "coarse neighbours shadow it) or is lit as if nothing stood beside it (0) (R260)"};
 tunables::Int far_keep{
-    "renderer.reflect.far_keep", 1, 0, 1,
+    "renderer.reflect.far_keep", 0, 0, 1,
     "Whether the far field's top level is kept from frame to frame while the eye stays in its 64 m "
-    "cell and no instance it holds is written (1), or built every frame (0, the measuring arm: the "
-    "same structure from the same origin, so the same picture). Read by a frame, and only with a "
-    "far field built (R276)"};
+    "cell and no instance it holds is written (1), or built every frame (0, the default until a "
+    "card has shown that the two draw the same picture: the same structure from the same origin). "
+    "Read by a frame, and only with a far field built (R276)"};
 
 constexpr gfx::BufferUsage k_far_address =
     gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;

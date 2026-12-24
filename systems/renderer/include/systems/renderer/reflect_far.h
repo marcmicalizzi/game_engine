@@ -11,17 +11,18 @@
 // whole, at one coarse cut of its mesh**, built once at load (a cluster structure a cluster of the
 // cut, one bottom-level structure a mesh shared by all its instances, as R242 asks).
 //
-// **Its top level is measured from the corner of the eye's 64 m cell, and kept while that cell and
-// its instances stand** (R276). Until 2026-12-23 it was measured from the eye itself, so every
-// frame wrote a record and built a structure over every instance slot of the scene, whether a pane
-// was in view or not. Nothing in it but the transforms depends on the eye, and from the cell's
-// corner those are the same for as long as the eye is in the cell. **The rays are moved instead**:
+// **Its top level is measured from the corner of the eye's 64 m cell, and with
+// `renderer.reflect.far_keep` kept while that cell and its instances stand** (R276). It was
+// measured from the eye itself, so every frame had to write a record and build a structure over
+// every instance slot of the scene, whether a pane was in view or not. Nothing in it but the
+// transforms depends on the eye, and from the cell's corner those are the same for as long as the
+// eye is in the cell. **The rays are moved instead**:
 // a far ray's origin, which the frame measures from its eye, is taken to the cell's corner by
 // adding the eye's own offset (`far_field_origin`, scene.slang; `reflect_far_ray_origin` here).
 // So no shader holds an absolute world position (ADR-0053): the numbers are an eye's place within
-// its cell and distances from that cell. A frame builds the top level again when the eye enters
-// another cell, when an instance the far field holds was written (`ReflectFarTop`), and when no
-// built one stands; every other frame records neither pass.
+// its cell and distances from that cell. A frame that keeps it builds the top level again when the
+// eye enters another cell, when an instance the far field holds was written (`ReflectFarTop`), and
+// when no built one stands; every other such frame records neither pass.
 //
 // **The hand-off is by distance along the ray** (Lumen's far field; surface_reflect.slang,
 // `surface_far`): inside the eye's shell the frame's structures answer, past it the far field, so
@@ -40,8 +41,9 @@
 //   renderer.reflect.far_mib      the memory it may hold; the smallest meshes are left out first
 //   renderer.reflect.far_sun      whether a far hit's sun ray traces the far field (else
 //   unshadowed)
-// And a measuring arm, `renderer.reflect.far_keep` (1): 0 builds the top level every frame, from
-// the same corner and the same records, so the two arms trace the same structure.
+// And whether the top level is kept, `renderer.reflect.far_keep`, **0 until a card has shown that
+// the kept one draws what a rebuilt one draws** (R276): 0 builds it every frame, from the same
+// corner and the same records, so the two arms trace the same structure.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -65,7 +67,7 @@ struct ReflectFarSettings {
   f32 error_m = 0.0f;  // renderer.reflect.far_error_m
   u32 mib = 0;         // renderer.reflect.far_mib (0: no ceiling)
   bool sun = false;    // renderer.reflect.far_sun
-  bool keep = true;    // renderer.reflect.far_keep
+  bool keep = false;   // renderer.reflect.far_keep
 };
 ReflectFarSettings reflect_far_settings() noexcept;
 

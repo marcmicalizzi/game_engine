@@ -318,6 +318,8 @@ struct Arm {
 
 TEST_CASE("reflect far: the top level is built when none stands, when stale, and in another cell") {
   const Vec3i here{3, 0, -2};
+  // Kept only where asked: off until a card has shown the two arms draw the same picture.
+  CHECK_FALSE(reflect_far_settings().keep);
   ReflectFarTop top;
   CHECK(reflect_far_rebuild(top, here, true));  // nothing built yet
   top.built(here);
