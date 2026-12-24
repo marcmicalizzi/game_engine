@@ -41,6 +41,7 @@
 #include <systems/renderer/far_tile.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
+#include <systems/renderer/handoff_band.h>
 #include <systems/renderer/pair_account.h>  // mesh_casters
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
@@ -1364,6 +1365,7 @@ struct MeshKey {
   // A mesh handed as its recipe (scene_gen.md, "A tile's meshes"): what it is, whatever its path.
   u64 identity = 0;
   bool finest_only = false;  // W226: one file at one level and with its levels is two meshes
+  scene_gen::HandoffBand handoff{};  // G246: and one file under two bands is two meshes
 };
 Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> meshes,
                                     Vector<std::pair<MeshKey, u32>>& seen, SceneDesc& out,
@@ -1378,7 +1380,8 @@ Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> me
     for (const auto& [key, scene_mesh] : seen) {
       if (identity != 0 ? key.identity == identity
                         : key.identity == 0 && key.path == mesh.path && key.name == mesh.name &&
-                              key.hash == mesh.hash && key.finest_only == mesh.finest_only) {
+                              key.hash == mesh.hash && key.finest_only == mesh.finest_only &&
+                              key.handoff == mesh.handoff) {
         found = scene_mesh;
         break;
       }
@@ -1398,8 +1401,11 @@ Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> me
       info.name = mesh.name;
       info.hash = mesh.hash;
       info.finest_only = mesh.finest_only;
+      info.handoff = mesh.handoff;
       out.mesh_info.push_back(std::move(info));
-      seen.push_back({MeshKey{mesh.path, mesh.name, mesh.hash, identity, mesh.finest_only}, found});
+      seen.push_back({MeshKey{mesh.path, mesh.name, mesh.hash, identity, mesh.finest_only,
+                              mesh.handoff},
+                      found});
     }
     index.push_back(found);
   }
@@ -4090,6 +4096,11 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     }
   }
   out.mesh_info = resolved.mesh_info;
+  // G246: under the projection the load's distance forms are cut for (`AuthoredStreaming`).
+  mesh_handoff_bands({out.mesh_info.data(), out.mesh_info.size()},
+                     resolved.authored.proj_scale > 0.0f ? resolved.authored.proj_scale
+                                                         : k_default_form_proj_scale,
+                     out.handoff_bands);
   out.name = resolved.name;
   out.file_hash = resolved.file_hash;
   out.mesh_primitives = out.sources[0].primitives;
@@ -4295,7 +4306,9 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     // space (gfx::InstanceDesc::bounds_padding). It is the caller's number: only the caller knows
     // which clips this instance will play.
     instance.bounds_padding = source.bounds_padding;
-    apply_handoff(instance, source.handoff, handoff_band);
+    apply_handoff(instance, source.handoff,
+                  mesh_handoff_band({out.handoff_bands.data(), out.handoff_bands.size()},
+                                    source.mesh, handoff_band));
     while (next_tint < resolved.tints.size() && resolved.tints[next_tint].instance < j)
       ++next_tint;  // an omitted instance's entry goes with it
     if (next_tint < resolved.tints.size() && resolved.tints[next_tint].instance == j)
@@ -4446,6 +4459,12 @@ bool make_instance(const SceneData& scene, const SceneInstance& source, u32 firs
   const Mat4 fit =
       source.mesh < scene.mesh_fit.size() ? scene.mesh_fit[source.mesh] : Mat4::identity();
   place_instance(source, fit, first_pair, out, tail_tint_of(scene, source));
+  // G246: the mesh's own band in place of the session's, where the scene has one.
+  if (source.handoff != 0 && !scene.handoff_bands.empty()) {
+    apply_handoff(out, source.handoff,
+                  mesh_handoff_band({scene.handoff_bands.data(), scene.handoff_bands.size()},
+                                    source.mesh, sward_handoff_band_tunable()));
+  }
   // A still form's instance is padded as its swaying source's are (G204;
   // `SceneData::still_padding`): the cull's choice over it is its choice over the mesh.
   if (source.mesh < scene.still_padding.size() &&

@@ -202,8 +202,9 @@ u64 flora_source_hash(const FloraFile& file);
 // change of any of them moves every flora key.
 u64 fold_foliage_optics(u64 h) noexcept;
 
-// Includes the bytes of base-colour images consumed by the LOD bake. Pure without a host;
-// a host that supplies images must successfully read every referenced bake input.
+// Includes the bytes of the images consumed by the LOD bake, for every recipe that bakes from
+// images: the build asks the same function which those are (`far_bake`, flora.cpp; G321). Pure
+// without a host; a host that supplies images must successfully read every referenced bake input.
 bool flora_source_hash_with(const FloraFile& file, const assets::MeshGeneratorInputs& inputs,
                             u64& out, std::string& error);
 

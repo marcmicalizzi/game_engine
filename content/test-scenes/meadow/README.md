@@ -8,6 +8,9 @@ what still needs acceptance. `camera-path.json` moves through 1, 5, 20 and 80 m.
 `tools/sward-cook.ps1 -Out $env:ENGINE_LOCAL_ROOT/sward/2026-10-25/meadow` cooks a
 dense tall-fescue family by default, the ground layer, density paint, heightfield and scene outside the checkout. `-Recipe <file>` selects another management state; `-Species` optionally overrides its species. No generated
 PNGs, meshes, height grids or capture outputs belong here. It also writes recipes and provenance.
+`-FarShare centred` (or `moved`, `quartered`, `off`; G275) also cooks each class's far card at its sixteenths and writes
+the entry's `far_share` ([the far card's steps](../../../docs/experiments/grass-sward.md#the-far-cards-steps-g275)).
+`off` still cooks the steps, so the patches' keys move; leave `-FarShare` out for the cook without them.
 
 The fixture has a field, three existing birches at a shaded clearing edge, a slope, a wet pond margin and a trail. Its
 layout is a deliberately small acceptance fixture, not a botanical/ecological simulation. Density

@@ -229,6 +229,21 @@ inline constexpr u8 k_no_ring = 0xFFu;
 
 // ---- placements ---------------------------------------------------------------------------------
 
+// **The band a mesh's placements hand over in, declared by size** (G246;
+// docs/experiments/sward-band-by-leaf-width.md): a mesh whose finest feature is `w` metres wide and
+// is to hand over where that feature covers `n` pixels says `pixel_m = w / n`, the size one pixel
+// covers at the band's centre, and `fade`, the band's width as a share of the centre's distance.
+// The host turns it into metres with its projection. `pixel_m` 0, the default, is the host's own
+// band. It is a property of the mesh and of no kind of thing, so any generator may declare it; a
+// patch's near and far forms must declare the same one, or the two would leave a gap or a double
+// cover between them. It is read for the placements that carry a hand-off role. One file declared
+// under two bands is two scene meshes; a recipe is one mesh however many hand it, in the first's.
+struct HandoffBand {
+  f32 pixel_m = 0.0f;
+  f32 fade = 0.0f;
+  friend bool operator==(const HandoffBand&, const HandoffBand&) = default;
+};
+
 // A mesh a placement instances: a path the reader resolves through the derived-data cache as it
 // does any scene mesh (glTF, GLB or `.clusters`), the name a summary knows it by, and the content
 // hash its bytes must have (0: unchecked).
@@ -265,6 +280,7 @@ struct PlacementMesh {
   std::string recipe;
   f32 reach = 0.0f;
   bool finest_only = false;
+  HandoffBand handoff;  // G246: the band its placements with a hand-off role carry
 
   PlacementMesh() = default;
   PlacementMesh(std::string mesh_path, std::string mesh_name, u64 mesh_hash = 0,

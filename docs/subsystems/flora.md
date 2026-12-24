@@ -289,15 +289,19 @@ ground is the top view composed over a floor of thatch, moss and soil (G141, "Th
 sward", below), its blades at the blade's roughness 0.7 and the floor between them at the floor's.
 The deliberately
 permissive cut selects the authored card rung; the cook rejects any retained non-card cluster.
-This is a ring policy, **not** a one-pixel error guarantee. Blades and cards keep
-roughness 0.7. External material overrides are refused for sward to preserve the bake's source.
+This is a ring policy, **not** a one-pixel error guarantee.
+A recipe's `card_steps` (G275; 0 to 15, 0 none and out of the key) adds that many thinner cards,
+`distance-sNN.clusters`, NN sixteenths of the drawn leaves, nested, over the card's one atlas.
+Blades and cards keep roughness 0.7. External material overrides are refused for sward to preserve the bake's source.
 Generated files stay outside
 the checkout. The optional `bake_level` depth output leaves existing atlas bytes unchanged.
 
 The `sward` placement generator reads `SwardPlacements`: a bounded tile window, 1/2 m cells,
 the mask's **palette** layer index, and ascending density families of near/card mesh paths.
 The same cooked `TerrainMaskPaint` is the runtime density field. Ring 1 picks a class by
-cell hash; ring 0 and a whole read draw the class above, thinned in the cell (G272), and a 1 m
+cell hash, or with `far_share` on (G275, off by default; its families name `steps`) draws the card's
+cooked step nearest the paint's share, which is then an even inner cell's card too
+([the far card's steps](../experiments/grass-sward.md#the-far-cards-steps-g275)); ring 0 and a whole read draw the class above, thinned in the cell (G272), and a 1 m
 cell a painted edge crosses draws the class at its densest point with a feathered line across
 its square, fit to the paint at nine points (G278, bit 7 of `Placement::handoff`, its card
 thinned evenly to the line's mean; [grass sward](../experiments/grass-sward.md#a-painted-edge-that-is-not-the-cell-grid)).
@@ -311,6 +315,9 @@ since stage 2 (2026-12-20) the patch carries the block's mean as its thinning co
 ring's card a block of its own in its own frame, the whole read carries the blocks, and the
 renderer reads a read-whole scene's blocks part by part; it stays off until a streamed tile's
 blocks reach the renderer ([stage 2](../experiments/sward-brush-paint.md#stage-2-as-built)).
+`handoff_leaf_px` (G246, off) gives the entry its own near-to-card band, centred where its drawn leaf
+(`leaf_width_mm`, a cook's `drawn_leaf_width_mm`) covers that many pixels and `handoff_fade` of the
+distance wide; no placement moves ([the band](../experiments/sward-band-by-leaf-width.md)).
 The finite lattice gives collision-free nonzero u32 IDs, one a cell (the cover beneath an edge
 shares its cell's); windows exceeding that ID space are refused. **Ring 0 places each patch twice** (G136, 2026-11-08): its near form, named
 `k_handoff_near`, and after every near form its card, `k_handoff_far`, at the same place and turn
@@ -1302,17 +1309,15 @@ images of both materials (the last two since G93); same-path edits invalidate th
 hash takes each image's hash from the host's `hash_image` when it has one (since W75: a load's one
 identity per image, a material pack's from its index, so a cooked forest reads no base colour to key
 its trees) and from the bytes otherwise — the same number either way.
-**Which species the images key is the species table's answer** (G122, 2026-11-18): every profile
-of the table (`geometry::k_flora_species` with `profile`, `detail::is_tree_species`) bakes a chain
-from `Tree::card_bake_px`/`impostor_px`, so every one is keyed by its atlases, beside the bare
-`broadleaf`, `birch`, `ancient`, `conifer`, the alpine profiles and every regeneration form. Until
-then a list kept beside the key named maple, oak, elm, beech, ash and walnut and missed the five
-profiles added after it — basswood, black_cherry, sycamore, aspen and alder baked their atlases and
-an edit to a leaf or bark image did not move their key. `impostor_tests.cpp` walks the table and
-flips a byte of each atlas for every profile. **What rebuilds**: in a world with any of the five
-whose recipe bakes a chain (the default does) and whose materials name an image (a recipe's or a
-pack's), each such container is keyed anew once and recooks at its next load; no other species'
-key moves, and a world without images keys them as it did.
+**Which recipes the images key is the answer the bake asks too** (`far_bake`, flora.cpp; G321,
+2026-12-22): it says, in `solve_flora`'s order, which families hand back a chain, which of those
+sample images (all but the sward) and whether the recipe's resolutions ask for a level; the build
+refuses levels it does not expect. A list beside the key had missed five tree profiles until G122
+and, until G321, the five shrub profiles: an edit to a leaf or bark image their recipe names served
+the old star from the cache (a fetched pack's image was keyed by the hashes in its `pack.json`).
+`impostor_tests.cpp` walks every kind of recipe and flips a byte of each image. **What rebuilds**:
+a shrub profile's container that bakes a star and whose materials name an image (a recipe's or a
+pack's), once; no other key moves, nor any without images.
 Direct pure calls without an image host retain solver colours and the ellipse fallback, and the
 faces' geometry normals and the leaf's scalar roughness. Solver cache version **9** invalidated
 the previous geometry and atlases. Normal and roughness images are baked since G93 (the bake

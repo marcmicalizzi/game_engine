@@ -399,6 +399,19 @@ f64 sward_kind_drawn_width_scale(const Sward& p, u32 kind) noexcept {
   const u32 n = sward_kinds(p, kinds);
   return kind < n ? kinds[kind].widen : 1;
 }
+f64 sward_drawn_leaf_width_m(const Sward& p) noexcept {
+  if (sward_profile(p.species) == nullptr || !sward_mix_in_range(p)) return 0;
+  SwardKind kinds[k_sward_mix_most + 1];
+  const u32 n = sward_kinds(p, kinds);
+  f64 widest = 0;
+  for (u32 k = 0; k < n; ++k) {
+    const SwardProfile& profile = *kinds[k].profile;
+    const f64 mean =
+        .5 * (static_cast<f64>(profile.width_min_m) + static_cast<f64>(profile.width_max_m));
+    widest = std::max(widest, mean * kinds[k].widen);
+  }
+  return widest;
+}
 namespace {
 // G265: whether leaf `i` of a sward drawn `widen` times its species' width is one of those drawn:
 // the first, and from there the first index past each further multiple of `widen`, so
@@ -790,6 +803,8 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "triangle_budget (0..100000)";
   else if (p.card_px < 32 || p.card_px > 256 || (p.card_px & (p.card_px - 1)) != 0)
     field = "card_px (power of two 32..256)";
+  else if (p.card_steps >= k_sward_card_sixteenths)
+    field = "card_steps (0..15)";  // G275
   // G299 (sward-crowns-grounding.md, section 3.2): the crown pattern's fields, a tussock's only.
   else if (p.crown_pattern == CrownPattern::corners && p.tussock_spacing_m == 0)
     field = "crown_pattern (corners is a tussock's only)";

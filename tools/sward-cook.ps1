@@ -19,7 +19,14 @@ param(
   # the sward's reach: the near blades' hand-off band ends at 27 m (25 + 4 / 2) and the meadow's
   # cards end with its 64 m field (flora.md, "Near and far").
   [double]$DetailNearM = 27,
-  [double]$DetailFarM = 64
+  [double]$DetailFarM = 64,
+  # G275: named, cooks each class's far card at every sixteenth between it and the class below it
+  # and writes the entry's `far_share` ('off' names the steps and leaves the pick, so one cook is
+  # both sides of a comparison by one word of scene.json). Not named, the cook it always was.
+  [ValidateSet('','off','centred','moved','quartered')][string]$FarShare = '',
+  # G246: the entry's own hand-off band, centred where its drawn leaf covers this many pixels
+  # (docs/experiments/sward-band-by-leaf-width.md); 0 writes nothing and keeps the session's band.
+  [ValidateRange(0,8)][double]$HandoffLeafPx = 0
 )
 $ErrorActionPreference = 'Stop'
 $swardRoot = Split-Path $PSScriptRoot
@@ -37,8 +44,12 @@ $swardSource = Get-Content -LiteralPath $Recipe -Raw | ConvertFrom-Json -AsHasht
 if ($swardSource.species -ne 'sward') { throw 'Recipe must name the sward solver.' }
 if ($PSBoundParameters.ContainsKey('Species')) { $swardSource.sward.species = $Species }
 $swardDensity = if ($swardSource.sward.ContainsKey('density')) { $swardSource.sward.density } else { 1.0 }
+$swardBelow = 0.0
 foreach ($density in @(0.25,0.5,0.75,1.0)) {
-  $near = @(); $cards = @()
+  $near = @(); $cards = @(); $steps = @()
+  # The sixteenths of this class that lie above the class below it, and under the whole of it.
+  $stepCount = if ($FarShare) { [int][Math]::Ceiling(16 * (1 - $swardBelow / $density)) - 1 } else { 0 }
+  $swardBelow = $density
   for ($variant = 0; $variant -lt $Variants; ++$variant) {
     $name = 'd{0}-v{1}' -f [int]($density*100),$variant
     $folder = Join-Path $swardOut $name
@@ -47,14 +58,20 @@ foreach ($density in @(0.25,0.5,0.75,1.0)) {
     $swardPatch.sward.seed = 8801
     $swardPatch.sward.variant = $variant
     $swardPatch.sward.density = $density * $swardDensity
+    if ($FarShare) { $swardPatch.sward.card_steps = $stepCount }
     $swardPatch | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $folder 'patch.flora.json')
     $formArgs = if ($Form) { @('--sward-form', $Form) } else { @() }
     & $swardExe flora (Join-Path $folder 'patch.flora.json') (Join-Path $folder 'patch.clusters') @formArgs `
       --no-materials --sward-assets $folder > (Join-Path $folder 'build.json')
     if ($LASTEXITCODE -ne 0) { throw "Sward build failed: $name" }
     $near += "$name/patch.clusters"; $cards += "$name/distance.clusters"
+    for ($step = 16 - $stepCount; $step -lt 16; ++$step) {
+      $steps += '{0}/distance-s{1:d2}.clusters' -f $name,$step
+    }
   }
-  $swardFamilies += @{density=$density; near=$near; cards=$cards}
+  $swardFamily = @{density=$density; near=$near; cards=$cards}
+  if ($FarShare) { $swardFamily.steps = $steps }
+  $swardFamilies += $swardFamily
 }
 & $swardExe terrain-synth (Join-Path $swardOut 'ground.json') --kind mountain --size 129 `
   --spacing-mm 1000 --origin-mm '-64000,-64000' --seed 0 > (Join-Path $swardOut 'ground-build.json')
@@ -87,6 +104,12 @@ try {
 } finally { $paint.Dispose() }
 $scene = Get-Content -LiteralPath (Join-Path $swardRoot 'content/test-scenes/meadow/scene.json') -Raw | ConvertFrom-Json -AsHashtable
 $scene.placements[0].params.families=$swardFamilies
+if ($FarShare) { $scene.placements[0].params.far_share = $FarShare }
+if ($HandoffLeafPx -gt 0) {
+  $scene.placements[0].params.handoff_leaf_px = $HandoffLeafPx
+  $scene.placements[0].params.leaf_width_mm =
+    [double](Get-Content -LiteralPath (Join-Path $swardOut 'd100-v0/provenance.json') -Raw | ConvertFrom-Json).drawn_leaf_width_mm
+}
 $scene.terrain.materials.detail_near_m = $DetailNearM
 $scene.terrain.materials.detail_far_m = $DetailFarM
 # G141: the sward layer's far colour, the real canopy's, from the bake the layer names.
