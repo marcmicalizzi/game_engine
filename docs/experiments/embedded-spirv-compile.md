@@ -55,8 +55,8 @@ containers or the GPU server. Clang is 18.1.3 (`1ubuntu1`), the containers' rele
 (`6ubuntu2~24.04.2`); slangc is 2026.17.1. The peak is the meter's on Linux, `wait4`'s `ru_maxrss`: the
 peak resident set of the largest single process of the compile, the driver's children included. It
 is the process's own, so the other build on the machine (a load average of 6.6 to 7.4 over the four
-cores) does not move it; it does move the seconds, which are upper bounds and are not to be set
-beside the first table's. Nor is a resident set the same measure as MSVC's private commit.
+cores for the new form) does not move it; it does move the seconds, which are upper bounds and are
+not to be set beside the first table's. Nor is a resident set the same measure as MSVC's private commit.
 
 **The new form**, every module of the tree's 92 at main 55eb8adda, from the builds' own `.cost` files:
 
@@ -69,9 +69,27 @@ The largest is `visibility_resolve_rt_water_terrain_stochastic` for both. The su
 need not coincide, so it bounds what a build could hold at once and measures nothing; a module of a
 few kilobytes already costs Clang 82 MiB and GCC 17.
 
+**The old form**, at the base the first table names (64ed993a4), whose sixteen modules slangc wrote
+here at the same 38,790,104 bytes, the largest at the same 7,074,944. One compile each, load average
+8 to 12:
+
+| Compile | Clang 18.1.3, `linux-clang-debug`: peak MiB, seconds | GCC 13.3.0, `linux-gcc-release`: peak MiB, seconds |
+|---|---|---|
+| `early_pipelines.cpp`, the sixteen headers holding their bytes (64ed993a4) | **6,329**, 84.1 | **5,117**, 83.7 |
+| the largest module's header alone, a list of values (64ed993a4) | 1,220, 11.0 | 1,159, 15.2 |
+| `early_pipelines.cpp`, the headers declaring (55eb8adda) | **280**, 3.7 | **438**, 6.2 |
+
+So the old form cost these two about a third and a little over a quarter of MSVC's 18.5 GB, at about
+160 bytes and 130 a byte of SPIR-V above what the file takes without them, and the change took Clang's largest compile of
+embedded bytes from 6.2 GiB to under 0.7. The compile was the base's own `compile_commands.json`
+entry for the file, its compiler cache taken off the front and `-o` sent to a scratch object, after a
+build of the shader headers and the generated schema headers alone
+(`engine_shaders_gfx_build`, `engine_shaders_renderer_build`), run as
+`shader-meter <cost file> <that command>`.
+
 **What a byte costs.** Clang's peak is a straight line in the module's bytes: over the nine modules
 of 3 to 8.4 MB, 79 MiB and **about 75 MiB a million bytes** of SPIR-V, each within half a MiB of the
-line; and the largest module of an earlier main padded with its own bytes and compiled alone read
+line; and the largest module of d9568e43e padded with its own bytes and compiled alone read
 794 MiB at 9.5 million bytes, 869 at 10.5 and 975 at 11.9, on the same line with no step. **It
 crosses the 1,024 MiB ceiling at about 12.5 million bytes**, half as much again as the largest module
 today. GCC's line is 16 MiB and about 11 a million bytes, which no module size in sight brings near
@@ -152,7 +170,8 @@ the SPIR-V files the manifest names. `gfx::ShaderLibrary`'s reload from the mani
 
 A host tool (`engine_host_tool()`) writing the object directly, COFF for MSVC and ELF for GCC and
 Clang, would cost no compile at all. It was not chosen: B already costs a module's compile less than
-two seconds and 50 MiB, which is under the noise of the build beside it, and a writer of two object
+two seconds and 50 MiB (MSVC's figures; Clang's memory is the section above's, and this form is the one
+with no such line), which is under the noise of the build beside it, and a writer of two object
 formats (sections, symbol tables, the GNU stack note an ELF linker warns without, what LTO and the
 sanitizers expect of an object) is code to keep right for no measurable gain.
 
