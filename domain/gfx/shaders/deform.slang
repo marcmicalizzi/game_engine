@@ -917,7 +917,8 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, uint instance_index, Def
 }
 
 // ---- a live body's grid (water_live_grid.h; water.md, "A body drawn from the live state"; W192) ---
-// `gfx::WaterLiveGrid`, the one mirror: 64 bytes, in a water record's `cache` word.
+// `gfx::WaterLiveGrid`, one of its three mirrors (water.slang's and live_fit.slang's are the
+// others): 64 bytes, in a water record's `cache` word.
 struct WaterLiveGrid {
   uint64_t state;  // plane 0 of this frame's copy: nx * ny f32 depths
   uint64_t bed;    // nx * ny f32, above the datum

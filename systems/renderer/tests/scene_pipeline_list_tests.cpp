@@ -22,6 +22,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
@@ -544,6 +545,9 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
     case Slot::deform_alloc_tiles:
     case Slot::deform_alloc_scan:
     case Slot::deform_alloc_place: push = sizeof(gfx::DeformAllocParams); break;
+    case Slot::live_fit_pyramid:
+    case Slot::live_fit_spans:
+    case Slot::live_fit_write: push = sizeof(LiveFitPush); break;
     case Slot::motion: push = sizeof(u64); break;
     case Slot::clas_chunks: push = sizeof(gfx::ClusterChunkParams); break;
     case Slot::tlas_references:
@@ -813,6 +817,56 @@ TEST_CASE("renderer: the water's reflection pass is described only for a rendere
     CHECK(passes == (made ? 1u : 0u));
     CHECK(scene_pipeline_list(on, resolved, options).size() ==
           scene_pipeline_list(off, resolved, options).size() + passes);
+  }
+}
+
+// W241: a scene with no body `renderer.water.live_levels` left its levels (every scene with the
+// switch off) is described without the fit's three pipelines, and one with a body is that list
+// with the three added, in the descriptions and in the hand-written list alike. Off any device.
+TEST_CASE("renderer: the live bodies' fit is described only for a scene that has one") {
+  for (u32 bits = 0; bits < 4; ++bits) {
+    INFO("bits " << bits);
+    ResolvedSettings resolved;
+    resolved.deform_pass = true;  // a live body is deformed under any settings
+    resolved.rt_chain = (bits & 1u) != 0;
+    resolved.vertex_path = (bits & 2u) != 0;
+    ScenePipelineFacts none;
+    none.water = true;
+    ScenePipelineFacts fitted = none;
+    fitted.live_fit = true;
+    const ScenePipelineOptions options;
+    const gfx::Format colour = gfx::Format::R8G8B8A8Unorm;
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(none, resolved, options, colour);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(fitted, resolved, options, colour);
+    const auto of_the_fit = [](const ScenePipelineDesc& d) {
+      return std::strcmp(d.module, "live_fit") == 0;
+    };
+    u32 named = 0;
+    for (const ScenePipelineDesc& d : base)
+      named += of_the_fit(d) ? 1u : 0u;
+    CHECK(named == 0u);
+    // Every other description in its place, field for field as the name's and the slot's.
+    REQUIRE(with.size() == base.size() + 3u);
+    u32 at = 0;
+    for (const ScenePipelineDesc& d : with) {
+      const std::string wrong = field_error(d, fitted, resolved, options, colour);
+      CHECK_MESSAGE(wrong.empty(), wrong);
+      if (of_the_fit(d)) {
+        ++named;
+        continue;
+      }
+      REQUIRE(at < base.size());
+      const bool same_slot = d.slot == base[at].slot && d.index == base[at].index;
+      CHECK(same_slot);
+      CHECK(std::strcmp(d.entry, base[at].entry) == 0);
+      ++at;
+    }
+    CHECK(named == 3u);
+    CHECK(at == base.size());
+    CHECK(count_of(scene_pipeline_list(none, resolved, options), "live_fit") == 0u);
+    CHECK(count_of(scene_pipeline_list(fitted, resolved, options), "live_fit") == 3u);
   }
 }
 
