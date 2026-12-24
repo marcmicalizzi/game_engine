@@ -13,9 +13,11 @@ Methods and figures are taken from them and cited; no listing of either is follo
 
 **The walk is on the screen.** Even steps in space read some pixels many times and skip others, as perspective has it. McGuire and Mara step evenly in pixels: a point's homogeneous coordinates over w, and 1 / w itself, are affine along the ray's image, so each step's depth is exact and no pixel is read twice.
 
-**A depth says where a surface starts.** They treat a sample as a slab of a stated thickness, chosen to suit the scene's objects, and note that a very large one is reasonable over a single layer. Too thin, and a surface seen at a grazing angle is stepped through; too thick, and a thing the ray passes behind is taken for what it meets. The report shows both: stripes and doubled shadows by thickness, bands by too few steps. Both papers refine a coarse crossing by halving.
+**A depth says where a surface starts.** They treat a sample as a slab of a stated thickness, chosen to suit the scene's objects, and note that a very large one is reasonable over a single layer. Too thin, and a surface seen at a grazing angle is stepped through; too thick, and a thing the ray passes behind is taken for what it meets. The report shows strips where few steps meet a large thickness, and thin things missed where the steps are few. It halves a coarse crossing down, and shows what that mends; McGuire and Mara name the same refinement as open to whoever steps more than a pixel at a time. They would step more than a pixel for rough surfaces only, where detail hides it, so on still water, with a path longer than its steps, bands are the first thing to look for.
 
-**Where it has no answer**, by both: what another surface hides, what lies outside the picture, and rays that come back towards the camera; all fall to an environment. McGuire and Mara also draw a guard band round the picture. The report fades by the distance from the picture's middle, in a form that does not reach zero at the border, so it is not used.
+**Where it has no answer**, by both: what another surface hides, what lies outside the picture, and rays that come back towards the camera. McGuire and Mara fall back to an environment map or to another structure, and advise a guard band round the picture. The report falls back to the surface's own colour and fades by the distance from the picture's middle, in a form that reaches zero at the corners and only a half at the middle of a side, so it is not used.
+
+**What is met is shaded for the ray.** The report shades the met surface again and does not read its lit colour, since the surface is seen from another place. This page comes to the same below, for a second reason.
 
 **What it cost them.** Rippled water's reflections took 2 ms at 1920x1080 on a GeForce GTX 650M; 25 steps at every pixel of that size 1.2 ms on a GeForce Titan and 6.4 ms on the 650M, and 25 is what they call the least for a reasonable picture. The report's time is a line in the steps. None of these is a figure for this renderer, whose march is followed by a surface's whole shading.
 
@@ -28,7 +30,7 @@ Methods and figures are taken from them and cited; no listing of either is follo
 | The sun's shadow maps | whole before the resolve | the met surface's sunlight |
 | The lit colour of the far shore | **nowhere**: the resolve is one draw a class that writes encoded, dithered colour | nothing to read |
 
-So the march needs no pass, no buffer and no change of the frame's order, and it cannot read a lit pixel. What stands in is the met pixel's surface, shaded a second time towards the water by the function a traced hit is shaded by. That is dearer than a read of colour, and it is right where a read is not: the light a surface sends to the water and not to the eye.
+So the march needs no pass, no buffer and no change of the frame's order, and it cannot read a lit pixel. What stands in is the met pixel's surface, shaded a second time towards the water by the function a traced hit is shaded by. That is dearer than a read of colour, by how much is not measured, and it is right where a read is not: the light a surface sends to the water and not to the eye.
 
 ## What is chosen
 
@@ -45,7 +47,7 @@ The surface the ray leaves is in the depth too, one value at each pixel's centre
 
 ## What it leaves
 
-A thing thinner than a step can be stepped over, and the sky shows: missing, never wrong. A leaf seen from its other side is refused. The first crossing the march believes and the facing refuses ends the walk. Nothing dims the belief at the reach's end, 4 km, which open ground rarely meets.
+A thing thinner than a step can be stepped over, and the sky shows: missing, never wrong. A leaf seen from its other side is refused. The first crossing the march believes and the facing refuses ends the walk. Nothing dims the belief at the reach's end, 4 km, which open ground rarely meets. On a sloping stretch of river the mirrored view may run into the water it left: the facing refuses the water's own surface, and what stands past it is lost to the sky.
 
 **A smooth solid surface** needs the same call in the untraced modules' own surfaces, and a start clear of a surface that is not level: the rule above is for level water. **A rough one** needs its lobe: many rays and something to gather them over frames, or a blurred lit colour by roughness, which the frame does not have. **What is behind the camera or out of the picture** needs a second view, a mirrored one for a level lake or a set of probes. **A long path at few steps** wants a pyramid of the nearest depth.
 
