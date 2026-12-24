@@ -359,14 +359,19 @@ renderer terrain_holes_tests.cpp 1  # b105-msvc-debug
 renderer terrain_rings_tests.cpp 1  # b105-msvc-debug
 renderer texture_bound_reserve_tests.cpp 1  # b105-msvc-debug
 renderer vertex_id_tests.cpp 1  # b105-msvc-debug
-water resolve_class_water_tests.cpp 544  # b105-msvc-debug
-water refract_scene_tests.cpp 511  # b105-msvc-debug
-water reflect_scene_tests.cpp 437  # b105-msvc-debug
+water reflect_bank_tests.cpp 305  # its case's seconds in b105-msvc-debug (T454), to measure
+water refract_scene_tests.cpp 223  # its cases' seconds in b105-msvc-debug (T454), to measure
+water resolve_class_under_water_tests.cpp 218  # its case's seconds in b105-msvc-debug (T454), to measure
+water resolve_sweep_water_tests.cpp 214  # its cases' seconds in b105-msvc-debug (T454), to measure
 water still_pool_pair_tests.cpp 210  # b105-msvc-debug
+water water_eye_scene_tests.cpp 181  # its cases' seconds in b105-msvc-debug (T454), to measure
 water wet_reach_scene_tests.cpp 154  # b105-msvc-debug
 water open_seam_scene_tests.cpp 139  # b105-msvc-debug
+water reflect_scene_tests.cpp 132  # its cases' seconds in b105-msvc-debug (T454), to measure
 water swash_scene_tests.cpp 121  # b105-msvc-debug
 water early_variant_tests.cpp 115  # b105-msvc-debug
+water resolve_class_water_tests.cpp 113  # its cases' seconds in b105-msvc-debug (T454), to measure
+water vertex_colour_bed_tests.cpp 107  # its case's seconds in b105-msvc-debug (T454), to measure
 water reflect_ambient_scene_tests.cpp 103  # b105-msvc-debug
 water water_reflect_pass_tests.cpp 79  # b105-msvc-debug
 water wind_scene_tests.cpp 65  # b105-msvc-debug

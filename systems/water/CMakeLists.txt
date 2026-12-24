@@ -30,16 +30,24 @@ engine_module(NAME water LAYER systems OPTIONAL WHOLE_ARCHIVE
 # and 478 s (docs/ci/parts-and-the-line.md, "The water suite in four parts"). A day on, with the
 # estimates of files not yet measured, the rows are 2,179 s and four parts 545 s, one new test file
 # from the line; five are 453 s at the most, which is one file ("The renderer's suite in seven
-# parts, the water's in five", the same page).
+# parts, the water's in five", the same page). By the rows of 2026-12-24 five are about 532 s each
+# and no file is more than 305 s ("The water's three long files, split", the same page).
 engine_module_tests(NAME water PARTS 5
   SOURCES tests/water_tests.cpp tests/query_tests.cpp tests/water_scene_tests.cpp tests/fill_tests.cpp tests/shore_scene_tests.cpp tests/size_table.cpp tests/swash_tests.cpp tests/swash_scene_tests.cpp
           tests/channel_tests.cpp tests/channel_scene_tests.cpp tests/reflect_scene_tests.cpp
           tests/wet_ground_scene_tests.cpp
           tests/refract_scene_tests.cpp
+          # T454: the cases that compile pipelines of their own on a cold card, a file each: the
+          # reflected bank of sand, the eye under the water, and a coloured bed under it.
+          tests/reflect_bank_tests.cpp tests/water_eye_scene_tests.cpp
+          tests/vertex_colour_bed_tests.cpp
           # S107: ground outside an outline is dry ground, whatever its height.
           tests/dry_bank_scene_tests.cpp
           # R151: the resolve by pixel class on a basin, the ground by the module without water.
           tests/resolve_class_water_tests.cpp
+          # W370, R316: the same from under the water, and the resolve's measurement words and the
+          # reflection's shortcut (T454: apart, for the pipelines each compiles).
+          tests/resolve_class_under_water_tests.cpp tests/resolve_sweep_water_tests.cpp
           # W136: the "water wind" pass and the lift's bound, on a GPU.
           tests/wind_scene_tests.cpp
           # W161: a channel's water lit as the scene lets it, and shaded by its vertices.
@@ -91,9 +99,9 @@ engine_module_tests(NAME water PARTS 5
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-  # refract_scene_tests.cpp holds the hit's sun under the water to gfx's double-precision water
-  # reference (S86), which lives with gfx's tests; wind_scene_tests.cpp opens its device through
-  # the renderer's test profile (test_device.h).
+  # refract_scene_tests.cpp and water_eye_scene_tests.cpp hold the light under the water to gfx's
+  # double-precision water reference (S86, W370), which lives with gfx's tests;
+  # wind_scene_tests.cpp opens its device through the renderer's test profile (test_device.h).
   target_include_directories(engine_water_tests PRIVATE ${CMAKE_SOURCE_DIR}/domain/gfx/tests
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)
 endif()
