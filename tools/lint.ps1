@@ -211,12 +211,12 @@ $rules = @(
   # stays, the marker with its reason: an intrusive count's last release, a third-party API's own
   # ownership (Jolt's Ref and global factory), a deleter, a deliberate leak to process exit.
   # `Pending` lists the files T15's count found owning raw pointers that unique ownership would
-  # hold (pimpls, the renderer's passes, the audio backend's devices): reported, exit 0, and
+  # hold, of which the renderer's two passes are left: reported, exit 0, and
   # emptied by roadmap T369.
   @{ Name = 'raw-new'; Marker = 'allow-raw-new'; Scope = 'engine'; CodeOnly = $true; StripStrings = $true
      MarkerReason = $true; CaseSensitive = $true
      Pattern = '(?<![\w.>])(?<!\boperator\s*)new\s+(?!\()[A-Za-z_:]|(?<![\w.>])(?<!=\s*)(?<!\boperator\s*)delete\b(?!\s*static_cast\s*<\s*[\w:]+\s*\*\s*>\s*\(\s*\w+\s*\)\s*;)(\s*\[\s*\])?\s*[A-Za-z_(*:]'
-     Pending = @('domain/audio/src/backend.cpp', 'systems/renderer/src/reconstruction_pass.cpp',
+     Pending = @('systems/renderer/src/reconstruction_pass.cpp',
                  'systems/renderer/src/scene_renderer.cpp')
      Message = 'a raw new or delete is an owner nothing tracks; own through core/containers or std::unique_ptr (make_unique), or a registration point''s context closed by delete static_cast<T*>(context), or mark a use that has to stay with // engine-lint: allow-raw-new <reason>, see docs/plan/08-toolchain.md §8.1' }
 )

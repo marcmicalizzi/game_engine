@@ -37,10 +37,7 @@ void reset_stream(Stream& stream, const ClipSource& source, u32 start_frame, boo
 }
 
 void close_stream(Stream& stream) noexcept {
-  if (stream.decoder != nullptr) {
-    backend::close_stream_decoder(stream.decoder);
-    stream.decoder = nullptr;
-  }
+  stream.decoder.reset();
   stream.file.close();
   stream.opened = false;
 }
@@ -88,7 +85,7 @@ bool open_source(Stream& s) noexcept {
                     log::field("channels", u32{format.channels}));
     return false;
   }
-  if (s.start_frame != 0 && !backend::seek_stream_decoder(s.decoder, s.start_frame)) {
+  if (s.start_frame != 0 && !backend::seek_stream_decoder(s.decoder.get(), s.start_frame)) {
     ENGINE_LOG_WARN(log_audio, "stream seek failed", log::field("clip", s.source.key),
                     log::field("frame", s.start_frame));
     return false;
@@ -120,7 +117,7 @@ u32 read_source(Stream& s, f32* out, u32 frames) noexcept {
     return n;
   }
   DecodeStatus status = DecodeStatus::Ok;
-  const u32 got = backend::read_stream_decoder(s.decoder, out, frames, status);
+  const u32 got = backend::read_stream_decoder(s.decoder.get(), out, frames, status);
   if (status != DecodeStatus::Ok) {
     ENGINE_LOG_WARN(log_audio, "stream decode failed", log::field("clip", s.source.key),
                     log::field("frame", s.source_frame),
@@ -136,7 +133,7 @@ bool rewind_source(Stream& s) noexcept {
     s.source_frame = 0;
     return true;
   }
-  if (!backend::seek_stream_decoder(s.decoder, 0)) {
+  if (!backend::seek_stream_decoder(s.decoder.get(), 0)) {
     ENGINE_LOG_WARN(log_audio, "stream seek failed", log::field("clip", s.source.key),
                     log::field("frame", u32{0}));
     s.failed = true;
