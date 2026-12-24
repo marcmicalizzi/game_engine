@@ -33,7 +33,7 @@ TEST_CASE("decay: each entry of the table squared is the one before it") {
 
 TEST_CASE("decay: half is left after one half-life, to the thousandth") {
   CHECK(decay(10'000, 24 * k_hour, 24 * k_hour) == 5'000);
-  CHECK(decay(10'001, 24 * k_hour, 24 * k_hour) == 5'000);  // 5000.5: the fraction is dropped
+  CHECK(decay(10'001, 24 * k_hour, 24 * k_hour) == 5'000);    // 5000.5: the fraction is dropped
   CHECK(decay(-10'001, 24 * k_hour, 24 * k_hour) == -5'000);  // toward zero, not down
   CHECK(decay(10'000, 48 * k_hour, 24 * k_hour) == 2'500);
   CHECK(decay(10'000, 0, 24 * k_hour) == 10'000);
@@ -93,9 +93,9 @@ TEST_CASE("curve: Davenant's points, and straight lines between them") {
   CHECK(price_ratio(curve, 700) == 2'600);
   CHECK(price_ratio(curve, 600) == 3'800);
   CHECK(price_ratio(curve, 500) == 5'500);
-  CHECK(price_ratio(curve, 650) == 3'200);     // half way from 3,800 to 2,600
-  CHECK(price_ratio(curve, 0) == 5'500);       // level below half
-  CHECK(price_ratio(curve, 1'500) == 1'000);   // and above whole
+  CHECK(price_ratio(curve, 650) == 3'200);    // half way from 3,800 to 2,600
+  CHECK(price_ratio(curve, 0) == 5'500);      // level below half
+  CHECK(price_ratio(curve, 1'500) == 1'000);  // and above whole
   i64 last = k_max_ratio;
   for (i64 coverage = 0; coverage <= 1'100; ++coverage) {
     const i64 ratio = price_ratio(curve, coverage);

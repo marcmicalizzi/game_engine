@@ -447,9 +447,9 @@ struct Raiser {
     for (u32 i = 0; i < count; ++i) {
       Push push;
       push.target = id(1u + (batch.begin + i) % 6u);
-      push.amount = static_cast<i64>((context.tick.value * 131u + batch.begin * 37u + i * 17u) %
-                                     4'001u) -
-                    2'000;
+      push.amount =
+          static_cast<i64>((context.tick.value * 131u + batch.begin * 37u + i * 17u) % 4'001u) -
+          2'000;
       emit.raise(self->type, push);
     }
   }

@@ -340,9 +340,9 @@ class Economy {
   Vector<Price> prices_;
   Vector<Curve> curves_;
   Vector<GoodTotals> goods_;
-  Vector<Name> names_;   // sorted by id
-  Vector<u32> active_;   // variables away from rest or with a band unsaid, sorted by id
-  Vector<Rule> rules_;   // sorted by id, once, when attached
+  Vector<Name> names_;  // sorted by id
+  Vector<u32> active_;  // variables away from rest or with a band unsaid, sorted by id
+  Vector<Rule> rules_;  // sorted by id, once, when attached
   EconomyCounters counters_;
 
   events::EventBus* bus_ = nullptr;
