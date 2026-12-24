@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R476",
+  "reason": "The experiments index has one line a page, and this branch adds the motion blur grounding page.",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 440
+  }
+}
