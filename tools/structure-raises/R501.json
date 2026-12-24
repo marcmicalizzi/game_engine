@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R501",
+  "reason": "the limit of 64 constants on the two pages that state it: what it was, the count beside it, what follows it when it moves and the cases that hold it",
+  "date": "2026-12-24",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 11,
+    "page:docs/subsystems/gfx.md": 674,
+    "page:docs/ci/what-to-run.md": -2
+  }
+}
