@@ -97,6 +97,8 @@ engine_module_tests(NAME water PARTS 6
           tests/water_eye_tests.cpp
           # R380: the water's reflection from a pass of its own is the resolve's own bytes.
           tests/water_reflect_pass_tests.cpp
+          # R462: the reflection through the frame's own depth, where nothing is traced.
+          tests/water_march_tests.cpp
           # W133: whitecaps and wind streaks, their cover counted over the double mirror; no device.
           tests/whitecap_tests.cpp
           # R344: the reference path tracer's wet ground against the resolve's.

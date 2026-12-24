@@ -17,6 +17,7 @@
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
+#include <systems/renderer/water_march.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
@@ -268,6 +269,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
             folded.specialization.set(gfx::k_spec_transmit_share, 1u);
           // W373: the choice's other water switch, on the water classes alone, off the default.
           water_shore_fade_specialize_class(folded.specialization, c);
+          // R462: the walk's constant, on every class, since each is made from the choice's module.
+          water_march_specialize(folded.specialization, water, resolved_.shadows);
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);

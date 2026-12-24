@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R462",
+  "reason": "R462: the walk through the frame's depth stands in four untraced water modules of its own, so that the sixteen others keep their bytes with the switch off; its section on the water page, one paragraph each on the two pages of constants, and the grounding page's index row",
+  "date": "2026-12-24",
+  "by": "R462",
+  "deltas": {
+    "gfx.resolve_modules": 4,
+    "page:docs/subsystems/renderer.md": 323,
+    "page:docs/subsystems/gfx.md": 386,
+    "page:docs/subsystems/water.md": 2514,
+    "page:docs/experiments/README.md": 426
+  }
+}

@@ -68,7 +68,8 @@ struct ScenePipelineFacts {
 
 // The resolve's module and its specialization (R177, R213, R234, R71, R235, R236, R283).
 struct ResolvePipelineChoice {
-  const char* module = nullptr;  // its name in the shader library (`resolve_module_name`)
+  // Its name in the shader library (`resolve_module_name`, or R462's `water_march_module`).
+  const char* module = nullptr;
   gfx::Specialization specialization;
 };
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
