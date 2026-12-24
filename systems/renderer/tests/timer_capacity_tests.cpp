@@ -369,7 +369,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
     rig.renderer.wait_idle();
     const TimerStats timer = rig.renderer.stats().timer;
     MESSAGE("zones opened " << timer.most_zones << " of capacity " << timer.capacity << ", lost "
-                            << timer.most_lost << (traced ? " (traced" : " (maps alone")
+                            << timer.most_lost << std::string(traced ? " (traced" : " (maps alone")
                             << ", renderer.frame.zones " << std::string(published) << ")");
     CHECK(timer.most_zones > 0u);
     CHECK(timer.most_lost == 0u);
