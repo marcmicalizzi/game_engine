@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string_view>
 
 namespace engine::city {
@@ -83,6 +84,13 @@ bool positive(f32 v) { return v > 0.0f && std::isfinite(v); }
 bool fraction(f32 v) { return v >= 0.0f && v <= 1.0f; }
 
 bool length_in_range(f32 v) { return v >= -grid::k_max_length_m && v <= grid::k_max_length_m; }
+
+// A length as a refusal says it: "0.004 m".
+std::string metres(f32 v) {
+  char text[32];
+  std::snprintf(text, sizeof text, "%g m", static_cast<f64>(v));
+  return text;
+}
 
 }  // namespace
 
@@ -675,6 +683,12 @@ bool params_from_schema(const IslandParams& source, Params& out, std::string& er
       !length_in_range(p.arterial_spacing) || !length_in_range(p.district_size)) {
     error =
         "greenbelt, the harbour, tile_size, arterial_spacing and district_size are at most 100 km";
+    return false;
+  }
+  // The plan divides the city's area by its square.
+  if (to_cm(p.district_size) < 1) {
+    error = "district_size of " + metres(p.district_size) +
+            " rounds to zero centimetres, and at least one is needed";
     return false;
   }
   for (const Vec2& v : p.coastline) {

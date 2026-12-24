@@ -450,6 +450,27 @@ TEST_CASE("city params hostile: a length past 100 km is refused before it become
   refused(source, "an infinite block_max");
 }
 
+// Hostile (P73): a district's size was asked only to be positive, and 0.004 m is positive and 0 cm.
+// The plan divides the city's area by the size's square, so making that island ended the process.
+// The least size that is something, 1 cm, makes a plan: every block of the city its own district.
+TEST_CASE("city params hostile: a district size that rounds to nothing is refused") {
+  IslandParams source = default_island_params();
+  source.radius = 900.0f;
+  source.district_size = 0.004f;
+  Params p;
+  std::string error;
+  CHECK_FALSE(params_from_schema(source, p, error));
+  CHECK(error ==
+        "district_size of 0.004 m rounds to zero centimetres, and at least one is needed");
+
+  source.district_size = 0.0051f;
+  REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
+  CHECK(p.district_size_cm == 1);
+  Plan plan;
+  REQUIRE_MESSAGE(generate_plan(p, plan, error), error);
+  CHECK(plan.districts.size() > small_plan().districts.size());
+}
+
 // Every length and area of the building rules, by the name the schema gives it: its numbers but the
 // counts and the one fraction, so a length added to the rules is asked for here without a line.
 template <class Fn>
