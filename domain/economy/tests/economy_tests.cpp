@@ -480,8 +480,10 @@ TEST_CASE("a push and a step allocate nothing") {
   const u64 before = mem::allocation_counter();
   for (u64 n = 200; n >= 1u; --n)
     economy.push(id(n), static_cast<i64>(n) * 10);
+  const u32 moving = economy.active();
   for (i64 hour = 1; hour <= 400; ++hour)
     economy.step(GameTime::from_hours(hour));
   CHECK(mem::allocation_counter() == before);
+  CHECK(moving == 200u);  // every push was taken, so the list was filled while it was counted
   CHECK(economy.active() == 0u);
 }
