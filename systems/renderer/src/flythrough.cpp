@@ -338,6 +338,8 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
     }
     // R227: the bytes written, by path; null with the count off, never a block of zeros.
     if (stats.gpu.transfer.counted) gpu.transfer = transfer_block(stats.gpu.transfer);
+    gpu.timer_zones = stats.gpu.timer_zones;  // T448
+    gpu.timer_zones_lost = stats.gpu.timer_zones_lost;
     out.gpu_frame = std::move(gpu);
   }
   // The thread's own facts, with or without a span (version 30, R228).
@@ -422,6 +424,19 @@ void summarize_rt(const RtStats& stats, scene::FlythroughRt& out) {
   out.static_reserved_bytes = stats.static_reserved_bytes;
   out.first_drop_bound = stats.first_drop_bound != 0 ? rt_bound_name(stats.first_drop_bound) : "";
   out.last_drop_bound = stats.last_drop_bound != 0 ? rt_bound_name(stats.last_drop_bound) : "";
+}
+
+scene::FlythroughTimer timer_block(const TimerStats& stats) {
+  scene::FlythroughTimer out;
+  out.capacity = stats.capacity;
+  out.most_zones = stats.most_zones;
+  out.most_lost = stats.most_lost;
+  return out;
+}
+
+void summarize_stats(const Stats& stats, scene::FlythroughSummary& out) {
+  summarize_rt(stats.rt, out.rt);
+  out.timer = timer_block(stats.timer);
 }
 
 void summarize_textures(const GpuScene& scene, scene::FlythroughTextures& out) {

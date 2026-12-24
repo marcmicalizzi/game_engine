@@ -15,6 +15,8 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/tunables.h>
+#include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/terrain_tiles.h>
 
@@ -1211,6 +1213,88 @@ TEST_CASE("world tiles: the far levels tile the ground to their outermost square
   REQUIRE_MESSAGE(out.build(grid, t, k_waves, ground_at(50'000.0f, -50'000.0f), nullptr, &error),
                   error);
   check_tiling(out, "50 km out");
+}
+
+namespace {
+
+// The farthest corner of any tile `set` draws from (x, z), metres along the ground.
+f64 farthest_corner_m(const TerrainTileSet& set, f64 x, f64 z) {
+  f64 worst = 0.0;
+  u32 tiles = 0;
+  for (u32 l = 1; l < set.level_count(); ++l) {
+    for (u32 c = 0; c < set.chunks(l).size(); ++c) {
+      TerrainTileMeshSpec spec;
+      REQUIRE(set.chunk_spec(l, c, spec));
+      const i64 side = spec.spacing_mm * static_cast<i64>(spec.cells);
+      for (u32 k = 0; k < 4; ++k) {
+        const f64 cx = static_cast<f64>((spec.x + static_cast<i64>(k & 1u)) * side) / 1000.0;
+        const f64 cz = static_cast<f64>((spec.z + static_cast<i64>(k >> 1u)) * side) / 1000.0;
+        worst = std::max(worst, std::hypot(cx - x, cz - z));
+      }
+      ++tiles;
+    }
+  }
+  REQUIRE(tiles > 0);
+  return worst;
+}
+
+// `renderer.shadow.sweep_ground` back at its default however a case leaves.
+struct RestoreSweepGround {
+  ~RestoreSweepGround() {
+    if (tunables::Tunable* t = tunables::find("renderer.shadow.sweep_ground")) t->reset();
+  }
+};
+
+}  // namespace
+
+// **How far the sun's sweep must reach** (R436): `terrain_extent_m` holds every tile that is drawn,
+// ring's and far level's, wherever a flight takes the camera in its windows, and is not a number so
+// large that it says nothing. And the reach a GPU scene takes from it: none with the switch off.
+TEST_CASE("world tiles: the ground's extent holds every tile drawn, and is the sweep's reach") {
+  std::string error;
+  for (const bool with_far : {false, true}) {
+    CAPTURE(with_far);
+    const TerrainTilesDesc t = with_far ? small_far_tiles() : small_tiles();
+    const f64 extent = terrain_extent_m(t);
+    CHECK(extent > terrain_far_reach_m(t));
+    const TerrainDesc grid = grid_desc();  // the set keeps its address
+    TerrainTileSet set;
+    REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+    f64 worst = farthest_corner_m(set, 1.0, 2.0);
+    Vector<TerrainTile> round;
+    f32 x = 1.0f;
+    f32 z = 2.0f;
+    for (u32 k = 0; k < 60; ++k) {
+      x += 2.7f;
+      z += 1.1f;
+      terrain_tiles_round(t, ground_at(x, z), round);
+      set.set_tiles(std::span<const TerrainTile>(round.data(), round.size()));
+      const TerrainRingLayout target = set.next_layout(ground_at(x, z), set.layout());
+      set.prepare(target);
+      u32 moved = 0;
+      REQUIRE_MESSAGE(set.update(ground_at(x, z), 0.0, target, {}, nullptr, moved, &error), error);
+      worst = std::max(worst, farthest_corner_m(set, static_cast<f64>(x), static_cast<f64>(z)));
+    }
+    MESSAGE(std::string(with_far ? "with far levels" : "rings alone")
+            << ": the farthest corner drawn " << worst << " m from the camera, the extent "
+            << extent << " m");
+    CHECK(worst <= extent);
+    CHECK(extent <= 2.0 * worst);
+
+    const TerrainLevelSet& levels = set;
+    CHECK(levels.extent_m() == extent);
+    const WorldDesc world{};
+    CHECK(swept_ground_m(&levels, true, world) == 0.0f);  // the default
+    RestoreSweepGround restore;
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sweep_ground=1"));
+    CHECK(swept_ground_m(&levels, false, world) == static_cast<f32>(extent));
+    CHECK(swept_ground_m(nullptr, false, world) == 0.0f);
+    // A tail's own ground is its world's rings, drawn from tiles or not.
+    const f64 tail = terrain_extent_m(terrain_tiles_desc(world));
+    CHECK(tail > 0.0);
+    CHECK(swept_ground_m(nullptr, true, world) == static_cast<f32>(tail));
+    CHECK(swept_ground_m(&levels, true, world) == static_cast<f32>(std::max(tail, extent)));
+  }
 }
 
 namespace {

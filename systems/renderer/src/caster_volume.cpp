@@ -108,6 +108,12 @@ void add_silhouette(const DVec3 corners[8], const bool kept[6], const DVec3* poi
 
 }  // namespace
 
+CasterBounds bounds_about_eye(const CasterBounds& scene, f32 reach_m) noexcept {
+  if (!(reach_m > 0.0f)) return scene;
+  const f32 scene_far = length(scene.scene_center) + scene.scene_radius;
+  return CasterBounds{Vec3{}, scene_far > reach_m ? scene_far : reach_m};
+}
+
 bool closed_frustum(const Mat4& view_proj, const CasterBounds& bounds, Plane out[6]) noexcept {
   const Frustum frustum = frustum_from_view_proj(view_proj);
   if (frustum.plane_count < 5) return false;

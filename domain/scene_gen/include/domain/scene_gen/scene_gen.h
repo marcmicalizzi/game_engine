@@ -44,6 +44,7 @@
 #include <domain/scene_gen/site.h>
 #include <domain/scene_gen/tile_source.h>
 
+#include <limits>
 #include <schemas/scene.h>
 #include <span>
 #include <string>
@@ -202,6 +203,18 @@ struct Context {
     Ground before;
     return uncut_ground.fn != nullptr && uncut_ground.fn(uncut_ground.context, before) ? before
                                                                                        : ground;
+  }
+  // **What is large enough to keep in this ring** (W84; scene_gen.md, "The scale a ring keeps"):
+  // for each mesh `meshes` listed, in its order, the least scale (the largest axis's) at which a
+  // placement of it is still seen from the ring's nearest point. A generator with a distance rule
+  // of its own, which places a kind to a distance and no farther, keeps a placement at or over it
+  // past that distance, and says the ring's `representation` is another where that changes what
+  // the tile holds. Empty, which is the default and every host's but a world's that asks for it:
+  // the generator's own rule alone. A generator with no such rule never reads it.
+  std::span<const f32> kept_scale;
+  // The least scale kept of mesh `mesh`: infinity, no scale, where the host says none.
+  f32 kept_scale_of(u32 mesh) const noexcept {
+    return mesh < kept_scale.size() ? kept_scale[mesh] : std::numeric_limits<f32>::infinity();
   }
 };
 inline constexpr u8 k_no_ring = 0xFFu;

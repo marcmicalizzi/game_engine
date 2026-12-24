@@ -33,6 +33,11 @@
 // bounds towards it. That is what lets a caster outside the camera's frustum cast into the
 // picture — a tree behind the camera, a card above it — which the ray-traced shadows, built from
 // the camera's cut, cannot do.
+//
+// **Ground laid round the eye** (`ShadowFit::ground_reach_m`, R436) is in none of the scene's
+// bounds, which are the load's. Given how far it is drawn, the fit starts at the near plane (there
+// is ground at the eye's feet), takes no cascade for the whole scene that does not hold that
+// ground, and runs every cascade's depth to the ground's far side towards the light as well.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -90,6 +95,9 @@ struct ShadowFit {
   // have in any view of the layout (the distance over the view's widest corner's secant), so every
   // receiver that reads the maps is in a slice and none is spent on the rays' side.
   f32 begin_distance = 0.0f;
+  // How far from the eye the ground laid round it is drawn, metres (`GpuScene::sweep_ground_m`), or
+  // 0: the scene's bounds alone, as before R436. `distance` still says how deep the maps reach.
+  f32 ground_reach_m = 0.0f;
 };
 
 struct ShadowCascades {

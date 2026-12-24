@@ -129,8 +129,14 @@ struct FrameSpans {
 };
 scene::FrameSections frame_sections(const FrameSpans& spans);
 // The run's ray tracing chain into the summary's `rt` block, all but the per-frame percentiles
-// `summarize_frames` fills; both hosts call it after the flight so the numbers are the run's.
+// `summarize_frames` fills.
 void summarize_rt(const RtStats& stats, scene::FlythroughRt& out);
+// The GPU timer's room and the most a frame opened and lost (T448): the summary's `timer` block,
+// and engine-view's report's.
+scene::FlythroughTimer timer_block(const TimerStats& stats);
+// What the renderer's own stats say of the run, its `rt` and `timer` blocks; both hosts call it
+// after the flight so the numbers are the run's.
+void summarize_stats(const Stats& stats, scene::FlythroughSummary& out);
 // The scene's textures into the summary's `textures` block: distinct textures built and decoded,
 // the images that shared another mesh's upload, and the bytes uploaded and saved
 // (docs/subsystems/renderer.md, "One upload per distinct image").

@@ -245,6 +245,29 @@ f64 terrain_far_reach_m(const TerrainTilesDesc& desc) noexcept {
   return static_cast<f64>(f.half - f.margin - f.snap / 2) / 1000.0;
 }
 
+f64 terrain_extent_m(const TerrainTilesDesc& desc) noexcept {
+  if (desc.ring_count == 0) return 0.0;
+  // `terrain_far_level`'s own reach of the rings: the outermost radius past its hysteresis, a
+  // tile's half-diagonal rounded up, and a tile more for one the budget has not let go yet.
+  const f64 rings = (static_cast<f64>(desc.radius[desc.ring_count - 1]) *
+                         (1.0 + static_cast<f64>(desc.hysteresis)) +
+                     0.75 + 1.0) *
+                    static_cast<f64>(desc.tile_size);
+  if (desc.far_levels == 0) return rings;
+  // The last square's corner, its centre a margin and half a snap from the camera on both axes.
+  const TerrainFarLevel f = terrain_far_level(desc, desc.far_levels);
+  const f64 side = static_cast<f64>(f.half + f.margin + f.snap / 2) / 1000.0;
+  return std::max(rings, std::sqrt(2.0) * side);
+}
+
+f32 swept_ground_m(const TerrainLevelSet* levels, bool streamed_tail,
+                   const WorldDesc& world) noexcept {
+  if (!shadow_sweep_ground_tunable()) return 0.0f;
+  f64 reach = levels != nullptr ? levels->extent_m() : 0.0;
+  if (streamed_tail) reach = std::max(reach, terrain_extent_m(terrain_tiles_desc(world)));
+  return static_cast<f32>(reach);
+}
+
 f64 terrain_far_start_m(const TerrainTilesDesc& desc, u32 k) noexcept {
   if (k == 0 || k > desc.far_levels || desc.ring_count == 0) return 0.0;
   if (k == 1) {

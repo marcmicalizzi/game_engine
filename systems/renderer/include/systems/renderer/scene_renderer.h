@@ -196,6 +196,23 @@ struct FrameGpu {
   // `counted` false with `renderer.frame.transfer` off. Good whether or not the span is `valid`;
   // the record carries it only beside one.
   FrameTransferCounts transfer;
+  // T448: the timer zones this frame opened and those of them past the timer's room
+  // (`TimerStats::capacity`), which nobody timed: `gpu_total` and the buckets are short by them
+  // (`gpu_total` not by one nested in another). Good whether or not the span is `valid`. "Lost" and
+  // not "dropped", which in a record's `zones_ns` counts zones that were timed and did not fit the
+  // record.
+  u32 timer_zones = 0;
+  u32 timer_zones_lost = 0;
+};
+
+// **The GPU timer's room and the most a frame asked of it** (T448; renderer.md, "The timer says
+// when it is full"): the zones a frame has room for, and since the renderer was made the most zones
+// one frame opened and the most one frame lost. `reset_stats` keeps it, since a census flown after
+// the timed pass resets the stats before the summary is written.
+struct TimerStats {
+  u32 capacity = 0;
+  u32 most_zones = 0;
+  u32 most_lost = 0;
 };
 
 // **The bounce's counts of one frame** (R327; the record's `gi`, docs/experiments/
@@ -620,6 +637,7 @@ struct RtStats {
 struct Stats {
   u64 frames = 0;         // frames submitted
   u64 timed_frames = 0;   // frames whose timestamps came back
+  TimerStats timer;       // the timer's room, and the most a frame opened and lost (T448)
   u32 visible_hw = 0;     // the hardware pass's survivors, one frame late
   u32 visible_pass2 = 0;  // occlusion pass 2's
   u32 visible_sw = 0;     // the software rasterizer's
@@ -978,6 +996,9 @@ class SceneRenderer {
     // overrides it either way. What the renderer changes it puts back, the priority the thread had
     // before: on that thread when the frames move to another, and when the renderer goes.
     u8 frame_priority = 0;
+    // A test's (T448): the zones the GPU timer holds a frame, 0 the renderer's own sum. No host
+    // sets it; `timer_capacity_tests.cpp` makes a timer too small with it.
+    u32 timer_zones = 0;
   };
 
   SceneRenderer() noexcept = default;

@@ -194,6 +194,8 @@ if(TARGET engine_gfx_tests)
                                           # T417: a creation's key with no device, and on one the
                                           # log's line and the record of slow creations.
                                           tests/pipeline_key_tests.cpp tests/pipeline_log_tests.cpp
+                                          # T448: a full timer counts the zones it drops.
+                                          tests/gpu_timer_tests.cpp
                                           tests/render_graph_tests.cpp tests/bindless_tests.cpp
                                           tests/raster_tests.cpp tests/mesh_shader_tests.cpp
                                           tests/capture_tests.cpp tests/swapchain_tests.cpp

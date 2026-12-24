@@ -102,12 +102,19 @@ struct PlacementTilesConfig {
   f32 handoff_margin_m = 1.0f;
   f32 handoff_hold_m = 2.0f;
   u32 handoff_lead_updates = 2;
+  // **A large placement is kept by its size** (W84; scatter.md, "A large placement is kept by its
+  // size"): a generator that places a kind to a distance and no farther is told, for each of its
+  // resident meshes and each ring, the least scale at which a placement is still this many pixels
+  // across at the ring's floor (`renderer::least_kept_scale`), and keeps those past the distance.
+  // Zero, the default: it is told nothing and its own rule decides. The value is the tunable's
+  // (`admission_tunables`) and is read by `create`.
+  f32 keep_px = 0.0f;
 };
 
 // The tunables' values (`world.placements.admit_bias`, `admit_spare_pairs`, `admit_hold_off`, and
 // the hand-off cells': `handoff_cell_m`, `handoff_margin_m`, `handoff_hold_m`,
 // `handoff_lead_updates`, with the band's end from `renderer.flora.sward_near_m` and
-// `sward_fade_m`), written into a host's config.
+// `sward_fade_m`; and `world.placements.keep_px`), written into a host's config.
 void admission_tunables(PlacementTilesConfig& config) noexcept;
 
 // **The most blocks one hand-over names** (F37, F43; renderer.md, "The frame loop allocates

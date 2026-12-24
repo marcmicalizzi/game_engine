@@ -145,6 +145,11 @@ TerrainFarLevel terrain_far_level(const TerrainTilesDesc& desc, u32 k) noexcept;
 // last far level's half-side less how far its centre can be from the camera (the outermost ring's
 // reach with no far level).
 f64 terrain_far_reach_m(const TerrainTilesDesc& desc) noexcept;
+// The other bound of the same ground (R436): no drawn tile, ring's or far level's, has a point
+// farther than this from the camera along the ground, wherever its windows let the camera stand —
+// the last far level's corner with its centre as far off as it can be, or the outermost ring's
+// reach past its hysteresis. Metres; 0 with no ring. Along the ground: heights are not in it.
+f64 terrain_extent_m(const TerrainTilesDesc& desc) noexcept;
 
 // **The ring's first-fill rule**: every tile whose centre is within the outermost radius of the
 // camera on the ground, in the first ring whose radius its centre's distance is within, in tile
@@ -324,6 +329,7 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool shares_vertices() const noexcept override { return true; }
   const scene_gen::TileSource* source() const noexcept override { return &source_; }
   u32 far_levels() const noexcept override { return far_; }
+  f64 extent_m() const noexcept override { return terrain_extent_m(tiles_); }
   TerrainRingLayout layout() const noexcept override;
   gfx::TerrainField field_window(u32 level,
                                  const TerrainRingLayout& layout) const noexcept override;

@@ -171,6 +171,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R227: the bytes a frame writes for the card and copies back, by path: the
                     # counter, the record and the summary, no device (motion_tests.cpp has the rest).
                     tests/frame_transfer_tests.cpp
+                    # T448: the fullest frame this module can make fits the GPU timer, and a timer
+                    # one zone too small says so in the frame's record and the summary.
+                    tests/timer_capacity_tests.cpp
     tests/overlay_tests.cpp
                     # One request, two hosts: every RenderSettings and FrameDesc field named with
                     # the protocol field that reaches it or the reason none does, by a structured

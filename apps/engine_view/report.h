@@ -32,6 +32,10 @@
 #include <span>
 #include <string>
 
+namespace engine::renderer {
+struct Stats;
+}
+
 namespace engine::view {
 
 class FrameTimes {
@@ -116,13 +120,19 @@ struct RunReport {
   JsonValue crashed;
   // The visible list's runs (`renderer::runs_summary`, W156-2), or null before a renderer ran.
   JsonValue runs;
+  // The GPU timer's room and the most a frame opened and lost (version 6, T448;
+  // `renderer::timer_block`), or null before a renderer ran.
+  JsonValue timer;
+  // What the renderer's stats say, `runs` and `timer`, taken at the run's end; the runs back, which
+  // the summary carries too.
+  const JsonValue& note_renderer(const renderer::Stats& stats);
 };
 
 // The OS as one line ("Windows 10.0.26200", "Linux 6.8.0-45-generic"), read from the system, not
 // from what the binary was built for.
 std::string os_version();
-// The report as JSON (format `engine.view.report`, version 5: version 1, `device_lost` since 2,
-// `long_frames` since 3, `crashed` and `runs` since 4, `measured` since 5).
+// The report as JSON (format `engine.view.report`, version 6: version 1, `device_lost` since 2,
+// `long_frames` since 3, `crashed` and `runs` since 4, `measured` since 5, `timer` since 6).
 JsonValue report_json(const RunReport& report);
 // Writes `report_json` to `report.path`, pretty, best effort: false with `error` when it cannot.
 bool write_report(const RunReport& report, std::string* error);

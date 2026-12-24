@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W84",
+  "reason": "W84: a large placement kept past its kind's far by its size: the context's field, the consumer's row and the rule, each on the page that owns it",
+  "date": "2026-12-23",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 196,
+    "page:docs/subsystems/world.md": 605,
+    "page:docs/subsystems/scene_gen.md": 717
+  }
+}
