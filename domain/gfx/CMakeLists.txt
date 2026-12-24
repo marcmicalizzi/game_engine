@@ -134,6 +134,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # Foliage optics' closed forms against a sphere of normals (brdf_reference.h, R164); no
           # device.
           tests/foliage_reference_tests.cpp
+          # What the specular lobe returns, integrated, and the fit of it (energy_fit.h, R386); no
+          # device.
+          tests/energy_fit_tests.cpp
           # The canopy's gap law (canopy.h, canopy_reference.h, G250): the mirror against the
           # grounding page's table and the f32 form the shader runs against the mirror; no device.
           tests/canopy_tests.cpp
