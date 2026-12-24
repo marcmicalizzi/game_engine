@@ -57,7 +57,7 @@ A whole read has no camera, so it places every kind and only `per_tile` applies;
 
 ### A large placement is kept by its size
 
-W84, 2026-12-22, written as text and not built; **off by default** (`world.placements.keep_px`, 0). `far` is one distance for a kind, so a six-metre boulder and a half-metre one of the same kind go at the same ring, and the large one goes while it is plainly visible: at 3840 × 2160 and 55° a boulder six metres across is 12 pixels at a kilometre. With the tunable at a number of pixels, a placement past its kind's `far` is still placed in a ring while
+W84, built 2026-12-23 with its cases, its pictures and flights not yet taken; **off by default** (`world.placements.keep_px`, 0). `far` is one distance for a kind, so a six-metre boulder and a half-metre one of the same kind go at the same ring, and the large one goes while it is plainly visible: at 3840 × 2160 and 55° a boulder six metres across is 12 pixels at a kilometre. With the tunable at a number of pixels, a placement past its kind's `far` is still placed in a ring while
 
 `scale × diameter × projection ÷ floor ≥ keep_px`
 

@@ -241,7 +241,7 @@ Two things a `Context` hands that four solver rows each asked for (R142, 2026-11
 
 ## The scale a ring keeps
 
-`Context::kept_scale` (W84, 2026-12-22, not built yet) is, for each mesh `meshes` listed and in its order, the least scale at which a placement is still seen from the ring's nearest point; the host measures it, since a generator reads no mesh. A generator that places a kind to a distance and no farther keeps past it what is at or over that scale, and gives a ring another `representation` where that changes what a tile holds. It is empty unless the world asks (`world.placements.keep_px`, off), and then the generator's own rule decides, as before. The scatter reads it ([scatter](scatter.md#a-large-placement-is-kept-by-its-size)); a generator with no distance rule has no use for it.
+`Context::kept_scale` (W84, built 2026-12-23) is, for each mesh `meshes` listed and in its order, the least scale at which a placement is still seen from the ring's nearest point; the host measures it, since a generator reads no mesh. A generator that places a kind to a distance and no farther keeps past it what is at or over that scale, and gives a ring another `representation` where that changes what a tile holds. It is empty unless the world asks (`world.placements.keep_px`, off), and then the generator's own rule decides, as before. The scatter reads it ([scatter](scatter.md#a-large-placement-is-kept-by-its-size)); a generator with no distance rule has no use for it.
 
 ## Exclusion
 
