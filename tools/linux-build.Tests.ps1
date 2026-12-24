@@ -1113,23 +1113,23 @@ if (-not $sshExe) {
     $defaults -match 'BatchMode=yes' -and $defaults -match 'ConnectTimeout=20' -and $defaults -match 'ServerAliveInterval=15' -and
       $defaults -match 'ServerAliveCountMax=4' -and $r.Accepted -ge 1 -and -not $r.Hung -and $r.Code -ne 0 -and $r.Seconds -lt 20
   }
+  # Removed after the check and not in it: the check's own end reads the child's mark, beside its log.
+  $reachDir = Join-Path ([IO.Path]::GetTempPath()) "engine-remote-reach-$([guid]::NewGuid().ToString('N'))"
+  New-Item -ItemType Directory -Force -Path $reachDir | Out-Null
+  $reachLog = Join-Path $reachDir 'reach.log'
   Test-That 'remote-build.ps1 gives a silent server up at -ReachSeconds: one line, exit 69, ssh stopped' {
     $pwshExe = (Get-Process -Id $PID).Path
     $remote = Join-Path $PSScriptRoot 'remote-build.ps1'
-    $reachDir = Join-Path ([IO.Path]::GetTempPath()) "engine-remote-reach-$([guid]::NewGuid().ToString('N'))"
-    New-Item -ItemType Directory -Force -Path $reachDir | Out-Null
-    try {
-      $reachLog = Join-Path $reachDir 'reach.log'
-      $r = Invoke-AgainstSilentServer {
-        param($port)
-        Start-TestChild -Script $remote -ArgumentList '-Host', "ssh://127.0.0.1:$port", '-ReachSeconds', '3', '-ReachAttempts', '1' -Log $reachLog -HostPath $pwshExe
-      } 60 $reachLog
-    } finally { Remove-Item -Recurse -Force -LiteralPath $reachDir -ErrorAction SilentlyContinue }
+    $r = Invoke-AgainstSilentServer {
+      param($port)
+      Start-TestChild -Script $remote -ArgumentList '-Host', "ssh://127.0.0.1:$port", '-ReachSeconds', '3', '-ReachAttempts', '1' -Log $reachLog -HostPath $pwshExe
+    } 60 $reachLog
     $last = @($r.Lines | Where-Object { $_ -match '^remote-build: ' })
     $r.Accepted -ge 1 -and -not $r.Hung -and $r.Code -eq 69 -and $r.Seconds -lt 45 -and $last.Count -eq 1 -and
       $last[0] -match 'not reachable' -and ($r.Lines -match 'no answer within 3 s') -and
       -not ($r.Lines -match 'ScriptStackTrace|CategoryInfo|Line \||At .*:\d+ char:')
   }
+  Remove-Item -Recurse -Force -LiteralPath $reachDir -ErrorAction SilentlyContinue
 }
 
 # --- remote-build.ps1 -DryRun: the shaders first, at a job count the server's memory allows (F31) -------
