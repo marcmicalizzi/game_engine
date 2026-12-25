@@ -641,6 +641,179 @@ TEST_CASE("cluster pages: the residency manager evicts the least recently used, 
   CHECK_FALSE(error.empty());
 }
 
+// ---- a page whose read is in flight ----------------------------------------------------------
+
+namespace {
+
+// A page table made by hand: page 0 is the root, and `children[p]` names page p's children. The
+// manager reads the sizes, the flags and the child lists alone, so nothing else is filled.
+ClusterPages page_tree(const Vector<u32>& bytes, const Vector<Vector<u32>>& children) {
+  ClusterPages out;
+  for (u32 p = 0; p < bytes.size(); ++p) {
+    ClusterPageDesc desc;
+    desc.bytes = bytes[p];
+    desc.flags = p == 0 ? k_page_root : 0u;
+    desc.first_child_page = out.child_pages.size();
+    desc.child_page_count = children[p].size();
+    for (const u32 child : children[p])
+      out.child_pages.push_back(child);
+    out.pages.push_back(desc);
+  }
+  return out;
+}
+
+// The renderer's order of a frame over a source whose reads land one frame after they begin
+// (`GeometryStreamer::prepare`): what the last frame drew is touched and what it lacked is asked
+// for, then the manager evicts, a read whose page it no longer has is given up, a read that has
+// landed is staged, and one page is admitted and its read begun. The view wants every page
+// always.
+struct ReadLoop {
+  PageResidencyManager manager;
+  Vector<f32> screen;  // per page, what its request is worth
+  Vector<u8> pool;     // the pages whose bytes are here, which is what can be drawn
+  bool holds = false;  // whether a page is held while it is read
+  u32 reading = ~u32{0};
+  u32 landed = 0;
+  u32 thrown_away = 0;  // reads whose page was evicted before they were staged
+  u32 evicted = 0;
+
+  void step() {
+    const u32 count = pool.size();
+    manager.begin_frame();
+    for (u32 p = 0; p < count; ++p) {
+      if (pool[p] != 0)
+        manager.touch(p);
+      else
+        manager.request(PageRequest{p, screen[p], 1.0f});
+    }
+    evicted += manager.evict_to_budget();
+    const PageResidency& now = manager.page_residency();
+    for (u32 p = 0; p < count; ++p)
+      pool[p] = now.is_resident(p) ? pool[p] : u8{0};
+    if (reading != ~u32{0}) {
+      if (now.is_resident(reading)) {
+        pool[reading] = 1;
+        ++landed;
+      } else {
+        ++thrown_away;
+      }
+      manager.hold(reading, false);
+      reading = ~u32{0};
+    }
+    u32 next = 0;
+    if (!manager.next_request(next)) return;
+    REQUIRE(manager.admit(1) == 1);
+    reading = next;
+    if (holds) manager.hold(next, true);
+  }
+
+  // The pool as a word, bit p for page p, so that an assertion names every page at once.
+  u32 pool_word() const {
+    u32 word = 0;
+    for (u32 p = 0; p < pool.size(); ++p)
+      word |= pool[p] != 0 ? 1u << p : 0u;
+    return word;
+  }
+};
+
+}  // namespace
+
+TEST_CASE("cluster pages: a held page is not evicted, and goes once it is let go") {
+  // 0 is the root of 1 and 2, and 2 is the parent of 3; ten bytes each.
+  const ClusterPages pages = page_tree({10, 10, 10, 10}, {{1, 2}, {}, {3}, {}});
+  PageResidencyManager manager;
+  std::string error;
+  REQUIRE_MESSAGE(manager.reset(pages, 40, &error), error);
+  const Vector<u32> wanted = {1, 2, 3};
+  manager.request(std::span<const u32>(wanted.data(), wanted.size()));
+  REQUIRE(manager.admit(3) == 3);
+  const auto resident = [&](u32 page) { return manager.page_residency().is_resident(page); };
+
+  // Page 3 is the least recently used, as a page being read is, and it is held: page 1 goes.
+  manager.hold(3, true);
+  manager.begin_frame();
+  for (const u32 p : {0u, 1u, 2u})
+    manager.touch(p);
+  manager.set_budget(30);
+  CHECK(manager.evict_to_budget() == 1);
+  CHECK_FALSE(resident(1));
+  CHECK(resident(3));
+
+  // No budget at all: the held page and the parent over it stay, over the budget by their bytes.
+  manager.set_budget(0);
+  CHECK(manager.evict_to_budget() == 0);
+  CHECK(resident(2));
+  CHECK(resident(3));
+  CHECK(manager.resident_bytes() == 30);
+
+  // Let go, it goes, and then its parent.
+  manager.hold(3, false);
+  CHECK(manager.evict_to_budget() == 2);
+  CHECK_FALSE(resident(3));
+  CHECK_FALSE(resident(2));
+  CHECK(manager.resident_bytes() == 10);
+
+  // A hold is a resident page's: one asked of a page that is not here, or not in the table, does
+  // not wait for it. And a reset lets go of everything.
+  manager.hold(1, true);
+  manager.hold(99, true);
+  manager.request(1);
+  REQUIRE(manager.admit(1) == 1);
+  CHECK(manager.evict_to_budget() == 1);
+  manager.request(1);
+  REQUIRE(manager.admit(1) == 1);
+  manager.hold(1, true);
+  CHECK(manager.evict_to_budget() == 0);
+  REQUIRE(manager.reset(pages, 0, &error));
+  manager.request(1);
+  REQUIRE(manager.admit(1) == 1);
+  CHECK(manager.evict_to_budget() == 1);
+}
+
+TEST_CASE("cluster pages: a page being read lands under a budget the view does not fit") {
+  // R520. The root and three leaves under it, 60 bytes against a budget of 40, asked for in the
+  // order 2, 3, 1. Pages 0, 2 and 3 fit with ten bytes to spare; page 1, of thirty, fits only
+  // once both the others have gone. It is asked for in every frame it is not drawn, so while it
+  // is read it ties with the pages in use, and the tie goes to the lowest page: to page 1.
+  const ClusterPages pages = page_tree({10, 30, 10, 10}, {{1, 2, 3}, {}, {}, {}});
+  constexpr u32 k_frames = 480;
+  const auto start = [&](ReadLoop& loop, bool holds) {
+    std::string error;
+    REQUIRE_MESSAGE(loop.manager.reset(pages, 40, &error), error);
+    loop.screen = {0.0f, 100.0f, 300.0f, 200.0f};
+    loop.pool = {1, 0, 0, 0};
+    loop.holds = holds;
+  };
+
+  // Without the hold: two pages land, and page 1 is admitted, read and thrown away every other
+  // frame for as long as the view lasts.
+  ReadLoop bare;
+  start(bare, false);
+  for (u32 frame = 1; frame <= k_frames; ++frame) {
+    bare.step();
+    if (frame >= 3) REQUIRE(bare.pool_word() == 0b1101u);
+  }
+  CHECK(bare.landed == 2);
+  CHECK(bare.thrown_away == (k_frames - 2) / 2);
+  CHECK(bare.evicted == bare.thrown_away);
+
+  // With it the fourth frame has page 1 in the pool and the budget full to the byte, and the
+  // three pages go on taking turns, four frames a round, with no read thrown away.
+  ReadLoop held;
+  start(held, true);
+  const u32 first[3] = {0b0001u, 0b0101u, 0b1101u};
+  const u32 round[4] = {0b0011u, 0b0011u, 0b0101u, 0b1101u};
+  for (u32 frame = 1; frame <= k_frames; ++frame) {
+    held.step();
+    CAPTURE(frame);
+    REQUIRE(held.pool_word() == (frame <= 3 ? first[frame - 1] : round[(frame - 4) % 4]));
+    if (frame == 4) CHECK(held.manager.resident_bytes() == 40);
+  }
+  CHECK(held.thrown_away == 0);
+  CHECK(held.landed == 3 + 3 * (k_frames - 4) / 4);
+  CHECK(held.evicted == 2 + 3 * (k_frames - 4) / 4);
+}
+
 // ---- a scene of paged meshes -----------------------------------------------------------------
 
 namespace {

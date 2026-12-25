@@ -938,6 +938,7 @@ bool PageResidencyManager::reset(const ClusterPages& table, u64 budget, std::str
   bytes_.clear();
   used_.clear();
   root_.clear();
+  held_.clear();
   child_first_.clear();
   child_count_.clear();
   child_pages_.clear();
@@ -961,6 +962,7 @@ bool PageResidencyManager::reset(const ClusterPages& table, u64 budget, std::str
   bytes_.resize(count);
   used_.assign(count, 0ull);
   root_.assign(count, u8{0});
+  held_.assign(count, u8{0});
   child_first_.resize(count);
   child_count_.resize(count);
   child_pages_ = table.child_pages;
@@ -992,6 +994,7 @@ bool PageResidencyManager::reset(const ClusterPages& table, u64 budget, std::str
 
 bool PageResidencyManager::may_evict(u32 page) const noexcept {
   if (residency_.resident[page] == 0 || root_[page] != 0) return false;
+  if (held_[page] != 0) return false;  // being read: evicting it would throw the read away (R520)
   // Ancestor-closure: while anything finer that this page's clusters refine into is still here,
   // taking this page away would leave that finer geometry drawing under a hole.
   for (u32 k = 0; k < child_count_[page]; ++k) {
@@ -1010,6 +1013,11 @@ void PageResidencyManager::admit_one(u32 page) {
 
 void PageResidencyManager::touch(u32 page) noexcept {
   if (page < residency_.resident.size() && residency_.resident[page] != 0) used_[page] = frame_;
+}
+
+void PageResidencyManager::hold(u32 page, bool held) noexcept {
+  if (page < residency_.resident.size() && residency_.resident[page] != 0)
+    held_[page] = held ? u8{1} : u8{0};
 }
 
 // The order the queue is served in; see the class comment for why age is a step and not a slope.
@@ -1198,7 +1206,7 @@ u32 PageResidencyManager::evict_to_budget() {
       if (!may_evict(p)) continue;
       if (victim == k_no_index || used_[p] < used_[victim]) victim = p;
     }
-    if (victim == k_no_index) break;  // everything left is a root or has something under it
+    if (victim == k_no_index) break;  // what is left is a root, held, or has something under it
     residency_.resident[victim] = 0;
     resident_bytes_ -= bytes_[victim];
     --resident_pages_;

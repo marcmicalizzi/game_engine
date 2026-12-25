@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R520",
+  "reason": "The two paragraphs that say which pages may be evicted and what happens to a page's read now say that a page being read is held, how far over its budget the manager may stand for it, and why the hold wins over cancelling the read",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1908,
+    "page:docs/subsystems/geometry.md": 686
+  }
+}
