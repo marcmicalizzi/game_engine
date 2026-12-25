@@ -58,15 +58,15 @@ inline constexpr f64 k_vpe_bank_max_m = 1.0;
 inline constexpr f64 k_vpe_d84_min_m = 0.001;
 // **Jarrett (1984), in metres**, `--resistance jarrett`: n = 0.32 S^0.38 R^-0.16, S the bed's fall
 // over the reach about the node and R the hydraulic radius at the depth in hand, each held to the
-// range of his measurements (above a slope of 0.04 one of the two quotations of that range has
-// none: an extrapolation, stream-profile.md). **No longer the default** (W137): every small
-// stream's R is under his 0.15 m, so the clamp gave each its n at 15 cm, a boulder bed's on a
-// brook.
+// range Jarrett's own report gives the law (USGS WRI 85-4004, 1985: S 0.002 to 0.04, R 0.5 to 7
+// feet, 0.15 to 2.1 m; stream-profile.md). A steeper bed takes the n of a 4 % one at its radius
+// (W420; the bound was 0.09, past that range). **No longer the default** (W137): every small
+// stream's R is under 0.15 m, so the clamp gave each its n at 15 cm, a boulder bed's on a brook.
 inline constexpr f64 k_jarrett_n = 0.32;
 inline constexpr f64 k_jarrett_slope_exponent = 0.38;
 inline constexpr f64 k_jarrett_radius_exponent = -0.16;
 inline constexpr f64 k_jarrett_slope_min = 0.002;
-inline constexpr f64 k_jarrett_slope_max = 0.09;
+inline constexpr f64 k_jarrett_slope_max = 0.04;
 inline constexpr f64 k_jarrett_radius_min_m = 0.15;
 inline constexpr f64 k_jarrett_radius_max_m = 2.1;
 // The reach the bed's slope is taken over, each way from the node, metres (inside one stretch

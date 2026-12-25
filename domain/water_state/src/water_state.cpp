@@ -371,11 +371,11 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
   if (!fits(in.landing_m_per_s) || !fits(in.momentum_source_x_m2_per_s2) ||
       !fits(in.momentum_source_y_m2_per_s2))
     return false;
-  const bool k = !in.ground_conductivity_m_per_s.empty();
+  const bool k = !in.ground_effective_conductivity_m_per_s.empty();
   const bool s = !in.ground_suction_m.empty();
   const bool c = !in.ground_capacity_m.empty();
   if (k != s || k != c) return false;
-  if (!fits(in.ground_conductivity_m_per_s) || !fits(in.ground_suction_m) ||
+  if (!fits(in.ground_effective_conductivity_m_per_s) || !fits(in.ground_suction_m) ||
       !fits(in.ground_capacity_m))
     return false;
   for (u32 q = 0; q < k_max_carried; ++q) {
@@ -785,8 +785,9 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
       in.momentum_source_x_m2_per_s2.empty() ? nullptr : in.momentum_source_x_m2_per_s2.data();
   const f64* push_y =
       in.momentum_source_y_m2_per_s2.empty() ? nullptr : in.momentum_source_y_m2_per_s2.data();
-  const f64* ground_k =
-      in.ground_conductivity_m_per_s.empty() ? nullptr : in.ground_conductivity_m_per_s.data();
+  const f64* ground_k = in.ground_effective_conductivity_m_per_s.empty()
+                            ? nullptr
+                            : in.ground_effective_conductivity_m_per_s.data();
   const f64* ground_s = in.ground_suction_m.data();
   const f64* ground_cap = in.ground_capacity_m.data();
   const bool fronts = !fx_w_.empty();  // some quantity is fed at fronts only (W193)

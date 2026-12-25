@@ -18,7 +18,7 @@ code: the design says what stands in its place.
 | Chow (1959), *Open-Channel Hydraulics* | The standard step method (energy between two sections, the friction slope averaged); the direct step method (section 10-3), which the fixture integrates with; critical depth as the least specific energy and the least specific force; the sequent depth from the specific force | From memory of the text; the book was not opened. The equations are the textbook's and are restated on this page so they can be checked |
 | Henderson (1966), *Open Channel Flow* | Controls: a crest and a free overfall pass critical depth; a mild reach above a pool is an M1 curve, above a drop an M2 | From memory; not opened |
 | HEC-RAS Hydraulic Reference Manual (US Army Corps of Engineers, v6.5), "Mixed Flow Regime Calculations", "Computation Procedure" | **The mixed regime**: a subcritical pass from the downstream boundary, a supercritical pass from the upstream boundary or from a section that defaulted to critical depth, and at every section with both answers "whichever answer has the greater specific force is considered to be the correct solution"; if the subcritical one, a jump stands between that section and the one before. The standard step's tolerance is 0.003 m and it stops at 20 iterations | The official pages were fetched and summarised (not read as PDF) |
-| Jarrett (1984), "Hydraulics of high-gradient streams", *J. Hydraulic Engineering* 110(11), 1519-1539 | **The resistance of a steep bed**: n = 0.39 S^0.38 R^-0.16 with R in feet, which is n = 0.32 S^0.38 R^-0.16 with R in metres (0.39 x 3.2808^-0.16 = 0.3225). 75 measurements on 21 Colorado streams, slopes over 0.002, average standard error 28 % | Abstract (ASCE); the equation from two secondary quotations (a HEC-RAS practitioners' note, a Utah paper). The range is quoted two ways: slopes 0.002 to 0.09 and R 0.15 to 2.1 m, or 0.002 to 0.04 and 0.15 to 1.68 m |
+| Jarrett (1984), "Hydraulics of high-gradient streams", *J. Hydraulic Engineering* 110(11), 1519-1539 | **The resistance of a steep bed**: n = 0.39 S^0.38 R^-0.16 with R in feet, which is n = 0.32 S^0.38 R^-0.16 with R in metres (0.39 x 3.2808^-0.16 = 0.3225). 75 measurements on 21 Colorado streams, slopes over 0.002, average standard error 28 % | Abstract (ASCE); the equation from two secondary quotations (a HEC-RAS practitioners' note, a Utah paper). Those two quote the range two ways; Jarrett's own report of 1985 (USGS WRI 85-4004), read since for [stream-speed](stream-speed.md#sources), gives slopes 0.002 to 0.04 and R 0.5 to 7 ft (0.15 to 2.1 m) |
 | Rickenmann and Recking (2011), *Water Resources Research* 47, W07538 | Nothing pinned. The paper's point — in steep, shallow flow the speed goes with about the 0.6 power of the unit discharge and a fixed n of 0.04 is far too smooth — is what Jarrett's equation also says | Not opened; the constants of its fitted equations could not be confirmed against any page and are not used |
 | Rand (1955), "Flow geometry at straight drop spillways", *Proc. ASCE* 81, as Chow (1959) quotes it | **Below a free fall** of height h, with the drop number D = q^2 / (g h^3) = (y_c / h)^3: the depth where the surface resumes y_1 / h = 0.54 D^0.425, the distance to it L_d / h = 4.30 D^0.27, the pool under the nappe y_p / h = 1.00 D^0.22, the sequent depth y_2 / h = 1.66 D^0.27 | Secondary: a US Army coastal hydraulics manual page that cites Chow and gives all four |
 | Rouse (1936), "Discharge characteristics of the free overfall" | The brink depth is 0.715 of critical depth, and critical depth stands three to four critical depths upstream of the brink | Secondary (an IAHR media library page); S104's cook already uses 0.715 |
@@ -43,13 +43,15 @@ of stations a jump's length apart.
 
 **Resistance is Jarrett's, by the bed's own slope.** n = 0.32 S^0.38 R^-0.16, S the bed's fall over
 the reach about the station and R the section's hydraulic radius at the depth in hand, each held to
-the range of Jarrett's data (S 0.002 to 0.09, R 0.15 to 2.1 m; above a slope of 0.04 one of the two
-quotations of his range has no measurements, so that end is an extrapolation and the page says so).
-(W137, 2026-11-16: Jarrett's own report, USGS WRI 85-4004, read since, sets the law's range at S
-0.002 to 0.04 and R 0.5 to 7 ft: the 0.09 is past it. The engine's default is now Ferguson's law,
-[stream-speed](stream-speed.md); this one stays as `--resistance jarrett`.)
-In uniform flow this is his equation exactly, and it gives V = 3.1 R^0.83 S^0.12: on a steep bed the
-speed barely rises with the slope, where n = 0.04 would have it rise with the square root. The slope
+the range Jarrett's own report gives the law (USGS WRI 85-4004: S 0.002 to 0.04, R 0.5 to 7 ft,
+which is 0.15 to 2.1 m). A steeper bed takes the n that 0.04 gives at its radius: the report asks
+for caution past that slope, so the engine does not let the roughness go on growing there. (W420,
+2026-12-25: until then the bound was 0.09, from a secondary quotation, and a 9 % bed had 1.36 times
+the n it has now at the same radius.) The engine's default is Ferguson's law since W137
+([stream-speed](stream-speed.md)); this one stays as `--resistance jarrett`.
+Inside that range, in uniform flow, this is the published equation exactly, and it gives
+V = 3.1 R^0.83 S^0.12: the speed barely rises with the slope, where n = 0.04 would have it rise with
+the square root, as it does past 0.04, where n is held. The slope
 in n is the **bed's** and not the surface's, because the roughness is the bed's: a backwater does
 not smooth the gravel under it. A line its author wrote may hold one n instead.
 
@@ -75,5 +77,6 @@ for every link, today's discharge against what its cut carries bank-full, and re
 | Rand's length | 4.30, exponent 0.81 on y_c / h | 4.30 D^0.27 |
 | A jump's length | 6 (y_2 - y_1) | Smetana |
 | Jarrett's n | 0.32 S^0.38 R^-0.16, R in metres | Jarrett (1984), converted from feet |
+| Jarrett's range | S held to 0.002 to 0.04, R to 0.15 to 2.1 m | Jarrett (1985), USGS WRI 85-4004, read ([stream-speed](stream-speed.md#sources)) |
 | The fall test | three critical depths, a critical depth of 1 cm | S104 ([waterfalls](waterfalls.md)) |
 | Specific runoff | 30 l/s/km2 by default | the Swiss atlas's mean of 32, rounded |
