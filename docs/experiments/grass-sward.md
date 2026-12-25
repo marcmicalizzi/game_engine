@@ -235,7 +235,7 @@ short-tussock exclosure (Starvation Gully) bare ground fell to about **5 %** wit
 grazed ground outside stayed near **15 %**, litter abundant inside and sparse outside, and the same
 grassland held about **17 %** bare ground in 1948; at a second (Cloudy Knoll) it fell from about 18 % to
 about 8 %, was only slightly more outside, and there was little litter on either side (Basher and Lynn
-1996, *New Zealand Journal of Ecology* 20(2):179-189, pp. 180-182, read 2026-12-24; this page had it as
+1996, *New Zealand Journal of Ecology* 20(2):179-189, pp. 180-182, read 2026-12-24, © New Zealand Ecological Society; this page had it as
 1999). Managed European grasslands show the same direction: heavily grazed short turf
 opens bare soil and moss, lightly grazed tall stands accumulate litter (the grazed-and-cut bryophyte
 comparison found with the same search). No survey found gives the three shares of the *floor* (the
@@ -571,7 +571,7 @@ canopy-top eddies' streamwise spacing at about eight shear lengths, `Λx ≈ 8 L
 ([Raupach, Finnigan & Brunet 1996](https://doi.org/10.1007/BF00120941); [Finnigan 2000](https://www.annualreviews.org/content/journals/10.1146/annurev.fluid.32.1.519);
 neither opened, their publishers answering 503 and 403 on 2026-12-24; both constants read as credited to
 them in [a study of wind over emergent wetland vegetation, arXiv:1601.07960](https://arxiv.org/abs/1601.07960),
-draft pp. X-12 to X-14. Its exponential canopy profile with `α = 2.8` gives `Ls = h/α`, a step made here
+draft pp. X-12 to X-14 (no licence seen in its text). Its exponential canopy profile with `α = 2.8` gives `Ls = h/α`, a step made here
 and not in its text, 0.63 m at its `h = 1.75 m`; its own fitted curves give `Ls = 0.58 m`). Chosen
 numbers, and where they were traded:
 

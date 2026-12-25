@@ -20,7 +20,7 @@ Read for this stage on 2026-11-12, through a search engine's summaries and a pag
 was opened but the pages named); a book is cited for what the secondary sources say it holds, and
 says so. The first three rows were looked for again on 2026-12-24, and what stands behind them now is
 Bailey and Fu 2022, *Agric. For. Meteorol.* 322:109009, read as text in the U.S. National Science
-Foundation's public access repository.
+Foundation's public access repository (no terms seen in its text).
 
 | Source | What it gives | How far read |
 |---|---|---|
