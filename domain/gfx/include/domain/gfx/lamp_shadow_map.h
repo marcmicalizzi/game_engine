@@ -25,8 +25,9 @@ inline constexpr u32 k_max_lamp_maps = 4;
 // The specialization constant lamp_shadow_map.slang's `k_scene_lamp_maps` is, declared by the
 // modules that trace no ray and set where `renderer.shadow.lamp_maps` asks for a map. Unset it is
 // 0 and the driver folds the whole arm out, so a pipeline made without it is the one the tree made
-// before R461.
-inline constexpr u32 k_spec_scene_lamp_maps = 461u;
+// before R461. The id is dealt when the row is built (here and in lamp_shadow_map.slang); until
+// then neither compiles.
+inline constexpr u32 k_spec_scene_lamp_maps = R461_SPEC_CONSTANT_OWED;
 // The filter reads two texels each side of the point's own (3 x 3 bilinear taps, a 4 x 4 texel
 // footprint) and the point moves by less than half a texel along its normal, so a tile is fit this
 // many texels wider than the cone on every side and no point the cone lights reads past the tile.
