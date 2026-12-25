@@ -366,9 +366,13 @@ try {
     }
     Set-File $mark 'the old mark'
   }
-  Push-Location -LiteralPath $old
+  # From a folder below -Out, as a mistyped -Out .. would be: the stray file is what must outlive it.
+  Push-Location -LiteralPath (Split-Path $stray -Parent)
   try { $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force') } finally { Pop-Location }
-  Test-That 'with -Force, from inside it too: the old content is gone and the export''s own is there' {
+  Test-That 'with -Force from inside it: it stops before the folder''s content is touched' { $run.Code -ne 0 -and [IO.File]::ReadAllText($stray) -ceq 'the old file' -and -not (Test-Path (Join-Path $old 'third_party')) }
+  Set-File $mark 'the old mark'
+  $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force')
+  Test-That 'with -Force: the old content is gone and the export''s own is there' {
     $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and -not (Test-Path $mark) -and -not (Test-Path $stray) -and @(Test-ThirdPartyNotices -Folder $old).Count -eq 0
   }
   Remove-Item -LiteralPath (Join-Path $t.Build '_deps/alpha-src/LICENSE')

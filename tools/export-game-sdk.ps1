@@ -159,11 +159,14 @@ try {
   $collected = Get-ThirdPartyNotices -Root $Root -BuildDir $BuildDir
 }
 catch { Refuse "nothing was exported: $($_.Exception.Message)" }
-# Only what -Force was given for, and what the folder holds, not the folder: it may be the caller's own
+# Only what -Force was given for: an empty folder is written into, since it may be the caller's own
 # working directory, which cannot be removed. sdk.json goes first, so that a removal stopped part way
-# (a program still running from the old SDK) leaves nothing that is taken for an SDK.
-if ($Force -and (Test-Path -LiteralPath $OutDir)) {
-  Get-ChildItem -LiteralPath $OutDir -Force | Sort-Object { $_.Name -ne 'sdk.json' } | Remove-Item -Recurse -Force
+# (a program still running from the old SDK) leaves nothing that is taken for an SDK. Then the folder,
+# not what it holds one by one: PowerShell refuses to remove a folder the caller stands in before it
+# deletes anything, and that stops a mistyped -Out above the working directory.
+if ($Force -and (Test-Path -LiteralPath $OutDir) -and (Get-ChildItem -LiteralPath $OutDir -Force | Measure-Object).Count -gt 0) {
+  Get-ChildItem -LiteralPath $OutDir -Force -File -Filter 'sdk.json' | Remove-Item -Force
+  Remove-Item -LiteralPath $OutDir -Recurse -Force
 }
 
 Write-Host "export-game-sdk: $Preset from $BuildDir -> $OutDir"
