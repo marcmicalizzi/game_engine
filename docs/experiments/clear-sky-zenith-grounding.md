@@ -200,6 +200,16 @@ test:
 | 2, 70° | 8,460 | 5,670 | 1.23 |
 
 The table's zenith is within 0.3 % of the march's in all eight, so all three are expected to pass.
+
+**It also holds the marched zenith to its own figure at each of the eight points**, so that a change of
+the model shows even inside the published bound: 1,536, 2,547, 4,768 and 6,032 cd/m² at a turbidity of
+1.6 and 1,738, 3,091, 6,471 and 8,460 at 2, each within 0.2 %. These are the tree's own and no source's,
+summed by two scripts written apart. As first run the two stood up to 0.04 % apart, which was a rounding
+slip in one; mended, they agree to a ten-thousandth of a cd/m², and the tolerance is five times that
+first difference. The first build confirms them, and a difference outside the tolerance is a finding to
+report, not a figure to move quietly. The table's zenith is up to 0.22 % under the march's, past that
+tolerance, so the march alone is pinned.
+
 Two more things the arithmetic shows. At a turbidity of 2.5, which the test leaves out, the zenith with
 the sun 70° up is 1.40 of the standard's (1.39 by the direct sum above) and would be outside the second
 bound. And the old 1,150 would fail the first two, at 0.37 of the floor and 0.22 of the standard.

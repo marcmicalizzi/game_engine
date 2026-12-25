@@ -1,13 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R529",
-  "reason": "R529: gfx.md's list of what holds the sky mirror names the new case on the zenith's luminance and links its bounds",
+  "reason": "R529: gfx.md's list of what holds the sky mirror names the new case on the zenith's luminance, its own eight figures and its bounds",
   "date": "2026-12-25",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/apps.md": -4,
-    "page:docs/subsystems/gfx.md": 273,
+    "page:docs/subsystems/gfx.md": 299,
     "page:docs/subsystems/animation.md": -2,
+    "page:docs/experiments/README.md": -4,
     "page:docs/experiments/grass-sward.md": -1,
     "page:docs/experiments/live-water-surface-grounding.md": -7
   }

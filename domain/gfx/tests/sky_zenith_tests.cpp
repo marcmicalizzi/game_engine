@@ -12,7 +12,8 @@
 //   the zenith of the standard's clear sky of low turbidity, its type 12, by the sun's height and
 //   the luminous turbidity;
 //
-// and the table's zenith is held to the march's.
+// and the table's zenith is held to the march's. Beside these bounds the marched zenith is held to
+// its own figure of 2026-12-25 at each of the eight points (`k_pinned_zeniths`).
 //
 // The relation and its constants are the page's (clear-sky-zenith-grounding.md, "What published
 // skies give"), which says how the paper was read. The bounds are reasoned from how far the
@@ -167,6 +168,37 @@ constexpr f64 k_zenith_factor = 6310.0 / 4690.0;
 // the midpoint rule where the march's 48 are 0.6 %.
 constexpr f64 k_table_factor = 1.02;
 
+// ---- the mirror's own figures ------------------------------------------------------------------
+
+// **The marched zenith at each point the case checks, cd/m^2: the mirror's own, and no source's.**
+// Its formulas summed by hand twice on 2026-12-25, by two scripts written apart, and held so that a
+// change of the model shows even inside the published bound. They were never compiled or run here.
+// **The builder's first run confirms them, and a difference outside the tolerance is a finding to
+// report, not a pin to move quietly.**
+struct PinnedZenith {
+  f64 turbidity;
+  f64 elevation_deg;
+  f64 marched;
+};
+constexpr PinnedZenith k_pinned_zeniths[] = {
+    {1.6, 30.0, 1536.0}, {1.6, 50.0, 2547.0}, {1.6, 66.0, 4768.0}, {1.6, 70.0, 6032.0},
+    {2.0, 30.0, 1738.0}, {2.0, 50.0, 3091.0}, {2.0, 66.0, 6471.0}, {2.0, 70.0, 8460.0},
+};
+
+// Two parts in a thousand, either way: five times the most the two sums stood apart as first run,
+// 0.04 %, which was a rounding slip in one of them; mended, they agree to a ten-thousandth of a
+// cd/m^2, and the figures above are rounded by under 0.03 %. The table's zenith is up to 0.22 %
+// under the march's, past this, so the march alone is pinned.
+constexpr f64 k_pin_factor = 1.002;
+
+// The pinned zenith of a point; 0 where it has none, which no zenith is within a factor of.
+f64 pinned_zenith(f64 turbidity, f64 elevation_deg) {
+  for (const PinnedZenith& pin : k_pinned_zeniths) {
+    if (pin.turbidity == turbidity && pin.elevation_deg == elevation_deg) return pin.marched;
+  }
+  return 0.0;
+}
+
 // `got` within a factor of `published`, either way.
 void hold(const std::string& what, f64 turbidity, f64 elevation_deg, f64 got, f64 published,
           f64 factor) {
@@ -209,6 +241,8 @@ TEST_CASE("sky: the zenith's luminance against the standard clear sky of low tur
       const sref::Dvec3 up{0.0, 1.0, 0.0};
       const f64 marched = k_sun_lux * brdf_ref::luminance(marched_radiance(s, tables, up));
       const f64 drawn = table_zenith(tables);
+      hold("the zenith marched, cd/m^2, and the mirror's own pinned on 2026-12-25", turbidity,
+           elevation, marched, pinned_zenith(turbidity, elevation), k_pin_factor);
       hold("the table's zenith against the march's, cd/m^2", turbidity, elevation, drawn, marched,
            k_table_factor);
 
