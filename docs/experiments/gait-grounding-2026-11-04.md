@@ -32,6 +32,9 @@ stride or a proportion has been opened, Grieve's reanalysis apart. Each was aske
 - **Murray 1967**: the publisher's page opened and shows a rights line only; the paper needs access.
 - **Cavanagh & Kram 1989**: a citation with no abstract, on the second author's university's page.
 
+Thorstensson & Roberthson 1987, the walk-to-run transition, was not opened and not asked for that
+day; `k_gait_transition_mps` (2.0, `gait.h`) carries its range, and no curve or stride reads it.
+
 So the walk's sagittal peaks rest on one secondary source, read on 2026-11-04 ([a summary table of
 sagittal ranges by phase](https://pmc.ncbi.nlm.nih.gov/articles/PMC555760/table/T3); its host asked
 for a bot check on 2026-12-24): hip about 25° flexed at contact and about 10° extended in terminal
