@@ -47,6 +47,8 @@
 
 `src/sky_provider.cpp` registers `SkyProviderDesc{"earth", earth_make}` with a static `Registrar`; the module is `WHOLE_ARCHIVE` so the linker keeps it. `earth_make` checks the entry — latitude within ±90°, the civil form whole and alone (above), a day within [1, 366], a moon age within a synodic month, a turbidity within [1, 10], a ground albedo within [0, 1], each refused with a sentence naming the field — and builds the air and, when the entry keeps its stars, the table (seed 1: the stars are Earth's, not a scene's). `state(time_s)` is the ephemeris at the time, handed on as floats. Hosts link it (`engine-view`, `engine-host`, and the tests that read a scene with a sky: the renderer's, the world's, the scene collision's).
 
+A second provider, a sky from a photographed panorama, is roadmap R460 and is not built. [What it must be told and what its light is checked against](../experiments/sky-panorama-grounding.md) is read: the scale of its pixels, its clipped sun, the harmonics of the rest and a ball under known light.
+
 ## LOD policy
 
 The sky has one observer and no tiers. The star table stops at magnitude 6.5, where a star is under a display's step on a moonless night at the exposure rule's darkest; the ephemeris is one evaluation a frame.
