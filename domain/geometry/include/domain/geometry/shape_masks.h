@@ -124,7 +124,7 @@ void gather_shape_masks(const ShapeMaskPlan& plan, std::span<const u32> words, V
 
 // Moves with any change that makes a file already written wrong: the masks' definitions, the
 // openness's directions, the word's packing. In the key, so an old file is simply not found.
-inline constexpr u32 k_shape_mask_version = G335_SHAPE_MASK_VERSION_OWED;
+inline constexpr u32 k_shape_mask_version = 1;
 
 // The key of a container's masks: its content hash, which covers the mesh **and** the materials'
 // asks with their radii and rays, and the version above. The container's own key does not know the
