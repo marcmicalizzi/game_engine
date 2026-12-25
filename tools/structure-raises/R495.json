@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R495",
-  "reason": "The fall of the accumulation to off where a card has no memory for it: its section on the renderer page, with what a measuring run and a full card do, the refusal seam on the gfx page and what a run named on does on the apps page.",
+  "reason": "The fall of the accumulation to off where a card has no memory for it: its section on the renderer page, with what a measuring run and a full card do, the budget asked first with its sums, its rule and its reserve, the refusal seam and the largest heap's figures on the gfx page, and what a run named on does on the apps page.",
   "date": "2026-12-25",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 4185,
+    "page:docs/subsystems/renderer.md": 9080,
     "page:docs/subsystems/apps.md": 363,
-    "page:docs/subsystems/gfx.md": 1627
+    "page:docs/subsystems/gfx.md": 2046
   }
 }
