@@ -371,8 +371,8 @@ TEST_CASE("shape masks: a border, a third triangle and a misturned pair do not t
 
   // The walk stops at such an edge from either side of it. The misturned pair again, with a
   // triangle folded up over the first one's edge from corner 1 to corner 2: normals (0, 0, 1) and
-  // (-1, -1, 1), so a hollow of atan(sqrt 2) along sqrt 2 metres. Corner 2 is on that edge; corner 3
-  // is joined to it only across the misturned one, and a ball that holds everything still sees 0.
+  // (-1, -1, 1), so a hollow of atan(sqrt 2) along sqrt 2 metres. Corner 2 is on that edge. Corner
+  // 3 is joined to it only across the misturned one, and a ball that holds everything still sees 0.
   Solid folded;
   for (const Vec3 p : corners)
     folded.positions.push_back(p);
