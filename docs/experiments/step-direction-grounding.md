@@ -1,0 +1,289 @@
+# Stepping backward and sideways, grounded (2026-12-25)
+
+Roadmap S187. The generated walk and run ([the gait, grounded](gait-grounding-2026-11-04.md)) are
+measurements of forward walking and running, and a body that faces one way and moves another plays
+them whatever the way. This page reads what was measured of the other directions and ends in
+[the table S188 builds from](#the-table-s188-builds-from). Nothing was built, run or pictured for
+it: the look at the walk as it stands, moved through eight directions, is still owed.
+
+**In short.** Backward walking is fairly the forward walk reversed in time at the hip and in the
+order the foot meets the ground; the knee bends less and the ankle works about 5° further up. The
+forward stride law gives the measured backward stride as it stands. Backward running is measured by
+its stride and its joint ranges only. Sideways, the pattern and the speed at which it changes are
+known, and no joint angle could be read. Nobody read here measured a steady diagonal. **The player's
+two speeds (1.5 and 5 m/s) lie past the sideways walk's reach, and the faster one at the edge of what
+trained people reach backward.**
+
+## What the row needs answered
+
+1. Backward walking: each joint over the cycle, the foot's share of it, stride against speed.
+2. Is that the forward walk reversed, joint by joint?
+3. Backward running: the same, where anyone measured it.
+4. Sideways: do the legs cross, which leg does what, how fast, with what angles?
+5. The diagonals, walking and running.
+
+## Sources, and how each was read
+
+"Own text" is the paper's own words, from the file its host served. "Account" is an automatic
+summary of the host's page, one step from the paper: its figures are given as that summary reports
+them, and a figure that matters should be read again in the paper. The angle curves of the papers are
+drawings and were not measured off.
+
+| Source | Read | Terms as read |
+|---|---|---|
+| Donno, Monoli, Frigo & Galli 2023, "Forward and Backward Walking: Multifactorial Characterization of Gait Parameters", *Sensors* 23:4671 | own text, whole but for the figures, the authors' university's copy (re.public.polimi.it) | CC BY |
+| Shu, Gu, Mei, Ren, Popik & Fernandez, "Movement Analysis of Lower Limb during Backward Walking with Unstable Intervention", an accepted draft | own text, methods to discussion (researchonline.ljmu.ac.uk); its table and curves are pictures | none found in the text |
+| Srinivasan, "Energy optimality in novel locomotion tasks", a talk's abstract, not before 2014 | own text, whole (hybrid-robotics.berkeley.edu) | none stated |
+| Arata 2000, "Kinematic Comparison of High Speed Backward and Forward Running", web posting | account (pages.uoregon.edu) | copyright line, November 2000 |
+| Hreljac, Imamura, Escamilla, Casebolt & Sison 2005, "Preferred and Energetically Optimal Transition Speeds During Backward Human Locomotion", *J Sports Sci Med* 4:446 | account (www.jssm.org) | CC BY-NC-ND 4.0, with a footer reserving reproduction |
+| Kuntze, Sellers & Mansfield 2009, "Bilateral ground reaction forces and joint moments for lateral sidestepping and crossover stepping tasks", *J Sports Sci Med* 8:1 | account (www.jssm.org); its tables were not in the page | CC BY-NC-ND 4.0 in words, its link to CC BY 4.0 |
+| Yamashita, the report of a funded project on sideways locomotion, 2011 to 2013, Kyoto University | account (kaken.nii.ac.jp) | not on the page |
+| La Scaleia, Ivanenko, Zelik & Lacquaniti 2014, *Front Hum Neurosci* 8:305 (forward, backward, tiptoe and uphill) | account of the first six sevenths of the page (www.frontiersin.org) | not seen in the part read |
+| Dewolf, Sylos-Labini, Cappellini, Ivanenko & Lacquaniti 2021, "Age-related changes in the neuromuscular control of forward and backward locomotion", *PLoS ONE* 16:e0246372 | account of the first nine tenths of the page (journals.plos.org) | CC BY |
+
+**Not opened, and pinning nothing.** Known from a search's excerpt or from another paper's sentence:
+
+- Handford & Srinivasan 2014, *Biology Letters*, on sideways walking (the publisher refused). An
+  excerpt gives a preferred speed near 0.58 m/s and a cost over three times forward walking's per metre.
+- Cappellini and others 2023, *Scientific Reports*, on children walking forward and sideways: the
+  publisher's host answered three times with a gateway error. It is the one paper found that
+  measures sideways joint angles.
+- Yamashita, Shinya, Fujii, Oda & Kouzaki 2013, *J Electromyogr Kinesiol* 23:1480, and Yamashita's
+  thesis (Kyoto, 2014), on the three sideways patterns: no copy that answered was found.
+- Winter, Pluck & Yang 1989, *J Mot Behav* 21:291, and van Deursen and others 1998, *Gait & Posture*
+  7:214, on whether backward is a reversal: known here through Donno's sentences on them. Grasso,
+  Bianchi & Lacquaniti 1998, *J Neurophysiol* 80:1868 (seven people), and Lee and others 2013, *Gait &
+  Posture* 38:674, through excerpts.
+- Wright & Weyand 2001, on backward running's ground force and cost, known through later papers'
+  excerpts; one of those, on backward running (doi 10.1007/s00421-020-04474-7), whose host answered
+  twice with a gateway error.
+
+## Backward walking
+
+Donno and others: 24 adults of 23 to 30 years, 1.73 ± 0.08 m, barefoot, overground on 10 m, at the
+pace each chose. Medians, with the quartiles in brackets.
+
+| | Forward | Backward |
+|---|---|---|
+| speed, m/s | 1.1 (1.0 to 1.2) | 0.8 (0.8 to 0.9); the fastest trials 1.1 |
+| speed, statures a second | 0.6245 | 0.4914 |
+| stance, % of the cycle | 61.75 (60.69 to 62.92) | 60.77 (59.52 to 62.76) |
+| double support, % as they report it | 11.76 | 10.86 |
+| stride, m | 1.25 (1.19 to 1.31) | 1.12 (1.06 to 1.19) |
+| stride, statures | 0.7243 | 0.6535 |
+| step width, m | 0.09 (0.07 to 0.11) | 0.14 (0.11 to 0.17) |
+
+Joint angles of the same people (degrees, flexion and dorsiflexion positive, mean ± one deviation).
+A backward cycle begins as the toes land and its swing as the heel leaves.
+
+| | Forward | Backward |
+|---|---|---|
+| hip range | 44.0 ± 4.7 | 39.0 ± 5.7 |
+| hip, the ends | −16.3 at the most extended | −8.6 at contact; 28.4 at the most flexed, 70% |
+| knee range | 58.8 ± 4.5 | 47.9 ± 8.5 |
+| knee, the ends | about 10 at contact; 62.7 at most | 30 at contact, straightening at once; 54.5 at most, about 14% of the cycle later than forward's |
+| ankle range | 28.9 ± 6.8 | 28.5 ± 5.4, no difference found |
+| ankle, most up | 16.9 ± 3.4 | 22.3 ± 4.4 |
+| ankle, most down | −11.1 ± 7.4 | −6.2 ± 7.4 |
+
+Through the others:
+
+- **Speed.** People change from a backward walk to a backward run at 1.63 ± 0.11 m/s (ten of twelve
+  students; 1.58 ± 0.16 for all twelve), against 1.99 ± 0.20 forward (Hreljac). A backward walk is
+  cheapest per metre near 1.0 m/s and a backward run near 2.0. On a treadmill at 1.11 m/s two people
+  of eight could not walk backward (La Scaleia).
+- **At one speed** the backward cycle is slightly shorter than the forward one and the knee swings
+  less (La Scaleia, eight people, 1.11 m/s, treadmill; the sizes are in a figure).
+- **The foot** lands on its forepart (Shu: 18 men, 1.0 ± 0.2 m/s, on a 10 m walkway; Donno).
+
+## Is backward forward reversed?
+
+**For.** Donno reports the hip and ankle running the other way round from contact to the middle of
+the cycle, and cites Winter and others as calling the walk a temporal reversal. Grasso and others say
+the same of every limb segment's angle to the vertical (an excerpt). Dewolf finds the lags between
+thigh, shank and foot changing sign, as a reversal must.
+
+**Against.** The knee's range is a fifth smaller, and in Donno's discussion, agreeing with van
+Deursen, the knee takes less part in stance. The hip loses a ninth of its range, the ankle works
+further up, and the feet stand wider. The drive to the muscles is not a reversal either (La Scaleia
+finds it spread differently over the cycle), which a picture does not show.
+
+**Checked against the engine's curves.** Reversed, the forward curve at `p` stands at `0.61 − p`,
+0.61 being the backward stance: the forward toe-off becomes the landing. The fitted walk
+(`gait.cpp`), so reversed, beside Donno's backward figures; the arithmetic is this page's:
+
+| | Forward curve reversed | Measured backward |
+|---|---|---|
+| hip most flexed | 28.0 at 73% | 28.4 at 70% |
+| hip least | −9.9 at 10% | about −10.6 (28.4 less the range of 39.0) |
+| hip at contact | −1.7 | −8.6 |
+| hip range | 37.9 | 39.0 ± 5.7 |
+| knee most bent | 59.0 at 88% | 54.5 at about 87% (forward's 73% and 14 more) |
+| knee at contact | 38 | 30 |
+| knee range | 55.4 | 47.9 ± 8.5 |
+| ankle most up | 10.8 at 16% | 22.3, in early stance |
+| ankle most down | −18.2 at 98% | −6.2 |
+| ankle range | 29.0 | 28.5 ± 5.4 |
+
+The hip agrees in size and time but at contact, where it is 7° less extended than measured. The knee
+agrees in time and bends too far. The ankle's gap is mostly not the reversal's: Donno's *forward*
+ankle already stands 6 to 7° above the engine's at both ends, so **the correction to take is the
+difference between the paper's own two directions**, 5° up, and not the gap to the engine's curve.
+The reversed knee also carries the forward walk's loading bend, 18° at 46%, where the paper finds the
+knee little used; no figure was read for what to put there.
+
+**The stride needs no second law.** With a leg of 0.530 of the stature, Donno's medians give the
+constant of `stride/L = A (v/√(gL))^0.42` as 2.10 forward and 2.09 backward, against the engine's
+2.11. The shorter backward stride is the slower speed. This is one group, each direction at its own
+pace, and La Scaleia's slightly shorter cycle at one speed says a small deficit may be left.
+
+## Backward running
+
+Arata: 30 active men of 18 to 28, a 20 m runway; backward as fast as each could, then forward at that
+speed. Read through an account, and it gives no angle at any instant, only ranges over the stride.
+
+| | Backward, 5.1 m/s | Forward, 5.2 m/s | Ratio |
+|---|---|---|---|
+| stride, m | 2.50 | 3.60 | 0.69 |
+| strides a minute | 124 | 86 | 1.44 |
+| stance, % of the cycle | 31 | 27 | 1.15 |
+| hip range, degrees | 41.8 ± 9.6 | 62.7 ± 5.3 | 0.67 |
+| knee range | 83.1 ± 12.5 | 118.7 ± 9.1 | 0.70 |
+| ankle range | 45.0 ± 5.0 | 54.2 ± 11.7 | 0.83 |
+
+The top backward speed was 70% of the top forward one, 7.3 m/s (60 to 79%). In the two columns above
+the strides agree with the speeds within 2%; at the top forward speed they do not (3.95 m at 118 a
+minute is 7.8 m/s), so 7.3 is the less certain figure. A stance of 31% leaves 19% of the cycle in flight, twice. Backward is quick and short:
+2.07 strides a second, against 1.43 forward and the engine's 1.40. Whether a backward run's angles are
+the forward run's reversed is answered by nothing read here.
+
+## Sideways
+
+- **Three patterns, by speed** (Yamashita's report and the title of the group's paper): at slow
+  speeds a walk, with both feet down for a part of the cycle and no flight, that trades height for
+  speed as a pendulum does; from **3.5 km/h (0.97 m/s)** a gallop, with double support *and* a flight
+  in each cycle, that does not. A run-like pattern is in the title and not in the report. The report
+  does not say how many people walked.
+- **The two legs do different work.** At 3.0 ± 0.3 m/s (Kuntze: nine badminton players who train the
+  step) the trailing leg lands on the forefoot, without a heel's impact, and takes the shock; the
+  leading leg lifts the body into its flight, and most held it turned outward.
+- **Crossing is a second step, not the first.** Kuntze's side-step keeps the trailing foot on its own
+  side; in the crossover the trailing leg passes the body's midline while the leading leg does the
+  same as before. Both were asked for. Which one people choose was not read, nor whether the crossing
+  leg goes in front or behind.
+- **Speed.** Ten people's comfortable and cheapest sideways walking speeds had means 0.03 m/s apart,
+  and each person's was within 2.5% of the least cost (Srinivasan). The abstract does not give the speed.
+- **No joint angle, stance share, stride or cadence** of a sideways step was read in any source.
+
+**What geometry gives without a measurement.** Let the feet stand under the hips when closed, and
+neither pass the other. In a stride `S` each foot moves `S`, so the feet part by `S` beyond the hips'
+width, and at the widest each leg leans outward by `atan(S / 2L)`. Walking forward, the feet part by
+half a stride and each leg leans `atan(S / 4L)`. **A side-step at the forward walk's lean has half
+its stride**, and at one speed twice its cadence. That is a consequence, not a sighting: people may
+lean further, or let the pelvis lead.
+
+## Diagonals
+
+No source read measured a steady walk or run at an angle to the facing. The searches found first
+steps and turns, not steady gait. Every diagonal below is a guess between its two neighbours.
+
+## What the engine has that bears on it
+
+- `GaitCurve` (`systems/animation/include/systems/animation/gait.h`) has the hip, knee and ankle in
+  the sagittal plane, and sideways only the pelvis's obliquity and shift: a side-step needs a hip
+  abduction curve, which does not exist.
+- The left leg plays the right one's curves half a cycle later. A side-step's leading and trailing
+  legs differ, so it needs a curve for each.
+- `gait_stride_m` takes a band, a speed and a leg length, and clamps the walk to 0.4 to 2.6 m/s and
+  the run to 1.8 to 10.
+- The player walks at `view.walk.speed`, 1.5 m/s, and sprints at `view.walk.sprint`, 5 m/s
+  (`apps/engine_view/walk.cpp`), in every direction alike.
+
+| Default speed | Backward | Sideways |
+|---|---|---|
+| walk, 1.5 m/s | past every speed people chose (0.8 to 0.9), just under the change to a run (1.58 to 1.63) | half as fast again as the walk's limit (0.97): the measured pattern is a gallop |
+| sprint, 5 m/s | the most that active young men reached (5.1) | past the fastest read (3.0, by trained players) |
+
+So either the speed depends on the direction, or the step is drawn faster than anyone was measured
+taking it. That is a choice for S188 and not for this page.
+
+## The table S188 builds from
+
+**Read** is a source's figure. **Derived** is this page's arithmetic on read figures. **Guess** is a
+value taken between neighbours or from geometry on a guessed step, and is the first to change when a
+picture disagrees. Phases are from the right foot's contact. Angles are for the engine's own curves,
+corrected by the *differences* the papers found.
+
+### Walking
+
+| | Forward (reference) | Backward | Sideways |
+|---|---|---|---|
+| reference speed, m/s | 1.37 | **0.8** (0.8 to 0.9), read, Donno | **0.8**, guess: backward's, inside the walk-like band |
+| fastest as a walk, m/s | 2.0 | **1.6** (1.58 to 1.63), read, Hreljac | **0.97**, read, Yamashita |
+| stance, % | 62 | **61** (59.5 to 62.8), read, Donno | **61**, guess; over 50 is read (it has double support) |
+| stride | the law, A = 2.11 | **the same law**, derived; 1.12 m at 0.8 m/s | **half the law's**, guess; 0.56 m at 0.8 m/s |
+| feet apart, m | 0.09, Donno | **0.14** (0.11 to 0.17), read, Donno | hips' width when closed, plus the stride when open, derived from no crossing |
+| hip, sagittal | 28 to −10 | **reversed, 28 to −6** (range × 0.89), derived, Donno | none to speak of, guess |
+| hip, outward | not drawn | not measured: as forward | **0 closed to 17° open** at 0.56 m, `atan(S/2L)`, guess |
+| knee | 59 to 4 | **reversed, 51 to 6** (range × 0.81), derived, Donno | enough to clear the ground, guess: no figure |
+| ankle | 11 to −18 | **reversed and 5° up, 16 to −13**, derived, Donno | level, guess: no figure |
+| first to land | the heel | **the forefoot**, read, Donno and Shu | not read at a walk |
+| legs cross | no | no | **no**, a choice: the side-step, read as a gait of its own (Kuntze) |
+| pelvis, trunk, arms | [the gait's](gait-grounding-2026-11-04.md#the-keypoints-and-the-fits) | reversed with the legs, guess | pelvis square to the facing, arms near rest, guess |
+
+**The sideways legs, told apart**, moving right: the right leg leads and the left trails.
+
+| | Leading leg | Trailing leg |
+|---|---|---|
+| in the air | opens from closed to its widest: lean 0 to 17° | closes from its widest: 17° to 0 |
+| on the ground | the body comes over it: 17° to 0 | the body leaves it: 0 to 17° |
+| lands | open | closed |
+| offset between the two | half a cycle, guess | |
+
+Every angle in it is a guess from the geometry above; the order of the events follows from the
+direction of travel. Moving left is the mirror image.
+
+### Running
+
+| | Forward (reference) | Backward | Sideways |
+|---|---|---|---|
+| fastest measured, m/s | 7.3, Arata | **5.1**, read, Arata | **3.0**, read, Kuntze: the speed set, not a limit |
+| pattern | flight twice a cycle | flight twice a cycle, derived | **double support and a flight in each cycle**, read, Yamashita, from 0.97 m/s |
+| stance, % | 39 at 3.2 m/s; 27 at 5.2, Arata | **31** at 5.1, read, Arata | not measured |
+| strides a second | 1.40 | **2.0** (2.04 to 2.07) at 5.1, read; at other speeds a guess that it holds, as forward's does | not measured |
+| hip range | 63 | **42** (× 0.67), derived, Arata | not measured |
+| knee range | 74 | **52** (× 0.70), derived, Arata | not measured |
+| ankle range | 42 | **35** (× 0.83), derived, Arata | not measured |
+| shape of the curves | the gait's | reversed about the stance, guess, from the walk | leading leg lifts, trailing leg lands on the forefoot, read, Kuntze; no curve |
+
+A sideways run has no row to build from but its pattern. Its one honest first form is the side-step
+at a higher cadence with a flight as the feet close, and that is a guess throughout.
+
+### The diagonals
+
+All eight clips (four diagonals, walking and running) are **guesses**. For a direction at an angle
+`a` from the facing, forward or backward:
+
+| | Value | Mark |
+|---|---|---|
+| sagittal hip, knee, ankle | the forward or the backward curve, its swing about the mean scaled by `cos a` | guess |
+| outward hip, each leg | the sideways curve scaled by `sin a` | guess |
+| stride | between the neighbours' at that speed | guess |
+| fastest as a walk | between the neighbours': about 1.5 m/s forward of the side, 1.3 behind it | guess |
+| stance | 61 to 62%, which both neighbours have | guess |
+
+The walks of all directions share a stance of 61 to 62% and a contact at phase 0, so two neighbours
+blended at one phase agree on which feet are down. For the runs that is not so.
+
+## What could not be grounded
+
+- **Any joint angle of a sideways step**, its stride, cadence and stance: the largest gap, and the
+  sideways column's weakest line is its stride. Cappellini and others 2023 is the paper to open first
+  (children, but measured), then Yamashita's thesis, then Handford and Srinivasan's step data.
+- **Every diagonal**, and whether people hold the pelvis square on one or turn it toward the travel.
+- **The pelvis, trunk and arms** in any direction but forward.
+- **A backward run's angles at any instant**, and whether it is the forward run reversed.
+- **The backward knee between contact and the heel's rise**: little used, with no figure.
+- **The energy cost** of sideways and backward steps: read only as excerpts, and left out.
+- **The look.** How the forward walk reads moved through the eight directions has not been seen, and
+  neither has a reversed walk.
