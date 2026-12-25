@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S187",
+  "reason": "S187: the index gains the step directions page's line, and the animation page says the gait is forward only and links it",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/animation.md": 174,
+    "page:docs/experiments/README.md": 479
+  }
+}
