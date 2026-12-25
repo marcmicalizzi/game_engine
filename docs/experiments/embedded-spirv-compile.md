@@ -122,9 +122,10 @@ ceiling, the compiler or its version, or how the bytes are embedded:
 **The last column is empty because it needs a graphics card, and none was here.** No change has to
 fill it; a cold compile that is timed for its own reasons can be entered with its card and driver.
 The size has a second cost: **a row adding 2 MB of SPIR-V to each heavy module adds about 150 MiB to
-Clang's peak for each, and also adds to what a driver compiles at a first launch** ([the resolve's
-cold compile](resolve-cold-compile.md) has cold compiles measured on a named card and driver, for
-the smaller modules of its day, and what drives that time, which is not the size alone).
+Clang's peak for each, and also adds to what a driver compiles at a first launch**
+([the resolve's cold compile](resolve-cold-compile.md) has cold compiles measured on a named card
+and driver, for the smaller modules of its day, and what drives that time, which is not the size
+alone).
 
 **Reading any build tree.** `tools/embed-costs.ps1` prints the largest and the sum as JSON, with the
 tree's compiler and version, and compiles nothing (`-Modules` lists every module). It prints two
