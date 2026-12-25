@@ -91,8 +91,7 @@ $caller = Join-Path $pen 'outer/desk/caller'
 $linkDir = Join-Path $pen 'outer/links'
 $links = New-Object System.Collections.Generic.List[string]
 
-function Add-Link([string]$name, [string]$target) {
-  $at = Join-Path $linkDir $name
+function Add-Link([string]$at, [string]$target) {
   New-Item -ItemType $(if ($IsWin) { 'Junction' } else { 'SymbolicLink' }) -Path $at -Target $target | Out-Null
   $links.Add($at)
   return $at
@@ -134,14 +133,15 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $d 'sentinel.txt'), "kept: $d`n")
   }
   $exporter = Join-Path $standIn 'tools/export-game-sdk.ps1'
-  $toStandIn = Add-Link 'to-repo' $standIn
-  $toRing = Add-Link 'to-ring' $ring
+  $toStandIn = Add-Link (Join-Path $linkDir 'to-repo') $standIn
+  $toRing = Add-Link (Join-Path $linkDir 'to-ring') $ring
+  $wayOut = Add-Link (Join-Path $standIn 'way-out') $caller
   # Two links that lead to each other, and so nowhere: the second stands where the first one's target was.
   $loop = Join-Path $linkDir 'loop'
   New-Item -ItemType Directory -Force -Path $loop | Out-Null
-  $toLoop = Add-Link 'to-loop' $loop
+  $toLoop = Add-Link (Join-Path $linkDir 'to-loop') $loop
   [System.IO.Directory]::Delete($loop)
-  $null = Add-Link 'loop' $toLoop
+  $null = Add-Link $loop $toLoop
 
   $slash = [System.IO.Path]::DirectorySeparatorChar
   $cases = @(
@@ -158,6 +158,7 @@ try {
     @{ What = 'a folder of it by a relative path, from elsewhere'; Out = '../../ring/repo/kept'; From = $caller; Says = 'is inside' }
     @{ What = 'a folder of it through `..`'; Out = (Join-Path $caller '../../ring/repo2/../repo/./kept'); Says = 'is inside' }
     @{ What = 'a folder of it through a link above it'; Out = (Join-Path $toRing 'repo/kept'); Says = 'is inside' }
+    @{ What = 'a link in the repository that leads out of it'; Out = $wayOut; Says = 'is inside' }
     @{ What = 'the repository, the exporter started through a link to it'; Out = $standIn; Script = (Join-Path $toStandIn 'tools/export-game-sdk.ps1'); Repo = $toStandIn; Says = 'is' }
     @{ What = 'a link that leads nowhere'; Out = (Join-Path $toLoop 'sdk'); Says = '' }
     @{ What = 'a neighbour whose name begins with the repository''s'; Out = (Join-Path $ring 'repo2'); Apart = $true }
