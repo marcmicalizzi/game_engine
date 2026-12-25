@@ -8,12 +8,12 @@ it: the look at the walk as it stands, moved through eight directions, is still 
 
 **In short.** Backward walking is fairly the forward walk reversed in time at the hip and in the
 order the foot meets the ground; the knee bends less and the ankle works about 5° further up. The
-forward stride law gives the measured backward stride as it stands. The angles and the stride
-are one group of 24 people. Backward running is measured by its stride and its joint ranges only. Sideways, a walk is said to
-turn into a gallop at 0.97 m/s, **a speed that rests on one account of one report**, and no joint
-angle could be read. Nobody read here measured a steady diagonal. **The player's two speeds (1.5 and
-5 m/s) lie past the sideways walk's reach, and the faster one near the top speed of a group of active
-young men running backward.**
+forward stride law gives the measured backward stride as it stands. The angles and the stride are one
+group of 24 people. Backward running is measured by its stride and its joint ranges only. Sideways, a
+walk is said to turn into a gallop at 0.97 m/s, **a speed that rests on one account of one report**,
+and no joint angle could be read. Nobody read here measured a steady diagonal. **The player's two
+speeds (1.5 and 5 m/s) lie past the sideways walk's reach, and the faster one near the top speed of a
+group of active young men running backward.**
 
 ## What the row needs answered
 
@@ -127,8 +127,9 @@ finds it spread differently over the cycle), which a picture does not show.
 | ankle most down | −18.2 at 98% | −6.2 |
 | ankle range | 29.0 | 28.5 ± 5.4 |
 
-The hip agrees in size and time but at contact, where it is 7° less extended than measured. The knee
-agrees in time and bends too far. The ankle's gap is mostly not the reversal's: Donno's *forward*
+The hip agrees in size and time but at contact, where it is 7° less extended than measured. Its size
+agrees in part because Donno's people reach further back than the engine's curve in the forward walk
+too: against their own forward walk they lose a ninth. The knee agrees in time and bends too far. The ankle's gap is mostly not the reversal's: Donno's *forward*
 ankle already stands 6 to 7° above the engine's at both ends, so **the correction to take is the
 difference between the paper's own two directions**, 5° up, and not the gap to the engine's curve.
 The reversed knee also carries the forward walk's loading bend, 18° at 46%, where the paper finds the
@@ -137,8 +138,8 @@ knee little used; no figure was read for what to put there.
 **The stride needs no second law.** With a leg of 0.530 of the stature, Donno's medians in statures
 give the constant of `stride/L = A (v/√(gL))^0.42` as 2.10 forward and 2.09 backward, against the
 engine's 2.11; the medians in metres, rounder numbers, give 2.08 and 2.13. The shorter backward
-stride is the slower speed. This is one group, each direction at its own
-pace, and La Scaleia's slightly shorter cycle at one speed says a small deficit may be left.
+stride is the slower speed. This is one group, each direction at its own pace, and La Scaleia's
+slightly shorter cycle at one speed says a small deficit may be left.
 
 ## Backward running
 
@@ -218,8 +219,9 @@ taking it. That is a choice for S188 and not for this page.
 **Read** is a figure from a source's own text. **Account** is a figure from an automatic summary of
 the source's page, to be read again in the paper before anything is pinned to it. **Derived** is this
 page's arithmetic on figures of either kind. **Guess** is a value taken between neighbours or from
-geometry on a guessed step, and is the first to change when a picture disagrees. Phases are from the right foot's contact. Angles are for the engine's own curves,
-corrected by the *differences* the papers found.
+geometry on a guessed step, and is the first to change when a picture disagrees. Phases are from the
+right foot's contact. Angles are for the engine's own curves, corrected by the *differences* the
+papers found.
 
 ### Walking
 
@@ -271,8 +273,9 @@ at a higher cadence with a flight as the feet close, and that is a guess through
 ### The diagonals
 
 All eight clips (four diagonals, walking and running) are **guesses**. A walking diagonal stands
-between a measured neighbour and the sideways column, which is mostly guessed; a running one has no sideways curve to stand beside at all until that step is made. For a direction at
-an angle `a` from the facing, forward or backward:
+between a measured neighbour and the sideways column, which is mostly guessed; a running one has no
+sideways curve to stand beside at all until that step is made. For a direction at an angle `a` from
+the facing, forward or backward:
 
 | | Value | Mark |
 |---|---|---|
@@ -297,6 +300,7 @@ measured; sideways it follows from the guess. For the runs it is not so.
 - **The pelvis, trunk and arms** in any direction but forward.
 - **A backward run's angles at any instant**, and whether it is the forward run reversed.
 - **The backward knee between contact and the heel's rise**: little used, with no figure.
-- **The energy cost** of sideways and backward steps: read only as excerpts, and left out.
+- **The energy cost** of sideways and backward steps: beyond the speeds at which they are cheapest,
+  seen only in excerpts, and left out.
 - **The look.** How the forward walk reads moved through the eight directions has not been seen, and
   neither has a reversed walk.
