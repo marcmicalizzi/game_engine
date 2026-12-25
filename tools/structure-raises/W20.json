@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W20",
+  "reason": "renderer.md says beside the two-level border how the coarser ring's tile can carry the seam, off by default and under which decision, and the experiments index names the page that derives what it saves and costs",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 732,
+    "page:docs/experiments/README.md": 399
+  }
+}
