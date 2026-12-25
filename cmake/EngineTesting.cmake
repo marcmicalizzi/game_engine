@@ -658,8 +658,8 @@ if(ENGINE_PWSH)
   # test's scratch directory, the template instantiated from it, its module built with the SDK's
   # relocatable command, run offscreen for 20 frames with a report, and packed with the SDK's
   # package-game.ps1. It runs engine-view, which takes the GPU lock itself, so it has the
-  # end-to-end tests' lock, timeout and skip code; it skips by itself where the build has no
-  # hotload capability (no module, no SDK) and off Windows.
+  # end-to-end tests' lock, timeout and skip code; where the build has no hotload capability (no
+  # module, no SDK) and off Windows it runs only the refusals of the exporter's -Out (T481).
   math(EXPR _game_sdk_timeout "${ENGINE_TEST_WORK_TIMEOUT_S} + ${ENGINE_TEST_GPU_LOCK_WAIT_S}")
   add_test(NAME tools.game_sdk
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass

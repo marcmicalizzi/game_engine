@@ -53,10 +53,16 @@
   looked for in, -Out as it was (an SDK already there is an earlier export, whole, -Force or not) and
   no -Zip written. sdk.json, by which every reader knows an SDK, is written after them.
 
-  It refuses an output inside the repository, and a build without
-  build/<preset>/game_modules/build_config.cmake (one configured without the hotload capability,
-  such as msvc-minimal: it builds no module and exports no command). Linux is not covered yet: the
-  suffix and flags are the preset's, and a Linux SDK would be a Linux preset's export.
+  An -Out that is not empty is refused, unless -Force is given: the folder is then removed with all
+  that is in it and written anew.
+
+  Before anything else, with -Force or without, it refuses an -Out that is this repository, holds it
+  or is inside it, by whatever path either is named (a relative path, another case, a link:
+  Get-PathOverlap in lib/GameContent.psm1; roadmap T481), and one it cannot follow to where it leads.
+  It then refuses a build without build/<preset>/game_modules/build_config.cmake (one configured
+  without the hotload capability, such as msvc-minimal: it builds no module and exports no command).
+  Linux is not covered yet: the suffix and flags are the preset's, and a Linux SDK would be a Linux
+  preset's export.
 
 .EXAMPLE
   tools/export-game-sdk.ps1 -Preset msvc-release -Out D:\sdk\engine-sdk -Zip D:\sdk\engine-sdk.zip
@@ -87,9 +93,18 @@ function Refuse([string]$why) {
   Write-Error "export-game-sdk: $why" -ErrorAction Continue
   exit 2
 }
+# From the caller's location, `\sdk` and `D:sdk` too: the process's own directory, which GetFullPath
+# alone would take their drive or folder from, is another place once a session has moved.
 function Full([string]$p) {
-  if ([System.IO.Path]::IsPathRooted($p)) { return [System.IO.Path]::GetFullPath($p) }
-  return [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $p))
+  return [System.IO.Path]::GetFullPath($p, (Get-Location -PSProvider FileSystem).ProviderPath)
+}
+# A path this tool replaces is never the repository, never holds it and is never inside it (T481).
+function Assert-OutsideRepository([string]$what, [string]$given, [string]$full) {
+  try { $overlap = Get-PathOverlap -Path $full -Root $Root }
+  catch { Refuse "the $what $given ($full) could not be followed to where it leads, so it may be the repository ${Root}: $($_.Exception.Message)" }
+  if ($overlap) {
+    Refuse "the $what $given ($full) $overlap the repository $Root; an SDK is a copy the author takes elsewhere, and what stands where it is written is replaced"
+  }
 }
 function Write-Utf8([string]$path, [string]$text) {
   [System.IO.File]::WriteAllText($path, $text.Replace("`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false)))
@@ -97,11 +112,10 @@ function Write-Utf8([string]$path, [string]$text) {
 
 # ---- refusals ----------------------------------------------------------------------------------
 
+# First of all, before the build is looked for and anything is made: -Force removes this folder with
+# all that is in it, and until T481 a folder that holds the repository was not refused.
 $OutDir = Full $Out
-$repoPrefix = $Root.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-if ($OutDir.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $OutDir -eq $Root.TrimEnd('\', '/')) {
-  Refuse "the output $OutDir is inside the repository; an SDK is a copy the author takes elsewhere, never a directory of the tree"
-}
+Assert-OutsideRepository 'output' $Out $OutDir
 # The owner's local folder (game_engine_local, beside the primary checkout) is where generated outputs live, so an SDK
 # may be exported there; what is refused is content *from* it inside a package or an SDK, which the
 # scene resolver and package-game.ps1 enforce on their inputs.
@@ -514,7 +528,7 @@ $bytes = (Get-ChildItem -LiteralPath $OutDir -Recurse -File | Measure-Object Len
 Write-Host ("sdk:      {0} ({1:N1} MB, {2} files)" -f $OutDir, ($bytes / 1MB), (Get-ChildItem -LiteralPath $OutDir -Recurse -File).Count)
 if ($Zip) {
   $zipPath = Full $Zip
-  if ($zipPath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { Refuse "the zip $zipPath is inside the repository" }
+  Assert-OutsideRepository 'zip' $Zip $zipPath
   New-Item -ItemType Directory -Force -Path (Split-Path $zipPath -Parent) | Out-Null
   if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
   Add-Type -AssemblyName System.IO.Compression.FileSystem

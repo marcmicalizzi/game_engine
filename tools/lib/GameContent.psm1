@@ -22,6 +22,9 @@
         whether the scene streams a world (--world) and whether its terrain has dunes (--time-rate)
     Test-UnderLocalWorkspace <path>
         the one refusal that holds everywhere: a path under game_engine_local, whatever the spelling
+    Get-PathOverlap -Path <path> -Root <dir>
+        whether a path is, holds or is inside a folder it must be apart from: what a tool that
+        replaces its output folder asks before it removes one (roadmap T481)
 #>
 
 Set-StrictMode -Version Latest
@@ -49,6 +52,73 @@ function Get-ContentRoot {
   foreach ($root in $Roots) {
     $prefix = [System.IO.Path]::GetFullPath($root).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
     if ($full.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $prefix.TrimEnd('\', '/') }
+  }
+  return $null
+}
+
+function Resolve-LinkedPath {
+  <#
+  .SYNOPSIS
+    Where a path leads once every link on it (a symbolic link, a junction) is followed. The path need
+    not exist: what is there is followed and the rest is kept as written.
+  .DESCRIPTION
+    It throws where it cannot tell: a link it may not read, links that lead back to each other, a
+    device path that names no drive or share. A caller about to remove something takes that as a no.
+    What .NET gives no target for is kept under the name it was given: a drive letter made with
+    `subst`, a folder another volume is mounted on, this machine reached through a share of its own.
+  #>
+  param([Parameter(Mandatory = $true)][string]$Path)
+  $full = [System.IO.Path]::GetFullPath($Path)
+  # \\?\D:\x and \\?\UNC\server\share\x are D:\x and \\server\share\x, which GetFullPath leaves alone.
+  if ($full -match '^\\[\\?][?.]\\') {
+    if ($full -match '^\\[\\?][?.]\\UNC\\(.+)$') { $full = '\\' + $Matches[1] }
+    elseif ($full -match '^\\[\\?][?.]\\([A-Za-z]:.*)$') { $full = $Matches[1] }
+    else { throw "$Path names a device, not a folder of a drive or a share" }
+    $full = [System.IO.Path]::GetFullPath($full + '\')
+  }
+  $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+  for ($followed = 0; $followed -lt 64; $followed++) {
+    $at = [System.IO.Path]::GetPathRoot($full)
+    $names = $full.Substring($at.Length).Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)
+    $target = $null
+    for ($i = 0; $i -lt $names.Length -and $null -eq $target; $i++) {
+      $at = [System.IO.Path]::Combine($at, $names[$i])
+      $entry = [System.IO.DirectoryInfo]::new($at)
+      if ([int]$entry.Attributes -eq -1) { return $full }  # nothing here, so nothing to follow below it
+      if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $target = $entry.ResolveLinkTarget($false) }
+    }
+    if ($null -eq $target) { return $full }
+    $next = $target.FullName
+    for (; $i -lt $names.Length; $i++) { $next = [System.IO.Path]::Combine($next, $names[$i]) }
+    $full = [System.IO.Path]::GetFullPath($next)
+  }
+  throw "$Path leads through more than 64 links"
+}
+
+function Get-PathOverlap {
+  <#
+  .SYNOPSIS
+    How a path meets a folder it must be apart from: 'is', 'holds' or 'is inside', or $null when the
+    two are apart.
+  .DESCRIPTION
+    Both are compared as written and as Resolve-LinkedPath finds them, so neither a link to the folder
+    nor a link in it is taken for somewhere else. They are compared name by name, never as the start
+    of a string: `repo2` is not inside `repo`. Case is ignored on Windows and counts elsewhere, as the
+    file systems have it. It throws where Resolve-LinkedPath does. It reads and changes nothing.
+  #>
+  param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Root)
+  $names = if ($IsWindows) { [System.StringComparer]::OrdinalIgnoreCase } else { [System.StringComparer]::Ordinal }
+  $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+  foreach ($p in @((Resolve-LinkedPath $Path), [System.IO.Path]::GetFullPath($Path))) {
+    foreach ($r in @((Resolve-LinkedPath $Root), [System.IO.Path]::GetFullPath($Root))) {
+      $a = $p.Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)
+      $b = $r.Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)
+      $shared = 0
+      while ($shared -lt $a.Length -and $shared -lt $b.Length -and $names.Equals($a[$shared], $b[$shared])) { $shared++ }
+      if ($shared -eq $a.Length -and $shared -eq $b.Length) { return 'is' }
+      if ($shared -eq $a.Length) { return 'holds' }
+      if ($shared -eq $b.Length) { return 'is inside' }
+    }
   }
   return $null
 }
@@ -134,4 +204,4 @@ function Get-SceneTraits {
   return [pscustomobject]@{ Streams = [bool]$streams; Dunes = [bool]$dunes; Json = $json }
 }
 
-Export-ModuleMember -Function Resolve-SceneContent, Get-SceneTraits, Test-UnderLocalWorkspace, Get-ContentRoot
+Export-ModuleMember -Function Resolve-SceneContent, Get-SceneTraits, Test-UnderLocalWorkspace, Get-ContentRoot, Get-PathOverlap

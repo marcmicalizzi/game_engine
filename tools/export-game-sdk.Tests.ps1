@@ -16,17 +16,22 @@
   engine-content (T233), from the repository with every root named there: a mesh built into its ddc/ and read back with `info`,
   the SDK's engine-cli and engine-host (T239) answering engine.methods,
   one generated material set into its content/materials/generated, and matgen's refusal when no
-  --out is named outside a checkout. The refusals are checked too: an export inside the
-  repository, one from a build with a component's licence text missing (T458), a template name that
-  is not an identifier. The licences are followed the whole way: in the SDK, and in the zips packed
-  from it.
+  --out is named outside a checkout. The refusals are checked too: an export from a build with a
+  component's licence text missing (T458), a template name that is not an identifier. The licences are
+  followed the whole way: in the SDK, and in the zips packed from it.
 
-  It owns nothing outside its scratch directory — a fresh GUID under the system temp directory, so
-  two copies (another worktree, CI beside a developer) never share one — and removes it, a few
-  tens of megabytes, unless it fails or -KeepTemp says to keep it. It skips, with a sentence and
-  exit 0, when the build has no game_modules/build_config.cmake (no hotload capability: the
-  minimal preset builds no module and exports no command) and off Windows (an exported SDK does
-  not cover Linux yet). engine-view takes the machine-wide GPU lock itself (the switch is set
+  Before all of that, and with no build: an export never writes over the repository (roadmap T481).
+  The exporter runs from a stand-in repository in a scratch directory of its own, onto that
+  repository, the folders that hold it and folders inside it, by every kind of name a path has, with
+  -Force and without. **No -Out in this script is, holds or is inside a real checkout**, and none may
+  be: the exporter removes its -Out, and a case is there for the day the refusal is broken.
+
+  It owns nothing outside its scratch directories — a fresh GUID each under the system temp
+  directory, so two copies (another worktree, CI beside a developer) never share one — and removes
+  them, a few tens of megabytes, unless it fails or -KeepTemp says to keep them. It skips what comes
+  after those refusals, with a sentence and exit 0, when the build has no
+  game_modules/build_config.cmake (no hotload capability: the minimal preset builds no module and
+  exports no command) and off Windows (an exported SDK does not cover Linux yet). engine-view takes the machine-wide GPU lock itself (the switch is set
   below); when it gave up
   waiting (exit 75) this script exits 75 too, which CTest reads as skipped, and when the machine
   has no usable device (exit 3) it says so and passes, as the C++ end-to-end cases do.
@@ -56,17 +61,6 @@ $Root =(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $BuildDir = [System.IO.Path]::GetFullPath($BuildDir)
 $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
 
-if (-not $IsWin) {
-  Write-Host 'tools.game_sdk: skipped; an exported game SDK covers Windows only (docs/game-authoring.md)'
-  exit 0
-}
-$config = Join-Path $BuildDir 'game_modules/build_config.cmake'
-if (-not (Test-Path -LiteralPath $config -PathType Leaf)) {
-  Write-Host "tools.game_sdk: skipped; $BuildDir was configured without the hotload capability, so it builds no game module and exports no SDK"
-  exit 0
-}
-$preset = Split-Path $BuildDir -Leaf
-
 $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
 function Check([bool]$ok, [string]$what) {
@@ -83,7 +77,160 @@ function Run([string]$script, [string[]]$arguments) {
   return [pscustomobject]@{ Code = $r.Code; Output = $r.Out }
 }
 
-$scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("engine-game-sdk-test-" + [System.Guid]::NewGuid().ToString('N'))
+# ---- an export never writes over the repository (T481) ------------------------------------------
+# The exporter takes the folder above its own tools/ for the repository, so a copy of it in $pen has a
+# stand-in there. What keeps every run inside $pen, with the refusal broken as with it whole: each
+# -Out is a path under $pen, or a relative one that climbs no higher than $pen from the caller's
+# folder, the script's or the stand-in's root; every link leads to a folder of $pen; and the stand-in
+# has no build, so the exporter stops at the refusal for that before it reaches the line that removes
+# its -Out. Never give the stand-in a build.
+$pen = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) ("engine-sdk-out-test-" + [System.Guid]::NewGuid().ToString('N'))))
+$ring = Join-Path $pen 'outer/ring'
+$standIn = [System.IO.Path]::GetFullPath((Join-Path $ring 'repo'))
+$caller = Join-Path $pen 'outer/desk/caller'
+$linkDir = Join-Path $pen 'outer/links'
+$links = New-Object System.Collections.Generic.List[string]
+
+function Add-Link([string]$name, [string]$target) {
+  $at = Join-Path $linkDir $name
+  New-Item -ItemType $(if ($IsWin) { 'Junction' } else { 'SymbolicLink' }) -Path $at -Target $target | Out-Null
+  $links.Add($at)
+  return $at
+}
+# Every folder and file under $pen, each file with its bytes' hash; no link is followed.
+function Get-PenState {
+  $state = foreach ($e in Get-ChildItem -LiteralPath $pen -Recurse -Force | Sort-Object FullName) {
+    if ($e -is [System.IO.FileInfo]) { "$($e.FullName) $((Get-FileHash -LiteralPath $e.FullName).Hash)" } else { $e.FullName }
+  }
+  return $state -join "`n"
+}
+# An error record is wrapped at the console's width behind a gutter, inside a path as between words,
+# so what a run said is compared with the colours, the gutters and the spaces out of it.
+function Get-Bare([string]$text) {
+  return ($text -replace '\x1b\[[0-9;]*m', '' -replace '\r?\n\s*\|', '') -replace '\s', ''
+}
+# The exporter in a process of its own, started from $from: the folder is the process's directory and
+# the session's location both.
+function Invoke-Exporter([string]$script, [string]$from, [string[]]$arguments) {
+  $info = [System.Diagnostics.ProcessStartInfo]::new('pwsh')
+  $info.WorkingDirectory = $from
+  $info.UseShellExecute = $false
+  $info.RedirectStandardOutput = $true
+  $info.RedirectStandardError = $true
+  foreach ($a in @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script) + $arguments) { $info.ArgumentList.Add($a) }
+  $process = [System.Diagnostics.Process]::Start($info)
+  $said = $process.StandardOutput.ReadToEndAsync()
+  $errors = $process.StandardError.ReadToEnd()
+  $process.WaitForExit()
+  return [pscustomobject]@{ Code = $process.ExitCode; Output = $said.Result + $errors }
+}
+
+$penStarted = Get-Date
+try {
+  foreach ($d in @((Join-Path $standIn 'tools/lib'), (Join-Path $standIn 'kept'), $caller, $linkDir,
+                   (Join-Path $ring 'repo2'), (Join-Path $pen 'outer/rin'))) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+  foreach ($rel in @('tools/export-game-sdk.ps1', 'tools/lib/GameContent.psm1')) { Copy-Item -LiteralPath (Join-Path $Root $rel) -Destination (Join-Path $standIn $rel) }
+  foreach ($d in @($standIn, (Join-Path $standIn 'kept'), $ring, (Join-Path $pen 'outer'), (Join-Path $ring 'repo2'), (Join-Path $pen 'outer/rin'), $caller)) {
+    [System.IO.File]::WriteAllText((Join-Path $d 'sentinel.txt'), "kept: $d`n")
+  }
+  $exporter = Join-Path $standIn 'tools/export-game-sdk.ps1'
+  $toStandIn = Add-Link 'to-repo' $standIn
+  $toRing = Add-Link 'to-ring' $ring
+  # Two links that lead to each other, and so nowhere: the second stands where the first one's target was.
+  $loop = Join-Path $linkDir 'loop'
+  New-Item -ItemType Directory -Force -Path $loop | Out-Null
+  $toLoop = Add-Link 'to-loop' $loop
+  [System.IO.Directory]::Delete($loop)
+  $null = Add-Link 'loop' $toLoop
+
+  $slash = [System.IO.Path]::DirectorySeparatorChar
+  $cases = @(
+    @{ What = 'the repository'; Out = $standIn; Says = 'is' }
+    @{ What = 'the repository with a separator after it'; Out = "$standIn$slash"; Says = 'is' }
+    @{ What = 'the repository as `.`, from inside it'; Out = '.'; From = $standIn; Says = 'is' }
+    @{ What = 'a link to the repository'; Out = $toStandIn; Says = 'is' }
+    @{ What = 'the folder that holds the repository'; Out = $ring; Says = 'holds' }
+    @{ What = 'a folder further above it'; Out = (Join-Path $pen 'outer'); Says = 'holds' }
+    @{ What = 'the folder that holds it as `..`, from inside it'; Out = '..'; From = $standIn; Says = 'holds' }
+    @{ What = 'a link to the folder that holds it'; Out = $toRing; Says = 'holds' }
+    @{ What = 'a folder of the repository'; Out = (Join-Path $standIn 'kept'); Says = 'is inside' }
+    @{ What = 'a folder of the repository not there yet'; Out = (Join-Path $standIn 'build/new/sdk'); Says = 'is inside' }
+    @{ What = 'a folder of it by a relative path, from elsewhere'; Out = '../../ring/repo/kept'; From = $caller; Says = 'is inside' }
+    @{ What = 'a folder of it through `..`'; Out = (Join-Path $caller '../../ring/repo2/../repo/./kept'); Says = 'is inside' }
+    @{ What = 'a folder of it through a link above it'; Out = (Join-Path $toRing 'repo/kept'); Says = 'is inside' }
+    @{ What = 'the repository, the exporter started through a link to it'; Out = $standIn; Script = (Join-Path $toStandIn 'tools/export-game-sdk.ps1'); Repo = $toStandIn; Says = 'is' }
+    @{ What = 'a link that leads nowhere'; Out = (Join-Path $toLoop 'sdk'); Says = '' }
+    @{ What = 'a neighbour whose name begins with the repository''s'; Out = (Join-Path $ring 'repo2'); Apart = $true }
+    @{ What = 'a neighbour whose name begins the name of the folder that holds it'; Out = (Join-Path $pen 'outer/rin'); Apart = $true }
+  )
+  if ($IsWin) {
+    $cases += @{ What = 'the repository in another case, with a separator'; Out = "$($standIn.ToUpperInvariant())$slash"; Says = 'is' }
+    $cases += @{ What = 'the folder that holds it as a \\?\ path'; Out = "\\?\$([System.IO.Path]::GetFullPath($ring))"; Says = 'holds' }
+  }
+  $before = Get-PenState
+  foreach ($case in $cases) {
+    $from = if ($case.From) { $case.From } else { $caller }
+    $script = if ($case.Script) { $case.Script } else { $exporter }
+    $repoSeen = if ($case.Repo) { $case.Repo } else { $standIn }
+    foreach ($force in $false, $true) {
+      $label = "$($case.What)$(if ($force) { ', -Force' })"
+      $run = Invoke-Exporter $script $from (@('-Out', $case.Out) + @(if ($force) { '-Force' }))
+      $bare = Get-Bare $run.Output
+      if ($case.Apart) {
+        # Not refused by this rule: it went on, to the build the stand-in does not have.
+        Check ($run.Code -eq 2 -and $bare.Contains('build_config.cmake') -and -not $bare.Contains('therepository')) "not taken for the repository: $label"
+      }
+      else {
+        $expected = if ($case.Says) { Get-Bare "$($case.Says) the repository $repoSeen;" } else { Get-Bare "could not be followed to where it leads, so it may be the repository ${repoSeen}:" }
+        $named = $bare.Contains((Get-Bare "the output $($case.Out) ("))
+        Check ($run.Code -eq 2 -and $named -and $bare.Contains($expected) -and -not $bare.Contains('build_config.cmake')) "refused before the build is looked for, naming it and the repository: $label"
+      }
+      Check ((Get-PenState) -ceq $before) "and nothing was made, changed or removed: $label"
+    }
+  }
+
+  # The comparison by itself, over names where nothing is: a drive's root, a share, and case.
+  Import-Module (Join-Path $Root 'tools/lib/GameContent.psm1') -Force
+  # It only reads, so a real drive or root of the same name is as safe here as none.
+  $onWindows = @(@('Q:\', 'Q:\work\repo', 'holds'), @('Q:\work\REPO\x', 'q:/work/repo/', 'is inside'), @('Q:\work\repo.', 'Q:\work\repo', 'is'),
+                 @('R:\work\repo', 'Q:\work\repo', $null), @('Q:\work\repo2', 'Q:\work\repo', $null), @('Q:\wor', 'Q:\work\repo', $null))
+  $elsewhere = @(@('/', '/nowhere/repo', 'holds'), @('/nowhere/repo/x', '/nowhere/repo/', 'is inside'), @('/nowhere/REPO/x', '/nowhere/repo', $null))
+  foreach ($n in $(if ($IsWin) { $onWindows } else { $elsewhere })) {
+    $got = Get-PathOverlap -Path $n[0] -Root $n[1]
+    Check ($got -ceq $n[2]) "$($n[0]) beside $($n[1]): $(if ($n[2]) { $n[2] } else { 'apart' }) (said $(if ($got) { $got } else { 'apart' }))"
+  }
+}
+catch { $failures.Add("exception: $($_.Exception.Message) at $($_.ScriptStackTrace)") }
+if ($failures.Count -gt 0) {
+  Write-Host ("tools.game_sdk: {0} of {1} checks failed before the export; the scratch directory is kept at {2}" -f $failures.Count, $checks, $pen) -ForegroundColor Red
+  foreach ($f in $failures) { Write-Host "  - $f" -ForegroundColor Red }
+  exit 1
+}
+if ($KeepTemp) { Write-Host "kept: $pen" }
+else {
+  # The links by themselves first, each deleted as a link; then the one folder this script made.
+  foreach ($at in $links) { [System.IO.Directory]::Delete($at) }
+  $made = Get-Item -LiteralPath $pen -Force
+  if ($made.Name -match '^engine-sdk-out-test-[0-9a-f]{32}$' -and -not ($made.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+    Remove-Item -LiteralPath $pen -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+$apart = '{0} checks passed in {1} s that an export never writes over the repository' -f $checks, [int]((Get-Date) - $penStarted).TotalSeconds
+
+# ---- what needs a build ---------------------------------------------------------------------------
+
+if (-not $IsWin) {
+  Write-Host "tools.game_sdk: $apart; the rest skipped: an exported game SDK covers Windows only (docs/game-authoring.md)"
+  exit 0
+}
+$config = Join-Path $BuildDir 'game_modules/build_config.cmake'
+if (-not (Test-Path -LiteralPath $config -PathType Leaf)) {
+  Write-Host "tools.game_sdk: $apart; the rest skipped: $BuildDir was configured without the hotload capability, so it builds no game module and exports no SDK"
+  exit 0
+}
+$preset = Split-Path $BuildDir -Leaf
+
+$scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("engine-game-sdk-test-"+ [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 $started = Get-Date
 $sdk = Join-Path $scratch 'sdk'
@@ -93,11 +240,6 @@ $name = 'sdk_test'
 Import-Module (Join-Path $PSScriptRoot 'lib/ThirdPartyNotices.psm1') -Force
 
 try {
-  # ---- refusals that need no build ------------------------------------------------------------
-  $inside = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-BuildDir', $BuildDir, '-Out', (Join-Path $Root 'build/never-written-sdk'))
-  Check ($inside.Code -eq 2 -and $inside.Output -match 'inside the repository') 'an export inside the repository is refused with exit 2'
-  Check (-not (Test-Path -LiteralPath (Join-Path $Root 'build/never-written-sdk'))) 'and nothing was written there'
-
   # ---- the template's launches name a derived-data root inside the game repository (T119) --------
   # An SDK's host runs outside any checkout, so a launch that names no root writes beside each
   # scene (docs/game-authoring.md, "Where a game's derived data goes"). Every script of the template

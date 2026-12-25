@@ -66,11 +66,20 @@ is tested and what the engine's own test of the kit does.
 ## The SDK: a folder, three commands
 
 The engine side of a game repository is **one folder the author copies**, written by
-`tools/export-game-sdk.ps1 -Preset msvc-release -Out <dir> [-Zip <file>]` from a built preset of the
-engine's tree (the exporter refuses an output inside the repository, a build without the hotload
-capability, whose `build/<preset>/game_modules/build_config.cmake` does not exist, and one in which a
-third-party component's licence text cannot be found, [package notices](ci/package-notices.md#the-sdk)). Its `README.md`
-describes it; in short:
+`tools/export-game-sdk.ps1 -Preset msvc-release -Out <dir> [-Zip <file>] [-Force]` from a built preset
+of the engine's tree. An `-Out` that is not empty is refused unless `-Force` is given, which **removes
+that folder with all that is in it** and writes the SDK anew; so the first thing the exporter does,
+with `-Force` or without, is to refuse an `-Out` that is its repository, holds it or is inside it,
+naming the path, the repository and which of the three it is (T481: a folder holding the checkout was
+not refused, and `-Force` would have removed the checkout with it). The comparison is name by name and
+not by how the text begins, so a folder `repo2` beside `repo` is free; it takes a relative path from
+the caller's folder, ignores case on Windows, follows links on either side, and refuses a path whose
+links it cannot follow. It does not see through a drive letter made with `subst` or a share of the
+machine's own disks: give `-Out` by its drive. It knows one checkout, the one its script is in: another
+one is a folder like any other to it. `-Zip` is held to the same rule. A build without the hotload
+capability, whose `build/<preset>/game_modules/build_config.cmake` does not exist, is refused after
+that, and so is one in which a third-party component's licence text cannot be found
+([package notices](ci/package-notices.md#the-sdk)). The SDK's `README.md` describes it; in short:
 
 | Path | What |
 |---|---|
@@ -512,7 +521,7 @@ and ["The HUD, provisional"](subsystems/apps.md#the-hud-provisional)); of the ki
 
 - **No Linux SDK.** The export is one preset's, and every preset built here is Windows; a Linux
   preset's export is the same script with `.so` and the Linux flags, not written, and `tools.game_sdk`
-  skips off Windows.
+  runs only the refusals of the exporter's `-Out` off Windows.
 - **The offscreen walk is synthetic**: its header is the committed fly session's camera with the
   exported map's hash and the walker's default numbers written by the exporter; when `walk.h`'s
   version moves, engine-view refuses the recording naming both versions, and the exporter has to
@@ -534,8 +543,13 @@ module checked, then a scene of the repository's own packed and found under `con
 the SDK's container headers compiled, with its own compiler, flags and `include/`, under a module's globals named `capacity`, `size`, `count`, `data` and `index` with every container instantiated, no warning allowed (a game author's module failed on C4459 against batch 69's SDK);
 plus the refusals. 61 checks, 127 s in `msvc-debug` on 2026-10-18 (the module's build 16 s, the
 run 77 s, the package 5 s; 56 checks and 74 s before, on a quieter machine) on the RTX 5090
-beside five other agents' builds; it skips with a sentence where the build
-has no hotload capability. The SDK it exports from `msvc-debug` is 33 MB (a 32 MB Debug `engine-view`),
+beside five other agents' builds; it skips all but the refusals of `-Out`, with a sentence, where the
+build has no hotload capability. **Those come first and need no build** (T481, 2026-12-25: 82 checks,
+49 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
+given that repository, the folders that hold it and folders inside it, by absolute and relative paths,
+through `..`, another case and links, and two neighbours whose names begin alike, each with `-Force`
+and without, and every file and folder there is compared after each. No `-Out` of the script may name
+a real checkout, and the stand-in has no build, so a broken refusal stops before the removal. The SDK it exports from `msvc-debug` is 33 MB (a 32 MB Debug `engine-view`),
 87 files. T233 (2026-11-25) added seven checks, which run before the module is built because they
 open no device: `bin/engine-content.exe`, `NOTICE` and `third_party/LICENSES.md` are there, and from
 the repository the SDK's tool builds a committed mesh (`content/test-scenes/tree-bases/ramp.gltf`)
