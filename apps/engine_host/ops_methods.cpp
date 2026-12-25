@@ -4,6 +4,7 @@
 #include "ops_methods.h"
 
 #include "host_state.h"
+#include "world_bodies.h"
 
 #include <core/json/json.h>
 #include <core/json/json_value.h>
@@ -117,10 +118,11 @@ ENGINE_LOG_CATEGORY_DEFINE(log_ops, "host.ops");
 // capability: a flecs world (`ecs::SimWorld`) whose systems the scheduler runs inside its phases
 // (`ecs::ScheduledTick`, ADR-0038), the entity store's hook (`ecs::RecordMaterializer`) first in
 // the hooks table, and every ticking capability the host links installed into it — `kinematics`
-// (so `Mover` records move), `animation` (over a clip library that starts empty) and
-// `audio_system` (over a mixer on the null backend). Without it: the scheduler alone, which still
-// has the tick and the game clock, and a driver with no target, which materializes nothing and says
-// so in its report.
+// (so `Mover` records move), `animation` (over a clip library that starts empty), `audio_system`
+// (over a mixer on the null backend) and `bodies` (over a physics world made with the first record
+// that has a body, world_bodies.h). Without it: the scheduler alone, which still has the tick and
+// the game clock, and a driver with no target, which materializes nothing and says so in its
+// report.
 class RuntimeWorld {
  public:
   // A world starts at tick 0 and game time 0, or — loaded from a save — where the save was taken,
@@ -158,7 +160,11 @@ class RuntimeWorld {
   u32 entities() const noexcept;
   u32 materialized() const noexcept { return driver_.live(); }
   const sim::MaterializeStats& driver_stats() const noexcept { return driver_.stats(); }
-  const Vector<std::string>& systems() const noexcept { return systems_; }
+  // What it ticks, by name: the flecs systems in registration order, then the scheduler's table as
+  // it is now, which the rigid bodies' systems join with the first record that has a body.
+  void list_systems(Vector<std::string>& out) const;
+  // The world's rigid bodies, for a call's report; nothing without the capability or a body.
+  WorldBodies& rigid_bodies() noexcept { return rigid_bodies_; }
   // A live entity's component, by the schema's name, as JSON; false without one.
   bool component_json(const Id128& id, std::string_view component, JsonValue& out);
   // What `animation.*` reaches (ops_methods.h): null pointers without the capability.
@@ -271,7 +277,7 @@ class RuntimeWorld {
   std::string session_;
   protocol::Session* session_ptr_ = nullptr;
   io::Vfs* vfs_ = nullptr;
-  Vector<std::string> systems_;
+  Vector<std::string> flecs_systems_;  // by name; empty without the entity store
   // The write-back cadence the last call ran at (the driver's own default until one does).
   u32 writeback_every_ = 1;
   WorldAnimation clips_played_;
@@ -304,6 +310,10 @@ class RuntimeWorld {
   audio::AudioSystem audio_;
 #endif
 #endif
+  // The physics world and the system that steps it, once a record has a body (world_bodies.h;
+  // docs/subsystems/bodies.md, "In engine-host"). After the entity world and the scheduler, so it
+  // lets go of both before they go.
+  WorldBodies rigid_bodies_;
   sim::Materializer driver_;
 #if defined(ENGINE_HOST_ECS)
   // Last, so it is the first to go: it detaches from the scheduler and the world it drives.
@@ -416,6 +426,9 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
   // After the entity store's: it attaches to the entity that hook made, and lets go of it first.
   scheduler_.add_hooks(npc_.hooks());
 #endif
+  // After the store's as well: it finds the entity that hook made. It makes no physics world until
+  // a record has a body. From then on the tick steps that world, and this class never does.
+  rigid_bodies_.install(sim_, scheduler_);
   driver_.set_target(records_.target());
 #if defined(ENGINE_HOST_NPC)
   // The schedule index (npc.md): a tile's pass brings in the residents whose routines have them in
@@ -431,17 +444,22 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
 #if defined(ENGINE_HOST_ECS)
   tick_ = std::make_unique<ecs::ScheduledTick>(sim_, scheduler_);
   for (const ecs::RegisteredSystem& system : ecs::systems(sim_.world()).all())
-    systems_.push_back(system.desc.name != nullptr ? system.desc.name : "?");
+    flecs_systems_.push_back(system.desc.name != nullptr ? system.desc.name : "?");
 #endif
-  for (u16 i = 0; i < scheduler_.system_count(); ++i) {
-    const char* name = scheduler_.system(i).name;
-    systems_.push_back(name != nullptr ? name : "?");
-  }
 }
 
 RuntimeWorld::~RuntimeWorld() = default;
 
 WorldAnimation& world_animation(RuntimeWorld& world) noexcept { return world.clips_played(); }
+
+void RuntimeWorld::list_systems(Vector<std::string>& out) const {
+  for (const std::string& name : flecs_systems_)
+    out.push_back(name);
+  for (u16 i = 0; i < scheduler_.system_count(); ++i) {
+    const char* name = scheduler_.system(i).name;
+    out.push_back(name != nullptr ? name : "?");
+  }
+}
 
 sim::MaterializeReport RuntimeWorld::materialize(const doc::Document& document,
                                                  const sim::MaterializeScope& scope) {
@@ -2394,6 +2412,8 @@ bool session_run_headless(protocol::Context& ctx, const protocol::RunHeadlessPar
   streamed = streamed || world->streaming();
 #endif
   if (streamed) scope = sim::MaterializeScope::live();
+  // Before the pass, so the bodies it makes are this call's.
+  world->rigid_bodies().begin_report();
   const sim::MaterializeReport pass = world->materialize(session->document(), scope);
   protocol::MaterializeResult report;
   fill_materialize(pass, RuntimeWorld::tier(), report);
@@ -2443,13 +2463,13 @@ bool session_run_headless(protocol::Context& ctx, const protocol::RunHeadlessPar
   out.hz = RuntimeWorld::hz();
   out.world = world->kind();
   out.executor = "scheduler";
-  for (const std::string& name : world->systems())
-    out.systems.push_back(name);
+  world->list_systems(out.systems);
   out.entities = world->entities();
   out.materialized = world->materialized();
   out.materialize = std::move(report);
   out.write_backs = static_cast<u32>(world->driver_stats().writeback_flushes - flushes_before);
   out.written_fields = static_cast<u32>(world->driver_stats().writeback_fields - fields_before);
+  world->rigid_bodies().fill_report(out.bodies);
 #if defined(ENGINE_HOST_WORLD)
   if (streamed) {
     protocol::HeadlessWorldResult tiles;
@@ -3087,7 +3107,7 @@ void add_ops_methods(protocol::Dispatcher& d) {
       "document, attributed to system. With `stream`, the document is materialized a tile at a "
       "time round declared observers that may walk, and each tile reconciled from the document's "
       "store (the world capability). Returns ticks, game time, the materialization, the "
-      "write-backs and the streamed tiles."));
+      "write-backs, the rigid bodies with those refused one, and the streamed tiles."));
   // A write (protocol.md, "What a read may do"): it changes the session's running world, which
   // every other client of the session runs and reads.
   d.add(protocol::method<protocol::MaterializeParams, protocol::MaterializeResult,

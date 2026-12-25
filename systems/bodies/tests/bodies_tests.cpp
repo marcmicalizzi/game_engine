@@ -106,6 +106,7 @@ struct RigOptions {
   jobs::JobSystem* job_system = nullptr;
   u32 workers = 0;
   u8 tier = 0;  // what the driver materializes at
+  u32 max_bodies = 1024;
 };
 
 // What a host assembles: a physics world, an entity world, the scheduler, the two hooks in their
@@ -123,7 +124,7 @@ struct Rig {
   explicit Rig(const RigOptions& options = {})
       : records(entities.world()), driver(scheduler, driver_config(options.tier)) {
     physics::WorldOptions world_options;
-    world_options.max_bodies = 1024;
+    world_options.max_bodies = options.max_bodies;
     world_options.max_body_pairs = 4096;
     world_options.max_contact_constraints = 4096;
     world_options.job_system = options.job_system;
@@ -327,12 +328,16 @@ struct PileRun {
   u32 disordered = 0;  // bodies not made in their records' order
 };
 
-PileRun run_pile(bool backwards, jobs::JobSystem* job_system, u32 workers) {
+// `empty_ticks` are run before the first record is materialized.
+PileRun run_pile(bool backwards, jobs::JobSystem* job_system, u32 workers, u32 empty_ticks = 0) {
   const doc::Document d = pile(backwards);
   RigOptions options;
   options.job_system = job_system;
   options.workers = workers;
   Rig rig(options);
+  rig.step(empty_ticks);
+  REQUIRE(rig.phys.stats().steps == empty_ticks);
+  REQUIRE(rig.phys.body_count() == 0);
   rig.driver.materialize(d);
   PileRun run;
   // The records have no parents, so the order is their ids', and a body's user data is the order
@@ -384,6 +389,16 @@ TEST_CASE("bodies: the order the records were inserted in changes nothing") {
   CHECK(forwards.disordered == 0);
   CHECK(backwards.disordered == 0);
   const bool same = same_bytes(forwards, backwards);
+  CHECK(same);
+}
+
+// What lets a host make its physics world with the first body instead of with the session: the
+// steps it then never takes would have left nothing behind.
+TEST_CASE("bodies: steps of an empty physics world change nothing that falls in it later") {
+  const PileRun fresh = run_pile(false, nullptr, 0);
+  const PileRun stepped = run_pile(false, nullptr, 0, 300);
+  REQUIRE(fresh.transforms.size() == k_pile);
+  const bool same = same_bytes(fresh, stepped);
   CHECK(same);
 }
 
@@ -633,6 +648,52 @@ TEST_CASE("bodies: a size that is no size makes no body, is counted, and is logg
   REQUIRE(d.apply(doc::cmd_delete(rid(4)), nullptr, nullptr));
   rig.driver.materialize(d);
   CHECK(rig.system.stats().refused == 0);
+}
+
+TEST_CASE("bodies: the refused are listed by record, each with its reason") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  JsonValue heavy = crate({2.0, 1.0, 0.0});
+  heavy.set("mass", JsonValue(-1.0));
+  create(d, 2, std::move(heavy));
+  JsonValue slick = crate({4.0, 1.0, 0.0});
+  slick.set("friction", JsonValue(-1.0));
+  create(d, 3, std::move(slick));
+  JsonValue turned = crate({6.0, 1.0, 0.0});
+  turned.set("orientation", numbers({0.0, 0.0, 0.0, 0.0}));
+  create(d, 4, std::move(turned));
+  create(d, 5, box({8.0, 1.0, 0.0}, {0.0, 0.5, 0.5}, "Dynamic"));
+  create(d, 6, crate({10.0, 1.0, 0.0}));
+  create(d, 7, crate({12.0, 1.0, 0.0}));
+  RigOptions options;
+  options.max_bodies = 2;  // the ground and the first good crate
+  Rig rig(options);
+  Vector<bodies::RefusedEntity> refused;
+  rig.system.refusals(refused);
+  CHECK(refused.empty());
+
+  rig.driver.materialize(d);
+  rig.system.refusals(refused);
+  REQUIRE(refused.size() == 5);
+  CHECK(rig.system.stats().refused == refused.size());
+  const bodies::Refusal expected[] = {bodies::Refusal::Mass, bodies::Refusal::Surface,
+                                      bodies::Refusal::Pose, bodies::Refusal::Size,
+                                      bodies::Refusal::Full};
+  const u64 records[] = {2, 3, 4, 5, 7};
+  for (u32 i = 0; i < 5; ++i) {
+    CHECK(refused[i].entity == rid(records[i]));
+    CHECK(refused[i].reason == expected[i]);
+  }
+
+  // One mended by an edit is still refused, now because the world is full; one that leaves the
+  // tiers a body is made at should have none, and is not listed.
+  set(d, 2, "mass", JsonValue(1.0));
+  rig.driver.materialize(d);
+  rig.change_tier(7, 0, 2);
+  rig.system.refusals(refused);
+  REQUIRE(refused.size() == 4);
+  CHECK(refused[0].reason == bodies::Refusal::Full);
+  CHECK(refused[3].entity == rid(5));
 }
 
 TEST_CASE("bodies: what a body may be made from is checked by kind") {

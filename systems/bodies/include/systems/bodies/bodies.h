@@ -19,7 +19,8 @@
 //   [x] scheduler entry   bodies.push and bodies.step in Physics, bodies.read_back in PostPhysics
 //   [ ] render passes     none: whoever draws reads the transforms
 //   [ ] derived data      none
-//   [ ] protocol methods  none; its records reach the world through materialization
+//   [ ] protocol methods  none of its own; its records reach the world through materialization, and
+//                         `session.run_headless` reports `bodies`
 //   [ ] tunables          none: what a body is like is its component's
 //   [x] LOD policy        a body at LOD0 and LOD1, none past it (below)
 //   [x] determinism       k_determinism = "hashed"
@@ -83,6 +84,12 @@ const char* refusal_name(Refusal refusal) noexcept;
 // Whether a body can be made from `body` at all: `None`, `Size`, `Mass` or `Surface`.
 Refusal check_body(const Body& body) noexcept;
 
+// An entity that should have a body and has none, and why.
+struct RefusedEntity {
+  Id128 entity;
+  Refusal reason = Refusal::None;
+};
+
 struct BodyStats {
   // What there is now.
   u32 entities = 0;  // entities the system follows, at any tier
@@ -108,10 +115,11 @@ class BodySystem {
   ENGINE_NON_COPYABLE(BodySystem);
 
   // Registers `world::Transform` and `Body` with the world and the three systems with the
-  // scheduler. Once per object, outside a tick, before the first record is materialized. All three
-  // arguments must outlive this object. `physics` is initialized, and from here on **this system
-  // steps it**, once a tick by the entity world's own step and whichever tiers are active: its host
-  // must not.
+  // scheduler. Once per object, outside a tick, before the first record with a `Body` is
+  // materialized: a host may do it from a hook of its own that sees that record first, once the
+  // world knows `Body`. All three arguments must outlive this object. `physics` is initialized, and
+  // from here on **this system steps it**, once a tick by the entity world's own step and whichever
+  // tiers are active: its host must not.
   void install(ecs::SimWorld& sim, sim::SimScheduler& scheduler, physics::World& physics);
 
   // For `SimScheduler::add_hooks`, **after** the hooks of the store that makes the entities
@@ -119,6 +127,9 @@ class BodySystem {
   sim::MaterializationHooks hooks() noexcept;
 
   BodyStats stats() const noexcept;
+  // The entities `stats().refused` counts, by record id. For a report, not for a tick: when there
+  // is one it walks every slot.
+  void refusals(Vector<RefusedEntity>& out) const;
 
   // The entity a body belongs to, which is how a contact or a ray's hit names one; null for a body
   // this system did not make, and for one that is gone.
@@ -135,7 +146,11 @@ class BodySystem {
     None,
     Refused,  // it should have one, and could not
     Away,     // it had one, which a demotion took: `seen` is where it was
+    Full,     // refused as well, because the physics world was at its `max_bodies`
   };
+  static constexpr bool is_refused(Absence absence) noexcept {
+    return absence == Absence::Refused || absence == Absence::Full;
+  }
   // One followed entity. The index of its slot is its body's user data, which is what lets a
   // contact name the entity without a search.
   struct Slot {

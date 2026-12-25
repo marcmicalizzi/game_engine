@@ -41,6 +41,14 @@ if(TARGET engine::scripting)
   set(_host_script_methods script_methods.cpp)
   list(APPEND _host_deps engine_host_schemas)
 endif()
+# The runtime world's rigid bodies are one class with two implementations, picked here rather than
+# by a switch in ops_methods.cpp (world_bodies.h; docs/subsystems/bodies.md, "In engine-host").
+if(TARGET engine::bodies)
+  list(APPEND _host_deps bodies physics)
+  set(_world_bodies world_bodies.cpp)
+else()
+  set(_world_bodies world_bodies_off.cpp)
+endif()
 # The scene generators this configuration has (ADR-0046; docs/subsystems/scene_gen.md, "Which
 # generators a host carries"): the build's one list, every module tagged GENERATOR, linked for their
 # registrars alone, which is what makes `render.load` read a scene whose terrain names the dunes or
@@ -52,7 +60,7 @@ engine_host_generators(engine_host _host_deps)
 engine_app(NAME engine_host OUTPUT engine-host
   SOURCES main.cpp render_methods.cpp ops_methods.cpp store_query.cpp profile_methods.cpp
           animation_methods.cpp agent_events.cpp console.cpp listen.cpp
-          ${_host_script_methods}
+          ${_host_script_methods} ${_world_bodies}
   DEPS ${_host_deps}
   E2E_TESTS tests/transport_tests.cpp)
 if(_host_defs)

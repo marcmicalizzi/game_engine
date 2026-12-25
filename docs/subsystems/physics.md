@@ -79,7 +79,8 @@ creation and `read_soft_body_vertices` (relative to an origin the caller names),
 `stats`. `domain/physics/character.h`
 ([The character](#the-character)): `Ground`/`ground_name`, `CharacterConfig`, `CharacterInput`,
 `CharacterState`, `hash_character_state`, and `CharacterBody` — `create`, `step`, `teleport`,
-`state`, `feet`, `eye`, `hash`.
+`state`, `feet`, `eye`, `hash`. `domain/physics/buoyancy.h` ([Floating](#floating)): `WaterPiece`,
+`BuoyancySettings`.
 
 **Depends on.** `base`, `containers`, `math`, `hash` (the character's state chain), `time`,
 `jobs`, `log`.
@@ -845,6 +846,49 @@ constraints stand for at small strain, for any cell shape.
   incompressible block pressed onto a floor exactly its own size bulged over the floor's edge and
   never settled (0.7 m/s after 25 s); on a floor 20 mm wider it settled in 216 steps.
 
+## Floating
+
+Roadmap S157, first stage: built, and nothing in the engine calls it yet. **`apply_buoyancy`, once
+before each `step`** (`buoyancy.h`), gives a body one step of the water's push and says what share of
+it is under. The caller names the water, a surface plane and a velocity: this module knows no water.
+
+- **The volume is the backend's**, exact for a sphere, a box, a convex hull and a compound of them
+  that do not overlap (shared water counts twice). **A log is a hull**: the backend measures a
+  capsule by its box, so one is refused.
+- **A long body takes several pieces**, hulls cut along it, each on its own plane and current.
+- **The impulses are ours**: the backend's drag never starts a body at rest, and its lift ignores
+  the surface's slope.
+- **A bob dies at 0.084 of critical**, a floating sphere's
+  ([Kramer et al. 2021](https://www.mdpi.com/1996-1073/14/2/269)). With no added mass it takes 0.63 s
+  and not the measured 0.76. A drag of 1 is a choice, between
+  [a cube's 0.8 and a long box's 2.1](https://www.engineeringtoolbox.com/drag-coefficient-d_627.html).
+- **A body's own `linear_damping` pulls towards the water**, not towards rest in the world, by the
+  share the water holds (`damping_follows_water`, on), so one made with `BodyDesc`'s defaults takes
+  the water's speed. Off, a metre raft is carried at 0.73 m/s in a current of 1, by arithmetic. The
+  share is the volume under over the most the body needs under, its own or its weight of water's,
+  whichever is less: whole for a raft half under, where the volume alone gives a half, and for a
+  sunk stone, where the weight alone falls short. `angular_damping` stays towards rest.
+- **Rocking dies by the same figure, SOURCE-OWED**, taken at the bob's rate and so no share of
+  rocking's own critical damping. A round log must roll freely: its caller passes 0.
+- **Two turns meet no water**: with one piece a turn about the surface's normal, and wholly under a
+  turn about any axis. Only `angular_damping` stops them.
+- **A floating body sleeps once it is still, not once it is near.** The backend's own test, half a
+  second within 15 mm, passes a small bob that still moves and stops a rolling timber short of its
+  rest. So the call restarts that half second while a body with any of it under moves faster than
+  `rest_speed`, 5 mm/s (its spin counted half its box's diagonal out). Motion and not balance: lift
+  never equals the weight of a crate standing on the bed, which would stay awake for good.
+- **A sleeper wakes for no water**, risen or quickened. The caller calls `activate_body` **on the
+  change**, never every tick, which restarts an awake body's half second and keeps all awake. In a
+  current slower than `rest_speed` a drifting body sleeps and stops.
+- **A body at rest in a slow current sleeps before it is carried**, unless it gains `rest_speed` in
+  half a second: by arithmetic from about 0.10 m/s for a metre raft made with the defaults and 0.14
+  for one with no damping, which goes as the root of the length along the flow over the drag.
+  `carry_speed` is a speed of the water past the body that keeps it awake. It is 0, off: on, a body
+  aground in moving water costs a solve a tick for good. That is not measured, and the default waits
+  for it, in the stage that puts floating things in a scene.
+- **One sub-step.** The lift comes at once and gravity in parts, so with more a body at rest floats
+  a little high and never sleeps; take shorter steps, with the call before each.
+
 ## The character
 
 `CharacterBody` (`character.h`, `src/character.cpp`) is plan 05 §5.11's "character controllers via
@@ -1054,6 +1098,10 @@ flags say and its overruns are the budget arithmetic; and a strain limit that is
 above 1 is refused. The divergence itself is measured where it happened — the E19 press grid, in
 `msvc-release` — rather than in a unit test, because a test that waits for a NaN is a test tuned
 to one machine's rounding.
+
+Floating adds `tests/buoyancy_tests.cpp`: the waterline, the bob, a square timber corner up at half the
+water's density and flat at 0.93 ([Anderson et al. 2022](https://arxiv.org/abs/2204.08991)), the
+current's speed, pieces against the whole, what falls asleep and where, and one pinned state.
 
 The character adds eight, in `tests/character_tests.cpp`, none of which needs a device: a config
 that describes no capsule is refused (a radius over half the height, an eye over the crown, a
