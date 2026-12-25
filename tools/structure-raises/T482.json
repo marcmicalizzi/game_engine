@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T482",
+  "reason": "scene_collision.md's 'The ground built ahead of the ring' says what the count of ticks that waited for a pending build is, when it is raised and why before the wait, and what it costs; and what the case named for that wait now requires",
+  "date": "2026-12-25",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/scene_collision.md": 895
+  }
+}

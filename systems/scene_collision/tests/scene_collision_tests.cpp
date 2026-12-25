@@ -1639,6 +1639,11 @@ namespace {
 // - `hold_outside`: a call for a tile outside [x0, x1] x [z0, z1] (32 m tiles) waits until
 //   `open()`, a minute at most, counted in `held_too_long` if it is still shut: a fill that waited
 //   for a build past its own ring, or built one on the tick, would wait for it.
+// - `hold_waited`: the call for the tile (wait_x, wait_z) waits until a tick of that collision has
+//   begun to wait for a build (`prefetch_waits_begun`), so that tile's build is running when the
+//   tick asks for it, however the two threads are scheduled (T482). `holding` says a call is in
+//   that wait, and `begun_at_release` what the count read when it was let go. A minute at most,
+//   counted in `held_too_long` too: the case fails on it.
 // - `tick_calls`: the calls made on the thread named `tick`.
 struct SlowSource {
   static constexpr auto k_deadline = std::chrono::seconds(60);
@@ -1650,6 +1655,10 @@ struct SlowSource {
   bool hold_outside = false;
   i64 x0 = 0, x1 = -1, z0 = 0, z1 = -1;
   bool opened = false;
+  const SceneCollision* hold_waited = nullptr;
+  i64 wait_x = 0, wait_z = 0;
+  bool holding = false;
+  std::atomic<u64> begun_at_release{0};
   std::atomic<u32> held_too_long{0};
   std::thread::id tick{};
   std::atomic<u32> tick_calls{0};
@@ -1688,6 +1697,17 @@ bool slow_heights(const void* state, f64 t, i64 spacing_mm, i64 filter_mm, i32 i
     if (s->hold_outside && (x < s->x0 || x > s->x1 || z < s->z0 || z > s->z1)) {
       if (!s->changed.wait_until(lock, until, [s] { return s->opened; }))
         s->held_too_long.fetch_add(1);
+    }
+    if (s->hold_waited != nullptr && x == s->wait_x && z == s->wait_z) {
+      s->holding = true;
+      s->changed.notify_all();
+      lock.unlock();
+      // The count has no notify, so it is looked at; the rest between looks decides nothing.
+      while (s->hold_waited->prefetch_waits_begun() == 0 &&
+             std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      s->begun_at_release.store(s->hold_waited->prefetch_waits_begun());
+      if (s->begun_at_release.load() == 0) s->held_too_long.fetch_add(1);
     }
   }
   if (s->delay_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(s->delay_ms));
@@ -2238,7 +2258,10 @@ TEST_CASE("scene_collision: a fill that waited for a ready ring takes finished b
 // **A tile whose build is pending blocks only for its own tile.** A teleport's first fill
 // activates every tile of the ring at once, while the worker is still building them ahead from a
 // source that takes 40 ms a tile: each activation takes its finished build, waits for the one
-// running, or builds its own on the tick — one tile's 40 ms at most, never the queue's.
+// running, or builds its own on the tick — one tile's 40 ms at most, never the queue's. Here the
+// one worker is on the ring's tile (126, -62) when the tick asks for it, and the source keeps it
+// there until the tick has begun to wait (`hold_waited`), so the fill waits for that build once
+// and makes the other eight itself, whatever the machine's load (T482).
 TEST_CASE("scene_collision: a tile activated with its build pending waits for that tile alone") {
   constexpr u32 k_delay_ms = 40;
   TestGround g;
@@ -2267,6 +2290,17 @@ TEST_CASE("scene_collision: a tile activated with its build pending waits for th
                   error);
   world::World world(ring(2));
   world.add_consumer(collision.consumer());
+  // Looked for first from round (4080, -1904): in tile order the first of its tiles is the ring's
+  // (126, -62) and the second, (127, -62), is past the ring. So the worker builds the one, held
+  // until the tick waits for it, and then stops at the shut gate with the rest behind it.
+  slow.hold_waited = &collision;
+  slow.wait_x = 126;
+  slow.wait_z = -62;
+  collision.prefetch(WorldPos{4080.0, 0.0, -1904.0});
+  {
+    std::unique_lock<std::mutex> lock(slow.mutex);
+    REQUIRE(slow.changed.wait_for(lock, SlowSource::k_deadline, [&] { return slow.holding; }));
+  }
   const WorldPos there{4016.0, 0.0, -2000.0};
   collision.prefetch(there);
   const u64 queued = collision.stats().prefetch_submitted;
@@ -2289,6 +2323,13 @@ TEST_CASE("scene_collision: a tile activated with its build pending waits for th
   CHECK(s.tiles == 9);
   CHECK(queued > s.activated);
   CHECK(s.prefetched + s.prefetch_waits + s.prefetch_inline == s.activated);
+  // The wait the case is named for: the build that was running when the tick asked for it, seen by
+  // that build itself while it was held, and no other.
+  CHECK(slow.begun_at_release.load() == 1);
+  CHECK(s.prefetch_waits == 1);
+  CHECK(collision.prefetch_waits_begun() == s.prefetch_waits);
+  CHECK(s.prefetched == 0);
+  CHECK(s.prefetch_inline == 8);
   // One tile's work at most: the fill finished while every build past the ring was still shut, so
   // no activation waited for the queue; and the tick asked the source once for each tile it built
   // itself and for nothing else.

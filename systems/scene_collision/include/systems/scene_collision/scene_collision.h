@@ -68,6 +68,7 @@
 #include <systems/world/world.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <schemas/scene.h>
@@ -678,6 +679,14 @@ class SceneCollision {
   // nothing and takes no lock; what it answers is a matter of timing, so a caller that steps by it
   // records what it was told. Set the ground's time first, as before `prefetch`.
   bool ring_ready(WorldPos at) noexcept;
+  // **How many ticks have waited for a pending build** (T482; docs: "The ground built ahead of the
+  // ring"): a count, monotonic from `create` on, one for each activation that found its tile's
+  // build running, raised before the wait begins. So it is at least `Stats::prefetch_waits`, which
+  // is raised when the wait is over, and ahead of it only while a tick is blocked. Safe from any
+  // thread, where `stats()` is the tick's own.
+  u64 prefetch_waits_begun() const noexcept {
+    return prefetch_waits_begun_.load(std::memory_order_relaxed);
+  }
 
   // The collision ground's height under `at` (its y is not read), from the heights the tile holding
   // it was built with, interpolated across the cell as the backend's heightfield triangulates it.
@@ -1268,6 +1277,7 @@ class SceneCollision {
   jobs::JobSystem* jobs_ = nullptr;
   Vector<std::unique_ptr<Build>> builds_;
   Vector<std::unique_ptr<Build>> retired_;
+  std::atomic<u64> prefetch_waits_begun_{0};  // raised by the tick alone, read by any thread
   // `pause_ahead` (T285): every job to the job system goes through `hand_job`, which keeps it in
   // `held_jobs_` (made at the first pause) while paused; `wait_ahead` waits for every job handed
   // over to return.
