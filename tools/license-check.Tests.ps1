@@ -212,7 +212,7 @@ try {
     $r[1] -match '^core/x/tests/a_reference\.h:1: '
   }
   # The script itself, over that tree: the refusal is printed and the exit code is the verdict.
-  $printed = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'license-check.ps1') -Root $creditRoot *>&1 | Out-String -Width 4096)
+  $printed = (Invoke-TestScript (Join-Path $PSScriptRoot 'license-check.ps1') -Root $creditRoot).Out
   $code = $LASTEXITCODE
   Test-That 'the script prints a missing credit and exits 1' { $code -eq 1 -and $printed -match 'license-check: core/x/a\.h:2: the tag above' }
 
@@ -386,7 +386,7 @@ try {
   Test-That 'a mark whose row is done fails, naming the file, the line, the routine and the row' {
     $r.Count -eq 1 -and $r[0] -match '^systems/z/e\.slang:3: the mark above `float epsilon_map\(float x\) .* names R7, which is done, and the routine is still marked'
   }
-  $printed = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'license-check.ps1') -Root $rewriteRoot *>&1 | Out-String -Width 4096)
+  $printed = (Invoke-TestScript (Join-Path $PSScriptRoot 'license-check.ps1') -Root $rewriteRoot).Out
   $code = $LASTEXITCODE
   Test-That 'the script prints it and exits 1' { $code -eq 1 -and $printed -match 'license-check: systems/z/e\.slang:3: the mark above .* names R7, which is done' }
   $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText '' 'open') }
