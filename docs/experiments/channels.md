@@ -61,7 +61,7 @@ Planning*, the eastern United States curves: about 3–4 m wide and 0.3 m deep a
 
 | Quantity | Default | Range | Why |
 |---|---|---|---|
-| width `a (A / 1 km²)^b` | a = 3.0 m, b = 0.4 | a 0.1–100 m, b 0.1–0.8 | Dunne & Leopold's curves at 1 km²; b inside Leopold & Maddock's range, **though theirs, 0.5, is on discharge and the paper gives none on area**: the step from one to the other is this page's. A 0.03 km² rill is 0.75 m wide, a 6 km² stream 6.2 m |
+| width `a (A / 1 km²)^b` | a = 3.0 m, b = 0.4 | a 0.1–100 m, b 0.1–0.8 | Dunne & Leopold's curves at 1 km². **b is the engine's choice and does not rest on Leopold & Maddock**: their exponent, 0.5, is on discharge, and the paper gives none on drainage area; the step from one to the other is this page's. A 0.03 km² rill is 0.75 m wide, a 6 km² stream 6.2 m |
 | depth `c (A / 1 km²)^f` | c = 0.3 m, f = 0.3 | c 0.02–10 m, f 0.1–0.8 | the same curves; width-to-depth 10 at 1 km², 12 at 6 km², gravel-bed values |
 
 ## The line
@@ -76,12 +76,21 @@ Planning*, the eastern United States curves: about 3–4 m wide and 0.3 m deep a
   jittered ±30 %, its phase its seed's), eased in over half a wavelength at each end. The amplitude
   of a sine of half-amplitude 1.35 w at λ = 10.9 w gives a tightest radius of λ² / (4π² · 1.35 w) =
   2.2 w, inside the observed 2–3. Ranges: wavelength 4–30 widths, amplitude coefficient 0–10.
-  *2026-12-24*: the 1960 paper was **not opened**. Rinaldi & Johnson (1997, *J. Am. Water Resour. Assoc.*
-  33(4): 855–866, open access under its repository's deposit terms, read) restate it in metres: a wavelength of
-  10.95 w to a power near one, its print not legible, which **agrees** as far as the coefficient; and an
-  amplitude of **4.48 w^1.02, which is not the 2.7 w^1.1 above** (at 3 m wide 13.7 m against 9.0, computed
-  here). Which the 1960 paper prints is not settled, and the default is unchanged. Their own small
-  Maryland streams have wavelengths of 2.9 to 7.7 widths.
+  **What was read for this, 2026-12-24**: Rinaldi & Johnson (1997, *J. Am. Water Resour. Assoc.*
+  33(4): 855–866, open access under its repository's deposit terms), who restate the 1960 paper in metres: a
+  wavelength of 10.95 w to a power near one, its print not legible, which **agrees** as far as the coefficient,
+  and an amplitude of 4.48 w^1.02. Their own small Maryland streams have wavelengths of 2.9 to 7.7 widths.
+- **The amplitude's 2.7 is the engine's default, not pinned to a source** (2026-12-25). The code applies
+  `meander_amplitude_coeff` w^1.1 with the width in metres and nothing converted (`channels.schema:199`, no
+  unit on it; `network.cpp:155` and `:164`, half of it to each side). The 1960 paper is **not opened**: the
+  two hosts that publish it in their own right, the US Geological Survey's publications site and the journal's
+  publisher, each refused one request on 2026-12-25, so neither its amplitude form nor that form's unit is
+  known here. The code's comments (`channels.schema:196-197`, `network.cpp:121`) credit Leopold, Wolman &
+  Miller's 1964 book, which was not looked for and is not opened either. The restatement above has another
+  coefficient **and another exponent**, and a change of unit moves a coefficient and never an exponent, so
+  2.7 w^1.1 and 4.48 w^1.02 are not one relation in two units. At 3 m wide, computed here: 9.0 m as the code
+  has it, 10.2 m if the 2.7 were for feet (3.04 w^1.1 in metres), 13.7 m by the restatement. No figure is
+  taken from the restatement, and the default stands until the paper is read.
 - **No meanders on steep beds.** **Montgomery & Buffington 1997** (*GSA Bulletin* 109: 596–611): pool–
   riffle channels below about 1–2 % slope, plane-bed about 1–3 %, step-pool about 3–8 %, cascades
   steeper; the steep forms are confined and do not meander. The amplitude fades by a smoothstep from
