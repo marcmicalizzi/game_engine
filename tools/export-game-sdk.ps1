@@ -129,11 +129,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $shellDir 'index.html') -PathType Le
 $walkPoc = Join-Path $Bin "game/walk_poc.dll"
 if (-not $IsWin) { $walkPoc = Join-Path $Bin 'game/walk_poc.so' }
 if (-not (Test-Path -LiteralPath $walkPoc)) { Refuse "no $walkPoc; it is built with engine-view when the hotload capability is on" }
-$replace = $false
 if (Test-Path -LiteralPath $OutDir) {
   if ((Get-ChildItem -LiteralPath $OutDir -Force | Measure-Object).Count -gt 0) {
     if (-not $Force) { Refuse "$OutDir exists and is not empty; -Force replaces it" }
-    $replace = $true
   }
 }
 
@@ -163,7 +161,9 @@ try {
 catch { Refuse "nothing was exported: $($_.Exception.Message)" }
 # Only what -Force was given for: an empty folder is written into, since it may be the caller's own
 # working directory, which cannot be removed.
-if ($replace) { Remove-Item -LiteralPath $OutDir -Recurse -Force }
+if ($Force -and (Test-Path -LiteralPath $OutDir) -and (Get-ChildItem -LiteralPath $OutDir -Force | Measure-Object).Count -gt 0) {
+  Remove-Item -LiteralPath $OutDir -Recurse -Force
+}
 
 Write-Host "export-game-sdk: $Preset from $BuildDir -> $OutDir"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
