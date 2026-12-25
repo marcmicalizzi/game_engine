@@ -18,9 +18,11 @@ tunables::Int shadow_lamp_maps{
 
 // The light is lit at all: `add_lamp_lights` leaves an unlit lamp out, so this is a caller's own.
 // The kind is read by the ranges `light_sample` reads it by (material.slang), not by equality.
+// And it casts (R464): `spot.z` is a globe's radius, or below zero (`gfx::k_light_unshadowed`) for
+// a lamp told to cast no shadow, which wants no map and is not one that went without.
 bool lit_spot(const gfx::ResolveLight& light) noexcept {
   const f32 kind = light.direction_type.w;
-  return kind >= 0.5f && kind < 1.5f && light.color_intensity.w > 0.0f;
+  return kind >= 0.5f && kind < 1.5f && light.color_intensity.w > 0.0f && light.spot.z >= 0.0f;
 }
 
 f32 near_plane(const gfx::ResolveLight& light) noexcept {

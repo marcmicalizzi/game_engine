@@ -1876,9 +1876,10 @@ struct Lamp @version(3) @additive(2, 3) @R464_LAMP_VERSION_OWED(version, additiv
   /// A lamp naming both is refused.
   color_k: f32 = 0 @R464_LAMP_VERSION_OWED(since)
   /// Whether the lamp's light is shadowed (R464; renderer.md, "A lamp that casts no shadow"). False:
-  /// no shadow ray is ever asked toward it, in the picture, at a traced hit or in the reference, so
-  /// its light passes through walls to the end of its reach: a fill light's, which an author keeps
-  /// inside its room by `reach_m` or a cone. `radius_m` is then not read.
+  /// no shadow ray is ever asked toward it, in the picture, at a traced hit or in the reference, and
+  /// no shadow map is drawn for it, so its light passes through walls to the end of its reach: a
+  /// fill light's, which an author keeps inside its room by `reach_m` or a cone. `radius_m` is then
+  /// not read.
   shadow: bool = true @R464_LAMP_VERSION_OWED(since)
 }
 

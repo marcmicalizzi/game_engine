@@ -84,7 +84,8 @@ struct FireDesc {
   u32 web = 0;
   Vec3 c0_axis{};
   // **A lamp that casts no shadow** (R464; renderer.md, "A lamp that casts no shadow"): false, and
-  // no reader of the light array asks a shadow ray toward it. A fire's is always true.
+  // no reader of the light array asks a shadow ray toward it, nor has it a shadow map (R461). A
+  // fire's is always true.
   bool shadow = true;
 };
 

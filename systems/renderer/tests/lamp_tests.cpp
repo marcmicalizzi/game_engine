@@ -669,7 +669,8 @@ void lamp_on_the_floor(ShadowMode shadows, const char* name, bool casts = true) 
   if (!casts) {
     CHECK(g.light == a.light);
     if (!traced) {
-      // The maps shadow no lamp, so there the word is nothing: the bytes of the lamp that casts.
+      // The maps shadow no point lamp, so there the word is nothing: the bytes of the lamp that
+      // casts. (A spot's map, R461, is lamp_shadow_map_tests.cpp's.)
       FireDesc usual = lamp;
       usual.shadow = true;
       LampRig cast;

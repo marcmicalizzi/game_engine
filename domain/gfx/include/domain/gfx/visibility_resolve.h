@@ -1383,9 +1383,10 @@ static_assert(sizeof(ResolveLight) == 64);
 // below zero. A radius is never negative and such a light has no ray for one to stop, so the word
 // was free and the struct is the size it was. material.slang's `light_casts` is the shaders' one
 // test of it, and the resolve, a traced hit and the reference path tracer ask it before they ask a
-// ray; the renderer reads it once, to fit such a light no volume of casters. The shaders read the
-// word only in a pipeline given this constant, true, which the renderer does where a lamp the frame
-// lights is such a one; unset, every light casts, and the read drops out at the driver's compile.
+// ray; the renderer reads it twice, to fit such a light no volume of casters and to give it no
+// shadow map (R461, `lamp_map_candidate`). The shaders read the word only in a pipeline given this
+// constant, true, which the renderer does where a lamp the frame lights is such a one; unset, every
+// light casts, and the read drops out at the driver's compile.
 // **A light with the word in a pipeline without the constant** has its shadow ray run a
 // metre past it, which is a wrong picture: whoever writes the word sets the constant.
 inline constexpr f32 k_light_unshadowed = -1.0f;
