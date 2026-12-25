@@ -26,11 +26,11 @@ void copy_text(char (&out)[N], std::string_view text) noexcept {
   out[n] = '\0';
 }
 
-// A setting the run gave a value of its own: a tunable's version counts the changes since its
-// default (tunables.h).
+// A setting the run gave a value, on its command line or in its file: its default counts, so a run
+// that says `off` stays off (tunables.h, `named`).
 bool run_named(const char* tunable) noexcept {
   const tunables::Tunable* const t = tunables::find(tunable);
-  return t != nullptr && t->version() != 0;
+  return t != nullptr && t->named();
 }
 
 // Why no game may move the accumulation the session resolved, or null.
@@ -40,6 +40,9 @@ const char* kept_by(const renderer::ResolvedSettings& resolved) noexcept {
     return "a named provider stands in the accumulation's place";
   if (run_named("renderer.reconstruction.accumulation"))
     return "the run named it (renderer.reconstruction.accumulation)";
+  // `engine` is the accumulation by its other name, and turns it on (settings.cpp).
+  if (run_named("renderer.reconstruction.provider"))
+    return "the run named it (renderer.reconstruction.provider)";
   return nullptr;
 }
 

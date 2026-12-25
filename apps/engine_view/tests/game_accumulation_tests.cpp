@@ -228,22 +228,33 @@ TEST_CASE("game accumulation: who named the accumulation decides whether a game 
   };
   tunables::Tunable* const run = tunables::find("renderer.reconstruction.accumulation");
   REQUIRE(run != nullptr);
-  if (run->version() == 0) {  // else a case before this one named it in this process
-    const hotload::GraphicsState neither = said(renderer::RasterMode::Vertex);
-    CHECK(std::string_view(neither.accumulation) == "off");
-    CHECK(neither.accumulation_movable == 1);
-    CHECK(neither.accumulation_reason[0] == '\0');
-  } else {
-    MESSAGE("the run that named nothing is held only where this case is the first to name it");
-  }
+  tunables::Tunable* const provider = tunables::find("renderer.reconstruction.provider");
+  REQUIRE(provider != nullptr);
+  run->note_named(false);  // whatever a case before this one did in this process
+  provider->note_named(false);
+  const hotload::GraphicsState neither = said(renderer::RasterMode::Vertex);
+  CHECK(std::string_view(neither.accumulation) == "off");
+  CHECK(neither.accumulation_movable == 1);
+  CHECK(neither.accumulation_reason[0] == '\0');
+  // The accumulation by its provider's name is the run's word too.
+  CHECK(tunables::apply_overrides("renderer.reconstruction.provider=engine"));
+  const hotload::GraphicsState by_name = said(renderer::RasterMode::Vertex);
+  CHECK(std::string_view(by_name.accumulation) == "on");
+  CHECK(by_name.accumulation_movable == 0);
+  CHECK(std::string_view(by_name.accumulation_reason).find("the run named it") !=
+        std::string_view::npos);
+  provider->reset();
+  provider->note_named(false);
   const hotload::GraphicsState direct = said(renderer::RasterMode::Direct);
   CHECK(direct.accumulation_movable == 0);
   CHECK(std::string_view(direct.accumulation_reason).find("direct") != std::string_view::npos);
   std::string before;
   run->append_value(before);
-  for (const char* named : {"on", "mean", "off"}) {
+  // `off` first, which changes nothing: a run that names the default has named it all the same.
+  for (const char* named : {"off", "on", "mean"}) {
     CAPTURE(std::string(named));
-    CHECK(run->set_from_text(named));
+    run->note_named(false);
+    CHECK(tunables::apply_overrides(std::string("renderer.reconstruction.accumulation=") + named));
     const hotload::GraphicsState state = said(renderer::RasterMode::Vertex);
     CHECK(std::string_view(state.accumulation) == named);
     CHECK(state.accumulation_movable == 0);
@@ -251,6 +262,7 @@ TEST_CASE("game accumulation: who named the accumulation decides whether a game 
           std::string_view::npos);
   }
   CHECK(run->set_from_text(before));
+  run->note_named(false);
 }
 
 // **A recorded game takes one course** (the row's own condition for a replay): what a live session

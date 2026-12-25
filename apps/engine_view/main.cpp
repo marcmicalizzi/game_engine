@@ -4505,9 +4505,9 @@ int run_view(int argc, char** argv) {
     view::GameRunner::Config config;
     config.module = options.game;
     config.state_file = options.game_state;
-    // Beside which ABI 6's images and fonts are found: the scene file, a replay's header's too.
     config.accumulation = view::accumulation_run(
         options, interactive.on, interactive.replay ? &interactive.header : nullptr);
+    // Beside which ABI 6's images and fonts are found: the scene file, a replay's header's too.
     config.scene = !options.scene.empty() ? options.scene
                    : interactive.replay   ? std::string(interactive.header.scene)
                                           : std::string();
