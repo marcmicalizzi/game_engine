@@ -596,6 +596,26 @@ TEST_CASE("physics: water holds a body's own damping by how much of the body it 
   }
 }
 
+TEST_CASE("physics: a body's own damping follows the mean of its waters by the volume each holds") {
+  // A 2 m log wholly under, three quarters of it in 1 m/s and one in 3: the mean is 1.5, where the
+  // two velocities alone would give 2 and the last piece alone 3.
+  World world;
+  start(world);
+  const BodyDesc desc =
+      with_defaults(floater(log_shape(world, -1.0f, 1.0f), WorldPos{0.0, -1.0, 0.0}, 65.0f));
+  WaterPiece pieces[2] = {level_water(WorldPos::origin(), Vec3(1.0f, 0.0f, 0.0f)),
+                          level_water(WorldPos::origin(), Vec3(3.0f, 0.0f, 0.0f))};
+  pieces[0].shape = log_shape(world, -1.0f, 0.5f);
+  pieces[1].shape = log_shape(world, 0.5f, 1.0f);
+  BuoyancySettings settings = lift_alone();
+  settings.damping_follows_water = true;
+  const BodyId log = add_body(world, desc);
+  CHECK(push(world, log, pieces, settings) > 0.9999);
+  const f64 taken = static_cast<f64>(desc.linear_damping) * static_cast<f64>(k_step);
+  const f64 whole = taken / (1.0 - taken);
+  CHECK(std::abs(static_cast<f64>(velocity_of(world, log).x) / whole - 1.5) < 0.001);
+}
+
 TEST_CASE("physics: with the setting off a body's own damping holds it back in a current") {
   // Where the drag's half a slip squared is the damping's 0.05 of the speed: 0.73 m/s in 1.
   World world;
@@ -937,9 +957,8 @@ TEST_CASE("physics: floating bodies give one state on every toolchain") {
   char hex[17];
   std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(first));
   MESSAGE("floating after 240 steps: hash " << hex);
-  // S157_PIN_OWED: zero until a build prints the number above, and this case fails until then. It
-  // is taken once on MSVC and must be what GCC and Clang print, at both CPU baselines: the backend
-  // is built cross-platform deterministic and contraction is off (ADR-0035).
-  constexpr u64 k_floating_state = 0;  // S157_PIN_OWED
+  // What Clang and GCC gave, and then MSVC. It is one number on every compiler and at both CPU
+  // baselines: the backend is built cross-platform deterministic and contraction is off (ADR-0035).
+  constexpr u64 k_floating_state = 0xEC32B9F119AE6573ull;
   CHECK(first == k_floating_state);
 }

@@ -848,9 +848,9 @@ constraints stand for at small strain, for any cell shape.
 
 ## Floating
 
-Roadmap S157; written 2026-12-22, not compiled or run. **`apply_buoyancy`, once before each `step`**
-(`buoyancy.h`), gives a body one step of the water's push and says what share of it is under. The
-caller names the water, a surface plane and a velocity: this module knows no water.
+Roadmap S157, first stage: built, and nothing in the engine calls it yet. **`apply_buoyancy`, once
+before each `step`** (`buoyancy.h`), gives a body one step of the water's push and says what share of
+it is under. The caller names the water, a surface plane and a velocity: this module knows no water.
 
 - **The volume is the backend's**, exact for a sphere, a box, a convex hull and a compound of them
   that do not overlap (shared water counts twice). **A log is a hull**: the backend measures a
