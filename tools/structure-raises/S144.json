@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S144",
+  "reason": "session.run_headless gains the rigid bodies' report, which protocol.md describes, and world.md says what a load does not restore of them.",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/plan/05-simulation.md": -4,
+    "page:docs/subsystems/protocol.md": 504,
+    "page:docs/subsystems/world.md": 98
+  }
+}
