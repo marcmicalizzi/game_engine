@@ -563,8 +563,7 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
           sum = in.edge_whole[e].conveyance;
           sharers = in.edge_whole[e].cells;
         }
-        const f64 share = sum > 0.0 ? discharge * ghost_h_[base + k] / sum
-                                    : discharge / sharers;
+        const f64 share = sum > 0.0 ? discharge * ghost_h_[base + k] / sum : discharge / sharers;
         const f64 q = share / config_.cell_m;  // into the rectangle, m^2/s
         const f64 s = flux_ghost_root(sqrt_g, out + 2.0 * c, q);
         hg = s * s;
