@@ -1162,8 +1162,9 @@ void write_panels(const test::TempDir& tmp) {
 // them. At 96 frames a panel in the middle of the walk was in view for 8 to 10 and a read took 5 to
 // 8 (worked out from the counts, not timed), so a panel came back before its trim had landed, or
 // left before its promotion had, and the swap was lost: 10 to 16 promotions a run, where reads that
-// land at once give 20 and the check asks for 12. At 960 a visit lasts 78 frames or more. That is
-// room and not a wait: a reader held off the processor for that long would lose swaps again, and a
+// land at once give 20 and the check asks for 12. At 960 a panel in the middle of the walk is in
+// view for about 80 frames, and the first panel for about 50 at each end of a flight. That is room
+// and not a wait: a reader held off the processor for tens of frames would lose swaps again, and a
 // frame that waits for the reads asked before it is T475.
 //
 // **A CTest test of its own**, `engine_view.frame_loop_ceiling`, beside `engine_view.frame_loop`,
