@@ -154,9 +154,23 @@ called from, over several lines. On Windows such an error is expected to be brok
 well, wherever that width is above zero, because it now has a place in a script; that has not been seen, and
 the first Windows run is where to look: a check that matches such a message across words may need the text
 with its line ends taken out. `tools.test_child` holds all of this, and that every other tools test
-(19 files start one) starts its pwsh this way or says why not on the line or the one above it
-(`# test-child: direct, <reason>`: five, four whose subject is the process itself and a stand-in's own
-text).
+(19 files start one), in the forms the guard holds, starts its pwsh this way or says why not on the line
+or the one above it (`# test-child: direct, <reason>`: five, four whose subject is the process itself and
+a stand-in's own text).
+
+The guard reads the text a line at a time, so it knows a start by its spelling:
+
+- **Held**: `& pwsh`; `& $pwsh`, or any variable whose name begins with `pwsh`; `&` with the process's own
+  path (`[Environment]::ProcessPath` or `(Get-Process -Id $PID).Path`); `Start-Process`, at once or after
+  `-FilePath`, with one of those or `$held`; `[…ProcessStartInfo]::new(` with such a variable or the
+  process's own path first.
+- **Not held**: a bare `pwsh` with no `&`; a quoted name (`& 'pwsh'`); `& pwsh.exe`; a variable of another
+  name (`$held` too, after `&`); `Start-Process` with another parameter first; `ProcessStartInfo` with a
+  quoted name or made another way; a process start call by name (`[Process]::Start('pwsh', …)`);
+  `Start-Job`; and `& pwsh` or `& $pwsh` with nothing after it on its line.
+
+A test that needs one of the second list goes through the module all the same. A form joins the pattern
+together with a case of its own in `tools/test-child.Tests.ps1`.
 
 **Load alone has not brought one about** (2026-12-23, pwsh 7.4.12 on Linux, 4 processors, 16 GB with 13 GB
 or more free in the readings kept). 2,360 starts of `slot.ps1 claim` with no `-Owner` all exited 2 with
