@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "T436",
-  "reason": "what-to-run.md: the thread sanitizer's one suppression, what the longer history reaches and costs, which tests are red under the preset and why, and what the suppression hides and when it goes, beside the preset they describe",
-  "date": "2026-12-24",
-  "by": "Claude",
+  "reason": "what-to-run.md: the thread sanitizer's one suppression, what it hides and when it goes, what the longer history reaches and costs, and which tests are red under the preset and why; physics.md: one sentence on it beside Jolt's asserts",
+  "date": "2026-12-25",
+  "by": "T436",
   "deltas": {
-    "page:docs/ci/what-to-run.md": 8587
+    "page:docs/ci/what-to-run.md": 7703,
+    "page:docs/subsystems/physics.md": 304
   }
 }
