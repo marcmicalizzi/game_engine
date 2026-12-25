@@ -129,7 +129,7 @@ struct Rig {
     rd.width = k_width;
     rd.height = k_height;
     rd.frames_in_flight = 2;
-    const gfx::MemoryRefusalScope scope(refuse);
+    gfx::MemoryRefusalScope scope(refuse);  // not const: the device's asks are written into it
     const bool made = renderer.create(device, scene, resolved, rd, &error);
     asks = scope.asks();
     refused = scope.refused();
@@ -137,7 +137,7 @@ struct Rig {
   }
 
   bool resize(u32 width, u32 height, u32 refuse = gfx::MemoryRefusalScope::k_none) {
-    const gfx::MemoryRefusalScope scope(refuse);
+    gfx::MemoryRefusalScope scope(refuse);  // not const: the device's asks are written into it
     const bool made = renderer.resize(width, height, &error);
     asks = scope.asks();
     refused = scope.refused();
@@ -360,7 +360,7 @@ TEST_CASE("accumulation memory: each allocation refused at the load leaves the f
   Vector<std::string> names;
   for (u32 k = first; k < first + count; ++k) {
     CAPTURE(k);
-    const CaptureLog capture;
+    CaptureLog capture;
     {
       Rig rig;
       REQUIRE_MESSAGE(rig.build(gpu.device, Kind::plain, k), rig.error);
@@ -443,7 +443,7 @@ TEST_CASE("accumulation memory: each allocation refused at a resize leaves the f
   Vector<std::string> names;
   for (u32 k = first; k < first + count; ++k) {
     CAPTURE(k);
-    const CaptureLog capture;
+    CaptureLog capture;
     {
       Rig rig;
       REQUIRE_MESSAGE(rig.build(gpu.device), rig.error);
@@ -504,7 +504,7 @@ TEST_CASE("accumulation memory: the second pool refused leaves a deformed scene 
     }
   }
   REQUIRE(pool_ask != gfx::MemoryRefusalScope::k_none);
-  const CaptureLog capture;
+  CaptureLog capture;
   Rig rig;
   REQUIRE_MESSAGE(rig.build(gpu.device, Kind::deformed, pool_ask), rig.error);
   check_fallen(rig);
@@ -589,7 +589,7 @@ TEST_CASE("accumulation memory: mean fails where it has no room") {
     REQUIRE(extra_asks(off_resize, mean.asks, first_resized, count_resized));
   }
   const Held none = held_by(gpu.device);
-  const CaptureLog capture;
+  CaptureLog capture;
   for (const u32 k : {first, first + count - 1}) {
     CAPTURE(k);
     {
@@ -626,14 +626,21 @@ TEST_CASE("accumulation memory: the alternating sun ray refused leaves every pix
   Vector<gfx::MemoryAsk> off_load;
   Vector<gfx::MemoryAsk> off_resize;
   {
-    Rig off;
-    const bool built = off.build(gpu.device, Kind::traced);
-    if (!off.available) {
-      MESSAGE("skipped: " << off.error);
+    Rig warm;  // as the load's case: what a device keeps from its first renderer on
+    const bool built = warm.build(gpu.device, Kind::traced);
+    if (!warm.available) {
+      MESSAGE("skipped: " << warm.error);
       return;
     }
-    REQUIRE_MESSAGE(built, off.error);
+    REQUIRE_MESSAGE(built, warm.error);
+    REQUIRE_MESSAGE(warm.draw(wanted), warm.error);
+  }
+  Held off_loaded;
+  {
+    Rig off;
+    REQUIRE_MESSAGE(off.build(gpu.device, Kind::traced), off.error);
     REQUIRE(off.renderer.sun_pass_built());
+    off_loaded = held_by(gpu.device);
     off_load = off.asks;
     REQUIRE_MESSAGE(off.draw(wanted), off.error);
     REQUIRE_MESSAGE(off.resize(k_wider, k_taller), off.error);
@@ -664,11 +671,14 @@ TEST_CASE("accumulation memory: the alternating sun ray refused leaves every pix
   Vector<std::string> names;
   for (u32 k = first + count - 4; k < first + count; ++k) {
     CAPTURE(k);
-    const CaptureLog capture;
+    CaptureLog capture;
     Rig rig;
     REQUIRE_MESSAGE(rig.build(gpu.device, Kind::traced, k), rig.error);
     REQUIRE(rig.refused);
     check_fallen(rig);
+    // Here alone the linear image had been made before the refusal, so here alone the fall has it
+    // to give back.
+    CHECK(held_by(gpu.device) == off_loaded);
     CHECK(rig.renderer.sun_pass_built());
     Vector<CapturedFrame> drawn;
     REQUIRE_MESSAGE(rig.draw(drawn), rig.error);
@@ -681,7 +691,7 @@ TEST_CASE("accumulation memory: the alternating sun ray refused leaves every pix
   REQUIRE(count_resized >= 3);
   for (u32 k = first_resized + count_resized - 3; k < first_resized + count_resized; ++k) {
     CAPTURE(k);
-    const CaptureLog capture;
+    CaptureLog capture;
     Rig rig;
     REQUIRE_MESSAGE(rig.build(gpu.device, Kind::traced), rig.error);
     Vector<CapturedFrame> drawn;
