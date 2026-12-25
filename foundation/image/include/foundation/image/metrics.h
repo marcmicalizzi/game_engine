@@ -56,11 +56,13 @@ struct FloatImage {
 
 // ---- viewing conditions ------------------------------------------------------------------
 
-// FLIP's reference viewing density: 3840 pixels across a 0.7 m wide screen seen from 0.7 m,
-// which is 3840 * pi / 180 pixels per degree. Roughly a 4K 31" monitor at arm's length; a 4K
-// 27" monitor at the same distance is nearer 78, which is what `pixels_per_degree` returns for
-// it. The default is the paper's so that numbers printed here compare with numbers printed
-// anywhere else, and the parameter is there for the case where the display is known.
+// FLIP's reference viewing density, 67 pixels per degree. The paper's screen is 3840 pixels across
+// 0.69 m seen from 0.70 m, which works out at 68.0; the paper prints and uses 67 all the same. The
+// value here is 3840 * pi / 180, the same condition with the screen taken 0.7 m wide. Roughly a 4K
+// 31" monitor at arm's length; a 4K 27" monitor at the same distance is nearer 78, which is what
+// `pixels_per_degree` returns for it. The default is the paper's so that numbers printed here
+// compare with numbers printed anywhere else, and the parameter is there for the case where the
+// display is known.
 inline constexpr f32 k_default_pixels_per_degree = 67.0206f;
 
 // Pixels per degree of visual angle for a display of `width_px` by `height_px` pixels whose
