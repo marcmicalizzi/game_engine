@@ -14,7 +14,7 @@ page was seen.
 |---|---|
 | Washington, County Durham, 1666: 78 % of households had a single hearth (all the non-payers among them) against the county's 52 %, put down to the parish's rural character; in the county 44 % of households paid nothing, and of the taxed just over half had one hearth and another third two or three | hugofox.com, Washington History Society, *Hearth tax 1666 and 1674* (read whole) |
 | The exempt "probably about a third" of the heads of households of a parish, more in towns | The National Archives' hearth-tax guidance (a search summary) |
-| Most liable householders had one or two hearths; a significant share paid nothing; no distribution is given | Wikipedia, *Hearth tax* (read whole) |
+| One hearth: 29 % of households in Cambridge, 46 % in Colchester, and 30 to 50 % of the houses of each Cambridgeshire parish. Exempt: 15 % in Cambridge, 53 % in Colchester. A household with more than two hearths had to pay whatever its means | N. Goose, "How accurately do the hearth tax returns reflect wealth? A discussion of some urban evidence", notes 28 and 30, the parishes' figure after Spufford (the University of Hertfordshire's repository copy, which names no journal; the PDF's text read 2026-12-23; no copyright notice found in it); the rule of two also in The National Archives' slides "The Hearth Tax: a census for the 17th century?", 2009 (read the same way) |
 | The exempt of Guilden Morden all lived in houses of one hearth, a labourer's or smallholder's house of two to four rooms | guildenmorden.gov.uk, *The Hearth Tax* (a search summary) |
 
 So **means are drawn per household and not set for a village** (`domain/village`, `house_draw`):

@@ -102,8 +102,8 @@ from them. A number derived on this page from read numbers is marked *derived*, 
 | group | species | lower face | read |
 |---|---|---|---|
 | strongly two-coloured, a felt of hairs beneath | white poplar (*Populus alba*), narrow-leaved oleaster | white to grey, the largest measured differences | Lu et al. 2018 |
-| | silver maple (*Acer saccharinum*) | downy and silver, shown in a light breeze; slender stalks let the leaves flip | encyclopaedia, read |
-| | whitebeam (*Sorbus aria*) | nearly white | encyclopaedia, read |
+| | silver maple (*Acer saccharinum*) | silvery white, downy while young; a gentle breeze is enough to show it from a distance. The stalk is 3 to 5 in long; that its slenderness lets the leaf flip is **in no source opened** | Iowa State University Extension; Purdue Arboretum (both read 2026-12-23) |
+| | whitebeam (*Sorbus aria*, now *Aria edulis*) | white with densely matted hairs | Trees and Shrubs Online (read 2026-12-23) |
 | paler beneath by the mesophyll, few hairs | the boreal broadleaves above (Norway maple, oak, birch, aspen, goat willow, rowan, linden), beech, sycamore | brighter in the visible, less so than the felted leaves; white poplar's difference larger than small-leaved linden's | Hovi et al. 2017; Lukeš et al. 2020; E-TRAINEE |
 | hardly | larches | no difference | Hovi et al. 2017 |
 | the other way | pines | darker beneath | Hovi et al. 2017 |
@@ -137,8 +137,8 @@ green (0.134 at 550 nm); that number is an upper face's.
 
 - **The direction is published; the amount is not found.** That wind turns leaves and mixes the two
   faces' signals is stated (a remote-sensing source in a search summary; Lukeš et al.'s DART work
-  exists because it matters), and the silver maple's encyclopaedia entry says a light breeze shows
-  the undersides. Vogel (2009, abstract) names petioles that twist readily as one of what lets a
+  exists because it matters), and Iowa State's silver maple page says a gentle breeze shows
+  the pale undersides. Vogel (2009, abstract) names petioles that twist readily as one of what lets a
   leaf reconfigure, and poplars' flattened petioles as what sets their leaves fluttering in light
   winds is in a search summary only (Roden 2003, not read).
 - **No measurement was found of the share of a crown's visible leaf area that is underside at a
@@ -377,7 +377,9 @@ inside, so that a rolled leaf shows its underside, is the question that joins W1
 | Bousquet, Lachérade, Jacquemoud, Moya (2005) | specular at the surface, diffuse inside | as [foliage](foliage-two-sided-light.md#what-the-literature-says) read it (snippet) | — |
 | Jacquemoud, Baret (1990), PROSPECT | one reflectance per leaf, a plate stack | recalled, the model's form | — |
 | Stuckens et al. (2009), the dorsiventral leaf model; Shi et al. (2024), PROLIB, *Remote Sens. Environ.* 114140 | separate diffusion for the two faces; both faces to 5.7 µm | search summaries only (PROLIB's title read) | — |
-| *Acer saccharinum*, *Sorbus aria*, the encyclopaedia's articles | silver, downy undersides shown in a breeze; a nearly white underside | read | CC BY-SA 4.0 |
+| Iowa State University Extension and Outreach, *Silver maple* (naturalresources.extension.iastate.edu, reviewed 2019-03-01) | silvery white beneath, seen from a distance in a gentle breeze | read 2026-12-23 | © Iowa State University of Science and Technology |
+| Purdue Arboretum Explorer, *Acer saccharinum* (arboretum.purdue.edu) | silvery white beneath, downy when young; stalks 3 to 5 in | read 2026-12-23 | © 2026 Purdue University |
+| Trees and Shrubs Online, *Aria edulis* (treesandshrubsonline.org; its text after Bean 1981, as *Sorbus aria*) | white beneath with densely matted hairs | read 2026-12-23 | CC BY-SA 4.0 |
 | Vogel (1989), *J. Exp. Bot.* 40, 941 | 10 and 20 m/s; drag coefficients falling; cones, cylinders, flutter and tearing by leaf form; white poplar to 30 m/s | abstract (the publisher's page) | Oxford University Press |
 | Vogel (2009), *New Phytol.* 183, 13 | tearing past 20 m/s; cones and cylinders; petioles that twist | abstract (Europe PMC) | Wiley |
 | Gosselin (2019), *J. Exp. Bot.* 70, 3533 | the exponent's definition; leaf, plate, cone, fibre and poroelastic exponents; table 1; onset at C_Y ≈ 1; Strouhal 0.2 | read (the publisher's HTML, to its references) | © the author, published by OUP, all rights reserved; numbers only taken |

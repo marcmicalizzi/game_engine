@@ -41,7 +41,9 @@ page that would not open.
 | DU | University of Hull, *Beresford's Lost Villages*, Durham | whole |
 | GR | Historic England, *Heritage Calling* (2024), "The history of England's village greens" | whole |
 | LE | Historic England list entries for Cottam (1017068), Uckerby, Coxhoe (1019918), East Tanfield (1016260), Kirby (1418356); RCHME Northamptonshire vol. 3, Catesby | **snippets only** |
-| WK | Wikipedia: Haufendorf, Angerdorf, Rundling, Hollow way, Village green, Longhouse, Nucleated village | whole, **as leads** (their primaries were not opened) |
+| WK | Wikipedia: Haufendorf, Angerdorf, Rundling, Hollow way, Village green, Longhouse, Nucleated village | whole, **as leads**: their primaries were not opened (tried again 2026-12-23 for the two German forms: a geographical lexicon's host refused, 403, and a regional survey's did not answer in two tries), so what rests on WK alone pins nothing new. The greens' count no longer rests on it (OP) |
+| OP | Open Spaces Society, "Village greens" (oss.org.uk, 2018, modified 2025-05-22; no notice in what was read) | read 2026-12-23 |
+| AD | ADAS for Defra (April 2006), *Town and Village Greens Project*, market research report (its notice: copyright, not to be copied or disclosed without ADAS's written consent) | the PDF's executive summary, 3.1, read as text 2026-12-23 |
 | EM | A. Emilien, A. Bernhardt, A. Peytavie, M.-P. Cani, E. Galin (2012), "Procedural generation of villages on arbitrary terrains", *The Visual Computer* 28, 809-818 | **abstract and digests only** |
 | GL | E. Galin, A. Peytavie, N. Maréchal, E. Guérin (2010), "Procedural generation of roads", *Computer Graphics Forum* 29(2), 429-438; and Galin, Peytavie, Guérin, Beneš (2011), "Authoring hierarchical road networks" | **abstracts and digests only** |
 
@@ -102,7 +104,9 @@ page that would not open.
 ## The green
 
 - **Greens are many, their sizes wide**: about 3,650 registered greens cover 3,298 ha in England, a
-  mean of about 0.9 ha (WK, modern registrations; the mean is this page's division); Car Colston's
+  mean of about 0.9 ha (OP, modern registrations, which gives the area as 8,150 acres; the mean is
+  this page's division). AD differs on the count, about 4,300 registered in England before 1993, and
+  adds the spread: three quarters under 1 ha, from under 0.1 ha to over 10 ha. Car Colston's
   two are 12 ha, Duncan Down 21 ha (GR). Many began unplanned on the edge of common grazing; some
   were laid out (GR). An *Angerdorf*'s green is lens-shaped, with its pond on it and the church,
   the school and the smithy built on it later (WK).
