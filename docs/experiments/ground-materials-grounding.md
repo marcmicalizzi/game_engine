@@ -28,7 +28,9 @@ lower edge at the concave foot rather than the repose angle itself.
 **Exposed bedrock past a threshold slope.** In the San Gabriel Mountains (500 km² of 1 m lidar,
 ¹⁰Be erosion rates), bedrock exposure is limited below catchment-mean slopes of 30° and rises
 strongly above it, with angle-of-repose debris alongside
-([DiBiase, Heimsath and Whipple 2012](https://www.public.asu.edu/~aheimsat/publications/DiBiase%20et%20al%20ESPL%2012.pdf));
+([DiBiase, Heimsath and Whipple 2012](https://authors.library.caltech.edu/32616), the abstract, read again
+2026-12-24, which puts the modal slope above it near 37°; the paper's text is read as a dissertation
+chapter in [exposed bedrock](exposed-bedrock.md#where-rock-shows));
 a 2023 compilation of 120 rates there couples morphology to erosion up to slopes near 50° through
 progressive exposure of bare bedrock ([DiBiase et al. 2023](https://doaj.org/article/776cfb7a8ec44334bfaf34c8094a35c9)).
 A catchment *mean* of 30° holds local slopes steeper than it, so the prior places the local
