@@ -51,7 +51,7 @@ Kider et al. 2014 (ACM TOG 33(6)), three timeouts; Jakubiec et al. 2016 (CIE con
 
 A bracketed photograph recovers radiance **up to one unknown factor**, one a channel when the
 channels are recovered apart, so an uncalibrated panorama can carry a colour cast as well as an
-unknown scale (Debevec and Malik, §2.5 and §2.6, read). Three published ways fix it:
+unknown scale (Debevec and Malik, §2.5 and §2.6, read). Four published ways fix it:
 
 | Way | Input | Reported accuracy | Source |
 |---|---|---|---|
@@ -61,8 +61,8 @@ unknown scale (Debevec and Malik, §2.5 and §2.6, read). Three published ways f
 | Exposure alone | film speed, aperture, shutter | called approximate, no figure | Debevec and Malik, read |
 
 Falloff matters before any of them: a lens lost up to 73 % at the edge at f/2.8 and under 5 % from
-f/6.3 (Safranek and Davis, read). An edit that drops the file's exposure lines drops its
-calibration with them (the same).
+f/6.3 (Safranek and Davis, read, citing Cauwerts et al. 2012). An edit that drops the file's
+exposure lines drops its calibration with them (the same review).
 
 What a file states:
 
@@ -261,8 +261,8 @@ unveiled sun whose light is about a hundredth of its sky's was clipped (the 204 
 [the air drawn for 2 is that of a Linke turbidity of about 3.1](sun-and-sky-on-level-ground.md);
 in clearer air, a Linke turbidity of 2.5, that page's level ratios of 8.1 and 9.2 at 50° and 70°
 make the sun about **9** times its sky (derived), so a value over 5.9 is a clear day and no fault.
-These are the ranges of ordinary days between a 10° and a 70° sun; dusk, night and a painted sky fall outside
-them, so they are grounds for a warning and not for a refusal. Only the ceilings, a negative, a
+These are the ranges of ordinary days between a 10° and a 70° sun; dusk, night and a painted sky
+fall outside them, so they are grounds for a warning and not for a refusal. Only the ceilings, a negative, a
 not-a-number and an infinity the file itself held are grounds to refuse; an infinity the reader made
 of a FLOAT sun [is not](#2-the-clipped-sun).
 
@@ -279,8 +279,8 @@ direction to the sun, `c = n·s`. Values are luminance.
 | **B.** upper half L, lower half black | πL(1 + cos θ)/2 | ρL(1 + cos θ)/2 | L where the reflection points up, else 0 |
 | **C.** A plus a disc of radiance S and radius a at `s` | πL + πS sin²a · max(c, 0) | ρL + ρS sin²a · max(c, 0) | L + S inside the disc's reflection, L elsewhere |
 
-S is what the disc adds to the sphere behind it, and is the disc's mean, so a limb-darkened disc of the same mean lights the ball the same. C holds
-outside a band of ±a (0.27°) at the terminator, where the disc is partly set. B was checked
+S is what the disc adds to the sphere behind it, and is the disc's mean, so a limb-darkened disc of
+the same mean lights the ball the same. C holds outside a band of ±a (0.27°) at the terminator, where the disc is partly set. B was checked
 by summing 80,000 directions at 0, 45, 90, 135 and 180°, within 0.005 %. In A and B the nine
 harmonics are exact, so any error is the code's.
 
