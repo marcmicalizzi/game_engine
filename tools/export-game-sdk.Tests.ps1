@@ -1,11 +1,12 @@
 #requires -Version 7
 <#
 .SYNOPSIS
-  The game author's kit, end to end (roadmap P42; docs/game-authoring.md). Runs under CTest as
-  `tools.game_sdk`.
+  The game author's kit, end to end (roadmap P42; docs/game-authoring.md). Runs under CTest as two
+  tests (T489): `tools.game_sdk_refusals` (-Part refusals: what needs no build and no device, so no
+  lock) and `tools.game_sdk` (-Part build: what needs the build it is given, and starts engine-view).
 
 .DESCRIPTION
-  From the build it runs in: export an SDK into the test's own scratch directory
+  -Part build. From the build it runs in: export an SDK into the test's own scratch directory
   (tools/export-game-sdk.ps1), instantiate the repository template from it
   (tools/new-game-repo.ps1), build the template's module through the repository's build.ps1 (the
   SDK's build-module.ps1 over the relocatable config), run it offscreen for 20 frames through
@@ -20,7 +21,7 @@
   component's licence text missing (T458), a template name that is not an identifier. The licences are
   followed the whole way: in the SDK, and in the zips packed from it.
 
-  Before all of that, and with no build: an export never writes over the repository (roadmap T481).
+  -Part refusals, before all of that when both run, and with no build: an export never writes over the repository (roadmap T481).
   The exporter runs from a stand-in repository in a scratch directory of its own, onto that
   repository, the folders that hold it and folders inside it, by every kind of name a path has, with
   -Force and without. Then what -Force may replace: a folder that is empty or carries an export's mark,
@@ -29,19 +30,21 @@
 
   It owns nothing outside its scratch directories — a fresh GUID each under the system temp
   directory, so two copies (another worktree, CI beside a developer) never share one — and removes
-  them, a few tens of megabytes, unless it fails or -KeepTemp says to keep them. It skips what comes
-  after those refusals, with a sentence and exit 0, when the build has no
+  them, a few tens of megabytes, unless it fails or -KeepTemp says to keep them. It skips the build's
+  part, with a sentence and exit 0, when the build has no
   game_modules/build_config.cmake (no hotload capability: the minimal preset builds no module and
   exports no command) and off Windows (an exported SDK does not cover Linux yet). engine-view takes the machine-wide GPU lock itself (the switch is set
   below); when it gave up
   waiting (exit 75) this script exits 75 too, which CTest reads as skipped, and when the machine
   has no usable device (exit 3) it says so and passes, as the C++ end-to-end cases do.
 
-      pwsh tools/export-game-sdk.Tests.ps1 -BuildDir build/msvc-debug [-KeepTemp]
+      pwsh tools/export-game-sdk.Tests.ps1 -BuildDir build/msvc-debug [-Part all|refusals|build] [-KeepTemp]
+      pwsh tools/export-game-sdk.Tests.ps1 -Part refusals [-KeepTemp]     # reads no build, so names none
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][string]$BuildDir,
+  [string]$BuildDir = '',
+  [ValidateSet('all', 'refusals', 'build')][string]$Part = 'all',
   [switch]$KeepTemp
 )
 
@@ -59,7 +62,11 @@ $env:ENGINE_DEFAULT_MATERIALS = '0'
 if (-not $env:ENGINE_GPU_LOCK_ON_DEVICE) { $env:ENGINE_GPU_LOCK_ON_DEVICE = '1' }
 
 $Root =(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$BuildDir = [System.IO.Path]::GetFullPath($BuildDir)
+if ($Part -ne 'refusals') {
+  # Said and not skipped: a run that was meant to have a build and names none would else read green.
+  if (-not $BuildDir) { Write-Host "export-game-sdk.Tests: -Part $Part needs -BuildDir <build directory>; -Part refusals needs none" -ForegroundColor Red; exit 2 }
+  $BuildDir = [System.IO.Path]::GetFullPath($BuildDir)
+}
 $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
 
 $failures = New-Object System.Collections.Generic.List[string]
@@ -147,6 +154,7 @@ function Invoke-Exporter([string]$script, [string]$from, [string[]]$arguments) {
 }
 
 $penStarted = Get-Date
+if ($Part -ne 'build') {   # as far as "the refusals end here"; what is between is not indented for it
 try {
   foreach ($d in @((Join-Path $standIn 'kept'), $caller, $linkDir,
                    (Join-Path $ring 'repo2'), (Join-Path $pen 'outer/rin'))) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
@@ -742,10 +750,27 @@ exit $LASTEXITCODE
     try { $null = Get-PathOverlap -Path $odd -Root 'Q:\work\repo' } catch { $threw = $true }
     Check $threw "'$odd' is no path to follow"
   }
+
+  # ---- one script, two CTest tests (T489) -----------------------------------------------------------
+  # This part needs neither the card nor the desktop, so its test holds no lock. Read from the
+  # declarations as text, since no build is at hand here: a label is what gives a test its lock
+  # (cmake/EngineTesting.cmake's finalize), and a -Part is what keeps the two from running one part twice.
+  $declared = [System.IO.File]::ReadAllText((Join-Path $Root 'cmake/EngineTesting.cmake')) -replace '(?m)^\s*#.*$', '' -replace '\s+', ' '
+  $scriptAt = '-File "${CMAKE_SOURCE_DIR}/tools/export-game-sdk.Tests.ps1"'
+  $commands = @([regex]::Matches($declared, 'add_test\(NAME (\S+) COMMAND [^)]*?' + [regex]::Escape($scriptAt) + ' ([^)]*?) WORKING_DIRECTORY') | ForEach-Object { "$($_.Groups[1].Value): $($_.Groups[2].Value)" })
+  Check (($commands -join ' | ') -ceq 'tools.game_sdk_refusals: -Part refusals | tools.game_sdk: -Part build -BuildDir "${CMAKE_BINARY_DIR}"') "CTest runs each part of this script once: $($commands -join ' | ')"
+  $given = @([regex]::Matches($declared, 'set_(tests_properties|property)\([^)]*?\btools\.game_sdk_refusals\b[^)]*\)') | ForEach-Object { $_.Value })
+  Check (($given -join ' | ') -ceq 'set_tests_properties(tools.game_sdk_refusals PROPERTIES LABELS "tools")') "and the refusals' test has the label tools and nothing else, so no lock: $($given -join ' | ')"
+  # The selection, by this script started again. Last in this part, so that a -Part build that ran the
+  # refusals would be ended by its timeout before it came here and started another.
+  $only = Invoke-Exporter $PSCommandPath $caller @('-Part', 'build', '-BuildDir', $caller)
+  Check ($only.Code -eq 0 -and $only.Output -match 'tools\.game_sdk: not run: ' -and $only.Output -notmatch '(?m)^  (ok|FAIL) ') "-Part build runs none of the refusals: $(($only.Output -split '\r?\n')[0])"
+  $none = Invoke-Exporter $PSCommandPath $caller @()
+  Check ($none.Code -eq 2 -and $none.Output -match '-Part all needs -BuildDir') 'and a run of everything that names no build is refused, not passed'
 }
 catch { $failures.Add("exception: $($_.Exception.Message) at $($_.ScriptStackTrace)") }
 if ($failures.Count -gt 0) {
-  Write-Host ("tools.game_sdk: {0} of {1} checks failed before the export; the scratch directory is kept at {2}" -f $failures.Count, $checks, $pen) -ForegroundColor Red
+  Write-Host ("tools.game_sdk_refusals: {0} of {1} checks failed, and nothing after them was run; the scratch directory is kept at {2}" -f $failures.Count, $checks, $pen) -ForegroundColor Red
   foreach ($f in $failures) { Write-Host "  - $f" -ForegroundColor Red }
   exit 1
 }
@@ -760,17 +785,19 @@ else {
     Remove-Item -LiteralPath $pen -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
-$apart = '{0} checks passed in {1} s that an export never writes over the repository' -f $checks, [int]((Get-Date) - $penStarted).TotalSeconds
+Write-Host ('tools.game_sdk_refusals: {0} checks passed in {1} s that an export never writes over the repository, with no build' -f $checks, [int]((Get-Date) - $penStarted).TotalSeconds)
+}   # the refusals end here
+if ($Part -eq 'refusals') { exit 0 }
 
 # ---- what needs a build ---------------------------------------------------------------------------
 
 if (-not $IsWin) {
-  Write-Host "tools.game_sdk: $apart; the rest skipped: an exported game SDK covers Windows only (docs/game-authoring.md)"
+  Write-Host 'tools.game_sdk: not run: an exported game SDK covers Windows only (docs/game-authoring.md)'
   exit 0
 }
 $config = Join-Path $BuildDir 'game_modules/build_config.cmake'
 if (-not (Test-Path -LiteralPath $config -PathType Leaf)) {
-  Write-Host "tools.game_sdk: $apart; the rest skipped: $BuildDir was configured without the hotload capability, so it builds no game module and exports no SDK"
+  Write-Host "tools.game_sdk: not run: $BuildDir was configured without the hotload capability, so it builds no game module and exports no SDK"
   exit 0
 }
 $preset = Split-Path $BuildDir -Leaf

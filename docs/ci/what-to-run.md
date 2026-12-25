@@ -1028,7 +1028,7 @@ so a test registered anywhere — by a module, an app, a tool, or a file added s
   half-hour budget of its own deadline, and a wait that ran out is a skip, which at the gate is a
   failure. With two, a test waits in the lock for at most the other chain's current hold, as two
   suites side by side already did. `tools.game_sdk`, which starts `engine-view`, carries the label
-  since T77.
+  since T77; the part of its script that needs no build is a test without it since T489 ([below](#two-gpu-chains)).
 - **End-to-end tests that can open a window keep `RESOURCE_LOCK e2e_apps`** (windows and input
   devices; the label `desktop`, which `engine_app` gives a test whose app reaches `window`), parts
   included. A headless app's end-to-end test (`engine_cli`, `engine_content`, `engine_host`,
@@ -1433,6 +1433,16 @@ a test `desktop` when its app reaches `window`, and only that label takes the lo
 starts an app with a window adds the label beside the line that names it, as `tools.game_sdk`
 does. It is what lets the release app tests, all end-to-end, run as two chains at all: on gate b66
 they were 2,384 s one after another, `engine_content` 504 s and `engine_cli` 353 s of it headless.
+
+**A script that needs the card only at its end is two tests** (T489, 2026-12-25). CTest holds a test's
+resource locks from its start to its end, whatever the test does in between. `tools.game_sdk` ran
+what the SDK's exporter refuses to write over first, with no build, no device and no window, and held a
+GPU chain and the desktop's lock through it: 357 s by T488's reading, where the whole test had been 71 s
+on gate b86 (`cmake/test-costs.txt`). That part is now `tools.game_sdk_refusals` (`-Part refusals` of the same script), labelled
+`tools` alone, in the CPU pool of every configuration, under the 1,500 s every such test has;
+`tools.game_sdk` (`-Part build`) keeps its labels, its locks and its 600 s of work, all of them for the
+build's part. A run of the script by hand with no `-Part` still does both. Neither lock is the machine-wide
+GPU lock, which the refusals never held.
 
 **What it gives back, replayed.** A replay of gate b66's two Windows suites that have the chain
 (each test's measured seconds as its holds, one after another with its CPU work between them,

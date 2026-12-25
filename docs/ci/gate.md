@@ -148,7 +148,8 @@ through `cmd` or a Unix shell. In order:
    tools' tests run in one preset because a script is the same in every configuration; on gate
    b82 they were 1 to 267 s each, 740 to 990 s of CPU a preset beside the suites' device tests,
    which is why `tools.gate_scenarios` (7 to 15 minutes of the gate's own scripts) is left out: a
-   follow-up that touches the gate names it in its reach. `REACH adds in <preset>: <n> tests` says
+   follow-up that touches the gate names it in its reach. `tools.game_sdk_refusals`, minutes of one job
+   slot, is among those added since T489: as part of `tools.game_sdk` the label `gpu` had kept it out. `REACH adds in <preset>: <n> tests` says
    what was added and the verdict keeps the names (`reach_added`); a list ctest could not give is
    `reach not counted`, red, as above.
    **`-Line split` moves the off-configurations' device tests to wave two** (T286): before wave one,

@@ -581,7 +581,7 @@ and ["The HUD, provisional"](subsystems/apps.md#the-hud-provisional)); of the ki
 
 - **No Linux SDK.** The export is one preset's, and every preset built here is Windows; a Linux
   preset's export is the same script with `.so` and the Linux flags, not written, and `tools.game_sdk`
-  runs only the refusals of the exporter's `-Out` off Windows.
+  passes there without running; the exporter's refusals (`tools.game_sdk_refusals`) run there too.
 - **The offscreen walk is synthetic**: its header is the committed fly session's camera with the
   exported map's hash and the walker's default numbers written by the exporter; when `walk.h`'s
   version moves, engine-view refuses the recording naming both versions, and the exporter has to
@@ -591,8 +591,9 @@ and ["The HUD, provisional"](subsystems/apps.md#the-hud-provisional)); of the ki
 
 ## Testing
 
-`tools.game_sdk` (`tools/export-game-sdk.Tests.ps1`, under CTest with the end-to-end tests' lock
-and skip code) runs the whole loop from the build it is in: an SDK exported into the test's scratch
+`tools/export-game-sdk.Tests.ps1` is two CTest tests (T489): `tools.game_sdk_refusals` (`-Part refusals`), which needs
+no build and holds no lock, and `tools.game_sdk` (`-Part build`), with the end-to-end tests' locks and
+skip code; by hand, with no `-Part`, it does both ([why two](ci/what-to-run.md#two-gpu-chains)). `tools.game_sdk` runs the whole loop from the build it is in: an SDK exported into the test's scratch
 directory, the template instantiated from it, the module built through the repository's `build.ps1`
 over the relocatable config, run offscreen for 20 frames through `run.ps1` with a report whose
 `exit`, `machine`, `frames` and `game` (the name, 80 ticks, the HUD's line and meter, the walk's E
@@ -601,11 +602,11 @@ the exported `content/input-map.json` checked against the synthetic walk's heade
 packed with the SDK's `package-game.ps1` on `-ModuleDll` and the zip's `package.json`, `run.cmd` and
 module checked, then a scene of the repository's own packed and found under `content/<its directory>/`;
 the SDK's container headers compiled, with its own compiler, flags and `include/`, under a module's globals named `capacity`, `size`, `count`, `data` and `index` with every container instantiated, no warning allowed (a game author's module failed on C4459 against batch 69's SDK);
-plus the refusals. 61 checks, 127 s in `msvc-debug` on 2026-10-18 (the module's build 16 s, the
+plus the refusals that need the build. 61 checks, 127 s in `msvc-debug` on 2026-10-18 (the module's build 16 s, the
 run 77 s, the package 5 s; 56 checks and 74 s before, on a quieter machine) on the RTX 5090
-beside five other agents' builds; it skips all but the refusals of `-Out`, with a sentence, where the
-build has no hotload capability. **Those come first and need no build** (T481, T484, T488, 2026-12-25: 362 checks,
-357 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
+beside five other agents' builds; it passes with a sentence and runs nothing where the
+build has no hotload capability. **`tools.game_sdk_refusals` needs no build** (T481, T484, T488, 2026-12-25: 362 checks,
+357 s on a busy machine, and T489's four on the two tests' declarations and on `-Part`): a copy of the exporter in a stand-in repository inside a scratch directory is
 given that repository, the folders that hold it and folders inside it, by absolute and relative paths,
 through `..`, another case, links, a PowerShell drive, a stream's name and a share, a zip over one of
 its files, and two neighbours whose names begin alike, each with `-Force` and without, and every file,
