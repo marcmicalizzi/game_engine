@@ -25,7 +25,9 @@ surface over an obstacle ([water-obstacles](water-obstacles.md)); breaking, setu
 
 One pass over the web on the evening of 2026-11-25, through the fetch and search tools only, as text;
 nothing was saved. **No PDF was read**, as on W173's page: a paper is read here only where an HTML page
-carries it. Each source in [the list](#the-sources-how-far-each-was-read-and-under-what-licence) says
+carries it. (2026-12-23, T451: what that pass took from an encyclopaedia is cited again from its primary
+source, PDFs read as text among them; the list's rows of that date say which.) Each source in
+[the list](#the-sources-how-far-each-was-read-and-under-what-licence) says
 how far it was read — **read** (the page itself, for what is taken), **abstract** (the abstract or a
 record page and nothing past it), **secondary** (a page that restates the source, the source not seen)
 and **summary**, which is **not read**: a figure that came only from a search engine's summary is named
@@ -49,12 +51,14 @@ p the bed's porosity, κ = 0.4.
 
 ## 1. The threshold of motion
 
-**Shields' parameter** (the encyclopaedia's articles on sediment transport and on the Shields
-parameter, read) is the stress at the bed made dimensionless by the grain's submerged weight,
+**Shields' parameter** is the stress at the bed made dimensionless by the grain's submerged weight,
 θ = τ_b / ((ρ_s − ρ) g D); a grain moves where θ passes a critical θ_c, a property of the grain and not
-of the flow. The classical constants the article gives: **0.06** for a uniform bed (Shields), **0.047**
-(the value inside Meyer-Peter and Müller's law), **0.03** (Parker 1990, which the article applies in one
-section to mixed beds and in another to well-sorted ones: inconsistent as written).
+of the flow. The classical constants: **0.06** for a uniform bed in rough flow (Shields 1936, as Engelund
+and Hansen 1967, §3.2, and Parker's manual chapter, §3.7.1, both read, give his curve's limit; his thesis
+is a scan with no text, not read), **0.047** (the value inside Meyer-Peter and Müller's law, read: the
+law run back to no transport; they put the grains' own start near 0.03, with observations from 0.03 to
+0.05), **0.03** (Neill's 1968 revision for gravel beds, by Parker's §3.7.1; this page had it as Parker
+1990's, whose own reference value, for a law on the surface's grains, is 0.0386, §3.7.9).
 
 **The modern fit by grain size** is Soulsby's (1997), on the dimensionless grain size
 D* = D (R g / ν²)^(1/3) (the Coastal Wiki's "Sand transport", read, eqs. 2 and 3):
@@ -104,21 +108,36 @@ ripples (read, the sand page).
 
 ### Bedload
 
-**Meyer-Peter and Müller (1948)**, as both pages read give it (the encyclopaedia; the Coastal Wiki's
-sand page, which advises the constants and gives the spread of fits):
+**Meyer-Peter and Müller (1948)** (the paper, read: its eq. 26 holds the 0.047 and a factor 0.25 whose
+power −1.5 is the 8, *derived*; the Coastal Wiki's sand page advises the constants and gives the spread
+of fits):
 
     q_b / √(R g D³) = m (θ − θ_c)^n,   m = 8, n = 1.5, θ_c = 0.047   (fits: 4 < m < 12, 1.4 < n < 1.65)
 
-The encyclopaedia adds the transport-stage variants (a coefficient 5.7 near the threshold, 12.1 far
-past it) and Wiberg and Smith's generalisation with m = 1.6 ln θ + 9.8 ≈ 9.64 θ^0.166. **Wong and Parker
-(2006)** re-ran Meyer-Peter and Müller's own data and found volumes at most about half the original's
-(the ASCE abstract as a search summary gives it: **summary**; their corrected coefficients were not read
-and are not used here). For a **mixture**, Wilcock and Crowe (2003) per fraction i (the encyclopaedia,
-read): W*_i = R g q_bi / (F_i u*³) = 0.002 φ^7.5 for φ < 1.35 and 14 (1 − 0.894 φ^0.5)^4.5 above, φ the
-stress over the fraction's reference stress (whose hiding function the article does not give: not read).
-**Total load without a threshold**: Engelund and Hansen, q / √(R g D³) = 0.05 c_f θ^2.5 (the
-encyclopaedia; the sand page writes m = 0.04/c_D). **Van Rijn (2007)**, for sand under currents and
-waves (the sand page, read, eq. 10): q_b = 0.015 ρ_s U h (D/h)^1.2 M_e^1.5, with the mobility
+The coefficient varies with the stage of transport: 12.1 far past the threshold (Wilson 1966, as Cheng
+2002, read, restates it; Cheng puts Wilson's data nearer 13). Two more are the encyclopaedia's only,
+their papers **not opened**, and pin nothing: 5.7 near the threshold (Fernandez Luque and van Beek 1976;
+the thesis behind it was reached as a summary that does not give the figure) and m = 1.6 ln θ + 9.8 ≈
+9.64 θ^0.166 (Wiberg and Smith 1989; no open copy found). **Wong and Parker (2006)** re-ran Meyer-Peter
+and Müller's own data and found volumes at most about half the original's (the ASCE
+abstract as a search summary gives it: **summary**; their corrected coefficients were not read and are
+not used here). For a **mixture**, Wilcock and Crowe (2003) per fraction i (through
+Parker's chapter, §3.7.10, read): W*_i = R g q_bi / (F_i u*³) = 0.002 φ^7.5 for φ < 1.35 and
+14 (1 − 0.894 φ^0.5)^4.5 above, φ the stress over the fraction's reference stress. **The chapter differs
+in the upper branch**: it divides by the root, 1 − 0.894 / φ^0.5, which is the form that meets the lower
+branch at 1.35 (both 0.019, *derived*; the form printed here is negative there). Its hiding function:
+a fraction's reference stress is that of the surface's mean grain D_g, a Shields number of 0.021 + 0.015
+exp(−14 F_s) with F_s the surface's share of sand, times (D_i/D_g)^b, b = 0.69 / (1 + exp(1.5 − D_i/D_g)).
+**The 14 is the chapter's restatement, not checked against the 2003 paper**: that was not opened (its
+publisher's host refused on 2026-12-25), and a 2009 report by its first author that might restate the law
+could not be fetched. No source read gives another value, and no code uses the figure. The size of the
+doubt, *derived* by trying 20 in its place: the two reference stresses differ most near F_s = 0.07, 0.0266
+against 0.0247, at most 7.8 %. Whoever builds on this law reads the paper first.
+**Total load without a threshold**: Engelund and Hansen, q / √(R g D³) = 0.05 c_f θ^2.5 as this page
+first had it. **Their monograph (1967, eq. 4.3.5, read) differs: the friction coefficient divides**,
+0.05 θ^2.5 / c_f (its f is 2 c_f, *derived*), and the sand page's m = 0.04/c_D agrees with it.
+**Van Rijn (2007)**, for sand under currents and waves (the sand page, read,
+eq. 10): q_b = 0.015 ρ_s U h (D/h)^1.2 M_e^1.5, with the mobility
 M_e = (U_e − U_cr)/√(R g D) and U_e = U + γ U_w (γ 0.4 for irregular waves), U_w the peak orbital
 velocity at the bed.
 
@@ -128,7 +147,11 @@ velocity at the bed.
 
 ### Suspended load, and the criterion between the two
 
-**The Rouse number** P = w_s / (κ u*) (the encyclopaedia, read; κ 0.4 there, 0.407 in another section):
+**The Rouse number** P = w_s / (κ u*), κ 0.4 (Engelund and Hansen 1967, eq. 3.3.5, read). The bands
+below 7.5 are Whipple's (course notes, 2004, §A.3, read), a working rule for which he cites no data;
+**7.5 itself is the encyclopaedia's only**, no source for it found, and pins nothing. HEC-18's own bands
+(chapter 6, the table under eq. 6.2, read) are coarser: mostly bed contact above about P 5 and mostly
+suspended below about 1.25 (*derived* from its u*/w_s of 0.5 and 2):
 
 | P | mode |
 |---|---|
@@ -139,7 +162,8 @@ velocity at the bed.
 | < 0.8 | wash load: carried through, barely settling |
 
 The concentration's profile up the depth is Rouse's, c/c_a = [((h − z)/z)(a/(h − a))]^P (the sand page,
-eq. 9; the encyclopaedia's form adds an exponent ratio α of 0.93 to 1.10 for sands and silts). The sand
+eq. 9; Engelund and Hansen's eq. 3.3.5; an exponent ratio α of 0.93 to 1.10 for sands and silts is the
+encyclopaedia's only, from course notes **not opened**, and pins nothing). The sand
 page's other criteria: suspension where the bed's shear velocity passes the fall speed; or, the more
 physical by the page, U > U_cr,susp = 2.8 (h/D)^0.1 √(R g D) for 0.1 to 2 mm. Van Rijn's suspended
 transport (eq. 11): q_s = α_s ρ_s U D M_e^η D*^−0.6, α_s 0.008 and η 2.4 (the TR2004 fit).
@@ -171,9 +195,13 @@ The time the load lags its flow: 0 to 60 minutes over a tide, negligible for san
 
 ## 3. The bed's conservation, and coupling it to the shallow-water step
 
-**Exner** (the encyclopaedia, read): ∂η/∂t = −(1/ε₀) ∇·**q**_s, η the bed's height and ε₀ = 1 − λ_p the
-packing, **0.45 to 0.75** in natural systems, 0.64 a typical value for spherical grains (random close
-packing) and 0.74 the upper bound for close-packed spheres (so a porosity of 0.25 to 0.55). With the suspended exchange (arXiv 2505.22278, eq. 69, read):
+**Exner** (Parker's chapter, §3.5.2, read, along one axis): ∂η/∂t = −(1/ε₀) ∇·**q**_s, η the bed's height
+and ε₀ = 1 − λ_p the packing. Equal spheres heaped at random fill about 0.64 of the space (Torquato,
+Truskett and Debenedetti 2000, read, who find 0.60 to 0.68 by the way they are packed) and at their
+densest π/√18 = 0.74 (Hales 1998, abstract read). Natural beds' **0.45 to 0.75** (a porosity of 0.25 to
+0.55) is the encyclopaedia's, after Parker's 2006 e-book, published as slides and **not opened**: it pins
+nothing; the soils Green and Ampt (1911, read) measured had porosities of 0.36 to 0.50, inside it.
+With the suspended exchange (arXiv 2505.22278, eq. 69, read):
 
     ∂η/∂t + ∇·(**q**_b / (1 − p)) = (D − E) / (1 − p)
     ∂h/∂t + ∇·(h **u**) = (E − D) / (1 − p)
@@ -222,11 +250,13 @@ improvement rests on approximating the eigenvalue that belongs to the sediment.
 
 ## 4. Settling, and what a suspended load does to the water's look
 
-**Settling speed** of a natural grain (Ferguson and Church, the encyclopaedia, read):
+**Settling speed** of a natural grain (Ferguson and Church 2004, **not opened**, the publisher refused
+the fetch; the law and the first three pairs through An et al. 2018's supplement, eq. S4, read):
 w_s = R g D² / (C₁ ν + √(0.75 C₂ R g D³)), with (C₁, C₂) = (18, 1.0) for natural grains by sieve
-diameter, (20, 1.1) by nominal diameter, (18, 0.4) smooth spheres, (24, 1.2) the angular limit; Stokes'
-law is its small-grain end. *Derived* (sieve constants, quartz, 20 °C), with the time to settle a metre
-and how far a stream 0.5 m deep at 0.5 m/s carries a cloud stirred to its full depth before it clears:
+diameter, (20, 1.1) by nominal diameter, (18, 0.4) smooth spheres; (24, 1.2) for the angular limit is
+the encyclopaedia's only and pins nothing. Stokes' law is its small-grain end.
+*Derived* (sieve constants, quartz, 20 °C), with the time to settle a metre and how far a stream
+0.5 m deep at 0.5 m/s carries a cloud stirred to its full depth before it clears:
 
 | D | w_s | a metre in | carried (0.5 m, 0.5 m/s) |
 |---|---|---|---|
@@ -279,30 +309,32 @@ a measured value inside the natural range), and an absorption colour per ground 
 **The mechanism.** The approach flow slows against the obstacle's face, its stagnation pressure drives a
 downflow along the face that digs at its foot once it overcomes the grains' resistance, and the shear
 layer rolls into a horseshoe vortex round the foot that carries the hole round the sides
-([water-obstacles](water-obstacles.md); the encyclopaedia's bridge-scour article, read, names the
-downflow). Behind the obstacle the wake's slower water lays the load down. **Clear-water scour**: the
-approach bed is below its threshold, the hole deepens until the local stress falls back to it; **live-bed
-scour**: sediment arrives from upstream and the hole stands where inflow and outflow balance. The
-equilibrium clear-water depth is typically about 10 % deeper than the live-bed one (the same article),
-and the deepest scour can come under the clear-water conditions before a flood's peak, not at it; a
-cohesive or cemented bed scours no less deep, only more slowly (read, the same).
+([water-obstacles](water-obstacles.md); HEC-18, 5th edition 2012, §3.6.1 and fig. 7.2, read). Behind the
+obstacle the wake's slower water lays the load down. **Clear-water scour**: the approach bed is below its
+threshold, the hole deepens until the local stress falls back to it; **live-bed scour**: sediment arrives
+from upstream and the hole stands where inflow and outflow balance. A pier's deepest clear-water hole is
+about 10 % deeper than the live-bed equilibrium (HEC-18 §3.4). That the deepest scour can come under the
+clear-water conditions before a flood's peak, not at it, is the encyclopaedia's statement; **HEC-18
+differs**: near the peak, the hole refilling as the flood falls (§3.1), with a coarse bed clear-water at
+the low flows on both sides of it (§3.4). A cohesive or cemented bed's hole can reach a sand bed's depth
+over a longer time (§3.1), though for a contraction cohesion usually makes the final depth less (§6.7.1).
 
 **Depth.** The HEC-18 (CSU) pier equation, HEC-18 5th edition 2012 (Ponce's calculator page, read):
 
     y_s / y₁ = 2 K₁ K₂ K₃ (a / y₁)^0.65 Fr₁^0.43,   Fr₁ = V₁ / √(g y₁)
 
 a the obstacle's width, y₁ and V₁ the approach depth and speed, K₁ the nose's shape, K₂ the angle of
-attack, K₃ the bed's condition. The factors' values (K₁ 1.0 for a round nose and 1.1 for a square one,
-K₃ 1.1 for clear water) are a search summary's (**summary**); the caps on y_s / a recalled as 2.4 for
-Fr ≤ 0.8 and 3.0 above are **memory**. The encyclopaedia says HEC-18 over-predicts under some
-conditions. *Derived*, and **illustrative only** because K₁K₂K₃ = 1.1 rests on the summary's factor
-values: a trunk standing 0.4 m wide in 0.8 m of water at 0.6 m/s (Fr 0.21) scours about 0.58 m,
-1.4 widths. A log **lying** on the bed is a horizontal cylinder, and pier
-equations do not describe it: the scour under a pipeline (Sumer and Fredsøe's, of the order of the
-cylinder's diameter: **memory**) and a log jam's backwater and bank attack were **not read**; the
-owner's tree, laid across a channel, also narrows it, and that narrowing is **contraction scour**, which
-HEC-18 adds separately (the encyclopaedia's article names it, with debris that deflects flow and moves
-the channel).
+attack, K₃ the bed's condition. HEC-18 itself (read 2026-12-23) gives the factors' values, K₁ 1.0 for a
+round nose and 1.1 for a square one (table 7.1) and K₃ 1.1 for clear water (table 7.3), and the caps on
+y_s / a, 2.4 for Fr ≤ 0.8 and 3.0 above, for a round-nosed pier in line with the flow (eq. 7.2). It says
+its equation often over-predicts and rarely falls short, against 384 field measurements (§7.1).
+*Derived*, and **illustrative only** because a tree is not a pier: with K₁K₂K₃ = 1.1, a trunk standing
+0.4 m wide in 0.8 m of water at 0.6 m/s (Fr 0.21) scours about 0.58 m, 1.4 widths. A log
+**lying** on the bed is a horizontal cylinder, and pier equations do not describe it: the scour under a
+pipeline (Sumer and Fredsøe's, of the order of the cylinder's diameter: **memory**) and a log jam's
+backwater and bank attack were **not read**; the owner's tree, laid across a channel,
+also narrows it, and that narrowing is **contraction scour**, which HEC-18 adds separately (§3.2, read; debris caught on a pier widens it and turns more of the flow down,
+§7.7).
 
 **Time.** Melville and Chiew (1999) define an equilibrium time t* that the same parameters govern as
 the depth, take equilibrium as the hole deepening less than 5 % of the pier's width in 24 hours, and
@@ -663,10 +695,16 @@ to a new equilibrium the calendar can carry.
 
 | source | what is taken | read | licence of the text read |
 |---|---|---|---|
-| The encyclopaedia, "Sediment transport" (to character 100,000 of 121,236) | Shields' parameter and its classical values; Ferguson and Church's settling law and constants; the Rouse number's ranges and profile; Meyer-Peter and Müller with its variants; Wiberg and Smith; Wilcock and Crowe; Wilcock and Kenworthy; Engelund and Hansen | read | CC BY-SA 4.0 (the site's footer, read on the Exner article) |
-| The encyclopaedia, "Exner equation" | Exner's form; packing 0.45–0.75, about 0.64 | read | CC BY-SA 4.0 (footer read) |
-| The encyclopaedia, "Shields parameter" | the definition | read | CC BY-SA 4.0 |
-| The encyclopaedia, "Bridge scour" | clear-water and live-bed scour, 10 %, the downflow, contraction scour and debris, HEC-18's over-prediction | read | CC BY-SA 4.0 (footer read) |
+| Meyer-Peter, Müller (1948), "Formulas for bed-load transport", 2nd IAHSR meeting, Stockholm, 39–64 (TU Delft repository, uuid 4fda9b61-be28-4703-ab06-43cdc2a21bd7) | the law's constants (eq. 26), the 0.047 and the start of motion near 0.03 | read 2026-12-23 (a scan's own text) | © 1948 IAHR; the record: no licence information, personal use |
+| Engelund, Hansen (1967), *A Monograph on Sediment Transport in Alluvial Streams*, Teknisk Forlag (TU Delft repository, uuid 81101b08-04b5-4082-9121-861949c336c9) | total load (eq. 4.3.5), f (eq. 3.1.3), Shields' 0.06 (§3.2), the Rouse profile and κ (eq. 3.3.5) | read 2026-12-23 (a scan's own text) | © 1967 Engelund, Hansen; the record: no licence information, personal use |
+| Parker, "Transport of Gravel and Sediment Mixtures", chapter 3 for ASCE Manual 54 (the author's draft on his laboratory's page) | Shields' limit, Neill's 0.03 (§3.7.1), 0.0386 (§3.7.9), Wilcock and Crowe (eq. 3.84), Exner (§3.5.2) | read 2026-12-23 | no notice in the document |
+| Cheng (2002), "Exponential formula for bedload transport", *J. Hydraul. Eng.* 128(10), 942–946 (NTU repository, 10356/83917, accepted version) | Wilson's (1966) coefficient 12.1 | read 2026-12-23 (secondary for Wilson) | © Nanyang Technological University |
+| Whipple (2004), "Essentials of Sediment Transport", notes of MIT course 12.163 (OpenCourseWare) | the Rouse number's bands from 2.5 down (§A.3) | read 2026-12-23 (course notes) | no notice in the document |
+| Torquato, Truskett, Debenedetti (2000), *Phys. Rev. Lett.* 84, 2064, arXiv cond-mat/0003416; Hales (1998), arXiv math/9811071 | spheres' random packing, 0.60–0.68; the densest, π/√18 | read; abstract (2026-12-23) | arXiv's assumed licence (submissions of 1991–2003) |
+| Green, Ampt (1911), "Studies on Soil Physics, part I", *J. Agric. Sci.* 4(1), 1–24 (Zenodo record 1625968) | soils' measured pore space | read 2026-12-23 (a scan's own text) | CC0 on the record |
+| An et al. (2018), supplement to *Earth Surf. Dynam.* 6, 989–1010 | Ferguson and Church's settling law and three of its constant pairs (eq. S4) | read 2026-12-23 (secondary) | CC BY 4.0 |
+| Arneson, Zevenbergen, Lagasse, Clopper (2012), *Evaluating Scour at Bridges*, HEC-18, 5th edition, FHWA-HIF-12-003 (the National Transportation Library) | the kinds of scour, 10 %, the pier equation's factors and caps, its over-prediction, contraction scour, debris, cohesive beds, the suspension bands | read 2026-12-23 (chapters 3, 6 and 7 for what is taken) | no copyright notice; its distribution statement gives it to the public |
+| The encyclopaedia, "Sediment transport" and "Bridge scour" | only what no primary was opened for: 5.7, Wiberg and Smith, P 7.5, α, the packing's 0.45–0.75, the pair (24, 1.2), the peak's timing; none pins anything | read 2026-11-25 | CC BY-SA 4.0 |
 | van Rijn, "Sand transport", Coastal Wiki (2026 revision) | Soulsby's thresholds (eqs. 2, 3), critical speeds (eqs. 4–7), MPM's spread, Engelund–Hansen, van Rijn's bed and suspended loads (eqs. 10, 11), the Rouse profile, sheet flow, mud's effect, the load's lag | read | CC BY-NC-SA 4.0 by a search summary of the site's footer (the page prints none); equations only, no text |
 | van Rijn and Dronkers, "Bedforms and roughness", Coastal Wiki | current ripples (Soulsby et al. 2012, Flemming, Lapotre), dunes (Venditti and Bradley 2022), wave ripples (the predictors' table), roughness, combined stress | read | as above |
 | "Dune erosion", Coastal Wiki | Larson et al. 2004; DUNERULE; the storm-profile method; XBeach's avalanching; volumes, retreats, recoveries | read | as above |
@@ -688,4 +726,4 @@ to a new equilibrium the calendar can carry.
 | WHOI, "Where the surf meets the turf" | a 1.8 m bar about 90 m seaward in a storm, Duck 1994 | read | © WHOI, all rights reserved; facts only |
 | Mei, Decaudin, Hu (2007), slides' text | the algorithm's steps, sizes, hardware, limits; Neidhold's and Beneš's rates | read (secondary to the paper) | no statement read |
 | Melville, Chiew (1999); Wong, Parker (2006); Kriebel, Dean (1993); Hoefel, Elgar (2003); Davies-Colley, Smith (2001); Boss, Slade, Hill (2009); Neukermans et al. (2012); Štava et al. (2008); Krištof et al. (2009); Schott et al. (2023); the MORFAC values 60, 90, 130, O(100), 1,000; Traykovski et al. (1999), O'Donoghue and Clubb (2001), Marsh et al. (1999) on ripples' lag; the wide-pier report's 28.96 a/V₁ days | as marked where each appears | summaries only | — |
-| Not read at all | HEC-18 itself and its caps; the National Academies' wide-pier report (contents page only, all rights reserved); Melville and Chiew's t*; Wong and Parker's coefficients; Vellinga; Kriebel and Dean's T_s; Garcia and Parker 1991; Sumer and Fredsøe's pipeline scour; ripple migration; mineral absorption spectra; Musgrave et al.; Beneš and Forsbach; Vanek et al.; Skorkovska; Miller and Dean; Yates et al.; ShoreFor | — | — |
+| Not read at all | Shields (1936: a scan with no text); Wilcock and Crowe (2003, *J. Hydraul. Eng.* 129(2), 120–128: refused 2026-12-25; its abstract alone, on Utah State University's record, gives no coefficient); Ferguson and Church (2004: refused); Fernandez Luque and van Beek (1976); Wiberg and Smith (1989); the National Academies' wide-pier report (contents page only, all rights reserved); Melville and Chiew's t*; Wong and Parker's coefficients; Vellinga; Kriebel and Dean's T_s; Garcia and Parker 1991; Sumer and Fredsøe's pipeline scour; ripple migration; mineral absorption spectra; Musgrave et al.; Beneš and Forsbach; Vanek et al.; Skorkovska; Miller and Dean; Yates et al.; ShoreFor | — | — |

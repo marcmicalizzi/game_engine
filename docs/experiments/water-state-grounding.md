@@ -42,6 +42,8 @@ text (§1). Rawls, Brakensiek and Miller (1983) was **not** reached as text: its
 scanned PDF, which did not parse; so the table of §3 is still secondary, now set against two secondary
 copies and corrected where they disagree. [Section 8](#8-the-check-that-ties-a-simulated-lake-to-the-steady-solve-w176)
 is the check that ties a simulated lake's level to the steady solve's.
+(2026-12-23, T451: what these passes took from an encyclopaedia is cited again from its primary source,
+PDFs read as text among them; the list's rows of that date say which.)
 
 ## What has no state today
 
@@ -317,10 +319,11 @@ storage-cell model's steps were so small (Bates et al., above).
 **Pooling and spilling.** Two published ways: a dynamic solver that is well-balanced (a lake at rest
 stays exactly at rest, so a full hollow neither leaks nor sloshes numerically), with the outflow over the
 lip found by the equations themselves (over a broad crest the flow passes critical depth, the textbook
-reading; the weir law Q = C L H^(3/2) is the steady consequence, C on average 3.33 in
-[the encyclopaedia's form](https://en.wikipedia.org/wiki/Weir), read, which does not state its units;
+reading; the weir law Q = C L H^(3/2) is the steady consequence. Its much-quoted C of 3.33 is Francis's
+for a thin plate, in feet and seconds, 1.84 m^½/s (*derived*): USBR, *Water Measurement Manual*, chapter 7,
+§§9 and 10, and table A7-3, read, and not an average over weirs, as this page had it;
 an ideal broad crest, critical at its end and losing nothing, gives C = (2/3)^(3/2) √g = 1.705 m^½/s,
-which is 3.09 ft^½/s, so the 3.33 reads as a US-unit coefficient some 8 % over the ideal, *derived*,
+which is 3.09 ft^½/s, so the thin plate's 3.33 is some 8 % over the ideal crest's, *derived*,
 [§8](#8-the-check-that-ties-a-simulated-lake-to-the-steady-solve-w176)); and a static one that the channels
 capability already uses for the year's mean — Barnes et al.'s Fill-Spill-Merge, each hollow's balance of
 inflow against evaporation and seepage deciding its level ([channels](../subsystems/channels.md#hollows)).
@@ -335,25 +338,26 @@ day; that is the physics, and it is a design question (section 7), not a solver'
 
 ## 3. The ground takes water until it is saturated
 
-**The laws** ([the encyclopaedia's infiltration article](https://en.wikipedia.org/wiki/Infiltration_(hydrology))
-and [its sorptivity article](https://en.wikipedia.org/wiki/Sorptivity), read for the forms below):
+**The laws** (Ravi and Williams 1998, EPA/600/R-97/128a, §§3 to 5, read for the forms below, in this
+page's symbols; Green and Ampt's own paper of 1911, §11, read, integrates the same sharp front):
 
 - **Green and Ampt (1911)**: a sharp wetting front moving down into soil of uniform initial moisture;
-  the rate f = K (1 + ψ Δθ / F) and the cumulative depth F = K t + ψ Δθ ln(1 + F / (ψ Δθ)), with K the
-  saturated conductivity as that article has it (**the law's own is about half of it**, W415, below the
-  table), ψ the suction at the front, Δθ the moisture deficit (saturated less initial)
-  and the ponded depth taken as negligible. The rate starts high (capillarity dominates while F is
-  small) and **falls towards K, not to zero**: over a deep unsaturated soil the front keeps moving down
+  the rate f = K (1 + ψ Δθ / F) and the cumulative depth F = K t + ψ Δθ ln(1 + F / (ψ Δθ)), with K an
+  **effective** conductivity, about half the saturated one (the report's §4.3; W415, below the table; the
+  encyclopaedia's infiltration article has the saturated one here), ψ the suction at the front, Δθ the
+  moisture deficit (saturated less initial) and the ponded depth taken as negligible. The rate starts
+  high (capillarity dominates while F is small) and **falls towards K, not to zero**: over a deep unsaturated soil the front keeps moving down
   under gravity at K forever. The cumulative form is implicit and is solved numerically.
 - **Horton**: empirical, f = f_c + (f₀ − f_c) e^(−k t), cumulative f_c t + (f₀ − f_c)(1 − e^(−k t)) / k;
   f_c the rate after saturation, which the SWMM guidance sets to the saturated conductivity.
 - **Philip (1957)**: the series solution's first two terms, cumulative I = S t^½ + A₁ t and rate
   i = ½ S t^(−½) + A₁, with S the sorptivity (m s^(−½), the capacity to take water by capillarity);
-  valid for short times only (how short is itself disputed, as a search summary of Vrugt and Hopmans
-  says: not read).
-- **Kostiakov**: f = a k t^(a−1), which goes to zero; the Kostiakov–Lewis form adds a final rate.
-- **Richards' equation**: the general unsaturated-flow equation these approximate; nonlinear, expensive,
-  not guaranteed to converge.
+  that it is valid for short times only is the encyclopaedia's statement, not in the report's part read
+  (how short is itself disputed, as a search summary of Vrugt and Hopmans says: not read).
+- **Kostiakov**: f = a k t^(a−1), which goes to zero; a second form (Mezencev's in the report,
+  Kostiakov–Lewis elsewhere) adds a final rate.
+- **Richards' equation**: the general unsaturated-flow equation these approximate; nonlinear and costly
+  to solve (that a solver may fail to settle on an answer is the encyclopaedia's only, and pins nothing).
 
 **Constants by soil** (Rawls, Brakensiek and Miller 1983 and Rawls et al. 1993 as two manuals tabulate
 them, both read whole for the table, neither stating a licence; the source itself **not read**, W176
@@ -437,8 +441,8 @@ mean in every class: that is the spread within a texture to expect, and it is a 
 The SWMM page's Horton guidance stands as read: **f₀ for dry soils with little vegetation 127 mm/h on
 sand, 76 on loam, 25 on clay, twice that under dense vegetation; divided by 3 at field capacity and by
 1.5 to 2.5 when partly dry; the decay k 2 to 7 per hour; a saturated soil drying completely in 2 to 14
-days**. Field conductivities spread over decades from gravel to clay, and the encyclopaedia's table of
-them (Bear 1972, via Freeze and Cherry) is an image that did not read.
+days**. Field conductivities spread over decades from gravel to clay (the table above spans a factor of
+some 470 from sand to clay alone, *derived*); Bear's (1972) table of them was **not opened**.
 
 **What a stream loses** (*derived*; at TxDOT's saturated K, the upper of the two columns, and at
 SWMM's where named). A bed losing at K a square metre (Green and Ampt's late rate, the
@@ -527,25 +531,32 @@ foam cover is proportional to the dissipation ([§5](#5-foam-as-a-consequence)).
 
 ### In a stream
 
-**Hydraulic jumps against the Froude number** ([the encyclopaedia's article](https://en.wikipedia.org/wiki/Hydraulic_jump),
-read; Ponce's textbook pages, read 2026-12-22, give the same two): Bélanger's sequent depth
-h₂/h₁ = ½(√(1 + 8 Fr₁²) − 1) and the head loss (h₂ − h₁)³ / (4 h₁ h₂), in metres, Fr₁ and the loss's q
-(§4 above) in the frame the jump stands in:
+**Hydraulic jumps against the Froude number** (Bradley and Peterka 1955, USBR report Hyd-399, section 1,
+read, for the classes and the depth ratio, its fig. 5): Bélanger's sequent depth
+h₂/h₁ = ½(√(1 + 8 Fr₁²) − 1) and the head loss (h₂ − h₁)³ / (4 h₁ h₂), in metres, which is the energy
+before the jump less the energy after it (*derived*; Ponce's pages, read 2026-12-22, print the same), Fr₁
+and the loss's q (§4 above) in the frame the jump stands in:
 
-| Fr₁ | h₂/h₁ | jump | energy dissipated |
+| jump | from Fr₁ | h₂/h₁ there (from the relation) | energy lost there (from the relations) |
 |---|---|---|---|
-| ≤ 1 | 1 | none | 0 |
-| 1–1.7 | 1–2 | undular | < 5 % |
-| 1.7–2.5 | 2–3.1 | weak | 5–15 % |
-| 2.5–4.5 | 3.1–5.9 | oscillating | 15–45 % |
-| 4.5–9 | 5.9–12 | steady | 45–70 % |
-| > 9 | > 12 | strong | 70–85 % |
+| undular | 1 | 1 | 0 |
+| weak | 1.7 | 2 (1.96) | 5 % (4.6 %) |
+| oscillating | 2.5 | 3.1 (3.07) | 15 % (17.5 %) |
+| steady | 4.5 | 5.9 (5.88) | 45 % (44 %) |
+| strong | 9 | 12 (12.2) | 70 % (70 %) |
 
-A jump is about 4 (weak) to 6.2 (steady and strong) downstream depths long; the ranges overlap. The
-engine's solve already places jumps and Smetana's roller length ([stream-profile](stream-profile.md#sources)),
-and natural jumps in a step-pool bed are submerged and aerated unevenly
-([white-water](white-water.md#what-white-water-is)). An undular jump (Fr₁ under 1.7) is standing waves
-with no white: that is where the engine's standing-wave band already sits.
+The first figure of each pair is this page's since 2026-11-24, a rounding first read in an encyclopaedia;
+the one in brackets is the relation at the class's lower bound (*derived*). They differ in earnest only in
+the loss at 2.5. **The 2 at Fr₁ 1.7 carries a constant**, the water state's least rise of a front
+([water_state](../subsystems/water_state.md), `k_front_rise`, 2^¼ − 1 = 0.19; 1.96 would give 0.18). The
+bounds are the report's, which says they overlap; the losses it measured are about 7 % at Fr₁ 2, 45 to
+70 % from 4.5 to 9 and up to 85 % above, and the names are not all its own. A jump is about 4 (weak) to
+6.2 (steady and strong) downstream depths long: the report measured the length (its fig. 7, a curve that
+did not read; an example has 6.1 at Fr₁ 6.3), so the range is still the encyclopaedia's and pins nothing.
+The engine's solve already places jumps and Smetana's roller length
+([stream-profile](stream-profile.md#sources)), and natural jumps in a step-pool bed are submerged and
+aerated unevenly ([white-water](white-water.md#what-white-water-is)). An undular jump (Fr₁ under 1.7) is
+standing waves with no white: that is where the engine's standing-wave band already sits.
 
 **Steps and plunges** are falls ([waterfalls](waterfalls.md)): a nappe's break-up length and its foot's
 plunge are there, and a height field holds neither the nappe nor the pool's roller; a state on a grid can
@@ -588,13 +599,14 @@ of a surface tracer with a source and an exponential decay, not a law read from 
 surface diverges (behind a bore, where a jet surfaces, a boil) foam spreads and thins; where it converges
 (eddy lines, the edge of a backwater, a pool's slack side) it gathers into lines and rafts, which is what
 the engine's lace already draws as lines
-([water](../subsystems/water.md#the-foams-pattern)). The sea shows the same at a larger scale: Langmuir
-circulation's convergence zones collect foam, seaweed and debris into windrows along the wind, 1 to 300 m
-apart, visible above about 3 m/s of wind and dispersed again by breaking in strong winds, while the
-divergence zones between them are clear
-([the encyclopaedia's article](https://en.wikipedia.org/wiki/Langmuir_circulation), read). S is the breaking's: proportional to the dissipation
-(Callaghan) and gated by the speed that entrains air (Chanson); τ is fresh water's second or the sea's
-seconds. The same equation serves a stream's white downstream of a step and a beach's foam behind a bore.
+([water](../subsystems/water.md#the-foams-pattern)). The sea shows the same at a larger scale: where
+Langmuir circulation's surface flow converges, foam and flotsam gather within 15 to 20 minutes into
+windrows along the wind, in most cases once it passes 3 to 5 m/s (van Sebille et al. 2020, §4.7,
+read; NOAA's 2016 aid for oil observers, read, has them start at about 6 knots, 3 m/s, their spacing
+mostly under 100 m, down to a few metres, and sometimes more). A spacing of 1 to 300 m and the windrows' breaking up in strong winds are
+the encyclopaedia's only (Leibovich's review of 1983, their likely source, refused the fetch) and pin
+nothing. S is the breaking's: proportional to the dissipation (Callaghan) and
+gated by the speed that entrains air (Chanson); τ is fresh water's second or the sea's seconds. The same equation serves a stream's white downstream of a step and a beach's foam behind a bore.
 
 ### The foam's numbers
 
@@ -934,14 +946,15 @@ take, switched off by name here and W184's to tie separately.
 | Denlinger, O'Connell (2008); Maranzoni, Tomirotti (2022) | the slope limit of the hydrostatic equations | search summaries only; on 2026-12-01 (W194) Maranzoni and Tomirotti's abstract and Costabile and Maranzoni's (2026) read, Denlinger and O'Connell not reached ([water_state](../subsystems/water_state.md#the-mixed-tier-held-to-one-forest-stream-w194)) |
 | FUNWAVE-TVD documentation, "Wave breaking, roller and undertow" | Tonelli–Petti's 0.8 switch; Kennedy et al.'s eddy viscosity (δ_b 1.2, C 0.65/0.15, 0.45/0.35); Schäffer et al.'s roller (20°, 0.1638, 1.3 √(g h)) | read |
 | Game Developer, Planet Coaster 2's water (2024) | pipe model on 1 m cells, CPU SIMD; GPU shallow water with a carried foam layer | read |
-| Hydraulic jump, the encyclopaedia's article | Bélanger, head loss, the classes by Fr₁, lengths | read |
-| Infiltration (hydrology) and Sorptivity, the encyclopaedia's articles | Green and Ampt, Horton, Kostiakov, Philip, Richards | read |
+| Bradley, Peterka (1955), "Research Study on Stilling Basins, Energy Dissipators, and Associated Appurtenances", progress report II, USBR Hydraulic Laboratory Report Hyd-399 | the jump's classes by Fr₁, their losses and the depth ratio (section 1, fig. 5) | read (2026-12-23, a scan's own text); a federal agency's report, no copyright notice seen |
+| Ravi, Williams (1998), *Estimation of Infiltration Rate in the Vadose Zone: Compilation of Simple Mathematical Models*, vol. I, EPA/600/R-97/128a | Kostiakov, Horton, Mezencev (§3), Green–Ampt (§4) and its K, an effective one, about half the saturated, for the air the wetted soil keeps (§4.3, after Bouwer 1966; W415), Richards, Philip (§5) | read in part (2026-12-23, T451: the report's text, its first 100,000 characters of 288,788); no copyright statement in that part; Bouwer not opened |
+| Green, Ampt (1911), "Studies on Soil Physics, part I", *J. Agric. Sci.* 4(1), 1–24 (Zenodo record 1625968) | the sharp front and its integral (§11) | read (2026-12-23, a scan's own text); CC0 on the record |
+| An encyclopaedia's articles on the hydraulic jump, sorptivity, infiltration and Langmuir circulation | only what no primary was opened for: the jump's length range, Philip's short times, Richards' convergence, windrows 1–300 m apart and their breaking up; and Green and Ampt's K as the saturated one, which the report above has otherwise (§3); none pins anything | read (2026-11-24); CC BY-SA 4.0 |
 | Jeschke et al. (2018), *ACM TOG* 37(4); (2020), *CGF* 39(8) | wavelets; boundary-aware procedural waves with particles | abstracts |
 | Kass, Miller (1990); O'Brien, Hodgins (1995); Mei, Decaudin, Hu (2007); Štava et al. (2008) | the height-field and pipe models | Mei et al.'s abstract and slides' text; the rest named only, their PDFs did not parse |
 | Kurganov, Petrova (2007), *Comm. Math. Sci.* 5 | well-balanced, positivity-preserving central-upwind | search summary of the abstract; read through Bollermann et al. |
 | lisyarus, "Simulating water over terrain" | the pipe model's equations and limits as implemented | read (secondary) |
 | Ponce, Li, Simons (1978), online version; Ponce's diffusion-wave and Vedernikov pages | kinematic ≥ 171, diffusion ≥ 30; Vedernikov, F_ns 2 (Chézy) and 1.5 (Manning) | read |
-| Ravi, Williams (1998), EPA/600/R-97/128a, §4.3, after Bouwer (1966) | the K of Green and Ampt's law is an effective one, about half the saturated, for the air the wetted soil keeps (W415) | read in part (2026-12-23, T451: the report's text, its first 100,000 characters of 288,788); no copyright statement in that part; Bouwer not opened |
 | Rawls, Brakensiek, Miller (1983), *J. Hydraulic Eng.* 109(1), 62–70 | nothing directly: its table only through the two manuals below | not read (a scanned PDF that did not parse; the abstract as a search summary only); ASCE copyright |
 | Rawls et al. (1993), as TxDOT's hydraulic design manual's Table 4-27 cites it | θ_s and θ_e with ranges, ψ, the saturated K by texture | read (secondary, the table whole); no licence stated |
 | Rawls et al. (1983), as a SWMM help page cites it | ψ, porosity, a K by texture (saturated by its own label, read here as the effective one; §3); Horton's guidance | read (secondary, the table whole); no licence stated; its citation joins the 1983 paper to the 1982 one |
@@ -950,9 +963,10 @@ take, switched off by name here and W184's to tie separately.
 | Tavakkol, Lynett (2017), Celeris | Boussinesq on the GPU, faster than real time | abstracts (arXiv, ICCE) |
 | Thürey, Müller-Fischer, Schirm, Gross (2007) via US 8,204,725 | breaking-front detection and sheets | read (the patent) |
 | USBR, "Groundwater basics: interaction with rivers" | gaining, losing, connected, disconnected; the mound | read |
-| Langmuir circulation, the encyclopaedia's article | windrows of foam at convergence zones, 1–300 m apart, along the wind, above about 3 m/s | read |
+| van Sebille et al. (2020), "The physical oceanography of the transport of floating marine debris", *Environ. Res. Lett.* 15, 023003, §4.7 | windrows of foam at convergence zones, along the wind, above 3–5 m/s, within 15–20 minutes | read (2026-12-23, Oxford's copy); CC BY |
+| NOAA Office of Response and Restoration (2016), *Open Water Oil Identification Job Aid*, version 3 | the windrows' spacing and the wind they start at | read (2026-12-23); a federal agency's guide, no licence line read |
 | U.S. Bureau of Reclamation, Water Measurement Manual, chapter 7 (weirs) and chapter 8 (ramp flumes) | a thick wall springs from its corner; broad-crested flow at a head 1/20 to 1/2 of the crest; a ramp 2–3 × the sill's height, 3:1 preferred, a throat ≥ 1.5 × the head, approach Froude < 0.5 | read (the two pages); a federal agency's manual |
 | "Characteristics of square-edged and round-nosed broad-crested weirs", *J. Irrig. Drain. Eng.* 114(1), 61 (1988) | nothing: the square edge's coefficient depends on head and corner radius | search summary of the abstract only, not read |
-| Weir, the encyclopaedia's article | Q = C L H^n, n 3/2 for a horizontal weir; C 3.33 on average, read against the ideal crest's 3.09 ft^½/s (*derived*, §2) | read |
+| U.S. Bureau of Reclamation, Water Measurement Manual, chapter 7, §§9 and 10, and table A7-3 | Francis's C, 3.33 in feet and seconds for a thin plate, against the ideal crest's 3.09 ft^½/s (*derived*, §2) | read (2026-12-23); a federal agency's manual |
 | Yuksel, House, Keyser (2007), wave particles | method, limits, the boat scene's cost | read (project page) |
-| Not read at all | the USGS circular on ground and surface water (refused), Lamarre's thesis and Lamarre and Melville (1991), Melville, Loewen and Lamarre (1992), Schäffer et al.'s decay rule, Lane (1983) and the Walnut Gulch losses, Yu et al. (2009), From Dust, Timberborn's developers' article, Bear's conductivity table | — |
+| Not read at all | the USGS circular on ground and surface water (refused), Lamarre's thesis and Lamarre and Melville (1991), Melville, Loewen and Lamarre (1992), Schäffer et al.'s decay rule, Lane (1983) and the Walnut Gulch losses, Yu et al. (2009), From Dust, Timberborn's developers' article, Bear's (1972) conductivity table, Leibovich's review of Langmuir circulation (1983: refused) | — |
