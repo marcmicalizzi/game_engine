@@ -33,10 +33,10 @@ TEST_CASE("overhead: a word holds a signed height and sixteen bits") {
   for (const i32 steps : {-32767, -1, 0, 1, 96, 32767}) {
     const u32 word = gfx::overhead_word(steps, 0xa5a5u);
     CHECK(gfx::overhead_steps_of(word) == steps);
-    CHECK(word >> 16 == 0xa5a5u);
+    CHECK((word >> 16) == 0xa5a5u);
   }
   CHECK(gfx::overhead_steps_of(gfx::k_overhead_open) == gfx::k_overhead_none);
-  CHECK(gfx::k_overhead_open >> 16 == 0u);
+  CHECK((gfx::k_overhead_open >> 16) == 0u);
 }
 
 TEST_CASE("overhead: a point is covered by what is above it and by nothing beside or below") {
