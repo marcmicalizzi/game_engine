@@ -215,7 +215,7 @@ the design may take for its LOD.
 
 **Manning's law on a steep bed** is itself the weak point: a fixed n is far too smooth for shallow flow
 over clasts, which is why [stream-profile](stream-profile.md#sources) took Jarrett's (1984) resistance
-n = 0.32 S^0.38 R^−0.16 (R in metres; slopes 0.002 to 0.04 or 0.09 by the quotation), already read and
+n = 0.32 S^0.38 R^−0.16 (R in metres; slopes 0.002 to 0.04 by Jarrett's own report), already read and
 pinned there.
 
 ### Height-field solvers in graphics

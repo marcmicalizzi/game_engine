@@ -336,6 +336,38 @@ TEST_CASE("profile: a line with no width on a ground it knows nothing of, by Jar
   CHECK_FALSE(solve_profile(line, scene_gen::Ground{}, o, p, error));
 }
 
+TEST_CASE("profile: a bed steeper than Jarrett's range takes the n of the range's end") {
+  // W420 (docs/experiments/stream-profile.md): Jarrett's report gives the law for slopes of 0.002
+  // to 0.04. A uniform trench at 0.08, the fixture's section (a bed 2 m wide, banks 1:1), has the
+  // n that 0.04 gives at its radius; let through at its own slope it is 1.30 times that.
+  Long g;
+  g.count = 2;
+  g.x[0] = 0, g.y[0] = 20.0;
+  g.x[1] = 50, g.y[1] = 16.0;
+  ProfileOptions o;
+  o.resistance = Resistance::Jarrett;
+  o.reach_m = 6.0;
+  Profile p;
+  std::string error;
+  REQUIRE_MESSAGE(solve_profile(fixture_line("steep", 5, 45, 0, 0.8), long_ground(g), o, p, error),
+                  error);
+  REQUIRE(p.stations.size() >= 2);
+  for (const ProfileStation& s : p.stations) {
+    CAPTURE(s.x);
+    const f64 radius = k_t.area(s.depth) / k_t.perimeter(s.depth);
+    // The radius is inside the law's range, so the slope's bound is the only one that acts.
+    CHECK(radius > 0.15);
+    CHECK(radius < 2.1);
+    // Uniform flow: the friction slope is the bed's own 0.08, which the bound does not touch.
+    CHECK(s.friction == doctest::Approx(0.08).epsilon(1e-6));
+    // (The radius is the written depth's, a millimetre's rounding from the solved one.)
+    const f64 nn = 0.32 * std::pow(0.04, 0.38) * std::pow(radius, -0.16);
+    CHECK(s.manning_n == doctest::Approx(nn).epsilon(1e-4));
+  }
+  CHECK(p.stats.falls == 0);
+  CHECK(p.stats.rises_other == 0);
+}
+
 // W137 (docs/experiments/stream-speed.md): uniform flow under Ferguson's variable-power law, the
 // default, on the D84 a line names and on the one its section gives it; Jarrett's clamp gave every
 // section under R = 0.15 m the n of 0.15 m, so a thin sheet and a deep one took one roughness.
