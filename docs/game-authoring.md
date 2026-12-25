@@ -80,7 +80,9 @@ nothing in it touched, and no flag overrides that: another checkout, a game's fo
 **A finished SDK keeps its mark**, in the folder and so in the zip of it, because an SDK at a fixed
 path is moved to a newer engine by exporting onto it again, and nothing else tells a finished one from
 any other folder (`sdk.json` does not: it is written near the end). So what an author adds to an SDK's
-folder goes with the next `-Force`; to keep it, delete the mark, or keep it elsewhere. An SDK exported
+folder goes with the next `-Force`, a `.git` it was given too; to keep it, delete the mark, or keep it
+elsewhere. A marked folder with a name at its top that ends in a dot or a space, which Windows takes for
+another, is refused before anything goes. An SDK exported
 before 2026-12-25 has no mark: remove it by hand once, or export beside it.
 
 The first thing the exporter does, with `-Force` or without and whatever mark is there, is to refuse an
@@ -93,8 +95,9 @@ the caller's folder, ignores case on Windows, follows links on either side and a
 does not see through a drive letter made with `subst`, a volume mounted on a folder or a share of the
 machine's own disks: give `-Out` by its drive. It knows one checkout, the one its script is in; what
 keeps another one, or this one by a name it does not see through, is that neither has a mark. `-Zip` is
-held to the comparison at the same place, before anything is written; the mark is no matter of its, and
-a file already there is replaced. A build without the hotload capability, whose
+held to the comparison at the same place, before anything is written; the mark is no matter of its: it
+replaces a file already there, and is refused where it is a folder, or is the output, holds it or is
+inside it. A build without the hotload capability, whose
 `build/<preset>/game_modules/build_config.cmake` does not exist, is refused after that, and so is one
 in which a third-party component's licence text cannot be found
 ([package notices](ci/package-notices.md#the-sdk)). The SDK's `README.md` describes it; in short:
@@ -563,8 +566,8 @@ the SDK's container headers compiled, with its own compiler, flags and `include/
 plus the refusals. 61 checks, 127 s in `msvc-debug` on 2026-10-18 (the module's build 16 s, the
 run 77 s, the package 5 s; 56 checks and 74 s before, on a quieter machine) on the RTX 5090
 beside five other agents' builds; it skips all but the refusals of `-Out`, with a sentence, where the
-build has no hotload capability. **Those come first and need no build** (T481, 2026-12-25: 150 checks,
-74 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
+build has no hotload capability. **Those come first and need no build** (T481, 2026-12-25: 181 checks,
+109 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
 given that repository, the folders that hold it and folders inside it, by absolute and relative paths,
 through `..`, another case, links, a PowerShell drive, a stream's name and a share, a zip over one of
 its files, and two neighbours whose names begin alike, each with `-Force` and without, and every file,
@@ -572,8 +575,8 @@ folder and link there is compared after each. A folder with a link to the stand-
 as the exporter removes one, and the stand-in is whole. A second stand-in, with a build of empty files,
 holds the mark: an empty folder, a marked one, an export and a removal each stopped part way are
 replaced, nothing outside them touched; an export with no mark, another checkout, a file, and a mark
-that is a folder or a link are refused and unchanged; a mark in the repository, the folder that holds
-it or one in it buys nothing. No `-Out` of the script may name a real checkout, and the first stand-in
+that is a folder or a link are refused and unchanged, by every kind of name; a mark in the repository,
+the folder that holds it or one in it buys nothing, and a zip is no folder. No `-Out` of the script may name a real checkout, and the first stand-in
 has no build, so a broken refusal stops before the removal there. With a build, the finished SDK is
 exported over once more. The SDK it exports from `msvc-debug` is 33 MB (a 32 MB Debug `engine-view`),
 87 files. T233 (2026-11-25) added seven checks, which run before the module is built because they

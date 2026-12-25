@@ -63,7 +63,8 @@
   Before anything else, with -Force or without, mark or none, it refuses an -Out that is this repository, holds it
   or is inside it, by whatever path either is named (a relative path, another case, a link, a drive
   made with New-PSDrive: Get-PathOverlap in lib/GameContent.psm1; roadmap T481), and one it cannot
-  follow to where it leads. -Zip is held to the same, there and then.
+  follow to where it leads. -Zip is held to the same, there and then; it replaces a file, and is refused
+  where it is a folder, or is the output, holds it or is inside it.
   It then refuses a build without build/<preset>/game_modules/build_config.cmake (one configured
   without the hotload capability, such as msvc-minimal: it builds no module and exports no command).
   Linux is not covered yet: the suffix and flags are the preset's, and a Linux SDK would be a Linux
@@ -105,12 +106,14 @@ function Refuse([string]$why) {
 function Full([string]$p) {
   return [System.IO.Path]::GetFullPath($p, (Get-Location -PSProvider FileSystem).ProviderPath)
 }
+# A whole path as the file system has it, a PowerShell drive resolved to the folder it stands for.
+function Get-OwnPath([string]$full) { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($full) }
 # A path this tool replaces is never the repository, never holds it and is never inside it (T481). It is
 # asked of the path as the cmdlets take it, Remove-Item first, and as .NET does: a drive made with
 # New-PSDrive stands for any folder to the one and for none to the other.
 function Assert-OutsideRepository([string]$what, [string]$given, [string]$full) {
   try {
-    $overlap = Get-PathOverlap -Path $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($full) -Root $Root
+    $overlap = Get-PathOverlap -Path (Get-OwnPath $full) -Root $Root
     if (-not $overlap) { $overlap = Get-PathOverlap -Path $full -Root $Root }
   }
   catch { Refuse "the $what $given ($full) could not be followed to where it leads, so it may be the repository ${Root}: $($_.Exception.Message)" }
@@ -146,7 +149,11 @@ function Clear-OldExport {
   Assert-OutsideRepository 'output' $Out $OutDir
   Assert-Replaceable
   if (-not (Test-Path -LiteralPath $OutDir)) { return }
-  foreach ($old in @(Get-ChildItem -LiteralPath $OutDir -Force | Where-Object { $_.Name -ne $MarkName })) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+  $olds = @(Get-ChildItem -LiteralPath $OutDir -Force | Where-Object { if ($IsWin) { $_.Name -ne $MarkName } else { $_.Name -cne $MarkName } })
+  # Remove-Item takes a path as Windows reads it, without a dot or a space at its end: `bin.` would be
+  # `bin`, and `.. ` this folder with its mark. Asked of all before one is removed.
+  foreach ($old in $olds) { if ($IsWin -and $old.Name -match '[. ]$') { Refuse "$OutDir holds '$($old.Name)', a name Windows takes for another, so nothing in it was touched; remove the folder by hand" } }
+  foreach ($old in $olds) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
   if (Test-Marked) { Remove-Item -LiteralPath (Join-Path $OutDir $MarkName) -Force }
 }
 function Write-Utf8([string]$path, [string]$text) {
@@ -159,9 +166,17 @@ function Write-Utf8([string]$path, [string]$text) {
 # folder, and until T481 a folder that holds the repository was not refused, nor any other.
 $OutDir = Full $Out
 Assert-OutsideRepository 'output' $Out $OutDir
+# From here by the folder's own path: through a drive of New-PSDrive's the cmdlets would empty an old
+# export and .NET, which knows no such drive, could not write the new one.
+$OutDir = Get-OwnPath $OutDir
 if ($Zip) {
   $zipPath = Full $Zip
   Assert-OutsideRepository 'zip' $Zip $zipPath
+  $zipPath = Get-OwnPath $zipPath
+  # What the zip replaces is one file: never a folder, whose removal the mark alone allows.
+  $overlap = Get-PathOverlap -Path $zipPath -Root $OutDir
+  if ($overlap) { Refuse "the zip $zipPath $overlap the output $OutDir; name a file beside it" }
+  if (Test-Path -LiteralPath $zipPath -PathType Container) { Refuse "the zip $zipPath is a folder; name a file" }
 }
 Assert-Replaceable
 # The owner's local folder (game_engine_local, beside the primary checkout) is where generated outputs live, so an SDK
@@ -566,7 +581,7 @@ $bytes = (Get-ChildItem -LiteralPath $OutDir -Recurse -File | Measure-Object Len
 Write-Host ("sdk:      {0} ({1:N1} MB, {2} files)" -f $OutDir, ($bytes / 1MB), (Get-ChildItem -LiteralPath $OutDir -Recurse -File).Count)
 if ($Zip) {
   New-Item -ItemType Directory -Force -Path (Split-Path $zipPath -Parent) | Out-Null
-  if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+  if (Test-Path -LiteralPath $zipPath -PathType Leaf) { Remove-Item -LiteralPath $zipPath -Force }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [System.IO.Compression.ZipFile]::CreateFromDirectory($OutDir, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
   Write-Host ("zip:      {0} ({1:N1} MB)" -f $zipPath, ((Get-Item -LiteralPath $zipPath).Length / 1MB))

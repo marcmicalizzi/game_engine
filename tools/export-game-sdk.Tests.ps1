@@ -74,7 +74,7 @@ function Check([bool]$ok, [string]$what) {
 }
 function Run([string]$script, [string[]]$arguments) {
   # Past the 1800 s its engine-view may wait for the GPU lock, and under this test's 2400 s.
-  $r = Invoke-TestChild -Script $script -Arguments $arguments -HostArguments '-ExecutionPolicy', 'Bypass' -TimeoutSeconds 2100
+  $r = Invoke-TestChild -Script $script -Arguments $arguments -HostArguments '-NonInteractive', '-ExecutionPolicy', 'Bypass' -TimeoutSeconds 2100
   return [pscustomobject]@{ Code = $r.Code; Output = $r.Out }
 }
 
@@ -86,7 +86,8 @@ function Run([string]$script, [string[]]$arguments) {
 # own has $pen's name in it, which no other folder has; every link leads to a folder of $pen; and the
 # stand-in has no build, so the exporter stops at the refusal for that before it empties its -Out.
 # Never give that stand-in a build. The second one, $works/repo, has a build of empty files, so that the
-# exporter does empty its -Out; it is given none but whole paths under $pen, by no drive or share.
+# exporter does empty its -Out; each it is given is a folder of $pen by the same three rules, and the
+# one relative climb, two folders, ends in $pen from the caller's folder, the script's and the root.
 $pen = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) ("engine-sdk-out-test-" + [System.Guid]::NewGuid().ToString('N'))))
 $ring = Join-Path $pen 'outer/ring'
 $standIn = [System.IO.Path]::GetFullPath((Join-Path $ring 'repo'))
@@ -101,12 +102,15 @@ function Add-Link([string]$at, [string]$target) {
   $links.Add($at)
   return $at
 }
+# A whole path that Windows takes as written, a dot or a space at its end kept.
+function Get-Raw([string]$path) { return $(if ($IsWin) { "\\?\$path" } else { $path }) }
 # Every folder, file and link under $pen, a file with its bytes' hash and a link with what it leads to;
 # no link is followed.
 function Get-PenState {
   $state = foreach ($e in Get-ChildItem -LiteralPath $pen -Recurse -Force | Sort-Object FullName) {
     if ($e.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { "$($e.FullName) -> $($e.LinkTarget)" }
-    elseif ($e -is [System.IO.FileInfo]) { "$($e.FullName) $((Get-FileHash -LiteralPath $e.FullName).Hash)" }
+    # By its raw name on Windows, or `mark.` would be read as `mark`.
+    elseif ($e -is [System.IO.FileInfo]) { "$($e.FullName) $([System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.IO.File]::ReadAllBytes((Get-Raw $e.FullName)))))" }
     else { $e.FullName }
   }
   return $state -join "`n"
@@ -132,19 +136,25 @@ function Get-Bare([string]$text) {
   return ($text -replace '\x1b\[[0-9;]*m', '' -replace '\r?\n\s*\|', '') -replace '\s', ''
 }
 # The exporter in a process of its own, started from $from: the folder is the process's directory and
-# the session's location both.
+# the session's location both. It is asked no question, having nobody to answer one, and one that is not
+# done in two minutes is left to itself and told of, so that nothing here waits on it.
 function Invoke-Exporter([string]$script, [string]$from, [string[]]$arguments) {
   $info = [System.Diagnostics.ProcessStartInfo]::new('pwsh')
   $info.WorkingDirectory = $from
   $info.UseShellExecute = $false
   $info.RedirectStandardOutput = $true
   $info.RedirectStandardError = $true
-  foreach ($a in @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script) + $arguments) { $info.ArgumentList.Add($a) }
+  $info.RedirectStandardInput = $true
+  foreach ($a in @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script) + $arguments) { $info.ArgumentList.Add($a) }
   $process = [System.Diagnostics.Process]::Start($info)
+  $process.StandardInput.Close()
   $said = $process.StandardOutput.ReadToEndAsync()
-  $errors = $process.StandardError.ReadToEnd()
-  $process.WaitForExit()
-  return [pscustomobject]@{ Code = $process.ExitCode; Output = $said.Result + $errors }
+  $errors = $process.StandardError.ReadToEndAsync()
+  if (-not $process.WaitForExit(120000)) {
+    Write-Host "  note  an exporter was not done in 120 s and is left: process $($process.Id)"
+    return [pscustomobject]@{ Code = 124; Output = '' }
+  }
+  return [pscustomobject]@{ Code = $process.ExitCode; Output = $said.Result + $errors.Result }
 }
 
 $penStarted = Get-Date
@@ -291,7 +301,31 @@ exit $LASTEXITCODE
     @{ What = 'a folder whose mark is a folder'; Plain = $noMark; Forced = $noMark; Make = { param($f) Add-OldExport $f; Add-File (Join-Path $f "$markName/$markName") 'inside it' } }
     @{ What = 'a folder whose mark is a link to a folder'; Plain = $noMark; Forced = $noMark; Make = { param($f) Add-OldExport $f; $null = Add-Link (Join-Path $f $markName) $elsewhereMark } }
     @{ What = 'a file'; Plain = 'is not a folder'; Forced = 'is not a folder'; Make = { param($f) [System.IO.Directory]::Delete($f); Add-File $f 'a file' } }
+    # With -Force alone from here: what counts as a mark, and what a marked folder may hold.
+    @{ What = 'an export whose mark is an empty file'; Only = $true; Forced = ''; Make = { param($f) Add-OldExport $f; [System.IO.File]::WriteAllText((Join-Path $f $markName), '') } }
+    @{ What = 'an export whose mark is a hard link to another mark'; Only = $true; Forced = ''
+       Make = { param($f) Add-OldExport $f; New-Item -ItemType HardLink -Path (Join-Path $f $markName) -Target (Join-Path $elsewhereMark $markName) | Out-Null } }
+    @{ What = 'an export whose mark is in capitals'; Only = $true; Forced = $(if ($IsWin) { '' } else { $noMark }); Make = { param($f) Add-OldExport $f; Add-File (Join-Path $f $markName.ToUpperInvariant()) 'a mark' } }
+    @{ What = 'an export with hidden, system and read-only files in it, its mark one'; Only = $true; Forced = ''
+       Make = { param($f)
+         Add-OldExport $f
+         foreach ($rel in @('hidden/deep.txt', 'system.txt', $markName)) { Add-File (Join-Path $f $rel) 'words'; [System.IO.File]::SetAttributes((Join-Path $f $rel), [System.IO.FileAttributes]'Hidden, System, ReadOnly') }
+         [System.IO.File]::SetAttributes((Join-Path $f 'hidden'), [System.IO.FileAttributes]'Hidden, Directory') } }
+    @{ What = 'a folder with no mark in a marked one'; Only = $true; Sub = 'inner'; Forced = $noMark; Make = { param($f) Add-File (Join-Path $f $markName) 'a mark'; Add-File (Join-Path $f 'inner/words.txt') 'words' } }
+    @{ What = 'a folder with a mark only further down'; Only = $true; Forced = $noMark; Make = { param($f) Add-OldExport $f; Add-File (Join-Path $f "bin/$markName") 'a mark' } }
+    @{ What = 'a link to a folder with no mark'; Only = $true; Forced = $noMark; Make = { param($f) [System.IO.Directory]::Delete($f); $null = Add-Link $f (Join-Path $pen 'outer/rin') } }
   )
+  if ($IsWin) {
+    # Names another program can make and Windows reads as others: `mark.` as `mark`, `.. ` as the folder it is in.
+    $folders += @{ What = 'a folder whose mark has a dot or a space after it'; Only = $true; Forced = $noMark
+                   Make = { param($f) Add-OldExport $f; foreach ($end in '.', ' ') { $odd.Add((Join-Path $f "$markName$end")); [System.IO.File]::WriteAllText((Get-Raw $odd[-1]), 'words') } } }
+    $folders += @{ What = 'a folder whose mark is a stream of it'; Only = $true; Forced = $noMark; Make = { param($f) Add-OldExport $f; [System.IO.File]::WriteAllText("${f}:$markName", 'words') } }
+    foreach ($name in '.. ', 'bin.') {
+      $folders += @{ What = "a marked export with a folder named '$name' in it"; Only = $true; Forced = "holds '$name'"; Name = $name
+                     Make = { param($f) Add-OldExport $f; Add-File (Join-Path $f $markName) 'a mark'; $odd.Add((Join-Path $f $case.Name)); $null = [System.IO.Directory]::CreateDirectory((Get-Raw $odd[-1])) } }
+    }
+  }
+  $odd = New-Object System.Collections.Generic.List[string]
   # A link to a file, which Windows lets only some accounts make.
   $fileLink = Join-Path $linkDir 'to-mark'
   try { $null = [System.IO.File]::CreateSymbolicLink($fileLink, (Join-Path $elsewhereMark $markName)); [System.IO.File]::Delete($fileLink); $canLinkFiles = $true } catch { $canLinkFiles = $false }
@@ -302,11 +336,12 @@ exit $LASTEXITCODE
   else { Write-Host '  note  this account may not make a link to a file: the case of a mark that is one is not run' }
   $number = 0
   foreach ($case in $folders) {
-    foreach ($force in $false, $true) {
+    foreach ($force in $(if ($case.Only) { $true } else { $false, $true })) {
       $label = "$($case.What)$(if ($force) { ', -Force' })"
       $folder = Join-Path $sdks "$(($number++))"
       New-Item -ItemType Directory -Force -Path $folder | Out-Null
       & $case.Make $folder
+      if ($case.Sub) { $folder = Join-Path $folder $case.Sub }
       $was = Get-PenState
       $run = Invoke-Exporter $worksExporter $caller (@('-Out', $folder) + @(if ($force) { '-Force' }))
       $refusal = if ($force) { $case.Forced } else { $case.Plain }
@@ -316,8 +351,57 @@ exit $LASTEXITCODE
         Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: $label"
       }
       else { Check (Test-Replaced $run $folder $was) "replaced, its mark there before anything else and nothing outside it touched: $label" }
+      # The odd names go by their raw ones, each a file or an empty folder made above.
+      foreach ($at in $odd) { if ([System.IO.File]::Exists((Get-Raw $at))) { [System.IO.File]::Delete((Get-Raw $at)) } elseif ([System.IO.Directory]::Exists((Get-Raw $at))) { [System.IO.Directory]::Delete((Get-Raw $at)) } }
+      $odd.Clear()
     }
   }
+
+  # The mark is asked of the folder whatever it is called. A drive or a share is $pen's by the name in it,
+  # as above; the relative one climbs to $pen/outer from the caller's folder, and no higher from any other.
+  $named = Join-Path $sdks 'named'
+  Add-OldExport $named
+  $marked = Join-Path $sdks 'marked'
+  $below = "$(Split-Path $pen -Leaf)\outer\sdks"
+  $names = @(
+    @{ What = 'a relative path'; Out = '../../sdks/named'; Seen = $named }
+    @{ What = 'a path with a separator after it'; Out = "$named$slash"; Seen = "$named$slash" }
+    @{ What = 'a relative path, marked'; Out = '../../sdks/marked' }
+  )
+  if ($IsWin) {
+    $names += @{ What = 'another case'; Out = $named.ToUpperInvariant(); Seen = $named.ToUpperInvariant() }
+    $names += @{ What = 'the name of its index stream'; Out = "${named}:`$I30:`$INDEX_ALLOCATION"; Refusal = 'could not be followed to where it leads' }
+    if ($letter) {
+      $more = @('-Exporter', $worksExporter, '-Letter', "$letter", '-Folder', (Split-Path $pen -Parent))
+      $names += @{ What = 'a PowerShell drive'; Out = "${letter}:\$below\named"; Seen = $named; Script = $byDrive; More = $more }
+      $names += @{ What = 'a PowerShell drive, marked'; Out = "${letter}:\$below\marked"; Script = $byDrive; More = $more }
+    }
+    $share = '\\localhost\' + $named.Substring(0, 1) + '$' + $named.Substring(2)
+    if (Test-Path -LiteralPath $share -PathType Container) { $names += @{ What = 'a share'; Out = $share; Seen = $share } }
+  }
+  foreach ($case in $names) {
+    $refusal = if ($case.Refusal) { $case.Refusal } elseif ($case.Seen) { "$($case.Seen) $noMark" } else { '' }
+    if (-not $refusal) { Add-File (Join-Path $marked $markName) 'a mark'; Add-File (Join-Path $marked 'bin/old.txt') 'old' }
+    $was = Get-PenState
+    $run = Invoke-Exporter $(if ($case.Script) { $case.Script } else { $worksExporter }) $caller (@('-Out', $case.Out) + @(if ($case.More) { $case.More }) + @('-Force'))
+    if ($refusal) {
+      Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare $refusal)) -and (Get-PenState) -ceq $was) "a folder with no mark is refused and untouched by $($case.What), -Force"
+    }
+    else { Check (Test-Replaced $run $marked $was) "an export is replaced by $($case.What), -Force" }
+  }
+
+  # -Zip replaces a file and never a folder, and is nowhere the output is.
+  $beside = Join-Path $sdks 'beside'
+  Add-File (Join-Path $beside 'words.txt') 'words'
+  Add-File "$beside.zip" 'an old zip'
+  foreach ($case in @(@{ What = 'a folder'; Zip = $beside; Says = 'is a folder' }, @{ What = 'the output'; Zip = (Join-Path $sdks 'zipped'); Says = 'is the output' },
+                      @{ What = 'in the output'; Zip = (Join-Path $sdks 'zipped/sdk.zip'); Says = 'is inside the output' }, @{ What = 'the folder that holds the output'; Zip = $sdks; Says = 'holds the output' })) {
+    $was = Get-PenState
+    $run = Invoke-Exporter $worksExporter $caller @('-Out', (Join-Path $sdks 'zipped'), '-Zip', $case.Zip, '-Force')
+    Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare $case.Says)) -and (Get-PenState) -ceq $was) "a zip that is $($case.What) is refused before anything is written"
+  }
+  $run = Invoke-Exporter $worksExporter $caller @('-Out', $beside, '-Zip', "$beside.zip")
+  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare "$beside $noMark"))) 'and an old one beside the output, by its name, is not'
 
   # An export that stopped part way, by the exporter's own doing: its mark is there, so it is replaced.
   $halfWay = Join-Path $sdks 'half-way'
