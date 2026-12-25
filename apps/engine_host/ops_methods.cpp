@@ -118,10 +118,11 @@ ENGINE_LOG_CATEGORY_DEFINE(log_ops, "host.ops");
 // capability: a flecs world (`ecs::SimWorld`) whose systems the scheduler runs inside its phases
 // (`ecs::ScheduledTick`, ADR-0038), the entity store's hook (`ecs::RecordMaterializer`) first in
 // the hooks table, and every ticking capability the host links installed into it — `kinematics`
-// (so `Mover` records move), `animation` (over a clip library that starts empty) and
-// `audio_system` (over a mixer on the null backend). Without it: the scheduler alone, which still
-// has the tick and the game clock, and a driver with no target, which materializes nothing and says
-// so in its report.
+// (so `Mover` records move), `animation` (over a clip library that starts empty), `audio_system`
+// (over a mixer on the null backend) and `bodies` (over a physics world made with the first record
+// that has a body, world_bodies.h). Without it: the scheduler alone, which still has the tick and
+// the game clock, and a driver with no target, which materializes nothing and says so in its
+// report.
 class RuntimeWorld {
  public:
   // A world starts at tick 0 and game time 0, or — loaded from a save — where the save was taken,

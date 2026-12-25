@@ -334,8 +334,10 @@ TEST_CASE("world bodies: a box falls the same whichever tick the first body arri
   REQUIRE(tmp.ok());
   World fresh(tmp.file("fresh"));
   World late(tmp.file("late"));
-  const JsonValue before = late.run("5");
-  CHECK(number(before, "tick") == 300);
+  // Not a whole number of seconds, so that the late world also writes back at other steps of the
+  // fall than the fresh one.
+  const JsonValue before = late.run("5.25");
+  CHECK(number(before, "tick") == 315);
   CHECK(at(before, "bodies").is_null());
   fresh.apply(yard());
   late.apply(yard());
@@ -344,7 +346,7 @@ TEST_CASE("world bodies: a box falls the same whichever tick the first body arri
   for (const char* const seconds : {"0.5", "4.5"}) {
     const JsonValue a = fresh.run(seconds);
     const JsonValue b = late.run(seconds);
-    CHECK(number(b, "tick") == number(a, "tick") + 300);
+    CHECK(number(b, "tick") == number(a, "tick") + 315);
     CHECK(number(at(b, "bodies"), "steps") == number(a, "ticks"));
     CHECK(number(at(b, "bodies"), "active") == number(at(a, "bodies"), "active"));
     CHECK(position(late, k_crate) == position(fresh, k_crate));
