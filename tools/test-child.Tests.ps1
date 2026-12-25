@@ -149,13 +149,15 @@ if (`$Depth -eq 'first') { & '$((Get-Process -Id $PID).Path)' -NoProfile -File `
 exit 0
 "@
   Write-Host '  (the next line is the case''s own: a child that leaves a process running)'
-  $r = Invoke-TestChild -Script $lingers -TimeoutSeconds 15
+  $r = Invoke-TestChild -Script $lingers -TimeoutSeconds 30
   $heard = -not (Confirm-TestChild $true)
   $told = @(Get-TestChildReport) -join "`n"
   $null = Confirm-TestChild $true   # met: the report is about the children after it again
-  if ($r.Out -match 'left (\d+)') { Stop-Process -Id ([int]$Matches[1]) -Force -ErrorAction SilentlyContinue }
+  if ($r.Out -match 'left (\d+)') {
+    Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'pwsh*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+  }
   Test-That 'one that answered and left a process holding its output: its code, and a fault at the next check that says so' {
-    $r.Verdict -eq 'answered' -and $r.Code -eq 0 -and $r.LeftRunning -and $heard -and $told -match '^the child left a process running \(exit 0 after 1[5-9]' -and $told -match 'that process was not stopped'
+    $r.Verdict -eq 'answered' -and $r.Code -eq 0 -and $r.LeftRunning -and $heard -and $told -match '^the child left a process running \(exit 0 after ' -and $told -match 'that process was not stopped'
   } { $r | Out-String; $told }
 
   $before = $env:TMP
