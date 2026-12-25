@@ -374,8 +374,9 @@ own that carries what the runtime needs and records where it came from.
 
 **The budget's two bounds are the ADR's, by `physics::cage_size_verdict()`**, the function
 `region.cage_size` reads: a cage of more than 256 nodes without `--hero` is derived **with a
-warning**, and a budget past 800 is refused for any volume (until 2026-12-25 a budget past 256 was
-refused too, which was stricter than the ADR). **The budget is a ceiling on the derivation, and the
+warning**, and a budget past 800 is refused for any volume, before anything is derived and whatever
+the body would have come to (801 asked of a 147-corner body); until 2026-12-25 a budget past 256 was
+refused too, which was stricter than the ADR. **The budget is a ceiling on the derivation, and the
 count warned about is the count made**, because the warning is about what the cage costs, which is a
 property of the file: the command and the validator give one file one answer. The warning is a
 sentence in `CageSummary::warnings`, the command's `warnings`: in the result, since a log line could
@@ -1254,9 +1255,10 @@ a derived cage validated with its source among the files whose every row must be
 derived within 100 nodes by 30 interior collapses before 10 on its flat faces, SICN at least 0.15,
 the ledger's split an identity and the mass within 1%, 0 errors alone and every cage row passing
 with its source; every cage node a reference node and every carried state the reference's bit for
-bit, the rim set surviving on the end walls; the budgets — the defaults 256 and 800, a runtime cage
-refused, 4 nodes unreachable; the box in 270 and in 819 corners, so a cage of the asked size is made
-each side of 256, the 257 warned about unless a hero's and `region.cage_size` agreeing, and at 800,
+bit, the rim set surviving on the end walls; the budgets — 300 asked of the 140 corners making 140
+with no warning, the defaults 256 and 800, a runtime cage refused, 4 nodes unreachable; the box in
+270 and in 819 corners, so a cage of the asked size is made each side of 256, the 257 warned about
+unless a hero's, 300 asked of the 270 warned about as 270, `region.cage_size` agreeing, and at 800,
 801 refused for both; a state a corner tetrahedron
 inverts in refused by name and carried when left out, recorded and keyed, the construction never
 left out; the synthetic torus slab's ten-node body derived and validated clean, its 99.15 ml
@@ -1285,7 +1287,8 @@ fixture mode — exit 0, 43 rows, 27 pass, 12 info, 4 fail, as the pinned releas
 validated alone with the rows that need the source skipped, with `--source` every cage row passing,
 with the wrong source failing `cage.source`; `--nodes 100`, `--nodes 300` coming to 147 nodes
 with no warning, `--hero` or not, `--nodes 801` refused for both, a runtime cage refused, the flags
-cage's alone), and from each native supine
+cage's alone; `--hero` alone taking a budget of 800; the block of `tests/block_fixture.h` in 270
+corners warned about at `--nodes 300` and not with `--hero`), and from each native supine
 fixture — refused without `--omit-state` (the failed standing reference), then derived at the
 default budget and as a hero with it, and validated with its source to exit 0. And `settle`: the
 synthetic slab under "pressed", settled, the same bytes twice, written with its settled state and

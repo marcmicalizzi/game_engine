@@ -5,9 +5,12 @@
 // fixture mode never matches; a runtime cage derived from a ten-node body and measured against it;
 // and the authoring side's native supine fixtures, where the machine has them, reading row for row
 // as they always have and each giving the runtime cage the experiment page records.
+#include "block_fixture.h"
+
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <domain/tissue/sha256.h>
+#include <domain/tissue/tissue_file.h>
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
@@ -386,6 +389,16 @@ std::string verdict_of(const JsonValue& result, std::string_view id) {
   return std::string(v);
 }
 
+// The derivation's own verdict on the cage's size, from the summary line.
+std::string verdict_of_cage(const JsonValue& result) {
+  const JsonValue* cage = result.find("cage");
+  const JsonValue* verdict = cage != nullptr ? cage->find("verdict") : nullptr;
+  if (verdict == nullptr) return "absent";
+  std::string_view v;
+  verdict->get_string(v);
+  return std::string(v);
+}
+
 }  // namespace
 
 TEST_CASE("tissue: cage derives a runtime cage from the ten-node example, and validates it") {
@@ -443,6 +456,14 @@ TEST_CASE("tissue: cage derives a runtime cage from the ten-node example, and va
   REQUIRE(run.exit_code == 0);
   REQUIRE(run.result.find("warnings") != nullptr);
   CHECK(run.result.find("warnings")->size() == 0);
+  bool hero = false;
+  REQUIRE(run.result.find("hero") != nullptr);
+  REQUIRE(run.result.find("hero")->get_bool(hero));
+  CHECK(hero);
+  // --hero alone takes the hero's default budget.
+  run = content({"tissue", "cage", reference, tmp.file("x.tissue"), "--hero"});
+  REQUIRE(run.exit_code == 0);
+  CHECK(count(run.result, "node_budget") == 800);
   CHECK(content({"tissue", "cage", reference, tmp.file("z.tissue"), "--nodes", "801"}).exit_code ==
         1);
   CHECK(content({"tissue", "cage", reference, tmp.file("z.tissue"), "--nodes", "801", "--hero"})
@@ -451,6 +472,44 @@ TEST_CASE("tissue: cage derives a runtime cage from the ten-node example, and va
         1);
   CHECK(content({"tissue", "validate", cage, "--nodes", "10"}).exit_code == 2);
   CHECK(content({"tissue", "cage", reference}).exit_code == 2);
+}
+
+TEST_CASE("tissue: cage warns of the nodes made past ADR-0029's 256, and --hero declares them") {
+  // The tissue tests' block in 270 corners, under a budget of 300: a cage wider than one solve
+  // group, from the corners as they are.
+  const tissue::block::Block block = tissue::block::make_block(true, 8, 5, 4);
+  REQUIRE(block.corners == 270);
+  engine::test::TempDir tmp("content_tissue_wide_cage");
+  const std::string reference = tmp.file("block.tissue");
+  std::string error;
+  REQUIRE_MESSAGE(tissue::write_tissue_file(reference, block.file, &error), error);
+  const std::string wide = tmp.file("wide.tissue");
+  Run run = content({"tissue", "cage", reference, wide, "--nodes", "300"});
+  INFO(run.output);
+  REQUIRE(run.exit_code == 0);
+  REQUIRE(run.result.find("cage") != nullptr);
+  CHECK(count(*run.result.find("cage"), "nodes") == 270);
+  CHECK(verdict_of_cage(run.result) == "Wide");
+  REQUIRE(run.result.find("warnings") != nullptr);
+  REQUIRE(run.result.find("warnings")->size() == 1);
+  std::string_view warning;
+  (*run.result.find("warnings"))[0].get_string(warning);
+  CHECK(warning.find("the cage has 270 nodes") != std::string_view::npos);
+  CHECK(warning.find("--hero") != std::string_view::npos);
+  // The validator's row fails on the same file, as a warning: the exit code is still 0.
+  run = content({"tissue", "validate", wide, "--no-modes"});
+  INFO(run.output);
+  CHECK(run.exit_code == 0);
+  CHECK(verdict_of(run.result, "region.cage_size") == "fail");
+  // Declared a hero, the same cage has nothing to be warned about.
+  run = content({"tissue", "cage", reference, tmp.file("hero.tissue"), "--nodes", "300", "--hero"});
+  INFO(run.output);
+  REQUIRE(run.exit_code == 0);
+  REQUIRE(run.result.find("cage") != nullptr);
+  CHECK(count(*run.result.find("cage"), "nodes") == 270);
+  CHECK(verdict_of_cage(run.result) == "Ok");
+  REQUIRE(run.result.find("warnings") != nullptr);
+  CHECK(run.result.find("warnings")->size() == 0);
 }
 
 TEST_CASE(

@@ -18,6 +18,7 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
 
 using namespace engine;
@@ -224,15 +225,18 @@ TEST_CASE("cage: ADR-0029's budgets, and what a cage is derived from") {
 }
 
 TEST_CASE("cage: each side of ADR-0029's 256, warned past it unless the volume is a hero") {
-  // 9 x 6 x 5 corners: 270, so 256 and 257 are both budgets the collapses have to reach.
+  // 9 x 6 x 5 corners: 270, so 256 and 257 are both budgets the collapses have to reach, and 300 is
+  // one they never start for: the count warned about is the 270 made and not the 300 asked.
   const block::Block reference = block::make_block(true, 8, 5, 4);
   REQUIRE(reference.corners == 270);
   struct Side {
     u32 budget;
     bool hero;
+    u32 nodes;
     u32 warnings;
   };
-  for (const Side side : {Side{256, false, 0}, Side{257, false, 1}, Side{257, true, 0}}) {
+  for (const Side side : {Side{256, false, 256, 0}, Side{257, false, 257, 1},
+                          Side{257, true, 257, 0}, Side{300, false, 270, 1}}) {
     CAPTURE(side.budget);
     CAPTURE(side.hero);
     CageOptions options;
@@ -242,18 +246,27 @@ TEST_CASE("cage: each side of ADR-0029's 256, warned past it unless the volume i
     CageSummary summary;
     std::string error;
     REQUIRE_MESSAGE(derive_cage(reference.file, options, cage, summary, &error), error);
-    CHECK(summary.cage_nodes == side.budget);
-    CHECK(read<Vec3>(cage, "cage.nodes").size() == side.budget);
+    CHECK(summary.cage_nodes == side.nodes);
+    CHECK(read<Vec3>(cage, "cage.nodes").size() == side.nodes);
+    CHECK(summary.collapses_interior + summary.collapses_boundary == 270 - side.nodes);
     CHECK(cage.definition.regions.front().hero == side.hero);
     REQUIRE(summary.warnings.size() == side.warnings);
     if (side.warnings != 0) {
-      CHECK(summary.warnings[0].find("the cage has 257 nodes") != std::string::npos);
+      const std::string made = "the cage has " + std::to_string(side.nodes) + " nodes";
+      CHECK(summary.warnings[0].find(made) != std::string::npos);
       CHECK(summary.warnings[0].find("ADR-0029's 256") != std::string::npos);
+      CHECK(summary.warnings[0].find("--hero") != std::string::npos);
+      CHECK(summary.warnings[0].find("300") == std::string::npos);
     }
-    // The line the command prints carries them.
+    // The line the command prints carries them, and the verdict they go by.
     const JsonValue line = cage_summary_json(summary);
     REQUIRE(line.find("warnings") != nullptr);
     CHECK(line.find("warnings")->size() == side.warnings);
+    REQUIRE(line.find("cage") != nullptr);
+    REQUIRE(line.find("cage")->find("verdict") != nullptr);
+    std::string_view verdict;
+    line.find("cage")->find("verdict")->get_string(verdict);
+    CHECK(verdict == (side.warnings != 0 ? "Wide" : "Ok"));
     // The validator says the same of the cage: a warning that fails, and never an error.
     TissueReport report;
     validate_tissue(cage, ValidateOptions{}, report);
@@ -284,6 +297,7 @@ TEST_CASE("cage: each side of ADR-0029's 800, refused past it for any volume") {
     if (!hero) {
       CHECK(summary.warnings[0].find("the cage has 800 nodes") != std::string::npos);
       CHECK(summary.warnings[0].find("ADR-0029's 256") != std::string::npos);
+      CHECK(summary.warnings[0].find("--hero") != std::string::npos);
     }
     options.node_budget = 801;
     CHECK_FALSE(derive_cage(reference.file, options, cage, summary, &error));

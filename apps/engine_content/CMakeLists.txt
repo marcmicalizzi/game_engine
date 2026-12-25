@@ -175,6 +175,9 @@ if(TARGET engine::tissue)
   target_compile_definitions(engine_engine_content PRIVATE ENGINE_CONTENT_TISSUE=1)
   if(TARGET engine_engine_content_tests)
     target_compile_definitions(engine_engine_content_tests PRIVATE ENGINE_CONTENT_TISSUE=1)
+    # The tissue tests' block (block_fixture.h): a reference body wide enough for a wide cage.
+    target_include_directories(engine_engine_content_tests
+                               PRIVATE "${CMAKE_SOURCE_DIR}/domain/tissue/tests")
   endif()
 endif()
 if(TARGET engine::ruins)
