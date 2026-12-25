@@ -168,7 +168,8 @@ float ggx_vndf_pdf(float3 v, float3 l, float alpha) {
 // The same density for a reflection that went **below** the surface (l.z < 0): a VNDF half vector
 // far enough from the normal reflects a grazing view under the plane. A sheet ends the path there;
 // foliage keeps the direction (its back lobe), so its mixture density must count the GGX
-// sampler's share of it as well as the back lobe's (R164-3, review B5). Zero above the surface.
+// sampler's share of it as well as the back lobe's (R164-3, review B5), and so does a coat's draw,
+// whose plane may lean from the surface's (R469). Zero above the surface.
 float ggx_vndf_pdf_below(float3 v, float3 l, float alpha) {
   if (v.z <= 0.0 || l.z >= 0.0) return 0.0;
   const float3 h = normalize(v + l);

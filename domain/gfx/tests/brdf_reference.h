@@ -825,7 +825,7 @@ inline double bsdf_pdf(Dvec3 v, Dvec3 l, double alpha, double p_specular) {
 }
 
 // sampling.slang's `ggx_vndf_pdf_below`: the VNDF reflection's density for a direction under the
-// surface, which foliage keeps (R164-3).
+// surface, which foliage keeps (R164-3) and a coat's draw keeps too (R469).
 inline double ggx_vndf_pdf_below(Dvec3 v, Dvec3 l, double alpha) {
   if (v.z <= 0.0 || l.z >= 0.0) return 0.0;
   const Dvec3 h = normalize(v + l);
