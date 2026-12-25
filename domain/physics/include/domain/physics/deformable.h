@@ -94,9 +94,9 @@ constexpr CageSizeVerdict cage_size_verdict(u32 elements, bool hero) noexcept {
 // that mean what they say.
 //
 // Sanity check against E19, which found 1e-8 by hand: at its 5.71 cm cell, 1e-8 is p = 0.63 at
-// the plan's default 200 kPa stiffness, and its edge compliance of 1e-4 is a Young's modulus of
-// 175 kPa at the same cell. The hand-tuned numbers and the plan's defaults were already the same
-// material; nothing knew it because nothing had written the conversion down.
+// the plan's default 200 kPa stiffness, so the volume it found by hand is one an author would
+// write. Its edge compliance of 1e-4 is not that material: the edges beside that volume make a
+// Young's modulus of about 810 kPa on the mean (C51, below).
 
 // plan 07 §7.10 `material.stiffness`, in pascals. Muscle; fat is about 20 kPa and cartilage
 // about 5 MPa.
@@ -177,13 +177,13 @@ constexpr f32 volume_compliance_for(f32 preservation, f32 cell_size_m,
 // to E/3 at preservation 1 (incompressible), 0.354 E at the default 0.8. With that mu the built
 // lattice's Young's modulus is the authored stiffness, which is what the patch test pulls on.
 //
-// **What the paragraph above this section got wrong.** "An edge compliance of 1e-4 is a Young's
-// modulus of 175 kPa at the same cell" reads an edge as a rod of the cell's cross-section,
-// a = 1 / (E h). That is the axis edges alone. Counting the diagonals, 1e-4 at 5.71 cm is a mean
-// shear modulus of 315 kPa, and with E19's hand-tuned 1e-8 volume compliance a Young's modulus of
-// about 810 kPa on the mean and 480 kPa pulled along an axis; `edge_compliance_for` at 175 kPa and
-// that cell is 4.5 to 5.4 times 1e-4, by the preservation (C51's cases hold the factor). The
-// hand-tuned numbers and the plan's default were not the same material.
+// **E19's 1e-4 by this count.** This header used to call it a Young's modulus of 175 kPa at the
+// 5.71 cm cell, which reads an edge as a rod of the cell's cross-section, a = 1 / (E h): the axis
+// edges alone. Counting the diagonals, 1e-4 at 5.71 cm is a mean shear modulus of 315 kPa, and
+// with E19's hand-tuned 1e-8 volume compliance a Young's modulus of about 810 kPa on the mean and
+// 480 kPa pulled along an axis; `edge_compliance_for` at 175 kPa and that cell is 4.5 to 5.4 times
+// 1e-4, by the preservation (C51's cases hold the factor). The hand-tuned numbers and the plan's
+// default were not the same material.
 
 // What an edge that holds nothing gets, as `k_volume_compliance_none` is for a volume.
 inline constexpr f32 k_edge_compliance_none = 1.0e6f;

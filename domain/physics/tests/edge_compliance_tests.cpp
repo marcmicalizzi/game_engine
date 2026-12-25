@@ -2,8 +2,8 @@
 // lattice patch test (docs/subsystems/physics.md, "An edge's compliance from a material";
 // deformable.h, "stiffness -> edge compliance").
 //
-// The conversion's own cases come first: its scaling, its guards, what it makes of the cell and
-// stiffness the header's older paragraph names. Then the patch test, which is the proof: a 0.40 m
+// The conversion's own cases come first: its scaling, its guards, what it makes of E19's hand-found
+// 1e-4 and the stiffness that was once read as. Then the patch test, which is the proof: a 0.40 m
 // block of the module's lattice cut into 2, 4 and 8 cells a side, pulled and sheared on the
 // backend, and its measured moduli against the authored ones.
 //
@@ -225,14 +225,14 @@ TEST_CASE("physics: an edge's compliance goes as one over the cell, and is guard
   CHECK(edge_compliance_for(0.8f, 1.0e-6f, 1.0e-3f) == k_edge_compliance_none);
 }
 
-TEST_CASE("physics: 1e-4 at E19's cell is not the 175 kPa the header's paragraph says (C51)") {
-  // deformable.h, above the conversion: "its edge compliance of 1e-4 is a Young's modulus of
-  // 175 kPa at the same cell", E19's 5.71 cm. That is a = 1 / (E h), a rod of the cell's section:
+TEST_CASE("physics: 1e-4 at E19's cell is not a Young's modulus of 175 kPa (C51)") {
+  // The header and the page said it was, until C51, at E19's 5.71 cm cell. 175 kPa is
+  // a = 1 / (E h), a rod of the cell's section:
   CHECK(1.0 / (175.0e3 * 0.0571) / 1.0e-4 == doctest::Approx(1.0).epsilon(0.001));
   // which counts the axis edges and none of the ten diagonals a cell owns. The conversion at that
   // cell and stiffness is softer than the hand-found constant by 9 / (5 m), m the shear share:
-  // 4.5 times with no volume preservation, 5.4 at full, and 4.89 at the 0.63 the same paragraph
-  // reads the volume compliance as.
+  // 4.5 times with no volume preservation, 5.4 at full, and 4.89 at the 0.63 that E19's hand-found
+  // volume compliance is.
   const f64 none = static_cast<f64>(edge_compliance_for(0.0f, 0.0571f, 175.0e3f)) / 1.0e-4;
   const f64 read = static_cast<f64>(edge_compliance_for(0.63f, 0.0571f, 175.0e3f)) / 1.0e-4;
   const f64 full = static_cast<f64>(edge_compliance_for(1.0f, 0.0571f, 175.0e3f)) / 1.0e-4;

@@ -747,22 +747,19 @@ a material with Poisson's ratio 0, p → 1 is incompressible and a hard constrai
 volume preservation at all.
 
 The sanity check that says the model is describing reality: E19 found 1e-8 by hand, and at its
-5.71 cm cell that is a preservation of 0.63 at plan 07's default 200 kPa stiffness, while its
-hand-picked edge compliance of 1e-4 is a Young's modulus of 175 kPa at the same cell. The
-hand-tuned fixture and the plan's authored defaults were already the same material; nothing knew
-it because nothing had written the conversion down.
+5.71 cm cell that is a preservation of 0.63 at plan 07's default 200 kPa stiffness, a volume an
+author would write. Its hand-picked edge compliance of 1e-4 is not that material: the edges
+beside that volume make a Young's modulus of about 810 kPa on the mean (C51, below).
 
 ### An edge's compliance from a material
 
 Roadmap C51 (2026-12-23) wrote the edge counterpart of that conversion and measured it. **The
-last paragraph above is half wrong, and the measurement is what says so**: 1e-4 as "a Young's
-modulus of 175 kPa at the same cell" reads an edge as a rod of the cell's cross-section,
-`α = 1/(E·h)`, which counts a cell's three axis edges and none of its ten diagonals. Counted
-whole, 1e-4 at 5.71 cm is a mean shear modulus of 315 kPa, and with E19's 1e-8 volume compliance
-about 810 kPa of Young's modulus on the mean and 480 kPa pulled along an axis. The hand-tuned
-fixture and the plan's defaults were not the same material. (`deformable.h` keeps its older
-paragraph as it was and says the same below it; mending the sentence there and on the E19 page is
-roadmap C77's, with the callers.)
+paragraph above used to say that 1e-4 is a Young's modulus of 175 kPa at that cell, and so that
+the hand-tuned fixture and the plan's defaults were one material; they are not.** 175 kPa reads
+an edge as a rod of the cell's cross-section, `α = 1/(E·h)`, which counts a cell's three axis
+edges and none of its ten diagonals. Counted whole, 1e-4 at 5.71 cm is a mean shear modulus of
+315 kPa, and with E19's 1e-8 volume compliance about 810 kPa of Young's modulus on the mean and
+480 kPa pulled along an axis.
 
 **The count.** An edge of stiffness k = 1/α and rest length l₀ under a small strain ε stores
 `k·l₀²·(d·ε·d)²/2` along its direction d, so a lattice's elastic constants are a count of its
