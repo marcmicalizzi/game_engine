@@ -28,7 +28,9 @@ struct Series {
   f64 c[11];
 };
 
-// Walk, natural cadence. Keypoints (phase %, degrees):
+// Walk, natural cadence. None of the books and papers named here or at the pelvis was opened: the
+// figures are the ones commonly given for them (docs/experiments/gait-grounding-2026-11-04.md has
+// what was read). Keypoints (phase %, degrees):
 //  hip    Winter 2009 (normative sagittal kinematics) and Perry & Burnfield 2010 (phases): 25 at
 //         initial contact, 21 at the end of loading (12), 6 in mid stance (30), -10 peak extension
 //         in terminal stance (52), 0 at toe-off (62), 20 in initial swing (75), 28 peak flexion in
