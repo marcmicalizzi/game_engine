@@ -474,9 +474,9 @@ void GpuScene::texture_bound_learn(u32 mesh, u32 first_material,
                            material.metallic_roughness_image == image ||
                            material.normal_image == image || material.occlusion_image == image ||
                            material.emissive_image == image;
-      const u32 flags =
+      const u32 sampling =
           m < source.material_sampling_flags.size() ? source.material_sampling_flags[m] : 0u;
-      whole = whole || (sampled && (flags & geometry::k_material_sampling_projected) != 0) ||
+      whole = whole || (sampled && (sampling & geometry::k_material_sampling_projected) != 0) ||
               (material.base_color_image == image && material.alpha_mode == assets::k_alpha_mask);
     }
     const f64 sigma = whole ? 0.0 : source.texture_least_density[texture.image];
@@ -489,7 +489,7 @@ void GpuScene::texture_bound_forget(u32 mesh) noexcept {
   if (texture_bound_ != nullptr) texture_bound_->tile_meshes.forget(mesh);
 }
 
-bool GpuScene::texture_bound_ready(std::span<const SceneInstance> instances) noexcept {
+bool GpuScene::texture_bound_ready(std::span<const SceneInstance> tile) noexcept {
   // Nothing to wait for: no bound; a ceiling, under which the feedback says what a texture needs;
   // no frame drawn yet, whose first brings in everything it wants; a device that refused an image,
   // where a tile that waited might wait for ever.
@@ -499,7 +499,7 @@ bool GpuScene::texture_bound_ready(std::span<const SceneInstance> instances) noe
   TextureBoundState& s = *texture_bound_;
   const f64 margin = bound_margin.get();
   bool ready = true;
-  for (const SceneInstance& instance : instances) {
+  for (const SceneInstance& instance : tile) {
     if (!s.tile_meshes.holds(instance.mesh) || !mesh_resident(instance.mesh)) continue;
     gfx::InstanceDesc desc;
     place_instance(instance, Mat4::identity(), 0, desc);  // as the tail's hand-over places it
@@ -678,13 +678,13 @@ bool GpuScene::texture_bound_plan(std::string* error) {
   // an arrival allocates nothing here.
   s->take_room(mesh_room_.slots, mesh_room_.materials,
                u64(residency_admit_ring_mib.get()) * 1'048'576);
-  u32 meshes = mesh_count;
+  u32 most_meshes = mesh_count;
   if (s->bound && mesh_room_.slots != 0) {
     s->tile_meshes.create(mesh_room_.first_mesh, mesh_room_.slots, mesh_room_.materials);
-    meshes = std::max(meshes, mesh_room_.first_mesh + mesh_room_.slots);
+    most_meshes = std::max(most_meshes, mesh_room_.first_mesh + mesh_room_.slots);
   }
-  s->mesh_q.assign(meshes, k_never);
-  s->mesh_q_now.assign(meshes, k_never);
+  s->mesh_q.assign(most_meshes, k_never);
+  s->mesh_q_now.assign(most_meshes, k_never);
   s->order.reserve(s->textures.size());
   s->reads.bound = texture_read_slots(s->textures.size());
   s->queue.reserve(s->reads.bound);
@@ -846,9 +846,9 @@ u64 GpuScene::texture_bound_ring_bytes() const noexcept {
   for (u32 t = 0; t < s.textures.size(); ++t) {
     const TextureBoundState::Texture& tex = s.textures[t];
     if (!tex.placed) continue;
-    const u64 records = u64{s.names.count(t)} + s.room_records;
+    const u64 naming = u64{s.names.count(t)} + s.room_records;
     largest = std::max(largest, tex.chain_bytes + u64{tex.levels} * 2 * 16 +
-                                    records * sizeof(gfx::ResolveMaterial));
+                                    naming * sizeof(gfx::ResolveMaterial));
   }
   return texture_shared_ring_bytes(largest, s.arrivals);
 }
