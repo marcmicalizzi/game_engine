@@ -23,6 +23,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -1005,8 +1006,9 @@ TEST_CASE("content classes: the order of two classes") {
 }
 
 // What the rule costs a write that touches no classified placement (docs/subsystems/protocol.md,
-// "What the content-class rule costs"). Timed, reported and not asserted: a figure on a shared
-// machine is a comparison between the rows of one run, never a cost.
+// "What the content-class rule costs"). The times are a measurement, reported and not asserted: a
+// figure on a shared machine is a comparison between the rows of one run, never a cost. What is
+// asserted is that every timed write is let through whole.
 TEST_CASE("content classes: what the check costs a transaction that lowers nothing") {
   constexpr u32 k_records = 2000;
   constexpr u32 k_rounds = 5;
@@ -1052,7 +1054,11 @@ TEST_CASE("content classes: what the check costs a transaction that lowers nothi
       REQUIRE(h.s().apply(std::span<const doc::Command>(moves.data(), moves.size()), caller, true,
                           "", applied, error));
       best = std::min(best, static_cast<f64>(time::monotonic_ns() - start) / 1.0e6);
+      CHECK(applied.committed);
+      CHECK(applied.applied == k_records);
     }
+    CHECK(h.journal() == 1 + k_rounds);
+    CHECK(h.composed(k_cube) == (classified ? canon(k_mild) : std::string("none")));
     return best;
   };
   const f64 unclassified = run(false, false);
