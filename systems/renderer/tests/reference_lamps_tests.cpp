@@ -19,7 +19,10 @@
 //    mean over 256 samples against the every-lamp value within five standard deviations of that
 //    mean (the variance its choice has, computed from the model);
 //  - with no fire and no lamp both estimators give the same picture, and a fire and a lamp the
-//    frame does not light (`scene_lights` off) give the picture of none.
+//    frame does not light (`scene_lights` off) give the picture of none;
+//  - a floor under a clear coat (R469): a lamp on it by the resolve, the path tracer and the model,
+//    and, the one case here that takes a bounce, the floor under a white sky against the model's
+//    integral, which is what holds the coat's draw and its weight on a device.
 // No case holds a lamp past the first vertex, a globe's radius, foliage or a sky.
 // Every case needs the reference, which needs cluster acceleration structures and ray queries; a
 // device without them (the vertex path's tier) skips with the reason.
@@ -88,10 +91,18 @@ struct Quad {
   Vec3 centre, u, v, normal;  // half-axes; drawn counter-clockwise seen from `normal`
 };
 
-// One glTF mesh of grey quads (albedo 0.5, roughness 0.5, dielectric): the floor, and the slab when
-// there is one.
+// The quads' material as glTF writes it, and the extensions the file says it uses.
+struct QuadMaterial {
+  std::string json =
+      "{\"name\":\"grey\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.5,0.5,0.5,1],"
+      "\"metallicFactor\":0,\"roughnessFactor\":0.5}}";
+  std::string used;
+};
+
+// One glTF mesh of quads of one material, grey (albedo 0.5, roughness 0.5, dielectric) unless given:
+// the floor, and the slab when there is one.
 bool write_quads(const test::TempDir& dir, const std::string& name, const std::vector<Quad>& quads,
-                 std::string& gltf_path) {
+                 std::string& gltf_path, const QuadMaterial& material = {}) {
   std::string bytes;
   const auto n = [](u64 v) { return std::to_string(v); };
   const u32 vertices = static_cast<u32>(quads.size()) * 4;
@@ -141,11 +152,13 @@ bool write_quads(const test::TempDir& dir, const std::string& name, const std::v
   const std::string bin = dir.file(name + ".bin");
   if (io::write_file(bin, bytes) != io::Status::Ok) return false;
   const std::string json =
-      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "{\"asset\":{\"version\":\"2.0\"}," + material.used +
+      "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
       "\"nodes\":[{\"mesh\":0,\"name\":\"floor\"}],\"meshes\":[{\"name\":\"floor\",\"primitives\":"
       "[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,"
-      "\"material\":0}]}],\"materials\":[{\"name\":\"grey\",\"pbrMetallicRoughness\":{"
-      "\"baseColorFactor\":[0.5,0.5,0.5,1],\"metallicFactor\":0,\"roughnessFactor\":0.5}}],"
+      "\"material\":0}]}],\"materials\":[" +
+      material.json +
+      "],"
       "\"buffers\":[{\"byteLength\":" +
       n(bytes.size()) + ",\"uri\":\"" + name + ".bin\"}],\"bufferViews\":[" + views +
       "],\"accessors\":[" + accessors + "]}";
@@ -663,6 +676,151 @@ TEST_CASE("reference lamps: a lamp behind a slab is the model with that lamp rem
                << worst << " of the allowance");
   CHECK(both > 500);
   CHECK(hidden > 30);
+}
+
+// R469 (gfx.md, "A clear coat"), dry: a dark floor under a whole coat, so that the coat is a large
+// part of what it returns. No normal map leans it: that the draw stays unbiased where one does is
+// clear_coat_tests.cpp's, on the CPU.
+TEST_CASE("reference lamps: a coated floor by the resolve, the path tracer and the model") {
+  gfx::Device device;
+  if (!open_device(device)) return;
+  const ScopedTunable coat("renderer.material.clear_coat", "1");
+  const ScopedTunable faint("renderer.shadow.light_tolerance", "0");
+  const test::TempDir dir("renderer_reference_lamps_coat");
+  std::string gltf;
+  const QuadMaterial varnished = {
+      "{\"name\":\"varnished\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.05,0.05,0.05,1],"
+      "\"metallicFactor\":0,\"roughnessFactor\":0.5},\"extensions\":{\"KHR_materials_clearcoat\":{"
+      "\"clearcoatFactor\":1,\"clearcoatRoughnessFactor\":0.4}}}",
+      "\"extensionsUsed\":[\"KHR_materials_clearcoat\"],"};
+  REQUIRE(write_quads(dir, "coated", scene_quads(false), gltf, varnished));
+  const FireDesc lamp = point_lamp(Vec3{0.3f, 2.5f, 1.5f}, 3.0f, Vec3{1.0f, 0.82f, 0.58f});
+  Rig with;
+  if (!build_or_skip(with, device, gltf, {lamp})) return;
+  Rig without;
+  if (!build_or_skip(without, device, gltf, {})) return;
+  REQUIRE(with.scene.has_coated_materials());
+  REQUIRE(without.scene.has_coated_materials());
+
+  brdf_ref::Surface floor;
+  floor.normal = brdf_ref::Dvec3{0.0, 1.0, 0.0};
+  floor.coat_normal = floor.normal;
+  floor.albedo = brdf_ref::splat(0.05);
+  floor.roughness = 0.5;
+  floor.coat = 1.0;
+  floor.coat_roughness = 0.4;
+
+  Vector<f32> resolve_on, resolve_off;
+  REQUIRE_MESSAGE(with.resolve_light(resolve_on), with.error);
+  REQUIRE_MESSAGE(without.resolve_light(resolve_off), without.error);
+  REQUIRE(resolve_on.size() == size_t{k_width} * k_height * 3);
+  REQUIRE(resolve_off.size() == resolve_on.size());
+  ReferenceFrame on, off;
+  REQUIRE_MESSAGE(with.direct(1, false, on), with.error);
+  REQUIRE_MESSAGE(without.direct(1, false, off), without.error);
+
+  // The floor under a white sky, one bounce: the draw on a coated surface and its weight.
+  ReferenceSettings furnace;
+  furnace.spp = 512;
+  furnace.batch = 64;
+  furnace.max_bounces = 1;
+  furnace.uniform_sky = true;
+  furnace.pixel_center = true;
+  furnace.seed = 11;
+  ReferenceFrame white;
+  REQUIRE_MESSAGE(without.reference.render(look().camera, furnace, white, &without.error),
+                  without.error);
+  // What the model returns of that sky towards each n.v, by quadrature: a table from 0.3 to 1.
+  constexpr u32 k_nodes = 29;
+  constexpr u32 k_steps = 96;
+  const auto returns = [&](f64 n_dot_v, f64 strength) {
+    brdf_ref::Surface s = floor;
+    s.coat = strength;
+    s.view = brdf_ref::Dvec3{std::sqrt(std::max(1.0 - n_dot_v * n_dot_v, 0.0)), n_dot_v, 0.0};
+    f64 sum = 0.0;
+    for (u32 i = 0; i < k_steps; ++i) {
+      const f64 up = (static_cast<f64>(i) + 0.5) / k_steps;
+      const f64 side = std::sqrt(1.0 - up * up);
+      for (u32 j = 0; j < k_steps; ++j) {
+        const f64 turn = 2.0 * brdf_ref::k_pi * (static_cast<f64>(j) + 0.5) / k_steps;
+        sum += brdf_ref::direct(
+                   s, brdf_ref::Dvec3{side * std::cos(turn), up, side * std::sin(turn)},
+                   brdf_ref::splat(1.0))
+                   .x;
+      }
+    }
+    return sum * 2.0 * brdf_ref::k_pi / (k_steps * k_steps);
+  };
+  f64 coated_table[k_nodes], bare_table[k_nodes];
+  for (u32 i = 0; i < k_nodes; ++i) {
+    const f64 at = 0.3 + 0.7 * static_cast<f64>(i) / (k_nodes - 1);
+    coated_table[i] = returns(at, 1.0);
+    bare_table[i] = returns(at, 0.0);
+  }
+  const auto read = [](const f64* table, f64 n_dot_v) {
+    const f64 at = (n_dot_v - 0.3) / 0.7 * (k_nodes - 1);
+    const u32 i = std::min(static_cast<u32>(std::max(at, 0.0)), k_nodes - 2);
+    return table[i] + (table[i + 1] - table[i]) * (at - static_cast<f64>(i));
+  };
+
+  const hit_lamps_ref::Lamp ref = reference_lamp(lamp);
+  u32 checked = 0, shows = 0;
+  f64 worst_model = 0.0, worst_resolve = 0.0;
+  f64 returned = 0.0, wanted = 0.0, bare = 0.0;
+  for (u32 py = 1; py < k_height; py += 2) {
+    for (u32 px = 1; px < k_width; px += 2) {
+      brdf_ref::Dvec3 p, view;
+      if (!floor_point(px, py, false, p, view)) continue;
+      floor.position = p;
+      floor.view = view;
+      brdf_ref::Dvec3 towards;
+      f64 distance = 0.0;
+      const brdf_ref::Dvec3 light = hit_lamps_ref::lamp_radiance(ref, p, towards, distance);
+      const brdf_ref::Dvec3 want = brdf_ref::direct(floor, towards, light);
+      brdf_ref::Surface uncoated = floor;
+      uncoated.coat = 0.0;
+      const brdf_ref::Dvec3 without_coat = brdf_ref::direct(uncoated, towards, light);
+      const u32 i_pixel = (py * k_width + px) * 3;
+      for (u32 ch = 0; ch < 3; ++ch) {
+        const f64 traced = hdr(on, px, py, ch) - hdr(off, px, py, ch);
+        const f64 err = std::fabs(traced - channel(want, ch)) / allowance(channel(want, ch));
+        worst_model = std::max(worst_model, err);
+        // The resolve's target is halves: a half's rounding of each picture beside the allowance.
+        const f64 r_on = static_cast<f64>(resolve_on[i_pixel + ch]);
+        const f64 r_off = static_cast<f64>(resolve_off[i_pixel + ch]);
+        const f64 allow_r = allowance(traced) + (std::fabs(r_on) + std::fabs(r_off)) / 2048.0;
+        const f64 err_r = std::fabs((r_on - r_off) - traced) / allow_r;
+        worst_resolve = std::max(worst_resolve, err_r);
+        if (err > 1.0 || err_r > 1.0) {
+          MESSAGE("pixel " << px << "," << py << " channel " << ch << ": the path tracer " << traced
+                           << ", the resolve " << (r_on - r_off) << ", the model "
+                           << channel(want, ch));
+        }
+        CHECK(err <= 1.0);
+        CHECK(err_r <= 1.0);
+      }
+      if (std::fabs(want.x - without_coat.x) > 2.0 * allowance(want.x)) ++shows;
+      const f64 n_dot_v = brdf_ref::dot(floor.normal, view);
+      returned += hdr(white, px, py, 1) / 0.70;  // the stand-in sky's green, as reference_tests.cpp
+      wanted += read(coated_table, n_dot_v);
+      bare += read(bare_table, n_dot_v);
+      ++checked;
+    }
+  }
+  REQUIRE(checked > 1000);
+  returned /= checked;
+  wanted /= checked;
+  bare /= checked;
+  MESSAGE(checked << " floor pixels held, " << shows << " where the coat shows; the path tracer at "
+                  << worst_model << " of the allowance from the model, the resolve at "
+                  << worst_resolve << " from the path tracer; of a white sky the floor returns "
+                  << returned << ", the model " << wanted << ", with no coat " << bare);
+  CHECK(shows > 100);
+  // By the model a sample's weight spreads by at most 0.13 over these views, so the mean of 512 in
+  // each of over 1000 pixels stands within 1.8e-4: five of those, the table's 1.4e-4 between its
+  // nodes, and as much again for single precision. The coat itself is 0.034 or more of the sky.
+  CHECK(std::fabs(returned - wanted) < 0.002);
+  CHECK(wanted - bare > 0.02);  // else the line above could not tell a coat from none
 }
 
 TEST_CASE("reference lamps: the resolve against the path tracer, and one lamp against every lamp") {

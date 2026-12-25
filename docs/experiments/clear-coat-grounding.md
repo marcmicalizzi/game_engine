@@ -103,7 +103,11 @@ too (`ggx_vndf_pdf_below`, as foliage's draw does). Left out, those draws weigh 
 **How well the shader and the reference should agree.** The two write the same operations, one in
 single and one in double precision, so what is expected is the shading cases' 2 of 255, and that is
 what the device case asks on a coated sphere, for coat roughnesses of 0.2 and up. Below that a
-highlight's edge crosses many codes a pixel, and the case does not claim it.
+highlight's edge crosses many codes a pixel, and the case does not claim it. The reference path tracer
+has a case of its own (`reference lamps: a coated floor by the resolve, the path tracer and the
+model`, `reference_lamps_tests.cpp`; written 2026-12-25, not yet run on a card): a dark dry floor under
+a whole coat, a lamp's light on it by all three to 2 %, and what it returns of a white sky after one
+bounce within 0.002 of the model's integral.
 
 ## What it leaves out
 
