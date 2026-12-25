@@ -167,6 +167,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
+          # The sky mirror's luminance straight overhead against the standard clear sky of low
+          # turbidity (sky_reference.h, R529); no device.
+          tests/sky_zenith_tests.cpp
           # A lit region's glow in the sky mirror: thin air's closed form, linearity, a city's dome
           # and the 16 lux switch (sky_reference.h, W350); no device.
           tests/sky_glow_tests.cpp
