@@ -95,7 +95,12 @@ engine_module(NAME renderer LAYER systems
           # W407: what stands overhead round the eye, made by whoever reads it (overhead_map.h).
           src/overhead_map.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
-          src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
+          src/gpu_scene_micromaps.cpp src/micromap_cache.cpp
+          # R425: the static morph weights, told to a frame place when its turn comes.
+          src/gpu_scene_morph.cpp src/static_shapes.cpp
+          # R25: what a morphing instance's spheres are padded by, from the weights set, and which
+          # instances hold a static shape cache.
+          src/morph_bound.cpp src/shape_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
 # shaders/frame_encode.slang), which includes domain/gfx's display.slang by its path; the texture
 # feedback (R172), which includes material.slang the same way; the eye's adaptation (R168), which
@@ -119,6 +124,11 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/world_translation_tests.cpp tests/hdr_output_tests.cpp
                     # R154: sampling over time's inputs (the offset, the motion pass, off is exact).
                     tests/motion_tests.cpp tests/accumulation_tests.cpp
+                    # R425: a changed static shape, told a frame place at a time.
+                    tests/static_shapes_tests.cpp
+                    # R25: a morphing instance's spheres hold every vertex its weights move, and the
+                    # nearest hold the static shape caches.
+                    tests/morph_bound_tests.cpp tests/shape_cache_tests.cpp
                     # R194: the trail a mover leaves under the accumulation, by kind of motion.
                     tests/trail_tests.cpp
                     # R272: light that moves over a still surface under the accumulation.

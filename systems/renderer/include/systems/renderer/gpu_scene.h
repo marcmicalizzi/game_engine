@@ -48,6 +48,7 @@
 #include <systems/renderer/frame_places.h>
 #include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/micromap_cache.h>
+#include <systems/renderer/morph_bound.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/place_bytes.h>
 #include <systems/renderer/reflect_far.h>
@@ -57,6 +58,8 @@
 #include <systems/renderer/scene_wind.h>
 #include <systems/renderer/wind_places.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/shape_cache.h>
+#include <systems/renderer/static_shapes.h>
 #include <systems/renderer/table_room.h>
 #include <systems/renderer/terrain_levels.h>
 #include <systems/renderer/terrain_rings.h>
@@ -1596,13 +1599,17 @@ class GpuScene {
     Vector<gfx::BufferResource> retire;
   };
   void terrain_prepare(u32 slot, TerrainUpdate& out);
-  // The bytes the static shape caches actually hold, and how many instances got one. An instance
-  // that did not runs its static stage every frame, which is a cost and not a defect.
+  // The bytes of the static shape caches, the instances that read one, and those that found no room
+  // and run their static stage every frame. `shape_cache_frame` moves them with the eye (R25).
   u64 static_cache_bytes() const noexcept { return static_cache_bytes_; }
   u32 static_cached_instances() const noexcept { return static_cached_instances_; }
-  // One frame place's weights region: `2 * morph_channel_count()` floats per deform entry, the
-  // static half first. The frame writes the pose half from `FrameDesc::morph_weights` and leaves
-  // the static half alone, which is what makes a weights change a *scene* event.
+  u32 static_uncached_instances() const noexcept { return static_uncached_instances_; }
+  const ShapeCache& shape_cache() const noexcept { return shape_cache_; }
+  void shape_cache_frame(const WorldEye& eye);
+  // A place's weights: `2 * morph_channel_count()` floats an entry, the static half first, written
+  // once a frame (R425; the floats returned) after `morph_padding_frame` padded for them (R25).
+  void morph_padding_frame(std::span<const f32> pose);
+  u64 write_morph_weights(FramePlace place, std::span<const f32> pose) noexcept;
   f32* morph_weight_slot(FramePlace place) noexcept {
     return static_cast<f32*>(morph_weights.mapped) + u64{place.index()} * morph_weight_floats();
   }
@@ -1610,35 +1617,25 @@ class GpuScene {
   u64 morph_weight_slot_address(FramePlace place) const noexcept {
     return morph_weights.address + u64{place.index()} * morph_weight_floats() * sizeof(f32);
   }
-  // True while a static weights change has not yet been written into every instance's cache. The
-  // frame clears it by dispatching `deform_cache_main` once per cached instance.
-  bool static_cache_dirty() const noexcept { return static_cache_dirty_; }
-  void clear_static_cache_dirty() noexcept { static_cache_dirty_ = false; }
+  // True while a weights change, or a rebuild whose recording failed, is not in every cache yet.
+  bool static_cache_dirty() const noexcept { return shapes_.due(); }
   // The mesh's cluster count for deform entry `d`, which is the cache dispatch's group count.
   u32 deform_mesh_clusters(u32 d) const noexcept {
     return d < deform_mesh_clusters_.size() ? deform_mesh_clusters_[d] : 0u;
   }
-  // Rewrites the static half of every frame slot's weights and marks the caches dirty. The
-  // caller's array is indexed by the **scene's** channel, and each instance takes its mesh's run
-  // of it, which is what lets one array drive a scene of several rigs.
+  // Every instance's static weights, its padding priced again and its cache marked: one array by
+  // the **scene's** channel, each instance taking its mesh's run of it.
   void set_static_weights(std::span<const f32> weights);
   // **One instance's static weights** (renderer.md, "Morphed instances"; roadmap P52's creator):
-  // `weights[c]` for channel c of the instance's own mesh, the channels past the span at 0, into
-  // the static half of that instance's deform entry in every frame slot. Only that entry's cache is
-  // marked for a rebuild (one `deform_cache_main` dispatch over its mesh on the next frame), and
-  // the instance's cull padding is priced again from the new weights, so a shape the weights pushed
-  // past the load's padding is never culled away. False, with `error`, for an instance that is not
-  // the scene's, has no morph channels, or more weights than its channels.
+  // `weights[c]` for its own mesh's channel c, those past the span 0; its cache marked, its padding
+  // priced. False, with `error`, with no morph channels or more weights than channels.
   bool set_instance_static_weights(u32 instance, std::span<const f32> weights, std::string* error);
   // The morph channels instance `instance`'s mesh has (0: none, or not an instance).
   u32 instance_morph_channels(u32 instance) const noexcept;
-  // **The cache rebuilds a frame owes**: the cached entries whose weights changed since the last
-  // frame took them, moved to the frame's set (`static_cache_rebuilds`) and cleared; returns how
-  // many. The frame dispatches `deform_cache_main` for those entries only.
+  // **The cache rebuilds a frame owes**, how many; `morph_submitted` settles them or owes them on.
   u32 take_static_cache_rebuilds() noexcept;
-  bool static_cache_rebuild(u32 d) const noexcept {
-    return d < static_cache_rebuild_.size() && static_cache_rebuild_[d] != 0;
-  }
+  bool static_cache_rebuild(u32 d) const noexcept { return shapes_.taken(d); }
+  void morph_submitted(bool accepted);
 
   // ---- meshes that come and go (renderer.md, "Meshes that come and go"; R142) -------------------
   //
@@ -2805,14 +2802,17 @@ class GpuScene {
   u32 morph_channel_count_ = 0;
   u64 static_cache_bytes_ = 0;
   u32 static_cached_instances_ = 0;
-  // Per deform entry: a weights change the cache has not taken yet, and the frame's own copy of
-  // them (`take_static_cache_rebuilds`); the instance's padding before the morph's was added, and
-  // the morph's, so a per-instance change prices it again from the base (renderer.md, "Morphed
-  // instances"). Sized at `create_morph`; a tail's entries past them have no cache.
-  Vector<u8> static_cache_pending_;
-  Vector<u8> static_cache_rebuild_;
+  u32 static_uncached_instances_ = 0;
+  StaticShapes shapes_;     // a deform entry of the load's static weights
+  PoseReach pose_reach_;    // and what the pose half is priced at, a scene channel (R25)
+  ShapeCache shape_cache_;  // and who holds a cache, `shape_cache_policy=near`'s (R25)
+  bool start_shape_cache();
+  void key_shape(u32 d) noexcept;
+  void read_shape_cache() noexcept;
   Vector<f32> morph_base_padding_;
-  bool static_cache_dirty_ = false;
+  void start_static_shapes(std::span<const f32> weights);
+  f32 morph_padding(u32 d) const noexcept;
+  void price_morph_padding(u32 d);
   u32 deform_pool_vertices_ = 0;
   u64 deform_pool_bytes_ = 0;
   u64 deform_whole_mesh_bytes_ = 0;

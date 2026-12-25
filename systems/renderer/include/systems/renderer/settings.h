@@ -245,7 +245,9 @@ struct RenderSettings {
   // Kibibytes of `gfx::DeformCacheVertex` (16 bytes a mesh vertex) the scene may spend on static
   // shape caches, handed out in instance order until it runs out. An instance that gets none runs
   // its static stage every frame over the cut — the same answer for more work, which is the same
-  // graceful degradation `k_no_pool_slot` gives the pool. 0 takes the default.
+  // graceful degradation `k_no_pool_slot` gives the pool — and is counted, in the load's log and by
+  // `GpuScene::static_uncached_instances`. `renderer.deform.shape_cache_policy=near` hands them to
+  // the instances nearest the eye instead (R25). 0 takes the default.
   u32 static_shape_kib = 0;
   bool rt_templates = false;  // instantiate prebuilt cluster templates instead of rebuilding
   // The most device memory the per-frame cluster acceleration structures may take, in mebibytes;
