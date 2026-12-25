@@ -399,11 +399,23 @@ try {
   Test-That 'an id that a row only mentions is no row' { $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:1: .* names R9, and docs/roadmap\.md has no such row' }
   $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = $null }
   Test-That 'with no roadmap, every mark fails' { @(Get-RewriteProblems $rewriteRoot | Where-Object { $_ -match 'has no such row' }).Count -eq 2 }
-  $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'blocked by a paper nobody can open' 'deferred until the test is read again') }
-  Test-That 'a row that is blocked or deferred is still owed, and passes' { @(Get-RewriteProblems $rewriteRoot).Count -eq 0 }
+  $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'blocked by a paper nobody can open' 'blocked (the test is being read again)') }
+  Test-That 'a mark whose row is blocked passes: it is still owed' { @(Get-RewriteProblems $rewriteRoot).Count -eq 0 }
+  $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'in progress' 'in progress: the method is written') }
+  Test-That 'a mark whose row is in progress passes, however the cell goes on' { @(Get-RewriteProblems $rewriteRoot).Count -eq 0 }
+  $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'open' 'deferred until the test is read again') }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a mark whose row is deferred fails, and the message says whose a stay is to grant' {
+    $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:1: the mark above `void zeta_hash\(.* names R8, which is deferred: .* the owner''s to grant'
+  }
   $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'open' 'finished') }
   $r = @(Get-RewriteProblems $rewriteRoot)
   Test-That 'a row whose state the page does not define fails' { $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:1: .* names R8, whose state in docs/roadmap\.md is none the page defines' }
+  foreach ($unknown in 'finished', 'opened (2026-12-25)', 'Blocked') {
+    $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'open' $unknown) }
+    $r = @(Get-RewriteProblems $rewriteRoot)
+    Test-That "and the message names the state: $unknown" { $r.Count -eq 1 -and $r[0].EndsWith("is none the page defines: ""$unknown""") }
+  }
 
   $badLines = [ordered]@{
     'with no reason'      = 'systems/z/t.cpp zeta_hash: R8'

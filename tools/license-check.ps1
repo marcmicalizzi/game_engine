@@ -29,8 +29,10 @@
     found: docs/ci/licences.md says what that leaves to a reader. A row marked **to be rewritten (R7)**
     is held to its tags like any other and named in the last line of a clean run; it is not a failure;
   - a routine marked `// engine-rewrite: <roadmap row> <reason>` names a row docs/roadmap.md does not
-    have or has as done, or has no line in tools/rewrite-exemptions.txt; a line there gives no reason,
-    or its routine is marked no longer; or a routine of a work marked in the record is not marked.
+    have, or has in any state but open, in progress or blocked (a done row's routine should be gone,
+    and a deferred row is a stay, the owner's to grant), or has no line in
+    tools/rewrite-exemptions.txt; a line there gives no reason, or its routine is marked no longer; or
+    a routine of a work marked in the record is not marked.
 
   It judges and never edits, opens no source and fetches nothing; a file it cannot read stops it.
 
@@ -86,5 +88,5 @@ if ($problems.Count -gt 0) {
   exit 1
 }
 $read = $sources.Count
-Write-Host "license-check: $rows recorded dependencies, $decls declarations, $read dependencies' licence files read: every licence on ADR-0014's list; $($ported.Count) ported sources, each recorded and carrying its notice; $(Get-FollowedSummary -Followed $followed); $(Get-RewriteSummary -Followed $followed)"
+Write-Host "license-check: $rows recorded dependencies, $decls declarations, $read dependencies' licence files read: every licence on ADR-0014's list; $($ported.Count) ported sources, each recorded and carrying its notice; $(Get-FollowedSummary -Followed $followed); every rewrite mark's row open, in progress or blocked; $(Get-RewriteSummary -Followed $followed)"
 exit 0

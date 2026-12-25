@@ -630,15 +630,19 @@ function Get-FollowedSummary {
   - A line of tools/rewrite-exemptions.txt: `<file> <routine>: R7 <reason>`.
   - Where the routine carries a credit tag, the mark in its work's licence cell, by the same id.
 
-  A mark stands while its row is owed. With the row done the routine should have gone with it, and
-  with no row nobody is going to rewrite it: both are refused.
+  A mark stands while its row is open, in progress or blocked. With the row done the routine should
+  have gone with it, with no row nobody is going to rewrite it, and a deferred row would let it stay
+  without an end, which is the owner's to grant: all three are refused, and so is a state the roadmap
+  does not define.
 #>
 $script:RewriteList = 'tools/rewrite-exemptions.txt'
 $script:Roadmap = 'docs/roadmap.md'
+$script:OwedStates = @('open', 'in progress', 'blocked')
 
-# The state of every item of the roadmap, by id: the first words of its State cell, or '' when they
-# are none the page defines. An item table is one whose header row's first cell is '#'
-# (tools/docs-check.ps1 holds the page to that shape); an id in any other table is no item.
+# The state of every item of the roadmap, by id: the word its State cell starts with, or the start of
+# the cell as it stands when that is no word the page defines. An item table is one whose header row's
+# first cell is '#' (tools/docs-check.ps1 holds the page to that shape); an id in any other table is
+# no item.
 function Read-RoadmapStates {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Path)
@@ -658,7 +662,8 @@ function Read-RoadmapStates {
       continue
     }
     if ($column -lt 0 -or $column -ge $cells.Count -or $cells[0] -cnotmatch '^[A-Z]\d+$' -or $states.ContainsKey($cells[0])) { continue }
-    $states[$cells[0]] = if ($cells[$column] -cmatch '^(done|in progress|open|blocked|deferred)\b') { $Matches[1] } else { '' }
+    $cell = $cells[$column]
+    $states[$cells[0]] = if ($cell -cmatch '^(done|in progress|open|blocked|deferred)\b') { $Matches[1] } else { $cell.Substring(0, [Math]::Min(40, $cell.Length)) }
   }
   return $states
 }
@@ -717,10 +722,12 @@ function Test-RewriteMarks {
     }
     if (-not $states.ContainsKey($mark.Row)) {
       $problems.Add("${at}: the mark$over names $($mark.Row), and $($script:Roadmap) has no such row: nobody is going to rewrite the routine, so name the row that will")
-    } elseif ($states[$mark.Row] -eq 'done') {
+    } elseif ($states[$mark.Row] -ceq 'done') {
       $problems.Add("${at}: the mark$over names $($mark.Row), which is done, and the routine is still marked: replace it and remove its mark and its line of $($script:RewriteList), or say on the row what is still owed")
-    } elseif (-not $states[$mark.Row]) {
-      $problems.Add("${at}: the mark$over names $($mark.Row), whose state in $($script:Roadmap) is none the page defines")
+    } elseif ($states[$mark.Row] -ceq 'deferred') {
+      $problems.Add("${at}: the mark$over names $($mark.Row), which is deferred: that is a stay with no end for a routine the tree should not have, and such a stay is the owner's to grant, so take the row up or name one that is open, in progress or blocked")
+    } elseif ($script:OwedStates -cnotcontains $states[$mark.Row]) {
+      $problems.Add("${at}: the mark$over names $($mark.Row), whose state in $($script:Roadmap) is none the page defines: ""$($states[$mark.Row])""")
     }
     $listed = @($entries | Where-Object { $_.File -ceq $mark.File -and (Test-MarkIsOver $mark $_.Routine) })
     if ($listed.Count -eq 0) {

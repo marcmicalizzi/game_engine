@@ -91,7 +91,7 @@ other and to the [roadmap](../roadmap.md):
 
 | Refused | The message names |
 |---|---|
-| a mark whose row the roadmap does not have, or has as `done`, or in a state the page does not define | the mark's file and line, the routine and the row |
+| a mark whose row the roadmap does not have, or has as `done` or `deferred`, or in a state the roadmap does not define | the mark's file and line, the routine, the row and its state |
 | a mark with no line in the list, or whose line names another row | the same, and the line to add or to mend |
 | a line with no reason or not of that form, or a routine listed twice | the line |
 | a line whose file or routine is gone, or whose routine carries the mark no longer | the line, to be removed |
@@ -99,9 +99,11 @@ other and to the [roadmap](../roadmap.md):
 | a record's mark with no row, or a tagged routine of that work with no `engine-rewrite` mark by the same row | the record's line, or the tag's |
 
 **What ends a mark is work, and never a date.** A mark that ran out by the clock would turn every
-branch red on a day nobody chose, and would be answered by moving the date. So a mark stands for as long
-as its row is owed: `open`, `in progress`, and `blocked` or `deferred` too. When the row is done, or is
-gone, a mark that still stands is a routine somebody forgot, and that fails.
+branch red on a day nobody chose, and would be answered by moving the date. So a mark passes while its
+row is `open`, `in progress` or `blocked`, and in no other state. When the row is `done`, or is gone, a
+mark that still stands is a routine somebody forgot, and that fails. A `deferred` row fails too: such a
+routine is to be reworked, and putting its row off is a stay with no end, which is the owner's to grant
+and not the check's.
 
 A marked row of the record is held to its files, its routines and its tags like any other, so the
 routine cannot drop out of sight. Its licence and its notice are not judged, because there is no grant
