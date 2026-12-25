@@ -232,6 +232,25 @@ struct TextureBoundState {
   // admission and held 30 GB of commit for them (texture.md, "Stage 3").
   u64 in_hand = 0;
   u64 in_hand_bound = 0;
+  // T475 (`renderer.textures.read_wait`, read once per load): a frame waits for the reads asked
+  // before it, so what it draws is the walk's and not a disk's. `reading` counts the read the
+  // reader has popped and not yet handed over, which is in no list; `landed` is signalled as one
+  // is, with the setting on alone. All but the setting under `mutex`.
+  bool read_wait = false;
+  u32 reading = 0;
+  std::condition_variable landed;
+  // Whether the reader takes a read now: not with none asked, nor while it is stopped at its bound.
+  bool may_read() const noexcept {
+    return !queue.empty() && (in_hand == 0 || in_hand < in_hand_bound);
+  }
+  // Whether nothing more lands until the frame goes on: every read asked is done, or the reader is
+  // stopped at its bound, which only the frame's own admissions lift.
+  bool reads_landed() const noexcept { return reading == 0 && !may_read(); }
+  // The reader's two halves of a read, `mutex` held; the file is read between them, without it.
+  Read begin_read();
+  void finish_read(Read&& read);
+  // The frame's: moves what is done to `taken`, with `read_wait` once `reads_landed`.
+  void take_done();
 
   TextureBoundUse use;
 };

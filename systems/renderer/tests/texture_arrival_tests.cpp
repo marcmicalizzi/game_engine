@@ -11,7 +11,8 @@
 // asks the reader, and allocates nothing on the frame's thread; the room's records are counted with
 // the bound on as under a ceiling; and a tile's mesh built with the bound on carries its images'
 // densities and the sphere round it, and built with it off carries neither. The pictures are
-// mesh_texture_tests.cpp's.
+// mesh_texture_tests.cpp's. Beside them, the frame that waits for its reads (T475), which is the
+// same state's.
 #include "../src/texture_bound_state.h"
 
 #include <core/containers/vector.h>
@@ -22,9 +23,12 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <chrono>
 #include <cmath>
+#include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <tile_mesh_fixture.h>
 #include <utility>
 
@@ -370,6 +374,71 @@ TEST_CASE("texture arrivals: the bound counts the room's records whether or not 
       CHECK(s.copy_of_entry.empty());
       CHECK(s.arrivals == 0);
     }
+  }
+}
+
+// `renderer.textures.read_wait` (roadmap T475; texture.md, "Stage 3", item 9), driven as the reader
+// and a frame drive it, with no file. The read the reader has popped is in no list, so a wait that
+// looks at the queue alone goes on without it; and a reader stopped at its bound is lifted by the
+// frame's own admissions, so a frame that waited for it would wait for itself.
+TEST_CASE("texture reads: a frame that waits has every read asked, but for a stopped reader's") {
+  TextureBoundState s;
+  s.in_hand_bound = 100;
+  const auto ask = [&s](u32 texture) {
+    TextureBoundState::Read read;
+    read.texture = texture;
+    s.queue.push_back(std::move(read));
+  };
+  CHECK(s.reads_landed());  // nothing asked
+  ask(0);
+  CHECK(s.may_read());
+  CHECK_FALSE(s.reads_landed());
+  TextureBoundState::Read read = s.begin_read();
+  REQUIRE(s.queue.empty());
+  CHECK_FALSE(s.reads_landed());  // popped, and in no list
+  read.data.data.resize(100);
+  s.finish_read(std::move(read));
+  CHECK(s.done.size() == 1);
+  CHECK(s.in_hand == 100);
+  CHECK(s.reads_landed());
+
+  ask(1);
+  CHECK_FALSE(s.may_read());  // stopped at its bound
+  REQUIRE(s.reads_landed());
+  s.read_wait = true;
+  s.take_done();  // so this returns, with the read asked still in the queue
+  CHECK(s.done.empty());
+  CHECK(s.taken.size() == 1);
+  CHECK(s.queue.size() == 1);
+  s.in_hand = 0;  // admitted
+  CHECK(s.may_read());
+  CHECK_FALSE(s.reads_landed());
+
+  // Off, a frame takes what is done and goes on; on, it has the read that was under way.
+  for (const bool wait : {false, true}) {
+    s.read_wait = wait;
+    s.taken.clear();
+    s.in_hand = 0;
+    if (s.queue.empty()) ask(2);
+    TextureBoundState::Read slow = s.begin_read();
+    if (!wait) {
+      s.take_done();
+      CHECK(s.taken.empty());
+      s.finish_read(std::move(slow));
+      s.take_done();
+      CHECK(s.taken.size() == 1);
+      continue;
+    }
+    std::thread disk([&s, &slow] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      const std::lock_guard<std::mutex> lock(s.mutex);
+      s.finish_read(std::move(slow));
+    });
+    s.take_done();
+    const u32 taken = s.taken.size();
+    disk.join();
+    CHECK(taken == 1);
+    CHECK(s.done.empty());
   }
 }
 

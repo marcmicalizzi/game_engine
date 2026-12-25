@@ -82,6 +82,12 @@ tunables::Int bound_promote_kib{
 tunables::Bool bound_wait{"renderer.textures.bound_wait", false,
                           "A frame whose observer can read a level the bound has not brought in "
                           "yet brings it in before drawing, on the recording thread (tests)"};
+// T475 (texture.md, "Stage 3", item 9). Not `bound_wait`: the reads stay on their own thread.
+tunables::Bool residency_read_wait{
+    "renderer.textures.read_wait", false,
+    "A frame waits until every texture read asked before it is done, so a read lands the frame "
+    "after its ask however fast the disk is (tests and captures; a reader stopped at its bound on "
+    "bytes in hand is not waited for). Read once per load"};
 // Stage 2 (texture.md, "Stage 2: the trim under a ceiling"). The ceiling is this row's own, so that
 // ADR-0063's open decisions stay open: whichever budget that ADR settles on sets it.
 tunables::Float residency_ceiling_mib{
@@ -143,17 +149,13 @@ u32 floor_top_of(u32 width, u32 height, u32 levels, u32 floor) noexcept {
 void reader(TextureBoundState* s) {
   std::unique_lock<std::mutex> lock(s->mutex);
   for (;;) {
-    s->wake.wait(lock, [s] {
-      return s->stop || (!s->queue.empty() && (s->in_hand == 0 || s->in_hand < s->in_hand_bound));
-    });
+    s->wake.wait(lock, [s] { return s->stop || s->may_read(); });
     if (s->stop) return;
-    TextureBoundState::Read read = std::move(s->queue.back());
-    s->queue.pop_back();
+    TextureBoundState::Read read = s->begin_read();
     lock.unlock();
     read.ok = texture::read_texture_file_levels(*read.path, read.first, read.data, nullptr);
     lock.lock();
-    s->in_hand += read.data.data.size() + read.data.normal_variance.size();
-    s->done.push_back(std::move(read));
+    s->finish_read(std::move(read));
   }
 }
 
@@ -305,6 +307,30 @@ void GpuScene::texture_bound_retired(u32 first_material, u32 count) noexcept {
     s.free_materials.push_back(at);
     at = ~0u;
   }
+}
+
+// ---- a read, from the queue to the frame (T475) -------------------------------------------------
+
+TextureBoundState::Read TextureBoundState::begin_read() {
+  Read read = std::move(queue.back());
+  queue.pop_back();
+  ++reading;
+  return read;
+}
+
+void TextureBoundState::finish_read(Read&& read) {
+  in_hand += read.data.data.size() + read.data.normal_variance.size();
+  done.push_back(std::move(read));
+  --reading;
+  if (read_wait) landed.notify_one();
+}
+
+void TextureBoundState::take_done() {
+  std::unique_lock<std::mutex> lock(mutex);
+  if (read_wait) landed.wait(lock, [this] { return reads_landed(); });
+  for (Read& read : done)
+    taken.push_back(std::move(read));
+  done.clear();
 }
 
 // ---- a tile's meshes (W170) -------------------------------------------------------------------
@@ -691,6 +717,7 @@ bool GpuScene::texture_bound_plan(std::string* error) {
   s->done.reserve(s->reads.bound);
   s->taken.reserve(s->reads.bound);
   s->in_hand_bound = std::max<u64>(u64{64} << 20, u64(bound_promote_kib.get()) * 1024 * 4);
+  s->read_wait = residency_read_wait.get();  // before the reader's thread starts, and for its life
   texture_bound_.reset(s.release());
   return true;
 }
@@ -1064,13 +1091,7 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
     late_now = s.count_late(false);
   }
 
-  // The reads that arrived since the last frame.
-  {
-    std::lock_guard<std::mutex> lock(s.mutex);
-    for (TextureBoundState::Read& read : s.done)
-      s.taken.push_back(std::move(read));
-    s.done.clear();
-  }
+  s.take_done();  // the reads that arrived since the last frame, or all it asked (`read_wait`)
   // **A swap's records are written in order or not at all** (W167 mend, L12; W169). A record a copy
   // pending this frame also writes (another swap's, or the block a tile's mesh admitted between
   // frames copies) is written into that copy's staged bytes, because a second copy into the same
