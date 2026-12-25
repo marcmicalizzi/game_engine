@@ -59,7 +59,8 @@ the brook's bed is made of.
 (W420, 2026-12-25: `--resistance jarrett` holds S to 0.04 now, the report's own end, so a small
 section on any bed over 4 % takes n = 0.128, where one over 9 % took 0.174. **Every Jarrett figure
 on this page is the older bound's**, W137's comparison as it was made: in uniform flow those on beds
-over 4 % would come out faster and shallower now.)
+over 4 % would come out faster and shallower now, and the steepest would shoot: by the law, a wide
+section of R 0.15 m passes critical depth at a slope of 0.30, where the older bound put it at 0.56.)
 
 **The law that has data at these depths is Ferguson's.** Its variable is the relative submergence
 R / D84, a property of the section itself (its depth) and of its bed (the clasts the plan lays), and

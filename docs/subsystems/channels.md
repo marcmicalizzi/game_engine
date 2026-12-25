@@ -734,8 +734,8 @@ through **the sections the ground has**, by the textbook's method
   gives a bed of its section's own bank height (held to 5 cm to 1 m: a crest read is often a trench's wall, not a bankfull stage) and its bed's slope over 10 m
   either way. Nothing is keyed on a scene: the relative submergence is the section's depth over its
   bed's clasts. Jarrett's (1984) n = 0.32 S^0.38 R^-0.16, held to S 0.002 to 0.04 and R 0.15 to 2.1 m, is
-  `--resistance jarrett` (the default until W137, S to 0.09: small streams' R is less, so
-  each section took the n of a 15 cm radius, 0.17 on beds over 9 %); one Manning's n is
+  `--resistance jarrett` (the default until W137, S to 0.09: small streams' R is under 0.15 m, so
+  each section took that radius's n, 0.17 on beds over 9 %); one Manning's n is
   `--resistance manning`. **What it does to the speeds**: a small stream's mean speed comes out
   nearly the same at every slope, 0.2 to 0.75 m/s from 5 to 200 l/s, because a steeper bed's
   larger clasts take back what its slope gives — faster than Jarrett's on gentle beds, slower and
