@@ -5,6 +5,7 @@
 // that sample each one, the material records that name each one, the images leaving, and the one
 // thread that reads a promotion's levels off the frame. gpu_scene_texture_bound.cpp is its code.
 
+#include "texture_bound_arrivals.h"
 #include "texture_bound_names.h"
 #include "texture_bound_reserve.h"
 
@@ -20,6 +21,7 @@
 
 #include <condition_variable>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -28,6 +30,9 @@ namespace engine::renderer {
 // Whether a load makes the state: `renderer.textures.bound`, or a residency ceiling
 // (`renderer.textures.ceiling_mib`, R172 stage 2), read once per load.
 bool texture_bound_enabled();
+// Whether the bound is worked out (`renderer.textures.bound`): what a tile's mesh's build measures
+// its textures for (W170). A ceiling alone reads no density. From any thread.
+bool texture_bound_evaluated();
 
 struct TextureBoundState {
   struct Texture {
@@ -63,13 +68,11 @@ struct TextureBoundState {
     u32 demote_top = ~0u;   // a demotion's read in flight brings this top (~0u: none)
     // W167: a move's read in flight (its image re-placed at the same top, out of a draining chunk).
     bool moving = false;
+    // W170: the top a tile waiting to be drawn needs (~0u: none waits), which the reader is asked
+    // for beside `wanted_top`.
+    u32 awaited_top = ~0u;
   };
-  // A mesh's managed textures: which, and log2 of its least density times the image's shorter
-  // side (texels a metre at scale 1 along the least stretched direction of any triangle).
-  struct User {
-    u32 texture = 0;
-    f64 log2_texels_per_m = 0.0;
-  };
+  using User = TextureUser;  // a mesh's managed texture (texture_bound_arrivals.h)
   struct MaterialCopy {
     u32 index = 0;  // in the scene's material table
     gfx::ResolveMaterial record;
@@ -109,14 +112,59 @@ struct TextureBoundState {
 
   Vector<Texture> textures;
   HashMap<u64, u32> by_key;         // a key the bound holds -> its texture
-  Vector<Vector<User>> mesh_users;  // per mesh of the scene
-  Vector<Vec4> mesh_sphere;         // per mesh: mesh-space centre, radius
+  Vector<Vector<User>> mesh_users;  // per mesh of the load
+  Vector<Vec4> mesh_sphere;         // per mesh of the load: mesh-space centre, radius
+  TextureArrivals tile_meshes;      // W170: the same of the meshes tiles brought, reserved here
+  // What `mesh` samples of the held textures, the load's or a tile's, and its sphere.
+  std::span<const User> users_of(u32 mesh) const noexcept {
+    if (mesh < mesh_users.size()) return {mesh_users[mesh].data(), mesh_users[mesh].size()};
+    return tile_meshes.users(mesh);
+  }
+  Vec4 sphere_of(u32 mesh) const noexcept {
+    return mesh < mesh_sphere.size() ? mesh_sphere[mesh] : tile_meshes.sphere(mesh);
+  }
+
+  // ---- the frame's thread's half that needs no device (W170) ----
+  //
+  // Members, so that a case drives them as a frame does with no scene and no device
+  // (texture_arrival_tests.cpp). None allocates, makes a buffer or reads a file: what is wanted
+  // finer than it is resident is asked of the reader, which is another thread.
+
+  // Every texture's `wanted_top` and `now_top`, from `eval` with `eval_lead` over every instance,
+  // the load's and the tail's.
+  void evaluate(std::span<const gfx::InstanceDesc> instances, f64 margin) noexcept;
+  // An instance of a tile's mesh placed since the last evaluation, measured against it as if it
+  // had stood there: its textures' tops are lowered to what it needs, and it is counted in
+  // `arrived` where a level it can read now is not resident. It is drawn from the levels that are.
+  void place(const gfx::InstanceDesc& instance, f64 margin) noexcept;
+  // Whether every level the instance could need, placed so, is resident; one that is not is asked
+  // for with the next frame's promotions (`awaited_top`).
+  bool ready_for(const gfx::InstanceDesc& instance, f64 margin) noexcept;
+  // Whether a texture is wanted finer at the observer's own place than it is resident, each counted
+  // `late` once until it is not; never at a settle, which brings them in.
+  bool count_late(bool settle) noexcept;
+  // Asks the reader for each texture that wants more than it has or has asked for; whether it asked
+  // any. `scene_texture_bytes` is what the scene's textures take, against the ceiling.
+  bool ask_promotions(u64 scene_texture_bytes);
+
+  // The mesh room's records of materials, each of which may come to name a held texture and be
+  // rewritten by its swaps (W167, W170): every list and ring sized by them is sized with the bound
+  // on as under a ceiling, and `room_records` is the one place that says how many. The table an
+  // admission writes by entry is made here with it, so no other rule can leave it short, and so is
+  // the part of the ring tiles stage in (`ring_bytes`, `renderer.textures.admit_ring`).
+  u32 room_records = 0;
+  void take_room(u32 slots, u32 records, u64 ring_bytes) {
+    room_records = slots != 0 ? records : 0u;
+    arrivals = slots != 0 ? ring_bytes : 0u;
+    copy_of_entry.assign(room_records, ~0u);
+  }
+
   Vector<MaterialCopy> materials;
   TextureNames names;  // which of `materials` name each texture (W385; texture_bound_names.h)
-  // W167: the copies of records an admitted tile mesh wrote (under a ceiling alone), by the entry
-  // of the mesh room's material arena (~0u: none kept; empty with no arena), and the copies its
-  // retirement freed for the next. An arrival allocates for none of these (W385): each is reserved
-  // at the load, `materials` and `names` to the load's records and the arena's.
+  // W167: the copies of records an admitted tile mesh wrote, by the entry of the mesh room's
+  // material arena (~0u: none kept; empty with no arena), and the copies its retirement freed for
+  // the next. An arrival allocates for none of these (W385): each is reserved at the load,
+  // `materials` and `names` to the load's records and the arena's.
   Vector<u32> copy_of_entry;
   Vector<u32> free_materials;
   u64 arrivals = 0;  // the ring's bytes a swap leaves for tiles' stagings (W385), 0: none kept
@@ -133,14 +181,15 @@ struct TextureBoundState {
   bool whole = false;    // `texture_bound_whole`: every texture to level 0
   bool have_eye = false;
   WorldPos last_eye{};  // the last frame's
-  WorldPos eval_eye{};  // where the last evaluation stood
+  TextureView eval{};   // where the last evaluation stood, and how it looked
   f64 eval_f = 0.0;     // its pixels a radian, and the corner's cos^2
   f64 eval_c2 = 0.0;
   f64 eval_lead = 0.0;
+  u32 arrived = 0;      // W170: instances `place` found coarse since the last frame
   u64 frames = 0;
   u64 eval_frame = 0;
-  Vector<f64> mesh_q;      // per mesh: log2 of the least footprint over scale, at the lead
-  Vector<f64> mesh_q_now;  // the same at the observer's own place
+  Vector<f64> mesh_q;      // per mesh, the room's too: log2 of the least footprint over scale, at
+  Vector<f64> mesh_q_now;  // the lead, and the same at the observer's own place
   Vector<u32> order;       // the textures wanting a promotion, this evaluation
 
   // Stage 2, the residency: the bound evaluated (`renderer.textures.bound`), the ceiling in bytes

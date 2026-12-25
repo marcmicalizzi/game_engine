@@ -2483,6 +2483,10 @@ bool SceneRenderer::texture_resident(u64 key) const {
   return scene_ != nullptr && scene_->texture_resident(key);
 }
 
+bool SceneRenderer::textures_ready(std::span<const SceneInstance> instances) noexcept {
+  return scene_ == nullptr || recording_ || scene_->texture_bound_ready(instances);
+}
+
 bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
                                           std::span<const DynamicBlock> blocks, std::string* error,
                                           bool compact) {

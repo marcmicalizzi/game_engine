@@ -1116,9 +1116,9 @@ struct SourceMesh {
   // **Each image's least density** (R172 stage 1; texture.md, "Levels resident by what the frame
   // samples"): parallel to `textures`, `texture::least_cluster_density` over every cluster of every
   // level, UV units a metre; empty when the bound does not manage this mesh's textures (it is open
-  // as the cap's rule has it, or `renderer.textures.bound` is off). `texture_sphere` is the
-  // mesh-space sphere round its vertices (xyz centre, w radius) the bound measures an observer's
-  // nearest approach to.
+  // as the cap's rule has it, or `renderer.textures.bound` is off). A tile's mesh has it too, with
+  // the bound on (W170). `texture_sphere` is the mesh-space sphere round its vertices (xyz centre,
+  // w radius) the bound measures an observer's nearest approach to.
   Vector<f64> texture_least_density;
   Vec4 texture_sphere{};
   // The derived-data root those textures are looked up under; empty when the load reads no cache

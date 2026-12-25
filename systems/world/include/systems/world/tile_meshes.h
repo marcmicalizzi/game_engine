@@ -34,6 +34,7 @@
 
 #include <atomic>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -70,6 +71,13 @@ struct TileMeshSink {
   // its tile goes on drawing what it drew. Null: nothing is ever held (a host with no renderer, and
   // the renderer with `renderer.pipelines.queue` off answers false).
   bool (*held)(void* context, u32 mesh, const renderer::PlacementMeshData& data) = nullptr;
+  // **A tile held for its textures' levels** (W170; `SceneRenderer::textures_ready`): with every
+  // mesh of a tile resident, whether its instances can be drawn exactly now. False, and the tile
+  // goes on drawing what it drew and is asked again the next commit, while the renderer reads the
+  // levels off the frame's thread. Asked by a budgeted commit alone: a whole one (a restart, a
+  // capture's fill) finishes with its tiles drawn. Null: always ready.
+  bool (*textures_ready)(void* context,
+                         std::span<const renderer::SceneInstance> instances) = nullptr;
 };
 
 struct TileMeshConfig {
@@ -217,6 +225,10 @@ class TileMeshes {
   // Being built again under a reservation (W51-5b): with `resident`, what makes a tile hold room
   // for R223's band.
   bool reserved(u32 slot) const noexcept;
+  // The sink's answer for a tile whose meshes are resident (`TileMeshSink::textures_ready`).
+  bool textures_ready(std::span<const renderer::SceneInstance> instances) const {
+    return sink_.textures_ready == nullptr || sink_.textures_ready(sink_.context, instances);
+  }
 
   // ---- a commit's half -------------------------------------------------------------------------
   // `whole`: this commit admits everything it can, and waits for every build first (a restart, a

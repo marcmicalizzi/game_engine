@@ -20,6 +20,7 @@
 #include <core/time/time.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
+#include <domain/texture/texture_build.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -31,8 +32,12 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
 #include <span>
 #include <string>
+#include <thread>
 #include <tile_mesh_fixture.h>
 
 using namespace engine;
@@ -1187,12 +1192,20 @@ TEST_CASE("mesh textures: a held texture swapped in the frame a tile's mesh arri
 // makes no engine allocation and no device buffer. The meshes are built outside the count, as a
 // world builds them on its workers. The last frame is the scene read whole.
 //
-// With no ceiling nothing of this is reserved: the same scene's ring is the terrain's own size, and
-// its pending lists have not the room the admissions' bound asks for.
+// With neither a ceiling nor the bound nothing of this is reserved: the same scene's ring is the
+// terrain's own size, and its pending lists have not the room the admissions' bound asks for.
 //
 // `by_runs`: the ceiling's frames record their copies by runs (R440), whose two lists take their
 // room from the pending list's own.
-static void admit_beside_swaps(bool by_runs) {
+//
+// `bounded`: the bound on and no ceiling (W170), which reserves the same. Nothing is trimmed there
+// and a level is brought in once, so the counted pass is given the one swap it has: tile 0's base
+// colour map, which tile 2 names too, is out of the cache through the first pass, asked for every
+// frame and not found, and back in its place before the second, which promotes it beside the
+// arrivals. The first frame settles the normal map, the first pass's swap.
+enum class Admitting { under_a_ceiling, by_runs, bounded };
+static void admit_beside_swaps(Admitting how) {
+  const bool bounded = how == Admitting::bounded;
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("renderer unavailable here: " << gpu.why);
@@ -1209,10 +1222,12 @@ static void admit_beside_swaps(bool by_runs) {
   REQUIRE_MESSAGE(none.build(gpu.device, describe(tmp, false, look, look), plain(), true, look),
                   none.error);
   REQUIRE_FALSE(none.scene.texture_bound_active());
-  const Scope cap("renderer.textures.ceiling_mib", "0.001");
+  const Scope cap("renderer.textures.ceiling_mib", bounded ? "0" : "0.001");
+  const Scope on("renderer.textures.bound", bounded ? "true" : "false");
   const Scope hold("renderer.textures.hold_s", "0.25");
   const Scope floor("renderer.textures.floor", "4");
-  const Scope runs("renderer.flight_only.geometry_copy_runs", by_runs ? "true" : "false");
+  const Scope runs("renderer.flight_only.geometry_copy_runs",
+                   how == Admitting::by_runs ? "true" : "false");
   Rig held;
   REQUIRE_MESSAGE(held.build(gpu.device, describe(tmp, false, look, look), plain(), true, look),
                   held.error);
@@ -1228,6 +1243,17 @@ static void admit_beside_swaps(bool by_runs) {
   for (u32 t = 0; t < k_tiles; ++t) {
     REQUIRE_MESSAGE(held.make(t, built[t]), held.error);
     REQUIRE_MESSAGE(built[t].textures.size() == 2, built[t].textures_why);
+  }
+  // `bounded`: the map tiles 0 and 2 have to themselves, out of the reader's reach for now. Every
+  // mesh is built, so nothing else looks for the file.
+  std::string kept;
+  for (const PlacementTexture& texture : built[0].textures)
+    if (texture.key != built[1].textures[0].key && texture.key != built[1].textures[1].key)
+      kept = texture::texture_cache_path(tmp.file("ddc"), texture.key);
+  const std::string away_from_it = kept + ".away";
+  if (bounded) {
+    REQUIRE_FALSE(kept.empty());
+    std::filesystem::rename(kept, away_from_it);
   }
   // The world's order, with no build in it.
   const auto put_in = [&](u32 tile, u32 slot) {
@@ -1298,7 +1324,8 @@ static void admit_beside_swaps(bool by_runs) {
     const u64 promotions = bound.promotions;
     const u64 uploaded = held.scene.texture_use().uploaded;
     const u32 from = step;
-    for (u32 f = 0; f < k_least || f % 8 != 0 || (f < k_most && bound.demotions == demotions); ++f)
+    for (u32 f = 0;
+         f < k_least || f % 8 != 0 || (!bounded && f < k_most && bound.demotions == demotions); ++f)
       fly_one(true);
     for (u32 f = 0; f < k_least || f % 8 != 0 || (f < k_most && bound.promotions == promotions);
          ++f)
@@ -1307,6 +1334,10 @@ static void admit_beside_swaps(bool by_runs) {
                 held.scene.texture_use().uploaded - uploaded, step - from};
   };
   const Pass first = pass();
+  if (bounded) {
+    CHECK(first.promotions == 1);  // the normal map's, by the first frame's settle
+    std::filesystem::rename(away_from_it, kept);
+  }
   const u64 overflows = held.scene.terrain_staging_overflows();
   const u64 allocations_before = mem::allocations_on_thread();
   const u64 buffers_before = gfx::buffers_created_on_thread();
@@ -1318,9 +1349,16 @@ static void admit_beside_swaps(bool by_runs) {
                               << " textures uploaded, " << second.demotions << " demotions, "
                               << second.promotions << " promotions; " << allocations
                               << " allocations and " << buffers << " device buffers");
-  // The premises: both kinds of swap, and a tile's own texture, came inside the counted pass.
-  CHECK(second.demotions >= 1);
-  CHECK(second.promotions >= 1);
+  // The premises: both kinds of swap (with the bound alone, the one there is), and a tile's own
+  // texture, came inside the counted pass.
+  if (bounded) {
+    CHECK(second.demotions == 0);
+    CHECK(second.promotions == 1);
+    CHECK(held.scene.texture_bound_use().settles == 1);
+  } else {
+    CHECK(second.demotions >= 1);
+    CHECK(second.promotions >= 1);
+  }
   CHECK(second.uploaded >= second.frames / 8);
   CHECK(allocations == 0);
   CHECK(buffers == 0);
@@ -1342,9 +1380,164 @@ static void admit_beside_swaps(bool by_runs) {
 }
 
 TEST_CASE("mesh textures: under a ceiling a tile's admission allocates nothing in a second pass") {
-  admit_beside_swaps(false);
+  admit_beside_swaps(Admitting::under_a_ceiling);
 }
 
 TEST_CASE("mesh textures: an admission under a ceiling allocates nothing recorded by runs either") {
-  admit_beside_swaps(true);
+  admit_beside_swaps(Admitting::by_runs);
+}
+
+TEST_CASE("mesh textures: with the bound on a tile's admission allocates nothing in a second pass") {
+  admit_beside_swaps(Admitting::bounded);
+}
+
+// **With the bound on, a tile's mesh shares the load's held texture and its instances are seen**
+// (W170; texture.md, "Stage 1: the bound, built", item 5). The rigs are the ceiling's cases'
+// without a ceiling: the spare holds tile 0's two maps and is placed nowhere, so nothing of the
+// load asks a level finer than the floor of 4 texels (level 3 of 32 texels) and every finer level
+// is a tile's instance's to ask. Three walks, each ending on the scene read whole, byte for byte:
+//
+//  - drawn first from 40 km, where the two maps stay without their level 0: the spread of the
+//    rocks' density is wide, so the check is only that it is not the whole chain. A pixel there is
+//    at least 40,000 * 0.0026 = 106 m, so level 1 needs 5.8 texels in it, and one repeat of 32
+//    texels in 580 m is enough; the rock has three in 6 m. Then from the rig's camera: a jump.
+//  - tiles handed over under the rig's camera with nobody asking: the frame that first draws them
+//    reads nothing and draws them from the floor, counted late; the reader's levels land in the
+//    frames after it as any promotion does, with no settle.
+//  - and asked about first, as the world asks: the frames between read the levels, and the frame
+//    that first draws the tiles brings in nothing.
+TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held texture, exactly") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const u32 look = test::k_tile_rock_textured;
+  test::TempDir tmp{"engine_renderer_mesh_textures_bound"};
+  Rig whole;
+  REQUIRE_MESSAGE(whole.build(gpu.device, describe(tmp, true, look, look), plain(), false, look),
+                  whole.error);
+  CapturedFrame w;
+  REQUIRE_MESSAGE(whole.shoot(w), whole.error);
+  const Scope on("renderer.textures.bound", "true");
+  const Scope floor("renderer.textures.floor", "4");
+  const auto start = [&](Rig& rig) {
+    REQUIRE_MESSAGE(rig.build(gpu.device, describe(tmp, false, look, look), plain(), true, look),
+                    rig.error);
+    REQUIRE(rig.scene.texture_bound_active());
+    REQUIRE(rig.scene.texture_bound_use().managed == 2);
+  };
+  const auto admit_all = [&](Rig& rig) {
+    for (u32 t = 0; t < k_tiles; ++t)
+      REQUIRE_MESSAGE(rig.admit(t, t), rig.error);
+    // Tile 1's and 3's base colour map; the rest is the load's.
+    CHECK(rig.scene.texture_use().uploaded == 1);
+    CHECK(rig.scene.texture_bound_use().arrivals == k_tiles);
+  };
+  // The finest level resident of the two held maps.
+  const auto finest = [&](const Rig& rig) {
+    Vector<GpuScene::TextureRecord> records;
+    rig.scene.texture_records(records);
+    u32 top = ~0u;
+    for (const GpuScene::TextureRecord& record : records)
+      if (!record.admitted) top = std::min(top, record.top);
+    return top;
+  };
+  const auto is_whole = [&](Rig& rig, const char* walk) {
+    CapturedFrame last;
+    REQUIRE_MESSAGE(rig.shoot(last), rig.error);
+    const Difference d = compare(w, whole, last, rig);
+    MESSAGE(walk << ": " << d.depth << " depths, " << d.color << " colours, " << d.ids
+                 << " ids over " << d.rock_pixels << " rock pixels");
+    CHECK(d.rock_pixels > 3000);
+    CHECK(d.depth == 0);
+    CHECK(d.ids == 0);
+    CHECK(d.color == 0);
+    CHECK(finest(rig) == 0);
+  };
+
+  {
+    Rig rig;
+    start(rig);
+    admit_all(rig);
+    REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
+    FrameDesc frame;
+    frame.camera.position = WorldPos{0.0, 20'000.0, 34'641.0};
+    frame.camera.target = WorldPos{0.0, 0.0, 0.0};
+    CaptureChannels channels;
+    channels.color = true;
+    CapturedFrame scratch;
+    for (u32 f = 0; f < 3; ++f)
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, scratch, &rig.error), rig.error);
+    MESSAGE("from 40 km the held maps are resident from level " << finest(rig));
+    CHECK(finest(rig) >= 1);
+    is_whole(rig, "far, then near");
+    CHECK(rig.scene.texture_bound_use().settles == 2);  // the first frame's, and the jump's
+    CHECK(rig.scene.texture_bound_use().late == 0);
+    CHECK(rig.scene.texture_bound_use().coarse_arrivals == 0);
+  }
+  {
+    Rig rig;
+    start(rig);
+    CapturedFrame scratch;
+    REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+    CHECK(finest(rig) == 3);  // nothing placed samples them
+    admit_all(rig);
+    REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
+    // The frame that first draws them asks the reader after it has taken what the reader had done,
+    // so no level can land in it.
+    REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+    CHECK(finest(rig) == 3);
+    CHECK(rig.scene.texture_bound_use().promotions == 0);
+    CHECK(rig.scene.texture_bound_use().coarse_arrivals >= 1);
+    const u64 late = rig.scene.texture_bound_use().late;
+    CHECK(late >= 1);
+    // Both held maps whole, by the frames alone.
+    u32 frames = 1;
+    while (frames < 2000 && rig.scene.texture_bound_use().promotions < 2) {
+      REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      ++frames;
+    }
+    MESSAGE("the unasked tiles were drawn coarse for up to " << frames << " frames");
+    REQUIRE(frames < 2000);
+    is_whole(rig, "handed over unasked");
+    CHECK(rig.scene.texture_bound_use().settles == 1);  // the first frame's alone
+    CHECK(rig.scene.texture_bound_use().late == late);
+    CHECK(rig.scene.texture_bound_use().arrival_waits == 0);
+    const u64 promotions = rig.scene.texture_bound_use().promotions;
+    // Past the sixty frames an evaluation is due after: it sees the tail itself.
+    for (u32 f = 0; f < 70; ++f)
+      REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+    CHECK(rig.scene.texture_bound_use().evaluations >= 2);
+    CHECK(rig.scene.texture_bound_use().promotions == promotions);
+    is_whole(rig, "and after the bound was worked out again");
+  }
+  {
+    Rig rig;
+    start(rig);
+    CapturedFrame scratch;
+    REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+    admit_all(rig);
+    Vector<SceneInstance> coming;
+    for (u32 t = 0; t < k_tiles; ++t)
+      place(t, rig.scene.mesh_room().first_mesh + rig.slot_of_tile[t], coming);
+    const std::span<const SceneInstance> asked(coming.data(), coming.size());
+    CHECK_FALSE(rig.renderer.textures_ready(asked));
+    u32 frames = 0;
+    while (frames < 2000 && !rig.renderer.textures_ready(asked)) {
+      REQUIRE_MESSAGE(rig.shoot(scratch), rig.error);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      ++frames;
+    }
+    MESSAGE("the tiles waited " << frames << " frames for their levels");
+    REQUIRE(frames < 2000);
+    CHECK(finest(rig) == 0);
+    REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
+    is_whole(rig, "asked about first");
+    CHECK(rig.scene.texture_bound_use().settles == 1);
+    CHECK(rig.scene.texture_bound_use().late == 0);
+    CHECK(rig.scene.texture_bound_use().coarse_arrivals == 0);
+    CHECK(rig.scene.texture_bound_use().arrival_waits >= 1);
+  }
 }

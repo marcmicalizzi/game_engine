@@ -4,7 +4,7 @@
 // texture.md, "Stage 3: the bytes go back to the device", item 7). A scene whose textures are held
 // by level swaps images inside its frames, and a swap allocates nothing: every list it touches is
 // reserved at the load to a bound stated here, and a swap or a read past its bound waits a frame. A
-// tile's admission under a ceiling pushes to the same lists and to a few of its own, and theirs are
+// tile's admission pushes to the same lists and to a few of its own, and theirs are
 // bounded by the mesh room and the texture room (W385, item 8). gpu_scene_texture_bound.cpp
 // reserves by these and tests against them; texture_bound_reserve_tests.cpp holds them with no
 // device.
@@ -69,7 +69,7 @@ constexpr bool staging_ring_fits(u64 capacity, u64 head, u64 tail, u64 bytes) no
 // finds one of the two.
 constexpr u64 texture_ring_bytes(u64 largest) noexcept { return 2 * largest; }
 
-// ---- a tile's admission under a ceiling (W385) ----
+// ---- a tile's admission (W385; with the bound alone too, W170) ----
 
 // The buffer copies one admitted mesh pushes, at the most (`GpuScene::admit_mesh`, which asserts
 // it): clusters, their LODs, positions, attributes, triangles, the two streams the ray tracing

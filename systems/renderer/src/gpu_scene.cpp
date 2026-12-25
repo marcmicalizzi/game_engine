@@ -1765,6 +1765,7 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
                      change.slots_written, error)) {
       return false;
     }
+    texture_bound_placed();  // W170: nothing with the bound off
   }
   {
     ENGINE_STARTUP_STAGE("tiles fit tables");
@@ -5480,12 +5481,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     // textures are the scene's for its life.
     if (mesh_room_.slots != 0) {
       for (const SceneTexture& held : scene_textures.all()) {
-        // A texture the bound holds by level is not offered: a tile's mesh brings its own whole,
-        // since the bound does not see a tile's instances. Under a ceiling alone it is (W167): the
-        // feedback reads every pixel that samples it, and a swap rewrites the tile's records too.
-        if (held.form != k_form_built ||
-            (texture_bound_manages(held.content) && texture_bound_slot(held.content) == ~0u))
-          continue;
+        // One held by level is offered too (W167, W170): the bound learns a tile's meshes, the
+        // feedback reads every pixel that samples it, and a swap rewrites the tile's records.
+        if (held.form != k_form_built) continue;
         TextureInfo info;
         info.slot = held.slot;
         info.normal_rg = held.stored == texture::TextureFormat::bc5;
