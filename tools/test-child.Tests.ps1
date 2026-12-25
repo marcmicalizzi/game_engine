@@ -117,7 +117,7 @@ try {
 
   # The sleeper starts a sleeper of its own and both write their ids, so what is left behind is looked
   # for by id. The timeout is what ends the case, so it is long enough for two starts beside a full
-  # machine: 20 s, and the ids are asked for only if they came.
+  # machine: 20 s. With no id written there was nothing to look for, and the check fails.
   $ids = Join-Path $scratch 'sleepers.txt'
   $sleeper = New-Script 'sleeper.ps1' @"
 param([string]`$Depth = 'first')
@@ -135,7 +135,7 @@ if (`$Depth -eq 'first') { & '$((Get-Process -Id $PID).Path)' -NoProfile -File `
   while (@(& $asleep).Count -gt 0 -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
   $left = @(& $asleep)
   Test-That 'one that outlives its timeout: killed, saying it had reached the script, and no process of its left' {
-    $r.Verdict -eq 'killed' -and $r.Seconds -ge 20 -and $r.Why -match 'after the 20 s this test gives a child, and had reached the script' -and $left.Count -eq 0
+    $r.Verdict -eq 'killed' -and $r.Seconds -ge 20 -and $r.Why -match 'after the 20 s this test gives a child, and had reached the script' -and (& $wrote) -match '^\d+' -and $left.Count -eq 0
   } { $r | Out-String; "ids: $(& $wrote); left: $($left -join ' ')" }
   Test-That 'and its mark is gone from the temp folder, which is this test''s own while it looks' {
     $marks.Count -eq 0 -and $markFolder.TrimEnd('\', '/') -eq $scratch
