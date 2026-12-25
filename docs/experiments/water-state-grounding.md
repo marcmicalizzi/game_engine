@@ -340,7 +340,8 @@ and [its sorptivity article](https://en.wikipedia.org/wiki/Sorptivity), read for
 
 - **Green and Ampt (1911)**: a sharp wetting front moving down into soil of uniform initial moisture;
   the rate f = K (1 + ψ Δθ / F) and the cumulative depth F = K t + ψ Δθ ln(1 + F / (ψ Δθ)), with K the
-  saturated conductivity, ψ the suction at the front, Δθ the moisture deficit (saturated less initial)
+  saturated conductivity as that article has it (**the law's own is about half of it**, W415, below the
+  table), ψ the suction at the front, Δθ the moisture deficit (saturated less initial)
   and the ponded depth taken as negligible. The rate starts high (capillarity dominates while F is
   small) and **falls towards K, not to zero**: over a deep unsaturated soil the front keeps moving down
   under gravity at K forever. The cumulative form is implicit and is solved numerically.
@@ -359,7 +360,7 @@ them, both read whole for the table, neither stating a licence; the source itsel
 below; SI by *derived* conversion, 1 in = 25.4 mm). The table as the two manuals print it, in inches
 and inches an hour, converted:
 
-| texture | θ_s (range) | θ_e (range), TxDOT's "initial" | ψ, TxDOT / SWMM (mm) | K_s, TxDOT (mm/h) | K, SWMM (mm/h) | ratio |
+| texture | θ_s (range) | θ_e (range), TxDOT's "initial" | ψ, TxDOT / SWMM (mm) | K_s, saturated: TxDOT (mm/h) | K, effective by the reading below: SWMM (mm/h) | ratio |
 |---|---|---|---|---|---|---|
 | sand | 0.437 (0.374–0.500) | 0.417 (0.354–0.480) | 49.5 / 49.0 | 236 | 120 | 2.0 |
 | loamy sand | 0.437 (0.363–0.506) | 0.401 (0.329–0.473) | 61.2 / 61.0 | 59.7 | 30.0 | 2.0 |
@@ -390,8 +391,14 @@ names the parameter the soil's saturated conductivity). TxDOT's is twice SWMM's 
 eleven to the tables' rounding (*derived*, the ratio column), four times on loam and once on silt
 loam; and **the two exceptions disappear if SWMM's loam (0.13 in/h) and silt loam (0.26 in/h) are
 swapped**, all eleven classes then sitting at 2 (0.52 / 0.26 and 0.27 / 0.13; *derived*), which points
-to a transposition in that table. A constant factor of two reads as one column being half the other
-by a convention for the Green–Ampt conductivity: **that is a reading, not something read**. The
+to a transposition in that table. **A constant factor of two is what the law's own conductivity gives**
+(W415, 2026-12-25; until then this page had it as a reading). An EPA report on infiltration models (Ravi
+and Williams 1998, EPA/600/R-97/128a, §4.3, after Bouwer 1966, whose paper was not opened) has the K of
+Green and Ampt's law an **effective** conductivity, about half the saturated one, because air stays in
+the wetted soil. By that rule TxDOT's column is the saturated K_s and
+SWMM's the effective K, whatever the second manual calls it. What was noted of the report is the rule
+and nothing of these two tables, so that SWMM's column was made by it still rests on the ratio; and the
+rule fits loam (four times apart) and silt loam (once) only with those two rows swapped. The
 porosity, its range and the suction are the same table in both (ψ to the tables' rounding), so the
 moisture and the suction are one set of 1983 numbers. TxDOT's second moisture column, which the first
 pass set aside as "initial content", **reads as the effective porosity** θ_e, the porosity less the
@@ -402,10 +409,17 @@ loam 0.068, clay loam 0.155, silty clay loam 0.039, sandy clay 0.109, silty clay
 summary of a course's copy of the same table names the column effective porosity with sand at 0.417
 and loam at 0.434 (search summary, **not read**; it identifies the column and gives no number used).
 **If that reading holds**, a Green–Ampt deficit Δθ for a dry soil is up to θ_e, not θ_s; until the
-1983 table is read, a design takes Δθ ≤ θ_e as the conservative bound. Which conductivity a Green–Ampt step
-should take — the saturated one or the one the 1983 parameters were derived with — is what the 1983
-paper says and was not read, so **K stays a scene number with the two columns as its bounds**, and
-the losses derived below are given with both.
+1983 table is read, a design takes Δθ ≤ θ_e as the conservative bound.
+
+**The K a step is given is the effective one** (W415). A saturated figure, from a soil table or a
+measurement, is halved by whoever hands it over: half of TxDOT's column, which on loam is 6.6 mm/h and
+not the 3.3 SWMM's table prints there. The engine's step halves nothing, since it cannot tell which
+figure it was given; its input is named for what it takes
+(`Inputs::ground_effective_conductivity_m_per_s`, [water_state](../subsystems/water_state.md)). A
+saturated figure handed over whole takes water too fast: by √2 while capillarity rules, where F is about
+√(2 K ψ Δθ t), and by 2 once the rate has settled to K (*derived*). The half is an "about", and what the
+1983 paper says of its own K is still not read, so **K stays a scene number**, with the saturated column
+as its upper bound.
 
 **Rawls, Brakensiek and Miller (1983) at the source.** Its only copy found as a file is a scan on a
 state agency's server; the fetch returned compressed image streams and no text, so the paper is
@@ -430,13 +444,15 @@ them (Bear 1972, via Freeze and Cherry) is an image that did not read.
 SWMM's where named). A bed losing at K a square metre (Green and Ampt's late rate, the
 unit-gradient limit) takes from a stream 1 m wide, per metre of channel: on the 1993 sand 65 ml/s, on loam
 3.7 ml/s, on clay 0.14 ml/s. A 10 l/s stream would be gone in about **150 m of sand, 2.7 km of loam (10.9
-km at the 1983 value), 70 km of clay**. While the bed is still taking water by capillarity the rate is
+km at the 1983 value), 70 km of clay**. **At the effective K, half of TxDOT's, each loss halves and each
+reach doubles**: about 300 m of sand, 5.5 km of loam, 140 km of clay (W415, *derived*), and those are the
+law's own settled figures. While the bed is still taking water by capillarity the rate is
 higher: with loam's ψ of 89 mm and a deficit of 0.3 (a choice for the example), f is 3.7 K at F = 10 mm
 and nears K once F passes ψ Δθ ≈ 27 mm, an hour or two of loam's K. So a stream released onto dry ground
 advances slowly over a bed that drinks hard, and once the bed is wet its loss settles to K; **it stops
 losing only where the ground below has no more room** — a finite soil store full, or a water table at the
-surface. A metre of loam with a deficit of 0.3 holds 300 mm, saturated in about 23 hours at loam's K
-(*derived*).
+surface. A metre of loam with a deficit of 0.3 holds 300 mm, taken at a steady K in about 23 hours at
+loam's saturated K and 45 at the effective one (*derived*).
 
 **Losing and gaining reaches** ([USBR, Yuma](https://www.usbr.gov/lc/yuma/programs/YAWMS/GROUNDWATER_river.html),
 read, after a USGS study). A stream gains where the water table beside it stands above its surface and
@@ -697,9 +713,9 @@ Everything below is this page's reading of the above, written for the design sta
    momentum for the spill over its lip to be the equations' (the diffusion wave does it too; the
    kinematic wave and the local inertial approximation do not drain or do not stand).
 3. **The ground absorbs until saturated**: one number per cell, the water the ground there holds, with a
-   static capacity (depth times deficit), a K and a capillary term from the bed's material (Green and
-   Ampt's form, the loss falling from capillarity's to K and to nothing when the store is full). A
-   water table, for gaining reaches, is a second number or a static field.
+   static capacity (depth times deficit), an effective K (§3) and a capillary term from the bed's
+   material (Green and Ampt's form, the loss falling from capillarity's to K and to nothing when the
+   store is full). A water table, for gaining reaches, is a second number or a static field.
 4. **White water from breaking and turbulence**: a surface concentration φ per cell, sourced by the energy
    the state loses there and carried and decayed by the equation of §5. The loss is what the scheme
    dissipates at a shock (a bore, a jump), or an eddy-viscosity onset of η_t > 0.65 √(g h), or a front
@@ -925,9 +941,10 @@ take, switched off by name here and W184's to tie separately.
 | Kurganov, Petrova (2007), *Comm. Math. Sci.* 5 | well-balanced, positivity-preserving central-upwind | search summary of the abstract; read through Bollermann et al. |
 | lisyarus, "Simulating water over terrain" | the pipe model's equations and limits as implemented | read (secondary) |
 | Ponce, Li, Simons (1978), online version; Ponce's diffusion-wave and Vedernikov pages | kinematic ≥ 171, diffusion ≥ 30; Vedernikov, F_ns 2 (Chézy) and 1.5 (Manning) | read |
+| Ravi, Williams (1998), EPA/600/R-97/128a, §4.3, after Bouwer (1966) | the K of Green and Ampt's law is an effective one, about half the saturated, for the air the wetted soil keeps (W415) | read in part (2026-12-23, T451: the report's text, its first 100,000 characters of 288,788); no copyright statement in that part; Bouwer not opened |
 | Rawls, Brakensiek, Miller (1983), *J. Hydraulic Eng.* 109(1), 62–70 | nothing directly: its table only through the two manuals below | not read (a scanned PDF that did not parse; the abstract as a search summary only); ASCE copyright |
 | Rawls et al. (1993), as TxDOT's hydraulic design manual's Table 4-27 cites it | θ_s and θ_e with ranges, ψ, the saturated K by texture | read (secondary, the table whole); no licence stated |
-| Rawls et al. (1983), as a SWMM help page cites it | ψ, porosity, the Green–Ampt K by texture; Horton's guidance | read (secondary, the table whole); no licence stated; its citation joins the 1983 paper to the 1982 one |
+| Rawls et al. (1983), as a SWMM help page cites it | ψ, porosity, a K by texture (saturated by its own label, read here as the effective one; §3); Horton's guidance | read (secondary, the table whole); no licence stated; its citation joins the 1983 paper to the 1982 one |
 | Rawls, Brakensiek, Saxton (1982), *Trans. ASAE* 25(5), 1316 | nothing: its saturated conductivities not reached | not read |
 | Clapp, Hornberger (1978) via Dingman (2002), CSDMS's TopoFlow page | the spread of an air-entry head within a texture, as large as its mean | read (secondary); no licence stated |
 | Tavakkol, Lynett (2017), Celeris | Boussinesq on the GPU, faster than real time | abstracts (arXiv, ICCE) |
