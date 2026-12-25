@@ -269,13 +269,6 @@ f64 displacement_length(f64 w, f64 h) noexcept {
   return 1.5 * w / (1.0 + 0.8 * w / h);
 }
 
-CanyonRegime canyon_regime(f64 h, f64 street_w) noexcept {
-  const f64 r = street_w > 0.0 ? h / street_w : 1e300;
-  if (r < k_wake_interference_hw) return CanyonRegime::isolated_roughness;
-  if (r < k_skimming_hw) return CanyonRegime::wake_interference;
-  return CanyonRegime::skimming;
-}
-
 f64 windbreak_share(f64 x_over_h, f64 density) noexcept {
   if (!(x_over_h > 0.0) || !(density > k_belt_least_density)) return 1.0;
   const f64 d = density > 1.0 ? 1.0 : density;

@@ -41,7 +41,6 @@ So **the lid is doing part of the work**: with the top at 2.5 H the vertical mod
 **Invariants.** Each held by a case in `tests/wind_field_tests.cpp`. The closed forms are checked against their own formula or table: they check the code, not the model.
 
 - A cube's cavity is Fackrell's 1.452 H as a closed form. **Calibration set**: after the step the floor's wind reattaches **1.491 H** behind it (1.454 H in the zones' field before the step), inside 1.43 to 1.72 H. That range is **the spread of four LES runs** ERCOFTAC lists about **one measurement**, Martinuzzi and Tropea's 1.612 H for a cube in a developed channel flow (not a log-law boundary layer); the model's figure is 7.5 % short of it and is the prescribed zone length surviving the solve, so the case is loose: it tests Fackrell's formula and that the step does not destroy it, not the solver's own answer.
-- A street's regime is Oke's by H/W (0.3 and 0.7).
 - A windbreak's lee is the extension service's table at its rows (conifer, solid fence) and the open wind under 20 % density, upwind, and past 40 heights.
 - A spruce canopy's half height has exp(−1.2) of its top's wind; Taylor and Lee's crest speed-up is 2 h / L for a ridge and 1.6 h / L for a hill.
 - The maximum upwind slope is positive behind a ridge, negative on its crest, less on its windward slope than its lee, and 0 on flat ground.
