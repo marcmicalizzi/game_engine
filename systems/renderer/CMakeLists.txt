@@ -38,6 +38,8 @@ engine_module(NAME renderer LAYER systems
           src/capture.cpp src/named_parts.cpp src/coverage_census.cpp src/terrain.cpp src/terrain_materials.cpp src/camera_path.cpp src/flythrough.cpp
           src/rt_capacity.cpp src/shadow_cascades.cpp src/lamp_shadow_maps.cpp src/caster_volume.cpp src/eye_shell.cpp src/crown_priors.cpp src/tile_layout.cpp src/pair_shift.cpp
           src/pair_account.cpp src/ground_sample.cpp src/ring_forms.cpp src/scene_admission.cpp
+          # W430: what a frame reaches, by mesh and by page, and the census's own rays for it.
+          src/reach_census.cpp src/reach_rays.cpp
           # R268: when the cluster structure cache grows and how far (rt_cache_growth.h).
           src/rt_cache_growth.cpp
           src/terrain_time.cpp
@@ -140,6 +142,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/vertex_color_tests.cpp
                     # R417: what the chain builds for what owns no pixel, counted with no device.
                     tests/coverage_census_tests.cpp
+                    # W430: what a frame reaches, counted with no device.
+                    tests/reach_census_tests.cpp
                     # R236: a material mapped by its surface's own facing.
                     tests/projected_material_tests.cpp
                     # R261: an instance's tint, in every reader of a surface's colour.

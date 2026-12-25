@@ -2128,6 +2128,130 @@ TEST_CASE("flythrough: the coverage census counts the cubes behind the ridge uns
   CHECK(census.coverage().frames_compared == 3);
 }
 
+// **What a frame reaches, against the frame's own counts** (W430; reach_census.h). Rasterized with
+// traced shadows and no occlusion culling: the lists hold what the statistics say, the camera's
+// rays hit what was drawn and never what is only a caster, and the sun's stop on something.
+TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hits") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  World world;
+  REQUIRE_MESSAGE(world.write(), world.error);
+  RenderSettings settings;
+  settings.shadows = ShadowMode::RayTraced;
+  settings.occlusion = false;
+  Rig rig;
+  if (!rig.build(gpu.device, world.desc, settings, 170, 98)) {
+    const bool unavailable = rig.error == "unavailable";
+    if (unavailable) {
+      MESSAGE("traced shadows are unavailable on " << gpu.device.adapter().name);
+      return;
+    }
+    FAIL(rig.error);
+  }
+  std::string why;
+  if (!ReachRays::available(rig.renderer.settings(), gpu.device, &why)) {
+    MESSAGE("the reach census traces no rays here: " << why);
+    return;
+  }
+  CameraPath path;
+  REQUIRE_MESSAGE(parse_camera_path(k_path_json, &rig.data.terrain, path, world.error),
+                  world.error);
+  VisibleCensus census;
+  REQUIRE_MESSAGE(census.create(gpu.device, rig.scene, &world.error), world.error);
+  CHECK(reach_summary(census.reach(), 1).is_null());
+  CaptureChannels channels;
+  channels.color = false;
+  channels.ids = true;
+  const u32 frames = path.frame_count();
+  REQUIRE(frames > 0);
+  FrameDesc frame;
+  frame.camera = camera_path_frame(path, frames - 1, frames);  // over the ridge, the cubes in view
+  CapturedFrame shot;
+  REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &world.error), world.error);
+  REQUIRE_MESSAGE(census.count_reach(rig.scene, rig.renderer, frame, &world.error), world.error);
+  const Stats& stats = rig.renderer.stats();
+  const ReachFrame& one = census.reach().last();
+  CHECK(one.rays);
+  CHECK(one.drawn_entries == stats.visible_pairs());
+  CHECK(one.caster_entries == stats.shadow_casters);
+  CHECK(one.cascade_entries == 0);
+  const auto clusters = [&one](ReachClass c) {
+    return one.reach.clusters[static_cast<u32>(c)].count;
+  };
+  CHECK(clusters(ReachClass::drawn) > 0);
+  CHECK(clusters(ReachClass::hit_camera) > 0);
+  CHECK(clusters(ReachClass::hit_shadow) > 0);
+  CHECK(clusters(ReachClass::hit_bounce) > 0);
+  u32 camera_on_casters = 0;
+  for (const u8 bits : census.reach().walk_clusters()) {  // one frame: the walk is the frame
+    if ((bits & k_reach_ray_camera) != 0 && reach_in_class(bits, ReachClass::caster_only))
+      ++camera_on_casters;
+  }
+  CHECK(camera_on_casters == 0);
+  // The tables are the scene's, and a second frame makes no buffer and keeps the count.
+  CHECK(census.reach().tables().mesh_of_cluster.size() == rig.data.lod.lod.size());
+  REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &world.error), world.error);
+  REQUIRE_MESSAGE(census.count_reach(rig.scene, rig.renderer, frame, &world.error), world.error);
+  CHECK(census.reach().frames() == 2);
+  CHECK(census.reach().last().drawn_entries == rig.renderer.stats().visible_pairs());
+}
+
+// The low setting: cascaded maps and no acceleration structures. The cascades' runs are counted,
+// and every class that needs a ray is null rather than none.
+TEST_CASE("flythrough: the reach census counts the cascades' runs and claims no ray") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  World world;
+  REQUIRE_MESSAGE(world.write(), world.error);
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Cascaded;
+  Rig rig;
+  if (!rig.build(gpu.device, world.desc, settings, 170, 98)) {
+    const bool unavailable = rig.error == "unavailable";
+    if (unavailable) {
+      MESSAGE("the cascades are unavailable on " << gpu.device.adapter().name);
+      return;
+    }
+    FAIL(rig.error);
+  }
+  CameraPath path;
+  REQUIRE_MESSAGE(parse_camera_path(k_path_json, &rig.data.terrain, path, world.error),
+                  world.error);
+  VisibleCensus census;
+  REQUIRE_MESSAGE(census.create(gpu.device, rig.scene, &world.error), world.error);
+  CaptureChannels channels;
+  channels.color = false;
+  channels.ids = true;
+  const u32 frames = path.frame_count();
+  REQUIRE(frames > 0);
+  FrameDesc frame;
+  frame.camera = camera_path_frame(path, frames - 1, frames);
+  CapturedFrame shot;
+  REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &world.error), world.error);
+  REQUIRE_MESSAGE(census.count_reach(rig.scene, rig.renderer, frame, &world.error), world.error);
+  const Stats& stats = rig.renderer.stats();
+  const ReachFrame& one = census.reach().last();
+  CHECK_FALSE(one.rays);
+  CHECK(one.drawn_entries == stats.visible_pairs());
+  CHECK(stats.shadow_pairs > 0);
+  CHECK(one.cascade_entries == stats.shadow_pairs);
+  const JsonValue block = reach_summary(census.reach(), 1);
+  const JsonValue* walk = block.find("walk");
+  REQUIRE(walk != nullptr);
+  const JsonValue* hit = walk->find("hit");
+  const JsonValue* casters = walk->find("caster_only");
+  REQUIRE(hit != nullptr);
+  REQUIRE(casters != nullptr);
+  CHECK(hit->is_null());
+  CHECK_FALSE(casters->is_null());
+}
+
 TEST_CASE("flythrough: occlusion culling changes no pixel on the path, and culls what is hidden") {
   Gpu gpu;
   if (!gpu.ok) {

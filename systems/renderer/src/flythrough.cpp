@@ -1200,6 +1200,8 @@ void VisibleCensus::destroy() noexcept {
   if (device_ != nullptr && slots_.buffer.valid()) gfx::destroy_buffer(*device_, slots_);
   staging_ = gfx::BufferResource{};
   slots_ = gfx::BufferResource{};
+  reach_rays_.destroy();
+  reach_ = ReachCounter{};  // the next scene's tables are its own (W430)
   device_ = nullptr;
 }
 
