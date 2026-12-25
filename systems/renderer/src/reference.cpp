@@ -52,6 +52,11 @@ bool read_buffer(const gfx::Device& device, const gfx::BufferResource& source, u
   return ok;
 }
 
+// Whether the scene's water can wet its ground (R344).
+bool scene_wets_ground(const GpuScene& scene) noexcept {
+  return scene.water_shore_count() != 0u || scene.water_live_count() != 0u;
+}
+
 }  // namespace
 
 bool reference_available(const ResolvedSettings& resolved, const gfx::Device& device,
@@ -148,9 +153,135 @@ bool ReferenceRenderer::create(const gfx::Device& device, GpuScene& scene, Scene
   return true;
 }
 
-bool ReferenceRenderer::ground_wets() const noexcept {
-  return scene_->water_shore_count() != 0u || scene_->water_live_count() != 0u;
+gfx::PathTraceParams frame_trace_params(GpuScene& scene, SceneRenderer& renderer,
+                                        const Camera& camera, const ReferenceSettings& settings,
+                                        const gfx::BufferResource& block,
+                                        const gfx::BufferResource& lights) {
+  const RenderSettings& resolved = renderer.settings().settings;
+  FrameLighting lighting;
+  // With a sky, the frame's own: its lights, and its block and tables, which the frame just built
+  // and nothing touches until the renderer draws again (sky.h).
+  const bool sky = renderer.sky().active() && !settings.uniform_sky;
+  if (sky) {
+    frame_lighting(scene.data(), renderer.frame_sky(), lighting, camera.position);
+  } else {
+    frame_lighting(scene.data(), settings.frame_index,
+                   lighting_options(resolved, settings.sky_time_s), lighting, camera.position);
+  }
+  std::memcpy(lights.mapped, lighting.lights, sizeof(lighting.lights));
+
+  const View& view = renderer.views()[0];
+  gfx::PathTraceParams params{};
+  params.clip_to_ray = view.clip_to_ray;
+  // The frame's space, as the resolve's (ADR-0053): the eye at its origin, and the frame's
+  // top-level structure, which the frame just built, in it.
+  params.camera = Vec4{0.0f, 0.0f, 0.0f, 0.0f};
+  params.eye = gfx::frame_eye(frame_eye(camera));
+  params.sky = lighting.sky;
+  params.sun = lighting.sun;
+  params.ground = lighting.ground;
+  params.background = gfx::pack_unorm_rgba8(lighting.sky);
+  params.clusters = scene.clusters.address;
+  params.mesh = scene.meshes.address;
+  params.triangles = scene.triangles.address;
+  params.instances = scene.instances.address;
+  params.attributes = scene.attributes.address;
+  params.extra = scene.extra.address;
+  params.extra_vertices = scene.extra_vertices;
+  params.materials = scene.materials.address;
+  params.cluster_materials = scene.cluster_materials.address;
+  // The same rule the resolve follows: a null list means entry i is {0, i}, which is what a
+  // frame drawn without the cull pass produces. The reference always runs with culling on
+  // (the acceleration structure chain forces it), so this is the cull's own list.
+  params.visible = resolved.cull ? scene.visible.address : 0;
+  params.hit_entries = scene.hit_entries.address;
+  params.lights = lights.address;
+  params.width = renderer.width();
+  params.height = renderer.height();
+  params.light_count = lighting.light_count;
+  // The frame's fires and lamps where it uploaded them for the resolve (R346), from the first fire,
+  // as a traced hit reads them (R347): the same records, read in place, the fires at this frame's
+  // clock. `lighting` above is the frame's leading lights alone, so each is lit once.
+  params.lamp_count = renderer.stats().fire_lights + renderer.stats().lamp_lights;
+  params.lamps = params.lamp_count != 0 ? renderer.frame_lamps_address() : 0;
+  // The ground's wetness (R344), by the words the frame's resolve was given (record_frame): the
+  // records, the grids of the place that frame wrote — the one before the next recording's — and the
+  // clocks at the same world time.
+  if (scene_wets_ground(scene)) {
+    const FramePlace drawn = FramePlaces::before(renderer.frame_places().write());
+    params.water_shores = scene.water_shores_address();
+    params.water_shore_count = scene.water_shore_count();
+    if (scene.water_live_count() != 0u) {
+      params.water_live = scene.water_live_grid_address(drawn, 0);
+      params.water_live_count = params.water_live != 0 ? scene.water_live_count() : 0u;
+    }
+    params.water_live_flags = scene.water_live_relief() ? gfx::k_water_live_relief : 0u;
+    params.water_white_tier = water_white_tier_tunable();
+    params.water_time_s = gfx::water_clock(settings.world_time_s);
+    params.water_tide_phase = gfx::water_tide_phase(settings.world_time_s);
+    params.shadow_flags = wet_ground_flags(settings.frame_index);
+  }
+  params.scene = scene.tlas_slot();
+  params.max_bounces = settings.max_bounces;
+  params.seed = settings.seed;
+  params.ray_bias = lighting.shadow_bias;
+  params.ray_bias_steps = lighting.shadow_bias_steps;
+  // The resolve's UV frame, which a world tile's material lookup places its corner in.
+  params.terrain_uv_x0_mm = static_cast<i32>(scene.terrain_uv().x0_mm);
+  params.terrain_uv_z0_mm = static_cast<i32>(scene.terrain_uv().z0_mm);
+  params.terrain_uv_per_mm = static_cast<f32>(1.0 / static_cast<f64>(scene.terrain_uv().size_mm));
+  // The frame's own dither (RenderSettings::dither), at the reference's 8-bit output: the noise the
+  // resolve put on the same pixel, so the two pictures differ by what was drawn and not by it.
+  params.flags = (settings.uniform_sky ? gfx::k_pt_uniform_sky : 0u) |
+                 (settings.pixel_center ? gfx::k_pt_pixel_center : 0u) |
+                 (resolved.dither ? gfx::k_pt_dither : 0u) |
+                 (scene.has_masked() ? gfx::k_pt_alpha_masks : 0u) |
+                 (settings.one_lamp ? gfx::k_pt_one_lamp : 0u);
+  params.sky_params = sky ? renderer.sky_params_address() : 0;
+  // A furnace is a closed environment and *nothing else*: a furnace with a sun in it does not
+  // test energy conservation, it tests the sun. So the flag that makes the environment uniform
+  // also puts the sun and the analytic lights out.
+  if (settings.uniform_sky) {
+    params.sun.w = 0.0f;
+    params.light_count = 0;
+    params.lamp_count = 0;
+    params.lamps = 0;
+  }
+  // The sand's detail: the block the frame's resolve read, the same numbers and the same wind at
+  // the same surface time, which the path tracer draws unfiltered (path_trace.slang says why).
+  if (scene.ground_detail()) {
+    gfx::GroundDetailParams detail = scene.ground_detail_params();
+    // And the resolve's frame, at the same eye (gfx.md, "Far from the origin").
+    gfx::ground_detail_frame(detail, camera.position, camera.position);
+    std::memcpy(static_cast<u8*>(block.mapped) + sizeof(gfx::PathTraceParams), &detail,
+                sizeof(detail));
+    params.ground_detail = block.address + sizeof(gfx::PathTraceParams);
+  }
+  return params;
 }
+
+gfx::Specialization trace_specialization(GpuScene& scene, SceneRenderer& renderer, bool wet) {
+  // R389: the lamps' webs, where the renderer read one; R244: the meshes' vertex colours, where the
+  // scene holds them; R261: the instances' tints, where one is declared; R270: the panes' share,
+  // where the load took it; R469: the clear coats, the same; and the shore fade the resolve's water
+  // pipelines are keyed by (W373), which decides whether a live film is a sheet. A live sheet's
+  // variance is by the resolve's law too: the flume's runs (W365), and the budget of the flow's
+  // ripples (R274), which with no footprint here stays in the lobe (water_ground.slang). With none
+  // of them the tracer is made with no constant, the one it was.
+  gfx::Specialization spec;
+  if ((renderer.resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u)
+    spec.set(gfx::k_spec_scene_webs, 1u);
+  vertex_color_specialize(spec, scene.data().vertex_colors.any());
+  scene_tint_specialize(spec, scene.data().tinted);
+  if (scene.gives_transmitted_share()) spec.set(gfx::k_spec_transmit_share, 1u);
+  water_shore_fade_specialize(spec, wet);
+  water_live_flume_specialize(spec, wet, renderer.resolve_diagnose());
+  water_live_detail_specialize(spec, wet, renderer.resolve_diagnose());
+  scene_coat_specialize(spec, scene.has_coated_materials());
+  return spec;
+}
+
+bool ReferenceRenderer::ground_wets() const noexcept { return scene_wets_ground(*scene_); }
 
 bool ReferenceRenderer::create_pipelines(std::string* error) {
   // R344: a scene whose water can wet its ground traces with the module that reads the wetness, over
@@ -163,24 +294,7 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   const gfx::DescriptorSetLayoutHandle set_layout = scene_->bindless().layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
   gfx::PipelineBatch batch(*device_);  // the two side by side (pipeline_batch.h)
-  // R389: the lamps' webs, where the renderer read one; R244: the meshes' vertex colours, where the
-  // scene holds them; R261: the instances' tints, where one is declared; R270: the panes' share,
-  // where the load took it; R469: the clear coats, the same; and the shore fade the resolve's water
-  // pipelines are keyed by (W373), which decides whether a live film is a sheet. A live sheet's
-  // variance is by the resolve's law too: the flume's runs (W365), and the budget of the flow's
-  // ripples (R274), which with no footprint here stays in the lobe (water_ground.slang). With none
-  // of them the tracer is made
-  // with no constant, the one it was.
-  gfx::Specialization spec;
-  if ((renderer_->resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u)
-    spec.set(gfx::k_spec_scene_webs, 1u);
-  vertex_color_specialize(spec, scene_->data().vertex_colors.any());
-  scene_tint_specialize(spec, scene_->data().tinted);
-  if (scene_->gives_transmitted_share()) spec.set(gfx::k_spec_transmit_share, 1u);
-  water_shore_fade_specialize(spec, wet);
-  water_live_flume_specialize(spec, wet, renderer_->resolve_diagnose());
-  water_live_detail_specialize(spec, wet, renderer_->resolve_diagnose());
-  scene_coat_specialize(spec, scene_->has_coated_materials());
+  const gfx::Specialization spec = trace_specialization(*scene_, *renderer_, wet);
   const bool traced =
       spec.count != 0u
           ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
@@ -283,109 +397,11 @@ bool ReferenceRenderer::render(const Camera& camera, const ReferenceSettings& se
   if (!renderer_->render_offscreen(frame, error)) return false;
   out.visible_pairs = renderer_->stats().visible_pairs();
 
-  const RenderSettings& resolved = renderer_->settings().settings;
-  FrameLighting lighting;
-  // With a sky, the frame's own: its lights, and its block and tables, which the frame just built
-  // and nothing touches until the renderer draws again (sky.h).
-  const bool sky = renderer_->sky().active() && !settings.uniform_sky;
-  if (sky) {
-    frame_lighting(scene_->data(), renderer_->frame_sky(), lighting, camera.position);
-  } else {
-    frame_lighting(scene_->data(), settings.frame_index,
-                   lighting_options(resolved, settings.sky_time_s), lighting, camera.position);
-  }
-  std::memcpy(lights_.mapped, lighting.lights, sizeof(lighting.lights));
-
-  const View& view = renderer_->views()[0];
-  gfx::PathTraceParams params{};
-  params.clip_to_ray = view.clip_to_ray;
-  // The frame's space, as the resolve's (ADR-0053): the eye at its origin, and the frame's
-  // top-level structure, which the frame just built, in it.
-  params.camera = Vec4{0.0f, 0.0f, 0.0f, 0.0f};
-  params.eye = gfx::frame_eye(frame_eye(camera));
-  params.sky = lighting.sky;
-  params.sun = lighting.sun;
-  params.ground = lighting.ground;
+  gfx::PathTraceParams params =
+      frame_trace_params(*scene_, *renderer_, camera, settings, params_, lights_);
   params.accum = accum_.address;
   params.output = output_.address;
   params.coverage = coverage_.address;
-  params.background = gfx::pack_unorm_rgba8(lighting.sky);
-  params.clusters = scene_->clusters.address;
-  params.mesh = scene_->meshes.address;
-  params.triangles = scene_->triangles.address;
-  params.instances = scene_->instances.address;
-  params.attributes = scene_->attributes.address;
-  params.extra = scene_->extra.address;
-  params.extra_vertices = scene_->extra_vertices;
-  params.materials = scene_->materials.address;
-  params.cluster_materials = scene_->cluster_materials.address;
-  // The same rule the resolve follows: a null list means entry i is {0, i}, which is what a
-  // frame drawn without the cull pass produces. The reference always runs with culling on
-  // (the acceleration structure chain forces it), so this is the cull's own list.
-  params.visible = resolved.cull ? scene_->visible.address : 0;
-  params.hit_entries = scene_->hit_entries.address;
-  params.lights = lights_.address;
-  params.width = width_;
-  params.height = height_;
-  params.light_count = lighting.light_count;
-  // The frame's fires and lamps where it uploaded them for the resolve (R346), from the first fire,
-  // as a traced hit reads them (R347): the same records, read in place, the fires at this frame's
-  // clock. `lighting` above is the frame's leading lights alone, so each is lit once.
-  params.lamp_count = renderer_->stats().fire_lights + renderer_->stats().lamp_lights;
-  params.lamps = params.lamp_count != 0 ? renderer_->frame_lamps_address() : 0;
-  // The ground's wetness (R344), by the words the frame's resolve was given (record_frame): the
-  // records, the grids of the place that frame wrote — the one before the next recording's — and the
-  // clocks at the same world time.
-  if (ground_wets()) {
-    const FramePlace drawn = FramePlaces::before(renderer_->frame_places().write());
-    params.water_shores = scene_->water_shores_address();
-    params.water_shore_count = scene_->water_shore_count();
-    if (scene_->water_live_count() != 0u) {
-      params.water_live = scene_->water_live_grid_address(drawn, 0);
-      params.water_live_count = params.water_live != 0 ? scene_->water_live_count() : 0u;
-    }
-    params.water_live_flags = scene_->water_live_relief() ? gfx::k_water_live_relief : 0u;
-    params.water_white_tier = water_white_tier_tunable();
-    params.water_time_s = gfx::water_clock(settings.world_time_s);
-    params.water_tide_phase = gfx::water_tide_phase(settings.world_time_s);
-    params.shadow_flags = wet_ground_flags(settings.frame_index);
-  }
-  params.scene = scene_->tlas_slot();
-  params.max_bounces = settings.max_bounces;
-  params.seed = settings.seed;
-  params.ray_bias = lighting.shadow_bias;
-  params.ray_bias_steps = lighting.shadow_bias_steps;
-  // The resolve's UV frame, which a world tile's material lookup places its corner in.
-  params.terrain_uv_x0_mm = static_cast<i32>(scene_->terrain_uv().x0_mm);
-  params.terrain_uv_z0_mm = static_cast<i32>(scene_->terrain_uv().z0_mm);
-  params.terrain_uv_per_mm = static_cast<f32>(1.0 / static_cast<f64>(scene_->terrain_uv().size_mm));
-  // The frame's own dither (RenderSettings::dither), at the reference's 8-bit output: the noise the
-  // resolve put on the same pixel, so the two pictures differ by what was drawn and not by it.
-  params.flags = (settings.uniform_sky ? gfx::k_pt_uniform_sky : 0u) |
-                 (settings.pixel_center ? gfx::k_pt_pixel_center : 0u) |
-                 (resolved.dither ? gfx::k_pt_dither : 0u) |
-                 (scene_->has_masked() ? gfx::k_pt_alpha_masks : 0u) |
-                 (settings.one_lamp ? gfx::k_pt_one_lamp : 0u);
-  params.sky_params = sky ? renderer_->sky_params_address() : 0;
-  // A furnace is a closed environment and *nothing else*: a furnace with a sun in it does not
-  // test energy conservation, it tests the sun. So the flag that makes the environment uniform
-  // also puts the sun and the analytic lights out.
-  if (settings.uniform_sky) {
-    params.sun.w = 0.0f;
-    params.light_count = 0;
-    params.lamp_count = 0;
-    params.lamps = 0;
-  }
-  // The sand's detail: the block the frame's resolve read, the same numbers and the same wind at
-  // the same surface time, which the path tracer draws unfiltered (path_trace.slang says why).
-  if (scene_->ground_detail()) {
-    gfx::GroundDetailParams detail = scene_->ground_detail_params();
-    // And the resolve's frame, at the same eye (gfx.md, "Far from the origin").
-    gfx::ground_detail_frame(detail, camera.position, camera.position);
-    std::memcpy(static_cast<u8*>(params_.mapped) + sizeof(gfx::PathTraceParams), &detail,
-                sizeof(detail));
-    params.ground_detail = params_.address + sizeof(gfx::PathTraceParams);
-  }
 
   const u32 batch = settings.batch == 0 ? settings.spp : settings.batch;
   const u32 groups_x = gfx::path_trace_group_count(width_);
