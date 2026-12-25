@@ -1381,11 +1381,12 @@ static_assert(sizeof(ResolveLight) == 64);
 
 // **A light that casts no shadow** (R464; renderer.md, "A lamp that casts no shadow"): `spot.z`
 // below zero. A radius is never negative and such a light has no ray for one to stop, so the word
-// was free and the struct is the size it was. material.slang's `light_casts` is its one reader, and
-// the resolve, a traced hit and the reference path tracer ask it before they ask a ray. It reads
-// the word only in a pipeline given this constant, true, which the renderer does where a lamp the
-// frame lights is such a one; unset, every light casts, and the read drops out at the driver's
-// compile. **A light with the word in a pipeline without the constant** has its shadow ray run a
+// was free and the struct is the size it was. material.slang's `light_casts` is the shaders' one
+// test of it, and the resolve, a traced hit and the reference path tracer ask it before they ask a
+// ray; the renderer reads it once, to fit such a light no volume of casters. The shaders read the
+// word only in a pipeline given this constant, true, which the renderer does where a lamp the frame
+// lights is such a one; unset, every light casts, and the read drops out at the driver's compile.
+// **A light with the word in a pipeline without the constant** has its shadow ray run a
 // metre past it, which is a wrong picture: whoever writes the word sets the constant.
 inline constexpr f32 k_light_unshadowed = -1.0f;
 inline constexpr u32 k_spec_scene_unshadowed_lamps = 464u;
