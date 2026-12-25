@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R525",
+  "reason": "R525: the experiments README indexes clear-sky-zenith-grounding.md (one row), and the renderer page names the corrected zenith luminance with a link to it",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 34,
+    "page:docs/experiments/README.md": 394
+  }
+}
