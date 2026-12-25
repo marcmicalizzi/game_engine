@@ -40,7 +40,7 @@ through).
 | χ against the mean leaf angle ᾱ | `ᾱ = 9.65 (3 + χ)^−1.65` radians (χ = 1 gives 56°); the page's own inverse is written with the symbols misordered | Campbell 1990, as in Albasha 2020, eq. 13 | read (secondary); the order checked by χ = 1 ↔ 57° and by Liu's χ ≈ 0.5 at 70° |
 | χ of wheat | 1.14–2.07 at stem extension; about 0.50 at flag-leaf ligulation, mean leaf angle about 70° (erect) | Liu and others 2021 | read |
 | Ω of wheat | 0.79 at 17.5 cm rows, 0.67 at 35 cm; varies up to 30 % with row and sun direction | Liu and others 2021 | read |
-| k of a "grass type" canopy | about 0.3–0.5 (broad leaves 0.7–1.5) | Monsi and Saeki 1953 (English translation, *Ann. Bot.* 95:549, 2005) | excerpt |
+| k of a "grass type" canopy | about 0.3–0.5 (broad leaves 0.7–1.5) | Monsi and Saeki 1953 (English translation, *Ann. Bot.* 95:549, 2005) | excerpt; refused 2026-12-24 (sign-in, bot check) |
 | Ryegrass interception | 95 % of midday midsummer light at a leaf area index of 7.1 (so k ≈ ln 20 / 7.1 ≈ 0.42) | Brougham 1958, *Aust. J. Agric. Res.* | excerpt; the k derived |
 | Light at the bottom of a crop, flecks aside | 3.7 % of the PAR above a wheat canopy, 2.4 % under white mustard | Kaiser, Morales and Harbinson 2018, "Fluctuating light takes crop photosynthesis on a rollercoaster ride", *Plant Physiol.* 176:977 | read |
 | Grassland leaf area index | 1.71 (0.29–5.0) | Scurlock, Asner and Gower 2001 ([grass-sward.md](grass-sward.md)) | read (G90) |
@@ -1055,7 +1055,8 @@ is the owner's walk; that its error is two thirds of the cards' is the arithmeti
 **What the light on the ground does.** The kept leaves carry their stand-ins' area, so the leaf area
 projected towards the sun is the drawn leaves' at every sun height, and so, to first order, is the
 mean light reaching the ground (the gap fraction of a random stand; the reader of this row worked it
-with Monsi and Saeki's law, which this page has not opened). The second order is the term
+with Monsi and Saeki's law, not opened, read as Bailey and Fu 2022 restate it, *Agric. For. Meteorol.*
+322:109009, eq. 14). The second order is the term
 A² / 2N in the gap fraction's log, A the projected leaf area of the patch and N its separate
 leaves: fewer, wider leaves leave the ground darker by about that share, which with this recipe's
 leaf area (3.5) is under 1 % with the sun overhead and above 45°, about 2 % at 30° and about 7 % at
