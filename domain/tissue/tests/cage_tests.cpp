@@ -266,7 +266,7 @@ TEST_CASE("cage: each side of ADR-0029's 256, warned past it unless the volume i
     REQUIRE(line.find("cage")->find("verdict") != nullptr);
     std::string_view verdict;
     line.find("cage")->find("verdict")->get_string(verdict);
-    CHECK(verdict == (side.warnings != 0 ? "Wide" : "Ok"));
+    CHECK(verdict == std::string_view(side.warnings != 0 ? "Wide" : "Ok"));
     // The validator says the same of the cage: a warning that fails, and never an error.
     TissueReport report;
     validate_tissue(cage, ValidateOptions{}, report);
