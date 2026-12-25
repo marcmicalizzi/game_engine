@@ -1555,8 +1555,8 @@ two amplitudes, so `unit` rounds each cell to two thirds or whole (about half ea
 field's side of the cell draws 0.83 or 1.17 of the class (the edge's 0.667 or 1 over the cover's
 0.165) where its paint is 1: the mean over cells is the paint, a step of 17 % either way from cell
 to cell along the border, where G278 drew that side whole. A trail's edge rises the whole class and
-is not touched. The case holds the floor and the mean distance and not this; whether it reads from
-the blob's stand is the owner's (G284). Of the 36 border cells, 24 are an edge over a cover and 12
+is not touched. The case holds the floor and the mean distance and not this, counted
+on [the border's page](sward-step-border.md) (G284). Of the 36 border cells, 24 are an edge over a cover and 12
 the single-corner cells drawn whole. The same case tiles the inner ring too (added at the row's
 reading, 2026-12-08): its near forms are the whole read's, and each of the 24 covers has its card
 after the near forms, at its own share and on its edge's card's free turn. With the cover's line taken out (the second

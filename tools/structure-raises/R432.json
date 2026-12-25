@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R432",
+  "reason": "the renderer's page says what the hand-run removal of superseded micromap packs takes, checks and leaves, and the apps page gives the command its section",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2085,
+    "page:docs/subsystems/apps.md": 1660
+  }
+}

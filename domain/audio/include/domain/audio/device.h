@@ -44,6 +44,7 @@
 #include <domain/audio/mixer.h>
 
 #include <atomic>
+#include <memory>
 #include <schemas/audio.h>
 #include <string>
 
@@ -163,10 +164,16 @@ class Output {
 
   struct Device;   // src/backend.cpp
   struct Watcher;  // src/endpoint.cpp
+  // Stops the device, joining its thread, and frees it: in src/backend.cpp, since the type is
+  // complete nowhere else.
+  struct DeviceDelete {
+    void operator()(Device* device) const noexcept;
+  };
+  using DevicePtr = std::unique_ptr<Device, DeviceDelete>;
 
  private:
   Mixer* mixer_;
-  Device* device_ = nullptr;
+  DevicePtr device_;
   // The platform's default-device watcher (Windows), alive while a `Device` backend is wanted —
   // also while it fell back to null, so a device that appears later is found.
   Watcher* watcher_ = nullptr;

@@ -9,13 +9,28 @@
 
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <miniaudio.h>
 
 namespace engine::audio {
 
 // The device and the context it was opened from, at addresses that do not move: miniaudio's
-// device thread holds a pointer to both, and its callbacks reach the rest through `pUserData`.
+// device thread holds a pointer to both, and its callbacks reach the rest through `pUserData`,
+// which is a view: the owner is a unique_ptr on the controlling thread (docs/subsystems/audio.md,
+// "Who owns what, and the order it goes in").
 struct Output::Device {
+  Device() = default;
+  // The whole teardown, from however far the open got: the device, then the context it was opened
+  // from (`ma_context_uninit` asks that no device of it be left), then, once this returns, the
+  // memory both are in.
+  ~Device() {
+    closing.store(true, std::memory_order_release);
+    // Stops the device and joins its thread: after this no callback is running or will run.
+    if (device_open) ma_device_uninit(&device);
+    if (context_open) ma_context_uninit(&context);
+  }
+  ENGINE_NON_COPYABLE(Device);
+
   ma_context context;
   ma_device device;
   Mixer* mixer = nullptr;
@@ -25,6 +40,9 @@ struct Output::Device {
   // Set before the device is closed on purpose, so the `stopped` notification that closing
   // causes is not taken for a lost device.
   std::atomic<bool> closing{false};
+  // What was initialized, and so what the destructor has to undo.
+  bool context_open = false;
+  bool device_open = false;
 };
 
 namespace backend {
@@ -157,6 +175,14 @@ DecodeStatus decode(std::span<const u8> encoded, DecodedClip& out) {
 // bytes, or a positional read of the file by range.
 
 struct StreamDecoder {
+  StreamDecoder() = default;
+  // The decoder closes its "file" through the VFS, so it goes while the members the VFS reads are
+  // still there.
+  ~StreamDecoder() {
+    if (open) ma_decoder_uninit(&decoder);
+  }
+  ENGINE_NON_COPYABLE(StreamDecoder);
+
   // First: miniaudio casts the `ma_vfs*` it is handed to `ma_vfs_callbacks*`.
   ma_vfs_callbacks vfs;
   ByteSource source;
@@ -281,12 +307,16 @@ bool init_stream(StreamDecoder& d, u32 channels) noexcept {
 
 }  // namespace
 
-StreamDecoder* open_stream_decoder(const ByteSource& source, StreamFormat& format,
-                                   DecodeStatus& status) {
+void StreamDecoderDelete::operator()(StreamDecoder* decoder) const noexcept {
+  delete decoder;  // engine-lint: allow-raw-new the unique_ptr's deleter
+}
+
+StreamDecoderPtr open_stream_decoder(const ByteSource& source, StreamFormat& format,
+                                     DecodeStatus& status) {
   format = StreamFormat{};
   status = DecodeStatus::UnknownFormat;
   if (source_size(source) == 0) return nullptr;
-  StreamDecoder* d = new StreamDecoder{};
+  auto d = std::make_unique<StreamDecoder>();
   d->vfs.onOpen = vfs_open;
   d->vfs.onOpenW = vfs_open_w;
   d->vfs.onClose = vfs_close;
@@ -297,17 +327,13 @@ StreamDecoder* open_stream_decoder(const ByteSource& source, StreamFormat& forma
   d->vfs.onInfo = vfs_info;
   d->source = source;
 
-  if (!init_stream(*d, 0)) {
-    delete d;
-    return nullptr;
-  }
+  if (!init_stream(*d, 0)) return nullptr;
   ma_format source_format = ma_format_unknown;
   ma_uint32 source_channels = 0;
   ma_uint32 source_rate = 0;
   if (ma_data_source_get_data_format(d->decoder.pBackend, &source_format, &source_channels,
                                      &source_rate, nullptr, 0) != MA_SUCCESS ||
       source_channels == 0 || source_rate == 0) {
-    close_stream_decoder(d);
     status = DecodeStatus::Corrupt;
     return nullptr;
   }
@@ -317,14 +343,12 @@ StreamDecoder* open_stream_decoder(const ByteSource& source, StreamFormat& forma
     ma_decoder_uninit(&d->decoder);
     d->open = false;
     if (!init_stream(*d, 2)) {
-      delete d;
       status = DecodeStatus::Corrupt;
       return nullptr;
     }
     channels = d->decoder.outputChannels;
   }
   if (channels != 1 && channels != 2) {
-    close_stream_decoder(d);
     status = DecodeStatus::Corrupt;
     return nullptr;
   }
@@ -335,7 +359,7 @@ StreamDecoder* open_stream_decoder(const ByteSource& source, StreamFormat& forma
   format.source_channels = static_cast<u8>(source_channels > 255u ? 255u : source_channels);
   format.source_rate = source_rate;
   status = DecodeStatus::Ok;
-  return d;
+  return StreamDecoderPtr(d.release());
 }
 
 u32 read_stream_decoder(StreamDecoder* d, f32* out, u32 frames, DecodeStatus& status) {
@@ -351,16 +375,9 @@ bool seek_stream_decoder(StreamDecoder* d, u64 frame) {
   return ma_decoder_seek_to_pcm_frame(&d->decoder, frame) == MA_SUCCESS;
 }
 
-void close_stream_decoder(StreamDecoder* d) noexcept {
-  if (d == nullptr) return;
-  if (d->open) ma_decoder_uninit(&d->decoder);
-  delete d;
-}
-
 DecodeStatus probe(const ByteSource& source, StreamFormat& format) {
   DecodeStatus status = DecodeStatus::Ok;
-  StreamDecoder* d = open_stream_decoder(source, format, status);
-  close_stream_decoder(d);
+  const StreamDecoderPtr closed_on_return = open_stream_decoder(source, format, status);
   return status;
 }
 
@@ -410,6 +427,11 @@ ma_channel channel_of(Speaker speaker) noexcept {
 // Nothing plays through a probe: it is initialized to read the endpoint and never started.
 void silent_callback(ma_device*, void*, const void*, ma_uint32) {}
 
+// Uninitializes a device whose memory something else owns.
+struct DeviceUninit {
+  void operator()(ma_device* device) const noexcept { ma_device_uninit(device); }
+};
+
 // What the endpoint really is. The platform only says once a device is opened — WASAPI's mix format
 // carries the speaker mask, PulseAudio's sink its channel map — so the device is opened in its own
 // native format, read, and closed without ever starting.
@@ -428,12 +450,12 @@ bool probe(ma_context& context, const ma_device_id* id, Endpoint& out) {
   config.playback.channels = 0;  // native
   config.sampleRate = 0;         // native
   config.dataCallback = silent_callback;
-  // ma_device is large; it lives on the heap for the few milliseconds the probe takes.
-  auto* device = new ma_device;
-  if (ma_device_init(&context, &config, device) != MA_SUCCESS) {
-    delete device;
-    return false;
-  }
+  // ma_device is large; it lives on the heap for the few milliseconds the probe takes,
+  // and `ma_device_init` clears it first, so nothing else does.
+  const auto device = std::make_unique_for_overwrite<ma_device>();
+  if (ma_device_init(&context, &config, device.get()) != MA_SUCCESS) return false;
+  // Declared after the memory, so it goes first: uninitialized, then freed.
+  const std::unique_ptr<ma_device, DeviceUninit> initialized(device.get());
   out.channels = device->playback.internalChannels;
   out.sample_rate = device->playback.internalSampleRate;
   out.map_channels = out.channels < MA_MAX_CHANNELS ? out.channels : MA_MAX_CHANNELS;
@@ -443,8 +465,6 @@ bool probe(ma_context& context, const ma_device_id* id, Endpoint& out) {
     speakers[c] = speaker_of(out.map[c]);
   }
   out.layout = layout_from_speakers(std::span<const Speaker>(speakers, out.map_channels));
-  ma_device_uninit(device);
-  delete device;
   return true;
 }
 
@@ -528,17 +548,18 @@ DeviceList enumerate() {
   return list;
 }
 
-Output::Device* open_device(const DeviceRequest& request, Mixer& mixer, std::atomic<u32>& events,
-                            DeviceInfo& opened, std::string& why) {
-  // Value-initialized: miniaudio's two structs start zeroed, as it expects.
-  auto* out = new Output::Device();
+Output::DevicePtr open_device(const DeviceRequest& request, Mixer& mixer, std::atomic<u32>& events,
+                              DeviceInfo& opened, std::string& why) {
+  // Value-initialized: miniaudio's two structs start zeroed, as it expects. Every failure below
+  // just returns, and the destructor undoes what was initialized.
+  auto out = std::make_unique<Output::Device>();
   out->mixer = &mixer;
   out->events = &events;
   if (!init_context(out->context)) {
     why = "no platform audio API initialized";
-    delete out;
     return nullptr;
   }
+  out->context_open = true;
 
   ma_device_info* playback = nullptr;
   ma_uint32 playback_count = 0;
@@ -546,8 +567,6 @@ Output::Device* open_device(const DeviceRequest& request, Mixer& mixer, std::ato
           MA_SUCCESS ||
       playback_count == 0) {
     why = "no playback device";
-    ma_context_uninit(&out->context);
-    delete out;
     return nullptr;
   }
 
@@ -563,8 +582,6 @@ Output::Device* open_device(const DeviceRequest& request, Mixer& mixer, std::ato
   }
   if (!found && by_name) {
     why = "no playback device named '" + *request.name + "'";
-    ma_context_uninit(&out->context);
-    delete out;
     return nullptr;
   }
   if (!found) chosen = playback[0];
@@ -610,19 +627,15 @@ Output::Device* open_device(const DeviceRequest& request, Mixer& mixer, std::ato
   config.wasapi.noAutoStreamRouting = MA_TRUE;
   config.dataCallback = data_callback;
   config.notificationCallback = notification_callback;
-  config.pUserData = out;
+  config.pUserData = out.get();
 
   if (ma_device_init(&out->context, &config, &out->device) != MA_SUCCESS) {
     why = "the device would not open";
-    ma_context_uninit(&out->context);
-    delete out;
     return nullptr;
   }
+  out->device_open = true;
   if (ma_device_start(&out->device) != MA_SUCCESS) {
     why = "the device would not start";
-    ma_device_uninit(&out->device);
-    ma_context_uninit(&out->context);
-    delete out;
     return nullptr;
   }
 
@@ -637,16 +650,7 @@ Output::Device* open_device(const DeviceRequest& request, Mixer& mixer, std::ato
   for (u32 c = 0; c < count; ++c)
     speakers[c] = speaker_of(out->device.playback.internalChannelMap[c]);
   opened.layout = layout_from_speakers(std::span<const Speaker>(speakers, count));
-  return out;
-}
-
-void close_device(Output::Device* device) noexcept {
-  if (device == nullptr) return;
-  device->closing.store(true, std::memory_order_release);
-  // Stops the device and joins its thread: after this no callback is running or will run.
-  ma_device_uninit(&device->device);
-  ma_context_uninit(&device->context);
-  delete device;
+  return Output::DevicePtr(out.release());
 }
 
 bool device_stopped(const Output::Device* device) noexcept {
@@ -658,4 +662,9 @@ const endpoint::IdChar* endpoint_id(const Output::Device* device) noexcept {
 }
 
 }  // namespace backend
+
+void Output::DeviceDelete::operator()(Device* device) const noexcept {
+  delete device;  // engine-lint: allow-raw-new the unique_ptr's deleter
+}
+
 }  // namespace engine::audio

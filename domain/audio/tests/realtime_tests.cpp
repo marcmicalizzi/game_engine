@@ -514,6 +514,46 @@ TEST_CASE("a device change reopens the output, and the mixer carries on where it
   log::remove_sink(&ring);
 }
 
+// An output asked for by a name no device has is refused on every machine, but not by the same
+// return of `open_device` (backend.cpp): where no platform API starts there is no context to undo;
+// where one starts and lists no endpoint, the name is never looked at; and only where the list
+// holds an endpoint is the name what refuses it. All three come before anything is probed, so no
+// endpoint is opened on any of them. The case holds what is true of all three, and prints the one
+// it took.
+TEST_CASE("an output named after no device opens none, and lets go of what it asked with") {
+  ClipStore clips;
+  Mixer mixer(clips);
+  Output output(mixer);
+  OutputConfig config;
+  config.backend = OutputBackend::Device;
+  config.device = "no playback device has this name";
+  const auto refused_before_a_probe = [&] {
+    const std::string& reason = output.fallback_reason();
+    return reason == "no platform audio API initialized" || reason == "no playback device" ||
+           reason == "no playback device named '" + config.device + "'";
+  };
+  config.fall_back_to_null = false;
+  CHECK_FALSE(output.open(config));
+  CHECK_FALSE(output.is_open());
+  MESSAGE("refused by: " << output.fallback_reason());
+  CHECK(refused_before_a_probe());
+
+  config.fall_back_to_null = true;
+  REQUIRE(output.open(config));
+  MESSAGE("fell back to the null backend: " << output.fallback_reason());
+  CHECK(refused_before_a_probe());
+  CHECK(output.backend() == OutputBackend::Null);
+  CHECK(output.device().name.empty());
+  // Reopening asks for the same name again, and lets go again.
+  output.notify(DeviceEvent::Lost);
+  CHECK(output.update());
+  CHECK(refused_before_a_probe());
+  CHECK(output.backend() == OutputBackend::Null);
+  Vector<f32> block(960, 1.0f);
+  output.render(block.data(), 480);
+  CHECK(block[0] == 0.0f);
+}
+
 TEST_CASE(
     "the device backend pulls the mix on its own thread (opt-in: ENGINE_AUDIO_DEVICE_TEST=1)") {
   // Opening a real endpoint is a side effect on somebody's machine, so the suite does it only when
