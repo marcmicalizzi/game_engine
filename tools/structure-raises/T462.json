@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T462",
+  "reason": "audio.md says what the audio thread's allocation case leaves out under ThreadSanitizer, where operator new is not replaced, and what it holds in every build",
+  "date": "2026-12-25",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/audio.md": 165
+  }
+}

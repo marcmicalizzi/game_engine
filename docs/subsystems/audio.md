@@ -243,7 +243,7 @@ miniaudio 0.11.25 ([third_party/LICENSES.md](../../third_party/LICENSES.md)) is 
 
 ## Invariants
 
-- The audio thread allocates nothing, takes no lock and logs nothing. Checked by `realtime_tests.cpp` with a replaced global `operator new` and the engine's own allocation counter, both counting on the rendering thread, and a log sink counting records with every category at trace, over a session of every command kind, voices ending, steals, clipping, and renders longer than a block.
+- The audio thread allocates nothing, takes no lock and logs nothing. Checked by `realtime_tests.cpp` with a replaced global `operator new` and the engine's own allocation counter, both counting on the rendering thread, and a log sink counting records with every category at trace, over a session of every command kind, voices ending, steals, clipping, and renders longer than a block. Under ThreadSanitizer, whose runtime keeps its own `operator new`, that count alone is not taken and the case says so (T462); the other two are held in every build.
 - A command naming a voice generation the slot has moved past is counted stale and not applied; generation 0 is never issued.
 - The controlling thread frees a slot only when the audio thread's event says the voice ended, except by stealing it, which is an explicit `Play`.
 - The event ring never overflows (`events_dropped` stays 0), and a stop the command ring refused is re-sent.
