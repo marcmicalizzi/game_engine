@@ -230,13 +230,18 @@ TEST_CASE("the audio thread allocates nothing and logs nothing, whatever the com
     CHECK(total.log_records == 0u);
   }
 
-  // The counters count: an allocation on the counting thread is seen, and so is a record.
+  // The counters count: an allocation on the counting thread is seen, and so is a record. Where
+  // `operator new` is not replaced (above) nothing counts the probe, so its count is not checked.
   t_allocations = 0;
   t_counting = true;
   void* probe = ::operator new(16);
   t_counting = false;
   ::operator delete(probe);
+#if ENGINE_AUDIO_TEST_COUNTS_NEW
   CHECK(t_allocations == 1u);
+#else
+  MESSAGE("the probe's count is not checked: operator new is not counted in this build");
+#endif
   const u64 before = sink.records.load();
   {
     log::Category probe_category{"audio.test.probe"};
