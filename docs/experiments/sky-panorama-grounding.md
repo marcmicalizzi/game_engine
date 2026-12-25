@@ -95,9 +95,12 @@ brighter than the sky and clouds; a shutter alone spans 14 stops, seven exposure
     Ω = 2π(1 − cos r) = 6.794e-5 sr          r = 4.650e-3 rad (695,700 km at 1 AU)
     L = E / Ω: 94,700 lux → 1.39e9 cd/m²     (turbidity 2, sun at 50°)
                128,000 lux → 1.88e9 cd/m²    (outside the air)
-    log2(1.39e9 / 5,000) = 18.1 stops over a 5,000 cd/m² sky; 20.2 over 1,150
+    log2(1.39e9 / 5,000) = 18.1 stops over a 5,000 cd/m² sky; 18.8 over 3,110, the tree's
+                           zenith under that same sun
 
-So 17 is low beside a clear zenith and right beside a bright cloud. The slides' disc, 0.5323° and
+So 17 is low by nearly two stops beside that zenith, nearly right beside one with the sun 70° up (17.4,
+the disc's 1.47e9 over 8,490; [how bright a clear sky is overhead](clear-sky-zenith-grounding.md)) and
+right beside a bright cloud. The slides' disc, 0.5323° and
 46,334 times the radiance of the white card it lights, is π/Ω at that radius (46,344 derived).
 The tree has the radius three times over and they agree
 ([below](#what-the-engine-already-has)); none needs changing.
@@ -246,7 +249,8 @@ report's conclusion that overcast ran 26 to 44 % below the standard. One sentenc
 | Quantity | Range | Where from |
 |---|---|---|
 | clear zenith | 1,600 cd/m² (sun 30°), 3,300 (50°), 7,600 (70°) | derived: the fits × the tree's 13.7, 17.3, 19.1 klux |
-| the same, the tree's own | about 1,150 at 66°, the CIE clear sky 1,260 | [sky](sky-2026-09-30.md), at turbidity 1.6 and scattered once; **a sixth of the line above**, and [not only by its conditions](#what-is-not-known) |
+| the same, the tree's own | 1,760 (30°), 3,110 (50°), 8,490 (70°) at turbidity 2; about 4,950 at 66° and 1.6 | [R525's page](clear-sky-zenith-grounding.md#what-published-skies-give), by the tree's formulas; **within an eighth of the line above** |
+| the same, the standard clear sky of low turbidity | 1,760, 3,450, 6,890; 5,150, the same suns and air | the same page, from Darula and Kittler 2002, read there; the turbidity carried over by the tree's beam |
 | overcast zenith | 4,200 to 7,400 cd/m² | derived: 0.232 to 0.409 × a measured 17,976 lux |
 | mean sky | 2,100 to 12,200 cd/m² | derived: E/π, 6.6 klux (turbidity 2, 10°) to 38.4 (5, 70°) |
 | total on the level, measured | 17,976 lux cloudy, 24,757 partly, 34,445 mostly clear, all January; 102,000 clear July | Inanici, read |
@@ -379,12 +383,14 @@ Facts, at 2026-12-25.
 - **The error of raising clipped pixels** to a metered illuminance: the method was read, its results
   were not (Jakubiec et al. 2016 and its companion).
 - **The glow round the sun**: its luminance by angle, which decides what is lost with the region.
-- **Clear zenith luminance under a high sun**: the two figures above differ by six times. Part of it
-  is conditions: a year of hourly means sorted by extinction, cloud and all, against one modelled
-  sky at turbidity 1.6 with its light scattered once. Conditions do not cover the rest (derived): by
-  the report's standard clear sky, 0.234 to 0.540 for a sun over 50°, a zenith of 1,260 cd/m² goes
-  with 2.3 to 5.4 klux of sky light, where the tree's own sky gives 17.3 to 19.1 at turbidity 2. The 1,260 has no
-  source on the page that states it, so neither figure is a bound until one is read.
+- **Clear zenith luminance under a high sun, to better than its sources' spread**. The sky's
+  first page gave 1,150 cd/m² for its own sky with the sun 66° up and 1,260 for the standard one, a
+  sixth of the 7,600 above; both are about four times low ([R525](clear-sky-zenith-grounding.md)), so
+  that gap was the figures' and not the sky's. What is left is smaller. With the sun 70° up at
+  turbidity 2 the relations read there run from 4,320 to 7,650 and the tree's sky is at 8,490, which is
+  1.23 of the standard clear sky, and 1.39 at turbidity 2.5, an excess that page leaves open; and the
+  report's ratios are a year of hourly means sorted by extinction, cloud and all. So a zenith is no
+  bound tighter than that.
 - **The EXR format's own latitude-longitude axes**, in its own text. Until read, a file's
   orientation is the scene's to state.
 - **The probe page's mapping in its own text**: known here by an account of the page.
