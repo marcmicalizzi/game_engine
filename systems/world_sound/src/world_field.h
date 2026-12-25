@@ -47,6 +47,7 @@ struct FieldConfig {
   f64 water_reach_m = 800.0;  // a stream or a stretch of surf past this is not summed
   // A surf record whose bound is under the floor less 20 dB is skipped (`audio.world.surf_cull`).
   bool surf_cull = true;
+  f64 surf_near_m = 160.0;  // S128: where a joined line of surf takes over from its rows
   // **The water capped at the gather** (S127; `StageConfig::gather_cap`): past `max_water` records
   // sent, the snapshot keeps what `compute` would keep and nothing else. Off: every record copied,
   // S122's snapshot, the reference the case holds the cap to.
@@ -173,13 +174,15 @@ class WorldField {
     WorldPos at{};  // where its voice sounds: a stretch's nearest point, a fall's foot, the break
     f32 spread = 0.0f;
     f64 band[8] = {};
-    f64 total = 0.0;       // the sum of `band`: what choosing ranks by
+    f64 total = 0.0;       // the sum of `band`: what choosing ranks by, times `rank`
+    f64 rank = 1.0;        // S128: under one for a joined line of surf (`surf_rank`)
     f64 dist = 0.0;        // from the listener, as `take_water` ranks it when the table is full
     f64 trickle = 0.0;     // the share of a stream's power heard as separate bubbles
     f64 bubbles_hz = 0.0;  // their rate
     f64 path[8] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};  // a bubble takes its own band's
     f64 period_s = 0.0;                                      // the surf's
     f64 arrival_s = 0.0;
+    f64 phase_spread = 0.0;  // S128: the share of the period its crests arrive over (0: one crest)
   };
   // A water voice's own between ticks: the bubbles' clock and the next resonator.
   struct WaterVoice {

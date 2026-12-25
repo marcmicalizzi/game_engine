@@ -17,4 +17,7 @@ ENGINE_EXPECT_SIZE(208, 8,
 // S113: the water's counts, and its mend the surf records the cull skipped (8 bytes); S122: the
 // refresh off the frame's thread, eight counters (64 bytes)
 ENGINE_EXPECT_SIZE(72, 8, world_sound::Stretch);
-ENGINE_EXPECT_SIZE(56, 8, world_sound::Surf);
+// 56 until S128: a joined stretch's phase spread and its depth across the shore (8 bytes, no
+// padding); and a line of a host's table with the run of its rows
+ENGINE_EXPECT_SIZE(64, 8, world_sound::Surf);
+ENGINE_EXPECT_SIZE(72, 8, world_sound::SurfLine);
