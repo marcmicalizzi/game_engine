@@ -123,10 +123,12 @@ were not**: the compilation the brief names, Bujan, Cox and Masselink 2019, was 
 only (an index's record of it, opened): 2,144 measurements from very fine sand to boulders; the
 face steepens with the grain up to cobbles, steeply among fine sediments and gently among coarse,
 with a plateau near very coarse sand, where a beach becomes one that infiltration rules; boulders
-may fall off again (preliminary); and the fit has the form tan β = a (D50 − 0.125)^b + c. **The
-abstract does not give a, b and c.** From memory they are
+may fall off again (preliminary); and the fit has the form tan β = a (D50 − 0.125)^b + c. The
+abstract does not give a, b and c, and the paper itself has not been opened (the publisher and the
+authors' university both refused, 2026-12-24). They were **read that day in a paper that uses the
+fit**, Lončar, Kalinić, Carević and Bujak 2021 (p. 34), and are what this page had from memory:
 
-    tan β = 0.268 − 0.154 (D50 − 0.125)^(−0.145)        (D50 in mm; the coefficients from memory)
+    tan β = 0.268 − 0.154 (D50 − 0.125)^(−0.145)        (D50 in mm, 0.063 to 4,096 mm)
 
 which gives 0.044 at 0.2 mm (2.5°), 0.070 at 0.3 mm (4.0°), 0.091 at 0.5 mm, 0.11 at 1 mm (6.3°),
 0.16 at 10 mm (9°) and 0.18 at 50 mm (10°). Those agree with what could be checked beside them: the
@@ -444,7 +446,7 @@ geomorphology; no source was opened for it.
 | Fall speed | w = R g D² / (18 ν + √(0.75 R g D³)) | C₁ 18, C₂ 1 | Ferguson and Church 2004: summary |
 | Closure, inner | 2.28 H − 68.5 H²/(g T²); 1.75, 57.9; 6.75 H̄ | H exceeded 12 h a year | Hallermeier, Birkemeier, Houston via the Coastal Wiki: opened |
 | Closure, outer | 0.018 H_s T_s √(g / (d50 (s − 1))) | 15 to 40 m | Hallermeier 1983 via the same: opened; its example disagrees with the formula |
-| Beach face | steeper with grain, flatter with exposure; gravel 1 in 8 | tan β = 0.268 − 0.154 (D − 0.125)^−0.145 | Gravel: Coastal Wiki, opened. The fit: Bujan and others 2019, its form from the abstract (opened), its coefficients **memory**. Bascom 1951, Sunamura 1984: not opened |
+| Beach face | steeper with grain, flatter with exposure; gravel 1 in 8 | tan β = 0.268 − 0.154 (D − 0.125)^−0.145 | Gravel: Coastal Wiki, opened. The fit: Bujan and others 2019, its form from the abstract (opened), its coefficients as Lončar and others 2021 restate them (read). Bascom 1951, Sunamura 1984: not opened |
 | Berm | high water + run-up of the fair-weather wave | Stockdon's R₂ | [shore.md](shore.md#the-run-up) |
 | Beach state | Ω = H_b / (w T) | reflective under 1, dissipative over 6 | Wright and Short 1984: summary |
 | Cusps | spacing = f × swash excursion | f 1.6 (1.06 to 2.15) | Coastal Wiki (Dean and Maurmeyer; Werner and Fink): opened; f: summary |
@@ -483,7 +485,10 @@ room for sediment only up to the sea's level less the wave base
    median 23 cm a year would cross 290 cells of a 4 m lattice in one 5,000-year step. A process three orders faster than the
    step cannot be a term of the step.
 2. **A coast is young.** The sea has stood near its present level for about six thousand years,
-   and through the ice ages it stood far lower (general knowledge; no source opened). What a
+   within a few metres, and through the ice ages it stood far lower (Creel and others 2024, read:
+   at six thousand years the published global curves run from over 3 m below today to under 1 m
+   below, the IPCC's 90 % range is 3.5 m below to 0.5 m above, and their own likely passed the
+   early industrial level at some time after 7,500 years ago). What a
    coast shows is that one stand's work on ground the rivers and the ice made at other levels.
    Running retreat for the whole million years at the median rate would remove 29 km of hard rock,
    every island in any sketch.
@@ -884,12 +889,13 @@ retreat are all written in terms of.
   tide; Kogure and others on notches; Rowan, Kalff and Rasmussen 1992; the Wisconsin lake survey;
   Sunamura and Mizuno 1987 (its file was a scan with no text; the thresholds are an annotating
   page's).
-- **From memory, unverified**: the three coefficients of Bujan, Cox and Masselink 2019's fit (its
-  abstract opened, which gives the form and not the numbers; the publisher's page redirected and
-  returned nothing); Bascom 1951 and Sunamura 1984 on
+- **Read since, 2026-12-24**: the three coefficients of Bujan, Cox and Masselink 2019's fit, in a
+  paper that restates them; that the sea reached about its level six thousand years ago (both
+  under [Sources](#sources)).
+- **From memory, unverified**: Bascom 1951 and Sunamura 1984 on
   the beach face; Takeda and Sunamura's berm height; the edge-wave cusp spacings; Hunt 1979's
   dispersion approximation; Pelletier 2010 on the lattice and the contributing area; the
-  engineering manual's table of A; that the sea reached its level about six thousand years ago.
+  engineering manual's table of A.
 - **Not found at all**: the table of Hsu and Evans' coefficients; Sunamura's condition between the
   two platform kinds and his notch formulas; any rule for the number, spacing or size of stacks,
   arches and geos; a bar's height and place; a beach step's height; the slope of a boulder beach
@@ -919,14 +925,14 @@ in the row's scratch: the manual is a public U.S. Army document). What was read,
 | Inner closure depth | the Coastal Wiki's "Closure depth", opened again by this row | the page | **2.28 H − 68.5 H² / (g T²)**, H exceeded 12 h a year (0.137% of the time) | Pinned, through the restatement. Typical 3 to 10 m per the shoreface page; this page gives Ocean City's 5 to 6 m |
 | `storm` 3 | the same page's Houston form, h_in = 6.75 H̄ | the page | 6.75 / 2.28 = 2.96, so the year's 12-hour height is about three times the mean where the two agree | Derived; a default inside the sketch's 1 to 6 |
 | Outer limit (the wave base's default) | the same page | the page | **0.018 H_s T_s √(g / (d50 (s − 1)))**, s 2.65 | Pinned. **The disagreement is settled against the page's example**: for 1 m, 6 s, 0.3 mm both printed forms give 15.2 m (the shoreface page's (H − 0.3σ) T √(g / 5000 d50) at σ = 0 gives 15.3 m), and the page's "about 11 m" for those inputs is what neither gives |
-| The wave base itself | the Coastal Engineering Manual, III-3-3 (Hallermeier "defined two depths, the shallowest of which delineates the limit of intense bed activity and the deepest seaward of which there is expected to be little sand transport due to waves"); the Coastal Wiki's definition of the outer limit; a general reference on wave base (half the wavelength, motion under e^−π ≈ 4% of the surface's) | the manual's paragraph; both pages | the outer limit, not half the wavelength (50 m at 8 s), because it is where sand stops moving rather than where motion is first felt | Rule chosen from what was read. **20 m with no climate is authored** (a search summary put storm wave bases at 10 to 30 m; not read) |
-| Beach face | the 2025 review's restatement of Bujan and others' fit, seen only in a search's snippet | **snippet only** | 0.268 − 0.154 (D − 0.125)^−0.145, D in mm | **Authored**: the form is the abstract's (opened by the design row), the coefficients a snippet's and the design row's memory, which agree. Checked against what was opened: 0.07 at 0.3 mm beside the proof of concept's 0.075 and Vos and others' medians of 0.055 to 0.08; held to [0.01, 0.2] by Vos' range |
+| The wave base itself | the Coastal Engineering Manual, III-3-3 (Hallermeier "defined two depths, the shallowest of which delineates the limit of intense bed activity and the deepest seaward of which there is expected to be little sand transport due to waves"); the Coastal Wiki's definition of the outer limit; a general reference on wave base (half the wavelength, motion under e^−π ≈ 4% of the surface's) | the manual's paragraph; both pages | the outer limit, not half the wavelength (50 m at 8 s), because it is where sand stops moving rather than where motion is first felt | Rule chosen from what was read. **20 m with no climate is authored** (a search summary put storm wave bases at 10 to 30 m, and **no source with that range was opened** on 2026-12-24. Keen and others 2012, read, gives another quantity: 5 to 15 m for the base of everyday waves, and storm beds stirred up in 13 to 30 m as observed and to about 100 m as modelled, so 20 m is where storms work the bed and not the depth they stop at) |
+| Beach face | Bujan and others 2019 as Lončar and others 2021 restate it, p. 34 | **the restatement read** 2026-12-24 | 0.268 − 0.154 (D − 0.125)^−0.145, D in mm | **Secondary**: the form is the abstract's (opened by the design row), the coefficients the restatement's, the same as the code's. Checked against what was opened: 0.07 at 0.3 mm beside the proof of concept's 0.075 and Vos and others' medians of 0.055 to 0.08; held to [0.01, 0.2] by Vos' range |
 | Run-up | Stockdon and others 2006, eq. 19 | already pinned on [the shore page](shore.md#the-run-up) | R₂ | Pinned there |
 | Breaker | linear theory's energy flux (deep group speed g T / 4π, shallow √(g h)) with γ = 0.78 (the CERC constants Lim, Hwang and Lee 2022 use, opened by the design row) | derivation | Hb = (√(γ g) T H0² cos α0 / 4π)^(2/5): 1.254 m for 1 m at 8 s | Derived. Komar and Gaughan's empirical 0.39 g^(1/5) (T H0²)^(2/5) (memory, not read) gives 1.41 m: the derivation is 11% under it |
 | Cliff retreat | Sunamura's 2015 review (J-STAGE) | to about three fifths, by this row's research sub-agent | dX/dt = C ln(F_W / F_R) (Sunamura 1977), and K (ρ g H_f / S_c − ε) from Sunamura and others 2014 | Stage C's; not used here |
 
 **Authored in stages A and B, each said where it is used**: the 20 m wave base with no climate;
-the face's coefficients; the blend from the closure depth to the ground over as far again; the
+the face's coefficients (read since in a restatement, 2026-12-24); the blend from the closure depth to the ground over as far again; the
 berm's width behind the face, 30 m. **Not built that the design named for these stages**: the
 delta exception at a mouth whose river beats the waves (it needs a river's sand flux against
 Nienhuis' Q_wave, and the sketch's river sand share is a placeholder); the climate recorded in
@@ -958,7 +964,7 @@ Opened through the page-reading tool, 2026-11-12:
   González and Medina 2001's addition).
 - A page annotating Sunamura and Mizuno 1987 and later breakwater rules, at
   ancientportsantiques.com.
-- The abstract of D. Bujan, R. Cox and G. Masselink, "From fine sand to boulders: examining the
+- The abstract of N. Bujan, R. Cox and G. Masselink, "From fine sand to boulders: examining the
   relationship between beach-face slope and sediment size", *Marine Geology* 417, 2019, through
   Semantic Scholar's record.
 - The owner's second set of reels: `inspiration2/_frames/catalog.json` (the coastal scenes'
@@ -979,5 +985,18 @@ Opened by the build row, 2026-11-12 (night):
 - D. K. Stauble, "A review of the role of grain size in beach nourishment projects" (U.S. Army
   Engineer Research and Development Center): A rises with the grain; nothing numeric taken.
 - Restatements of Ferguson and Church 2004's constants, and a general reference on wave base.
+
+Opened 2026-12-24, as text:
+
+- G. Lončar, F. Kalinić, D. Carević and D. Bujak, "Numerical modelling of the morphodynamics of the
+  Ploče gravel beach in Rijeka", a Croatian open journal's no. 23, 2021, doi 10.13167/2021.23.4 (p. 34:
+  Bujan and others' fit with its three coefficients, 2,144 pairs of slope and grain).
+- R. C. Creel, J. Austermann, R. E. Kopp, N. S. Khan, T. Albrecht and J. Kingslake, "Global mean sea
+  level likely higher than present during the Holocene", *Nature Communications* 15, 10731, 2024
+  (the introduction and results; CC BY 4.0).
+- T. R. Keen, R. L. Slingerland, S. J. Bentley, Y. Furukawa, W. J. Teague and J. D. Dykes, "Sediment
+  transport on continental shelves: storm bed formation and preservation in heterogeneous
+  sediments", *IAS Special Publication* 44, 295–310, 2012 (the authors' laboratory's copy; the
+  passages on depth).
 
 Named above and not opened: see the section before this one.

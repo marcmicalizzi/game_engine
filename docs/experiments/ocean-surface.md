@@ -81,8 +81,11 @@ Pierson–Moskowitz in the JONSWAP shape. Checked against wikiwaves (above) and 
 [wavespectra library's construction page](https://wavespectra.readthedocs.io/en/v4.8.0/construction.html),
 which cites Hasselmann et al. (1973) and states that γ = 1 reduces it to Pierson–Moskowitz. The
 report itself ([UCSD's copy](https://airsea.ucsd.edu/wp-content/uploads/sites/10/2019/10/Jonswap-Hasselmann1973.pdf))
-is a scan this session could not read as text, so the numbers are the secondary sources' (they
-agree with each other and with the two implementations below). One reader of the literature
+was read on 2026-12-24 in the scan's own text, §2.4 (p. 37): the peak at 3.5 X^−0.33 in cycles
+with X = g F / U₁₀² (2π times it is the 22 above), α = 0.076 X^−0.22, and means of 3.3, 0.07 and
+0.09 for γ and the two σ. **It agrees**, with two cautions of its own: α's own points lie nearer a
+slope of −0.4, the −0.22 being what the energy balance asks, and γ and σ scatter widely from
+spectrum to spectrum with no clear trend with fetch, so 3.3 is a mean and not a law. One reader of the literature
 (Arc Blanc, below) prints ω_p without the cube root; the exponent 1/3 is right — without it ω_p
 would not be a frequency.
 
@@ -121,10 +124,16 @@ wind.
   β = 2.61 r^1.3 for r < 0.95, 2.28 r^−1.3 for 0.95 ≤ r < 1.6,
   β = 10^(−0.4 + 0.8393 exp(−0.567 ln r²)) above.
 
-  Checked twice: the Arc Blanc paper (Algis, Bramas, Darles and Aveneau 2025,
+  **Neither paper has been opened**: on 2026-12-24 the Royal Society's site and the American
+  Meteorological Society's both refused (HTTP 403), and the Canadian archive of Donelan's
+  institute's report gave a notice in its place. The coefficients rest on two restatements: the
+  Arc Blanc paper (Algis, Bramas, Darles and Aveneau 2025,
   [arXiv:2503.03326](https://arxiv.org/html/2503.03326)), which attributes the first two branches to
   Donelan et al. and the third to Banner, and web-ocean's `sim.js` (below), which computes exactly
-  these three branches. It is the narrowest at the peak (β = 2.28 there, and since its
+  these three branches. A paper on drifting buoys (Mironov and others 2026, arXiv:2609.21592, read
+  the same day) confirms the shape and not the numbers: a sech² lobe held constant above 1.6 of the
+  peak in Donelan's form, which Banner's goes on widening, with its buoys measuring between the
+  two past twice the peak. It is the narrowest at the peak (β = 2.28 there, and since its
   cumulative share within ±θ is tanh(βθ) / tanh(βπ), half the energy lies within ±14°) and widens
   both ways, which is what the sea looks like: long crests at the peak, a
   criss-cross of short waves.
