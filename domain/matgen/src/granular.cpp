@@ -142,8 +142,10 @@ void build_granular(const Set& set, Field& field, SetStats& stats, Shade& shade)
       c.cos_t = det::cos(angle);
       c.sin_t = det::sin(angle);
       c.rounded = clamp01(roundness + 0.15 * (rng.unit() - 0.5));
-      // Powers' classes are logarithmic: by "subrounded" (0.35 to 0.49) the corners are gone and
-      // by "rounded" the faces are, so the form goes from block to pebble between 0.15 and 0.65.
+      // The roundness classes are credited to Powers (1953), whose paper was not opened: their
+      // limits ("subrounded" 0.35 to 0.49, "rounded" 0.49 to 0.70) are the commonly quoted ones.
+      // The corners are taken as gone by the first and the faces by the second, so the form goes
+      // from block to pebble between 0.15 and 0.65: this generator's reading, of no source read.
       c.smooth = clamp01((c.rounded - 0.15) / 0.5);
       // An angular block has few sides (four to six); a rounded pebble's flats are many and slight.
       c.edges = (c.rounded < 0.4 ? 4u : 6u) + static_cast<u32>(rng.unit() * 2.999);
