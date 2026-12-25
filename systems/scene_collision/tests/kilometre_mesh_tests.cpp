@@ -107,11 +107,20 @@ bool reaches(const HeldPiece& piece, u32 t) {
   return !(x1 < lo || x0 > hi || z1 < lo || z0 > hi);
 }
 
-// A piece's triangles as their corners' bits, in the piece's order.
-void corners(const HeldPiece& piece, bool only_reaching, Vector<u32>& out) {
+// Whether a triangle's centre stands in the piece's tile (W286's rule for one within the reach).
+bool centred(const HeldPiece& piece, u32 t) {
+  const Vec3 sum = piece.vertices[piece.indices[t]] + piece.vertices[piece.indices[t + 1]] +
+                   piece.vertices[piece.indices[t + 2]];
+  const Vec3 centre = in_tile(piece, sum * (1.0f / 3.0f));
+  return centre.x >= 0.0f && centre.x < 32.0f && centre.z >= 0.0f && centre.z < 32.0f;
+}
+
+// A piece's triangles as their corners' bits, in the piece's order: every one, or those `kept`
+// answers for.
+void corners(const HeldPiece& piece, bool (*kept)(const HeldPiece&, u32), Vector<u32>& out) {
   out.clear();
   for (u32 t = 0; t + 2 < piece.indices.size(); t += 3) {
-    if (only_reaching && !reaches(piece, t)) continue;
+    if (kept != nullptr && !kept(piece, t)) continue;
     for (u32 k = 0; k < 3; ++k) {
       const Vec3 v = piece.vertices[piece.indices[t + k]];
       out.push_back(std::bit_cast<u32>(v.x));
@@ -137,9 +146,10 @@ bool piece_of(const SceneCollision& collision, u32 t, u32 instance, HeldPiece& o
 // reach the tile or its metre of skirt — the whole proxy's triangles, the same floats in the same
 // order, and none else — where it held all 20,000. The cuts go with their tiles: a walker gone a
 // kilometre away leaves none resident, and back it builds them again. **Since W286 this is the
-// rule with `own_reach_m` 0** (`reach_rule`), which the case sets: by default a triangle this size
-// is its centre's tile's alone, which cut_seam_tests.cpp holds, and `a tile's cut is the triangles
-// W272's cut kept` holds both rules word for word against a reading of its own.
+// rule with `own_reach_m` 0** (`reach_rule`), which the case sets. By default a triangle this size
+// is its centre's tile's alone, and the case holds that beside it: a tile's cut is the whole
+// proxy's triangles whose centre stands in the tile, in the same order. cut_seam_tests.cpp walks
+// it, and `a tile's cut is the triangles W272's cut kept` reads both rules a second way.
 TEST_CASE("scene_collision: a tile holds what reaches it of a mesh a kilometre across") {
   renderer::SceneData scene;
   city(scene);
@@ -147,16 +157,23 @@ TEST_CASE("scene_collision: a tile holds what reaches it of a mesh a kilometre a
   std::string error;
   CollisionView cut;
   CollisionView whole;
+  CollisionView owned;
   REQUIRE_MESSAGE(cut.create(scene, nullptr, reach_rule(), 1.5f, &error), error);
   REQUIRE_MESSAGE(whole.create(scene, nullptr, with_clip(0), 1.5f, &error), error);
+  REQUIRE_MESSAGE(owned.create(scene, nullptr, Config{}, 1.5f, &error), error);
   cut.update(middle());
   whole.update(middle());
+  owned.update(middle());
   const SceneCollision& a = cut.collision();
   const SceneCollision& b = whole.collision();
+  const SceneCollision& o = owned.collision();
   REQUIRE(a.held_tiles() == 9);
   REQUIRE(b.held_tiles() == 9);
+  REQUIRE(o.held_tiles() == 9);
   CHECK(a.stats().own_reach_m == 0.0f);
+  CHECK(o.stats().own_reach_m == k_own_reach_m);
   u64 held = 0;
+  u64 once = 0;
   u32 most = 0;
   Vector<u32> got;
   Vector<u32> want;
@@ -177,9 +194,20 @@ TEST_CASE("scene_collision: a tile holds what reaches it of a mesh a kilometre a
     for (u32 i = 0; i + 2 < pa.indices.size(); i += 3)
       outside += reaches(pa, i) ? 0u : 1u;
     CHECK(outside == 0);
-    corners(pa, false, got);
-    corners(pb, true, want);
+    corners(pa, nullptr, got);
+    corners(pb, reaches, want);
     CHECK(got == want);
+    // The default: the triangles whose centre stands in the tile, and no other's.
+    HeldTile to;
+    HeldPiece po;
+    REQUIRE(o.held_tile(t, to));
+    REQUIRE(to.coord.x == tb.coord.x);
+    REQUIRE(to.coord.z == tb.coord.z);
+    REQUIRE(piece_of(o, t, sheet, po));
+    corners(po, nullptr, got);
+    corners(pb, centred, want);
+    CHECK(got == want);
+    once += po.indices.size() / 3;
     // The piece stands where the whole proxy stood.
     CHECK(pa.offset.x == pb.offset.x);
     CHECK(pa.offset.z == pb.offset.z);
@@ -191,6 +219,8 @@ TEST_CASE("scene_collision: a tile holds what reaches it of a mesh a kilometre a
   // across a tile and its skirt each way, two triangles each.
   CHECK(most == 32);
   CHECK(held == 9 * 32);
+  CHECK(once < held);
+  CHECK(once == o.stats().clip_triangles);
   const Stats& s = a.stats();
   const Stats& w = b.stats();
   MESSAGE("the sheet in nine tiles: "
@@ -944,10 +974,10 @@ void reference_cut(const renderer::SceneData& scene, const ProxySource& copy, u3
         scaled[k] = Vec3{p.x * scale.x, p.y * scale.y, p.z * scale.z};
       }
       const Vec3 centre = (scaled[0] + scaled[1] + scaled[2]) * (1.0f / 3.0f);
-      bool small = own_reach > 0.0f;
+      bool owned = own_reach > 0.0f;
       for (u32 k = 0; k < 3; ++k)
-        small = small && length_squared(scaled[k] - centre) <= own_reach * own_reach;
-      if (small) {
+        owned = owned && length_squared(scaled[k] - centre) <= own_reach * own_reach;
+      if (owned) {
         const WorldPos at = to_world(gfx::instance_cell(desc)) + DVec3{rotate(rotation, centre)};
         const f64 tx = std::floor(std::floor(at.x * 1000.0 + 0.5) / 32000.0);
         const f64 tz = std::floor(std::floor(at.z * 1000.0 + 0.5) / 32000.0);
@@ -1043,9 +1073,8 @@ u32 compare_cuts(const renderer::SceneData& scene, const ProxySource& copy,
 // the same vertices, bit for bit, the same indices, in the same order, and no piece where it kept
 // nothing. **And since W286 by both rules** — a triangle no larger than `k_own_reach_m` its
 // centre's tile's alone, and every tile keeping what reaches it — each against the test's own
-// reading
-// (`reference_cut`). On the sheet as laid, turned and stretched, 30 km wide, two kilometres across
-// (its tree a level deeper), and tipped and mirrored (pitched about x, turned about y, its x axis
+// reading (`reference_cut`). On the sheet as laid, turned and stretched, 30 km wide, two
+// kilometres across (its tree a level deeper), and tipped and mirrored (pitched about x, turned about y, its x axis
 // negative: the query's terms a turn about y alone leaves at zero), round the block, on tiles of
 // the sheet 400 m off it, at a corner of the sheet and on the middle of an edge (where the tree's
 // root box ends); and on the block's facades cut to their tiles too (`clip_tiles` 1: every facade

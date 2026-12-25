@@ -547,14 +547,8 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
   // the radius less the half diagonal and the skirt, and none where that is nothing: every tile
   // then keeps what reaches it, as before W286.
   {
-    // The ring's radius as `look_ahead` reads it: what the host said, or its build-ahead radius
-    // less the tile it adds; the walk's own 1.5 where it said neither.
-    const f32 ring_tiles = config.ring_radius_tiles > 0.0f ? config.ring_radius_tiles
-                           : config.prefetch_radius_tiles > 1.0f
-                               ? config.prefetch_radius_tiles - 1.0f
-                               : 1.5f;
     const f32 tile_m = static_cast<f32>(static_cast<f64>(tile_mm_) / 1000.0);
-    const f32 most = (ring_tiles - 0.70710678f) * tile_m - k_clip_skirt_m;
+    const f32 most = (ring_tiles() - 0.70710678f) * tile_m - k_clip_skirt_m;
     own_reach_ = std::max(0.0f, std::min(config.own_reach_m, most));
     if (!(own_reach_ > 0.0f)) own_reach_ = 0.0f;  // a NaN is none
     stats_.own_reach_m = own_reach_;

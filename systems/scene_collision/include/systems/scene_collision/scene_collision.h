@@ -1051,10 +1051,14 @@ class SceneCollision {
   // The tile's lattice window (`build_ground`); false for one past the source's i32 index.
   bool ground_window(world::TileCoord coord, i64& i0, i64& j0, u32& n) const noexcept;
   bool can_prefetch() const noexcept;
-  // The ring's radius in tiles, as the builds ahead read it (`Config::ring_radius_tiles`).
+  // The ring's radius in tiles, as the builds ahead and a triangle's one tile read it
+  // (`Config::ring_radius_tiles`, `Config::own_reach_m`): what the host said, else its build-ahead
+  // radius less the tile that adds, else the walk's own 1.5, where nothing is built ahead.
   f32 ring_tiles() const noexcept {
-    return config_.ring_radius_tiles > 0.0f ? config_.ring_radius_tiles
-                                            : std::max(config_.prefetch_radius_tiles - 1.0f, 0.5f);
+    if (config_.ring_radius_tiles > 0.0f) return config_.ring_radius_tiles;
+    if (config_.prefetch_radius_tiles > 0.0f)
+      return std::max(config_.prefetch_radius_tiles - 1.0f, 0.5f);
+    return 1.5f;
   }
   // Whether a tile can hold placements at all: a streamed scene's entries, a whole read's bins, or
   // its cut instances, which since W275 are in no bin (`clip_rows_`).
