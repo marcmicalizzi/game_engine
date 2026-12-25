@@ -171,8 +171,8 @@ slate because the zenith is a seventh of the metered white, not because the sky 
 **What a test holds** (R529, 2026-12-25; written, not yet compiled or run).
 `domain/gfx/tests/sky_zenith_tests.cpp` takes the mirror's zenith, marched and by its sky-view table,
 with the sun 30°, 50°, 66° and 70° up at turbidities of 1.6 and 2 and a regional albedo of 0.3, and
-holds it three ways. Each bound is a quotient of published figures or an inequality, set before the
-mirror's own figures were worked out for it, and not rounded:
+holds it three ways. Each bound is a quotient of published figures or an inequality, takes nothing from
+what the tree's sky gives (whose zeniths were on this page already), and is not rounded:
 
 - *Never under a floor that needs no source*: what the air scatters once, dimmed by its whole depth
   along the sun's slant and again overhead.

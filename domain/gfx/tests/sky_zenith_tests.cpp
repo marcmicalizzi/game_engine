@@ -15,8 +15,8 @@
 //
 // The relations and their constants are the page's (clear-sky-zenith-grounding.md, "What published
 // skies give"), which says how the paper was read. The bounds are reasoned from what the page has
-// on how far the publications are from each other, before the mirror's own figures, and are not
-// rounded; each is argued where it stands below. **None is fitted to what the mirror gives, so one
+// on how far the publications are from each other, take nothing from what the mirror gives, and are
+// not rounded; each is argued where it stands below. **None is fitted to the mirror, so one
 // that fails is a finding about the model and not a bound to widen**: where the tree's formulas,
 // summed by hand, fall against each is on the page (clear-sky-zenith-grounding.md, "What a test
 // holds").
