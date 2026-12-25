@@ -153,9 +153,10 @@ speed. Read through an account, and it gives no angle at any instant, only range
 
 The top backward speed was 70% of the top forward one, 7.3 m/s (60 to 79%). In the two columns above
 the strides agree with the speeds within 2%; at the top forward speed they do not (3.95 m at 118 a
-minute is 7.8 m/s), so 7.3 is the less certain figure. A stance of 31% leaves 19% of the cycle in flight, twice. Backward is quick and short:
-2.07 strides a second, against 1.43 forward and the engine's 1.40. Whether a backward run's angles are
-the forward run's reversed is answered by nothing read here.
+minute is 7.8 m/s), so 7.3 is the less certain figure. A stance of 31% leaves 19% of the cycle in
+flight, twice. Backward is quick and short: 2.07 strides a second, against 1.43 forward and the
+engine's 1.40. Whether a backward run's angles are the forward run's reversed is answered by nothing
+read here.
 
 ## Sideways
 
@@ -223,7 +224,7 @@ corrected by the *differences* the papers found.
 | stance, % | 62 | **61** (59.5 to 62.8), read, Donno | **61**, guess; over 50 is read (it has double support) |
 | stride | the law, A = 2.11 | **the same law**, derived; 1.12 m at 0.8 m/s | **half the law's**, guess; 0.56 m at 0.8 m/s |
 | feet apart, m | 0.09, Donno | **0.14** (0.11 to 0.17), read, Donno | hips' width when closed, plus the stride when open, derived from no crossing |
-| hip, sagittal | 28 to −10 | **reversed, 28 to −6** (range × 0.89), derived, Donno | none to speak of, guess |
+| hip, sagittal | 28 to −10 | **reversed, 28 to −6** (range × 0.89; as measured, to about −10, from people who reached −16 forward), derived, Donno | none to speak of, guess |
 | hip, outward | not drawn | not measured: as forward | **0 closed to 17° open** at 0.56 m, `atan(S/2L)`, guess |
 | knee | 59 to 4 | **reversed, 51 to 6** (range × 0.81), derived, Donno | enough to clear the ground, guess: no figure |
 | ankle | 11 to −18 | **reversed and 5° up, 16 to −13**, derived, Donno | level, guess: no figure |
