@@ -444,8 +444,12 @@ TEST_CASE("a stream is topped up to its ring when it has less than the fill-ahea
   CHECK(mixer.stats().underrun_frames == 0u);
 }
 
-// The failure paths of a decoder's open (backend.cpp), each of which has to let go of exactly what
-// it had: under AddressSanitizer a leak or a second free on any of them fails the run.
+// The ways a decoder's open (backend.cpp) lets go of what it had, those a file can bring about: a
+// source with nothing in it, a first open that fails, a decoder live when the stream is found to be
+// the wrong shape, and the second open, for the fold, that succeeds. No case reaches a source with
+// no format, a fold whose open fails, or a decoder of neither one nor two channels. Under
+// AddressSanitizer a second free on a covered way fails the run, and a leak does where leaks are
+// looked for, which is the Linux presets (CMakePresets.json).
 namespace {
 
 constexpr u32 k_whole_frames = 9000;
