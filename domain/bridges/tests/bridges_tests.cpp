@@ -632,16 +632,14 @@ TEST_CASE(
 
 TEST_CASE("bridges: the same bytes on every toolchain, pinned") {
   // Pinned on MSVC (x64, msvc-debug) 2026-11-11; GCC and Clang at v3 and GCC at v2 reproduce them.
-  // The fourth, stringers over 7 m, moved with P70: its logs are 353 mm through where they were
-  // 343, and the deck on them 10 mm higher. Its two values are owed: zero fails both checks, and
-  // the failure prints the plan's and the mesh's.
-  constexpr u64 P70_PIN_OWED = 0;
+  // The fourth, stringers over 7 m, moved with P70 (2026-12-25): its logs are 353 mm through where
+  // they were 343, and the deck on them 10 mm higher.
   const Crossing cases[] = {stream(3000, 400), stream(6000, 800, 400, 300), stream(3000, 800),
                             stream(7000, 900, 0, 300)};
   const u64 plan_pins[] = {0x1599dbc7f6e3f185ull, 0xbb3f59df948f2011ull, 0x934862ac4dcaca46ull,
-                           P70_PIN_OWED};
+                           0x3534caad1a381c61ull};
   const u64 mesh_pins[] = {0xf63ee472b509b0bdull, 0x4a47a8084a7606a5ull, 0x35f44210eb8fc628ull,
-                           P70_PIN_OWED};
+                           0x0491ed3d2d8bca0full};
   for (u32 i = 0; i < 4; ++i) {
     MeshPart parts[k_materials];
     BridgePlan plan;
