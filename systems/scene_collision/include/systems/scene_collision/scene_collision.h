@@ -679,11 +679,14 @@ class SceneCollision {
   // nothing and takes no lock; what it answers is a matter of timing, so a caller that steps by it
   // records what it was told. Set the ground's time first, as before `prefetch`.
   bool ring_ready(WorldPos at) noexcept;
-  // **How many ticks have waited for a pending build** (T482; docs: "The ground built ahead of the
+  // **How many waits for a pending build have begun** (T482; docs: "The ground built ahead of the
   // ring"): a count, monotonic from `create` on, one for each activation that found its tile's
-  // build running, raised before the wait begins. So it is at least `Stats::prefetch_waits`, which
-  // is raised when the wait is over, and ahead of it only while a tick is blocked. Safe from any
-  // thread, where `stats()` is the tick's own.
+  // build running (two for a tick that waited for two tiles), raised before the wait begins and on
+  // no other path. So it is at least `Stats::prefetch_waits`, which is raised when the wait is
+  // over, and ahead of it only while a tick is blocked. Safe to read from any thread, where
+  // `stats()` is the tick's own. **A test's meeting point and nothing more**: a case holds a build
+  // until it reads above zero. Nothing in the engine reads it or decides by it, and a caller can
+  // only read it: `create` starts it at zero with the other counts and nothing else sets it.
   u64 prefetch_waits_begun() const noexcept {
     return prefetch_waits_begun_.load(std::memory_order_relaxed);
   }
