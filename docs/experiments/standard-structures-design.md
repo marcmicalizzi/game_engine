@@ -225,7 +225,7 @@ No stage's cases need a card that is not here: the profile or `always` takes the
 
 **Stage 3: reflections and the bounce**, where nothing that stands for the ground deforms. **Stage 4: traced primaries and the reference path tracer**, with the open-sheet case. The row's close, the pair of flights and the pictures side by side, comes after them. If R446 lands before stage 3, its restriction falls away.
 
-An ADR should go with stage 1, and a status note in plan [04 §4.4](../plan/04-renderer.md#44-ray-tracing) with it. [ADR-0025](../adr/0025-cluster-acceleration-structures.md)'s standard path has "one geometry per cluster", which stays. Two things are new and depart from what both say today: the clusters are a fixed level's and not the frame's own cut, and the picture draws that level too, so the accepted mismatch and its bias and offset mitigations go.
+An ADR should go with stage 1, and a status note in plan [04 §4.4](../plan/04-renderer.md#44-ray-tracing) with it. [ADR-0025](../adr/0025-cluster-acceleration-structures.md)'s standard path has "one geometry per cluster", which stays. The fixed levels are the plan's already. What is new, and departs from both, is that the picture draws the same level the rays trace, so the accepted mismatch and its bias and offset mitigations go.
 
 ## 10. Questions for the owner
 
