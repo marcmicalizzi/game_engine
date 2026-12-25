@@ -175,7 +175,8 @@ try {
   Set-File (Join-Path $t.Root 'core/x/a.h') $port
   Set-File (Join-Path $t.Root 'core/x/b.h') '// the notice was dropped'
   Test-That 'a ported work whose source lost its notice' { (Get-Refusal { Write-Notices $t }) -match 'a libm: no notice in .*b\.h' }
-  # The record's own faults, each of which would otherwise leave a component out in silence.
+  # The record's own faults, each named as what it is before anything is written: unnamed, three of
+  # them would leave a component out in silence.
   foreach ($fault in @(
       @{ Case = 'a listing with no component in it'; Rows = @(); After = @(); Says = 'LICENSES\.md lists no component' }
       @{ Case = 'a row that does not say where its sources are'; Rows = @((Row 'alpha' 'MIT'), (Row 'beta' 'MIT' 'somewhere')); After = @(); Says = 'beta names neither what it is declared as nor whose checkout' }
@@ -199,6 +200,21 @@ try {
     $t = New-Tree @((Row 'alpha' 'MIT')) @{ alpha = @{ 'LICENSE' = $mit } }
     $held = [IO.File]::Open((Join-Path $t.Build '_deps/alpha-src/LICENSE'), 'Open', 'Read', 'None')
     try { Test-That 'a licence file that cannot be read stops it' { (Get-Refusal { Write-Notices $t }) -ne '' -and -not (Test-Path $t.Out) } } finally { $held.Dispose() }
+  }
+
+  # A source that changes between the collecting and the writing: the exporter does them apart.
+  $t = New-Tree @((Row 'alpha' 'MIT')) @{ alpha = @{ 'LICENSE' = $mit } }
+  $collected = Get-ThirdPartyNotices -Root $t.Root -BuildDir $t.Build
+  $source = Join-Path $t.Build '_deps/alpha-src/LICENSE'
+  Set-File $source ''
+  Test-That 'a text emptied after it was collected: what was written is read back, and refused' {
+    (Get-Refusal { Write-ThirdPartyNotices -Root $t.Root -Collected $collected -Destination $t.Out }) -match '(?s)were not written whole.*alpha: .*LICENSE is missing or empty'
+  }
+  Remove-Item -LiteralPath $source
+  $part = Join-Path $t.Root 'part'
+  Test-That 'one removed after it was collected: refused, and the part that was written has no index' {
+    (Get-Refusal { Write-ThirdPartyNotices -Root $t.Root -Collected $collected -Destination $part }) -match 'alpha-src' -and (Test-Path (Join-Path $part 'third_party/LICENSES.md')) -and
+    (@(Test-ThirdPartyNotices -Folder $part) -join "`n") -match 'no .*index\.json'
   }
 
   Write-Host 'a folder already collected'
@@ -230,6 +246,9 @@ try {
   }
   Set-File $indexFile $whole
   Test-That 'and as it was written it is' { @(Test-ThirdPartyNotices -Folder $t.Out).Count -eq 0 }
+  $listed = Read-Out $t 'LICENSES.md'
+  Set-File (Join-Path $t.Notices 'LICENSES.md') $listed.Replace((Row 'alpha' 'MIT'), ((Row 'alpha' 'MIT') + "`n" + (Row 'beta' 'MIT' 'somewhere')))
+  Test-That 'a fault of the packaged listing itself is not whole either' { (@(Test-ThirdPartyNotices -Folder $t.Out) -join "`n") -match 'beta names neither what it is declared as nor whose checkout' }
 
   Write-Host 'the package scripts'
   # A tree with the scripts themselves in it, whose programs are never run: the scripts copy them.
@@ -325,6 +344,32 @@ try {
   if ($run.Code -ne 0) { Write-Host $run.Output }
   Test-That 'and package-game finds them there, with the module the exporter carried: the zip holds them' {
     $run.Code -eq 0 -and (Read-Zip $zip 'third_party/licenses/alpha/LICENSE') -ceq $mit -and (Read-Zip $zip 'LICENSE') -ceq 'the engine''s licence'
+  }
+  # An SDK already at -Out, by the file that marks one and a file no export writes.
+  $old = Join-Path $scratch 'old-sdk'
+  $mark = Join-Path $old 'sdk.json'
+  $stray = Join-Path $old 'bin/old.txt'
+  Set-File $mark 'the old mark'
+  Set-File $stray 'the old file'
+  $export[$export.IndexOf($sdk)] = $old
+  $run = Invoke-Package $t.Root 'export-game-sdk.ps1' $export
+  Test-That 'export-game-sdk over a folder that holds something, without -Force: refused, and the folder is as it was' {
+    $run.Code -eq 2 -and $run.Said -match 'is not empty; -Force replaces it' -and @([IO.Directory]::GetFileSystemEntries($old, '*', 'AllDirectories')).Count -eq 3 -and
+    [IO.File]::ReadAllText($mark) -ceq 'the old mark' -and [IO.File]::ReadAllText($stray) -ceq 'the old file'
+  }
+  # Windows alone refuses to remove a file that is open, as it does for a program running from there.
+  if ($IsWin) {
+    $held = [IO.File]::Open($stray, 'Open', 'Read', 'None')
+    try { $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force') } finally { $held.Dispose() }
+    Test-That 'with -Force and a file of the old SDK held open: it stops, and what is left has no sdk.json' {
+      $run.Code -ne 0 -and $run.Said -match 'old\.txt' -and (Test-Path $stray) -and -not (Test-Path $mark) -and -not (Test-Path (Join-Path $old 'third_party'))
+    }
+    Set-File $mark 'the old mark'
+  }
+  Push-Location -LiteralPath $old
+  try { $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force') } finally { Pop-Location }
+  Test-That 'with -Force, from inside it too: the old content is gone and the export''s own is there' {
+    $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and -not (Test-Path $mark) -and -not (Test-Path $stray) -and @(Test-ThirdPartyNotices -Folder $old).Count -eq 0
   }
   Remove-Item -LiteralPath (Join-Path $t.Build '_deps/alpha-src/LICENSE')
   foreach ($p in $packages) {

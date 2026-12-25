@@ -64,8 +64,9 @@ holds none; `index.json` says `public_domain`.
 Exit 2, every fault named at once with the component and the folder it was looked for in, and nothing
 written to `-Out` (a zip already there is an earlier run's):
 
-- `third_party/LICENSES.md`, or the engine's own `LICENSE` or `NOTICE`, is missing, or a row of the
-  record does not say where its component's sources are;
+- `third_party/LICENSES.md`, or the engine's own `LICENSE` or `NOTICE`, is missing;
+- the record lists no component, has two works whose texts would share a folder, or has a row that
+  does not say where its component's sources are or which file a ported work went into;
 - a listed component this build has holds no licence text, an empty one, or none under a licence its
   row names; where the row says "A plus B", each needs its own;
 - a component is on disk, fetched or vendored, that the record does not list. A folder left in
@@ -90,11 +91,12 @@ refuse the export:
 The notices are then the first thing written, and `sdk.json`, the file by which `new-game-repo.ps1`, a
 game's scripts and `package-game.ps1` know an SDK, is written after all that a package is made from. An
 export that stops between the two for another reason leaves a folder without it, which is not taken
-for an SDK.
+for an SDK, and so does a `-Force` that cannot remove all of the old one (a program still running from
+it), since `sdk.json` is removed first.
 
 An SDK has no build to collect from, so `package-game.ps1` run from one copies the SDK's own notices,
 checked against their `index.json` before and after. The exporter puts the module in the SDK's
-`tools/lib/` for that. **An SDK exported before this has the list alone, and its own older
+`tools/lib/` for that. **An SDK with no `third_party/licenses/` is an older one, and its own
 `package-game.ps1` still makes a package without the notices**: nothing here reaches it, so export it
 again before packing from it. This tree's `package-game.ps1` in such a folder refuses.
 
