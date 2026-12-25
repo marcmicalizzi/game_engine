@@ -373,13 +373,13 @@ budget out — 256 nodes by default, 800 with `--hero`, never past 800 — writt
 own that carries what the runtime needs and records where it came from.
 
 **The budget's two bounds are the ADR's, by `physics::cage_size_verdict()`**, the function
-`region.cage_size` reads: a budget past 256 without `--hero` is derived **with a warning**, and one
-past 800 is refused for any volume (until 2026-12-25 the first was refused too, which was stricter
-than the ADR). The warning is a sentence in `CageSummary::warnings`, the command's `warnings`: in
-the result, since a log line could be missed, and not in the container, whose bytes the verdict
-does not change. It goes by the budget asked for, and says how many nodes the cage came to;
-the validator's row goes by the nodes made. So a budget of 300 that comes to 147 nodes is warned
-about by the command and passes `region.cage_size`.
+`region.cage_size` reads: a cage of more than 256 nodes without `--hero` is derived **with a
+warning**, and a budget past 800 is refused for any volume (until 2026-12-25 a budget past 256 was
+refused too, which was stricter than the ADR). **The budget is a ceiling on the derivation, and the
+count warned about is the count made**, because the warning is about what the cage costs, which is a
+property of the file: the command and the validator give one file one answer. The warning is a
+sentence in `CageSummary::warnings`, the command's `warnings`: in the result, since a log line could
+be missed, and not in the container, whose bytes the verdict does not change.
 
 **The coarsening, `corner-collapse-v1`, and why this one.** Two steps.
 
@@ -1283,9 +1283,9 @@ with its `EXPECTED-FAILURES.predeclared.json` to the test's scratch directory, a
 fixture mode — exit 0, 43 rows, 27 pass, 12 info, 4 fail, as the pinned release gave. It drives
 `cage` too: from the ten-node example (147 nodes, the ledger and what was not carried in the line;
 validated alone with the rows that need the source skipped, with `--source` every cage row passing,
-with the wrong source failing `cage.source`; `--nodes 100`, `--nodes 300` warned about without
-`--hero` and not with it, `--nodes 801` refused for both, a runtime cage refused, the flags cage's
-alone), and from each native supine
+with the wrong source failing `cage.source`; `--nodes 100`, `--nodes 300` coming to 147 nodes
+with no warning, `--hero` or not, `--nodes 801` refused for both, a runtime cage refused, the flags
+cage's alone), and from each native supine
 fixture — refused without `--omit-state` (the failed standing reference), then derived at the
 default budget and as a hero with it, and validated with its source to exit 0. And `settle`: the
 synthetic slab under "pressed", settled, the same bytes twice, written with its settled state and

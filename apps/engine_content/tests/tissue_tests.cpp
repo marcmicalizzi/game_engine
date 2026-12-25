@@ -425,9 +425,9 @@ TEST_CASE("tissue: cage derives a runtime cage from the ten-node example, and va
   CHECK(run.exit_code == 1);
   CHECK(verdict_of(run.result, "cage.source") == "fail");
 
-  // A smaller budget collapses; a wider one than a solve group is warned about in the line unless
-  // --hero declares it, and one past 800 is refused with it or without; a runtime cage is not a
-  // reference body; the flags are cage's.
+  // A smaller budget collapses; one wider than a solve group is a ceiling this body's 147 corners
+  // stay under, so nothing is warned about, with --hero or without, and one past 800 is refused
+  // either way; a runtime cage is not a reference body; the flags are cage's.
   run = content({"tissue", "cage", reference, tmp.file("small.tissue"), "--nodes", "100"});
   REQUIRE(run.exit_code == 0);
   CHECK(count(*run.result.find("cage"), "nodes") == 100);
@@ -437,10 +437,8 @@ TEST_CASE("tissue: cage derives a runtime cage from the ten-node example, and va
   INFO(run.output);
   REQUIRE(run.exit_code == 0);
   REQUIRE(run.result.find("warnings") != nullptr);
-  REQUIRE(run.result.find("warnings")->size() == 1);
-  std::string_view warning;
-  (*run.result.find("warnings"))[0].get_string(warning);
-  CHECK(warning.find("a budget of 300 nodes is past ADR-0029's 256") != std::string_view::npos);
+  CHECK(count(*run.result.find("cage"), "nodes") == 147);
+  CHECK(run.result.find("warnings")->size() == 0);
   run = content({"tissue", "cage", reference, tmp.file("x.tissue"), "--nodes", "300", "--hero"});
   REQUIRE(run.exit_code == 0);
   REQUIRE(run.result.find("warnings") != nullptr);

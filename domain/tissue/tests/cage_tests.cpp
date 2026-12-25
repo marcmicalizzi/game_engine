@@ -191,12 +191,11 @@ TEST_CASE("cage: ADR-0029's budgets, and what a cage is derived from") {
   std::string error;
   CageOptions options;
   options.node_budget = 300;
-  // Past one solve group without `hero`: derived, and the caller told, though these corners are
-  // fewer than either bound.
+  // The budget is a ceiling: these corners are fewer than one solve group, so the cage is not a
+  // wide one and there is nothing to warn about, with `hero` or without.
   REQUIRE_MESSAGE(derive_cage(reference.file, options, cage, summary, &error), error);
   CHECK(summary.cage_nodes == 140);
-  REQUIRE(summary.warnings.size() == 1);
-  CHECK(summary.warnings[0].find("hero") != std::string::npos);
+  CHECK(summary.warnings.empty());
   options.hero = true;
   REQUIRE(derive_cage(reference.file, options, cage, summary, &error));
   CHECK(summary.cage_nodes == 140);  // under the budget: the corners, nothing collapsed
@@ -248,7 +247,7 @@ TEST_CASE("cage: each side of ADR-0029's 256, warned past it unless the volume i
     CHECK(cage.definition.regions.front().hero == side.hero);
     REQUIRE(summary.warnings.size() == side.warnings);
     if (side.warnings != 0) {
-      CHECK(summary.warnings[0].find("a budget of 257 nodes") != std::string::npos);
+      CHECK(summary.warnings[0].find("the cage has 257 nodes") != std::string::npos);
       CHECK(summary.warnings[0].find("ADR-0029's 256") != std::string::npos);
     }
     // The line the command prints carries them.
@@ -283,7 +282,7 @@ TEST_CASE("cage: each side of ADR-0029's 800, refused past it for any volume") {
     CHECK(summary.cage_nodes == 800);
     REQUIRE(summary.warnings.size() == (hero ? 0u : 1u));
     if (!hero) {
-      CHECK(summary.warnings[0].find("a budget of 800 nodes") != std::string::npos);
+      CHECK(summary.warnings[0].find("the cage has 800 nodes") != std::string::npos);
       CHECK(summary.warnings[0].find("ADR-0029's 256") != std::string::npos);
     }
     options.node_budget = 801;

@@ -481,8 +481,7 @@ bool derive_cage(const TissueFile& reference, const CageOptions& options, Tissue
   const u32 budget = options.node_budget != 0 ? options.node_budget
                                               : (options.hero ? physics::k_cage_elements_max
                                                               : physics::k_cage_elements_default);
-  const physics::CageSizeVerdict verdict = physics::cage_size_verdict(budget, options.hero);
-  if (verdict == physics::CageSizeVerdict::Refused)
+  if (physics::cage_size_verdict(budget, options.hero) == physics::CageSizeVerdict::Refused)
     return fail(error, "a budget of " + str(budget) + " nodes is past ADR-0029's " +
                            str(physics::k_cage_elements_max) + " for any cage");
   if (budget < 4) return fail(error, "a cage needs at least four nodes");
@@ -656,13 +655,12 @@ bool derive_cage(const TissueFile& reference, const CageOptions& options, Tissue
   const u32 cage_cells = tets.size() / 4;
   summary.cage_nodes = cage_nodes;
   summary.cage_cells = cage_cells;
-  if (verdict == physics::CageSizeVerdict::Wide)
+  if (physics::cage_size_verdict(cage_nodes, options.hero) == physics::CageSizeVerdict::Wide)
     summary.warnings.push_back(
-        "a budget of " + str(budget) + " nodes is past ADR-0029's " +
+        "the cage has " + str(cage_nodes) + " nodes, past ADR-0029's " +
         str(physics::k_cage_elements_default) +
-        " for a volume that is not a hero: it allows a cage wider than one solve group, which "
-        "costs more and does not scale, and a hero volume is declared (--hero); the cage has " +
-        str(cage_nodes) + " nodes");
+        " for a volume that is not a hero: a cage wider than one solve group costs more and does "
+        "not scale, and a hero volume is declared (--hero)");
   Vector<Vec3> nodes(cage_nodes);
   for (u32 i = 0; i < cage_nodes; ++i)
     nodes[i] = body.nodes[source_of[i]];

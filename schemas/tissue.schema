@@ -358,8 +358,8 @@ struct CageDerivation @version(1) {
   source_definition: string
   source_region: string
   /// The node budget the derivation was given (ADR-0029: 256 by default, 800 for a hero volume,
-  /// never past 800; a volume that is not a hero is warned about past 256), and how many corner
-  /// nodes it started from.
+  /// never past 800; a cage made of more than 256 nodes is warned about unless a hero's), and how
+  /// many corner nodes it started from.
   node_budget: u32 = 0
   corner_nodes: u32 = 0
   /// The source's states the cage does not carry, by name, as the derivation was asked to leave
