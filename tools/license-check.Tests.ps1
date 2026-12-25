@@ -376,6 +376,10 @@ try {
     (Get-RewriteSummary -Followed $marked) -ceq '2 routines marked to be rewritten (1 by R7, 1 by R8)' -and
     (Get-RewriteSummary -Followed $whole) -ceq '0 routines marked to be rewritten'
   }
+  $rewriteRoot = New-RewriteTree @{ 'systems/z/t.cpp' = "// engine-rewrite: R8 said once`n$bareFile" }
+  Test-That 'and counts a routine marked twice once' {
+    (Get-RewriteSummary -Followed (Test-FollowedSources -Root $rewriteRoot)) -ceq '2 routines marked to be rewritten (1 by R7, 1 by R8)'
+  }
 
   $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'done (2026-12-26)' 'open') }
   $r = @(Get-RewriteProblems $rewriteRoot)
@@ -424,6 +428,24 @@ try {
   Test-That 'a mark with no line fails, though its file has a line for another routine that it calls' {
     $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:3: the mark above `void eta_hash\(.* has no line in tools/rewrite-exemptions\.txt: add "systems/z/t\.cpp <routine>: R8 <reason>"'
   }
+  $parameterFile = "// engine-rewrite: R8 no terms could be read`nvoid other(u32 zeta_hash) { zeta_hash += 1u; }"
+  $rewriteRoot = New-RewriteTree @{ 'systems/z/t.cpp' = "$bareFile`n$parameterFile" }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a mark with no line fails, though a parameter of its routine has a listed routine''s name' {
+    $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:3: the mark above `void other\(u32 zeta_hash\) .* has no line in tools/rewrite-exemptions\.txt'
+  }
+  $rewriteRoot = New-RewriteTree @{ 'systems/z/t.cpp' = $parameterFile }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'nor does such a parameter keep the line of a routine that is gone' {
+    $r.Count -eq 2 -and $r[0] -match '^systems/z/t\.cpp:1: .* has no line in' -and $r[1] -match '^tools/rewrite-exemptions\.txt:4: no `engine-rewrite` mark stands over `zeta_hash` .* no longer needed'
+  }
+  foreach ($part in 'eta_hash', 'zeta_ha') {
+    $rewriteRoot = New-RewriteTree @{ 'tools/rewrite-exemptions.txt' = $listText.Replace('zeta_hash: R8', "${part}: R8") }
+    $r = @(Get-RewriteProblems $rewriteRoot)
+    Test-That "a line for $part is not one for zeta_hash, whose name holds it" {
+      $r.Count -eq 2 -and $r[0] -match '^systems/z/t\.cpp:1: the mark above `void zeta_hash\(.* has no line in' -and $r[1] -match "^tools/rewrite-exemptions\.txt:4: no ``engine-rewrite`` mark stands over ``$part`` "
+    }
+  }
   $rewriteRoot = New-RewriteTree @{ 'tools/rewrite-exemptions.txt' = $listText.Replace('zeta_hash: R8', 'zeta_hash: R7') }
   $r = @(Get-RewriteProblems $rewriteRoot)
   Test-That 'a mark and a line that name different rows fail' { $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:1: .* names R8, and its line \(tools/rewrite-exemptions\.txt:4\) names R7' }
@@ -470,6 +492,11 @@ try {
   $rewriteRoot = New-RewriteTree @{ 'systems/z/e.slang' = $owedFile; 'tools/rewrite-exemptions.txt' = $listText.Replace('systems/z/e.slang epsilon_map: R7 its source reserves all rights', '') }
   $r = @(Get-RewriteProblems $rewriteRoot)
   Test-That 'a routine of a work the record marks, with no mark of its own, fails' { $r.Count -eq 1 -and $r[0] -match '^systems/z/e\.slang:2: .* no `engine-rewrite: R7` mark stands over it' }
+  $rewriteRoot = New-RewriteTree @{ 'systems/z/e.slang' = "$rowedFile`n// engine-credit: epsilon map`nfloat epsilon_next(float x) { return x; }" } $rowedCell.Replace('(`epsilon_map`)', '(`epsilon_map`, `epsilon_next`)')
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'and a mark over another routine of the same file and work does not answer for it' {
+    $r.Count -eq 1 -and $r[0] -match '^systems/z/e\.slang:5: `float epsilon_next\(.* no `engine-rewrite: R7` mark stands over it'
+  }
 
   $creditRoot = New-CreditTree ($allRows + $deltaRow.Replace('| delta,', '| Delta,')) ($heads + $shared)
   $r = @(Get-CreditProblems $creditRoot)

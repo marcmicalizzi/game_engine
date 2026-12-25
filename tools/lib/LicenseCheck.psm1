@@ -663,6 +663,13 @@ function Read-RoadmapStates {
   return $states
 }
 
+# Whether a mark stands over the routine a line of the list names. A declaration is read up to its
+# first parenthesis, because a parameter may have another routine's name and is not that routine. One
+# with no parenthesis (a type, a constant) is read whole, its initializer included.
+function Test-MarkIsOver([object]$Mark, [string]$Routine) {
+  return Test-HoldsWord ($Mark.Code -replace '(?s)\(.*$', '') $Routine
+}
+
 <#
   The marks, the list and the record against each other and the roadmap. `-Followed` is
   Test-FollowedSources' result. Returns the problems as strings, each naming the file and line to fix.
@@ -715,7 +722,7 @@ function Test-RewriteMarks {
     } elseif (-not $states[$mark.Row]) {
       $problems.Add("${at}: the mark$over names $($mark.Row), whose state in $($script:Roadmap) is none the page defines")
     }
-    $listed = @($entries | Where-Object { $_.File -ceq $mark.File -and (Test-HoldsWord $mark.Code $_.Routine) })
+    $listed = @($entries | Where-Object { $_.File -ceq $mark.File -and (Test-MarkIsOver $mark $_.Routine) })
     if ($listed.Count -eq 0) {
       $problems.Add("${at}: the mark$over has no line in $($script:RewriteList): add ""$($mark.File) <routine>: $($mark.Row) <reason>""")
     } elseif ($listed[0].Row -cne $mark.Row) {
@@ -725,7 +732,7 @@ function Test-RewriteMarks {
 
   # A line nothing answers any more: the list only shrinks.
   foreach ($entry in $entries) {
-    $here = @($marks | Where-Object { $_.Row -and $_.File -ceq $entry.File -and (Test-HoldsWord $_.Code $entry.Routine) })
+    $here = @($marks | Where-Object { $_.Row -and $_.File -ceq $entry.File -and (Test-MarkIsOver $_ $entry.Routine) })
     if ($here.Count -gt 0) { continue }
     $why = if (Test-Path -LiteralPath (Join-Path $Root $entry.File) -PathType Leaf) { "no ``engine-rewrite`` mark stands over ``$($entry.Routine)`` in $($entry.File)" } else { "there is no file $($entry.File)" }
     $problems.Add("$($script:RewriteList):$($entry.Line): $why, so the line is no longer needed: remove it in the change that rewrites the routine")
@@ -747,11 +754,12 @@ function Test-RewriteMarks {
   return $problems.ToArray()
 }
 
-# The count of marked routines, whole and by row, for the last line of a clean run.
+# The count of marked routines, whole and by row, for the last line of a clean run. A routine marked
+# twice is one routine.
 function Get-RewriteSummary {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [hashtable]$Followed)
-  $marks = @($Followed.Rewrites)
+  $marks = @($Followed.Rewrites | Sort-Object -Property File, At -Unique)
   if ($marks.Count -eq 0) { return '0 routines marked to be rewritten' }
   $each = @($marks | Group-Object -Property Row | Sort-Object -Property Name | ForEach-Object { "$($_.Count) by $($_.Name)" })
   return "$($marks.Count) routine$(if ($marks.Count -ne 1) { 's' }) marked to be rewritten ($($each -join ', '))"

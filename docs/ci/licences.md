@@ -128,7 +128,8 @@ roadmap row is closed there.
   of the small mixer, one tag anywhere in the file answers it, and a second that is lost is not missed.
 - **Code outside the engine's sources**: it reads C and C++, shader, JavaScript, style, page, Luau and
   schema files under the layer directories, `tools/`, `tests/` and `templates/`. It does not read
-  scripts (`.ps1`, `.psm1`, `.sh`, `.cmake`), `content/`, or a folder named `third_party` or `build`.
+  scripts (`.ps1`, `.psm1`, `.sh`, `.cmake`), `content/`, the top-level `schemas/`, or a folder named
+  `third_party` or `build`.
 
 A comment that cites a paper for its method, an equation or a figure takes no tag. Copyright does not
 cover those, the citation is what is owed, and a tag there would be refused for want of a row.
