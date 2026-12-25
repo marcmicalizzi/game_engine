@@ -298,10 +298,12 @@ if ($abi -eq 0) { Refuse "no k_abi_version in $abiHeader" }
 # the output (T484). So the places are judged here, while nothing is written, and one that is not inside
 # the output is refused, never moved in: the scene would not find it there. By its name alone: a link
 # outside that leads in is no place inside, and one in the old export is gone when the place is made.
+# Character by character: by a language's rules `..\` does not begin a path whose next name begins with an
+# accent that joins the `\`, and a kit that climbed to such a folder was taken for one inside.
 $ContentRoot = Join-Path $Root 'content'
 function Assert-InOutput([string]$target, [string]$named) {
   $rel = [System.IO.Path]::GetRelativePath($OutDir, $target)
-  if ($rel -in '.', '..' -or $rel.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)") -or [System.IO.Path]::IsPathRooted($rel)) {
+  if ($rel -in '.', '..' -or $rel.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [System.StringComparison]::Ordinal) -or [System.IO.Path]::IsPathRooted($rel)) {
     Refuse "$named, which would be written to $target, not inside the output $OutDir; nothing was exported"
   }
 }

@@ -546,6 +546,9 @@ exit $LASTEXITCODE
     @{ What = 'climbs out by `\`'; Kit = '..\..\..\climbed\kit.json' }
     @{ What = 'goes down and climbs out'; Kit = 'kit/../../../../climbed/kit.json' }
     @{ What = 'climbs to a neighbour whose name begins with the output''s'; Kit = '../../../kitted2/kit.json' }
+    # An accent that joins the separator before it, which a comparison by a language's rules then does not see.
+    # What a run says goes through its console's characters, so of this one its climb is looked for.
+    @{ What = 'climbs to a folder whose name begins with a joining accent'; Kit = "../../../$([char]0x301)climbed/kit.json"; Named = '../../../' }
     @{ What = 'is the output itself'; Kit = '../../../kitted' }
     @{ What = 'climbs by a name Windows reads as another'; Kit = '../../.. /climbed.json' }
     @{ What = 'is a whole path'; Kit = (Join-Path $sdks 'climbed/kit.json') }
@@ -570,6 +573,7 @@ exit $LASTEXITCODE
     @{ What = 'has the name of a link the old export holds'; Kit = '../../to-repo/kit.json'; Made = 'to-repo' }
     @{ What = 'is beside the scene'; Kit = 'kit/kit.json'; Made = 'content/scenes/kit' }
     @{ What = 'climbs and stays inside'; Kit = '../kits/one/kit.json'; Made = 'content/kits/one' }
+    @{ What = 'has names that only look like refused ones'; Kit = "../..kits $([char]0xE9)/aux_parts v1.2/com10/console/kit.json"; Made = "content/..kits $([char]0xE9)/aux_parts v1.2/com10/console" }
   )
   # After \\?\ a `..` is a name to Windows and no climb, so by the text alone this one is inside.
   if ($IsWin) { $kits = @(@{ What = 'climbs out of an output given by a \\?\ path'; Kit = '../../../climbed/kit.json'; To = "\\?\$kitted" }) + $kits }
@@ -588,7 +592,7 @@ exit $LASTEXITCODE
                (Get-Outside (Get-PenState) $to) -ceq (Get-Outside $was $to)) "its folder is made in the output, nothing outside it touched: $label"
       }
       else {
-        Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "the scene content/scenes/$i.json names the kit $($case.Kit),"))) "refused, naming the scene and the kit: $label"
+        Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "the scene content/scenes/$i.json names the kit $(if ($case.Named) { $case.Named } else { "$($case.Kit)," })"))) "refused, naming the scene and the kit: $label"
         Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: $label"
       }
     }
