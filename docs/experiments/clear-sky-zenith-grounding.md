@@ -6,13 +6,14 @@ about 1,150 cd/m² against 1,260 for the CIE clear sky, with no source for eithe
 measurements puts a clear zenith under a high sun several times higher. This page asks whether the
 page, the model or the comparison is wrong.
 
-**In one paragraph.** The page is wrong and the model is not. The tree's own formulas give that sky a
-zenith of about **4,950 cd/m²**; 1,150 is close to what its molecules alone scatter once (1,191), with
-the aerosol and every higher order of scattering left out. The published relation for the standard
-clear sky gives **5,150** in the same air under the same sun, and a regression of Tokyo's measurements
-**5,290**. The published clear sky reaches 1,260 only with the sun some 20° to 25° up. Over four suns
-the model's zenith is 0.90 to 1.34 of those two relations. No code, constant or test holds either
-figure.
+**In one paragraph.** The page's two figures are wrong by about four times, and nothing read here shows
+the model dim. The tree's own formulas give that sky a zenith of about **4,950 cd/m²**; how 1,150 came
+about is not known. The published relation for the standard clear sky gives **5,150** in the same air
+under the same sun, and reaches 1,260 only with the sun some 20° to 25° up. A regression of Tokyo's
+measurements gives **5,290** for its own clear sky, and 3,300 to 4,300 for a sky as clear as the
+tree's. Where the model is furthest off it is **bright, and with the sun close to overhead**: 1.23 of
+the standard sky with the sun 70° up at a turbidity of 2, 1.39 at 2.5. No code, constant or test holds
+either figure, and no change to the model is made here.
 
 ## The question
 
@@ -70,9 +71,10 @@ metered 113.1 klux, and the page's capture reads 113.
 | **the sky drawn** | **4,954** |
 
 The zenith is 24° from that sun, inside the aerosol's forward lobe, so the aerosol is the largest part
-of it even in this clear air. The page calls its 1,150 single-scattered; single
-scattering is 3,767, and 1,150 is within 4 % of the molecules' part alone. That the aerosol was left
-out is an inference from the size: the page shows no working.
+of it even in this clear air. The page calls its 1,150 single-scattered; single scattering is 3,767.
+**Why it was 1,150 is an inference, and two fit equally**: the molecules' part alone is 1,191, the
+aerosol left out, and the whole of the single scattering divided once too often by π is 1,199. Neither
+the page nor the change that wrote it shows its working, so neither is claimed.
 
 **Against its own light on the ground.** That sky puts 15.9 klux on level ground. A uniform sky of
 luminance L puts π L there, so its mean by that measure is 5,070 cd/m² and the zenith is 0.98 of it.
@@ -88,11 +90,18 @@ D the sky's light on level ground in klux.
   L = (a₁ T_v + a₂) sin h + 0.7 (T_v + 1) q + 0.04 T_v and L / D = (b q + e sin h) / (133.8 sin h),
   with q = sin^c h / cos^d h. For the sky of low turbidity (type 12) a₁, a₂, b, c, d, e are 1.036,
   0.710, 23.00, 4.43, 0.74, 18.52. T_v, the luminous turbidity, is the beam's extinction in light over
-  the clean air's. The engine's air for a turbidity of 1.6 has T_v = 1.89 and for 2 has 2.30, by their
-  formula from the beams above.
-- *Tokyo* (Igawa and others 1999): ln L is a fifth-order polynomial in the normalised global light,
-  1 for a clear sky, its coefficients functions of h; from zeniths measured every minute from March
-  1992 to September 1993.
+  the clean air's. **The two turbidities are not one scale**, so the engine's is carried over by its
+  beam: T_v = −ln(beam / light outside the air) (9.9 + 0.043 m) / m, m the air mass, which is their
+  formula, over the engine's own 128 klux. A turbidity of 1.6 has T_v = 1.89 and 2 has 2.30. A tenth
+  of T_v moves the zenith at 66° by 190 cd/m². Over the paper's own 133.8 klux T_v would be 2.30 and
+  that zenith 5,930; with the engine's 1.6 written straight in it would be 4,600, and with its Linke
+  turbidity (2.76, by R182's page) 6,800. So the mapping is worth 11 % down to 32 % up, and no choice
+  of it comes near 1,260.
+- *Tokyo* (Igawa and others 1999): ln L is a fifth-order polynomial in N, its coefficients functions
+  of h; from zeniths measured every minute from March 1992 to September 1993. N is the global light
+  over that of the standard clear sky at a luminous transmittance of 0.75, so about 1 for a clear sky,
+  and that is a hazier air than the tree's (T_v 2.9). **It is steep there**: at 66° N of 0.95, 1 and
+  1.05 give 7,080, 5,290 and 3,940.
 - *Maryland* (Treado and others 1986): L / D fitted through zero to a year of hourly means, 0.118,
   0.190 and 0.400 with the sun 20° to 30°, 30° to 50° and over 50° up. "Clear" there is judged by the
   sun's beam alone, and the authors put the high readings down to cloud overhead.
@@ -102,12 +111,20 @@ D the sky's light on level ground in klux.
 
 The zenith in cd/m²:
 
-| Turbidity, sun | The tree's sky | Standard clear sky, the same air | Tokyo, clear | 1999 fit | Maryland's ratio × the tree's level light |
-|---|---|---|---|---|---|
-| 1.6, 66° (the page's noon) | **4,950** | 5,150 | 5,290 | out of its range | 6,370 |
-| 2, 30° | 1,760 | 1,760 | 1,650 | 3,490 | 1,630 to 2,620 |
-| 2, 50° | 3,110 | 3,450 | 2,910 | 4,880 | 3,280 |
-| 2, 70° | 8,490 | 6,890 | 6,330 | 7,370 | 7,650 |
+| Turbidity, sun | The tree's sky | Standard clear sky, the same air | Tokyo, its clear sky (N = 1) | Tokyo, at the tree's own N | 1999 fit | Maryland's ratio × the tree's level light |
+|---|---|---|---|---|---|---|
+| 1.6, 66° (the page's noon) | **4,950** | 5,150 | 5,290 | 3,270 to 4,270 | out of its range | 6,370 |
+| 2, 30° | 1,760 | 1,760 | 1,650 | 1,100 to 1,320 | 3,490 | 1,630 to 2,620 |
+| 2, 50° | 3,110 | 3,450 | 2,910 | 1,920 to 2,460 | 4,880 | 3,290 to 6,920 |
+| 2, 70° | 8,490 | 6,890 | 6,330 | 4,320 to 5,660 | 7,370 | 7,650 |
+
+Two columns are weaker than the others. **The tree's own N** is its global light on the level by the
+paper's formula: 1.065 to 1.10 over 128 klux outside the air, 1.02 to 1.05 over 133.8, the two ends of
+each range. The paper holds the coefficients of its sky's shape at their values for N = 1 beyond it
+and says nothing of its zenith there, so past 1 the relation is at the edge of what it was fitted to.
+**Maryland's** ratios have cloud overhead in them, which the authors say raises them, so its figures
+are more than a cloudless zenith's; they are also one ratio for every sun over 50°, and 30° and 50°
+stand on the edges of two bands.
 
 The zenith over the level sky light, L / D:
 
@@ -118,14 +135,21 @@ The zenith over the level sky light, L / D:
 | 66° | 0.311 | 0.384 |
 | 70° | 0.444 | 0.446 |
 
-- **The model stands beside the measurements.** Its zenith is 0.96, 1.00, 0.90 and 1.23 of the
-  standard clear sky's in the same air, and 0.94, 1.07, 1.07 and 1.34 of Tokyo's.
-- **What is left is the shape near a high sun.** With the sun 20° from the zenith the model is a
-  quarter to a third over, and at 50° a tenth under the standard. Its zenith over its level light is
-  18 to 23 % under the standard's from 30° to 66°, its level light being 17 to 24 % over the
-  standard's; that light is within 15 % of Bird and Hulstrom's at the same aerosol, by the table on
-  R182's page. The standard's relation and Tokyo's differ by 3 to 19 %, and the 1999 fit is twice
-  either with the sun at 30°, so none of this is a fault shown.
+- **Against the standard clear sky in the same air** the model's zenith is 0.96, 1.00, 0.90 and 1.23,
+  in the table's order.
+- **Against Tokyo's it is even or bright.** It is 0.94, 1.07, 1.07 and 1.34 of the regression's own
+  clear sky, which is a hazier air; at the tree's own N it is 1.2 to 1.5, 1.3 to 1.6, 1.3 to 1.6 and
+  1.5 to 2.0.
+- **It is furthest off with the sun close to the zenith, and more so in haze.** With the sun 70° up it
+  is 1.04 of the standard sky at a turbidity of 1.6, 1.23 at 2 and 1.39 at 2.5 (11,250 against 8,080),
+  which most test scenes write; with the sun 66° up at 2.5 it is 1.21. At 30° and 50° it is 0.90 to
+  1.07 at any of the three. That excess is a finding about the model that this page does not settle.
+- Its zenith over its level light is 18 to 23 % under the standard's from 30° to 66°, its level light
+  being 17 to 24 % over the standard's; that light is within 15 % of Bird and Hulstrom's at the same
+  aerosol, by the table on R182's page.
+- The sources spread as widely: in the air Tokyo's N of 1 stands for, the standard's relation gives
+  6,990 at 66° against Tokyo's 5,290, and the 1999 fit is twice either with the sun at 30°. So no
+  fault of the model is shown, and its zenith is not shown right to better than those spreads.
 - **1,260 is a low sun's.** Type 12 gives it with the sun 25° up in the page's air and 20° up at a
   T_v of 2.5. At 66° a zenith of 1,260 would go with 3.3 klux of sky light, a fifth of the tree's.
 - **The sixfold gap was the figure's and not the sky's.** 0.400 times 19.1 klux is 7,650 cd/m², six
@@ -140,13 +164,13 @@ The zenith over the level sky light, L / D:
 | Sunlit sand at that noon (luminance 0.71 of white, 110.9 klux) | 24,900 cd/m² | the tree's formulas |
 | The zenith over the sand | 0.20, not a tenth | the two above |
 
-The page's conclusion holds with other numbers: the sky's brightness is right and the sand is bright.
-Noon is slate because the zenith is a seventh of the metered white, not because the sky is dim.
+The page's conclusion holds with other numbers: the sky is not dim and the sand is bright. Noon is
+slate because the zenith is a seventh of the metered white, not because the sky is dim.
 **Nothing in the model, a shader, a constant or a test is changed by this row.**
 
 ## What is not known
 
-- What the 1,260 was read from, and whether 1,150 left the aerosol out by intent.
+- What the 1,260 was read from, and which step made 1,150.
 - What the GPU's tables give at the zenith. Every figure of the tree's here is its formulas summed
   directly; the tables are held to the same mirror by `sky_tests.cpp`.
 - Whether the excess with the sun 20° from the zenith is the aerosol's lobe (its asymmetry, 0.76, and
