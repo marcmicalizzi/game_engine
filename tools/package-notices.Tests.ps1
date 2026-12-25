@@ -175,6 +175,16 @@ try {
   Set-File (Join-Path $t.Root 'core/x/a.h') $port
   Set-File (Join-Path $t.Root 'core/x/b.h') '// the notice was dropped'
   Test-That 'a ported work whose source lost its notice' { (Get-Refusal { Write-Notices $t }) -match 'a libm: no notice in .*b\.h' }
+  # The record's own faults, each of which would otherwise leave a component out in silence.
+  foreach ($fault in @(
+      @{ Case = 'a listing with no component in it'; Rows = @(); After = @(); Says = 'LICENSES\.md lists no component' }
+      @{ Case = 'a row that does not say where its sources are'; Rows = @((Row 'alpha' 'MIT'), (Row 'beta' 'MIT' 'somewhere')); After = @(); Says = 'beta names neither what it is declared as nor whose checkout' }
+      @{ Case = 'a row inside the checkout of one that is not listed'; Rows = @((Row 'alpha' 'MIT'), (Row 'beta' 'MIT' 'none of its own: the ghost row''s checkout')); After = @(); Says = 'beta comes in the checkout of `ghost`, which no row is declared as' }
+      @{ Case = 'two works that would share a folder'; Rows = @((Row 'alpha' 'MIT'), (Row 'Alpha' 'MIT' 'none of its own: the alpha row''s checkout')); After = @(); Says = 'would share the folder alpha' }
+      @{ Case = 'a ported work whose row names no file'; Rows = @((Row 'alpha' 'MIT')); After = ($portTable[0..3] + '| a libm (its makers) | 1.0 | its notice | sine | nowhere |'); Says = 'a ported work''s row that names no work, or no file' })) {
+    $t = New-Tree $fault.Rows @{ alpha = @{ 'LICENSE' = $mit } } @() @() $fault.After
+    Test-That $fault.Case { (Get-Refusal { Write-Notices $t }) -match $fault.Says -and -not (Test-Path $t.Out) }
+  }
   $t = New-Tree @((Row 'alpha' 'MIT'))
   Test-That 'a build in which no component is found was not read' { (Get-Refusal { Write-Notices $t }) -match 'none of the 1 listed components' }
   Remove-Item -LiteralPath (Join-Path $t.Build 'CMakeCache.txt')
@@ -200,6 +210,26 @@ try {
   Remove-Item -LiteralPath (Join-Path $again 'third_party/licenses/alpha/LICENSE')
   Test-That 'and refused once a text is gone from it' { (Get-Refusal { Copy-ThirdPartyNotices -From $again -Destination (Join-Path $t.Root 'third') }) -match 'alpha: .*LICENSE is missing or empty' }
   Test-That 'as is a listing with no texts beside it' { (Get-Refusal { Copy-ThirdPartyNotices -From $t.Root -Destination (Join-Path $t.Root 'third') }) -match 'no .*index\.json' }
+  # The index against the listing beside it: each edit is one way the two could come apart.
+  $t = New-Tree @((Row 'alpha' 'MIT')) @{ alpha = @{ 'LICENSE' = $mit } } @() @() $portTable
+  Set-File (Join-Path $t.Root 'core/x/a.h') $port
+  Set-File (Join-Path $t.Root 'core/x/b.h') $port
+  [void](Write-Notices $t)
+  $indexFile = Join-Path $t.Notices 'licenses/index.json'
+  $whole = [IO.File]::ReadAllText($indexFile)
+  foreach ($fault in @(
+      @{ Case = 'an index without a listed component'; Change = { $edited.components = @($edited.components | Where-Object { $_.component -ne 'alpha' }) }; Says = 'alpha: LICENSES\.md lists it and index\.json does not' }
+      @{ Case = 'an index without a ported work'; Change = { $edited.components = @($edited.components | Where-Object { $_.component -ne 'a libm' }) }; Says = 'a libm: LICENSES\.md lists it and index\.json does not' }
+      @{ Case = 'a component said to be carried with no file'; Change = { $edited.components[0].files = @() }; Says = 'alpha: said to be carried, with no file' }
+      @{ Case = 'a state the format does not have'; Change = { $edited.components[0].state = 'lost' }; Says = 'alpha: index\.json gives it the state ''lost''' }
+      @{ Case = 'an index of another version'; Change = { $edited.version = 2 }; Says = 'is not an engine\.third_party\.notices 1' })) {
+    $edited = $whole | ConvertFrom-Json
+    . $fault.Change
+    Set-File $indexFile ($edited | ConvertTo-Json -Depth 8)
+    Test-That "$($fault.Case) is not whole" { (@(Test-ThirdPartyNotices -Folder $t.Out) -join "`n") -match $fault.Says }
+  }
+  Set-File $indexFile $whole
+  Test-That 'and as it was written it is' { @(Test-ThirdPartyNotices -Folder $t.Out).Count -eq 0 }
 
   Write-Host 'the package scripts'
   # A tree with the scripts themselves in it, whose programs are never run: the scripts copy them.
@@ -247,7 +277,7 @@ try {
   }
   Test-That 'the game package lists the notices among its files' { ((Read-Zip (Join-Path $t.Root 'package-game.zip') 'package.json') | ConvertFrom-Json).files.path -contains 'third_party/licenses/alpha/LICENSE' }
 
-  # An SDK in the layout package-game.ps1 knows by sdk.json, as one was exported before the texts were.
+  # An SDK in the layout package-game.ps1 knows by sdk.json, with today's scripts and the listing alone.
   $sdk = Join-Path $t.Root 'old-sdk'
   Set-File (Join-Path $sdk 'sdk.json') '{"preset":"fixture-release","commit":"0123456789","dirty":false}'
   Copy-Item -LiteralPath (Join-Path $t.Root 'tools') -Destination $sdk -Recurse
@@ -258,6 +288,9 @@ try {
   $zip = Join-Path $t.Root 'sdk.zip'
   $run = Invoke-Package $sdk 'package-game.ps1' ($fromSdk + $zip)
   Test-That 'package-game from an SDK that carries the listing alone: exit 2, no zip' { $run.Code -eq 2 -and $run.Said -match 'index\.json' -and -not (Test-Path $zip) }
+  Remove-Item -LiteralPath (Join-Path $sdk 'tools/lib/ThirdPartyNotices.psm1')
+  $run = Invoke-Package $sdk 'package-game.ps1' ($fromSdk + $zip)
+  Test-That 'nor from one without the module that reads them' { $run.Code -eq 2 -and $run.Said -match 'exported without the third-party notices' -and -not (Test-Path $zip) }
 
   # The exporter itself over the same tree. A whole export runs engine-view, and these programs are a
   # few bytes, so it is stopped by a scene that is not there: after the notices and the binaries are
@@ -271,7 +304,10 @@ try {
   # Outside the fixture tree, since an export into the tree is refused.
   $sdk = Join-Path $scratch 'exported-sdk'
   $export = @('-Preset', 'fixture-release', '-Out', $sdk, '-Zip', (Join-Path $scratch 'exported-sdk.zip'), '-Scenes', 'content/none.json')
-  $run = Invoke-Package $t.Root 'export-game-sdk.ps1' $export
+  # -Out is there, empty, and the exporter's own working directory: it is written into, never removed.
+  [void][IO.Directory]::CreateDirectory($sdk)
+  Push-Location -LiteralPath $sdk
+  try { $run = Invoke-Package $t.Root 'export-game-sdk.ps1' $export } finally { Pop-Location }
   Test-That 'export-game-sdk writes the notices first, and a folder it did not finish has no sdk.json' {
     $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and @(Test-ThirdPartyNotices -Folder $sdk).Count -eq 0 -and -not (Test-Path (Join-Path $sdk 'sdk.json'))
   }
@@ -295,6 +331,10 @@ try {
     $zip = Join-Path $t.Root "$($p.Name)-refused.zip"
     $run = Invoke-Package $t.Root $p.Script ($p.Arguments + $zip)
     Test-That "$($p.Name): with a licence text gone, exit 2 naming the component, and no zip" { $run.Code -eq 2 -and $run.Said -match 'alpha: no licence text in' -and -not (Test-Path $zip) }
+    $zip = Join-Path $t.Root "$($p.Name).zip"
+    $before = (Get-FileHash -LiteralPath $zip).Hash
+    $run = Invoke-Package $t.Root $p.Script ($p.Arguments + $zip)
+    Test-That "$($p.Name): and an earlier run's zip at -Out is left as it was" { $run.Code -eq 2 -and (Get-FileHash -LiteralPath $zip).Hash -eq $before }
   }
   foreach ($case in @(@{ Out = (Join-Path $scratch 'refused-sdk'); Extra = @() }, @{ Out = $sdk; Extra = @('-Force') })) {
     $run = Invoke-Package $t.Root 'export-game-sdk.ps1' (@('-Preset', 'fixture-release', '-Out', $case.Out, '-Zip', (Join-Path $scratch 'refused-sdk.zip')) + $case.Extra)

@@ -461,8 +461,12 @@ function Test-ThirdPartyNotices {
   if ($index['format'] -ne 'engine.third_party.notices' -or $index['version'] -ne 1) { return "$indexPath is not an engine.third_party.notices 1" }
   $components = @($index['components'])
   $named = @($components | ForEach-Object { $_['component'] })
-  foreach ($row in (Read-LicenseRecord -Path $listing)) {
-    if ($row.Component -notin $named) { $problems.Add("$($row.Component): $script:Listing lists it and $script:IndexName does not") }
+  # The listing sits in a package where it sits in the tree, so the one reader reads both, and a
+  # ported work is asked for as a component is.
+  $plan = Read-NoticePlan -Root $Folder
+  foreach ($p in $plan.Problems) { $problems.Add($p) }
+  foreach ($work in $plan.Components + $plan.Ported) {
+    if ($work.Component -notin $named) { $problems.Add("$($work.Component): $script:Listing lists it and $script:IndexName does not") }
   }
   foreach ($c in $components) {
     $files = @($c['files'])
