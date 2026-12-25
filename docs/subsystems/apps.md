@@ -893,8 +893,9 @@ budget tools refuse it. `=mean` is the test mode: a `--capture` draws one whole 
 from a reset and writes their mean. `renderer.reconstruction.phases`, `.weight`, `.clip_still` and
 `.clip_moving` are the blend's settings, read at load. On a device with no memory for it, `=on`
 goes on without it: a warning in the log, `provider: "off"` in the block, and times that are the
-plain frame's ([renderer](renderer.md#a-card-with-no-room-for-the-accumulation), R495); `=mean`
-fails.
+plain frame's, under `gpu_ms`, which the budget tools take
+([renderer](renderer.md#a-card-with-no-room-for-the-accumulation), R495), so a run that prices the
+accumulation checks for `provider: "engine"` first; `=mean` fails.
 
 The benchmark corpus of [plan 09 §9.4](../plan/09-testing-profiling.md#94-benchmark-scene-corpus) measures a frame that streams, culls and occludes across a scene rather than one asset from one camera, and engine-view is the command line for it ([renderer](renderer.md#scenes-camera-paths-and-flythroughs) has the formats and the mechanism; [desert-overlook](../../content/test-scenes/desert-overlook/README.md) is the first scene and [its measurements](../experiments/flythrough-desert-overlook.md) the first numbers):
 

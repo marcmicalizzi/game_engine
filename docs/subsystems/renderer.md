@@ -9476,13 +9476,21 @@ for), and draws the frames of a load that never asked, to the byte. Before, such
   with it off too.
 - **A run that names `on` falls too**, as a default would, where `--shadows rt` is refused on a
   device that cannot trace: a card short of memory gets a picture rather than an error, and the
-  warning and the record's provider keep a measurement from passing for an accumulated one. The
-  other way is to refuse a run that names it, which needs a setting that knows whether it was
-  named. **`mean` still fails**, the load or the resize: it is the reference a picture is held to.
+  warning and the record's provider say the frames were not accumulated. **The catch is a measuring
+  run**: its record is a native one, true of the plain frame it drew and taken by the budget tools,
+  and nothing in it says the accumulation was asked for. So a pair flown to price the accumulation,
+  off beside `on`, would read as costing nothing on a card where `on` fell, unless whoever reads it
+  holds the `on` side's provider to `engine` first. The other way is to refuse a run that names it,
+  which needs a setting that knows whether it was named. **`mean` still fails**, the load or the
+  resize: it is the reference a picture is held to.
 - **Only memory refused falls.** A shader or a pipeline that fails is a fault and fails the load as
   it did, and so does a bindless set with no slot left. A driver that pages instead of refusing
-  never gets here: the fall reads the device's answer, not its budget. What the load makes after
-  the accumulation (the light cache) can still find the room gone, and then the load fails.
+  never gets here: the fall reads the device's answer, not its budget. Nor, as it is expected and
+  not yet seen, does a full card whose driver lets the same buffer or image live in system memory:
+  `create_buffer` and `create_image_2d` prefer the card's own memory and do not require it, so the
+  allocator may put it there, the call succeeds and the session accumulates slowly. A card filled
+  on purpose settles it. What the load makes after the accumulation (the light cache) can still
+  find the room gone, and then the load fails.
 - **Why it is off** is `SceneRenderer::accumulation_off_reason()` (`NotOff`, `NotAsked`,
   `NoMemory`) with `accumulation_refusal()`, the image and the bytes: what a game's setting reads.
 
