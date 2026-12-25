@@ -108,8 +108,13 @@ function Get-PathOverlap {
     nor a link in it is taken for somewhere else. They are compared name by name, never as the start
     of a string: `repo2` is not inside `repo`. Case is ignored on Windows and counts elsewhere, as the
     file systems have it. It throws where Resolve-LinkedPath does. It reads and changes nothing.
+  .PARAMETER Only
+    The answers that matter to the caller. A path has two names, and by one it may hold the folder and
+    by the other be inside it (a link in the folder to one above it): the answer not asked for would
+    hide the other.
   #>
-  param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Root)
+  param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Root,
+        [ValidateSet('is', 'holds', 'is inside')][string[]]$Only = @('is', 'holds', 'is inside'))
   $names = if ($IsWindows) { [System.StringComparer]::OrdinalIgnoreCase } else { [System.StringComparer]::Ordinal }
   $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
   foreach ($p in @((Resolve-LinkedPath $Path), [System.IO.Path]::GetFullPath($Path))) {
@@ -118,9 +123,8 @@ function Get-PathOverlap {
       $b = $r.Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)
       $shared = 0
       while ($shared -lt $a.Length -and $shared -lt $b.Length -and $names.Equals($a[$shared], $b[$shared])) { $shared++ }
-      if ($shared -eq $a.Length -and $shared -eq $b.Length) { return 'is' }
-      if ($shared -eq $a.Length) { return 'holds' }
-      if ($shared -eq $b.Length) { return 'is inside' }
+      $met = if ($shared -eq $a.Length -and $shared -eq $b.Length) { 'is' } elseif ($shared -eq $a.Length) { 'holds' } elseif ($shared -eq $b.Length) { 'is inside' }
+      if ($met -and $met -in $Only) { return $met }
     }
   }
   return $null
