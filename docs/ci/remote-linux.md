@@ -493,7 +493,7 @@ presets now set 7,200: a ceiling of 9,000 s. **On 2026-11-09 (gate b57) it ran p
 6,389 s on gate b56, and on b57's first run it was still in its last files when the 9,000 s ran
 out, on a stack that carried R69 stage 3 (pulled before the second run) and on a server that ran
 every long test about three-tenths slower than it did six hours later (`water` 1,656 s against
-1,268, `engine_view` 1,934 against 1,436; its load was not recorded, so the cause is not known) — and the suite is now registered as four CTest tests, `renderer.1` to `renderer.4`,
+1,268, `engine_view` 1,934 against 1,436; its load was not recorded, so the cause is not known) — and the suite was then registered as four CTest tests (ten since T476), `renderer.1` to `renderer.4`,
 the test files dealt round them in name order (`engine_module_tests(... PARTS 4)`, doctest's
 `--source-file=` filter; [renderer](../subsystems/renderer.md#testing)), each under the same
 ceiling; the budget stays at 7,200. The second run, as parts and without stage 3, took 862, 1,414,
