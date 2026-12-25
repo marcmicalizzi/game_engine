@@ -141,16 +141,17 @@ through `cmd` or a Unix shell. In order:
    three presets the set every `tools/dev.ps1 test -Affected` selects whatever changed (the lint,
    the licences, `docs_check`, `structure_check`, `build.shader_pool`; read from
    `tools/lib/Affected.psm1`, so the two lists are one), and in `msvc-debug` the tools' own tests
-   that open no device (`ctest -N -R ^tools\. -LE gpu`), less `tools.gate_scenarios`. Batch 76's
+   that open no device (`ctest -N -R ^tools\. -LE gpu`), less `tools.gate_scenarios` and
+   `tools.game_sdk_refusals`. Batch 76's
    second gate was a follow-up whose reach was `engine_view`'s parts over a mend that also added two
    sentences to a page: no Windows suite ran `structure_check`, the three Linux containers (which
    run everything) failed on it alone, and a third gate was run for a 480-byte raise file. The
    tools' tests run in one preset because a script is the same in every configuration; on gate
    b82 they were 1 to 267 s each, 740 to 990 s of CPU a preset beside the suites' device tests,
    which is why `tools.gate_scenarios` (7 to 15 minutes of the gate's own scripts) is left out: a
-   follow-up that touches the gate names it in its reach. `tools.game_sdk_refusals`, about six
-   minutes of one job slot, is among those added since T489: as part of `tools.game_sdk` the label
-   `gpu` had kept it out. `REACH adds in <preset>: <n> tests` says
+   follow-up that touches the gate names it in its reach. `tools.game_sdk_refusals` (about six
+   minutes, T489) is left out as well: a follow-up that touches the SDK's exporter names it in its
+   reach. `REACH adds in <preset>: <n> tests` says
    what was added and the verdict keeps the names (`reach_added`); a list ctest could not give is
    `reach not counted`, red, as above.
    **`-Line split` moves the off-configurations' device tests to wave two** (T286): before wave one,
