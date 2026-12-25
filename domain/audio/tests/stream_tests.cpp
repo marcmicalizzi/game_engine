@@ -546,7 +546,7 @@ TEST_CASE("a stream whose file changed since it was loaded ends, and its stream 
   changes.push_back({"six channels", false, whole_wav(6), false});
 
   for (const Change& change : changes) {
-    CAPTURE(change.name);
+    CAPTURE(std::string(change.name));
     const std::string path = tmp.file("changing.wav");
     const std::string good_path = tmp.file("good.wav");
     REQUIRE(write_bytes(path, whole_wav(1)));
