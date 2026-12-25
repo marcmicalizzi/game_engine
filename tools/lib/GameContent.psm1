@@ -63,7 +63,8 @@ function Resolve-LinkedPath {
     not exist: what is there is followed and the rest is kept as written.
   .DESCRIPTION
     It throws where it cannot tell: a link it may not read, links that lead back to each other, a
-    device path that names no drive or share. A caller about to remove something takes that as a no.
+    device path that names no drive or share, a name with a stream's colon in it on Windows. A caller
+    about to remove something takes that as a no.
     What .NET gives no target for is kept under the name it was given: a drive letter made with
     `subst`, a folder another volume is mounted on, this machine reached through a share of its own.
   #>
@@ -80,6 +81,8 @@ function Resolve-LinkedPath {
   for ($followed = 0; $followed -lt 64; $followed++) {
     $at = [System.IO.Path]::GetPathRoot($full)
     $names = $full.Substring($at.Length).Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)
+    # NTFS takes `repo:$I30:$INDEX_ALLOCATION` for the folder `repo`, and no folder's own name has a colon.
+    if ($IsWindows -and @($names -match ':').Count -gt 0) { throw "$Path has a colon in a name, which is a stream of a folder or file and not one of its own" }
     $target = $null
     for ($i = 0; $i -lt $names.Length -and $null -eq $target; $i++) {
       $at = [System.IO.Path]::Combine($at, $names[$i])

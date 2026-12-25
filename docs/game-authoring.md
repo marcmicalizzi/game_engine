@@ -73,12 +73,14 @@ with `-Force` or without, is to refuse an `-Out` that is its repository, holds i
 naming the path, the repository and which of the three it is (T481: a folder holding the checkout was
 not refused, and `-Force` would have removed the checkout with it). The comparison is name by name and
 not by how the text begins, so a folder `repo2` beside `repo` is free; it takes a relative path from
-the caller's folder, ignores case on Windows, follows links on either side, and refuses a path whose
-links it cannot follow. It does not see through a drive letter made with `subst` or a share of the
+the caller's folder, ignores case on Windows, follows links on either side and a drive made with
+`New-PSDrive`, and refuses a path whose links it cannot follow or with a stream's colon in a name. It
+does not see through a drive letter made with `subst`, a volume mounted on a folder or a share of the
 machine's own disks: give `-Out` by its drive. It knows one checkout, the one its script is in: another
-one is a folder like any other to it. `-Zip` is held to the same rule. A build without the hotload
-capability, whose `build/<preset>/game_modules/build_config.cmake` does not exist, is refused after
-that, and so is one in which a third-party component's licence text cannot be found
+one is a folder like any other to it. `-Zip` is held to the same rule at the same place, before
+anything is written. A build without the hotload capability, whose
+`build/<preset>/game_modules/build_config.cmake` does not exist, is refused after that, and so is one
+in which a third-party component's licence text cannot be found
 ([package notices](ci/package-notices.md#the-sdk)). The SDK's `README.md` describes it; in short:
 
 | Path | What |
@@ -544,11 +546,13 @@ the SDK's container headers compiled, with its own compiler, flags and `include/
 plus the refusals. 61 checks, 127 s in `msvc-debug` on 2026-10-18 (the module's build 16 s, the
 run 77 s, the package 5 s; 56 checks and 74 s before, on a quieter machine) on the RTX 5090
 beside five other agents' builds; it skips all but the refusals of `-Out`, with a sentence, where the
-build has no hotload capability. **Those come first and need no build** (T481, 2026-12-25: 86 checks,
-50 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
+build has no hotload capability. **Those come first and need no build** (T481, 2026-12-25: 104 checks,
+51 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
 given that repository, the folders that hold it and folders inside it, by absolute and relative paths,
-through `..`, another case and links, and two neighbours whose names begin alike, each with `-Force`
-and without, and every file and folder there is compared after each. No `-Out` of the script may name
+through `..`, another case, links, a PowerShell drive, a stream's name and a share, a zip over one of
+its files, and two neighbours whose names begin alike, each with `-Force` and without, and every file,
+folder and link there is compared after each. A folder with a link to the stand-in in it is then removed
+as the exporter removes one, and the stand-in is whole. No `-Out` of the script may name
 a real checkout, and the stand-in has no build, so a broken refusal stops before the removal. The SDK it exports from `msvc-debug` is 33 MB (a 32 MB Debug `engine-view`),
 87 files. T233 (2026-11-25) added seven checks, which run before the module is built because they
 open no device: `bin/engine-content.exe`, `NOTICE` and `third_party/LICENSES.md` are there, and from

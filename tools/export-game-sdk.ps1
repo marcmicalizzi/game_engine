@@ -57,8 +57,9 @@
   that is in it and written anew.
 
   Before anything else, with -Force or without, it refuses an -Out that is this repository, holds it
-  or is inside it, by whatever path either is named (a relative path, another case, a link:
-  Get-PathOverlap in lib/GameContent.psm1; roadmap T481), and one it cannot follow to where it leads.
+  or is inside it, by whatever path either is named (a relative path, another case, a link, a drive
+  made with New-PSDrive: Get-PathOverlap in lib/GameContent.psm1; roadmap T481), and one it cannot
+  follow to where it leads. -Zip is held to the same, there and then.
   It then refuses a build without build/<preset>/game_modules/build_config.cmake (one configured
   without the hotload capability, such as msvc-minimal: it builds no module and exports no command).
   Linux is not covered yet: the suffix and flags are the preset's, and a Linux SDK would be a Linux
@@ -82,7 +83,9 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 Import-Module (Join-Path $PSScriptRoot 'lib/GameContent.psm1') -Force
 
-$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# ProviderPath: on a share .Path begins with the provider's name, which is no path to .NET, so no -Out
+# would meet the repository.
+$Root = [System.IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot '..')).ProviderPath)
 $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
 $ExeSuffix = if ($IsWin) { '.exe' } else { '' }
 if (-not $BuildDir) { $BuildDir = Join-Path $Root "build/$Preset" }
@@ -98,9 +101,14 @@ function Refuse([string]$why) {
 function Full([string]$p) {
   return [System.IO.Path]::GetFullPath($p, (Get-Location -PSProvider FileSystem).ProviderPath)
 }
-# A path this tool replaces is never the repository, never holds it and is never inside it (T481).
+# A path this tool replaces is never the repository, never holds it and is never inside it (T481). It is
+# asked of the path as the cmdlets take it, Remove-Item first, and as .NET does: a drive made with
+# New-PSDrive stands for any folder to the one and for none to the other.
 function Assert-OutsideRepository([string]$what, [string]$given, [string]$full) {
-  try { $overlap = Get-PathOverlap -Path $full -Root $Root }
+  try {
+    $overlap = Get-PathOverlap -Path $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($full) -Root $Root
+    if (-not $overlap) { $overlap = Get-PathOverlap -Path $full -Root $Root }
+  }
   catch { Refuse "the $what $given ($full) could not be followed to where it leads, so it may be the repository ${Root}: $($_.Exception.Message)" }
   if ($overlap) {
     Refuse "the $what $given ($full) $overlap the repository $Root; an SDK is a copy the author takes elsewhere, and what stands where it is written is replaced"
@@ -116,6 +124,10 @@ function Write-Utf8([string]$path, [string]$text) {
 # all that is in it, and until T481 a folder that holds the repository was not refused.
 $OutDir = Full $Out
 Assert-OutsideRepository 'output' $Out $OutDir
+if ($Zip) {
+  $zipPath = Full $Zip
+  Assert-OutsideRepository 'zip' $Zip $zipPath
+}
 # The owner's local folder (game_engine_local, beside the primary checkout) is where generated outputs live, so an SDK
 # may be exported there; what is refused is content *from* it inside a package or an SDK, which the
 # scene resolver and package-game.ps1 enforce on their inputs.
@@ -527,8 +539,6 @@ Write-Utf8 (Join-Path $OutDir 'README.md') $readme
 $bytes = (Get-ChildItem -LiteralPath $OutDir -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("sdk:      {0} ({1:N1} MB, {2} files)" -f $OutDir, ($bytes / 1MB), (Get-ChildItem -LiteralPath $OutDir -Recurse -File).Count)
 if ($Zip) {
-  $zipPath = Full $Zip
-  Assert-OutsideRepository 'zip' $Zip $zipPath
   New-Item -ItemType Directory -Force -Path (Split-Path $zipPath -Parent) | Out-Null
   if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
   Add-Type -AssemblyName System.IO.Compression.FileSystem

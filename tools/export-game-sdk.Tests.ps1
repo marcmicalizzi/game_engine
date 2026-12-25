@@ -80,10 +80,11 @@ function Run([string]$script, [string[]]$arguments) {
 # ---- an export never writes over the repository (T481) ------------------------------------------
 # The exporter takes the folder above its own tools/ for the repository, so a copy of it in $pen has a
 # stand-in there. What keeps every run inside $pen, with the refusal broken as with it whole: each
-# -Out is a path under $pen, or a relative one that climbs no higher than $pen from the caller's
-# folder, the script's or the stand-in's root; every link leads to a folder of $pen; and the stand-in
-# has no build, so the exporter stops at the refusal for that before it reaches the line that removes
-# its -Out. Never give the stand-in a build.
+# -Out and -Zip is a path under $pen, or a relative one that climbs no higher than $pen from the
+# caller's folder, the script's or the stand-in's root; one through a drive or a share of the test's
+# own has $pen's name in it, which no other folder has; every link leads to a folder of $pen; and the
+# stand-in has no build, so the exporter stops at the refusal for that before it reaches the line that
+# removes its -Out. Never give the stand-in a build.
 $pen = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) ("engine-sdk-out-test-" + [System.Guid]::NewGuid().ToString('N'))))
 $ring = Join-Path $pen 'outer/ring'
 $standIn = [System.IO.Path]::GetFullPath((Join-Path $ring 'repo'))
@@ -96,10 +97,13 @@ function Add-Link([string]$at, [string]$target) {
   $links.Add($at)
   return $at
 }
-# Every folder and file under $pen, each file with its bytes' hash; no link is followed.
+# Every folder, file and link under $pen, a file with its bytes' hash and a link with what it leads to;
+# no link is followed.
 function Get-PenState {
   $state = foreach ($e in Get-ChildItem -LiteralPath $pen -Recurse -Force | Sort-Object FullName) {
-    if ($e -is [System.IO.FileInfo]) { "$($e.FullName) $((Get-FileHash -LiteralPath $e.FullName).Hash)" } else { $e.FullName }
+    if ($e.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { "$($e.FullName) -> $($e.LinkTarget)" }
+    elseif ($e -is [System.IO.FileInfo]) { "$($e.FullName) $((Get-FileHash -LiteralPath $e.FullName).Hash)" }
+    else { $e.FullName }
   }
   return $state -join "`n"
 }
@@ -128,7 +132,9 @@ $penStarted = Get-Date
 try {
   foreach ($d in @((Join-Path $standIn 'tools/lib'), (Join-Path $standIn 'kept'), $caller, $linkDir,
                    (Join-Path $ring 'repo2'), (Join-Path $pen 'outer/rin'))) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-  foreach ($rel in @('tools/export-game-sdk.ps1', 'tools/lib/GameContent.psm1')) { Copy-Item -LiteralPath (Join-Path $Root $rel) -Destination (Join-Path $standIn $rel) }
+  # With every module beside it, not the one it imports today: an exporter that dies at an import refuses nothing.
+  Copy-Item -LiteralPath (Join-Path $Root 'tools/export-game-sdk.ps1') -Destination (Join-Path $standIn 'tools')
+  foreach ($module in Get-ChildItem -LiteralPath (Join-Path $Root 'tools/lib') -File -Filter '*.psm1') { Copy-Item -LiteralPath $module.FullName -Destination (Join-Path $standIn 'tools/lib') }
   foreach ($d in @($standIn, (Join-Path $standIn 'kept'), $ring, (Join-Path $pen 'outer'), (Join-Path $ring 'repo2'), (Join-Path $pen 'outer/rin'), $caller)) {
     [System.IO.File]::WriteAllText((Join-Path $d 'sentinel.txt'), "kept: $d`n")
   }
@@ -161,12 +167,36 @@ try {
     @{ What = 'a link in the repository that leads out of it'; Out = $wayOut; Says = 'is inside' }
     @{ What = 'the repository, the exporter started through a link to it'; Out = $standIn; Script = (Join-Path $toStandIn 'tools/export-game-sdk.ps1'); Repo = $toStandIn; Says = 'is' }
     @{ What = 'a link that leads nowhere'; Out = (Join-Path $toLoop 'sdk'); Says = '' }
+    @{ What = 'a zip over a file of the repository, the output elsewhere'; Out = (Join-Path $ring 'repo2'); Zip = (Join-Path $standIn 'sentinel.txt'); Says = 'is inside' }
     @{ What = 'a neighbour whose name begins with the repository''s'; Out = (Join-Path $ring 'repo2'); Apart = $true }
     @{ What = 'a neighbour whose name begins the name of the folder that holds it'; Out = (Join-Path $pen 'outer/rin'); Apart = $true }
   )
   if ($IsWin) {
     $cases += @{ What = 'the repository in another case, with a separator'; Out = "$($standIn.ToUpperInvariant())$slash"; Says = 'is' }
     $cases += @{ What = 'the folder that holds it as a \\?\ path'; Out = "\\?\$([System.IO.Path]::GetFullPath($ring))"; Says = 'holds' }
+    # NTFS calls a folder's own index by this name, so it is the repository, which no name in it says.
+    $cases += @{ What = 'the repository by the name of its index stream'; Out = "${standIn}:`$I30:`$INDEX_ALLOCATION"; Says = '' }
+    # A drive of the caller's session, not of the machine: the cmdlets go by it and .NET knows none, so a
+    # comparison of the text alone would be of another folder than the one removed. Gone with its process.
+    $letter = [char[]]'XYWVUTSRQ' | Where-Object { -not (Get-PSDrive -Name $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if ($letter) {
+      $byDrive = Join-Path $caller 'by-drive.ps1'
+      [System.IO.File]::WriteAllText($byDrive, @'
+param([string]$Exporter, [string]$Letter, [string]$Folder, [string]$Out, [switch]$Force)
+$null = New-PSDrive -Name $Letter -PSProvider FileSystem -Root $Folder -ErrorAction Stop
+& $Exporter -Out $Out -Force:$Force
+exit $LASTEXITCODE
+'@)
+      $cases += @{ What = 'the repository through a PowerShell drive'; Out = "${letter}:\$(Split-Path $pen -Leaf)\outer\ring\repo"; Script = $byDrive
+                   More = @('-Exporter', $exporter, '-Letter', "$letter", '-Folder', (Split-Path $pen -Parent)); Says = 'is' }
+    }
+    else { Write-Host '  note  no drive letter is free: the case of a PowerShell drive is not run' }
+    # A checkout on a share, which this machine's own share of the scratch directory's drive stands for.
+    $shared = '\\localhost\' + $standIn.Substring(0, 1) + '$' + $standIn.Substring(2)
+    if (Test-Path -LiteralPath (Join-Path $shared 'tools/export-game-sdk.ps1') -PathType Leaf) {
+      $cases += @{ What = 'the repository, both named through a share'; Out = $shared; Script = (Join-Path $shared 'tools/export-game-sdk.ps1'); Repo = $shared; Says = 'is' }
+    }
+    else { Write-Host '  note  this account cannot open the drive''s own share: the case of a repository on a share is not run' }
   }
   $before = Get-PenState
   foreach ($case in $cases) {
@@ -175,7 +205,7 @@ try {
     $repoSeen = if ($case.Repo) { $case.Repo } else { $standIn }
     foreach ($force in $false, $true) {
       $label = "$($case.What)$(if ($force) { ', -Force' })"
-      $run = Invoke-Exporter $script $from (@('-Out', $case.Out) + @(if ($force) { '-Force' }))
+      $run = Invoke-Exporter $script $from (@('-Out', $case.Out) + @(if ($case.Zip) { '-Zip', $case.Zip }) + @(if ($case.More) { $case.More }) + @(if ($force) { '-Force' }))
       $bare = Get-Bare $run.Output
       if ($case.Apart) {
         # Not refused by this rule: it went on, to the build the stand-in does not have.
@@ -183,12 +213,25 @@ try {
       }
       else {
         $expected = if ($case.Says) { Get-Bare "$($case.Says) the repository $repoSeen;" } else { Get-Bare "could not be followed to where it leads, so it may be the repository ${repoSeen}:" }
-        $named = $bare.Contains((Get-Bare "the output $($case.Out) ("))
+        $named = $bare.Contains((Get-Bare $(if ($case.Zip) { "the zip $($case.Zip) (" } else { "the output $($case.Out) (" })))
         Check ($run.Code -eq 2 -and $named -and $bare.Contains($expected) -and -not $bare.Contains('build_config.cmake')) "refused before the build is looked for, naming it and the repository: $label"
       }
       Check ((Get-PenState) -ceq $before) "and nothing was made, changed or removed: $label"
     }
   }
+
+  # What those checks rest on: a removal is seen. And what the exporter rests on when an old export holds
+  # a link: the cmdlet it removes with, called as it calls it, removes the link and not what it leads to.
+  $gone = Join-Path $pen 'outer/gone'
+  New-Item -ItemType Directory -Force -Path $gone | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $gone 'sentinel.txt'), "gone`n")
+  $inGone = Add-Link (Join-Path $gone 'to-repo') $standIn
+  $withGone = Get-PenState
+  Remove-Item -LiteralPath $gone -Recurse -Force
+  $null = $links.Remove($inGone)
+  $left = Get-PenState
+  Check ($left -cne $withGone) 'a folder that is removed is seen by the comparison'
+  Check ($left -ceq $before) 'and a link to the repository in it goes as a link: the repository is whole'
 
   # The comparison by itself, over names where nothing is: a drive's root, a share, and case.
   Import-Module (Join-Path $Root 'tools/lib/GameContent.psm1') -Force
@@ -210,7 +253,8 @@ if ($failures.Count -gt 0) {
 if ($KeepTemp) { Write-Host "kept: $pen" }
 else {
   # The links by themselves first, each deleted as a link; then the one folder this script made.
-  foreach ($at in $links) { [System.IO.Directory]::Delete($at) }
+  # Off Windows a link is a file to delete, and the two that lead nowhere are no directory to .NET there.
+  foreach ($at in $links) { if ($IsWin) { [System.IO.Directory]::Delete($at) } else { [System.IO.File]::Delete($at) } }
   $made = Get-Item -LiteralPath $pen -Force
   if ($made.Name -match '^engine-sdk-out-test-[0-9a-f]{32}$' -and -not ($made.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
     Remove-Item -LiteralPath $pen -Recurse -Force -ErrorAction SilentlyContinue
