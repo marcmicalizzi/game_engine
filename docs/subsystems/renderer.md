@@ -3039,6 +3039,15 @@ are [clear coat grounding](../experiments/clear-coat-grounding.md).
   had none, which draws without its coat until the next load; a coat under water or seen from there;
   a coat and R468's detail map on one material, which both want the same word of the record
   ([what it leaves out](../experiments/clear-coat-grounding.md#what-it-leaves-out)).
+- **On ground that carries a water film the two integrators part**, in this stage. The resolve takes
+  the ground's highlight out for the film's mirror after the coat has scaled it, the reference path
+  tracer before, so the path tracer returns more by the film's share times that highlight times the
+  coat's own albedo, of the ambient: 0.0016 facing the eye and 0.30 at n·v 0.1, on smooth ground
+  under a whole film and a whole coat of roughness 0.2 (arithmetic from the two formulas, not a
+  measurement). Neither takes the film's mirror from the light the coat already returned. It can be
+  reached only with the switch on, by a coated material on an unlayered terrain, a world tile or
+  under ground detail, beside water. A film lies over a coat, and ordering the two layers in both
+  readers is the row's next stage.
 
 `scene_pipeline_list_tests.cpp` holds the constant to the pipelines that shade a material and to none
 by default, `clear_coat_tests.cpp` (gfx) the lobe and the resolve's bytes without it. What a default
