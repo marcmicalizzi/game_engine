@@ -1239,7 +1239,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_resolve_half_sun_spirv_size);
   embed_sun_alternate();
   AccumulationPass::embed(shaders_);  // R496: named at every load, loaded where one is drawn
-  shaders_.add_embedded("resolve_classify",shaders::k_resolve_classify_spirv,
+  shaders_.add_embedded("resolve_classify", shaders::k_resolve_classify_spirv,
                         shaders::k_resolve_classify_spirv_size);
   shaders_.add_embedded("resolve_classify_water", shaders::k_resolve_classify_water_spirv,
                         shaders::k_resolve_classify_water_spirv_size);
