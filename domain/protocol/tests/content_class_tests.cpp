@@ -507,6 +507,59 @@ TEST_CASE("content classes: a rollback that lowers a class only over two layers 
   CHECK(h.composed(k_cube) == canon(k_mild));
 }
 
+// The same rollback, for what it leaves and who is told: its first layer commits before the second
+// is refused, so the host's observer (roadmap D35) hears a commit and its undo for a call that
+// answered 1008, and the class is never lower at either. Checking the whole rollback before its
+// first commit, so that nobody is told anything, is roadmap C83.
+TEST_CASE("content classes: a rollback refused at its second layer leaves the document as it was") {
+  if (!have_git()) return;
+  struct Seen {
+    std::vector<std::string> told;
+    static void committed(void* context, const Session& session, std::string_view action,
+                          u32 index) {
+      const JsonValue* v = session.document().property(k_cube, "content_classes");
+      static_cast<Seen*>(context)->told.push_back(std::string(action) + " " +
+                                                  std::to_string(index) + " " +
+                                                  (v != nullptr ? write_json(*v) : "none"));
+    }
+  } seen;
+  test::TempDir tmp("protocol_classes");
+  Host h;
+  place_cube(h, tmp, "mild");
+  (void)h.ok("doc.add_layer", obj({{"name", JsonValue("over")}, {"edit", JsonValue(false)}}));
+  const JsonValue before = h.ok("doc.checkpoint", obj({{"label", JsonValue("before the raises")},
+                                                       {"attribution", who("dee", "director")}}));
+  const char* const layers[] = {"", "over"};
+  for (const char* layer : layers)
+    (void)h.ok("doc.apply", h.apply(list({cmd_set_class(k_cube, levels("violence", "graphic"))}),
+                                    who("dee", "director"), layer));
+  // Every layer's canonical text, in the stack's order.
+  const auto texts = [&h] {
+    const doc::Document& d = h.s().document();
+    std::vector<std::string> out;
+    for (u32 i = 0; i < d.layer_count(); ++i)
+      out.push_back(d.layer(i).to_json_text());
+    return out;
+  };
+  const std::vector<std::string> was = texts();
+  REQUIRE(was.size() == 2);
+  const u32 position = h.s().undo_position();
+
+  h.sessions.set_commit_observer(CommitObserver{&seen, &Seen::committed});
+  JsonValue error;
+  CHECK(h.fails("doc.rollback_to",
+                obj({{"checkpoint", at(before, "id")}, {"attribution", who("dee", "director")}}),
+                &error) == codes::k_forbidden);
+  h.sessions.set_commit_observer({});
+  CHECK(reason_of(error) == "content class");
+  CHECK(texts() == was);
+  CHECK(h.s().undo_position() == position);
+  CHECK(h.composed(k_cube) == canon(k_graphic));
+  // One commit and its undo, of one patch, and the class as high at each as before the call.
+  const std::string one = " " + std::to_string(position) + " " + canon(k_graphic);
+  CHECK(seen.told == std::vector<std::string>{"commit" + one, "undo" + one});
+}
+
 TEST_CASE("content classes: a promotion of a proposal carrying a lowering") {
   test::TempDir tmp("protocol_classes");
   Host h;
