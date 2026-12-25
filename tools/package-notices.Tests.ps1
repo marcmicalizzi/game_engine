@@ -24,6 +24,7 @@
 param([string]$BuildDir = '')
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $PSNativeCommandUseErrorActionPreference = $false
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
@@ -38,7 +39,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 # The message a call throws, or '' when it does not.
 function Get-Refusal([scriptblock]$call) { try { & $call | Out-Null; return '' } catch { return $_.Exception.Message } }
@@ -263,9 +268,9 @@ try {
   function Invoke-Package([string]$root, [string]$script, [string[]]$arguments) {
     $saved = $env:PATH
     $env:PATH = (Join-Path $t.Root 'fake') + [IO.Path]::PathSeparator + $env:PATH
-    try { $output = & pwsh -NoProfile -File (Join-Path $root "tools/$script") @arguments 2>&1 | Out-String -Width 4000 } finally { $env:PATH = $saved }
+    try { $r = Invoke-TestChild -Script (Join-Path $root "tools/$script") -Arguments $arguments } finally { $env:PATH = $saved }
     # Said: the same on one line, since an error's text is wrapped at the console's width.
-    return [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output; Said = ($output -replace '\s+(\|\s+)?', ' ') }
+    return [pscustomobject]@{ Code = $r.Code; Output = $r.Out; Said = ($r.Out -replace '\s+(\|\s+)?', ' ') }
   }
   # An entry of a zip under its one top folder, or $null; -Names lists them.
   function Read-Zip([string]$zip, [string]$rel) {
@@ -415,6 +420,7 @@ try {
     if ($why) { Write-Host $why } else { Write-Host ("       {0} works, {1} files, {2:N1} MB; not in this build: {3}" -f $r.Carried, $r.Files.Count, ($r.Bytes / 1MB), ($r.NotInBuild -join ', ')) }
     Test-That 'every component this build fetched has its licence text, and the listing has every one' { -not $why }
   }
+  Test-That 'no child was lost after the last check above' { $true }
 }
 finally {
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue

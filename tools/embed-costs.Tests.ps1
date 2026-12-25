@@ -16,6 +16,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $Tool = Join-Path $PSScriptRoot 'embed-costs.ps1'
 $Pwsh = (Get-Process -Id $PID).Path
 
@@ -25,7 +26,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("engine-embed-costs-" + [guid]::NewGuid().ToString('N'))
@@ -39,15 +44,13 @@ function Write-File([string]$tree, [string]$path, [string]$text) {
 
 # Runs the tool with <arguments> in the scratch directory; its exit code, output and error.
 function Invoke-Tool([string[]]$arguments) {
-  $errors = Join-Path $scratch 'stderr.txt'
   Push-Location $scratch
   try {
-    $out = & $Pwsh -NoProfile -ExecutionPolicy Bypass -File $Tool @arguments 2> $errors
-    $code = $LASTEXITCODE
+    $r = Invoke-TestChild -Script $Tool -Arguments $arguments -HostPath $Pwsh -HostArguments '-ExecutionPolicy', 'Bypass'
   } finally { Pop-Location }
-  $text = ($out -join "`n")
+  $text = ($r.Lines -join "`n")
   [pscustomobject]@{
-    Code = $code; Text = $text; Error = [string](Get-Content -LiteralPath $errors -Raw)
+    Code = $r.Code; Text = $text; Error = $r.Err
     Json = $(if ($text) { $text | ConvertFrom-Json } else { $null })
   }
 }
@@ -203,6 +206,7 @@ try {
       $r.Code -eq 1 -and $r.Error.Contains("$gfx/src/$name.spv.cpp.cost is not a measurement") -and $r.Text -eq ''
     }
   }
+  Test-That 'no child was lost after the last check above' { $true }
 } finally {
   Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }

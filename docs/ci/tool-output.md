@@ -154,7 +154,7 @@ called from, over several lines. On Windows such an error is expected to be brok
 well, wherever that width is above zero, because it now has a place in a script; that has not been seen, and
 the first Windows run is where to look: a check that matches such a message across words may need the text
 with its line ends taken out. `tools.test_child` holds all of this, and that every other tools test
-(19 files start one), in the forms the guard holds, starts its pwsh this way or says why not on the line
+(21 files start one), in the forms the guard holds, starts its pwsh this way or says why not on the line
 or the one above it (`# test-child: direct, <reason>`: five, four whose subject is the process itself and
 a stand-in's own text).
 
