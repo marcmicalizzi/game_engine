@@ -31,6 +31,10 @@ tunables::Float g_coarse_m{
     "water_live.tiles.coarse_m", 0.0, 0.0, 4096.0,
     "Metres from the nearest observer past which (and past the hysteresis) an awake tile steps at "
     "twice the cell (W195), read when an area's tiles are made; 0 (the default): no tile does"};
+tunables::Float g_coarse_rise_m{
+    "water_live.tiles.coarse_rise_m", 0.05, 0.0, 4096.0,
+    "Metres a coarse cell's bed may stand over the lowest of its four fine ones: a tile with more "
+    "anywhere steps at the fine cell at any distance (W405), read when an area's tiles are made"};
 
 water_state::Edge kind_of(const water_state::Edges& e, u32 side) noexcept {
   switch (side) {
@@ -78,20 +82,59 @@ TileRanges tile_ranges() noexcept {
   r.wake_m = g_wake_m.get();
   r.hysteresis_m = g_hysteresis_m.get();
   r.coarse_m = g_coarse_m.get();
+  r.coarse_rise_m = g_coarse_rise_m.get();
   return r;
 }
 
 // ---- a tile's level -----------------------------------------------------------------------------
 
-bool TiledArea::can_coarsen(u32 tile) const noexcept {
-  if (feet_) return false;
+bool TiledArea::cells_pair(u32 tile) const noexcept {
   const TileRect r = rect(tile);
   return (r.x0 + off_x_) % 2 == 0 && (r.y0 + off_y_) % 2 == 0 && r.nx % 2 == 0 && r.ny % 2 == 0;
 }
 
+bool TiledArea::can_coarsen(u32 tile) const noexcept {
+  return !feet_ && cells_pair(tile) && !ground_keeps_fine(tile);
+}
+
+// The rule on the ground (W405): the one number that bounds both how far over its place a coarse
+// cell can hold water and how far under the fine crests it can pass it (levels.h). It reads the bed
+// and nothing else, so a tile's answer is the same for as long as the area lives, and no water that
+// comes later finds a coarse tile it would not have been given.
+f64 TiledArea::coarse_rise_m(u32 tile) const noexcept {
+  const Tile& t = tiles_[tile];
+  if (t.rise_m >= 0.0) return t.rise_m;
+  if (!cells_pair(tile)) return 0.0;
+  const TileRect r = rect(tile);
+  f64 most = 0.0;
+  for (u32 y = 0; y < r.ny / 2; ++y) {
+    for (u32 x = 0; x < r.nx / 2; ++x) {
+      const f64 rise =
+          water_state::coarse_rise(four(desc_.bed_m, area_cells(r.x0, r.y0, x, y, nx_)));
+      most = rise > most ? rise : most;
+    }
+  }
+  return most;
+}
+
+bool TiledArea::ground_keeps_fine(u32 tile) const noexcept {
+  return coarse_rise_m(tile) > ranges_.coarse_rise_m;
+}
+
+u32 TiledArea::ground_fine_count() const noexcept {
+  u32 n = 0;
+  for (u32 i = 0; i < tile_count(); ++i)
+    n += ground_keeps_fine(i) ? 1u : 0u;
+  return n;
+}
+
 bool TiledArea::set_coarse(u32 tile, bool to_coarse) {
   Tile& t = tiles_[tile];
-  if (!t.awake || (to_coarse && !can_coarsen(tile))) return false;
+  if (!t.awake) return false;
+  if (to_coarse) {
+    t.rise_m = coarse_rise_m(tile);  // read once: a tile past the range asks every tick
+    if (!can_coarsen(tile)) return false;
+  }
   if (t.coarse == to_coarse) return true;
   if (to_coarse) {
     lay_coarse(tile);
@@ -117,6 +160,7 @@ bool TiledArea::set_coarse(u32 tile, bool to_coarse) {
 // A tile's level by the observers handed to the tick, so a replay of the ticks takes the same tiles
 // to the same levels at the same ticks. With no observer nothing says which tile is far: all fine.
 void TiledArea::set_levels(std::span<const TileObserver> observers) {
+  kept_fine_count_ = 0;
   for (u32 i = 0; i < tile_count(); ++i) {
     if (!tiles_[i].awake) continue;
     if (observers.empty()) {
@@ -130,8 +174,8 @@ void TiledArea::set_levels(std::span<const TileObserver> observers) {
     }
     if (nearest <= ranges_.coarse_m)
       set_coarse(i, false);
-    else if (nearest > ranges_.coarse_m + ranges_.hysteresis_m)
-      set_coarse(i, true);
+    else if (nearest > ranges_.coarse_m + ranges_.hysteresis_m && !set_coarse(i, true))
+      kept_fine_count_ += !feet_ && ground_keeps_fine(i) ? 1u : 0u;
   }
 }
 

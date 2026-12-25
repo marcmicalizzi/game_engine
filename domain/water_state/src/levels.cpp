@@ -17,6 +17,13 @@ EdgeFace join_faces(const FaceFlux& a, const FaceFlux& b, bool coarse_is_low) no
   return out;
 }
 
+f64 coarse_rise(const std::array<f64, 4>& bed) noexcept {
+  f64 low = bed[0];
+  for (const f64 z : bed)
+    low = z < low ? z : low;
+  return coarse_mean(bed) - low;
+}
+
 CoarseCell coarsen(const FineCells& fine, f64 dry_depth_m) noexcept {
   CoarseCell out;
   out.bed = coarse_mean(fine.bed);

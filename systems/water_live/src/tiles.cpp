@@ -131,6 +131,7 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
   land_x_.clear();
   land_y_.clear();
   coarse_count_ = 0;
+  kept_fine_count_ = 0;
   return true;
 }
 
