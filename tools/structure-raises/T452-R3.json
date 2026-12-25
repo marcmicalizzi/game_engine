@@ -1,0 +1,17 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T452-R3",
+  "reason": "T452: the sound page says what its sources give as read on 2026-12-24, and where the constants differ from them",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -236,
+    "page:docs/subsystems/gfx.md": -9,
+    "page:docs/subsystems/water.md": -15,
+    "page:docs/subsystems/scene_collision.md": -11,
+    "page:docs/subsystems/world_sound.md": 729,
+    "page:docs/experiments/README.md": -4,
+    "page:docs/subsystems/water_live.md": -15,
+    "page:docs/subsystems/water_state.md": -1
+  }
+}
