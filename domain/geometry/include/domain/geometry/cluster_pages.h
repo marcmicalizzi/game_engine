@@ -134,6 +134,19 @@ bool build_cluster_pages(ClusterLodMesh& mesh, const ClusterPagesOptions& option
                          ClusterPages& out, std::string* error = nullptr,
                          Vector<u32>* source_of_cluster = nullptr);
 
+// **The page each cluster of one mesh would be in**, without laying the mesh out: the layout rule
+// of `build_cluster_pages` over the mesh's descriptors alone (W430, the reach census: a scene
+// loaded whole keeps no page table). `lods` is the mesh's run of the LOD table in any order of its
+// clusters, `cluster_bytes[i]` what cluster i costs a page (`cluster_page_bytes`), and the groups'
+// indices may start anywhere, as a merged scene's do. `page_of_cluster[i]` is a page of the mesh
+// from 0, in the builder's order, and `page_count` how many there are. Two layouts of one DAG, or
+// the DAG after its layout, answer the same pages. Fails, leaving both empty, on lists of different
+// lengths, a page of zero bytes, or a group on more than one level.
+bool partition_cluster_pages(std::span<const ClusterLodDesc> lods,
+                             std::span<const u32> cluster_bytes, const ClusterPagesOptions& options,
+                             Vector<u32>& page_of_cluster, u32& page_count,
+                             std::string* error = nullptr);
+
 // `values[new] = values[source_of_cluster[new]]`, in place. The sizes must match; a shorter or
 // empty array is left alone, so a caller may pass one it did not fill.
 void permute_cluster_array(std::span<const u32> source_of_cluster, Vector<u32>& values);
