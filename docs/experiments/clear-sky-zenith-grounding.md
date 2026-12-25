@@ -179,7 +179,10 @@ and is not rounded:
   along the sun's slant and again overhead.
 - *Within 1.345 of the standard clear sky either way*, at the turbidity the air's own beam gives. That
   is how far apart that source's own two statements of its clear zenith are with the sun 66° up (6,310
-  and 4,690, below), and the one factor is taken at every sun.
+  and 4,690, below). **The source gives the spread at 66°; using it at 30°, 50° and 70° is this test's
+  choice and not the source's.** By the relations above the same two statements are 1.80, 1.53 and 1.31
+  apart at those three, so at 70° the test allows a little more than they do; the tree's 1.23 there is
+  inside both.
 - *The table's zenith within 2 % of the march's*: the ring its top row is, and its 32 steps against 48.
 
 By the tree's formulas, its tables' own bilinear reads included, worked by a script and not by the

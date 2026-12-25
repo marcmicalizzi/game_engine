@@ -154,8 +154,11 @@ f64 luminous_turbidity(f64 beam, f64 elevation_deg) {
 // sky twice, by turbidity and by its light on level ground, and with the sun 66 degrees up the two
 // zeniths are 6,310 and 4,690 cd/m^2 (clear-sky-zenith-grounding.md, "What is not known"): 1.345.
 // The page's other pair for one air, this relation and Tokyo's measurements, is 1.32 apart. A model
-// cannot be asked to agree with the relation better than the relation agrees with itself. Nothing
-// is added for the turbidity's mapping: by the beam is what a luminous turbidity is.
+// cannot be asked to agree with the relation better than the relation agrees with itself. **The
+// source gives that spread at 66 degrees; holding the zenith to it at 30, 50 and 70 is this test's
+// choice and not the source's.** By the page's relations the same two statements are 1.80, 1.53 and
+// 1.31 apart there. Nothing is added for the turbidity's mapping: by the beam is what a luminous
+// turbidity is.
 constexpr f64 k_zenith_factor = 6310.0 / 4690.0;
 
 // **The table against the march, a fiftieth.** Numbers, not a source. The ring is off the zenith by
