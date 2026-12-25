@@ -47,16 +47,20 @@
     third_party/  LICENSES.md, the components the build has, and under licenses/ the licence text of
                   each: what tools/package-game.ps1 puts in a package made from this folder
                   (docs/ci/package-notices.md)
+    .engine-sdk-export  the mark of an export: what -Force asks for before it replaces a folder
 
   **An SDK without its notices is not exported.** They are collected before anything at -Out is
   touched, so a component with no licence text is exit 2 with the component and the folder it was
   looked for in, -Out as it was (an SDK already there is an earlier export, whole, -Force or not) and
   no -Zip written. sdk.json, by which every reader knows an SDK, is written after them.
 
-  An -Out that is not empty is refused, unless -Force is given: the folder is then removed with all
-  that is in it and written anew.
+  An -Out that is not empty is refused, unless -Force is given and the folder carries the mark: all
+  that is in it is then removed, the mark last, and the SDK written anew, the mark first. A folder that
+  is not empty and has no mark, or whose mark is a link or a folder, is refused with -Force too and
+  nothing in it is touched; so is an SDK exported before there was a mark (2026-12-25), which is removed
+  by hand. A finished SDK keeps its mark: without it no -Force could replace one.
 
-  Before anything else, with -Force or without, it refuses an -Out that is this repository, holds it
+  Before anything else, with -Force or without, mark or none, it refuses an -Out that is this repository, holds it
   or is inside it, by whatever path either is named (a relative path, another case, a link, a drive
   made with New-PSDrive: Get-PathOverlap in lib/GameContent.psm1; roadmap T481), and one it cannot
   follow to where it leads. -Zip is held to the same, there and then.
@@ -114,20 +118,52 @@ function Assert-OutsideRepository([string]$what, [string]$given, [string]$full) 
     Refuse "the $what $given ($full) $overlap the repository $Root; an SDK is a copy the author takes elsewhere, and what stands where it is written is replaced"
   }
 }
+# The mark of an export (T481): the first thing written into -Out and the last thing removed from it, so
+# an export carries it whether it is finished, stopped part way or half removed. Never sdk.json, which is
+# written near the end. A plain file: a link would vouch for one folder with another's mark.
+$MarkName = '.engine-sdk-export'
+$MarkText = @'
+This folder is a game SDK written by the engine's tools/export-game-sdk.ps1.
+With -Force that script removes everything in this folder and writes it anew, and it does so only
+where this file is. Delete this file to keep what is here.
+'@
+function Test-Marked {
+  $mark = Get-Item -LiteralPath (Join-Path $OutDir $MarkName) -Force -ErrorAction SilentlyContinue
+  return $mark -is [System.IO.FileInfo] -and -not ($mark.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+}
+function Assert-Replaceable {
+  if (-not (Test-Path -LiteralPath $OutDir)) { return }
+  if (-not (Test-Path -LiteralPath $OutDir -PathType Container)) { Refuse "$OutDir is not a folder, and an SDK is one" }
+  if (@(Get-ChildItem -LiteralPath $OutDir -Force).Count -eq 0) { return }
+  if (-not (Test-Marked)) {
+    Refuse "$OutDir is not empty and has no mark of an export (a plain file $MarkName), so nothing in it was touched, and -Force does not change that; if it is an SDK from before the mark, remove it by hand, or export to another folder"
+  }
+  if (-not $Force) { Refuse "$OutDir exists and is not empty; -Force replaces it" }
+}
+# The one place that removes an old export. It asks both questions itself, the repository's first, so no
+# caller can leave one out. The folder itself stays; stopped anywhere, it is marked still or empty.
+function Clear-OldExport {
+  Assert-OutsideRepository 'output' $Out $OutDir
+  Assert-Replaceable
+  if (-not (Test-Path -LiteralPath $OutDir)) { return }
+  foreach ($old in @(Get-ChildItem -LiteralPath $OutDir -Force | Where-Object { $_.Name -ne $MarkName })) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+  if (Test-Marked) { Remove-Item -LiteralPath (Join-Path $OutDir $MarkName) -Force }
+}
 function Write-Utf8([string]$path, [string]$text) {
   [System.IO.File]::WriteAllText($path, $text.Replace("`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false)))
 }
 
 # ---- refusals ----------------------------------------------------------------------------------
 
-# First of all, before the build is looked for and anything is made: -Force removes this folder with
-# all that is in it, and until T481 a folder that holds the repository was not refused.
+# First of all, before the build is looked for and anything is made: -Force removes all that is in this
+# folder, and until T481 a folder that holds the repository was not refused, nor any other.
 $OutDir = Full $Out
 Assert-OutsideRepository 'output' $Out $OutDir
 if ($Zip) {
   $zipPath = Full $Zip
   Assert-OutsideRepository 'zip' $Zip $zipPath
 }
+Assert-Replaceable
 # The owner's local folder (game_engine_local, beside the primary checkout) is where generated outputs live, so an SDK
 # may be exported there; what is refused is content *from* it inside a package or an SDK, which the
 # scene resolver and package-game.ps1 enforce on their inputs.
@@ -155,11 +191,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $shellDir 'index.html') -PathType Le
 $walkPoc = Join-Path $Bin "game/walk_poc.dll"
 if (-not $IsWin) { $walkPoc = Join-Path $Bin 'game/walk_poc.so' }
 if (-not (Test-Path -LiteralPath $walkPoc)) { Refuse "no $walkPoc; it is built with engine-view when the hotload capability is on" }
-if (Test-Path -LiteralPath $OutDir) {
-  if ((Get-ChildItem -LiteralPath $OutDir -Force | Measure-Object).Count -gt 0) {
-    if (-not $Force) { Refuse "$OutDir exists and is not empty; -Force replaces it" }
-  }
-}
 
 # ---- the exported command's configuration -------------------------------------------------------
 
@@ -185,18 +216,12 @@ try {
   $collected = Get-ThirdPartyNotices -Root $Root -BuildDir $BuildDir
 }
 catch { Refuse "nothing was exported: $($_.Exception.Message)" }
-# Only what -Force was given for: an empty folder is written into, since it may be the caller's own
-# working directory, which cannot be removed. sdk.json goes first, so that a removal stopped part way
-# (a program still running from the old SDK) leaves nothing that is taken for an SDK. Then the folder,
-# not what it holds one by one: PowerShell refuses to remove a folder the caller stands in before it
-# deletes anything, and that stops a mistyped -Out above the working directory.
-if ($Force -and (Test-Path -LiteralPath $OutDir) -and (Get-ChildItem -LiteralPath $OutDir -Force | Measure-Object).Count -gt 0) {
-  Get-ChildItem -LiteralPath $OutDir -Force -File -Filter 'sdk.json' | Remove-Item -Force
-  Remove-Item -LiteralPath $OutDir -Recurse -Force
-}
 
 Write-Host "export-game-sdk: $Preset from $BuildDir -> $OutDir"
+# Only now, with the build, its command and every licence text found whole, is the old export removed.
+Clear-OldExport
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+Write-Utf8 (Join-Path $OutDir $MarkName) "$MarkText`n"
 foreach ($d in @('include', 'schemas', 'bin/game', 'cmake', 'content/sessions', 'tools/lib')) {
   New-Item -ItemType Directory -Force -Path (Join-Path $OutDir $d) | Out-Null
 }
@@ -508,6 +533,7 @@ $sceneList
 | | ``input-map.json``: the action map the SDK's engine-view flies with and its ``hash``; pin it by this file (``tools/run-game.ps1`` passes it as ``--input-map``) |
 | ``tools/`` | the three commands and ``lib/GameContent.psm1`` |
 | ``sdk.json`` | the commit, preset, baseline, ABI, date and scenes |
+| ``$MarkName`` | says this folder is an export, which a later export with ``-Force`` may empty and write anew; delete it to keep what is here |
 | ``LICENSE``, ``NOTICE`` | the engine's licence |
 | ``third_party/`` | ``LICENSES.md``, the components the engine's build has, and the licence text of each under ``licenses/`` |
 

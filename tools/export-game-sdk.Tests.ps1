@@ -23,8 +23,9 @@
   Before all of that, and with no build: an export never writes over the repository (roadmap T481).
   The exporter runs from a stand-in repository in a scratch directory of its own, onto that
   repository, the folders that hold it and folders inside it, by every kind of name a path has, with
-  -Force and without. **No -Out in this script is, holds or is inside a real checkout**, and none may
-  be: the exporter removes its -Out, and a case is there for the day the refusal is broken.
+  -Force and without. Then what -Force may replace: a folder that is empty or carries an export's mark,
+  and no other. **No -Out in this script is, holds or is inside a real checkout**, and none may be: the
+  exporter empties its -Out, and a case is there for the day the refusal is broken.
 
   It owns nothing outside its scratch directories — a fresh GUID each under the system temp
   directory, so two copies (another worktree, CI beside a developer) never share one — and removes
@@ -83,13 +84,16 @@ function Run([string]$script, [string[]]$arguments) {
 # -Out and -Zip is a path under $pen, or a relative one that climbs no higher than $pen from the
 # caller's folder, the script's or the stand-in's root; one through a drive or a share of the test's
 # own has $pen's name in it, which no other folder has; every link leads to a folder of $pen; and the
-# stand-in has no build, so the exporter stops at the refusal for that before it reaches the line that
-# removes its -Out. Never give the stand-in a build.
+# stand-in has no build, so the exporter stops at the refusal for that before it empties its -Out.
+# Never give that stand-in a build. The second one, $works/repo, has a build of empty files, so that the
+# exporter does empty its -Out; it is given none but whole paths under $pen, by no drive or share.
 $pen = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) ("engine-sdk-out-test-" + [System.Guid]::NewGuid().ToString('N'))))
 $ring = Join-Path $pen 'outer/ring'
 $standIn = [System.IO.Path]::GetFullPath((Join-Path $ring 'repo'))
 $caller = Join-Path $pen 'outer/desk/caller'
 $linkDir = Join-Path $pen 'outer/links'
+$works = [System.IO.Path]::GetFullPath((Join-Path $pen 'outer/works'))
+$markName = '.engine-sdk-export'
 $links = New-Object System.Collections.Generic.List[string]
 
 function Add-Link([string]$at, [string]$target) {
@@ -106,6 +110,21 @@ function Get-PenState {
     else { $e.FullName }
   }
   return $state -join "`n"
+}
+# That state without $folder and what is in it.
+function Get-Outside([string]$state, [string]$folder) {
+  return @($state -split "`n" | Where-Object { $_ -cne $folder -and -not $_.StartsWith("$folder ") -and -not $_.StartsWith($folder + [System.IO.Path]::DirectorySeparatorChar) }) -join "`n"
+}
+function Add-File([string]$path, [string]$text) {
+  New-Item -ItemType Directory -Force -Path (Split-Path $path -Parent) | Out-Null
+  [System.IO.File]::WriteAllText($path, "$text`n")
+}
+# The exporter into $repo, with every module beside it and not the one it imports today: an exporter
+# that dies at an import refuses nothing.
+function Copy-Exporter([string]$repo) {
+  New-Item -ItemType Directory -Force -Path (Join-Path $repo 'tools/lib') | Out-Null
+  Copy-Item -LiteralPath (Join-Path $Root 'tools/export-game-sdk.ps1') -Destination (Join-Path $repo 'tools')
+  foreach ($module in Get-ChildItem -LiteralPath (Join-Path $Root 'tools/lib') -File -Filter '*.psm1') { Copy-Item -LiteralPath $module.FullName -Destination (Join-Path $repo 'tools/lib') }
 }
 # An error record is wrapped at the console's width behind a gutter, inside a path as between words,
 # so what a run said is compared with the colours, the gutters and the spaces out of it.
@@ -130,11 +149,9 @@ function Invoke-Exporter([string]$script, [string]$from, [string[]]$arguments) {
 
 $penStarted = Get-Date
 try {
-  foreach ($d in @((Join-Path $standIn 'tools/lib'), (Join-Path $standIn 'kept'), $caller, $linkDir,
+  foreach ($d in @((Join-Path $standIn 'kept'), $caller, $linkDir,
                    (Join-Path $ring 'repo2'), (Join-Path $pen 'outer/rin'))) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-  # With every module beside it, not the one it imports today: an exporter that dies at an import refuses nothing.
-  Copy-Item -LiteralPath (Join-Path $Root 'tools/export-game-sdk.ps1') -Destination (Join-Path $standIn 'tools')
-  foreach ($module in Get-ChildItem -LiteralPath (Join-Path $Root 'tools/lib') -File -Filter '*.psm1') { Copy-Item -LiteralPath $module.FullName -Destination (Join-Path $standIn 'tools/lib') }
+  Copy-Exporter $standIn
   foreach ($d in @($standIn, (Join-Path $standIn 'kept'), $ring, (Join-Path $pen 'outer'), (Join-Path $ring 'repo2'), (Join-Path $pen 'outer/rin'), $caller)) {
     [System.IO.File]::WriteAllText((Join-Path $d 'sentinel.txt'), "kept: $d`n")
   }
@@ -208,8 +225,8 @@ exit $LASTEXITCODE
       $run = Invoke-Exporter $script $from (@('-Out', $case.Out) + @(if ($case.Zip) { '-Zip', $case.Zip }) + @(if ($case.More) { $case.More }) + @(if ($force) { '-Force' }))
       $bare = Get-Bare $run.Output
       if ($case.Apart) {
-        # Not refused by this rule: it went on, to the build the stand-in does not have.
-        Check ($run.Code -eq 2 -and $bare.Contains('build_config.cmake') -and -not $bare.Contains('therepository')) "not taken for the repository: $label"
+        # Not refused by this rule but by the next: it is not empty and no export of ours.
+        Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare 'has no mark of an export')) -and -not $bare.Contains('therepository')) "not taken for the repository: $label"
       }
       else {
         $expected = if ($case.Says) { Get-Bare "$($case.Says) the repository $repoSeen;" } else { Get-Bare "could not be followed to where it leads, so it may be the repository ${repoSeen}:" }
@@ -233,6 +250,114 @@ exit $LASTEXITCODE
   Check ($left -cne $withGone) 'a folder that is removed is seen by the comparison'
   Check ($left -ceq $before) 'and a link to the repository in it goes as a link: the repository is whole'
 
+  # ---- -Force replaces an empty folder or an export, and nothing else ------------------------------
+  # The build of this stand-in is files with nothing in them, and its exported command lists a folder
+  # that does not exist: the exporter empties its -Out, marks it, and is refused at that folder, which
+  # is an export stopped part way. No program of it is ever started.
+  $workRepo = Join-Path $works 'repo'
+  $worksExporter = Join-Path $workRepo 'tools/export-game-sdk.ps1'
+  Copy-Exporter $workRepo
+  $stub = Join-Path $workRepo 'build/msvc-release'
+  $suffix = if ($IsWin) { '.exe' } else { '' }
+  foreach ($rel in @("bin/engine-view$suffix", "bin/engine-content$suffix", "bin/engine-host$suffix", "bin/engine-cli$suffix", "bin/schemac$suffix",
+                     "bin/game/walk_poc$(if ($IsWin) { '.dll' } else { '.so' })", 'shell/index.html')) { Add-File (Join-Path $stub $rel) 'no program' }
+  $never = Join-Path $workRepo 'never-made/include'
+  $gm = [ordered]@{ GM_CXX = 'none'; GM_FLAGS = ''; GM_DEFINES = ''; GM_INCLUDES = $never; GM_SCHEMAC = (Join-Path $stub "bin/schemac$suffix"); GM_SCHEMA_ROOT = (Join-Path $workRepo 'schemas'); GM_SUFFIX = '.none' }
+  Add-File (Join-Path $stub 'game_modules/build_config.cmake') (@($gm.Keys | ForEach-Object { "set($_ [==[$($gm[$_])]==])" }) -join "`n")
+  $wentOn = Get-Bare "lists $never, which does not exist"
+  $noMark = 'is not empty and has no mark of an export'
+  $sdks = [System.IO.Path]::GetFullPath((Join-Path $pen 'outer/sdks'))
+
+  # An export as one stands, finished: files, folders, one that is read only, and a link to the repository.
+  function Add-OldExport([string]$folder) {
+    foreach ($rel in @('sdk.json', 'README.md', 'bin/engine-view.exe', 'include/core/base/types.h')) { Add-File (Join-Path $folder $rel) "old: $rel" }
+    [System.IO.File]::SetAttributes((Join-Path $folder 'README.md'), [System.IO.FileAttributes]::ReadOnly)
+    $null = Add-Link (Join-Path $folder 'to-repo') $workRepo
+  }
+  # What a run that replaced $folder leaves: the mark, a plain file with words in it, no other file and no
+  # link, and everything outside the folder as it was.
+  function Test-Replaced($run, [string]$folder, [string]$was) {
+    $files = @(Get-ChildItem -LiteralPath $folder -Recurse -Force | Where-Object { $_ -is [System.IO.FileInfo] -or $_.LinkType })
+    return $run.Code -eq 2 -and (Get-Bare $run.Output).Contains($wentOn) -and $files.Count -eq 1 -and $files[0].Name -ceq $markName -and
+      $files[0].Length -gt 0 -and -not $files[0].LinkType -and $files[0].DirectoryName -eq $folder -and (Get-Outside (Get-PenState) $folder) -ceq (Get-Outside $was $folder)
+  }
+  $elsewhereMark = Join-Path $pen 'outer/marks'
+  Add-File (Join-Path $elsewhereMark $markName) 'a mark of another folder'
+  $folders = @(
+    @{ What = 'an empty folder'; Plain = ''; Forced = ''; Make = { param($f) } }
+    @{ What = 'a finished export, marked'; Plain = 'exists and is not empty; -Force replaces it'; Forced = ''; Make = { param($f) Add-OldExport $f; Add-File (Join-Path $f $markName) 'a mark' } }
+    @{ What = 'an export from before the mark, with its sdk.json'; Plain = $noMark; Forced = $noMark; Make = { param($f) Add-OldExport $f } }
+    @{ What = 'another checkout'; Plain = $noMark; Forced = $noMark; Make = { param($f) Add-File (Join-Path $f '.git/HEAD') 'ref'; Add-File (Join-Path $f 'AGENTS.md') 'words' } }
+    @{ What = 'a folder whose mark is a folder'; Plain = $noMark; Forced = $noMark; Make = { param($f) Add-OldExport $f; Add-File (Join-Path $f "$markName/$markName") 'inside it' } }
+    @{ What = 'a folder whose mark is a link to a folder'; Plain = $noMark; Forced = $noMark; Make = { param($f) Add-OldExport $f; $null = Add-Link (Join-Path $f $markName) $elsewhereMark } }
+    @{ What = 'a file'; Plain = 'is not a folder'; Forced = 'is not a folder'; Make = { param($f) [System.IO.Directory]::Delete($f); Add-File $f 'a file' } }
+  )
+  # A link to a file, which Windows lets only some accounts make.
+  $fileLink = Join-Path $linkDir 'to-mark'
+  try { $null = [System.IO.File]::CreateSymbolicLink($fileLink, (Join-Path $elsewhereMark $markName)); [System.IO.File]::Delete($fileLink); $canLinkFiles = $true } catch { $canLinkFiles = $false }
+  if ($canLinkFiles) {
+    $folders += @{ What = 'a folder whose mark is a link to a mark'; Plain = $noMark; Forced = $noMark
+                   Make = { param($f) Add-OldExport $f; $null = [System.IO.File]::CreateSymbolicLink((Join-Path $f $markName), (Join-Path $elsewhereMark $markName)) } }
+  }
+  else { Write-Host '  note  this account may not make a link to a file: the case of a mark that is one is not run' }
+  $number = 0
+  foreach ($case in $folders) {
+    foreach ($force in $false, $true) {
+      $label = "$($case.What)$(if ($force) { ', -Force' })"
+      $folder = Join-Path $sdks "$(($number++))"
+      New-Item -ItemType Directory -Force -Path $folder | Out-Null
+      & $case.Make $folder
+      $was = Get-PenState
+      $run = Invoke-Exporter $worksExporter $caller (@('-Out', $folder) + @(if ($force) { '-Force' }))
+      $refusal = if ($force) { $case.Forced } else { $case.Plain }
+      if ($refusal) {
+        $bare = Get-Bare $run.Output
+        Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "$folder $refusal")) -and -not $bare.Contains($wentOn)) "refused, naming it: $label"
+        Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: $label"
+      }
+      else { Check (Test-Replaced $run $folder $was) "replaced, its mark there before anything else and nothing outside it touched: $label" }
+    }
+  }
+
+  # An export that stopped part way, by the exporter's own doing: its mark is there, so it is replaced.
+  $halfWay = Join-Path $sdks 'half-way'
+  $run = Invoke-Exporter $worksExporter $caller @('-Out', $halfWay)
+  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains($wentOn) -and (Test-Path -LiteralPath (Join-Path $halfWay $markName) -PathType Leaf)) 'an export stopped part way carries the mark'
+  Add-File (Join-Path $halfWay 'include/half.h') 'half'
+  $was = Get-PenState
+  $run = Invoke-Exporter $worksExporter $caller @('-Out', $halfWay)
+  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare '-Force replaces it')) -and (Get-PenState) -ceq $was) 'it is not replaced without -Force'
+  $run = Invoke-Exporter $worksExporter $caller @('-Out', $halfWay, '-Force')
+  Check (Test-Replaced $run $halfWay $was) 'and is with it'
+
+  # A removal that stopped part way, at a file a program holds open: the mark goes last, so it is still there.
+  if ($IsWin) {
+    $held = Join-Path $sdks 'held'
+    Add-OldExport $held
+    Add-File (Join-Path $held $markName) 'a mark'
+    $was = Get-PenState
+    # A file beside the mark and after it by name, so that a removal in the folder's own order meets the mark first.
+    $open = [System.IO.File]::Open((Join-Path $held 'sdk.json'), 'Open', 'Read', 'None')
+    try { $run = Invoke-Exporter $worksExporter $caller @('-Out', $held, '-Force') } finally { $open.Dispose() }
+    Check ($run.Code -ne 0 -and -not (Get-Bare $run.Output).Contains($wentOn) -and (Test-Path -LiteralPath (Join-Path $held $markName) -PathType Leaf)) 'a removal stopped at a file in use leaves the mark'
+    $run = Invoke-Exporter $worksExporter $caller @('-Out', $held, '-Force')
+    Check (Test-Replaced $run $held $was) 'and the next -Force replaces what it left'
+  }
+
+  # A mark in the repository, in the folder that holds it or in a folder of it buys nothing: the
+  # repository is asked about first. This stand-in has a build, so nothing else would stop the export.
+  foreach ($f in @($workRepo, $works, (Join-Path $workRepo 'kept'))) { Add-File (Join-Path $f $markName) 'a mark'; Add-File (Join-Path $f 'sentinel.txt') "kept: $f" }
+  $was = Get-PenState
+  foreach ($case in @(@{ Out = $workRepo; Says = 'is' }, @{ Out = $works; Says = 'holds' }, @{ Out = (Join-Path $workRepo 'kept'); Says = 'is inside' })) {
+    foreach ($force in $false, $true) {
+      $label = "a marked folder that $($case.Says) the repository$(if ($force) { ', -Force' })"
+      $run = Invoke-Exporter $worksExporter $caller (@('-Out', $case.Out) + @(if ($force) { '-Force' }))
+      $bare = Get-Bare $run.Output
+      Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "$($case.Says) the repository $workRepo;")) -and -not $bare.Contains($wentOn) -and -not $bare.Contains((Get-Bare '-Force replaces it'))) "refused as the repository: $label"
+      Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: $label"
+    }
+  }
+
   # The comparison by itself, over names where nothing is: a drive's root, a share, and case.
   Import-Module (Join-Path $Root 'tools/lib/GameContent.psm1') -Force
   # It only reads, so a real drive or root of the same name is as safe here as none.
@@ -254,7 +379,8 @@ if ($KeepTemp) { Write-Host "kept: $pen" }
 else {
   # The links by themselves first, each deleted as a link; then the one folder this script made.
   # Off Windows a link is a file to delete, and the two that lead nowhere are no directory to .NET there.
-  foreach ($at in $links) { if ($IsWin) { [System.IO.Directory]::Delete($at) } else { [System.IO.File]::Delete($at) } }
+  # One in a folder an export replaced has gone with it.
+  foreach ($at in $links) { if ([int][System.IO.DirectoryInfo]::new($at).Attributes -eq -1) { continue }; if ($IsWin) { [System.IO.Directory]::Delete($at) } else { [System.IO.File]::Delete($at) } }
   $made = Get-Item -LiteralPath $pen -Force
   if ($made.Name -match '^engine-sdk-out-test-[0-9a-f]{32}$' -and -not ($made.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
     Remove-Item -LiteralPath $pen -Recurse -Force -ErrorAction SilentlyContinue
@@ -275,7 +401,7 @@ if (-not (Test-Path -LiteralPath $config -PathType Leaf)) {
 }
 $preset = Split-Path $BuildDir -Leaf
 
-$scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("engine-game-sdk-test-"+ [System.Guid]::NewGuid().ToString('N'))
+$scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("engine-game-sdk-test-" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 $started = Get-Date
 $sdk = Join-Path $scratch 'sdk'
@@ -317,7 +443,17 @@ try {
   $t = Get-Date
   $export = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk)
   Check ($export.Code -eq 0) "export-game-sdk exits 0 ($([int]((Get-Date) - $t).TotalSeconds) s): $($export.Output.Substring(0, [Math]::Min(300, $export.Output.Length)))"
-  foreach ($rel in @('sdk.json', 'README.md', 'LICENSE', 'NOTICE', 'third_party/LICENSES.md', 'third_party/licenses/index.json',
+  # The finished export keeps its mark, so a later one may replace it (T481): what is checked from here
+  # on is the second, written with -Force over the first and a file the first did not have.
+  Check (Test-Path -LiteralPath (Join-Path $sdk $markName) -PathType Leaf) 'the finished SDK carries the export''s mark'
+  $stray = Join-Path $sdk 'include/stray.h'
+  Set-Content -LiteralPath $stray 'stray'
+  $again = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk)
+  Check ($again.Code -eq 2 -and (Test-Path -LiteralPath $stray)) 'a second export onto it is refused without -Force'
+  $t = Get-Date
+  $again = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk, '-Force')
+  Check ($again.Code -eq 0 -and -not (Test-Path -LiteralPath $stray)) "and replaces it with -Force ($([int]((Get-Date) - $t).TotalSeconds) s): $($again.Output.Substring(0, [Math]::Min(300, $again.Output.Length)))"
+  foreach ($rel in @($markName, 'sdk.json', 'README.md', 'LICENSE', 'NOTICE', 'third_party/LICENSES.md', 'third_party/licenses/index.json',
                      'tools/lib/ThirdPartyNotices.psm1', 'tools/lib/LicenseCheck.psm1', 'bin/engine-view.exe', 'bin/schemac.exe',
                      'bin/engine-content.exe', 'bin/engine-host.exe', 'bin/engine-cli.exe', 'shell/index.html', 'bin/game/walk_poc.dll',
                      'cmake/build_config.cmake', 'cmake/EngineGameModuleBuild.cmake',
