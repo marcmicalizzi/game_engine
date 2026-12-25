@@ -26,8 +26,8 @@ void copy_text(char (&out)[N], std::string_view text) noexcept {
   out[n] = '\0';
 }
 
-// A setting the run gave a value on its command line: its default counts, so a run that says `off`
-// stays off (tunables.h, `named`).
+// A setting the run gave a value, with `--tunable` or in its `--tunables` file: its default counts,
+// so a run that says `off` stays off (tunables.h, `named`).
 bool run_named(const char* tunable) noexcept {
   const tunables::Tunable* const t = tunables::find(tunable);
   return t != nullptr && t->named();
