@@ -479,7 +479,7 @@ TEST_CASE("engine-editor: the panels' models come from the session and the schem
   // Every field of the type, in its order, by its kind; unset ones at the type's default.
   Vector<editor::PropertyRow> props;
   REQUIRE(document.properties(k_left, props));
-  REQUIRE(props.size() == 6);
+  REQUIRE(props.size() == 7);
   CHECK(props[0].name == "name");
   CHECK(props[0].kind == "string");
   CHECK(props[1].name == "mesh");
@@ -494,6 +494,11 @@ TEST_CASE("engine-editor: the panels' models come from the session and the schem
   CHECK(props[5].name == "scale");
   CHECK(props[5].kind == "vec3?");
   CHECK(props[5].set);
+  // The placement's own content class (version 2 of the type): one nobody classified shows none.
+  CHECK(props[6].name == "content_classes");
+  CHECK(props[6].kind == "ContentClasses?");
+  CHECK_FALSE(props[6].set);
+  CHECK(props[6].value == "null");
   CHECK_FALSE(document.properties(Id128{0x20, 99}, props));
 
   // The journal: the fixture's one transaction, attributed to the editor's caller.
