@@ -17,8 +17,10 @@
 //
 // **No absolute world position** (ADR-0053): the map wraps on the world's cells, and a reader finds
 // its place from where the eye is in its own cell, which the CPU worked out in f64. A scene and its
-// eye moved by whole 64 m cells give a reader the same operands. `overhead_covered` in
-// shaders/overhead.slang is this file's, operation for operation.
+// eye moved by whole 64 m cells give a reader the same answers from the same operands but one: the
+// map is two world cells a side, so after a move of an odd number of them the same words stand half
+// a map along, and `eye_cell` with them. `overhead_covered` in shaders/overhead.slang is this
+// file's, operation for operation.
 
 #include <core/base/types.h>
 #include <core/math/math.h>

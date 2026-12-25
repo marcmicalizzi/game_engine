@@ -99,7 +99,10 @@ TEST_CASE("overhead: the window ends six blocks past the eye's, and the wrap is 
   }
 }
 
-TEST_CASE("overhead: moved by whole world cells a reader has the same block") {
+TEST_CASE("overhead: moved by whole world cells a reader has the same answers") {
+  // The map is two world cells a side, so a move of an odd number of them stands at the other half
+  // of the map: the eye's cell there moves with the world, and nothing else of the block does.
+  constexpr i64 k_wrap = static_cast<i64>(gfx::k_overhead_cells - 1);
   for (const f64 shift : {64.0, -6400.0, 420.0e3 - 32.0}) {
     const f64 cells = std::floor(shift / 64.0) * 64.0;
     const WorldPos a{12.34, 5.6, -78.9};
@@ -110,11 +113,42 @@ TEST_CASE("overhead: moved by whole world cells a reader has the same block") {
     // An f64 four hundred kilometres out steps by 6e-11 m: the two agree to a float's last bits.
     CHECK(std::fabs(p.frac.x - q.frac.x) < 1.0e-6f);
     CHECK(std::fabs(p.frac.y - q.frac.y) < 1.0e-6f);
-    CHECK(p.eye_cell[0] == q.eye_cell[0]);
-    CHECK(p.eye_cell[1] == q.eye_cell[1]);
+    const i64 moved = static_cast<i64>(cells / static_cast<f64>(gfx::k_overhead_cell_m));
+    CHECK(q.eye_cell[0] == static_cast<i32>((p.eye_cell[0] + moved) & k_wrap));
+    CHECK(q.eye_cell[1] == static_cast<i32>((p.eye_cell[1] - moved) & k_wrap));
     CHECK(p.first[0] == q.first[0]);
     CHECK(p.first[1] == q.first[1]);
     CHECK(std::fabs(p.base - q.base) < 1.0e-6f);
+    // The same roofs over both, some of them in part, asked at every sub-cell's centre round them.
+    Map here;
+    Map there;
+    for (i64 i = 0; i < 12; ++i) {
+      const i64 x = 20 + i;
+      const i64 z = -160 + (i * 5) % 7;
+      const f32 top = 2.0f + 0.25f * static_cast<f32>(i);
+      const u32 mask = 0xffffu >> static_cast<u32>(i);
+      here.cover(x, z, top, mask);
+      there.cover(x + moved, z - moved, top, mask);
+    }
+    u32 covered = 0;
+    u32 differ = 0;
+    for (u32 i = 0; i < 64; ++i) {
+      for (u32 k = 0; k < 64; ++k) {
+        const WorldPos at{9.0625 + 0.125 * static_cast<f64>(i), 5.6,
+                          -81.0 + 0.0625 + 0.125 * static_cast<f64>(k)};
+        const Vec3 rel = relative(at, a);
+        const Vec3 rel_there = relative(WorldPos{at.x + cells, at.y + cells, at.z - cells}, b);
+        f32 top_here = 0.0f;
+        f32 top_there = 0.0f;
+        const bool one = gfx::overhead_top(p, here.words.data(), Vec2{rel.x, rel.z}, top_here);
+        const bool two =
+            gfx::overhead_top(q, there.words.data(), Vec2{rel_there.x, rel_there.z}, top_there);
+        covered += one ? 1u : 0u;
+        differ += one != two || std::fabs(top_here - top_there) > 1.0e-5f ? 1u : 0u;
+      }
+    }
+    CHECK(covered > 40);
+    CHECK(differ == 0);
   }
 }
 

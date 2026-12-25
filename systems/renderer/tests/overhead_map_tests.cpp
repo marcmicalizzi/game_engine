@@ -195,7 +195,7 @@ TEST_CASE("overhead map: the window is the same words however the eye came") {
   CHECK(mem::allocations_on_thread() == allocations);
 }
 
-TEST_CASE("overhead map: a scene and its eye moved by whole cells fill the same words") {
+TEST_CASE("overhead map: a scene and its eye moved by whole cells read the same words") {
   const DVec3 shift{64.0 * 6562.0, 64.0 * 3.0, -64.0 * 911.0};
   OverheadSource here = shapes();
   furnish(here, DVec3{});
@@ -210,11 +210,22 @@ TEST_CASE("overhead map: a scene and its eye moved by whole cells fill the same 
   a.update(eye);
   b.update(eye + shift);
   const gfx::OverheadParams p = a.params(eye, 1);
-  const gfx::OverheadParams q = b.params(eye + shift, 1);
+  gfx::OverheadParams q = b.params(eye + shift, 1);
+  // The map is two world cells a side, so this move, an even number of them in x and an odd one in
+  // z, puts the words and the eye's cell half a map along in z and nowhere else.
+  constexpr u32 k_wrap = gfx::k_overhead_cells - 1;
+  constexpr u32 k_half = gfx::k_overhead_cells / 2;
+  CHECK(q.eye_cell[0] == p.eye_cell[0]);
+  CHECK(static_cast<u32>(q.eye_cell[1]) == ((static_cast<u32>(p.eye_cell[1]) + k_half) & k_wrap));
+  q.eye_cell[1] = p.eye_cell[1];
   CHECK(std::memcmp(&p, &q, sizeof(p)) == 0);
   u32 differ = 0;
-  for (u32 i = 0; i < a.words().size(); ++i)
-    differ += a.words()[i] != b.words()[i] ? 1u : 0u;
+  for (u32 z = 0; z < gfx::k_overhead_cells; ++z) {
+    for (u32 x = 0; x < gfx::k_overhead_cells; ++x) {
+      const u32 moved = ((z + k_half) & k_wrap) * gfx::k_overhead_cells + x;
+      differ += a.words()[z * gfx::k_overhead_cells + x] != b.words()[moved] ? 1u : 0u;
+    }
+  }
   // `furnish` places at decimals, whose locals round alike to within a float's step of the edge.
   CHECK(differ <= 4);
 }
