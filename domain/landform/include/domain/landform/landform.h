@@ -59,7 +59,8 @@ inline constexpr u32 k_fields_version = 5;
 
 /// The wave base a sea takes when its sketch names none and has no wave climate to compute
 /// Hallermeier's outer limit from, metres (authored: docs/experiments/coast.md, "The depth of
-/// closure, and the wave base").
+/// closure, and the wave base"). Keen and others (2012) put the base of everyday waves at 5 to 15 m
+/// and storm beds, as observed, at 13 to 30: 20 m is where storms work the bed.
 inline constexpr f64 k_default_wave_base_m = 20.0;
 
 /// `substrate`'s values (docs/subsystems/landform.md, "The field file").

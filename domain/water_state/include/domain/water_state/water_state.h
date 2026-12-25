@@ -141,15 +141,16 @@ inline constexpr f64 k_breaking_rise = 0.65;
 /// The water the foam stands on: fresh water's bubbles rise out and burst, salt water's foam stays.
 enum class FoamWater : u8 { fresh = 0, salt = 1 };
 
-/// The speed at which water must enter a front to take air in, m/s. The engine's own, unread: no
-/// source of an inception speed was read, only summaries of some.
+/// The speed at which water must enter a front to take air in, m/s. The engine's own, inside the
+/// 0.73 to 1.58 read since for plunging round jets (Chanson, Aoki and Hoque 2004).
 inline constexpr f64 k_foam_entrain_speed_m_per_s = 1.0;
 /// The share of a front's loss that goes into holding air down against its buoyancy. The engine's
-/// own, unread: the middle of what the surf zone's studies give, 0.17 to 0.22, by a secondary
-/// reading; one like it suggests 0.1 for a stream's jump (the page named above).
+/// own: the middle of what the surf zone's studies give, 0.17 to 0.22, by a secondary reading, and
+/// over the 0.13 to 0.18 that the one study read has at most (Hossain 2024). A secondary reading
+/// suggests 0.1 for a stream's jump (the page named above).
 inline constexpr f64 k_foam_air_share = 0.2;
-/// A bubble's rise, m/s: a fresh plume clears in its depth over this. The engine's own, unread:
-/// recalled on the white water's page, and secondary readings of 0.22 to 0.30.
+/// A bubble's rise, m/s: a fresh plume clears in its depth over this. The engine's own, inside
+/// the 0.2 to 0.3 read since (Chanson, Aoki and Maruyama 2002; Chanson, Aoki and Hoque 2004).
 inline constexpr f64 k_foam_bubble_rise_m_per_s = 0.25;
 /// The e-folding time of salt water's foam, s: the engine's choice inside a range read from an
 /// abstract (Callaghan et al. 2012).

@@ -16,8 +16,10 @@ namespace engine::wind_field {
 namespace {
 
 // The apron a sector's grid takes round the tile, in heights of the tallest box: five upwind and
-// three across (after Hertwig's 500 by 300 m behind a 100 m building; the design page), one
-// downwind; and the grid's top at two and a half (the reference's cases stand at 2.5 H).
+// three across (Hertwig's 500 by 300 m behind a 100 m building, from an excerpt; the paper was not
+// opened. Its author's own account has the wake at more than five heights, so the five is a least
+// length, and the three across was found nowhere), one downwind; and the grid's top at two and a
+// half (the reference's cases stand at 2.5 H).
 constexpr f64 k_apron_up = 5.0;
 constexpr f64 k_apron_side = 3.0;
 constexpr f64 k_apron_down = 1.0;

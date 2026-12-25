@@ -408,6 +408,14 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.slot PROPERTIES LABELS "tools")
 
+  # How every tools test here starts its child pwsh (tools/lib/TestChild.psm1, T297): a child that
+  # never ran is told from one that answered, over hosts of the test's own that cannot start.
+  add_test(NAME tools.test_child
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/test-child.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.test_child PROPERTIES LABELS "tools")
+
   # The merge gate and the step after it (T217): tools.gate is the module's functions and the
   # refusals that start one process (seconds), in every configuration; tools.gate_scenarios runs the
   # real scripts over a throwaway repository whose tools/ are stand-ins (eight minutes alone: no build, test,
@@ -618,6 +626,15 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.license_check PROPERTIES LABELS "tools")
 
+  # The notices a package and an SDK carry (tools/lib/ThirdPartyNotices.psm1, roadmap T458): the
+  # rules and the three scripts over fixture trees, then this preset's fetched sources, so a
+  # dependency whose licence text no package could find fails here and not at the packaging.
+  add_test(NAME tools.package_notices
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/package-notices.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.package_notices PROPERTIES LABELS "tools")
+
   # The frame-budget gate's rules (tools/lib/FrameBudget.psm1, ADR-0018) over summaries written in
   # the test, and the committed budget file read: no GPU. The gate itself flies the scenes on the
   # budget's machine, at the merge (docs/ci/what-to-run.md, "Frame budgets").
@@ -665,7 +682,7 @@ if(ENGINE_PWSH)
   set_tests_properties(tools.test_costs PROPERTIES LABELS "tools")
 else()
   message(WARNING "pwsh not found; lint.banned_patterns, tools.lint, tools.new_capability, tools.generate, tools.e10_harness, tools.blender_run, docs_check, tools.docs_check, tools.machine_lock, tools.affected, tools.frame_budget, and tools.linux_build tests not registered")
-  message(WARNING "pwsh not found; lint.banned_patterns, lint.licenses, tools.lint, tools.new_capability, tools.generate, tools.e10_harness, tools.blender_run, docs_check, tools.docs_check, tools.machine_lock, tools.affected, tools.license_check and tools.frame_budget tests not registered")
+  message(WARNING "pwsh not found; lint.banned_patterns, lint.licenses, tools.lint, tools.new_capability, tools.generate, tools.e10_harness, tools.blender_run, docs_check, tools.docs_check, tools.machine_lock, tools.affected, tools.license_check, tools.package_notices and tools.frame_budget tests not registered")
 endif()
 
 # The CI documentation gate is bash, because it runs on the hosted Linux runner

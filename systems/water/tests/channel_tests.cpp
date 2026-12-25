@@ -860,7 +860,8 @@ TEST_CASE("water channel: the surface's regimes are their sources' numbers") {
   // The bed's turbulence alone never breaks a stream's surface: q^2 > 2 g L with L the depth needs
   // u*^2 = g d S > 2 g d, a slope of 2. What whitens a stream is the Froude rule's (below).
   CHECK(steep * steep < 2.0 * water::k_gravity * 0.4);
-  // Self-aeration from about a metre a second: inside Cummings and Chanson's 0.74 to 1.58 m/s.
+  // Self-aeration from about a metre a second, a choice: inside the range a plunging round jet
+  // takes air in at, 0.73 to 1.58 m/s (Chanson, Aoki and Hoque 2004), held here from 0.74.
   CHECK(water::k_channel_aeration_speed >= 0.74);
   CHECK(water::k_channel_aeration_speed <= 1.58);
 }
@@ -917,8 +918,9 @@ TEST_CASE("water channel: from the section's mean to a vertical's and to the sur
 }
 
 TEST_CASE("water channel: a fall's sheet holds for Horeni's length") {
-  // 5.89 q^0.319: a litre a second a metre breaks up after 0.65 m, so a 25 cm step is glass at
-  // any discharge; the fixture's 1.6 m3/s over a 2.75 m lip holds for 4.95 m, past its 2.24 m.
+  // 5.89 q^0.319 (in no source read: channel.h): a litre a second a metre breaks up after 0.65 m,
+  // so a 25 cm step is glass at any discharge; the fixture's 1.6 m3/s over a 2.75 m lip holds for
+  // 4.95 m, past its 2.24 m.
   CHECK(water::nappe_breakup_m(0.001) == doctest::Approx(0.650).epsilon(2e-3));
   CHECK(water::nappe_breakup_m(1.5993 / 2.754) == doctest::Approx(4.95).epsilon(2e-3));
   CHECK(water::nappe_breakup_m(1e-5) > 0.14);

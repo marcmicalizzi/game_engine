@@ -714,6 +714,15 @@ double sines(double x) { return explode(x) + cosine(x) + sincos_table[0] + Log(x
   Set-FixtureFile $root 'domain/fracture/src/sites.cpp' "#include <cmath>`ndouble spoke(double turn) { return std::cos(turn); }`n"
   Test-Reports 'the fracture kernel is held to it' $root 'domain/fracture/src/sites.cpp:2: [libm]'
 
+  # Roadmap T466: the marker in the fracture kernel, with its reason and without.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/fracture/src/fracture.cpp' "#include <cmath>`ndouble decades(double chunks) { return std::log10(chunks); }  // engine-lint: allow-libm a report's number`n"
+  Test-That 'an allow-libm marker with its reason opts a line of the fracture kernel out' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/fracture/src/fracture.cpp' "#include <cmath>`ndouble decades(double chunks) { return std::log10(chunks); }  // engine-lint: allow-libm`n"
+  Test-Reports 'and one with no reason is reported there' $root 'domain/fracture/src/fracture.cpp:2: [libm] an allow-libm marker says why'
+
   $root = New-Fixture
   Set-FixtureFile $root 'domain/texture/src/texture_build.cpp' "#include <cmath>`ndouble psnr(double mse) { return 10.0 * std::log10(65025.0 / mse); }  // engine-lint: allow-libm a report's number`n"
   Set-FixtureFile $root 'domain/geometry/src/stress_mesh.cpp' "#include <cmath>`n// engine-lint: allow-libm fixture sources made at run time, not a build`nfloat x(float t) { return std::sin(t); }`n"

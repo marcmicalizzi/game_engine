@@ -26,6 +26,7 @@
 param([string]$Mcp, [switch]$KeepTemp)
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 
 $check = Join-Path $PSScriptRoot 'mcp-check.ps1'
 $failures = New-Object System.Collections.Generic.List[string]
@@ -35,12 +36,16 @@ New-Item -ItemType Directory -Force -Path $root | Out-Null
 
 function Expect([bool]$condition, [string]$what) {
   $script:checks++
-  if ($condition) { Write-Host "ok    $what" } else { Write-Host "FAIL  $what"; $script:failures.Add($what) }
+  if (Confirm-TestChild $condition) { Write-Host "ok    $what" } else {
+    Write-Host "FAIL  $what"; $script:failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "      $_" }
+  }
 }
 
 function Invoke-Check([string[]]$arguments) {
-  $out = (& ([Environment]::ProcessPath) -NoProfile -File $check @arguments *>&1 | Out-String)
-  return [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
+  # Past the 1800 s its engine-host may wait for the GPU lock, and under this test's 2400 s.
+  $r = Invoke-TestChild -Script $check -Arguments $arguments -HostPath ([Environment]::ProcessPath) -TimeoutSeconds 2100
+  return [pscustomobject]@{ Code = $r.Code; Out = $r.Out }
 }
 
 # ---- 1. a server that breaks the rules --------------------------------------------------------
@@ -142,6 +147,7 @@ if (Test-Path -LiteralPath $Mcp) {
   Write-Host "skip  the real bridge: no engine-mcp at $Mcp"
 }
 
+Expect $true 'no child was lost after the last check above'
 if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ''
 Write-Host ("mcp-check.Tests: {0} checks, {1} failed" -f $checks, $failures.Count)

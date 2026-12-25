@@ -1340,7 +1340,7 @@ pick. The 0.1 is the bound the crowns' page holds
 tell from chance: **it is borrowed, not a source's figure for a contrast between squares** (nor is it
 one there), and what contrast of neighbouring squares the eye does not see at this distance is a
 reading still owed. G272 holds the inner ring to 0.08 by the same measure, above. The thresholds this
-tree does cite, a colour difference of 2.3 and Weber's 2 % of a light, are of a colour or a light as
+tree cites, a colour difference of 2.3 and Lightcuts' 2 % of a light, are of a colour or a light as
 seen, and this case measures drawn density: they can judge the picture, not this number. The
 other cases: the steps nest and hold their share; a cell's card is one mesh, place and turn on both
 sides of the ring's edge; and off, an entry that names steps has the meshes and the placements of one

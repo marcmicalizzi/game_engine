@@ -43,6 +43,11 @@
     content/samples     the Khronos glTF models, with -WithSamples only. They
                         are hundreds of megabytes and nothing in the suite
                         needs them.
+    LICENSE, NOTICE     the engine's own.
+    third_party/        LICENSES.md and, under licenses/, the licence text of every
+                        component this build fetched (docs/ci/package-notices.md).
+                        A text that cannot be found refuses the bundle: exit 2,
+                        nothing written to -Out.
     bundle.json         commit, preset, CPU baseline, and the test list with
                         each test's arguments, labels, resource lock and
                         timeout, so the runner does not have to guess.
@@ -281,6 +286,21 @@ foreach ($rel in $dataDirs) {
   Write-Host ("data:     {0} ({1:N1} MB)" -f $rel, ($bytes / 1MB))
 }
 
+# ---- the licences ---------------------------------------------------------------------------------
+#
+# The engine's own LICENSE and NOTICE, and the notices of what these executables hold, whose licences
+# ask for them in what is sent: a bundle without them is not made (roadmap T458,
+# docs/ci/package-notices.md).
+
+Import-Module (Join-Path $PSScriptRoot 'lib/ThirdPartyNotices.psm1') -Force
+try { $notices = Write-ThirdPartyNotices -Root $Root -BuildDir $BuildDir -Destination $stage }
+catch {
+  Remove-Item -Recurse -Force $stageRoot -ErrorAction SilentlyContinue
+  Write-Error "package-tests: refused, nothing was written to -Out: $($_.Exception.Message)" -ErrorAction Continue
+  exit 2
+}
+Write-Host ("notices:  {0} works, {1} files ({2:N1} MB); not in this build: {3}" -f $notices.Carried, $notices.Files.Count, ($notices.Bytes / 1MB), $(if ($notices.NotInBuild) { $notices.NotInBuild -join ', ' } else { 'none' }))
+
 # ---- bundle.json ------------------------------------------------------------------------------
 
 $bundle = [ordered]@{
@@ -310,6 +330,7 @@ $bundle = [ordered]@{
   }
   executables = $executables
   data = $data
+  notices = [ordered]@{ path = $notices.Place; files = $notices.Files.Count; bytes = $notices.Bytes }
   tests = $tests
   excluded_tests = $excluded
 }

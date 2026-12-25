@@ -115,12 +115,14 @@ inline f64 capillary_length_m() noexcept {
 inline f64 surface_disturbance_m(f64 q) noexcept { return q * q / (2.0 * k_gravity); }
 // The shear velocity of a channel of mean speed v and depth d at Manning's n.
 f64 shear_velocity(f64 speed, f64 depth_m, f64 n) noexcept;
-// Self-aeration (Chanson; Cummings and Chanson's inception velocities 0.74 to 1.58 m/s): from the
-// critical Froude number at a speed of a metre a second (water.slang's
-// `k_channel_aeration_speed`).
+// Self-aeration: from the critical Froude number at a speed of a metre a second (water.slang's
+// `k_channel_aeration_speed`). The speed is the engine's choice for an open surface: what was read
+// is a plunging round jet's, 0.73 to 1.58 m/s (Chanson, Aoki and Hoque 2004).
 inline constexpr f64 k_channel_aeration_speed = 1.0;
-// Standing waves (Kennedy 1963): stationary in the channel's frame at the wavelength whose wave
-// speed is the flow's, 2 pi v^2 / g, standing where the Froude number is within about [0.8, 1.6].
+// Standing waves: stationary in the channel's frame at the wavelength whose wave speed is the
+// flow's, 2 pi v^2 / g (in the abstract of Kennedy's 1961 report), standing where the Froude number
+// is within [0.8, 1.6]. The band is the engine's choice about the critical 1: Kennedy's own was not
+// found, his 1963 paper not opened.
 inline f64 standing_wavelength_m(f64 speed) noexcept {
   return 2.0 * 3.14159265358979323846 * speed * speed / k_gravity;
 }
@@ -143,8 +145,10 @@ inline constexpr f64 k_channel_profile_max = 1.5;
 // hydraulic depth `D`.
 f64 lateral_speed_share(f64 d, f64 hydraulic_depth) noexcept;
 // **A fall's sheet is glassy until it breaks up** (S106). A nappe of unit discharge q (m^2/s)
-// falls as a coherent sheet for Horeni's (1956) break-up length 5.89 q^0.319 metres (as Ervine,
-// Falvey and Withers 1997 give it) and is white water past it: a 25 cm step is glass at any
+// falls as a coherent sheet for a break-up length of 5.89 q^0.319 metres and is white water past
+// it. The law is credited to Horeni (1956), not opened, by way of Ervine, Falvey and Withers
+// (1997), not opened either; the two numbers are in no source read, and a search's summary has
+// 6 q^0.32 (waterfalls.md, "Break-up"). By it a 25 cm step is glass at any
 // discharge a stream carries (a litre a second a metre breaks up after 0.65 m), a 2 m fall is
 // white at its foot under 34 litres a second a metre and whitening there under 170, and the
 // fixture's 0.58 m^2/s holds its sheet for 4.95 m. The shader fades the white in over

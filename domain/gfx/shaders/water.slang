@@ -1279,16 +1279,18 @@ float water_foam_streaks(float2 p, float2 up, float shift, uint wave, float foot
 // 1963; Peregrine and Williams 2001: Ritter's solution in a frame that decelerates with the
 // slope), whose velocity is linear along the sheet with gradient 2 / (3 t), t the time since the
 // collapse — so every length along the sheet grows as t^(2/3) and a foam carried with the water
-// covers (t1 / t)^(2/3) of what it covered when the front laid it at t1 (the form recalled, not
-// read: water.md). Foam laid low on the beach, early, is spread thin by the time the front stops;
-// foam laid near the top, late, hardly; so the lace is densest just behind the bore and thins
-// behind it, and the band between the still waterline and the front is mostly the wet sheet —
-// where until W157-2 every place the front passed kept the lace's cap (0.7) less its bubbles'
-// bursting, and from above, the lace under a pixel, the band read as a pale plate (the
-// coordinator's capture). `laid` and `now` are in periods since the sheet set off; the stretch
-// stops when the sheet has drained (`span`); `k_swash_spread_t0` is the bore's collapse, a few
-// hundredths of a period (the engine's choice), so the first metre is not infinitely thinned.
-// Its inverse is how far the lace's holes are drawn out (`water_lace`'s `stretch`).
+// covers (t1 / t)^(2/3) of what it covered when the front laid it at t1 (the two papers not
+// opened; the sheet's speed along the slope read as Hu and others 2015 restate Shen and Meyer's
+// solution, and the stretch follows from it: water.md). Foam laid low on the beach, early, is
+// spread thin by the time the front stops; foam laid near the top, late, hardly; so the lace is
+// densest just behind the bore and thins behind it, and the band between the still waterline and
+// the front is mostly the wet sheet — where until W157-2 every place the front passed kept the
+// lace's cap (0.7) less its bubbles' bursting, and from above, the lace under a pixel, the band
+// read as a pale plate (the coordinator's capture). `laid` and `now` are in periods since the
+// sheet set off; the stretch stops when the sheet has drained (`span`); `k_swash_spread_t0` is the
+// bore's collapse, a few hundredths of a period (the engine's choice), so the first metre is not
+// infinitely thinned. Its inverse is how far the lace's holes are drawn out (`water_lace`'s
+// `stretch`).
 static const float k_swash_spread_t0 = 0.03;
 float water_sheet_spread(float laid, float now, float span) {
   const float t1 = max(laid, 0.0) + k_swash_spread_t0;
@@ -1591,9 +1593,10 @@ float water_bore_foam(WaterSurface* s, float2 p, WaterField f, float d, float t,
   // xi_b = tan(slope) / sqrt(H_b / L0) (Battjes 1974): a spilling breaker (xi_b under 0.4) whitens
   // at its crest and spills down the face; a plunging one (0.4 to 2) throws its lip ahead and its
   // white starts where the lip lands, about a height ahead of the crest (the engine's choice: the
-  // jet's reach was not read), and is denser (Kana 1978: a plunging breaker stirs an order more
-  // than a spilling one as high). A heightfield carries the lean and where the white starts; the
-  // lip's overhang and the tube under it need geometry it does not have.
+  // jet's reach was not read), and is denser (the engine's choice: Kana 1978 found an order more
+  // under a plunging breaker than a spilling one as high, but of suspended sand and not of foam). A
+  // heightfield carries the lean and where the white starts; the lip's overhang and the tube under
+  // it need geometry it does not have.
   const float local_k = water_wavenumber(s->k0, d);
   const float drawn = min(ratio, 1.0) * limit;
   const float lean = water_train_lean(drawn, local_k, d);
@@ -1858,9 +1861,10 @@ struct WaterLiveRecord {
   uint terrain_mesh;
   float manning_n;  // the area's Manning's n, s m^-1/3; 0: none (R273, 2026-12-16)
 };
-// The depth at which the ground under a live film is saturated: a tenth of a millimetre, the
-// thinnest film road sensors report (reasoning, to be measured against a capture; the solver's dry
-// depth of 1e-9 m is a numerical floor, not a wetness).
+// The depth at which the ground under a live film is saturated: a tenth of a millimetre (the
+// engine's choice, to be measured against a capture; the one road sensor's paper read gives 0.1 mm
+// as its accuracy and no threshold, and the solver's dry depth of 1e-9 m is a numerical floor, not
+// a wetness).
 static const float k_live_wet_m = 1.0e-4;
 // The depth at which the film is whole and the body's sheet is drawn on the ground's own pixels:
 // the depth that drowns the bed's roughness, one to three times its random roughness, a smooth
@@ -2316,8 +2320,8 @@ float water_channel_saturation(WaterShore s, float3 local) {
 //   - **Aeration** from the critical Froude number and a speed of a metre a second (Chanson): foam
 //     as advected noise blurred along the flow into streaks, densest in the thalweg.
 //   - **A fall** (a triangle with a corner whose UV.y is negative: less the nappe's thickness): a
-//     glassy sheet from the lip that turns white where it has fallen Horeni's break-up length for
-//     its unit discharge, streaked down the face.
+//     glassy sheet from the lip that turns white where it has fallen the break-up length of its
+//     unit discharge (`k_channel_breakup_scale`), streaked down the face.
 static const uint k_material_water_channel = 2097152u;  // gfx::k_material_water_channel (1 << 21; S97 took 20 the same night)
 static const float k_channel_period_s = 8.0;  // water::k_channel_phase_period_s
 // Froude: aeration starts at the critical flow and covers most of the surface at twice it.
@@ -2337,18 +2341,18 @@ static const float k_channel_flow_cycle_s = 1.0;
 // The bed's roughness the shear velocity is taken with (Manning's n; the description's own does
 // not reach the shader: flowing-water.md says so). Chow's gravel bed, normal.
 static const float k_channel_manning_n = 0.04;
-// Self-aeration needs a speed of about a metre a second (Cummings and Chanson's inception
-// velocities 0.74 to 1.58 m/s): the foam fades in over [0.8, 1.2] m/s.
+// Self-aeration from about a metre a second, the engine's choice: a plunging round jet takes air in
+// from 0.73 to 1.58 m/s (Chanson, Aoki and Hoque 2004). The foam fades in over [0.8, 1.2] m/s.
 static const float k_channel_aeration_speed = 1.0;  // water::k_channel_aeration_speed
-// Standing waves: the Froude band they stand in (Kennedy 1963's antidunes, about 0.8 to 1.6) and
-// their steepness ka at its peak (a choice: a quarter of the Stokes limit), never above a quarter
-// of the depth.
+// Standing waves: the Froude band they stand in (the engine's choice about the critical 1;
+// Kennedy's own was not found, his 1963 paper not opened) and their steepness ka at its peak (a
+// choice: a quarter of the Stokes limit), never above a quarter of the depth.
 static const float k_channel_wave_froude_lo = 0.8;
 static const float k_channel_wave_froude_hi = 1.6;
 static const float k_channel_wave_steepness = 0.12;
-// A fall's sheet is glassy until it has fallen Horeni's (1956) break-up length for its unit
-// discharge q, 5.89 q^0.319 m (water::nappe_breakup_m), and whitens over the last of it
-// (water::k_channel_breakup_from).
+// A fall's sheet is glassy until it has fallen a break-up length for its unit discharge q,
+// 5.89 q^0.319 m (water::nappe_breakup_m: credited to Horeni 1956, not opened, and the two numbers
+// in no source read), and whitens over the last of it (water::k_channel_breakup_from).
 static const float k_channel_breakup_scale = 5.89;
 static const float k_channel_breakup_power = 0.319;
 static const float k_channel_breakup_from = 0.6;
@@ -2685,7 +2689,9 @@ float2 water_channel_standing(float3 gradient, float speed, float tau, float fro
 //   albedo scales; what it does not reflect is the water under it, so thin white is a veil.
 static const float k_white_step_s = 2.0;     // a band every 2 s of travel on the mean: 4 a period
 static const uint k_white_step_bands = 4u;   // k_channel_period_s / k_white_step_s
-static const float k_white_rise_mps = 0.25;  // Clift, Grace and Weber: mm bubbles (recalled)
+// A millimetre bubble's rise: inside the 0.2 to 0.3 m/s of two papers read (Chanson, Aoki and
+// Maruyama 2002; Chanson, Aoki and Hoque 2004). Clift, Grace and Weber's book was not opened.
+static const float k_white_rise_mps = 0.25;
 static const float k_white_plume_min_m = 0.03;
 static const float k_white_plume_max_m = 0.40;
 static const float k_white_sigma = 375.0;  // 3 x 0.25 / (2 x 1 mm), per metre

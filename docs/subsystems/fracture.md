@@ -113,7 +113,7 @@ What a later row does: draw what still stands as one mesh, and group fallen chun
 
 **Depends on.** `base`, `containers`, `math`, `hash`, `memory`, `jobs`. Its tests also use `physics` where it is built.
 
-**Determinism.** `derived` (ADR-0010). The same bytes from every toolchain and any thread count: sides are integers, the floats that are left use only arithmetic, floor and square root with contraction off ([ADR-0035](../adr/0035-no-floating-point-contraction.md)), the few transcendentals are `engine::det`'s, and cells land by index. `tests/determinism_tests.cpp` pins a hash for each law and one for a turned grain.
+**Determinism.** `derived` (ADR-0010). The same bytes from every toolchain and any thread count: sides are integers, the floats that are left use only arithmetic, floor and square root with contraction off ([ADR-0035](../adr/0035-no-floating-point-contraction.md)), the few transcendentals are `engine::det`'s, and cells land by index. `tests/determinism_tests.cpp` pins a hash for each law and one for a turned grain. A pinned hash cannot show that no C library call is there, so the lint's `libm` rule refuses one in this module's engine code ([geometry](geometry.md#the-same-bytes-from-every-toolchain), roadmap T466); the module calls none and carries no marker.
 
 **Testing.** `tools/dev.ps1 test -Filter fracture`. Benchmarks: `tools/dev.ps1 bench -Filter 'fracture.*'` (random blocks and a wall of brick, on one thread).
 
