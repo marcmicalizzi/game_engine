@@ -266,6 +266,91 @@ TEST_CASE("shape cache: nothing is dropped in vain") {
   check_clean(faults);
 }
 
+// The sequence the random case below found (2026-12-24), a step at a time and with no chance in it.
+// An entry alone in a block an accepted recording wrote changes shape, and the block is rewritten
+// where it stands; a second entry of the new shape reads it there; that recording is refused; the
+// first changes again and leaves. The table on the card still names the first there, with the shape
+// it was last drawn with, so nothing is rebuilt there: the block rests, and the one that joined
+// takes a block of its own.
+TEST_CASE("shape cache: a block rewritten in place is not rebuilt under the reader that left it") {
+  ShapeCache cache;
+  Card card(2, 24);
+  cache.reset(2);
+  cache.open(24);
+  cache.distances()[0] = 1.0f;
+  cache.distances()[1] = 2.0f;
+  Faults faults;
+  // One entry, alone, in a block an accepted recording wrote.
+  shape(cache, card, 0, 8, 0);
+  record(cache, card, 4, true, faults);
+  const u32 first = cache.offset(0);
+  REQUIRE(first != ShapeCache::k_none);
+  REQUIRE(card.table[0] == first);
+  // Its shape changes and is written where it stands, and a second entry of that shape joins it.
+  shape(cache, card, 0, 8, 1);
+  CHECK(cache.offset(0) == first);
+  shape(cache, card, 1, 8, 1);
+  record(cache, card, 4, false, faults);  // refused: the table on the card is still the first one
+  CHECK(cache.offset(0) == first);
+  CHECK(cache.offset(1) == first);
+  CHECK(card.table[0] == first);
+  CHECK(faults.overwritten == 0u);  // its own block, rewritten in place
+  // The first changes again and leaves, its rewrite never accepted.
+  shape(cache, card, 0, 8, 2);
+  CHECK(cache.offset(0) == ShapeCache::k_none);
+  record(cache, card, 4, true, faults);
+  // No rebuild landed where the table named the first, and each reads a block of its own shape.
+  CHECK(faults.overwritten == 0u);
+  CHECK(cache.offset(0) != ShapeCache::k_none);
+  CHECK(cache.offset(1) != ShapeCache::k_none);
+  CHECK(cache.offset(0) != first);
+  CHECK(cache.offset(1) != first);
+  CHECK(cache.offset(0) != cache.offset(1));
+  CHECK(cache.counts().cached == 2u);
+  CHECK(cache.counts().uncached == 0u);
+  CHECK(cache.counts().handed == 3u);  // the first block, and one each after it
+  CHECK(cache.counts().dropped == 0u);  // nobody was displaced for a nearer entry
+  // That recording was accepted, so the block at rest is gone and nothing more is owed.
+  CHECK(cache.counts().blocks == 2u);
+  CHECK(cache.settled());
+  u32 rebuilds = 0;
+  cache.owed([&](u32) { ++rebuilds; });
+  CHECK(rebuilds == 0u);
+  check_clean(faults);
+}
+
+// The other way round: the one that joined is the one that leaves. The table names the first in
+// the block still and the first still reads it, so its rewrite stands and it keeps its block.
+TEST_CASE("shape cache: a block rewritten in place stays its first reader's when a joiner leaves") {
+  ShapeCache cache;
+  Card card(2, 24);
+  cache.reset(2);
+  cache.open(24);
+  cache.distances()[0] = 1.0f;
+  cache.distances()[1] = 2.0f;
+  Faults faults;
+  shape(cache, card, 0, 8, 0);
+  record(cache, card, 4, true, faults);
+  const u32 first = cache.offset(0);
+  REQUIRE(first != ShapeCache::k_none);
+  shape(cache, card, 0, 8, 1);
+  shape(cache, card, 1, 8, 1);
+  record(cache, card, 4, false, faults);
+  CHECK(cache.offset(1) == first);
+  // The joiner changes and leaves; the first is where it was, its rewrite still owed.
+  shape(cache, card, 1, 8, 2);
+  CHECK(cache.offset(1) == ShapeCache::k_none);
+  CHECK(cache.offset(0) == first);
+  record(cache, card, 4, true, faults);
+  CHECK(cache.offset(0) == first);
+  CHECK(cache.offset(1) != ShapeCache::k_none);
+  CHECK(cache.offset(1) != first);
+  CHECK(cache.counts().cached == 2u);
+  CHECK(cache.counts().handed == 2u);  // the first block, and the joiner's own
+  CHECK(cache.settled());
+  check_clean(faults);
+}
+
 // Shapes changed, instances moved, recordings refused, at random: every cached entry reads its own
 // shape in every recording, no rebuild lands on vertices the last accepted table still names, and
 // the counts are the table's.

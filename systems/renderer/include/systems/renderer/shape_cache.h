@@ -16,6 +16,11 @@
 //   - **A dropped block rests** until the recording that dropped it is accepted: that recording's
 //     second pool write (motion_pass.cpp) reads last frame's table, which still names the block.
 //     So a swap takes two frames, and the entry waiting runs its stage meanwhile.
+//   - **A block rewritten in place is its first reader's until a recording is accepted.** An entry
+//     alone in its block has a changed shape written where it stands, and others of that shape
+//     read it there. Should the first leave before a recording is accepted, the table on the card
+//     still names it there, with the shape it was last drawn with: the block is not rebuilt but
+//     rests, and those that joined wait for a block of their own.
 //   - **What did not fit is counted**, never silent: `counts()`.
 //
 // Distances are the caller's, so the policy is one function there (`GpuScene::shape_cache_frame`).
@@ -93,6 +98,9 @@ class ShapeCache {
     u32 offset = 0;
     u32 vertices = 0;
     u32 users = 0;         // entries that read it; 0: it rests
+    // The entry whose changed shape was written here in place since the last accepted recording,
+    // the one reader the table on the card may name here; `k_none`: no such rewrite is pending.
+    u32 rewriter = k_none;
     f32 distance = 0.0f;   // its nearest reader's, as of the plan
     bool built = false;    // its vertices are its key's shape
     bool taken = false;    // a rebuild of it is in the recording

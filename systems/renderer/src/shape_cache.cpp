@@ -63,12 +63,25 @@ u32 ShapeCache::block_of_key(u64 key) const noexcept {
   return k_none;
 }
 
+// A block rewritten in place still holds, on the card, the shape its first reader was last drawn
+// with, and the table of the last accepted recording names that reader there. When it is the one
+// that leaves, no rebuild may land there before a recording is accepted, and unbuilt the block is
+// nobody's shape: those that joined leave with it and wait for a block of their own. A joiner that
+// leaves takes nothing with it, the first still reads what the table names.
 void ShapeCache::leave(u32 entry) noexcept {
   Block& block = blocks_[block_at(offset_[entry])];
   --block.users;
   block.left = true;
   offset_[entry] = k_none;
   ++uncached_;
+  if (block.rewriter != entry) return;
+  block.rewriter = k_none;
+  for (u32 e = 0; block.users > 0 && e < offset_.size(); ++e) {
+    if (offset_[e] != block.offset) continue;
+    offset_[e] = k_none;
+    --block.users;
+    ++uncached_;
+  }
 }
 
 // Every waiting entry of the block's shape reads it.
@@ -95,6 +108,7 @@ void ShapeCache::want(u32 entry, u64 key) noexcept {
   if (block.users == 1 && !block.left && block_of_key(key) == k_none) {
     block.key = key;
     block.built = block.taken = false;
+    block.rewriter = entry;
     built_all_ = false;
     return;
   }
@@ -214,6 +228,7 @@ void ShapeCache::committed() noexcept {
     if (block.users == 0) continue;
     if (block.taken) block.built = true;
     block.taken = block.left = false;
+    block.rewriter = k_none;
     built_all = built_all && block.built;
     blocks_[kept++] = block;
   }
