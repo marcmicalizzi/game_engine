@@ -64,7 +64,8 @@ holds none; `index.json` says `public_domain`.
 Exit 2, every fault named at once with the component and the folder it was looked for in, and nothing
 written to `-Out` (a zip already there is an earlier run's):
 
-- `third_party/LICENSES.md`, or the engine's own `LICENSE` or `NOTICE`, is missing;
+- `third_party/LICENSES.md`, or the engine's own `LICENSE` or `NOTICE`, is missing, or a row of the
+  record does not say where its component's sources are;
 - a listed component this build has holds no licence text, an empty one, or none under a licence its
   row names; where the row says "A plus B", each needs its own;
 - a component is on disk, fetched or vendored, that the record does not list. A folder left in
@@ -86,21 +87,27 @@ refuse the export:
   removed only once every text is found;
 - **the `-Zip`** is not written, and one already there is an earlier export's.
 
-The notices are then the first thing written. An export that stops later for another reason leaves a
-folder without `sdk.json`, the file by which `new-game-repo.ps1`, a game's scripts and
-`package-game.ps1` know an SDK, so it is not taken for one.
+The notices are then the first thing written, and `sdk.json`, the file by which `new-game-repo.ps1`, a
+game's scripts and `package-game.ps1` know an SDK, is written after all that a package is made from. An
+export that stops between the two for another reason leaves a folder without it, which is not taken
+for an SDK.
 
 An SDK has no build to collect from, so `package-game.ps1` run from one copies the SDK's own notices,
 checked against their `index.json` before and after. The exporter puts the module in the SDK's
-`tools/lib/` for that. An SDK exported before 2026-12-24 has the list alone and makes no package:
-export it again.
+`tools/lib/` for that. **An SDK exported before this has the list alone, and its own older
+`package-game.ps1` still makes a package without the notices**: nothing here reaches it, so export it
+again before packing from it. This tree's `package-game.ps1` in such a folder refuses.
 
 ## What it does not see
 
 - A notice in a source that is not C or C++, or in a comment that does not use the licence's usual
   first sentence.
 - Whether a text is the right one beyond its licence family; `tools/license-check.ps1` holds the
-  fetched licence files to the record ([what to run](what-to-run.md#licences)).
+  licence files at the top of each component's sources to the record
+  ([what to run](what-to-run.md#licences)).
+- Which licence was chosen. Every text found goes in, so a component that offers a choice, or holds a
+  part that does, brings the text of each alternative, one ADR-0014 would refuse included; the
+  record's License cell says what the component is used under.
 - Content. A material pack and the sample models carry their own `LICENSES.md` in their folders.
 
 ## Testing

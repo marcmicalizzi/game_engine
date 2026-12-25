@@ -1686,7 +1686,7 @@ llvm-symbolizer --obj=engine-view.exe --relative-address 0x25b7
 |---|---|
 | `engine-view.exe` | the preset's build — statically linked, shaders embedded; the build's `shaders/manifest.json` stays out for package-tests' reason (absolute paths into the build tree and a compiler) |
 | `game/<name>.dll` | the game module, `build/<preset>/bin/game/<name>.dll` |
-| `content/…` | the scene and every file it names, found as the paragraph below says, at their paths under the repository so the scene's own relative paths resolve |
+| `content/…` | the scene and every file or directory it names, found as the paragraph below says, at their paths under the repository so the scene's own relative paths resolve |
 | `run.cmd` | `engine-view --scene <scene> [--world] --walk --game game\<name>.dll --report report.json --ddc ddc --width W --height H`, every path under the folder (`%~dp0`), then where the report is and a pause; `--world` only for a scene that streams (a `world` block or `ruins`), since engine-view refuses it otherwise; extra arguments pass through |
 | `LICENSE`, `NOTICE`, `third_party/` | the engine's licence and each fetched component's; no zip without them ([notices](../ci/package-notices.md)) |
 | `README.txt` | what it is, how to run it, the keys, what to send back, and that it writes nothing outside its folder |
