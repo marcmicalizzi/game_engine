@@ -144,9 +144,11 @@ feldspar: a monzogranite. *Chosen inside the field.* The minerals' colours (grey
 feldspar, white-grey plagioclase, black biotite) are hand-specimen descriptions; their albedos
 are *chosen*, and the weathered face's mean is held to the broadband granite range above.
 
-**Grain.** 3.5 mm, medium-grained by the usual limits for phaneritic rocks (fine under 1 mm,
-medium 1 to 5, coarse above; *cited, not read* — the BGS Rock Classification Scheme is where to
-check). At a 1.5 m tile and 1,024 texels a crystal is 2.4 texels; at 2,048, 4.8.
+**Grain.** 3.5 mm (*chosen*), coarse-grained by the BGS scheme, whose crystals are medium from 0.25 to
+2 mm and coarse from 2 to 16 (Gillespie and Styles 1999, as above, section 3.2; *read 2026-12-25*, the
+PDF's text). The limits this page had, fine under 1 mm and coarse over 5, are the older, traditional ones
+that scheme replaced, and by them 3.5 mm is medium. The scheme lowered the upper one because many rocks
+called granite average under 5 mm; it gives no typical size. At a 1.5 m tile and 1,024 texels a crystal is 2.4 texels; at 2,048, 4.8.
 
 **Joints and relief.** Two joint sets across each other, their traces 0.67 m apart on a 1.5 m
 tile (*chosen*; a granite outcrop's joint spacing was **not** found tonight), each trace shown
