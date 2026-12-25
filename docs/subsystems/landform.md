@@ -773,8 +773,8 @@ retreats until stage C, so `step_yr` is recorded and not yet stepped):
    Stockdon's R₂ of the deep-water wave on that face ([the run-up](../experiments/shore.md#the-run-up)),
    and the berm runs level `berm_width_m` (authored, 30 m) behind the face's top. A is the
    Coastal Engineering Manual's Table III-3-3 (Dean's values from 0.10 to 1.09 mm, read linearly;
-   0.125 at 0.3 mm), carried past 1.09 mm by D^0.48 (authored: shingle is outside the table); tan β = 0.268 − 0.154 (D − 0.125)^−0.145 held to [0.01, 0.2] (Bujan,
-   Cox and Masselink 2019, read as restated in doi:10.13167/2021.23.4, p. 34; the hold is
+   0.125 at 0.3 mm), carried past 1.09 mm by D^0.48 (authored: shingle is outside the table); tan β = 0.268 − 0.154 (D − 0.125)^−0.145 held to [0.01, 0.2] (second-hand:
+   doi:10.13167/2021.23.4, p. 34; Bujan and others 2019, as cited there, not opened; the hold
    authored). `storm` defaults to 3 because Houston's 6.75 H̄ and Hallermeier's 2.28 He agree
    there.
 4. **What may move**: under the sea the waves move sediment and not rock, so the surface becomes
