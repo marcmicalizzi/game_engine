@@ -67,6 +67,8 @@
   made with New-PSDrive: Get-PathOverlap in lib/GameContent.psm1; roadmap T481), and one it cannot
   follow to where it leads. -Zip is held to the same, there and then; it replaces a file, and is refused
   where it is a folder, or is the output, holds it or is inside it.
+  A scene whose ruins kit would be written anywhere but inside -Out (it climbs with `..`, is a whole path,
+  names a drive) is refused before anything is written, naming the scene and the kit (roadmap T484).
   It then refuses a build without build/<preset>/game_modules/build_config.cmake (one configured
   without the hotload capability, such as msvc-minimal: it builds no module and exports no command).
   Linux is not covered yet: the suffix and flags are the preset's, and a Linux SDK would be a Linux
@@ -252,6 +254,53 @@ $schemac = $gm['GM_SCHEMAC']
 if (-not (Test-Path -LiteralPath $schemac -PathType Leaf)) { Refuse "no $schemac (the build's schemac); build the preset first" }
 $schemaRoot = $gm['GM_SCHEMA_ROOT']
 
+# ---- where the scenes would have it write --------------------------------------------------------
+
+# Every path a scene names becomes one under -Out, and its ruins kit does by the scene's word alone: the
+# kit is generated where the copied scene looks for it, and a kit of `../../../../x` was written beside
+# the output (T484). So the places are judged here, while nothing is written, and one that is not inside
+# the output is refused, never moved in: the scene would not find it there.
+$ContentRoot = Join-Path $Root 'content'
+function Assert-InOutput([string]$target, [string]$named) {
+  try { $overlap = Get-PathOverlap -Path $target -Root $OutDir }
+  catch { Refuse "$named, and $target could not be followed to where it leads: $($_.Exception.Message)" }
+  if ($overlap -cne 'is inside') { Refuse "$named, which would be written to $target, not inside the output $OutDir; nothing was exported" }
+}
+function Get-KitTarget([string]$scene, [string]$copied, [string]$kit) {
+  $named = "the scene $scene names the kit $kit"
+  $path = $kit.Replace('\', '/')
+  # No path from the scene's folder: one from a root, or of a drive, a provider or a stream, by its colon.
+  if ($path.StartsWith('/') -or $path.Contains(':')) { Refuse "$named, which is no path from the scene's folder; nothing was exported" }
+  # Windows drops a dot or a space at the end of a path, so `.. ` is a name in one and a climb at its end.
+  if (@($path.Split('/') | Where-Object { $_ -match '[. ]$' -and $_ -notin '.', '..' }).Count -gt 0) { Refuse "$named, a path with a name that ends in a dot or a space, which Windows takes for another; nothing was exported" }
+  $target = [System.IO.Path]::GetFullPath((Join-Path (Split-Path $copied -Parent) $path))
+  Assert-InOutput $target $named
+  return $target
+}
+$plans = [ordered]@{}
+foreach ($scene in $Scenes) {
+  $scenePath = if ([System.IO.Path]::IsPathRooted($scene)) { Full $scene } else { Full (Join-Path $Root $scene) }
+  # One that is not there is refused at its turn below.
+  if (-not (Test-Path -LiteralPath $scenePath -PathType Leaf)) { continue }
+  try { $files = @(Resolve-SceneContent -Scene $scenePath -Roots @($ContentRoot)) }
+  catch { Refuse $_.Exception.Message }
+  $copies = @(foreach ($f in $files) {
+    $target = [System.IO.Path]::GetFullPath((Join-Path $OutDir "content/$([System.IO.Path]::GetRelativePath($ContentRoot, $f.Path))"))
+    Assert-InOutput $target "the scene $scene names $($f.Path)"
+    [pscustomobject]@{ From = $f.Path; To = $target }
+  })
+  $sceneRel = [System.IO.Path]::GetRelativePath($ContentRoot, $scenePath).Replace('\', '/')
+  $traits = Get-SceneTraits -Scene $scenePath
+  $kits = @()
+  if ($null -ne $traits.Json.PSObject.Properties['ruins'] -and $null -ne $traits.Json.ruins) {
+    $kits = @(foreach ($entry in @($traits.Json.ruins)) {
+      if ($null -eq $entry.PSObject.Properties['kit'] -or -not $entry.kit) { continue }
+      [pscustomobject]@{ Named = [string]$entry.kit; To = (Get-KitTarget $scene (Join-Path $OutDir "content/$sceneRel") ([string]$entry.kit)) }
+    })
+  }
+  $plans[$scene] = [pscustomobject]@{ Rel = $sceneRel; Traits = $traits; Copies = $copies; Kits = $kits }
+}
+
 # The licences (roadmap T458, docs/ci/package-notices.md): every component's text is found here, while
 # -Out is still as it was, and written first below.
 $noticeModules = @('tools/lib/ThirdPartyNotices.psm1', 'tools/lib/LicenseCheck.psm1')
@@ -346,38 +395,25 @@ Write-Utf8 (Join-Path $OutDir 'cmake/build_config.cmake') $relocatable
 # relative paths resolve. A ruins kit the tree does not commit (content/test-scenes/ruins-walk's
 # kit/ is generated, never committed) is generated into the SDK's copy by the build's own
 # engine-content, so the scene runs from the SDK as it does from a checkout.
-$ContentRoot = Join-Path $Root 'content'
 $carried = @()
 foreach ($scene in $Scenes) {
-  $scenePath = Full (Join-Path $Root $scene)
-  if ([System.IO.Path]::IsPathRooted($scene)) { $scenePath = Full $scene }
-  if (-not (Test-Path -LiteralPath $scenePath -PathType Leaf)) { Refuse "no scene $scene" }
-  try { $files = @(Resolve-SceneContent -Scene $scenePath -Roots @($ContentRoot)) }
-  catch { Refuse $_.Exception.Message }
-  foreach ($f in $files) {
-    $rel = [System.IO.Path]::GetRelativePath($ContentRoot, $f.Path)
-    $target = Join-Path $OutDir "content/$rel"
-    New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
-    Copy-Item -LiteralPath $f.Path -Destination $target -Force
+  $plan = $plans[$scene]
+  if (-not $plan) { Refuse "no scene $scene" }
+  foreach ($copy in $plan.Copies) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $copy.To -Parent) | Out-Null
+    Copy-Item -LiteralPath $copy.From -Destination $copy.To -Force
   }
-  $sceneRel = [System.IO.Path]::GetRelativePath($ContentRoot, $scenePath).Replace('\', '/')
-  $copied = Join-Path $OutDir "content/$sceneRel"
-  $traits = Get-SceneTraits -Scene $copied
   $kits = @()
-  if ($null -ne $traits.Json.PSObject.Properties['ruins'] -and $null -ne $traits.Json.ruins) {
-    foreach ($entry in @($traits.Json.ruins)) {
-      if ($null -eq $entry.PSObject.Properties['kit'] -or -not $entry.kit) { continue }
-      $kitIndex = Join-Path (Split-Path $copied -Parent) $entry.kit
-      if (Test-Path -LiteralPath $kitIndex -PathType Leaf) { $kits += [string]$entry.kit; continue }
-      $kitDir = Split-Path $kitIndex -Parent
-      New-Item -ItemType Directory -Force -Path $kitDir | Out-Null
-      & $engineContent ruins-kit $kitDir | Out-Null
-      if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $kitIndex -PathType Leaf)) { Refuse "engine-content ruins-kit $kitDir failed ($LASTEXITCODE)" }
-      $kits += [string]$entry.kit
-    }
+  foreach ($kit in $plan.Kits) {
+    $kits += $kit.Named
+    if (Test-Path -LiteralPath $kit.To -PathType Leaf) { continue }
+    $kitDir = Split-Path $kit.To -Parent
+    New-Item -ItemType Directory -Force -Path $kitDir | Out-Null
+    & $engineContent ruins-kit $kitDir | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $kit.To -PathType Leaf)) { Refuse "engine-content ruins-kit $kitDir failed ($LASTEXITCODE)" }
   }
-  $carried += [ordered]@{ scene = "content/$sceneRel"; world = $traits.Streams; dunes = $traits.Dunes; kits_generated = $kits }
-  Write-Host ("scene:    content/{0} ({1} files{2})" -f $sceneRel, $files.Count, $(if ($kits.Count) { ", kit generated" } else { '' }))
+  $carried += [ordered]@{ scene = "content/$($plan.Rel)"; world = $plan.Traits.Streams; dunes = $plan.Traits.Dunes; kits_generated = $kits }
+  Write-Host ("scene:    content/{0} ({1} files{2})" -f $plan.Rel, $plan.Copies.Count, $(if ($kits.Count) { ", kit generated" } else { '' }))
 }
 
 # content/materials/: the material pack, when this checkout has one fetched (tools/fetch-materials.ps1;

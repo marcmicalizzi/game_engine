@@ -483,6 +483,59 @@ exit $LASTEXITCODE
   $run = Invoke-Exporter $worksExporter $sdks @('-Out', $stood, '-Force')
   Check (Test-Replaced $run $stood $was) 'nor is one in the folder that holds it'
 
+  # A scene names the kit the exporter generates, and by that name alone it is told where to write
+  # (T484). A build that goes as far as the scenes, whose engine-content is a folder, so that no program is
+  # started: the export ends there, once it has made the folder the kit would go to. By that folder a kit
+  # that is accepted is seen, and one that climbs, in $pen like all else, if the refusal is broken.
+  $whole = Join-Path $workRepo 'build/whole'
+  Copy-Item -LiteralPath $stub -Destination $whole -Recurse
+  $gm.GM_INCLUDES = Join-Path $workRepo 'core/x/include'
+  Add-File (Join-Path $gm.GM_INCLUDES 'core/x/a.h') '#pragma once'
+  Add-File (Join-Path $gm.GM_SCHEMA_ROOT 'a.schema') 'words'
+  Add-File (Join-Path $workRepo 'cmake/EngineGameModuleBuild.cmake') '# words'
+  Add-File (Join-Path $whole 'game_modules/build_config.cmake') (@($gm.Keys | ForEach-Object { "set($_ [==[$($gm[$_])]==])" }) -join "`n")
+  $maker = Join-Path $whole "bin/engine-content$suffix"
+  [System.IO.File]::Delete($maker)
+  Add-File (Join-Path $maker 'words.txt') 'no program'
+  $kitted = Join-Path $sdks 'kitted'
+  Add-OldExport $kitted
+  Add-File (Join-Path $kitted $markName) 'a mark'
+  # From the scene's folder in the export, content/scenes: two climbs are the output and three are $sdks.
+  $kits = @(
+    @{ What = 'climbs out of the output'; Kit = '../../../climbed/kit.json' }
+    @{ What = 'climbs out by `\`'; Kit = '..\..\..\climbed\kit.json' }
+    @{ What = 'goes down and climbs out'; Kit = 'kit/../../../../climbed/kit.json' }
+    @{ What = 'climbs to a neighbour whose name begins with the output''s'; Kit = '../../../kitted2/kit.json' }
+    @{ What = 'is the output itself'; Kit = '../../../kitted' }
+    @{ What = 'climbs by a name Windows reads as another'; Kit = '../../.. /climbed.json' }
+    @{ What = 'is a whole path'; Kit = (Join-Path $sdks 'climbed/kit.json') }
+    @{ What = 'is a whole path into the output'; Kit = (Join-Path $kitted 'content/kit/kit.json') }
+    @{ What = 'begins at a drive''s root'; Kit = '/climbed/kit.json' }
+    @{ What = 'names a drive'; Kit = 'Q:climbed/kit.json' }
+    @{ What = 'names a provider'; Kit = "FileSystem::$(Join-Path $sdks 'climbed/kit.json')" }
+    @{ What = 'is beside the scene'; Kit = 'kit/kit.json'; Made = 'content/scenes/kit' }
+    @{ What = 'climbs and stays inside'; Kit = '../kits/one/kit.json'; Made = 'content/kits/one' }
+  )
+  for ($i = 0; $i -lt $kits.Count; $i++) {
+    $case = $kits[$i]
+    Add-File (Join-Path $workRepo "content/scenes/$i.json") (@{ ruins = @(@{ kit = $case.Kit }) } | ConvertTo-Json -Depth 4)
+    # Over an old export with -Force; the first and those that are accepted to a folder not there yet too.
+    foreach ($to in @($kitted) + @(if ($i -eq 0 -or $case.Made) { Join-Path $sdks "unmade-$i" })) {
+      $label = "a kit that $($case.What)$(if ($to -eq $kitted) { ', -Force over an export' })"
+      $was = Get-PenState
+      $run = Invoke-Exporter $worksExporter $caller (@('-Out', $to, '-BuildDir', $whole, '-Scenes', "content/scenes/$i.json") + @(if ($to -eq $kitted) { '-Force' }))
+      $bare = Get-Bare $run.Output
+      if ($case.Made) {
+        Check ($run.Code -ne 0 -and -not $bare.Contains('namesthekit') -and (Test-Path -LiteralPath (Join-Path $to $case.Made) -PathType Container) -and
+               (Get-Outside (Get-PenState) $to) -ceq (Get-Outside $was $to)) "its folder is made in the output, nothing outside it touched: $label"
+      }
+      else {
+        Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "the scene content/scenes/$i.json names the kit $($case.Kit),"))) "refused, naming the scene and the kit: $label"
+        Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: $label"
+      }
+    }
+  }
+
   # A mark in the repository, in the folder that holds it or in a folder of it buys nothing: the
   # repository is asked about first. This stand-in has a build, so nothing else would stop the export.
   foreach ($f in @($workRepo, $works, (Join-Path $workRepo 'kept'))) { Add-File (Join-Path $f $markName) 'a mark'; Add-File (Join-Path $f 'sentinel.txt') "kept: $f" }
