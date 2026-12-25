@@ -173,7 +173,9 @@ TEST_CASE("gait: the curves pass within 2 degrees of the published peaks at thei
     }
   }
   CHECK(knee_min >= 1.0);
-  CHECK(run_knee_min >= 15.0);  // a runner's knee stays bent (Novacheck: 18-20 at its least)
+  // A runner's knee stays bent: 18 at its least by the keypoints in gait.cpp, credited to Novacheck
+  // 1998, which was not opened.
+  CHECK(run_knee_min >= 15.0);
   CHECK(hip_min_at > 0.45);
   CHECK(hip_min_at < 0.60);
   for (u32 c = 0; c < static_cast<u32>(GaitCurve::Count); ++c) {

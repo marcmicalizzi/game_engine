@@ -51,8 +51,10 @@ constexpr Series k_walk_ankle{{-1.2217, -1.1718, 5.0401, 1.5110, -7.5538, -2.488
 constexpr Series k_walk_shoulder{{-8.0, -15.7685, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}};
 constexpr Series k_walk_elbow{{20.0, -9.8553, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}};
 
-// Run (Novacheck 1998, the running condition at 3.2 m/s; toe-off at 39% of the cycle, so a flight
-// phase from 39 to 50% and from 89 to 100%):
+// Run (after Novacheck 1998's running condition at 3.2 m/s, **the paper not opened**: the figures
+// are the ones commonly given for it. A thesis that reports the paper, Sciberras 2024, has the knee
+// near 25 at the end of stance, where this has 18: roadmap C82's to change. Toe-off at 39% of the
+// cycle, so a flight phase from 39 to 50% and from 89 to 100%):
 //  hip    40 at contact, 20 (20), -8 peak extension at toe-off (39), 20 (60), 55 peak flexion in
 //         late swing (85). Fit: within 0.13.
 //  knee   20 at contact, 42 stance peak (15), 18 at toe-off (39), 92 swing peak (70), 30 (92).
@@ -91,9 +93,10 @@ f64 wave(f64 amplitude, u32 harmonic, f64 peak, f64 phase) noexcept {
 //  (Perry), so the trunk turns 7 relative to the pelvis, opposite. The pelvis rises +-2.5 cm, twice
 //  a cycle, lowest in double support (5%, 55%) and highest in mid stance; it shifts +-2 cm toward
 //  the stance limb, the right most at 30% (Perry; Saunders, Inman & Eberhart 1953).
-//  Run (Novacheck 1998): rotation +-5, obliquity +-6 (highest at 12%), tilt +-2 (most anterior at
-//  30%), trunk 10 relative; the pelvis lowest in mid stance (20%, 70%) and highest in flight, +-3.5
-//  cm, and +-1 cm sideways.
+//  Run (after Novacheck 1998, not opened): rotation +-5, obliquity +-6 (highest at 12%), tilt +-2
+//  (most anterior at 30%), trunk 10 relative; the pelvis lowest in mid stance (20%, 70%) and
+//  highest in flight, +-3.5 cm, and +-1 cm sideways. The rotation is furthest forward at contact,
+//  the walk's timing; Sciberras 2024 reports the paper as having it in mid swing (roadmap C82).
 f64 body_curve(GaitBand band, GaitCurve curve, f64 phase) noexcept {
   const bool run = band == GaitBand::Run;
   switch (curve) {

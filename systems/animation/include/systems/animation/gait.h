@@ -45,7 +45,8 @@ enum class GaitBand : u8 { Walk = 0, Run = 1 };
 inline constexpr f32 k_gait_key_hz = 60.0f;
 
 // The bands' reference speeds, metres a second: a natural walk (Perry & Burnfield 2010, free
-// walking velocity 82 m/min) and an easy run (Novacheck 1998's running condition, 3.2 m/s).
+// walking velocity 82 m/min) and an easy run (3.2 m/s, given as Novacheck 1998's running condition;
+// the paper was not opened).
 inline constexpr f32 k_gait_walk_reference_mps = 1.37f;
 inline constexpr f32 k_gait_run_reference_mps = 3.2f;
 // The walk-to-run transition (Thorstensson & Roberthson 1987: 1.88-2.2 m/s with leg length; a
