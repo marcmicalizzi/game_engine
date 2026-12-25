@@ -366,6 +366,7 @@ struct ResolveMaterial {
   //   alpha mask     z the cutoff, w the base colour factor's alpha      `set_alpha_mask`
   //   stochastic     z's bits the four means                             `set_stochastic`
   //   transmission   w the factor                                        `set_transmission`
+  //   clear coat     w's bits its strength and roughness                 `set_clear_coat`
   //   terrain root   z's bits its record's table index                   `set_terrain_root`
   //   terrain layer  weight, porosity, rotation, mean height             `set_terrain_layer`
   //   water          amplitude, wavelength, chop, shore_m                `set_water_material`
@@ -747,6 +748,57 @@ inline constexpr u32 k_spec_scene_transmit = 235u;
 // material keeps 1 - t of its diffuse lobe wherever it is shaded, with or without a ray through
 // it. Unset, it is 0 and every surface keeps the whole.
 inline constexpr u32 k_spec_transmit_share = 270u;
+// **A clear coat** (R469; gfx.md, "A clear coat"; brdf.slang, "a clear coat"): bit 7 of the flags
+// word, a bit of the surface class (the class table below), set by `set_clear_coat` where a material
+// states `KHR_materials_clearcoat` at a factor over zero. Its strength and its roughness, each 0 to
+// 1, are in `uv_offset.w`'s bits: the strength in 65535ths in the low half, the roughness in 32511ths
+// in the high half over 0x80, which keeps the word's exponent from being all zeros or all ones, so
+// it is a normal finite float whatever it carries and no copy of the record may flush or quiet it.
+// An alpha-tested material and one that is seen through hold numbers of their own in that word and
+// are refused, as another class's material is: each is drawn as it was. Call it after
+// `set_uv_transform`, `set_alpha_mask`, `set_foliage_optics` and `set_transmission`. The answer is
+// null, or the reason nothing changed.
+inline constexpr u32 k_material_coat = 1u << 7;
+inline constexpr u32 k_coat_roughness_base = 0x80u;
+inline constexpr u32 k_coat_roughness_steps = 32511u;  // 0x7f7f less the base: under all ones
+inline u32 pack_clear_coat(f32 factor, f32 roughness) noexcept {
+  const auto unit = [](f32 v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; };  // a NaN reads 0
+  const u32 strength = static_cast<u32>(unit(factor) * 65535.0f + 0.5f);
+  const u32 rough =
+      static_cast<u32>(unit(roughness) * static_cast<f32>(k_coat_roughness_steps) + 0.5f);
+  return strength | ((rough + k_coat_roughness_base) << 16u);
+}
+inline const char* set_clear_coat(ResolveMaterial& material, f32 factor, f32 roughness) noexcept {
+  // Another class's bit 7 is its own (the water's open body): it is left as it is.
+  if (!material_surface_class(material.flags))
+    return "a water, terrain-root or foliage material is drawn by its own class";
+  material.flags &= ~k_material_coat;
+  if ((material.flags & k_material_alpha_mask) != 0u)
+    return "an alpha-tested material's factor alpha is in the coat's word";
+  if ((material.flags & k_material_transmits) != 0u)
+    return "a transmitting material's factor is in the coat's word";
+  const u32 word = pack_clear_coat(factor, roughness);
+  if ((word & 0xffffu) == 0u) return nullptr;  // no coat, or a NaN: the material it was
+  material.flags |= k_material_coat;
+  material.uv_offset.w = std::bit_cast<f32>(word);
+  return nullptr;
+}
+inline bool material_coated(const ResolveMaterial& material) noexcept {
+  return material_surface_class(material.flags) && (material.flags & k_material_coat) != 0u;
+}
+// What the shader reads back (material.slang, `material_coat`): x the strength, y the roughness.
+inline Vec2 material_coat(const ResolveMaterial& material) noexcept {
+  if (!material_coated(material)) return Vec2{0.0f, 0.0f};
+  const u32 bits = std::bit_cast<u32>(material.uv_offset.w);
+  return Vec2{static_cast<f32>(bits & 0xffffu) / 65535.0f,
+              static_cast<f32>((bits >> 16u) - k_coat_roughness_base) /
+                  static_cast<f32>(k_coat_roughness_steps)};
+}
+// The specialization constant material.slang's `k_scene_coat` is: given, true, to the resolve's, the
+// bounce's and the reference path tracer's pipelines where the scene has a coated material
+// (`GpuScene::has_coated_materials`), which it has only when loaded with
+// `renderer.material.clear_coat` on, and to no pipeline otherwise. Unset, it is false.
+inline constexpr u32 k_spec_scene_coat = 469u;
 // Set, a pixel of a material that is seen through gives up its diffuse share to what lies behind
 // it, traced straight through the pane (`surface_through`); clear, it draws what it drew before
 // R235. Only the ray-traced modules read it, and only in a pipeline whose `k_spec_scene_transmit`
@@ -1160,9 +1212,9 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //   water    6-8 (depth map, open, spectrum), 10 (a channel's clasts, W172), 11 (the ripples,
 //            W338), 12 (the gusts over them, W338), 18 (live, R265), 20-23 (shore, channel,
 //            plunge, volume)
-//   surface  19 (may reflect, R71), 20 (seen through, R235; 21 kept for its map's stage), 22-23
-//            (projected, in the world's space; R236), on a material with no class marker: not
-//            water, no terrain root, no foliage byte
+//   surface  7 (a clear coat, R469), 19 (may reflect, R71), 20 (seen through, R235; 21 kept for its
+//            map's stage), 22-23 (projected, in the world's space; R236), on a material with no
+//            class marker: not water, no terrain root, no foliage byte
 //            (`material_surface_class`)
 //   free     none outside a class
 //
@@ -1203,8 +1255,12 @@ static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
 static_assert((k_material_water_flags & k_material_common_flags) == 0,
               "a water flag is a common flag's bit: readers that ask no class would misread it");
 inline constexpr u32 k_material_surface_flags = k_material_may_reflect | k_material_transmits |
-                                                k_material_projected | k_material_projected_world;
-static_assert(std::popcount(k_material_surface_flags) == 4, "two surface flags share a bit");
+                                                k_material_projected | k_material_projected_world |
+                                                k_material_coat;
+static_assert(std::popcount(k_material_surface_flags) == 5, "two surface flags share a bit");
+static_assert((k_material_coat & (k_material_water_flags | k_material_terrain_flags)) ==
+                  k_material_water_open,
+              "R469's bit is the water class's open bit, and only that: the class tells them apart");
 // R235's bit by name rather than the mask's count, so another row's surface bits join the mask
 // without editing these: bit 20, in the mask, apart from R71's bit 19, no common bit, the water
 // class's shore (only the class tells them apart) and no terrain bit.

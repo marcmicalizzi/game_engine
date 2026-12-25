@@ -30,6 +30,7 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
 
@@ -431,6 +432,48 @@ TEST_CASE("renderer: a pane's share is a constant of the pipelines that shade it
       if (shades) CHECK(value(with[i].specialization) == 1u);
       const bool same = same_words(base[i].specialization, with[i].specialization);
       CHECK(same == !shades);
+      given += shades ? 1u : 0u;
+    }
+    CHECK(given == 2u);
+  }
+}
+
+// R469 (renderer.md, "A clear coat"): the same promise for a coat's constant. The switch is off and
+// no scene holds a coat, so no description names it; where one does, the resolve and the bounce's
+// sample do and nothing else moves. Off any device.
+TEST_CASE("renderer: a clear coat is a constant of the pipelines that shade it only when set") {
+  CHECK_FALSE(clear_coat_enabled());
+  const auto held = [](const gfx::Specialization& s) {
+    for (u32 i = 0; i < s.count; ++i)
+      if (s.ids[i] == gfx::k_spec_scene_coat) return static_cast<i32>(s.values[i]);
+    return -1;
+  };
+  for (u32 bits = 0; bits < 8; ++bits) {
+    CAPTURE(bits);
+    ScenePipelineFacts off;
+    off.specular = (bits & 1u) != 0;
+    off.water = (bits & 2u) != 0;
+    ScenePipelineFacts on = off;
+    on.coat = true;
+    ResolvedSettings resolved;
+    resolved.shadows = (bits & 4u) != 0;
+    resolved.gi_mode = GiMode::Bounce;
+    ScenePipelineOptions options;
+    options.diagnose = gfx::k_resolve_diagnose_sun_pass;  // so the sun pass is described too
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(off, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(on, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 given = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      INFO(scene_pipeline_of(base[i]).shader << " " << scene_pipeline_of(base[i]).entry);
+      CHECK(scene_pipeline_of(base[i]) == scene_pipeline_of(with[i]));
+      CHECK(held(base[i].specialization) == -1);
+      const bool shades = with[i].slot == ScenePipelineSlot::resolve ||
+                          with[i].slot == ScenePipelineSlot::gi_sample;
+      CHECK(held(with[i].specialization) == (shades ? 1 : -1));
+      CHECK(with[i].specialization.count == base[i].specialization.count + (shades ? 1u : 0u));
       given += shades ? 1u : 0u;
     }
     CHECK(given == 2u);

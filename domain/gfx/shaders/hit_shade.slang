@@ -225,8 +225,10 @@ uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
 // steps; with both held (`--time-rate 0` and no bounce) the period is the six bits', 64 frames.
 // The measurement sweep's light-shadow term (R316, `stop_skips`) leaves this ray out as the
 // resolve's own lamp rays: the sum is then the unshadowed one.
-float3 hit_lamps(ResolveParams* params, BrdfSurface surface, float3 position, float3 geometric,
-                 bool foliage, float transmit, float spread, float bias, bool trace, uint seed) {
+// `coat` is the clear coat over the hit's surface (R469), `brdf_coat_none` where it has none.
+float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, float3 position,
+                 float3 geometric, bool foliage, float transmit, float spread, float bias,
+                 bool trace, uint seed) {
   const uint word = params->light_cap_rays;
   if ((word & k_hit_lamps_on) == 0u) return float3(0.0);
   const uint first = (word >> 16u) & 255u;
@@ -256,8 +258,9 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, float3 position, fl
                 : dot(surface.normal, dir) <= 0.0) {
       continue;
     }
-    const float3 lit = foliage ? brdf_foliage_direct(surface, dir, radiance, transmit, spread)
-                               : brdf_direct(surface, dir, radiance);
+    float3 lit = foliage ? brdf_foliage_direct(surface, dir, radiance, transmit, spread)
+                         : brdf_direct(surface, dir, radiance);
+    if (k_scene_coat && coat.weight > 0.0) lit = brdf_coat_over(coat, surface, dir, radiance, lit);
     sum += lit;
     if (!shadowed) continue;
     const float w = dot(lit, float3(0.2126, 0.7152, 0.0722));
@@ -390,6 +393,9 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
   float3 light = emissive;
+  // R469: the clear coat over the hit's surface, as the resolve builds it, with no pixel to widen it.
+  const BrdfCoat coat = material_coat(material, n, surf.geometric, surface.view, 0.0);
+  if (k_scene_coat && coat.weight > 0.0) light *= 1.0 - coat.share;
   const float3 sun_dir = params->sun.xyz;
   // Foliage optics (R164; brdf.slang, "foliage"): the sun from behind the sheet too, its ray from
   // the light's side of the plane, as the resolve takes it.
@@ -435,8 +441,10 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
 #ifndef RESOLVE_RAY_SHADOWS
       sun *= share;
 #endif
-      light += foliage ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
-                       : brdf_direct(surface, sun_dir, sun);
+      float3 lit = foliage ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
+                           : brdf_direct(surface, sun_dir, sun);
+      if (k_scene_coat && coat.weight > 0.0) lit = brdf_coat_over(coat, surface, sun_dir, sun, lit);
+      light += lit;
     }
   }
   // R347: the fires and lamps reaching the hit, their one ray at the caller's rate (`shadow`) and
@@ -444,8 +452,8 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   if (hit_lamps_compiled()) {
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u);
-    light += hit_lamps(params, surface, surf.position, surf.geometric, foliage, transmit, spread,
-                       bias, shadow && !hit.far, seed);
+    light += hit_lamps(params, surface, coat, surf.position, surf.geometric, foliage, transmit,
+                       spread, bias, shadow && !hit.far, seed);
   }
   // The ambient the resolve would give this surface: the sky's harmonics (or the stand-in's
   // hemisphere), through the world-space cache where the frame reads one.
@@ -481,6 +489,8 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
     light += diffuse * (env_albedo * (1.0 - metallic)) + ambient * specular;
     return light;
   }
-  light += ambient * (env_albedo * (1.0 - metallic) + specular);
+  float3 indirect = ambient * (env_albedo * (1.0 - metallic) + specular);
+  if (k_scene_coat && coat.weight > 0.0) indirect = brdf_coat_ambient(coat, indirect, ambient);
+  light += indirect;
   return light;
 }

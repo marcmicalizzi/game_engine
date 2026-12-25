@@ -261,7 +261,7 @@ bool occluded(PathTraceParams* params, float3 origin, float3 direction, float t_
 
 // One lamp's unshadowed term at the vertex; false where it adds nothing (past its reach, outside
 // its cone, facing away), which spends no ray.
-bool lamp_term(ResolveLight lamp, BrdfSurface surface, float3 position, bool foliage,
+bool lamp_term(ResolveLight lamp, BrdfSurface surface, BrdfCoat coat, float3 position, bool foliage,
                float transmit, float spread, out float3 term, out float3 light_dir,
                out float light_distance) {
   float3 radiance;
@@ -273,6 +273,8 @@ bool lamp_term(ResolveLight lamp, BrdfSurface surface, float3 position, bool fol
   }
   term = foliage ? brdf_foliage_direct(surface, light_dir, radiance, transmit, spread)
                  : brdf_direct(PT_LIT(surface, light_dir), light_dir, radiance);
+  if (k_scene_coat && coat.weight > 0.0)  // R469
+    term = brdf_coat_over(coat, surface, light_dir, radiance, term);
   return sampling_luminance(term) > 0.0;
 }
 
@@ -285,8 +287,9 @@ bool lamp_seen(PathTraceParams* params, ResolveLight lamp, float3 position, floa
   return !occluded(params, origin, light_dir, light_distance - bias - lamp.spot.z);
 }
 
-float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, float3 position, float3 front,
-                    float bias, bool foliage, float transmit, float spread, inout uint rng) {
+float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat, float3 position,
+                    float3 front, float bias, bool foliage, float transmit, float spread,
+                    inout uint rng) {
   ResolveLight* lamps = (ResolveLight*)params->lamps;
   float3 direct = float3(0.0);
   if ((params->flags & k_pt_one_lamp) == 0) {
@@ -294,7 +297,7 @@ float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, float3 positio
       float3 term;
       float3 light_dir;
       float light_distance;
-      if (!lamp_term(lamps[i], surface, position, foliage, transmit, spread, term, light_dir,
+      if (!lamp_term(lamps[i], surface, coat, position, foliage, transmit, spread, term, light_dir,
                      light_distance)) {
         continue;
       }
@@ -319,7 +322,7 @@ float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, float3 positio
     float3 term;
     float3 light_dir;
     float light_distance;
-    if (!lamp_term(lamps[i], surface, position, foliage, transmit, spread, term, light_dir,
+    if (!lamp_term(lamps[i], surface, coat, position, foliage, transmit, spread, term, light_dir,
                    light_distance)) {
       continue;
     }
@@ -351,9 +354,11 @@ float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, float3 positio
 // Delta lights, so no MIS weight. `bias` is how far `shadow_origin` sits off the surface (`ray_offset`), which a light's ray stops short by.
 // Foliage optics (R164; brdf.slang, "foliage") take a light from behind the sheet too, and its ray
 // leaves from the side of the plane the light is on, as the resolve's does (`ray_side`); `front` is
-// the geometric normal on the ray's side. Every other material reads what it always read.
-float3 next_event(PathTraceParams* params, BrdfSurface surface, float3 position, float3 front,
-                  float bias, bool foliage, float transmit, float spread, inout uint rng) {
+// the geometric normal on the ray's side. Every other material reads what it always read. `coat` is
+// the clear coat over the surface (R469), over each light's answer as the resolve lays it.
+float3 next_event(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat, float3 position,
+                  float3 front, float bias, bool foliage, float transmit, float spread,
+                  inout uint rng) {
   float3 direct = float3(0.0);
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
@@ -365,8 +370,11 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, float3 position,
                 params->sun.xyz, 1e30)) {
     float3 sun = float3(params->sun.w);
     if (has_sky) sun = sky_light_at(sky, position, params->sun.xyz, sky->sun_illuminance.rgb);
-    direct += foliage ? brdf_foliage_direct(surface, params->sun.xyz, sun, transmit, spread)
-                      : brdf_direct(PT_LIT(surface, params->sun.xyz), params->sun.xyz, sun);
+    float3 lit = foliage ? brdf_foliage_direct(surface, params->sun.xyz, sun, transmit, spread)
+                         : brdf_direct(PT_LIT(surface, params->sun.xyz), params->sun.xyz, sun);
+    if (k_scene_coat && coat.weight > 0.0)
+      lit = brdf_coat_over(coat, surface, params->sun.xyz, sun, lit);
+    direct += lit;
   }
   ResolveLight* lights = (ResolveLight*)params->lights;
   for (uint i = 0; i < params->light_count; ++i) {
@@ -385,11 +393,15 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, float3 position,
     if (has_sky && lights[i].direction_type.w >= 1.5) {
       radiance = sky_light_at(sky, position, light_dir, radiance);
     }
-    direct += foliage ? brdf_foliage_direct(surface, light_dir, radiance, transmit, spread)
-                      : brdf_direct(PT_LIT(surface, light_dir), light_dir, radiance);
+    float3 lit = foliage ? brdf_foliage_direct(surface, light_dir, radiance, transmit, spread)
+                         : brdf_direct(PT_LIT(surface, light_dir), light_dir, radiance);
+    if (k_scene_coat && coat.weight > 0.0)
+      lit = brdf_coat_over(coat, surface, light_dir, radiance, lit);
+    direct += lit;
   }
   if (params->lamp_count != 0) {  // a frame with no fire and no lamp reads nothing of this
-    direct += lamps_direct(params, surface, position, front, bias, foliage, transmit, spread, rng);
+    direct +=
+        lamps_direct(params, surface, coat, position, front, bias, foliage, transmit, spread, rng);
   }
   return direct;
 }
@@ -537,12 +549,17 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       roughness = ground.roughness;
     }
 
+    // R469: the clear coat over the surface, as the resolve builds it, unfiltered (above); what the
+    // surface gives off comes through it.
+    const BrdfCoat coat = material_coat(material, s.normal, s.geometric, -direction, 0.0);
+    float3 emitted = sampled.emissive;
+    if (k_scene_coat && coat.weight > 0.0) emitted *= 1.0 - coat.share;
 #ifdef PATH_TRACE_WATER
     path_wet_ground(wet, (material.flags & k_material_terrain_layers) != 0, shading_normal,
                     -direction, albedo, roughness);
-    radiance += throughput * wet.ground * sampled.emissive;  // under the sheet and the foam
+    radiance += throughput * wet.ground * emitted;  // under the sheet and the foam
 #else
-    radiance += throughput * sampled.emissive;
+    radiance += throughput * emitted;
 #endif
 
     BrdfSurface surface;
@@ -570,7 +587,8 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
 #else
     radiance += throughput *
 #endif
-                next_event(params, surface, s.position, front, bias, foliage, transmit, spread, rng);
+                next_event(params, surface, coat, s.position, front, bias, foliage, transmit, spread,
+                           rng);
 
     if (bounce >= params->max_bounces) break;
 
@@ -609,8 +627,29 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     // is the lobe sampling below, unchanged.
     bool behind = false;  // drawn only for foliage, so every other path keeps its stream
     if (foliage) behind = rng_next(rng) < 0.5;
+    // R469: a coated surface draws the coat's lobe too, by its visible normals about the coat's own
+    // normal, and weighs every direction by the whole mixture's density. Drawn only for a coat, so
+    // every other path keeps its stream.
+    float p_coat = 0.0;
+    bool from_coat = false;
+    float3 coat_tangent = float3(1.0, 0.0, 0.0);
+    float3 coat_bitangent = float3(0.0, 1.0, 0.0);
+    float3 v_coat = float3(0.0, 0.0, 1.0);
+    if (k_scene_coat && coat.weight > 0.0) {
+      onb_from_normal(coat.normal, coat_tangent, coat_bitangent);
+      v_coat = to_local(surface.view, coat_tangent, coat_bitangent, coat.normal);
+      if (v_coat.z > 0.0) {
+        p_coat = coat_probability(coat.share, surface.albedo * surface.diffuse_keep,
+                                  surface.metallic, fresnel);
+      }
+      from_coat = rng_next(rng) < p_coat;
+    }
     float3 l_local;
-    if (behind) {
+    if (from_coat) {
+      const float3 h = sample_ggx_vndf(v_coat, brdf_alpha(coat.roughness), rng_next2(rng));
+      const float3 l = to_world(reflect(-v_coat, h), coat_tangent, coat_bitangent, coat.normal);
+      l_local = to_local(l, tangent, bitangent, surface.normal);
+    } else if (behind) {
       l_local = sample_cosine_hemisphere(rng_next2(rng));
       l_local.z = -l_local.z;
     } else if (rng_next(rng) < p_specular) {
@@ -632,11 +671,22 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     } else {
       pdf = bsdf_pdf(v_local, l_local, alpha, p_specular);
     }
-    if (!(pdf > 0.0)) break;
     const float3 next = to_world(l_local, tangent, bitangent, surface.normal);
-    const float3 weight =
+    if (k_scene_coat && coat.weight > 0.0) {
+      const float3 l_coat = to_local(next, coat_tangent, coat_bitangent, coat.normal);
+      pdf = p_coat * ggx_vndf_pdf(v_coat, l_coat, brdf_alpha(coat.roughness)) +
+            (1.0 - p_coat) * pdf;
+    }
+    if (!(pdf > 0.0)) break;
+    float3 weight =
         foliage ? brdf_foliage_eval_cos(surface, next, transmit, spread) / pdf
                 : PT_EVAL(surface, next) * (l_local.z / pdf);
+    if (k_scene_coat && coat.weight > 0.0) {
+      // A coat is never on foliage, so `l_local.z` is over zero here; the surface under it is the
+      // line above's, a wet one's lobes included.
+      weight = brdf_coat_over(coat, surface, next, float3(1.0),
+                              PT_EVAL(surface, next) * l_local.z) / pdf;
+    }
     throughput *= weight;
     if (all(throughput <= 0.0)) break;
 

@@ -15,10 +15,11 @@
 // codes. Both weights are never negative, so E is under by no more than that error either, for any
 // F0 <= F90.
 //
-// **Nothing here is engine code and nothing here is drawn.** It is a header of the gfx tests, apart
-// from brdf_reference.h because that file mirrors brdf.slang line for line and the shader does not
-// evaluate this yet. When it does, `evaluate` moves into brdf_reference.h in the commit that writes
-// its twin in brdf.slang; the integral and the fitter stay here.
+// **Nothing here is engine code.** It is a header of the gfx tests, apart from brdf_reference.h
+// because that file mirrors brdf.slang line for line. One reader draws the fit so far, the clear coat
+// (R469): brdf.slang's `brdf_lobe_albedo` and its twin `lobe_albedo` in brdf_reference.h spell it out
+// with `k_fit`'s digits and no zero terms, and clear_coat_tests.cpp holds the twin to `evaluate`. A
+// fit made again changes all three in one commit. The integral and the fitter stay here.
 
 #include "brdf_reference.h"
 

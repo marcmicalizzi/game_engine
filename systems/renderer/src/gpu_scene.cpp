@@ -5359,7 +5359,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         }
         bool record_entry = false;  // the terrain's record: an entry no cluster names
         if (m == data_->terrain_mesh && data_->terrain.materials.has_value()) {
-          material.flags &= ~gfx::k_material_may_reflect;  // R71: the ground's class, not a surface
+          material.flags &= ~(gfx::k_material_may_reflect | gfx::k_material_coat);  // R71: a ground
           // The native terrain's entries (renderer.md, "Native authored terrain materials",
           // "Ground materials by place"): the root, an ordinary material that names its record by
           // one word; the layers (the palette, with masks); then the record, which no cluster
@@ -5582,6 +5582,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   has_terrain_materials_ = false;
   has_masked_ = false;
   has_foliage_materials_ = false;
+  has_coated_materials_ = false;
   u32 reflective = 0;
   u32 transmitting = 0;
   u32 stochastic = 0;
@@ -5608,6 +5609,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     if (gfx::material_reflects(material)) ++reflective;  // R71
     if (gfx::material_transmits(material)) ++transmitting;  // R235
     if (gfx::material_projected(material)) ++projected;  // R236
+    if (gfx::material_coated(material)) has_coated_materials_ = true;  // R469
   }
   // R236: a scene with no projected material compiles none of its lines (k_spec_scene_projection).
   has_projected_materials_ = projected != 0;

@@ -559,6 +559,17 @@ bool GpuScene::fill_material(const assets::Material& source, bool built, const T
       !gfx::set_transmission(material, source.transmission_factor))
     ENGINE_LOG_WARN(log_renderer, "a transmission not drawn: the material is alpha-tested",
                     log::field("material", source.name));
+  // A clear coat (R469; renderer.md, "A clear coat"): after everything whose class or word it tests.
+  // Only with `renderer.material.clear_coat` on at the load: off, nothing here writes the record.
+  // A coat of strength zero is none, so nothing is refused and nothing said of it.
+  if ((source.extensions & assets::k_ext_clearcoat) != 0 && source.clearcoat > 0.0f &&
+      clear_coat_enabled()) {
+    const char* refused =
+        gfx::set_clear_coat(material, source.clearcoat, source.clearcoat_roughness);
+    if (refused != nullptr)
+      ENGINE_LOG_WARN(log_renderer, "a clear coat not drawn", log::field("material", source.name),
+                      log::field("reason", refused));
+  }
   // A smooth surface may reflect (R71; renderer.md, "Which pixels trace"): its factor times the
   // least its roughness map gives at the level nearest 32 x 32, last, so that the class it tests
   // is final. A map whose least is unknown passes 0: the variant is kept rather than a reflection

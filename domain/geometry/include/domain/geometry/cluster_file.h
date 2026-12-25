@@ -277,9 +277,10 @@ enum class ClusterSection : u32 {
   // assets.md, "Material extensions"): one `ClusterFileMaterialSpecular` per material, parallel to
   // `Materials` — what `KHR_materials_ior` and `KHR_materials_specular` stated, validated, and which
   // of the two the source stated. A section of its own because the material record's 64 bytes are
-  // all spoken for. **Written only when some material states either**, like 49 to 54, so every
-  // other container is the bytes it was; a reader without it draws every material at the
-  // extensions' defaults, which is what a material that states neither is. Resident.
+  // all spoken for. **Written only when some material states either**, or a transmission (R235) or
+  // a clear coat (R469), like 49 to 54, so every other container is the bytes it was; a reader
+  // without it draws every material at the extensions' defaults, which is what a material that
+  // states neither is. Resident.
   MaterialSpecular = 55,
   // **The named parts of an imported glTF** (G225; geometry.md, "Named parts"; assets.md, "Named
   // parts"): what a picked pixel, a census and an edit name a node of the file by. 56 is one
@@ -545,26 +546,42 @@ struct ClusterFileUv1Slots {
 //
 // **R235 adds 8 bytes, written only where they say something**: `transmission` is
 // `KHR_materials_transmission`'s factor (0..1, validated by the importer; `extensions` then holds
-// `k_material_specular_transmission`, `assets::k_ext_transmission`'s bit 4), and `reserved` is
-// zero, kept for the transmission map's stage. The section is written when any material states its
-// own reflectance or a transmission, in **32-byte records only when some material of the file
-// states a transmission**, and in the 24-byte records it always had otherwise (the first 24 bytes
-// of each), so a file whose materials state none is the bytes it was under the key it had — the
-// source hash takes its tag for a transmission (`KHRTRAN1`, assets.md, "Material extensions")
-// exactly when the records grow. A reader takes either size; a 24-byte record reads as no
-// transmission.
+// `k_material_specular_transmission`, `assets::k_ext_transmission`'s bit 4), and **R469's
+// `clear_coat`** is `KHR_materials_clearcoat`'s two factors (`pack_clear_coat`; `extensions` then
+// holds `k_material_specular_clear_coat`, `assets::k_ext_clearcoat`'s bit 3), zero in every record
+// without one — the word R235 wrote as zero and kept for the transmission map's stage, which will
+// need another. The section is written when any material states its own reflectance, a transmission
+// or a coat of strength over zero, in **32-byte records only when some material of the file states
+// one of the last two**, and in the 24-byte records it always had otherwise (the first 24 bytes of
+// each), so a file whose materials state neither is the bytes it was under the key it had — the
+// source hash takes its tags (`KHRTRAN1`, `KHRCOAT1`; assets.md, "Material extensions") exactly
+// when the records grow. A reader takes either size; a 24-byte record reads as no transmission and
+// no coat.
 struct ClusterFileMaterialSpecular {
   u32 extensions = 0;
   f32 ior = 1.5f;
   f32 specular = 1.0f;
   Vec3 color{1.0f, 1.0f, 1.0f};
   f32 transmission = 0.0f;
-  u32 reserved = 0;
+  u32 clear_coat = 0;  // pack_clear_coat's
 };
-// The record's size with no transmission stated, as written before R235 and since by every file
-// whose materials state none.
+// The record's size with no transmission and no coat stated, as written before R235 and since by
+// every file whose materials state neither.
 inline constexpr u32 k_material_specular_record_v1 = 24;
+inline constexpr u32 k_material_specular_clear_coat = 1u << 3;    // assets::k_ext_clearcoat
 inline constexpr u32 k_material_specular_transmission = 1u << 4;  // assets::k_ext_transmission
+// A coat's strength (low half) and roughness (high half), each 0..1 in 65535ths; a NaN packs as 0.
+inline constexpr u32 pack_clear_coat(f32 factor, f32 roughness) noexcept {
+  const f32 f = factor > 0.0f ? (factor < 1.0f ? factor : 1.0f) : 0.0f;
+  const f32 r = roughness > 0.0f ? (roughness < 1.0f ? roughness : 1.0f) : 0.0f;
+  return static_cast<u32>(f * 65535.0f + 0.5f) | (static_cast<u32>(r * 65535.0f + 0.5f) << 16u);
+}
+inline constexpr f32 clear_coat_factor(u32 word) noexcept {
+  return static_cast<f32>(word & 0xffffu) / 65535.0f;
+}
+inline constexpr f32 clear_coat_roughness(u32 word) noexcept {
+  return static_cast<f32>(word >> 16u) / 65535.0f;
+}
 
 // A punctual light the glTF declares (`KHR_lights_punctual`), as section 51 records it (G2). 80
 // bytes. In the mesh's space, like the positions: `position` the node's world translation,

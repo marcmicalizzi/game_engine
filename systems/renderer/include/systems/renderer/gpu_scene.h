@@ -704,6 +704,8 @@ class GpuScene {
   // A row states a transmission and `renderer.glass.share` was on at the load (R270): the pipelines
   // that shade a material's diffuse are made with gfx::k_spec_transmit_share.
   bool gives_transmitted_share() const noexcept { return gives_transmitted_share_; }
+  // A row holds a clear coat (gfx::material_coated; R469): gfx::k_spec_scene_coat's scene.
+  bool has_coated_materials() const noexcept { return has_coated_materials_; }
   // The terrain's mask level as uploaded (renderer.md, "Ground materials by place"): its bytes on
   // the GPU (page table and tiles) and its resident tiles; zero for a terrain without masks.
   u64 terrain_mask_bytes() const noexcept { return terrain_mask_bytes_; }
@@ -2713,6 +2715,7 @@ class GpuScene {
   bool has_reflective_materials_ = false;  // R71: see has_reflective_materials()
   bool has_transmitting_materials_ = false;  // R235: see has_transmitting_materials()
   bool gives_transmitted_share_ = false;     // R270: see gives_transmitted_share()
+  bool has_coated_materials_ = false;        // R469: see has_coated_materials()
   u64 terrain_mask_bytes_ = 0;
   u32 terrain_mask_tiles_ = 0;
   bool has_water_ = false;                 // a material of the table carries gfx::k_material_water

@@ -42,6 +42,10 @@ void scene_tint_specialize(gfx::Specialization& spec, bool tinted) noexcept {
   if (tinted) spec.set(gfx::k_spec_scene_tint, 1u);
 }
 
+void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept {
+  if (coated) spec.set(gfx::k_spec_scene_coat, 1u);
+}
+
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
                                               u32 diagnose) noexcept {
   ResolvePipelineChoice out;
@@ -94,6 +98,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   scene_tint_specialize(out.specialization, facts.tint);  // R261
   // W387 (`renderer.water.channel_flume`, off): on every water module's pipeline, only while on.
   water_channel_flume_specialize(out.specialization, facts.water);
+  scene_coat_specialize(out.specialization, facts.coat);  // R469 (`renderer.material.clear_coat`)
   return out;
 }
 
