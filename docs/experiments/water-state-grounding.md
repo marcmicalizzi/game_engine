@@ -342,13 +342,12 @@ day; that is the physics, and it is a design question (section 7), not a solver'
 page's symbols; Green and Ampt's own paper of 1911, §11, read, integrates the same sharp front):
 
 - **Green and Ampt (1911)**: a sharp wetting front moving down into soil of uniform initial moisture;
-  the rate f = K (1 + ψ Δθ / F) and the cumulative depth F = K t + ψ Δθ ln(1 + F / (ψ Δθ)), with K the
-  saturated conductivity as that article has it (**the law's own is about half of it**, W415, below the
-  table), ψ the suction at the front, Δθ the moisture deficit (saturated less initial)
-  and the ponded depth taken as negligible. The rate starts high (capillarity dominates while F is
-  small) and **falls towards K, not to zero**: over a deep unsaturated soil the front keeps moving down
-  under gravity at K forever. The cumulative form is implicit and is solved numerically. **The report's K
-  differs**: an effective conductivity, about half the saturated one (its §4.3).
+  the rate f = K (1 + ψ Δθ / F) and the cumulative depth F = K t + ψ Δθ ln(1 + F / (ψ Δθ)), with K an
+  **effective** conductivity, about half the saturated one (the report's §4.3; W415, below the table; the
+  encyclopaedia's infiltration article has the saturated one here), ψ the suction at the front, Δθ the
+  moisture deficit (saturated less initial) and the ponded depth taken as negligible. The rate starts
+  high (capillarity dominates while F is small) and **falls towards K, not to zero**: over a deep unsaturated soil the front keeps moving down
+  under gravity at K forever. The cumulative form is implicit and is solved numerically.
 - **Horton**: empirical, f = f_c + (f₀ − f_c) e^(−k t), cumulative f_c t + (f₀ − f_c)(1 − e^(−k t)) / k;
   f_c the rate after saturation, which the SWMM guidance sets to the saturated conductivity.
 - **Philip (1957)**: the series solution's first two terms, cumulative I = S t^½ + A₁ t and rate
@@ -948,15 +947,14 @@ take, switched off by name here and W184's to tie separately.
 | FUNWAVE-TVD documentation, "Wave breaking, roller and undertow" | Tonelli–Petti's 0.8 switch; Kennedy et al.'s eddy viscosity (δ_b 1.2, C 0.65/0.15, 0.45/0.35); Schäffer et al.'s roller (20°, 0.1638, 1.3 √(g h)) | read |
 | Game Developer, Planet Coaster 2's water (2024) | pipe model on 1 m cells, CPU SIMD; GPU shallow water with a carried foam layer | read |
 | Bradley, Peterka (1955), "Research Study on Stilling Basins, Energy Dissipators, and Associated Appurtenances", progress report II, USBR Hydraulic Laboratory Report Hyd-399 | the jump's classes by Fr₁, their losses and the depth ratio (section 1, fig. 5) | read (2026-12-23, a scan's own text); a federal agency's report, no copyright notice seen |
-| Ravi, Williams (1998), *Estimation of Infiltration Rate in the Vadose Zone: Compilation of Simple Mathematical Models*, vol. I, EPA/600/R-97/128a | Kostiakov, Horton, Mezencev (§3), Green–Ampt and its effective K (§4), Richards, Philip (§5) | read (2026-12-23, the first 100,000 characters of 288,788); no copyright statement in that part |
+| Ravi, Williams (1998), *Estimation of Infiltration Rate in the Vadose Zone: Compilation of Simple Mathematical Models*, vol. I, EPA/600/R-97/128a | Kostiakov, Horton, Mezencev (§3), Green–Ampt (§4) and its K, an effective one, about half the saturated, for the air the wetted soil keeps (§4.3, after Bouwer 1966; W415), Richards, Philip (§5) | read in part (2026-12-23, T451: the report's text, its first 100,000 characters of 288,788); no copyright statement in that part; Bouwer not opened |
 | Green, Ampt (1911), "Studies on Soil Physics, part I", *J. Agric. Sci.* 4(1), 1–24 (Zenodo record 1625968) | the sharp front and its integral (§11) | read (2026-12-23, a scan's own text); CC0 on the record |
-| An encyclopaedia's articles on the hydraulic jump, sorptivity, infiltration and Langmuir circulation | only what no primary was opened for: the jump's length range, Philip's short times, Richards' convergence, windrows 1–300 m apart and their breaking up; none pins anything | read (2026-11-24); CC BY-SA 4.0 |
+| An encyclopaedia's articles on the hydraulic jump, sorptivity, infiltration and Langmuir circulation | only what no primary was opened for: the jump's length range, Philip's short times, Richards' convergence, windrows 1–300 m apart and their breaking up; and Green and Ampt's K as the saturated one, which the report above has otherwise (§3); none pins anything | read (2026-11-24); CC BY-SA 4.0 |
 | Jeschke et al. (2018), *ACM TOG* 37(4); (2020), *CGF* 39(8) | wavelets; boundary-aware procedural waves with particles | abstracts |
 | Kass, Miller (1990); O'Brien, Hodgins (1995); Mei, Decaudin, Hu (2007); Štava et al. (2008) | the height-field and pipe models | Mei et al.'s abstract and slides' text; the rest named only, their PDFs did not parse |
 | Kurganov, Petrova (2007), *Comm. Math. Sci.* 5 | well-balanced, positivity-preserving central-upwind | search summary of the abstract; read through Bollermann et al. |
 | lisyarus, "Simulating water over terrain" | the pipe model's equations and limits as implemented | read (secondary) |
 | Ponce, Li, Simons (1978), online version; Ponce's diffusion-wave and Vedernikov pages | kinematic ≥ 171, diffusion ≥ 30; Vedernikov, F_ns 2 (Chézy) and 1.5 (Manning) | read |
-| Ravi, Williams (1998), EPA/600/R-97/128a, §4.3, after Bouwer (1966) | the K of Green and Ampt's law is an effective one, about half the saturated, for the air the wetted soil keeps (W415) | read in part (2026-12-23, T451: the report's text, its first 100,000 characters of 288,788); no copyright statement in that part; Bouwer not opened |
 | Rawls, Brakensiek, Miller (1983), *J. Hydraulic Eng.* 109(1), 62–70 | nothing directly: its table only through the two manuals below | not read (a scanned PDF that did not parse; the abstract as a search summary only); ASCE copyright |
 | Rawls et al. (1993), as TxDOT's hydraulic design manual's Table 4-27 cites it | θ_s and θ_e with ranges, ψ, the saturated K by texture | read (secondary, the table whole); no licence stated |
 | Rawls et al. (1983), as a SWMM help page cites it | ψ, porosity, a K by texture (saturated by its own label, read here as the effective one; §3); Horton's guidance | read (secondary, the table whole); no licence stated; its citation joins the 1983 paper to the 1982 one |
