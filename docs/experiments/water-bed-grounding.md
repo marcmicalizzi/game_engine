@@ -128,6 +128,11 @@ in the upper branch**: it divides by the root, 1 − 0.894 / φ^0.5, which is th
 branch at 1.35 (both 0.019, *derived*; the form printed here is negative there). Its hiding function:
 a fraction's reference stress is that of the surface's mean grain D_g, a Shields number of 0.021 + 0.015
 exp(−14 F_s) with F_s the surface's share of sand, times (D_i/D_g)^b, b = 0.69 / (1 + exp(1.5 − D_i/D_g)).
+**The 14 is the chapter's restatement, not checked against the 2003 paper**: that was not opened (its
+publisher's host refused on 2026-12-25), and a 2009 report by its first author that might restate the law
+could not be fetched. No source read gives another value, and no code uses the figure. The size of the
+doubt, *derived* by trying 20 in its place: the two reference stresses differ most near F_s = 0.07, 0.0266
+against 0.0247, at most 7.8 %. Whoever builds on this law reads the paper first.
 **Total load without a threshold**: Engelund and Hansen, q / √(R g D³) = 0.05 c_f θ^2.5 as this page
 first had it. **Their monograph (1967, eq. 4.3.5, read) differs: the friction coefficient divides**,
 0.05 θ^2.5 / c_f (its f is 2 c_f, *derived*), and the sand page's m = 0.04/c_D agrees with it.
@@ -721,4 +726,4 @@ to a new equilibrium the calendar can carry.
 | WHOI, "Where the surf meets the turf" | a 1.8 m bar about 90 m seaward in a storm, Duck 1994 | read | © WHOI, all rights reserved; facts only |
 | Mei, Decaudin, Hu (2007), slides' text | the algorithm's steps, sizes, hardware, limits; Neidhold's and Beneš's rates | read (secondary to the paper) | no statement read |
 | Melville, Chiew (1999); Wong, Parker (2006); Kriebel, Dean (1993); Hoefel, Elgar (2003); Davies-Colley, Smith (2001); Boss, Slade, Hill (2009); Neukermans et al. (2012); Štava et al. (2008); Krištof et al. (2009); Schott et al. (2023); the MORFAC values 60, 90, 130, O(100), 1,000; Traykovski et al. (1999), O'Donoghue and Clubb (2001), Marsh et al. (1999) on ripples' lag; the wide-pier report's 28.96 a/V₁ days | as marked where each appears | summaries only | — |
-| Not read at all | Shields (1936: a scan with no text); Ferguson and Church (2004: refused); Fernandez Luque and van Beek (1976); Wiberg and Smith (1989); the National Academies' wide-pier report (contents page only, all rights reserved); Melville and Chiew's t*; Wong and Parker's coefficients; Vellinga; Kriebel and Dean's T_s; Garcia and Parker 1991; Sumer and Fredsøe's pipeline scour; ripple migration; mineral absorption spectra; Musgrave et al.; Beneš and Forsbach; Vanek et al.; Skorkovska; Miller and Dean; Yates et al.; ShoreFor | — | — |
+| Not read at all | Shields (1936: a scan with no text); Wilcock and Crowe (2003, *J. Hydraul. Eng.* 129(2), 120–128: refused 2026-12-25; its abstract alone, on Utah State University's record, gives no coefficient); Ferguson and Church (2004: refused); Fernandez Luque and van Beek (1976); Wiberg and Smith (1989); the National Academies' wide-pier report (contents page only, all rights reserved); Melville and Chiew's t*; Wong and Parker's coefficients; Vellinga; Kriebel and Dean's T_s; Garcia and Parker 1991; Sumer and Fredsøe's pipeline scour; ripple migration; mineral absorption spectra; Musgrave et al.; Beneš and Forsbach; Vanek et al.; Skorkovska; Miller and Dean; Yates et al.; ShoreFor | — | — |
