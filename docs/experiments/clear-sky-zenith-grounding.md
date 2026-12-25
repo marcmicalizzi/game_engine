@@ -227,6 +227,9 @@ other side. The test takes the ring's mean, which is the zenith's within 0.3 %.
 - What the GPU's tables give at the zenith. Every figure of the tree's here is its formulas summed
   directly; the tables are held to the same mirror by `sky_tests.cpp`, for four other skies. A case
   with a device that reads them at the zenith, in cd/m², is not written.
+- Whether the table's read inside its first ring can be seen (R532). By arithmetic it is up to 12 % over
+  and 11 % under at the zenith itself ("What it does not hold", above), and the shader clamps its lookup
+  the same way. Nothing has been drawn: a capture straight up beside the marched reference comes first.
 - **Why the zenith is low for its level light with the sun 50° up** (R529, worked out by a script).
   The tree's L / D over the standard's, with the sun 30°, 50°, 66° and 70° up, is 0.87, **0.78**, 0.82
   and 0.88 at a turbidity of 1.6, and 0.81, **0.76**, 0.89 and 0.99 at 2. The bound argued for it was a
