@@ -1,9 +1,9 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "T482",
-  "reason": "the count of waits for a pending build",
+  "reason": "the count of waits for a pending build, and what its case holds",
   "date": "2026-12-25",
-  "by": "Claude",
+  "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/scene_collision.md": 1273
   }
