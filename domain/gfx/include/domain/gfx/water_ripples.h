@@ -8,13 +8,15 @@
 // the published forms in double, held by a case (`water_tests.cpp`), **and nothing draws them
 // yet**: the bottom's normal is the volume's, which the channels' row held when this was written.
 //
-// As the coastal engineering reference page on wave ripples gives them (the papers not opened):
+// As the coastal engineering reference page on wave ripples gives them (Nielsen's paper not opened;
+// the steepness read in Soulsby and Whitehouse's own report, HR Wallingford TR 154, equation 4.2):
 //   the orbit's amplitude at the bed   A = a / sinh(k d), a the wave's amplitude, U0 = A omega;
 //   the mobility number                psi = U0^2 / ((s - 1) g D), s = 2.65 for quartz;
 //   the wavelength (Nielsen 1981, regular oscillation)  lambda = A (2.2 - 0.345 psi^0.34);
 //   the steepness (Soulsby and Whitehouse 2005)  eta / lambda = 0.15 (1 - exp(-(5000 D / A)^3.5)).
 // Nielsen's form reaches zero near psi = 230: the bed is swept flat, which under a breaking sea is
-// the surf. A bed coarser than sand (2 mm) carries none.
+// the surf. A bed coarser than sand (2 mm) carries none, which is the engine's bound: TR 154 finds
+// ripples indistinct or absent in grains over 0.7 to 1.0 mm. Only a test reads it.
 
 #include <core/base/types.h>
 #include <domain/gfx/water_swash.h>
