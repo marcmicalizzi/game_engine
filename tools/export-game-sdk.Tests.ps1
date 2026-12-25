@@ -469,6 +469,7 @@ exit $LASTEXITCODE
     @{ What = 'a link called .zip'; Zip = (Join-Path $zips 'link.zip'); Plain = 'is a link'; Forced = 'is a link' }
     @{ What = 'a link called .zip that leads nowhere'; Zip = (Join-Path $zips 'lost.zip'); Forced = 'is a link' }
     @{ What = 'a file in a file'; Zip = (Join-Path $oldZip 'sdk.zip'); Forced = 'can have no folder made for it' }
+    @{ What = 'an old zip by a path from the caller''s folder that climbs'; Zip = "..$slash..${slash}zips${slash}old.zip"; Named = $oldZip; Plain = 'is already there; -Force replaces it' }
   )
   if ($canLinkFiles) {
     $null = [System.IO.File]::CreateSymbolicLink((Join-Path $zips 'file-link.zip'), $oldZip)
@@ -489,6 +490,8 @@ exit $LASTEXITCODE
       @{ What = 'in a folder of a device''s name'; Zip = (Join-Path $zips 'aux/sdk.zip'); Forced = $noName }
       @{ What = 'in a folder whose name ends in a space'; Zip = "$zips\new \sdk.zip"; Forced = $noName }
       @{ What = 'a name with a character none may have'; Zip = "$zips\what?.zip"; Forced = $noName }
+      # To a comparison by a language's rules that character is nothing, and the name `..`, which is none to refuse.
+      @{ What = 'in a folder called .. and a character none may have'; Zip = "$zips\..$([char]1)\sdk.zip"; Named = "$zips\.."; Forced = $noName }
       @{ What = 'a name longer than one may be'; Zip = "$zips\$('k' * 256).zip"; Forced = $noName })
     # The short name Windows gives thesis.zipped, where the drive has such names: it ends in .ZIP.
     $short = Join-Path $zips 'THESIS~1.ZIP'

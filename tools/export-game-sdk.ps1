@@ -172,9 +172,10 @@ function Assert-Replaceable {
 }
 # The names in a path that Windows does not take as they are written: it drops a dot or a space at a
 # path's end, so `.. ` is a name in one and a climb at its end; a device's name is the device in whatever
-# folder; and one it cannot write is found too late.
+# folder; and one it cannot write is found too late. `.` and `..` themselves are told by characters: -in
+# compares by a language's rules, and to those `..` and a control character are `..`.
 function Get-OddNames([string]$path) {
-  return $path.Split([char[]]'\/') | Where-Object { $_ -notin '.', '..' -and ($_ -match '[. ]$|[\x00-\x1f<>"|?*]|^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)' -or $_.Length -gt 255) }
+  return $path.Split([char[]]'\/') | Where-Object { $_ -cnotmatch '^\.\.?\z' -and ($_ -match '[. ]$|[\x00-\x1f<>"|?*]|^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)' -or $_.Length -gt 255) }
 }
 # What -Zip may name (T488): a file that ends in .zip and is not there, or with -Force one that is. A file
 # carries no mark, so its name is all that says it may be replaced; it is asked of a new one too, which
