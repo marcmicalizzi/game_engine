@@ -43,6 +43,7 @@
 #include <reconstruction_pass.h>
 #include <renderer_log.h>
 #include <resolve_classes.h>
+#include <shader_reload.h>
 #include <shaders/alpha_coverage.spv.h>
 #include <shaders/clas_chunks.spv.h>
 #include <shaders/clas_records.spv.h>
@@ -2682,10 +2683,11 @@ bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
 }
 
 bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* error) {
-  // R402b: the queue's thread compiles a set from the modules a poll replaces, so a poll waits for
-  // the queue; a changed source is still changed at the next one.
-  if (runner_ != nullptr && runner_->pending() != 0) return true;
-  if (shaders_.poll_changes(changed, error) == 0) return true;
+  // R402b, R527: the queue's thread and the settings swap's compile from the modules a poll
+  // replaces, so a poll that finds either at work leaves the library alone and returns; a changed
+  // source is still changed at the next one (shader_reload.h).
+  if (poll_shader_changes(shaders_, runner_.get(), swap_runner_.get(), changed, error) == 0)
+    return true;
   return reload_pipelines(error);
 }
 

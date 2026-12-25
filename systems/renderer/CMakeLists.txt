@@ -268,6 +268,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R377: the device's creations are the scene's list, and none after the first
                     # frame but a late registration's.
                     tests/scene_pipeline_list_tests.cpp tests/settings_swap_tests.cpp
+                    # R527: a shader reload waits for the runners that compile from its modules.
+                    tests/shader_reload_tests.cpp
                     # R378: the scene's facts record: its bytes, its key, a load that opens no mesh
                     # file with it, and a tile's undeclared fact counted and made the next load.
                     tests/scene_facts_tests.cpp
@@ -403,3 +405,6 @@ endif()
 # tools/fetch-samples.ps1 fetches into content/samples (through tests/support/test_paths.h). That
 # case is skipped by default, and says so for a sample that is not there.
 target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# R527: the build's manifest, for the path of the compiler shader_reload_tests.cpp recompiles with.
+target_compile_definitions(engine_renderer_tests PRIVATE
+  ENGINE_SHADER_MANIFEST="${CMAKE_BINARY_DIR}/shaders/manifest.json")

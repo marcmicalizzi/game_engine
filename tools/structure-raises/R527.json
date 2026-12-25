@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R527",
+  "reason": "The page's section on a shader reload beside the pipeline runners: the shape chosen and why, what busy covers, each other way a module goes, and what a reload still drops; gfx.md's one sentence on what pending() counts",
+  "date": "2026-12-25",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 4994,
+    "page:docs/subsystems/gfx.md": 243
+  }
+}

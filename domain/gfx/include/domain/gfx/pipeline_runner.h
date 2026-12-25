@@ -79,6 +79,11 @@ class PipelineRunner {
   PipelineRegionProgress region_progress(PipelineRegionId region) const;
   // Streaming's counts by default, as before R405; a settings change's are asked for by kind.
   PipelineQueueCounts counts(PipelineWantKind kind = PipelineWantKind::streaming) const;
+  // The entries wanted and not made or failed yet. A job in flight counts until its maker has
+  // returned and the outcome is recorded, also when its region was released meanwhile; a release
+  // uncounts only an entry not started, which then never is. So with 0, on the one thread that
+  // asks, no maker is running and none will before that thread's next `want` (R527: what a shader
+  // reload goes by).
   u32 pending() const;
   // Jobs run at normal priority because a region waited on their entry: started so, or raised in
   // flight. Attempts: Linux refuses most of them (above).

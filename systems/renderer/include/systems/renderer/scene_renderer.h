@@ -1406,9 +1406,15 @@ class SceneRenderer {
   // naming the ones that changed. False only when the pipelines could not be rebuilt, which is
   // fatal for the caller; a shader that does not compile is not a failure — it keeps its last
   // good version and its diagnostics land in `error`.
+  // **It never waits for a runner and never frees a module one reads** (R402b, R527): while the
+  // pipeline queue or a settings change's runner has work, nothing is reloaded and `changed` is
+  // empty; the saved source is still changed at the first poll that finds both idle. Called
+  // between frames, on the thread that asks for sets and settings.
   bool poll_shaders(Vector<std::string>& changed, std::string* error = nullptr);
   // What `poll_shaders` does once a shader changed: the pipelines made again from the modules as
-  // they are, a set the queue is making forgotten first (R402). Public for the cases.
+  // they are, a set the queue is making forgotten first (R402) and a pending settings change with
+  // it (R405). It replaces no module; asked with a runner at work, which `poll_shaders` never does,
+  // it waits for the job in flight. Public for the cases.
   bool reload_pipelines(std::string* error = nullptr);
 
   // **The scene's pipelines as one list** (R377; scene_pipeline_list.h; renderer.md, "Where
