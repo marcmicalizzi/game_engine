@@ -88,7 +88,7 @@ bool SceneRenderer::request_accumulation(bool on, std::string* error) {
   const bool drawn = accumulation_ != nullptr;
   if (switch_ == nullptr) {
     if (on == drawn && !accumulation_refusal_.any()) return true;  // and nothing made for it
-    switch_ = new AccumulationSwitch;  // engine-lint: allow-raw-new end_accumulation_switch frees it
+    switch_ = new AccumulationSwitch;  // engine-lint: allow-raw-new end_accumulation_switch's
   }
   // Asked anew: what an earlier ask could not have is told no longer, and is tried again.
   switch_->failed = false;

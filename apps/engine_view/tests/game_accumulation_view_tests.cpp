@@ -72,7 +72,7 @@ std::string text_at(const JsonValue& v, std::initializer_list<const char*> path)
 
 }  // namespace
 
-TEST_CASE("engine-view: a game switches the accumulation in a live window, and its replay is native") {
+TEST_CASE("engine-view: a game switches the accumulation in a live window and replays native") {
   if (!test::bundle_root().empty()) {
     MESSAGE("game modules are not part of a test bundle; skipped");
     return;
