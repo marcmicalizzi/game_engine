@@ -1171,6 +1171,13 @@ class SceneRenderer {
                                          std::string* why = nullptr);
   void release_texture(u64 key) noexcept;
   bool texture_resident(u64 key) const;
+  // **Whether these instances can be drawn exactly now** (W170; texture.md, "Stage 1", item 5):
+  // with `renderer.textures.bound` on, false while a texture the load holds by level lacks a level
+  // an instance of a tile's mesh can need where it will stand; the level is asked of the reader,
+  // and recorded frames bring it in. Asked before a tail that adds the instances is handed over;
+  // one handed over without asking is drawn from the levels held until the reader's land. True with
+  // the bound off, under a ceiling, and before the first frame.
+  bool textures_ready(std::span<const SceneInstance> instances) noexcept;
 
   // ---- one frame ------------------------------------------------------------------------------
   // Waits for the slot to come free, folds the statistics and timings of the frame that last

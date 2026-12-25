@@ -154,6 +154,24 @@ struct Recorder {
     with.held = &Recorder::held_for_pipelines;
     return with;
   }
+  // W170: a sink whose textures lack a level while `coarse` is set (`SceneRenderer::
+  // textures_ready`), and what it was asked: how often, and with how many instances it could not
+  // have placed, their mesh not being admitted.
+  bool coarse = false;
+  u32 texture_asks = 0;
+  u32 asked_early = 0;
+  static bool has_levels(void* context, std::span<const renderer::SceneInstance> instances) {
+    auto* self = static_cast<Recorder*>(context);
+    ++self->texture_asks;
+    for (const renderer::SceneInstance& instance : instances)
+      self->asked_early += self->find(instance.mesh) == nullptr ? 1u : 0u;
+    return !self->coarse;
+  }
+  TileMeshSink sink_that_reads() {
+    TileMeshSink with = sink();
+    with.textures_ready = &Recorder::has_levels;
+    return with;
+  }
 };
 
 renderer::SceneData scene_of(const test::TempDir& tmp, const char* params) {
@@ -331,6 +349,66 @@ TEST_CASE("tile meshes: a mesh held for its pipelines waits, and comes in when t
   CHECK(placements.meshes().stats().resident == 1);
   CHECK(placements.tile_instances(TileCoord{0, 0}).size() == 2);
   CHECK(told.log.find("+7 t ") != std::string::npos);
+  CHECK(told.violations == 0);
+}
+
+// W170: a tile whose meshes are resident waits for the levels their textures lack, as it waits for
+// a mesh: it draws what it drew (here nothing, a first build), nothing of it fails, and it is asked
+// about again each budgeted commit until the sink has them. A tile that finds its mesh resident is
+// asked about as it is installed. A whole commit asks nothing: a restart ends with its tiles drawn.
+TEST_CASE("tile meshes: a tile waits for its textures' levels, and a whole commit does not") {
+  test::TempDir tmp{"engine_world_tile_meshes_levels"};
+  // Every 2 x 2 group of tiles names one rock.
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10,"share":2})");
+  Recorder told;
+  told.coarse = true;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  placements.set_meshes(room(16, 1u << 20, 2), told.sink_that_reads());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.5f));  // the observer's tile alone
+  add_scene_consumers(world, nullptr, &placements);
+
+  // Budgeted, with no job system: built and admitted in the commit, and kept back.
+  u64 tick = 0;
+  for (; tick < 3; ++tick)
+    step(world, placements, at(0, 0), tick, 1);
+  CHECK(told.admissions == 1);
+  CHECK(told.texture_asks >= 2);  // and again: once is not for ever
+  CHECK(told.tail.empty());
+  CHECK(placements.tile_instances(TileCoord{0, 0}).empty());
+  CHECK(placements.stats().mesh_waiting == 1);
+  CHECK(placements.stats().mesh_starved == 0);  // the room refused it nothing
+  CHECK(placements.meshes().stats().failures == 0);
+
+  // The levels are in: the next commit draws it, and nothing is asked once nothing waits.
+  told.coarse = false;
+  step(world, placements, at(0, 0), tick++, 1);
+  CHECK(placements.stats().mesh_waiting == 0);
+  CHECK(placements.tile_instances(TileCoord{0, 0}).size() == 2);
+  CHECK(told.tail.size() == 2);
+  const u32 asks = told.texture_asks;
+  step(world, placements, at(0, 0), tick++, 1);
+  CHECK(told.texture_asks == asks);
+
+  // The next tile of the group, whose mesh is resident: it waits all the same.
+  told.coarse = true;
+  step(world, placements, at(1, 0), tick++, 1);
+  CHECK(told.admissions == 1);
+  CHECK(told.texture_asks > asks);
+  CHECK(placements.tile_instances(TileCoord{1, 0}).empty());
+  CHECK(placements.stats().mesh_waiting == 1);
+
+  // A whole commit finishes it without asking.
+  const u32 before = told.texture_asks;
+  step(world, placements, at(1, 0), tick++);
+  CHECK(told.texture_asks == before);
+  CHECK(placements.stats().mesh_waiting == 0);
+  CHECK(placements.tile_instances(TileCoord{1, 0}).size() == 2);
+  CHECK(told.asked_early == 0);
   CHECK(told.violations == 0);
 }
 

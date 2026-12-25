@@ -1812,50 +1812,53 @@ void cap_scene_textures(const SceneDesc& desc, std::span<const geometry::Cluster
   }
 }
 
-// **What the bound needs of each mesh** (R172 stage 1; texture.md, "Levels resident by what the
-// frame samples"): its images' least densities over every cluster (`least_cluster_density`) and the
-// sphere round its vertices. Only for a mesh with built textures that nothing after the load may
-// place larger (`open_scene_meshes`): the bound is evaluated over the instances the scene holds,
-// and a placement that arrives near an observer would want a level before a promotion could bring
-// it. Such a mesh's textures, and any texture an open mesh shares, are uploaded whole.
+// **What the bound needs of a mesh** (R172 stage 1; texture.md, "Levels resident by what the frame
+// samples"): its images' least densities over every cluster (`least_cluster_density`) and the
+// sphere round its vertices; nothing for a mesh with no built textures.
+void bound_mesh_textures(const geometry::ClusterLodMesh& dag, SourceMesh& mesh) {
+  if (mesh.textures.empty() || mesh.texture_ddc.empty() ||
+      mesh.part_of_cluster.size() != dag.mesh.clusters.size() || dag.mesh.vertices.empty()) {
+    return;
+  }
+  Vector<geometry::ClusterFileMaterial> materials;
+  Vector<geometry::ClusterFileMaterialSampling> sampling;
+  Vector<u32> cluster_material;
+  density_inputs(mesh, dag, materials, sampling, cluster_material);
+  texture::least_cluster_density(
+      dag, {cluster_material.data(), cluster_material.size()}, {materials.data(), materials.size()},
+      {sampling.data(), sampling.size()}, static_cast<u32>(mesh.textures.size()),
+      mesh.texture_least_density);
+  Vec3 lo = dag.mesh.vertices[0];
+  Vec3 hi = lo;
+  for (const Vec3& v : dag.mesh.vertices) {
+    lo = Vec3{std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
+    hi = Vec3{std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+  }
+  const Vec3 centre{0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z)};
+  f64 radius_sq = 0.0;
+  for (const Vec3& v : dag.mesh.vertices) {
+    const f64 dx = static_cast<f64>(v.x) - static_cast<f64>(centre.x);
+    const f64 dy = static_cast<f64>(v.y) - static_cast<f64>(centre.y);
+    const f64 dz = static_cast<f64>(v.z) - static_cast<f64>(centre.z);
+    radius_sq = std::max(radius_sq, dx * dx + dy * dy + dz * dz);
+  }
+  // Rounded up by a part in a thousand: the sphere has to hold every vertex after f32 rounding.
+  mesh.texture_sphere =
+      Vec4{centre.x, centre.y, centre.z, static_cast<f32>(std::sqrt(radius_sq) * 1.001 + 1e-4)};
+}
+
+// The load's meshes, but for one something after the load may place (`open_scene_meshes`): the
+// bound is evaluated over the instances the scene holds, and a placement that arrives near an
+// observer would want a level before a promotion could bring it. Such a mesh's textures, and any
+// texture an open mesh shares, are uploaded whole. (A tile's own mesh is not one of these: it is
+// measured as it is built, `load_placement_textures`, and waits for its levels, W170.)
 void bound_scene_textures(const SceneDesc& desc, std::span<const geometry::ClusterLodMesh> dags,
                           Vector<SourceMesh>& sources) {
   if (!texture_bound_enabled()) return;
   Vector<u8> open;
   open_scene_meshes(desc, sources.size(), open);
-  Vector<geometry::ClusterFileMaterial> materials;
-  Vector<geometry::ClusterFileMaterialSampling> sampling;
-  Vector<u32> cluster_material;
-  for (u32 m = 0; m < sources.size() && m < dags.size(); ++m) {
-    SourceMesh& mesh = sources[m];
-    const geometry::ClusterLodMesh& dag = dags[m];
-    if (open[m] != 0 || mesh.textures.empty() || mesh.texture_ddc.empty() ||
-        mesh.part_of_cluster.size() != dag.mesh.clusters.size() || dag.mesh.vertices.empty()) {
-      continue;
-    }
-    density_inputs(mesh, dag, materials, sampling, cluster_material);
-    texture::least_cluster_density(
-        dag, {cluster_material.data(), cluster_material.size()},
-        {materials.data(), materials.size()}, {sampling.data(), sampling.size()},
-        static_cast<u32>(mesh.textures.size()), mesh.texture_least_density);
-    Vec3 lo = dag.mesh.vertices[0];
-    Vec3 hi = lo;
-    for (const Vec3& v : dag.mesh.vertices) {
-      lo = Vec3{std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
-      hi = Vec3{std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
-    }
-    const Vec3 centre{0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z)};
-    f64 radius_sq = 0.0;
-    for (const Vec3& v : dag.mesh.vertices) {
-      const f64 dx = static_cast<f64>(v.x) - static_cast<f64>(centre.x);
-      const f64 dy = static_cast<f64>(v.y) - static_cast<f64>(centre.y);
-      const f64 dz = static_cast<f64>(v.z) - static_cast<f64>(centre.z);
-      radius_sq = std::max(radius_sq, dx * dx + dy * dy + dz * dz);
-    }
-    // Rounded up by a part in a thousand: the sphere has to hold every vertex after f32 rounding.
-    mesh.texture_sphere =
-        Vec4{centre.x, centre.y, centre.z, static_cast<f32>(std::sqrt(radius_sq) * 1.001 + 1e-4)};
-  }
+  for (u32 m = 0; m < sources.size() && m < dags.size(); ++m)
+    if (open[m] == 0) bound_mesh_textures(dags[m], sources[m]);
 }
 
 // ---- a streamed world's own instances (renderer.md, "Authored instances per tile") -------------
@@ -4754,6 +4757,9 @@ void load_placement_textures(const SceneDesc& desc, const PlacementMeshOptions& 
     }
     out.textures.push_back(std::move(texture));
   }
+  // W170: what the bound needs to know what of a texture this mesh's instances can read, measured
+  // here because the building thread is not the frame's.
+  if (texture_bound_evaluated()) bound_mesh_textures(out.lod, out.source);
 }
 
 u64 PlacementTexture::staged_bytes() const noexcept {

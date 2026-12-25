@@ -559,6 +559,8 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
   // W167: records naming a texture the residency holds are kept with it, so a swap rewrites them.
   texture_bound_admitted(static_cast<u32>(slot.materials.offset),
                          std::span<const gfx::ResolveMaterial>(made.data(), nm));
+  // W170: and what it samples of them, so that the bound sees the instances that will name it.
+  texture_bound_learn(mesh, static_cast<u32>(slot.materials.offset), data);
 
   // The mesh's record: the scene's addresses (the slot's record has them from `create`), this
   // mesh's grid and its run of the cluster array. The frame that copies the streams writes it.
@@ -618,6 +620,7 @@ void GpuScene::retire_mesh(u32 mesh) noexcept {
   give_range(free_mesh_clusters_, slot.clusters);
   texture_bound_retired(static_cast<u32>(slot.materials.offset),
                         static_cast<u32>(slot.materials.count));
+  texture_bound_forget(mesh);
   give_range(free_mesh_materials_, slot.materials);
   // Its textures' references back: one nobody else holds leaves the table now and its image once
   // the frames in flight are done (gpu_scene_textures.cpp).

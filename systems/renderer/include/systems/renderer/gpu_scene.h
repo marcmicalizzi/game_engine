@@ -1790,6 +1790,9 @@ class GpuScene {
   void texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width, u32 height, bool cut,
                            f64 dt_s);
   void texture_bound_whole() noexcept;
+  // W170: whether every level these instances of tiles' meshes can need is resident; a level that is
+  // not is asked of the reader, and the caller asks again after a frame.
+  bool texture_bound_ready(std::span<const SceneInstance> instances) noexcept;
   bool texture_bound_active() const noexcept { return texture_bound_ != nullptr; }
   const TextureBoundUse& texture_bound_use() const noexcept;
   // **The residency** (R172 stage 2; texture.md, "Stage 2: the trim under a ceiling"): with a
@@ -2289,7 +2292,6 @@ class GpuScene {
   std::unique_ptr<TextureBoundState, TextureBoundDelete> texture_bound_;
   bool texture_bound_plan(std::string* error);
   u32 texture_bound_first_level(u64 key, const texture::TextureData& t) const noexcept;
-  bool texture_bound_manages(u64 key) const noexcept;
   u32 texture_bound_place(u64 key, const texture::TextureData& t, u32 first,
                           const gfx::ImageResource& image, gfx::ImageViewHandle view);
   u32 texture_bound_place_variance(u64 key, const gfx::ImageResource& image,
@@ -2298,11 +2300,15 @@ class GpuScene {
   gfx::ImageChunks* texture_bound_chunks() noexcept;
   void destroy_held_image(gfx::ImageChunks* chunks, gfx::ImageResource& image) noexcept;
   u64 texture_bound_ring_bytes() const noexcept;  // W169: the least staging ring its swaps need
-  // W167: under a ceiling alone a held texture is offered to tiles' meshes at its current pair's
-  // slot (~0u: not held, or the bound on), and their records that name it follow its swaps.
+  // W167, W170: a held texture is offered to the meshes tiles hand, at its current pair's slot
+  // (~0u: not held); an admitted mesh's records that name a held pair are kept with it, since a
+  // swap rewrites them; and the bound learns the mesh by its slot, and an instance as it is placed.
   u32 texture_bound_slot(u64 key) const noexcept;
   void texture_bound_admitted(u32 first_material, std::span<const gfx::ResolveMaterial> made);
   void texture_bound_retired(u32 first_material, u32 count) noexcept;
+  void texture_bound_learn(u32 mesh, u32 first_material, const PlacementMeshData& data) noexcept;
+  void texture_bound_forget(u32 mesh) noexcept;
+  void texture_bound_placed() noexcept;  // the instances of the slots a hand-over just wrote
   u8* staged_bytes_of(gfx::BufferHandle buffer) noexcept;  // a pending copy's staging, mapped
   void texture_bound_materials(const Vector<gfx::ResolveMaterial>& table,
                                const Vector<u8>& is_material);
