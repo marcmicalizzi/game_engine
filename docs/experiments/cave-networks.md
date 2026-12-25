@@ -41,12 +41,12 @@ forms are not built.
 | Base level | the lowest ground within the network's reach | the definition of a base level; found from the ground | Derived |
 | Level spacing | `level_spacing_m`, 9 m by default, 4 to 40 | the content's: a valley's history is not derivable from its present ground | not a constant |
 | Trunk width downstream | area proportional to distance downstream, so width as its root, from 0.71 of the full width at the head (half the area) | discharge adds at junctions and width goes as the root of discharge: downstream, at the mean annual discharge, width goes with the power 0.5, depth 0.4 and velocity 0.1 (Leopold and Maddock 1953, pp. 16 and 26: rivers, no cave). That half the discharge enters above the head is chosen | Read 2026-12-24 (the scan of a public agency's library, a US government report) |
-| Meander wavelength | 11 widths, hashed within 15 % | Leopold and Wolman 1960 for rivers, whose fit is 10.95 times the width to a power near one, in metres, as Rinaldi and Johnson 1997 restate it (eq. 2; their own small Maryland streams run 2.9 to 7.7 widths). Fernández and Parker 2021 (section 4.1.3) put the median at 9.7 widths for alluvial rivers and 10.8 for meltwater channels on ice, the latter from 5.4 to 37.6. That solution conduits keep the proportion is Deike and White 1969's, as remembered | Not opened, 2026-12-24, either of the two; the two later papers read. Nothing read measures a cave |
+| Meander wavelength | 11 widths, hashed within 15 % | for rivers, 10.95 times the width to a power near one, in metres: Rinaldi and Johnson 1997, eq. 2 (Leopold and Wolman 1960, as cited there, not opened), whose own small Maryland streams run 2.9 to 7.7 widths. Fernández and Parker 2021 (section 4.1.3) put the median at 9.7 widths for alluvial rivers and 10.8 for meltwater channels on ice, the latter from 5.4 to 37.6. That solution conduits keep the proportion is Deike and White 1969's, as remembered | **Second-hand**: the two later papers read 2026-12-24, Leopold and Wolman and Deike and White not opened. Nothing read measures a cave |
 | Meander amplitude | 0.08 to 0.15 of the wavelength | chosen within what a sinuosity of 1.1 to 1.3 gives | chosen, said so |
 | Phreatic loop amplitude | at most 1.2 m, and never past the member's margin | Ford and Ewers's states 3 and 4 (a well-fissured rock); the member's margin rules | chosen within the model |
-| Scallop length | `22,500 nu / v`, nu = 1.307e-6 m2/s (water at 10 C); 0.59 m at the default 0.05 m/s | Curl 1966: the scallop Reynolds number on the mean velocity and the scallop's length is about 22,500 (Blumberg and Curl 1974 give 2,200 on the friction velocity; Thomas 1979 about 1,000 across many materials) | Read (the constant, in a 2019 paper quoting it); Curl 1974's refinement by conduit size is owed |
-| Scallop depth | 0.12 of its length | **chosen**: it was carried as Blumberg and Curl 1974's flute profile, and no source opened gives it. What was read is for ice and is shallower: about 0.08 for scallops grown in a flume (Bushuk and others 2019, against the 0.02 an earlier theory gives), about 0.06 for mature ripples (Ashton and Kennedy 1972's, in Claudin, Durán and Andreotti 2017). Limestone may differ; none was found measured | Not opened, 2026-12-24 (its abstract gives the Reynolds number, 2,200, and no depth) |
-| Scallop asymmetry | steep on the upstream side, long on the downstream | Curl 1966, as Bushuk and others 2019 restate him: the steeper slope is the crest's lee side, which is the hollow's upstream wall; their own ice does the same. How much steeper (reaches of 0.42 and 0.78 of a length) is chosen | Not opened, 2026-12-24; the sense read in the later paper |
+| Scallop length | `22,500 nu / v`, nu = 1.307e-6 m2/s (water at 10 C); 0.59 m at the default 0.05 m/s | Curl 1966: the scallop Reynolds number on the mean velocity and the scallop's length is about 22,500 (Blumberg and Curl 1974 give 2,200 on the friction velocity; Thomas 1979 about 1,000 across many materials) | **Second-hand**: the constant read in a 2019 paper quoting it, Curl 1966 not opened; Curl 1974's refinement by conduit size is owed |
+| Scallop depth | 0.12 of its length | **chosen**: it was carried as Blumberg and Curl 1974's flute profile, and no source opened gives it. What was read is for ice and is shallower: about 0.08 for scallops grown in a flume (Bushuk and others 2019, against the 0.02 an earlier theory gives), about 0.06 for mature ripples (Claudin, Durán and Andreotti 2017; Ashton and Kennedy 1972, as cited there, not opened). Limestone may differ; none was found measured | Not opened, 2026-12-24 (its abstract gives the Reynolds number, 2,200, and no depth) |
+| Scallop asymmetry | steep on the upstream side, long on the downstream | Bushuk and others 2019, introduction (Curl 1966, as cited there, not opened): the steeper slope is the crest's lee side, which is the hollow's upstream wall; their own ice does the same. How much steeper (reaches of 0.42 and 0.78 of a length) is chosen | **Second-hand**: the sense read 2026-12-24 in the later paper |
 | Hall's roof, stable span | a fixed beam of one bed: `L = sqrt(2 S t / (rho g))` | beam theory, below; White and White 1969 apply it to cave roofs | Derived; the application Read (White and White 2003 restate it) |
 | Hall falls in | cover under 0.33 of the span | Hatzor, Wainshtein and Bakun Mazor 2010: caverns to 18 m span stand at a cover of a third of the span; a 40 m span shows partial collapse | Read |
 | Breakdown's shapes | slabs a bed thick, blocks, chips | Davies 1949's classes, in White and White 2003 | Read |
@@ -122,7 +122,7 @@ section, joined by steep short passages.
 - Claudin, P., Durán, O., and Andreotti, B. (2017). Dissolution instability and roughening
   transition. arXiv:1710.10507. Read 2026-12-24.
 - Curl, R. L. (1966). Scallops and flutes. *Transactions of the Cave Research Group of Great
-  Britain* 7, 121-160.
+  Britain* 7, 121-160. As cited in later papers (Bushuk and others 2019 among them), not opened.
 - Curl, R. L. (1974). Deducing flow velocity in cave conduits from scallops. *NSS Bulletin* 36(2),
   1-5.
 - Blumberg, P. N., and Curl, R. L. (1974). Experimental and theoretical studies of dissolution
@@ -151,7 +151,8 @@ section, joined by steep short passages.
   Speleological Society, 408-426.
 - Leopold, L. B., and Maddock, T. (1953). The hydraulic geometry of stream channels and some
   physiographic implications. *US Geological Survey Professional Paper* 252.
-- Leopold, L. B., and Wolman, M. G. (1960). River meanders. *GSA Bulletin* 71, 769-794.
+- Leopold, L. B., and Wolman, M. G. (1960). River meanders. *GSA Bulletin* 71, 769-794. As cited in
+  Rinaldi and Johnson 1997, not opened.
 - Mahmud, K., Mariethoz, G., Baker, A., Treble, P. C., Markowska, M., and McGuire, E. (2016).
   Estimation of deep infiltration in unsaturated limestone environments using cave lidar and drip
   count data. *Hydrology and Earth System Sciences* 20, 359-373. CC BY 3.0.
