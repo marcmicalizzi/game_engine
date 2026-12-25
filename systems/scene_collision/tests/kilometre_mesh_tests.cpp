@@ -1074,11 +1074,12 @@ u32 compare_cuts(const renderer::SceneData& scene, const ProxySource& copy,
 // nothing. **And since W286 by both rules** — a triangle no larger than `k_own_reach_m` its
 // centre's tile's alone, and every tile keeping what reaches it — each against the test's own
 // reading (`reference_cut`). On the sheet as laid, turned and stretched, 30 km wide, two
-// kilometres across (its tree a level deeper), and tipped and mirrored (pitched about x, turned about y, its x axis
-// negative: the query's terms a turn about y alone leaves at zero), round the block, on tiles of
-// the sheet 400 m off it, at a corner of the sheet and on the middle of an edge (where the tree's
-// root box ends); and on the block's facades cut to their tiles too (`clip_tiles` 1: every facade
-// reaching more than one tile), meshes with walls, reveals and sills at eight scales.
+// kilometres across (its tree a level deeper), and tipped and mirrored (pitched about x, turned
+// about y, its x axis negative: the query's terms a turn about y alone leaves at zero), round the
+// block, on tiles of the sheet 400 m off it, at a corner of the sheet and on the middle of an edge
+// (where the tree's root box ends); and on the block's facades cut to their tiles too
+// (`clip_tiles` 1: every facade reaching more than one tile), meshes with walls, reveals and sills
+// at eight scales.
 TEST_CASE("scene_collision: a tile's cut is the triangles W272's cut kept, word for word") {
   struct Laid {
     facade_fixture::Sheet sheet;
