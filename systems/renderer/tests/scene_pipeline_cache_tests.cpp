@@ -128,6 +128,37 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   traced.shadows = !traced.shadows;
   CHECK(scene_pipeline_list_key(hills, traced, k_target) != key);
   CHECK(scene_pipeline_list_key(hills, resolved, gfx::Format::B8G8R8A8Unorm) != key);
+
+  // T477: two switches the description carries. The highlight's (R458) is a constant of every
+  // resolve pipeline, so it names another list over any scene.
+  {
+    const ScopedTunable highlight("renderer.ambient.highlight", "true");
+    CHECK(scene_pipeline_list_key(hills, resolved, k_target) != key);
+  }
+  CHECK(scene_pipeline_list_key(hills, resolved, k_target) == key);
+  // The water's walk through the depth (R462) is another module and a constant where there is water
+  // and the resolve traces nothing, and nothing anywhere else.
+  REQUIRE_FALSE(resolved.shadows);
+  const u64 with_traced_water = scene_pipeline_list_key(lake, traced, k_target);
+  CHECK(with_traced_water != with_water);
+  {
+    const ScopedTunable march("renderer.water.march_steps", "16");
+    const u64 marched = scene_pipeline_list_key(lake, resolved, k_target);
+    CHECK(marched != with_water);
+    // Its value is in the constant, so another count of steps is another compile and another list;
+    // this is the constant alone, since both counts take the one module.
+    const ScopedTunable longer("renderer.water.march_steps", "24");
+    CHECK(scene_pipeline_list_key(lake, resolved, k_target) != marched);
+    CHECK(scene_pipeline_list_key(hills, resolved, k_target) == key);
+    CHECK(scene_pipeline_list_key(lake, traced, k_target) == with_traced_water);
+  }
+  CHECK(scene_pipeline_list_key(lake, resolved, k_target) == with_water);
+  // A clear coat (R469) is a mesh file's to state, and none has been opened when the list is named:
+  // its switch names nothing, and a scene that does hold one keeps its pipelines in this file.
+  {
+    const ScopedTunable coat("renderer.material.clear_coat", "1");
+    CHECK(scene_pipeline_list_key(hills, resolved, k_target) == key);
+  }
 }
 
 TEST_CASE("renderer: a load names its own list's cache file, and none on a device that keeps one") {
