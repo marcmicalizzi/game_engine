@@ -20,6 +20,10 @@ found no device and passes; that is the expected answer, not a failure.
 
 Some tests open a window for a moment.  Let them.
 
+The programs are the engine's, under the Apache License 2.0 (LICENSE and NOTICE).
+They hold other people's work too: third_party\LICENSES.md lists it, and
+third_party\licenses holds each work's own licence text.
+
 Details: bundle.json lists every test, and the tests left out of the bundle with
 the reason.  run-tests.ps1 -ListOnly prints both without running anything, and
 -Filter <name> runs a subset.

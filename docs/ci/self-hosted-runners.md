@@ -130,6 +130,8 @@ network does not think about. In it:
   from `ctest --show-only=json-v1`** rather than from a glob: each test's executable, arguments,
   labels, `RESOURCE_LOCK` and timeout, because ctest is the only thing that knows them and the
   runner has to serialize the GPU end-to-end tests exactly the way a ctest run does.
+- `LICENSE`, `NOTICE` and `third_party/` — the engine's licence, the licence listing and the licence
+  text of every component the build fetched. A bundle that cannot find one is refused ([package notices](package-notices.md)).
 - `run-tests.ps1`, `run-tests.cmd`, `README.txt`.
 
 **On the far end**: unzip the folder, double-click `run-tests.cmd`, send back `results.json`,

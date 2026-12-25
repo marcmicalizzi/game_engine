@@ -43,7 +43,15 @@
                   hotload ABI version, the export date, the scenes carried
     README.md     what the folder is, the three commands, where the contract is documented
     LICENSE       the engine's Apache-2.0, which the headers and binaries here are under, with
-                  NOTICE and third_party/LICENSES.md, the components the binaries link
+                  NOTICE
+    third_party/  LICENSES.md, the components the build has, and under licenses/ the licence text of
+                  each: what tools/package-game.ps1 puts in a package made from this folder
+                  (docs/ci/package-notices.md)
+
+  **An SDK without its notices is not exported.** They are collected before anything at -Out is
+  touched, so a component with no licence text is exit 2 with the component and the folder it was
+  looked for in, -Out as it was (an SDK already there is an earlier export, whole, -Force or not) and
+  no -Zip written. sdk.json, by which every reader knows an SDK, is written after them.
 
   It refuses an output inside the repository, and a build without
   build/<preset>/game_modules/build_config.cmake (one configured without the hotload capability,
@@ -124,7 +132,6 @@ if (-not (Test-Path -LiteralPath $walkPoc)) { Refuse "no $walkPoc; it is built w
 if (Test-Path -LiteralPath $OutDir) {
   if ((Get-ChildItem -LiteralPath $OutDir -Force | Measure-Object).Count -gt 0) {
     if (-not $Force) { Refuse "$OutDir exists and is not empty; -Force replaces it" }
-    Remove-Item -LiteralPath $OutDir -Recurse -Force
   }
 }
 
@@ -144,11 +151,37 @@ $schemac = $gm['GM_SCHEMAC']
 if (-not (Test-Path -LiteralPath $schemac -PathType Leaf)) { Refuse "no $schemac (the build's schemac); build the preset first" }
 $schemaRoot = $gm['GM_SCHEMA_ROOT']
 
+# The licences (roadmap T458, docs/ci/package-notices.md): every component's text is found here, while
+# -Out is still as it was, and written first below.
+$noticeModules = @('tools/lib/ThirdPartyNotices.psm1', 'tools/lib/LicenseCheck.psm1')
+try {
+  Import-Module (Join-Path $Root $noticeModules[0]) -Force
+  $collected = Get-ThirdPartyNotices -Root $Root -BuildDir $BuildDir
+}
+catch { Refuse "nothing was exported: $($_.Exception.Message)" }
+# Only what -Force was given for: an empty folder is written into, since it may be the caller's own
+# working directory, which cannot be removed. sdk.json goes first, so that a removal stopped part way
+# (a program still running from the old SDK) leaves nothing that is taken for an SDK. Then the folder,
+# not what it holds one by one: PowerShell refuses to remove a folder the caller stands in before it
+# deletes anything, and that stops a mistyped -Out above the working directory.
+if ($Force -and (Test-Path -LiteralPath $OutDir) -and (Get-ChildItem -LiteralPath $OutDir -Force | Measure-Object).Count -gt 0) {
+  Get-ChildItem -LiteralPath $OutDir -Force -File -Filter 'sdk.json' | Remove-Item -Force
+  Remove-Item -LiteralPath $OutDir -Recurse -Force
+}
+
 Write-Host "export-game-sdk: $Preset from $BuildDir -> $OutDir"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 foreach ($d in @('include', 'schemas', 'bin/game', 'cmake', 'content/sessions', 'tools/lib')) {
   New-Item -ItemType Directory -Force -Path (Join-Path $OutDir $d) | Out-Null
 }
+
+# LICENSE, NOTICE and third_party/: the engine's own licence and the notices of what the binaries
+# hold, at the paths NOTICE names. The module that writes them here goes along, because it is what
+# the SDK's package-game.ps1 reads them back with: neither script spells the place.
+try { $notices = Write-ThirdPartyNotices -Root $Root -Collected $collected -Destination $OutDir }
+catch { Refuse "$OutDir is not an SDK, it has no sdk.json: $($_.Exception.Message)" }
+foreach ($rel in $noticeModules) { Copy-Item -LiteralPath (Join-Path $Root $rel) -Destination (Join-Path $OutDir 'tools/lib') -Force }
+Write-Host ("notices:  {0} works, {1} files ({2:N1} MB); not in this build: {3}" -f $notices.Carried, $notices.Files.Count, ($notices.Bytes / 1MB), $(if ($notices.NotInBuild) { $notices.NotInBuild -join ', ' } else { 'none' }))
 
 # include/: the contents of each listed directory, merged. Every one of them is a module's public
 # include/ (core/<module>/include holds core/<module>/..., foundation/hotload/include holds
@@ -366,15 +399,8 @@ $sdkJson = [ordered]@{
 }
 Write-Utf8 (Join-Path $OutDir 'sdk.json') ($sdkJson | ConvertTo-Json -Depth 8)
 
-# ---- README.md and the licence ----------------------------------------------------------------
+# ---- README.md --------------------------------------------------------------------------------
 
-Copy-Item -LiteralPath (Join-Path $Root 'LICENSE') -Destination (Join-Path $OutDir 'LICENSE') -Force
-if (Test-Path -LiteralPath (Join-Path $Root 'NOTICE')) { Copy-Item -LiteralPath (Join-Path $Root 'NOTICE') -Destination (Join-Path $OutDir 'NOTICE') -Force }
-# NOTICE names third_party/LICENSES.md for the components the binaries link (ADR-0014), so the file
-# travels at that path with them; every one of them is permissive and asks for its notice beside a
-# binary, and engine-content (T233) links none that engine-view does not.
-New-Item -ItemType Directory -Force -Path (Join-Path $OutDir 'third_party') | Out-Null
-Copy-Item -LiteralPath (Join-Path $Root 'third_party/LICENSES.md') -Destination (Join-Path $OutDir 'third_party/LICENSES.md') -Force
 $commitShort = ([string]$stamp.commit).Substring(0, [Math]::Min(12, ([string]$stamp.commit).Length))
 $sceneList = ($carried | ForEach-Object { "- ``$($_.scene)``$(if ($_.world) { ' (streams a world)' })$(if ($_.kits_generated.Count) { ' - its ruins kit generated at export' })" }) -join "`n"
 $readme = @"
@@ -456,7 +482,8 @@ $sceneList
 | | ``input-map.json``: the action map the SDK's engine-view flies with and its ``hash``; pin it by this file (``tools/run-game.ps1`` passes it as ``--input-map``) |
 | ``tools/`` | the three commands and ``lib/GameContent.psm1`` |
 | ``sdk.json`` | the commit, preset, baseline, ABI, date and scenes |
-| ``LICENSE``, ``NOTICE``, ``third_party/LICENSES.md`` | the engine's licence and the components its binaries link |
+| ``LICENSE``, ``NOTICE`` | the engine's licence |
+| ``third_party/`` | ``LICENSES.md``, the components the engine's build has, and the licence text of each under ``licenses/`` |
 
 ## Requirements
 
@@ -473,7 +500,9 @@ which nothing writes yet.
 The headers, binaries and content in this folder are the engine's, under the Apache License 2.0
 (``LICENSE``, ``NOTICE``): a game built against them owes attribution and nothing else. The
 third-party components the binaries link are listed with their licences in
-``third_party/LICENSES.md``, every one permissive. The game's
+``third_party/LICENSES.md``, every one permissive, and each one's licence text is under
+``third_party/licenses/``. Those licences ask for the texts wherever the binaries go:
+``tools/package-game.ps1`` puts them in every zip it makes, and makes none without them. The game's
 own code, assets and licence are the author's — the engine's own reference game chose GPL-3.0 code
 with non-commercial assets (its ADR-0047), and nothing here chooses for anyone else.
 "@

@@ -67,8 +67,9 @@ is tested and what the engine's own test of the kit does.
 
 The engine side of a game repository is **one folder the author copies**, written by
 `tools/export-game-sdk.ps1 -Preset msvc-release -Out <dir> [-Zip <file>]` from a built preset of the
-engine's tree (the exporter refuses an output inside the repository and a build without the hotload
-capability, whose `build/<preset>/game_modules/build_config.cmake` does not exist). Its `README.md`
+engine's tree (the exporter refuses an output inside the repository, a build without the hotload
+capability, whose `build/<preset>/game_modules/build_config.cmake` does not exist, and one in which a
+third-party component's licence text cannot be found, [package notices](ci/package-notices.md#the-sdk)). Its `README.md`
 describes it; in short:
 
 | Path | What |
@@ -80,7 +81,8 @@ describes it; in short:
 | `content/` | `test-scenes/desert-endless/` and `ruins-walk/` (with its ruins kit generated at export, since the tree never commits it), with every file each names, `sessions/walk-synthetic.jsonl` (recorded against the map below), `input-map.json`, the action map the SDK's engine-view flies with and its hash (`--dump-action-map`), and `materials/`, the material pack, when the exporting checkout had one ([below](#packaging-and-reading-what-comes-back)) |
 | `tools/` | the three commands below, and `lib/GameContent.psm1` |
 | `sdk.json` | the engine commit, whether it was dirty, the preset, the CPU baseline, the hotload ABI version, the export date, the scenes carried |
-| `LICENSE`, `NOTICE`, `third_party/LICENSES.md` | the engine's Apache-2.0, which everything in the folder is under, and the permissive third-party components its binaries link, at the path `NOTICE` names |
+| `LICENSE`, `NOTICE` | the engine's Apache-2.0, which everything of the engine's in the folder is under |
+| `third_party/` | `LICENSES.md`, the permissive third-party components its binaries link, at the path `NOTICE` names, and under `licenses/` the licence text of every component the build fetched |
 
 ```powershell
 tools/build-module.ps1 -Source <dir> -Out <file.dll>                      # the engine's compiler, flags and schemac
@@ -477,6 +479,11 @@ pack's role. Running from the SDK by hand, pass it on: `tools/run-game.ps1 ... -
 "--materials content\materials"`. The pack's images are generated sets whose licences are in its
 `LICENSES.md`; a game that ships them ships that file with them.
 
+**The licences.** A package carries the engine's `LICENSE` and `NOTICE` and the licence text of every
+third-party component the engine's build fetched, or it is not made. The script takes them from the
+SDK, which was exported with them ([package notices](ci/package-notices.md#the-sdk)). They cover
+engine-view; the game's own licence is the author's to add.
+
 Reading a report: `exit` says how the run ended — `reason` is `end_run` when the module ended it (the
 object it handed `end_run` is `game.result`), `game_error` when the module failed (`game.error` has
 the line), `closed` or `escape` when the tester did, `error` when the engine could not run
@@ -535,7 +542,7 @@ the repository the SDK's tool builds a committed mesh (`content/test-scenes/tree
 into its `ddc/`, `info` reads it back, `matgen` writes one set at 64 texels into its
 `content/materials/generated`, and `matgen` with no `--out` refuses. Exported from `msvc-release` the
 SDK is 99.5 MB in 102 files and its zip 32.4 MB, of which `engine-content` is 25.4 MiB and 9.5 MiB
-compressed. T239 (2026-11-27) added two more: `bin/engine-host.exe` and `bin/engine-cli.exe` are there, and the SDK's `engine-cli` starts the SDK's `engine-host` outside any checkout and lists `render.load` and `render.capture`; with them the SDK exported from `msvc-debug` was 217.5 MB.
+compressed. T239 (2026-11-27) added two more: `bin/engine-host.exe` and `bin/engine-cli.exe` are there, and the SDK's `engine-cli` starts the SDK's `engine-host` outside any checkout and lists `render.load` and `render.capture`; with them the SDK exported from `msvc-debug` was 217.5 MB. T458 (2026-12-24) added the licences: the texts are in the SDK and in the zip packed from it, and an export from a build with a component's text missing exits 2 and leaves nothing, or leaves the SDK that was there. Those cases have not been run on a built preset yet.
 
 The window host also exposes `GameTick.render_frame_ms`, `render_frame_serial` and
 `render_elapsed_s` (tick schema v3). These are observation only: the last wall-clock
