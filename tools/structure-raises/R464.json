@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R464",
-  "reason": "The renderer page says what a lamp's two new fields are, refuse and cost, and the gfx page names the constant",
+  "reason": "The renderer page says what the two new fields of a lamp are, refuse and cost and who reads the word, and the gfx page names the constant",
   "date": "2026-12-25",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 7716,
-    "page:docs/subsystems/gfx.md": 497
+    "page:docs/subsystems/renderer.md": 8267,
+    "page:docs/subsystems/gfx.md": 616
   }
 }
