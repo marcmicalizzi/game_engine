@@ -86,8 +86,8 @@ function Run([string]$script, [string[]]$arguments) {
 # own has $pen's name in it, which no other folder has; every link leads to a folder of $pen; and the
 # stand-in has no build, so the exporter stops at the refusal for that before it empties its -Out.
 # Never give that stand-in a build. The second one, $works/repo, has a build of empty files, so that the
-# exporter does empty its -Out; each it is given is a folder of $pen by the same three rules, and the
-# one relative climb, two folders, ends in $pen from the caller's folder, the script's and the root.
+# exporter does empty its -Out; each it is given is a folder of $pen by the same three rules, and no
+# relative climb, two folders at the most, leaves $pen from the caller's folder, the script's or the root.
 $pen = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) ("engine-sdk-out-test-" + [System.Guid]::NewGuid().ToString('N'))))
 $ring = Join-Path $pen 'outer/ring'
 $standIn = [System.IO.Path]::GetFullPath((Join-Path $ring 'repo'))
@@ -136,25 +136,12 @@ function Get-Bare([string]$text) {
   return ($text -replace '\x1b\[[0-9;]*m', '' -replace '\r?\n\s*\|', '') -replace '\s', ''
 }
 # The exporter in a process of its own, started from $from: the folder is the process's directory and
-# the session's location both. It is asked no question, having nobody to answer one, and one that is not
-# done in two minutes is left to itself and told of, so that nothing here waits on it.
+# the session's location both. It has nobody to answer a question, so it is told to ask none, and one
+# that never ran or is not done in two minutes fails the check after it (tools/lib/TestChild.psm1).
 function Invoke-Exporter([string]$script, [string]$from, [string[]]$arguments) {
-  $info = [System.Diagnostics.ProcessStartInfo]::new('pwsh')
-  $info.WorkingDirectory = $from
-  $info.UseShellExecute = $false
-  $info.RedirectStandardOutput = $true
-  $info.RedirectStandardError = $true
-  $info.RedirectStandardInput = $true
-  foreach ($a in @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script) + $arguments) { $info.ArgumentList.Add($a) }
-  $process = [System.Diagnostics.Process]::Start($info)
-  $process.StandardInput.Close()
-  $said = $process.StandardOutput.ReadToEndAsync()
-  $errors = $process.StandardError.ReadToEndAsync()
-  if (-not $process.WaitForExit(120000)) {
-    Write-Host "  note  an exporter was not done in 120 s and is left: process $($process.Id)"
-    return [pscustomobject]@{ Code = 124; Output = '' }
-  }
-  return [pscustomobject]@{ Code = $process.ExitCode; Output = $said.Result + $errors.Result }
+  Push-Location -LiteralPath $from
+  try { $r = Invoke-TestChild -Script $script -Arguments $arguments -HostArguments '-NonInteractive', '-ExecutionPolicy', 'Bypass' -TimeoutSeconds 120 } finally { Pop-Location }
+  return [pscustomobject]@{ Code = $r.Code; Output = $r.Out }
 }
 
 $penStarted = Get-Date
@@ -262,8 +249,9 @@ exit $LASTEXITCODE
 
   # ---- -Force replaces an empty folder or an export, and nothing else ------------------------------
   # The build of this stand-in is files with nothing in them, and its exported command lists a folder
-  # that does not exist: the exporter empties its -Out, marks it, and is refused at that folder, which
-  # is an export stopped part way. No program of it is ever started.
+  # that does not exist: the exporter empties its -Out, marks it, writes the notices (T458) of the one
+  # component this build has, and is refused at that folder, which is an export stopped part way. No
+  # program of it is ever started.
   $workRepo = Join-Path $works 'repo'
   $worksExporter = Join-Path $workRepo 'tools/export-game-sdk.ps1'
   Copy-Exporter $workRepo
@@ -274,6 +262,14 @@ exit $LASTEXITCODE
   $never = Join-Path $workRepo 'never-made/include'
   $gm = [ordered]@{ GM_CXX = 'none'; GM_FLAGS = ''; GM_DEFINES = ''; GM_INCLUDES = $never; GM_SCHEMAC = (Join-Path $stub "bin/schemac$suffix"); GM_SCHEMA_ROOT = (Join-Path $workRepo 'schemas'); GM_SUFFIX = '.none' }
   Add-File (Join-Path $stub 'game_modules/build_config.cmake') (@($gm.Keys | ForEach-Object { "set($_ [==[$($gm[$_])]==])" }) -join "`n")
+  Add-File (Join-Path $stub 'CMakeCache.txt') 'FETCHCONTENT_SOURCE_DIR_ALPHA:PATH='
+  Add-File (Join-Path $stub '_deps/alpha-src/LICENSE') "MIT License`n`nCopyright (c) 2020 Alpha`n`nPermission is hereby granted, free of charge, to any person obtaining a copy"
+  Add-File (Join-Path $workRepo 'LICENSE') 'the engine''s licence'
+  Add-File (Join-Path $workRepo 'NOTICE') 'the engine''s notice'
+  Add-File (Join-Path $workRepo 'third_party/LICENSES.md') (@('# Third-party components', '', '| Component | Version | License | Used by | How obtained | Declared as |', '|---|---|---|---|---|---|',
+    '| alpha | 1.0 | MIT | domain/x | FetchContent | `alpha` |') -join "`n")
+  $stoppedAt = @($markName, 'LICENSE', 'NOTICE', 'third_party/LICENSES.md', 'third_party/licenses/alpha/LICENSE', 'third_party/licenses/index.json',
+                 'tools/lib/LicenseCheck.psm1', 'tools/lib/ThirdPartyNotices.psm1')
   $wentOn = Get-Bare "lists $never, which does not exist"
   $noMark = 'is not empty and has no mark of an export'
   $sdks = [System.IO.Path]::GetFullPath((Join-Path $pen 'outer/sdks'))
@@ -284,12 +280,17 @@ exit $LASTEXITCODE
     [System.IO.File]::SetAttributes((Join-Path $folder 'README.md'), [System.IO.FileAttributes]::ReadOnly)
     $null = Add-Link (Join-Path $folder 'to-repo') $workRepo
   }
-  # What a run that replaced $folder leaves: the mark, a plain file with words in it, no other file and no
-  # link, and everything outside the folder as it was.
+  # What a run that replaced $folder leaves: the files it wrote before it was stopped and no other, no
+  # link, the mark a plain file with words in it and none written before it, and everything outside the
+  # folder as it was.
   function Test-Replaced($run, [string]$folder, [string]$was) {
     $files = @(Get-ChildItem -LiteralPath $folder -Recurse -Force | Where-Object { $_ -is [System.IO.FileInfo] -or $_.LinkType })
-    return $run.Code -eq 2 -and (Get-Bare $run.Output).Contains($wentOn) -and $files.Count -eq 1 -and $files[0].Name -ceq $markName -and
-      $files[0].Length -gt 0 -and -not $files[0].LinkType -and $files[0].DirectoryName -eq $folder -and (Get-Outside (Get-PenState) $folder) -ceq (Get-Outside $was $folder)
+    $names = @($files | ForEach-Object { [System.IO.Path]::GetRelativePath($folder, $_.FullName).Replace('\', '/') } | Sort-Object -CaseSensitive) -join '|'
+    $mark = Get-Item -LiteralPath (Join-Path $folder $markName) -Force -ErrorAction SilentlyContinue
+    return $run.Code -eq 2 -and (Get-Bare $run.Output).Contains($wentOn) -and $names -ceq (@($stoppedAt | Sort-Object -CaseSensitive) -join '|') -and
+      $mark -and $mark.Length -gt 0 -and @($files | Where-Object { $_.LinkType }).Count -eq 0 -and
+      $mark.LastWriteTimeUtc -le (Get-Item -LiteralPath (Join-Path $folder 'third_party/licenses/index.json')).LastWriteTimeUtc -and
+      (Get-Outside (Get-PenState) $folder) -ceq (Get-Outside $was $folder)
   }
   $elsewhereMark = Join-Path $pen 'outer/marks'
   Add-File (Join-Path $elsewhereMark $markName) 'a mark of another folder'
@@ -414,19 +415,73 @@ exit $LASTEXITCODE
   $run = Invoke-Exporter $worksExporter $caller @('-Out', $halfWay, '-Force')
   Check (Test-Replaced $run $halfWay $was) 'and is with it'
 
-  # A removal that stopped part way, at a file a program holds open: the mark goes last, so it is still there.
+  # A removal that stopped part way, at a file a program holds open. sdk.json goes first, so what is left
+  # is never taken for an SDK (T458), and the mark last, so the next -Force may finish the job.
   if ($IsWin) {
     $held = Join-Path $sdks 'held'
     Add-OldExport $held
     Add-File (Join-Path $held $markName) 'a mark'
     $was = Get-PenState
-    # A file beside the mark and after it by name, so that a removal in the folder's own order meets the mark first.
     $open = [System.IO.File]::Open((Join-Path $held 'sdk.json'), 'Open', 'Read', 'None')
     try { $run = Invoke-Exporter $worksExporter $caller @('-Out', $held, '-Force') } finally { $open.Dispose() }
-    Check ($run.Code -ne 0 -and -not (Get-Bare $run.Output).Contains($wentOn) -and (Test-Path -LiteralPath (Join-Path $held $markName) -PathType Leaf)) 'a removal stopped at a file in use leaves the mark'
+    Check ($run.Code -ne 0 -and -not (Get-Bare $run.Output).Contains($wentOn) -and (Get-PenState) -ceq $was) 'a removal starts at sdk.json: stopped there, by a program that holds it, nothing has gone'
+    # The last name in the folder, so that every other had its turn before it, in the folder's own order.
+    $lastFile = Join-Path $held 'zz.txt'
+    Add-File $lastFile 'the last'
+    $open = [System.IO.File]::Open($lastFile, 'Open', 'Read', 'None')
+    try { $run = Invoke-Exporter $worksExporter $caller @('-Out', $held, '-Force') } finally { $open.Dispose() }
+    $left = @(Get-ChildItem -LiteralPath $held -Force | ForEach-Object { $_.Name } | Sort-Object) -join '|'
+    Check ($run.Code -ne 0 -and -not (Get-Bare $run.Output).Contains($wentOn) -and $left -ceq "$markName|zz.txt") "stopped at the last file it leaves that one and the mark (left $left)"
     $run = Invoke-Exporter $worksExporter $caller @('-Out', $held, '-Force')
     Check (Test-Replaced $run $held $was) 'and the next -Force replaces what it left'
   }
+
+  # A caller that stands in the folder is refused before anything goes, whichever of its two places it is:
+  # the session's location or the process's directory, which part once a session has moved.
+  $stood = Join-Path $sdks 'stood'
+  Add-OldExport $stood
+  Add-File (Join-Path $stood $markName) 'a mark'
+  # By where it leads this one holds the output, and by its own name it is inside it.
+  $null = Add-Link (Join-Path $stood 'to-above') (Join-Path $pen 'outer')
+  $toStood = Add-Link (Join-Path $linkDir 'to-stood') $stood
+  $moved = Join-Path $caller 'moved.ps1'
+  [System.IO.File]::WriteAllText($moved, @'
+param([string]$Exporter, [string]$Session, [string]$Process, [string]$Out, [switch]$Force)
+if ($Session) { Set-Location -LiteralPath $Session }
+if ($Process) { [Environment]::CurrentDirectory = $Process }
+& $Exporter -Out $Out -Force:$Force
+exit $LASTEXITCODE
+'@)
+  $places = @(
+    @{ What = 'in it'; From = $stood; Says = 'is' }
+    @{ What = 'in a folder of it'; From = (Join-Path $stood 'bin'); Says = 'is inside' }
+    @{ What = 'in it, which it names `.`'; From = $stood; Out = '.'; Says = 'is' }
+    @{ What = 'in a folder of it, which it names `..`'; From = (Join-Path $stood 'bin'); Out = '..'; Says = 'is inside' }
+    @{ What = 'in it by a link'; From = $toStood; Says = 'is' }
+    @{ What = 'in it, the output given by a link'; From = (Join-Path $stood 'bin'); Out = $toStood; Says = 'is inside' }
+    @{ What = 'in a link of it that leads out of it'; From = (Join-Path $stood 'to-repo'); Says = 'is inside' }
+    @{ What = 'in a link of it to a folder that holds it'; From = (Join-Path $stood 'to-above'); Says = 'is inside' }
+    @{ What = 'in it by the session''s location alone'; Session = (Join-Path $stood 'bin'); Says = 'is inside' }
+    @{ What = 'in it by the process''s directory alone'; Process = (Join-Path $stood 'bin'); Says = 'is inside' }
+  )
+  $was = Get-PenState
+  foreach ($case in $places) {
+    $asked = @('-Out', $(if ($case.Out) { $case.Out } else { $stood }), '-Force')
+    $run = if ($case.From) { Invoke-Exporter $worksExporter $case.From $asked }
+           elseif ($case.Session) { Invoke-Exporter $moved $caller (@('-Exporter', $worksExporter, '-Session', $case.Session) + $asked) }
+           else { Invoke-Exporter $moved $caller (@('-Exporter', $worksExporter, '-Process', $case.Process) + $asked) }
+    $bare = Get-Bare $run.Output
+    Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "$($case.Says) the output")) -and $bare.Contains((Get-Bare 'run it from a folder outside')) -and -not $bare.Contains($wentOn)) "refused, a caller that stands $($case.What)"
+    Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: a caller $($case.What)"
+  }
+  # Beside it by a name that begins with its own, and above it, it stands in the way of nothing.
+  $besideStood = Join-Path $sdks 'stood-beside'
+  New-Item -ItemType Directory -Force -Path $besideStood | Out-Null
+  $was = Get-PenState
+  $run = Invoke-Exporter $worksExporter $besideStood @('-Out', $stood, '-Force')
+  Check (Test-Replaced $run $stood $was) 'a caller beside it, its name longer by a word, is not refused'
+  $run = Invoke-Exporter $worksExporter $sdks @('-Out', $stood, '-Force')
+  Check (Test-Replaced $run $stood $was) 'nor is one in the folder that holds it'
 
   # A mark in the repository, in the folder that holds it or in a folder of it buys nothing: the
   # repository is asked about first. This stand-in has a build, so nothing else would stop the export.

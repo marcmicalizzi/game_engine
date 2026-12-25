@@ -55,10 +55,12 @@
   no -Zip written. sdk.json, by which every reader knows an SDK, is written after them.
 
   An -Out that is not empty is refused, unless -Force is given and the folder carries the mark: all
-  that is in it is then removed, the mark last, and the SDK written anew, the mark first. A folder that
-  is not empty and has no mark, or whose mark is a link or a folder, is refused with -Force too and
-  nothing in it is touched; so is an SDK exported before there was a mark (2026-12-25), which is removed
-  by hand. A finished SDK keeps its mark: without it no -Force could replace one.
+  that is in it is then removed, sdk.json first and the mark last, and the SDK written anew, the mark
+  first. A folder that is not empty and has no mark, or whose mark is a link or a folder, is refused with
+  -Force too and nothing in it is touched; so is an SDK exported before there was a mark (2026-12-25),
+  which is removed by hand. A finished SDK keeps its mark: without it no -Force could replace one. Run
+  from inside the folder it would empty, it is refused before anything goes; an empty one it may be run
+  from.
 
   Before anything else, with -Force or without, mark or none, it refuses an -Out that is this repository, holds it
   or is inside it, by whatever path either is named (a relative path, another case, a link, a drive
@@ -130,31 +132,58 @@ This folder is a game SDK written by the engine's tools/export-game-sdk.ps1.
 With -Force that script removes everything in this folder and writes it anew, and it does so only
 where this file is. Delete this file to keep what is here.
 '@
-function Test-Marked {
-  $mark = Get-Item -LiteralPath (Join-Path $OutDir $MarkName) -Force -ErrorAction SilentlyContinue
+function Test-Marked([string]$folder) {
+  $mark = Get-Item -LiteralPath (Join-Path $folder $MarkName) -Force -ErrorAction SilentlyContinue
   return $mark -is [System.IO.FileInfo] -and -not ($mark.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
 }
-function Assert-Replaceable {
-  if (-not (Test-Path -LiteralPath $OutDir)) { return }
-  if (-not (Test-Path -LiteralPath $OutDir -PathType Container)) { Refuse "$OutDir is not a folder, and an SDK is one" }
-  if (@(Get-ChildItem -LiteralPath $OutDir -Force).Count -eq 0) { return }
-  if (-not (Test-Marked)) {
-    Refuse "$OutDir is not empty and has no mark of an export (a plain file $MarkName), so nothing in it was touched, and -Force does not change that; if it is an SDK from before the mark, remove it by hand, or export to another folder"
-  }
-  if (-not $Force) { Refuse "$OutDir exists and is not empty; -Force replaces it" }
+# Whether a path an export goes to has something in it; a file there is refused.
+function Test-Holding([string]$folder) {
+  if (-not (Test-Path -LiteralPath $folder)) { return $false }
+  if (-not (Test-Path -LiteralPath $folder -PathType Container)) { Refuse "$folder is not a folder, and an SDK is one" }
+  return @(Get-ChildItem -LiteralPath $folder -Force).Count -gt 0
 }
-# The one place that removes an old export. It asks both questions itself, the repository's first, so no
-# caller can leave one out. The folder itself stays; stopped anywhere, it is marked still or empty.
+function Assert-Marked([string]$folder) {
+  if (Test-Marked $folder) { return }
+  Refuse "$folder is not empty and has no mark of an export (a plain file $MarkName), so nothing in it was touched, and -Force does not change that; if it is an SDK from before the mark, remove it by hand, or export to another folder"
+}
+# Nobody stands in a folder that is emptied: Windows stops at the folder the caller is in, with half of
+# the others gone, and elsewhere the caller is left in a folder that is no more. Both of its places are
+# asked, since they part once a session has moved.
+function Assert-CallerOutside([string]$folder) {
+  foreach ($place in (Get-Location -PSProvider FileSystem).ProviderPath, [System.Environment]::CurrentDirectory) {
+    try { $overlap = Get-PathOverlap -Path $place -Root $folder -Only 'is', 'is inside' }
+    catch { Refuse "the folder this runs from, $place, could not be followed to where it leads, so it may be in the output ${folder}: $($_.Exception.Message)" }
+    if ($overlap) { Refuse "the folder this runs from, $place, $overlap the output $folder, which -Force would empty, so nothing in it was touched; run it from a folder outside" }
+  }
+}
+function Assert-Replaceable {
+  if (-not (Test-Holding $OutDir)) { return }
+  Assert-Marked $OutDir
+  if (-not $Force) { Refuse "$OutDir exists and is not empty; -Force replaces it" }
+  Assert-CallerOutside $OutDir
+}
+# The one place that removes an export: whole, stopped part way or half removed. It asks every question
+# but -Force itself, the repository's first, so no caller can leave one out, and asks them all before
+# anything goes. sdk.json goes first, so that a removal stopped part way (a program still running from
+# the old SDK) leaves nothing that is taken for an SDK (T458), and the mark last, so that the next one
+# may finish it. The folder itself stays.
+function Remove-Export([string]$folder) {
+  Assert-OutsideRepository 'folder' $folder $folder
+  if (-not (Test-Holding $folder)) { return }
+  Assert-Marked $folder
+  Assert-CallerOutside $folder
+  $olds = @(Get-ChildItem -LiteralPath $folder -Force | Where-Object { if ($IsWin) { $_.Name -ne $MarkName } else { $_.Name -cne $MarkName } })
+  # Remove-Item takes a path as Windows reads it, without a dot or a space at its end: `bin.` would be
+  # `bin`, and `.. ` this folder with its mark.
+  foreach ($old in $olds) { if ($IsWin -and $old.Name -match '[. ]$') { Refuse "$folder holds '$($old.Name)', a name Windows takes for another, so nothing in it was touched; remove the folder by hand" } }
+  foreach ($old in @($olds | Where-Object { $_.Name -eq 'sdk.json' }) + @($olds | Where-Object { $_.Name -ne 'sdk.json' })) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+  if (Test-Marked $folder) { Remove-Item -LiteralPath (Join-Path $folder $MarkName) -Force }
+}
+# What -Force is for: the old export at -Out goes, and without -Force there is none to go.
 function Clear-OldExport {
   Assert-OutsideRepository 'output' $Out $OutDir
   Assert-Replaceable
-  if (-not (Test-Path -LiteralPath $OutDir)) { return }
-  $olds = @(Get-ChildItem -LiteralPath $OutDir -Force | Where-Object { if ($IsWin) { $_.Name -ne $MarkName } else { $_.Name -cne $MarkName } })
-  # Remove-Item takes a path as Windows reads it, without a dot or a space at its end: `bin.` would be
-  # `bin`, and `.. ` this folder with its mark. Asked of all before one is removed.
-  foreach ($old in $olds) { if ($IsWin -and $old.Name -match '[. ]$') { Refuse "$OutDir holds '$($old.Name)', a name Windows takes for another, so nothing in it was touched; remove the folder by hand" } }
-  foreach ($old in $olds) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
-  if (Test-Marked) { Remove-Item -LiteralPath (Join-Path $OutDir $MarkName) -Force }
+  Remove-Export $OutDir
 }
 function Write-Utf8([string]$path, [string]$text) {
   [System.IO.File]::WriteAllText($path, $text.Replace("`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false)))

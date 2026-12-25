@@ -350,35 +350,45 @@ try {
   Test-That 'and package-game finds them there, with the module the exporter carried: the zip holds them' {
     $run.Code -eq 0 -and (Read-Zip $zip 'third_party/licenses/alpha/LICENSE') -ceq $mit -and (Read-Zip $zip 'LICENSE') -ceq 'the engine''s licence'
   }
-  # An SDK already at -Out, by the file that marks one and a file no export writes.
+  # An SDK already at -Out, by the file every reader knows one by and a file no export writes. It is an
+  # old export to the exporter once it carries an export's mark (T481), and like any other folder before.
   $old = Join-Path $scratch 'old-sdk'
-  $mark = Join-Path $old 'sdk.json'
+  $oldJson = Join-Path $old 'sdk.json'
   $stray = Join-Path $old 'bin/old.txt'
-  Set-File $mark 'the old mark'
+  $mark = Join-Path $old '.engine-sdk-export'
+  Set-File $oldJson 'the old sdk.json'
   Set-File $stray 'the old file'
-  $export[$export.IndexOf($sdk)] = $old
-  $run = Invoke-Package $t.Root 'export-game-sdk.ps1' $export
-  Test-That 'export-game-sdk over a folder that holds something, without -Force: refused, and the folder is as it was' {
-    $run.Code -eq 2 -and $run.Said -match 'is not empty; -Force replaces it' -and @([IO.Directory]::GetFileSystemEntries($old, '*', 'AllDirectories')).Count -eq 3 -and
-    [IO.File]::ReadAllText($mark) -ceq 'the old mark' -and [IO.File]::ReadAllText($stray) -ceq 'the old file'
+  function Test-OldWhole([int]$entries) {
+    return @([IO.Directory]::GetFileSystemEntries($old, '*', 'AllDirectories')).Count -eq $entries -and [IO.File]::ReadAllText($oldJson) -ceq 'the old sdk.json' -and [IO.File]::ReadAllText($stray) -ceq 'the old file' -and
+      ($entries -eq 3 -or [IO.File]::ReadAllText($mark) -ceq 'the old mark')
   }
+  $export[$export.IndexOf($sdk)] = $old
+  foreach ($extra in @(), @('-Force')) {
+    $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + $extra)
+    Test-That "export-game-sdk$(if ($extra) { ' -Force' }) over an SDK with no mark: refused, naming it, and the folder is as it was" {
+      $run.Code -eq 2 -and $run.Said.Contains('has no mark of an export') -and ($run.Said -replace ' ', '').Contains(($old -replace ' ', '')) -and (Test-OldWhole 3)
+    }
+  }
+  Set-File $mark 'the old mark'
+  $run = Invoke-Package $t.Root 'export-game-sdk.ps1' $export
+  Test-That 'over a marked one, without -Force: refused, and the folder is as it was' { $run.Code -eq 2 -and $run.Said -match 'is not empty; -Force replaces it' -and (Test-OldWhole 4) }
+  # From a folder below -Out, as a mistyped -Out .. would be: nothing at all is touched, sdk.json neither.
+  Push-Location -LiteralPath (Split-Path $stray -Parent)
+  try { $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force') } finally { Pop-Location }
+  Test-That 'with -Force from inside it: refused before anything is removed, and the folder is as it was' { $run.Code -eq 2 -and $run.Said -match 'run it from a folder outside' -and (Test-OldWhole 4) }
   # Windows alone refuses to remove a file that is open, as it does for a program running from there.
   if ($IsWin) {
     $held = [IO.File]::Open($stray, 'Open', 'Read', 'None')
     try { $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force') } finally { $held.Dispose() }
-    Test-That 'with -Force and a file of the old SDK held open: it stops, and what is left has no sdk.json' {
-      $run.Code -ne 0 -and $run.Said -match 'old\.txt' -and (Test-Path $stray) -and -not (Test-Path $mark) -and -not (Test-Path (Join-Path $old 'third_party'))
+    Test-That 'with -Force and a file of the old SDK held open: it stops, and what is left has no sdk.json and still the mark' {
+      $run.Code -ne 0 -and $run.Said -match 'old\.txt' -and (Test-Path $stray) -and -not (Test-Path $oldJson) -and -not (Test-Path (Join-Path $old 'third_party')) -and [IO.File]::ReadAllText($mark) -ceq 'the old mark'
     }
-    Set-File $mark 'the old mark'
   }
-  # From a folder below -Out, as a mistyped -Out .. would be: the stray file is what must outlive it.
-  Push-Location -LiteralPath (Split-Path $stray -Parent)
-  try { $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force') } finally { Pop-Location }
-  Test-That 'with -Force from inside it: it stops before the folder''s content is touched' { $run.Code -ne 0 -and [IO.File]::ReadAllText($stray) -ceq 'the old file' -and -not (Test-Path (Join-Path $old 'third_party')) }
-  Set-File $mark 'the old mark'
+  # On Windows this is the second run over what the first one left, which has to finish the job.
   $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force')
   Test-That 'with -Force: the old content is gone and the export''s own is there' {
-    $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and -not (Test-Path $mark) -and -not (Test-Path $stray) -and @(Test-ThirdPartyNotices -Folder $old).Count -eq 0
+    $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and -not (Test-Path $oldJson) -and -not (Test-Path $stray) -and @(Test-ThirdPartyNotices -Folder $old).Count -eq 0 -and
+    [IO.File]::ReadAllText($mark) -cne 'the old mark'
   }
   Remove-Item -LiteralPath (Join-Path $t.Build '_deps/alpha-src/LICENSE')
   foreach ($p in $packages) {
