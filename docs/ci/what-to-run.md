@@ -1338,7 +1338,8 @@ landed in the same batch, holds over every module of a fixture. Each row's test 
 branch. The fixtures carry a table now, the test was rerun alone on both platforms, and the
 listener check and the budgets, which the failure had cut off, ran after it. **A stack's pre-gate
 check runs `tools/dev.ps1 test -Filter '^tools\.'`** beside the lint, the documentation check and
-the debug build (about six minutes, no GPU): rows that change the tools meet in the tools' own
+the debug build (about six minutes, and about six more since `tools.game_sdk_refusals`; no GPU but
+`tools.game_sdk`'s, whose `engine-view` waits for the lock): rows that change the tools meet in the tools' own
 tests, and a gate is a slow place to learn it.
 
 **And once in a container, when a row changed a tool or its test**:
@@ -1450,7 +1451,7 @@ beside a gate's suites. About 3 s of the middle one are the script's start and t
 **a run gives back about 363 s of a chain and of the desktop's lock** (349 to 368 s over the three). A merge gate
 runs it in `msvc-debug`, `msvc-minimal` and `msvc-no-ecs`, each with locks of its own: three times that, 1,089 s of
 each lock, by multiplying and not timed in a gate. No gate had run the test with the refusals in it, which are of
-the same day: these are seconds the next gates do not hold the locks for, and none is faster than the last for them. The three
+the same day: these are seconds the next gates do not hold the locks for, not a gain on an earlier gate. The three
 containers run it as well, not timed; `msvc-release`'s set does not hold it. How much sooner a
 suite ends is not measured: the part still takes a job slot for as long.
 
