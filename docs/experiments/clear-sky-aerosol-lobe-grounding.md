@@ -99,9 +99,9 @@ The last two are this page's own sum of Mie's series at 550 nm over the three si
 the lower air's remote continental aerosol (taken there from Warneck and Williams 2012, not read), with
 the paper's two pairs of refractive index and scaling, fitted there to a mountain site; its layer near
 25 km is left out. **It is a hand sum and no published table.** What it was checked by: its mean over the
-sphere comes to 1.000 and 1.001, and a second working of the series, which gives a sphere of size
-parameter 5.213 and index 1.55 the scattering efficiency of 3.105 known for it, gives these two rows
-again to their last figure. The sum stops at a radius of 12 µm; carried on to 40 µm the 1.3 row's mean
+sphere comes to 1.000 and 1.001, and a second working of the series, which for a sphere of size
+parameter 5.213 and index 1.55 gives again this sum's own scattering efficiency of 3.105 (reproduced
+independently; no source was opened for it), gives these two rows again to their last figure. The sum stops at a radius of 12 µm; carried on to 40 µm the 1.3 row's mean
 cosine is 0.66. The paper prefers such a sum near the sun and warns that it is poor behind, where real
 particles are not spheres.
 
