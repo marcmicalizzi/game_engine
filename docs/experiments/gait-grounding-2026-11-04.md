@@ -22,15 +22,52 @@ and [apps](../subsystems/apps.md#the-procedural-gait).
 | Running stride | Cavanagh & Kram 1989, *Med Sci Sports Exerc* 21:467 | stride frequency near 1.4 Hz, changing little with speed over the distance-running range; speed is gained by stride length |
 | The walk-to-run transition | Thorstensson & Roberthson 1987, *Acta Physiol Scand* 131:211 | 1.88–2.2 m/s with leg length; the engine's walk (1.5 m/s) is below it and its sprint (5 m/s) far past it |
 
-**How far the numbers were checked.** The sagittal peaks are the values these textbooks give and
-that every gait course reproduces; the originals' tables were not opened in this session (no access
-to the books), and a search returned the same values from secondary sources ([a summary table of
-sagittal ranges by phase](https://pmc.ncbi.nlm.nih.gov/articles/PMC555760/table/T3)): hip about 25°
-flexed at contact and about 10° extended in terminal stance, knee about 20° in loading and about
-60° in early swing, ankle about 10° dorsiflexed in mid stance and about 20° plantarflexed at
-toe-off. The arm-swing, pelvis and running values are those papers' figures as commonly reproduced,
-not re-read from the originals; they are the numbers to check first if the walk reads wrong.
-Grieve's exponent was checked against the reanalysis above.
+**How far the numbers were checked.** None of the books and papers named above for a curve, a
+stride or a proportion has been opened, Grieve's reanalysis apart. Each was asked for on 2026-12-24:
+
+- **Winter 2009; Perry & Burnfield 2010**: printed books, no open copy found.
+- **Kadaba 1990; Novacheck 1998**: the publishers refused the fetch (403), and for Novacheck a
+  repository's copy did too.
+- **Saunders 1953**: no open text found.
+- **Murray 1967**: the publisher's page opened and shows a rights line only; the paper needs access.
+- **Cavanagh & Kram 1989**: a citation with no abstract, on the second author's university's page.
+
+Thorstensson & Roberthson 1987, the walk-to-run transition, was not opened and not asked for that
+day; `k_gait_transition_mps` (2.0, `gait.h`) carries its range, and no curve or stride reads it.
+
+So the walk's sagittal peaks rest on one secondary source, read on 2026-11-04 ([a summary table of
+sagittal ranges by phase](https://pmc.ncbi.nlm.nih.gov/articles/PMC555760/table/T3); its host asked
+for a bot check on 2026-12-24): hip about 25° flexed at contact and about 10° extended in terminal
+stance, knee about 20° in loading and about 60° in early swing, ankle about 10° dorsiflexed in mid
+stance and about 20° plantarflexed at toe-off. The arm-swing, pelvis and running values and the two
+leg proportions are those sources' figures as commonly reproduced, with no opened text behind them;
+they are the numbers to check first if the walk or the run reads wrong. Grieve's exponent was
+checked against the reanalysis above.
+
+**The walk's calibration against an opened paper** (2026-12-24). Gallagher, Pollard and Porter 2010
+(the United States' mining-safety research, no copyright restriction; [crouching](crouch-grounding-2026-11-17.md)
+has the reference) quotes Winter's 1991 natural walk of 53 adults in its Table 1: 1.33 m/s, a stride
+of 1.51 m, 105.3 steps/min. The law below gives 1.39 m there on the reference leg, 8% shorter. Both
+lie inside the 113 ± 9 steps/min above; which walk is the right mean is not settled here.
+
+**The run against two texts that cite Novacheck** (2026-12-24, both read as text; second hand, so
+they pin nothing). The code is unchanged by either.
+
+| | The page's run | Sciberras 2024, reporting Novacheck 1998 | Hanley 2021, distance runners, no speed given |
+|---|---|---|---|
+| knee, stance peak | 42° at 15% | about 45° | 15 to 20° more than at contact |
+| knee, end of stance | 18° at 39% | about 25° | about 20° |
+| knee, before and at contact | 30° at 92%, 20° at 0% | — | about 30° before landing |
+| knee, swing peak | 92° | about 90° (credited to Zatsiorsky 2000) | 120 to 125° |
+| greatest hip extension | at toe-off | at toe-off | — |
+| pelvis turned furthest forward | **at contact (0%)** | **in mid swing, and already turned back by contact**; at contact is the walk's | — |
+
+The last row is a difference of phase and not of size: the run's pelvis rotation (±5°, peak at 0%)
+follows the walk's timing, where the paper is reported to give running another. Hanley gives a step
+rate of 2.75 to 3.25 a second for distance runners, a stride frequency of 1.38 to 1.63 Hz, which
+holds the 1.40 Hz near its low end. The two: C. Sciberras, master's thesis, University of Jyväskylä,
+2024 (no licence seen); B. Hanley, "The Biomechanics of Distance Running", the accepted manuscript
+in Leeds Beckett University's repository (CC BY-NC-ND 4.0; facts only).
 
 ## The keypoints and the fits
 
