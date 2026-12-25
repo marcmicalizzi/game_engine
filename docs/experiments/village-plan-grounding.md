@@ -139,6 +139,6 @@ the wear is a choice.
 
 ## What to read next
 
-Historic England's *Medieval Settlements* introduction (refused the fetcher), the Wharram Percy toft plans (the figure found was
-an image), and Roberts's *The Making of the English Village* (1987) for measured plans. A measured
-frontage from any of them replaces the inference in the table.
+Historic England's *Medieval Settlements* introduction (refused the fetcher), the Wharram Percy toft
+plans (the figure found was an image), and Roberts's *The Making of the English Village* (1987) for
+measured plans. A measured frontage from any of them replaces the inference in the table.

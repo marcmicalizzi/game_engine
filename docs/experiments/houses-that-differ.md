@@ -75,7 +75,7 @@ edge comes out narrower still is refused and counted, and the count is said at t
 |---|---|
 | Rubble walls were "nine times out of ten" found to have carried renders and limewash; exposed rubble was not meant to be seen, and its stripping is Victorian, the last "150 years or so" | buildingconservation.com, *Traditional lime finishes* (read whole; it is about churches) |
 | Houses normally rendered; farm buildings and boundary walls usually left bare | an East Midlands historic farm buildings report (Archaeology Data Service), a search summary: its host refused (403, 2026-12-24), so the row above stands alone |
-| Stone used as rubble, not worked into regular blocks, in vernacular building | a search summary of designingbuildings.co.uk; **not found** in the two of its pages opened on 2026-12-24 (*Understanding vernacular architecture*, which does not speak of rubble, and *Rubble masonry*, which calls it undressed rough stone and does not say where it was used) |
+| Stone used as rubble, not worked into regular blocks, in vernacular building | a search summary of designingbuildings.co.uk; **not found** in the two of its pages opened on 2026-12-24, © Designing Buildings Ltd. 2026 (*Understanding vernacular architecture*, which does not speak of rubble, and *Rubble masonry*, which calls it undressed rough stone and does not say where it was used) |
 
 So **two houses in sixteen are stone-faced** (`dwellings::describe`, its own draw so the other
 houses keep their wash): the rubble face the rest carry under their limewash, shown where the
