@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "C63",
-  "reason": "protocol.md gains the section on a placement's class and the rule over it (where the check lives, its order, its cost, a blob's class, the cases), and apps.md's import paragraph the sentence on the class the record is stamped with",
+  "reason": "protocol.md gains the section on a placement's class and the rule over it (where the check lives, its order, its cost, what a rollback refused at a later layer leaves, a blob's class, the cases), and apps.md's import paragraph the sentence on the class the record is stamped with",
   "date": "2026-12-25",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/apps.md": 290,
-    "page:docs/subsystems/protocol.md": 8222
+    "page:docs/subsystems/protocol.md": 9265
   }
 }
