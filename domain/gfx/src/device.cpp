@@ -610,6 +610,7 @@ bool Device::memory_budget(MemoryBudget& out) const noexcept {
   // Device-local heaps only: host memory is the system's and is reported elsewhere. On an
   // integrated GPU every heap is device-local and the totals are the shared pool, which is the
   // honest answer there.
+  u32 largest = VK_MAX_MEMORY_HEAPS;
   for (u32 i = 0; i < mem.memoryHeapCount; ++i) {
     if ((mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) continue;
     out.device_local_bytes += mem.memoryHeaps[i].size;
@@ -617,6 +618,19 @@ bool Device::memory_budget(MemoryBudget& out) const noexcept {
       out.budget_bytes += budget.heapBudget[i];
       out.used_bytes += budget.heapUsage[i];
     }
+    if (largest == VK_MAX_MEMORY_HEAPS || mem.memoryHeaps[i].size > mem.memoryHeaps[largest].size)
+      largest = i;
+  }
+  if (largest == VK_MAX_MEMORY_HEAPS) return true;
+  if (out.valid) {
+    out.heap_budget_bytes = budget.heapBudget[largest];
+    out.heap_used_bytes = budget.heapUsage[largest];
+  }
+  if (impl_->handles.allocator != nullptr) {
+    VmaBudget heaps[VK_MAX_MEMORY_HEAPS] = {};
+    vmaGetHeapBudgets(impl_->handles.allocator, heaps);
+    const VmaStatistics& held = heaps[largest].statistics;
+    out.heap_free_bytes = held.blockBytes - held.allocationBytes;
   }
   return true;
 }

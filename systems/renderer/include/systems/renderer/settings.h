@@ -530,6 +530,9 @@ struct ResolvedSettings {
   // blend's (`renderer.reconstruction.weight`, `.clip_still`, `.clip_moving`). What is asked for:
   // where the device has no room, the renderer's own copy goes to off (accumulation_off.h, R495).
   Accumulation accumulation = Accumulation::Off;
+  // R495: what the card's budget must have free beside the accumulation before it is made
+  // (`renderer.reconstruction.accumulation_reserve_mib`; renderer.md, "The budget asked first").
+  u64 accumulation_reserve_bytes = 0;
   u32 reconstruction_phases = 8;
   f32 accumulation_weight = 0.1f;
   f32 accumulation_clip_still = 0.0f;

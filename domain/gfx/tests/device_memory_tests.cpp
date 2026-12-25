@@ -96,6 +96,40 @@ TEST_CASE("gfx: the device memory report counts what is put on the device and in
   gfx::destroy_buffer(device, local);
 }
 
+// R495: the largest device-local heap's own figures beside the sums, which is what an image the
+// size of the target is asked of. Red with another heap's figures read, or the sums'. How far the
+// usage moves is the driver's to say, so it is printed.
+TEST_CASE("gfx: the memory budget gives the largest device-local heap alone") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  gfx::MemoryBudget before;
+  REQUIRE(device.memory_budget(before));
+  CHECK(before.valid == device.features().memory_budget);
+  CHECK(before.heap_budget_bytes <= before.budget_bytes);
+  CHECK(before.heap_used_bytes <= before.used_bytes);
+  CHECK((before.heap_budget_bytes > 0) == before.valid);
+  constexpr u64 k_bytes = 300 * k_mib;
+  gfx::BufferResource made;
+  std::string error;
+  REQUIRE_MESSAGE(
+      gfx::create_buffer(device, k_bytes, gfx::BufferUsage::Storage, false, made, &error), error);
+  gfx::MemoryBudget after;
+  REQUIRE(device.memory_budget(after));
+  gfx::DeviceMemoryReport report;
+  REQUIRE(gfx::device_memory_report(device, report));
+  // Every byte in a block and in no allocation, of all device-local heaps, is at least this one's.
+  CHECK(after.heap_free_bytes <=
+        report.device_local_block_bytes - report.device_local_allocation_bytes);
+  if (before.valid) {
+    MESSAGE("300 MiB made: the largest heap's usage moved "
+            << mib_delta(after.heap_used_bytes, before.heap_used_bytes) << " MiB of a budget of "
+            << after.heap_budget_bytes / k_mib << " MiB");
+  } else {
+    MESSAGE("no memory budget on this device: only the heaps' size is known");
+  }
+  gfx::destroy_buffer(device, made);
+}
+
 // W51-6 (gfx.md, "What the device holds"): the log's events are every make and free in order, a
 // free carrying its make's size and stack, and turning the log on empties them. No device: the
 // log's own entry points, with keys no allocation has.

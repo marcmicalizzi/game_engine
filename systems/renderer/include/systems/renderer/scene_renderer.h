@@ -1015,6 +1015,10 @@ class SceneRenderer {
     // A test's (T448): the zones the GPU timer holds a frame, 0 the renderer's own sum. No host
     // sets it; `timer_capacity_tests.cpp` makes a timer too small with it.
     u32 timer_zones = 0;
+    // A test's (R495): the memory budget the accumulation's question is answered with, in the
+    // device's place (accumulation_off.h). No host sets it; whatever its context points at outlives
+    // the renderer.
+    AccumulationBudgetSource accumulation_budget;
   };
 
   SceneRenderer() noexcept = default;
@@ -1349,11 +1353,16 @@ class SceneRenderer {
   // image and the encode it draws through are the frame passes'.
   u64 accumulation_bytes() const noexcept;
   // **Why the accumulation is off** (accumulation_off.h; renderer.md, "A card with no room for the
-  // accumulation"; R495), for whoever shows the setting: `NoMemory` once the device refused it, at
-  // the load, at a resize or at a switch, until it is asked for again (`request_accumulation`); and
-  // what was refused then, empty otherwise. Asked between frames, on the renderer's thread.
+  // accumulation"; R495), for whoever shows the setting: `NoMemory` once the card's budget had no
+  // room for it or the device refused it, at the load, at a resize or at a switch, until it is
+  // asked for again (`request_accumulation`); and what was refused then, empty otherwise. Asked
+  // between frames, on the renderer's thread.
   AccumulationOffReason accumulation_off_reason() const noexcept;
   const MemoryRefusal& accumulation_refusal() const noexcept { return accumulation_refusal_; }
+  // What the card's budget answered the last time it was asked, and the numbers (renderer.md, "The
+  // budget asked first"): `DoesNotFit` beside `NoMemory` is a fall decided before anything was
+  // made, and another answer beside it one the device refused.
+  const AccumulationFit& accumulation_fit() const noexcept { return accumulation_fit_; }
   // The device bytes of the Hi-Z pyramid and the depth image (R4 stage 1): zero until a frame or a
   // setting reads them — two-pass occlusion or the occlusion term for the one, the direct path or
   // the resolve by pixel class for the other.
@@ -1708,6 +1717,13 @@ class SceneRenderer {
   // the whole of off, in `resolved_` and on the device, said once in the log.
   MemoryRefusal accumulation_refusal_;  // what made this renderer fall; empty while it has not
   MemoryRefusal linear_refusal_;        // `create_linear_target`'s last, empty where it was made
+  // **The budget asked first**: whether `wanted`'s accumulation fits, whole or (`screen_only`) what
+  // a resize makes again. Asked by the load, a resize and a switch on, once each; a false is a
+  // refusal like the device's, and `accumulation_refused` says so. It keeps the answer, and the
+  // bytes a resize gives back before it asks.
+  AccumulationFit accumulation_fit_;
+  u64 accumulation_screen_bytes_ = 0;
+  bool accumulation_fits(const ResolvedSettings& wanted, bool screen_only, std::string* why);
   bool create_inputs(std::string* error);
   bool create_accumulation(std::string* error);
   bool resize_accumulation(std::string* error);
@@ -1732,6 +1748,7 @@ class SceneRenderer {
   // whichever of the two pipelines its slot holds.
   class SunAlternate* sun_alternate_ = nullptr;
   void embed_sun_alternate();
+  bool sun_alternates(const ResolvedSettings& resolved) const noexcept;
   bool create_sun_alternate(std::string* error);
   void destroy_sun_alternate() noexcept;
   void dispatch_sun_pass(gfx::CommandList cb, u32 view, u64 resolve_address, u32 width,

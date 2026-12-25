@@ -31,6 +31,7 @@
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
 
+#include <accumulation_need.h>
 #include <accumulation_pass.h>
 #include <accumulation_switch.h>
 #include <algorithm>
@@ -1556,11 +1557,16 @@ bool SceneRenderer::create_linear_target(std::string* error) {
   destroy_linear_target();
   linear_refusal_ = MemoryRefusal{};
   const gfx::Device& device = *device_;
+  AccumulationExtent extent;  // R495: its bytes are the accumulation's too (accumulation_need.h)
+  extent.width = width_;
+  extent.height = height_;
+  extent.linear = true;
+  const AccumulationMemory image = accumulation_memory(AccumulationPart::Linear, extent);
   if (!gfx::create_image_2d(
-          device, width_, height_, k_frame_pass_format,
+          device, image.width, image.height, image.format,
           gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled,
           linear_, error)) {
-    linear_refusal_ = MemoryRefusal{"linear image", u64{width_} * height_ * 8};  // R495
+    linear_refusal_ = MemoryRefusal{image.name, image.bytes};
     return false;
   }
   if (!gfx::create_image_view(device, linear_, linear_view_, error)) return false;
@@ -1824,12 +1830,13 @@ bool SceneRenderer::create_motion(std::string* error) {
   }
   if (!resolved_.reconstruction_inputs) return batch.end(error);
   // **The engine's own accumulation** (accumulation_pass.h; renderer.md, "Sampling over time: the
-  // accumulation"), only under `renderer.reconstruction.accumulation`; where the device has no
-  // room for it the renderer goes on without it (R495; accumulation_off.h). The batch ends first
-  // whatever was refused: it holds the address of the pass's own pipeline until then.
+  // accumulation"), only under `renderer.reconstruction.accumulation`; where the card's budget or
+  // the device has no room for it the renderer goes on without it (R495; accumulation_off.h). The
+  // batch ends first whatever was refused: it holds the address of the pass's own pipeline until
+  // then.
   if (resolved_.accumulation != Accumulation::Off) {
     std::string why;
-    const bool made = create_accumulation(&why);
+    const bool made = accumulation_fits(resolved_, false, &why) && create_accumulation(&why);
     return batch.end(error) && (made || fall_from_accumulation(why, error));
   }
   if (!create_inputs(error)) return false;
@@ -2330,6 +2337,8 @@ void SceneRenderer::destroy() noexcept {
   destroy_lamp_webs();  // R389
   destroy_linear_target();
   accumulation_refusal_ = linear_refusal_ = MemoryRefusal{};  // R495: a load asks again
+  accumulation_fit_ = AccumulationFit{};
+  accumulation_screen_bytes_ = 0;
   frame_pass_count_ = 0;
   frame_step_count_ = 0;
   targets_.destroy(device);
