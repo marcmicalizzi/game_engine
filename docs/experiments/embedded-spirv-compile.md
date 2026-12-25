@@ -107,7 +107,10 @@ little until it says which: slangc's peak over the shader (`<stem>.cost`, ceilin
 `ENGINE_SHADER_PEAK_CEILING_MB`) and the C++ compiler's over the module's embedded bytes
 (`<stem>.spv.cpp.cost`, ceiling 1,024 MiB, `ENGINE_SHADER_EMBED_CEILING_MB`).
 
-**The two heavy modules' size, and what it costs.** A row that adds SPIR-V to them adds a line here:
+**The two heavy modules' size, and what it costs**, as measured on two days. The table is a record and
+not a ledger: a change that adds SPIR-V owes it nothing, since `build.shader_pool` is the check that
+fails a build whose module has grown past a ceiling. A new measurement is for whoever changes that
+ceiling, the compiler or its version, or how the bytes are embedded:
 
 | Module | Main | SPIR-V bytes | slangc peak MiB | Clang, embedded, peak MiB | driver cold compile, minutes, card and driver named |
 |---|---|---|---|---|---|
@@ -116,12 +119,12 @@ little until it says which: slangc's peak over the shader (`<stem>.cost`, ceilin
 | `visibility_resolve_rt_water_terrain` | 55eb8adda, 2026-12-24 | 8,000,192 | 1,921 | 681 | |
 | `visibility_resolve_rt_water_terrain_stochastic` | 55eb8adda, 2026-12-24 | 8,406,556 | 2,087 | 711 | |
 
-**The last column is owed by every row that is flown**: it needs a graphics card, none was here, and
-whoever flies the binaries fills it. The size has a second cost: **a row adding 2 MB of SPIR-V to
-each heavy module adds about 150 MiB to Clang's peak for each, and also adds to what a driver
-compiles at a first launch** ([the resolve's cold compile](resolve-cold-compile.md) has cold
-compiles measured on a named card and driver, for the smaller modules of its day, and what drives
-that time, which is not the size alone).
+**The last column is empty because it needs a graphics card, and none was here.** No change has to
+fill it; a cold compile that is timed for its own reasons can be entered with its card and driver.
+The size has a second cost: **a row adding 2 MB of SPIR-V to each heavy module adds about 150 MiB to
+Clang's peak for each, and also adds to what a driver compiles at a first launch** ([the resolve's
+cold compile](resolve-cold-compile.md) has cold compiles measured on a named card and driver, for
+the smaller modules of its day, and what drives that time, which is not the size alone).
 
 **Reading any build tree.** `tools/embed-costs.ps1` prints the largest and the sum as JSON, with the
 tree's compiler and version, and compiles nothing (`-Modules` lists every module). It prints two
