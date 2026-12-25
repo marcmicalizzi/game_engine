@@ -24,6 +24,7 @@ struct ViewRain::State {
 
 ViewRain::ViewRain() noexcept = default;
 ViewRain::~ViewRain() { stop(); }
+bool ViewRain::taken() const noexcept { return state_ != nullptr; }
 
 bool ViewRain::take(const renderer::SceneData& scene, std::string* error) {
   stop();
@@ -33,7 +34,12 @@ bool ViewRain::take(const renderer::SceneData& scene, std::string* error) {
   bool falls = false;
   if (!precipitation::read_precipitation(scene.sky->precipitation, rain, falls, error))
     return false;
-  if (!falls || !precipitation::rain_wanted()) return true;
+  if (!falls) return true;
+  if (!precipitation::rain_wanted()) {
+    ENGINE_LOG_INFO(log_view_rain, "the scene's rain is not drawn: its tunable is off",
+                    log::field("tunable", "precipitation.rain"));
+    return true;
+  }
   auto state = std::make_unique<State>();
   state->rain = rain;
   if (!renderer::build_overhead_source(scene, {}, state->overhead, error)) return false;

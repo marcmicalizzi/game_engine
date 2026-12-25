@@ -156,6 +156,9 @@ endif()
 if(TARGET engine::precipitation)
   list(APPEND _view_deps precipitation)
 endif()
+# Its reader with no device, in every configuration: what a scene without rain registers, and that
+# the rain is off until its tunable is on.
+list(APPEND _view_tests tests/view_rain_tests.cpp view_rain.cpp)
 # The scene generators this configuration has (ADR-0046; docs/subsystems/scene_gen.md, "Which
 # generators a host carries"): the build's one list, every module tagged GENERATOR, linked for their
 # registrars, which is what makes `--scene` read a terrain that names the dunes or the tile set's
@@ -283,6 +286,9 @@ if(TARGET engine::volumetrics)
 endif()
 if(TARGET engine::precipitation)
   target_compile_definitions(engine_engine_view PRIVATE ENGINE_VIEW_PRECIPITATION=1)
+  if(TARGET engine_engine_view_tests)
+    target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_PRECIPITATION=1)
+  endif()
 endif()
 
 if(TARGET engine_engine_view_tests)

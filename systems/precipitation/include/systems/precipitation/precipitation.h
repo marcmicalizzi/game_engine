@@ -40,8 +40,8 @@ namespace engine::precipitation {
 // sentence, for a block that is not one or a value out of its range.
 bool read_precipitation(const JsonValue& block, RainDesc& out, bool& falls, std::string* error);
 
-// The tunable `precipitation.rain`, true unless a run turns the rain off: what a host asks before it
-// copies the map's source and makes a pass.
+// The tunable `precipitation.rain`, false unless a run turns the rain on: what a host asks before it
+// copies the map's source and makes a pass. `RainPass` itself does not ask it.
 bool rain_wanted() noexcept;
 
 // The GPU-mirrored block (shaders/rain.slang), one a view and frame slot.

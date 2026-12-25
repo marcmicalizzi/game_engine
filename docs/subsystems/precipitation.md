@@ -2,6 +2,8 @@
 
 What falls from a scene's sky (roadmap W407, 2026-12-23): **the rain**, drawn by one frame pass, and **the overhead map** that stops it, which is the renderer's and `gfx`'s and is described here because rain is its first reader. Snow, rings on water and splashes are the row's later stages and are not here. What the rain's numbers rest on is [rain as measured](../experiments/rain-grounding.md). Nothing on this page has been timed.
 
+**The rain is off by default.** A scene that names rain draws it only with the tunable `precipitation.rain` on (`engine-view --tunable precipitation.rain=true`); off, `engine-view` says in its log that the scene's rain is not drawn, and the scene costs what one without rain does. A host asks the tunable; a `RainPass` made by hand, as the GPU cases make theirs, does not.
+
 A scene asks for rain in its sky:
 
 ```json
@@ -63,7 +65,7 @@ Each of these is a limit of this stage, stated so that a picture is read rightly
 
 ## What a scene without rain executes
 
-Nothing of this module's: `engine-view` reads one `json` field, finds it null, copies no geometry, and registers no pass, so there is no pipeline, buffer, image or map. What every frame of every scene now carries besides is the renderer's: room for a fifth frame pass and for two more zones in the GPU timer's pool, and, on a frame that has some other frame pass, three stores into its context (the light array's address, count and grid). `precipitation: rain on a dark wall` holds the picture after the pass is gone to the bytes before it was made. The tunable `precipitation.rain` set false is a scene without rain.
+Nothing of this module's: `engine-view` reads one `json` field, finds it null, copies no geometry, and registers no pass, so there is no pipeline, buffer, image or map. What every frame of every scene now carries besides is the renderer's: room for a fifth frame pass and for two more zones in the GPU timer's pool, and, on a frame that has some other frame pass, three stores into its context (the light array's address, count and grid). `precipitation: rain on a dark wall` holds the picture after the pass is gone to the bytes before it was made. The tunable `precipitation.rain` at false, its default, is a scene without rain. `view_rain_tests.cpp` in `apps/engine_view` holds both with no device: a scene that names none registers no frame pass even with the tunable on, and one that names some is taken only then.
 
 ## Determinism
 
@@ -71,7 +73,7 @@ A frame is a function of the scene's block, the wind, the world clock and the ey
 
 ## LOD policy
 
-The four shells are the distance LOD; past them the veil. **Scaled down**, memory first: the map's source budget (`OverheadSourceOptions::budget_bytes`), then time by levels, whose fourth is three quarters of the reach and a fifth of the steps. Neither is a tunable yet. A machine that cannot afford the pass turns `precipitation.rain` off and loses the rain whole.
+The four shells are the distance LOD; past them the veil. **Scaled down**, memory first: the map's source budget (`OverheadSourceOptions::budget_bytes`), then time by levels, whose fourth is three quarters of the reach and a fifth of the steps. Neither is a tunable yet. A machine that cannot afford the pass leaves `precipitation.rain` off and has no rain at all.
 
 ## Capability contract (ADR-0027)
 
@@ -83,7 +85,7 @@ The four shells are the distance LOD; past them the veil. **Scaled down**, memor
 | Render-graph passes | the renderer's frame pass at `AfterResolve`: `overhead map` (a frame whose map changed), `rain` | every read and write declared |
 | Content-build derived step | none | the map is filled at run time |
 | Protocol methods | none | |
-| Tunables | `precipitation.rain` | read when a host loads a scene |
+| Tunables | `precipitation.rain`, false | read when a host loads a scene |
 | LOD policy | above | |
 
 A build without it (`ENGINE_WITH_PRECIPITATION=OFF`) draws no rain, and `engine-view` says so once for a scene that names some.

@@ -7,4 +7,4 @@
 - **Two lamps**: one over the street at (7, −2), where the rain shows, and one under the porch, whose light no drop is there to catch.
 - **The camera path**: two seconds under the porch looking out, two walking into the rain, two held in the open looking back.
 
-The sky has no clouds of its own to rain from: fly it near dusk (`--time-of-day 19.5`), when the lamps count. The rain takes no share of the sun (`rain.sun` is 0).
+The rain draws only with `--tunable precipitation.rain=true`: it is off by default. The sky has no clouds of its own to rain from: fly it near dusk (`--time-of-day 19.5`), when the lamps count. The rain takes no share of the sun (`rain.sun` is 0).

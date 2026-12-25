@@ -24,8 +24,9 @@ namespace {
 constexpr gfx::BufferUsage k_address =
     gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
 
-// Read by a host before it makes a pass: off, the scene's rain costs what a scene without one does.
-tunables::Bool rain_on{"precipitation.rain", true, "Draw the rain a scene's sky names."};
+// Read by a host before it makes a pass: off, the default, the scene's rain costs what a scene
+// without one does.
+tunables::Bool rain_on{"precipitation.rain", false, "Draw the rain a scene's sky names."};
 
 u32 groups(u32 n) { return (n + 7) / 8; }
 
