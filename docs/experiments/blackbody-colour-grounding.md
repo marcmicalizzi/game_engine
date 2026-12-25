@@ -38,7 +38,10 @@ gives (2.77, 0.57, 0). A lamp and a declared glow of one temperature are therefo
 ## What was read
 
 "Read as text" means the saved PDF's text layer, read directly; the two bureau papers are scans whose
-text layer is a machine's reading of the print.
+text layer is a machine's reading of the print. It fails in a few digits, and three of the figures used
+below rest on a repair: Judd's x at 260 reciprocal megakelvin, taken as 0.3865 from its neighbours, and
+the start of Nimeroff's y at 9,000 and 10,000 K, which that table's own v column bears out.
+Nimeroff's columns come apart in the text, so x and y were paired by their order.
 
 | Source | Where and how it was read | Terms as read |
 |---|---|---|
@@ -60,7 +63,8 @@ the comment beside the code, and "Kim et al." in the header's, are not this pape
 
 How the paper came by them: least squares on 31 points of the Planckian locus, those of Robertson's
 isotemperature lines as Wyszecki and Stiles print them. That table steps 25 reciprocal megakelvin at
-its warm end and stops at 600 (Baxter et al. 2023), which is 1,667 K. So:
+its warm end and stops at 600 (Baxter et al. 2023), which is 1,667 K; the paper gives the lines' range
+as 1,667 K to infinity. So:
 
 - **1,667 K is where the fitted data end**, and not a property of light.
 - **25,000 K is the paper's stated upper end** for the fit.
@@ -96,23 +100,26 @@ in brackets, in the CIE 1960 (u, v) that correlated colour temperature is define
 | 3,200 | 0.4232, 0.3991 | 0.4234, 0.3990 | 0.0002 (0.0002) | Judd, interpolated |
 | 4,002 | 0.3804, 0.3766 | 0.3804, 0.3767 | 0.0001 (0.0000) | Nimeroff's 4,000 |
 | 5,003 | 0.3449, 0.3515 | 0.3450, 0.3516 | 0.0001 (0.0000) | Nimeroff's 5,000 |
-| 6,500 | 0.3135, 0.3237 | 0.3134, 0.3237 | 0.0001 (0.0001) | Judd, interpolated |
+| 6,500 | 0.3135, 0.3237 | 0.3135, 0.3236 | under 0.0001 (0.0000) | Nimeroff, interpolated |
 | 10,006 | 0.2807, 0.2883 | 0.2806, 0.2883 | 0.0001 (0.0001) | Nimeroff's 10,000 |
 | 25,119 | 0.2524, 0.2522 | 0.2525, 0.2524 | 0.0003 (0.0001) | Judd's 40 reciprocal megakelvin |
 
-"Interpolated" is a cubic through the four nearest rows in reciprocal temperature.
+"Interpolated" is a cubic in reciprocal temperature through four rows, two either side. The last row is
+the cubic carried 119 K past its stated end; the function stops at 25,000 K, 0.0001 from the same row.
 
 - **From 1,667 to 4,000 K the fit is within 0.0007 of Judd's table in (x, y)** at every one of its 15
-  rows there, worst at 2,644 K, where the table's own slope makes that about 8 K.
+  rows there, worst at 2,644 K, where the table's own slope makes that about 8 K. Nimeroff's rows of
+  2,000 and 3,000 K are 0.0002 and 0.0003 away.
 - **From 4,000 to 10,000 K it is within about 0.0001 of Nimeroff's table** at each of its seven rows.
 - **The two tables disagree with each other from about 7,000 to 10,000 K**, by up to about 0.0015.
   The fit follows the later one, so Judd's rows of 80 to 140 reciprocal megakelvin are left out above.
 - **Past 10,000 K the only check is Judd's**: 0.0011 away at 12,600 K, in the run of rows the later
-  table does not bear out, then 0.0002 to 0.0003 at 16,700 and 25,100 K. The fit is least well held
-  between 10,000 and 16,700 K.
+  table does not bear out, then 0.0002 to 0.0003 at 16,700 and 25,100 K. **Between 10,000 and 16,700 K
+  the fit is the least well checked**: the only rows inside that span are two of those this page does
+  not trust, so no error is claimed for it there.
 
-So where a table can be trusted the fit is within 0.0007 of it, far below what the gamut's edge does to
-the colour at the warm end.
+So from 1,667 to 10,000 K, where a table can be trusted, the fit is within 0.0007 of it, far below what
+the gamut's edge does to the colour at the warm end.
 
 ### The warm end leaves Rec. 709
 
@@ -142,11 +149,11 @@ named below 1,737 K has the reddest part of its swing held.
 
 BT.709's white is D65, x 0.3127 and y 0.3290: a phase of daylight, which lies off the Planckian locus
 on its green side. The fit's 6,500 K is (0.3135, 0.3237), 0.0054 away in (x, y) and **0.0032 in
-(u, v)**, about fifty times the fit's own error there. The nearest point of the locus to D65 is at
-6,502 K, still 0.0032 off. So **a lamp at 6,500 K is drawn (1.043, 0.984, 1.035)**, a faint pink beside
-the engine's white, and no temperature gives (1, 1, 1). A lamp that should be white says so with a
-colour. That is right for a radiator and would be wrong for a "6,500 K" fluorescent or LED lamp, whose
-number is a correlated temperature and which need not lie on the locus.
+(u, v)**, far more than the fit's own error there, which is under the tables' last place. The nearest
+point of the locus to D65 is at 6,502 K, still 0.0032 off. So **a lamp at 6,500 K is drawn (1.043,
+0.984, 1.035)**, a faint pink beside the engine's white, and no temperature gives (1, 1, 1). A lamp that
+should be white says so with a colour. That is right for a radiator and would be wrong for a "6,500 K"
+fluorescent or LED lamp, whose number is a correlated temperature and which need not lie on the locus.
 
 ## What a scene may name
 
