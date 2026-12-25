@@ -167,6 +167,7 @@ void solve_shape_turn(const MeshSurface& surface, const ShapeEdges& edges, f64 r
         const f64 inside =
             length_in_ball(edges.position[edge.a], edges.position[edge.b], centre, radius);
         if (!(inside > 0.0)) continue;
+        if (edge.t0 == edge.t1) continue;  // it does not turn: the walk stops, from any triangle
         sum += edge.turn * inside;
         const u32 other = edge.t0 == t ? edge.t1 : edge.t0;
         if (triangle_met[other] == stamp) continue;

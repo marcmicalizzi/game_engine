@@ -310,8 +310,9 @@ TEST_CASE("shape masks: cutting a solid finer leaves its answers") {
 }
 
 TEST_CASE("shape masks: a sphere's convexity is its curvature times the radius") {
-  // On a sphere of radius S the edges inside the ball turn by the cap's area over S, and a cap cut
-  // by a ball of radius r about a point of it has the area pi r^2 exactly: T / pi is r / S.
+  // On a sphere of radius S the edges inside the ball sum, turn times length, to twice the cap's
+  // area over S, and a cap cut by a ball of radius r about a point of it has the area pi r^2
+  // exactly: T is 2 pi r^2 / S over 2r, and T / pi is r / S.
   Asked ball;
   Asked room;
   ball.build(sphere(false));
@@ -367,6 +368,22 @@ TEST_CASE("shape masks: a border, a third triangle and a misturned pair do not t
   const u32 three[9] = {0, 1, 2, 1, 0, 3, 1, 0, 4};
   CHECK(turns(three, not_turning) == 0.0);
   CHECK(not_turning == 7);
+
+  // The walk stops at such an edge from either side of it. The misturned pair again, with a
+  // triangle folded up over the first one's edge from corner 1 to corner 2: normals (0, 0, 1) and
+  // (-1, -1, 1), so a hollow of atan(sqrt 2) along sqrt 2 metres. Corner 2 is on that edge; corner 3
+  // is joined to it only across the misturned one, and a ball that holds everything still sees 0.
+  Solid folded;
+  for (const Vec3 p : corners)
+    folded.positions.push_back(p);
+  folded.positions.push_back(Vec3(1.0f, 1.0f, 1.0f));
+  for (const u32 index : {0u, 1u, 2u, 0u, 1u, 3u, 2u, 1u, 5u})
+    folded.indices.push_back(index);
+  Asked sheet;
+  sheet.build(folded);
+  const f64 hollow = std::atan(std::sqrt(2.0)) * std::sqrt(2.0) / (2.0 * 10.0);
+  CHECK(std::fabs(sheet.turn(P3{0.0, 1.0, 0.0}, 10.0) + hollow) < k_turn_eps);
+  CHECK(sheet.turn(P3{0.0, -1.0, 1.0}, 10.0) == 0.0);
 }
 
 TEST_CASE("shape masks: the word packs to the nearest 255th") {

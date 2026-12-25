@@ -1243,7 +1243,7 @@ being per channel, is the same number either way.
 
 ## Shape masks
 
-Where a mesh is convex, hollow and sheltered, a value a vertex, so wear, dirt or snow can be placed on any mesh without a painter (G335, first stage; `shape_masks.h`). **Written 2026-12-25 as text; not built or run.** Nothing reads the masks yet.
+Where a mesh is convex, hollow and sheltered, a value a vertex, so wear, dirt or snow can be placed on any mesh without a painter (G335, first stage; `shape_masks.h`). **Not built or run yet (2026-12-25).** Nothing reads the masks yet.
 
 **What each is**, in the mesh's own space and metres, with r the curvature radius and R the openness radius:
 
@@ -1258,7 +1258,8 @@ Each is one byte, the value times 255 to the nearest, in one word a vertex: conv
 
 - **The radii are metres, so the answer is the shape's and not the mesh's cut.** An edge between coplanar triangles turns by nothing, so cutting a flat face finer adds nothing to T, exactly. Openness moves a little with the cut, because a vertex's rays leave from R/20 into each triangle at it (never past half way to the triangle's middle): a wall that meets the triangle at the vertex would otherwise lie in the rays' own plane.
 - **What does not turn**: a border, an edge of three triangles or more, and two triangles wound against each other have no one outside to turn about. They count zero, the walk stops there, and the step reports how many there were (`not_turning`). A sheet folded flat on itself turns by π with no defined sign.
-- **On a smooth sphere of radius S, convexity is r/S**, since a ball about a point of a sphere cuts a cap of area πr² whatever S is; on a long cylinder it is half that.
+- **On a smooth sphere of radius S, convexity is r/S**, since a ball about a point of a sphere cuts a cap of area πr² whatever S is; on a long cylinder it is half that while r is small against S.
+- **A ball that holds the whole mesh gains no more edges while 2r still grows**, so the turn falls again: a 1 m cube's T is 3π/r there, convexity 1 to r = 3 m and less after. A radius is the size of the feature to find, not of the mesh.
 - **An instance's scale is not seen**: the masks are the mesh's, so an instance drawn twice as large has its radii doubled too.
 
 **Worked by hand** (`shape_mask_tests.cpp` holds each). A ball small enough to meet only the named edges:
