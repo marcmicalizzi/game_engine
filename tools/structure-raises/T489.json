@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "T489",
-  "reason": "what-to-run.md says why the SDK exporter's refusals are a test of their own outside the GPU chains, and what each lock was held for",
+  "reason": "what-to-run.md says why the SDK exporter's refusals are a test of their own outside the GPU chains, how long they take, and the seconds of each lock that gives back",
   "date": "2026-12-25",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/apps.md": -4,
-    "page:docs/ci/what-to-run.md": 990,
+    "page:docs/ci/what-to-run.md": 1858,
     "page:docs/subsystems/animation.md": -2,
     "page:docs/experiments/grass-sward.md": -1,
     "page:docs/experiments/live-water-surface-grounding.md": -7

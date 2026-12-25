@@ -661,6 +661,7 @@ not quiet figures; CTest's own "Total Test time" in each case, builds not includ
 | The whole merge gate on gate b58 (2026-11-10; the first with three CTest jobs a Windows suite, eight in a container, the parts, and the off-configurations skipping the renderer's and `gfx`'s GPU cases; 145 tests in `msvc-debug`, 143 in a container): the Windows half (14 minutes of incremental builds, the suites side by side, the listener check, the budgets) / the three containers | 1 h 30 (64 min of suites, which is `msvc-debug`'s chain of GPU-labelled tests, 3,834 s of CTest; `msvc-release`'s app tests 31 min, `msvc-no-ecs` 27, `msvc-minimal` 9; 7 min of listener check and 6 of budgets) / 37 min ([measured](#gate-b58-measured)) |
 | The frame budgets (`tools/frame-budget.ps1`, five runs, `msvc-release`, warm cache; 2026-10-07) | 13 min, plus lock and quiet waits |
 | `engine_view.frame_loop` alone (2026-10-07) | 220 s in `msvc-debug`, 60 s in `msvc-release` |
+| `tools.game_sdk_refusals` alone (2026-12-25), in any preset | 6 min |
 | A fresh worktree's first three containers (`linux-clang-debug`, `linux-gcc-release`, `linux-clang-minimal`, build only), compiler cache warm (2026-10-20) | 3 min (1 m 33 s, 0 m 48 s, 0 m 38 s; 100% hits); half an hour or more cold, which is now the first run on the machine after a toolchain or flag change ([local Linux](local-linux.md#with-the-compiler-cache-2026-10-20)) |
 | A fresh worktree's first `msvc-debug` build, no compiler cache (2026-10-20, host CPU 96–100%) | 9 min: about 4 configuring and fetching, 5 compiling and linking (1,542 compiles, 128 links). With ccache installed and warm: not yet measured, pending the install ([the Windows half](local-linux.md#the-windows-half)) |
 
@@ -1437,12 +1438,20 @@ they were 2,384 s one after another, `engine_content` 504 s and `engine_cli` 353
 **A script that needs the card only at its end is two tests** (T489, 2026-12-25). CTest holds a test's
 resource locks from its start to its end, whatever the test does in between. `tools.game_sdk` ran
 what the SDK's exporter refuses to write over first, with no build, no device and no window, and held a
-GPU chain and the desktop's lock through it: 357 s by T488's reading, where the whole test had been 71 s
+GPU chain and the desktop's lock through it, where the whole test had been 71 s
 on gate b86 (`cmake/test-costs.txt`). That part is now `tools.game_sdk_refusals` (`-Part refusals` of the same script), labelled
 `tools` alone, in the CPU pool of every configuration, under the 1,500 s every such test has;
 `tools.game_sdk` (`-Part build`) keeps its labels, its locks and its 600 s of work, all of them for the
 build's part. A run of the script by hand with no `-Part` still does both. Neither lock is the machine-wide
-GPU lock, which the refusals never held.
+GPU lock, which the refusals never held. **Measured** on the desktop, 2026-12-25, the new test's own command
+outside CTest, one run after another: 352, 366 and 371 s from start to exit, beside other work (the processors
+9 to 37 % busy before each), so upper bounds on what the part costs alone, and no bound on what it takes
+beside a gate's suites. About 3 s of the middle one are the script's start and the new test's own cases, so
+**a run gives back about 363 s of a chain and of the desktop's lock**. A merge gate runs it in `msvc-debug`,
+`msvc-minimal` and `msvc-no-ecs`, each with locks of its own: three times that, 1,089 s of each lock, by
+multiplying and not timed in a gate. The three
+containers run it as well, not timed; `msvc-release`'s set does not hold it. How much sooner a
+suite ends is not measured: the part still takes a job slot for as long.
 
 **What it gives back, replayed.** A replay of gate b66's two Windows suites that have the chain
 (each test's measured seconds as its holds, one after another with its CPU work between them,
