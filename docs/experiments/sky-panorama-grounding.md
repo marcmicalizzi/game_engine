@@ -44,8 +44,8 @@ a web page, not its text), **derived** (worked here, with the arithmetic) or **g
 
 **Not opened, and pinning nothing**: Lalonde and Matthews 2014 (3DV) and Hold-Geoffroy et al. 2017
 (CVPR), both over the reading tool's size limit, the second also refused by the conference's host;
-Kider et al. 2014 (ACM TOG 33(6)), three timeouts; Jakubiec et al. 2016 (CIE conference), a server
-error; Karayel, Navvab, Ne'eman and Selkowitz (LBL-15622), whose abstract page carries no figure.
+Kider et al. 2014 (ACM TOG 33(6)), three timeouts; Jakubiec et al. 2016 (CIE conference), an error
+(400) from the archive that holds it; Karayel, Navvab, Ne'eman and Selkowitz (LBL-15622), whose abstract page carries no figure and whose full text is a scan with no text in it.
 
 ## 1. Units
 
@@ -57,7 +57,7 @@ unknown scale (Debevec and Malik, §2.5 and §2.6, read). Three published ways f
 |---|---|---|---|
 | A target | a metered neutral card in the picture, one linear factor | not given with the method in what was read | Safranek and Davis, read |
 | A luminaire | a source of known radiance photographed with the same settings | called precise, no figure | Debevec and Malik, read |
-| **One illuminance** | the horizontal illuminance beside the camera; one linear factor that makes the picture's own integral agree | luminances within 10 % of a meter | Inanici, read |
+| **One illuminance** | the horizontal illuminance beside the camera; one linear factor that makes the picture's own integral agree | none given for this way; the 10 % the paper quotes is of bracketed photographs in general, from earlier studies | Inanici, read |
 | Exposure alone | film speed, aperture, shutter | called approximate, no figure | Debevec and Malik, read |
 
 Falloff matters before any of them: a lens lost up to 73 % at the edge at f/2.8 and under 5 % from
@@ -110,13 +110,13 @@ Safranek and Davis cite for f/22, stops 8.9 stops short of that disc: the clippe
 
 | Remedy | Input | Reported error | Limits as reported |
 |---|---|---|---|
-| **Direct capture** through a 3.0 neutral density filter (0.1 %, 10 stops), two apertures (Stumpfel et al.) | seven exposures, about 50 s | none against a meter found; it is the reference the next row is held to | filter not neutral (a 3 × 3 colour matrix undoes it); clouds move; polarisation in a fisheye up to 25 % at the edge |
+| **Direct capture** through a 3.0 neutral density filter (0.1 %, 10 stops), two apertures (Stumpfel et al.) | seven exposures, about 50 s | none against a meter found; it is the reference the next row is held to | filter not neutral (a 3 × 3 colour matrix undoes it); clouds move; a fisheye's edge varied by 25 % with the light's polarisation (the thesis) |
 | **A diffuse ball**: subtract the shading of the unclipped light, solve the disc's intensity a channel by least squares (Debevec 2003; Stumpfel's thesis) | a mirror ball and a white ball of known reflectance (98 %) | average 0.2 to 0.5 %, RMS 1.3 to 2.2 % of the ball's own picture (slides); typically under 5 % RMS (thesis) | light lost round the sun is added to it; partial cloud moves the centroid |
-| the same, against direct capture | | the thesis states 3.36, 4.33, 8.23 %; that is difference over **sum**. As ratios the direct sun is **1.070, 1.091, 1.179** of the recovered one (derived from its values) | one comparison, two cameras at once |
+| the same, against direct capture | | the thesis states 3.36, 4.33, 8.23 %; that is difference over **sum**. As ratios the direct sun is **1.070, 1.091, 1.179** of the recovered one, which so falls 6.5, 8.3 and 15.2 % short of it (red, green, blue; derived from its values) | one comparison, two cameras at once |
 | **Diffuse strips** in the mirror ball's own frame (Debevec et al. 2012) | one photograph, more samples than lights | none given | regularised when samples are few |
 | **A metered illuminance**: raise the pixels over a threshold until the picture's integral meets the meter (the overflow paper's appendix) | the picture and one lux reading | none in what was read | clipped area must be the source's |
 | **A sky model** whose sun follows from its sky by turbidity (Hosek and Wilkie, as Zhang et al. describe it) | the unclipped sky | erred towards sunny under cloud | clear skies only |
-| **A learned fit** of an independent sun and sky (Zhang et al.) | a clipped picture | a rendered ball and plane, scale-free RMSE 0.15 clear, 0.11 mixed, 0.09 cloudy, on 103 panoramas | a trained network: outside what this row would build |
+| **A learned fit** of an independent sun and sky (Zhang et al.) | a clipped picture | a rendered ball and plane, scale-free RMSE 0.15 clear, 0.11 mixed, 0.09 cloudy, on 103 panoramas, the sun put at its true place first | a trained network: outside what this row would build |
 
 **The form the engine can use** (derived from the metered remedy). With the clipped texels replaced
 by a disc of Ω at the sun's direction, elevation h:
@@ -135,6 +135,18 @@ infinite. A file holds the whole range only if one unit is at least 1.39e9 / 65,
 centre is 1.25 times that in green and 1.32 in blue, so a third more is needed for the picture of
 it. Otherwise the sun is stated apart, as an illuminance.
 
+**Whether the reader must change first** (from its code, `foundation/image/src/exr.cpp:253`). A HALF
+channel is handed on as stored, a UINT one is refused, and a FLOAT one goes through `half_from_f32`
+texel by texel, with no scale taken first and no float handed back. That is its documented behaviour
+(`exr.h:30`, held by `exr_tests.cpp:56`), a limit and not a fault. So:
+
+- a HALF file, or any file whose sun is stated apart, needs **no change** first;
+- a FLOAT file whose sun is to be read out of the picture, in a unit under 21,300 cd/m², needs the
+  reader **changed first**, to hand back floats or to take a scale before it rounds.
+
+Until then an infinite texel after the read may be a good file's real sun, and it cannot be told
+from an infinity the file held.
+
 ## 3. The sun as a directional light
 
 | Rule | Which texels | Where the light points | Source |
@@ -144,9 +156,11 @@ it. Otherwise the sun is stated apart, as an illuminance.
 | The top 2 percentile of a million rays traced to the sky, a source at most 5° across | by rank | one or more sources | Inanici, read |
 | The brightest, or largest saturated, region | not stated | centre of mass; median error 4.59°, **second hand**, for clipped pictures | the two 2019 papers, read |
 
-No source gives a threshold as a ratio to the sky. What was measured is that leaving the sun in the
-sampled dome makes errors and their variance grow, and that with it taken out image-based and model
-skies agree to 6.8 % clear, 8.8 % intermediate and 1.3 % overcast (Inanici, read).
+No source gives a threshold as a ratio to the sky. What was found is that leaving the sun in the
+sampled dome makes errors and their variance grow, and that with it taken out a room lit by a
+picture of a sky differs from the same room lit by the sky's formula by 6.8 % clear, 8.8 %
+intermediate and 1.3 % overcast on average (Inanici, read). Those pictures were made **from** the
+formula, so the figures are the extraction's and the sampling's error and not a photograph's.
 
 **What is left.** The published rule leaves black. The loss is small (derived): a hole 5° across is
 5.98e-3 sr, and over a 10,000 cd/m² glow that is 60 lux facing it, 0.3 % of a clear sky's 17,300.
@@ -183,7 +197,9 @@ the clamped cosine's 3.1416, 2.0944, 0.7854 (Ramamoorthi and Hanrahan, read):
 | its natural environments | under 1 % | under 5 % | read |
 | **a point sun, by angle to it** | 3.1 % of its normal illuminance, over all directions | +6.25 % facing it, −4.0 % at 58°, **+9.4 % at the terminator, +6.25 % facing away** | derived |
 
-The last row is `1/4 + c/2 + (5/32)(3c² − 1) − max(c, 0)`, `c` the cosine to the sun. Under 94.7
+The last row is `1/4 + c/2 + (5/32)(3c² − 1) − max(c, 0)`, `c` the cosine to the sun. Its average is
+of the error's size (3.07 %; 3.6 % as a root mean square), a little over the 3 % bound of the first
+row, whose own source and way of averaging were not read. Under 94.7
 klux it lights a surface turned **away** from the sun by 5.9 klux that is not there. So the sun
 comes out before the sum. A uniform hemisphere has no order-2 part and is **exact** in nine terms
 (derived), which makes it a good test. Zhang et al. and Hold-Geoffroy et al. both say low orders do
@@ -215,8 +231,13 @@ Gaithersburg, hourly means, a 15° field; best fits through zero; read, 1/sr):
 | Sky | Sun 20 to 30° | 30 to 50° | over 50° | The standard sky |
 |---|---|---|---|---|
 | clear | 0.118 | 0.190 | 0.400 | 0.142 to 0.540 |
-| partly cloudy | 0.186 | 0.213 | 0.297 | 0.201 to 0.456 |
+| partly cloudy | 0.186 | 0.213 | 0.297 | 0.214 to 0.456 |
 | overcast | 0.232 | 0.260 | 0.301 | 0.409 |
+
+The last column is the report's table; its text gives the low ends as 0.144 and 0.201. "Clear" is
+an extinction coefficient under 0.4 and not a look at the sky: the report suspects white cloud near
+the zenith in its two higher-sun sets, and most of its 30 to 50° readings lie under the standard
+sky's band though the fit does not. So the clear fits lean high for a blue zenith.
 
 The scan's altitude labels are out of line for the last two rows; the order taken agrees with the
 report's conclusion that overcast ran 26 to 44 % below the standard. One sentence of its body says
@@ -225,21 +246,25 @@ report's conclusion that overcast ran 26 to 44 % below the standard. One sentenc
 | Quantity | Range | Where from |
 |---|---|---|
 | clear zenith | 1,600 cd/m² (sun 30°), 3,300 (50°), 7,600 (70°) | derived: the fits × the tree's 13.7, 17.3, 19.1 klux |
-| the same, the tree's own | about 1,150 at 66°, the CIE clear sky 1,260 | [sky](sky-2026-09-30.md); **a sixth of the line above**: a high sun, a 15° field and city air on one side, a clean model on the other |
+| the same, the tree's own | about 1,150 at 66°, the CIE clear sky 1,260 | [sky](sky-2026-09-30.md), at turbidity 1.6 and scattered once; **a sixth of the line above**, and [not only by its conditions](#what-is-not-known) |
 | overcast zenith | 4,200 to 7,400 cd/m² | derived: 0.232 to 0.409 × a measured 17,976 lux |
 | mean sky | 2,100 to 12,200 cd/m² | derived: E/π, 6.6 klux (turbidity 2, 10°) to 38.4 (5, 70°) |
 | total on the level, measured | 17,976 lux cloudy, 24,757 partly, 34,445 mostly clear, all January; 102,000 clear July | Inanici, read |
 | sun, normal, at the ground | 6.4 to 100 klux, sun 10° to 70°, turbidity 5 to 2 | the tree's table |
 | ceiling | 128 klux; 132 at the Earth's nearest | the tree's constant; derived (+3.4 %) |
-| the disc's mean luminance | 9.4e7 to 1.47e9 cd/m²; at most 1.95e9 | derived, E/Ω |
+| the disc's mean luminance | 9.4e7 to 1.47e9 cd/m²; at most 1.88e9 | derived, E/Ω; the distance does not move the ceiling, since a nearer sun is as much larger as it is stronger |
 | **sun normal over sky level** | **5.2 to 5.9** at turbidity 2, **0.9 to 1.95** at 5, 0 overcast | derived from the tree's table |
 
 The last line is the useful one, because **it holds for a relative picture too**: a visible,
 unveiled sun whose light is about a hundredth of its sky's was clipped (the 204 lux
-[above](#2-the-clipped-sun) against 17,300). These are the
-ranges of ordinary days between a 10° and a 70° sun; dusk, night and a painted sky fall outside
-them, so they are grounds for a warning and not for a refusal. Only the ceilings, a negative, an
-infinity and a not-a-number are grounds to refuse.
+[above](#2-the-clipped-sun) against 17,300). The turbidity here is the number a scene writes, and
+[the air drawn for 2 is that of a Linke turbidity of about 3.1](sun-and-sky-on-level-ground.md);
+in clearer air, a Linke turbidity of 2.5, that page's level ratios of 8.1 and 9.2 at 50° and 70°
+make the sun about **9** times its sky (derived), so a value over 5.9 is a clear day and no fault.
+These are the ranges of ordinary days between a 10° and a 70° sun; dusk, night and a painted sky fall outside
+them, so they are grounds for a warning and not for a refusal. Only the ceilings, a negative, a
+not-a-number and an infinity the file itself held are grounds to refuse; an infinity the reader made
+of a FLOAT sun [is not](#2-the-clipped-sun).
 
 ## 6. A test of known light
 
@@ -252,9 +277,9 @@ direction to the sun, `c = n·s`. Values are luminance.
 |---|---|---|---|
 | **A.** uniform sphere, L | πL | ρL, the same everywhere | L everywhere: it vanishes against the sky |
 | **B.** upper half L, lower half black | πL(1 + cos θ)/2 | ρL(1 + cos θ)/2 | L where the reflection points up, else 0 |
-| **C.** A plus a disc of radiance S and radius a at `s` | πL + πS sin²a · max(c, 0) | ρL + ρS sin²a · max(c, 0) | S inside the disc's reflection, L elsewhere |
+| **C.** A plus a disc of radiance S and radius a at `s` | πL + πS sin²a · max(c, 0) | ρL + ρS sin²a · max(c, 0) | L + S inside the disc's reflection, L elsewhere |
 
-S is the disc's mean, so a limb-darkened disc of the same mean lights the ball the same. C holds
+S is what the disc adds to the sphere behind it, and is the disc's mean, so a limb-darkened disc of the same mean lights the ball the same. C holds
 outside a band of ±a (0.27°) at the terminator, where the disc is partly set. B was checked
 by summing 80,000 directions at 0, 45, 90, 135 and 180°, within 0.005 %. In A and B the nine
 harmonics are exact, so any error is the code's.
@@ -302,10 +327,10 @@ R500 is mended: `renderer.gi.cache_mib=1024` and `renderer.gi.young_rays=false`.
 | harmonics | 9, after the sun is out | | | read | [4](#4-the-rest-as-harmonics-and-which-way-round-the-picture-is) |
 | default orientation | centre −z, right +x, top up, and a yaw | | | account | [4](#4-the-rest-as-harmonics-and-which-way-round-the-picture-is) |
 | clipped, probably | sun over sky far under 0.9 with a sharp sun showing | | | bound derived, "far" **guessed** | [5](#5-ranges-a-check-can-hold) |
-| refuse | infinite, not a number, negative; a sun over 132,000 once scaled | lux, the last | | derived | [5](#5-ranges-a-check-can-hold) |
+| refuse | not a number, negative, an infinity the file held; a sun over 132,000 once scaled | lux, the last | | derived; an infinity from a FLOAT channel may be [the reader's](#2-the-clipped-sun) | [5](#5-ranges-a-check-can-hold) |
 | the closing test | A, B and C above | | | derived | [6](#6-a-test-of-known-light) |
 
-**What a budget decides, and only a measurement can say.** At 3840 × 2160 and a 60° view the
+**What a budget decides, and only a measurement can say.** At 3840 × 2160 and a view 60° across the
 middle of the frame is 58 pixels a degree; a 4096-wide picture has 11.4 texels, so a texel is five
 pixels wide and the background is soft. It takes 64 MiB at four halves a texel (derived), four times
 that at 8192. What to measure: the resolve's and the reflections' time with the panorama against
@@ -331,14 +356,17 @@ Facts, at 2026-12-25.
   `sky_environment` (633) for an escaped or reflected ray, with **no disc**, so a mirror shows the
   sun only through the light's own highlight; `sky_ambient` (501), nine harmonics. Their callers are
   `visibility_resolve.slang`, `path_trace.slang`, `gi_update.slang`, `hit_shade.slang`,
-  `surface_reflect.slang`, `water_eye.slang` and the test's `sky_probe.slang`: more files than the
-  row's three readers, all through those three functions. `domain/gfx/tests/sky_reference.h` mirrors.
+  `surface_reflect.slang`, `water_eye.slang`, the test's `sky_probe.slang` and, outside `domain/gfx`,
+  `systems/volumetrics/shaders/medium.slang` (257, the ambient a medium scatters): eight files where
+  the row speaks of three readers, all through those three functions. `sky_light_at` has eight too:
+  the same less `surface_reflect.slang`, and `path_trace_wet.slang` (135).
+  `domain/gfx/tests/sky_reference.h` mirrors.
 - **The harmonics** (`sky_luts.slang`, `sky_frame_main`) are summed each frame from 2,048 directions
   of the **upper** half, and the lower half is a uniform ground of the scene's albedo. One direction
   stands for 3.07e-3 sr, 45 discs, so a sun left in a picture would be hit or missed by chance. A
   panorama has a lower half of its own; which of the two lights a scene is a choice not yet made.
 - **The EXR reader** (`foundation/image/src/exr.cpp:181`): single-part scanline, Y or RGB[A], HALF or
-  FLOAT rounded to half (256); `whiteLuminance` is handed on (232), 0 when absent. It drops
+  FLOAT rounded to half (256), infinity from 65,520 up (18); `whiteLuminance` is handed on (232), 0 when absent. It drops
   `chromaticities` and `envmap`, so a file in other primaries reads as if it were Rec. 709.
 - Nothing in the tree reads RGBE files, and no code maps a latitude-longitude picture.
 
@@ -351,7 +379,12 @@ Facts, at 2026-12-25.
 - **The error of raising clipped pixels** to a metered illuminance: the method was read, its results
   were not (Jakubiec et al. 2016 and its companion).
 - **The glow round the sun**: its luminance by angle, which decides what is lost with the region.
-- **Clear zenith luminance under a high sun**: the two figures above differ by six times.
+- **Clear zenith luminance under a high sun**: the two figures above differ by six times. Part of it
+  is conditions: a year of hourly means sorted by extinction, cloud and all, against one modelled
+  sky at turbidity 1.6 with its light scattered once. Conditions do not cover the rest (derived): by
+  the report's standard clear sky, 0.234 to 0.540 for a sun over 50°, a zenith of 1,260 cd/m² goes
+  with 2.3 to 5.4 klux of sky light, where the tree's own sky gives 17.3 to 19.1 at turbidity 2. The 1,260 has no
+  source on the page that states it, so neither figure is a bound until one is read.
 - **The EXR format's own latitude-longitude axes**, in its own text. Until read, a file's
   orientation is the scene's to state.
 - **The probe page's mapping in its own text**: known here by an account of the page.
