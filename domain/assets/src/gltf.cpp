@@ -2158,6 +2158,37 @@ u32 weld_vertices(MeshData& mesh) {
       &mesh.vertex_ids, geometry::WeldExtraStreams{&mesh.tangents, &mesh.uvs1, &mesh.colors});
 }
 
+namespace {
+
+bool alpha_tested(const MeshData& mesh, const Primitive& primitive) noexcept {
+  return primitive.material >= 0 && static_cast<u32>(primitive.material) < mesh.materials.size() &&
+         mesh.materials[static_cast<u32>(primitive.material)].alpha_mode == k_alpha_mask;
+}
+
+}  // namespace
+
+void part_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::PartBorderStats& stats) {
+  Vector<geometry::PartBorderRange> parts;
+  parts.reserve(mesh.primitives.size());
+  for (const Primitive& primitive : mesh.primitives) {
+    parts.push_back(geometry::PartBorderRange{primitive.first_index, primitive.index_count,
+                                              alpha_tested(mesh, primitive)});
+  }
+  geometry::lock_part_borders(
+      std::span<const Vec3>(mesh.positions.data(), mesh.positions.size()),
+      std::span<const u32>(mesh.indices.data(), mesh.indices.size()),
+      std::span<const geometry::PartBorderRange>(parts.data(), parts.size()), locked, stats);
+}
+
+geometry::AttributeSource part_attribute_source(const MeshData& mesh, const Primitive& primitive,
+                                                const geometry::AttributeSource& source,
+                                                const Vector<u8>& locked) noexcept {
+  geometry::AttributeSource part = source;
+  if (!locked.empty() && !alpha_tested(mesh, primitive))
+    part.locked = std::span<const u8>(locked.data(), locked.size());
+  return part;
+}
+
 geometry::ClusterFileMaterial cluster_file_material(const Material& source) noexcept {
   geometry::ClusterFileMaterial material;
   material.base_color = source.base_color;

@@ -170,13 +170,22 @@ struct ClusterLodOptions {
   // threshold and the coarse levels cost no memory. For a mesh whose coarse levels' errors do not
   // say what they lose (a rest pose another pass moves). False builds every level, byte for byte.
   bool finest_only = false;
+
+  // **The borders two parts share are held** (G346; geometry.md, "Part borders: locked where two
+  // parts meet"). `build_cluster_lod` does not read it: it builds one part and cannot see the
+  // others. It asks the importer that splits a mesh into parts to find what they share
+  // (`lock_part_borders`) and hand it over as `AttributeSource::locked`, and it is here because
+  // the answer is another mesh from the same source, so `cluster_cache_key` takes it. False is the
+  // build before the rule, byte for byte.
+  bool part_borders = false;
 };
 
 // The options an imported mesh's levels are built with: the caller's, with the loose-island rule
-// on. One function, so that every host that imports a mesh builds the same container under the
-// same cache key.
+// on and the borders its parts share held. One function, so that every host that imports a mesh
+// builds the same container under the same cache key.
 inline ClusterLodOptions imported_lod_options(ClusterLodOptions options) noexcept {
   options.loose_islands = true;
+  options.part_borders = true;
   return options;
 }
 

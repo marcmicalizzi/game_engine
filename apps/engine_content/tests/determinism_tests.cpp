@@ -192,24 +192,31 @@ constexpr u32 k_source_path_kind = 14;
 // moved row 15 alone once more: the fixture has no island and no masked material, so no
 // section 39 appears. 723 clusters. The empty
 // sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
+//
+// G346 (2026-12-25): the fixture's two primitives share column 64, whose 129 points are now held
+// at every level, so every section the coarse levels are in moves, and row 15 with the build key.
+// Those rows are owed, and the cluster count above with them: MSVC's, taken from this case's own
+// message, then the same from GCC and Clang. The rest are the hashes they were, and a row among
+// them that moves is a fault.
+constexpr u64 k_pin_owed = 0;
 constexpr SectionHash k_golden[] = {
-    {1, 0xcf16170acf2289bdull},   // clusters
-    {2, 0x490fb3784ad8b04eull},   // lod
-    {3, 0x4078de21a7ff1cf2ull},   // vertices
-    {4, 0xe91fb7caf7356d68ull},   // attributes
-    {5, 0x3c84dda60b4858b4ull},   // triangles
-    {6, 0x21aa9177d60a633bull},   // vertex_source
-    {7, 0x12e205dad2935a73ull},   // level_cluster_counts
-    {8, 0x919809e28cd5e273ull},   // cluster_material
+    {1, k_pin_owed},              // clusters
+    {2, k_pin_owed},              // lod
+    {3, k_pin_owed},              // vertices
+    {4, k_pin_owed},              // attributes
+    {5, k_pin_owed},              // triangles
+    {6, k_pin_owed},              // vertex_source
+    {7, k_pin_owed},              // level_cluster_counts
+    {8, k_pin_owed},              // cluster_material
     {9, 0xe1847fa60a0ef6c3ull},   // materials
     {10, 0x9ca066f1a4ab2eeaull},  // image_paths
     {11, 0x9ca066f1a4ab2eeaull},  // strings
-    {12, 0xabbe4b9547eecfedull},  // scalars
-    {13, 0x8de2d34a8650a3bcull},  // quantized
-    {15, 0xd2c629572352cde7ull},  // source_hash: the source's hash and the build key
-    {16, 0x4e5e346448e74edeull},  // pages
-    {17, 0xcac3ebbc6dcebd3aull},  // page_children
-    {18, 0x1d46f3ca5f069ef3ull},  // page_scalars
+    {12, k_pin_owed},             // scalars
+    {13, k_pin_owed},             // quantized
+    {15, k_pin_owed},             // source_hash: the source's hash and the build key
+    {16, k_pin_owed},             // pages
+    {17, k_pin_owed},             // page_children
+    {18, k_pin_owed},             // page_scalars
     {19, 0x9ca066f1a4ab2eeaull},  // skin
     {20, 0x1e3a02855f6b4e6bull},  // skin_scalars
     {21, 0x9ca066f1a4ab2eeaull},  // images
@@ -221,7 +228,7 @@ constexpr SectionHash k_golden[] = {
     {27, 0x9ca066f1a4ab2eeaull},  // morph_indices
     {28, 0x9ca066f1a4ab2eeaull},  // morph_deltas
     {29, 0x0893bb8449506c8bull},  // morph_scalars
-    {30, 0x73c95020f80e9f79ull},  // vertex_ids
+    {30, k_pin_owed},             // vertex_ids
     {31, 0x89af6b25f28e6045ull},  // vertex_id_scalars
     {32, 0x9ca066f1a4ab2eeaull},  // textures: none, since the fixture has no images
     {33, 0x58857a9ce8175a5eull},  // material_sampling: the fixture's materials, at the defaults
@@ -236,6 +243,17 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
   REQUIRE(write_fixture(mesh));
   const Output built = run({"build", mesh, out, "--jobs", "2"});
   REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+  {
+    // The column the two primitives share, end to end.
+    JsonValue line;
+    REQUIRE(parse_json(built.text, line).ok);
+    const JsonValue* borders = line.find("part_borders");
+    REQUIRE(borders != nullptr);
+    u64 positions = 0;
+    REQUIRE(borders->find("positions") != nullptr);
+    REQUIRE(borders->find("positions")->get_u64(positions));
+    CHECK(positions == 129);
+  }
   const Output info = run({"info", out});
   REQUIRE_MESSAGE(info.exit_code == 0, info.text);
   JsonValue summary;
@@ -262,6 +280,9 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
   REQUIRE(summary.find("clusters") != nullptr);
   REQUIRE(summary.find("clusters")->get_u64(clusters));
   MESSAGE("fixture: " << clusters << " clusters");
+  for (const SectionHash& g : k_golden) {
+    if (g.hash == k_pin_owed) FAIL_CHECK("pin owed: the hash of section " << g.kind);
+  }
 
   bool same = got.size() == std::size(k_golden);
   for (usize i = 0; same && i < got.size(); ++i)

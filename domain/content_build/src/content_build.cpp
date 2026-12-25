@@ -96,6 +96,7 @@ geometry::ClusterLodOptions lod_options_of(const MeshOptions& options) {
 geometry::ClusterLodOptions import_lod_options_of(const MeshOptions& options) {
   geometry::ClusterLodOptions lod_options = lod_options_of(options);
   lod_options.loose_islands = options.loose_islands;
+  lod_options.part_borders = options.part_borders;
   return lod_options;
 }
 
@@ -337,7 +338,7 @@ bool validate_mesh(const assets::MeshData& mesh, const std::string& source, Diag
 struct PartBuild {
   const assets::MeshData* mesh = nullptr;
   geometry::ClusterLodOptions options;  // the build's, with this primitive's mask cover
-  const geometry::AttributeSource* attributes = nullptr;
+  geometry::AttributeSource attributes;  // the mesh's streams, with this primitive's locks
   u32 first_index = 0;
   u32 index_count = 0;
   i32 material = -1;
@@ -350,7 +351,7 @@ void build_part(void* data) {
   PartBuild& part = *static_cast<PartBuild*>(data);
   const std::span<const u32> range(part.mesh->indices.data() + part.first_index, part.index_count);
   part.ok = geometry::build_cluster_lod(part.mesh->positions, range, part.options, part.out,
-                                        &part.error, *part.attributes);
+                                        &part.error, part.attributes);
 }
 
 }  // namespace
@@ -1223,6 +1224,16 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
   // part"). Only with the rule on, so `--no-loose-islands` is the builder before it.
   Vector<f32> mask_covers;
   if (lod_options.loose_islands) measure_mask_covers(mesh, io::parent_path(input), mask_covers);
+  // The borders two primitives share, found once here so that no primitive's build depends on
+  // another's (geometry.md, "Part borders: locked where two parts meet"). The renderer's glTF path
+  // calls the same two functions at the same point, because the two write one container.
+  Vector<u8> locked;
+  if (lod_options.part_borders) assets::part_border_locks(mesh, locked, out.part_borders);
+  if (out.part_borders.positions != 0) {
+    ENGINE_LOG_INFO(log_content, "part borders locked", log::field("path", input),
+                    log::field("positions", out.part_borders.positions),
+                    log::field("vertices", out.part_borders.vertices));
+  }
   Vector<PartBuild> parts;
   parts.reserve(mesh.primitives.size());
   for (const assets::Primitive& primitive : mesh.primitives) {
@@ -1236,7 +1247,7 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
                       log::field("material", primitive.material),
                       log::field("cover", static_cast<f64>(part.options.mask_cover)));
     }
-    part.attributes = &attributes;
+    part.attributes = assets::part_attribute_source(mesh, primitive, attributes, locked);
     part.first_index = primitive.first_index;
     part.index_count = primitive.index_count;
     part.material = primitive.material;
@@ -1297,6 +1308,10 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
     error.rule = "geometry.cluster_merge";
     error.message = message;
     return false;
+  }
+  for (u32 c = 0; c < data.mesh.lod.size(); ++c) {
+    if (data.mesh.lod[c].parent_error == geometry::k_lod_terminal_error)
+      out.coarsest_triangles += data.mesh.mesh.clusters[c].triangle_count;
   }
   if (data.mesh.mesh.clusters.size() > k_max_clusters) {
     error.rule = k_rule_cluster_budget;

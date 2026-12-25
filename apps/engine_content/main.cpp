@@ -95,6 +95,9 @@ const char* k_usage =
     "      --no-morph            drop the source's morph targets (what does the stream cost?)\n"
     "      --no-loose-islands    build the levels as before the loose-island rule (the 'before'\n"
     "                            of a pair; the summary's loose_islands says what the rule did)\n"
+    "      --no-part-borders     let a material's levels move the borders it shares with another\n"
+    "                            (the 'before' of a pair; the summary's part_borders says what is\n"
+    "                            held). With --no-loose-islands: the builder before both rules\n"
     "      --generator-loose-islands  a measurement: build a generated mesh's decimated levels\n"
     "                            with the rule, which no generator takes yet\n"
     "      --uv-seams <rule>     what a LOD collapse may do at a UV atlas island edge:\n"
@@ -532,6 +535,15 @@ int build(const BuildCommandOptions& options_in) {
     loose.set("errors_raised", JsonValue(a.errors_raised));
     summary.set("loose_islands", std::move(loose));
   }
+  // The borders its parts share, held, and the triangles no cut goes under, which holding them can
+  // raise (geometry.md, "Part borders: locked where two parts meet").
+  {
+    JsonValue borders = JsonValue::object();
+    borders.set("positions", JsonValue(result.part_borders.positions));
+    borders.set("vertices", JsonValue(result.part_borders.vertices));
+    summary.set("part_borders", std::move(borders));
+  }
+  summary.set("coarsest_triangles", JsonValue(result.coarsest_triangles));
   summary.set("vertices", JsonValue(result.vertices));
   summary.set("pages", JsonValue(result.pages));
   summary.set("page_bytes", JsonValue(result.page_bytes));
@@ -639,6 +651,8 @@ int build_command(int argc, char** argv) {
       options.mesh.morph = false;
     } else if (a == "--no-loose-islands") {
       options.mesh.loose_islands = false;
+    } else if (a == "--no-part-borders") {
+      options.mesh.part_borders = false;
     } else if (a == "--generator-loose-islands") {
       options.mesh.generator_loose_islands = true;
     } else if (a == "--cache") {

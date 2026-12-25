@@ -1,0 +1,62 @@
+// A glTF in parts loads into the container the content build writes for it (geometry.md, "Part
+// borders: locked where two parts meet"; roadmap G346). The renderer's load and `engine-content
+// build` share one cache entry under one key, so a rule only one of them applied would be served
+// to the other: the load fills an empty cache here, and its entry is compared with the content
+// build's own. CPU only, no device.
+#include <core/jobs/job_system.h>
+#include <domain/content_build/content_build.h>
+#include <domain/geometry/cluster_file.h>
+#include <systems/renderer/scene.h>
+
+#include <doctest/doctest.h>
+#include <test_temp_dir.h>
+
+#include <part_border_wall.h>
+#include <string>
+
+using namespace engine;
+using namespace engine::renderer;
+
+TEST_CASE("part borders at load: a miss writes the container the content build writes") {
+  const test::TempDir tmp("renderer_part_borders");
+  REQUIRE(tmp.ok());
+  test::PartBorderWallOptions options;
+  options.materials = 3;
+  options.stepped = true;
+  options.split = true;
+  const test::PartBorderWall wall = test::make_part_border_wall(options);
+  const std::string path = test::write_part_border_gltf(wall, tmp.path(), "wall", 2);
+  REQUIRE(!path.empty());
+
+  SceneDesc desc;
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  desc.meshes.push_back(path);
+  desc.instances.push_back(SceneInstance{0, Transform3::identity()});
+  SceneData scene;
+  std::string error;
+  REQUIRE_MESSAGE(load_scene(desc, scene, error), error);
+  REQUIRE(scene.sources.size() == 1);
+  REQUIRE(std::string(scene.sources[0].cache) == "miss");
+  geometry::ClusterFileData loaded;
+  REQUIRE_MESSAGE(geometry::read_cluster_file(scene.sources[0].container, loaded, &error), error);
+
+  const content_build::MeshOptions mesh_options;
+  u64 source_hash = 0;
+  REQUIRE_MESSAGE(content_build::source_hash_of(path, source_hash, &error), error);
+  const u64 key = content_build::mesh_build_key(path, source_hash, mesh_options);
+  const std::string output = tmp.file("built.clusters");
+  jobs::JobSystem pool(content_build::job_config(1));
+  content_build::BuildResult result;
+  content_build::Diagnostic diagnostic;
+  const bool ok = content_build::build_one(path, output, mesh_options, false, &pool, source_hash,
+                                           key, result, diagnostic);
+  REQUIRE_MESSAGE(ok, diagnostic.message);
+  REQUIRE(result.part_borders.positions > 0);  // the two opaque parts', the third being masked
+  geometry::ClusterFileData built;
+  REQUIRE_MESSAGE(geometry::read_cluster_file(output, built, &error), error);
+
+  CHECK(loaded.build_key == built.build_key);
+  loaded.source_path = built.source_path;
+  CHECK(geometry::cluster_file_hash(loaded) == geometry::cluster_file_hash(built));
+}
