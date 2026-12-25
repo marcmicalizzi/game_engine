@@ -81,9 +81,9 @@ multiplies the frequency by a^((β − 2)/(2β)).
 | The same pine along its leader | 1.38 | 0.74 | 1.07 | |
 
 The walnut checks the rule: 1.40 × 1.375 = 1.93 and × 1.375 again = 2.65 (derived), against the
-modelled bands of 1.80–2.12 and 2.27–2.56. The first 25 modes lay between 1.4 and
-2.6 Hz in the walnut and between 1 and 2.8 Hz in the pine. The step is small, so a tree's big branches sway *near* its trunk's frequency and
-not far above it.
+modelled bands of 1.80–2.12 and 2.27–2.56. The first 25 modes lay between 1.4 and 2.6 Hz in the
+walnut and between 1 and 2.8 Hz in the pine. The step is small, so a tree's big branches sway *near*
+its trunk's frequency and not far above it.
 
 What a mesh lets one read: d and l straight from the geometry, so the level is needed only where a
 mesh gives no radius. **l is the whole axis to its farthest tip, not the length of one node.** A limb
@@ -292,7 +292,7 @@ diameters t, the tree's height H and its trunk's diameter D at 1.3 m, and whethe
 | Branch frequency | trunk's · (d/l²)/(D/H²) | Rodriguez et al. 2008 | levels 1–3, checked on two trees | not under the trunk's own; not over 10 Hz |
 | Branch with no radius | trunk's · 1.38 a level; 2.08 for a whorled conifer's laterals | the same, one tree each | levels 1–3 | the same clamps |
 | Damping ratio | 0.086 with leaves or needles, 0.039 without | Jackson et al. 2019 | broadleaves in light air | 0.03 to 0.15, the engine's choice |
-| Stiffness, torque over lean | 3 E I₀ r / h, for a load at h = 0.6 l; I₀ = π d⁴/64; r = 1 − 0.6 (1 − t) | beam theory, exact for a linear taper (derived) | a slender part of solid wood | d held at 4 mm or more |
+| Stiffness, torque over lean | 3 E I₀ r / h, for a load at h = 0.6 l; I₀ = π d⁴/64; r = 1 − 0.6 (1 − t) | beam theory, exact for a linear taper (derived) | a slender part of solid wood | d held at 4 mm or more, the engine's choice |
 | Green modulus E | 7.8 GPa needle-leaved, 8.6 GPa other | the tables above | temperate trees | no palm or bamboo figure: keep the present compliance |
 | Parts under 0.5 m, and leaves | no part: a bend weight on the branch | the 10 Hz line above | | |
 
