@@ -7,9 +7,9 @@
 // **Low precision, on purpose.** The sun is the low-precision formula credited to the Astronomical
 // Almanac, a book that was not opened (its mean longitude and anomaly and the two terms of its
 // equation of centre, good to about a hundredth of a degree from 1950 to 2050 by an encyclopaedia's
-// account of it; `sun_at` in ephemeris.cpp says what was read); the moon is Meeus' main terms (the
-// equation of centre, the evection and the variation, and the latitude's first term, good to a few
-// tenths of a degree).
+// account of it; `sun_at` in ephemeris.cpp says what was read); the moon is Meeus' main terms, his
+// book not opened either (the equation of centre, the evection and the variation, and the
+// latitude's first term, good to a few tenths of a degree).
 // The world has a calendar and no year, so the elements are the year 2000's, run on continuously
 // from the calendar's day. What the sky needs is right: the sun's declination through the seasons
 // and its hour through the day, the moon a month round the sky and five degrees off the ecliptic,
