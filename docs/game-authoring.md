@@ -114,8 +114,10 @@ character, `.ZIP` as good as `.zip`, and never by a language's rules, to which a
 is nothing. A name Windows does not take as it is written is refused as a kit's is below, and so is a
 place where no folder can be made. All of it is told before the old export is removed and before anything
 is written, so a run refused for its `-Zip` leaves the old folder, the old zip and everything else as they
-were. It is asked once more just before the zip is written: a file that came there during the export
-is not written over without `-Force`, and the SDK is then whole and has no zip.
+were. It is asked once more just before the zip is written, when the new SDK is whole and the old one gone:
+what came there during the export (a file, without `-Force`; a link, a folder or a read-only file, with it
+too) is refused and stays, and so does an old zip that a program holds open, which is found only there. The
+SDK is then finished and has no new zip.
 
 A build without the hotload capability, whose
 `build/<preset>/game_modules/build_config.cmake` does not exist, is refused after that, and so is one
@@ -602,7 +604,7 @@ the SDK's container headers compiled, with its own compiler, flags and `include/
 plus the refusals. 61 checks, 127 s in `msvc-debug` on 2026-10-18 (the module's build 16 s, the
 run 77 s, the package 5 s; 56 checks and 74 s before, on a quieter machine) on the RTX 5090
 beside five other agents' builds; it skips all but the refusals of `-Out`, with a sentence, where the
-build has no hotload capability. **Those come first and need no build** (T481, T484, T488, 2026-12-25: 358 checks,
+build has no hotload capability. **Those come first and need no build** (T481, T484, T488, 2026-12-25: 362 checks,
 347 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
 given that repository, the folders that hold it and folders inside it, by absolute and relative paths,
 through `..`, another case, links, a PowerShell drive, a stream's name and a share, a zip over one of
