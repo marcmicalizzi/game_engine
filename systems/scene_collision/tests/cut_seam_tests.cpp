@@ -1081,7 +1081,8 @@ TEST_CASE("scene_collision: the copy keeps a cluster's sphere only for a mesh th
 // 1070 to 1074 is covered and 1081 to 1084 is not, and by the rule before W286 both are.
 //
 // What makes it fail: the ring's radius untold or unread (the reach 8 m at every ring: a walker at
-// half a tile's radius stands on triangles no held tile keeps), or a coverage that asks the tile
+// half a tile's radius stands on triangles no held tile keeps), a ring not said taken for the
+// walk's 1.5 tiles where the host builds ahead a tile or less, or a coverage that asks the tile
 // under the cast alone (a miss there would read as a clear path).
 TEST_CASE("scene_collision: a triangle's one tile is one the ring holds, or a cast says so") {
   const Plate plate;
@@ -1099,6 +1100,24 @@ TEST_CASE("scene_collision: a triangle's one tile is one the ring holds, or a ca
   CHECK(reach_at(1.0f) == k_own_reach_m);
   CHECK(reach_at(0.9f) == doctest::Approx(5.1726).epsilon(1.0e-3));
   CHECK(reach_at(0.5f) == 0.0f);
+
+  // A host that says no ring is taken to have its build-ahead radius less one, never under half a
+  // tile, and the walk's 1.5 only where it builds nothing ahead (`create` itself: the view always
+  // says its ring). So one that builds a tile ahead or less gets the rule before W286.
+  const auto unsaid_reach_at = [&](f32 ahead_tiles) {
+    Config config = hold_config(Hold::cut);
+    config.prefetch_radius_tiles = ahead_tiles;
+    REQUIRE(config.ring_radius_tiles == 0.0f);
+    physics::World physics;
+    REQUIRE(physics.init(seam_physics()) == physics::Status::Ok);
+    SceneCollision collision;
+    REQUIRE_MESSAGE(collision.create(physics, scene, nullptr, config, &error), error);
+    return collision.stats().own_reach_m;
+  };
+  CHECK(unsaid_reach_at(0.0f) == k_own_reach_m);
+  CHECK(unsaid_reach_at(2.5f) == k_own_reach_m);
+  CHECK(unsaid_reach_at(1.0f) == 0.0f);
+  CHECK(unsaid_reach_at(0.5f) == 0.0f);
 
   for (const Hold hold : {Hold::cut, Hold::reach}) {
     CollisionView view;
