@@ -1286,10 +1286,11 @@ float water_foam_streaks(float2 p, float2 up, float shift, uint wave, float foot
 // densest just behind the bore and thins behind it, and the band between the still waterline and
 // the front is mostly the wet sheet — where until W157-2 every place the front passed kept the
 // lace's cap (0.7) less its bubbles' bursting, and from above, the lace under a pixel, the band
-// read as a pale plate (the coordinator's capture). `laid` and `now` are in periods since the sheet set off; the stretch
-// stops when the sheet has drained (`span`); `k_swash_spread_t0` is the bore's collapse, a few
-// hundredths of a period (the engine's choice), so the first metre is not infinitely thinned.
-// Its inverse is how far the lace's holes are drawn out (`water_lace`'s `stretch`).
+// read as a pale plate (the coordinator's capture). `laid` and `now` are in periods since the
+// sheet set off; the stretch stops when the sheet has drained (`span`); `k_swash_spread_t0` is the
+// bore's collapse, a few hundredths of a period (the engine's choice), so the first metre is not
+// infinitely thinned. Its inverse is how far the lace's holes are drawn out (`water_lace`'s
+// `stretch`).
 static const float k_swash_spread_t0 = 0.03;
 float water_sheet_spread(float laid, float now, float span) {
   const float t1 = max(laid, 0.0) + k_swash_spread_t0;
