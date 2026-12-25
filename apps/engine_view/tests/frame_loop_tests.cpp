@@ -122,7 +122,7 @@ struct Flown {
 // Flies `scene` along `path` and reads the `.jsonl` back. False (and a MESSAGE) when this machine
 // cannot draw it, which is a skip and not a failure.
 Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& scene,
-          const std::string& path, const std::vector<std::string>& extra) {
+          const std::string& path, const std::vector<std::string>& extra, u32 frames = k_frames) {
   Flown out;
   const std::string jsonl = tmp.file(name + ".jsonl");
   std::vector<std::string> args = {"--scene",
@@ -133,7 +133,7 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
                                    "--benchmark",
                                    jsonl,
                                    "--frames",
-                                   std::to_string(k_frames),
+                                   std::to_string(frames),
                                    "--repeat",
                                    std::to_string(k_repeats),
                                    "--warmup",
@@ -199,7 +199,7 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
                    " allocations, " + std::to_string(b) + " buffers";
     }
   }
-  REQUIRE(out.records == k_frames * k_repeats);
+  REQUIRE(out.records == frames * k_repeats);
   const JsonValue* loop = out.summary.find("frame_loop");
   REQUIRE_MESSAGE(loop != nullptr, "the summary has no frame_loop block");
   // The summary's block is the records' totals.
@@ -222,7 +222,7 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
   const JsonValue* device = out.summary.find("device");
   REQUIRE(device != nullptr);
   CHECK_FALSE(device->as_string().empty());
-  MESSAGE(name << " on " << device->as_string() << ", " << k_frames
+  MESSAGE(name << " on " << device->as_string() << ", " << frames
                << " frames a flight: the first " << out.first_allocations << " allocations and "
                << out.first_buffers << " device buffers on the frame's thread, the second "
                << out.allocations << " and " << out.buffers
@@ -1054,6 +1054,7 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
 namespace {
 
 constexpr u32 k_wall_panels = 6;
+constexpr u32 k_ceiling_frames = 960;   // a flight's: room for the reads (T474, at the case)
 constexpr u32 k_wall_image = 512;       // a whole chain is 349,552 bytes
 constexpr f32 k_wall_spacing_m = 8.0f;  // from 3.9 m the frame is 6.8 m wide: one panel at a time
 
@@ -1156,6 +1157,15 @@ void write_panels(const test::TempDir& tmp) {
 // buffer on the frame's thread, in the frames that trim, promote and move included. The premise is
 // the flights' own account: textures did go and come back.
 //
+// **960 frames a flight, ten times `k_frames`** (roadmap T474, 2026-12-24). The levels a swap
+// needs are read on a thread of their own, in wall time, and nothing paces the flight or waits for
+// them. At 96 frames a panel in the middle of the walk was in view for 8 to 10 and a read took 5 to
+// 8 (worked out from the counts, not timed), so a panel came back before its trim had landed, or
+// left before its promotion had, and the swap was lost: 10 to 16 promotions a run, where reads that
+// land at once give 20 and the check asks for 12. At 960 a visit lasts 78 frames or more. That is
+// room and not a wait: a reader held off the processor for that long would lose swaps again, and a
+// frame that waits for the reads asked before it is T475.
+//
 // **A CTest test of its own**, `engine_view.frame_loop_ceiling`, beside `engine_view.frame_loop`,
 // whose budget its cases fill: so its name does not begin with "frame loop", which is that test's
 // filter. It needs nothing fetched and no generator.
@@ -1166,7 +1176,8 @@ TEST_CASE("ceiling frame loop: textures trimmed and promoted allocate nothing in
   const Flown flown = fly(
       tmp, "panels under a ceiling", tmp.file("panels.json"), tmp.file("walk.json"),
       {"--tunable", "renderer.textures.ceiling_mib=0.01", "--tunable",
-       "renderer.textures.hold_s=0.05", "--tunable", "renderer.textures.chunk_mib=1"});
+       "renderer.textures.hold_s=0.05", "--tunable", "renderer.textures.chunk_mib=1"},
+      k_ceiling_frames);
   if (!flown.ran) return;
   const JsonValue* textures = flown.summary.find("textures");
   REQUIRE_MESSAGE(textures != nullptr, "the summary has no textures block");
