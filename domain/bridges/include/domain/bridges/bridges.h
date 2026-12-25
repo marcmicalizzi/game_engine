@@ -56,10 +56,9 @@ namespace engine::bridges {
 
 // The solver's version, in every recipe's source hash: a change that moves a member bumps it.
 // 3 (G186): three materials, the timber's UVs along its grain. 4 (G186): a small timber bridge at
-// the bank, and steps at a deck's ends. The step after 4 (P70): the stringers' diameter by the
-// handbook's log table. Its number is owed: the name below is declared nowhere, so nothing that
-// includes this header compiles until the number stands in its place.
-inline constexpr u32 k_bridge_version = P70_BRIDGE_VERSION_OWED;
+// the bank, and steps at a deck's ends. 5 (P70): the stringers' diameter by the handbook's log
+// table.
+inline constexpr u32 k_bridge_version = 5;
 
 // ---- the grounded constants (docs/experiments/footbridges.md, each against its source) ---------
 
