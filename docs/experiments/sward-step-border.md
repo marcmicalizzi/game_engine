@@ -1,8 +1,9 @@
 # The border of a step between two grass covers, counted (G283, G284)
 
-Written 2026-12-23 as text: a case that counts and this page. Nothing here has been compiled, run or
-drawn, and nothing the sward places has changed. The figures below were worked by hand from the
-placement's arithmetic, in a script outside the repository; the case prints the engine's own.
+Written 2026-12-23 as text, built and run 2026-12-25 with MSVC: a case that counts and this page.
+Nothing the sward places has changed, and nothing has been drawn: no picture of either fault exists
+yet. The counts were first worked by hand from the placement's arithmetic, in a script outside the
+repository, and the engine's own, printed by the case, came out the same.
 
 ## The two questions
 
@@ -32,31 +33,34 @@ Every field is counted twice, with the coded edge (the default) and with `paint_
 The fields are G282's disc, the walked meadow's paint, and painted shapes (two discs, a square, a
 square turned thirty degrees, a 2 m stroke and a ring) with 0, 42 and 80 of 255 inside them.
 
-Where the hash decides a count (the meadow's blob and trail) the case holds a named marker,
-`G283_PIN_OWED`, and fails until the first build fills it from the case's own message. The shapes at
-80 turn on it too and are printed, not held. The other counts are the same whatever the hash, and are
-held as worked.
+Where the hash decides a count (the meadow's blob and trail) the case holds the figure of its first
+run. The shapes at 80 turn on it too and are printed, not held. The other counts are the same whatever
+the hash, and are held as worked.
 
 A cell whose line does not fit draws at its centre's paint, so one whose centre is painted none
 places nothing. The case counts those apart: they are bare ground, not full grass.
 
-## Worked by hand
+## The counts
 
-Each row gives the cells drawn whole and the dense sides aside if every free cell drew the one
-amplitude, then the other. The engine draws a mixture of the two, cell by cell.
+The engine's columns are the case's own output. The hand-worked ones give the same counts if every
+free cell drew the one amplitude, then the other; the engine draws a mixture of the two, cell by
+cell.
 
-| Field | Steep cells | Drawn whole, at two thirds / whole | Dense sides low or high, at two thirds / whole | Drawn whole with blocks |
-|---|---|---|---|---|
-| G282's disc | 36 | 12 / 12 | 24 / 24 | 0 |
-| The meadow's blob | 36 | 3 / 17 | 26 / 19 | 0 |
-| The meadow's trail | 138 | 13 / 2 | 69 / 73 | 0 |
-| The field's outline, less the pond's corner | 223 | 0 / 0 | 3 / 3 | 0 |
-| Shapes at 0 of 255 | 259 | 0 / 0, and one cell bare | 88 / 88 | 0 |
-| Shapes at 42 | 259 | 66 / 66 | 193 / 139 | 0 |
-| Shapes at 80 | 259 | 1 / 163 | 19 / 62 | 0 |
+| Field | Steep cells | Drawn whole | Dense sides low + high | Drawn whole with blocks | By hand, drawn whole at two thirds / whole | By hand, dense sides aside at two thirds / whole |
+|---|---|---|---|---|---|---|
+| G282's disc | 36 | 12 | 17 + 7 | 0 | 12 / 12 | 24 / 24 |
+| The meadow's blob | 36 | 4 | 11 + 15 | 0 | 3 / 17 | 26 / 19 |
+| The meadow's trail | 138 | 0 | 39 + 35 | 0 | 13 / 2 | 69 / 73 |
+| The field's outline, less the pond's corner | 223 | 0 | 1 + 2 | 0 | 0 / 0 | 3 / 3 |
+| Shapes at 0 of 255 | 259 | 0, and one cell bare | 19 + 69 | 0 | 0 / 0, and one cell bare | 88 / 88 |
+| Shapes at 42 | 259 | 66 | 113 + 49 | 0 | 66 / 66 | 193 / 139 |
+| Shapes at 80 | 259 | 7 | 19 + 3 | 0 | 1 / 163 | 19 / 62 |
 
-By each cell's odds of drawing either amplitude, about five of the blob's 36 cells are drawn whole,
-and about two of the trail's 138.
+By each cell's odds of drawing either amplitude, about five of the blob's 36 cells would be drawn
+whole and about two of the trail's 138; this meadow's seed draws four and none. The blob's four stand
+at (-14, -10), (-15, -9), (-16, -8) and (-22, -9), each cell named by its least corner in metres, and
+draw 0.06 to 0.09 of the class over their paint as a mean over the cell. Its laid cells' dense sides
+draw 0.83 to 1.19 of theirs.
 
 What the table says:
 
@@ -112,6 +116,8 @@ stand is the owner's to say; the stills are what they are shown.
 
 ## Not known
 
-- The engine's own counts, and every picture above.
+- Every picture above.
+- Whether GCC and Clang count the same. By hand no cell's fit lay nearer the limit it is refused at
+  than 0.0066 of its even share's miss, so a float's last digit should not move one.
 - Whether the first picture's border reads differently under a cover other than the short sod.
 - What blocks cost on the walked meadow, which is [G308's to measure](sward-brush-paint.md).

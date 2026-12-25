@@ -311,12 +311,14 @@ Count count(const char* name, const Field& field, const Vector<Cell>& cells, boo
       }
       if (list)
         MESSAGE("cell (", wx, ", ", wz, "): ", thin, " of 9 thin, ",
-                laid ? (cell.edge() ? "an edge" : "a block") : (cell.patches ? "even" : "bare"),
+                std::string(laid ? (cell.edge() ? "an edge" : "a block")
+                                 : (cell.patches ? "even" : "bare")),
                 ", its densest spot ", ratio, " of the paint, drawn over it ", over);
     }
   }
-  MESSAGE(name, ": ", c.uneven, " uneven cells, ", c.steep, " steep, ", c.laid, " laid, ", c.whole,
-          " drawn whole (", c.corner, " with one or two thin points, ", c.bare,
+  // A `const char*` that is no literal prints as an address.
+  MESSAGE(std::string(name), ": ", c.uneven, " uneven cells, ", c.steep, " steep, ", c.laid,
+          " laid, ", c.whole, " drawn whole (", c.corner, " with one or two thin points, ", c.bare,
           " with nothing placed, at most ", c.whole_over, " over the paint); of the laid, ", c.low,
           " dense sides low and ", c.high, " high, ", c.least, " to ", c.most,
           " of the paint, at most ", c.laid_over, " over it");
@@ -332,14 +334,13 @@ void check_blocks(const Count& c) {
 }
 bool everywhere(i32, i32) noexcept { return true; }
 
-// **Counts the first build fills** (G283_PIN_OWED): each turns on a cell's own draw, the hash's, so
-// it is printed by the case and is not a figure anybody has yet. The case fails until they are
-// filled from its own messages, and the page's table with them.
-constexpr u32 G283_PIN_OWED = 0xffffffffu;
-constexpr u32 k_blob_whole = G283_PIN_OWED;   // about 5 of 36 by the paint's odds
-constexpr u32 k_blob_off = G283_PIN_OWED;     // dense sides low or high, of the blob's laid cells
-constexpr u32 k_trail_whole = G283_PIN_OWED;  // about 2 by the odds
-constexpr u32 k_trail_off = G283_PIN_OWED;
+// **Counts that turn on each cell's own draw, the hash's**: taken from this case's first run
+// (2026-12-25, MSVC), which gave what the same cells worked by hand with the hash had said. One that
+// moves means the hash, its streams 3, 13 or 14, `fit_edge` or the meadow's paint moved.
+constexpr u32 k_blob_whole = 4;   // of 36; about 5 by the paint's odds
+constexpr u32 k_blob_off = 26;    // 11 dense sides low and 15 high, of the blob's 32 laid cells
+constexpr u32 k_trail_whole = 0;  // of 138; about 2 by the odds
+constexpr u32 k_trail_off = 74;   // 39 low and 35 high
 }  // namespace
 
 // The disc G282's case paints, in this file's fixture: 12 of its 36 border cells drawn whole, each
