@@ -170,9 +170,9 @@ inline bool create_block(World& world, const LatticeVolume& lattice, f32 spacing
 inline void fit_strain(const World& world, Block& block, Load load, f64 stress_pa, Result& out) {
   world.read_soft_body_vertices(block.body, WorldPos::origin(),
                                 std::span<Vec3>(block.now.data(), block.now.size()));
-  const usize count = block.rest.size();
+  const u32 count = static_cast<u32>(block.rest.size());
   f64 mean[3] = {};
-  for (usize i = 0; i < count; ++i) {
+  for (u32 i = 0; i < count; ++i) {
     mean[0] += static_cast<f64>(block.now[i].x);
     mean[1] += static_cast<f64>(block.now[i].y);
     mean[2] += static_cast<f64>(block.now[i].z);
@@ -181,7 +181,7 @@ inline void fit_strain(const World& world, Block& block, Load load, f64 stress_p
     m /= static_cast<f64>(count);
   f64 cross[3][3] = {};
   f64 moment = 0.0;
-  for (usize i = 0; i < count; ++i) {
+  for (u32 i = 0; i < count; ++i) {
     const f64 rest[3] = {static_cast<f64>(block.rest[i].x), static_cast<f64>(block.rest[i].y),
                          static_cast<f64>(block.rest[i].z)};
     const f64 now[3] = {static_cast<f64>(block.now[i].x) - mean[0],
@@ -197,7 +197,7 @@ inline void fit_strain(const World& world, Block& block, Load load, f64 stress_p
     for (u32 c = 0; c < 3; ++c)
       gradient[r][c] = cross[r][c] / moment;
   f64 residual = 0.0;
-  for (usize i = 0; i < count; ++i) {
+  for (u32 i = 0; i < count; ++i) {
     const f64 rest[3] = {static_cast<f64>(block.rest[i].x), static_cast<f64>(block.rest[i].y),
                          static_cast<f64>(block.rest[i].z)};
     const f64 now[3] = {static_cast<f64>(block.now[i].x) - mean[0],

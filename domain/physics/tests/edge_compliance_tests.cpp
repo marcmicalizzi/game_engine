@@ -257,12 +257,12 @@ TEST_CASE("physics: the per-kind lattice is the one-number lattice with its skin
   REQUIRE(old.volumes.size() == shared.volumes.size());
   REQUIRE(old.faces.size() == shared.faces.size());
   CHECK(old.n == shared.n);
-  for (usize i = 0; i < old.faces.size(); ++i)
+  for (u32 i = 0; i < old.faces.size(); ++i)
     CHECK(old.faces[i] == shared.faces[i]);
 
   const auto outer = [](u32 i) { return i == 0 || i == k_n - 1; };
   u32 counts[3][3] = {};  // kind x (scale 1, 2, 4)
-  for (usize i = 0; i < old.edges.size(); ++i) {
+  for (u32 i = 0; i < old.edges.size(); ++i) {
     // The one-number form is what it was: every edge the number given.
     CHECK(old.edges[i].compliance == 1.0e-4f);
     REQUIRE(old.edges[i].a == shared.edges[i].a);
