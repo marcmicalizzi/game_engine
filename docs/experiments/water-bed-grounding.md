@@ -57,7 +57,7 @@ of the flow. The classical constants: **0.06** for a uniform bed in rough flow (
 and Hansen 1967, §3.2, and Parker's manual chapter, §3.7.1, both read, give his curve's limit; his thesis
 is a scan with no text, not read), **0.047** (the value inside Meyer-Peter and Müller's law, read: the
 law run back to no transport; they put the grains' own start near 0.03, with observations from 0.03 to
-0.05), **0.03** (Neill's 1968 revision for gravel beds, by Parker's §3.7.1; this page had it as Parker
+0.05), **0.03** (for gravel beds, Parker's §3.7.1; Neill's 1968 revision, as cited there, not opened; this page had it as Parker
 1990's, whose own reference value, for a law on the surface's grains, is 0.0386, §3.7.9).
 
 **The modern fit by grain size** is Soulsby's (1997), on the dimensionless grain size
@@ -114,8 +114,8 @@ of fits):
 
     q_b / √(R g D³) = m (θ − θ_c)^n,   m = 8, n = 1.5, θ_c = 0.047   (fits: 4 < m < 12, 1.4 < n < 1.65)
 
-The coefficient varies with the stage of transport: 12.1 far past the threshold (Wilson 1966, as Cheng
-2002, read, restates it; Cheng puts Wilson's data nearer 13). Two more are the encyclopaedia's only,
+The coefficient varies with the stage of transport: 12.1 far past the threshold (Cheng
+2002, read; Wilson 1966, as cited there, not opened; Cheng puts Wilson's data nearer 13). Two more are the encyclopaedia's only,
 their papers **not opened**, and pin nothing: 5.7 near the threshold (Fernandez Luque and van Beek 1976;
 the thesis behind it was reached as a summary that does not give the figure) and m = 1.6 ln θ + 9.8 ≈
 9.64 θ^0.166 (Wiberg and Smith 1989; no open copy found). **Wong and Parker (2006)** re-ran Meyer-Peter
@@ -123,9 +123,9 @@ and Müller's own data and found volumes at most about half the original's (the 
 abstract as a search summary gives it: **summary**; their corrected coefficients were not read and are
 not used here). For a **mixture**, Wilcock and Crowe (2003) per fraction i (through
 Parker's chapter, §3.7.10, read): W*_i = R g q_bi / (F_i u*³) = 0.002 φ^7.5 for φ < 1.35 and
-14 (1 − 0.894 φ^0.5)^4.5 above, φ the stress over the fraction's reference stress. **The chapter differs
-in the upper branch**: it divides by the root, 1 − 0.894 / φ^0.5, which is the form that meets the lower
-branch at 1.35 (both 0.019, *derived*; the form printed here is negative there). Its hiding function:
+14 (1 − 0.894 / φ^0.5)^4.5 above, φ the stress over the fraction's reference stress. **The root divides**,
+as the chapter has it, and so the two branches meet at 1.35 (both 0.019, *derived*); this page first had it
+multiplying, which is negative there. Its hiding function:
 a fraction's reference stress is that of the surface's mean grain D_g, a Shields number of 0.021 + 0.015
 exp(−14 F_s) with F_s the surface's share of sand, times (D_i/D_g)^b, b = 0.69 / (1 + exp(1.5 − D_i/D_g)).
 **The 14 is the chapter's restatement, not checked against the 2003 paper**: that was not opened (its
@@ -133,9 +133,9 @@ publisher's host refused on 2026-12-25), and a 2009 report by its first author t
 could not be fetched. No source read gives another value, and no code uses the figure. The size of the
 doubt, *derived* by trying 20 in its place: the two reference stresses differ most near F_s = 0.07, 0.0266
 against 0.0247, at most 7.8 %. Whoever builds on this law reads the paper first.
-**Total load without a threshold**: Engelund and Hansen, q / √(R g D³) = 0.05 c_f θ^2.5 as this page
-first had it. **Their monograph (1967, eq. 4.3.5, read) differs: the friction coefficient divides**,
-0.05 θ^2.5 / c_f (its f is 2 c_f, *derived*), and the sand page's m = 0.04/c_D agrees with it.
+**Total load without a threshold**: Engelund and Hansen, q / √(R g D³) = 0.05 θ^2.5 / c_f (their
+monograph, 1967, eq. 4.3.5, read; its f is 2 c_f, *derived*). **The friction coefficient divides**, and the
+sand page's m = 0.04/c_D agrees; this page first had it multiplying.
 **Van Rijn (2007)**, for sand under currents and waves (the sand page, read,
 eq. 10): q_b = 0.015 ρ_s U h (D/h)^1.2 M_e^1.5, with the mobility
 M_e = (U_e − U_cr)/√(R g D) and U_e = U + γ U_w (γ 0.4 for irregular waves), U_w the peak orbital
@@ -250,8 +250,8 @@ improvement rests on approximating the eigenvalue that belongs to the sediment.
 
 ## 4. Settling, and what a suspended load does to the water's look
 
-**Settling speed** of a natural grain (Ferguson and Church 2004, **not opened**, the publisher refused
-the fetch; the law and the first three pairs through An et al. 2018's supplement, eq. S4, read):
+**Settling speed** of a natural grain (An et al. 2018's supplement, eq. S4, read, for the law and the
+first three pairs; Ferguson and Church 2004, as cited there, not opened):
 w_s = R g D² / (C₁ ν + √(0.75 C₂ R g D³)), with (C₁, C₂) = (18, 1.0) for natural grains by sieve
 diameter, (20, 1.1) by nominal diameter, (18, 0.4) smooth spheres; (24, 1.2) for the angular limit is
 the encyclopaedia's only and pins nothing. Stokes' law is its small-grain end.
