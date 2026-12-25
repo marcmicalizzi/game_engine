@@ -473,6 +473,60 @@ function Get-CorruptObjectRepair {
   return $repairs.ToArray()
 }
 
+# --- the image being linked refused (LNK1136; roadmap T473) ----------------------------------------
+#
+# On 2026-12-24 a release build stopped twice on "fatal error LNK1136: invalid or corrupt file" that
+# named the bench being linked: the linker's own earlier output, which an incremental link reads. No
+# object and no library is at fault, so neither repair above is wanted: the next link has to start
+# from nothing.
+
+# The images of a build's output that were refused with LNK1136 by their own link, spelt with `/`,
+# each once. A line that names anything but the image its step was linking (a library, an object, an
+# archive being written) is not one: moving the image aside would mend none of those.
+function Find-CorruptImage([string[]]$Lines) {
+  $found = [ordered]@{}
+  $linking = $null
+  foreach ($line in @($Lines)) {
+    $text = "$line"
+    if ($text -match '^\[\d+/\d+\] ') {   # ninja prints a step's line before what the step printed
+      $linking = if ($text -match '^\S+ Linking (?:C|CXX) (?:executable|shared library|shared module) (\S+)') { ConvertTo-NinjaPath $Matches[1] }
+      continue
+    }
+    if ($text -notmatch '^\s*(?<where>\S.*?)\s*:\s*fatal error LNK1136\b') { continue }
+    $where = ConvertTo-NinjaPath $Matches['where']
+    if ($where -ieq $linking) { $found[$where] = $true }
+  }
+  return @($found.Keys)
+}
+
+<#
+.SYNOPSIS
+  What `tools/dev.ps1 build` does about the images Find-CorruptImage finds in -Built (Code, Lines):
+  each is moved from -BuildDir to -KeptDir with its .ilk, and -Build runs the build once more.
+.DESCRIPTION
+  With both files gone the linker reads nothing of its own and links whole. The refused link itself
+  may have removed them, as it had both times it was seen, so a file that is not there is said and is
+  no error. Returns the second build's Code and Lines, and in Again the images that one was refused:
+  there is no third.
+#>
+function Repair-CorruptImage {
+  param([Parameter(Mandatory)][object]$Built, [Parameter(Mandatory)][string]$BuildDir,
+        [Parameter(Mandatory)][string]$KeptDir, [Parameter(Mandatory)][scriptblock]$Build)
+  foreach ($image in (Find-CorruptImage $Built.Lines)) {
+    $files = foreach ($file in @($image, [System.IO.Path]::ChangeExtension($image, '.ilk'))) {
+      $from = Join-Path $BuildDir $file
+      if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { "$file was already gone"; continue }
+      $to = Join-Path $KeptDir $file
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+      Move-Item -LiteralPath $from -Destination $to -Force
+      "moved $file ($((Get-Item -LiteralPath $to).Length) B) to $KeptDir"
+    }
+    Write-Host "build: LNK1136 in $image, the image being linked: $($files -join ', '); linking it once more from nothing" -ForegroundColor Yellow
+  }
+  $second = & $Build
+  return [pscustomobject]@{ Code = $second.Code; Lines = @($second.Lines); Again = @(Find-CorruptImage $second.Lines) }
+}
+
 # --- what a repair found, and a second refusal (roadmap T377) --------------------------------------
 #
 # The forty kept objects read on 2026-12-22 were all whole, so a repair now says what it found
@@ -772,7 +826,7 @@ function Format-KeptObject([string]$Name, $Finding) {
 
 Export-ModuleMember -Function Get-CheckoutKind, ConvertFrom-CcacheVersion, Find-Ccache, Get-CcachePlan, Get-CcacheConfigureArgs,
   Test-CcacheReconfigure, Read-CachedLauncher, Find-CorruptObjectError, ConvertFrom-NinjaQueryInput, Resolve-LinkedLibrary,
-  Get-CorruptObjectRepair, Get-ShaderCachePlan, Get-ShaderCacheConfigureArgs, Test-ShaderCacheReconfigure,
+  Get-CorruptObjectRepair, Find-CorruptImage, Repair-CorruptImage, Get-ShaderCachePlan, Get-ShaderCacheConfigureArgs, Test-ShaderCacheReconfigure,
   Read-CachedShaderCacheDir, ConvertFrom-CcacheStatistics, Get-CcacheStatistics, Format-CcacheReport,
   ConvertTo-NinjaPath, ConvertFrom-NinjaQueryOutput, Get-LinkResult, Get-LoneLinkRetry,
   Test-WholeLink, Test-LinkedBefore, Read-CoffFacts, Find-LibraryMember, Compare-StreamBytes, Compare-KeptObject, Format-KeptObject

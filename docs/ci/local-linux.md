@@ -650,6 +650,12 @@ the one after the repair:
 
 Any of the last three is news: keep the folder and write it on that page, with the images' names.
 
+**LNK1136 naming the image being linked** (T473; two release benches, 2026-12-24) refuses the linker's
+own earlier output, likely read by an incremental link; no object is at fault. The build moves that
+image and its `.ilk` to `build/<preset>/lnk1136/<time>/` (either may be gone already) and runs once
+more, so the link starts from nothing. A second LNK1136 fails the build, and one that names a library
+or an object is not repaired.
+
 **LNK1123 is not recognised or repaired** (2026-11-02). Two MSVC links stopped that day on a single
 object, with LNK1236 or LNK1123: `engine_ruins_impl.lib(synthetic_blocks.cpp.obj)` in the gate's
 `msvc-debug`, and an object of `systems/muscle`'s tests in an `msvc-no-ecs` tree. It was laid on the

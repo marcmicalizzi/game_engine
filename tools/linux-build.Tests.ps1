@@ -810,6 +810,67 @@ Test-That 'tools/dev.ps1 build retries once, with CCACHE_RECACHE=1 for the rebui
     ([regex]::Matches($dev, 'throw "build failed')).Count -ge 4
 }
 
+# The image being linked refused (LNK1136, T473). The lines are a release build's of 2026-12-24,
+# shortened. The builds are written down and the files are a few letters of text.
+$imageLog = @(
+  '[1757/1893] Linking CXX executable foundation\io\engine_io_bench.exe',
+  '[1758/1893] Linking CXX executable foundation\content_class\engine_content_class_bench.exe',
+  'FAILED: [code=4294967295] foundation/content_class/engine_content_class_bench.exe ',
+  'LINK Pass 1: command "link.exe /nologo /out:foundation\content_class\engine_content_class_bench.exe /debug /INCREMENTAL /WHOLEARCHIVE:schemas\engine_schemas_impl.lib" failed (exit code 1136) with the following output:',
+  'foundation\content_class\engine_content_class_bench.exe : fatal error LNK1136: invalid or corrupt file',
+  '',
+  '[1759/1893] Linking CXX executable foundation\io\engine_io_tests.exe',
+  'ninja: build stopped: subcommand failed.')
+$benchImage = 'foundation/content_class/engine_content_class_bench.exe'
+$otherLog = {   # the same step refused over another file
+  param($named) $imageLog | ForEach-Object { if ($_ -match 'fatal error') { "$named : fatal error LNK1136: invalid or corrupt file" } else { $_ } }
+}
+$imageRoot = Join-Path ([IO.Path]::GetTempPath()) "engine-linked-image-$([guid]::NewGuid().ToString('N'))"
+# A build tree with the files named, the repair run over $imageLog, and what the second build answers.
+function Invoke-ImageRepair([string]$Name, [string[]]$Files, [int]$Code, [string[]]$Lines) {
+  $tree = Join-Path $imageRoot $Name
+  foreach ($file in $Files) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $tree $file)) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $tree $file), "bad $([IO.Path]::GetExtension($file))")
+  }
+  $seen = New-Object System.Collections.Generic.List[string]
+  $build = {
+    $seen.Add((@($benchImage, ($benchImage -replace 'exe$', 'ilk')) | Where-Object { Test-Path -LiteralPath (Join-Path $tree $_) }) -join '|')
+    [pscustomobject]@{ Code = $Code; Lines = $Lines }
+  }
+  $built = Repair-CorruptImage -Built ([pscustomobject]@{ Code = 1; Lines = $imageLog }) -BuildDir $tree -KeptDir (Join-Path $tree 'kept') -Build $build 6>$null
+  return [pscustomobject]@{ Built = $built; Builds = $seen.Count; LeftForIt = $seen -join ','; Tree = $tree }
+}
+try {
+  Test-That 'LNK1136 on the image being linked is found, once, and is no object''s refusal' {
+    (@(Find-CorruptImage ($imageLog + $imageLog)) -join '|') -eq $benchImage -and (Find-CorruptObjectError $imageLog).Count -eq 0
+  }
+  Test-That 'one that names a library or an object of that link is not this repair''s' {
+    @(Find-CorruptImage (& $otherLog 'schemas\engine_schemas_impl.lib')).Count -eq 0 -and
+      @(Find-CorruptImage (& $otherLog 'foundation\content_class\CMakeFiles\engine_content_class_bench.dir\bench\content_class_bench.cpp.obj')).Count -eq 0
+  }
+  Test-That 'nor one that names an image another step linked, or an archive being written' {
+    @(Find-CorruptImage (& $otherLog 'foundation\io\engine_io_bench.exe')).Count -eq 0 -and
+      @(Find-CorruptImage @('[3/9] Linking CXX static library core\x\engine_x.lib', 'core\x\engine_x.lib : fatal error LNK1136: invalid or corrupt file')).Count -eq 0
+  }
+  Test-That 'refused once: the image and its .ilk are kept, the next link finds neither, and that build is the answer' {
+    $r = Invoke-ImageRepair 'once' @($benchImage, ($benchImage -replace 'exe$', 'ilk'), ($benchImage -replace 'exe$', 'pdb')) 0 @('[1/1] Linking CXX executable foundation\content_class\engine_content_class_bench.exe')
+    $r.Built.Code -eq 0 -and $r.Built.Again.Count -eq 0 -and $r.Builds -eq 1 -and $r.LeftForIt -eq '' -and
+      (Get-Content -Raw -LiteralPath (Join-Path $r.Tree "kept/$benchImage")) -eq 'bad .exe' -and
+      (Get-Content -Raw -LiteralPath (Join-Path $r.Tree "kept/$($benchImage -replace 'exe$', 'ilk')")) -eq 'bad .ilk' -and
+      (Test-Path -LiteralPath (Join-Path $r.Tree ($benchImage -replace 'exe$', 'pdb')))
+  }
+  Test-That 'both already gone, as after both refusals of 2026-12-24, is no error of the move' {
+    $r = Invoke-ImageRepair 'gone' @('build.ninja') 0 @()
+    $r.Built.Code -eq 0 -and $r.Builds -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $r.Tree 'kept'))
+  }
+  Test-That 'refused twice: built once more and no third time, and the image is named' {
+    $r = Invoke-ImageRepair 'twice' @($benchImage) 1 $imageLog
+    $r.Built.Code -eq 1 -and $r.Builds -eq 1 -and ($r.Built.Again -join '|') -eq $benchImage
+  }
+}
+finally { Remove-Item -LiteralPath $imageRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
 # What a repair found, and a second refusal (T377). The lines are the build's of 2026-12-21, shortened:
 # two links refused and others of the same library finishing beside them; then, the object compiled
 # again, a third link refused while a fourth took the same library.

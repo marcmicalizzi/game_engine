@@ -130,25 +130,32 @@ TerrainLevelSet::~TerrainLevelSet() = default;
 TerrainRingSet::TerrainRingSet() = default;
 TerrainRingSet::~TerrainRingSet() = default;
 
+f64 TerrainLevelSet::padding_of(const gfx::TerrainField& r, std::span<const f32> rests,
+                                std::span<const f32> field, const gfx::TerrainField& window) {
+  f64 most = 0.0;
+  const i32 i0 = std::max(r.i0, window.i0);
+  const i32 j0 = std::max(r.j0, window.j0);
+  const i32 i1 = std::min(r.i0 + static_cast<i32>(r.nx), window.i0 + static_cast<i32>(window.nx));
+  const i32 j1 = std::min(r.j0 + static_cast<i32>(r.nz), window.j0 + static_cast<i32>(window.nz));
+  for (i32 j = j0; j < j1; ++j) {
+    const f32* rest = rests.data() + static_cast<usize>(j - r.j0) * r.nx;
+    const f32* f = field.data() + static_cast<usize>(j - window.j0) * window.nx;
+    for (i32 i = i0; i < i1; ++i) {
+      const f32 a = rest[i - r.i0];
+      if (std::isnan(a)) continue;
+      const f64 d = std::abs(static_cast<f64>(f[i - window.i0]) - static_cast<f64>(a));
+      most = d > most ? d : most;
+    }
+  }
+  return most;
+}
+
 f64 TerrainLevelSet::padding_of(std::span<const TerrainChunk> chunks, std::span<const f32> field,
                                 const gfx::TerrainField& window) {
   f64 most = 0.0;
   for (const TerrainChunk& chunk : chunks) {
-    const gfx::TerrainField& r = chunk.rest_window;
-    const i32 i0 = std::max(r.i0, window.i0);
-    const i32 j0 = std::max(r.j0, window.j0);
-    const i32 i1 = std::min(r.i0 + static_cast<i32>(r.nx), window.i0 + static_cast<i32>(window.nx));
-    const i32 j1 = std::min(r.j0 + static_cast<i32>(r.nz), window.j0 + static_cast<i32>(window.nz));
-    for (i32 j = j0; j < j1; ++j) {
-      const f32* rest = chunk.rest.data() + static_cast<usize>(j - r.j0) * r.nx;
-      const f32* f = field.data() + static_cast<usize>(j - window.j0) * window.nx;
-      for (i32 i = i0; i < i1; ++i) {
-        const f32 a = rest[i - r.i0];
-        if (std::isnan(a)) continue;
-        const f64 d = std::abs(static_cast<f64>(f[i - window.i0]) - static_cast<f64>(a));
-        most = d > most ? d : most;
-      }
-    }
+    const std::span<const f32> rests(chunk.rest.data(), chunk.rest.size());
+    most = std::max(most, padding_of(chunk.rest_window, rests, field, window));
   }
   return most;
 }
