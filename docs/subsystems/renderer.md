@@ -3013,7 +3013,7 @@ where the bounce lights it, which is what a reflection's hit and a bounce's shad
 pane marked; a metallic pane and glass-street to the bytes they had; and both switches on, with the
 through ray then turned off, to the bytes of this one alone. No case reaches a hit through water.
 
-**A clear coat** (R469's first stage, 2026-12-24, written as text and not yet built or drawn).
+**A clear coat** (R469's first stage, built 2026-12-25, not yet drawn on a card).
 **`renderer.material.clear_coat`** (0 off, the default; 1 on from the next load) draws the coat a
 material states through `KHR_materials_clearcoat`: varnish, lacquer, a painted body, wet stone. The
 lobe, the bound it holds and where the record keeps it are [gfx](gfx.md), "A clear coat"; the sources
@@ -3029,7 +3029,9 @@ are [clear coat grounding](../experiments/clear-coat-grounding.md).
   the driver's, as for R270's. On, and only in a scene whose load found a coat
   (`GpuScene::has_coated_materials`), the constant is set on the resolve's family and its folded
   classes, the bounce's `gi_sample_main` and the reference's `path_trace_main`. The early compile does
-  not guess it, so such a scene makes its resolve at the load (`ResolveKey::coat`).
+  not guess it, so such a scene makes its resolve at the load (`ResolveKey::coat`). Nor does
+  `predicted_facts`, which names the pipeline cache's file: a mesh file states the coat and none is
+  open then, so a coated scene keeps its pipelines in the file its scene names without one.
 - **What the coat reflects** is the lights and the ambient, along the surface's normal. It traces no
   mirror ray: a smooth surface under it still does, dimmed by the coat, where the surface itself is
   smooth enough to. A coat over a matte surface is therefore bright in the sun and blind to the scene.
@@ -5570,7 +5572,7 @@ R462's `gfx::k_spec_water_march` (462) is one more on the pipelines made from a 
 
 R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.reflect.cut_m` is over 0, the resolve traces and the scene has a smooth material. Its value is the distance, so each distance is a compile of its own.
 
-R469's `gfx::k_spec_scene_coat` is one more on the pipelines 270 goes on, in a scene with a coated material loaded with `renderer.material.clear_coat` on, and on none by default ("Glass seen through", "A clear coat").
+R469's `gfx::k_spec_scene_coat` (469) is one more on the pipelines 270 goes on, in a scene with a coated material loaded with `renderer.material.clear_coat` on, and on none by default ("Glass seen through", "A clear coat").
 
 | id | constant | read in | set where |
 |---:|---|---|---|
@@ -5600,6 +5602,7 @@ R469's `gfx::k_spec_scene_coat` is one more on the pipelines 270 goes on, in a s
 | 435 | `gfx::k_spec_kept_unlisted` | `cluster_cull.slang` | `renderer.cull.kept_unlisted` (off; [R435](#a-kept-structures-instance-leaves-the-traced-lists)), on the cull's two instance passes and no resolve pipeline |
 | 458 | `gfx::k_spec_highlight_occlusion` | `visibility_resolve.slang` | the indirect highlight's own direction and occlusion, `renderer.ambient.highlight` (off), 1 on every resolve pipeline and class while it is on (R458, 2026-12-24, not yet drawn on a card; [above](#the-indirect-highlights-own-occlusion)) |
 | 462 | `gfx::k_spec_water_march` | `water_march.slang` | the steps and the thickness of the water's walk through the frame's depth, `renderer.water.march_steps` (0, off), on the untraced `_march` modules' pipelines alone (R462, 2026-12-24, not yet drawn on a card) |
+| 469 | `gfx::k_spec_scene_coat` | `material.slang` | a coated material, `renderer.material.clear_coat` (off), on the pipelines 270 goes on (R469) |
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

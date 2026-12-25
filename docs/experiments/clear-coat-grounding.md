@@ -1,6 +1,6 @@
 # A clear coat over a surface, and what a sheen and an anisotropic highlight need
 
-Roadmap R469, first stage (2026-12-24). **Written as text: nothing here has been built, run or drawn.**
+Roadmap R469, first stage (2026-12-25). **Built, its cases without a device run; nothing drawn yet.**
 Of the three lobes the light model lacks, the coat is taken first, because its data already reaches
 the importer and because a scene that states none is shown to draw what it drew. This page has what
 was read, the form chosen, the bound it holds and how that is checked, and what the other two lobes
@@ -89,7 +89,9 @@ breaks the other.
 `clear_coat_tests.cpp` holds it without a device: the shader's fit against `energy_fit.h`'s and
 against the integral; a white furnace over dielectrics and metals, views to n·v 0.05, two strengths,
 two coat roughnesses, the coat's normal in line and leaned 20 degrees; reciprocity over 64 pairs. Its
-tolerance beside the bound is the furnace's sampling error, 0.01.
+tolerance beside the bound is the furnace's sampling error, 0.01. Read on 2026-12-25 (`msvc-debug`):
+the fit is under the integral by at most 2.1·10⁻⁴ and over it by at most 9.5·10⁻³, and no arrangement
+of the furnace returned more than max(1, A(v)); the nearest was 1.5·10⁻⁴ under it.
 
 **How well the shader and the reference should agree.** The two write the same operations, one in
 single and one in double precision, so what is expected is the shading cases' 2 of 255, and that is

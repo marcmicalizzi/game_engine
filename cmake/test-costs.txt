@@ -178,6 +178,7 @@ gfx stream_tests.cpp 16  # b105-msvc-debug
 gfx shading_tests.cpp 14  # b105-msvc-debug
 gfx formation_tests.cpp 13  # b105-msvc-debug
 gfx clas_records_tests.cpp 11  # b105-msvc-debug
+gfx clear_coat_tests.cpp 9  # estimate, R469 (2026-12-25), to measure: 7.4 s of its cases with no device, and one sphere drawn
 gfx device_memory_tests.cpp 8  # b105-msvc-debug
 gfx terrain_material_tests.cpp 8  # b105-msvc-debug
 gfx flora_deform_tests.cpp 7  # b105-msvc-debug

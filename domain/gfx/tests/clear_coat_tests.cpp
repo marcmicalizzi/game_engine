@@ -300,6 +300,15 @@ TEST_CASE("clear coat: the record holds it in a word no copy can change") {
     CHECK(gfx::material_coat(tried).x == 0.0f);
     CHECK(std::memcmp(&tried, taken, sizeof(tried)) == 0);
   }
+
+  // A layered ground's layer writes numbers of its own over the word, so the upload clears the bit
+  // before it (`GpuScene::upload_materials`); a layer made that way is no coat.
+  gfx::ResolveMaterial layer;
+  REQUIRE(gfx::set_clear_coat(layer, 1.0f, 0.1f) == nullptr);
+  REQUIRE(gfx::material_coated(layer));
+  layer.flags &= ~gfx::k_material_coat;
+  gfx::set_terrain_layer(layer, gfx::TerrainLayerFields{});
+  CHECK_FALSE(gfx::material_coated(layer));
 }
 
 TEST_CASE("clear coat: the resolve draws the reference's coated sphere and only when told to") {
