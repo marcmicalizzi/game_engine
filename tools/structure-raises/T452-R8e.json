@@ -1,0 +1,19 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T452-R8e",
+  "reason": "T451 and T452: how each source was read, its terms and the corrected citations on the three grass pages",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -236,
+    "page:docs/subsystems/gfx.md": -9,
+    "page:docs/subsystems/water.md": -15,
+    "page:docs/subsystems/scene_collision.md": -11,
+    "page:docs/experiments/README.md": -4,
+    "page:docs/subsystems/water_live.md": -15,
+    "page:docs/experiments/grass-kinds.md": 257,
+    "page:docs/subsystems/water_state.md": -1,
+    "page:docs/experiments/grass-sward.md": 707,
+    "page:docs/experiments/grass-shadows-g249.md": 104
+  }
+}
