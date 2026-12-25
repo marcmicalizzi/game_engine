@@ -540,6 +540,7 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
   if (spacing_mm_ < 1) spacing_mm_ = 1;
   tile_mm_ = static_cast<i64>(std::llround(static_cast<f64>(config.tile_size) * 1000.0));
   stats_ = Stats{};
+  prefetch_waits_begun_.store(0, std::memory_order_relaxed);
   told_.clear();
   told_.resize(scene.parts.size(), u8{0});
 
@@ -2694,7 +2695,9 @@ std::unique_ptr<SceneCollision::Build> SceneCollision::take_build(world::TileCoo
       ++stats_.prefetch_inline;
       here = true;
     } else if (expected == Build::k_running) {
-      // Running on a worker: this tile's build alone is waited for.
+      // Running on a worker: this tile's build alone is waited for. The count goes up first, so
+      // another thread can see the tick waiting (`prefetch_waits_begun`).
+      prefetch_waits_begun_.fetch_add(1, std::memory_order_relaxed);
       const i64 from = time::monotonic_ns();
       build.ran.wait_blocking();
       const i64 waited = time::monotonic_ns() - from;
