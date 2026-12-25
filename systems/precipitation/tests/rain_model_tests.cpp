@@ -60,8 +60,8 @@ TEST_CASE("rain: the counts, the shadows and the rate are the distribution's") {
                         3.6e6;
     CHECK(carried > rate);
     CHECK(carried < rate * 1.2);
-    // Twice the shadow is the published extinction of rain, 0.312 R^0.67 a kilometre, within a fifth
-    // (17 % over at 1 mm/h, level at 50).
+    // Twice the shadow is the published extinction of rain, 0.312 R^0.67 a kilometre, within a
+    // fifth (17 % over at 1 mm/h, level at 50).
     const f64 published = 0.312 * std::pow(rate, 0.67);
     CHECK(std::fabs(2.0e3 * drop_shadow_per_m(rate, 0.0) / published - 1.0) < 0.2);
   }
@@ -118,8 +118,9 @@ TEST_CASE("rain: a level draws the widest drops its cells hold and the veil has 
         CHECK(level.smallest_mm >= last);
         last = level.smallest_mm;
         if (static_cast<f64>(level.smallest_mm) < k_largest_drop_mm - 1.0e-6)
-          CHECK(static_cast<f64>(level.fill) * room ==
-                doctest::Approx(drops_over(r, static_cast<f64>(level.smallest_mm))).epsilon(1.0e-3));
+          CHECK(
+              static_cast<f64>(level.fill) * room ==
+              doctest::Approx(drops_over(r, static_cast<f64>(level.smallest_mm))).epsilon(1.0e-3));
         CHECK(static_cast<f64>(level.veil_per_m) +
                   drop_shadow_per_m(r, static_cast<f64>(level.smallest_mm)) ==
               doctest::Approx(drop_shadow_per_m(r, 0.0)).epsilon(1.0e-3));
@@ -202,7 +203,8 @@ TEST_CASE("precipitation: the street's and the wood's rain is read from their fi
         test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes", "content/test-scenes");
     std::ifstream file(dir + "/" + s.name + "/scene.json", std::ios::binary);
     REQUIRE(file.is_open());
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
     JsonValue root;
     REQUIRE(parse_json(text, root).ok);
     const JsonValue* sky = root.find("sky");

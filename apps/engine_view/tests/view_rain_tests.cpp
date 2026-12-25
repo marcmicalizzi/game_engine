@@ -48,7 +48,8 @@ constexpr const char* k_heavy = R"({"rain": {"rate_mm_h": 10, "seed": 407}})";
 
 TEST_CASE("view rain: a scene that names no rain registers no frame pass") {
   tunables::Tunable* on = tunables::find("precipitation.rain");
-  if (on != nullptr) REQUIRE(on->set_from_text("true"));  // the scene's word alone, not the switch's
+  // On, so that what is held is the scene's word alone and not the switch's.
+  if (on != nullptr) REQUIRE(on->set_from_text("true"));
   CHECK_FALSE(taken(renderer::SceneData{}));  // no sky at all
   CHECK_FALSE(taken(under_a_sky(nullptr)));
   CHECK_FALSE(taken(under_a_sky("{}")));

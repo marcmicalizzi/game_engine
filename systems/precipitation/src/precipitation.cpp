@@ -35,8 +35,8 @@ bool refuse(std::string* error, const char* why) {
   return false;
 }
 
-// The wind the drops lean with: the session's live wind when it has one, else the scene's own at the
-// sky's hour, else none. The free wind 10 m up: a street's own wind is not read (W407, stage one).
+// The wind the drops lean with: the session's live wind when it has one, else the scene's own at
+// the sky's hour, else none. The free wind 10 m up: a street's own wind is not read (W407).
 Vec2 rain_wind(const renderer::GpuScene& scene) noexcept {
   const auto& now = scene.wind_stats();
   const f64 speed = now.live.set ? now.live.mean_m_s : now.scene_mean_m_s;

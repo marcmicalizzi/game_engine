@@ -8,8 +8,8 @@
 // holds is a hash of its place: the frame is a function of the world's clock, the scene's seed, its
 // wind and its eye, so the same frame is the same bytes and a replay draws the same rain.
 //
-// **A capability** (ADR-0027): `ENGINE_WITH_PRECIPITATION`. The renderer names nothing of it; a host
-// registers the pass, and a scene that names no rain registers none.
+// **A capability** (ADR-0027): `ENGINE_WITH_PRECIPITATION`. The renderer names nothing of it; a
+// host registers the pass, and a scene that names no rain registers none.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -40,8 +40,8 @@ namespace engine::precipitation {
 // sentence, for a block that is not one or a value out of its range.
 bool read_precipitation(const JsonValue& block, RainDesc& out, bool& falls, std::string* error);
 
-// The tunable `precipitation.rain`, false unless a run turns the rain on: what a host asks before it
-// copies the map's source and makes a pass. `RainPass` itself does not ask it.
+// The tunable `precipitation.rain`, false unless a run turns the rain on: what a host asks before
+// it copies the map's source and makes a pass. `RainPass` itself does not ask it.
 bool rain_wanted() noexcept;
 
 // The GPU-mirrored block (shaders/rain.slang), one a view and frame slot.

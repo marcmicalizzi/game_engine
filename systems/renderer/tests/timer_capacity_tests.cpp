@@ -258,12 +258,13 @@ TEST_CASE("timer capacity: the summary carries the most a frame opened and lost 
 // zones, together, for one view — traced shadows near and the cascades far, the bounce, the sun's
 // own pass beside the half-rate one, a sky, the exposure, the white balance, the accumulation, its
 // head and its inputs, the resolve by class, the cull by nodes, the occlusion term's Hi-Z, a
-// medium's four zones, four frame steps, a swaying scene and a tail that changes every frame — and
-// no zone lost. On the vertex path, whose index expansion is a zone more for the picture and one
-// for the cascades than the mesh path has. Flown with the frame's zones published, which gives the
+// medium's four zones, the rain's two, the collision's drawing and the textures' feedback, stood in
+// for, four frame steps, a swaying scene and a tail that changes every frame — and no zone lost. On
+// the vertex path, whose index expansion is a zone more for the picture and one for the cascades
+// than the mesh path has. Flown with the frame's zones published, which gives the
 // timer a class's draw each and names what ran, and without, which is the room a player's frame
 // has. Not here: live water and its reflection, the reflections' far field, a moving terrain's
-// upload and the textures' feedback and residency, which want scenes of their own.
+// upload and the textures' residency, which want scenes of their own.
 //
 // A red here after a pass is added is the sum's to answer: add the pass's zones to it.
 TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
@@ -303,17 +304,28 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
     // The stand-ins before the renderer, so that they outlive its frames.
     constexpr const char* k_steps[] = {"test step 0", "test step 1", "test step 2", "test step 3"};
     static_assert(sizeof(k_steps) / sizeof(k_steps[0]) == k_max_frame_steps);
-    StandIn medium;
+    // The medium's four zones, the rain's two (its map's copy and its dispatches), and one each for
+    // the collision's drawing and the textures' feedback.
+    constexpr const char* k_passes[] = {"medium", "rain", "collision", "feedback"};
+    constexpr u32 k_pass_zones[] = {4, 2, 1, 1};
+    constexpr u32 k_pass_count = sizeof(k_passes) / sizeof(k_passes[0]);
+    StandIn passes[k_pass_count];
     StandIn steps[k_max_frame_steps];
     Rig rig;
     REQUIRE_MESSAGE(rig.build(gpu.device, data, settings), rig.error);
     REQUIRE(rig.scene.dynamic());
     REQUIRE(rig.resolved.accumulation == Accumulation::On);
-    REQUIRE_MESSAGE(medium.create(gpu.device, "medium", 4, rig.error), rig.error);
-    REQUIRE_MESSAGE(rig.renderer.add_frame_pass(FramePassStage::AfterResolve, stand_in_pass,
-                                                &medium, medium.zone, &rig.error),
-                    rig.error);
-    CHECK(rig.renderer.frame_pass_count() == k_max_frame_passes);
+    for (u32 p = 0; p < k_pass_count; ++p) {
+      REQUIRE_MESSAGE(passes[p].create(gpu.device, k_passes[p], k_pass_zones[p], rig.error),
+                      rig.error);
+      REQUIRE_MESSAGE(rig.renderer.add_frame_pass(FramePassStage::AfterResolve, stand_in_pass,
+                                                  &passes[p], passes[p].zone, &rig.error),
+                      rig.error);
+    }
+    // The renderer's own three beside them, every pass there is today: the exposure, the white
+    // balance and the accumulation. The table has a place to spare (frame_pass.h).
+    CHECK(rig.renderer.frame_pass_count() == 3 + k_pass_count);
+    CHECK(rig.renderer.frame_pass_count() + 1 == k_max_frame_passes);
     for (u32 s = 0; s < k_max_frame_steps; ++s) {
       REQUIRE_MESSAGE(steps[s].create(gpu.device, k_steps[s], 1, rig.error), rig.error);
       REQUIRE_MESSAGE(
@@ -334,6 +346,9 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
                        {"resolve", true},
                        {"frame encode", true},
                        {"medium", true},
+                       {"rain", true},
+                       {"collision", true},
+                       {"feedback", true},
                        {"test step 3", true},
                        {"motion", true},
                        {"accumulate head", true},

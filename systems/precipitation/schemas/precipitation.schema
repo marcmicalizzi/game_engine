@@ -5,8 +5,8 @@
 // a part of the scene file.
 namespace engine.scene
 
-/// Rain (docs/subsystems/precipitation.md, "The rain"): the drops of a steady rain at a stated rate,
-/// their sizes, counts and fall speeds the measured ones (docs/experiments/rain-grounding.md),
+/// Rain (docs/subsystems/precipitation.md, "The rain"): the drops of a steady rain at a stated
+/// rate, their sizes, counts and fall speeds the measured ones (docs/experiments/rain-grounding.md),
 /// leaning with the scene's wind and stopped by what stands overhead.
 struct Rain @version(1) {
   /// Millimetres an hour, (0, 200]. 2.5 is light rain, 5 moderate and 10 heavy, as the American

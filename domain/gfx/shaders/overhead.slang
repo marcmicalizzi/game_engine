@@ -30,7 +30,8 @@ bool overhead_top(OverheadParams m, float2 xz, out float top) {
   const float2 u = m.frac + xz * k_overhead_cells_per_m;
   const float2 f = floor(u);
   const float2 w = f - float2(m.first);
-  if (!(w.x >= 0.0 && w.x < k_overhead_window && w.y >= 0.0 && w.y < k_overhead_window)) return false;
+  if (!(w.x >= 0.0 && w.x < k_overhead_window && w.y >= 0.0 && w.y < k_overhead_window))
+    return false;
   const uint2 t = uint2(m.eye_cell + int2(f)) & (k_overhead_cells - 1u);
   const uint word = ((uint*)m.cells)[t.y * k_overhead_cells + t.x];
   const uint2 s = min(uint2((u - f) * 4.0), uint2(3u, 3u));

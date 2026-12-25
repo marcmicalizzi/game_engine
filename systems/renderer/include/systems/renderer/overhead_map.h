@@ -9,8 +9,8 @@
 // scene's own terrain mesh) and a skinned body, whose rest pose is not where it stands. A tree that
 // sways is read at rest.
 //
-// **From a coarse cut**: `OverheadSource` keeps, for each mesh, its cluster DAG's cut at a sixteenth
-// of a metre, positions and indices alone. It is taken from the loaded scene **before
+// **From a coarse cut**: `OverheadSource` keeps, for each mesh, its cluster DAG's cut at a
+// sixteenth of a metre, positions and indices alone. It is taken from the loaded scene **before
 // `GpuScene::create`**, which frees the float vertices, as the collision's copy is.
 //
 // **When**: a block of 8 m by 8 m is a pure function of the scene and of the block's place, filled

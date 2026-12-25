@@ -1,12 +1,12 @@
-# precipitation capability (ADR-0027; docs/subsystems/precipitation.md): the rain a scene's sky names,
-# drawn by one frame pass at the renderer's AfterResolve registration point
+# precipitation capability (ADR-0027; docs/subsystems/precipitation.md): the rain a scene's sky
+# names, drawn by one frame pass at the renderer's AfterResolve registration point
 # (systems/renderer/frame_pass.h).
 #
 # OPTIONAL creates ENGINE_WITH_PRECIPITATION (ON by default): switching it off, or configuring with
 # ENGINE_MINIMAL=ON, removes this module, its schema types, its shader and its tests from the build,
-# and the rest of the tree still builds and passes: the renderer carries a sky's `precipitation` block
-# uninterpreted and engine-view says the build draws none. WHOLE_ARCHIVE keeps the tunables' static
-# registration objects.
+# and the rest of the tree still builds and passes: the renderer carries a sky's `precipitation`
+# block uninterpreted and engine-view says the build draws none. WHOLE_ARCHIVE keeps the tunables'
+# static registration objects.
 #
 # It links no other capability, so it declares no edge: the sky is read through the frame's
 # gfx::SkyParams, which the renderer fills, and the map of what stands overhead is the renderer's
@@ -29,7 +29,8 @@ if(TARGET engine_precipitation_impl AND TARGET engine_shaders_precipitation)
 endif()
 
 engine_module_tests(NAME precipitation
-  SOURCES tests/rain_model_tests.cpp tests/size_table.cpp tests/rain_gpu_tests.cpp)
+  SOURCES tests/rain_model_tests.cpp tests/size_table.cpp tests/rain_gpu_tests.cpp
+  DEVICE_FILES rain_gpu_tests.cpp)
 if(TARGET engine_precipitation_tests)
   target_compile_definitions(engine_precipitation_tests PRIVATE
                              ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

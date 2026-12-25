@@ -47,7 +47,8 @@ inline constexpr f64 k_rain_period_m = 64.0;      // the lattice repeats, on the
 // 200 mm/h costs what it costs at 2.
 inline constexpr u32 k_rain_steps_first = 32;
 inline constexpr u32 k_rain_steps_rest = 17;
-inline constexpr u32 k_rain_steps_max = k_rain_steps_first + (k_rain_levels - 1) * k_rain_steps_rest;
+inline constexpr u32 k_rain_steps_max =
+    k_rain_steps_first + (k_rain_levels - 1) * k_rain_steps_rest;
 
 struct RainDesc {
   f32 rate_mm_h = 0.0f;

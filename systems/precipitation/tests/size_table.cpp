@@ -1,5 +1,5 @@
-// Size table for systems/precipitation (ADR-0019): the block shaders/rain.slang mirrors. A change to
-// one is a change to the other in the same commit.
+// Size table for systems/precipitation (ADR-0019): the block shaders/rain.slang mirrors. A change
+// to one is a change to the other in the same commit.
 #include <core/base/size_table.h>
 #include <systems/precipitation/precipitation.h>
 

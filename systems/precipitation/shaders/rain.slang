@@ -7,8 +7,8 @@
 // has fallen to is a phase the CPU reduced in f64, and everything is in the eye's frame (ADR-0053):
 // the same block is the same bytes.
 //
-// **The work a pixel does is fixed**: k_first_steps columns in the first shell, k_rest_steps in each
-// after it, whatever the rate.
+// **The work a pixel does is fixed**: k_first_steps columns in the first shell, k_rest_steps in
+// each after it, whatever the rate.
 
 #include "../../../domain/gfx/shaders/material.slang"
 #include "../../../domain/gfx/shaders/overhead.slang"
@@ -117,7 +117,8 @@ float3 rain_lamp_light(RainParams* p, float3 at, float3 dir) {
     float3 towards;
     float3 radiance;
     float distance;
-    if (light_sample(light, at, towards, radiance, distance)) sum += radiance * rain_phase(towards, dir);
+    if (light_sample(light, at, towards, radiance, distance))
+      sum += radiance * rain_phase(towards, dir);
   }
   return sum;
 }
@@ -131,7 +132,8 @@ struct RainHit {
 
 // The one drop a column offers the ray: the column's drops fall down a leaning line, the ray passes
 // the line at one point, and the cell there holds a streak or none.
-RainHit rain_column(RainParams* p, uint level, int2 cell, float3 dir, float pixel, float from, float to) {
+RainHit rain_column(RainParams* p, uint level, int2 cell, float3 dir, float pixel, float from,
+                    float to) {
   RainHit hit;
   hit.alpha = 0.0;
   hit.t = 0.0;
@@ -177,7 +179,8 @@ RainHit rain_column(RainParams* p, uint level, int2 cell, float3 dir, float pixe
   // pixel's, which sums over the pixels it crosses to the drop's own width.
   const float footprint = t * pixel;
   const float off = length(dir * t - point);
-  const float cover = clamp(0.5 * (drop.x + footprint) - off, 0.0, min(drop.x, footprint)) / footprint;
+  const float cover =
+      clamp(0.5 * (drop.x + footprint) - off, 0.0, min(drop.x, footprint)) / footprint;
   hit.alpha = cover * drop.w;
   hit.t = t;
   return hit;
@@ -203,7 +206,8 @@ void rain_main(uint3 id : SV_DispatchThreadID) {
   const uint64_t word = ((uint64_t*)p->visibility)[id.y * p->source.x + id.x];
   const float depth = asfloat(uint(word >> 32));  // reversed-Z, 0 where nothing was drawn
   const float2 texel = float2(2.0 / float(p->rect.z), 2.0 / float(p->rect.w));
-  const float2 ndc = float2((float(id.x) + 0.5) * texel.x - 1.0, 1.0 - (float(id.y) + 0.5) * texel.y);
+  const float2 ndc =
+      float2((float(id.x) + 0.5) * texel.x - 1.0, 1.0 - (float(id.y) + 0.5) * texel.y);
   const float3 dir = view_ray_direction(p->clip_to_ray, ndc);
   const float pixel = length(view_ray_direction(p->clip_to_ray, ndc + float2(0.0, texel.y)) - dir);
   float distance = k_veil_far_m;
@@ -222,7 +226,8 @@ void rain_main(uint3 id : SV_DispatchThreadID) {
     const float shell = p->shape.x * float(1u << level);
     const float to = min(shell, distance);
     // The drops of the shell too narrow to be drawn, as a veil in front of the ones that are.
-    const float veil = 1.0 - exp(-p->levels[level].z * (to - from) * rain_open(p, dir, from, to, 2u));
+    const float veil =
+        1.0 - exp(-p->levels[level].z * (to - from) * rain_open(p, dir, from, to, 2u));
     light += veil_light * (left * veil);
     left *= 1.0 - veil;
     // The shell's columns, in the order the ray meets them.
@@ -231,9 +236,11 @@ void rain_main(uint3 id : SV_DispatchThreadID) {
     const float2 q = p->lattice.xy + over * start;
     int2 cell = int2(floor(q / width));
     const int2 stride = int2(over.x < 0.0 ? -1 : 1, over.y < 0.0 ? -1 : 1);
-    const float2 edge = (float2(cell) + float2(over.x < 0.0 ? 0.0 : 1.0, over.y < 0.0 ? 0.0 : 1.0)) * width;
+    const float2 edge =
+        (float2(cell) + float2(over.x < 0.0 ? 0.0 : 1.0, over.y < 0.0 ? 0.0 : 1.0)) * width;
     const bool2 moves = bool2(abs(over.x) > 1.0e-6, abs(over.y) > 1.0e-6);
-    const float2 step_t = float2(moves.x ? width / abs(over.x) : 1.0e30, moves.y ? width / abs(over.y) : 1.0e30);
+    const float2 step_t = float2(moves.x ? width / abs(over.x) : 1.0e30,
+                                 moves.y ? width / abs(over.y) : 1.0e30);
     float2 next_t = float2(moves.x ? (edge.x - p->lattice.x) / over.x : 1.0e30,
                            moves.y ? (edge.y - p->lattice.y) / over.y : 1.0e30);
     const uint steps = level == 0u ? k_first_steps : k_rest_steps;

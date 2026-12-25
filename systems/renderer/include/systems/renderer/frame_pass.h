@@ -60,9 +60,10 @@ enum class FramePassStage : u8 {
   Reconstruction = 2,
 };
 
-// Passes a renderer holds at once: the eye's adaptation, the accumulation (or a reconstruction's),
-// the medium, the collision's drawing and the rain (W407).
-inline constexpr u32 k_max_frame_passes = 5;
+// Passes a renderer holds at once. The fullest today is seven: the renderer's own eye's adaptation,
+// white balance, texture feedback and accumulation (or a reconstruction's), and a host's medium,
+// collision drawing and rain (W407). A row that adds one looks here.
+inline constexpr u32 k_max_frame_passes = 8;
 // The colour image a frame pass reads and writes: the resolve's linear radiance, as a half holds
 // it.
 inline constexpr gfx::Format k_frame_pass_format = gfx::Format::R16G16B16A16Sfloat;

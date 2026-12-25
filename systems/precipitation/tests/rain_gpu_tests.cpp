@@ -1,8 +1,8 @@
 // The rain on a GPU (docs/subsystems/precipitation.md, "Testing"), offscreen: a frame with rain is
-// the same bytes twice and its replay's too, the frame after the pass is gone is the frame before it
-// to the byte, the frames after the first allocate nothing, streaks stand against a dark wall,
-// the veil against the background no surface covers, the sun through it by the mirror's lobe, and
-// under a roof there is no rain at all.
+// the same bytes twice and its replay's too, the frame after the pass is gone is the frame before
+// it to the byte, the frames after the first allocate nothing, streaks stand against a dark wall,
+// the veil against the background no surface covers, the sun through it by the mirror's lobe on
+// both sides of its edge, and under a roof there is no rain at all.
 
 #include <core/memory/memory.h>
 #include <domain/gfx/device.h>
@@ -314,21 +314,34 @@ TEST_CASE("precipitation: the sun through the rain is the lobe the mirror has") 
   const LightingOptions lit = lighting_options(rig.resolved.settings);  // the start of the day
   // What is left of the background after 2 km.
   const f64 left = std::exp(-2000.0 * drop_shadow_per_m(50.0, 0.0));
-  for (const f32 way : {1.0f, -1.0f}) {  // into the sun, and with it behind
-    CAPTURE(way);
+  // Into the sun, with it behind, and either side of the cone's edge at 82.5 degrees. The eye turns
+  // from the sun downwards in the sun's own upright plane, away from the wall and over no ground,
+  // so the angle to the sun changes up the picture alone.
+  const f64 k_deg = 3.14159265358979323846 / 180.0;
+  const f64 flat = std::hypot(static_cast<f64>(lit.sun.x), static_cast<f64>(lit.sun.z));
+  const f64 sun_up = std::atan2(static_cast<f64>(lit.sun.y), flat);
+  for (const f64 turned : {0.0, 180.0, 80.0, 85.0}) {
+    CAPTURE(turned);
+    const f64 up = sun_up - turned * k_deg;
+    const Vec3 way{static_cast<f32>(static_cast<f64>(lit.sun.x) / flat * std::cos(up)),
+                   static_cast<f32>(std::sin(up)),
+                   static_cast<f32>(static_cast<f64>(lit.sun.z) / flat * std::cos(up))};
     FrameDesc frame = at_wall(0.0);
-    frame.camera.target =
-        absolute(WorldPos::origin(), Vec3{0.0f, 1.5f, 0.0f} + lit.sun * (10.0f * way));
+    frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 1.5f, 0.0f} + way * 10.0f);
     CapturedFrame shot;
     REQUIRE_MESSAGE(shoot(rig, frame, shot), rig.error);
     REQUIRE(pass.stats().active);
+    // Beside the edge the middle half of the rows, 1.25 degrees either way of the middle: with the
+    // half width of 4.4 degrees the angle to the sun is within 78.7 and 81.3 of the one view and
+    // 83.7 and 86.3 of the other, clear of the edge.
+    const u32 cut = turned == 80.0 || turned == 85.0 ? k_height / 4 : 0;
     f64 red = 0.0;
-    for (u32 i = 0; i < k_width * k_height; ++i)
+    for (u32 i = k_width * cut; i < k_width * (k_height - cut); ++i)
       red += static_cast<f64>(shot.color[i * 4]);
-    red /= static_cast<f64>(k_width * k_height);
+    red /= static_cast<f64>(k_width * (k_height - 2 * cut));
     const f64 light = 0.35 * static_cast<f64>(k_sky.x) +
                       4.0 * static_cast<f64>(lit.sun_intensity) *
-                          rain_ref::rain_phase(static_cast<f64>(way));
+                          rain_ref::rain_phase(std::cos(turned * k_deg));
     const f64 shown = left * static_cast<f64>(gfx::sdr_decode(k_sky.x)) + (1.0 - left) * light;
     const f64 expected = 255.0 * std::pow(shown, 1.0 / 2.2);
     MESSAGE("red " << red << ", by the mirror " << expected);
