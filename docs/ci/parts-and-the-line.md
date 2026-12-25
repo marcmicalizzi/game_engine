@@ -116,12 +116,15 @@ where the tool now reads 520, `light_reach_tests.cpp` had no row and is 327, and
 **What changed.** The rows are written from the `msvc-debug` logs of the merge gates of 2026-12-24
 (morning) and 2026-12-25, the larger a file: the later run was cut, so on its own it would lose
 `world_translation_tests.cpp` and count 12 of `untraced_tests.cpp`'s 17 cases. The night's is left
-out, since 935 s fits no part. By these rows nine parts are 607 s and ten are 546. No file was split,
+out, since 935 s fits no part. Fifteen other files of that gate also stand 5 s or more over their rows
+(`instance_tint_tests.cpp` 167 against 15, `terrain_tiles_gpu_tests.cpp` 246 against 113); with them in,
+and `gi_cache_tests.cpp` at 339, ten parts would be 615 s and eleven 559. By the rows as written nine parts are 607 s and ten are 546. No file was split,
 no case changed and no limit moved. The nine cases with no debug result (five of `untraced_tests.cpp`,
 all four of `world_translation_tests.cpp`) are the next gate's to run.
 
-**What ten parts do not promise.** Repeats can treble any part, wherever they fall; a run's own
-pipeline cache is what is meant to answer them (T292), and no gate has flown it.
+**What ten parts do not promise.** On a night of repeats a part can still run far past its 600 s, or
+time out as this one did, and the step after the gate can still refuse the table. A run's own pipeline
+cache (T292) is what is meant to answer that, not more parts; by 2026-12-25 no gate had flown it.
 
 ## The water's three long files, split (T454)
 
@@ -483,7 +486,8 @@ machine short of memory passes a smaller one.
 '^renderer[.][0-9]$'`, beside other builds, 83 % of the CPU in use at the start, so an upper bound): the
 seven parts, 468 s between them, took 259 s from the first start to the last end, four at a time, six of
 them of one chain and 12 pairs of that chain overlapping. `renderer.5` alone was 220 s, so more jobs would
-not have ended it sooner. The same run with a driver, holding both chains, is owed.
+not have ended it sooner. The same run with a driver, holding both chains, is owed; its filter is
+`'^renderer[.][0-9]+$'`, since the one above misses `renderer.10`.
 
 **The gate's driverless pass keeps both chains.** The off-configurations' first pass under
 `-SkipInvariantGpu` hides the driver with the same function and does not set the fifth variable:

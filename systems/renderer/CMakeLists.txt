@@ -354,8 +354,9 @@ endif()
 # "Testing"), four parts outgrew the 600 s a part has when R304's case came in (609 s each,
 # 2026-12-04), five did on 2026-12-22, when a gate met a night of changed shaders with nothing in
 # the driver's cache (T416: seven), and one of seven timed out on 2026-12-25, dealt by rows two
-# merges old and compiling again what it had already compiled. By that gate's rows nine parts are
-# 607 s, so ten, 546 (T476; docs/ci/parts-and-the-line.md, "The renderer's suite in ten parts").
+# merges old and compiling again what it had already compiled. By the rows of that gate and of the
+# one on the morning of 2026-12-24, the larger a file, nine parts are 607 s, so ten, 546 (T476;
+# docs/ci/parts-and-the-line.md, "The renderer's suite in ten parts").
 # CONFIG_INVARIANT: the library is the same code in every
 # configuration (every capability conditional below is about the tests), so the off-configurations
 # may leave its GPU cases to the all-on suite (docs/ci/what-to-run.md, "The off-configurations' GPU
