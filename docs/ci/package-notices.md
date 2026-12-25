@@ -85,16 +85,14 @@ and refuses a folder that has any of these files already.
 refuse the export:
 
 - **the folder** is not made, and an SDK already at `-Out` stays whole, with `-Force` too: it is
-  removed only once every text is found, and only where it carries an export's mark
-  ([game authoring](../game-authoring.md#the-sdk-a-folder-three-commands)), which one exported before
-  2026-12-25 does not;
+  removed only once every text is found;
 - **the `-Zip`** is not written, and one already there is an earlier export's.
 
-The notices are then the first thing written after the mark, and `sdk.json`, the file by which `new-game-repo.ps1`, a
+The notices are then the first thing written, and `sdk.json`, the file by which `new-game-repo.ps1`, a
 game's scripts and `package-game.ps1` know an SDK, is written after all that a package is made from. An
 export that stops between the two for another reason leaves a folder without it, which is not taken
 for an SDK, and so does a `-Force` that cannot remove all of the old one (a program still running from
-it), since `sdk.json` is removed first. The mark is removed last, so the next `-Force` finishes the job.
+it), since `sdk.json` is removed first.
 
 An SDK has no build to collect from, so `package-game.ps1` run from one copies the SDK's own notices,
 checked against their `index.json` before and after. The exporter puts the module in the SDK's
