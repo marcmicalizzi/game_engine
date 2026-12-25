@@ -150,6 +150,9 @@ not in the repository.
   far as the stride relation is right for this body; a slope, a turn or a speed far outside the
   band slides.
 - No turning adjustment, no slope adjustment, no stochastic variation, no jump, no crouch.
+- Forward only: every number here is of forward walking or running. What was measured of backward and
+  sideways steps is on [its own page](step-direction-grounding.md) (S187); no other direction is
+  generated yet (S188).
 - One mean adult; no age, sex or load variation.
 - The body's axes are read from the legs at rest, so a rig whose rest stance is far from upright
   swings about tilted axes.
