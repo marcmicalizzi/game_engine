@@ -117,7 +117,8 @@ of the table or next to it.
 - **The nearest thing to the tree's own test is Bruneton's.** Eight models and a reference solver with
   every order of scattering are set against one measured day (81 directions, 17 times from 9h30 to 13h30;
   the sun is printed as 49° up at 10h15 and 69° at 13h15). The air is of the tree's own
-  form: 8 km and 1.2 km heights, Cornette and Shanks' lobe. **No aerosol was measured that day**; it was found by fitting the solver to the sky, which gave **g = 0.70**
+  form: 8 km and 1.2 km heights, Cornette and Shanks' lobe. **No aerosol was measured that day**; it was
+  found by fitting the solver to the sky, which gave **g = 0.70**
   (the error nearly flat from 0.68 to 0.73), an exponent of 0.8 and a depth of about 0.065 at 550 nm.
   That depth and exponent are the tree's at a turbidity of 1.6; its 0.76 lies outside the flat range.
   Every model there, the reference too, is too *dim* very close to the sun, for want of a strong forward
@@ -170,8 +171,8 @@ that is 15 to 44 % of the eight zeniths and 28 to 35 % of the level light:
   alone leaves the measured sky's light a third short. His ground is grass and his light 360 to 720 nm
   unweighted; the tree's figures are luminance over a ground of 0.3, and over 0.10 they fall to 21 to 23 %.
 - **The spread over the sky is close, and what is left does not single out the higher orders.** De Bary
-  and Eschelbach solved every order at 550 nm, turbidity 2, along the circle at the sun's own height. The first order's share of
-  the light there, theirs and the tree's:
+  and Eschelbach solved every order at 550 nm, turbidity 2, along the circle at the sun's
+  own height. The first order's share of the light there, theirs and the tree's:
 
 | Sun, ground's albedo | 10° from the sun | 30° | 60° | 90° |
 |---|---|---|---|---|
