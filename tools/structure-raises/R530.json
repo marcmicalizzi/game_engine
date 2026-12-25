@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R530",
+  "reason": "R530: docs/experiments/README.md indexes clear-sky-aerosol-lobe-grounding.md, the page that reads why the computed clear sky's zenith parts from the published relation (one row)",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": -2,
+    "page:docs/experiments/README.md": 452
+  }
+}

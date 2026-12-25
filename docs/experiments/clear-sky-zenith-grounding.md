@@ -234,6 +234,8 @@ other side. The test takes the ring's mean, which is the zenith's within 0.3 %.
 - Whether the excess with the sun 20° from the zenith is the aerosol's lobe (its asymmetry, 0.76, and
   its one term) or the sources' smoothing. The standard's relation is a fit, and Maryland's meter
   takes in 15° of sky. A second reading should look for zeniths measured beside a measured aerosol.
+  Read for this gap and the one before it (R530): [where a computed clear sky parts from published
+  ones](clear-sky-aerosol-lobe-grounding.md).
 - The type 12 relation read against its own paper's typical level light (0.10 of the light outside
   the air) gives 4,690 cd/m² at 66° where the turbidity form at its typical 2.5 gives 6,310: the
   source's own spread is a third.
