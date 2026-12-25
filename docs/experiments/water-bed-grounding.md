@@ -123,14 +123,14 @@ and Müller's own data and found volumes at most about half the original's (the 
 abstract as a search summary gives it: **summary**; their corrected coefficients were not read and are
 not used here). For a **mixture**, Wilcock and Crowe (2003) per fraction i (through
 Parker's chapter, §3.7.10, read): W*_i = R g q_bi / (F_i u*³) = 0.002 φ^7.5 for φ < 1.35 and
-14 (1 − 0.894 φ^0.5)^4.5 above, φ the stress over the fraction's reference stress. **The chapter differs
-in the upper branch**: it divides by the root, 1 − 0.894 / φ^0.5, which is the form that meets the lower
-branch at 1.35 (both 0.019, *derived*; the form printed here is negative there). Its hiding function:
+14 (1 − 0.894 / φ^0.5)^4.5 above, φ the stress over the fraction's reference stress. **The root divides**,
+as the chapter has it, and so the two branches meet at 1.35 (both 0.019, *derived*); this page first had it
+multiplying, which is negative there. Its hiding function:
 a fraction's reference stress is that of the surface's mean grain D_g, a Shields number of 0.021 + 0.015
 exp(−14 F_s) with F_s the surface's share of sand, times (D_i/D_g)^b, b = 0.69 / (1 + exp(1.5 − D_i/D_g)).
-**Total load without a threshold**: Engelund and Hansen, q / √(R g D³) = 0.05 c_f θ^2.5 as this page
-first had it. **Their monograph (1967, eq. 4.3.5, read) differs: the friction coefficient divides**,
-0.05 θ^2.5 / c_f (its f is 2 c_f, *derived*), and the sand page's m = 0.04/c_D agrees with it.
+**Total load without a threshold**: Engelund and Hansen, q / √(R g D³) = 0.05 θ^2.5 / c_f (their
+monograph, 1967, eq. 4.3.5, read; its f is 2 c_f, *derived*). **The friction coefficient divides**, and the
+sand page's m = 0.04/c_D agrees; this page first had it multiplying.
 **Van Rijn (2007)**, for sand under currents and waves (the sand page, read,
 eq. 10): q_b = 0.015 ρ_s U h (D/h)^1.2 M_e^1.5, with the mobility
 M_e = (U_e − U_cr)/√(R g D) and U_e = U + γ U_w (γ 0.4 for irregular waves), U_w the peak orbital
