@@ -664,8 +664,12 @@ void gi_sample_pixel(ResolveParams* params, uint t) {
   // two never pass `gi_rays` together).
   bool want = false;
   uint2 q = uint2(0u);
-  Surface sq;
-  InstanceDesc iq;
+  // R232: no surface, the values `gi_pixel_surface` itself gives a pixel with none. No thread
+  // samples from them: `traced` holds only where `want` does, and `want` is set only where that
+  // call wrote both and answered true. slangc sees only that they were assigned on some paths,
+  // and warned (E41035).
+  Surface sq = (Surface)0;
+  InstanceDesc iq = (InstanceDesc)0;
   float crown_q = -1.0;
   if (stride >= 2u && (params->gi_flags & k_gi_young_rays) != 0u) {
     const uint young_index = t * stride + (offset + stride / 2u) % stride;

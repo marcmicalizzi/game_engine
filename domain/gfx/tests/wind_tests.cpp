@@ -146,7 +146,7 @@ TEST_CASE("wind: the gust has the turbulence the ground's roughness gives") {
   f64 sum = 0.0, sum2 = 0.0;
   const u32 n = 40000;
   for (u32 i = 0; i < n; ++i) {
-    const f64 g = wind_gust(w, mean, Vec2{0.0f, 0.0f}, static_cast<f64>(i) * 0.25);
+    const f64 g = wind_gust(w, mean, WorldPos::origin(), static_cast<f64>(i) * 0.25);
     sum += g;
     sum2 += g * g;
   }
@@ -159,8 +159,68 @@ TEST_CASE("wind: the gust has the turbulence the ground's roughness gives") {
   CHECK(sd / 10.0 > 0.13);
   CHECK(sd / 10.0 < 0.18);
   // Frozen turbulence: the gust at x downwind arrives x / U later.
-  CHECK(wind_gust(w, mean, Vec2{50.0f, 0.0f}, 105.0) ==
-        doctest::Approx(wind_gust(w, mean, Vec2{0.0f, 0.0f}, 100.0)).epsilon(1e-9));
+  CHECK(wind_gust(w, mean, WorldPos{50.0, 0.0, 0.0}, 105.0) ==
+        doctest::Approx(wind_gust(w, mean, WorldPos::origin(), 100.0)).epsilon(1e-9));
+}
+
+// R232: the place went from an f32 pair to a `WorldPos`, and **no place an f32 holds moved**. The
+// travel here is the arithmetic of before, the floats widened and the direction as `wind_at` gives
+// it; at the origin the travel is nothing, so the gust at a place is the origin's gust that travel
+// earlier, to the bit. The trees' sway asks the origin and nowhere else
+// (`renderer::scene_flora_wind`), so every picture is the bytes it was. To see it red, take the
+// direction from `to_deg` in f64 in `wind_gust`, in place of the sample's f32 pair.
+TEST_CASE("wind: the gust at a place an f32 holds is the gust it was, to the bit") {
+  const Vec2 places[] = {
+      {0.0f, 0.0f}, {50.0f, 0.0f}, {-12.25f, 3.5f}, {123.456f, -0.1f}, {-1234.5f, 876.125f}};
+  for (const f64 speed : {0.5, 4.0, 10.0}) {  // under 1 m/s the travel is at 1 m/s
+    for (const f64 to_deg : {0.0, 37.0, 205.0}) {
+      const WindDesc w = fixed_wind(speed, to_deg);
+      const WindSample mean = wind_at(w, 0.0);
+      for (const Vec2& p : places) {
+        const f64 along = static_cast<f64>(p.x) * static_cast<f64>(mean.to.x) +
+                          static_cast<f64>(p.y) * static_cast<f64>(mean.to.y);
+        const f64 travel = along / std::max(speed, 1.0);
+        const WorldPos place{static_cast<f64>(p.x), 0.0, static_cast<f64>(p.y)};
+        for (const f64 t : {0.0, 100.0, 86400.25}) {
+          CAPTURE(speed);
+          CAPTURE(to_deg);
+          CAPTURE(t);
+          CHECK(wind_gust(w, mean, place, t) == wind_gust(w, mean, WorldPos::origin(), t - travel));
+        }
+      }
+    }
+  }
+}
+
+// R232: **the gust is the same anywhere in the world.** The same places a quarter of a metre apart,
+// at the origin and moved by whole cells 10,000 km along both axes, the clock moved by the wind's
+// travel over the move: the same gust. What f64 leaves is the travel's last bit, 2e-9 m and 1e-10 s
+// there, under a millionth of a metre a second. To see it red, narrow the place to f32 in
+// `wind_gust`: a quarter of a metre rounds away, some hundredths of a metre a second.
+TEST_CASE("wind: the gust 10,000 km out is the gust at the origin moved by whole cells") {
+  constexpr f64 k_out = 156250.0 * k_world_cell_m;
+  static_assert(k_out == 1.0e7);
+  f64 worst = 0.0;
+  f64 least = 1.0e9;
+  f64 most = 0.0;
+  for (const f64 to_deg : {0.0, 37.0, 205.0}) {
+    const WindDesc w = fixed_wind(10.0, to_deg);
+    const WindSample mean = wind_at(w, 0.0);
+    const f64 travel = (k_out * static_cast<f64>(mean.to.x) - k_out * static_cast<f64>(mean.to.y)) /
+                       mean.speed_m_s;
+    for (u32 i = 0; i < 64; ++i) {
+      const f64 d = 0.25 * static_cast<f64>(i);
+      const f64 here = wind_gust(w, mean, WorldPos{d, 0.0, -d}, 1000.0);
+      const f64 there = wind_gust(w, mean, WorldPos{k_out + d, 0.0, -k_out - d}, 1000.0 + travel);
+      worst = std::max(worst, std::abs(there - here));
+      least = std::min(least, here);
+      most = std::max(most, here);
+    }
+  }
+  MESSAGE("10,000 km out the gust differs by at most " << worst << " m/s, over places where it is "
+                                                       << least << " to " << most << " m/s");
+  CHECK(worst < 1e-6);
+  CHECK(most - least > 0.05);  // the places stand in different gusts, or `worst` says nothing
 }
 
 TEST_CASE("wind: the sea grows with duration to the fetch's sea, and not past it") {

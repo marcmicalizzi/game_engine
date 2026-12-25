@@ -295,6 +295,39 @@ TEST_CASE("world sound: a held sky still gusts, on the world's clock, and the sk
   }
 }
 
+// R232: a crown 10,000 km out hears the gust at its own place, not at the metre an f32 rounds that
+// place to. One crown and its listener at the origin and moved 156,250 cells down the wind, the
+// world's clock moved by the wind's travel over the move: the same wind at the crown. The crown
+// stands half a metre off the whole metre, where an f32 would put it 0.08 s down the wind; eight
+// instants, since at one the gust could stand at a crest. To see it red, narrow the place to f32 in
+// `WorldField::wind10_at`.
+TEST_CASE("world sound: a crown 10,000 km out hears the gust of its own place") {
+  const auto heard = [](f64 out_m, f64 world_s) {
+    Session s(6.0, true);  // toward +z
+    s.ears = WorldPos{0.0, 1.7, out_m};
+    s.trees.crowns.clear();
+    s.trees.crowns.push_back(
+        Crown{WorldPos{3.0, 0.0, out_m - 2.5}, 8.0f, 200.0f, CanopyClass::Blade, 1.0f});
+    s.frame.sky_time_s = world_s;
+    s.frame.world_time_s = world_s;
+    s.tick(4, 0.0);  // both clocks held: the first refresh applied (S122)
+    return s.first(WorldVoiceKind::Crown).wind_m_s;
+  };
+  const f64 travel = k_far * static_cast<f64>(gfx::wind_unit(90.0).y) / 6.0;
+  f32 worst = 0.0f;
+  for (u32 i = 0; i < 8; ++i) {
+    const f64 t = 1000.0 + 0.7 * static_cast<f64>(i);
+    const f32 here = heard(0.0, t);
+    const f32 there = heard(k_far, t + travel);
+    REQUIRE(here > 0.0f);
+    REQUIRE(there > 0.0f);
+    worst = std::fabs(there - here) > worst ? std::fabs(there - here) : worst;
+  }
+  MESSAGE("the wind at a crown 10,000 km out differs from the origin's by at most " << worst
+                                                                                    << " m/s");
+  CHECK(worst < 1e-4f);
+}
+
 TEST_CASE("world sound: a needle crown's movable band sits at 0.2 U / d, a blade crown has none") {
   Session needle(6.0, false, {}, CanopyClass::Needle);
   needle.tick(4);
