@@ -93,7 +93,9 @@ with their strike within about 10 to 30 degrees of the face's. Checked against Z
 `63 - (90 - 78)`. **For a ledge's riser, whose face is near vertical, and a friction angle of 30
 degrees, beds dipping more than 30 degrees into it topple.** What toppling makes: the beds lean
 out over their feet, bent or rotated about their bases (flexural and block toppling, Goodman and
-Bray's two primary classes; snippet), with tension cracks behind and blocks at the foot.
+Bray's two primary classes; snippet), with tension cracks behind and blocks at the foot. *2026-12-24*:
+no copy of Goodman and Bray was found at a host of its own, so **the condition rests on the *Dips*
+documentation and Zheng et al.**
 
 **A block on its base topples when it is narrower than the tangent of its base's dip is tall.**
 Hoek and Bray's chart, as Wyllie and Mah give it (the Itasca *3DEC* example "Sliding and Toppling
@@ -120,8 +122,8 @@ it as such.
 
 | Rule | Numbers | Source | How far read |
 |---|---|---|---|
-| spacing proportional to the bed's thickness | thickness over spacing about 1.3 (spacing 0.77 of the thickness) in the Monterey Formation; log-normal about the median | Narr and Suppe 1991, *J. Struct. Geol.* 13 | snippet (the abstract via an aggregator) |
-| saturation | spacing to thickness 0.8 to 1.2, critical about 1.0 | Bai and Pollard 2000, *J. Struct. Geol.* 22 | abstract |
+| spacing proportional to the bed's thickness | thickness over spacing about 1.3 (spacing 0.77 of the thickness) in the Monterey Formation; log-normal about the median | Narr and Suppe 1991, *J. Struct. Geol.* 13 | snippet (the abstract via an aggregator); the paper refused on 2026-12-24. The authors' 1990 AAPG abstract, read that day, has **about 1.25** on outcrops of four rock types |
+| saturation | spacing to thickness 0.8 to 1.2, critical about 1.0 | Bai and Pollard 2000, *J. Struct. Geol.* 22 | abstract; restated without the range in Tang et al. 2008, read 2026-12-24 |
 | proportional; Gamma-distributed | no ratio | Huang and Angelier 1989, *Geol. Mag.* 126 | abstract |
 | the field's spread | under 0.1 to over 10; past about 1.2 unsaturated | Tang et al. 2008 and others | snippet |
 

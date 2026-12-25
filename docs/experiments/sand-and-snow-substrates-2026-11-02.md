@@ -77,7 +77,8 @@ the spherical (white-sky) albedo
 with χ the imaginary part of ice's refractive index, d the optical grain diameter and l the
 effective absorption length. ξ depends on the grains' shape, not their size: 13–20 (Kokhanovsky
 2006, as cited in Kokhanovsky 2021, *The broadband albedo of snow*, Front. Environ. Sci. 9:757575,
-which "assume[s] ξ = 16"); 2018's paper derives 11.38 from g = 0.75 and B = 1.6. **Pinned: ξ = 16.**
+CC BY 4.0, *read again 2026-12-24*: the largest for spheres, and it "assume[s] ξ = 16"; the 2006 letter was not opened, its abstract's index asking for a browser's cookies);
+2018's paper (CC BY 4.0, read again that day) derives 11.38 from g = 0.75 and B = 1.6, with up to about 24 % of error, so **its value lies below the 2006 range**. **Pinned: ξ = 16.**
 The spherical albedo is the one for diffuse light, which is what a Lambertian albedo stands for;
 the plane albedo under a direct sun is r_s raised to 3(1 + 2μ₀)/7, a light-dependent term the
 material cannot carry (above).
@@ -295,7 +296,13 @@ twice the measured darkening; the beach response uses Lekner and Dorf instead. *
 `wet_darkening` 1, the model's own darkening at saturation**, scaled by the place's wetness (the
 mask's `wet_m`, the scene's `wetness`), and the beach's roughness loses half that factor as W72's
 wet ground does. Zhang and Voss (2006, Appl. Opt.) found neither model sufficient for submerged
-layers; the bed under water is the water's optics, not this rule.
+layers; the bed under water is the water's optics, not this rule. **How these were read**: Lekner and Dorf in a faithful
+transcription ([the wet ground's page](wet-ground-grounding.md#how-the-sources-were-read) has its equations) and, on 2026-12-24, their abstract at the
+publisher; Ångström through their reprint; Twomey and others in the abstract; Zhang and Voss in the
+text, on 2026-12-24 (the University of Miami's copy). **Their sands part from the table above**: an ooid sand of albedo 0.6
+loses about 10 % when wetted, where the table takes 30 % off 0.62, and a black one hardly
+darkens, where the table darkens most. The rule is unchanged and stands for a sand like
+Ångström's.
 
 Grain sparkle — quartz (F0 0.045 at n = 1.54) and the mirror flakes of mica — uses the glints above
 at sand's density. **Not built** (stated, a remainder): the beach's swash marks, rills and the

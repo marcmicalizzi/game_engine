@@ -44,8 +44,9 @@ in its limit) and hold D50, D84 / D50 and D50 / D16 to the stated ones. The dist
 `truncate` phi either side of the median (two, by default), symmetric in phi so the median stays;
 a normal cut at two sigma has its 16th and 84th percentiles at 0.933 sigma, which is the ratio the
 test expects. That a gravel surface is near-normal in phi is the usual working approximation
-(*cited, not read*: Folk and Ward 1957 for the graphic measures; Bunte and Abt 2001, USDA
-RMRS-GTR-74, for gravel-bed practice).
+(Folk and Ward 1957, for the graphic measures, is *cited, not read*: no open copy was found on 2026-12-24;
+Bunte and Abt 2001, USDA RMRS-GTR-74, p. 17, takes a gravel surface as lognormal in size, *read* for
+[the channels' page](channels.md)).
 
 **The default bed** (`gravel/bed`). D50 45 mm, sorting 1 phi, so D16 23.6 mm, D84 85.9 mm, the
 cut at 11 and 180 mm: very coarse pebbles to small cobbles, the "rounded cobbles 5 to 20 cm" the
@@ -60,10 +61,12 @@ read tonight.
 **Form.** Zingg's classes split b/a and c/b at two thirds into discs, spheres, blades and rods;
 Sneed and Folk's maximum projection sphericity is (c^2 / (a b))^(1/3) (Sneed and Folk 1958,
 "Pebbles in the lower Colorado River, Texas", J. Geology 66:114-150). *Read (secondary): both
-formulas, in summaries; Zingg 1935 itself not confirmed.* The generator draws b/a from 0.55 to
+formulas, in summaries; Zingg 1935 itself not confirmed.* On 2026-12-24 Sneed and Folk's publisher refused the
+request, and Zingg was found only as a third party's copy, not opened. The generator draws b/a from 0.55 to
 0.90 and c/b from 0.40 to 0.85, independently (*chosen*: across the sphere and disc and blade
 classes about the two-thirds lines), which gives a mean sphericity of 0.65 to 0.66; the test
-holds it to 0.60 to 0.75, the range river pebbles are usually quoted in (*cited, not read*).
+holds it to 0.60 to 0.75, the range river pebbles are usually quoted in (*cited, not read*: no source opened
+gives it; the exercise named under Roundness has 0.3 to 0.9 for most sedimentary grains, on Krumbein's index and not this one).
 A clast lies on its a-b plane, so the plan view shows a and b and the height c.
 
 **Roundness.** Krumbein's visual chart (1941) runs 0.1 to 0.9; Powers (1953, "A new roundness
@@ -75,7 +78,9 @@ text; © NERC 1999). *The logarithmic spacing is still secondary* (Wikipedia, "R
 Powers' paper was not opened, its publisher's archive refused the request, and the spacing pins
 nothing new. *The class limits commonly quoted (very angular 0.12 to 0.17, angular 0.17
 to 0.25, subangular 0.25 to 0.35, subrounded 0.35 to 0.49, rounded 0.49 to 0.70, well rounded 0.70
-to 1.0) are cited, not read.* River transport rounds (alluvium of large rivers highly rounded,
+to 1.0) are cited, not read*, but for the first: a university's sedimentology exercise ("Particle Shape
+Analysis", GEL 324, the Science Education Resource Center at Carleton College, *read 2026-12-24*) says after Powers that the scale is logarithmic
+and starts at 0.12, natural grains being rounder than that. River transport rounds (alluvium of large rivers highly rounded,
 of small ones less; *read (secondary)*, qualitative). The defaults: 0.60 for the bed and 0.65 for
 the bar's pebbles (rounded), 0.20 for scree (angular: it fell, it was not carried). *Chosen
 within the classes.* In the generator roundness sets the outline (a circle cut by a polygon whose
@@ -91,7 +96,8 @@ degrees, with a range of 12 to 55. *Read 2026-12-23*: Zhong et al. 2013, "Imbric
 Fluvial Facies and its Petroleum Geological Significance", AAPG Annual Convention, Search and Discovery
 90163, abstract (© Datapages, all rights reserved): means of 34.5, 35.2 and 32.5 degrees over 107, 76
 and 90 stones of one river, and 12 to 55 degrees in another river's sandstone. Rust 1972 and Johansson
-1976 are *cited, not read*. The default is 30 degrees, each clast between half and one and a half times
+1976 are *cited, not read*: on 2026-12-24 Rust's archive refused the request and no copy of Johansson was
+found at a host of its own. The default is 30 degrees, 2.5 to 5 under Zhong's means, each clast between half and one and a half times
 that.
 **Traded:** a set is a height field, and a top that leans cannot show more rise than the clast's
 own thickness, so each lean is capped at 0.8 c / a — about 20 degrees for the mean clast. The
@@ -106,9 +112,13 @@ restating Statham 1976, Earth Surface Processes 1:43-62, and Kirkby and Statham 
 83:349-362, neither opened. **The second clause is not borne out**: by that restatement a scree lies
 *below* its repose angle while the cliff that feeds it is a large share of the slope's height, and nears it as
 the scree climbs the cliff. "Only where fed or cut" is a general encyclopaedia's ("Scree") and pins
-nothing. That talus is openwork — clast on clast, no
+nothing. *Read 2026-12-24* for the angle: Ballantyne (2018, "After the ice", *Earth and Environmental
+Science Transactions of the RSE*, the accepted manuscript at the University of St Andrews), section
+3.2.3: a talus's upper slope is nearly straight at 33 to 39 degrees over a concave foot. That talus is openwork — clast on clast, no
 matrix — and angular is the textbook description and was **not** confirmed in what was read
-tonight. The default (`rock/scree`): D50 110 mm, sorting 0.9 phi, roundness 0.2, flatter and
+tonight; the same section has coarse debris dominating but **27 to 30 % of the top few metres by weight finer
+than 2 mm** on Scotland's old, vegetated taluses, so openwork is a fresh surface's and not a relict
+one's depth. The default (`rock/scree`): D50 110 mm, sorting 0.9 phi, roundness 0.2, flatter and
 longer blocks (b/a from 0.5, c/b 0.3 to 0.8), no imbrication, each block tilted up to 18 degrees
 about any axis, and `openwork` 1: the gaps are voids over a lower layer of blocks, not a filled
 matrix. One set cannot follow the fall sorting down a slope; that is the placement's (rocks.md,
@@ -120,6 +130,11 @@ Dorf 1988, "Why some things are darker when wet", Applied Optics 27:1278-1280, e
 Angstrom 1925); Twomey, Bohren and Mergenthaler (1986, Applied Optics 25:431-437) explain it by
 more forward scattering, which Zhang and Voss (2006) did not find borne out. *Read (secondary):
 abstracts and summaries; the one number read is Angstrom's sand, albedo 0.182 dry and 0.091 wet.*
+*Read 2026-12-24*: Lekner and Dorf's abstract at the publisher (© 1988 Optical Society of America; no
+figure in it), and the text of Zhang and Voss (the University of Miami's copy; © 2006 Optical Society of
+America), who find neither theory sufficient: wetting takes about 10 % off an ooid sand of albedo 0.6,
+35 % off a volcanic sand and almost nothing off a black one, and darkens translucent grains the most.
+**The factor of 0.5 is Angstrom's one sand**; each loss their text puts a number to is smaller.
 The generator multiplies every albedo by `1 - 0.5 wet` and moves roughness toward `0.2 + 0.25
 roughness` (the film's highlight over the stone's). **Not modelled:** a dark surface darkens
 proportionally less than a pale one (the models above say so; one factor is used for all).
@@ -129,6 +144,14 @@ granite 0.20 to 0.35, limestone 0.35 to 0.55, dry sand 0.35 to 0.42 — which ar
 band figures and were read on course and reference pages, not in a spectral library. Basalt
 (0.07), vein quartz (0.63), schist (0.12) have no figure read at all. *Cited, not read*: the USGS
 Spectral Library (version 7) and the ECOSTRESS library are where each should be checked.
+*Looked for 2026-12-24, and no lithology's visible albedo was found as a number*: Watson 1971 (*Remote
+Sensing of Environment*, the abstract at the US Geological Survey) has limestone brighter than dolomite from
+380 to 1550 nm, and weathering and lichen each changing a granite's reflectance; Rautiainen and others 2024
+(*Ecology and Evolution*, doi 10.1002/ece3.11110, Aalto University's copy) that lichen can raise, lower
+or leave a rock's reflectance at 400 to 1100 nm; Kuusinen and others 2020 (*Remote Sensing of
+Environment*, doi 10.1016/j.rse.2020.111955, Aalto's copy, CC BY-NC-ND) measures ground lichens, *Cladonia
+stellaris* the brightest in the visible, in figures and not in a table. The albedos are unchanged and rest on
+the broadband ranges above.
 
 ## A rock face
 
@@ -144,11 +167,14 @@ feldspar: a monzogranite. *Chosen inside the field.* The minerals' colours (grey
 feldspar, white-grey plagioclase, black biotite) are hand-specimen descriptions; their albedos
 are *chosen*, and the weathered face's mean is held to the broadband granite range above.
 
-**Grain.** 3.5 mm (*chosen*), coarse-grained by the BGS scheme, whose crystals are medium from 0.25 to
-2 mm and coarse from 2 to 16 (Gillespie and Styles 1999, as above, section 3.2; *read 2026-12-25*, the
-PDF's text). The limits this page had, fine under 1 mm and coarse over 5, are the older, traditional ones
-that scheme replaced, and by them 3.5 mm is medium. The scheme lowered the upper one because many rocks
-called granite average under 5 mm; it gives no typical size. At a 1.5 m tile and 1,024 texels a crystal is 2.4 texels; at 2,048, 4.8.
+**Grain.** 3.5 mm (*chosen*), **coarse-grained** in the British Geological Survey's scheme, whose
+crystals are medium from 0.25 to 2 mm, **coarse from 2 to 16 mm** and very coarse from 16 (Gillespie and
+Styles 1999, as above, section 3.2; *read 2026-12-24 and again 2026-12-25*, the PDF's text). The limits
+this page had, fine under 1 mm, medium 1 to 5 and coarse above, are the **traditional** ones that scheme
+replaced, and by them 3.5 mm is medium. It lowered the upper one because rocks geologists call coarse,
+granites among them, often average under 5 mm; its own example is a 3 mm granite, and it gives no
+typical size. So 3.5 mm is an ordinary granite's, and the value is unchanged. At a 1.5 m tile and 1,024
+texels a crystal is 2.4 texels; at 2,048, 4.8.
 
 **Joints and relief.** Two joint sets across each other, their traces 0.67 m apart on a 1.5 m
 tile (*chosen*; a granite outcrop's joint spacing was **not** found tonight), each trace shown
@@ -258,7 +284,7 @@ were not found and are **chosen**, said so in each row.
 |---|---|---|
 | A grazed montane sward stands 5 to 7 cm (short-sward alpine grazing; the eastern Alps' short-grass pastures 6 to 7 cm; upland grazed grassland 3.3 to 11.8 cm) | Inno4Grass leaflet, HBLFA Raumberg-Gumpenstein's pasture pages, a Grassland Science in Europe paper; read (secondary) | live leaves 40 to 110 mm long lying in the turf (chosen within it: a leaf lies longer than the sward stands) |
 | A grazed sward is a mosaic of short, frequently grazed patches and tall, rejected ones; the short share falls from 0.72 to 0.19 as stocking falls | the Solling (Göttingen) long-term patch-structure study, abstract; read (secondary) | a patch field of 0.6 m and 0.2 m octaves sets each tuft's height, hue and dead share (`patch_permille` 600); **patch sizes in metres were not found**: 0.6 m is chosen |
-| Tussock grasses: *Nardus stricta* tussocks under 140 cm² basal area (about 13 cm across) are common under short grazing; *Festuca* short-tussock grassland spaced regularly at about 20 cm | Common et al. 1998 and Grant et al. 1996 (BES Applied Ecology Resources records), Dickinson and Norton 2011 (NZ J. Ecol. 35, abstract); read (secondary) | a tuft (`tuft_mm`) of 110 mm, its 6 to 20 leaves fanning from its centre |
+| Tussock grasses: *Nardus stricta* tussocks under 140 cm² basal area (about 13 cm across) are common under short grazing; *Festuca* short-tussock grassland is regular or random *out to a scale of* about 20 cm in most plots, by Ripley's K, and regular under 20 cm in 9 of 15 by the inhomogeneous pair correlation: a scale, with **no spacing given** | Common et al. 1998 and Grant et al. 1996 (BES Applied Ecology Resources records); read (secondary). Dickinson and Norton 2011 (NZ J. Ecol. 35), its text **read** 2026-12-24 (the journal's PDF, newzealandecology.org); this row had taken its abstract's 20 cm for a spacing | a tuft (`tuft_mm`) of 110 mm, its 6 to 20 leaves fanning from its centre (**chosen**: no tuft spacing was read, and the 110 does not rest on the *Festuca* plots) |
 | Standing dead material in a pasture's herbage: about 15 % of its mass (a lowland ryegrass pasture; montane not found) | a Massey University thesis; read (secondary) | `dead_permille` 200 of the live layer's leaves, more in the tall tufts (chosen: a montane sward carries more dead than a fertile lowland one) |
 | Thufur (earth hummocks) in subalpine grassland: 9 to 27 cm high (mean 16.9), about 1 m across (Mt Halla); 15 to 19 cm in a Rocky Mountain alpine basin | Mountain Research and Development 28(3), 2008; a 2007 Arctic, Antarctic and Alpine Research paper; read (secondary) | **not drawn at that height**: a hummock is the ground's geometry, not its texture. The set carries mounds of 0.9 m spacing and 20 mm half range (chosen) so the normal map shows the floor is not a plane at 15 m |
 | A soil's reflectance falls with its water content, nonlinearly, similarly across soils as degree of saturation | Lobell and Asner 2002 (SSSAJ 66), abstract; read (secondary) | moist patches and hollows to 0.55 of the dry tone (chosen; the factor was not read) |
@@ -304,11 +330,11 @@ numbers against them:
 | What | Source and how it was read | The generator's number |
 |---|---|---|
 | Norway spruce needles 15 to 25 mm (10 to 25), four-sided, about a millimetre across; a measured sample of shoots 5.6 to 20.8 mm long, 0.57 to 1.9 mm wide | Virginia Tech dendrology factsheet 99, *Picea abies* (Seiler, Jensen, Niemiera and Peterson; © 2025 Virginia Tech), **read** 2026-12-23: 13 to 25 mm, four-angled and somewhat flattened (its lower end is 13, the 10 was not confirmed); Palmroth et al. 2002 (*Tree Physiology* 22:1185), Table 3, **read** in the author's copy | `needle_min_um` 15,000, `needle_max_um` 25,000, `needle_width_um` 1,000, drawn at four texels (1.76 mm at 1,024 on 0.45 m) |
-| 9 to 33 needles a centimetre of spruce twig, all round the shoot | Palmroth et al. 2002, Table 3, **read** | 14 needles a centimetre **as drawn**, each 1.76 times a needle's width, at any azimuth round the shoot (`flat_permille` 300 lie in the spray's plane: a shade shoot is flat, Stenberg et al. 1999's abstract) |
+| 9 to 33 needles a centimetre of spruce twig, all round the shoot | Palmroth et al. 2002, Table 3, **read** | 14 needles a centimetre **as drawn**, each 1.76 times a needle's width, at any azimuth round the shoot (`flat_permille` 300 lie in the spray's plane: a shade shoot is flat, Stenberg et al. 1999's abstract, the paper refused 2026-12-24 by its publisher and a repository; Palmroth et al. restate it and **agree**, STAR falling with openness as 0.118 - 0.021 ln(openness) from 0.02 to 0.96, about twofold; the 300 is in neither, **chosen**) |
 | A spruce shoot's silhouette is 0.10 to 0.21 of its needle area, about half its envelope | the same table; the arithmetic is on the coverage page | no number: the reason a shoot is drawn as a mass, the needles behind the shoot under the ones in front |
 | Scots pine needles 25 to 50 mm by 1 to 2 mm, in pairs, kept two to four years; one shoot's STAR 0.141 | The Gymnosperm Database, *Pinus sylvestris* (ed. Earle; © 2026 The Gymnosperm Database; **read** 2026-12-23), after Pravdin 1964 and Steven and Carlisle 1959: pairs 1.5 to 2 mm wide, held two to six years and seldom nine, and **25 to 50 mm is an old tree's length**: a vigorous young tree has 50 to 90, and 40 to 60 is usual. **Longer than this row's** too: Sullivan 1993, "Pinus sylvestris", Fire Effects Information System, USDA Forest Service (**read** the same day; no notice on the page), 45 to 90 mm; and the NC State Extension plant page (**read** the same day; no notice for its text), 38 to 89 mm in its description and 25 to 76 in its table. The pine shoot's paper, **read** in the author's copy | 32,000 to 50,000 µm, 1,500 µm wide (drawn at four texels), pairs 5 to 11 degrees apart, on the last 300 mm of each shoot (**chosen**: two to four years of a branch end's growth; no shoot length a year was read) |
 | A pine's laterals leave their parent in whorls | general botany, not read in a source | nodes 80 mm apart, six laterals a node evenly round the parent (**chosen**; a real whorl's year is longer and its laterals fewer: the card stands for a branch end several shoots deep, as flora's cards fold the laterals it does not build into the ones it does) |
-| Needle angles to the shoot, a frond's branching angles, the needles' colour | **not found**; needle reflectance in the visible (Lukeš et al. 2013, *Remote Sensing Letters* 4:667, located, its numbers not read) is *recalled* as about 0.10 green, 0.05 red, 0.04 blue | needles at 50 ± 12 degrees (pine 48 ± 16), side shoots at 55 ± 10 (pine ± 12); linear albedo (0.052, 0.096, 0.036) for spruce and (0.058, 0.102, 0.046) for pine, ± 30 % a needle, 0.5 to 1.1 of it by a needle's depth round its shoot and 1.35 at its tip, so the sets' means are (0.057, 0.106, 0.040) and (0.069, 0.121, 0.055), about the recalled reflectance; roughness 0.5 (all **chosen**) |
+| Needle angles to the shoot, a frond's branching angles, the needles' colour | **not found**; needle reflectance in the visible is *recalled* as about 0.10 green, 0.05 red, 0.04 blue (Lukeš et al. 2013, *Remote Sensing Letters* 4:667, **could not be opened**: two hosts refused on 2026-12-24, and its abstract gives no reflectance). **A number that was read is higher**: spruce at 560 nm, 0.165 for current-year and 0.139 for one-year-old needles (Hovi et al. 2022, [there](conifer-crown-light.md)), over the recalled 0.10 and both sets' green means. For Scots pine none was found: the open papers print its spectrum in figures only | needles at 50 ± 12 degrees (pine 48 ± 16), side shoots at 55 ± 10 (pine ± 12); linear albedo (0.052, 0.096, 0.036) for spruce and (0.058, 0.102, 0.046) for pine, ± 30 % a needle, 0.5 to 1.1 of it by a needle's depth round its shoot and 1.35 at its tip, so the sets' means are (0.057, 0.106, 0.040) and (0.069, 0.121, 0.055), about the recalled reflectance; roughness 0.5 (all **chosen**; the colour rests on the recalled figures and is **not grounded in the spruce reading**, whose green is higher than both sets') |
 | The opaque share | this repository's own measurement: a crown's coverage against its cards' opaque share (the coverage page's tables) | 53 % (spruce, conifer) and 57 % (pine), inside the 45 to 60 % the measurement asks; the test holds 45 to 62 % over seeds |
 
 ## The ranges the defaults are held to
@@ -341,17 +367,20 @@ was not read in its source on 2026-11-10; each should be checked, and the defaul
 source says otherwise:
 
 - A measured gravel-bed surface distribution (D16, D50, D84) and its sorting, to replace the
-  chosen D50 and one phi (Milhous 1973; Parker and Klingeman 1982; Bunte and Abt 2001).
+  chosen D50 and one phi (Milhous 1973; Parker and Klingeman 1982). Bunte and Abt 2001 has been
+  read ([channels](channels.md)): 1.5 to 2 phi in mountain gravel-bed streams, about 0.5 after long
+  transport, so the one phi stands between the two.
 - The mean sphericity of river pebbles, and the roundness of river gravel against talus as
-  numbers (Sneed and Folk 1958; Powers 1953's class limits).
-- The imbrication dip's mean and range from a primary source (Rust 1972; Johansson 1976).
-- Talus as openwork and angular, its block size range, and its repose angle (Statham 1976;
-  Kirkby and Statham 1975).
-- A wet-to-dry albedo factor by dry albedo, in place of one 0.5 (Lekner and Dorf 1988, read whole).
+  numbers (Sneed and Folk 1958; Powers 1953's class limits): neither could be opened on 2026-12-24.
+- The imbrication dip's mean and range from a second primary source (Rust 1972; Johansson 1976):
+  neither could be opened on 2026-12-24. Zhong et al. 2013 stands alone.
+- Talus as openwork, its block size range (Statham 1976; Kirkby and Statham 1975). Its angle is read
+  (above).
+- A wet-to-dry albedo factor by dry albedo, in place of one 0.5 (Lekner and Dorf 1988; its table and
+  equations are on [the wet ground's page](wet-ground-grounding.md)).
 - Visible-band albedos of every lithology, mineral, lichen, moss and litter here, from a spectral
-  library.
-- Granite's grain-size class limits, joint spacing in outcrop, and lichen cover against exposure
-  age.
+  library: looked for again on 2026-12-24 and **not found as numbers** in anything opened (above).
+- Granite's joint spacing in outcrop, and lichen cover against exposure age.
 - (G149 to G153, 2026-11-11; none of these was read in its primary either.) Platts, Megahan and
   Minshall 1983's embeddedness classes, read whole; a talus's void fraction and how fast fines
   fill it with age (Sass 2006; Scapozza et al. 2015 read whole); crustose thallus size
