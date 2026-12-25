@@ -203,7 +203,10 @@ if(TARGET engine::hotload)
   # runner's table and the renderer's tail; the table is checked with no GPU (game_props_tests.cpp)
   # and the tail end to end (game_props_view_tests.cpp); the actors a module moves (ABI 5, S88)
   # end to end beside them (game_actors_view_tests.cpp, which needs the animation build too).
-  set(_view_game game_runner.cpp game_hud.cpp game_props.cpp)
+  set(_view_game game_runner.cpp game_hud.cpp game_props.cpp game_accumulation.cpp)
+  # The accumulation as a game's own setting (ABI 15, R496): with no device, and a live window.
+  list(APPEND _view_tests tests/game_accumulation_tests.cpp tests/game_accumulation_view_tests.cpp
+                          game_accumulation.cpp)
   list(APPEND _view_tests tests/game_runner_tests.cpp tests/game_props_tests.cpp
                           tests/game_props_view_tests.cpp tests/game_actors_view_tests.cpp
                           tests/player_view_tests.cpp tests/player_rest_tests.cpp tests/player_look_tests.cpp

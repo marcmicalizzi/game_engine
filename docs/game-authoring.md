@@ -263,13 +263,37 @@ to run on an older host checks `ENGINE_HOTLOAD_HAS(api, hud_element)` (the helpe
   raster path, shadows, present mode, display, resolution and tier, with the reasons a setting is
   not what was asked (a device with no ray queries draws cascaded shadow maps), so a game can say
   so on its options screen; `request_graphics` records a change for the next session and refuses
-  one the machine cannot make. Nothing is applied to a running session but the white.
+  one the machine cannot make. Nothing is applied to a running session but the white and the
+  accumulation.
 - **The scene's white** (ABI 14, 2026-12-22;
   [apps.md, "The scene's white, moved by a game"](subsystems/apps.md#the-scenes-white-moved-by-a-game)):
   where the scene file names a `white` in its `sky`, `request_graphics` with a `white` (`off`, `sky`,
   `d50`, `d55`, `d65`, `a`) and a `white_degree` in [0, 1] balances the next frame to it, as a
   camera's white balance does. Ask each tick with another degree to fade; name `D65` in the scene to
   start neutral. `graphics_state` says `white_movable` 0 where a request would be refused.
+- **The frame accumulation as a setting of your own** (ABI 15, 2026-12-25;
+  [apps.md, "The accumulation, switched by a game"](subsystems/apps.md#the-accumulation-switched-by-a-game)):
+  each frame sampled a little aside and gathered over time, which smooths edges and shimmer. An
+  options screen turns it on and off in the running game:
+
+  ```cpp
+  GraphicsState now;
+  if (graphics_state(context, now) == Result::Ok) {
+    const bool on = std::strcmp(now.accumulation, "on") == 0;
+    // Grey the line out where `accumulation_movable` is 0; `accumulation_reason` says why, or that
+    // it is set on and the card had no room for it ("no memory").
+    if (now.accumulation_movable != 0 && toggled) {
+      GraphicsRequest request;
+      std::snprintf(request.accumulation, sizeof request.accumulation, "%s", on ? "off" : "on");
+      if (request_graphics(context, request) == Result::Ok) state.accumulation = !on;
+    }
+  }
+  ```
+
+  The setting reads back at once and the picture follows within a moment. Keep the player's choice
+  in your own state and ask for it on the first tick of a run. A benchmark, a capture and a run that
+  names the accumulation refuse; a replay answers as the recorded session did and draws without it.
+  Never let the simulation read the reason: it is that machine's.
 - **A saved run resumes where it was** (not an ABI change: the state file's version 2):
   `--game-state` keeps the walker's pose, its speed scales and the clock beside the module's state
   and props, and a live session from it starts there with the sky where it stood; a recording of

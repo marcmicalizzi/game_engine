@@ -385,6 +385,11 @@ struct SessionHeader {
   // file, which the live session overwrote at its end: so a replay from a restored state is a
   // replay.
   JsonValue game_restored;
+  // **What the module was told of the frame accumulation at the session's start** (2026-12-25, ABI
+  // 15, roadmap R496; game_accumulation.h): `{set, movable, reason}`, the game block's
+  // `accumulation`. A replay draws native whatever it says and tells its module the same, so the
+  // module's course is the recorded one. Null, and absent: a recording before it.
+  JsonValue game_accumulation;
   // **The tick the module's first `game_tick` waited for** (2026-10-25, ABI 7, roadmap W79): a
   // module that asked for a later hand-over (`game_ready_milestone`) was held until its milestone,
   // and a replay holds it until this tick instead of its own milestones. 0, and absent: no hold.

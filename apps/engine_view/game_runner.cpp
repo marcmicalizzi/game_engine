@@ -341,6 +341,7 @@ struct GameRunner::Impl {
     copy_text(graphics.white, sizeof(graphics.white), gfx::display_white_name(to));
     graphics.white_degree = degree;
   }
+  GameAccumulation accumulation;  // ABI 15 (R496): the state's three fields are its own
   u32 reloads = 0;
   u32 refused_reloads = 0;
   std::string last_refusal;
@@ -853,7 +854,8 @@ struct GameRunner::Impl {
     return hotload::Result::Ok;
   }
 
-  // ---- ABI 4: the graphics state, read-only, and requests recorded; ABI 14's white, applied ----
+  // ---- ABI 4: the graphics state, read-only, and requests recorded; ABI 14's white and ABI 15's
+  // accumulation, applied ----
   static hotload::Result graphics_state(void* user, hotload::GraphicsState& out) {
     Impl& self = *static_cast<Impl*>(user);
     if (!self.have_graphics) return hotload::Result::Unsupported;  // no device yet (on_load)
@@ -872,10 +874,10 @@ struct GameRunner::Impl {
       }
       return false;
     };
-    std::string_view raster, shadows, present, display, white_name;
+    std::string_view raster, shadows, present, display, white_name, accumulation;
     if (!name(r.raster, raster) || !name(r.shadows, shadows) || !name(r.present, present) ||
-        !name(r.display, display) || !name(r.white, white_name) || r.width > 16384 ||
-        r.height > 16384) {
+        !name(r.display, display) || !name(r.white, white_name) ||
+        !name(r.accumulation, accumulation) || r.width > 16384 || r.height > 16384) {
       return hotload::Result::InvalidArgument;
     }
     // The degree is read only with a white; written so that a NaN is refused.
@@ -908,22 +910,25 @@ struct GameRunner::Impl {
       why = "a white before the session has a device";
     } else if (!white_name.empty() && self.graphics.white_movable == 0) {
       why = "a white, where the scene names none (Sky.white) or the run named its own";
+    } else {
+      why = self.accumulation.refuses(accumulation, self.have_graphics);
     }
     if (why != nullptr) {
       ++self.refused_requests;
       self.last_refused_request = why;
       return hotload::Result::Unsupported;
     }
-    // The white needs no restart: the next frame drawn is balanced to it (engine-view hands it to
-    // the renderer with the frame's overlay). A request naming only a white leaves what is pending
-    // as it was, so a fade said every tick does not bury a request for the next session.
+    // The white and the accumulation need no restart: engine-view hands both to the renderer with
+    // the frame's overlay. A request naming nothing else leaves what is pending as it was, so a
+    // fade said every tick does not bury a request for the next session.
     if (!white_name.empty()) {
       self.move_white(asked_white, r.white_degree);
       ++self.white_requests;
-      if (raster.empty() && shadows.empty() && present.empty() && display.empty() && r.width == 0 &&
-          r.height == 0) {
-        return hotload::Result::Ok;
-      }
+    }
+    if (!accumulation.empty()) self.accumulation.set(accumulation, self.graphics);
+    if ((!white_name.empty() || !accumulation.empty()) && raster.empty() && shadows.empty() &&
+        present.empty() && display.empty() && r.width == 0 && r.height == 0) {
+      return hotload::Result::Ok;
     }
     self.last_request = r;
     ++self.requests;
@@ -1343,6 +1348,7 @@ bool GameRunner::new_run() {
   g.ended = false;
   g.hud.clear_all();  // the next tick says the new run's, its elements too
   g.move_white(g.scene_white, g.scene_white_degree);  // the state that moved it is gone (R400)
+  g.accumulation.restart(g.graphics);                 // and the setting's (R496)
   ++g.runs;
   return true;
 }
@@ -1352,6 +1358,7 @@ bool GameRunner::start(const Config& config, const input::ActionMap& map, u32 ti
                        std::string* error) {
   Impl& g = *impl_;
   g.config = config;
+  g.accumulation.begin(config.accumulation);
   g.map = &map;
   g.tick_hz = tick_hz > 0 ? tick_hz : 240u;
   g.dt = 1.0 / static_cast<f64>(g.tick_hz);
@@ -1593,6 +1600,7 @@ void GameRunner::set_graphics(const hotload::GraphicsState& state, bool ray_trac
   (void)gfx::parse_display_white(state.white, g.scene_white);
   g.scene_white_degree = state.white_degree;
   g.move_white(g.scene_white, g.scene_white_degree);
+  g.accumulation.said(g.graphics);
 }
 
 bool GameRunner::moved_white(gfx::DisplayWhite& white, f32& degree) const noexcept {
@@ -1614,6 +1622,15 @@ void GameRunner::hand_white(renderer::SceneRenderer& renderer) const noexcept {
   gfx::DisplayWhite white = gfx::DisplayWhite::Off;
   f32 degree = 1.0f;
   if (moved_white(white, degree)) (void)renderer.move_white(white, degree);
+}
+
+void GameRunner::hand_graphics(renderer::SceneRenderer& renderer) {
+  hand_white(renderer);
+  if (impl_->have_graphics) impl_->accumulation.hand(renderer, impl_->graphics);
+}
+
+JsonValue GameRunner::accumulation_recording() const {
+  return impl_->have_graphics ? impl_->accumulation.recording() : JsonValue();
 }
 
 u32 GameRunner::graphics_requests() const noexcept { return impl_->requests; }
@@ -2105,7 +2122,7 @@ JsonValue GameRunner::summary_json() const {
   walker.set("session", g.session != nullptr);
   out.set("walker", std::move(walker));
   // The graphics a module reads (ABI 4) and what it asked for: recorded, and applied by nothing yet
-  // but the white (ABI 14), which is where the game last moved it.
+  // but the white (ABI 14) and the accumulation (ABI 15), which are where the game last moved them.
   JsonValue graphics = JsonValue::object();
   graphics.set("known", g.have_graphics);
   graphics.set("render_frame_ms", g.state.render_frame_ms);
@@ -2125,6 +2142,7 @@ JsonValue GameRunner::summary_json() const {
     graphics.set("white", std::string_view(s.white));
     graphics.set("white_degree", JsonValue(s.white_degree));
     graphics.set("white_movable", s.white_movable != 0);
+    g.accumulation.summary(graphics, s);
     JsonValue reasons = JsonValue::array();
     for (u32 i = 0; i < s.reason_count && i < 4; ++i)
       reasons.push_back(JsonValue(std::string_view(s.reasons[i])));
