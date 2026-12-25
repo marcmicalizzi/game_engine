@@ -68,9 +68,7 @@ class ShapeCache {
   bool plan(f32 margin, u32 moves) noexcept;
 
   // The first vertex of the entry's block, or `k_none`.
-  u32 offset(u32 entry) const noexcept {
-    return entry < offset_.size() ? offset_[entry] : k_none;
-  }
+  u32 offset(u32 entry) const noexcept { return entry < offset_.size() ? offset_[entry] : k_none; }
 
   // One reader of every block that is not written yet: the rebuilds this recording makes. A block
   // stays owed until `committed`, so a recording that fails is made good by the next.
@@ -97,7 +95,7 @@ class ShapeCache {
     u64 key = 0;
     u32 offset = 0;
     u32 vertices = 0;
-    u32 users = 0;         // entries that read it; 0: it rests
+    u32 users = 0;  // entries that read it; 0: it rests
     // The entry whose changed shape was written here in place since the last accepted recording,
     // the one reader the table on the card may name here; `k_none`: no such rewrite is pending.
     u32 rewriter = k_none;

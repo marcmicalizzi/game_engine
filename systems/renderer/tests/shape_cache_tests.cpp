@@ -266,7 +266,7 @@ TEST_CASE("shape cache: nothing is dropped in vain") {
   check_clean(faults);
 }
 
-// The sequence the random case below found (2026-12-24), a step at a time and with no chance in it.
+// One sequence, a step at a time and with no chance in it.
 // An entry alone in a block an accepted recording wrote changes shape, and the block is rewritten
 // where it stands; a second entry of the new shape reads it there; that recording is refused; the
 // first changes again and leaves. The table on the card still names the first there, with the shape

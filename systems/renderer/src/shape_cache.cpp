@@ -63,11 +63,12 @@ u32 ShapeCache::block_of_key(u64 key) const noexcept {
   return k_none;
 }
 
-// A block rewritten in place still holds, on the card, the shape its first reader was last drawn
-// with, and the table of the last accepted recording names that reader there. When it is the one
-// that leaves, no rebuild may land there before a recording is accepted, and unbuilt the block is
-// nobody's shape: those that joined leave with it and wait for a block of their own. A joiner that
-// leaves takes nothing with it, the first still reads what the table names.
+// A block rewritten in place has one reader that the table of the last accepted recording may name
+// there: its first, whose last drawn shape is then still what the card holds (a block handed out
+// since that recording is named for nobody). When that reader is the one that leaves, no rebuild
+// may land there before a recording is accepted, and unbuilt the block is nobody's shape: those
+// that joined leave with it and wait for a block of their own. A joiner that leaves takes nothing
+// with it: the first is still the one reader that table may name.
 void ShapeCache::leave(u32 entry) noexcept {
   Block& block = blocks_[block_at(offset_[entry])];
   --block.users;
