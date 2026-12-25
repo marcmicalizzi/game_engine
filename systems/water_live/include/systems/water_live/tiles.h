@@ -103,8 +103,9 @@ struct TileAccount {
   f64 source_m3 = 0.0;
   f64 edge_out_m3 = 0.0;  // out through the area's own edges (in counts negative)
   f64 seam_out_m3 = 0.0;  // out through seams with sleeping tiles (in counts negative)
-  // The same by side (EdgeSide's order), each sub-step's net through a tile's side counted as out
-  // or in, so a stream that runs through a tile shows on both of its sides.
+  // The same by side (EdgeSide's order), each sub-step's net through a run of a tile's side counted
+  // as out or in, so a stream that runs through a tile shows on both of its sides, and one that
+  // turns back over the side it came in by shows as both on that one (W381).
   f64 seam_in_by_side_m3[4] = {};
   f64 seam_out_by_side_m3[4] = {};
   f64 roundoff_m3 = 0.0;
@@ -130,17 +131,27 @@ struct TileRect {
   u32 ny = 0;
 };
 
+/// A run of a seam's border cells that meet the baked answer through one kind of edge (W381).
+struct SeamRun {
+  water_state::Edge kind = water_state::Edge::outflow;
+  u32 cells = 0;            // the tile's own: the area's, or twice as wide for a coarse tile
+  f64 discharge_m3s = 0.0;  // a flux run's, into the tile: the baked momenta summed over it
+  f64 level_datum_m = 0.0;  // a stage run's: the mean of its wet cells', over the area's datum
+};
+
 /// The edges a tile's grid meets, and what each imposes (W251's kinds), in `EdgeSide` order. A side
-/// that faces an awake tile is a halo; its `kind` is then the halo's outer wall and nothing crosses
-/// it that the account reads. Every other side's kind and value are its own cells', not the cells
-/// of a halo at its ends (W378).
+/// is one of three: the area's own edge, with one kind and one value; a halo, facing an awake tile,
+/// whose outer wall nothing crosses that the account reads; or a seam, facing a sleeping one, whose
+/// kinds are its runs. All of it is over the tile's own cells, not those of a halo at a side's ends
+/// (W378).
 struct TileEdges {
-  water_state::Edges edges{};
+  water_state::Edges edges{};  // an area's edge its kind; a wall, not read as one, at the others
   bool halo[4] = {};
   bool area_edge[4] = {};
-  /// A flux seam's own discharge; on the area's flux edge, what its awake tiles share (W379).
-  f64 discharge_m3s[4] = {};
-  f64 level_datum_m[4] = {};  // a stage edge's level over the area's datum
+  f64 discharge_m3s[4] = {};  // the area's flux edge: what its awake tiles share (W379)
+  f64 level_datum_m[4] = {};  // the area's stage edge: its level over the area's datum
+  /// A seam's runs from the side's low end, adding up to the side; empty on every other side.
+  Vector<SeamRun> seam[4];
 };
 
 class TiledArea {
@@ -177,17 +188,18 @@ class TiledArea {
   /// Retires a tile to the baked answer: what it held less the baked answer goes to the balance.
   void retire(u32 tile, bool settled);
 
-  /// **The one function that hands a tile its edges' kinds** (W253; a kind per border cell would
-  /// replace the one kind a side here and nowhere else). A side on the area's edge
+  /// **The one function that hands a tile its edges' kinds** (W253). It allocates a seam's runs, so
+  /// it is called as a grid is made and not by a step. A side on the area's edge
   /// takes the area's kind. An area's flux edge brings in the discharge the area declares: a
   /// sleeping tile's part of it stays the baked answer's (its inflow across the tile's cells
   /// against the whole edge's, W380), and the awake tiles share the rest by the live conveyance of
   /// all their cells of the edge (W379), so each is handed that rest whole; outflow-only where the
   /// sleeping tiles keep it all. A side facing an awake tile is a halo; a side facing a
-  /// sleeping tile is W251's edge with the baked answer outside it (decision 4):
-  /// outflow-only where the baked answer is dry along the seam, a flux edge of its discharge where
-  /// it runs in, a stage edge at its mean level where it runs out subcritical, the copying edge
-  /// where it runs out supercritical.
+  /// sleeping tile is W251's edge with the baked answer outside it (decision 4), read a border cell
+  /// at a time and joined into runs (W381): outflow-only where the baked answer is dry, a flux edge
+  /// of its discharge where it runs in, a stage edge at its level where it stands or runs out
+  /// subcritical (a run's cells within k_settle_floor_m of one level), the copying edge where it
+  /// runs out supercritical.
   TileEdges tile_edges(u32 tile) const;
 
   /// One tick: the decisions due at it (read at tick - `k_check_ticks`), the events, the observers,
@@ -280,6 +292,8 @@ class TiledArea {
     Vector<f64> h, hu, hv;  // the pages: own cells, the tile's row-major order
     std::unique_ptr<water_state::Solver> grid;
     TileEdges edges;
+    // A seam's values a run of its grid's list (W316, W381), 0 at a halo's end; empty elsewhere.
+    Vector<f64> run_discharge_m3s[4], run_level_m[4];
     Vector<f64> bed, manning, source;  // the grid's inputs, halo included
     u32 gx0 = 0, gy0 = 0;              // the grid's corner in the area's cells (halo included)
     // A fall's ends (W255): held awake by its link's policy; the feet's water and momentum, the
@@ -312,6 +326,13 @@ class TiledArea {
   f64 bound_at(u32 i) const noexcept;
   f64 tile_distance(u32 tile, const TileObserver& o) const noexcept;
   bool tile_touches(u32 tile, const TileEvent& e) const noexcept;
+  /// The baked answer along a seam as runs, in the cells the tile steps (W381).
+  void seam_runs(u32 tile, u32 side, Vector<SeamRun>& runs) const;
+  /// A grid's edges from the tile's: `ends` says which sides of the grid have a halo cell, `c` has
+  /// its size, and `listed` holds the lists `c` names until a Solver has copied them.
+  static void list_edges(Tile& t, const u32 (&ends)[4], Vector<water_state::EdgeRun> (&listed)[4],
+                         water_state::Config& c);
+  static void edge_inputs(const Tile& t, u32 side, water_state::Inputs& in);
   void make_grid(u32 tile);
   void load_grid(u32 tile);
   void check(const TileTick& t);
