@@ -22,8 +22,12 @@ as measured that was not.
 - **The classes.** A bed is a layer of a centimetre or more; under that is a lamina. McKee and Weir
   (1953, *GSA Bulletin* 64:381-390), as tabulated on
   [Bed (geology)](https://en.wikipedia.org/wiki/Bed_(geology)) (secondary): very thin 1-5 cm, thin
-  5-60 cm, thick 60-120 cm, very thick over 120 cm. The generator's floor is the centimetre
-  (`generate_formation` clamps a draw to 10 mm).
+  5-60 cm, thick 60-120 cm, very thick over 120 cm. The paper was not opened: on 2026-12-23 the
+  journal's host refused it and so did the US Geological Survey's for the authors' report of the same
+  title, so the classes pin nothing new. The centimetre has a second source, read that day: the British
+  Geological Survey parts laminae from bands at 10 mm in its ironstones (Hallsworth and Knox 1999,
+  "Classification of sediments and sedimentary rocks", RR 99-03, section 5.3; © NERC 1999). The
+  generator's floor is the centimetre (`generate_formation` clamps a draw to 10 mm).
 - **The distribution is skewed and long-tailed, and which law fits depends on the setting.**
   Lognormal, or a mixture of lognormals, for turbidites: Talling (2001, *Sedimentology*
   48:1297-1329, the bibliographic record and later summaries) on the Marnoso-arenacea; Sylvester
@@ -79,8 +83,15 @@ as measured that was not.
   Sandstone 17-183 m, cliff; Hermit 30-274 m, slope; the Supai Group's four units 30-90 m (slope),
   about 90 m (cliff and slope), 30-60 m (ledge and slope) and 60-200 m (ledge and cliff); Redwall
   Limestone 120-240 m, cliff; Muav 41-252 m, cliff; Bright Angel Shale 82-137 m, slope; Tapeats
-  Sandstone 30-100 m, cliff. So: **a member is tens of metres to a couple of hundred, cliff-formers
-  and slope-formers alternate, and the units between ("ledge and slope") are a real third kind** —
+  Sandstone 30-100 m, cliff. No survey text that gives these thicknesses could be opened on 2026-12-23
+  (the US Geological Survey's host refused map I-2688, and the National Park Service's inventory report
+  NRR-2020/2195 is larger than could be fetched), so they pin nothing new. Read that day: the Park
+  Service's "Geologic Formations" page, with the Coconino and Redwall as cliffs and the Bright Angel and
+  Hermit as slopes; and, as a cross-check only, a student paper of a University of California, Davis
+  course (Kercher 2012, Appendix C), which agrees on the Hermit and the Bright Angel, has the Tapeats at
+  46-76 m, inside the range here, and differs on the Supai's ledge-and-cliff unit (290-410 m) and the
+  Muav (200-430 m). So: **a member is tens of metres to a
+  couple of hundred, cliff-formers and slope-formers alternate, and the units between ("ledge and slope") are a real third kind** —
   thin resistant beds in a weak interval.
 - **What the generator takes.** A member is a thickness (0.5 to 1,000 m) and one number,
   `resistant`, the share of its thickness in resistant beds. Near 1 it is thick resistant beds

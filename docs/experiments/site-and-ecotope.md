@@ -93,7 +93,15 @@ growing season of days whose mean exceeds 0.9 °C, at least 94 days long, averag
 and their explanation", Oecologia 115: 445–459, and Körner's treeline pages, as compiled in
 Wikipedia's "Tree line" table, read 2026-11-10): Andes of Bolivia 18° S 5,200 m; Khumbu 28° N
 4,200 m; Rocky Mountain National Park 40° N 3,550 m on south-west slopes and 3,250 m on north-east;
-Wyoming 43° N 3,000 m; the Swiss Alps 47° N 2,200 m; Abisko 68° N 650 m. A scene's ground has no
+Wyoming 43° N 3,000 m; the Swiss Alps 47° N 2,200 m; Abisko 68° N 650 m. Körner 1998 was not opened
+(2026-12-23: a cookie wall at the publisher's, no full text at the author's university), so the table
+stays secondary and pins nothing new. **Sources opened that day differ on three of the six**: Körner
+2007 ("Climatic treelines: conventions, global patterns, causes", Erdkunde 61: 316–324; the PDF's text,
+no notice found) has trees on Sajama in Bolivia to 4,800–4,810 m, and the arctic birch treeline at about
+700 m; Peyre et al. 2025 (Frontiers in Ecology and Evolution 13: 1613871; CC BY) has 4,800 m on Sajama
+too; the US National Park Service's Rocky Mountain page (no notice on it) starts the alpine tundra, not
+the treeline by name, at 11,000 to 11,500 feet by exposure, which is 3,353 to 3,505 m. Khumbu,
+Wyoming and the Swiss Alps were not found in an opened source. A scene's ground has no
 datum (its 0 is wherever its author put it), so the engine does not compute a treeline from the
 latitude: a kind's upper elevation limit is authored in the scene's metres, and these are the numbers
 an author sets it against.
@@ -105,7 +113,7 @@ kind's and not a constant of the engine's:
 |---|---|---|
 | Swiss Alps | none found | Paulsen and Körner 2001, "GIS-analysis of tree-line elevation in the Swiss Alps suggests no exposure effect", Journal of Vegetation Science 12: 817–824: tree crowns are coupled to the free air, and a slope's sunshine warms its soil more than its trees |
 | Southern Alps, New Zealand (*Nothofagus*, little disturbed) | +78 m | Rita et al. 2023, "Topoclimate effect on treeline elevation depends on the regional framework", Ecology and Evolution 13: e9733 (mean treeline 1,060 ± 173 m) |
-| Rocky Mountain NP, Colorado | +300 m (south-west 3,550, north-east 3,250 m) | Körner 1998, by the table above |
+| Rocky Mountain NP, Colorado | +300 m (south-west 3,550, north-east 3,250 m) | Körner 1998, by the table above, not opened; the Park Service's lower edge of the tundra there moves about 150 m with exposure, which way not said |
 | Apennines (*Fagus*, shaped by people) | −114 m | Rita et al. 2023 (mean 1,589 ± 178 m) |
 
 **Curvature.** Case and Buckley (2015, "Local-scale topoclimate effects on treeline elevations: a

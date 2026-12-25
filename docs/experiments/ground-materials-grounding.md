@@ -12,9 +12,16 @@ from**, never a geology the engine imposes: every number below is a field of
 repose of coarse angular debris: an Alpine survey of talus profiles found a break at a fairly
 constant 33–34° and describes about 35° as typical of natural talus
 ([IRD, talus slopes](https://horizon.documentation.ird.fr/exl-doc/pleins_textes/divers19-08/010048761.pdf));
-only actively fed or undercut screes are at the full angle, and most are shallower and concave
-([scree](https://en.wikipedia.org/wiki/Scree)), the repose angle rising with angularity and grain
-interlock ([angle of repose](https://en.wikipedia.org/wiki/Angle_of_repose)). **Chosen**:
+many screes are shallower than that and concave at the foot (read 2026-12-23: Cooper, *Mass Movements in
+Great Britain*, Geological Conservation Review vol. 33, ch. 4, p. 131, the PDF's text, no notice seen in
+the chapter; and Bithell, Richards and Bithell 2014, *ESPL* 39(12):1601–1610, doi 10.1002/esp.3548, the
+authors' manuscript, no notice in it, whose introduction restates Kirkby and Statham 1975: below the
+repose angle and concave while the cliff is a large share of the slope's height, nearing it and straighter as the
+scree climbs). That only fed or undercut screes reach the full angle is a general encyclopaedia's
+statement ("Scree"), found in no source opened, and it pins nothing. The repose angle rises as grains grow more irregular (Dai,
+Yang and Zhou 2017, "Micromechanical origin of angle of repose in granular materials", *Granular Matter*
+19:24, doi 10.1007/s10035-017-0709-6, section 3.1, read 2026-12-23 in the PDF's text, © Springer: a
+two-dimensional simulation, compared there with sandpile tests). **Chosen**:
 `scree_deg` 32 with `slope_blend_deg` 3 — scree fading in from 29° and whole by 35°, the band's
 lower edge at the concave foot rather than the repose angle itself.
 
@@ -38,9 +45,16 @@ rock as the slope rises — through the two bands above. A region's `base` repla
 **Snow by elevation and aspect.** Shaded slopes hold snow lower: a northern-Alps report puts the
 snowline about 300 m higher on sunny aspects than on shaded ones in the same week
 ([pistehors, January 2019](https://pistehors.com/bwEBN2gBGq0XVzdpaT4f/french-snow-conditions-10th-january-2019)),
-the mechanism being the irradiance a slope's aspect receives ([snow line](https://en.wikipedia.org/wiki/Snow_line);
-the Swiss observers' daily north/south snowline estimates in EnviDat are the systematic source to
-take a seasonal figure from, not read here). Above about 60° new snow sluffs continuously and does
+and the sense of it is measured elsewhere: in the central Apennines the snowline is lower on
+north-facing slopes in every season (Da Ronco, Piperno, Avanzi and De Michele 2016, *Geophysical Research
+Abstracts* 18, EGU2016-11656-1, read 2026-12-23, CC BY 3.0), and over five Himalayan catchments aspect
+parts it most in winter and least in the monsoon, though in one it hardly does in any season and in
+another it does all year (Sasaki et al. 2025, *The Cryosphere* 19:5283–5298, doi
+10.5194/tc-19-5283-2025, sections 3.4 and 4.1, read the same day, CC BY 4.0). The mechanism is the
+irradiance a slope's aspect receives: Sasaki et al. take a difference between aspects as the sun's mark
+on the snowline, weak under the monsoon's cloud, and lay part of the winter's to wind; they do not
+measure the sun's share (the Swiss observers' daily north/south snowline
+estimates in EnviDat are the systematic source to take a seasonal figure from, not read here). Above about 60° new snow sluffs continuously and does
 not build a pack ([Avalanche Canada, slope angle](https://avalanche.ca/glossary/terms/slope-angle);
 *Snow Sense*, quoted by the [Utah Avalanche Center](https://utahavalanchecenter.org/blog/16386), with
 the caveat that slabs do occur on steeper ground). **Chosen**: `snowline_m` (the scene's; the
@@ -76,10 +90,10 @@ distance from the outline (`wet_m`).
 - **Height blend.** Opacity-weighted sums look smeared; blending by each layer's height plus its
   weight, keeping what lies within a depth of the highest, puts sand in the cracks and leaves stone
   tops clean (Mishkinis, "Advanced Terrain Texture Splatting", 2013,
-  [gamedev.net](https://www.gamedev.net/tutorials/_/technical/graphics-programming-and-theory/advanced-terrain-texture-splatting-r3287/);
-  [texture splatting](https://en.wikipedia.org/wiki/Texture_splatting)), with a depth of 0.2 the
-  common default. **Chosen**: `height_blend` 0.2, applied only where a palette layer gives a height
-  map; with none the weights are linear, as W68 drew.
+  [gamedev.net](https://www.gamedev.net/tutorials/_/technical/graphics-programming-and-theory/advanced-terrain-texture-splatting-r3287/)),
+  with a depth of 0.2 the common default (on 2026-12-23 that host refused the page, so the 0.2 was not
+  read again and pins nothing new). **Chosen**: `height_blend` 0.2, applied only where a palette layer
+  gives a height map; with none the weights are linear, as W68 drew.
 - **Wetness as a modifier.** Wet surfaces are darker because light totally internally reflected
   at the water film is absorbed, strongly for porous, rough, mid-albedo ground such as sand (dry
   albedo 0.2–0.4) and little for very dark or bright ones

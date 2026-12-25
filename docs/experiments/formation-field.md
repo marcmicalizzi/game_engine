@@ -16,7 +16,10 @@ recede. The mechanism is `engine.scene.Formation` (scene.schema), drawn by the t
   use; Campbell (1967) dropped the 1 cm floor. The schema takes a bed from **1 cm to 1,000 m**
   (`thickness_m`, 0.01–1000): the floor is McKee and Weir's, the ceiling a formation's.
   (Sources: [Bed (geology)](https://en.wikipedia.org/wiki/Bed_(geology)), whose table reproduces
-  McKee and Weir; [USGS, Terminology for stratification](https://pubs.usgs.gov/publication/70217840).)
+  McKee and Weir; [USGS, Terminology for stratification](https://pubs.usgs.gov/publication/70217840).
+  On 2026-12-23 that host and the journal's both refused the paper, so the classes stay secondary and
+  pin nothing new; the centimetre has a second source on
+  [formation sequence](formation-sequence.md#how-thick-a-bed-is).)
 - **Thicknesses are lognormal-like, not regular.** Talling (2001, *Sedimentology* 48:1297–1329)
   showed that turbidite beds of one basal grain size are lognormally distributed and the whole
   sequence a sum of lognormals; Carlson and Grotzinger (2001, *Sedimentology* 48:1331–1351)

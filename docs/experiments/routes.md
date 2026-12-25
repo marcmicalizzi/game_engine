@@ -10,7 +10,7 @@ parameters (a PDF read through its text layer), the HTML edition of the Forest S
 notebook (read through a summarising fetcher, so its quotes are not checked against the raw page and
 it has no printed page numbers), Cole (1995) and Ballantyne and Pickering (2015) in full, and Cole's
 review as a scan. Tobler's report was opened, but its formula is a figure the pass could not read:
-the constants below are therefore from a secondary page and are marked so. Everything the pass could
+the constants below are therefore from papers that restate it, read on 2026-12-23. Everything the pass could
 not open is said under "Not found".
 
 ## The cost: Tobler's hiking function
@@ -22,10 +22,10 @@ given by Imhof (1950, pp 217-220)", and the text converts the terrain's slope to
 
 | Number | Value | Source, and how it was read |
 |---|---|---|
-| Speed | W = 6 exp(-3.5 \|S + 0.05\|) km/h, S = dh/dx | secondary (the encyclopaedic statement of Tobler's function); the report's own figure not read |
+| Speed | W = 6 exp(-3.5 \|S + 0.05\|) km/h, S = dh/dx | read 2026-12-23 in two papers that restate it: Wood, Mackaness, Simpson and Armstrong 2023, "Improved prediction of hiking speeds using a data driven approach", arXiv 2303.16065v7, pp. 3-4 (CC BY 4.0), and Campbell, Dennison, Butler and Page 2019, *Applied Geography* 106:93-107, eq. 1, citing the report's p. 24 (© Elsevier). The report itself was opened (escholarship.org, item 05r820mz): its Figure II is a picture and its text states no formula |
 | Fastest | 6 km/h at S = -0.05 (about 2.9 degrees downhill) | the same |
 | On the flat | 5.04 km/h | follows from the formula |
-| Off a path | times 3/5 | secondary; **not used**: the search runs where a path will be |
+| Off a path | times 3/5 | the first of the two papers; **not used**: the search runs where a path will be |
 
 **What the search makes of it.** A route is walked both ways, so a lattice step costs the mean of
 its two directions' times, `0.6 (exp(3.5 |g + 0.05|) + exp(3.5 |g - 0.05|)) / 2` seconds a metre

@@ -78,10 +78,14 @@ fitted to it; the two agree only in rising from the same slope to the same slope
 
 ## How layered rock makes steps
 
-**Resistant beds stand as risers, weak ones weather back into benches.** The form is old enough
-to have named a rock: "trap", from the Swedish for a stair, because "superposed sheets of basalt
-weather with well-marked step-like or terraced features" (*Encyclopaedia Britannica* 1911,
-"Basalt"). In the Colorado Plateau "differences in the composition, hardness, arrangement, and
+**Resistant beds stand as risers, weak ones weather back into benches.** The form is often said to
+have named a rock: "trap", from the Swedish for a stair, for the terraces that piled basalt sheets
+weather into (*Encyclopaedia Britannica* 1911, "Basalt"). **A letter on the early texts differs**: Hawkes
+("Trap", correspondence, *Geological Magazine*, pp. 77–78, doi 10.1017/S0016756800073544, read
+2026-12-23 in the PDF's text; its rights field bars passing it on without the publisher's leave) finds the terrace story in Lyell in 1833, but the
+word itself in Rinman in 1754, for dykes that break into rectangular blocks, and in 1776 Bergman
+deriving it from blocks like the stones of a stair; he concludes that the jointing gave the name.
+In the Colorado Plateau "differences in the composition, hardness, arrangement, and
 thickness of the rock layers determine their ability" to form cliffs, ledges or slopes, and a cliff
 former stands only while its cap does: "even a few feet of the Kayenta protect the rock beneath"
 (Lohman, USGS Bulletins 1327 and 1393; source). Selby (1980, *Zeitschrift für Geomorphologie* 24,
@@ -177,9 +181,10 @@ at a speed proportional to curvature, in three kinds of event: at a vertex (Gaus
 along an edge (mean curvature), and on a face (uniform). In their first phase edges and corners
 round while the axes keep their length; a cube rounded to its inscribed sphere keeps π/6 of its
 volume. That is collision, not chemical weathering. For weathering the order is the usual
-statement of spheroidal weathering (alteration "greatest along the corners of each block, followed
-by the edges, and finally the faces": secondary, an encyclopaedia paragraph citing Ollier 1971,
-*Earth-Science Reviews* 7, 127–141, which was not reached). **No ratio was confirmed.** The
+statement of spheroidal weathering: a block's corners alter most, its edges less and its faces least
+(secondary, an encyclopaedia paragraph that names no source for the order itself; Ollier 1971,
+*Earth-Science Reviews* 7, 127–141, which it cites beside it, was not opened: a search on 2026-12-23
+found no open copy, and the order pins nothing new). **No ratio was confirmed.** The
 solver's 3 : 2 : 1 for a corner, an edge and a face is the count of faces the attack comes
 through, which is geometry and ours.
 
@@ -245,8 +250,8 @@ the sources below was reached in full, and how each was read is said beside it.
 
 **A bedded scarp is a free face over a debris-mantled slope, member by member.** Chorley, Schumm
 and Sugden (1985, *Geomorphology*, p. 273; secondary, as an encyclopaedia's "Scarp retreat"
-restates it): in a dry climate a scarp's upper, near-vertical face is 10 to 75 % of its height and
-the rest a talus-covered rampart. Ward, Berlin and Anderson (2011, *ESPL* 36, 1023–1043,
+restates it; a search on 2026-12-23 found no open copy of the book, and the share pins nothing): in a dry
+climate the near-vertical face at a scarp's top is 10 to 75 % of its height, and talus lies on the slope below. Ward, Berlin and Anderson (2011, *ESPL* 36, 1023–1043,
 doi:10.1002/esp.2129; **abstract only**, through a search snippet, the paper's PDF refused the
 connection): cliffs in horizontally bedded rock "loom above a relatively straight bedrock slope
 ('plinth') that is mantled with a thin layer of sediment and perched near the angle of repose".
