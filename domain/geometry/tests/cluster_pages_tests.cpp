@@ -770,6 +770,55 @@ TEST_CASE("cluster pages: a held page is not evicted, and goes once it is let go
   CHECK(manager.evict_to_budget() == 1);
 }
 
+TEST_CASE("cluster pages: a page held while room is made for it is not the page that goes") {
+  // The renderer makes room for a page the manager already has by lowering the budget under what
+  // is resident for one eviction (`GeometryStreamer::free_one_slot`). The root and three leaves,
+  // ten bytes each and all last used in one frame, so the tie goes to page 1, which asks.
+  const ClusterPages pages = page_tree({10, 10, 10, 10}, {{1, 2, 3}, {}, {}, {}});
+  PageResidencyManager manager;
+  std::string error;
+  const auto fill = [&] {
+    REQUIRE_MESSAGE(manager.reset(pages, 40, &error), error);
+    const Vector<u32> wanted = {1, 2, 3};
+    manager.request(std::span<const u32>(wanted.data(), wanted.size()));
+    REQUIRE(manager.admit(3) == 3);
+  };
+  const auto make_room_for_1 = [&](bool holds) {
+    if (holds) manager.hold(1, true);
+    manager.set_budget(manager.resident_bytes() - 1);
+    const u32 evicted = manager.evict_to_budget();
+    manager.set_budget(40);
+    if (holds) manager.hold(1, false);
+    return evicted;
+  };
+  const auto resident = [&](u32 page) { return manager.page_residency().is_resident(page); };
+
+  // Without the hold the page evicts itself.
+  fill();
+  CHECK(make_room_for_1(false) == 1);
+  CHECK_FALSE(resident(1));
+  CHECK(resident(2));
+  CHECK(resident(3));
+
+  // With it the others go, in their own order, and when none is left nothing does.
+  fill();
+  CHECK(make_room_for_1(true) == 1);
+  CHECK(resident(1));
+  CHECK_FALSE(resident(2));
+  CHECK(resident(3));
+  CHECK(make_room_for_1(true) == 1);
+  CHECK(resident(1));
+  CHECK_FALSE(resident(3));
+  CHECK(make_room_for_1(true) == 0);
+  CHECK(resident(1));
+  CHECK(manager.resident_bytes() == 20);
+
+  // Let go, it is a page like any other: a budget it does not fit takes it.
+  manager.set_budget(10);
+  CHECK(manager.evict_to_budget() == 1);
+  CHECK_FALSE(resident(1));
+}
+
 TEST_CASE("cluster pages: a page being read lands under a budget the view does not fit") {
   // R520. The root and three leaves under it, 60 bytes against a budget of 40, asked for in the
   // order 2, 3, 1. Pages 0, 2 and 3 fit with ten bytes to spare; page 1, of thirty, fits only

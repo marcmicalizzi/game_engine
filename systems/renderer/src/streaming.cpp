@@ -357,7 +357,14 @@ GeometryStreamer::Stage GeometryStreamer::stage_page(u32 page, u8* ring, u64 rin
   if (handle == PageSource::k_no_load) {
     if (bytes > requested) return Stage::blocked;
     if (source_->in_flight() >= source_->capacity()) return Stage::blocked;
-    if (!free_one_slot() || !start_load(page)) return Stage::blocked;
+    // Held while room is made for it: an admitted page with no read yet can be the least recently
+    // used, and one that evicted itself would leave `steal_load_for` to begin a read for a page the
+    // manager no longer has. Let go again when no read begins, so the next frame may take it.
+    manager_.hold(page, true);
+    if (!free_one_slot() || !start_load(page)) {
+      manager_.hold(page, false);
+      return Stage::blocked;
+    }
     requested -= bytes;
     ++stats_.load_waits;
     return Stage::pending;
