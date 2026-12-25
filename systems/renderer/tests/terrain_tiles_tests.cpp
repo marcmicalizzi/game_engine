@@ -2896,11 +2896,9 @@ TEST_CASE("world tiles: with the finer side carrying a tile's mesh and key are a
   // The switch off, the default: over every choice of a tile's sides, and with a far tile's hole,
   // the bytes of its mesh and its key. The heights are eighths of whole numbers, and the normals
   // that name a level are left out, so that no C library decides a byte.
-  // W20_PIN_OWED: the hash from this case run on the tree **before** the rule. This tree's own is
-  // not printed while the pin is owed, since a pin filled from it would hold nothing.
-  constexpr u64 k_mesh_bytes_pin_owed = 0;
-  REQUIRE_MESSAGE(k_mesh_bytes_pin_owed != 0,
-                  "the meshes' hash is owed from the tree before the rule, never from this one");
+  // The hash is this case's on the tree **before** the rule (2026-12-25; the same under MSVC, Clang
+  // and GCC), never one taken with it: a value that moves says the default is no longer that tree's.
+  constexpr u64 k_mesh_bytes = 8632970751107924478ull;
   const u32 level_cells[4] = {0, 4, 8, 16};
   u64 hash = 0;
   for (u32 choice = 0; choice < 4 * 81; ++choice) {
@@ -2944,5 +2942,5 @@ TEST_CASE("world tiles: with the finer side carrying a tile's mesh and key are a
         hash = hash_combine(hash, hash_bytes(&m.normals[v], sizeof(Vec3)));
     }
   }
-  CHECK(hash == k_mesh_bytes_pin_owed);
+  CHECK(hash == k_mesh_bytes);
 }

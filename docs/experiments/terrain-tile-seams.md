@@ -1,7 +1,8 @@
 # Which of two ground tiles carries the seam between them
 
-2026-12-22, roadmap W20. **Written as text: nothing here was built, run or flown, and every figure is
-derived from the code or quoted from the page named beside it.**
+2026-12-22, roadmap W20; built 2026-12-25, its cases with no device green. **The bench is not run and
+nothing is drawn on a card or flown: every figure but one flight's counts is derived from the code or
+quoted from the page named beside it.**
 
 A world tile's mesh depends on the tiles round it: where it meets a coarser one, its edge keeps only the
 coarser lattice's points ([renderer](../subsystems/renderer.md#the-ground-from-the-worlds-tiles)). So
@@ -91,6 +92,10 @@ tiles and the number of tiles round a border, **none of it measured**.
 | triangles | 524,000 to 786,000 | about 172,000 |
 | bytes to the card | 14 to 27 MB | about 4 to 6 MB |
 
+- **Counted, with no device** (2026-12-25, `terrain_tiles_tests.cpp`: small rings, 60 rebuilds of a
+  straight flight): the ring tiles built again for a coarser neighbour alone go from 436 to none, those for
+  a finer one from 224 to 1,128, and all the rings' tiles built from 2,512 to 2,980. So the change builds
+  **more** tiles, and it is worth making only where the ones it saves are the dear ones.
 - A tile **leaving** that ring should build no large tile at all.
 - **The entering rebuild's wall should not fall** where there are workers enough: the tiles are built side
   by side and the longest is one tile on one thread.
