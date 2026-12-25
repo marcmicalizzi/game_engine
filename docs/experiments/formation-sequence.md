@@ -202,7 +202,7 @@ at the widest spread, the most travel and every minor bed a lens, over four seed
 | member resistance | `0.2 + 0.65 * resistant` | **a choice**, so the existing half falls at a share of 0.46 |
 | `variation` | 0-0.45, default 0.3 | **a choice**; 0.45 is the most at which two tops cannot cross |
 | `lenses` | 0-1, default 0.25 | **a choice**; which beds, from Zeito and Gibling |
-| `lateral_m` | 10 m-100 km, default 150 m | Gibling's width-to-thickness for a metre bed |
+| `lateral_m` | 10 m-100 km, default 150 m | **a choice**: a lens near 150 times as wide as a metre bed is thick, inside Gibling's sheets (secondary); 924 channel bodies of every kind average 52.9 (Colombera and others 2019, *AAPG Bulletin* 103:905-929, read) |
 | second field | 2.618 times the first, 35 and -50 degrees off strike, gain 2.5 | **choices**: incommensurate, oblique, a third of the ground at each end |
 | fault throw | 0-1,000 m, one plane | displacement well under the trace length; a description, not a population |
 

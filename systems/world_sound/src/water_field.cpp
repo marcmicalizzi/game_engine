@@ -57,14 +57,16 @@ constexpr f64 k_minnaert_m_s = 3.26;
 constexpr f64 k_hinze_hz = 3260.0;
 // **A fall**: its height and its flow raise the level, each with less return as it grows, and
 // falling on water gives 5 to 10 dB more between 250 Hz and 2 kHz than falling on stone, which adds
-// about 5 dB at the top (Galbrun and Ali, through two theses [S]); taken as 7.5 dB on 250 Hz to 2
-// kHz on water and 5 dB on 4 and 8 kHz on the bed, the spectrum then scaled back to the law's
-// power. Its low end grows with its flow (S110's table): the bubbles' ring is lowered as the cube
+// about 5 dB at the top (Galbrun and Ali's laboratory work, in Al-Musawi's thesis of 2012 [F]);
+// taken as 7.5 dB on 250 Hz to 2 kHz on water and 5 dB on 4 and 8 kHz on the bed, the spectrum then
+// scaled back to the law's power. **At every height, which is the engine's choice**: the thesis has
+// the two landings over 10 dB apart for a fall of half a metre and 3 at most for one of two metres
+// (S185). Its low end grows with its flow (S110's table): the bubbles' ring is lowered as the cube
 // root of 1 + Q (Q in m^3/s; a choice). **The cap**: at a plunge pool the acoustic power rises with
 // the flow to a threshold and then holds (Gauvain and others 2026 [A]), and past a critical
-// discharge a free fall's further flow is hardly perceived (Schalko and Boes, seven Swiss falls
-// [A]); neither gives the threshold, so a fall's power is counted to a unit discharge of 0.5 m^2/s
-// over its lip's wet width and held there (a choice).
+// discharge a free fall's further flow is hardly perceived (Demarchi, Boes and Sauter 2013, seven
+// Swiss falls [A]); neither gives the threshold, so a fall's power is counted to a unit discharge
+// of 0.5 m^2/s over its lip's wet width and held there (a choice).
 constexpr f64 k_fall_unit_cap_m2_s = 0.5;
 constexpr f64 k_fall_water_db = 7.5;
 constexpr f64 k_fall_rock_db = 5.0;
