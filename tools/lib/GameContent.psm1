@@ -25,6 +25,8 @@
     Get-PathOverlap -Path <path> -Root <dir>
         whether a path is, holds or is inside a folder it must be apart from: what a tool that
         replaces its output folder asks before it removes one (roadmap T481)
+    Get-PlainPath <path>
+        a whole path without a \\?\ in front, for what is joined to it and written to
 #>
 
 Set-StrictMode -Version Latest
@@ -56,6 +58,28 @@ function Get-ContentRoot {
   return $null
 }
 
+function Get-PlainPath {
+  <#
+  .SYNOPSIS
+    A whole path by its drive or its share: \\?\D:\x and \\?\UNC\server\share\x are D:\x and
+    \\server\share\x, which GetFullPath leaves alone.
+  .DESCRIPTION
+    It throws where the plain path would be another one: a device that is no drive or share, and a name
+    after \\?\ that ends in a dot or a space (`..` is one), which is taken as written there and read as
+    another without it. What writes to a path uses the plain one, so that `..` in what is joined to it
+    is a climb for everybody.
+  #>
+  param([Parameter(Mandatory = $true)][string]$Path)
+  $full = [System.IO.Path]::GetFullPath($Path)
+  if ($full -notmatch '^\\[\\?][?.]\\') { return $full }
+  # The one `.` that is no name is the prefix's own, of \\.\.
+  if (@(($full -split '[\\/]') -match '[. ]$' -ne '.').Count -gt 0) { throw "$Path has a name that ends in a dot or a space, which is another one without the prefix" }
+  if ($full -match '^\\[\\?][?.]\\UNC\\(.+)$') { $plain = '\\' + $Matches[1] }
+  elseif ($full -match '^\\[\\?][?.]\\([A-Za-z]:([\\/].*)?)$') { $plain = $Matches[1] }
+  else { throw "$Path names a device, not a folder of a drive or a share" }
+  return [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($plain + '\'))
+}
+
 function Resolve-LinkedPath {
   <#
   .SYNOPSIS
@@ -69,14 +93,7 @@ function Resolve-LinkedPath {
     `subst`, a folder another volume is mounted on, this machine reached through a share of its own.
   #>
   param([Parameter(Mandatory = $true)][string]$Path)
-  $full = [System.IO.Path]::GetFullPath($Path)
-  # \\?\D:\x and \\?\UNC\server\share\x are D:\x and \\server\share\x, which GetFullPath leaves alone.
-  if ($full -match '^\\[\\?][?.]\\') {
-    if ($full -match '^\\[\\?][?.]\\UNC\\(.+)$') { $full = '\\' + $Matches[1] }
-    elseif ($full -match '^\\[\\?][?.]\\([A-Za-z]:.*)$') { $full = $Matches[1] }
-    else { throw "$Path names a device, not a folder of a drive or a share" }
-    $full = [System.IO.Path]::GetFullPath($full + '\')
-  }
+  $full = Get-PlainPath $Path
   $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
   for ($followed = 0; $followed -lt 64; $followed++) {
     $at = [System.IO.Path]::GetPathRoot($full)
@@ -117,8 +134,8 @@ function Get-PathOverlap {
         [ValidateSet('is', 'holds', 'is inside')][string[]]$Only = @('is', 'holds', 'is inside'))
   $names = if ($IsWindows) { [System.StringComparer]::OrdinalIgnoreCase } else { [System.StringComparer]::Ordinal }
   $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-  foreach ($p in @((Resolve-LinkedPath $Path), [System.IO.Path]::GetFullPath($Path))) {
-    foreach ($r in @((Resolve-LinkedPath $Root), [System.IO.Path]::GetFullPath($Root))) {
+  foreach ($p in @((Resolve-LinkedPath $Path), (Get-PlainPath $Path))) {
+    foreach ($r in @((Resolve-LinkedPath $Root), (Get-PlainPath $Root))) {
       $a = $p.Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)
       $b = $r.Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)
       $shared = 0
@@ -211,4 +228,4 @@ function Get-SceneTraits {
   return [pscustomobject]@{ Streams = [bool]$streams; Dunes = [bool]$dunes; Json = $json }
 }
 
-Export-ModuleMember -Function Resolve-SceneContent, Get-SceneTraits, Test-UnderLocalWorkspace, Get-ContentRoot, Get-PathOverlap
+Export-ModuleMember -Function Resolve-SceneContent, Get-SceneTraits, Test-UnderLocalWorkspace, Get-ContentRoot, Get-PathOverlap, Get-PlainPath

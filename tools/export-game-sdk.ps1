@@ -68,7 +68,11 @@
   follow to where it leads. -Zip is held to the same, there and then; it replaces a file, and is refused
   where it is a folder, or is the output, holds it or is inside it.
   A scene whose ruins kit would be written anywhere but inside -Out (it climbs with `..`, is a whole path,
-  names a drive) is refused before anything is written, naming the scene and the kit (roadmap T484).
+  names a drive, has a name Windows does not take as written) is refused before anything is written, naming
+  the scene and the kit (roadmap T484).
+  Whatever can be told without starting a program is told before the old export is removed: a scene or a
+  file of the tree that is not there, a listed folder of headers, an -Out that holds the build. A program
+  of the build that then fails leaves a folder with no sdk.json and the mark.
   It then refuses a build without build/<preset>/game_modules/build_config.cmake (one configured
   without the hotload capability, such as msvc-minimal: it builds no module and exports no command).
   Linux is not covered yet: the suffix and flags are the preset's, and a Linux SDK would be a Linux
@@ -198,12 +202,13 @@ function Write-Utf8([string]$path, [string]$text) {
 $OutDir = Full $Out
 Assert-OutsideRepository 'output' $Out $OutDir
 # From here by the folder's own path: through a drive of New-PSDrive's the cmdlets would empty an old
-# export and .NET, which knows no such drive, could not write the new one.
-$OutDir = Get-OwnPath $OutDir
+# export and .NET, which knows no such drive, could not write the new one. And without a \\?\ in front,
+# after which `..` in what is joined to it would be no climb to whoever compares it.
+$OutDir = Get-PlainPath (Get-OwnPath $OutDir)
 if ($Zip) {
   $zipPath = Full $Zip
   Assert-OutsideRepository 'zip' $Zip $zipPath
-  $zipPath = Get-OwnPath $zipPath
+  $zipPath = Get-PlainPath (Get-OwnPath $zipPath)
   # What the zip replaces is one file: never a folder, whose removal the mark alone allows.
   $overlap = Get-PathOverlap -Path $zipPath -Root $OutDir
   if ($overlap) { Refuse "the zip $zipPath $overlap the output $OutDir; name a file beside it" }
@@ -253,35 +258,71 @@ $includeDirs = @($gm['GM_INCLUDES'] -split ';' | Where-Object { $_ })
 $schemac = $gm['GM_SCHEMAC']
 if (-not (Test-Path -LiteralPath $schemac -PathType Leaf)) { Refuse "no $schemac (the build's schemac); build the preset first" }
 $schemaRoot = $gm['GM_SCHEMA_ROOT']
+foreach ($dir in $includeDirs) { if (-not (Test-Path -LiteralPath $dir -PathType Container)) { Refuse "the exported command lists $dir, which does not exist" } }
+if (-not (Test-Path -LiteralPath $schemaRoot -PathType Container)) { Refuse "the exported command names the schemas at $schemaRoot, which do not exist" }
+
+# ---- what else an export needs, told before the old one goes (T481) ------------------------------
+
+# An old export is lost only where the new one can follow, so whatever can be told without starting a
+# program is told before Clear-OldExport: here, the scenes and the licences below. A program of the build
+# that fails, or a full disk, is found only after it.
+foreach ($source in @($BuildDir) + $includeDirs + @($schemac, $schemaRoot)) {
+  try { $overlap = Get-PathOverlap -Path $OutDir -Root $source -Only 'is', 'holds' }
+  catch { Refuse "$source, which the export is made from, could not be followed to where it leads: $($_.Exception.Message)" }
+  if ($overlap) { Refuse "the output $OutDir $overlap $source, which the export is made from" }
+}
+$treeFiles = @('cmake/EngineGameModuleBuild.cmake', 'tools/sdk/build-module.ps1', 'tools/sdk/run-game.ps1', 'tools/package-game.ps1', 'tools/session-power.ps1', 'tools/lib/BoardPower.psm1',
+               'content/input-logs/sessions/fly-synthetic.jsonl', 'apps/engine_view/walk.h', 'foundation/hotload/include/foundation/hotload/module_abi.h')
+foreach ($rel in $treeFiles) {
+  $file = [System.IO.Path]::GetFullPath((Join-Path $Root $rel))
+  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Refuse "no $file, which an export carries or reads" }
+}
+# The header the synthetic walk takes its camera and columns from.
+$flySession = Join-Path $Root 'content/input-logs/sessions/fly-synthetic.jsonl'
+$flyHeader = (Get-Content -LiteralPath $flySession -TotalCount 1) | ConvertFrom-Json -Depth 16 -AsHashtable
+# The walk block's version is the walker's own, read from its header: a recording at any other is
+# refused whole, and a number kept here went stale the first time the version moved without it
+# (W307, 2026-12-13: version 4, and this file still wrote 3).
+$walkHeaderFile = Join-Path $Root 'apps/engine_view/walk.h'
+if ((Get-Content -LiteralPath $walkHeaderFile -Raw) -notmatch 'k_walk_version\s*=\s*(\d+)\s*;') { Refuse "$walkHeaderFile names no k_walk_version" }
+$walkVersion = [int]$Matches[1]
+$abi = 0
+$abiHeader = Join-Path $Root 'foundation/hotload/include/foundation/hotload/module_abi.h'
+if ((Get-Content -LiteralPath $abiHeader -Raw) -match 'k_abi_version\s*=\s*(\d+)') { $abi = [int]$Matches[1] }
+if ($abi -eq 0) { Refuse "no k_abi_version in $abiHeader" }
 
 # ---- where the scenes would have it write --------------------------------------------------------
 
 # Every path a scene names becomes one under -Out, and its ruins kit does by the scene's word alone: the
 # kit is generated where the copied scene looks for it, and a kit of `../../../../x` was written beside
 # the output (T484). So the places are judged here, while nothing is written, and one that is not inside
-# the output is refused, never moved in: the scene would not find it there.
+# the output is refused, never moved in: the scene would not find it there. By its name alone: a link
+# outside that leads in is no place inside, and one in the old export is gone when the place is made.
 $ContentRoot = Join-Path $Root 'content'
 function Assert-InOutput([string]$target, [string]$named) {
-  try { $overlap = Get-PathOverlap -Path $target -Root $OutDir }
-  catch { Refuse "$named, and $target could not be followed to where it leads: $($_.Exception.Message)" }
-  if ($overlap -cne 'is inside') { Refuse "$named, which would be written to $target, not inside the output $OutDir; nothing was exported" }
+  $rel = [System.IO.Path]::GetRelativePath($OutDir, $target)
+  if ($rel -in '.', '..' -or $rel.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)") -or [System.IO.Path]::IsPathRooted($rel)) {
+    Refuse "$named, which would be written to $target, not inside the output $OutDir; nothing was exported"
+  }
 }
 function Get-KitTarget([string]$scene, [string]$copied, [string]$kit) {
   $named = "the scene $scene names the kit $kit"
   $path = $kit.Replace('\', '/')
   # No path from the scene's folder: one from a root, or of a drive, a provider or a stream, by its colon.
   if ($path.StartsWith('/') -or $path.Contains(':')) { Refuse "$named, which is no path from the scene's folder; nothing was exported" }
-  # Windows drops a dot or a space at the end of a path, so `.. ` is a name in one and a climb at its end.
-  if (@($path.Split('/') | Where-Object { $_ -match '[. ]$' -and $_ -notin '.', '..' }).Count -gt 0) { Refuse "$named, a path with a name that ends in a dot or a space, which Windows takes for another; nothing was exported" }
-  $target = [System.IO.Path]::GetFullPath((Join-Path (Split-Path $copied -Parent) $path))
+  # Windows drops a dot or a space at the end of a path, so `.. ` is a name in one and a climb at its end;
+  # a device's name is the device in whatever folder; and a name it cannot write is found too late.
+  $odd = @($path.Split('/') | Where-Object { $_ -notin '.', '..' -and ($_ -match '[. ]$|[\x00-\x1f<>"|?*]|^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)' -or $_.Length -gt 255) })
+  if ($odd.Count -gt 0) { Refuse "$named, a path with a name Windows does not take as it is written; nothing was exported" }
+  try { $target = [System.IO.Path]::GetFullPath((Join-Path (Split-Path $copied -Parent) $path)) }
+  catch { Refuse "$named, which is no path: $($_.Exception.Message); nothing was exported" }
   Assert-InOutput $target $named
   return $target
 }
 $plans = [ordered]@{}
 foreach ($scene in $Scenes) {
   $scenePath = if ([System.IO.Path]::IsPathRooted($scene)) { Full $scene } else { Full (Join-Path $Root $scene) }
-  # One that is not there is refused at its turn below.
-  if (-not (Test-Path -LiteralPath $scenePath -PathType Leaf)) { continue }
+  if (-not (Test-Path -LiteralPath $scenePath -PathType Leaf)) { Refuse "no scene $scene" }
   try { $files = @(Resolve-SceneContent -Scene $scenePath -Roots @($ContentRoot)) }
   catch { Refuse $_.Exception.Message }
   $copies = @(foreach ($f in $files) {
@@ -298,6 +339,11 @@ foreach ($scene in $Scenes) {
       [pscustomobject]@{ Named = [string]$entry.kit; To = (Get-KitTarget $scene (Join-Path $OutDir "content/$sceneRel") ([string]$entry.kit)) }
     })
   }
+  # A kit the tree has is copied with the scene; one it has not is generated, under the one name
+  # `engine-content ruins-kit` writes.
+  foreach ($kit in $kits) {
+    if ($kit.To -notin $copies.To -and (Split-Path $kit.To -Leaf) -ne 'kit.json') { Refuse "the scene $scene names the kit $($kit.Named), which the tree does not have, and one is generated as kit.json and nothing else; nothing was exported" }
+  }
   $plans[$scene] = [pscustomobject]@{ Rel = $sceneRel; Traits = $traits; Copies = $copies; Kits = $kits }
 }
 
@@ -311,7 +357,9 @@ try {
 catch { Refuse "nothing was exported: $($_.Exception.Message)" }
 
 Write-Host "export-game-sdk: $Preset from $BuildDir -> $OutDir"
-# Only now, with the build, its command and every licence text found whole, is the old export removed.
+# Only now, with the build, its command, the tree's files, the scenes and every licence text found whole,
+# is the old export removed. Every question is asked once more there; what another program changes in the
+# folder after that is not seen.
 Clear-OldExport
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Write-Utf8 (Join-Path $OutDir $MarkName) "$MarkText`n"
@@ -337,7 +385,6 @@ $includes = @()
 $buildPrefix = $BuildDir.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
 foreach ($dir in $includeDirs) {
   $full = [System.IO.Path]::GetFullPath($dir)
-  if (-not (Test-Path -LiteralPath $full -PathType Container)) { Refuse "the exported command lists $dir, which does not exist" }
   $generated = $full.StartsWith($buildPrefix, [System.StringComparison]::OrdinalIgnoreCase)
   $rel = if ($generated) { 'build/' + [System.IO.Path]::GetRelativePath($BuildDir, $full).Replace('\', '/') }
          else { [System.IO.Path]::GetRelativePath($Root, $full).Replace('\', '/') }
@@ -398,7 +445,6 @@ Write-Utf8 (Join-Path $OutDir 'cmake/build_config.cmake') $relocatable
 $carried = @()
 foreach ($scene in $Scenes) {
   $plan = $plans[$scene]
-  if (-not $plan) { Refuse "no scene $scene" }
   foreach ($copy in $plan.Copies) {
     New-Item -ItemType Directory -Force -Path (Split-Path $copy.To -Parent) | Out-Null
     Copy-Item -LiteralPath $copy.From -Destination $copy.To -Force
@@ -409,7 +455,7 @@ foreach ($scene in $Scenes) {
     if (Test-Path -LiteralPath $kit.To -PathType Leaf) { continue }
     $kitDir = Split-Path $kit.To -Parent
     New-Item -ItemType Directory -Force -Path $kitDir | Out-Null
-    & $engineContent ruins-kit $kitDir | Out-Null
+    try { & $engineContent ruins-kit $kitDir | Out-Null } catch { Refuse "$engineContent could not be started: $($_.Exception.Message)" }
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $kit.To -PathType Leaf)) { Refuse "engine-content ruins-kit $kitDir failed ($LASTEXITCODE)" }
   }
   $carried += [ordered]@{ scene = "content/$($plan.Rel)"; world = $plan.Traits.Streams; dunes = $plan.Traits.Dunes; kits_generated = $kits }
@@ -452,22 +498,12 @@ $mapHash = $Matches[1]
 # defaults (apps/engine_view/walk.h, WalkParams). Two seconds at 240 Hz: W held from tick 10, E
 # (interact) pressed at tick 40, inside the twenty frames (80 ticks) the SDK's test runs. The start
 # is high over the ground so it is above any scene's terrain; the walker drops.
-$flySession = Join-Path $Root 'content/input-logs/sessions/fly-synthetic.jsonl'
-if (-not (Test-Path -LiteralPath $flySession)) { Refuse "no $flySession to take a session header from" }
-$flyHeader = (Get-Content -LiteralPath $flySession -TotalCount 1) | ConvertFrom-Json -Depth 16 -AsHashtable
 $session = [ordered]@{}
 foreach ($k in $flyHeader['session'].Keys) { $session[$k] = $flyHeader['session'][$k] }
 $session['recorded_by'] = 'synthetic: tools/export-game-sdk.ps1 (a walk for offscreen runs of a game module)'
 $session['scene'] = [ordered]@{ scene = ''; mesh = ''; procedural = ''; grid = 0; grid_instances = 0 }
 $session['start'] = [ordered]@{ position = @(0.0, 300.0, 0.0); yaw = 0.0; pitch = -0.2 }
 $session['ticks'] = 480
-# The walk block's version is the walker's own, read from its header: a recording at any other is
-# refused whole, and a number kept here went stale the first time the version moved without it
-# (W307, 2026-12-13: version 4, and this file still wrote 3).
-$walkHeaderFile = Join-Path $Root 'apps/engine_view/walk.h'
-if (-not (Test-Path -LiteralPath $walkHeaderFile)) { Refuse "no $walkHeaderFile to take the walk version from" }
-if ((Get-Content -LiteralPath $walkHeaderFile -Raw) -notmatch 'k_walk_version\s*=\s*(\d+)\s*;') { Refuse "$walkHeaderFile names no k_walk_version" }
-$walkVersion = [int]$Matches[1]
 $session['walk'] = [ordered]@{
   version = $walkVersion; height = 1.8; radius = 0.3; eye_height = 1.65; speed = 1.5; sprint = 5.0
   max_slope_deg = 40.0; step_height = 0.35; gravity = 9.81; jump_speed = 4.0
@@ -501,10 +537,6 @@ $cpuBaseline = 'unknown'
 foreach ($line in (Get-Content -LiteralPath (Join-Path $BuildDir 'CMakeCache.txt'))) {
   if ($line -match '^ENGINE_CPU_BASELINE(?::[A-Z]+)?=(.*)$') { $cpuBaseline = $Matches[1].Trim(); break }
 }
-$abi = 0
-$abiHeader = Join-Path $Root 'foundation/hotload/include/foundation/hotload/module_abi.h'
-if ((Get-Content -LiteralPath $abiHeader -Raw) -match 'k_abi_version\s*=\s*(\d+)') { $abi = [int]$Matches[1] }
-if ($abi -eq 0) { Refuse "no k_abi_version in $abiHeader" }
 
 $sdkJson = [ordered]@{
   format = 'engine.game.sdk'

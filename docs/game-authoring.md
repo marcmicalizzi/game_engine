@@ -75,7 +75,9 @@ removed** and the SDK written anew (T481).
 lines that say what the file is for, with no path, name or date in them. It is the first thing the
 exporter writes there and the last thing it removes, so an export that stopped part way, or a removal
 that did (a file in use), still carries it and the next `-Force` replaces it; `sdk.json` is the first
-thing removed, so neither is taken for an SDK in the meantime. A folder that is not
+thing removed, so neither is taken for an SDK in the meantime. Its name is what counts and not its words:
+an empty file of that name is a mark, since an export can stop while it writes one. A link inside the
+folder goes as a link, and what it leads to is not touched. A folder that is not
 empty and has no mark, or whose mark is a link or a folder, is refused with `-Force` as without,
 nothing in it touched, and no flag overrides that: another checkout, a game's folder, a drive's root.
 **A finished SDK keeps its mark**, in the folder and so in the zip of it, because an SDK at a fixed
@@ -93,7 +95,9 @@ the three it is (a folder holding the checkout was not refused, and `-Force` wou
 checkout with it). The comparison is name by name and
 not by how the text begins, so a folder `repo2` beside `repo` is free; it takes a relative path from
 the caller's folder, ignores case on Windows, follows links on either side and a drive made with
-`New-PSDrive`, and refuses a path whose links it cannot follow or with a stream's colon in a name. It
+`New-PSDrive`, and refuses a path whose links it cannot follow, one with a stream's colon in a name, and
+one that begins with `\\?\` and has a name ending in a dot or a space, which is another folder without
+that beginning. It
 does not see through a drive letter made with `subst`, a volume mounted on a folder or a share of the
 machine's own disks: give `-Out` by its drive. It knows one checkout, the one its script is in; what
 keeps another one, or this one by a name it does not see through, is that neither has a mark. `-Zip` is
@@ -103,9 +107,21 @@ inside it. A build without the hotload capability, whose
 `build/<preset>/game_modules/build_config.cmake` does not exist, is refused after that, and so is one
 in which a third-party component's licence text cannot be found
 ([package notices](ci/package-notices.md#the-sdk)). A scene names the ruins kit that is generated
-beside it, so by its `kit` alone it says where the exporter writes: one that climbs out of the output,
-or is a whole path, or names a drive, is refused with the scene's name and its own before anything is
-written, and never moved to a place inside (T484). The SDK's `README.md` describes it; in short:
+beside it, so by its `kit` alone it says where the exporter writes: one that climbs out of the output
+(into it again by a link too), is a whole path, names a drive or a stream, has a name Windows does not
+take as it is written (a dot or a space at its end, `aux`, a `?`, more than 255 characters), or is not in
+the tree and is called other than `kit.json`, the one name a kit is generated under, is refused with the
+scene's name and its own before anything is written, and never moved to a place inside (T484).
+
+**An old export goes only once whatever can be told without starting a program has been told**: the
+refusals above, a scene, a folder of headers or a file of the tree that is not there, and an `-Out` that
+holds the build it is exported from. Every question about the folder is asked again just before it is
+emptied; what another program changes in it after that is not seen. What can still cost an old export is
+found only after it has gone: one of the build's programs that does not start or fails (`engine-content`
+for a kit, `engine-view` for the action map and its version), or a full disk. The folder then has the mark
+and no `sdk.json`, and the next `-Force` replaces it.
+
+The SDK's `README.md` describes it; in short:
 
 | Path | What |
 |---|---|
@@ -571,20 +587,23 @@ the SDK's container headers compiled, with its own compiler, flags and `include/
 plus the refusals. 61 checks, 127 s in `msvc-debug` on 2026-10-18 (the module's build 16 s, the
 run 77 s, the package 5 s; 56 checks and 74 s before, on a quieter machine) on the RTX 5090
 beside five other agents' builds; it skips all but the refusals of `-Out`, with a sentence, where the
-build has no hotload capability. **Those come first and need no build** (T481, T484, 2026-12-25: 232 checks,
-183 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
+build has no hotload capability. **Those come first and need no build** (T481, T484, 2026-12-25: 280 checks,
+246 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
 given that repository, the folders that hold it and folders inside it, by absolute and relative paths,
 through `..`, another case, links, a PowerShell drive, a stream's name and a share, a zip over one of
 its files, and two neighbours whose names begin alike, each with `-Force` and without, and every file,
 folder and link there is compared after each. A folder with a link to the stand-in in it is then removed
-as the exporter removes one, and the stand-in is whole. A second stand-in, with a build of empty files,
-holds the mark: an empty folder, a marked one, an export and a removal each stopped part way are
-replaced, nothing outside them touched, and a removal stopped at `sdk.json` has taken nothing; a caller
+as the exporter removes one, and the stand-in is whole. A second stand-in, with a build of a few words a
+file and a folder where its `engine-content` would be, so that nothing of it can be started, holds the
+mark: an empty folder, a marked one, an export and a removal each stopped part way are
+replaced, nothing outside them touched, and a removal stopped at `sdk.json` has taken nothing; a missing
+scene, header folder, schema folder or file of the tree is refused with the old export whole, and so is an
+output that holds the build; a caller
 standing in the folder, by either of its places or by a link, is refused with nothing gone; an export with no mark, another checkout, a file, and a mark
 that is a folder or a link are refused and unchanged, by every kind of name; a mark in the repository,
 the folder that holds it or one in it buys nothing, and a zip is no folder. A scene whose kit would be
-written outside the output, by eleven spellings, is refused with nothing made anywhere, and two kits that
-stay inside are not (T484). No `-Out` of the script may name a real checkout, and the first stand-in
+written outside the output, or could not be written as it is named, is refused with nothing made anywhere,
+and those that stay inside are not (T484). No `-Out` of the script may name a real checkout, and the first stand-in
 has no build, so a broken refusal stops before the removal there. With a build, the finished SDK is
 exported over once more. The SDK it exports from `msvc-debug` is 33 MB (a 32 MB Debug `engine-view`),
 87 files. T233 (2026-11-25) added seven checks, which run before the module is built because they

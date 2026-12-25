@@ -317,9 +317,16 @@ try {
   Test-That 'nor from one without the module that reads them' { $run.Code -eq 2 -and $run.Said -match 'exported without the third-party notices' -and -not (Test-Path $zip) }
 
   # The exporter itself over the same tree. A whole export runs engine-view, and these programs are a
-  # few bytes, so it is stopped by a scene that is not there: after the notices and the binaries are
-  # written, and before a program is started. What it wrote is then what a package is made from.
-  foreach ($rel in "bin/engine-content$exe", "bin/engine-host$exe", "bin/game/walk_poc$dll", "bin/schemac$exe", 'shell/index.html') { Set-File (Join-Path $t.Build $rel) ('not a program ' * 8) }
+  # few bytes, so it is stopped by a scene whose kit has to be generated: after the notices and the
+  # binaries are written, and before a program is started, since its engine-content is a folder. What it
+  # wrote is then what a package is made from.
+  foreach ($rel in "bin/engine-content$exe/none.txt", "bin/engine-host$exe", "bin/game/walk_poc$dll", "bin/schemac$exe", 'shell/index.html') { Set-File (Join-Path $t.Build $rel) ('not a program ' * 8) }
+  foreach ($name in 'sdk', 'session-power.ps1') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $t.Root 'tools') -Recurse }
+  Set-File (Join-Path $t.Root 'content/kitted.json') '{"ruins":[{"kit":"kit/kit.json"}]}'
+  Set-File (Join-Path $t.Root 'content/input-logs/sessions/fly-synthetic.jsonl') '{"columns":[],"map":0,"session":{},"type":"x","version":1}'
+  Set-File (Join-Path $t.Root 'apps/engine_view/walk.h') 'k_walk_version = 1;'
+  Set-File (Join-Path $t.Root 'foundation/hotload/include/foundation/hotload/module_abi.h') 'k_abi_version = 1;'
+  $stopped = "engine-content$([regex]::Escape($exe)) could not be started"
   Set-File (Join-Path $t.Root 'schemas/a.schema') 'x'
   Set-File (Join-Path $t.Root 'core/x/include/core/x/a.h') '#pragma once'
   Set-File (Join-Path $t.Root 'cmake/EngineGameModuleBuild.cmake') '# x'
@@ -327,13 +334,13 @@ try {
   Set-File (Join-Path $t.Build 'game_modules/build_config.cmake') (($gm.Keys | ForEach-Object { "set($_ [==[$($gm[$_])]==])" }) -join "`n")
   # Outside the fixture tree, since an export into the tree is refused.
   $sdk = Join-Path $scratch 'exported-sdk'
-  $export = @('-Preset', 'fixture-release', '-Out', $sdk, '-Zip', (Join-Path $scratch 'exported-sdk.zip'), '-Scenes', 'content/none.json')
+  $export = @('-Preset', 'fixture-release', '-Out', $sdk, '-Zip', (Join-Path $scratch 'exported-sdk.zip'), '-Scenes', 'content/kitted.json')
   # -Out is there, empty, and the exporter's own working directory: it is written into, never removed.
   [void][IO.Directory]::CreateDirectory($sdk)
   Push-Location -LiteralPath $sdk
   try { $run = Invoke-Package $t.Root 'export-game-sdk.ps1' $export } finally { Pop-Location }
   Test-That 'export-game-sdk writes the notices first, and a folder it did not finish has no sdk.json' {
-    $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and @(Test-ThirdPartyNotices -Folder $sdk).Count -eq 0 -and -not (Test-Path (Join-Path $sdk 'sdk.json'))
+    $run.Code -eq 2 -and $run.Said -match $stopped -and @(Test-ThirdPartyNotices -Folder $sdk).Count -eq 0 -and -not (Test-Path (Join-Path $sdk 'sdk.json'))
   }
   # What the exporter writes after its scenes: the packing script with whatever it reads, and the file
   # that makes it an SDK. The notices' own modules are left out, since the exporter has to have written them.
@@ -376,6 +383,8 @@ try {
   Push-Location -LiteralPath (Split-Path $stray -Parent)
   try { $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force') } finally { Pop-Location }
   Test-That 'with -Force from inside it: refused before anything is removed, and the folder is as it was' { $run.Code -eq 2 -and $run.Said -match 'run it from a folder outside' -and (Test-OldWhole 4) }
+  $run = Invoke-Package $t.Root 'export-game-sdk.ps1' (@($export | Where-Object { $_ -ne 'content/kitted.json' }) + 'content/none.json' + '-Force')
+  Test-That 'with -Force and a scene that is not there: refused before anything is removed, and the folder is as it was' { $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and (Test-OldWhole 4) }
   # Windows alone refuses to remove a file that is open, as it does for a program running from there.
   if ($IsWin) {
     $held = [IO.File]::Open($stray, 'Open', 'Read', 'None')
@@ -387,7 +396,7 @@ try {
   # On Windows this is the second run over what the first one left, which has to finish the job.
   $run = Invoke-Package $t.Root 'export-game-sdk.ps1' ($export + '-Force')
   Test-That 'with -Force: the old content is gone and the export''s own is there' {
-    $run.Code -eq 2 -and $run.Said -match 'no scene content/none\.json' -and -not (Test-Path $oldJson) -and -not (Test-Path $stray) -and @(Test-ThirdPartyNotices -Folder $old).Count -eq 0 -and
+    $run.Code -eq 2 -and $run.Said -match $stopped -and -not (Test-Path $oldJson) -and -not (Test-Path $stray) -and @(Test-ThirdPartyNotices -Folder $old).Count -eq 0 -and
     [IO.File]::ReadAllText($mark) -cne 'the old mark'
   }
   Remove-Item -LiteralPath (Join-Path $t.Build '_deps/alpha-src/LICENSE')
@@ -401,7 +410,7 @@ try {
     Test-That "$($p.Name): and an earlier run's zip at -Out is left as it was" { $run.Code -eq 2 -and (Get-FileHash -LiteralPath $zip).Hash -eq $before }
   }
   foreach ($case in @(@{ Out = (Join-Path $scratch 'refused-sdk'); Extra = @() }, @{ Out = $sdk; Extra = @('-Force') })) {
-    $run = Invoke-Package $t.Root 'export-game-sdk.ps1' (@('-Preset', 'fixture-release', '-Out', $case.Out, '-Zip', (Join-Path $scratch 'refused-sdk.zip')) + $case.Extra)
+    $run = Invoke-Package $t.Root 'export-game-sdk.ps1' (@('-Preset', 'fixture-release', '-Out', $case.Out, '-Zip', (Join-Path $scratch 'refused-sdk.zip'), '-Scenes', 'content/kitted.json') + $case.Extra)
     Test-That "export-game-sdk$(if ($case.Extra) { ' -Force' }): the same, $(if ($case.Extra) { 'and the SDK it would have replaced is whole' } else { 'and no folder' })" {
       $run.Code -eq 2 -and $run.Said -match 'nothing was exported' -and $run.Said -match 'alpha: no licence text in' -and -not (Test-Path (Join-Path $scratch 'refused-sdk.zip')) -and
       $(if ($case.Extra) { (Test-Path (Join-Path $sdk 'sdk.json')) -and @(Test-ThirdPartyNotices -Folder $sdk).Count -eq 0 } else { -not (Test-Path $case.Out) })

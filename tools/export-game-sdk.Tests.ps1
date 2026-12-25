@@ -248,20 +248,31 @@ exit $LASTEXITCODE
   Check ($left -ceq $before) 'and a link to the repository in it goes as a link: the repository is whole'
 
   # ---- -Force replaces an empty folder or an export, and nothing else ------------------------------
-  # The build of this stand-in is files with nothing in them, and its exported command lists a folder
-  # that does not exist: the exporter empties its -Out, marks it, writes the notices (T458) of the one
-  # component this build has, and is refused at that folder, which is an export stopped part way. No
-  # program of it is ever started.
+  # The build of this stand-in is files with nothing in them, and its engine-content is a folder, so that
+  # it cannot be started: the exporter empties its -Out, marks it, writes the notices (T458) of the one
+  # component this build has, the headers, the binaries and the scenes, and is refused once it has made
+  # the folder for a scene's kit, which is an export stopped part way. No program of it is ever started.
   $workRepo = Join-Path $works 'repo'
   $worksExporter = Join-Path $workRepo 'tools/export-game-sdk.ps1'
   Copy-Exporter $workRepo
   $stub = Join-Path $workRepo 'build/msvc-release'
   $suffix = if ($IsWin) { '.exe' } else { '' }
-  foreach ($rel in @("bin/engine-view$suffix", "bin/engine-content$suffix", "bin/engine-host$suffix", "bin/engine-cli$suffix", "bin/schemac$suffix",
-                     "bin/game/walk_poc$(if ($IsWin) { '.dll' } else { '.so' })", 'shell/index.html')) { Add-File (Join-Path $stub $rel) 'no program' }
-  $never = Join-Path $workRepo 'never-made/include'
-  $gm = [ordered]@{ GM_CXX = 'none'; GM_FLAGS = ''; GM_DEFINES = ''; GM_INCLUDES = $never; GM_SCHEMAC = (Join-Path $stub "bin/schemac$suffix"); GM_SCHEMA_ROOT = (Join-Path $workRepo 'schemas'); GM_SUFFIX = '.none' }
+  $walkPoc = "bin/game/walk_poc$(if ($IsWin) { '.dll' } else { '.so' })"
+  foreach ($rel in @("bin/engine-view$suffix", "bin/engine-host$suffix", "bin/engine-cli$suffix", "bin/schemac$suffix", $walkPoc, 'shell/index.html')) { Add-File (Join-Path $stub $rel) 'no program' }
+  $maker = [System.IO.Path]::GetFullPath((Join-Path $stub "bin/engine-content$suffix"))
+  Add-File (Join-Path $maker 'words.txt') 'no program'
+  $gm = [ordered]@{ GM_CXX = 'none'; GM_FLAGS = ''; GM_DEFINES = ''; GM_INCLUDES = (Join-Path $workRepo 'core/x/include'); GM_SCHEMAC = (Join-Path $stub "bin/schemac$suffix"); GM_SCHEMA_ROOT = (Join-Path $workRepo 'schemas'); GM_SUFFIX = '.none' }
   Add-File (Join-Path $stub 'game_modules/build_config.cmake') (@($gm.Keys | ForEach-Object { "set($_ [==[$($gm[$_])]==])" }) -join "`n")
+  # What an export reads of the tree itself, a few words each.
+  $treeFiles = [ordered]@{ 'cmake/EngineGameModuleBuild.cmake' = '# words'; 'tools/sdk/build-module.ps1' = '# words'; 'tools/sdk/run-game.ps1' = '# words'; 'tools/package-game.ps1' = '# words'; 'tools/session-power.ps1' = '# words'
+    'content/input-logs/sessions/fly-synthetic.jsonl' = '{"columns":[],"map":0,"session":{},"type":"words","version":1}'; 'apps/engine_view/walk.h' = 'k_walk_version = 1;'
+    'foundation/hotload/include/foundation/hotload/module_abi.h' = 'k_abi_version = 1;' }
+  foreach ($rel in $treeFiles.Keys) { Add-File (Join-Path $workRepo $rel) $treeFiles[$rel] }
+  Add-File (Join-Path $gm.GM_INCLUDES 'core/x/a.h') '#pragma once'
+  Add-File (Join-Path $gm.GM_SCHEMA_ROOT 'a.schema') 'words'
+  # The two scenes an export takes when none is named.
+  Add-File (Join-Path $workRepo 'content/test-scenes/desert-endless/scene.json') '{}'
+  Add-File (Join-Path $workRepo 'content/test-scenes/ruins-walk/scene.json') '{"ruins":[{"kit":"kit/kit.json"}]}'
   Add-File (Join-Path $stub 'CMakeCache.txt') 'FETCHCONTENT_SOURCE_DIR_ALPHA:PATH='
   Add-File (Join-Path $stub '_deps/alpha-src/LICENSE') "MIT License`n`nCopyright (c) 2020 Alpha`n`nPermission is hereby granted, free of charge, to any person obtaining a copy"
   Add-File (Join-Path $workRepo 'LICENSE') 'the engine''s licence'
@@ -269,8 +280,10 @@ exit $LASTEXITCODE
   Add-File (Join-Path $workRepo 'third_party/LICENSES.md') (@('# Third-party components', '', '| Component | Version | License | Used by | How obtained | Declared as |', '|---|---|---|---|---|---|',
     '| alpha | 1.0 | MIT | domain/x | FetchContent | `alpha` |') -join "`n")
   $stoppedAt = @($markName, 'LICENSE', 'NOTICE', 'third_party/LICENSES.md', 'third_party/licenses/alpha/LICENSE', 'third_party/licenses/index.json',
-                 'tools/lib/LicenseCheck.psm1', 'tools/lib/ThirdPartyNotices.psm1')
-  $wentOn = Get-Bare "lists $never, which does not exist"
+                 'tools/lib/LicenseCheck.psm1', 'tools/lib/ThirdPartyNotices.psm1', 'include/core/x/a.h', 'schemas/a.schema',
+                 "bin/engine-view$suffix", "bin/engine-host$suffix", "bin/engine-cli$suffix", "bin/schemac$suffix", $walkPoc, 'shell/index.html',
+                 'cmake/EngineGameModuleBuild.cmake', 'cmake/build_config.cmake', 'content/test-scenes/desert-endless/scene.json', 'content/test-scenes/ruins-walk/scene.json')
+  $wentOn = Get-Bare "$maker could not be started"
   $noMark = 'is not empty and has no mark of an export'
   $sdks = [System.IO.Path]::GetFullPath((Join-Path $pen 'outer/sdks'))
 
@@ -325,6 +338,14 @@ exit $LASTEXITCODE
       $folders += @{ What = "a marked export with a folder named '$name' in it"; Only = $true; Forced = "holds '$name'"; Name = $name
                      Make = { param($f) Add-OldExport $f; Add-File (Join-Path $f $markName) 'a mark'; $odd.Add((Join-Path $f $case.Name)); $null = [System.IO.Directory]::CreateDirectory((Get-Raw $odd[-1])) } }
     }
+    # Further down no name is asked about: the removal walks there by the folders' own names. Read as Windows
+    # reads them, these three would be climbs, as far as $pen/outer.
+    $folders += @{ What = 'a marked export with folders named ''.. '' further down in it'; Only = $true; Forced = ''
+                   Make = { param($f)
+                     Add-OldExport $f; Add-File (Join-Path $f $markName) 'a mark'
+                     $deep = Join-Path $f 'bin'
+                     foreach ($step in 1..3) { $deep = "$deep\.. "; $odd.Insert(0, $deep); $null = [System.IO.Directory]::CreateDirectory((Get-Raw $deep)) }
+                     $odd.Insert(0, "$deep\words.txt"); [System.IO.File]::WriteAllText((Get-Raw $odd[0]), 'words') } }
   }
   $odd = New-Object System.Collections.Generic.List[string]
   # A link to a file, which Windows lets only some accounts make.
@@ -372,6 +393,8 @@ exit $LASTEXITCODE
   if ($IsWin) {
     $names += @{ What = 'another case'; Out = $named.ToUpperInvariant(); Seen = $named.ToUpperInvariant() }
     $names += @{ What = 'the name of its index stream'; Out = "${named}:`$I30:`$INDEX_ALLOCATION"; Refusal = 'could not be followed to where it leads' }
+    $names += @{ What = 'a \\?\ path'; Out = "\\?\$named"; Seen = $named }
+    $names += @{ What = 'a \\?\ path, marked'; Out = "\\?\$marked" }
     if ($letter) {
       $more = @('-Exporter', $worksExporter, '-Letter', "$letter", '-Folder', (Split-Path $pen -Parent))
       $names += @{ What = 'a PowerShell drive'; Out = "${letter}:\$below\named"; Seen = $named; Script = $byDrive; More = $more }
@@ -483,23 +506,40 @@ exit $LASTEXITCODE
   $run = Invoke-Exporter $worksExporter $sdks @('-Out', $stood, '-Force')
   Check (Test-Replaced $run $stood $was) 'nor is one in the folder that holds it'
 
+  # An old export is lost only where the new one can follow: whatever can be told without starting a
+  # program is told first. Each of these is taken away and put back.
+  $kept = Join-Path $sdks 'kept'
+  Add-OldExport $kept
+  Add-File (Join-Path $kept $markName) 'a mark'
+  $lacks = @(@{ What = 'a scene that is not there'; Scene = 'content/test-scenes/none.json'; Says = 'no scene content/test-scenes/none.json' }
+             @{ What = 'a folder of headers its command lists'; Gone = $gm.GM_INCLUDES; Says = "lists $($gm.GM_INCLUDES), which does not exist" }
+             @{ What = 'the schemas'; Gone = $gm.GM_SCHEMA_ROOT; Says = $gm.GM_SCHEMA_ROOT }) +
+           @(@($treeFiles.Keys) + 'tools/lib/BoardPower.psm1' | ForEach-Object { @{ What = $_; Gone = (Join-Path $workRepo $_); Says = [System.IO.Path]::GetFullPath((Join-Path $workRepo $_)) } })
+  foreach ($case in $lacks) {
+    if ($case.Gone) { [System.IO.Directory]::Move($case.Gone, "$($case.Gone).away") }
+    $was = Get-PenState
+    $run = Invoke-Exporter $worksExporter $caller (@('-Out', $kept, '-Force') + @(if ($case.Scene) { '-Scenes', $case.Scene }))
+    $bare = Get-Bare $run.Output
+    Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare $case.Says)) -and -not $bare.Contains($wentOn) -and (Get-PenState) -ceq $was) "refused with the old export whole, -Force: the tree lacks $($case.What)"
+    if ($case.Gone) { [System.IO.Directory]::Move("$($case.Gone).away", $case.Gone) }
+  }
+  # Nor does the export take away what it is made from: a build in the folder it would empty.
+  $holder = Join-Path $sdks 'holder'
+  Add-File (Join-Path $holder $markName) 'a mark'
+  $inHolder = Join-Path $holder 'build'
+  Copy-Item -LiteralPath $stub -Destination $inHolder -Recurse
+  $was = Get-PenState
+  $run = Invoke-Exporter $worksExporter $caller @('-Out', $holder, '-BuildDir', $inHolder, '-Force')
+  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare "holds $inHolder")) -and (Get-PenState) -ceq $was) 'a marked folder that holds the build it is exported from is refused and untouched, -Force'
+
   # A scene names the kit the exporter generates, and by that name alone it is told where to write
-  # (T484). A build that goes as far as the scenes, whose engine-content is a folder, so that no program is
-  # started: the export ends there, once it has made the folder the kit would go to. By that folder a kit
+  # (T484). The export ends once it has made the folder the kit would go to. By that folder a kit
   # that is accepted is seen, and one that climbs, in $pen like all else, if the refusal is broken.
-  $whole = Join-Path $workRepo 'build/whole'
-  Copy-Item -LiteralPath $stub -Destination $whole -Recurse
-  $gm.GM_INCLUDES = Join-Path $workRepo 'core/x/include'
-  Add-File (Join-Path $gm.GM_INCLUDES 'core/x/a.h') '#pragma once'
-  Add-File (Join-Path $gm.GM_SCHEMA_ROOT 'a.schema') 'words'
-  Add-File (Join-Path $workRepo 'cmake/EngineGameModuleBuild.cmake') '# words'
-  Add-File (Join-Path $whole 'game_modules/build_config.cmake') (@($gm.Keys | ForEach-Object { "set($_ [==[$($gm[$_])]==])" }) -join "`n")
-  $maker = Join-Path $whole "bin/engine-content$suffix"
-  [System.IO.File]::Delete($maker)
-  Add-File (Join-Path $maker 'words.txt') 'no program'
   $kitted = Join-Path $sdks 'kitted'
   Add-OldExport $kitted
   Add-File (Join-Path $kitted $markName) 'a mark'
+  # A way in from outside, which is no place inside the output by the kit's own words.
+  $null = Add-Link (Join-Path $sdks 'way-in') $kitted
   # From the scene's folder in the export, content/scenes: two climbs are the output and three are $sdks.
   $kits = @(
     @{ What = 'climbs out of the output'; Kit = '../../../climbed/kit.json' }
@@ -513,20 +553,38 @@ exit $LASTEXITCODE
     @{ What = 'begins at a drive''s root'; Kit = '/climbed/kit.json' }
     @{ What = 'names a drive'; Kit = 'Q:climbed/kit.json' }
     @{ What = 'names a provider'; Kit = "FileSystem::$(Join-Path $sdks 'climbed/kit.json')" }
+    @{ What = 'names a share'; Kit = '\\localhost\none\climbed\kit.json' }
+    @{ What = 'names a device'; Kit = "//?/$(Join-Path $sdks 'climbed/kit.json')" }
+    @{ What = 'names a stream'; Kit = 'kit/kit.json:words' }
+    @{ What = 'climbs out and in again by a link'; Kit = '../../../way-in/kits/kit.json' }
+    @{ What = 'has a folder whose name ends in a dot'; Kit = 'kit./kit.json' }
+    @{ What = 'has a device''s name in it'; Kit = 'aux/kit.json' }
+    @{ What = 'has a device''s name with an ending in it'; Kit = 'kits/Nul.d/kit.json' }
+    @{ What = 'has a character no name may have'; Kit = 'ki?t/kit.json' }
+    @{ What = 'has a name longer than one may be'; Kit = "$('k' * 256)/kit.json" }
+    @{ What = 'is longer than a path may be'; Kit = "$('kit/' * 9000)kit.json" }
+    # Generated under kit.json and no other name, so the export would stop there with the old one gone.
+    @{ What = 'has another file name than a generated one has'; Kit = 'kit/other.json' }
+    @{ What = 'is the scene''s own folder'; Kit = '.' }
+    # An old export's link is gone when the kit is made, so it leads nowhere: first, while it is there.
+    @{ What = 'has the name of a link the old export holds'; Kit = '../../to-repo/kit.json'; Made = 'to-repo' }
     @{ What = 'is beside the scene'; Kit = 'kit/kit.json'; Made = 'content/scenes/kit' }
     @{ What = 'climbs and stays inside'; Kit = '../kits/one/kit.json'; Made = 'content/kits/one' }
   )
+  # After \\?\ a `..` is a name to Windows and no climb, so by the text alone this one is inside.
+  if ($IsWin) { $kits = @(@{ What = 'climbs out of an output given by a \\?\ path'; Kit = '../../../climbed/kit.json'; To = "\\?\$kitted" }) + $kits }
   for ($i = 0; $i -lt $kits.Count; $i++) {
     $case = $kits[$i]
     Add-File (Join-Path $workRepo "content/scenes/$i.json") (@{ ruins = @(@{ kit = $case.Kit }) } | ConvertTo-Json -Depth 4)
     # Over an old export with -Force; the first and those that are accepted to a folder not there yet too.
-    foreach ($to in @($kitted) + @(if ($i -eq 0 -or $case.Made) { Join-Path $sdks "unmade-$i" })) {
-      $label = "a kit that $($case.What)$(if ($to -eq $kitted) { ', -Force over an export' })"
+    $over = if ($case.To) { $case.To } else { $kitted }
+    foreach ($to in @($over) + @(if ($i -eq 0 -or $case.Made) { Join-Path $sdks "unmade-$i" })) {
+      $label = "a kit that $($case.What)$(if ($to -eq $over) { ', -Force over an export' })"
       $was = Get-PenState
-      $run = Invoke-Exporter $worksExporter $caller (@('-Out', $to, '-BuildDir', $whole, '-Scenes', "content/scenes/$i.json") + @(if ($to -eq $kitted) { '-Force' }))
+      $run = Invoke-Exporter $worksExporter $caller (@('-Out', $to, '-Scenes', "content/scenes/$i.json") + @(if ($to -eq $over) { '-Force' }))
       $bare = Get-Bare $run.Output
       if ($case.Made) {
-        Check ($run.Code -ne 0 -and -not $bare.Contains('namesthekit') -and (Test-Path -LiteralPath (Join-Path $to $case.Made) -PathType Container) -and
+        Check ($run.Code -eq 2 -and $bare.Contains($wentOn) -and -not $bare.Contains('namesthekit') -and (Test-Path -LiteralPath (Join-Path $to $case.Made) -PathType Container) -and -not (Get-Item -LiteralPath (Join-Path $to $case.Made)).LinkType -and
                (Get-Outside (Get-PenState) $to) -ceq (Get-Outside $was $to)) "its folder is made in the output, nothing outside it touched: $label"
       }
       else {
@@ -550,6 +608,14 @@ exit $LASTEXITCODE
     }
   }
 
+  # By a \\?\ path `kept.` is a folder of its own, which half of the cmdlets take for `kept` all the same.
+  # Last, since a folder made by that name is one the comparison above cannot read.
+  if ($IsWin) {
+    $was = Get-PenState
+    $run = Invoke-Exporter $worksExporter $caller @('-Out', "\\?\$kept.", '-Force')
+    Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare 'could not be followed to where it leads')) -and -not [System.IO.Directory]::Exists("\\?\$kept.") -and (Get-PenState) -ceq $was) 'an output by a \\?\ path whose name ends in a dot is refused, and none is made'
+  }
+
   # The comparison by itself, over names where nothing is: a drive's root, a share, and case.
   Import-Module (Join-Path $Root 'tools/lib/GameContent.psm1') -Force
   # It only reads, so a real drive or root of the same name is as safe here as none.
@@ -559,6 +625,12 @@ exit $LASTEXITCODE
   foreach ($n in $(if ($IsWin) { $onWindows } else { $elsewhere })) {
     $got = Get-PathOverlap -Path $n[0] -Root $n[1]
     Check ($got -ceq $n[2]) "$($n[0]) beside $($n[1]): $(if ($n[2]) { $n[2] } else { 'apart' }) (said $(if ($got) { $got } else { 'apart' }))"
+  }
+  # A name after \\?\ that Windows would read as another without it: a link called so is not looked at.
+  foreach ($odd in $(if ($IsWin) { '\\?\Q:\work\link.', '\\?\Q:\work\link \sdk', '\\?\Q:\work\sdk\..\repo' })) {
+    $threw = $false
+    try { $null = Get-PathOverlap -Path $odd -Root 'Q:\work\repo' } catch { $threw = $true }
+    Check $threw "'$odd' is no path to follow"
   }
 }
 catch { $failures.Add("exception: $($_.Exception.Message) at $($_.ScriptStackTrace)") }
