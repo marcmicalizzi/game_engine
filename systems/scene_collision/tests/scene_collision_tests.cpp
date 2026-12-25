@@ -1643,8 +1643,10 @@ namespace {
 //   begun to wait for a build (`prefetch_waits_begun`), so that tile's build is running when the
 //   tick asks for it, however the two threads are scheduled (T482). `holding` says a call is in
 //   that wait, and `begun_at_release` what the count read when it was let go. A minute at most,
-//   counted in `held_too_long` too: the case fails on it.
-// - `tick_calls`: the calls made on the thread named `tick`.
+//   counted in `held_too_long` too: the case fails on it. `open()` ends this wait as well, so a
+//   case that fails early is not kept waiting by its own source.
+// - `tick_calls`: the calls made on the thread named `tick`, which a case names while a worker
+//   may be starting a call, so it is an atomic.
 struct SlowSource {
   static constexpr auto k_deadline = std::chrono::seconds(60);
   u32 delay_ms = 0;
@@ -1660,7 +1662,7 @@ struct SlowSource {
   bool holding = false;
   std::atomic<u64> begun_at_release{0};
   std::atomic<u32> held_too_long{0};
-  std::thread::id tick{};
+  std::atomic<std::thread::id> tick{};
   std::atomic<u32> tick_calls{0};
   std::mutex mutex;
   std::condition_variable changed;
@@ -1676,7 +1678,7 @@ bool slow_heights(const void* state, f64 t, i64 spacing_mm, i64 filter_mm, i32 i
                   u32 nz, u32 b0, u32 b1, std::span<f32> out) noexcept {
   auto* s = static_cast<SlowSource*>(const_cast<void*>(state));
   s->calls.fetch_add(1);
-  if (std::this_thread::get_id() == s->tick) s->tick_calls.fetch_add(1);
+  if (std::this_thread::get_id() == s->tick.load()) s->tick_calls.fetch_add(1);
   const u32 at_once = s->now.fetch_add(1) + 1;
   u32 most = s->most.load();
   while (at_once > most && !s->most.compare_exchange_weak(most, at_once)) {
@@ -1703,7 +1705,11 @@ bool slow_heights(const void* state, f64 t, i64 spacing_mm, i64 filter_mm, i32 i
       s->changed.notify_all();
       lock.unlock();
       // The count has no notify, so it is looked at; the rest between looks decides nothing.
-      while (s->hold_waited->prefetch_waits_begun() == 0 &&
+      const auto gate_open = [s] {
+        std::lock_guard<std::mutex> look(s->mutex);
+        return s->opened;
+      };
+      while (s->hold_waited->prefetch_waits_begun() == 0 && !gate_open() &&
              std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       s->begun_at_release.store(s->hold_waited->prefetch_waits_begun());
@@ -2296,6 +2302,13 @@ TEST_CASE("scene_collision: a tile activated with its build pending waits for th
   slow.hold_waited = &collision;
   slow.wait_x = 126;
   slow.wait_z = -62;
+  // The gate opens on every way out. A REQUIRE that fails before `slow.open()` below would leave
+  // the held build and every build queued behind the shut gate to their minute each, and the
+  // collision's end waits for them all: a failure told after twenty minutes instead of seconds.
+  struct OpenOnExit {
+    SlowSource& source;
+    ~OpenOnExit() { source.open(); }
+  } open_on_exit{slow};
   collision.prefetch(WorldPos{4080.0, 0.0, -1904.0});
   {
     std::unique_lock<std::mutex> lock(slow.mutex);
