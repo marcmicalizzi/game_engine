@@ -233,10 +233,12 @@ struct Inputs {
   std::span<const f64> manning;         // Manning's n, s m^-1/3; empty: no friction
   std::span<const f64> source_m_per_s;  // water added per area (rain, a spring); negative takes
   /// The ground's store, by Green and Ampt's rate (docs/subsystems/water_state.md, "The ground's
-  /// store"): the saturated conductivity K (m/s), the suction at the wetting front times the
-  /// moisture deficit (m), and the store's capacity, the soil's depth times its deficit (m). All
-  /// three or none; none: the bed takes nothing.
-  std::span<const f64> ground_conductivity_m_per_s;
+  /// store"): the K that law takes, the wetted soil's effective conductivity (m/s); the suction at
+  /// the wetting front times the moisture deficit (m); and the store's capacity, the soil's depth
+  /// times its deficit (m). The effective K is about half the saturated one, since air stays in the
+  /// wetted soil: a caller with a soil table's saturated figure halves it, and the step halves
+  /// nothing (W415). All three or none; none: the bed takes nothing.
+  std::span<const f64> ground_effective_conductivity_m_per_s;
   std::span<const f64> ground_suction_m;
   std::span<const f64> ground_capacity_m;
   /// Per carried quantity: an outside source (amount per area per second), and the exchange with

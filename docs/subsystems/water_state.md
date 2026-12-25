@@ -84,7 +84,8 @@ water_state::Solver solver(config);            // allocates everything
 solver.depth()[i] = ...;                       // the initial state, written in place
 water_state::Inputs in;                        // spans of nx * ny doubles; all but bed_m may be empty
 in.bed_m = bed;  in.manning = n;  in.source_m_per_s = s;
-in.ground_conductivity_m_per_s = k;  in.ground_suction_m = psi;  in.ground_capacity_m = cap;
+in.ground_effective_conductivity_m_per_s = k;  // about half a soil's saturated figure
+in.ground_suction_m = psi_deficit;  in.ground_capacity_m = cap;
 in.carried_source[0] = ...;  in.carried_exchange[1] = ...;
 f64 dt = solver.step(in, max_dt, jobs);        // one step of min(stable, max_dt) s; 0 if the inputs do not fit
 u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the last step shortened
@@ -323,9 +324,16 @@ F' = ½ ((F + K Δt) + √((F + K Δt)² + 4 K Δt ψΔθ)), finite from F = 0, 
 then settles towards K, with only a square root). The take is the least of F' − F, the water in the
 cell and the room the store has left (its capacity, the soil's depth times its deficit, is an input),
 so a full store takes nothing: the loss falls from capillarity's to K and then to nothing. The
-soil's three numbers are an input field (Rawls et al.'s by texture are on the grounding page). The
-store does not drain or dry between wettings yet (SWMM's 2 to 14 days, the grounding page's): that is
-the design's, with a store's life across a session.
+soil's three numbers are an input field (Rawls et al.'s by texture are on the grounding page).
+**The K given is the effective conductivity**, `ground_effective_conductivity_m_per_s` (W415): air
+stays in the wetted soil, so the law's K is about half the saturated one (the grounding page's §3,
+with its source), and a caller who has a saturated figure, a soil table's say, hands over half of it.
+The step halves nothing, since it cannot tell which it was given and would halve an effective figure
+twice; a saturated figure handed over whole takes water up to twice too fast. No schema field or scene
+gives a K yet. The two cases below that name one use the table's saturated column, as numbers to hold
+the arithmetic with.
+The store does not drain or dry between wettings yet (SWMM's 2 to 14 days, the grounding page's): that
+is the design's, with a store's life across a session.
 
 **The dissipation.** Per cell, what the transport lost of the water's mechanical energy
 E = ρ (h |**u**|² / 2 + g h² / 2 + g h z): D = −[(E' − E)/Δt + (G_e − G_w + G_n − G_s)/Δx], E' after the

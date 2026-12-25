@@ -90,7 +90,7 @@ So **single precision holds a lake at rest** — to one or two ulps of the surfa
 
 ## An exchange under the last bit
 
-A loam's take, 3.7e-6 m/s (13.2 mm/h), from a still pond 1 m deep over 600 s at one step a 60 Hz frame must remove 3.7e-6 × 600 = 2.22 mm. One step's take is 6.17e-8 m; the depth's ulp just below 1 m is 2⁻²⁴ = 5.96e-8 m, so each subtraction rounds the take to one whole ulp, and the pond loses 3.4 % too little. The case (`an exchange under the depth's last bit is kept by the compensated sum`) measures four forms over 36,000 steps:
+A take of 3.7e-6 m/s (13.2 mm/h, a loam's saturated K; the ground's law settles to about half of it, [the ground takes water](water-state-grounding.md#3-the-ground-takes-water-until-it-is-saturated), so a real loam's step is further still under the last bit) from a still pond 1 m deep over 600 s at one step a 60 Hz frame must remove 3.7e-6 × 600 = 2.22 mm. One step's take is 6.17e-8 m; the depth's ulp just below 1 m is 2⁻²⁴ = 5.96e-8 m, so each subtraction rounds the take to one whole ulp, and the pond loses 3.4 % too little. The case (`an exchange under the depth's last bit is kept by the compensated sum`) measures four forms over 36,000 steps:
 
 | form | lost | error | cost |
 |---|---|---|---|
