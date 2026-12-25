@@ -1,0 +1,17 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T451",
+  "reason": "T451: each figure's source as it was read, and the sources not opened, said on the page",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -236,
+    "page:docs/subsystems/gfx.md": -9,
+    "page:docs/subsystems/water.md": -15,
+    "page:docs/subsystems/scene_collision.md": -11,
+    "page:docs/experiments/README.md": -4,
+    "page:docs/subsystems/water_live.md": -15,
+    "page:docs/subsystems/water_state.md": -1,
+    "page:docs/experiments/live-water-surface-grounding.md": 1098
+  }
+}
