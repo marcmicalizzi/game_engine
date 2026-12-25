@@ -6,8 +6,7 @@
 //
 // No entry points. A pipeline made without the constant below folds every line of this out.
 
-// gfx::k_spec_scene_lamp_maps, whose id is dealt when the row is built.
-[vk::constant_id(R461_SPEC_CONSTANT_OWED)] const bool k_scene_lamp_maps = false;
+[vk::constant_id(461)] const bool k_scene_lamp_maps = false;  // gfx::k_spec_scene_lamp_maps
 
 // Mirrors gfx::LampShadowMap (80 bytes).
 struct LampShadowMap {

@@ -434,8 +434,8 @@ ENGINE_EXPECT_SIZE(400, 4, gfx::ShadowMapParams);
 // lamps have maps (`renderer.shadow.lamp_maps`, off): a lamp's place, its tile's three axes with a
 // scale in each lane beside them, and which light and which texels. Read at a pixel a mapped lamp
 // lights, as the cascades are.
-ENGINE_EXPECT_SIZE(R461_LAMP_SHADOW_MAP_BYTES_OWED, 4, gfx::LampShadowMap);
-ENGINE_EXPECT_SIZE(R461_LAMP_MAP_PARAMS_BYTES_OWED, 4, gfx::LampMapParams);
+ENGINE_EXPECT_SIZE(80, 4, gfx::LampShadowMap);
+ENGINE_EXPECT_SIZE(336, 4, gfx::LampMapParams);
 
 // The ray path's primary block (ray_visibility.slang, mirrored field by field). 256 until R293,
 // which added `flags` (the second look's switch) at the end, at offset 256, and three pad words to
