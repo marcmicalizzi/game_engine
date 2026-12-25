@@ -10,8 +10,9 @@ parameters (a PDF read through its text layer), the HTML edition of the Forest S
 notebook (read through a summarising fetcher, so its quotes are not checked against the raw page and
 it has no printed page numbers), Cole (1995) and Ballantyne and Pickering (2015) in full, and Cole's
 review as a scan. Tobler's report was opened, but its formula is a figure the pass could not read:
-the constants below are therefore from papers that restate it, read on 2026-12-23. Everything the pass could
-not open is said under "Not found".
+the constants below are therefore from papers that restate it, read on 2026-12-23. The report's text
+layer was read again on 2026-12-24 and states no formula. Everything the pass could not open is said
+under "Not found".
 
 ## The cost: Tobler's hiking function
 
@@ -87,7 +88,7 @@ in a trail manual it could open.
 |---|---|---|
 | Cole, D. N. (1995). Experimental trampling of vegetation. I. Relationship between trampling intensity and vegetation response. *Journal of Applied Ecology* 32, 203-214 | in full | relative cover against passes is best approximated by `Y = A - BX + CX^2` (curvilinear: the first passes do most of the harm); the most resistant type kept over 60 % of its cover after 500 passes, the least resistant 33 % after 25 and 2 % after 500 |
 | Ballantyne, M., Pickering, C. M. (2015). The impacts of trail infrastructure on vegetation and soils: current literature and future directions. *Journal of Environmental Management* 164, 53-64 | in full | some differences in vegetation and soil "only apparent within 1 m of the edge of the trail"; others still apparent 20 m off, on wide trails with canopy gaps |
-| Dale, D., Weaver, T. (1974). Trampling effects on vegetation of the trail corridors of north Rocky Mountain forests. *Journal of Applied Ecology* 11, 767-772 | **secondary only** | "Vegetation more than 2 m from the edge of a trail is often little affected" |
+| Dale, D., Weaver, T. (1974). Trampling effects on vegetation of the trail corridors of north Rocky Mountain forests. *Journal of Applied Ecology* 11, 767-772 | **secondary only**. Asked for on 2026-12-24: Montana State University's repository closed the connection three times, the society's page refused (403) and the journal archive returned an error page without text. Cole's review below cites the paper for other things; no 2 m was found in its text layer | "Vegetation more than 2 m from the edge of a trail is often little affected" |
 | Cole, D. N. (about 1987). Research on soil and vegetation in wilderness: a state-of-knowledge review | scan | use and impact on trails are "highly curvilinear"; citing Weaver and Dale (1978), half the vegetation lost after 1,000 passes in grassland and 300 in forest |
 
 **What the layer takes.** `wear_m` 2: the reach over which trampling thins the cover past the
@@ -113,11 +114,12 @@ smoothstep stands in for that product. A placement multiplies its density, or it
 
 ## Not found
 
-- Tobler's own figure, so the constants 6, 3.5 and 0.05 and the off-path 3/5 are from a secondary
-  statement of the function.
+- Tobler's formula in the report's own words: his Figure II is a picture, so the constants 6, 3.5 and
+  0.05 and the off-path 3/5 are from the papers that restate the function (above).
 - IMBA's *Trail Solutions* (2004): the half rule and the 10 percent average are through the notebook
   and secondary pages only.
-- Cole (1978), Dale and Weaver (1974) and Hill and Pickering (2006) were not opened: no distance
-  curve of cover from a tread's edge was read from a primary source.
+- Cole (1978), Dale and Weaver (1974; three hosts asked on 2026-12-24) and Hill and Pickering (2006)
+  were not opened: no distance curve of cover from a tread's edge was read from a primary source, and
+  the 2 m of `wear_m` rests on the secondary sentence alone.
 - A fill slope or an angle of repose for loose fill in any trail manual opened.
 - A measured width of a bare tread against its disturbed corridor.
