@@ -1639,7 +1639,9 @@ namespace {
 // - `hold_outside`: a call for a tile outside [x0, x1] x [z0, z1] (32 m tiles) waits until
 //   `open()`, a minute at most, counted in `held_too_long` if it is still shut: a fill that waited
 //   for a build past its own ring, or built one on the tick, would wait for it.
-// - `tick_calls`: the calls made on the thread named `tick`.
+// - `tick_calls`: the calls made on the thread that made the source, which is the case's own and
+//   runs its ticks. `tick` is const because every worker reads it in every call (T461): written
+//   once builds were queued, it raced them.
 struct SlowSource {
   static constexpr auto k_deadline = std::chrono::seconds(60);
   u32 delay_ms = 0;
@@ -1651,7 +1653,7 @@ struct SlowSource {
   i64 x0 = 0, x1 = -1, z0 = 0, z1 = -1;
   bool opened = false;
   std::atomic<u32> held_too_long{0};
-  std::thread::id tick{};
+  const std::thread::id tick = std::this_thread::get_id();
   std::atomic<u32> tick_calls{0};
   std::mutex mutex;
   std::condition_variable changed;
@@ -2047,7 +2049,6 @@ TEST_CASE("scene_collision: parked workers build nothing until they are let go")
     handed = collision.stats().prefetch_submitted;
     collision.settle_ahead();  // at once: nothing it could wait for was handed over
     CHECK(slow.calls.load() == 0);
-    slow.tick = std::this_thread::get_id();
     world.update(observer_at(here), 0, true);
     const Stats s = collision.stats();  // a copy: the counters go on below
     MESSAGE(handed << " builds kept back; the fill's " << s.activated
@@ -2126,7 +2127,6 @@ TEST_CASE("scene_collision: a ring is ready once every tile's build has finished
     CHECK(slow.calls.load() == 0);
     collision.pause_ahead(false);
     collision.settle_ahead();
-    slow.tick = std::this_thread::get_id();
     CHECK(collision.ring_ready(here));
     world.update(observer_at(here), 0, true);
     const Stats s = collision.stats();
@@ -2195,7 +2195,6 @@ TEST_CASE("scene_collision: a fill that waited for a ready ring takes finished b
   scene_gen::GroundProvider ground(&k_still_ops, &g);
   SlowSource slow;
   slow.delay_ms = 40;
-  slow.tick = std::this_thread::get_id();
   const scene_gen::TileSource source{&k_slow_ops, &slow};
   renderer::SceneData scene;
   physics::World physics;
@@ -2270,12 +2269,10 @@ TEST_CASE("scene_collision: a tile activated with its build pending waits for th
   const WorldPos there{4016.0, 0.0, -2000.0};
   collision.prefetch(there);
   const u64 queued = collision.stats().prefetch_submitted;
-  slow.tick = std::this_thread::get_id();
   const auto from = std::chrono::steady_clock::now();
   world.update(observer_at(there), 0, true);
   const f64 fill_ms =
       std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - from).count();
-  slow.tick = std::thread::id{};
   const u32 tick_calls = slow.tick_calls.load();
   const u32 held = slow.held_too_long.load();
   slow.open();
