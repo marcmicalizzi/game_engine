@@ -629,8 +629,11 @@ bool Device::memory_budget(MemoryBudget& out) const noexcept {
   if (impl_->handles.allocator != nullptr) {
     VmaBudget heaps[VK_MAX_MEMORY_HEAPS] = {};
     vmaGetHeapBudgets(impl_->handles.allocator, heaps);
+    // Two counts read one after the other, while a worker may be making or freeing a buffer: the
+    // second can be the larger, and then nothing is known to be free.
     const VmaStatistics& held = heaps[largest].statistics;
-    out.heap_free_bytes = held.blockBytes - held.allocationBytes;
+    if (held.blockBytes > held.allocationBytes)
+      out.heap_free_bytes = held.blockBytes - held.allocationBytes;
   }
   return true;
 }

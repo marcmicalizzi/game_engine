@@ -9552,7 +9552,10 @@ not built or seen on a card). With no room, nothing is made and the renderer fal
   "not known" where the device refused) with `needed`, `held`, `budget` and `reserve`. An answer
   that is not a no is one information line at the same place.
 - **A test's budget** comes through `SceneRenderer::Desc::accumulation_budget`, a function and its
-  context, which no host sets.
+  context, which no host sets. This module's cases about what the accumulation draws or gives back
+  are told that none is reported (`renderer_test::unstated_budget`), so what else holds the card's
+  memory does not decide them. engine-view's own cases have no such seam: on a card nearly full
+  the two flights of `frame_loop_tests.cpp` that accumulate fail at their premise.
 - **Weak places.** The budget is the driver's estimate, and it has been seen not to see another
   process: with 17.1 GB of a 32 GB card held by a compute job it still gave this one 31,614 MiB. On
   a card shared like that the answer is a yes that is wrong, and the device's refusal is what is
@@ -9562,7 +9565,8 @@ not built or seen on a card). With no room, nothing is made and the renderer fal
 `tests/accumulation_budget_tests.cpp` holds the sums and the rule with no device, and on one: that
 the bytes asked about are the bytes then made, at the load and at a resize; that one byte short
 makes nothing and draws off's frames, at all three places; that room, and no budget reported, leave
-the asks and the frames as they were; and how often it is asked.
+the asks and the frames as they were; how often it is asked; and that with no stand-in the device's
+own budget is read.
 
 ### The accumulation switched in play
 

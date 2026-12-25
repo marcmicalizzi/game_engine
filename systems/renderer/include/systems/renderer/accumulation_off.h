@@ -50,7 +50,7 @@ const char* accumulation_room_name(AccumulationRoom room) noexcept;
 // The answer, the three numbers it was decided on, and the reserve kept beside them.
 struct AccumulationFit {
   AccumulationRoom room = AccumulationRoom::NotAsked;
-  u64 needed = 0;   // what would be made
+  u64 needed = 0;   // what would be made, less the inputs a switch on gives back first
   u64 held = 0;     // what this process holds on the card's largest heap already
   u64 budget = 0;   // what the driver lets it hold there
   u64 reserve = 0;  // left free beside it; 0 at a resize to no more than was given back for it

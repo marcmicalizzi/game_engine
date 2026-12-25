@@ -9,7 +9,8 @@
 // renderer's that never asked; with room, or with no budget reported, everything is as it was; and
 // the question is asked once at each of the three and by no frame.
 //
-// No figure of this machine's card is read: every budget here is made up.
+// Every budget here is made up but the last case's, which reads the device's own and holds no figure
+// of it.
 #include "../src/accumulation_need.h"
 
 #include "test_device.h"
@@ -815,4 +816,27 @@ TEST_CASE("accumulation budget: a load keeps room for the light cache it makes n
   CHECK(made);  // one buffer of exactly those bytes was asked for
   REQUIRE_MESSAGE(rig.resize(k_wider, k_taller), rig.error);
   CHECK(rig.renderer.accumulation_fit().reserve == plain);  // it is held by then
+}
+
+// With no stand-in, as in every host, the device answers, whichever way its card's memory stands.
+// Red with the device not asked (its budget is then "not known"), or with a no that was not obeyed.
+TEST_CASE("accumulation budget: with no stand-in the device's own budget is read") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, Kind::plain, "on", nullptr), rig.error);
+  const AccumulationFit& fit = rig.renderer.accumulation_fit();
+  const bool reported = gpu.device.features().memory_budget;
+  MESSAGE("the device's answer: " << std::string(accumulation_room_name(fit.room)) << ", held "
+                                  << fit.held / k_mib << " of " << fit.budget / k_mib << " MiB");
+  CHECK(fit.needed > 0);
+  CHECK(fit.room != AccumulationRoom::NotAsked);
+  CHECK((fit.room != AccumulationRoom::NotKnown) == reported);
+  CHECK((fit.budget > 0) == reported);
+  if (fit.room == AccumulationRoom::DoesNotFit) {
+    CHECK(rig.renderer.accumulation_off_reason() == AccumulationOffReason::NoMemory);
+  }
 }
