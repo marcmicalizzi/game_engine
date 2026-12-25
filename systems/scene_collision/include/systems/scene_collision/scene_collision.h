@@ -182,13 +182,14 @@ struct Config {
   // the same call's either way.
   f32 prefetch_radius_tiles = 0.0f;
   // **Ahead of a running walker** (T166; docs): the ring's own radius in tiles, which says when the
-  // ring will want a tile (0: `prefetch_radius_tiles` less one); the seconds of the walker's
-  // velocity (`prefetch`'s) the builds also look along; and how many builds are handed to the job
-  // system at once — the most urgent first, by when the ring will want each — beyond the tiles the
-  // ring wants now, which are always handed over (0: every build as it is found, the rule before
-  // T166, in tile order). A host sets the slots to a small multiple of its workers. The last two
-  // change no body: they say only when a build is made and on which thread. **The ring's radius
-  // does** (W286): it bounds `own_reach_m`, so a host says it whether or not it builds ahead.
+  // ring will want a tile (0: `prefetch_radius_tiles` less one and never under half a tile); the
+  // seconds of the walker's velocity (`prefetch`'s) the builds also look along; and how many builds
+  // are handed to the job system at once — the most urgent first, by when the ring will want each —
+  // beyond the tiles the ring wants now, which are always handed over (0: every build as it is
+  // found, the rule before T166, in tile order). A host sets the slots to a small multiple of its
+  // workers. The last two change no body: they say only when a build is made and on which thread.
+  // **The ring's radius does** (W286): it bounds `own_reach_m`, so a host says it whether or not it
+  // builds ahead.
   f32 ring_radius_tiles = 0.0f;
   f32 lead_s = 0.0f;
   u32 prefetch_slots = 0;
@@ -239,9 +240,9 @@ struct Config {
   // (31.63 m of a 32 m tile: a ring of one tile's radius; the walk's is 1.5, which leaves the
   // walker 16 m to go between the ring's wanting the tile and its needing it). `create` holds the
   // reach to what the ring it is told of gives (`ring_radius_tiles`, else `prefetch_radius_tiles`
-  // less one, else 1.5, the walk's own: a host whose ring is smaller must say so), down
-  // to none for a ring under 0.74 of a tile, so a host with a small ring gets the rule before W286
-  // and no gap.
+  // less one and never under half a tile, else 1.5, the walk's own: a host whose ring is smaller
+  // must say so), down to none for a ring under 0.74 of a tile, so a host with a small ring gets
+  // the rule before W286 and no gap.
   f32 own_reach_m = k_own_reach_m;
 };
 // engine-view's walk (apps/engine_view/walk.cpp): twelve of its 240 Hz ticks, 50 ms. A constant of

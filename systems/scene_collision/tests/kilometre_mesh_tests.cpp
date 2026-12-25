@@ -395,10 +395,10 @@ CityWalk walk_city(u32 clip_tiles, const facade_fixture::Sheet& sheet = {}) {
 // **The walker meets the same surface** (W272). The same walk with the sheet cut to each tile and
 // with its whole proxy in every tile. The states are not the same bits: with the whole proxy every
 // held tile's body holds the surface under the walker, so it met each triangle there in nine bodies
-// at once, where the cut leaves it in the one to four bodies whose tile or skirt it reaches, and
-// the solver sums different contact lists. The walk is the same walk: its feet within a millimetre
-// of each other at every one of the 4,800 ticks. And the cut walk is a function of its inputs: run
-// twice, every state the same.
+// at once, where the cut leaves it in one, its centre's tile's (before W286 in the one to four
+// bodies whose tile or skirt it reaches), and the solver sums different contact lists. The walk is
+// the same walk: its feet within a millimetre of each other at every one of the 4,800 ticks. And
+// the cut walk is a function of its inputs: run twice, every state the same.
 TEST_CASE("scene_collision: a walk over a mesh a kilometre across meets the same surface cut") {
   const CityWalk cut = walk_city(k_clip_tiles);
   const CityWalk again = walk_city(k_clip_tiles);
