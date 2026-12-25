@@ -107,12 +107,14 @@ function Get-Raw([string]$path) { return $(if ($IsWin) { "\\?\$path" } else { $p
 # Every folder, file and link under $pen, a file with its bytes' hash and a link with what it leads to;
 # no link is followed.
 function Get-PenState {
-  $state = foreach ($e in Get-ChildItem -LiteralPath $pen -Recurse -Force | Sort-Object FullName) {
+  [string[]]$state = foreach ($e in Get-ChildItem -LiteralPath $pen -Recurse -Force) {
     if ($e.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { "$($e.FullName) -> $($e.LinkTarget)" }
     # By its raw name on Windows, or `mark.` would be read as `mark`.
     elseif ($e -is [System.IO.FileInfo]) { "$($e.FullName) $([System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.IO.File]::ReadAllBytes((Get-Raw $e.FullName)))))" }
     else { $e.FullName }
   }
+  # By characters: to a language's order two names a joiner apart are one, and which comes first is chance.
+  [System.Array]::Sort($state, [System.StringComparer]::Ordinal)
   return $state -join "`n"
 }
 # That state without $folder and what is in it.
@@ -424,8 +426,109 @@ exit $LASTEXITCODE
     $run = Invoke-Exporter $worksExporter $caller @('-Out', (Join-Path $sdks 'zipped'), '-Zip', $case.Zip, '-Force')
     Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare $case.Says)) -and (Get-PenState) -ceq $was) "a zip that is $($case.What) is refused before anything is written"
   }
-  $run = Invoke-Exporter $worksExporter $caller @('-Out', $beside, '-Zip', "$beside.zip")
-  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare "$beside $noMark"))) 'and an old one beside the output, by its name, is not'
+  $run = Invoke-Exporter $worksExporter $caller @('-Out', $beside, '-Zip', "$beside.zip", '-Force')
+  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare "$beside $noMark"))) 'and an old one beside the output, by its name, is not, -Force'
+
+  # Nor is it any file (T488): one that is there goes with -Force alone and only by a name that ends in .zip,
+  # and a new one has that name too. With -Force each refusal is asked over an old export, and without for an
+  # output not there yet, so with the refusal broken the one is emptied or the other made, and that is seen.
+  # No run here gets as far as the zip, which is written last: that it is written needs a build, below.
+  $zips = Join-Path $pen 'outer/zips'
+  $older = Join-Path $sdks 'zip-older'
+  $fresh = Join-Path $sdks 'zip-fresh'
+  Add-OldExport $older
+  Add-File (Join-Path $older $markName) 'a mark'
+  $joiner = [char]0x200D  # drawn as nothing, and to a comparison by a language's rules it is nothing
+  $accent = [char]0x301
+  $oldZip = Join-Path $zips 'old.zip'
+  $thesis = Join-Path $zips 'thesis.txt'
+  foreach ($name in 'old.zip', 'LOUD.ZIP', 'thesis.txt', 'thesis.zip.txt', 'thesis.zipped', "odd.z${joiner}ip", "odd.zip$joiner", "odd.${accent}zip", "odd.z${accent}ip", 'folder.zip/words.txt', 'target/words.txt') { Add-File (Join-Path $zips $name) "kept: $name" }
+  $null = Add-Link (Join-Path $zips 'link.zip') (Join-Path $zips 'target')
+  $nowhere = Join-Path $zips 'nowhere'
+  New-Item -ItemType Directory -Force -Path $nowhere | Out-Null
+  $null = Add-Link (Join-Path $zips 'lost.zip') $nowhere
+  [System.IO.Directory]::Delete($nowhere)
+  $noZip = 'does not end in .zip'
+  $oddly = Join-Path $zips 'odd.'
+  $refused = @(
+    @{ What = 'an old zip'; Zip = $oldZip; Plain = 'is already there; -Force replaces it' }
+    @{ What = 'a file of another name'; Zip = $thesis; Plain = $noZip; Forced = $noZip }
+    @{ What = 'a new file with no ending'; Zip = (Join-Path $zips 'new'); Plain = $noZip; Forced = $noZip }
+    @{ What = 'a new file of another ending, .zip before it'; Zip = (Join-Path $zips 'new.zip.txt'); Forced = $noZip }
+    @{ What = 'a file with .zip before its ending'; Zip = "$thesis".Replace('.txt', '.zip.txt'); Forced = $noZip }
+    @{ What = 'a file whose ending begins with zip'; Zip = "$thesis".Replace('.txt', '.zipped'); Forced = $noZip }
+    # What a run says goes through its console's characters, so of these the name's beginning is looked for.
+    @{ What = 'a file with a joiner in its .zip'; Zip = "${oddly}z${joiner}ip"; Named = $oddly; Forced = $noZip }
+    @{ What = 'a file with a joiner after its .zip'; Zip = "${oddly}zip$joiner"; Named = $oddly; Forced = $noZip }
+    @{ What = 'a file with a joining accent after its dot'; Zip = "${oddly}${accent}zip"; Named = $oddly; Forced = $noZip }
+    @{ What = 'a file with a joining accent after its z'; Zip = "${oddly}z${accent}ip"; Named = $oddly; Forced = $noZip }
+    @{ What = 'an old zip, a dot after it'; Zip = "$oldZip."; Forced = $noZip }
+    @{ What = 'an old zip, a space after it'; Zip = "$oldZip "; Forced = $noZip }
+    @{ What = 'an old zip, a separator after it'; Zip = "$oldZip$slash"; Forced = $noZip }
+    @{ What = 'a folder called .zip'; Zip = (Join-Path $zips 'folder.zip'); Plain = 'is a folder'; Forced = 'is a folder' }
+    @{ What = 'a link called .zip'; Zip = (Join-Path $zips 'link.zip'); Plain = 'is a link'; Forced = 'is a link' }
+    @{ What = 'a link called .zip that leads nowhere'; Zip = (Join-Path $zips 'lost.zip'); Forced = 'is a link' }
+    @{ What = 'a file in a file'; Zip = (Join-Path $oldZip 'sdk.zip'); Forced = 'can have no folder made for it' }
+  )
+  if ($canLinkFiles) {
+    $null = [System.IO.File]::CreateSymbolicLink((Join-Path $zips 'file-link.zip'), $oldZip)
+    $refused += @{ What = 'a link to an old zip'; Zip = (Join-Path $zips 'file-link.zip'); Forced = 'is a link' }
+  }
+  if ($IsWin) {
+    Add-File (Join-Path $zips 'read-only.zip') 'kept'
+    [System.IO.File]::SetAttributes((Join-Path $zips 'read-only.zip'), [System.IO.FileAttributes]::ReadOnly)
+    $noName = 'has a name Windows does not take as it is written'
+    $refused += @(
+      @{ What = 'an old zip in another case'; Zip = (Join-Path $zips 'OLD.zip'); Plain = 'is already there; -Force replaces it' }
+      @{ What = 'an old zip by a \\?\ path'; Zip = "\\?\$oldZip"; Named = $oldZip; Plain = 'is already there; -Force replaces it' }
+      @{ What = 'a read-only zip'; Zip = (Join-Path $zips 'read-only.zip'); Forced = 'is read-only' }
+      @{ What = 'a stream of an old zip'; Zip = "${oldZip}:words"; Forced = 'could not be followed to where it leads' }
+      @{ What = 'a stream called .zip of a file of another name'; Zip = "${thesis}:words.zip"; Forced = 'could not be followed to where it leads' }
+      # Before Windows 11 a device in whatever folder, so there it is no path to follow.
+      @{ What = 'a device''s name'; Zip = (Join-Path $zips 'Con.v1.zip'); Forced = $noName, 'could not be followed to where it leads' }
+      @{ What = 'in a folder of a device''s name'; Zip = (Join-Path $zips 'aux/sdk.zip'); Forced = $noName }
+      @{ What = 'in a folder whose name ends in a space'; Zip = "$zips\new \sdk.zip"; Forced = $noName }
+      @{ What = 'a name with a character none may have'; Zip = "$zips\what?.zip"; Forced = $noName }
+      @{ What = 'a name longer than one may be'; Zip = "$zips\$('k' * 256).zip"; Forced = $noName })
+    # The short name Windows gives thesis.zipped, where the drive has such names: it ends in .ZIP.
+    $short = Join-Path $zips 'THESIS~1.ZIP'
+    if (Test-Path -LiteralPath $short) {
+      $refused += @{ What = 'the short name of a file that ends in .zipped'; Zip = $short; Forced = $noZip }
+      $refused += @{ What = 'that short name by a \\?\ path'; Zip = "\\?\$short"; Forced = $noZip }
+    }
+    else { Write-Host '  note  this drive keeps no short names: the case of a zip by one is not run' }
+  }
+  # Beside the comparison of names and bytes, when each file was written and what is set on it.
+  function Get-ZipTimes { return @(Get-ChildItem -LiteralPath $zips, $older -Recurse -Force | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }) -join "`n" }
+  foreach ($case in $refused) {
+    foreach ($force in @(if ($case.Plain) { $false }) + @(if ($case.Forced) { $true })) {
+      $was = Get-PenState
+      $times = Get-ZipTimes
+      $label = "a zip that is $($case.What)$(if ($force) { ', -Force over an export' })"
+      $run = Invoke-Exporter $worksExporter $caller (@('-Out', $(if ($force) { $older } else { $fresh }), '-Zip', $case.Zip) + @(if ($force) { '-Force' }))
+      $bare = Get-Bare $run.Output
+      $says = @($(if ($force) { $case.Forced } else { $case.Plain }) | Where-Object { $bare.Contains((Get-Bare $_)) })
+      $named = $bare.Contains((Get-Bare "the zip $(if ($case.Named) { $case.Named } else { $case.Zip })"))
+      Check ($run.Code -eq 2 -and $says.Count -gt 0 -and $named -and -not $bare.Contains($wentOn)) "refused, naming it: $label"
+      Check ((Get-PenState) -ceq $was -and (Get-ZipTimes) -ceq $times) "and nothing was made, changed or removed: $label"
+    }
+  }
+  # And what only looks like one of those is taken: the export goes on to where every export here stops.
+  $taken = @(
+    @{ What = 'an old zip'; Zip = $oldZip; Force = $true }
+    @{ What = 'an old zip in capitals'; Zip = (Join-Path $zips 'LOUD.ZIP'); Force = $true }
+    @{ What = 'a new zip in new folders with names like refused ones'; Zip = (Join-Path $zips 'new.zip/console v1.2/com10.zip') }
+    @{ What = 'a new zip with dots, brackets and accents in its name'; Zip = (Join-Path $zips "..[a] v1.2 $([char]0xE9)$accent.txt.zip") }
+    @{ What = 'a new zip with nothing before its ending'; Zip = (Join-Path $zips '.zip') }
+  )
+  if ($IsWin) { $taken += @{ What = 'an old zip in another case, by a \\?\ path'; Zip = "\\?\$zips\OLD.zip"; Force = $true } }
+  $number = 0
+  foreach ($case in $taken) {
+    $to = if ($case.Force) { $older } else { "$fresh-$(($number++))" }
+    $was = Get-PenState
+    $run = Invoke-Exporter $worksExporter $caller (@('-Out', $to, '-Zip', $case.Zip) + @(if ($case.Force) { '-Force' }))
+    Check (Test-Replaced $run $to $was) "not refused, and nothing touched but the output: a zip that is $($case.What)$(if ($case.Force) { ', -Force over an export' })"
+  }
 
   # An export that stopped part way, by the exporter's own doing: its mark is there, so it is replaced.
   $halfWay = Join-Path $sdks 'half-way'
@@ -709,8 +812,19 @@ try {
 
   # ---- export -----------------------------------------------------------------------------------
   $t = Get-Date
-  $export = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk)
+  # The zip of it goes into a folder not there yet, and the second export's over a file that is no archive,
+  # so that the one that is there afterwards is the second's (T488).
+  $sdkZip = Join-Path $scratch 'zips/new/sdk.zip'
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  function Get-ZipEntries([string]$at) {
+    try { $archive = [System.IO.Compression.ZipFile]::OpenRead($at) } catch { return }
+    try { return @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') }) } finally { $archive.Dispose() }
+  }
+  $export = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk, '-Zip', $sdkZip)
   Check ($export.Code -eq 0) "export-game-sdk exits 0 ($([int]((Get-Date) - $t).TotalSeconds) s): $($export.Output.Substring(0, [Math]::Min(300, $export.Output.Length)))"
+  $entries = @(Get-ZipEntries $sdkZip)
+  Check ($entries -ccontains 'sdk/sdk.json' -and $entries -ccontains "sdk/$markName") "-Zip writes the SDK's zip where there was none, and its folder ($($entries.Count) entries)"
+  [System.IO.File]::WriteAllText($sdkZip, 'an old zip')
   # The finished export keeps its mark, so a later one may replace it (T481): what is checked from here
   # on is the second, written with -Force over the first and a file the first did not have.
   Check (Test-Path -LiteralPath (Join-Path $sdk $markName) -PathType Leaf) 'the finished SDK carries the export''s mark'
@@ -719,8 +833,10 @@ try {
   $again = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk)
   Check ($again.Code -eq 2 -and (Test-Path -LiteralPath $stray)) 'a second export onto it is refused without -Force'
   $t = Get-Date
-  $again = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk, '-Force')
+  $again = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk, '-Zip', $sdkZip, '-Force')
   Check ($again.Code -eq 0 -and -not (Test-Path -LiteralPath $stray)) "and replaces it with -Force ($([int]((Get-Date) - $t).TotalSeconds) s): $($again.Output.Substring(0, [Math]::Min(300, $again.Output.Length)))"
+  $entries = @(Get-ZipEntries $sdkZip)
+  Check ($entries -ccontains 'sdk/sdk.json' -and $entries -cnotcontains 'sdk/include/stray.h') "and the file its -Zip names with it ($($entries.Count) entries)"
   foreach ($rel in @($markName, 'sdk.json', 'README.md', 'LICENSE', 'NOTICE', 'third_party/LICENSES.md', 'third_party/licenses/index.json',
                      'tools/lib/ThirdPartyNotices.psm1', 'tools/lib/LicenseCheck.psm1', 'bin/engine-view.exe', 'bin/schemac.exe',
                      'bin/engine-content.exe', 'bin/engine-host.exe', 'bin/engine-cli.exe', 'shell/index.html', 'bin/game/walk_poc.dll',

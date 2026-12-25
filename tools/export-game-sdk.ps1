@@ -65,8 +65,10 @@
   Before anything else, with -Force or without, mark or none, it refuses an -Out that is this repository, holds it
   or is inside it, by whatever path either is named (a relative path, another case, a link, a drive
   made with New-PSDrive: Get-PathOverlap in lib/GameContent.psm1; roadmap T481), and one it cannot
-  follow to where it leads. -Zip is held to the same, there and then; it replaces a file, and is refused
-  where it is a folder, or is the output, holds it or is inside it.
+  follow to where it leads. -Zip is held to the same, there and then, and is refused where it is the output,
+  holds it or is inside it. It names a file that ends in .zip, a new one too, and one already there is
+  replaced only with -Force; a folder, a link, a read-only file and a file of another name are never
+  (roadmap T488).
   A scene whose ruins kit would be written anywhere but inside -Out (it climbs with `..`, is a whole path,
   names a drive, has a name Windows does not take as written) is refused before anything is written, naming
   the scene and the kit (roadmap T484).
@@ -168,6 +170,35 @@ function Assert-Replaceable {
   if (-not $Force) { Refuse "$OutDir exists and is not empty; -Force replaces it" }
   Assert-CallerOutside $OutDir
 }
+# The names in a path that Windows does not take as they are written: it drops a dot or a space at a
+# path's end, so `.. ` is a name in one and a climb at its end; a device's name is the device in whatever
+# folder; and one it cannot write is found too late.
+function Get-OddNames([string]$path) {
+  return $path.Split([char[]]'\/') | Where-Object { $_ -notin '.', '..' -and ($_ -match '[. ]$|[\x00-\x1f<>"|?*]|^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)' -or $_.Length -gt 255) }
+}
+# What -Zip may name (T488): a file that ends in .zip and is not there, or with -Force one that is. A file
+# carries no mark, so its name is all that says it may be replaced; it is asked of a new one too, which
+# could otherwise be written once and never again. Of the path as given and as the file system has it, since
+# Windows reads `old.zip.` as `old.zip` and may call thesis.zipped THESIS~1.ZIP. By characters, case aside
+# as Windows has it: by a language's rules one that is drawn as nothing is nothing.
+function Assert-ZipReplaceable {
+  if ($IsWin -and @(Get-OddNames $zipPath.Substring([System.IO.Path]::GetPathRoot($zipPath).Length)).Count -gt 0) { Refuse "the zip $zipPath has a name Windows does not take as it is written; name another file" }
+  $there = $null
+  try { $there = [System.IO.File]::GetAttributes($zipPath) }
+  catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { }
+  catch { Refuse "the zip $zipPath could not be looked at, so what is there may be any file: $($_.Exception.Message)" }
+  $kept = 'so it was not touched, and -Force does not change that; name another file'
+  if ($there -band [System.IO.FileAttributes]::ReparsePoint) { Refuse "the zip $zipPath is a link, $kept" }
+  if ($there -band [System.IO.FileAttributes]::Directory) { Refuse "the zip $zipPath is a folder, $kept" }
+  foreach ($name in $Zip, $zipPath) {
+    if (-not $name.EndsWith('.zip', [System.StringComparison]::OrdinalIgnoreCase)) { Refuse "the zip $Zip ($zipPath) does not end in .zip, and no other file is written or replaced; name one that does" }
+  }
+  if ($there -band [System.IO.FileAttributes]::ReadOnly) { Refuse "the zip $zipPath is read-only, $kept" }
+  if ($null -ne $there -and -not $Force) { Refuse "the zip $zipPath is already there; -Force replaces it" }
+  $above = Split-Path $zipPath -Parent
+  while ($above -and -not (Test-Path -LiteralPath $above)) { $above = Split-Path $above -Parent }
+  if (-not $above -or -not (Test-Path -LiteralPath $above -PathType Container)) { Refuse "the zip $zipPath can have no folder made for it: $(if ($above) { "$above is a file" } else { 'its drive or share is not there' })" }
+}
 # The one place that removes an export: whole, stopped part way or half removed. It asks every question
 # but -Force itself, the repository's first, so no caller can leave one out, and asks them all before
 # anything goes. sdk.json goes first, so that a removal stopped part way (a program still running from
@@ -208,11 +239,11 @@ $OutDir = Get-PlainPath (Get-OwnPath $OutDir)
 if ($Zip) {
   $zipPath = Full $Zip
   Assert-OutsideRepository 'zip' $Zip $zipPath
-  $zipPath = Get-PlainPath (Get-OwnPath $zipPath)
-  # What the zip replaces is one file: never a folder, whose removal the mark alone allows.
+  # In full once more: a short name after a \\?\ is the file's own only without it.
+  $zipPath = Full (Get-PlainPath (Get-OwnPath $zipPath))
   $overlap = Get-PathOverlap -Path $zipPath -Root $OutDir
   if ($overlap) { Refuse "the zip $zipPath $overlap the output $OutDir; name a file beside it" }
-  if (Test-Path -LiteralPath $zipPath -PathType Container) { Refuse "the zip $zipPath is a folder; name a file" }
+  Assert-ZipReplaceable
 }
 Assert-Replaceable
 # The owner's local folder (game_engine_local, beside the primary checkout) is where generated outputs live, so an SDK
@@ -312,10 +343,7 @@ function Get-KitTarget([string]$scene, [string]$copied, [string]$kit) {
   $path = $kit.Replace('\', '/')
   # No path from the scene's folder: one from a root, or of a drive, a provider or a stream, by its colon.
   if ($path.StartsWith('/') -or $path.Contains(':')) { Refuse "$named, which is no path from the scene's folder; nothing was exported" }
-  # Windows drops a dot or a space at the end of a path, so `.. ` is a name in one and a climb at its end;
-  # a device's name is the device in whatever folder; and a name it cannot write is found too late.
-  $odd = @($path.Split('/') | Where-Object { $_ -notin '.', '..' -and ($_ -match '[. ]$|[\x00-\x1f<>"|?*]|^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)' -or $_.Length -gt 255) })
-  if ($odd.Count -gt 0) { Refuse "$named, a path with a name Windows does not take as it is written; nothing was exported" }
+  if (@(Get-OddNames $path).Count -gt 0) { Refuse "$named, a path with a name Windows does not take as it is written; nothing was exported" }
   try { $target = [System.IO.Path]::GetFullPath((Join-Path (Split-Path $copied -Parent) $path)) }
   catch { Refuse "$named, which is no path: $($_.Exception.Message); nothing was exported" }
   Assert-InOutput $target $named
@@ -679,6 +707,8 @@ Write-Utf8 (Join-Path $OutDir 'README.md') $readme
 $bytes = (Get-ChildItem -LiteralPath $OutDir -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("sdk:      {0} ({1:N1} MB, {2} files)" -f $OutDir, ($bytes / 1MB), (Get-ChildItem -LiteralPath $OutDir -Recurse -File).Count)
 if ($Zip) {
+  # Asked again, since an export takes a while: a file that came here meanwhile is nobody's old zip.
+  Assert-ZipReplaceable
   New-Item -ItemType Directory -Force -Path (Split-Path $zipPath -Parent) | Out-Null
   if (Test-Path -LiteralPath $zipPath -PathType Leaf) { Remove-Item -LiteralPath $zipPath -Force }
   Add-Type -AssemblyName System.IO.Compression.FileSystem

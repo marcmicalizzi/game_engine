@@ -88,7 +88,7 @@ refuse the export:
   removed only once every text is found, and only where it carries an export's mark
   ([game authoring](../game-authoring.md#the-sdk-a-folder-three-commands)), which one exported before
   2026-12-25 does not;
-- **the `-Zip`** is not written, and one already there is an earlier export's.
+- **the `-Zip`** is not written, and one already there stays as it was, with `-Force` too.
 
 The notices are then the first thing written after the mark, and `sdk.json`, the file by which `new-game-repo.ps1`, a
 game's scripts and `package-game.ps1` know an SDK, is written after all that a package is made from. An

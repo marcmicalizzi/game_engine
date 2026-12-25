@@ -100,10 +100,24 @@ one that begins with `\\?\` and has a name ending in a dot or a space, which is 
 that beginning. It
 does not see through a drive letter made with `subst`, a volume mounted on a folder or a share of the
 machine's own disks: give `-Out` by its drive. It knows one checkout, the one its script is in; what
-keeps another one, or this one by a name it does not see through, is that neither has a mark. `-Zip` is
-held to the comparison at the same place, before anything is written; the mark is no matter of its: it
-replaces a file already there, and is refused where it is a folder, or is the output, holds it or is
-inside it. A build without the hotload capability, whose
+keeps another one, or this one by a name it does not see through, is that neither has a mark.
+
+**`-Zip` names a file that ends in `.zip`, and replaces one already there only with `-Force`** (T488). Until
+2026-12-25 it replaced whatever file it was given, so a mistyped path lost one. It is held to the
+comparison above, and refused where it is the output, holds it or is inside it; then, with `-Force` as
+without, where what is there is a folder, a link (its target may be anything) or a read-only file, and
+where the name does not end in `.zip`. A file carries no mark, so its name is all that says it may be
+replaced, and a **new** zip needs that name too: an SDK packed to `sdk` could be written once and never
+again. The ending is asked of the path as it was given and of the file it leads to, because Windows takes
+`old.zip.` for `old.zip` and may know `thesis.zipped` as `THESIS~1.ZIP`; it is compared character by
+character, `.ZIP` as good as `.zip`, and never by a language's rules, to which a character drawn as nothing
+is nothing. A name Windows does not take as it is written is refused as a kit's is below, and so is a
+place where no folder can be made. All of it is told before the old export is removed and before anything
+is written, so a run refused for its `-Zip` leaves the old folder, the old zip and everything else as they
+were. It is asked once more just before the zip is written: a file that came there during the export
+is not written over without `-Force`, and the SDK is then whole and has no zip.
+
+A build without the hotload capability, whose
 `build/<preset>/game_modules/build_config.cmake` does not exist, is refused after that, and so is one
 in which a third-party component's licence text cannot be found
 ([package notices](ci/package-notices.md#the-sdk)). A scene names the ruins kit that is generated
@@ -119,7 +133,8 @@ holds the build it is exported from. Every question about the folder is asked ag
 emptied; what another program changes in it after that is not seen. What can still cost an old export is
 found only after it has gone: one of the build's programs that does not start or fails (`engine-content`
 for a kit, `engine-view` for the action map and its version), or a full disk. The folder then has the mark
-and no `sdk.json`, and the next `-Force` replaces it.
+and no `sdk.json`, and the next `-Force` replaces it. The old zip is there until the new SDK is finished
+and goes just before the new zip is begun, so a full disk while that is written costs it.
 
 The SDK's `README.md` describes it; in short:
 
