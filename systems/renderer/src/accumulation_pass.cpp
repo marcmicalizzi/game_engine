@@ -1,6 +1,7 @@
 #include <accumulation_pass.h>
 #include <cstring>
 #include <motion_pass.h>
+#include <noted_buffer.h>
 #include <renderer_log.h>
 #include <shaders/accumulate.spv.h>
 
@@ -43,9 +44,9 @@ bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const 
   }
   params_.resize(frames_in_flight);
   for (gfx::BufferResource& block : params_) {
-    if (!gfx::create_buffer(device, sizeof(AccumulateParams) * k_max_views,
-                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
-                            block, error)) {
+    if (!make_noted_buffer(device, "accumulation blocks", sizeof(AccumulateParams) * k_max_views,
+                           gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
+                           block, refusal_, error)) {
       return false;
     }
   }
@@ -53,9 +54,9 @@ bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const 
   // CPU before the slot's frame counts.
   census_.resize(frames_in_flight);
   for (gfx::BufferResource& block : census_) {
-    if (!gfx::create_buffer(device, k_census_words * sizeof(u32),
-                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
-                            block, error)) {
+    if (!make_noted_buffer(device, "accumulation census", k_census_words * sizeof(u32),
+                           gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
+                           block, refusal_, error)) {
       return false;
     }
     std::memset(block.mapped, 0, k_census_words * sizeof(u32));
@@ -65,13 +66,15 @@ bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const 
 
 bool AccumulationPass::create_images(std::string* error) {
   gfx::BindlessSet& bindless = scene_->bindless();
+  refusal_ = MemoryRefusal{};
   for (u32 i = 0; i < 2; ++i) {
     if (!gfx::create_image_2d(*device_, width_, height_, k_frame_pass_format,
                               gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled, images_[i],
-                              error) ||
-        !gfx::create_image_view(*device_, images_[i], image_views_[i], error)) {
+                              error)) {
+      refusal_ = MemoryRefusal{"accumulated image", u64{width_} * height_ * 8};
       return false;
     }
+    if (!gfx::create_image_view(*device_, images_[i], image_views_[i], error)) return false;
     storage_slots_[i] = bindless.add_storage_image(image_views_[i]);
     sampled_slots_[i] =
         bindless.add_sampled_image(image_views_[i], gfx::ImageLayout::ShaderReadOnly);
@@ -88,9 +91,9 @@ bool AccumulationPass::create_images(std::string* error) {
   // asked.
   if (options_.light_follow != k_accumulate_light_off && !options_.mean) {
     for (gfx::BufferResource& block : light_) {
-      if (!gfx::create_buffer(*device_, u64{width_} * height_ * sizeof(f32),
-                              gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
-                              false, block, error)) {
+      if (!make_noted_buffer(*device_, "light samples", u64{width_} * height_ * sizeof(f32),
+                             gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
+                             false, block, refusal_, error)) {
         return false;
       }
     }
@@ -98,9 +101,9 @@ bool AccumulationPass::create_images(std::string* error) {
   // R317: the second witness keeps each pixel's samples' moments, a uint2 a pixel, only when asked.
   moments_written_ = false;
   if (options_.light_moments > 0.0f && !options_.mean) {
-    if (!gfx::create_buffer(*device_, u64{width_} * height_ * 2 * sizeof(u32),
-                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
-                            false, moments_, error)) {
+    if (!make_noted_buffer(*device_, "light moments", u64{width_} * height_ * 2 * sizeof(u32),
+                           gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, false,
+                           moments_, refusal_, error)) {
       return false;
     }
   }

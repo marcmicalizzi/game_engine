@@ -66,6 +66,8 @@ engine_module(NAME renderer LAYER systems
           src/exposure_pass.cpp
           # R162: the sun's ray on alternating pixels, under renderer.shadow.sun_alternate.
           src/sun_alternate.cpp
+          # R495: what the accumulation falls to where the device has no memory for it.
+          src/accumulation_fallback.cpp
           # R391: the white balance, a frame pass under renderer.display.white.
           src/white_balance_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
@@ -109,6 +111,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/world_translation_tests.cpp tests/hdr_output_tests.cpp
                     # R154: sampling over time's inputs (the offset, the motion pass, off is exact).
                     tests/motion_tests.cpp tests/accumulation_tests.cpp
+                    # R495: each of the accumulation's allocations refused, at the load and at a resize.
+                    tests/accumulation_memory_tests.cpp
                     # R194: the trail a mover leaves under the accumulation, by kind of motion.
                     tests/trail_tests.cpp
                     # R272: light that moves over a still surface under the accumulation.

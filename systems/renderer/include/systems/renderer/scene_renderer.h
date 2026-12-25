@@ -42,6 +42,7 @@
 #include <domain/gfx/resources.h>
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/shader_library.h>
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/exposure.h>
 #include <systems/renderer/far_forest_handoff.h>
@@ -1347,6 +1348,12 @@ class SceneRenderer {
   // blocks; renderer.md, "Sampling over time: the accumulation"): zero without it. The linear
   // image and the encode it draws through are the frame passes'.
   u64 accumulation_bytes() const noexcept;
+  // **Why the accumulation is off** (accumulation_off.h; renderer.md, "A card with no room for the
+  // accumulation"; R495), for whoever shows the setting: `NoMemory` once the device refused it, at
+  // the load or at a resize, for the rest of this renderer's life; and what was refused then, empty
+  // otherwise. Asked between frames, on the renderer's thread.
+  AccumulationOffReason accumulation_off_reason() const noexcept;
+  const MemoryRefusal& accumulation_refusal() const noexcept { return accumulation_refusal_; }
   // The device bytes of the Hi-Z pyramid and the depth image (R4 stage 1): zero until a frame or a
   // setting reads them — two-pass occlusion or the occlusion term for the one, the direct path or
   // the resolve by pixel class for the other.
@@ -1675,8 +1682,21 @@ class SceneRenderer {
   // with the scene's other tables, so every pass that reads the scene stands after the fit.
   gfx::RgBuffer record_live_fit(gfx::RenderGraph& graph, gfx::RgBuffer table);
   // The engine's own accumulation (src/accumulation_pass.h): null unless
-  // `renderer.reconstruction.accumulation` is on or mean.
+  // `renderer.reconstruction.accumulation` is on or mean, and the device had room for it.
   class AccumulationPass* accumulation_ = nullptr;
+  // **The fall to off** (src/accumulation_fallback.cpp; R495). `create_inputs` makes the motion
+  // pass, `create_accumulation` that and all the accumulation needs, `resize_accumulation` the
+  // screen-sized part of it again; where either returned false, `fall_from_accumulation` is the one
+  // place that decides: false with `why` for anything but memory refused under `on`, and otherwise
+  // the whole of off, in `resolved_` and on the device, said once in the log.
+  MemoryRefusal accumulation_refusal_;  // what made this renderer fall; empty while it has not
+  MemoryRefusal linear_refusal_;        // `create_linear_target`'s last, empty where it was made
+  bool create_inputs(std::string* error);
+  bool create_accumulation(std::string* error);
+  bool resize_accumulation(std::string* error);
+  void release_accumulation_screen() noexcept;
+  bool fall_from_accumulation(const std::string& why, std::string* error);
+  void destroy_linear_pipelines() noexcept;
   // The sun's ray on alternating pixels (src/sun_alternate.h; R162): null unless
   // `renderer.shadow.sun_alternate` is on beside what it needs (settings.cpp says what). The
   // functions are sun_alternate.cpp's; `dispatch_sun_pass` records one view of the sun pass, with

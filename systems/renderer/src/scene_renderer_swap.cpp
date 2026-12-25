@@ -122,7 +122,12 @@ bool map_slot(ScenePipelineSlot slot) noexcept {
 
 }  // namespace
 
-bool SceneRenderer::request_settings(const ResolvedSettings& next, std::string* error) {
+bool SceneRenderer::request_settings(const ResolvedSettings& asked, std::string* error) {
+  // A host resolves its settings from the tunables each time, so after a fall it still asks for
+  // the accumulation this renderer has no room for (R495): the same change without it, or a change
+  // of the maps alone would read as one of the accumulation and be refused for a rebuild.
+  ResolvedSettings next = asked;
+  if (accumulation_refusal_.any() && next.accumulation == Accumulation::On) accumulation_off(next);
   const auto refuse = [&](const char* why) {
     if (error != nullptr) *error = why;
     return false;

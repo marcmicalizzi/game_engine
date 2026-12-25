@@ -14,6 +14,7 @@
 // body, a view at a time).
 
 #include <domain/gfx/render_graph.h>
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/view_set.h>
 
@@ -61,6 +62,10 @@ class SunAlternate {
   void destroy() noexcept;
   // The histories at the target's new size, which hold nothing.
   bool resize(const ViewSet& views, std::string* error);
+  // The histories given back ahead of a `resize` (R495, as the accumulation's images are).
+  void release_screen() noexcept;
+  // What the device would not give the last `create` or `resize` that returned false (R495).
+  const MemoryRefusal& refusal() const noexcept { return refusal_; }
 
   // Once in a frame that runs the pass, before it is added to the graph. `vectors_first`: the
   // frame's motion pass is recorded ahead of it (`renderer.motion.place`'s default).
@@ -79,6 +84,7 @@ class SunAlternate {
   const gfx::Device* device_ = nullptr;
   const GpuScene* scene_ = nullptr;
   const MotionPass* motion_ = nullptr;
+  MemoryRefusal refusal_;               // `refusal`
   gfx::BufferResource history_[2];      // the views' planes back to back, swapped every frame
   Vector<gfx::BufferResource> params_;  // per frame slot: SunAlternateParams a view, host-visible
   u64 view_offset_[k_max_views] = {};   // each view's first word

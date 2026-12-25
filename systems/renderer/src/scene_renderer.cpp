@@ -1542,14 +1542,16 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
 // sampled one for the encode; registered in the scene's bindless set at both bindings.
 bool SceneRenderer::create_linear_target(std::string* error) {
   destroy_linear_target();
+  linear_refusal_ = MemoryRefusal{};
   const gfx::Device& device = *device_;
   if (!gfx::create_image_2d(
           device, width_, height_, k_frame_pass_format,
           gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled,
-          linear_, error) ||
-      !gfx::create_image_view(device, linear_, linear_view_, error)) {
+          linear_, error)) {
+    linear_refusal_ = MemoryRefusal{"linear image", u64{width_} * height_ * 8};  // R495
     return false;
   }
+  if (!gfx::create_image_view(device, linear_, linear_view_, error)) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
   linear_storage_slot_ = bindless.add_storage_image(linear_view_);
   linear_sampled_slot_ = bindless.add_sampled_image(linear_view_, gfx::ImageLayout::ShaderReadOnly);
@@ -1809,6 +1811,24 @@ bool SceneRenderer::create_motion(std::string* error) {
     }
   }
   if (!resolved_.reconstruction_inputs) return batch.end(error);
+  // **The engine's own accumulation** (accumulation_pass.h; renderer.md, "Sampling over time: the
+  // accumulation"), only under `renderer.reconstruction.accumulation`; where the device has no
+  // room for it the renderer goes on without it (R495; accumulation_off.h). The batch ends first
+  // whatever was refused: it holds the address of the pass's own pipeline until then.
+  if (resolved_.accumulation != Accumulation::Off) {
+    std::string why;
+    const bool made = create_accumulation(&why);
+    return batch.end(error) && (made || fall_from_accumulation(why, error));
+  }
+  if (!create_inputs(error)) return false;
+  // **A provider named outright** (reconstruction_pass.h; renderer.md, "Sampling over time: a
+  // reconstruction provider"; R159), through the same stage as the engine's own.
+  if (resolved_.reconstruction_provider[0] != '\0')
+    return batch.end(error) && create_reconstruction(error);
+  return batch.end(error);
+}
+
+bool SceneRenderer::create_inputs(std::string* error) {
   motion_ = new MotionPass;
   if (!motion_->create(*device_, *scene_, views_, desc_.frames_in_flight, error)) return false;
   // What the inputs keep on the device, said once at load (renderer.md, "Sampling over time: the
@@ -1816,14 +1836,15 @@ bool SceneRenderer::create_motion(std::string* error) {
   ENGINE_LOG_INFO(log_renderer, "sampling over time's inputs",
                   log::field("device_bytes", motion_->device_bytes()),
                   log::field("pool_bytes", scene_->deform_pool.size));
-  // **A provider named outright** (reconstruction_pass.h; renderer.md, "Sampling over time: a
-  // reconstruction provider"; R159), through the same stage as the engine's own.
-  if (resolved_.reconstruction_provider[0] != '\0')
-    return batch.end(error) && create_reconstruction(error);
-  // **The engine's own accumulation** (accumulation_pass.h; renderer.md, "Sampling over time: the
-  // accumulation"), only under `renderer.reconstruction.accumulation`: a frame pass of the
-  // renderer's own, after every pass that composites light.
-  if (resolved_.accumulation == Accumulation::Off) return batch.end(error);
+  return true;
+}
+
+// The inputs, the accumulation as a frame pass of the renderer's own after every pass that
+// composites light, and the sun's alternating rays where they are asked for. Inside
+// `create_motion`'s batch, and false with whatever was made still made (`fall_from_accumulation`).
+bool SceneRenderer::create_accumulation(std::string* error) {
+  linear_refusal_ = MemoryRefusal{};
+  if (!create_inputs(error)) return false;
   motion_->set_phases(resolved_.reconstruction_phases);
   AccumulationPass::Options options;
   options.mean = resolved_.accumulation == Accumulation::Mean;
@@ -1855,8 +1876,7 @@ bool SceneRenderer::create_motion(std::string* error) {
                   log::field("device_bytes", accumulation_->device_bytes()),
                   log::field("linear_bytes", u64{width_} * height_ * 8),
                   log::field("inputs_bytes", motion_->device_bytes()));
-  if (!create_sun_alternate(error)) return false;  // R162: nothing without its switch
-  return batch.end(error);
+  return create_sun_alternate(error);  // R162: nothing without its switch
 }
 
 bool SceneRenderer::exposure_state(ExposureState& out) {
@@ -2295,6 +2315,7 @@ void SceneRenderer::destroy() noexcept {
   destroy_ui_layer();
   destroy_lamp_webs();  // R389
   destroy_linear_target();
+  accumulation_refusal_ = linear_refusal_ = MemoryRefusal{};  // R495: a load asks again
   frame_pass_count_ = 0;
   frame_step_count_ = 0;
   targets_.destroy(device);
@@ -2410,6 +2431,9 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
   // because the scene's working set is sized by it, and no layout changes its count with size.
   if (!views_.build(desc_.views, width_, height_, error)) return false;
   fill_view_layout();
+  // The accumulation's images at the old size go before anything is asked for at the new one, so
+  // what refuses here would refuse with the accumulation off as well (R495).
+  if (resolved_.accumulation != Accumulation::Off) release_accumulation_screen();
   // What the current settings read (a frame that asks for more makes it then: `Targets::ensure`).
   if (!targets_.create(*device_, views_, targets_hiz_wanted(), targets_depth_wanted(),
                        (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u,
@@ -2417,12 +2441,17 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
       !create_color_target(error)) {
     return false;
   }
-  if (motion_ != nullptr && !motion_->resize(*device_, views_, error)) return false;
-  if (accumulation_ != nullptr && !accumulation_->resize(width_, height_, error)) return false;
-  if (sun_alternate_ != nullptr && !sun_alternate_->resize(views_, error)) return false;
+  if (resolved_.accumulation != Accumulation::Off) {
+    std::string why;  // R495: a size it has no room at is drawn without it, from the next frame on
+    if (!resize_accumulation(&why) && !fall_from_accumulation(why, error)) return false;
+  } else if (motion_ != nullptr && !motion_->resize(*device_, views_, error)) {
+    return false;
+  }
   if (reconstruction_ != nullptr && !reconstruction_->resize(width_, height_, error)) return false;
   // The frame passes' linear image and the overlay's UI layer are the target's size (frame_pass.h).
   if (ui_layer_.image.valid() && !create_ui_layer(error)) return false;
+  // The accumulation's resize has made the linear image already, unless it fell (R495).
+  if (accumulation_ != nullptr) return true;
   return !linear_wanted() || create_linear_target(error);
 }
 

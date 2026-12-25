@@ -18,6 +18,7 @@
 //
 // A renderer without the switch holds a null pointer: no image, no pipeline, no pass.
 
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/scene_renderer.h>
 
@@ -153,6 +154,12 @@ class AccumulationPass {
   void destroy() noexcept;
   // The two images at the target's new size; the history does not survive it.
   bool resize(u32 width, u32 height, std::string* error);
+  // The images and the screen-sized buffers given back ahead of a `resize`, so that what is made
+  // between the two asks the device for its memory with these gone (R495).
+  void release_screen() noexcept { destroy_images(); }
+  // What the device would not give the last `create` or `resize` that returned false (R495); empty
+  // where it failed for another reason, a shader or a pipeline.
+  const MemoryRefusal& refusal() const noexcept { return refusal_; }
 
   // The frame pass: `user` is the pass.
   static bool record_thunk(const FramePassContext& context, void* user, std::string* error);
@@ -189,6 +196,7 @@ class AccumulationPass {
   GpuScene* scene_ = nullptr;
   const MotionPass* motion_ = nullptr;
   Options options_;
+  MemoryRefusal refusal_;  // `refusal`
   gfx::ComputePipeline pipeline_;
   gfx::ImageResource images_[2];
   gfx::ImageViewHandle image_views_[2];

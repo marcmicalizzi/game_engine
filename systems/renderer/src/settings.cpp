@@ -853,8 +853,10 @@ tunables::Enum<Accumulation> reconstruction_accumulation{
     "last frame's visibility buffer and clipped to the pixel's neighbourhood; mean, the plain mean "
     "of the frames since the last reset at the pixel's own place, which after one cycle of offsets "
     "is a function of the scene (a capture draws one cycle). Turns the inputs on; a frame drawn "
-    "with it is a reconstructed frame and its record has no cost (ADR-0064; renderer.md, Sampling "
-    "over time: the accumulation; read at load)"};
+    "with it is a reconstructed frame and its record has no cost. Where the device has no memory "
+    "for it, at the load or at a resize, on falls to off for the session with a warning in the "
+    "log, and mean fails (ADR-0064; renderer.md, Sampling over time: the accumulation; read at "
+    "load)"};
 tunables::Int reconstruction_phases{
     "renderer.reconstruction.phases", 16, 1, 64,
     "The sub-pixel offsets a cycle holds under the accumulation, Halton(2,3)'s first of them (the "
@@ -1457,10 +1459,11 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
       out.accumulation = Accumulation::Off;
     }
   }
-  out.reconstruction_inputs =
-      (reconstruction_inputs.get() || out.accumulation != Accumulation::Off ||
-       out.reconstruction_provider[0] != '\0') &&
+  out.reconstruction_inputs_asked =  // without the accumulation: `accumulation_off` (R495)
+      (reconstruction_inputs.get() || out.reconstruction_provider[0] != '\0') &&
       s.raster != RasterMode::Direct;
+  out.reconstruction_inputs =
+      out.reconstruction_inputs_asked || out.accumulation != Accumulation::Off;
   out.reconstruction_phases = out.accumulation != Accumulation::Off
                                   ? static_cast<u32>(reconstruction_phases.get())
                                   : k_sample_phases;
