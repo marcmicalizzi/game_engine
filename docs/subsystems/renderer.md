@@ -9519,14 +9519,15 @@ until the new one can be.
   frame it begins is the first of the new side: its passes are new, so it reads no history.
 - **Each side is what a load gives**, because both go through the functions the load and the fall
   use: `accumulation_on` and `accumulation_off` for the settings, `create_accumulation` and
-  `leave_accumulation` for what is made. The filter, the turned fade and the sun ray keep the values
-  read at the load.
+  `leave_accumulation` for what is made. The filter, the weights and the clips keep the values read
+  at the load; the phases, the turned fade and the sun ray are read when on is described.
 - **No room**: the switch falls as [a load does](#a-card-with-no-room-for-the-accumulation), all of
   off, `accumulation_off_reason()` `NoMemory`, one warning. Asking again tries again. A pipeline
   that fails leaves the picture as it was and says `Failed`.
 - **Taken back** before it is made, an ask ends nothing: what is made waits for the next one. A
   shader reload drops it, and so does a tile whose facts came in since (R402), and it is made again
-  from the next frame's start; a set of facts being made goes in first.
+  from the next frame's start; a set of facts being made goes in first. A poll for changed shaders
+  waits while a pipeline is being made, which reads the modules a poll replaces.
 - **Refused**, with the reason: on the direct path, beside a named provider, under `mean`.
 - **What it allocates.** The frame that begins the pipelines and the switch's own do, and the few
   after it whose slots meet the new passes; a settled frame costs one test of a pointer for a

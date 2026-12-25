@@ -1238,7 +1238,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   shaders_.add_embedded("resolve_half_sun", shaders::k_resolve_half_sun_spirv,
                         shaders::k_resolve_half_sun_spirv_size);
   embed_sun_alternate();
-  shaders_.add_embedded("resolve_classify", shaders::k_resolve_classify_spirv,
+  AccumulationPass::embed(shaders_);  // R496: named at every load, loaded where one is drawn
+  shaders_.add_embedded("resolve_classify",shaders::k_resolve_classify_spirv,
                         shaders::k_resolve_classify_spirv_size);
   shaders_.add_embedded("resolve_classify_water", shaders::k_resolve_classify_water_spirv,
                         shaders::k_resolve_classify_water_spirv_size);
@@ -2727,6 +2728,9 @@ bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* erro
   // R402b: the queue's thread compiles a set from the modules a poll replaces, so a poll waits for
   // the queue; a changed source is still changed at the next one.
   if (runner_ != nullptr && runner_->pending() != 0) return true;
+  // R496: the accumulation's switch compiles from them on a thread of its own, so it waits as well.
+  if (switch_ != nullptr && switch_->runner != nullptr && switch_->runner->pending() != 0)
+    return true;
   if (shaders_.poll_changes(changed, error) == 0) return true;
   return reload_pipelines(error);
 }
@@ -2736,7 +2740,7 @@ bool SceneRenderer::reload_pipelines(std::string* error) {
   const gfx::PipelineReloadScope reloading;
   drop_fact_set();  // R402: a set being made is made from the modules a reload replaces
   drop_settings_swap();  // R405: so is a settings change's
-  drop_accumulation_switch();  // R496: and the accumulation's, begun again at the next frame's start
+  drop_accumulation_switch();  // R496: and the accumulation's, begun again at the next frame
   frames_.wait_idle();
   if (retired_held_) retired_set_.destroy(*device_);
   retired_held_ = false;

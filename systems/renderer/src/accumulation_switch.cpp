@@ -129,8 +129,9 @@ bool SceneRenderer::start_accumulation_switch(std::string* error) {
     if (entry.shader == nullptr) return false;
     entries.push_back(entry);
   }
+  // Named at the load and never here: a new name may move the library's list, and with it every
+  // module the entries above and another runner's work hold (shader_library.h, `get`).
   if (on) {
-    AccumulationPass::embed(shaders_);
     AccumulationSwitch::Entry entry;
     entry.kind = EntryKind::accumulate;
     entry.shader = shaders_.get("accumulate", error);
@@ -147,6 +148,7 @@ bool SceneRenderer::start_accumulation_switch(std::string* error) {
     entries.push_back(resolve);
     entries.push_back(encode);
   }
+  s.target = target;
   s.facts = made_facts_;
   s.error.clear();
   if (entries.empty()) {  // off, with the plain sun pass or none: nothing to compile
@@ -264,7 +266,7 @@ void SceneRenderer::switch_accumulation(bool on) {
   frames_.wait_idle();
   if (on) {
     linear_refusal_ = MemoryRefusal{};
-    accumulation_on(resolved_);
+    copy_accumulation(resolved_, s.target);  // `accumulation_on`'s, as the table was made for
     bool made = true;
     if (!linear_.image.valid() && s.table.resolve_linear.valid() && s.table.encode.valid()) {
       std::swap(pipelines_.resolve_linear, s.table.resolve_linear);

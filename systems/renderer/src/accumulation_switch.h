@@ -10,6 +10,7 @@
 #include <domain/gfx/pipeline_runner.h>
 #include <domain/gfx/shader_library.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/settings.h>
 
 #include <memory>
 #include <string>
@@ -44,6 +45,9 @@ struct SceneRenderer::AccumulationSwitch {
   u64 regions = 0;              // dealt so far: a region and its keys are never used twice
   u64 switches = 0;
   Vector<Entry> entries;  // the runner's thread reads them until `drain`
+  // The other side's settings as the table was described from them: the switch turns to these, so a
+  // tunable moved while the pipelines were being made cannot set one without its pipeline.
+  ResolvedSettings target;
   // Always for the side not drawn: the slots that differ, and the frame passes' pair where no
   // linear image stood when it was asked for.
   Pipelines table;
