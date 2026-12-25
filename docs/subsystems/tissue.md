@@ -1400,5 +1400,5 @@ rather than one pseudonormal — which needs the declared energy's Hessian, a co
 membrane and cable laws in the energy to be comparable; the authoring side's first measured row is
 study019 at 0.067 mm standing and 0.026 mm supine. `bulk-edge-v0` is the network the runtime has, not a patch-test-exact continuum
 shear element (a constant-strain tetrahedron with a deviatoric law), which a converged comparator
-needs; and physics has `volume_compliance_for` but no edge counterpart, which this law's constant
-(an edge coefficient of 5μ/2) is the candidate for once a lattice patch test measures it on Jolt.
+needs; physics' edge conversion is measured (C51, [physics](physics.md#an-edges-compliance-from-a-material)):
+this law's 5μ/2 is a Kuhn mesh's axis edge, and its lattice's one number is 5μ/9.
