@@ -61,7 +61,8 @@ AccumulationRun accumulation_run(const Options& options, bool session,
     run.replay = true;
     run.native = "a replay draws native";
     run.recorded = replayed->game_accumulation;
-  } else if (!options.benchmark.empty() || !options.camera_path.empty()) {
+  } else if (!options.benchmark.empty() || (!session && !options.camera_path.empty())) {
+    // (A session somebody plays only starts at the path's first camera.)
     run.native = "a benchmark draws native";
   } else if (!options.capture.empty() || !options.marker_captures.empty()) {
     run.native = "a capture draws native";

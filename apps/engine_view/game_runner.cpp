@@ -874,10 +874,10 @@ struct GameRunner::Impl {
       }
       return false;
     };
-    std::string_view raster, shadows, present, display, white_name, accumulation;
+    std::string_view raster, shadows, present, display, white_name, asked_side;
     if (!name(r.raster, raster) || !name(r.shadows, shadows) || !name(r.present, present) ||
         !name(r.display, display) || !name(r.white, white_name) ||
-        !name(r.accumulation, accumulation) || r.width > 16384 || r.height > 16384) {
+        !name(r.accumulation, asked_side) || r.width > 16384 || r.height > 16384) {
       return hotload::Result::InvalidArgument;
     }
     // The degree is read only with a white; written so that a NaN is refused.
@@ -911,7 +911,7 @@ struct GameRunner::Impl {
     } else if (!white_name.empty() && self.graphics.white_movable == 0) {
       why = "a white, where the scene names none (Sky.white) or the run named its own";
     } else {
-      why = self.accumulation.refuses(accumulation, self.have_graphics);
+      why = self.accumulation.refuses(asked_side, self.have_graphics);
     }
     if (why != nullptr) {
       ++self.refused_requests;
@@ -925,8 +925,8 @@ struct GameRunner::Impl {
       self.move_white(asked_white, r.white_degree);
       ++self.white_requests;
     }
-    if (!accumulation.empty()) self.accumulation.set(accumulation, self.graphics);
-    if ((!white_name.empty() || !accumulation.empty()) && raster.empty() && shadows.empty() &&
+    if (!asked_side.empty()) self.accumulation.set(asked_side, self.graphics);
+    if ((!white_name.empty() || !asked_side.empty()) && raster.empty() && shadows.empty() &&
         present.empty() && display.empty() && r.width == 0 && r.height == 0) {
       return hotload::Result::Ok;
     }

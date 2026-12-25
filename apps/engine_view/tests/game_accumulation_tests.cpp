@@ -173,6 +173,7 @@ TEST_CASE("game accumulation: a run that is not a live window refuses a game, an
   measured.benchmark = "frames.jsonl";
   view::Options flown;
   flown.camera_path = "path.json";
+  CHECK(view::accumulation_run(flown, true, nullptr).native == nullptr);  // only starts there
   view::Options captured;
   captured.capture = "out.png";
   view::Options marked;
