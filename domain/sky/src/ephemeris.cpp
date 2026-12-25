@@ -29,9 +29,15 @@ Direction ecliptic_to_celestial(f64 lambda, f64 beta, f64 obliquity) noexcept {
   return unit(x, y * c - z * s, y * s + z * c);
 }
 
-// The sun at `n` days from J2000.0: the Astronomical Almanac's low-precision formula. Fills the
-// sun's celestial direction, distance and declination; gives back its mean longitude (degrees),
-// the obliquity (radians) and its right ascension (radians), which the moon and the frame read.
+// The sun at `n` days from J2000.0: the low-precision formula credited to the Astronomical Almanac
+// (2010, p. C5). The book was not opened; the terms are as an encyclopaedia quotes them. The US
+// Naval Observatory's page on approximate solar coordinates, read, adapts the same formula and
+// differs in the last digits: from 1950 to 2050 the sun's longitude by either set is within 0.002
+// degrees of the other's, and the obliquity within 0.001. What holds these terms is the check
+// against JPL Horizons in sky_tests.cpp (docs/experiments/sky-by-place-and-civil-time.md).
+// Fills the sun's celestial direction, distance and declination; gives back its mean longitude
+// (degrees), the obliquity (radians) and its right ascension (radians), which the moon and the
+// frame read.
 struct SunTerms {
   f64 mean_longitude = 0.0;
   f64 obliquity = 0.0;
@@ -148,7 +154,7 @@ void ephemeris(const Calendar& calendar, f64 time_s, Ephemeris& out) noexcept {
   const f64 day_fraction = days - std::floor(days);
   out.hour = day_fraction * 24.0;
 
-  // ---- the sun: the Astronomical Almanac's low-precision formula ----
+  // ---- the sun: the low-precision formula (`sun_at`) ----
   const SunTerms sun = sun_at(n, out);
 
   // ---- the local sidereal time: the game's hour is apparent solar time, so the sun's hour angle
