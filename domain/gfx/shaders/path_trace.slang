@@ -673,8 +673,13 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     }
     const float3 next = to_world(l_local, tangent, bitangent, surface.normal);
     if (k_scene_coat && coat.weight > 0.0) {
+      // Where a normal map leans the surface, the coat's draw may go under the coat's own plane and
+      // still be over the surface's: such a direction is kept, so its density counts the coat's
+      // share there too, as foliage counts its front's above. Without it those draws weigh too much.
       const float3 l_coat = to_local(next, coat_tangent, coat_bitangent, coat.normal);
-      pdf = p_coat * ggx_vndf_pdf(v_coat, l_coat, brdf_alpha(coat.roughness)) +
+      const float coat_alpha = brdf_alpha(coat.roughness);
+      pdf = p_coat * (ggx_vndf_pdf(v_coat, l_coat, coat_alpha) +
+                      ggx_vndf_pdf_below(v_coat, l_coat, coat_alpha)) +
             (1.0 - p_coat) * pdf;
     }
     if (!(pdf > 0.0)) break;
@@ -682,8 +687,10 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
         foliage ? brdf_foliage_eval_cos(surface, next, transmit, spread) / pdf
                 : PT_EVAL(surface, next) * (l_local.z / pdf);
     if (k_scene_coat && coat.weight > 0.0) {
-      // A coat is never on foliage, so `l_local.z` is over zero here; the surface under it is the
-      // line above's, a wet one's lobes included.
+      // A coat is never on foliage, so `l_local.z` is over zero here. The surface under it is the
+      // line above's: `brdf_eval`, or on ground that carries a film the same less the film's share
+      // of the highlight, since the film's mirror is a part of its own (`path_wet_next`) and the
+      // whole of `brdf_direct` here would count that share twice.
       weight = brdf_coat_over(coat, surface, next, float3(1.0),
                               PT_EVAL(surface, next) * l_local.z) / pdf;
     }

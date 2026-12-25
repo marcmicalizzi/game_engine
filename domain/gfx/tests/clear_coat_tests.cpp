@@ -1,5 +1,5 @@
 // A clear coat over a surface (R469; gfx.md, "A clear coat"; docs/experiments/clear-coat-grounding.md):
-// what `KHR_materials_clearcoat` makes of the BSDF, checked four ways. All but the last need no
+// what `KHR_materials_clearcoat` makes of the BSDF, checked five ways. All but the last need no
 // device.
 //
 // - The coat's albedo, which scales what is under it, is the fit energy_fit.h holds to the lobe's
@@ -8,6 +8,8 @@
 //   the coat returns and the surface returns of the rest. That is over one only where the surface
 //   alone already is (gfx.md, "A dielectric's own reflectance", has by how much and why), so what is
 //   held is the larger of one and the surface alone. The pair is reciprocal where its normals are one.
+// - The path tracer's draw is unbiased where a normal map leans the surface away from the coat: its
+//   mean is the response's integral.
 // - The record: what is packed is read back, every word of it is a normal float, and a material whose
 //   word is taken, or whose class has its own bit, is refused and unchanged.
 // - The resolve draws a coated sphere as the reference does, within the shading test's 2 of 255; and
@@ -206,6 +208,86 @@ TEST_CASE("clear coat: no more light leaves than arrives from the eye's side") {
                                                                      << "; nearest its bound "
                                                                      << closest << " (" << where
                                                                      << ")");
+}
+
+// The path tracer's draw on a coated surface whose normal map leans it (path_trace.slang, mirrored by
+// brdf_reference.h's `sample_coated_bsdf`): under a white sky the mean of its weights is the integral
+// of the response times the cosine over the surface's hemisphere.
+//
+// What it is for: the coat's draw may go under the coat's own plane and still be over the surface's.
+// Such a direction is kept, so the mixture's density has to hold the coat's share of it. With that
+// share left out the mean is over the integral by
+//   integral of f cos * p g / ((1 - p) q)  over the directions between the two planes,
+// p how often the coat is drawn, g the density of its reflections there and q the surface's own two
+// lobes'. By quadrature that is 0.0022, 0.0027 and 0.0035 of the sky for the three surfaces below,
+// which the furnace case above cannot see: it allows 0.01 for its grid.
+//
+// The bound is a third of the least of the three, 0.0007. What it has to cover: the quadrature moves
+// by 2e-6 from 256 steps a side to 800, and the draw on 512 by 512 strata, its two choices
+// low-discrepancy sequences, was read within 1.1e-4 of it.
+TEST_CASE("clear coat: the path tracer's draw is unbiased where the normals lean apart") {
+  struct Leaned {
+    std::string name;
+    double albedo, roughness, metallic;
+    double strength, coat_roughness;
+    double lean_degrees, n_dot_v;
+  };
+  const Leaned surfaces[] = {
+      {"a white dielectric, a whole coat", 1.0, 0.5, 0.0, 1.0, 0.4, 10.0, 0.13},
+      {"a dull dielectric, half a rough coat", 0.8, 0.9, 0.0, 0.5, 1.0, 30.0, 0.2},
+      {"a metal, half a rough coat", 1.0, 0.5, 1.0, 0.5, 1.0, 30.0, 0.2},
+  };
+  constexpr double k_bound = 0.0007;
+  constexpr u32 k_steps = 256;   // the quadrature's, a side
+  constexpr u32 k_strata = 512;  // the draw's, a side
+  for (const Leaned& c : surfaces) {
+    CAPTURE(c.name);
+    const double lean = c.lean_degrees * ref::k_pi / 180.0;
+    ref::Surface s;
+    s.albedo = ref::splat(c.albedo);
+    s.roughness = c.roughness;
+    s.metallic = c.metallic;
+    s.normal = ref::Dvec3{0.0, 0.0, 1.0};
+    s.view = view_at(c.n_dot_v);
+    s.coat = c.strength;
+    s.coat_roughness = c.coat_roughness;
+    s.coat_normal = ref::Dvec3{std::sin(lean), 0.0, std::cos(lean)};
+
+    double integral = 0.0;
+    for (u32 i = 0; i < k_steps; ++i) {
+      const double z = (static_cast<double>(i) + 0.5) / static_cast<double>(k_steps);
+      const double side = std::sqrt(1.0 - z * z);
+      for (u32 j = 0; j < k_steps; ++j) {
+        const double turn =
+            2.0 * ref::k_pi * (static_cast<double>(j) + 0.5) / static_cast<double>(k_steps);
+        const ref::Dvec3 l{side * std::cos(turn), side * std::sin(turn), z};
+        integral += ref::direct(s, l, ref::splat(1.0)).x;
+      }
+    }
+    integral *= 2.0 * ref::k_pi / static_cast<double>(k_steps * k_steps);
+
+    double mean = 0.0;
+    u32 between = 0;  // draws kept under the coat's plane and over the surface's
+    for (u32 i = 0; i < k_strata; ++i) {
+      for (u32 j = 0; j < k_strata; ++j) {
+        const double index = static_cast<double>(i * k_strata + j);
+        const double u[4] = {std::fmod(index * 0.7548776662466927, 1.0),
+                             std::fmod(index * 0.5698402909980532, 1.0),
+                             (static_cast<double>(i) + 0.5) / static_cast<double>(k_strata),
+                             (static_cast<double>(j) + 0.5) / static_cast<double>(k_strata)};
+        ref::BsdfSample sample;
+        if (!ref::sample_coated_bsdf(s, s.view, s.coat_normal, u, sample)) continue;
+        mean += sample.weight.x;
+        if (ref::dot(sample.direction, s.coat_normal) < 0.0) ++between;
+      }
+    }
+    mean /= static_cast<double>(k_strata * k_strata);
+    MESSAGE(c.name << ": the draw's mean " << mean << ", the integral " << integral << ", apart "
+                   << mean - integral << "; " << between << " draws between the planes");
+    // A surface with no draw between the planes would say nothing.
+    CHECK(between > k_strata * k_strata / 100);
+    CHECK(std::abs(mean - integral) < k_bound);
+  }
 }
 
 TEST_CASE("clear coat: reciprocal where the normals are one and nothing at strength zero") {

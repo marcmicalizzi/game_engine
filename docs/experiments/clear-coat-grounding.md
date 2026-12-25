@@ -93,6 +93,13 @@ tolerance beside the bound is the furnace's sampling error, 0.01. Read on 2026-1
 the fit is under the integral by at most 2.1·10⁻⁴ and over it by at most 9.5·10⁻³, and no arrangement
 of the furnace returned more than max(1, A(v)); the nearest was 1.5·10⁻⁴ under it.
 
+**The path tracer's draw, where the two normals lean apart.** The coat's lobe is drawn about the
+coat's normal, so at a grazing view it can send a direction under the coat's own plane that is still
+over the leaned surface's. The path keeps it, so the mixture's density counts the coat's share there
+too (`ggx_vndf_pdf_below`, as foliage's draw does). Left out, those draws weigh too much: 0.0022,
+0.0027 and 0.0035 of a white sky for the three surfaces the case holds, too little for the furnace's
+0.01 to show. The case compares the draw's mean with a quadrature of the response, to 0.0007.
+
 **How well the shader and the reference should agree.** The two write the same operations, one in
 single and one in double precision, so what is expected is the shading cases' 2 of 255, and that is
 what the device case asks on a coated sphere, for coat roughnesses of 0.2 and up. Below that a

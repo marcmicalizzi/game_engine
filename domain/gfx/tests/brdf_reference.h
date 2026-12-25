@@ -924,8 +924,11 @@ inline bool sample_coated_bsdf(const Surface& s, Dvec3 v_local, Dvec3 coat_local
     l_local = sample_cosine_hemisphere(u[2], u[3]);
   }
   if (l_local.z <= 0.0) return false;
-  out.pdf = p_coat * ggx_vndf_pdf(v_coat, to_local(l_local, tangent, bitangent, coat_local),
-                                  coat_alpha) +
+  // The coat's draw may go under the coat's own plane and still be over the surface's, where the two
+  // normals lean apart: kept, so its density is counted there too.
+  const Dvec3 l_coat = to_local(l_local, tangent, bitangent, coat_local);
+  out.pdf = p_coat * (ggx_vndf_pdf(v_coat, l_coat, coat_alpha) +
+                      ggx_vndf_pdf_below(v_coat, l_coat, coat_alpha)) +
             (1.0 - p_coat) * bsdf_pdf(v_local, l_local, alpha, p_specular);
   if (!(out.pdf > 0.0)) return false;
   out.direction = l_local;
