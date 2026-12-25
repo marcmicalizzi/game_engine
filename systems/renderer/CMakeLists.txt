@@ -92,6 +92,8 @@ engine_module(NAME renderer LAYER systems
           src/light_reach.cpp
           # G246: a mesh's own hand-off band by its declared size (handoff_band.h).
           src/handoff_band.cpp
+          # W407: what stands overhead round the eye, made by whoever reads it (overhead_map.h).
+          src/overhead_map.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
@@ -196,6 +198,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # The off-frustum shadow casters' volumes against a brute-force membership, on
                     # the CPU (caster_volume.h).
                     tests/caster_volume_tests.cpp
+                    # W407: the overhead map's fill against a ray up from every sub-cell, by the way
+                    # the eye came and a world moved by whole cells; no device (overhead_map.h).
+                    tests/overhead_map_tests.cpp
                     # The frame-pass registration point: a null pass, its context, and the frame
                     # without one to the byte (frame_pass.h).
                     tests/frame_pass_tests.cpp

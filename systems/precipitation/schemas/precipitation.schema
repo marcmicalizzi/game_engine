@@ -1,0 +1,29 @@
+// What falls from a scene's sky (docs/subsystems/precipitation.md): the `precipitation` block of a
+// scene file's `sky`, which the renderer carries uninterpreted and this capability reads. The types
+// are the capability's, so the shared schema names none of them and ENGINE_WITH_PRECIPITATION=OFF
+// takes them out with everything else it owns; they stand in the scene's namespace because they are
+// a part of the scene file.
+namespace engine.scene
+
+/// Rain (docs/subsystems/precipitation.md, "The rain"): the drops of a steady rain at a stated rate,
+/// their sizes, counts and fall speeds the measured ones (docs/experiments/rain-grounding.md),
+/// leaning with the scene's wind and stopped by what stands overhead.
+struct Rain @version(1) {
+  /// Millimetres an hour, (0, 200]. 2.5 is light rain, 5 moderate and 10 heavy, as the American
+  /// weather service's glossary names them. 0, the default: no rain.
+  rate_mm_h: f32 = 0
+  /// Which rain: the same seed at the same time is the same drops.
+  seed: u32 = 1
+  /// How long a drop is drawn over: a streak is its fall in this time, [0.0005, 0.1] seconds. The
+  /// default is a 60 Hz screen's frame, so one frame's streak ends where the next one's begins. It
+  /// is the scene's and never the host's frame time, so a replay draws the same streaks.
+  exposure_s: f32 = 0.016666668 @unit(s)
+  /// The share of the sun's light that reaches the drops, [0, 1]: 0, the default, is an overcast
+  /// sky, 1 a sunlit shower.
+  sun: f32 = 0
+}
+
+/// What falls. Present with no kind given, nothing falls.
+struct Precipitation @version(1) {
+  rain: Rain?
+}

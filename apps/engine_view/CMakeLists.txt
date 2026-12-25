@@ -151,6 +151,11 @@ endif()
 if(TARGET engine::volumetrics)
   list(APPEND _view_deps volumetrics)
 endif()
+# The rain a scene's sky names (W407, systems/precipitation; view_rain.h): ENGINE_VIEW_PRECIPITATION
+# below says to view_rain.cpp, its one reader, that the capability is configured.
+if(TARGET engine::precipitation)
+  list(APPEND _view_deps precipitation)
+endif()
 # The scene generators this configuration has (ADR-0046; docs/subsystems/scene_gen.md, "Which
 # generators a host carries"): the build's one list, every module tagged GENERATOR, linked for their
 # registrars, which is what makes `--scene` read a terrain that names the dunes or the tile set's
@@ -252,6 +257,7 @@ endif()
 
 engine_app(NAME engine_view OUTPUT engine-view
   SOURCES main.cpp flags.cpp camera_door.cpp report.cpp session_records.cpp crash_records.cpp frame_records.cpp long_frames.cpp startup.cpp loading.cpp memory_report.cpp replay_ground.cpp
+          view_rain.cpp
           ${_view_interactive} ${_view_world}
           ${_view_game}
           ${_view_animation} ${_view_live_water}
@@ -274,6 +280,9 @@ if(TARGET engine::volumetrics)
   if(TARGET engine_engine_view_tests)
     target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_VOLUMETRICS=1)
   endif()
+endif()
+if(TARGET engine::precipitation)
+  target_compile_definitions(engine_engine_view PRIVATE ENGINE_VIEW_PRECIPITATION=1)
 endif()
 
 if(TARGET engine_engine_view_tests)
