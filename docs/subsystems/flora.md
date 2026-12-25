@@ -1099,7 +1099,8 @@ the bounded analogue from a species measurement. `cover` remains `none`, with ze
 At a mean wind a 6 m palm trunk's top leans 6.6 cm and its 3 m fronds' tips move 0.24 m downwind on
 average over ten seconds (the renderer's test), the flutter swinging them either side of that; at
 twice the mean day (10 m/s) a palm's 2.1 times that, and in a storm what [the law](#motion-in-a-storm) gives. They are chosen by eye against how a palm, an
-oak and a willow move in a breeze, not measured, and the table is the one place to change them. The
+oak and a willow move in a breeze, not measured, and the table is the one place to change them; [what a tree's size and shape would
+give instead](../experiments/tree-sway-grounding.md) is worked out beside them (T148). The
 understory is compliant (G75): its part 0 is a root with no geometry, a shrub's stems are
 its limbs and sway like a tree's twigs, and a fern's fronds, a tuft's blades and a herb's leaves and
 flowers have no wood and take the leaf class — a tuft's blade leans 0.26 rad at a mean wind, the
