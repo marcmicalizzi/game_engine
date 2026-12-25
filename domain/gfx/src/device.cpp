@@ -13,6 +13,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/device_memory.h>
 #include <domain/gfx/image_chunks.h>
+#include <domain/gfx/memory_refusal.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_keep.h>
 #include <domain/gfx/resources.h>
@@ -1452,6 +1453,12 @@ void count_device_wait() noexcept { ++t_device_waits; }
 bool create_buffer(const Device& device, u64 size, BufferUsage usage, bool host_visible,
                    BufferResource& out, std::string* error) {
   ++t_buffers_created;
+  MemoryAsk ask;
+  ask.bytes = size;
+  if (detail::memory_refused(ask)) {  // a test's scope (memory_refusal.h, R495); false without one
+    set_error(error, "vmaCreateBuffer", VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    return false;
+  }
   const Handles& h = device.handles();
   VkBufferCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -1513,6 +1520,13 @@ bool create_image_2d(const Device& device, u32 width, u32 height, Format format,
                      ImageResource& out, std::string* error) {
   if (!image_extent_fits(width, height, device.caps().max_image_dimension_2d, error)) {
     out = ImageResource{};
+    return false;
+  }
+  MemoryAsk ask;
+  ask.width = width;
+  ask.height = height;
+  if (detail::memory_refused(ask)) {  // as `create_buffer`'s
+    set_error(error, "vmaCreateImage", VK_ERROR_OUT_OF_DEVICE_MEMORY);
     return false;
   }
   const Handles& h = device.handles();
