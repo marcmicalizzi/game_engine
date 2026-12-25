@@ -9,6 +9,7 @@
 #include <systems/renderer/view_set.h>
 
 #include <accumulation_pass.h>
+#include <accumulation_switch.h>
 #include <motion_pass.h>
 #include <renderer_log.h>
 #include <string>
@@ -24,6 +25,8 @@ const char* accumulation_off_reason_name(AccumulationOffReason reason) noexcept 
       return "not asked";
     case AccumulationOffReason::NoMemory:
       return "no memory";
+    case AccumulationOffReason::Failed:
+      return "failed";
   }
   return "";
 }
@@ -38,8 +41,17 @@ void accumulation_off(ResolvedSettings& resolved) noexcept {
   resolved.sun_alternate = false;
 }
 
+void copy_accumulation(ResolvedSettings& to, const ResolvedSettings& from) noexcept {
+  to.accumulation = from.accumulation;
+  to.reconstruction_inputs = from.reconstruction_inputs;
+  to.reconstruction_phases = from.reconstruction_phases;
+  to.accumulation_fade_turn = from.accumulation_fade_turn;
+  to.sun_alternate = from.sun_alternate;
+}
+
 AccumulationOffReason SceneRenderer::accumulation_off_reason() const noexcept {
   if (accumulation_ != nullptr) return AccumulationOffReason::NotOff;
+  if (switch_ != nullptr && switch_->failed) return AccumulationOffReason::Failed;  // R496
   return accumulation_refusal_.any() ? AccumulationOffReason::NoMemory
                                      : AccumulationOffReason::NotAsked;
 }
@@ -77,18 +89,49 @@ void SceneRenderer::destroy_linear_pipelines() noexcept {
     drop(folded);
 }
 
+// What the device would not give the last making of it, whichever part asked; empty where it failed
+// for another reason.
+MemoryRefusal SceneRenderer::accumulation_refused() const noexcept {
+  if (motion_ != nullptr && motion_->refusal().any()) return motion_->refusal();
+  if (accumulation_ != nullptr && accumulation_->refusal().any()) return accumulation_->refusal();
+  if (sun_alternate_ != nullptr && sun_alternate_->refusal().any())
+    return sun_alternate_->refusal();
+  return linear_refusal_;
+}
+
+// Everything made for it given back, whole or half made, and the renderer's own settings to off.
+// The device is idle. The caller makes the inputs again where they are asked for by themselves,
+// and fills the sun pass's slot where the alternating module was in it.
+void SceneRenderer::leave_accumulation() noexcept {
+  if (accumulation_ != nullptr) remove_frame_pass(&AccumulationPass::record_thunk, accumulation_);
+  destroy_sun_alternate();
+  if (accumulation_ != nullptr) {
+    accumulation_->destroy();
+    delete accumulation_;  // engine-lint: allow-raw-new create_accumulation's, as in destroy()
+    accumulation_ = nullptr;
+  }
+  leave_inputs();
+  if (!linear_wanted()) {
+    destroy_linear_target();
+    destroy_linear_pipelines();
+  }
+  accumulation_off(resolved_);
+}
+
+void SceneRenderer::leave_inputs() noexcept {
+  if (motion_ == nullptr) return;
+  motion_->destroy(*device_);
+  delete motion_;  // engine-lint: allow-raw-new create_inputs', as in destroy()
+  motion_ = nullptr;
+}
+
 // **The one place that decides this renderer does not accumulate, and why.** `create_motion` and
 // `resize` come here with whatever had been made before the refusal still made, no batch open and
 // nothing of the frame being recorded. It gives all of it back in this call, turns the renderer's
 // own settings to off, and says so once. A frame then finds null passes and settings that never
 // asked, which is the frame of a load with the accumulation off.
 bool SceneRenderer::fall_from_accumulation(const std::string& why, std::string* error) {
-  MemoryRefusal refused = linear_refusal_;
-  if (sun_alternate_ != nullptr && sun_alternate_->refusal().any())
-    refused = sun_alternate_->refusal();
-  if (accumulation_ != nullptr && accumulation_->refusal().any())
-    refused = accumulation_->refusal();
-  if (motion_ != nullptr && motion_->refusal().any()) refused = motion_->refusal();
+  const MemoryRefusal refused = accumulation_refused();
   // A shader or a pipeline that failed is a fault and not a full card; and `mean` is the reference
   // a picture is held to, which off cannot stand in for.
   if (!refused.any() || resolved_.accumulation != Accumulation::On) {
@@ -99,24 +142,12 @@ bool SceneRenderer::fall_from_accumulation(const std::string& why, std::string* 
   // A set of the pipeline queue's asked for under the accumulation carries its variants (R402): a
   // mesh still held asks again, for a frame without it.
   drop_fact_set();
+  if (switch_ != nullptr) {  // R496: what a game's ask was making stood against this accumulation
+    drop_accumulation_switch();
+    switch_->asked = false;
+  }
   const bool alternated = resolved_.sun_alternate && pipelines_.sun_pass.pipeline.valid();
-  if (accumulation_ != nullptr) remove_frame_pass(&AccumulationPass::record_thunk, accumulation_);
-  destroy_sun_alternate();
-  if (accumulation_ != nullptr) {
-    accumulation_->destroy();
-    delete accumulation_;  // engine-lint: allow-raw-new create_accumulation's, as in destroy()
-    accumulation_ = nullptr;
-  }
-  if (motion_ != nullptr) {
-    motion_->destroy(*device_);
-    delete motion_;  // engine-lint: allow-raw-new create_inputs', as in destroy()
-    motion_ = nullptr;
-  }
-  if (!linear_wanted()) {
-    destroy_linear_target();
-    destroy_linear_pipelines();
-  }
-  accumulation_off(resolved_);
+  leave_accumulation();
   accumulation_refusal_ = refused;
   ENGINE_LOG_WARN(log_renderer, "no memory for the accumulation; it is off for this session",
                   log::field("image", refused.image), log::field("bytes", refused.bytes),

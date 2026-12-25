@@ -6,6 +6,7 @@
 #include <domain/gfx/requirements.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene.h>
@@ -1275,7 +1276,32 @@ void resolve_white(RasterMode raster, const SceneData* data, ResolvedSettings& o
   out.white_by_scene = true;
 }
 
+// R162: why `renderer.shadow.sun_alternate` is refused under `out`; null where it stands.
+const char* sun_alternate_refused(const ResolvedSettings& out, RasterMode raster) noexcept {
+  if (!out.shadows || raster == RasterMode::Direct) return "the resolve traces no sun ray";
+  if (!shadow_sun_pass.get()) return "renderer.shadow.sun_pass is off";
+  if (out.accumulation == Accumulation::Mean)
+    return "renderer.reconstruction.accumulation is mean, the reference: it has every ray";
+  if (out.accumulation != Accumulation::On)
+    return "the accumulation is off, or a named provider stands in its place";
+  if (out.accumulation_light_moments > 0.0f)
+    return "renderer.reconstruction.light_moments is on, and reads a carried answer as change";
+  return nullptr;
+}
+
 }  // namespace
+
+// What `resolve_settings` gives these with the accumulation on, from the same tunables; the case
+// "accumulation switch: on is what a load that asked resolves to" holds the two together.
+void accumulation_on(ResolvedSettings& resolved) noexcept {
+  if (resolved.direct || resolved.reconstruction_provider[0] != '\0') return;
+  resolved.accumulation = Accumulation::On;
+  resolved.reconstruction_inputs = true;
+  resolved.reconstruction_phases = static_cast<u32>(reconstruction_phases.get());
+  resolved.accumulation_fade_turn = reconstruction_fade_turn.get();
+  resolved.sun_alternate = shadow_sun_alternate.get() &&
+                           sun_alternate_refused(resolved, resolved.settings.raster) == nullptr;
+}
 
 void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures& features,
                       const SceneData* scene, ResolvedSettings& out, const PairAccount* account) {
@@ -1487,17 +1513,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   // pixel under the switch sees half the cycle's offsets; the second light witness restarts a pixel
   // whose sample strays two frames running, and a carried answer repeats every stray.
   if (shadow_sun_alternate.get()) {
-    const char* refused = nullptr;
-    if (!out.shadows || s.raster == RasterMode::Direct)
-      refused = "the resolve traces no sun ray";
-    else if (!shadow_sun_pass.get())
-      refused = "renderer.shadow.sun_pass is off";
-    else if (out.accumulation == Accumulation::Mean)
-      refused = "renderer.reconstruction.accumulation is mean, the reference: it has every ray";
-    else if (out.accumulation != Accumulation::On)
-      refused = "the accumulation is off, or a named provider stands in its place";
-    else if (out.accumulation_light_moments > 0.0f)
-      refused = "renderer.reconstruction.light_moments is on, and reads a carried answer as change";
+    const char* refused = sun_alternate_refused(out, s.raster);
     out.sun_alternate = refused == nullptr;
     if (refused != nullptr) {
       ENGINE_LOG_WARN(log_renderer, "the sun's ray not on alternating pixels",

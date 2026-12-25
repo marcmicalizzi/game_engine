@@ -68,6 +68,8 @@ engine_module(NAME renderer LAYER systems
           src/sun_alternate.cpp
           # R495: what the accumulation falls to where the device has no memory for it.
           src/accumulation_fallback.cpp
+          # R496: the accumulation switched in a running session.
+          src/accumulation_switch.cpp
           # R391: the white balance, a frame pass under renderer.display.white.
           src/white_balance_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
@@ -113,6 +115,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/motion_tests.cpp tests/accumulation_tests.cpp
                     # R495: each of the accumulation's allocations refused, at the load and at a resize.
                     tests/accumulation_memory_tests.cpp
+                    # R496: the accumulation switched on and off in a running renderer.
+                    tests/accumulation_switch_tests.cpp
                     # R194: the trail a mover leaves under the accumulation, by kind of motion.
                     tests/trail_tests.cpp
                     # R272: light that moves over a still surface under the accumulation.

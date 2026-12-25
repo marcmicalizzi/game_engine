@@ -32,6 +32,7 @@
 #include <systems/renderer/water_refract.h>
 
 #include <accumulation_pass.h>
+#include <accumulation_switch.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -1123,14 +1124,14 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   //   1 for the chain's cut past its capacity ("ranges drop"), 1 spare. R173's instance passes (the
   //   mesh bounds, two a cull pass, two with the cascades) were counted into the spare room.
   // - 16 a further view: its own cull, raster, Hi-Z, pool, trace and resolve zones.
-  // - 4 with sampling over time's inputs: the motion pass and the pool's second write, once a run.
+  // - 4 for sampling over time's inputs, the motion pass and the pool's second write, once a run:
+  //   whether the load asked for them or not, since a game may switch them in play (R496).
   // - 1, the live bodies' fit (W241): one zone a frame whatever the views, in a scene that has one.
   // - `k_max_frame_steps`: a zone a frame step (frame_step.h).
   // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
   const u32 timer_zones = desc.timer_zones != 0
                               ? desc.timer_zones
-                              : 63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
-                                    1 + k_max_frame_steps +
+                              : 63 + 16 * (views - 1) + 4 + 1 + k_max_frame_steps +
                                     (frame_zones_ ? gfx::k_resolve_classes * views : 0u);
   if (!frames_.create(device, desc.frames_in_flight, error) ||
       !timer_.create(device, desc.frames_in_flight, timer_zones, error)) {
@@ -1517,25 +1518,35 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   if (pipelines_.resolve_linear.valid()) gfx::destroy_pipeline(device, pipelines_.resolve_linear);
   if (pipelines_.encode.valid()) gfx::destroy_pipeline(device, pipelines_.encode);
   pipelines_.resolve_linear = pipelines_.encode = {};
+  gfx::GraphicsPipelineDesc resolve_desc;
+  gfx::GraphicsPipelineDesc encode_desc;
+  if (!describe_frame_pass_pipelines(resolve_desc, encode_desc, error)) return false;
+  gfx::PipelineBatch batch(device);  // the two side by side (pipeline_batch.h)
+  return gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve_linear, error) &&
+         gfx::create_graphics_pipeline(device, encode_desc, pipelines_.encode, error) &&
+         batch.end(error);
+}
+
+// The two as described, for the creation above and for the switch in play, which makes them on a
+// thread of its own (R496): the library is asked here, on the frame's thread, for both.
+bool SceneRenderer::describe_frame_pass_pipelines(gfx::GraphicsPipelineDesc& resolve_desc,
+                                                  gfx::GraphicsPipelineDesc& encode_desc,
+                                                  std::string* error) {
   const ResolvePipelineChoice resolve_choice =  // R377: the frame's own resolve's choice
       resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
   const gfx::Shader* resolve = shaders_.get(resolve_choice.module, error);
   const gfx::Shader* encode = resolve != nullptr ? shaders_.get("frame_encode", error) : nullptr;
   if (encode == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
-  const gfx::GraphicsPipelineDesc resolve_desc = resolve_desc_of(
-      *resolve, resolve_choice.specialization, k_frame_pass_format, bindless.pipeline_layout());
-  gfx::GraphicsPipelineDesc encode_desc;
+  resolve_desc = resolve_desc_of(*resolve, resolve_choice.specialization, k_frame_pass_format,
+                                 bindless.pipeline_layout());
   encode_desc.vertex = encode->module;
   encode_desc.vertex_entry = "vs_encode";
   encode_desc.fragment = encode->module;
   encode_desc.fragment_entry = "fs_encode";
   encode_desc.layout = bindless.pipeline_layout();
   encode_desc.color_format = desc_.color_format;
-  gfx::PipelineBatch batch(device);  // the two side by side (pipeline_batch.h)
-  return gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve_linear, error) &&
-         gfx::create_graphics_pipeline(device, encode_desc, pipelines_.encode, error) &&
-         batch.end(error);
+  return true;
 }
 
 // The target's size, a colour attachment for the resolve, a storage image for the passes and a
@@ -1862,6 +1873,7 @@ bool SceneRenderer::create_accumulation(std::string* error) {
   options.head_rows = resolved_.accumulation_head_rows;
   motion_->set_fade_turn(resolved_.accumulation_fade_turn);
   accumulation_ = new AccumulationPass;
+  if (switch_ != nullptr) accumulation_->take_pipeline(switch_->accumulate);  // R496: made ahead
   if (!motion_->keep_motion(*device_, views_, error) ||
       !motion_->keep_depth(*device_, views_, error) ||
       !accumulation_->create(*device_, *scene_, *motion_, shaders_, width_, height_,
@@ -2233,6 +2245,7 @@ void SceneRenderer::destroy() noexcept {
   // pipelines").
   drop_fact_set();
   runner_.reset();
+  end_accumulation_switch();  // R496: and for the accumulation's
   drop_settings_swap();  // R405: the same for a settings change's runner
   swap_runner_.reset();
   swap_.reset();
@@ -2723,6 +2736,7 @@ bool SceneRenderer::reload_pipelines(std::string* error) {
   const gfx::PipelineReloadScope reloading;
   drop_fact_set();  // R402: a set being made is made from the modules a reload replaces
   drop_settings_swap();  // R405: so is a settings change's
+  drop_accumulation_switch();  // R496: and the accumulation's, begun again at the next frame's start
   frames_.wait_idle();
   if (retired_held_) retired_set_.destroy(*device_);
   retired_held_ = false;
@@ -3445,6 +3459,7 @@ void SceneRenderer::begin_frame() {
   // R405: a settings change made since, in at this frame's start, before its first command.
   // No string here: a debug build's heap proxy would make every frame after a change allocate.
   if (swap_ != nullptr) adopt_settings_swap();
+  if (switch_ != nullptr) adopt_accumulation_switch();  // R496: the same for a game's own switch
   commands_ = frames_.begin_frame();
   // The slot's last frame has completed: the chain's buffers retired while it was recorded go to
   // the worker (R128), as the slot's deferred frees did in `begin_frame` above.

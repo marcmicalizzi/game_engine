@@ -93,15 +93,25 @@ u64 desc_hash(const ScenePipelineDesc& d) noexcept {
   return h;
 }
 
-// The list's key (`gfx::PipelineListKey`): its descriptions in order, and the maps' settings,
-// which a change of the count of cascades alone moves without moving a description. Never 0.
+// The slots a change of the maps makes: the cascades' depth-only draws.
+bool map_slot(ScenePipelineSlot slot) noexcept {
+  return slot == ScenePipelineSlot::shadow || slot == ScenePipelineSlot::shadow_fallback ||
+         slot == ScenePipelineSlot::shadow_masked ||
+         slot == ScenePipelineSlot::shadow_fallback_masked;
+}
+
+// The list's key (`gfx::PipelineListKey`): the maps' descriptions in order, and the maps'
+// settings, which a change of the count of cascades alone moves without moving a description. The
+// other slots are left out: a change here never moves one, and the accumulation switched in play
+// does (R496), which would make the maps drawn now read as a change of them. Never 0.
 u64 list_key(const Vector<ScenePipelineDesc>& list, const ResolvedSettings& maps) noexcept {
   u64 h = hash_combine(maps.csm ? 1u : 0u, maps.shadow_cascades);
   h = hash_combine(h, maps.settings.shadow_map);
   h = hash_bytes(&maps.settings.shadow_distance, sizeof(f32), h);
   h = hash_combine(h, static_cast<u64>(maps.settings.shadows));
-  for (const ScenePipelineDesc& d : list)
-    h = hash_combine(h, desc_hash(d));
+  for (const ScenePipelineDesc& d : list) {
+    if (map_slot(d.slot)) h = hash_combine(h, desc_hash(d));
+  }
   return h != 0 ? h : 1u;
 }
 
@@ -113,13 +123,6 @@ const ScenePipelineDesc* find_slot(const Vector<ScenePipelineDesc>& list, SceneP
   return nullptr;
 }
 
-// The slots a change of the maps makes: the cascades' depth-only draws.
-bool map_slot(ScenePipelineSlot slot) noexcept {
-  return slot == ScenePipelineSlot::shadow || slot == ScenePipelineSlot::shadow_fallback ||
-         slot == ScenePipelineSlot::shadow_masked ||
-         slot == ScenePipelineSlot::shadow_fallback_masked;
-}
-
 }  // namespace
 
 bool SceneRenderer::request_settings(const ResolvedSettings& asked, std::string* error) {
@@ -128,6 +131,11 @@ bool SceneRenderer::request_settings(const ResolvedSettings& asked, std::string*
   // of the maps alone would read as one of the accumulation and be refused for a rebuild.
   ResolvedSettings next = asked;
   if (accumulation_refusal_.any() && next.accumulation == Accumulation::On) accumulation_off(next);
+  // R496: nor does a host's resolution know what a game switched since the load.
+  if (switch_ != nullptr && next.accumulation != Accumulation::Mean &&
+      next.reconstruction_provider[0] == '\0') {
+    copy_accumulation(next, resolved_);
+  }
   const auto refuse = [&](const char* why) {
     if (error != nullptr) *error = why;
     return false;
@@ -262,14 +270,17 @@ u64 SceneRenderer::settings_swaps() const noexcept {
 bool SceneRenderer::make_swap_entry(void* context, const gfx::PipelineJob& job) {
   SceneRenderer& self = *static_cast<SceneRenderer*>(context);
   for (const SwapEntry& entry : self.swap_entries_) {
-    if (entry.key == job.key) return self.create_swap_entry(entry, &self.swap_error_);
+    if (entry.key == job.key)
+      return self.create_swap_entry(self.pending_table_, entry, &self.swap_error_);
   }
   return false;  // a superseded change's: `request_settings` drains before it forgets one
 }
 
-bool SceneRenderer::create_swap_entry(const SwapEntry& entry, std::string* error) {
+// Into `table`, which nothing draws yet: a settings change's, or the accumulation switch's (R496).
+bool SceneRenderer::create_swap_entry(Pipelines& table, const SwapEntry& entry,
+                                      std::string* error) {
   const gfx::Device& device = *device_;
-  const PipelineSlotRef slot = slot_in(pending_table_, entry.desc.slot, entry.desc.index);
+  const PipelineSlotRef slot = slot_in(table, entry.desc.slot, entry.desc.index);
   const ScenePipelineDesc& d = entry.desc;
   switch (d.kind) {
     case ScenePipelineKind::compute: {
