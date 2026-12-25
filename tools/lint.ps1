@@ -211,7 +211,7 @@ $rules = @(
   # stays, the marker with its reason: an intrusive count's last release, a third-party API's own
   # ownership (Jolt's Ref and global factory), a deleter, a deliberate leak to process exit.
   # `Pending` lists the files T15's count found owning raw pointers that unique ownership would
-  # hold, of which the renderer's two passes are left: reported, exit 0, and
+  # hold, of which two of the renderer's files are left: reported, exit 0, and
   # emptied by roadmap T369.
   @{ Name = 'raw-new'; Marker = 'allow-raw-new'; Scope = 'engine'; CodeOnly = $true; StripStrings = $true
      MarkerReason = $true; CaseSensitive = $true

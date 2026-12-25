@@ -444,8 +444,11 @@ TEST_CASE("a stream is topped up to its ring when it has less than the fill-ahea
   CHECK(mixer.stats().underrun_frames == 0u);
 }
 
-// The failure paths of a decoder's open (backend.cpp), each of which has to let go of exactly what
-// it had: under AddressSanitizer a leak or a second free on any of them fails the run.
+// Failure paths of a decoder's open (backend.cpp) that the cases below reach: a file that is
+// missing, empty, cut in its header or not audio at the load, and one removed, emptied, cut or
+// of another channel count between the load and the play. On each of these the open has to let
+// go of exactly what it had: under AddressSanitizer a leak or a second free there fails the run.
+// The open's other failure paths are not reached here.
 namespace {
 
 constexpr u32 k_whole_frames = 9000;
