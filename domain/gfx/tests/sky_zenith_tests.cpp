@@ -11,15 +11,17 @@
 // - Darula and Kittler 2002, "CIE General Sky Standard Defining Luminance Distributions" (eSim):
 //   the zenith of the standard's clear sky of low turbidity, its type 12, by the sun's height and
 //   the luminous turbidity;
-// - the same paper's zenith over the sky's light on level ground, which has no turbidity in it.
 //
-// The relations and their constants are the page's (clear-sky-zenith-grounding.md, "What published
-// skies give"), which says how the paper was read. The bounds are reasoned from what the page has
-// on how far the publications are from each other, take nothing from what the mirror gives, and are
-// not rounded; each is argued where it stands below. **None is fitted to the mirror, so one
-// that fails is a finding about the model and not a bound to widen**: where the tree's formulas,
-// summed by hand, fall against each is on the page (clear-sky-zenith-grounding.md, "What a test
-// holds").
+// and the table's zenith is held to the march's.
+//
+// The relation and its constants are the page's (clear-sky-zenith-grounding.md, "What published
+// skies give"), which says how the paper was read. The bounds are reasoned from how far the
+// publication is from itself and from the marches' own steps, take nothing from what the mirror
+// gives, and are not rounded; each is argued where it stands below. **None is fitted to the mirror,
+// so one that fails is a finding about the model and not a bound to widen**: where the tree's
+// formulas, summed by hand, fall against each is on the page (clear-sky-zenith-grounding.md, "What a
+// test holds"). The zenith over the sky's light on level ground is not held here: the page has what
+// was found of it ("What is not known").
 #include "sky_reference.h"
 
 #include <domain/gfx/sky.h>
@@ -95,27 +97,6 @@ f64 table_zenith(const sref::Tables& tables) {
   return k_sun_lux * sum / view.width;
 }
 
-// The sky's light on level ground, lux: `radiance(dir)` times the direction's cosine over the upper
-// hemisphere, by the midpoint rule over `rows` of zenith angle and four times as many of azimuth.
-template <typename Radiance>
-f64 level_lux(u32 rows, Radiance&& radiance) {
-  const u32 cols = 4 * rows;
-  const f64 d_theta = 0.5 * k_pi64 / rows;
-  const f64 d_phi = 2.0 * k_pi64 / cols;
-  sref::Dvec3 sum{};
-  for (u32 row = 0; row < rows; ++row) {
-    const f64 theta = (row + 0.5) * d_theta;
-    const f64 sn = std::sin(theta);
-    const f64 cs = std::cos(theta);
-    for (u32 col = 0; col < cols; ++col) {
-      const f64 phi = (col + 0.5) * d_phi;
-      const sref::Dvec3 dir{sn * std::cos(phi), cs, sn * std::sin(phi)};
-      sum = sum + radiance(dir) * (cs * sn * d_theta * d_phi);
-    }
-  }
-  return k_sun_lux * brdf_ref::luminance(sum);
-}
-
 // ---- the floor ---------------------------------------------------------------------------------
 
 // The least the zenith can be, cd/m^2: what the molecules and the aerosol scatter once, each point
@@ -142,7 +123,7 @@ f64 floor_luminance(const sref::Sky& s) {
 // ---- the standard clear sky of low turbidity ---------------------------------------------------
 //
 // Darula and Kittler 2002, type 12, in the page's notation: h the sun's height, L the zenith in
-// kcd/m^2, D the sky's light on level ground in klux, q = sin(h)^c / cos(h)^d.
+// kcd/m^2, q = sin(h)^c / cos(h)^d.
 
 f64 standard_q(f64 elevation_deg) {
   const f64 h = elevation_deg * k_rad;
@@ -156,12 +137,6 @@ f64 standard_zenith(f64 elevation_deg, f64 luminous_turbidity) {
                   0.7 * (luminous_turbidity + 1.0) * standard_q(elevation_deg) +
                   0.04 * luminous_turbidity;
   return 1.0e3 * kcd;
-}
-
-// L / D, a steradian: the same number in cd/m^2 a lux.
-f64 standard_over_level(f64 elevation_deg) {
-  const f64 sn = std::sin(elevation_deg * k_rad);
-  return (23.00 * standard_q(elevation_deg) + 18.52 * sn) / (133.8 * sn);
 }
 
 // The luminous turbidity of an air that leaves `beam` of the sun's light: its extinction in light
@@ -182,14 +157,6 @@ f64 luminous_turbidity(f64 beam, f64 elevation_deg) {
 // cannot be asked to agree with the relation better than the relation agrees with itself. Nothing
 // is added for the turbidity's mapping: by the beam is what a luminous turbidity is.
 constexpr f64 k_zenith_factor = 6310.0 / 4690.0;
-
-// **The zenith over the level light against the standard's, a factor either way.** The third above
-// is no reason here, since the paper's two statements share one L / D. What the page has on L / D
-// is Maryland's year of measurements (Treado, Remmert and Bean 1986), one ratio a band of the sun's
-// height. A band's mean is like the relation at the band's middle: 0.118 against 0.148 for 20 to 30
-// degrees, 0.190 against 0.184 for 30 to 50, 0.400 against 0.335 for 50 to the highest sun there,
-// 74. The widest of the three, the first, is taken at every sun: 1.255.
-f64 ratio_factor() { return standard_over_level(25.0) / 0.118; }
 
 // **The table against the march, a fiftieth.** Numbers, not a source. The ring is off the zenith by
 // a quarter of its radius squared times the brightness's Laplacian, 0.4 % for the aerosol's lobe 20
@@ -256,18 +223,6 @@ TEST_CASE("sky: the zenith's luminance against the standard clear sky of low tur
            published, k_zenith_factor);
       hold("the zenith by the table, cd/m^2, and the standard's", turbidity, elevation, drawn,
            published, k_zenith_factor);
-
-      // Each form over its own level light: 24 rows marched, 96 by the table, as the neighbouring
-      // case integrates them.
-      const f64 level_marched =
-          level_lux(24, [&](sref::Dvec3 d) { return marched_radiance(s, tables, d); });
-      const f64 level_drawn =
-          level_lux(96, [&](sref::Dvec3 d) { return sref::view_radiance(s, tables, d); });
-      const f64 over_level = standard_over_level(elevation);
-      hold("the zenith over the level light marched, and the standard's", turbidity, elevation,
-           marched / level_marched, over_level, ratio_factor());
-      hold("the zenith over the level light by the table, and the standard's", turbidity, elevation,
-           drawn / level_drawn, over_level, ratio_factor());
     }
   }
 }

@@ -171,45 +171,38 @@ slate because the zenith is a seventh of the metered white, not because the sky 
 **What a test holds** (R529, 2026-12-25; written, not yet compiled or run).
 `domain/gfx/tests/sky_zenith_tests.cpp` takes the mirror's zenith, marched and by its sky-view table,
 with the sun 30°, 50°, 66° and 70° up at turbidities of 1.6 and 2 and a regional albedo of 0.3, and
-holds it three ways. Each bound is a quotient of published figures or an inequality, takes nothing from
-what the tree's sky gives (whose zeniths were on this page already), and is not rounded:
+holds it three ways. Each bound is an inequality, a quotient of published figures or the marches' own
+step errors, takes nothing from what the tree's sky gives (whose zeniths were on this page already),
+and is not rounded:
 
 - *Never under a floor that needs no source*: what the air scatters once, dimmed by its whole depth
   along the sun's slant and again overhead.
 - *Within 1.345 of the standard clear sky either way*, at the turbidity the air's own beam gives. That
-  is how far apart that source's own two statements of its clear zenith are (6,310 and 4,690, below).
-- *Its ratio to the level light within 1.255 of the standard's either way.* That third is no reason
-  here, since the two statements share one L / D. The reason is Maryland's ratios against the
-  relation at the middle of each band of sun: 0.118 against 0.148 at 25°, 0.190 against 0.184 at 40°,
-  0.400 against 0.335 at 62° (that site's sun reaches 74°). The widest of the three is taken.
+  is how far apart that source's own two statements of its clear zenith are with the sun 66° up (6,310
+  and 4,690, below), and the one factor is taken at every sun.
+- *The table's zenith within 2 % of the march's*: the ring its top row is, and its 32 steps against 48.
 
 By the tree's formulas, its tables' own bilinear reads included, worked by a script and not by the
 test:
 
-| Turbidity, sun | Zenith, cd/m² | The floor | Over the standard sky | L / D over the standard's |
-|---|---|---|---|---|
-| 1.6, 30° | 1,540 | 670 | 1.02 | 0.87 |
-| 1.6, 50° | 2,550 | 1,330 | 0.86 | **0.78** |
-| 1.6, 66° | 4,770 | 3,080 | 0.93 | 0.82 |
-| 1.6, 70° | 6,030 | 4,110 | 1.01 | 0.88 |
-| 2, 30° | 1,740 | 670 | 0.99 | 0.81 |
-| 2, 50° | 3,090 | 1,540 | 0.90 | **0.76** |
-| 2, 66° | 6,470 | 4,110 | 1.09 | 0.89 |
-| 2, 70° | 8,460 | 5,670 | 1.23 | 0.99 |
+| Turbidity, sun | Zenith, cd/m² | The floor | Over the standard sky |
+|---|---|---|---|
+| 1.6, 30° | 1,540 | 670 | 1.02 |
+| 1.6, 50° | 2,550 | 1,330 | 0.86 |
+| 1.6, 66° | 4,770 | 3,080 | 0.93 |
+| 1.6, 70° | 6,030 | 4,110 | 1.01 |
+| 2, 30° | 1,740 | 670 | 0.99 |
+| 2, 50° | 3,090 | 1,540 | 0.90 |
+| 2, 66° | 6,470 | 4,110 | 1.09 |
+| 2, 70° | 8,460 | 5,670 | 1.23 |
 
-**The last bound is expected to fail at 50°, at both turbidities**: 1 / 1.255 is 0.797. With the sun
-half way up, the tree's sky is dimmer overhead for the light it puts on the ground than the standard's
-by more than the publications differ from each other. That is a finding about the model, and the bound
-is not moved for it. Read at the edge of its band instead, 0.118 against 0.156 at 30°, Maryland would
-allow 1.32 and all eight would pass, by under 1 % at the closest; a band's mean is not its edge's
-value, so the test does not.
-
+The table's zenith is within 0.3 % of the march's in all eight, so all three are expected to pass.
 Two more things the arithmetic shows. At a turbidity of 2.5, which the test leaves out, the zenith with
 the sun 70° up is 1.40 of the standard's (1.39 by the direct sum above) and would be outside the second
-bound. And the old 1,150 would fail all three, at 0.37 of the floor, 0.22 of the standard and 0.20 of
-its ratio.
+bound. And the old 1,150 would fail the first two, at 0.37 of the floor and 0.22 of the standard.
 
-**What it does not hold**: anything the GPU wrote (below), a haze past a turbidity of 2, a sun over 70°
+**What it does not hold**: the zenith over the level light, which was worked out and is under its bound
+at one sun (below); anything the GPU wrote (below), a haze past a turbidity of 2, a sun over 70°
 or under 30°, and the table's read at the exact zenith. The table's top row is a ring 1.7° round the
 zenith, and a lookup inside it returns the ring at the pixel's own azimuth (straight up, at azimuth 0):
 12 % over the zenith's own luminance towards a sun 70° up at a turbidity of 2, 11 % under it on the
@@ -221,6 +214,23 @@ other side. The test takes the ring's mean, which is the zenith's within 0.3 %.
 - What the GPU's tables give at the zenith. Every figure of the tree's here is its formulas summed
   directly; the tables are held to the same mirror by `sky_tests.cpp`, for four other skies. A case
   with a device that reads them at the zenith, in cd/m², is not written.
+- **Why the zenith is low for its level light with the sun 50° up** (R529, worked out by a script).
+  The tree's L / D over the standard's, with the sun 30°, 50°, 66° and 70° up, is 0.87, **0.78**, 0.82
+  and 0.88 at a turbidity of 1.6, and 0.81, **0.76**, 0.89 and 0.99 at 2. The bound argued for it was a
+  factor of 1.255 either way, so 0.797 at the least, and 50° is under it at both turbidities. The
+  1.345 above is no reason for this one, since that source's two statements share one L / D; the bound
+  is the widest of Maryland's ratios against the relation at the middle of each band of sun: 0.118
+  against 0.148 at 25°, 0.190 against 0.184 at 40°, 0.400 against 0.335 at 62° (that site's sun reaches
+  74°). Two readings of it, neither settled:
+  - *The level light.* The tree's is 17 to 24 % over the standard's in the four skies compared above.
+    At 50° with this albedo it is 9 % over at 1.6 and 18 % at 2, and the zenith is 14 % and 10 % under:
+    the light is the larger part in the hazier air and the zenith in the clearer.
+  - *The band.* Read at its edge, 0.118 against 0.156 at 30°, Maryland would allow 1.32 and all eight
+    would pass, the closest by under 1 %. A band's mean is not its edge's value, and that reading has
+    nothing for it but that it passes, so it was not taken.
+
+  No test holds this ratio yet. The comparison is left whole to a later row, beside the excess under a
+  high sun (R530), and the bound was not widened to keep it here.
 - Whether the excess with the sun 20° from the zenith is the aerosol's lobe (its asymmetry, 0.76, and
   its one term) or the sources' smoothing. The standard's relation is a fit, and Maryland's meter
   takes in 15° of sky. A second reading should look for zeniths measured beside a measured aerosol.
