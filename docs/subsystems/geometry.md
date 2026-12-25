@@ -1231,6 +1231,63 @@ being per channel, is the same number either way.
 
 **Sections 56 to 58** (G225; what a part is, the forms weighed and why this one, [assets](assets.md#named-parts)): **56, `NamedParts`**, one `ClusterFileNamedPart` (16 bytes: the glTF `node`, `name` and `extras` as byte offsets into 58 — `extras` `k_no_named_part_extras` for a node with none — and the finest `triangles` its primitives brought); **57, `ClusterNamedPart`**, one `u32` a cluster, parallel to `ClusterMaterial` and permuted with it by the page layout, the cluster's part or `k_no_named_part`; **58, `NamedPartStrings`**, NUL-terminated names and extras back to back. A cluster's part is exact at every level because the builders build one DAG a primitive and `merge_cluster_lod` never merges two, so no triangle-level record is needed. **Written only when the source has two named nodes or more**, all three together, so every other container is the bytes it was; resident. The reader takes the three together or none, and refuses a map that is not one word a cluster, a word naming a part past the table and a name or extras offset outside 58 and a section 58 that does not end in a NUL (one compare a part: an offset inside a section that ends in a NUL names a terminated string). `k_cluster_cache_version` did not move: a glTF with parts takes a tag in its source hash (`"G225PART"`).
 
+## A mesh as a surface
+
+`mesh_surface.h` (G335) is a triangle mesh as something to ask questions of: coincident vertices welded, face and welded normals, a median-split BVH for the closest point (`SurfaceBvh::closest`) and for a blocked segment (`occluded`), and the openness below. It was the cover capability's host (G78). It moved here with its second reader, the shape masks, because the masks are a build step every configuration must have and `cover` is a capability a build may leave out: a module that always builds may not link one ([ADR-0027](../adr/0027-additive-capabilities.md)), while `cover` already links `geometry`. `cover` keeps what is its own, which triangles hold a climber and their roughness, over it ([cover](cover.md#the-host)).
+
+**The order of its operations is part of its contract.** The vine's, the nurse log's and the covers' committed hashes are computed through it, so the move kept every operation where it was, and a change here that moves one of those pins is a change of the cover's look, to be made as one.
+
+### Openness
+
+`openness_at(bvh, directions, origin, normal, radius, ground_y)` is the cosine-weighted share of the hemisphere about `normal` that nothing hides within `radius` metres: 1 is open, 0 the bottom of a deep crevice. The directions are a Fibonacci lattice on the whole sphere (`openness_directions`), the same for every point of every mesh, so there is no random number and no seed. A level ground hides as the mesh does; `k_no_ground`, the default, is none. The cover asks it at a triangle's centre with its site's ground, the masks at a vertex with none.
+
+## Shape masks
+
+Where a mesh is convex, hollow and sheltered, a value a vertex, so wear, dirt or snow can be placed on any mesh without a painter (G335, first stage; `shape_masks.h`). **Written 2026-12-25 as text; not built or run.** Nothing reads the masks yet.
+
+**What each is**, in the mesh's own space and metres, with r the curvature radius and R the openness radius:
+
+| Mask | Definition | Range |
+|---|---|---|
+| turn T | Σ over the edges e joined to the vertex inside the ball of radius r about it: β(e) · length of e in the ball / 2r, β the signed dihedral turn, positive where the surface folds away from its outside | radians |
+| convexity | T/π, clamped | 0 to 1 |
+| concavity | −T/π, clamped | 0 to 1 |
+| openness | the openness above within R, with no ground, averaged over the triangles at the vertex by their corner angles | 0 to 1 |
+
+Each is one byte, the value times 255 to the nearest, in one word a vertex: convexity in bits 0 to 7, concavity 8 to 15, openness 16 to 23, zero above. A vertex no material asks for holds "flat and open" (`k_shape_mask_neutral`).
+
+- **The radii are metres, so the answer is the shape's and not the mesh's cut.** An edge between coplanar triangles turns by nothing, so cutting a flat face finer adds nothing to T, exactly. Openness moves a little with the cut, because a vertex's rays leave from R/20 into each triangle at it (never past half way to the triangle's middle): a wall that meets the triangle at the vertex would otherwise lie in the rays' own plane.
+- **What does not turn**: a border, an edge of three triangles or more, and two triangles wound against each other have no one outside to turn about. They count zero, the walk stops there, and the step reports how many there were (`not_turning`). A sheet folded flat on itself turns by π with no defined sign.
+- **On a smooth sphere of radius S, convexity is r/S**, since a ball about a point of a sphere cuts a cap of area πr² whatever S is; on a long cylinder it is half that.
+- **An instance's scale is not seen**: the masks are the mesh's, so an instance drawn twice as large has its radii doubled too.
+
+**Worked by hand** (`shape_mask_tests.cpp` holds each). A ball small enough to meet only the named edges:
+
+| Place | T | Mask |
+|---|---|---|
+| a cube's edge | one edge of π/2 through the whole ball: (π/2)(2r)/2r = π/2 | convexity 0.5 |
+| a cube's corner | three edges of π/2, each half in: 3(π/2)r/2r = 3π/4 | convexity 0.75 |
+| a cube's face | 0 | both 0; openness 1 everywhere on the cube |
+| a stair's nosing | as a cube's edge | convexity 0.5, openness 1 |
+| a stair's inner corner | −π/2 | concavity 0.5; openness 1/2, each face losing the half of its hemisphere behind the other |
+| the inner corner where it comes out at the stair's side | two convex edges and one hollow, each half in: π/4 | convexity 0.25 |
+
+The turns are held to 10⁻⁵ rad, the f32 arctangent's error. The inner corner's openness is held to 0.06, because the rays are a lattice and leave from R/20 into the face, so the flattest pass the wall by: the same sum worked separately, outside the engine, gives 0.466, 0.516, 0.522 and 0.522 at 32, 64, 128 and 256 rays.
+
+**Asking.** A material asks through section `MaterialShape`, one `ClusterFileMaterialShape` (16 bytes: flags, the two radii, the rays) a material, written only when some material asks, so every other container is the bytes it was and `k_cluster_cache_version` did not move. A glTF material asks in its `extras` ([assets](assets.md#masks-an-imported-material-asks-for)); a generator asks by filling `ClusterFileData::material_shape`, and none does yet: one that starts must move its own source hash. The reader refuses a record outside the ranges (radii 0.001 to 10 m, 8 to 1,024 rays) and a count that is not the materials'.
+
+**The derived node.** `<ddc>/shape/<key>.shape`: a 40-byte header and four bytes a container vertex, in the vertices' order, so a page's masks are one run as its vertices are. The key is the container's content hash, which covers the mesh and the asks with their settings, and `k_shape_mask_version`. It is a file beside the container and not a section in it because it is solved from the finished container, and because a change to the solve must not rebuild geometry. A coarser level's vertex takes the finest level's answer at its place. The step is `content_build::run_shape_mask_step` ([content build](content_build.md)); a container that asks for nothing costs one read of its header and section table, and only where the build has a derived-data root.
+
+**The same bytes from every toolchain and thread count.** The solve is f64 `+ - * /` and `sqrt`, the deterministic sines and `portable_atan2`, no C library call that decides a byte. The points are the distinct (ask, place) pairs in the order of their positions; each is solved from the mesh alone into its own slot, so how they are divided between threads cannot be seen. The committed hash of the stair's words is taken over that order, which no cluster builder decides.
+
+**Not grounded.** The measures are definitions, and the hand-worked values check that the code computes them, not that wear or dirt follows them. The default radii (0.02 m, and the cover's own crevice radius of 0.6 m) and 64 rays are choices with no source behind them. The stage that places something by a mask owes the research for how that thing gathers, and the radii that follow from it.
+
+**Owed.** The build's time and bytes a triangle: `engine-content build <mesh> <out> --ddc <dir>` on a quiet machine prints `build_ms`, `points`, `triangles` and `bytes` for a mesh that asks. The time grows with the triangles inside r and with the rays, so a dense mesh with a wide radius is the case to measure. An imported statue against hand-worked values: no statue is in a clean checkout, so the committed L-shaped building of `content/test-scenes/turned-boxes` stands in for an imported mesh.
+
+**Later stages**: the masks a texel where a mesh has an atlas; upload and a reader in a material (R21's second material, W410's snow); the step in engine-host's `content.build` and in the renderer's own cold build, which today only write the ask.
+
+**Public API.** `mesh_surface.h`: `P3`, `MeshSurface`, `make_mesh_surface`, `SurfaceHit`, `SurfaceBvh`, `openness_directions`, `openness_lift`, `openness_at`, `k_no_ground`. `shape_masks.h`: `ShapeMask`, `pack_shape_mask`, `unpack_shape_mask`, `ShapeEdges`, `build_shape_edges`, `solve_shape_turn`, `shape_openness`, `ShapeMaskPlan`, `shape_masks_asked`, `plan_shape_masks`, `solve_shape_masks`, `gather_shape_masks`, `shape_mask_key`, `shape_mask_path`, `write_shape_masks`, `read_shape_masks`.
+
 ## Content classes
 
 **Section 54, `ContentClasses`** (C62; [content classes](../content-classes.md#how-it-travels-through-derived-data), ADR-0073 decision 3): the source's own class, as `content_class::encode_classes` records it ([content_class](content_class.md#what-derived-data-carries-c62)): every category it names with its ladder by name, the asset's levels and each classified material's, by name. u8 elements, resident, and `ClusterFileData::content_classes` holds the bytes; this module keeps them and reads nothing in them, so the record has one form, the classes module's, at the build and at the load. 53, the one before it, is a structure's door leaves (S91, above); the two were numbered apart so that neither line renumbered the other.

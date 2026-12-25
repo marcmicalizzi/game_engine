@@ -19,5 +19,6 @@ ENGINE_EXPECT_SIZE(16, 4, assets::Primitive);
 // 224 (G2): the five images read through the second UV set, the extensions word and the seven
 // factors of the material extensions the BSDF does not draw yet (52 bytes into the 4 of padding
 // there were). Import-time data still. 288, not 272 (R234): KHR_materials_specular's colour factor,
-// three floats, now that the IOR and the specular factors are drawn.
-ENGINE_EXPECT_SIZE(sizeof(std::string) + 288, 8, assets::Material);
+// three floats, now that the IOR and the specular factors are drawn. 304, not 288 (G335): what the
+// material asks of its mesh's shape, the container's own 16-byte record.
+ENGINE_EXPECT_SIZE(sizeof(std::string) + 304, 8, assets::Material);
