@@ -219,8 +219,8 @@ try {
     foreach ($k in $devEnv.Keys) { $devSaved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $devEnv[$k]) }
 
     function Invoke-ElevatedDev([string[]]$devArgs) {
-      $said = @(& $pwsh -NoProfile -NonInteractive -File (Join-Path $devRoot 'tools/dev.ps1') test @devArgs 2>&1 | ForEach-Object { "$_" })
-      [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $said }
+      $r = Invoke-TestChild -Script (Join-Path $devRoot 'tools/dev.ps1') -Arguments (@('test') + $devArgs) -HostPath $pwsh -HostArguments '-NonInteractive'
+      [pscustomobject]@{ Code = $r.Code; Lines = $r.AllLines }
     }
     $r = Invoke-ElevatedDev @('-Preset', 'stub-none', '-NoDriver')
     # The build directory is not made either: a refused run is no run, so nothing records one.
