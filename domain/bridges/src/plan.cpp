@@ -233,9 +233,9 @@ void plan_timber(const Crossing& c, Draws& d, BridgePlan& p, bool foot_log) {
     p.x_end = log.x1;
   } else {
     // The stringers' diameter by the TCV's log table (`k_stringer_logs`), at the span between the
-    // sills' middles, a sill's 300 mm over the clear span (`p.span`). Which of the two the table
-    // means is not settled; if the clear one, this errs to the thicker log (footbridges.md, "The
-    // stringers' diameter by span").
+    // sills' middles, a sill's 300 mm over the clear span (`p.span`). A choice: the handbook was not
+    // found to state its span's end points; if it means the clear one, this errs to the thicker log
+    // (footbridges.md, "The stringers' diameter by span").
     const i32 dia = stringer_diameter_mm(s1 - s0);
     const i32 length = k_deck_mm + 400;
     const i32 a = timber_seat(p, d, c, s0, sill, length, soffit);

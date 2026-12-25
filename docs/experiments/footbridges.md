@@ -110,7 +110,7 @@ neighbours").
 | Foot log diameter, `k_foot_log_mm` | 480 mm | S1: a single foot log at least 457 mm (18 in) through, its walking surface hewn at least 250 mm (10 in) wide | from the source |
 | Foot log's longest span, `k_foot_log_max_span_mm` | 5 m | S4: a foot log spans 3 to 12 m (10 to 40 ft); the 18 in minimum makes the short end realistic | **a choice** within the source's range |
 | Stringers' longest span, `k_stringers_max_span_mm` | 9 m | S6: its designs suit spans "under nine metres", longer want an engineer; S4: log deck girders 3 to 15 m | from the source |
-| Stringer diameter by span, `k_stringer_logs` (P70) | 250 mm to 5.0 m, 300 mm at 6.7, 350 mm at 8.0, 400 mm from 9.75; straight between | S6's log table, read 2026-12-24 ([below](#the-stringers-diameter-by-span)); S5's 1930s table (4 logs of 12 in at 36 ft) agrees with a bending check at 1,200 psi | the four rows from the source; the straight line between them is a choice |
+| Stringer diameter by span, `k_stringer_logs` (P70) | 250 mm to 5.0 m, 300 mm at 6.7, 350 mm at 8.0, 400 mm from 9.75; straight between | S6's log table, read 2026-12-24 ([below](#the-stringers-diameter-by-span)); S5's 1930s table (4 logs of 12 in at 36 ft) agrees with a bending check at 1,200 psi | the four rows from the source; the straight line between them, and reading them at the span between the sills' middles, are **choices** |
 | Two stringers under a 900 mm deck | — | S6, the same table: two logs for decks of 750 to 900 mm, three for 1200 mm | from the source |
 | Deck width, `k_deck_mm` | 900 mm | S3 (FSH 7709.56b): hiker clear width at least 3 ft (914 mm); S6: 750 / 900 / 1200 mm | from the sources |
 | Planks, `k_plank_mm`, `k_plank_thick_mm`, `k_plank_gap_mm` | 150 × 50 mm, 20 mm gaps | S6: deck boards 150 × 50 mm softwood; S1 and S2: puncheon decking with 3/4 in (20 mm) gaps | from the sources |
@@ -135,8 +135,9 @@ through a fetch's account of it; the site carries a copyright notice, and what i
 figures, stated here in this page's own form.
 
 Until then the solver ran one straight line from 250 mm at 5 m to 400 mm at 10 m, the two ends a
-summary of the same page had given ("about 5 m", "about 10 m"). With both read at one span, that
-line is right at 5 m, a millimetre thick at 6.7 m and up to 10 mm thin past it:
+summary of the same page had given ("about 5 m", "about 10 m"). With both read between the sills'
+middles (this page's choice, below), that line is right at 5 m, a millimetre thick at 6.7 m and up
+to 10 mm thin past it:
 
 | Span between the sills' middles | The table, straight between its rows | The line before it |
 |---|---|---|
@@ -149,14 +150,18 @@ line is right at 5 m, a millimetre thick at 6.7 m and up to 10 mm thin past it:
 The straight reading between two rows is a choice: the rows read as limits ask for the next log up.
 Under the first row and past the last the diameter is held.
 
-**Not settled: which span the table's is.** Where S6 measures it, between the supports' faces or
-between their middles, was not noted when its page was read. The solver reads the table, as it read
-the line, between the sills' middles, 300 mm over the clear span, while it holds S6's nine metres
-(`k_stringers_max_span_mm`) against the clear span: two readings of one handbook's word. Read
-between the middles, the stringers built run from 5.3 to 9.3 m, inside the table, and neither held
-end is reached by a plan. If the table's span is the clear one, those logs are 8 to 12 mm thicker
-than it asks, and the old line, read at the middles, was already within a millimetre of it from
-8 m and up to 10 mm thick under that:
+**A choice: the table is read between the sills' middles.** S6's text was not found to state the
+end points of its span. Three of its pages were read for them on 2026-12-25, "Design of
+superstructure", "Procedures" and "Abutments and end seats", each through the fetch tool's account
+of it and not the page's own text; none gives them, and none gives a bearing length to infer them
+from. Such an account does not say what a drawing shows. All three carry the same copyright notice
+and state no licence. So the end points are this page's choice: the solver reads the table, as it
+read the line, between the sills' middles, 300 mm over the clear span, while it holds S6's nine
+metres (`k_stringers_max_span_mm`) against the clear span, a choice too. Read between the middles,
+the stringers built run from 5.3 to 9.3 m, inside the table, and neither held end is reached by a
+plan. If the table's span is the clear one, those logs are 8 to 12 mm thicker than it asks, and the
+old line, read at the middles, was already within a millimetre of it from 8 m and up to 10 mm thick
+under that:
 
 | Clear span | The log built | The table, were its span the clear one | The log built before |
 |---|---|---|---|
@@ -164,8 +169,8 @@ than it asks, and the old line, read at the middles, was already within a millim
 | 7.8 m (a 7 m stream) | 353 mm | 342 mm | 343 mm |
 | 9.0 m, the limit | 387 mm | 379 mm | 379 mm |
 
-So the reading taken is never thinner than the table by either meaning. The page's own words or
-drawing would settle it.
+So the reading taken is never thinner than the table by either of these two. Only were its span the
+log's whole length, 550 mm over the one between the middles, would the table ask a thicker log.
 
 ## What the sources say the forms are for
 

@@ -169,7 +169,8 @@ TEST_CASE("bridges: the form rule at the smallest and the largest crossing of ea
 }
 
 // P70: the logs' diameter is the handbook's table (footbridges.md, "The stringers' diameter by
-// span"), its four rows and straight between them. Between the last two rows:
+// span"), its four rows and straight between them, at the span between the sills' middles, which is
+// that page's choice and not the handbook's word. Between the last two rows:
 //   9.0 m: 350 + 50 * (9000 - 8000) / (9750 - 8000) = 350 + 28.57 = 379 mm
 //   9.3 m: 350 + 50 * (9300 - 8000) / (9750 - 8000) = 350 + 37.14 = 387 mm
 // One straight line from 250 mm at 5 m to 400 mm at 10 m, the rule before it, gives 250, 301, 340,

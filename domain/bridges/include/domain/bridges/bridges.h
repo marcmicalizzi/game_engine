@@ -93,7 +93,8 @@ inline constexpr i32 k_foot_log_max_span_mm = 5000;
 inline constexpr i32 k_stringers_max_span_mm = 9000;
 // The stringers' logs: the longest span two logs of a diameter carry under a 750 to 900 mm deck
 // (the TCV's handbook, "Design of superstructure"; footbridges.md, "The stringers' diameter by
-// span"). `stringer_diameter_mm` reads it straight between the rows, which is a choice.
+// span"). `stringer_diameter_mm` reads it straight between the rows, which is a choice; so is the
+// span it is asked at, between the sills' middles: the handbook was not found to state its own.
 struct StringerLog {
   i32 span_mm;
   i32 diameter_mm;
@@ -219,8 +220,9 @@ bool crossing_in_range(const Crossing& crossing, std::string& why);
 i64 profile_at(const Crossing& crossing, i64 x_mm) noexcept;
 // The bankfull depth: the lower of the two banks' tops at the bankfull width's edges, over the bed.
 i32 bankfull_depth_mm(const Crossing& crossing) noexcept;
-// A stringer's diameter for a span between its sills' middles: `k_stringer_logs` read straight
-// between its rows and held at its ends. Integer arithmetic, rounded to nearest.
+// A stringer's diameter for a span between its sills' middles (a choice, as `k_stringer_logs`
+// says): the table read straight between its rows and held at its ends. Integer arithmetic, rounded
+// to nearest.
 i32 stringer_diameter_mm(i32 span_mm) noexcept;
 // **The form rule** (bridges.md, "The form").
 BridgeForm choose_form(const Crossing& crossing) noexcept;
