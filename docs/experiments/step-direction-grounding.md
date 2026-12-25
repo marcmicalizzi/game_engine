@@ -11,9 +11,12 @@ order the foot meets the ground; the knee bends less and the ankle works 5 to 6�
 forward stride law gives the measured backward stride as it stands. The angles and the stride are one
 group of 24 people. Backward running is measured by its stride and its joint ranges only. Sideways, a
 walk is said to turn into a gallop at 0.97 m/s, **a speed that rests on one report, seen only through
-an account**, and no joint angle could be read. Nobody read here measured a steady diagonal. **The player's two
-speeds (1.5 and 5 m/s) lie past the sideways walk's reach, and the faster one near the top speed of a
-group of active young men running backward.**
+an account**. The one paper read with a sideways walk's figures is of children: they go at half their
+forward speed with about half the stride, hardly bend the hip and knee, work the ankle through 45°
+and do not cross their legs. How far the leg leans outward, the main movement, was in nothing read.
+Nobody read here measured a steady diagonal. **The player's two speeds (1.5 and 5 m/s) lie past the
+sideways walk's reach, and the faster one near the top speed of a group of active young men running
+backward.**
 
 ## What the row needs answered
 
@@ -37,6 +40,7 @@ drawings and were not measured off.
 | Donno, Monoli, Frigo & Galli 2023, "Forward and Backward Walking: Multifactorial Characterization of Gait Parameters", *Sensors* 23:4671 | own text, whole but for the figures, the authors' university's copy (re.public.polimi.it) | CC BY |
 | Shu, Gu, Mei, Ren, Popik & Fernandez, "Movement Analysis of Lower Limb during Backward Walking with Unstable Intervention", a draft, its year not shown | own text, methods to discussion (researchonline.ljmu.ac.uk); its table and curves are pictures | none found in the text |
 | Srinivasan, "Energy optimality in novel locomotion tasks", a talk's abstract, not before 2014 | own text, whole (hybrid-robotics.berkeley.edu) | none stated |
+| Cappellini, Sylos-Labini, Avaltroni, Dewolf, Assenza, Morelli, Lacquaniti & Ivanenko 2023, "Comparison of the forward and sideways locomotor patterns in children with Cerebral Palsy", *Scientific Reports* 13:7286 | own text, whole but for the figures, the copy a co-author's university publishes (research.dial.uclouvain.be), after the journal's host had answered three times and the publisher's other host once with a gateway error | CC BY 4.0 |
 | Arata 2000, "Kinematic Comparison of High Speed Backward and Forward Running", web posting | account (pages.uoregon.edu) | copyright line, November 2000 |
 | Hreljac, Imamura, Escamilla, Casebolt & Sison 2005, "Preferred and Energetically Optimal Transition Speeds During Backward Human Locomotion", *J Sports Sci Med* 4:446 | account (www.jssm.org) | CC BY-NC-ND 4.0, with a footer reserving reproduction |
 | Kuntze, Sellers & Mansfield 2009, "Bilateral ground reaction forces and joint moments for lateral sidestepping and crossover stepping tasks", *J Sports Sci Med* 8:1 | account (www.jssm.org); its tables were not in the page | CC BY-NC-ND 4.0 in words, its link to CC BY 4.0 |
@@ -48,10 +52,6 @@ drawings and were not measured off.
 
 - Handford & Srinivasan 2014, *Biology Letters*, on sideways walking (the publisher refused). An
   excerpt gives a preferred speed near 0.58 m/s and a cost over three times forward walking's per metre.
-- Cappellini and others 2023, *Scientific Reports*, on children walking forward and sideways: the
-  journal's host answered three times with a gateway error and the publisher's other host once. A
-  co-author's university has a record of it, which gives numbers of the children only. It is the one
-  paper found that appears, from an excerpt, to measure sideways joint angles; none was seen.
 - Yamashita, Shinya, Fujii, Oda & Kouzaki 2013, *J Electromyogr Kinesiol* 23:1480, and Yamashita's
   thesis (Kyoto, 2014), on the three sideways patterns: no copy that answered was found.
 - Winter, Pluck & Yang 1989, *J Mot Behav* 21:291, and van Deursen and others 1998, *Gait & Posture*
@@ -187,12 +187,33 @@ their timing.
   impact peak in anyone, and takes the shock; the leading leg lifts the body into its flight, most
   held it turned outward, and four of the nine struck with its heel.
 - **Crossing is a second step, not the first.** In Kuntze's crossover the trailing leg passes the
-  body's midline while the leading leg does the same as in the side-step; that the side-step's
-  trailing foot stays on its own side is this page's inference from that. Both were asked for. Which
-  one people choose was not read, nor whether the crossing leg goes in front or behind.
+  body's midline while the leading leg does the same as in the side-step. Both were asked for, and
+  whether the crossing leg goes in front or behind was not read. Cappellini's children crossed in 3%
+  of their steps, all of them one child's, the youngest at 2.4 years; the authors call the uncrossed
+  step the adult way. The children had been shown a few steps first, so it is not a free choice.
 - **Speed.** Ten people's comfortable and cheapest sideways walking speeds had means 0.03 m/s apart,
   and each person's was within 2.5% of the least cost (Srinivasan). The abstract does not give the speed.
-- **No joint angle, stance share, stride or cadence** of a sideways step was read in any source.
+
+**A sideways walk, measured in children** (Cappellini: 18 typically developing children of 2.4 to
+11.8 years, barefoot, on the floor of a laboratory over about 8 m, at a speed each chose, not
+practised; the paper's other 27 children have cerebral palsy, and none of their figures is used here).
+The means of the speeds are this page's, from the paper's list by child.
+
+| | Forward | Sideways |
+|---|---|---|
+| speed, m/s | 0.88 (0.58 to 1.08) | 0.46 (0.31 to 0.61) |
+| stride | | roughly half of forward's |
+| stance and swing | | stance the longer, in both legs; the shares are in a figure |
+| hip range, flexion, degrees | | about 22, notably less than forward |
+| knee range, flexion | | about 10, notably less than forward |
+| ankle range | | about 45, more than forward |
+| foot's lift | | about as high as forward; the leading foot higher than the trailing |
+| pelvis turned more than 30° toward the travel | | in 6% of steps, taken as the trailing foot lands |
+
+The three ranges are in the plane the body faces, across the travel. The text gives no spread, no
+angle at any instant and no separate figure for each leg. **The outward swing of the leg was not
+reported as an angle.** All of the sideways speeds lie under the 0.97 m/s at which the gallop is said
+to begin, and children's speeds are not an adult's.
 
 **What geometry gives without a measurement.** Let the feet stand under the hips when closed, and
 neither pass the other. In a stride `S` each foot moves `S`, so the feet part by `S` beyond the hips'
@@ -200,6 +221,12 @@ width, and at the widest each leg leans outward by `atan(S / 2L)`. Walking forwa
 half a stride and each leg leans `atan(S / 4L)`. **A side-step at the forward walk's lean has half
 its stride**, and at one speed twice its cadence. That is a consequence, not a sighting: people may
 lean further, or let the pelvis lead.
+
+**The children's figures say that they do go further.** Their stride was half of forward's at about
+half the speed (0.53), and the engine's law shortens a forward stride to 0.76 at that speed, so theirs
+was about **0.65 of the law's at the same speed**, not 0.5. At 0.8 m/s that is 0.73 m and a lean of
+21°, against 0.56 m and 17°. "Roughly half" is all the text gives, the law was fitted to adults, and
+one group of children is thin, so the two are kept as the ends of a range.
 
 ## Diagonals
 
@@ -242,18 +269,18 @@ papers found.
 
 | | Forward (reference) | Backward | Sideways |
 |---|---|---|---|
-| reference speed, m/s | 1.37 | **0.8** (0.8 to 0.9), read, Donno | **0.8**, guess: backward's, inside the walk-like band; the one speed seen for people's own choice, an excerpt's, is lower |
+| reference speed, m/s | 1.37 | **0.8** (0.8 to 0.9), read, Donno | **0.8**, guess: backward's, inside the walk-like band, and likely high: children chose 0.53 of their forward speed (derived, Cappellini), and the one adult speed seen, an excerpt's, is lower too |
 | where people change to a run (sideways, a gallop), m/s | 2.0 | **1.6** (1.63 ± 0.11 for ten, 1.58 ± 0.16 for all twelve; preferred, on a treadmill, not a limit), account, Hreljac | **0.97**, one report and nothing else, account, Yamashita |
-| stance, % | 62 | **61** (59.5 to 62.8), read, Donno | **61**, guess; over 50 on average, derived from its double support (account, Yamashita) |
-| stride | the law, A = 2.11 | **the same law**, derived; 1.12 m at 0.8 m/s | **half the law's**, guess; 0.56 m at 0.8 m/s |
+| stance, % | 62 | **61** (59.5 to 62.8), read, Donno | **61**, guess; over 50 in both legs, read in children, Cappellini |
+| stride | the law, A = 2.11 | **the same law**, derived; 1.12 m at 0.8 m/s | **0.5 to 0.65 of the law's**: the low end a guess from geometry, the high end derived from children, Cappellini; 0.56 to 0.73 m at 0.8 m/s |
 | feet apart, m | 0.09, Donno | **0.14** (0.11 to 0.17), read, Donno | hips' width when closed, plus the stride when open, derived from no crossing |
-| hip, sagittal | 28 to −10 | **reversed, 28 to −6** (range × 0.89; as measured, to about −10, from people who reached −16 forward), derived, Donno | none to speak of, guess |
-| hip, outward | not drawn | not measured: as forward | **0 closed to 17° open** at 0.56 m, `atan(S/2L)`, guess |
-| knee | 59 to 4 | **reversed, 51 to 6** (range × 0.81), derived, Donno | enough to clear the ground, guess: no figure |
-| ankle | 11 to −18 | **reversed and 5 to 6° up, 16 to −13**, derived, Donno | level, guess: no figure |
+| hip, sagittal | 28 to −10 | **reversed, 28 to −6** (range × 0.89; as measured, to about −10, from people who reached −16 forward), derived, Donno | **a range of about 22**, read in children, Cappellini; its shape not given |
+| hip, outward | not drawn | not measured: as forward | **0 closed to 17° open** at 0.56 m, 21° at 0.73 m, `atan(S/2L)`, guess |
+| knee | 59 to 4 | **reversed, 51 to 6** (range × 0.81), derived, Donno | **a range of about 10**, read in children, Cappellini; its shape not given |
+| ankle | 11 to −18 | **reversed and 5 to 6° up, 16 to −13**, derived, Donno | **a range of about 45**, read in children, Cappellini, more than forward's: not level; its shape not given |
 | first to land | the heel | **the forefoot**, read, Donno and Shu | not read at a walk |
-| legs cross | no | no | **no**, a choice: the side-step, a step of its own beside the crossover (account, Kuntze) |
-| pelvis, trunk, arms | [the gait's](gait-grounding-2026-11-04.md#the-keypoints-and-the-fits) | reversed with the legs, guess | pelvis square to the facing, arms near rest, guess |
+| legs cross | no | no | **no**, read in children (97% of steps, shown the step first), Cappellini; the crossover is a step of its own (account, Kuntze) |
+| pelvis, trunk, arms | [the gait's](gait-grounding-2026-11-04.md#the-keypoints-and-the-fits) | reversed with the legs, guess | pelvis square to the facing: within 30° in 94% of steps, read in children, Cappellini; trunk and arms near rest, guess |
 
 **The sideways legs, told apart**, moving right: the right leg leads and the left trails.
 
@@ -264,8 +291,9 @@ papers found.
 | lands | open | closed |
 | offset between the two | half a cycle, guess | |
 
-Every angle in it is a guess from the geometry above; the order of the events follows from the
-direction of travel. Moving left is the mirror image.
+Every angle in it is a guess from the geometry above, at the shorter stride; the order of the events
+follows from the direction of travel. The leading foot is lifted the higher of the two (read in
+children, Cappellini; the heights are in a figure). Moving left is the mirror image.
 
 ### Running
 
@@ -294,7 +322,7 @@ the facing, forward or backward:
 
 | | Value | Mark |
 |---|---|---|
-| sagittal hip, knee, ankle | the forward or the backward curve, its swing about the mean scaled by `cos a` | guess |
+| sagittal hip, knee, ankle | the forward or the backward curve, its swing about the mean scaled by `cos a`, with the sideways one's scaled by `sin a`: the ankle does not come to rest at the side | guess |
 | outward hip, each leg | the sideways curve scaled by `sin a` | guess |
 | stride | between the neighbours' at that speed | guess |
 | fastest as a walk | between the neighbours': about 1.5 m/s forward of the side, 1.3 behind it | guess |
@@ -306,14 +334,15 @@ measured; sideways it follows from the guess. For the runs it is not so.
 
 ## What could not be grounded
 
-- **Any joint angle of a sideways step**, its stride, cadence and stance: the largest gap, and the
-  sideways column's weakest line is its stride. Cappellini and others 2023 is the paper to open first
-  (children, and only if it gives the angles), then Yamashita's thesis, then Handford and Srinivasan's
-  step data.
+- **How far each leg swings outward in a sideways step**, and the shape over the cycle of any of its
+  joints: the largest gap. Its stride, cadence and stance in an adult are not grounded either; what is
+  read is of children, as ranges and ratios. Yamashita's thesis is the one to open first, then
+  Handford and Srinivasan's step data.
 - **The speed at which a sideways walk becomes a gallop**, 0.97 m/s, beyond one report seen through
   an account: to be read in the group's paper before a default is set by it.
 - **Every diagonal**, and whether people hold the pelvis square on one or turn it toward the travel.
-- **The pelvis, trunk and arms** in any direction but forward.
+- **The pelvis, trunk and arms** in any direction but forward, beyond the children's pelvis staying
+  nearly square sideways.
 - **A backward run's angles at any instant**, and whether it is the forward run reversed.
 - **The backward knee between contact and the heel's rise**: little used, with no figure.
 - **The energy cost** of sideways and backward steps: beyond the speeds at which they are cheapest,
