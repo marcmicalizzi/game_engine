@@ -940,7 +940,11 @@ Opened through the page-reading tool, 2026-11-12:
   and shoreline modelling"; "Wave-dominated river deltas"; "Gravel Beaches"; "Beach Cusps"; "Rocky
   shore morphology"; "Detached breakwaters". coastalwiki.org.
 - J. Bosboom and M. J. F. Stive, *Coastal Dynamics*, section 7.2.2, "(Semi-)empirical derivations"
-  (LibreTexts edition).
+  (LibreTexts edition). An open textbook, so secondary for what it cites: Dean 1977 (0.079 to 0.398),
+  Bruun 1954 (0.135), Hughes and Chiu 1978 (0.10) and Dean 1987 (A on the fall speed). None of the
+  four was opened: no open copy was found of Dean 1987, and the Army report that restates it refused
+  the fetch (HTTP 403, 2026-12-23). They pin nothing: the A of each grain is the Coastal
+  Engineering Manual's Table III-3-3.
 - T. Sunamura, "Rocky coast processes: with special reference to the recession of soft rock
   cliffs", *Proceedings of the Japan Academy, Series B* 91(9), 2015 (J-STAGE; whole, in two parts).
 - K. Vos, W. Deng, M. D. Harley, I. L. Turner and K. D. M. Splinter, "Beach-face slope dataset for
