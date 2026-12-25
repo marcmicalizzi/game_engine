@@ -40,7 +40,7 @@ page that would not open.
 | NW | Keys to the Past, West Whelpington (N9556) | whole |
 | DU | University of Hull, *Beresford's Lost Villages*, Durham | whole |
 | GR | Historic England, *Heritage Calling* (2024), "The history of England's village greens" | whole |
-| LE | Historic England list entries for Cottam (1017068), Uckerby, Coxhoe (1019918), East Tanfield (1016260), Kirby (1418356); RCHME Northamptonshire vol. 3, Catesby | **snippets only** |
+| LE | Historic England list entries for Cottam (1017068), Uckerby, Coxhoe (1019918), East Tanfield (1016260), Kirby (1418356); RCHME Northamptonshire vol. 3, Catesby | **snippets only**: the list's host refused again on 2026-12-24 (403, asked for Cottam alone), and a county record's page for Coxhoe (Keys to the Past, D3261) opened and gives no measure |
 | WK | Wikipedia: Haufendorf, Angerdorf, Rundling, Hollow way, Village green, Longhouse, Nucleated village | whole, **as leads**: their primaries were not opened (tried again 2026-12-23 for the two German forms: a geographical lexicon's host refused, 403, and a regional survey's did not answer in two tries), so what rests on WK alone pins nothing new. The greens' count no longer rests on it (OP) |
 | OP | Open Spaces Society, "Village greens" (oss.org.uk, 2018, modified 2025-05-22; no notice in what was read) | read 2026-12-23 |
 | AD | ADAS for Defra (April 2006), *Town and Village Greens Project*, market research report (its notice: copyright, not to be copied or disclosed without ADAS's written consent) | the PDF's executive summary, 3.1, read as text 2026-12-23 |
@@ -96,7 +96,8 @@ page that would not open.
 - **Hollow ways** are 0.5 to 2.5 m deep and 4.5 to 9 m wide (MC 2 m deep, 4.5 m wide; WW 1 to 2 m
   deep over 160 m; Catesby to 2.5 m down a hillside, Kirby 9 m wide, snippets). The planner does not
   cut a way hollow (the tread is benched level across, as before); the street's default 6.1 m
-  stands within the measured widths.
+  stands within these hollow ways' widths, and under the 11 to 44 m commonest between the fronts of
+  regular villages ([the row plan's page](village-plan-grounding.md#numbers), source S).
 - **A way widens where ways meet**: no opened source gives a funnel's or a widening's measure. The
   street's edge on each side wanders by up to a quarter of the street's width at `irregularity` 1
   (a choice), and opens into the green below.
@@ -124,7 +125,7 @@ page that would not open.
 | What | The planner | From | Standing |
 |---|---|---|---|
 | A founding tenement's frontage | the row plan's 2 to 4 perches, then stretched or shrunk by up to a quarter at `irregularity` 1 | LE: Cottam just over 20 m, Coxhoe 6 to 10 m, Uckerby up to 40 m (snippets); the row plan's sources | the range sits inside the measured ones |
-| Its depth | the entry's `depth_perches`, varied by up to 30 % | LE: Cottam 35 m, Uckerby 60 m (snippets); WP: the villein rows regular in size | the variance is a choice |
+| Its depth | the entry's `depth_perches`, varied by up to 30 % | LE: Cottam 35 m, Uckerby 60 m (snippets); WP: the villein rows regular in size; [the row plan's page](village-plan-grounding.md#numbers), source S: 54 of 84 rows in regular villages 61 to 122 m deep, croft included | the variance is a choice; the default 40 m is at the shallow end |
 | A gap between two tenements | up to two perches, drawn small more often than large, at `irregularity` 1; none at 0 | none | **a choice**: a grown row is not back to back, and the gaps are where cottages come later |
 | A cottage's plot | 1 to 1.5 perches by half the depth, one storey | WP: the cottars' row smaller and less regular; HF: a cottar's house one room of about 5 by 3.5 m; ML: families split plots to house the young | sizes a choice within those |
 | A plot's turn off square to its way | up to 20° at `irregularity` 1: toward the contour, toward a long axis running east and west, and a seeded part | FX: Wythemail's longhouse first across the slope, then along it; HT: a longhouse nearly always on a slope, its byre the lower half; WK: Dartmoor longhouses east-west with their openings south (weak) | the 20° and the weights are choices; the planner takes the contour (it keeps a pad low) |

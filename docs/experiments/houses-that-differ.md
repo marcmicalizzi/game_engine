@@ -13,7 +13,7 @@ page was seen.
 | What | Source, how far read |
 |---|---|
 | Washington, County Durham, 1666: 78 % of households had a single hearth (all the non-payers among them) against the county's 52 %, put down to the parish's rural character; in the county 44 % of households paid nothing, and of the taxed just over half had one hearth and another third two or three | hugofox.com, Washington History Society, *Hearth tax 1666 and 1674* (read whole) |
-| The exempt "probably about a third" of the heads of households of a parish, more in towns | The National Archives' hearth-tax guidance (a search summary) |
+| The exempt "probably about a third" of the heads of households of a parish, more in towns | The National Archives' hearth-tax guidance (a search summary: its host refused, 403, 2026-12-24) |
 | One hearth: 29 % of households in Cambridge, 46 % in Colchester, and 30 to 50 % of the houses of each Cambridgeshire parish. Exempt: 15 % in Cambridge, 53 % in Colchester. A household with more than two hearths had to pay whatever its means | N. Goose, "How accurately do the hearth tax returns reflect wealth? A discussion of some urban evidence", notes 28 and 30, the parishes' figure after Spufford (the University of Hertfordshire's repository copy, which names no journal; the PDF's text read 2026-12-23; no copyright notice found in it); the rule of two also in The National Archives' slides "The Hearth Tax: a census for the 17th century?", 2009 (read the same way) |
 | The exempt of Guilden Morden all lived in houses of one hearth, a labourer's or smallholder's house of two to four rooms | guildenmorden.gov.uk, *The Hearth Tax* (a search summary) |
 
@@ -33,12 +33,16 @@ houses.
 
 ## The household and the house
 
-- Mean household size in pre-industrial England "fewer than five" (Laslett's 91 parishes, 4.7); in
-  Goodnestone-next-Wingham, 1676, a "clear positive relationship between household size and social
-  status" (search summaries of Laslett 1972 and the Cambridge Group's papers; the table itself not
-  read).
-- Pauper households "particularly small in size and simple in structure" (Sokoll 1987, a search
-  summary).
+- Mean household size in England between 1574 and 1821 is 4.75, Laslett's figure as another paper
+  cites it (read 2026-12-24; [the interiors' page](vernacular-interiors.md#plan-types),
+  "Households"). Laslett himself was not opened. That his figure is of 91 parishes, and that in
+  Goodnestone-next-Wingham in 1676 the size of a household rose with its standing, are **search
+  summaries** still.
+- Pauper households: this page had Sokoll (1987, "The pauper household small and simple?",
+  *Ethnologia Europaea* 17(1)) say that they were particularly small and simple. **That is the view
+  the paper questions**, by an excerpt of its record (its host asks for a browser check, and the
+  paper was not opened): at Ardleigh in Essex a poor household could be larger and less simple than
+  supposed. An excerpt pins nothing, and nothing here rested on it.
 
 So the household is drawn **with** its house: a plot that holds only a smaller house than the
 household asked holds the household that house sleeps (`dwellings::persons_housed`: a cot two, a
@@ -70,8 +74,8 @@ edge comes out narrower still is refused and counted, and the count is said at t
 | What | Source, how far read |
 |---|---|
 | Rubble walls were "nine times out of ten" found to have carried renders and limewash; exposed rubble was not meant to be seen, and its stripping is Victorian, the last "150 years or so" | buildingconservation.com, *Traditional lime finishes* (read whole; it is about churches) |
-| Houses normally rendered; farm buildings and boundary walls usually left bare | an East Midlands historic farm buildings report (Archaeology Data Service), a search summary |
-| Stone used as rubble, not worked into regular blocks, in vernacular building | designingbuildings.co.uk after Historic England's guide to traditional buildings, a search summary |
+| Houses normally rendered; farm buildings and boundary walls usually left bare | an East Midlands historic farm buildings report (Archaeology Data Service), a search summary: its host refused (403, 2026-12-24), so the row above stands alone |
+| Stone used as rubble, not worked into regular blocks, in vernacular building | a search summary of designingbuildings.co.uk; **not found** in the two of its pages opened on 2026-12-24, © Designing Buildings Ltd. 2026 (*Understanding vernacular architecture*, which does not speak of rubble, and *Rubble masonry*, which calls it undressed rough stone and does not say where it was used) |
 
 So **two houses in sixteen are stone-faced** (`dwellings::describe`, its own draw so the other
 houses keep their wash): the rubble face the rest carry under their limewash, shown where the

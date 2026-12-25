@@ -23,6 +23,11 @@ pins nothing new**, and its row says so. The same holds for each bare article ti
 which is that encyclopaedia's article with no primary opened (*Hall and parlor*, *Hall house*,
 *Longhouse*, *Joist*, *Settle*, *Chest*, *Table*).
 
+**And on 2026-12-24** (roadmap T452), to open what had stood on a search's excerpt: Approved Documents
+B, J and K, the study of Massachusetts inventories, and a second source for the mean household. Each
+row names its own. The approved documents came from the government's publishing host, their PDFs'
+text, Crown copyright under the Open Government Licence.
+
 ## Plan types
 
 | Type | What the sources say | Source, and how far read |
@@ -40,19 +45,22 @@ than" 6 m (20 ft) wide (buildinghistory.org, *Vernacular*, whole); a cruck truss
 (legendarydartmoor). So a house is **one room deep** and its clear depth lies between 3.66 m and
 5.0 m in the measured longhouses, to 5 or 6 m overall in the hall-and-parlour figures.
 
-**Households.** The mean household of pre-industrial England is 4.75 or a little under (Laslett,
-*snippet*: the paper would not open). Used only to centre the filler's table on a household of four
-or five in a hall and parlour.
+**Households.** The mean household of England between 1574 and 1821 is 4.75: Laslett's figure (his
+chapter of 1972, p. 139, and his paper of 1969) as G. Trienekens cites it in "Characteristics of
+households in the eastern part of North Brabant, 1810-1920" (University of Groningen Press's host,
+PDF text read 2026-12-24), who found the same in his own province. **Laslett himself was not opened**:
+the 1969 paper's host refused (403), and the 1972 chapter's page gives a summary with no figure. Used
+only to centre the filler's table on a household of four or five in a hall and parlour.
 
 ## The stair
 
 | Quantity | Value | Source, and how far read |
 |---|---|---|
-| Private stair, rise | 150–220 mm | Approved Document K as given by designingbuildings.co.uk, *Stairs* (whole). The document itself would not open |
+| Private stair, rise | 150–220 mm | Approved Document K, 2013 edition, table 1.1 (read 2026-12-24); first taken from designingbuildings.co.uk, *Stairs* (whole), which agrees with it |
 | Private stair, going | 220–300 mm | the same |
-| Pitch | at most 42° | the same, and two stair makers' guides (whole) |
+| Pitch | at most 42° | the same, note 1, and two stair makers' guides (whole) |
 | Twice the rise plus the going | 550–700 mm | the same |
-| Headroom | 2.0 m; a loft stair 1.9 m at the centre and 1.8 m at the side | the same; self-build.co.uk (most of the page) |
+| Headroom | 2.0 m; a loft stair 1.9 m at the centre and 1.8 m at the side | the same, diagrams 1.3 and 1.4; self-build.co.uk (most of the page) |
 | Width | no minimum for a private stair; about 860 mm clear suggested | dabstairs.com (whole) |
 | A winder's going | measured 270 mm from the narrow end | the same |
 | IRC R311.7 | riser at most 7¾ in, tread at least 10 in | a stair maker's code guide (whole). Headroom 6 ft 8 in and width 36 in are *snippets* |
@@ -99,7 +107,7 @@ headroom rule, and that is a row of its own.
 |---|---|---|
 | The outer door | into the hall, beside the partition (hall and parlour); into the passage, front and back, opposed (cross-passage); into the front room, at the end away from the hearth (two-up two-down); off-centre toward the end away from the hearth (cot) | the plan types above. The place along the wall is **authored** |
 | A door's and a doorway's size | the style's; never under 0.8 m by 2.0 m | plan 14 §14.4; a 2 ft 9 in leaf is 838 mm and a 3 ft one 914 mm (designingbuildings, *Door size*, its table) |
-| A window's sill | 0.9 m | **authored** inside two sourced bounds: a sill under 0.8 m must be guarded, and an escape window's lies between 0.8 and 1.1 m (LABC's guidance note and Approved Document B as quoted in *snippets*). A longhouse's windows were "very small and set low" (legendarydartmoor) |
+| A window's sill | 0.9 m | **authored** inside two sourced bounds, both modern: above the ground floor an opening window is guarded to 0.8 m (Approved Document K, 2013 edition, section 3.2 and diagram 3.1), and an escape window's openable part starts no more than 1.1 m over the floor (Approved Document B volume 1, 2019 edition as amended, section 2.10, which gives no least height; both read 2026-12-24). The local authorities' guidance note that was cited beside them did not open: its page is for members. A longhouse's windows were "very small and set low" (legendarydartmoor) |
 | A window's head | the door's head, 2.0 m | **authored** |
 | How many windows a room has | glass at least a tenth of the floor, one at least, four at most | the London Building Act of 1894 asked a tenth of the floor in clear glass, and half of that openable, of every habitable room: the county's Medical Officer of Health, report for 1894, p. 70 (wellcomelibrary.org, read 2026-12-23, CC BY 4.0) |
 | Which walls | the front first, then the back, then the gables; never a passage; a stair's head landing looks out through the wall its flight climbs toward | a longhouse's openings are in its long south wall only (*Longhouse*, whole). The order is **authored** |
@@ -112,7 +120,7 @@ headroom rule, and that is a row of its own.
 | Where | a cot and a hall: against the gable, under the ridge. A cross-passage hall: **backing onto the passage**. A two-up two-down: the front room, on a side wall. A second hearth (means 2): the parlour's or service room's far gable, the kitchen's side wall | Hall and parlor (gable-end chimneys); Hall house and the Dartmoor pages (the hearth at the hall's lower end); Whittaker's (the front room has the only fire); buildingconservation.com, *Fireplaces* (whole): back-to-back stacks and a smaller upper fire from the 17th century |
 | The opening | 1.2 m in a hall, 0.9 m elsewhere, 1.3 m to the lintel | **authored**. No opened source measures an inglenook; a Rumford fireplace's opening is 30–50 in wide and 20–28 in deep (rumford.com, *snippet*), the lower bound of anything a cottage cooked on |
 | The stack in plan | the opening and 0.3 m each side; against a wall, 0.4 m into the room, through the wall and 8 cm proud of it outside (0.98 m in all at a 0.5 m wall); 1.0 m along the house when axial | **authored**; Poplar Cottage's smoke bay is about 4 ft (1.2 m) long, the upper bound. The 8 cm is the mesher's example's |
-| The chimney | the stack carried up through every storey; its height over the ridge is the shell's | a flue within 0.6 m of the ridge ends at least 0.6 m over it (Approved Document J, *snippet*) |
+| The chimney | the stack carried up through every storey; its height over the ridge is the shell's | a modern flue for solid fuel that comes out at the ridge or within 0.6 m of it ends at least 0.6 m over it; elsewhere on a roof it ends as high as the ridge or at least 1 m over the highest point where it meets the roof, and at least 2.3 m from the roof measured level (Approved Document J, 2010 edition with its later amendments, section 2.10 and diagram 17, read 2026-12-24) |
 
 ## Timber
 
@@ -138,7 +146,7 @@ fetch tool's summary of each page, put to a question.
 |---|---|---|
 | What stands in a hall | a table between two benches, and a settle by the hearth | Victoria and Albert Museum, table W.28-1919 (collections.vam.ac.uk, read 2026-12-23; its terms allow non-commercial use): framed tables came in after about 1550 in the trestle table's place, and people sat to one on long benches or stools. The settle's place by the fire, in a farmhouse kitchen and along the wall of an Irish one, is en.wikipedia.org's *Settle* (whole), after a 1911 encyclopaedia: **no primary opened** (one page refused, 403; two studies were too large for the fetch tool), and it pins nothing new. That a *cottage* hall's table had forms beside it is **not sourced**: the inventory studies a search listed (the Regional Furniture Society's, Suffolk Records Society's) are PDFs and were not opened |
 | What stands in a parlour | a bed and a chest | pirtonhistory.org.uk, *Inventories* (whole): the parlour was "a ground-floor sitting room and bedroom" and stayed the best bedroom until the early 18th century, when bedrooms moved upstairs. So a parlour under a chamber (the two-up two-down's, a 19th-century house) is furnished as a sitting room, and a chamber gets the bed. The chest: *Chest* (whole) says only what one holds (clothing, linen, valuables) and that a low chest served as a bench |
-| A bed in a cot's one room | built | a Massachusetts study's "often there was also a bed in the hall" (*snippet*) |
+| A bed in a cot's one room | built | A. L. Cummings, "Notes on Furnishing the Seventeenth-Century House", *Old-Time New England* 46(3), 1956 (Historic New England's host, PDF text read 2026-12-24, no notice found in it), from Massachusetts probate inventories: a bed often stood in the hall as well, usually worth less than the parents' best one in the parlour. Houses of two rooms and more, not a cot |
 | A settle | 120, 150 or 180 cm long, 58 cm deep, 105 cm high, a seat at 45 cm | *Settle* (whole): a 17th-century oak settle 70 in (180 cm) long, 41.5 in (105 cm) high and 23 in (58 cm) deep, room for three or four. An English oak one catalogued as 1600–1650 is 101 cm wide, 125.5 cm high and 51 cm deep (Victoria and Albert Museum, W.60-1925, read 2026-12-23), but the museum thinks it was made up from old panelling at a date not settled, so it is weak evidence of a period settle's size. The shorter lengths and the seat's height are **a choice** |
 | A table | 73 cm wide, its top 75 cm up, 120, 150 or 180 cm long | *Settle* (whole): a 17th-century settle table is 29.5 in (75 cm) high as a table and 28.75 in (73 cm) wide; *Table* (whole) gives 46–76 cm as the common range of heights. The lengths are **a choice** (a settle's) |
 | A bench | 28 cm wide, its seat 45 cm up, on two slab ends with a stretcher | **a choice**: no opened source measures a form |
