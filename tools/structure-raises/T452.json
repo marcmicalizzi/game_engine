@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T452",
+  "reason": "T452: the water page gives a plunging jet's range as its source has it, beside the bound the test holds",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 16
+  }
+}
