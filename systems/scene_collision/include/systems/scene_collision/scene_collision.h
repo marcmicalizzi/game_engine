@@ -148,6 +148,20 @@ inline constexpr f32 k_underfoot_error_m = 0.001f;
 // held tile's edge and for the float rounding of the tile's frame, no more.
 inline constexpr u32 k_clip_tiles = 9;
 inline constexpr f32 k_clip_skirt_m = 1.0f;
+// **A triangle has one tile** (W286; docs: "A triangle has one tile"). The walker's backend keeps a
+// contact for every triangle of every body in its reach, so a triangle two tiles' cuts both hold is
+// met twice, four times where four tiles meet, and past the backend's cap on hits the contacts it
+// keeps are not a function of the world. So of a cut mesh a triangle every corner of which is
+// within this far of its centre — a quarter of a 32 m tile: the triangles of a 10 m square, and
+// most of a mesh with relief at a walk's error — is kept by **the tile its centre stands in**
+// and by no other, the tile found in f64 from the instance's own place, so every tile's build
+// gives the same answer and a centre on an edge is the tile's to its east or south (the floor of
+// the millimetre). The owner is then at most this far and the skirt from any tile the triangle
+// reaches, which a ring of a tile's radius or more holds whenever a walker can touch the triangle
+// (`Config::own_reach_m` has the sum). A larger triangle — a paved square's two, a flat mesh's
+// coarse levels — is kept by every tile it reaches, as before: its centre's tile may be one no
+// walker near it holds.
+inline constexpr f32 k_own_reach_m = 8.0f;
 // **The most tiles an instance is binned on** (W275; docs: "A mesh tens of kilometres across"): an
 // instance that is not cut is held whole in every tile it reaches, through an entry in each tile's
 // bin, so one reaching more than this — a declared box a city wide, or any mesh under `clip_tiles`
@@ -164,15 +178,17 @@ struct Config {
   // **The ground built ahead of the ring** (docs): tiles whose centres are within this many tiles
   // of the walker have their heights built on the job system `create` was handed, before the ring
   // activates them; 0 (or no job system) builds nothing ahead. A host sets it to its ring's radius
-  // plus `prefetch_tunable()`. Changes no body: the heights are the same call's either way.
+  // plus `prefetch_tunable()`. Changes no body where `ring_radius_tiles` is said: the heights are
+  // the same call's either way.
   f32 prefetch_radius_tiles = 0.0f;
   // **Ahead of a running walker** (T166; docs): the ring's own radius in tiles, which says when the
   // ring will want a tile (0: `prefetch_radius_tiles` less one); the seconds of the walker's
   // velocity (`prefetch`'s) the builds also look along; and how many builds are handed to the job
   // system at once — the most urgent first, by when the ring will want each — beyond the tiles the
   // ring wants now, which are always handed over (0: every build as it is found, the rule before
-  // T166, in tile order). A host sets the slots to a small multiple of its workers. None changes a
-  // body: they say only when a build is made and on which thread.
+  // T166, in tile order). A host sets the slots to a small multiple of its workers. The last two
+  // change no body: they say only when a build is made and on which thread. **The ring's radius
+  // does** (W286): it bounds `own_reach_m`, so a host says it whether or not it builds ahead.
   f32 ring_radius_tiles = 0.0f;
   f32 lead_s = 0.0f;
   u32 prefetch_slots = 0;
@@ -213,6 +229,20 @@ struct Config {
   // (`k_clip_skirt_m`), built with the tile and let go with it, where it held the whole proxy in
   // every tile it reaches. 0 cuts none, the rule before W272.
   u32 clip_tiles = k_clip_tiles;
+  // **A triangle has one tile** (W286; `k_own_reach_m`): of a cut mesh, a triangle whose corners
+  // are all within this many metres of its centre is kept by its centre's tile alone. 0: every
+  // tile keeps every triangle that reaches it or its skirt, the rule before W286. **What it asks
+  // of the ring**: a walker touches a triangle within the skirt (`k_clip_skirt_m`) of where it
+  // stands; the triangle's centre is within this reach of that; and the centre's tile's middle is
+  // within half a tile's diagonal of the centre — so the owner is held when the ring holds every
+  // tile whose middle is within `0.7072 * tile_size + k_clip_skirt_m + own_reach_m` of the walker
+  // (31.63 m of a 32 m tile: a ring of one tile's radius; the walk's is 1.5, which leaves the
+  // walker 16 m to go between the ring's wanting the tile and its needing it). `create` holds the
+  // reach to what the ring it is told of gives (`ring_radius_tiles`, else `prefetch_radius_tiles`
+  // less one, else 1.5, the walk's own: a host whose ring is smaller must say so), down
+  // to none for a ring under 0.74 of a tile, so a host with a small ring gets the rule before W286
+  // and no gap.
+  f32 own_reach_m = k_own_reach_m;
 };
 // engine-view's walk (apps/engine_view/walk.cpp): twelve of its 240 Hz ticks, 50 ms. A constant of
 // the walk, like its tick rate, so a recorded walk and its replay make every prop's body at the
@@ -370,6 +400,9 @@ struct Stats {
   u32 clip_proxies = 0;
   u32 clip_triangles = 0;
   u64 clip_builds = 0;
+  // **A triangle has one tile** (W286; `Config::own_reach_m`): the reach `create` settled on, the
+  // config's held to what the ring gives; 0 where every tile keeps what reaches it.
+  f32 own_reach_m = 0.0f;
   // **A tile's cut reads its share** (W289; docs: "A tile's cut reads its share"): over the cuts to
   // a tile built, the copy's clusters each read (its sphere put where the piece stands and tested
   // against the tile) and those it selected (within the error, and reaching the tile).
@@ -701,9 +734,12 @@ class SceneCollision {
   // does not hold.
   HitInfo describe_hit(physics::BodyId body, u32 child) const noexcept;
   // Whether a held tile covers (x, z), and whether held tiles cover every point of the segment from
-  // `a` to `b` in x and z (walked a tile at a time).
+  // `a` to `b` in x and z (sampled every eighth of a tile), with the tiles beside it that may alone
+  // keep a cut mesh's triangle there (W286): false within `Stats::own_reach_m` of the ring's rim
+  // over such a mesh, where a cast can miss what a tile not held keeps, and within `radius` more,
+  // metres, for a sphere swept along it.
   bool covers(WorldPos at) const noexcept;
-  bool covers_segment(WorldPos a, WorldPos b) const noexcept;
+  bool covers_segment(WorldPos a, WorldPos b, f32 radius = 0.0f) const noexcept;
   // **The supports within `radius` of `at`** over the held tiles' pieces, at least `min_size`
   // large, the nearest `out.size()` of them into `out`, nearest first, ties by piece order (docs:
   // "Supports"). A piece's are the perches its mesh declares, else the parts of its structural
@@ -1086,12 +1122,19 @@ class SceneCollision {
   // share"): with `tree`, the mesh's tree over its copied clusters, the cut reads the clusters
   // `ClusterTree::query` hands back, ascending, and makes the same test on each; without it, every
   // cluster of the copy. The same triangles in the same order either way.
+  // **A triangle has one tile** (W286; `k_own_reach_m`): with `own_reach` above zero, a triangle
+  // whose scaled corners are all within it of their centre is kept only where that centre, turned
+  // and added to `origin` in f64, stands in tile `coord` — a function of the instance and the
+  // triangle, the same from every tile's build — and the box test is for the larger ones alone.
   struct Clip {
     Quat rotation{};
     Vec3 offset{};
     f32 lo = 0.0f;
     f32 hi = 0.0f;
     const ClusterTree* tree = nullptr;
+    WorldPos origin{};  // the instance's place: `offset` is this less the tile's corner
+    world::TileCoord coord{};
+    f32 own_reach = 0.0f;
   };
   u32 cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale, PlacementScratch& scratch,
                 bool& coarsened, const Clip* clip = nullptr) const;
@@ -1116,6 +1159,8 @@ class SceneCollision {
     i32 z1 = 0;
   };
   Vector<ClipRow> clip_rows_;
+  // Whether every tile within `reach` metres of `at` that a cut instance reaches is held (W286).
+  bool covers_cuts(WorldPos at, f64 reach) const noexcept;
   // **A cut mesh's clusters as a tree** (W289; proxy_source.h, `ClusterTree`): one a mesh a cut
   // instance places, built at `create` over the copy (`proxy_source_`) and read only after, so
   // every thread's cut reads it without a lock; `cluster_tree_of_` is a scene mesh's slot in
@@ -1160,6 +1205,7 @@ class SceneCollision {
   Config config_;
   i64 spacing_mm_ = 1000;
   i64 tile_mm_ = 32000;
+  f32 own_reach_ = 0.0f;  // W286: `Config::own_reach_m` held to the ring's (`create`)
   GroundTime time_;
   scene::WorldRings world_rings_;
   // The ground before its cuts, for a generator that plans them (`scene_gen::Context::uncut`).

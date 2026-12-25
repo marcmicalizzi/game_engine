@@ -836,6 +836,11 @@ struct Walker::Impl {
     // since it changes no body and no step.
     const f32 ahead = scene_collision::prefetch_tunable();
     config.prefetch_radius_tiles = ahead > 0.0f ? params.radius_tiles + ahead : 0.0f;
+    // The ring's own radius is told whether or not anything is built ahead: the collision holds a
+    // cut triangle's one tile to what this ring keeps (W286, `Config::own_reach_m`), so left unsaid
+    // a ring under a tile would leave triangles in no held tile, and a replay with another
+    // `walk.collision.prefetch_tiles` would meet other bodies than its recording.
+    config.ring_radius_tiles = params.radius_tiles;
     if (ahead > 0.0f) {
       // **Ahead of a running walker** (T166; scene_collision.md): several workers, so a drop's ring
       // is built at once rather than a tile after another on the tick, the builds handed over by
@@ -847,7 +852,6 @@ struct Walker::Impl {
       workers.performance_workers = count;
       workers.pin_threads = false;
       jobs = std::make_unique<jobs::JobSystem>(workers);
-      config.ring_radius_tiles = params.radius_tiles;
       config.lead_s = scene_collision::lead_tunable();
       config.prefetch_slots = 2 * count;
       config.mesh_copy_bytes = scene_collision::mesh_copies_tunable();
@@ -1285,7 +1289,7 @@ bool Walker::cast(WorldPos origin, Vec3 direction, f32 length, f32 radius,
   if (!w.physical) return false;
   out = WalkCast{};
   const Vec3 sweep = direction * length;
-  out.covered = w.consumer.covers_segment(origin, origin + DVec3{sweep});
+  out.covered = w.consumer.covers_segment(origin, origin + DVec3{sweep}, radius);
   // What the collision made, a moved prop's kinematic box included (scene_collision.h).
   const physics::LayerMask statics = scene_collision::k_scene_surfaces;
   physics::BodyId body{};
@@ -1467,9 +1471,10 @@ bool Walker::ground_ready() const noexcept {
   if (!w.walkable || !w.placed) return false;
 #if ENGINE_VIEW_WALK_PHYSICS
   if (w.physical) {
-    // With no terrain there is no ground tile: a held tile under the feet (W303). In a declared
-    // space there is one and it is not the feet's ground, so the same is asked (W323).
-    if (w.ground == nullptr || w.in_space(w.feet)) return w.consumer.covers(w.feet);
+    // With no terrain there is no ground tile: a held tile under the feet (W303), and those that
+    // may keep a cut mesh's triangle under them (W286). In a declared space there is a ground tile
+    // and it is not the feet's ground, so the same is asked (W323).
+    if (w.ground == nullptr || w.in_space(w.feet)) return w.consumer.covers_segment(w.feet, w.feet);
     f32 height = 0.0f;
     return w.consumer.ground_under(w.feet, height);
   }

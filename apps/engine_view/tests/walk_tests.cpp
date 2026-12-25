@@ -14,6 +14,7 @@
 #include <core/json/json_value.h>
 #include <domain/geometry/cluster_lod.h>
 #include <foundation/input/input.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_time.h>
@@ -1268,6 +1269,63 @@ TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next 
   CHECK(walker.stats().drops == 2);
   CHECK(std::fabs(walker.feet().y) < 0.05);
   CHECK(std::fabs(walker.feet().z - 3.0) < 0.05);
+}
+
+// **The collision is told the walk's ring with nothing built ahead** (W286; scene_collision.md, "A
+// triangle has one tile"). It holds a cut triangle's one tile to what the ring keeps: at a ring of
+// 0.9 tiles the reach is (0.9 - 0.7071) * 32 - 1 = 5.17 m, and 8 m if the ring is left unsaid. The
+// walker stands 5 m inside the corner (32, 32) of its tile on both sides, on a sheet 400 m across:
+// the tile past the corner is 7.07 m off and its middle 29.7 m, past the ring's 28.8, so it is
+// never held, and the ground is ready only if the reach asked for is under 7.07 m.
+//
+// What makes it fail: `Config::ring_radius_tiles` said only when tiles are built ahead
+// (`walk.collision.prefetch_tiles` above 0), which leaves triangles in no held tile.
+TEST_CASE("walk: the collision is told the walk's ring with nothing built ahead") {
+  struct Reset {
+    tunables::Tunable* tunable;
+    ~Reset() {
+      if (tunable != nullptr) tunable->reset();
+    }
+  };
+  renderer::SceneData scene;
+  const Vec3 corners[4] = {{-200.0f, 0.0f, -200.0f},
+                           {-200.0f, 0.0f, 200.0f},
+                           {200.0f, 0.0f, 200.0f},
+                           {200.0f, 0.0f, -200.0f}};
+  const u32 faces[6] = {0, 1, 3, 1, 2, 3};  // counter-clockwise seen from above
+  std::string error;
+  geometry::ClusterLodMesh sheet;
+  REQUIRE_MESSAGE(geometry::build_cluster_lod(std::span<const Vec3>(corners, 4),
+                                              std::span<const u32>(faces, 6),
+                                              geometry::ClusterLodOptions{}, sheet, &error),
+                  error);
+  REQUIRE_MESSAGE(
+      geometry::merge_cluster_meshes(std::span<const geometry::ClusterLodMesh>(&sheet, 1),
+                                     scene.lod, scene.parts, &error),
+      error);
+  scene.mesh_fit.resize(scene.parts.size(), Mat4::identity());
+  gfx::InstanceDesc desc;
+  REQUIRE_MESSAGE(renderer::make_instance(scene, renderer::SceneInstance{}, 0, desc, &error),
+                  error);
+  scene.instances.push_back(desc);
+  scene.pair_count = scene.parts[0].cluster_count;
+
+  tunables::Tunable* prefetch = tunables::find("walk.collision.prefetch_tiles");
+  const Reset reset{prefetch};
+  view::WalkParams params;
+  params.radius_tiles = 0.9f;
+  view::Walker walker;
+  REQUIRE_MESSAGE(walker.start(params, 240, scene, &error), error);
+  if (std::string(walker.collision()) != "physics") {
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  REQUIRE(prefetch != nullptr);
+  REQUIRE(prefetch->set_from_text("0", nullptr));  // read at the drop, which makes the collision
+  (void)walker.drop(WorldPos{27.0, 5.0, 27.0});
+  REQUIRE(walker.player());
+  CHECK(std::fabs(walker.feet().y) < 0.05);
+  CHECK(walker.ground_ready());
 }
 
 namespace {
