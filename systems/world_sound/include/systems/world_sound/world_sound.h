@@ -224,7 +224,10 @@ f64 surf_bound_db(const Surf& surf, const WorldPos& listener) noexcept;
 /// **The airborne efficiency** (S113; docs/experiments/world-sound.md, "Read again by S113"): the
 /// share of the power running water and breaking waves give up that is heard in the air. No
 /// source read gives it; it is **a stated choice**, anchored on Bolin and Abom's 60 dB over surf
-/// of 0.4 m (a Baltic sea of 3 s, read 20 m from the break line: the distance is a choice).
+/// of 0.4 m (a Baltic sea of 3 s, read 20 m from the break line: the distance is a choice). The 60
+/// is taken as unweighted. The paper's abstract names no weighting, and Bolin's thesis of 2009
+/// plots its levels A-weighted: were the 60 dB(A), every stream, fall and surf would be 2.5 dB
+/// louder.
 inline constexpr f64 k_water_airborne_efficiency = 1.75e-7;
 /// **The surf joined into lines** (S122; world_sound.md, "The surf joined into lines"): a host's
 /// records of one body, neighbouring along its shore, joined before the path into line sources —

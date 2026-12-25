@@ -156,6 +156,7 @@ f64 lateral_speed_share(f64 d, f64 hydraulic_depth) noexcept {
 }
 
 f64 nappe_breakup_m(f64 unit_discharge) noexcept {
+  // Credited to Horeni (1956), not opened: 5.89 and 0.319 are in no source read (channel.h).
   return unit_discharge > 0.0 ? 5.89 * std::pow(unit_discharge, 0.319) : 0.0;
 }
 
