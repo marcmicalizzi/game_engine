@@ -54,20 +54,21 @@ TEST_CASE("view rain: a scene that names no rain registers no frame pass") {
   CHECK_FALSE(taken(under_a_sky(nullptr)));
   CHECK_FALSE(taken(under_a_sky("{}")));
   CHECK_FALSE(taken(under_a_sky(R"({"rain": {"rate_mm_h": 0}})")));
-  if (on != nullptr) REQUIRE(on->set_from_text("false"));
+  if (on != nullptr) on->reset();
 }
 
 TEST_CASE("view rain: a scene's rain is drawn only where the tunable is on, and it is off") {
   tunables::Tunable* on = tunables::find("precipitation.rain");
 #if ENGINE_VIEW_PRECIPITATION
   REQUIRE(on != nullptr);
+  on->reset();  // the default itself, whatever ran before
   std::string at_first;
   on->append_value(at_first);
   CHECK(at_first == "false");
   CHECK_FALSE(taken(under_a_sky(k_heavy)));
   REQUIRE(on->set_from_text("true"));
   CHECK(taken(under_a_sky(k_heavy)));
-  REQUIRE(on->set_from_text("false"));
+  on->reset();
 #else
   // The capability is not in this build: the scene loads, and the build says it draws none.
   CHECK(on == nullptr);
