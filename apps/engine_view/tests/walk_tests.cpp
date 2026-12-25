@@ -280,15 +280,16 @@ TEST_CASE("walk: a session header's walk block reads back, and another walk vers
   future.set("walk", std::move(walk));
   CHECK_FALSE(view::session_from_json(future, back, &error));
   CHECK(error.find("walk integration version") != std::string::npos);
-  // So is one recorded before the water was measured to the floor stood on (W307, walk version 4),
-  // and one before the doors (S91, version 3): a mesh prop's body twelve ticks after it appears,
-  // declared doors as kinematic bodies, E opening them. Version 2 walked a house's leaf as part of
-  // its wall and a prop's body at once, and version 1 before it.
-  for (const u64 before_doors : {u64{3}, u64{2}, u64{1}}) {
-    CAPTURE(before_doors);
+  // So is one recorded before a cut mesh's triangle had one tile (W286, walk version 6): version 4,
+  // and 5, the number a held walk had beside it. So is one from before the water was measured to
+  // the floor stood on (W307, version 4), and one before the doors (S91, version 3): a mesh prop's
+  // body twelve ticks after it appears, declared doors as kinematic bodies, E opening them. Version
+  // 2 walked a house's leaf as part of its wall and a prop's body at once, and version 1 before it.
+  for (const u64 past_version : {u64{5}, u64{4}, u64{3}, u64{2}, u64{1}}) {
+    CAPTURE(past_version);
     JsonValue past = json;
     JsonValue old_walk = *past.find("walk");
-    old_walk.set("version", before_doors);
+    old_walk.set("version", past_version);
     past.set("walk", std::move(old_walk));
     error.clear();
     CHECK_FALSE(view::session_from_json(past, back, &error));
@@ -354,6 +355,15 @@ TEST_CASE("walk: a held walk's log is written under a version of its own") {
   };
   CHECK(refused_under(held_json, view::k_walk_version));
   CHECK(refused_under(unheld_json, view::k_walk_version_held));
+  // Neither number is one a walk was written under before, held (5) or not, and a block of either
+  // kind under one of those is refused. Red when a move takes a past number for today's.
+  for (const u32 past : {1u, 2u, 3u, 4u, 5u}) {
+    CAPTURE(past);
+    CHECK(view::k_walk_version != past);
+    CHECK(view::k_walk_version_held != past);
+    CHECK(refused_under(held_json, past));
+    CHECK(refused_under(unheld_json, past));
+  }
 }
 
 // **A journal's header has no holds to replay, and its replay does not pretend to** (W200;

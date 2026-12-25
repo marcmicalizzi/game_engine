@@ -367,8 +367,8 @@ bool walk_params_from_json(const JsonValue& value, WalkParams& out, std::string*
       (!read_f32(value, "hold_s", p.hold_s) || !(p.hold_s >= 0.0f) || !(p.hold_s <= 3600.0f))) {
     return fail("the hold_s field is not a number of seconds");
   }
-  // One version, or its held twin for a block with a hold: a walk from before the floor under the
-  // water is refused (walk.h, `k_walk_version` 4), and one from before the doors with it.
+  // One version, or its held twin for a block with a hold: a walk from before a cut mesh's triangle
+  // had one tile is refused (walk.h, `k_walk_version` 6), and every one before it.
   if (version != walk_version(p)) {
     return fail("recorded with walk integration version " + std::to_string(version) +
                 ", and this engine-view walks version " + std::to_string(walk_version(p)) +
