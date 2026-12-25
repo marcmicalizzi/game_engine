@@ -14,6 +14,7 @@
 #include <domain/gfx/light_grid.h>
 #include <domain/gfx/ground_detail.h>
 #include <domain/gfx/motion.h>
+#include <domain/gfx/overhead.h>
 #include <domain/gfx/path_trace.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/ray_visibility.h>
@@ -537,6 +538,12 @@ static_assert(offsetof(gfx::LightGrid, first) == 32);
 static_assert(offsetof(gfx::LightGrid, count) == 36);
 static_assert(offsetof(gfx::LightGrid, refs) == 40);
 static_assert(offsetof(gfx::LightGrid, cells) == 44);
+// What stands overhead (overhead.h, W407), mirrored in overhead.slang, and where its fields are.
+ENGINE_EXPECT_SIZE(48, 8, gfx::OverheadParams);
+static_assert(offsetof(gfx::OverheadParams, eye_cell) == 8);
+static_assert(offsetof(gfx::OverheadParams, first) == 16);
+static_assert(offsetof(gfx::OverheadParams, base) == 24);
+static_assert(offsetof(gfx::OverheadParams, cells) == 32);
 
 // The RHI's own vocabulary (rhi.h, docs/subsystems/gfx.md "The RHI surface and the backend
 // surface"). A handle carries the bits of the Vulkan handle it replaced, so it is that handle's 8

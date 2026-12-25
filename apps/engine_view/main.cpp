@@ -63,6 +63,7 @@ struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 }  // namespace engine::view
 #endif
 #include "time_controls.h"
+#include "view_rain.h"
 #include "window_input.h"
 #include "world_view.h"  // empty without the world capability (ENGINE_VIEW_WORLD)
 
@@ -2419,6 +2420,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
   renderer::SceneRenderer renderer_off;
   view::CollisionCopy collision_copy;  // T138: before the draw and the walker, which read it
   ViewMedium medium;  // brief-volumetrics: after the renderer, so it unregisters first
+  view::ViewRain rain;  // W407: the same
   ViewCollisionDraw collision_draw;  // P62: after the renderer, so it unregisters first
   renderer::VisibleCensus census;
 #if ENGINE_VIEW_WORLD
@@ -2641,6 +2643,10 @@ int run_offscreen(Options& options, Interactive& interactive) {
     }
     view::copy_collision_geometry(scene_data, interactive.on ? &interactive.header.walk : nullptr,
                                   options.collision_draw, collision_copy);  // before create (W51-4)
+    if (!rain.take(scene_data, &error)) {
+      exit_code = fail("rain", error);  // W407: before create too, which frees what it copies
+      break;
+    }
     {
       ENGINE_STARTUP_STAGE("gpu scene");
       scene_requested = resolved;
@@ -2705,6 +2711,10 @@ int run_offscreen(Options& options, Interactive& interactive) {
       }
       if (!start_medium(medium, device, view_renderer, scene_data, options, error)) {
         exit_code = fail("medium", error);  // brief-volumetrics
+        break;
+      }
+      if (!rain.start(device, view_renderer, &error)) {
+        exit_code = fail("rain", error);  // W407: after the medium, which it falls in front of
         break;
       }
       if (!start_collision_draw(collision_draw, device, view_renderer, scene_data, options, error,
@@ -3692,6 +3702,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
 #if ENGINE_VIEW_VOLUMETRICS
   medium.pass.destroy();  // brief-volumetrics: its frame pass and buffers, before the renderer
 #endif
+  rain.stop();  // W407: the same
 #if ENGINE_VIEW_WALK_PHYSICS
   collision_draw.draw.destroy();  // P62: its frame pass and buffers, before the renderer
 #endif
@@ -4728,6 +4739,7 @@ int run_view(int argc, char** argv) {
   renderer::SceneRenderer view_renderer;
   view::CollisionCopy collision_copy;  // T138: before the draw and the walker, which read it
   ViewMedium medium;  // brief-volumetrics: after the renderer, so it unregisters first
+  view::ViewRain rain;  // W407: the same
   ViewCollisionDraw collision_draw;  // P62: after the renderer, so it unregisters first
 #if ENGINE_VIEW_WORLD
   // A streamed world, following the camera a frame behind: the loop below knows a frame's camera
@@ -5148,6 +5160,10 @@ int run_view(int argc, char** argv) {
     // ---- the device's stages, on this thread, pumping between their slices ----------------------
     view::copy_collision_geometry(scene_data, interactive.on ? &interactive.header.walk : nullptr,
                                   options.collision_draw, collision_copy);  // before create (W51-4)
+    if (!rain.take(scene_data, &error)) {
+      exit_code = fail("rain", error);  // W407: before create too, which frees what it copies
+      break;
+    }
     profiling::TraceStage gpu_scene_stage("gpu scene");
     scene_requested = resolved;
     // W51-3: the upload-only streams go inside `create`, as `release_host_geometry` would after it.
@@ -5263,6 +5279,10 @@ int run_view(int argc, char** argv) {
     }
     if (!start_medium(medium, device, view_renderer, scene_data, options, error)) {
       exit_code = fail("medium", error);  // brief-volumetrics
+      break;
+    }
+    if (!rain.start(device, view_renderer, &error)) {
+      exit_code = fail("rain", error);  // W407: after the medium, which it falls in front of
       break;
     }
     if (!start_collision_draw(collision_draw, device, view_renderer, scene_data, options, error,
@@ -6538,6 +6558,7 @@ int run_view(int argc, char** argv) {
 #if ENGINE_VIEW_VOLUMETRICS
   medium.pass.destroy();  // brief-volumetrics: its frame pass and buffers, before the renderer
 #endif
+  rain.stop();  // W407: the same
 #if ENGINE_VIEW_WALK_PHYSICS
   collision_draw.draw.destroy();  // P62: its frame pass and buffers, before the renderer
 #endif

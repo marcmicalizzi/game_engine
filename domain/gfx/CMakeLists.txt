@@ -142,6 +142,8 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # The wind at a place: the field's sampler and its builders' registry (wind_place.h, W215);
           # no device.
           tests/wind_place_tests.cpp
+          # What stands overhead: the map's words and its sampler (overhead.h, W407); no device.
+          tests/overhead_tests.cpp
           # Foliage optics' closed forms against a sphere of normals (brdf_reference.h, R164); no
           # device.
           tests/foliage_reference_tests.cpp

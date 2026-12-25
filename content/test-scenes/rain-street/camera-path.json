@@ -1,0 +1,17 @@
+{
+  "format": "engine.camera-path.v1",
+  "name": "rain-street out of the porch",
+  "description": "Under the porch looking down the street for two seconds, out into the rain over two, and held in the open looking back at the porch and its lamp: dry, its edge, and wet in one flight.",
+  "fps": 60,
+  "interpolation": "Smooth",
+  "keys": [
+    {"time": 0, "fov_deg": 60, "position": [-2, 1.7, 6.5], "target": [20, 2, -2]},
+    {"time": 2, "fov_deg": 60, "position": [-2, 1.7, 6.5], "target": [20, 2, -2]},
+    {"time": 4, "fov_deg": 60, "position": [-9, 1.7, -1], "target": [1, 2, 6]},
+    {"time": 6, "fov_deg": 60, "position": [-9, 1.7, -1], "target": [1, 2, 6]}
+  ],
+  "markers": [
+    {"frame": 60, "name": "under the porch"},
+    {"frame": 300, "name": "in the rain"}
+  ]
+}

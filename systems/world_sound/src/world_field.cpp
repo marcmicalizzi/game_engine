@@ -721,6 +721,8 @@ struct SnapHash {
     f32v(s.surf_similarity);
     f32v(s.period_s);
     f32v(s.arrival_s);
+    f32v(s.phase_spread);  // S128: both are read by `compute`
+    f32v(s.across_m);
   }
 };
 
