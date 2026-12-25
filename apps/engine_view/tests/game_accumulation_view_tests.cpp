@@ -22,7 +22,8 @@
 
 using namespace engine;
 
-#if ENGINE_VIEW_GAME && defined(WALK_POC_ACCUMULATION_PATH)
+// Compiled only with the hotload capability, and the path is there only with the fixture.
+#ifdef WALK_POC_ACCUMULATION_PATH
 
 namespace {
 
@@ -166,4 +167,4 @@ TEST_CASE("engine-view: a game switches the accumulation in a live window, and i
   CHECK(pictures[0] == pictures[1]);
 }
 
-#endif  // ENGINE_VIEW_GAME && WALK_POC_ACCUMULATION_PATH
+#endif  // WALK_POC_ACCUMULATION_PATH

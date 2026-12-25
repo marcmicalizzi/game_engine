@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R496",
+  "reason": "The switch in play and the game setting over it: two sections, one on the renderer page and one on the apps page, saying what is made and given back at which frame, who may move it and how a replay answers",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 3629,
+    "page:docs/subsystems/apps.md": 2853
+  }
+}

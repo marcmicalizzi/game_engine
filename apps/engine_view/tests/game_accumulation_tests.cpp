@@ -27,7 +27,8 @@
 
 using namespace engine;
 
-#if ENGINE_VIEW_GAME && defined(WALK_POC_ACCUMULATION_PATH)
+// Compiled only with the hotload capability, and the path is there only with the fixture.
+#ifdef WALK_POC_ACCUMULATION_PATH
 
 namespace {
 
@@ -320,4 +321,4 @@ TEST_CASE("game accumulation: a recording with no word of it is a header unchang
   CHECK(error.find("accumulation") != std::string::npos);
 }
 
-#endif  // ENGINE_VIEW_GAME && WALK_POC_ACCUMULATION_PATH
+#endif  // WALK_POC_ACCUMULATION_PATH
