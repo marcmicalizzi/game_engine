@@ -279,9 +279,11 @@ bool lamp_term(ResolveLight lamp, BrdfSurface surface, BrdfCoat coat, float3 pos
 }
 
 // Whether the lamp is seen from the vertex: the array's lights' ray, stopped short by the vertex's
-// offset and the globe's radius (`spot.z`), as the resolve's.
+// offset and the globe's radius (`spot.z`), as the resolve's. A lamp that casts no shadow (R464) is
+// seen from everywhere and traces nothing.
 bool lamp_seen(PathTraceParams* params, ResolveLight lamp, float3 position, float3 front,
                float bias, bool foliage, float3 light_dir, float light_distance) {
+  if (!light_casts(lamp.spot.z)) return true;
   const float3 origin =
       foliage ? position + ray_side(front, light_dir) * bias : position + front * bias;
   return !occluded(params, origin, light_dir, light_distance - bias - lamp.spot.z);

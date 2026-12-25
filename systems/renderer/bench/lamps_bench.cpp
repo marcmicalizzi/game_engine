@@ -77,6 +77,7 @@ void fill(std::span<const FrameFire> lamps, const WorldPos& eye, gfx::ResolveLig
     light.color_intensity = Vec4{l.color, l.intensity};
     light.direction_type = Vec4{l.direction, gfx::k_light_spot};
     light.spot = Vec4{l.cos_inner, l.cos_outer, l.radius_m, 0.0f};
+    if (!l.shadow) light.spot.z = gfx::k_light_unshadowed;  // R464
   }
 }
 

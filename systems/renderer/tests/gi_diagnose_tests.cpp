@@ -103,6 +103,7 @@ TEST_CASE("gi diagnose: the word reaches the bounce's sample pipeline and no oth
   full.tint = true;          // R261
   full.pane_share = true;    // R270
   full.coat = true;          // R469
+  full.unshadowed_lamps = true;  // R464, set with the lamps' word below
   ScenePipelineOptions lamps;  // the resolve's own word on as well: the two never mix
   lamps.diagnose = gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs |
                    gfx::k_resolve_diagnose_sun_pass;

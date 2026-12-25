@@ -488,6 +488,8 @@ R462's `gfx::k_spec_water_march` (462, `water_march.slang`'s `k_water_march`; 20
 
 `gfx::k_spec_scene_tint` (261, R261): `k_scene_tint`, true where an instance has [a tint](renderer.md#an-instances-tint).
 
+`gfx::k_spec_scene_unshadowed_lamps` (464, R464, 2026-12-25, not yet compiled or run): `material.slang`'s `k_scene_unshadowed_lamps`, false unless a pipeline sets it, true where the frame lights [a lamp that casts no shadow](renderer.md#a-lamp-that-casts-no-shadow). Without it `light_casts` is true for every light and `ResolveLight::spot.z` is a radius; with it a negative `spot.z` (`gfx::k_light_unshadowed`) is a light no shadow ray is asked toward. The struct is the size and layout it was.
+
 W133's `gfx::k_spec_water_whitecaps` (133, `water_whitecaps.slang`'s `k_water_whitecaps`, false unless set) is on every water module's pipelines where an open body of the scene carries a whitecap record (`renderer.water.whitecaps`, off; [water](water.md#whitecaps-and-wind-streaks)).
 
 R270's `gfx::k_spec_transmit_share` (270, `material.slang`'s `k_transmit_share`, 2026-12-22) is false unless a pipeline sets it: with it, `material_diffuse_keep` gives up the transmitted share of a material that states one, and without it the function is the constant 1. It is set on the resolve's family, the bounce's sample and the reference path tracer, only in a scene with such a material loaded with `renderer.glass.share` on (off by default; [renderer](renderer.md#glass-seen-through), "A pane not seen through").

@@ -594,11 +594,17 @@ SceneLightBits light_bits(const ResolvedSettings& resolved, std::span<const Fire
   // index on a scene read and on a loaded one alike (`bind_webs` changes the fire set's copy), so
   // the two forms agree, as the early compile needs.
   bool webbed = false;
-  for (const FireDesc& lamp : lamps)
+  bool unshadowed = false;  // R464: read over the same lamps
+  for (const FireDesc& lamp : lamps) {
     webbed = webbed || lamp.web != 0u;
-  for (const SceneProp& prop : props)
+    unshadowed = unshadowed || !lamp.shadow;
+  }
+  for (const SceneProp& prop : props) {
     webbed = webbed || (prop.lamp.has_value() && prop.lamp->web != 0u);
+    unshadowed = unshadowed || (prop.lamp.has_value() && !prop.lamp->shadow);
+  }
   bits.webs = lit && webbed ? gfx::k_resolve_diagnose_webs : 0u;
+  bits.unshadowed = lit && unshadowed;
   return bits;
 }
 }  // namespace
@@ -939,6 +945,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // (`scene_light_bits`)
   const SceneLightBits lights_read = scene_light_bits(resolved, scene.data());
   light_cap_ = lights_read.light_cap;
+  unshadowed_lamps_ = lights_read.unshadowed;  // R464
   far_forest_.reset(&scene.data().far_forest);
   frame_fires_.clear();
   frame_fires_.reserve(k_max_fires);
@@ -2222,7 +2229,8 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .vertex_color = scene_->data().vertex_colors.any(),  // R244
                     .tint = scene_->data().tinted,                       // R261
                     .whitecaps = water_whitecaps_held(scene_->data()),   // W133
-                    .coat = scene_->has_coated_materials()};             // R469
+                    .coat = scene_->has_coated_materials(),              // R469
+                    .unshadowed = resolved_.shadows && unshadowed_lamps_};  // R464
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -2769,6 +2777,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.whitecaps = water_whitecaps_held(scene_->data());
   facts.live_fit = live_fit_bodies(*scene_, nullptr, nullptr) != 0u;
   facts.coat = scene_->has_coated_materials();  // R469
+  facts.unshadowed_lamps = unshadowed_lamps_;   // R464
   return facts;
 }
 
