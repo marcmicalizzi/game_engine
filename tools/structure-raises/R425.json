@@ -7,7 +7,7 @@
   "deltas": {
     "renderer.record_frame.lines": -8,
     "renderer.gpu_scene_cpp.lines": -112,
-    "page:docs/subsystems/renderer.md": 9409,
+    "page:docs/subsystems/renderer.md": 9770,
     "page:docs/subsystems/gfx.md": 141
   }
 }
