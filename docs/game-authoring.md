@@ -602,8 +602,8 @@ the SDK's container headers compiled, with its own compiler, flags and `include/
 plus the refusals. 61 checks, 127 s in `msvc-debug` on 2026-10-18 (the module's build 16 s, the
 run 77 s, the package 5 s; 56 checks and 74 s before, on a quieter machine) on the RTX 5090
 beside five other agents' builds; it skips all but the refusals of `-Out`, with a sentence, where the
-build has no hotload capability. **Those come first and need no build** (T481, T484, 2026-12-25: 284 checks,
-297 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
+build has no hotload capability. **Those come first and need no build** (T481, T484, T488, 2026-12-25: 358 checks,
+347 s on a busy machine): a copy of the exporter in a stand-in repository inside a scratch directory is
 given that repository, the folders that hold it and folders inside it, by absolute and relative paths,
 through `..`, another case, links, a PowerShell drive, a stream's name and a share, a zip over one of
 its files, and two neighbours whose names begin alike, each with `-Force` and without, and every file,
@@ -616,11 +616,14 @@ scene, header folder, schema folder or file of the tree is refused with the old 
 output that holds the build; a caller
 standing in the folder, by either of its places or by a link, is refused with nothing gone; an export with no mark, another checkout, a file, and a mark
 that is a folder or a link are refused and unchanged, by every kind of name; a mark in the repository,
-the folder that holds it or one in it buys nothing, and a zip is no folder. A scene whose kit would be
+the folder that holds it or one in it buys nothing. A `-Zip` over an old zip without `-Force`, over a
+file of another name, a folder, a link or a read-only file, and by a name that only looks like `.zip` or
+that Windows takes for another, is refused with the old export, the file and its time as they were, and
+names that only look like those are not (T488). A scene whose kit would be
 written outside the output, or could not be written as it is named, is refused with nothing made anywhere,
 and those that stay inside are not (T484). No `-Out` of the script may name a real checkout, and the first stand-in
 has no build, so a broken refusal stops before the removal there. With a build, the finished SDK is
-exported over once more. The SDK it exports from `msvc-debug` is 33 MB (a 32 MB Debug `engine-view`),
+exported over once more, and so is its zip. The SDK it exports from `msvc-debug` is 33 MB (a 32 MB Debug `engine-view`),
 87 files. T233 (2026-11-25) added seven checks, which run before the module is built because they
 open no device: `bin/engine-content.exe`, `NOTICE` and `third_party/LICENSES.md` are there, and from
 the repository the SDK's tool builds a committed mesh (`content/test-scenes/tree-bases/ramp.gltf`)

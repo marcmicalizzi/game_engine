@@ -24,7 +24,7 @@
   The exporter runs from a stand-in repository in a scratch directory of its own, onto that
   repository, the folders that hold it and folders inside it, by every kind of name a path has, with
   -Force and without. Then what -Force may replace: a folder that is empty or carries an export's mark,
-  and no other. **No -Out in this script is, holds or is inside a real checkout**, and none may be: the
+  and no other, and at -Zip an old zip and no other file (T488). **No -Out in this script is, holds or is inside a real checkout**, and none may be: the
   exporter empties its -Out, and a case is there for the day the refusal is broken.
 
   It owns nothing outside its scratch directories — a fresh GUID each under the system temp
@@ -527,7 +527,7 @@ exit $LASTEXITCODE
     $to = if ($case.Force) { $older } else { "$fresh-$(($number++))" }
     $was = Get-PenState
     $run = Invoke-Exporter $worksExporter $caller (@('-Out', $to, '-Zip', $case.Zip) + @(if ($case.Force) { '-Force' }))
-    Check (Test-Replaced $run $to $was) "not refused, and nothing touched but the output: a zip that is $($case.What)$(if ($case.Force) { ', -Force over an export' })"
+    Check ((Test-Path -LiteralPath $to) -and (Test-Replaced $run $to $was)) "not refused, and nothing touched but the output: a zip that is $($case.What)$(if ($case.Force) { ', -Force over an export' })"
   }
 
   # An export that stopped part way, by the exporter's own doing: its mark is there, so it is replaced.
