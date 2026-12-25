@@ -45,7 +45,9 @@ inline constexpr u32 k_no_scene = 0xFFFFFFFFu;
 // top-level structure in `scene`, and a filtered lookup in the cascaded shadow maps behind
 // `shadow_maps` when `k_shadow_cascades` is set. The maps shadow one light, `ShadowMapParams::
 // light`: the sun, or on a sky's night the moon (a directional light of the array, which is when
-// the renderer sets `k_shadow_lights` beside the maps); every other light is unshadowed under them.
+// the renderer sets `k_shadow_lights` beside the maps); every other light is unshadowed under them,
+// but for a spot lamp with a map of its own (R461, off by default; lamp_shadow_map.h), whose frame
+// sets `k_shadow_lights` as well.
 inline constexpr u32 k_shadow_sun = 1u;       // the directional sun casts
 inline constexpr u32 k_shadow_lights = 2u;    // the lights of the array cast
 inline constexpr u32 k_shadow_cascades = 4u;  // the sun's shadow comes from the cascaded maps
@@ -298,7 +300,9 @@ inline ShadowCascade make_shadow_cascade(const ShadowLight& light, Vec3 center, 
 // 400 bytes.
 struct ShadowMapParams {
   ShadowCascade cascades[k_max_shadow_cascades];
-  Vec4 light_right{};  // xyz: ShadowLight::right
+  // xyz: ShadowLight::right. w: how many lamps' maps the block right behind this one holds (R461;
+  // `LampMapParams`, lamp_shadow_map.h), and 0, which every block before it wrote, for no block.
+  Vec4 light_right{};
   Vec4 light_up{};     // xyz: ShadowLight::up
   Vec4 light_dir{};    // xyz: ShadowLight::direction, towards the light
   u32 cascade_count = 0;

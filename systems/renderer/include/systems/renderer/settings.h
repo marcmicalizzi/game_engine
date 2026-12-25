@@ -436,6 +436,12 @@ struct ResolvedSettings {
   // distance from the eye (`gfx::k_shadow_hybrid`).
   bool hybrid = false;
   u32 shadow_cascades = 0;  // the cascades drawn, 1..4 with `csm`, else 0
+  // The spot lamps that may have a map of their own beside the cascades (R461; renderer.md, "Lamps
+  // in the maps"): `renderer.shadow.lamp_maps` with `csm` and without `hybrid`, whose resolve
+  // traces a lamp's shadow; else 0, and 0 where the atlas would be wider than an image may be.
+  u32 lamp_maps = 0;
+  // The shadow maps' runs of the visible list: a cascade each, then a lamp each.
+  u32 shadow_runs() const noexcept { return csm ? shadow_cascades + lamp_maps : 0u; }
   // The cascades are cut by their own texels as well as the picture's LOD (R103): `csm`, the
   // setting and the `renderer.shadow.texel_lod` tunable all on. `shadow_texel_error` is the world
   // error a cascade accepts, in its texels: `renderer.shadow.texel_error`, by default

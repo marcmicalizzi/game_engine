@@ -843,7 +843,10 @@ class GpuScene {
   // block above all). A cascade has its own indirect argument block (`shadow_args`, one per
   // cascade, `k_draw_args_bytes` apart like the views') and, on the vertex path's indexed draw,
   // its own header, records and index array behind the views' two runs.
-  u32 shadow_cascades() const noexcept { return cascade_count_; }
+  u32 shadow_runs() const noexcept { return cascade_count_; }  // and a lamp's map's each (R461)
+  u32 shadow_cascades() const noexcept {
+    return cascade_count_ > resolved_.lamp_maps ? cascade_count_ - resolved_.lamp_maps : 0u;
+  }
   u32 cascade_base(u32 cascade) const noexcept {
     return (k_visible_runs * view_count_ + cascade) * run_capacity_;
   }

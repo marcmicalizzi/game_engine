@@ -7,6 +7,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
@@ -1400,6 +1401,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
     out.shadow_texel_cover = static_cast<f32>(shadow_texel_cover.get());
     out.shadow_texel_lod =
         s.shadow_texel_lod && shadow_texel_lod.get() && out.shadow_texel_error > 0.0f;
+    out.lamp_maps = resolve_lamp_maps(out.hybrid, out.shadow_cascades, s.shadow_map);  // R461
   }
   out.rt_chain = out.ray_path || out.shadows;
   // The opaque shadow proxy is the shadow rays' (R109): read once, here, so a scene bakes its

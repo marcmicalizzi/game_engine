@@ -133,7 +133,7 @@ bool SceneRenderer::request_settings(const ResolvedSettings& next, std::string* 
   const SettingsChange change = settings_change(resolved_, next);
   if (change == SettingsChange::rebuild)
     return refuse("the change is more than the shadow maps': a rebuild");
-  const u32 cascades = next.csm ? next.shadow_cascades : 0u;
+  const u32 cascades = next.shadow_runs();  // the lamps' runs among them, which no swap changes
   if (!scene_->cascades_fit_pool(cascades))
     return refuse("the deformed-vertex pool's worst case grows with the cascades: a rebuild");
   // The two lists from the facts drawn now (the fact sets adopted since the load included) and the
@@ -351,8 +351,8 @@ void SceneRenderer::adopt_settings_swap() {
   // heap proxy a frame in a debug build (renderer.md, "The frame loop allocates nothing").
   std::string why;
   frames_.wait_idle();
-  const u32 cascades = pending_settings_.csm ? pending_settings_.shadow_cascades : 0u;
-  const u32 cascades_before = resolved_.csm ? resolved_.shadow_cascades : 0u;
+  const u32 cascades = pending_settings_.shadow_runs();
+  const u32 cascades_before = resolved_.shadow_runs();
   ResolvedSettings before = resolved_;
   bool ok = scene_->fit_cascades(pending_settings_, &why);
   if (ok && cascades != cascades_before && !make_cascade_blocks(cascades, &why)) {
