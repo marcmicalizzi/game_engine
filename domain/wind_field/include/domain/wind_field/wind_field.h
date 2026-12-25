@@ -3,8 +3,8 @@
 // **The wind field's reference** (roadmap W210, W214; docs/subsystems/wind_field.md; the sources
 // are docs/experiments/wind-among-obstacles.md and the design
 // docs/experiments/wind-field-proposal.md; ADR-0082, proposed). On the CPU, in double: the closed
-// forms the grounding read (a block's cavity and displacement, a street canyon's regime, a
-// windbreak's lee, a canopy's profile, a ridge's crest, the terrain's maximum upwind slope), and
+// forms the grounding read (a block's cavity and displacement, a windbreak's lee, a canopy's
+// profile, a ridge's crest, the terrain's maximum upwind slope), and
 // the field round a set of boxes for one wind direction — Röckle's zones as URock writes them, made
 // mass-consistent by the variational adjustment on a staggered grid — whose response at a place is
 // what a later stage stores per direction sector and every reader samples. It owns no scene, no
@@ -58,12 +58,6 @@ SectorTo sector_to(u32 sector) noexcept;
 f64 cavity_length(f64 w, f64 l, f64 h) noexcept;
 /// The upwind displacement zone's length ahead of a face (URock: 1.5 w / (1 + 0.8 w / h)).
 f64 displacement_length(f64 w, f64 h) noexcept;
-
-/// Oke's three regimes for a wind across a long street of height `h` and width `street_w`.
-enum class CanyonRegime : u8 { isolated_roughness, wake_interference, skimming };
-CanyonRegime canyon_regime(f64 h, f64 street_w) noexcept;
-inline constexpr f64 k_wake_interference_hw = 0.3;  // H/W at which wake interference begins
-inline constexpr f64 k_skimming_hw = 0.7;           // and skimming
 
 /// The wind `x_over_h` belt heights downwind of a windbreak of optical `density` in [0, 1], as a
 /// share of the open wind: the extension service's table (deciduous 0.30, conifer 0.50, multi-row
