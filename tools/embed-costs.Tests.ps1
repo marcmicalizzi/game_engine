@@ -6,8 +6,9 @@
 .DESCRIPTION
   The reader over build trees written here, no compiler and no shader: one measurement, several (the
   largest, the sums, the two compilers' groups kept apart, the bytes beside each, what the configure
-  listed), a tree whose measurements are not what its configure listed, a tree with none, a file that is not a measurement refused by its name in the tree, the
-  fixtures under Testing left out, and an output that names no path but the build tree it was given.
+  listed), a tree whose measurements are not what its configure listed, a tree with none, a file that
+  is not a measurement refused by its name in the tree, the fixtures under Testing left out, and an
+  output that names no path but the build tree it was given.
 
       pwsh tools/embed-costs.Tests.ps1
 #>
@@ -112,18 +113,30 @@ try {
   }
 
   Write-Host 'a tree that is not whole: the figures it has, a line that says so, and never exit 0'
-  # The embedded modules listed, measured, the shaders listed, measured; null is no list at all.
+  # The embedded modules listed, measured, the shaders listed, measured; null is no list at all. Then
+  # what the line on stderr says of each, the first module by its name.
   $partial = [ordered]@{
-    'no embedded module measured' = @('a b', '', 'a b', 'a b'); 'an embedded module missing' = @('a b', 'a', 'a b', 'a b')
-    'no shader measured' = @('a b', 'a b', 'a b', ''); 'a measurement the configure no longer lists' = @('a', 'a b', 'a b', 'a b')
-    'as many as listed, and not the same ones' = @('a b', 'a c', 'a b', 'a b')
-    'no list to hold it to' = @($null, 'a b', $null, 'a b')
+    'no embedded module measured' = @('a b', '', 'a b', 'a b',
+      'embedded has 2 of 2 listed not measured (a first)')
+    'an embedded module missing' = @('a b', 'a', 'a b', 'a b',
+      'embedded has 1 of 2 listed not measured (b first)')
+    'no shader measured' = @('a b', 'a b', 'a b', '',
+      'shaders has 2 of 2 listed not measured (a first)')
+    'a shader missing' = @('a b', 'a b', 'a b c', 'a c',
+      'shaders has 1 of 3 listed not measured (b first)')
+    'a measurement the configure no longer lists' = @('a', 'a b', 'a b', 'a b',
+      'embedded has 1 measured that the configure does not list (b first)')
+    'as many as listed, and not the same ones' = @('a b', 'a c', 'a b', 'a b',
+      'embedded has 1 of 2 listed not measured (b first)',
+      'embedded has 1 measured that the configure does not list (c first)')
+    'no list to hold it to' = @($null, 'a b', $null, 'a b',
+      'embedded has no list to hold its 2 measured to', 'shaders has no list to hold its 2 measured to')
   }
   $n = 0
   foreach ($what in $partial.Keys) {
     $n++
     $p = $partial[$what]
-    $names = @($p | ForEach-Object { , @("$_".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) })
+    $names = @($p[0..3] | ForEach-Object { , @("$_".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) })
     foreach ($m in $names[1]) { Write-File "part$n" "$gfx/src/$m.spv.cpp.cost" "peak_mb 90`nseconds 0.1`n" }
     foreach ($m in $names[3]) { Write-File "part$n" "$gfx/$m.cost" "peak_mb 300`nseconds 0.1`n" }
     if ($null -ne $p[0]) { Write-File "part$n" 'shaders/embed.txt' ("ceiling_mb 1024`n" + (@($names[0] | ForEach-Object { "embed $_|a|b|c`n" }) -join '')) }
@@ -132,6 +145,18 @@ try {
     Test-That "${what}: exit 1" {
       $r.Code -eq 1 -and $r.Error.Contains('is not whole') -and $r.Json.embedded.measured -eq $names[1].Count -and
       $r.Json.shaders.measured -eq $names[3].Count
+    }
+    # The count is the configure's list's, never the files found; null without a list, and not 0.
+    Test-That "${what}: the embedded modules listed are the configure's" {
+      $listed = $r.Json.embedded.listed
+      $(if ($null -eq $p[0]) { $null -eq $listed } else { $null -ne $listed -and $listed -eq $names[0].Count })
+    }
+    Test-That "${what}: the shaders listed are the configure's" {
+      $listed = $r.Json.shaders.listed
+      $(if ($null -eq $p[2]) { $null -eq $listed } else { $null -ne $listed -and $listed -eq $names[2].Count })
+    }
+    Test-That "${what}: the line names the module and how many" {
+      @($p[4..($p.Count - 1)] | Where-Object { -not $r.Error.Contains($_) }).Count -eq 0
     }
   }
 
