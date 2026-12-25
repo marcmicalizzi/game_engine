@@ -427,7 +427,7 @@ a size or an `offsetof` that moved stops the module's test executable from build
 affected build sees without a driver. A file's cases run alone with doctest's filter,
 `build/<preset>/domain/gfx/engine_gfx_tests --source-file=*cull_tests.cpp` (the executable is
 `engine_<module>_tests` under the module's directory; `gfx` runs as `gfx.1` and `gfx.2`,
-`renderer` as `renderer.1` to `.5`).
+`renderer` as `renderer.1` to `.10`).
 
 - **The visible list and its tail** (`GpuScene::make_run_buffer`: the runs' `uint2` entries, then
   the two drop counts, the resolve's capped pixels and its smooth surfaces' reflection rays, R71). `engine_renderer_tests`:
@@ -1071,9 +1071,9 @@ Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTes
 
 ### Parts dealt by cost
 
-`engine_module_tests(... PARTS <n>)` and now `engine_app(... E2E_PARTS <n>)` register one executable
-as `<name>.1` to `<name>.<n>`, each running its own source files' cases through doctest's
-`--source-file=` filter. `engine_view` has eight parts (T399), `gfx` two, `renderer` seven and `water` six
+`engine_module_tests(... PARTS <n>)` and `engine_app(... E2E_PARTS <n>)` register an executable
+as `<name>.1` to `<name>.<n>`, each running its own files' cases through doctest's
+`--source-file=` filter. `engine_view` has eight parts (T399), `gfx` two, `renderer` ten (T476) and `water` six
 (T454; five since T416, four since T386). `resolve_class_water_tests.cpp` cost 741 s on 2026-12-23
 and 9 s the gate before, for pipelines only its cases compile, met cold: it is three files since
 ([T454](parts-and-the-line.md#the-waters-three-long-files-split-t454)).

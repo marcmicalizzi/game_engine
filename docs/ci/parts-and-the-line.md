@@ -40,7 +40,8 @@ At the base of batch 83 the table deals `renderer` 599, 599, 599 and 598 s (one 
 under; in eight parts it is 314 s at the most by the same table
 ([the viewer in eight parts](#the-viewer-in-eight-parts-t399)). By the table of 2026-12-22 (T416):
 `renderer` in seven, 492 s six times and 491, `water` in five 453, 432, 432, 431 and 431, `gfx` 239
-and 239, and the rest as they were.
+and 239, and the rest as they were. By the renderer's rows of 2026-12-25 (T476): `renderer` in ten,
+546 s five times and 545 five times.
 
 ## The water suite in four parts (T386)
 
@@ -89,6 +90,38 @@ unchanged at 2,179 s (four of them estimates for files not yet measured, 200, 18
 parts of 545 s, and five are 453, 432, 432, 431 and 431 s, where the 453 s is one file,
 `reflect_scene_tests.cpp`, which no count of parts divides. What this does not hold is what four
 parts did not: a deal from one gate's rows read by the next gate's cache (T329).
+
+## The renderer's suite in ten parts (T476)
+
+In the merge gate of 2026-12-25 `renderer.3` of `msvc-debug` ended at its `TIMEOUT`, 2,400 s. No
+assertion had failed, and it had made a pipeline 3 s before the end. By that run's logs:
+
+| `renderer.3`, 20 files | seconds |
+|---|---:|
+| waiting for the card, 77 holds | 566 |
+| the driver compiling (creations of 50 ms or more, overlaps counted once) | 1,374 |
+| of that, keys the same process had already made | 1,278 |
+| the rest: loading, drawing, reading back | about 460 |
+
+**The repeats grew it, and not slower cases.** The driver's cache stopped answering inside one
+process, 5,953 times. The two merge gates before had no repeat in this part; the one of the night of
+2026-12-24 had them in `renderer.2`, 1,158 s, and 641 of those are in the 935 s it gave
+`gi_cache_tests.cpp`, which is 321 s in the gate before and 339 in the one after. That answers T476's
+first question. Why the cache stops is not known.
+
+**The deal was stale as well.** Its rows were two merges old: `sward_steps_tests.cpp` stood at 200 s
+where the tool now reads 520, `light_reach_tests.cpp` had no row and is 327, and the seven parts did
+4,915 s of work, one of them cut short, against 3,070 in the table.
+
+**What changed.** The rows are written from the `msvc-debug` logs of the merge gates of 2026-12-24
+(morning) and 2026-12-25, the larger a file: the later run was cut, so on its own it would lose
+`world_translation_tests.cpp` and count 12 of `untraced_tests.cpp`'s 17 cases. The night's is left
+out, since 935 s fits no part. By these rows nine parts are 607 s and ten are 546. No file was split,
+no case changed and no limit moved. The nine cases with no debug result (five of `untraced_tests.cpp`,
+all four of `world_translation_tests.cpp`) are the next gate's to run.
+
+**What ten parts do not promise.** Repeats can treble any part, wherever they fall; a run's own
+pipeline cache is what is meant to answer them (T292), and no gate has flown it.
 
 ## The water's three long files, split (T454)
 
@@ -440,9 +473,9 @@ and a small tree written in the test holds that reader to CTest's own listing wi
 without. A bundle (`tools/package-tests.ps1`) reads CTest's listing, so it carries the locks as it did.
 
 **Memory.** At `-Jobs <n>` a no-driver run may now have `n` of the large test processes open at once
-where it had two. The renderer's seven parts and water's six, up to 492 and 477 s each by the cost
+where it had two. The renderer's ten parts and water's six, up to 546 and 477 s each by the cost
 table (seconds with a driver), are the longest that no other lock orders, so they are what would meet.
-Measured for the renderer's seven, below: 235 MB of private memory between the four at once, 161 MB in
+Measured for the renderer when it had seven, below: 235 MB of private memory between the four at once, 161 MB in
 the largest. Water's have not been measured. The job count is the bound: nothing here raises it, and a
 machine short of memory passes a smaller one.
 
@@ -545,8 +578,9 @@ gate's to measure.
 
 ## What is owed
 
-- T394's wall clock with a driver: the renderer's seven parts at four jobs, from their CTest log,
-  beside the 259 s without one.
+- T394's wall clock with a driver: the renderer's parts at four jobs, from their CTest log, beside a
+  run without one (259 s when they were seven; they are ten since T476).
+- The renderer's rows from one whole gate, and `gi_cache_tests.cpp` split (T476).
 - A suite's log under T398's order, both chains begun in the first minute.
 - One gate flown with `-Line split` and read against the table (T274).
 - The eight `engine_view` parts' measured seconds, work and wait, from the first merge gate that runs

@@ -348,18 +348,19 @@ if(TARGET engine::sky)
        # W350: a scene with no glow draws the bytes the commit before the glow drew.
        tests/sky_no_glow_bytes_tests.cpp)
 endif()
-# Seven CTest tests over the one executable (renderer.1 to renderer.7, the files dealt by
+# Ten CTest tests over the one executable (renderer.1 to renderer.10, the files dealt by
 # cmake/test-costs.txt's seconds and the rest by name): the whole suite outgrew one test's GPU work
 # budget on the Titan Xp on 2026-11-09 (docs/ci/remote-linux.md; docs/subsystems/renderer.md,
 # "Testing"), four parts outgrew the 600 s a part has when R304's case came in (609 s each,
-# 2026-12-04), and five did on 2026-12-22, when a gate met a night of changed shaders with nothing
-# in the driver's cache: 3,443 s of work, 689 s a part. Six would be 574 s, one new test file from
-# the line, so seven, 492 s (T416; docs/ci/parts-and-the-line.md, "The renderer's suite in seven
-# parts, the water's in five"). CONFIG_INVARIANT: the library is the same code in every
+# 2026-12-04), five did on 2026-12-22, when a gate met a night of changed shaders with nothing in
+# the driver's cache (T416: seven), and one of seven timed out on 2026-12-25, dealt by rows two
+# merges old and compiling again what it had already compiled. By that gate's rows nine parts are
+# 607 s, so ten, 546 (T476; docs/ci/parts-and-the-line.md, "The renderer's suite in ten parts").
+# CONFIG_INVARIANT: the library is the same code in every
 # configuration (every capability conditional below is about the tests), so the off-configurations
 # may leave its GPU cases to the all-on suite (docs/ci/what-to-run.md, "The off-configurations' GPU
 # cases").
-engine_module_tests(NAME renderer SOURCES ${_renderer_tests} PARTS 7 CONFIG_INVARIANT)
+engine_module_tests(NAME renderer SOURCES ${_renderer_tests} PARTS 10 CONFIG_INVARIANT)
 # The terrain resolve with every read R136 cuts made again (tests/shaders/terrain_full_reads.slang)
 # and with only its four footprint rules (terrain_footprint_reads.slang), which
 # terrain_footprint_tests.cpp loads through a manifest to draw beside the engine's own module.
