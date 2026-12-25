@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W286",
-  "reason": "W286: scene_collision.md gains 'A triangle has one tile' (the seam's contacts measured before and after, the rule that a small triangle of a cut mesh is its centre's tile's alone, what holds the owner and what it does not guarantee, the cases of a turned and mirrored sheet, a sloped seam and a tile built again in a frame, what the copy's spheres weighed, what is left) and physics.md 'A step's contacts'",
-  "date": "2026-12-23",
+  "reason": "scene_collision.md gains \"A triangle has one tile\": the seam's contacts measured before and after, the rule that a small triangle of a cut mesh belongs to its centre's tile alone, what holds the owner and what it does not guarantee, the cases of a turned and mirrored sheet, a sloped seam and a tile built again in a frame, what the copy's spheres weighed, and what is left",
+  "date": "2026-12-25",
   "by": "W286",
   "deltas": {
-    "page:docs/subsystems/scene_collision.md": 14664
+    "page:docs/subsystems/apps.md": -1,
+    "page:docs/subsystems/scene_collision.md": 14653
   }
 }
