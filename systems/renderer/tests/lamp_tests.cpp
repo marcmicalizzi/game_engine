@@ -1504,8 +1504,9 @@ TEST_CASE("lamp: a lamp-lit floor is the model's, unshadowed under the cascaded 
   lamp_on_the_floor(ShadowMode::Cascaded, "--shadows csm");
 }
 
-// R464 (renderer.md, "A lamp that casts no shadow"). Each fails with `light_casts` left out of the
-// resolve's walk: traced, the slab's shadow comes back.
+// R464 (renderer.md, "A lamp that casts no shadow"). The traced case fails with `light_casts` left
+// out of the resolve's walk (the slab's shadow comes back), the last with it left out of the cap's
+// ranking; under the maps no ray goes toward a lamp, and that case holds the word to move nothing.
 TEST_CASE("lamp: one that casts no shadow is the model with nothing removed, traced") {
   lamp_on_the_floor(ShadowMode::RayTraced, "--shadows rt, casting none", false);
 }
