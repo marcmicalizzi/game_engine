@@ -34,7 +34,9 @@
                 CCACHE_RECACHE=1 at a lower parallel level, and the build runs again. What the
                 kept files are goes in a line and in found.json beside them, and a second refusal of
                 an object that has just linked elsewhere is linked once more alone before the build
-                fails (docs/ci/local-linux.md, "A corrupt object at the link").
+                fails. One that fails with LNK1136 naming the image being linked has that image and
+                its .ilk moved to build/<preset>/lnk1136/, and the build runs once more
+                (docs/ci/local-linux.md, "A corrupt object at the link").
                 A test source that does not compile because it started to read a path macro
                 (ENGINE_SOURCE_DIR and its kin) since the last configure is configured for and
                 built once more (docs/ci/test-paths.md, roadmap T395).
@@ -297,6 +299,16 @@ function Invoke-BuildWithRepair([string[]]$buildArgs) {
     $started = [DateTime]::UtcNow
     $built = Invoke-CMakeBuild $buildArgs
     if ($built.Code -eq 0) { return }
+  }
+  # The image being linked refused as the linker's own earlier output (LNK1136, T473): it is moved
+  # aside with its .ilk and the build runs once more. Refused again, the build fails; a refused object
+  # in that second build is a first one, for the repair below.
+  if (@(Find-CorruptImage $built.Lines).Count -gt 0) {
+    $kept = Join-Path $BuildDir ("lnk1136/{0:yyyyMMdd-HHmmss}" -f (Get-Date))
+    $started = [DateTime]::UtcNow
+    $built = Repair-CorruptImage -Built $built -BuildDir $BuildDir -KeptDir $kept -Build { Invoke-CMakeBuild $buildArgs }
+    if ($built.Code -eq 0) { return }
+    if ($built.Again.Count -gt 0) { throw "build failed ($($built.Code)): LNK1136 again, in $($built.Again -join ', ')" }
   }
   # An object refused at the link (LNK1236; docs/ci/local-linux.md, "A corrupt object at the link"):
   # the object and its library are removed, that target is rebuilt once with the cache told to

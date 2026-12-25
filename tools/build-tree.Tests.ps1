@@ -116,9 +116,15 @@ try {
   # cache where there was none) when
   # STUB_CONFIGURE is 'mend' and leaves the tree alone when it is 'leave'; a build does nothing, or,
   # with STUB_BUILD_ERROR, prints that line and fails until a configure has run (with
-  # STUB_BUILD_ALWAYS_FAILS as well, after one too).
+  # STUB_BUILD_ALWAYS_FAILS as well, after one too), or, with STUB_BUILD_REFUSED, prints the lines of
+  # that file and fails, the first STUB_BUILD_REFUSALS times.
   [IO.File]::WriteAllText((Join-Path $stub 'cmake.ps1'), @'
 Add-Content -LiteralPath $env:STUB_CMAKE_LOG -Value ($args -join ' ')
+if ($args[0] -eq '--build' -and $env:STUB_BUILD_REFUSED -and
+    @(Select-String -LiteralPath $env:STUB_CMAKE_LOG -Pattern '^--build').Count -le [int]$env:STUB_BUILD_REFUSALS) {
+  Get-Content -LiteralPath $env:STUB_BUILD_REFUSED
+  exit 1
+}
 if ($args[0] -eq '--build' -and $env:STUB_BUILD_ERROR -and ($env:STUB_BUILD_ALWAYS_FAILS -or
     -not (Select-String -LiteralPath $env:STUB_CMAKE_LOG -Pattern '^--preset' -Quiet))) {
   Write-Output $env:STUB_BUILD_ERROR
@@ -238,6 +244,26 @@ exit 1
   try { $r = Invoke-Dev 'build' $true $emptyish 'mend' $cl } finally { $env:STUB_BUILD_ALWAYS_FAILS = $null }
   Test-That 'dev.ps1 build: a path macro named in a tree this build has just configured is not configured for again' {
     $r.Code -ne 0 -and $r.Kinds -eq 'configure,build' -and $r.Out -match 'build failed'
+  }
+  # The image being linked refused (LNK1136, T473; its parts are tested in tools/linux-build.Tests.ps1).
+  $refusal = Join-Path $root 'refused.txt'
+  $badImage = { foreach ($name in 'x.exe', 'x.ilk') { [IO.File]::WriteAllText((Join-Path $buildDir $name), 'bad') } }
+  $keptImages = { @(Get-ChildItem -LiteralPath (Join-Path $buildDir 'lnk1136') -Recurse -File -ErrorAction Ignore | ForEach-Object Name | Sort-Object) -join ',' }
+  $refuse = { param($named) [IO.File]::WriteAllLines($refusal, [string[]]@('[1/2] Linking CXX executable x.exe', 'FAILED: [code=1136] x.exe ', "$named : fatal error LNK1136: invalid or corrupt file")) }
+  & $refuse 'x.exe'
+  $r = Invoke-Dev 'build' $true $real 'mend' -Also @{ STUB_BUILD_REFUSED = $refusal; STUB_BUILD_REFUSALS = '1' } -Then $badImage
+  Test-That 'dev.ps1 build: an image its own link refuses is moved aside with its .ilk and built once more (T473)' {
+    $r.Code -eq 0 -and $r.Kinds -eq 'build,build' -and $r.Out -match 'LNK1136 in x\.exe, the image being linked' -and
+    (& $keptImages) -eq 'x.exe,x.ilk' -and -not (Test-Path -LiteralPath (Join-Path $buildDir 'x.exe'))
+  }
+  $r = Invoke-Dev 'build' $true $real 'mend' -Also @{ STUB_BUILD_REFUSED = $refusal; STUB_BUILD_REFUSALS = '9' } -Then $badImage
+  Test-That 'dev.ps1 build: refused again it fails, naming the image, with no third build' {
+    $r.Code -ne 0 -and $r.Kinds -eq 'build,build' -and $r.Out -match 'LNK1136 again, in x\.exe'
+  }
+  & $refuse 'y.lib'
+  $r = Invoke-Dev 'build' $true $real 'mend' -Also @{ STUB_BUILD_REFUSED = $refusal; STUB_BUILD_REFUSALS = '1' } -Then $badImage
+  Test-That 'dev.ps1 build: an LNK1136 that names a library fails at once, nothing moved' {
+    $r.Code -ne 0 -and $r.Kinds -eq 'build' -and (& $keptImages) -eq '' -and (Test-Path -LiteralPath (Join-Path $buildDir 'x.exe'))
   }
 
   # --- what a run writes down (roadmap T401; docs/ci/run-records.md) -------------------------------
