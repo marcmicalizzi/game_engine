@@ -5,13 +5,8 @@
   "date": "2026-12-25",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": -236,
-    "page:docs/subsystems/gfx.md": -9,
-    "page:docs/subsystems/water.md": -15,
-    "page:docs/subsystems/scene_collision.md": -11,
-    "page:docs/experiments/README.md": -4,
-    "page:docs/subsystems/water_live.md": -15,
-    "page:docs/subsystems/water_state.md": -1,
-    "page:docs/experiments/live-water-surface-grounding.md": 1098
+    "page:docs/subsystems/landform.md": -8,
+    "page:docs/experiments/live-water-surface-grounding.md": 1098,
+    "page:docs/subsystems/assets.md": 39
   }
 }
