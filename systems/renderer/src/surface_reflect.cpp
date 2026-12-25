@@ -45,6 +45,13 @@ tunables::Int share{
     "0 off, the default (its whole base colour is drawn as an opaque diffuse, as before, and "
     "nothing of this is compiled); 1 on from the next load (renderer.md, A pane not seen through; "
     "R270)"};
+// Off by default (R469): on, a scene with a coated material changes. Read at the load.
+tunables::Int coat{
+    "renderer.material.clear_coat", 0, 0, 1,
+    "A material that states a clear coat (KHR_materials_clearcoat) draws it, a second smooth "
+    "highlight over the surface that takes from the surface what it reflects: 0 off, the default "
+    "(the surface without its coat, as before, and nothing of this compiled); 1 on from the next "
+    "load (renderer.md, A clear coat; R469)"};
 
 }  // namespace
 
@@ -79,5 +86,7 @@ u32 surface_transmit_flags() noexcept {
 }
 
 bool transmit_share_enabled() noexcept { return share.get() != 0; }
+
+bool clear_coat_enabled() noexcept { return coat.get() != 0; }
 
 }  // namespace engine::renderer

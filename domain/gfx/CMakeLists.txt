@@ -236,6 +236,8 @@ if(TARGET engine_gfx_tests)
                                           tests/highlight_fade_tests.cpp
                                           tests/dielectric_specular_tests.cpp
                                           tests/transmission_tests.cpp
+                                          # R469: a clear coat; its last case alone needs a device.
+                                          tests/clear_coat_tests.cpp
                                           tests/authored_tangent_tests.cpp tests/tangent_convention_tests.cpp
                                           tests/vertex_path_tests.cpp tests/cone_tests.cpp
                                           tests/rt_tests.cpp tests/rt_cluster_tests.cpp

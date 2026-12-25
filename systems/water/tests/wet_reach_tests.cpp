@@ -433,7 +433,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; twenty-four in all, and there is room.
+  // being set, or that takes another's place, is named; twenty-five in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
@@ -492,12 +492,14 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_water_whitecaps);
   full.pane_share = true;  // R270: a transmitting material, loaded with its share given up
   adds(gfx::k_spec_transmit_share);
+  full.coat = true;  // R469: a material with a clear coat, loaded with its switch on
+  adds(gfx::k_spec_scene_coat);
   // R253's switch (0), on every traced module where a material may reflect.
   REQUIRE(tunables::apply_overrides("renderer.reflect.cut_m=100"));
   adds(gfx::k_spec_reflect_cut);
   // W387's switch (off), on every water module.
   REQUIRE(tunables::apply_overrides("renderer.water.channel_flume=true"));
   adds(gfx::k_spec_water_channel_flume);
-  CHECK(fullest.count == 24u);
+  CHECK(fullest.count == 25u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

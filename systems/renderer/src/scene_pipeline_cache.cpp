@@ -64,7 +64,8 @@ bool live_levels_fitted(const SceneDesc& desc, const ResolveVariant& variant) no
 // decides is copied here by hand**; one forgotten is two lists in one file, never a wrong pipeline.
 // Left out, because only the load knows them: masked materials, morph targets, the trail, the
 // cluster cache's room, what the sky's provider answers (the adaptation, the glow), and the vertex
-// colours (R244), which the meshes hold and the early compile does not guess either.
+// colours (R244) and the clear coats (R469), which the mesh files hold and the early compile does
+// not guess either.
 ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& variant) {
   ScenePipelineFacts facts;
   facts.water = variant.water;

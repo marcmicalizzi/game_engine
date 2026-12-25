@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R469",
+  "reason": "a clear coat over a material: the scene fact that one is held, what the coat, its record and its constant are, on the pages of their modules, and how a coat under a water film is read",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 2,
+    "renderer.gpu_scene_h.lines": 3,
+    "page:docs/subsystems/renderer.md": 3863,
+    "page:docs/subsystems/gfx.md": 2454,
+    "page:docs/subsystems/geometry.md": 715,
+    "page:docs/experiments/README.md": 434
+  }
+}

@@ -85,9 +85,10 @@ inline constexpr u8 k_alpha_blend = 2;   // alpha weighs the surface against wha
 // The material extensions a file may state, as `Material::extensions` records which it did (G2;
 // assets.md, "Material extensions"). Emissive strength is folded into `emissive`; the IOR and the
 // specular factors are drawn (R234: the dielectric's own F0 and F90, brdf.slang), and so is the
-// transmission factor (R235: a thin-walled pane seen through, under the traced tiers); the others
-// are read into `Material`'s fields and not drawn, because the engine's BSDF has no term for them
-// (no coat lobe, no volume, no sheen).
+// transmission factor (R235: a thin-walled pane seen through, under the traced tiers) and the clear
+// coat's two factors (R469: a second lobe over the surface), each behind a renderer switch that is
+// off by default; the others are read into `Material`'s fields and not drawn, because the engine's
+// BSDF has no term for them (no volume, no sheen).
 inline constexpr u32 k_ext_emissive_strength = 1u << 0;
 inline constexpr u32 k_ext_ior = 1u << 1;
 inline constexpr u32 k_ext_specular = 1u << 2;
@@ -103,9 +104,13 @@ inline constexpr u32 k_ext_specular_textures = 1u << 8;
 // pane seen through, renderer.md "Glass seen through"), the map is not read yet, and the import
 // says so.
 inline constexpr u32 k_ext_transmission_texture = 1u << 9;
+// KHR_materials_clearcoat's `clearcoatTexture`, `clearcoatRoughnessTexture` or
+// `clearcoatNormalTexture` (R469): the two factors are drawn, the three maps are not read, and the
+// import says so.
+inline constexpr u32 k_ext_clearcoat_textures = 1u << 10;
 // The extensions above the engine reads into a record but does not draw.
-inline constexpr u32 k_ext_not_drawn = k_ext_clearcoat | k_ext_transmission_texture | k_ext_volume |
-                                       k_ext_sheen | k_ext_specular_textures;
+inline constexpr u32 k_ext_not_drawn = k_ext_clearcoat_textures | k_ext_transmission_texture |
+                                       k_ext_volume | k_ext_sheen | k_ext_specular_textures;
 
 // Metallic-roughness material parameters. Texture slots are indices into MeshData::images, or
 // -1 when the material has no such texture. A slot's texture reads TEXCOORD_0 there; one that
@@ -167,6 +172,8 @@ struct Material {
   f32 ior = 1.5f;
   f32 specular = 1.0f;
   Vec3 specular_color{1.0f, 1.0f, 1.0f};
+  // KHR_materials_clearcoat (R469): the coat's strength and its roughness, each 0..1, validated as
+  // read; its three textures are not read.
   f32 clearcoat = 0.0f;
   f32 clearcoat_roughness = 0.0f;
   f32 transmission_factor = 0.0f;  // KHR_materials_transmission, not the foliage share above
