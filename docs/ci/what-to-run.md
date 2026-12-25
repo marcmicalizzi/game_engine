@@ -789,7 +789,8 @@ several builds' worst at once.
 system only), which writes the compile's peak private commit (Windows) or peak resident set
 (Linux, `wait4`'s `ru_maxrss`) and its wall seconds to `<stem>.cost` beside the SPIR-V, for the price
 of one process start; the compiler's diagnostics reach the build's log through the meter's own
-handles, its exit code is the meter's, and a failed compile leaves no measurement. `build.shader_pool` (`cmake/CheckShaderCosts.cmake`, CTest label `build`,
+handles, its exit code is the meter's, and a failed compile leaves no measurement
+(`tools/embed-costs.ps1 -BuildDir <tree>` reads them all: the largest and the sum). `build.shader_pool` (`cmake/CheckShaderCosts.cmake`, CTest label `build`,
 Ninja builds) reads `build/<preset>/shaders/pool.txt`, which the configure writes, `build.ninja` and
 `CMakeFiles/rules.ninja`, and the cost files, and fails when a heavy compile's build statement does
 not carry the pool or a light one's does, when the declared depth is not the configure's, when a
@@ -916,7 +917,8 @@ them holds none** (roadmap F39, 2026-12-02): `<shaders/<stem>.spv.h>` declares `
 and `k_<stem>_spirv`, and `<stem>.spv.cpp` defines the array as one string literal
 (`cmake/EmbedFile.cmake`) in the static library `engine_shaders_<name>`. With the bytes in the
 header, `systems/renderer/src/early_pipelines.cpp` (the sixteen resolve variants, 39 MB) took MSVC
-18,527 MiB of commit; it takes 210 MiB now, and a module's own unit at most 46 MiB.
+18,527 MiB of commit; it takes 210 MiB now, and a module's own unit at most 46 MiB (MSVC's
+figures; Clang takes 711 MiB for the largest, F40).
 `build.shader_pool` fails on a `.spv.h` over 1,024 bytes and on a module's unit measured over
 1,024 MiB or built without the meter, which is that library's compiler launcher
 (`shader-meter --beside-source .cost`, so no ccache in front of it). The compilers' limits, the

@@ -444,6 +444,13 @@ function(_engine_shader_pool_finalize)
                 -File "${CMAKE_SOURCE_DIR}/tools/embed-file.Tests.ps1" -Cmake "${CMAKE_COMMAND}"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
       set_tests_properties(tools.embed_file PROPERTIES LABELS "tools")
+      # The reader of the meter's measurements (tools/embed-costs.ps1, roadmap F40), over build trees
+      # written in the test: nothing is compiled.
+      add_test(NAME tools.embed_costs
+        COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+                -File "${CMAKE_SOURCE_DIR}/tools/embed-costs.Tests.ps1"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+      set_tests_properties(tools.embed_costs PROPERTIES LABELS "tools")
     endif()
     # The shader cache's key, ingredient by ingredient, over two copies of a small shader tree
     # compiled by this build's slangc (cmake/CheckShaderCache.cmake). It never touches the
