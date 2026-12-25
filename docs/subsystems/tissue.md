@@ -377,7 +377,9 @@ own that carries what the runtime needs and records where it came from.
 past 800 is refused for any volume (until 2026-12-25 the first was refused too, which was stricter
 than the ADR). The warning is a sentence in `CageSummary::warnings`, the command's `warnings`: in
 the result, since a log line could be missed, and not in the container, whose bytes the verdict
-does not change. It goes by the budget asked for, and says how many nodes the cage came to.
+does not change. It goes by the budget asked for, and says how many nodes the cage came to;
+the validator's row goes by the nodes made. So a budget of 300 that comes to 147 nodes is warned
+about by the command and passes `region.cage_size`.
 
 **The coarsening, `corner-collapse-v1`, and why this one.** Two steps.
 

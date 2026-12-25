@@ -660,8 +660,8 @@ bool derive_cage(const TissueFile& reference, const CageOptions& options, Tissue
     summary.warnings.push_back(
         "a budget of " + str(budget) + " nodes is past ADR-0029's " +
         str(physics::k_cage_elements_default) +
-        " for a volume that is not a hero: a cage wider than one solve group costs more and does "
-        "not scale, and a hero volume is declared (--hero); the cage has " +
+        " for a volume that is not a hero: it allows a cage wider than one solve group, which "
+        "costs more and does not scale, and a hero volume is declared (--hero); the cage has " +
         str(cage_nodes) + " nodes");
   Vector<Vec3> nodes(cage_nodes);
   for (u32 i = 0; i < cage_nodes; ++i)

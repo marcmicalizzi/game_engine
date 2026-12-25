@@ -402,6 +402,8 @@ TEST_CASE("tissue: cage derives a runtime cage from the ten-node example, and va
   CHECK(count(run.result, "node_budget") == 256);
   REQUIRE(run.result.find("mass_ledger") != nullptr);
   CHECK(run.result.find("not_carried")->size() >= 5);
+  REQUIRE(run.result.find("warnings") != nullptr);
+  CHECK(run.result.find("warnings")->size() == 0);
 
   // Alone, it validates as a runtime cage; with its source, every cage row is evaluated.
   run = content({"tissue", "validate", cage});
