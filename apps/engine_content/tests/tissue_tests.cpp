@@ -423,15 +423,30 @@ TEST_CASE("tissue: cage derives a runtime cage from the ten-node example, and va
   CHECK(run.exit_code == 1);
   CHECK(verdict_of(run.result, "cage.source") == "fail");
 
-  // A smaller budget collapses; a wider one than a solve group needs --hero; a runtime cage is not
-  // a reference body; the flags are cage's.
+  // A smaller budget collapses; a wider one than a solve group is warned about in the line unless
+  // --hero declares it, and one past 800 is refused with it or without; a runtime cage is not a
+  // reference body; the flags are cage's.
   run = content({"tissue", "cage", reference, tmp.file("small.tissue"), "--nodes", "100"});
   REQUIRE(run.exit_code == 0);
   CHECK(count(*run.result.find("cage"), "nodes") == 100);
-  CHECK(content({"tissue", "cage", reference, tmp.file("x.tissue"), "--nodes", "300"}).exit_code ==
+  REQUIRE(run.result.find("warnings") != nullptr);
+  CHECK(run.result.find("warnings")->size() == 0);
+  run = content({"tissue", "cage", reference, tmp.file("x.tissue"), "--nodes", "300"});
+  INFO(run.output);
+  REQUIRE(run.exit_code == 0);
+  REQUIRE(run.result.find("warnings") != nullptr);
+  REQUIRE(run.result.find("warnings")->size() == 1);
+  std::string_view warning;
+  (*run.result.find("warnings"))[0].get_string(warning);
+  CHECK(warning.find("a budget of 300 nodes is past ADR-0029's 256") != std::string_view::npos);
+  run = content({"tissue", "cage", reference, tmp.file("x.tissue"), "--nodes", "300", "--hero"});
+  REQUIRE(run.exit_code == 0);
+  REQUIRE(run.result.find("warnings") != nullptr);
+  CHECK(run.result.find("warnings")->size() == 0);
+  CHECK(content({"tissue", "cage", reference, tmp.file("z.tissue"), "--nodes", "801"}).exit_code ==
         1);
-  CHECK(content({"tissue", "cage", reference, tmp.file("x.tissue"), "--nodes", "300", "--hero"})
-            .exit_code == 0);
+  CHECK(content({"tissue", "cage", reference, tmp.file("z.tissue"), "--nodes", "801", "--hero"})
+            .exit_code == 1);
   CHECK(content({"tissue", "cage", dir + "/synthetic.tissue", tmp.file("y.tissue")}).exit_code ==
         1);
   CHECK(content({"tissue", "validate", cage, "--nodes", "10"}).exit_code == 2);

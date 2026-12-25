@@ -1,10 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "C47",
-  "reason": "One index line for C47's grounding page in the experiments index, which is at its ceiling.",
-  "date": "2026-12-23",
+  "reason": "One index line for C47's grounding page in the experiments index, which is at its ceiling; and the tissue page's paragraph on a cage budget past 256 being warned about and past 800 refused, with its cases.",
+  "date": "2026-12-25",
   "by": "Claude",
   "deltas": {
+    "page:docs/subsystems/apps.md": -4,
+    "page:docs/subsystems/tissue.md": 781,
     "page:docs/experiments/README.md": 373
   }
 }

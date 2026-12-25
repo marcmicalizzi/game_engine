@@ -8,7 +8,8 @@
 // sliding on a surface, and three states moved by polynomial fields — a rest, a reference and a
 // pressed response. **Nothing here calls the C library**: every number is a sum, product or
 // quotient of exact inputs, so the block is the same bytes on every toolchain, which is what lets a
-// test pin the hashes of the cage derived from it.
+// test pin the hashes of the cage derived from it. The same box can be asked for in more hexahedra,
+// for a cage budget that has to bind (ADR-0029's 256 and 800); the default is the one pinned.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -50,7 +51,8 @@ inline void put(TissueFile& file, const std::string& name, BlockKind kind, const
 }
 
 // `quadratic` false gives the same block as a four-node Runtime cage (its corners and cells).
-inline Block make_block(bool quadratic = true) {
+inline Block make_block(bool quadratic = true, u32 nx = k_nx, u32 ny = k_ny, u32 nz = k_nz) {
+  const auto node_at = [&](u32 i, u32 j, u32 k) { return (k * (ny + 1) + j) * (nx + 1) + i; };
   Block out;
   TissueFile& file = out.file;
   TissueDefinition& d = file.definition;
@@ -63,26 +65,26 @@ inline Block make_block(bool quadratic = true) {
   Vector<f64> px;
   Vector<f64> py;
   Vector<f64> pz;
-  for (u32 k = 0; k <= k_nz; ++k)
-    for (u32 j = 0; j <= k_ny; ++j)
-      for (u32 i = 0; i <= k_nx; ++i) {
-        px.push_back(k_x * static_cast<f64>(i) / k_nx);
-        py.push_back(k_y * static_cast<f64>(j) / k_ny);
-        pz.push_back(k_z * static_cast<f64>(k) / k_nz);
+  for (u32 k = 0; k <= nz; ++k)
+    for (u32 j = 0; j <= ny; ++j)
+      for (u32 i = 0; i <= nx; ++i) {
+        px.push_back(k_x * static_cast<f64>(i) / nx);
+        py.push_back(k_y * static_cast<f64>(j) / ny);
+        pz.push_back(k_z * static_cast<f64>(k) / nz);
       }
   out.corners = px.size();
   Vector<u32> corners_of;  // 4 a cell
-  for (u32 k = 0; k < k_nz; ++k)
-    for (u32 j = 0; j < k_ny; ++j)
-      for (u32 i = 0; i < k_nx; ++i) {
-        const u32 v000 = corner(i, j, k);
-        const u32 v100 = corner(i + 1, j, k);
-        const u32 v010 = corner(i, j + 1, k);
-        const u32 v110 = corner(i + 1, j + 1, k);
-        const u32 v001 = corner(i, j, k + 1);
-        const u32 v101 = corner(i + 1, j, k + 1);
-        const u32 v011 = corner(i, j + 1, k + 1);
-        const u32 v111 = corner(i + 1, j + 1, k + 1);
+  for (u32 k = 0; k < nz; ++k)
+    for (u32 j = 0; j < ny; ++j)
+      for (u32 i = 0; i < nx; ++i) {
+        const u32 v000 = node_at(i, j, k);
+        const u32 v100 = node_at(i + 1, j, k);
+        const u32 v010 = node_at(i, j + 1, k);
+        const u32 v110 = node_at(i + 1, j + 1, k);
+        const u32 v001 = node_at(i, j, k + 1);
+        const u32 v101 = node_at(i + 1, j, k + 1);
+        const u32 v011 = node_at(i, j + 1, k + 1);
+        const u32 v111 = node_at(i + 1, j + 1, k + 1);
         const u32 tets[6][4] = {{v000, v011, v001, v111}, {v000, v010, v011, v111},
                                 {v000, v001, v101, v111}, {v000, v101, v100, v111},
                                 {v000, v110, v010, v111}, {v000, v100, v110, v111}};
@@ -175,7 +177,7 @@ inline Block make_block(bool quadratic = true) {
   // Node sets: the rim (the end walls, x = 0 and x = X, every node on them) and the floor.
   Vector<u32> rim;
   Vector<u32> floor;
-  const f64 x_end = px[corner(k_nx, 0, 0)];  // the end wall's x, as the corners computed it
+  const f64 x_end = px[node_at(nx, 0, 0)];  // the end wall's x, as the corners computed it
   for (u32 i = 0; i < out.nodes; ++i) {
     const bool wall = px[i] == 0.0 || px[i] == x_end;
     if (wall) rim.push_back(i);

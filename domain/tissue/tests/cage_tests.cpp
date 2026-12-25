@@ -191,8 +191,12 @@ TEST_CASE("cage: ADR-0029's budgets, and what a cage is derived from") {
   std::string error;
   CageOptions options;
   options.node_budget = 300;
-  CHECK_FALSE(derive_cage(reference.file, options, cage, summary, &error));
-  CHECK(error.find("hero") != std::string::npos);
+  // Past one solve group without `hero`: derived, and the caller told, though these corners are
+  // fewer than either bound.
+  REQUIRE_MESSAGE(derive_cage(reference.file, options, cage, summary, &error), error);
+  CHECK(summary.cage_nodes == 140);
+  REQUIRE(summary.warnings.size() == 1);
+  CHECK(summary.warnings[0].find("hero") != std::string::npos);
   options.hero = true;
   REQUIRE(derive_cage(reference.file, options, cage, summary, &error));
   CHECK(summary.cage_nodes == 140);  // under the budget: the corners, nothing collapsed
@@ -218,6 +222,77 @@ TEST_CASE("cage: ADR-0029's budgets, and what a cage is derived from") {
   options.node_budget = 4;
   CHECK_FALSE(derive_cage(reference.file, options, cage, summary, &error));
   CHECK(error.find("stopped at") != std::string::npos);
+}
+
+TEST_CASE("cage: each side of ADR-0029's 256, warned past it unless the volume is a hero") {
+  // 9 x 6 x 5 corners: 270, so 256 and 257 are both budgets the collapses have to reach.
+  const block::Block reference = block::make_block(true, 8, 5, 4);
+  REQUIRE(reference.corners == 270);
+  struct Side {
+    u32 budget;
+    bool hero;
+    u32 warnings;
+  };
+  for (const Side side : {Side{256, false, 0}, Side{257, false, 1}, Side{257, true, 0}}) {
+    CAPTURE(side.budget);
+    CAPTURE(side.hero);
+    CageOptions options;
+    options.node_budget = side.budget;
+    options.hero = side.hero;
+    TissueFile cage;
+    CageSummary summary;
+    std::string error;
+    REQUIRE_MESSAGE(derive_cage(reference.file, options, cage, summary, &error), error);
+    CHECK(summary.cage_nodes == side.budget);
+    CHECK(read<Vec3>(cage, "cage.nodes").size() == side.budget);
+    CHECK(cage.definition.regions.front().hero == side.hero);
+    REQUIRE(summary.warnings.size() == side.warnings);
+    if (side.warnings != 0) {
+      CHECK(summary.warnings[0].find("a budget of 257 nodes") != std::string::npos);
+      CHECK(summary.warnings[0].find("ADR-0029's 256") != std::string::npos);
+    }
+    // The line the command prints carries them.
+    const JsonValue line = cage_summary_json(summary);
+    REQUIRE(line.find("warnings") != nullptr);
+    CHECK(line.find("warnings")->size() == side.warnings);
+    // The validator says the same of the cage: a warning that fails, and never an error.
+    TissueReport report;
+    validate_tissue(cage, ValidateOptions{}, report);
+    INFO(failures(report));
+    CHECK(report.errors == 0);
+    const ValidationRow* size = find_row(report, "region.cage_size");
+    REQUIRE(size != nullptr);
+    CHECK(size->severity == Severity::warning);
+    CHECK(size->verdict == (side.warnings != 0 ? Verdict::fail : Verdict::pass));
+  }
+}
+
+TEST_CASE("cage: each side of ADR-0029's 800, refused past it for any volume") {
+  // 13 x 9 x 7 corners: 819, so a cage of 801 nodes is one the collapses would otherwise reach.
+  const block::Block reference = block::make_block(true, 12, 8, 6);
+  REQUIRE(reference.corners == 819);
+  for (const bool hero : {false, true}) {
+    CAPTURE(hero);
+    CageOptions options;
+    options.node_budget = 800;
+    options.hero = hero;
+    TissueFile cage;
+    CageSummary summary;
+    std::string error;
+    REQUIRE_MESSAGE(derive_cage(reference.file, options, cage, summary, &error), error);
+    CHECK(summary.cage_nodes == 800);
+    REQUIRE(summary.warnings.size() == (hero ? 0u : 1u));
+    if (!hero) {
+      CHECK(summary.warnings[0].find("a budget of 800 nodes") != std::string::npos);
+      CHECK(summary.warnings[0].find("ADR-0029's 256") != std::string::npos);
+    }
+    options.node_budget = 801;
+    CHECK_FALSE(derive_cage(reference.file, options, cage, summary, &error));
+    CHECK(error.find("a budget of 801 nodes is past ADR-0029's 800 for any cage") !=
+          std::string::npos);
+    CHECK(summary.warnings.empty());
+    CHECK(cage.blocks.empty());
+  }
 }
 
 TEST_CASE("cage: a state a corner tetrahedron inverts in is refused, and left out when asked") {

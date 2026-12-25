@@ -369,8 +369,15 @@ certified state still names what it was solved against). The diagnostics stay di
 `domain/tissue/cage.h`, `src/cage.cpp`) is [07 §7.10](../plan/07-content-pipeline.md#710-deformable-volume-assets)'s
 "cage generation is a `derived` step" for the tetrahedral kind: a `Reference` region of ten-node
 cells in, a `Runtime` region of four-node cells within [ADR-0029](../adr/0029-deformable-volume-budgets.md)'s
-budget out — 256 nodes by default, a wider one only with `--hero` and never past 800 — written as a
-container of its own that carries what the runtime needs and records where it came from.
+budget out — 256 nodes by default, 800 with `--hero`, never past 800 — written as a container of its
+own that carries what the runtime needs and records where it came from.
+
+**The budget's two bounds are the ADR's, by `physics::cage_size_verdict()`**, the function
+`region.cage_size` reads: a budget past 256 without `--hero` is derived **with a warning**, and one
+past 800 is refused for any volume (until 2026-12-25 the first was refused too, which was stricter
+than the ADR). The warning is a sentence in `CageSummary::warnings`, the command's `warnings`: in
+the result, since a log line could be missed, and not in the container, whose bytes the verdict
+does not change. It goes by the budget asked for, and says how many nodes the cage came to.
 
 **The coarsening, `corner-collapse-v1`, and why this one.** Two steps.
 
@@ -1245,8 +1252,10 @@ a derived cage validated with its source among the files whose every row must be
 derived within 100 nodes by 30 interior collapses before 10 on its flat faces, SICN at least 0.15,
 the ledger's split an identity and the mass within 1%, 0 errors alone and every cage row passing
 with its source; every cage node a reference node and every carried state the reference's bit for
-bit, the rim set surviving on the end walls; the budgets — past 256 without `--hero`, past 800,
-the defaults 256 and 800, a runtime cage refused, 4 nodes unreachable; a state a corner tetrahedron
+bit, the rim set surviving on the end walls; the budgets — the defaults 256 and 800, a runtime cage
+refused, 4 nodes unreachable; the box in 270 and in 819 corners, so a cage of the asked size is made
+each side of 256, the 257 warned about unless a hero's and `region.cage_size` agreeing, and at 800,
+801 refused for both; a state a corner tetrahedron
 inverts in refused by name and carried when left out, recorded and keyed, the construction never
 left out; the synthetic torus slab's ten-node body derived and validated clean, its 99.15 ml
 against its chords' 98.40; a supplied source with another SHA-256 failing `cage.source` and a file
@@ -1272,8 +1281,9 @@ with its `EXPECTED-FAILURES.predeclared.json` to the test's scratch directory, a
 fixture mode — exit 0, 43 rows, 27 pass, 12 info, 4 fail, as the pinned release gave. It drives
 `cage` too: from the ten-node example (147 nodes, the ledger and what was not carried in the line;
 validated alone with the rows that need the source skipped, with `--source` every cage row passing,
-with the wrong source failing `cage.source`; `--nodes 100`, `--nodes 300` refused without `--hero`
-and taken with it, a runtime cage refused, the flags cage's alone), and from each native supine
+with the wrong source failing `cage.source`; `--nodes 100`, `--nodes 300` warned about without
+`--hero` and not with it, `--nodes 801` refused for both, a runtime cage refused, the flags cage's
+alone), and from each native supine
 fixture — refused without `--omit-state` (the failed standing reference), then derived at the
 default budget and as a hero with it, and validated with its source to exit 0. And `settle`: the
 synthetic slab under "pressed", settled, the same bytes twice, written with its settled state and
@@ -1299,7 +1309,8 @@ intersection rows use. Nothing here runs per frame.
 ADR-0027 asks both of a capability. **LOD**: none yet — the definition is authoring data, and the
 tier policy it will feed is §5.14's (full tissue at the hero and near tiers, a spring on the
 attachment points at mid, rest shape beyond), which belongs to the runtime that does not exist; the
-derived cage is ADR-0029's T0 cage (one solve group, or a declared hero), and the settle runs it at
+derived cage is ADR-0029's T0 cage (one solve group, or a declared hero, or a wider one warned
+about), and the settle runs it at
 T0's settings.
 **Determinism**: a definition is authored, persistent data; its container's bytes are a function of
 its content (canonical JSON, fixed section order), and the validators' numbers are a function of the

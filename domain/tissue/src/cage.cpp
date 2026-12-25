@@ -481,13 +481,10 @@ bool derive_cage(const TissueFile& reference, const CageOptions& options, Tissue
   const u32 budget = options.node_budget != 0 ? options.node_budget
                                               : (options.hero ? physics::k_cage_elements_max
                                                               : physics::k_cage_elements_default);
-  if (budget > physics::k_cage_elements_max)
+  const physics::CageSizeVerdict verdict = physics::cage_size_verdict(budget, options.hero);
+  if (verdict == physics::CageSizeVerdict::Refused)
     return fail(error, "a budget of " + str(budget) + " nodes is past ADR-0029's " +
                            str(physics::k_cage_elements_max) + " for any cage");
-  if (!options.hero && budget > physics::k_cage_elements_default)
-    return fail(error, "a budget of " + str(budget) + " nodes is wider than one solve group (" +
-                           str(physics::k_cage_elements_default) +
-                           "): that is a hero volume, which is declared (--hero), never implied");
   if (budget < 4) return fail(error, "a cage needs at least four nodes");
   for (const Attachment& a : d.attachments)
     if (a.region == source.name && a.enforcement == AttachmentEnforcement::Essential)
@@ -659,6 +656,13 @@ bool derive_cage(const TissueFile& reference, const CageOptions& options, Tissue
   const u32 cage_cells = tets.size() / 4;
   summary.cage_nodes = cage_nodes;
   summary.cage_cells = cage_cells;
+  if (verdict == physics::CageSizeVerdict::Wide)
+    summary.warnings.push_back(
+        "a budget of " + str(budget) + " nodes is past ADR-0029's " +
+        str(physics::k_cage_elements_default) +
+        " for a volume that is not a hero: a cage wider than one solve group costs more and does "
+        "not scale, and a hero volume is declared (--hero); the cage has " +
+        str(cage_nodes) + " nodes");
   Vector<Vec3> nodes(cage_nodes);
   for (u32 i = 0; i < cage_nodes; ++i)
     nodes[i] = body.nodes[source_of[i]];
@@ -988,6 +992,10 @@ JsonValue cage_summary_json(const CageSummary& s) {
   for (const std::string& c : s.not_carried)
     not_carried.push_back(JsonValue(c));
   out.set("not_carried", std::move(not_carried));
+  JsonValue warnings = JsonValue::array();
+  for (const std::string& w : s.warnings)
+    warnings.push_back(JsonValue(w));
+  out.set("warnings", std::move(warnings));
   return out;
 }
 

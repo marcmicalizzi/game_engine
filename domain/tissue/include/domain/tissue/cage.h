@@ -2,10 +2,11 @@
 
 // Cage derivation (docs/subsystems/tissue.md, "Cage derivation"; docs/plan/07-content-pipeline.md
 // §7.10, "cage generation is a derived step"; ADR-0029): a `Reference` region of ten-node cells in,
-// a `Runtime` region of four-node cells within ADR-0029's budget out — 256 nodes, or up to 800 for
-// a hero volume — carrying the material phases by volume, the node sets and the attachments mapped
-// to the cage's nodes, the frames and their states untouched, and every state of the reference as
-// a state of the cage. `engine-content tissue cage` is this on the command line.
+// a `Runtime` region of four-node cells within ADR-0029's budget out — 256 nodes by default, up to
+// 800 when asked, with a warning unless the volume is a hero, whose default is 800 — carrying the
+// material phases by volume, the node sets and the attachments mapped to the cage's nodes, the
+// frames and their states untouched, and every state of the reference as a state of the cage.
+// `engine-content tissue cage` is this on the command line.
 //
 // **The method, `corner-collapse-v1`.** The ten-node cells' corner tetrahedra first: the body's own
 // linear mesh with the edge nodes dropped, which is the cage the authoring side meshed before it
@@ -52,8 +53,10 @@ inline constexpr const char* k_cage_method = "corner-collapse-v1";
 struct CageOptions {
   // The reference region; empty takes the file's one `Reference` region.
   std::string region;
-  // The node budget; 0 takes ADR-0029's: 256, or 800 with `hero`. Past 800 is refused, and past
-  // 256 without `hero`: a cage wider than one solve group is a hero volume, deliberately.
+  // The node budget; 0 takes ADR-0029's: 256, or 800 with `hero`. `physics::cage_size_verdict` is
+  // the rule for one that is asked for: past 800 is refused for any volume, and past 256 without
+  // `hero` is derived with a line in `CageSummary::warnings`, because a cage wider than one solve
+  // group costs more and does not scale (ADR-0029 decision 2).
   u32 node_budget = 0;
   bool hero = false;
   // SHA-256 of the source container's bytes, which the derivation records; empty takes the SHA-256
@@ -101,6 +104,10 @@ struct CageSummary {
   Vector<std::string> omitted_states;
   Vector<std::string> carried;
   Vector<std::string> not_carried;
+  // What the caller must see about a cage that was made, a sentence each: a budget past 256 on a
+  // volume that is not a hero. By the budget and not the count, because the budget is what was
+  // asked for; the sentence gives both. Empty when there is nothing to say.
+  Vector<std::string> warnings;
 };
 
 // The derived entry's key: SHA-256 over the method, the source's SHA-256 and region, the budget,
@@ -109,7 +116,7 @@ std::string cage_build_key(const std::string& source_sha256, const std::string& 
                            u32 node_budget, bool hero, const Vector<std::string>& omitted = {});
 
 // Derives the runtime cage. False, with a sentence, when the region is not a reference body of
-// four- or ten-node cells, the budget is outside ADR-0029's, the collapses cannot reach it, or
+// four- or ten-node cells, the budget is past ADR-0029's 800, the collapses cannot reach it, or
 // something the cage must carry cannot be: a state a corner tetrahedron inverts in (leave it out,
 // `omit_states`), a node set with no corner node, an essential attachment (whose patch lies on a
 // ten-node surface the cage does not have).
