@@ -372,6 +372,7 @@ inline Table build_multiscatter(const Sky& s, const Tables& tables) {
 // third_party/LICENSES.md, "Routines that follow a source"; what was read is in
 // docs/subsystems/gfx.md, "The sky".
 // engine-credit: UnrealEngineSkyAtmosphere
+// engine-rewrite: R511 the source file's own header reserves all rights
 inline void horizon(const Sky& s, double h, double& zenith_horizon, double& beta) {
   const double r = s.bottom + h;
   const double v = std::sqrt(std::max(h * (2.0 * s.bottom + h), 0.0));
@@ -386,6 +387,7 @@ inline double azimuth(Dvec3 d) {
 
 // The zenith half is UnrealEngineSkyAtmosphere's: the credit is at `horizon`.
 // engine-credit: UnrealEngineSkyAtmosphere
+// engine-rewrite: R511 the source file's own header reserves all rights
 inline void view_uv(const Sky& s, double h, Dvec3 d, double& u, double& v) {
   double zh, beta;
   horizon(s, h, zh, beta);
@@ -402,6 +404,7 @@ inline void view_uv(const Sky& s, double h, Dvec3 d, double& u, double& v) {
 
 // The zenith half is UnrealEngineSkyAtmosphere's: the credit is at `horizon`.
 // engine-credit: UnrealEngineSkyAtmosphere
+// engine-rewrite: R511 the source file's own header reserves all rights
 inline Dvec3 view_direction(const Sky& s, double h, double u, double v) {
   double zh, beta;
   horizon(s, h, zh, beta);

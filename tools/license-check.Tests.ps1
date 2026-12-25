@@ -338,6 +338,139 @@ try {
     $r.Count -eq 1 -and $r[0] -match 'epsilon map is under proprietary, which ADR-0014 refuses'
   }
 
+  # What ends such a routine is its roadmap row, never a date: the mark over it, its line in
+  # tools/rewrite-exemptions.txt, the record's mark and docs/roadmap.md, held to each other. The tree
+  # has two marked routines: one a work of the record, one that no row records.
+  $rowedCell = $owedRow.Replace('to be rewritten**', 'to be rewritten (R7)**')
+  $rowedFile = "// These lines are to be rewritten.`n// engine-credit: epsilon map`n// engine-rewrite: R7 its source reserves all rights`nfloat epsilon_map(float x) { return x; }"
+  $bareFile = "// engine-rewrite: R8 no terms could be read`nvoid zeta_hash(u32& x) { x += 1u; }"
+  $listText = "# a comment`n`nsystems/z/e.slang epsilon_map: R7 its source reserves all rights`nsystems/z/t.cpp zeta_hash: R8 no terms could be read`n"
+  function RoadmapText([string]$seventh, [string]$eighth) {
+    $lines = @('# Roadmap', '', '| State | Meaning |', '|---|---|', '| done | closed |', '',
+      '| # | Item | State | Depends on | Effort | Reasoning | Where |', '|---|---|---|---|---|---|---|')
+    if ($seventh) { $lines += "| R7 | A mapping, \| and a pipe in its text | $seventh | | S | research | [a](a.md) |" }
+    if ($eighth) { $lines += "| R8 | A hash; R9 is named here and is no row | $eighth | | S | research | [a](a.md) |" }
+    return ($lines -join "`n") + "`n"
+  }
+  # A file given as $null is not written, as New-CreditTree has it.
+  function New-RewriteTree([hashtable]$change = @{}, [string]$row = $rowedCell) {
+    $files = @{
+      'systems/z/e.slang' = $rowedFile; 'systems/z/t.cpp' = $bareFile
+      'tools/rewrite-exemptions.txt' = $listText; 'docs/roadmap.md' = (RoadmapText 'open' 'in progress (2026-12-25: begun)')
+    }
+    foreach ($rel in $change.Keys) { $files[$rel] = $change[$rel] }
+    return New-CreditTree ($allRows + $row) ($heads + $shared) $files
+  }
+  function Get-RewriteProblems([string]$at) {
+    $followed = Test-FollowedSources -Root $at
+    if (@($followed.Problems).Count -gt 0) { throw "the fixture's credits are not clean: $($followed.Problems -join ' ')" }
+    return @(Test-RewriteMarks -Root $at -Followed $followed)
+  }
+
+  $rewriteRoot = New-RewriteTree
+  $marked = Test-FollowedSources -Root $rewriteRoot
+  Test-That 'a mark whose row is open and one whose row is in progress pass, each with its line' {
+    @($marked.Problems).Count -eq 0 -and @($marked.Rewrites).Count -eq 2 -and @(Get-RewriteProblems $rewriteRoot).Count -eq 0
+  }
+  Test-That 'the summary counts the marked routines, whole and by row' {
+    (Get-RewriteSummary -Followed $marked) -ceq '2 routines marked to be rewritten (1 by R7, 1 by R8)' -and
+    (Get-RewriteSummary -Followed $whole) -ceq '0 routines marked to be rewritten'
+  }
+
+  $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'done (2026-12-26)' 'open') }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a mark whose row is done fails, naming the file, the line, the routine and the row' {
+    $r.Count -eq 1 -and $r[0] -match '^systems/z/e\.slang:3: the mark above `float epsilon_map\(float x\) .* names R7, which is done, and the routine is still marked'
+  }
+  $printed = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'license-check.ps1') -Root $rewriteRoot *>&1 | Out-String -Width 4096)
+  $code = $LASTEXITCODE
+  Test-That 'the script prints it and exits 1' { $code -eq 1 -and $printed -match 'license-check: systems/z/e\.slang:3: the mark above .* names R7, which is done' }
+  $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText '' 'open') }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a mark whose row the roadmap does not have fails' { $r.Count -eq 1 -and $r[0] -match '^systems/z/e\.slang:3: the mark above .* names R7, and docs/roadmap\.md has no such row' }
+  $rewriteRoot = New-RewriteTree @{
+    'systems/z/t.cpp' = $bareFile.Replace('R8', 'R9'); 'tools/rewrite-exemptions.txt' = $listText.Replace('R8', 'R9')
+  }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'an id that a row only mentions is no row' { $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:1: .* names R9, and docs/roadmap\.md has no such row' }
+  $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = $null }
+  Test-That 'with no roadmap, every mark fails' { @(Get-RewriteProblems $rewriteRoot | Where-Object { $_ -match 'has no such row' }).Count -eq 2 }
+  $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'blocked by a paper nobody can open' 'deferred until the test is read again') }
+  Test-That 'a row that is blocked or deferred is still owed, and passes' { @(Get-RewriteProblems $rewriteRoot).Count -eq 0 }
+  $rewriteRoot = New-RewriteTree @{ 'docs/roadmap.md' = (RoadmapText 'open' 'finished') }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a row whose state the page does not define fails' { $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:1: .* names R8, whose state in docs/roadmap\.md is none the page defines' }
+
+  $badLines = [ordered]@{
+    'with no reason'      = 'systems/z/t.cpp zeta_hash: R8'
+    'with no row'         = 'systems/z/t.cpp zeta_hash: no terms could be read'
+    'that names no routine' = 'systems/z/t.cpp: R8 no terms could be read'
+  }
+  foreach ($how in $badLines.Keys) {
+    $rewriteRoot = New-RewriteTree @{ 'tools/rewrite-exemptions.txt' = $listText.Replace('systems/z/t.cpp zeta_hash: R8 no terms could be read', $badLines[$how]) }
+    $r = @(Get-RewriteProblems $rewriteRoot)
+    Test-That "a line of the list $how is refused, and excuses nothing" {
+      $r.Count -eq 2 -and $r[0] -match '^tools/rewrite-exemptions\.txt:4: a line is "<file> <routine>: <roadmap row> <reason>"' -and
+      $r[1] -match '^systems/z/t\.cpp:1: the mark above .* has no line in tools/rewrite-exemptions\.txt'
+    }
+  }
+  $rewriteRoot = New-RewriteTree @{ 'tools/rewrite-exemptions.txt' = "$($listText)systems/z/t.cpp zeta_hash: R8 said again`n" }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a routine listed twice fails' { $r.Count -eq 1 -and $r[0] -match '^tools/rewrite-exemptions\.txt:5: `zeta_hash` in systems/z/t\.cpp is listed twice \(the first is at line 4\)' }
+  $rewriteRoot = New-RewriteTree @{ 'tools/rewrite-exemptions.txt' = $null }
+  Test-That 'with no list, every mark fails' { @(Get-RewriteProblems $rewriteRoot | Where-Object { $_ -match 'has no line in tools/rewrite-exemptions\.txt' }).Count -eq 2 }
+  $rewriteRoot = New-RewriteTree @{ 'systems/z/t.cpp' = "$bareFile`n// engine-rewrite: R8 no terms could be read`nvoid eta_hash(u32& x) { zeta_hash(x); }" }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a mark with no line fails, though its file has a line for another routine that it calls' {
+    $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:3: the mark above `void eta_hash\(.* has no line in tools/rewrite-exemptions\.txt: add "systems/z/t\.cpp <routine>: R8 <reason>"'
+  }
+  $rewriteRoot = New-RewriteTree @{ 'tools/rewrite-exemptions.txt' = $listText.Replace('zeta_hash: R8', 'zeta_hash: R7') }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a mark and a line that name different rows fail' { $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:1: .* names R8, and its line \(tools/rewrite-exemptions\.txt:4\) names R7' }
+
+  $gone = [ordered]@{
+    'whose routine no longer carries the mark' = @{ 'systems/z/t.cpp' = 'void zeta_hash(u32& x) { x += 1u; }' }
+    'whose routine is gone'                    = @{ 'systems/z/t.cpp' = 'void other(u32& x) { x += 1u; }' }
+    'whose file is gone'                       = @{ 'systems/z/t.cpp' = $null }
+  }
+  foreach ($how in $gone.Keys) {
+    $rewriteRoot = New-RewriteTree $gone[$how]
+    $r = @(Get-RewriteProblems $rewriteRoot)
+    $why = if ($how -match 'file') { 'there is no file systems/z/t\.cpp' } else { 'no `engine-rewrite` mark stands over `zeta_hash` in systems/z/t\.cpp' }
+    Test-That "a line $how is refused as no longer needed" { $r.Count -eq 1 -and $r[0] -match "^tools/rewrite-exemptions\.txt:4: $why, so the line is no longer needed" }
+  }
+
+  $badMarks = [ordered]@{
+    'with no reason'    = '// engine-rewrite: R8'
+    'with no row'       = '// engine-rewrite: no terms could be read'
+    'in a sentence'     = '// To be replaced (engine-rewrite: R8 no terms could be read).'
+    'after code'        = 'u32 before(); // engine-rewrite: R8 no terms could be read'
+    'beside a credit'   = '// engine-rewrite: R8 no terms could be read engine-credit: delta'
+    'misspelt'          = '// engine_rewrite: R8 no terms could be read'
+  }
+  foreach ($how in $badMarks.Keys) {
+    $rewriteRoot = New-RewriteTree @{ 'systems/z/t.cpp' = "$($badMarks[$how])`nvoid zeta_hash(u32& x) { x += 1u; }" }
+    $r = @(Get-RewriteProblems $rewriteRoot)
+    Test-That "a mark $how is refused, and its line stands for nothing" {
+      $r.Count -eq 2 -and $r[0] -match '^systems/z/t\.cpp:1: an engine-rewrite mark above `void zeta_hash\(.* not written as one' -and $r[1] -match '^tools/rewrite-exemptions\.txt:4: .* no longer needed'
+    }
+  }
+  $rewriteRoot = New-RewriteTree @{ 'systems/z/t.cpp' = "$bareFile`n// engine-rewrite: R8 no terms could be read" }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a mark with no code under it fails' { $r.Count -eq 1 -and $r[0] -match '^systems/z/t\.cpp:3: the mark names R8 and no code follows it' }
+
+  $rewriteRoot = New-RewriteTree @{} $owedRow
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a mark in the record that names no row fails' { $r.Count -eq 1 -and $r[0] -match '^third_party/LICENSES\.md:\d+: epsilon map is marked to be rewritten and the mark names no roadmap row' }
+  $rewriteRoot = New-RewriteTree @{} $rowedCell.Replace('(R7)', '(R8)')
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a mark in the record that names another row than its routine''s fails' {
+    $r.Count -eq 1 -and $r[0] -match '^systems/z/e\.slang:2: `float epsilon_map\(.* follows epsilon map, .* marks to be rewritten by R8, and no `engine-rewrite: R8` mark stands over it'
+  }
+  $rewriteRoot = New-RewriteTree @{ 'systems/z/e.slang' = $owedFile; 'tools/rewrite-exemptions.txt' = $listText.Replace('systems/z/e.slang epsilon_map: R7 its source reserves all rights', '') }
+  $r = @(Get-RewriteProblems $rewriteRoot)
+  Test-That 'a routine of a work the record marks, with no mark of its own, fails' { $r.Count -eq 1 -and $r[0] -match '^systems/z/e\.slang:2: .* no `engine-rewrite: R7` mark stands over it' }
+
   $creditRoot = New-CreditTree ($allRows + $deltaRow.Replace('| delta,', '| Delta,')) ($heads + $shared)
   $r = @(Get-CreditProblems $creditRoot)
   Test-That 'two rows whose names differ by case alone are one work named twice, and fail' {
@@ -371,8 +504,11 @@ try {
 }
 
 Write-Host 'this tree'
-$null = Invoke-TestScript (Join-Path $PSScriptRoot 'license-check.ps1') -Root $Root
-Test-That 'its record, declarations, vendored code, ports and credits pass the check' { $LASTEXITCODE -eq 0 }
+$printed = (Invoke-TestScript (Join-Path $PSScriptRoot 'license-check.ps1') -Root $Root).Out
+$code = $LASTEXITCODE
+Test-That 'its record, declarations, vendored code, ports and credits pass the check' { $code -eq 0 }
+# A fixture's tree has none of the ports the script lists, so the clean run's last line is read here.
+Test-That 'and the script''s last line counts the routines marked to be rewritten' { $printed.TrimEnd() -match '; \d+ routines? marked to be rewritten( \(\d+ by [A-Z]\d+(, \d+ by [A-Z]\d+)*\))?$' }
 Test-That 'no child was lost after the last check above' { $true }
 
 Write-Host ''

@@ -26,8 +26,11 @@
     record's "Routines that follow a source", a row there names a file or a routine the tree no
     longer has or a file with no tag, or a work whose licence asks that its notice be kept has none
     under "The notices" (roadmap T456). A routine that follows a source and carries no tag is not
-    found: docs/ci/licences.md says what that leaves to a reader. A row marked **to be rewritten** is
-    held to its tags like any other and named in the last line of a clean run; it is not a failure.
+    found: docs/ci/licences.md says what that leaves to a reader. A row marked **to be rewritten (R7)**
+    is held to its tags like any other and named in the last line of a clean run; it is not a failure;
+  - a routine marked `// engine-rewrite: <roadmap row> <reason>` names a row docs/roadmap.md does not
+    have or has as done, or has no line in tools/rewrite-exemptions.txt; a line there gives no reason,
+    or its routine is marked no longer; or a routine of a work marked in the record is not marked.
 
   It judges and never edits, opens no source and fetches nothing; a file it cannot read stops it.
 
@@ -75,7 +78,7 @@ $works = @($followed.Rows).Count
 $tags = @($followed.Credits).Count
 $rows = @($result.Rows).Count
 $decls = @($result.Declarations).Count
-$problems = @($result.Problems) + $portProblems + @($followed.Problems)
+$problems = @($result.Problems) + $portProblems + @($followed.Problems) + @(Test-RewriteMarks -Root $Root -Followed $followed)
 foreach ($n in $result.Notes) { Write-Host "license-check: note: $n" }
 if ($problems.Count -gt 0) {
   foreach ($p in $problems) { Write-Host "license-check: $p" -ForegroundColor Red }
@@ -83,5 +86,5 @@ if ($problems.Count -gt 0) {
   exit 1
 }
 $read = $sources.Count
-Write-Host "license-check: $rows recorded dependencies, $decls declarations, $read dependencies' licence files read: every licence on ADR-0014's list; $($ported.Count) ported sources, each recorded and carrying its notice; $(Get-FollowedSummary -Followed $followed)"
+Write-Host "license-check: $rows recorded dependencies, $decls declarations, $read dependencies' licence files read: every licence on ADR-0014's list; $($ported.Count) ported sources, each recorded and carrying its notice; $(Get-FollowedSummary -Followed $followed); $(Get-RewriteSummary -Followed $followed)"
 exit 0

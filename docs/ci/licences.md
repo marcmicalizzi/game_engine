@@ -72,25 +72,55 @@ credited in the record and carry no tag, because they are frozen references that
 ### A routine that is to be rewritten
 
 A source may turn out to grant nothing for the lines that follow it: its file's own header reserves
-all rights, say, whatever its repository's licence is. Until the routine is rewritten the tree still
-has it, and the record says so: the row's licence cell opens with a bold mark that ends in the words,
-`**All rights reserved, to be rewritten**`.
+all rights, say, whatever its repository's licence is. Or its terms cannot be read at all. Until the
+routine is rewritten the tree still has it, and says so in three places, which the check holds to each
+other and to the [roadmap](../roadmap.md):
 
-Such a row is held to its files, its routines and its tags like any other, so the routine cannot drop
-out of sight. Its licence and its notice are not judged, because there is no grant to judge. It does
-not fail the check: a red check on every branch until somebody rewrites the routine would teach people
-to pass over it. Instead the last line of a clean run names the work and its files, every time. Without
-the mark, a cell that says all rights are reserved is refused, even where it names an allowed licence
-as well. When the routine has been rewritten, its row and its tags go in the same commit.
+- **The mark**, a comment line of its own above the routine, naming the roadmap row that rewrites it
+  and why:
+
+  ```cpp
+  // engine-rewrite: R512 no terms for the paper's code could be read
+  ```
+
+- **A line of `tools/rewrite-exemptions.txt`**, `<file> <routine>: <row> <reason>`, so that every such
+  routine is listed in one place, and a new one shows in review as a line added to a short file.
+- **The record's mark**, where the routine's source has a row: the licence cell opens in bold and ends
+  with the row's id, `**All rights reserved, to be rewritten (R511)**`. A routine whose source nobody
+  could read the terms of has no row, since there is no licence to record.
+
+| Refused | The message names |
+|---|---|
+| a mark whose row the roadmap does not have, or has as `done`, or in a state the page does not define | the mark's file and line, the routine and the row |
+| a mark with no line in the list, or whose line names another row | the same, and the line to add or to mend |
+| a line with no reason or not of that form, or a routine listed twice | the line |
+| a line whose file or routine is gone, or whose routine carries the mark no longer | the line, to be removed |
+| the words `engine-rewrite`, or a near spelling, on a line that is not a mark; a mark with no code under it | the file and line |
+| a record's mark with no row, or a tagged routine of that work with no `engine-rewrite` mark by the same row | the record's line, or the tag's |
+
+**What ends a mark is work, and never a date.** A mark that ran out by the clock would turn every
+branch red on a day nobody chose, and would be answered by moving the date. So a mark stands for as long
+as its row is owed: `open`, `in progress`, and `blocked` or `deferred` too. When the row is done, or is
+gone, a mark that still stands is a routine somebody forgot, and that fails.
+
+A marked row of the record is held to its files, its routines and its tags like any other, so the
+routine cannot drop out of sight. Its licence and its notice are not judged, because there is no grant
+to judge. It does not fail the check: a red check on every branch until somebody rewrites the routine
+would teach people to pass over it. Instead the last line of a clean run names the work and its files,
+and counts the marked routines by row, every time. Without the mark, a cell that says all rights are
+reserved is refused, even where it names an allowed licence as well. When a routine has been rewritten,
+its mark, its line of the list, and its row and tags where it has them go in the same commit, and the
+roadmap row is closed there.
 
 ### What it cannot see
 
 - **A routine that follows a source and carries no tag.** Nothing mechanical tells such a routine from
   one written from an equation. Whoever writes after published code adds the tag, the row and the
   notice in the same commit, and whoever reviews a routine that cites code asks for them.
-- **A routine whose comment alone says it is to be rewritten.** The mark is the row's, so one with no
-  row and no tag is not named: `pcg2d` in `systems/renderer/tests/banding_tests.cpp` is such a routine
-  (its paper's terms could not be read).
+- **A routine whose comment says in words alone that it is to be rewritten.** Only the mark is read, so
+  whoever writes the sentence writes the mark, the line and the roadmap row with it.
+- **Whether a rewrite is one**: that the new lines were written from the method and not from the old
+  code. The roadmap row says by whose hands it is made, and closing the row is a reader's judgement.
 - **Whether the credit is true**: that the work, its licence and its copyright lines are as the row
   says. That was read at the source, on the date the row gives.
 - **What a row that names a file alone covers.** Where it names routines, each has a tag of its own and

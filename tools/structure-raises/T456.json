@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T456",
+  "reason": "The one line on the licence check names the credit tags and the rewrite marks it now holds",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:AGENTS.md": 76,
+    "page:docs/ci/what-to-run.md": -436
+  }
+}
