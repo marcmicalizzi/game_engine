@@ -189,7 +189,7 @@ void GpuScene::price_morph_padding(u32 d) {
 // First, after a refused recording, every morphed instance's record: that recording emptied the
 // list `prepare_records` reads, or in a streamed world the runs of the one table set it flipped to
 // (`prepare_tables`), which may have owed a padding since before the last accepted frame (R425; the
-// other records it lost are R452's).
+// other records it lost are R443's).
 void GpuScene::morph_padding_frame(std::span<const f32> pose) {
   if (morph_channel_count_ == 0) return;
   if (shapes_.resend()) {
