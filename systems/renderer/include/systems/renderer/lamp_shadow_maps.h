@@ -98,10 +98,7 @@ ShadowTile shadow_run_tile(const ShadowCascades& cascades, const LampShadowMaps&
 u32 shadow_lamp_maps_tunable() noexcept;
 // `ResolvedSettings::lamp_maps` under the cascaded maps: the tunable, but 0 under hybrid, whose
 // resolve traces a lamp's shadow already, and 0 with a line in the log where the atlas would be too
-// wide (`lamp_maps_fit_atlas`). **Where lamps have maps no cascade is kept between frames**: a kept
-// tile needs an atlas that is not cleared whole, which the lamps' tiles are drawn into. A cache
-// asked for beside them is refused here in one line naming both switches, and the lamps' number is
-// what it was.
+// wide (`lamp_maps_fit_atlas`).
 u32 resolve_lamp_maps(bool hybrid, u32 cascades, u32 shadow_map) noexcept;
 // Sets `gfx::k_spec_scene_lamp_maps` on an untraced resolve's `spec` where the switch is on; off,
 // or on a pipeline that traces its shadows (`shadows`), `spec` is untouched.

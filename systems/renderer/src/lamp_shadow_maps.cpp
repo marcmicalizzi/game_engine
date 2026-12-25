@@ -23,14 +23,6 @@ bool lit_spot(const gfx::ResolveLight& light) noexcept {
   return kind >= 0.5f && kind < 1.5f && light.color_intensity.w > 0.0f;
 }
 
-// Whether the cascades' cache is asked for (R49's `renderer.shadow.cascade_cache`). By its name,
-// since a build may be without it, and there nobody asks.
-bool kept_cascades_asked() noexcept {
-  const tunables::Tunable* cache = tunables::find("renderer.shadow.cascade_cache");
-  return cache != nullptr && cache->kind() == tunables::Kind::Bool &&
-         static_cast<const tunables::Bool*>(cache)->get();
-}
-
 f32 near_plane(const gfx::ResolveLight& light) noexcept {
   return light.spot.z > k_lamp_map_min_near_m ? light.spot.z : k_lamp_map_min_near_m;
 }
@@ -137,13 +129,6 @@ u32 resolve_lamp_maps(bool hybrid, u32 cascades, u32 shadow_map) noexcept {
     ENGINE_LOG_WARN(log_renderer, "lamps' shadow maps off: the atlas would be wider than 16384",
                     log::field("cascades", cascades), log::field("shadow_map", shadow_map));
     return 0u;
-  }
-  // The cache yields, whichever switch was set first (`ResolvedSettings::may_keep_cascades`).
-  if (kept_cascades_asked()) {
-    ENGINE_LOG_WARN(log_renderer,
-                    "renderer.shadow.cascade_cache refused beside renderer.shadow.lamp_maps",
-                    log::field("lamp_maps", asked),
-                    log::field("reason", "the lamps' tiles are cleared with the whole atlas"));
   }
   return asked;
 }
