@@ -360,7 +360,7 @@ them, both read whole for the table, neither stating a licence; the source itsel
 below; SI by *derived* conversion, 1 in = 25.4 mm). The table as the two manuals print it, in inches
 and inches an hour, converted:
 
-| texture | θ_s (range) | θ_e (range), TxDOT's "initial" | ψ, TxDOT / SWMM (mm) | K_s, saturated: TxDOT (mm/h) | K, effective: SWMM (mm/h) | ratio |
+| texture | θ_s (range) | θ_e (range), TxDOT's "initial" | ψ, TxDOT / SWMM (mm) | K_s, saturated: TxDOT (mm/h) | K, effective by the reading below: SWMM (mm/h) | ratio |
 |---|---|---|---|---|---|---|
 | sand | 0.437 (0.374–0.500) | 0.417 (0.354–0.480) | 49.5 / 49.0 | 236 | 120 | 2.0 |
 | loamy sand | 0.437 (0.363–0.506) | 0.401 (0.329–0.473) | 61.2 / 61.0 | 59.7 | 30.0 | 2.0 |
@@ -393,9 +393,9 @@ loam; and **the two exceptions disappear if SWMM's loam (0.13 in/h) and silt loa
 swapped**, all eleven classes then sitting at 2 (0.52 / 0.26 and 0.27 / 0.13; *derived*), which points
 to a transposition in that table. **A constant factor of two is what the law's own conductivity gives**
 (W415, 2026-12-25; until then this page had it as a reading). An EPA report on infiltration models (Ravi
-and Williams 1998, EPA/600/R-97/128a, §4.3, after Bouwer 1966, who was not opened) has the K of Green
-and Ampt's law an **effective** conductivity, about half the saturated one, because the wetted soil keeps
-some air and carries less water than a full one. By that rule TxDOT's column is the saturated K_s and
+and Williams 1998, EPA/600/R-97/128a, §4.3, after Bouwer 1966, whose paper was not opened) has the K of
+Green and Ampt's law an **effective** conductivity, about half the saturated one, because air stays in
+the wetted soil. By that rule TxDOT's column is the saturated K_s and
 SWMM's the effective K, whatever the second manual calls it. What was noted of the report is the rule
 and nothing of these two tables, so that SWMM's column was made by it still rests on the ratio; and the
 rule fits loam (four times apart) and silt loam (once) only with those two rows swapped. The
@@ -944,7 +944,7 @@ take, switched off by name here and W184's to tie separately.
 | Ravi, Williams (1998), EPA/600/R-97/128a, §4.3, after Bouwer (1966) | the K of Green and Ampt's law is an effective one, about half the saturated, for the air the wetted soil keeps (W415) | read in part (2026-12-23, T451: the report's text, its first 100,000 characters of 288,788); no copyright statement in that part; Bouwer not opened |
 | Rawls, Brakensiek, Miller (1983), *J. Hydraulic Eng.* 109(1), 62–70 | nothing directly: its table only through the two manuals below | not read (a scanned PDF that did not parse; the abstract as a search summary only); ASCE copyright |
 | Rawls et al. (1993), as TxDOT's hydraulic design manual's Table 4-27 cites it | θ_s and θ_e with ranges, ψ, the saturated K by texture | read (secondary, the table whole); no licence stated |
-| Rawls et al. (1983), as a SWMM help page cites it | ψ, porosity, the effective K by texture (its own label says saturated; §3); Horton's guidance | read (secondary, the table whole); no licence stated; its citation joins the 1983 paper to the 1982 one |
+| Rawls et al. (1983), as a SWMM help page cites it | ψ, porosity, a K by texture (saturated by its own label, read here as the effective one; §3); Horton's guidance | read (secondary, the table whole); no licence stated; its citation joins the 1983 paper to the 1982 one |
 | Rawls, Brakensiek, Saxton (1982), *Trans. ASAE* 25(5), 1316 | nothing: its saturated conductivities not reached | not read |
 | Clapp, Hornberger (1978) via Dingman (2002), CSDMS's TopoFlow page | the spread of an air-entry head within a texture, as large as its mean | read (secondary); no licence stated |
 | Tavakkol, Lynett (2017), Celeris | Boussinesq on the GPU, faster than real time | abstracts (arXiv, ICCE) |

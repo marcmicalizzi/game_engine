@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W415",
-  "reason": "water_state.md: the ground's K is the effective conductivity, how a caller has it from a saturated figure and why the step does not halve it (W415)",
+  "reason": "water_state.md: the ground's K is the effective conductivity, how a caller has it from a saturated figure and why the step does not halve it, and which K the loam's take on the page is (W415)",
   "date": "2026-12-25",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/water_live.md": -1,
-    "page:docs/subsystems/water_state.md": 686
+    "page:docs/subsystems/water_state.md": 748
   }
 }
