@@ -221,7 +221,7 @@ by them, and one that cannot be written never fails a run.
     tools test; any of them builds the apps. It reaches the modules whose files start that script,
     or one that names it, **by its path** (`"/tools/gpu-lock.ps1"`; `tools/` alone reaches every
     script; a module's `CMakeLists.txt`, its own tests only). **A test script (`*.Tests.ps1`) is
-    its own test alone**: nothing runs another's, so its name is not followed (T313: batch 86's
+    its own test and `tools.test_child`**, which reads each one (T297): nothing runs another's, so its name is not followed (T313: batch 86's
     one test script had selected 16 modules and 25 tools tests).
   - A `tests/support` header reaches the files that include it, through the support headers that
     do; a support source no test target lists runs everything.
@@ -1606,6 +1606,16 @@ never what the case measures. What batch 68's runs found, with each check before
 | `tools.slot`, "and resets once it has ended" | kill, then at most 5 s for the process to end | waits until that question finds nothing; the same reset, the same new HEAD |
 | `tools.machine_lock`, "a build that releases and asks again is served after the build that was waiting" | the first hold 3 s, in which a second pwsh had to start and stand in the line; every hold seen by a look every 20 ms at holds of 0.3 s | the first hold ends only once the second build stands in the line (`linux-build.ps1 -LockOnlyUntil <file>`), and every hold ends only once the test has seen it; the same order, by pid and by hold |
 | `tools.machine_lock`, "and are served in that order" (three builds) | holds of 0.31 to 0.33 s against the same 20 ms look | each hold ends once seen; the same order, by pid and by hold |
+
+**A tools test that says `the child never ran` is not about the tool** (roadmap T297). The pwsh the
+check started died before the first statement of its script, or could not be started, so the check has
+no answer to judge and fails by that name, with the exit code, what the host said and the machine's
+load and memory then ([the form](tool-output.md#a-child-that-never-ran-is-not-a-wrong-answer)). Keep
+those lines: they are the only record of why, and nothing starts the child again to hide it. Copy them
+into T297's row, look at the memory and the temp folder's space they give, and run the test by itself
+(`tools/dev.ps1 test -Filter <name>`): a pass there says the tool is sound, and the row still wants the
+cause. `last child: answered, exit <n>` is the other case, a tool that ran and gave another answer
+than the check wants.
 
 **The slot reset's own race was in the script, not the test.** `slot.ps1` asked
 `$_.Path -and $_.Path.StartsWith(...)` of every process, and `Path` is a script property

@@ -581,6 +581,13 @@ Test-That 'a module of tools/ selects the tests whose scripts name it, through t
 }
 $r = Tools @('tools/affected.Tests.ps1')
 Test-That 'a test script selects its own test' { (@($r.ToolTests) -join ',') -eq 'tools.affected' -and -not (Runs $r 'tools.no_driver') }
+$toolMap['tools.test_child'] = @('tools/test-child.Tests.ps1')
+$r = Tools @('tools/affected.Tests.ps1')
+$other = Tools @('tools/lib/Affected.psm1') $runsAffected
+Test-That 'and tools.test_child, which reads every test script, where a script that is no test does not (T297)' {
+  (@($r.ToolTests) -join ',') -eq 'tools.affected,tools.test_child' -and (Runs $r 'tools.test_child') -and @($other.ToolTests) -notcontains 'tools.test_child'
+}
+[void]$toolMap.Remove('tools.test_child')
 $r = Tools @('tools/mcp-check.ps1')
 Test-That 'a script a module''s test runs selects that test by its name' { (Runs $r 'mcp_bridge.mcp_check') -and -not (Runs $r 'mcp_bridge') -and -not (Runs $r 'tools.lint') }
 $r = Tools @('tools/orphan.ps1')
