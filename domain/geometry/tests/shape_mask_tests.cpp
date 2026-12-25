@@ -393,6 +393,8 @@ TEST_CASE("shape masks: the word packs to the nearest 255th") {
   mask.concavity = 0.0f;
   mask.openness = 0.2f;
   CHECK(pack_shape_mask(mask) == (191u | (51u << 16u)));
+  mask.concavity = 0.85f;  // 216.75 of 255: the nearest is above
+  CHECK(pack_shape_mask(mask) == (191u | (217u << 8u) | (51u << 16u)));
   mask.convexity = 4.0f;
   mask.concavity = -1.0f;
   CHECK((pack_shape_mask(mask) & 0xFFFFu) == 255u);
