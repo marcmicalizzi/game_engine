@@ -260,7 +260,7 @@ For a pass at native resolution the offset must therefore not come along with th
 **Where a pass would sit** ([frame passes](../subsystems/renderer.md#frame-passes), frame_pass.h).
 
 - The stages are `AfterResolve`, `Exposure`, `Reconstruction`, in that order (frame_pass.h:58). The plan's order is exposure, bloom, depth of field, motion blur, then the upscale ([04 §4.2](../plan/04-renderer.md#42-frame-architecture), step 8). No stage lies after the reconstruction; R473 is the row that would add one.
-- **A renderer holds four frame passes** (`k_max_frame_passes`, frame_pass.h:64). Its own exposure, white balance, texture feedback and accumulation each take one when on (`systems/renderer/src/scene_renderer.cpp`:1744, 1757, 1768, 1819), and a host's medium is another.
+- **A renderer holds eight frame passes** (`k_max_frame_passes`, frame_pass.h; four until W407, 2026-12-25). Its own exposure, white balance, texture feedback and accumulation each take one when on (`systems/renderer/src/scene_renderer.cpp`:1744, 1757, 1768, 1819), and a host's medium, its collision view and its rain are three more, so a frame with all seven has one place left.
 - With any pass registered the resolve writes linear, exposed radiance in half floats and one encode draws it to the target, so a blur there averages light and not display codes. That image is 8 bytes a pixel, 66 MB at 3840 × 2160 (derived). A pass may hand on an image of its own through `FramePassReport::color`. With none registered the frame is byte for byte what it was (renderer.md:5666).
 - The overlay is composited after those passes, so an interface drawn through it would not blur.
 - A pass reads depth from the visibility buffer's high 32 bits, reversed, zero where nothing was drawn. A pixel the stand-in sky left clear has alpha 0 (renderer.md:5662).
@@ -269,7 +269,7 @@ For a pass at native resolution the offset must therefore not come along with th
 
 **The reference** ([renderer](../subsystems/renderer.md#reference-renderer), `reference.h`). One ordinary frame, then N dispatches of a path tracer against that frame's structures. It takes one camera and one pair of clocks (`world_time_s`, `sky_time_s`, reference.h:78); no ray carries a time, so it draws **no motion blur today**. It gives back a linear buffer, and a pixel's Nth sample depends on the pixel, N and a seed alone, so method E is an average of its linear pictures at several moments, each with a seed of its own: under one seed every moment repeats the same samples and their noise does not average away. The caller has to set the camera, the clocks, the moved instances and the poses at each. Its default is 64 samples (reference.h:52); its noise floor by sample count is in the table at renderer.md:6088.
 
-**The one shutter the engine draws**: the sand's ripples in time-lapse, whose travel in a frame counts as footprint, whole at a quarter of a wavelength a frame and gone at a half (renderer.md:7004).
+**The two shutters the engine draws**: the sand's ripples in time-lapse, whose travel in a frame counts as footprint, whole at a quarter of a wavelength a frame and gone at a half (renderer.md:7004); and, since W407 (2026-12-25), the rain, whose every drop is drawn as its fall over an exposure the scene states, 1/60 s by default and never the frame's own time ([precipitation](../subsystems/precipitation.md#the-rain)).
 
 **The measurement rule**: a cost is native, reconstruction off ([ADR-0064](../adr/0064-every-measurement-is-native.md)).
 
