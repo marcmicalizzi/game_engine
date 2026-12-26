@@ -206,8 +206,8 @@ TEST_CASE(
 // write's check and a review item's subject digest read whichever fields the schema marks `@path`
 // (protocol.md, "Paths a document's records hold"; roadmap T206). This holds the two together: the
 // seven fields the reader opens are marked, and no other field of the three types is, so a marking
-// taken off, or put where nothing opens a file, fails here. The seven are named by hand: a field the
-// reader comes to open joins this list with its marking, since nothing here can see it unmarked.
+// taken off, or put where nothing opens a file, fails here. The seven are named by hand: a field
+// the reader comes to open joins this list with its marking, since nothing here can see it unmarked.
 TEST_CASE("doc_scene: every path the reader opens is a field its schema marks") {
   const auto marked = [](const schema::TypeInfo& type) {
     std::string names;
