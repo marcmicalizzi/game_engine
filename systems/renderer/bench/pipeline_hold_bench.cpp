@@ -122,6 +122,12 @@ constexpr FactName k_facts[] = {
     {"rt_cache", &ScenePipelineFacts::rt_cache},
     {"wet_reach", &ScenePipelineFacts::wet_reach},
     {"water_reflect_pass", &ScenePipelineFacts::water_reflect_pass},
+    {"pane_share", &ScenePipelineFacts::pane_share},
+    {"vertex_color", &ScenePipelineFacts::vertex_color},
+    {"tint", &ScenePipelineFacts::tint},
+    {"whitecaps", &ScenePipelineFacts::whitecaps},
+    {"live_fit", &ScenePipelineFacts::live_fit},
+    {"coat", &ScenePipelineFacts::coat},
 };
 
 constexpr const char* k_land = "terrain,stochastic,foliage,masked,dynamic,rt_cache";
