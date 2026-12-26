@@ -193,7 +193,8 @@ class BodySystem {
 
   void follow(const Id128& id, u8 tier);
   void set_tier(const Id128& id, u8 tier);
-  // Follows it no longer. `Removed` wakes what rested on it; `Unloaded` wakes nothing.
+  // Follows it no longer. `Removed` wakes what rested on it; `Unloaded` wakes nothing, but for the
+  // other end of a joint that held it.
   void release(const Id128& id, sim::LeaveReason reason);
 
   void make_body(u32 index);
