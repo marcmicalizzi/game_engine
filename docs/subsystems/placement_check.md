@@ -1,6 +1,6 @@
 # placement_check
 
-Layer: domain. Status (2026-12-23): the library is built and its cases pass with MSVC in a debug build, not yet with Clang or GCC nor in a release build; its search for neighbours was replaced on 2026-12-25 (G319) and that is not yet built or run (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the reader that makes boxes of a scene's placements is the next piece of work, and the protocol method comes later ([below](#not-yet)).
+Layer: domain. Status (2026-12-26): the library is built, with the search for neighbours that took the place of its first (G319), and its cases pass with MSVC in a debug build; its bench has run in a release build. Neither Clang nor GCC has built that search yet (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the reader that makes boxes of a scene's placements is the next piece of work, and the protocol method comes later ([below](#not-yet)).
 
 ## Purpose
 
@@ -89,12 +89,44 @@ tools/dev.ps1 test -Filter placement_check
 
 ## Performance notes
 
-Not measured (2026-12-25). The bench is over flat ground, in two parts.
+The bench is over flat ground, in two parts.
 
-- **A whole check**: `placement_check.square_scatter`, `.beams`, `.tall_column` and `.crowd` at 10,000 and 100,000, with no navigation mesh. `placement_check.square_scatter_one_misscaled/100000` has one box whose footprint is a million times too large and which needs access, over a mesh that has nothing near it: a row of its own, so that the difference from the plain one is the one box's, a pair with each of the others and at most 4,096 points. `placement_check.square_scatter_one_misscaled_all_axes/100000` has that box too large in height as well, and should cost the same.
-- **The search alone against the sort**: `placement_check.search.<scene>` and `placement_check.sweep.<scene>`, the scatter at 10,000, 100,000 and 470,000, about what a forest's staging holds, and the three shapes at 1,000, 4,000 and 16,000, where the sort is still short enough to time.
+- **A whole check**: `placement_check.square_scatter`, `.beams`, `.tall_column`, `.crowd` and `.woven_beams` at 10,000 and 100,000, with no navigation mesh. `placement_check.square_scatter_one_misscaled/100000` has one box whose footprint is a million times too large and which needs access, over a mesh that has nothing near it: a row of its own, so that the difference from the plain one is the one box's, a pair with each of the others and at most 4,096 points. `placement_check.square_scatter_one_misscaled_all_axes/100000` has that box too large in height as well, and should cost the same.
+- **The search alone against the sort**: `placement_check.search.<scene>` and `placement_check.sweep.<scene>`, the scatter at 10,000, 100,000 and 470,000, about what a forest's staging holds, and the other shapes at 1,000, 4,000 and 16,000, where the sort is still short enough to time.
 
-By count: a box costs 5 to 81 ground queries, which is where the time will be over a ground that is not a table. The search holds one list of 56 bytes a box, 26 MB for 470,000, and allocates nothing else. The sort compared about √N/2 pairs a box on a square scatter, 495,000 for 10,000 boxes on a grid and some 10⁸ for half a million, each a cheap one in memory order; the search compares at most 7.5 a box on that grid but moves the bounds about once a cut. So the sort may be the faster of the two on a small scatter, and the bench says where they cross.
+**Measured on 2026-12-26, as upper bounds**: `msvc-release`, one thread of an i9-10980XE, with other processes at 19% to 20% of the CPU and a test on the graphics card beside it. Medians, in milliseconds; both searches' times hold the copy of the bounds each is given.
+
+| Boxes | Search | Sort | Sort / search |
+|---|---|---|---|
+| scatter, 10,000 | 3.16 | 2.90 | 0.92 |
+| scatter, 100,000 | 45.0 | 73.3 | 1.6 |
+| scatter, 470,000 | 251 | 672 | 2.7 |
+| beams, 1,000 | 0.106 | 1.38 | 13 |
+| beams, 4,000 | 0.577 | 21.5 | 37 |
+| beams, 16,000 | 2.70 | 342 | 127 |
+| tall column, 1,000 | 0.180 | 0.448 | 2.5 |
+| tall column, 4,000 | 0.928 | 6.63 | 7.1 |
+| tall column, 16,000 | 4.43 | 103 | 23 |
+| crowd, 1,000 | 0.194 | 0.309 | 1.6 |
+| crowd, 4,000 | 0.994 | 3.92 | 3.9 |
+| crowd, 16,000 | 4.70 | 56.2 | 12 |
+| woven beams, 1,000 | 0.377 | 1.49 | 3.9 |
+| woven beams, 4,000 | 1.83 | 20.8 | 11 |
+| woven beams, 16,000 | 8.93 | 312 | 35 |
+
+| Whole check | 10,000 | 100,000 |
+|---|---|---|
+| scatter | 5.02 | 59.6 |
+| beams | 11.9 | 124 |
+| tall column | 4.48 | 55.5 |
+| crowd | 4.73 | 54.7 |
+| woven beams | 12.4 | 146 |
+| scatter, one box too large in its footprint | | 103 |
+| scatter, one box too large on every axis | | 103 |
+
+The sort is the faster on the scatter of 10,000 alone, by 8%, and the two cross between that and 100,000. `k_few_bounds`, 16, is a choice among near equals: the same rows at 8 and at 32 were within a fifth of these either way, and at 64 as much as 38% slower (woven beams) and nowhere more than 6% faster. Those three runs had other loads beside them, so a difference of a few percent says nothing.
+
+By count: a box costs 5 to 81 ground queries, which is where the time will be over a ground that is not a table. The search holds one list of 56 bytes a box, 26 MB for 470,000, and allocates nothing else. The sort compared about √N/2 pairs a box on a square scatter, 495,000 for 10,000 boxes on a grid and some 10⁸ for half a million, each a cheap one in memory order; the search compares 4.5 a box on that grid but moves the bounds about once a cut, which is why the sort holds its own on a small scatter.
 
 ## Not yet
 

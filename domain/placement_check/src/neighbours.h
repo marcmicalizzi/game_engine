@@ -38,7 +38,9 @@ inline bool meet(const UprightBounds& a, const UprightBounds& b) noexcept {
 }
 
 // So few bounds, or so few on one side of a match, are compared each with each, since a cut of them
-// would cost more than it spares. A choice, not measured.
+// would cost more than it spares. A choice among near equals: half and twice as many cost within a
+// fifth of it, and four times as many up to four tenths more (placement_check.md, "Performance
+// notes"). The pinned counts of pairs move with it.
 inline constexpr usize k_few_bounds = 16;
 
 template <class Visit>
