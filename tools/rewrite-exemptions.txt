@@ -1,0 +1,18 @@
+# The routines the tree has and should not, until each is rewritten (tools/license-check.ps1;
+# docs/ci/licences.md, "A routine that is to be rewritten"). Each carries a comment line of its own,
+# `// engine-rewrite: <roadmap row> <reason>`, and has a line here. One line a routine:
+#
+#     <file> <routine>: <roadmap row> <why it cannot stay as it is>
+#
+# The check refuses a mark with no line, a line with no reason, a line whose routine is gone or is
+# marked no longer, a line and a mark that name different rows, and a mark whose row is not in
+# docs/roadmap.md as open, in progress or blocked: a line is removed in the change that rewrites its
+# routine.
+
+domain/gfx/shaders/sky.slang sky_horizon: R511 follows a file whose own header reserves all rights
+domain/gfx/shaders/sky.slang sky_view_uv: R511 its zenith half follows a file whose own header reserves all rights
+domain/gfx/shaders/sky.slang sky_view_direction: R511 its zenith half follows a file whose own header reserves all rights
+domain/gfx/tests/sky_reference.h horizon: R511 the CPU mirror of sky_horizon, and follows what it follows
+domain/gfx/tests/sky_reference.h view_uv: R511 the CPU mirror of sky_view_uv, and follows what it follows
+domain/gfx/tests/sky_reference.h view_direction: R511 the CPU mirror of sky_view_direction, and follows what it follows
+systems/renderer/tests/banding_tests.cpp pcg2d: R512 follows a paper's code for which no terms could be read

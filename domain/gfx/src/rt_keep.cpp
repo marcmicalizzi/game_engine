@@ -11,6 +11,7 @@ namespace {
 // lowbias32, as `fade_mix` in shaders/scene.slang.
 // lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
 // domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 u32 mix(u32 h) noexcept {
   h ^= h >> 16;
   h *= 0x7feb352du;

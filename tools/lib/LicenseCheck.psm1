@@ -64,7 +64,7 @@ function Get-LicenseFamilies {
     @{ Family = 'GPL'; Pattern = '(?<![AL])\bGPL|(?<!Lesser |Library |Affero )General Public License' },
     @{ Family = 'SSPL'; Pattern = '\bSSPL|Server Side Public' },
     @{ Family = 'BUSL'; Pattern = '\bBUSL|Business Source License' },
-    @{ Family = 'proprietary'; Pattern = '(?i)\bproprietary\b|source-available|\bcommons clause\b' },
+    @{ Family = 'proprietary'; Pattern = '(?i)\bproprietary\b|source-available|\bcommons clause\b|\ball rights reserved\b' },
     @{ Family = 'Apache-2.0'; Pattern = 'Apache[- ]2(\.0)?|Apache License,? Version 2' },
     @{ Family = 'BSL-1.0'; Pattern = '\bBSL-1\.0\b|Boost Software License' },
     @{ Family = 'BSD'; Pattern = '\bBSD\b|\bBSD-\d-Clause|Redistribution and use in source and binary forms' },
@@ -292,5 +292,487 @@ function Test-PortedSources {
   return $problems.ToArray()
 }
 
+<#
+  **Routines that follow a source** (roadmap T456): a routine or two of an engine source written
+  after published code, credited in the record's section of that name. Two things say so, and the
+  check holds them to each other:
+
+  - The credit tag, a comment line of its own above the routine: `// engine-credit: <work>`. A
+    machine can find nothing else in a comment: "follows the code of" and "the credit is at" are
+    prose, and a comment that cites a paper owes nothing here.
+  - The section's table, a row a work. A row's name is its Work cell up to the first comma or
+    bracket, without quotation marks, and the tag gives exactly that name. In the last cell a
+    backticked word with a slash is a file; one without is a routine of the file before it.
+
+  Beneath the table, "### The notices" keeps the licence texts in fenced blocks. A work's notice is
+  the block whose lead-in names it in bold (**work**), or, in a block several works share, the lines
+  under `work:` up to a blank line, with the licence's text once in the block.
+
+  A row whose licence cell says **... to be rewritten (R7)**, in bold, is a routine the tree still has
+  and should not: its source grants nothing that covers it. The row and the tags are held as any
+  other's, so the routine cannot be lost sight of; its licence and notice are not judged, because
+  there is no grant to judge, and the summary names it on every run until the routine is gone. The id
+  is the roadmap row that rewrites it, and Test-RewriteMarks holds the mark to that row.
+#>
+$script:CreditSection = 'Routines that follow a source'
+$script:CreditRoots = @('core', 'foundation', 'domain', 'systems', 'apps', 'game', 'tools', 'tests', 'templates')
+$script:CreditExtensions = @('.h', '.hh', '.hpp', '.hxx', '.ipp', '.inl', '.inc', '.c', '.cc', '.cpp', '.cxx',
+                             '.slang', '.hlsl', '.glsl', '.js', '.mjs', '.ts', '.css', '.html', '.luau', '.schema')
+$script:CreditSkippedDirs = @('third_party', 'build', '_deps', 'node_modules', '.git')
+
+# The section's rows (Name, License, Files, Line, ToBeRewritten and the RewriteRow its mark names; a
+# file is its Path and the Routines the row names in it) and its notices (Lead, Lines, Line). A page
+# without the section has neither. A page it cannot read as this shape is an error, never a page with
+# nothing on it.
+function Read-CreditRecord {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Path)
+  # A module does not inherit its caller's preference, and a failed read must not become a pass.
+  $ErrorActionPreference = 'Stop'
+  $rows = New-Object System.Collections.Generic.List[object]
+  $notices = New-Object System.Collections.Generic.List[object]
+  $lines = [IO.File]::ReadAllLines($Path)
+  $inSection = $false
+  $inNotices = $false
+  $inTable = $false
+  $sectionLine = 0
+  $tables = 0
+  $fence = $null
+  $fenceLine = 0
+  $lead = ''
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    $line = $lines[$i]
+    $n = $i + 1
+    if ($null -ne $fence) {
+      if ($line -match '^```') {
+        if ($inNotices) { $notices.Add([pscustomobject]@{ Lead = $lead; Lines = $fence.ToArray(); Line = $fenceLine }) }
+        $fence = $null
+        $lead = ''
+      } else { $fence.Add($line) }
+      continue
+    }
+    if ($line -match '^```') {
+      $fence = New-Object System.Collections.Generic.List[string]
+      $fenceLine = $n
+      continue
+    }
+    if ($line -match '^##\s') {
+      $inSection = $line -match "^##\s+$([regex]::Escape($script:CreditSection))\s*$"
+      $inNotices = $false
+      $inTable = $false
+      if ($inSection) {
+        if ($sectionLine -gt 0) { throw "license-check: $Path line ${n}: a second ""$($script:CreditSection)"" (the first is at line $sectionLine)" }
+        $sectionLine = $n
+      }
+      continue
+    }
+    if (-not $inSection) { continue }
+    if ($line -match '^###\s') {
+      $inNotices = $line -match '^###\s+The notices\s*$'
+      $inTable = $false
+      $lead = ''
+      continue
+    }
+    if ($inNotices) { $lead += "$line`n"; continue }
+    if ($line -notmatch '^\|') { $inTable = $false; continue }
+    if (-not $inTable) {
+      if ($line -notmatch '^\|\s*Work\s*\|') { throw "license-check: $Path line ${n}: a table under ""$($script:CreditSection)"" whose first column is not Work" }
+      $inTable = $true
+      $tables++
+      continue
+    }
+    if ($line -match '^\|\s*-') { continue }
+    $cells = @($line.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+    if ($cells.Count -ne 5) { throw "license-check: $Path line ${n}: a row of $($cells.Count) cells where the table has 5 (work, version, license, what follows it, where)" }
+    $name = ($cells[0] -replace '\s*[,(].*$', '').Trim('"', '`', ' ')
+    if (-not $name) { throw "license-check: $Path line ${n}: a row whose first cell names no work before its first comma or bracket" }
+    $files = New-Object System.Collections.Generic.List[object]
+    foreach ($m in [regex]::Matches($cells[4], '`([^`]+)`')) {
+      $word = $m.Groups[1].Value
+      if ($word.Contains('/')) {
+        $files.Add([pscustomobject]@{ Path = $word; Routines = (New-Object System.Collections.Generic.List[string]) })
+      } elseif ($files.Count -gt 0) {
+        $files[$files.Count - 1].Routines.Add($word)
+      } else {
+        throw "license-check: $Path line ${n}: the row names ``$word`` before any file it could be in (a backticked path comes first, its routines after it)"
+      }
+    }
+    $mark = [regex]::Match($cells[2], '\*\*[^*]*\bto be rewritten(?: \(([A-Z]\d+)\))?\*\*')
+    $rows.Add([pscustomobject]@{
+      Name = $name; License = $cells[2]; Files = $files.ToArray(); Line = $n
+      ToBeRewritten = $mark.Success; RewriteRow = $mark.Groups[1].Value
+    })
+  }
+  if ($null -ne $fence) { throw "license-check: $Path line ${fenceLine}: a fenced block that nothing closes" }
+  if ($sectionLine -gt 0 -and $tables -eq 0) { throw "license-check: $Path line ${sectionLine}: ""$($script:CreditSection)"" has no table whose first column is Work" }
+  return @{ Rows = $rows.ToArray(); Notices = $notices.ToArray() }
+}
+
+# Every credit tag and every rewrite mark in the engine's own sources, in one reading of them:
+# @{ Credits; Rewrites }. Each has its File, its Line, the Routine line under the comment, that line's
+# number (At, so a tag and a mark over one routine can be told) and Code, the routine's declaration. A
+# credit has the Name of its work; a mark, `// engine-rewrite: <row> <reason>`, its Row and its
+# Reason. The Name, or the Row, is empty when the line is not written as it must be: each has one form,
+# and whatever comes near it is reported rather than passed over: the words in a sentence, a string, a
+# block comment, after code or beside another marker, or misspelt.
+function Find-SourceTags {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Root)
+  $ErrorActionPreference = 'Stop'
+  $paths = New-Object System.Collections.Generic.List[string]
+  $pending = New-Object System.Collections.Generic.Stack[string]
+  foreach ($top in $script:CreditRoots) {
+    $dir = Join-Path $Root $top
+    if (Test-Path -LiteralPath $dir) { $pending.Push((Resolve-Path -LiteralPath $dir).ProviderPath) }
+  }
+  while ($pending.Count -gt 0) {
+    $current = $pending.Pop()
+    foreach ($sub in [IO.Directory]::EnumerateDirectories($current)) {
+      if ($script:CreditSkippedDirs -notcontains [IO.Path]::GetFileName($sub)) { $pending.Push($sub) }
+    }
+    foreach ($file in [IO.Directory]::EnumerateFiles($current)) {
+      if ($script:CreditExtensions -contains [IO.Path]::GetExtension($file)) { $paths.Add($file) }
+    }
+  }
+  $near = '(?i)\bengine[-_]?(credit|rewrite)'
+  $marker = '(?i)\bengine[-_]?(lint|credit|rewrite)'
+  $paths.Sort([StringComparer]::Ordinal)
+  $base = (Resolve-Path -LiteralPath $Root).ProviderPath
+  $credits = New-Object System.Collections.Generic.List[object]
+  $rewrites = New-Object System.Collections.Generic.List[object]
+  foreach ($file in $paths) {
+    if ([IO.File]::ReadAllText($file) -notmatch $near) { continue }
+    $rel = [IO.Path]::GetRelativePath($base, $file) -replace '\\', '/'
+    $lines = [IO.File]::ReadAllLines($file)
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      if ($lines[$i] -notmatch $near) { continue }
+      $isRewrite = $Matches[1] -eq 'rewrite'
+      $name = if ($lines[$i] -cmatch '^\s*// engine-credit: (\S.*?)\s*$') { $Matches[1] } else { '' }
+      if ($name -match $marker) { $name = '' }
+      $row, $reason = if ($lines[$i] -cmatch '^\s*// engine-rewrite: ([A-Z]\d+) (\S.*?)\s*$') { $Matches[1], $Matches[2] } else { '', '' }
+      if ($reason -match $marker) { $row = '' }
+      # The routine: the first line of code under the comment, and its declaration up to its body.
+      $j = $i + 1
+      while ($j -lt $lines.Count -and $lines[$j] -match '^\s*($|//|/?\*|\[.*\]\s*$|template\b.*>\s*$)') { $j++ }
+      $routine = if ($j -lt $lines.Count) { $lines[$j].Trim() } else { '' }
+      $code = ''
+      for ($k = $j; $k -lt $lines.Count -and $k -lt $j + 8; $k++) {
+        $code += $lines[$k] + "`n"
+        if ($lines[$k] -match '[{;]') { break }
+      }
+      # The declaration alone: a one-line body, or a comment after it, may name another routine.
+      $code = ($code -replace '//[^\n]*', '') -replace '(?s)[{;].*$', ''
+      if ($isRewrite) {
+        $rewrites.Add([pscustomobject]@{ Row = $row; Reason = $reason; File = $rel; Line = $i + 1; Routine = $routine; At = $j + 1; Code = $code })
+      } else {
+        $credits.Add([pscustomobject]@{ Name = $name; File = $rel; Line = $i + 1; Routine = $routine; At = $j + 1; Code = $code })
+      }
+    }
+  }
+  return @{ Credits = $credits.ToArray(); Rewrites = $rewrites.ToArray() }
+}
+
+# Whether a text holds a name as a whole word.
+function Test-HoldsWord([string]$Text, [string]$Word) {
+  return [regex]::IsMatch($Text, "(?<!\w)$([regex]::Escape($Word))(?!\w)")
+}
+
+# What is wrong with a row's notice, or '' when it is there: the work's own part of a block, a
+# copyright line in it where the row gives one, and the text of a licence the row names.
+function Test-CreditNotice([object]$Row, [object[]]$Notices) {
+  foreach ($notice in $Notices) {
+    $part = $null
+    if ($notice.Lead.Contains("**$($Row.Name)**")) {
+      $part = @($notice.Lines)
+    } else {
+      $at = [Array]::IndexOf([string[]]$notice.Lines, "$($Row.Name):")
+      if ($at -lt 0) { continue }
+      $part = @()
+      for ($i = $at + 1; $i -lt $notice.Lines.Count -and $notice.Lines[$i].Trim(); $i++) { $part += $notice.Lines[$i] }
+    }
+    $where = "the notice at line $($notice.Line)"
+    if (-not (($part -join '').Trim())) { return "$where names the work and says nothing under it" }
+    # Each line the row gives, by its years and its holder's first word: a source may have several.
+    $line = 'Copyright (?:\([cC]\) )?(\d{4}(?:-\d{4})? \w+)'
+    $kept = @([regex]::Matches(($part -join "`n"), $line) | ForEach-Object { $_.Groups[1].Value })
+    $lost = @([regex]::Matches($Row.License, $line) | ForEach-Object { $_.Groups[1].Value } | Where-Object { $kept -cnotcontains $_ })
+    if ($lost.Count -gt 0) { return "$where holds no copyright line of $($lost -join ', of '), and the row gives one" }
+    $text = ($notice.Lines -join ' ') -replace '\s+', ' '
+    $named = @(Get-LicenseFamilies $Row.License)
+    if (@(Get-LicenseFamilies -File $text | Where-Object { $_ -in $named }).Count -eq 0) {
+      return "$where does not hold the text of $($named -join ' or ')"
+    }
+    return ''
+  }
+  return '"The notices" holds none for it'
+}
+
+<#
+  The section against the tree, both ways. `-PageOnly` lists the files a row credits that carry no
+  tag because they may not be edited (frozen references). Returns @{ Problems; Rows; Credits;
+  Rewrites }, the last the rewrite marks as they were read, for Test-RewriteMarks to judge.
+
+  It judges a licence only as the record states it, by the rules the dependencies are held to. It
+  opens no source, and it cannot see a routine that follows one and carries no tag.
+#>
+function Test-FollowedSources {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Root, [string[]]$PageOnly = @())
+  $ErrorActionPreference = 'Stop'
+  $problems = New-Object System.Collections.Generic.List[string]
+  $page = 'third_party/LICENSES.md'
+  $record = Read-CreditRecord -Path (Join-Path $Root $page)
+  $rows = @($record.Rows)
+  $tagged = Find-SourceTags -Root $Root
+  $credits = @($tagged.Credits)
+
+  # A name is one work's: the tags could not say which of two rows they mean.
+  foreach ($twice in @($rows | Group-Object -Property Name | Where-Object { $_.Count -gt 1 })) {
+    $problems.Add("${page}:$($twice.Group[1].Line): a second row named ``$($twice.Group[1].Name)`` (the first is at line $($twice.Group[0].Line), as ``$($twice.Group[0].Name)``): make them one row, or give each work a name of its own")
+  }
+
+  # A tag with no entry.
+  foreach ($credit in $credits) {
+    $at = "$($credit.File):$($credit.Line)"
+    $over = if ($credit.Routine) { " above ``$($credit.Routine)``" } else { '' }
+    if (-not $credit.Name) {
+      $problems.Add("${at}: an engine-credit tag$over that is not written as one: a comment line of its own, ``// engine-credit: <work>``")
+      continue
+    }
+    if (-not $credit.Routine) {
+      $problems.Add("${at}: the tag credits ``$($credit.Name)`` and no code follows it: put it above the routine, or remove it")
+      continue
+    }
+    $named = @($rows | Where-Object { $_.Name -ceq $credit.Name })
+    if ($named.Count -eq 0) {
+      $problems.Add("${at}: the tag$over credits ``$($credit.Name)``, and ""$($script:CreditSection)"" in $page has no row of that name: add the row, with its licence, and the notice the licence asks to be kept")
+      continue
+    }
+    $entries = @($named | ForEach-Object { $_.Files } | Where-Object { $_.Path -ceq $credit.File })
+    if ($entries.Count -eq 0) {
+      $problems.Add("${at}: the tag$over credits ``$($credit.Name)``, and its row (${page}:$($named[0].Line)) does not name this file: add the file and the routine to the row")
+      continue
+    }
+    # A row that names routines in the file names all of them; one that names the file alone covers it.
+    if (@($entries | Where-Object { $_.Routines.Count -eq 0 }).Count -gt 0) { continue }
+    $listed = @($entries | ForEach-Object { $_.Routines })
+    if (@($listed | Where-Object { Test-HoldsWord $credit.Code $_ }).Count -eq 0) {
+      $problems.Add("${at}: the tag$over credits ``$($credit.Name)``, and its row (${page}:$($named[0].Line)) names only $($listed -join ', ') in this file: add the routine to the row")
+    }
+  }
+
+  # An entry the tree no longer answers, a licence the policy refuses, a notice that is missing.
+  foreach ($row in $rows) {
+    $at = "${page}:$($row.Line)"
+    if (@($row.Files).Count -eq 0) { $problems.Add("${at}: $($row.Name) names no file that follows it (a backticked path in its last column)") }
+    foreach ($entry in $row.Files) {
+      $file = Join-Path $Root $entry.Path
+      if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+        $problems.Add("${at}: $($row.Name) is credited in ``$($entry.Path)``, and there is no such file: correct the path or remove it")
+        continue
+      }
+      # Code alone: a comment may still name a routine that is gone.
+      $code = [IO.File]::ReadAllText($file) -replace '//[^\n]*', '' -replace '(?s)/\*.*?\*/', ''
+      $tags = @($credits | Where-Object { $_.Name -ceq $row.Name -and $_.File -ceq $entry.Path })
+      foreach ($routine in $entry.Routines) {
+        if (-not (Test-HoldsWord $code $routine)) {
+          $problems.Add("${at}: $($row.Name) is credited for ``$routine`` in ``$($entry.Path)``, whose code has no such name: correct the routine or remove it")
+        } elseif ($tags.Count -gt 0 -and @($tags | Where-Object { Test-HoldsWord $_.Code $routine }).Count -eq 0) {
+          $problems.Add("${at}: $($row.Name) is credited for ``$routine`` in ``$($entry.Path)``, and none of the file's ``engine-credit: $($row.Name)`` tags stands over it: tag it too, or remove the routine from the row")
+        }
+      }
+      if ($tags.Count -eq 0 -and $PageOnly -cnotcontains $entry.Path) {
+        $problems.Add("${at}: $($row.Name) is credited in ``$($entry.Path)``, and no comment there carries ``engine-credit: $($row.Name)``: tag the routine, or remove the file from the row if it follows the work no longer")
+      }
+    }
+    # Nothing is granted for these, so there is no licence to judge; Get-FollowedSummary names them.
+    if ($row.ToBeRewritten) { continue }
+    $verdict = Test-LicenseExpression -License $row.License
+    if (-not $verdict.Ok) { $problems.Add("${at}: $($row.Name) $($verdict.Why)"); continue }
+    # Public domain asks for no notice; every other licence on ADR-0014's list does.
+    $free = 'public-domain' -in $verdict.Families -and ($row.License -cmatch '\bOR\b' -or @($verdict.Families).Count -eq 1)
+    if ($free) { continue }
+    $fault = Test-CreditNotice -Row $row -Notices $record.Notices
+    if ($fault) {
+      $problems.Add("${at}: $($row.Name) is under $($verdict.Families -join ', '), which asks that its notice be kept, and $fault (routines in $(@($row.Files | ForEach-Object { $_.Path }) -join ', '))")
+    }
+  }
+
+  # The list of files credited on the page alone only shrinks.
+  foreach ($path in $PageOnly) {
+    if (@($rows | ForEach-Object { $_.Files } | Where-Object { $_.Path -ceq $path }).Count -eq 0) {
+      $problems.Add("${path}: listed in tools/license-check.ps1 as credited on the page alone, and no row of ""$($script:CreditSection)"" names it: remove it from the list")
+    } elseif (@($credits | Where-Object { $_.File -ceq $path }).Count -gt 0) {
+      $problems.Add("${path}: listed in tools/license-check.ps1 as credited on the page alone, and it carries a tag: remove it from the list")
+    }
+  }
+  return @{ Problems = $problems.ToArray(); Rows = $rows; Credits = $credits; Rewrites = @($tagged.Rewrites) }
+}
+
+# What a clean result says of the section, with every work that is to be rewritten by name.
+function Get-FollowedSummary {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [hashtable]$Followed)
+  $owed = @($Followed.Rows | Where-Object { $_.ToBeRewritten })
+  $text = "$(@($Followed.Credits).Count) credits to $(@($Followed.Rows).Count) followed works, each recorded with the notice its licence asks for"
+  if ($owed.Count -eq 0) { return $text }
+  $names = @($owed | ForEach-Object { "$($_.Name) ($(@($_.Files | ForEach-Object { $_.Path }) -join ', '))" })
+  return "$text, except $($owed.Count) TO BE REWRITTEN, recorded and its licence not judged: $($names -join '; ')"
+}
+
+<#
+  **Routines that are to be rewritten** (roadmap T456). A routine the tree has no right to keep, or
+  whose right to it nobody could establish, stands until it is rewritten, and what ends that is work
+  and not a date. So three things name the roadmap row that rewrites it, and the check holds them to
+  each other and to docs/roadmap.md:
+
+  - The mark, a comment line of its own above the routine: `// engine-rewrite: R7 <reason>`.
+  - A line of tools/rewrite-exemptions.txt: `<file> <routine>: R7 <reason>`.
+  - Where the routine carries a credit tag, the mark in its work's licence cell, by the same id.
+
+  A mark stands while its row is open, in progress or blocked. With the row done the routine should
+  have gone with it, with no row nobody is going to rewrite it, and a deferred row would let it stay
+  without an end, which is the owner's to grant: all three are refused, and so is a state the roadmap
+  does not define.
+#>
+$script:RewriteList = 'tools/rewrite-exemptions.txt'
+$script:Roadmap = 'docs/roadmap.md'
+$script:OwedStates = @('open', 'in progress', 'blocked')
+
+# The state of every item of the roadmap, by id: the word its State cell starts with, or the start of
+# the cell as it stands when that is no word the page defines. An item table is one whose header row's
+# first cell is '#' (tools/docs-check.ps1 holds the page to that shape); an id in any other table is
+# no item.
+function Read-RoadmapStates {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Path)
+  $ErrorActionPreference = 'Stop'
+  $states = @{}
+  if (-not (Test-Path -LiteralPath $Path)) { return $states }
+  $column = -1
+  $inTable = $false
+  $fenced = $false
+  foreach ($line in [IO.File]::ReadAllLines($Path)) {
+    if ($line -match '^\s*```') { $fenced = -not $fenced }
+    if ($fenced -or $line -notmatch '^\s*\|') { $inTable = $false; continue }
+    $cells = @((($line.Trim() -replace '\\\|', '/') -replace '^\|', '' -replace '\|$', '') -split '\|' | ForEach-Object { $_.Trim() })
+    if (-not $inTable) {
+      $inTable = $true
+      $column = if ($cells[0] -eq '#') { [Array]::IndexOf([string[]]$cells, 'State') } else { -1 }
+      continue
+    }
+    if ($column -lt 0 -or $column -ge $cells.Count -or $cells[0] -cnotmatch '^[A-Z]\d+$' -or $states.ContainsKey($cells[0])) { continue }
+    $cell = $cells[$column]
+    $states[$cells[0]] = if ($cell -cmatch '^(done|in progress|open|blocked|deferred)\b') { $Matches[1] } else { $cell.Substring(0, [Math]::Min(40, $cell.Length)) }
+  }
+  return $states
+}
+
+# Whether a mark stands over the routine a line of the list names. A declaration is read up to its
+# first parenthesis, because a parameter may have another routine's name and is not that routine. One
+# with no parenthesis (a type, a constant) is read whole, its initializer included.
+function Test-MarkIsOver([object]$Mark, [string]$Routine) {
+  return Test-HoldsWord ($Mark.Code -replace '(?s)\(.*$', '') $Routine
+}
+
+<#
+  The marks, the list and the record against each other and the roadmap. `-Followed` is
+  Test-FollowedSources' result. Returns the problems as strings, each naming the file and line to fix.
+#>
+function Test-RewriteMarks {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Root, [Parameter(Mandatory)] [hashtable]$Followed)
+  $ErrorActionPreference = 'Stop'
+  $problems = New-Object System.Collections.Generic.List[string]
+  $marks = @($Followed.Rewrites)
+  $states = Read-RoadmapStates -Path (Join-Path $Root $script:Roadmap)
+
+  # The list, read as the other exemption lists are: a line says what it excuses and why.
+  $entries = New-Object System.Collections.Generic.List[object]
+  $listPath = Join-Path $Root $script:RewriteList
+  if (Test-Path -LiteralPath $listPath) {
+    $n = 0
+    foreach ($line in [IO.File]::ReadAllLines($listPath)) {
+      $n++
+      if ($line -match '^\s*(#|$)') { continue }
+      if ($line -cnotmatch '^\s*([^:\s]+)\s+([^:\s]+)\s*:\s*([A-Z]\d+)\s+(\S.*)$') {
+        $problems.Add("$($script:RewriteList):${n}: a line is ""<file> <routine>: <roadmap row> <reason>"", and the reason says why the routine cannot stay as it is: $($line.Trim())")
+        continue
+      }
+      $entry = [pscustomobject]@{ File = $Matches[1]; Routine = $Matches[2]; Row = $Matches[3]; Line = $n }
+      $first = @($entries | Where-Object { $_.File -ceq $entry.File -and $_.Routine -ceq $entry.Routine })
+      if ($first.Count -gt 0) {
+        $problems.Add("$($script:RewriteList):${n}: ``$($entry.Routine)`` in $($entry.File) is listed twice (the first is at line $($first[0].Line)): remove one")
+        continue
+      }
+      $entries.Add($entry)
+    }
+  }
+
+  foreach ($mark in $marks) {
+    $at = "$($mark.File):$($mark.Line)"
+    $over = if ($mark.Routine) { " above ``$($mark.Routine)``" } else { '' }
+    if (-not $mark.Row) {
+      $problems.Add("${at}: an engine-rewrite mark$over that is not written as one: a comment line of its own, ``// engine-rewrite: <roadmap row> <reason>``")
+      continue
+    }
+    if (-not $mark.Routine) {
+      $problems.Add("${at}: the mark names $($mark.Row) and no code follows it: put it above the routine, or remove it")
+      continue
+    }
+    if (-not $states.ContainsKey($mark.Row)) {
+      $problems.Add("${at}: the mark$over names $($mark.Row), and $($script:Roadmap) has no such row: nobody is going to rewrite the routine, so name the row that will")
+    } elseif ($states[$mark.Row] -ceq 'done') {
+      $problems.Add("${at}: the mark$over names $($mark.Row), which is done, and the routine is still marked: replace it and remove its mark and its line of $($script:RewriteList), or say on the row what is still owed")
+    } elseif ($states[$mark.Row] -ceq 'deferred') {
+      $problems.Add("${at}: the mark$over names $($mark.Row), which is deferred: that is a stay with no end for a routine the tree should not have, and such a stay is the owner's to grant, so take the row up or name one that is open, in progress or blocked")
+    } elseif ($script:OwedStates -cnotcontains $states[$mark.Row]) {
+      $problems.Add("${at}: the mark$over names $($mark.Row), whose state in $($script:Roadmap) is none the page defines: ""$($states[$mark.Row])""")
+    }
+    $listed = @($entries | Where-Object { $_.File -ceq $mark.File -and (Test-MarkIsOver $mark $_.Routine) })
+    if ($listed.Count -eq 0) {
+      $problems.Add("${at}: the mark$over has no line in $($script:RewriteList): add ""$($mark.File) <routine>: $($mark.Row) <reason>""")
+    } elseif ($listed[0].Row -cne $mark.Row) {
+      $problems.Add("${at}: the mark$over names $($mark.Row), and its line ($($script:RewriteList):$($listed[0].Line)) names $($listed[0].Row): one row rewrites it")
+    }
+  }
+
+  # A line nothing answers any more: the list only shrinks.
+  foreach ($entry in $entries) {
+    $here = @($marks | Where-Object { $_.Row -and $_.File -ceq $entry.File -and (Test-MarkIsOver $_ $entry.Routine) })
+    if ($here.Count -gt 0) { continue }
+    $why = if (Test-Path -LiteralPath (Join-Path $Root $entry.File) -PathType Leaf) { "no ``engine-rewrite`` mark stands over ``$($entry.Routine)`` in $($entry.File)" } else { "there is no file $($entry.File)" }
+    $problems.Add("$($script:RewriteList):$($entry.Line): $why, so the line is no longer needed: remove it in the change that rewrites the routine")
+  }
+
+  # The record's mark excuses a work's licence, so it covers marked routines alone, and by the same row.
+  foreach ($row in @($Followed.Rows | Where-Object { $_.ToBeRewritten })) {
+    $at = "third_party/LICENSES.md:$($row.Line)"
+    if (-not $row.RewriteRow) {
+      $problems.Add("${at}: $($row.Name) is marked to be rewritten and the mark names no roadmap row: write **... to be rewritten (<row>)**")
+      continue
+    }
+    foreach ($credit in @($Followed.Credits | Where-Object { $_.Name -ceq $row.Name -and $_.Routine })) {
+      if (@($marks | Where-Object { $_.File -ceq $credit.File -and $_.At -eq $credit.At -and $_.Row -ceq $row.RewriteRow }).Count -eq 0) {
+        $problems.Add("$($credit.File):$($credit.Line): ``$($credit.Routine)`` follows $($row.Name), which $at marks to be rewritten by $($row.RewriteRow), and no ``engine-rewrite: $($row.RewriteRow)`` mark stands over it")
+      }
+    }
+  }
+  return $problems.ToArray()
+}
+
+# The count of marked routines, whole and by row, for the last line of a clean run. A routine marked
+# twice is one routine.
+function Get-RewriteSummary {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [hashtable]$Followed)
+  $marks = @($Followed.Rewrites | Sort-Object -Property File, At -Unique)
+  if ($marks.Count -eq 0) { return '0 routines marked to be rewritten' }
+  $each = @($marks | Group-Object -Property Row | Sort-Object -Property Name | ForEach-Object { "$($_.Count) by $($_.Name)" })
+  return "$($marks.Count) routine$(if ($marks.Count -ne 1) { 's' }) marked to be rewritten ($($each -join ', '))"
+}
+
 Export-ModuleMember -Function Get-LicenseFamilies, Test-LicenseExpression, Read-LicenseRecord,
-  Find-FetchContentDeclarations, Get-LicenseFiles, Invoke-LicenseCheck, Test-PortedSources
+  Find-FetchContentDeclarations, Get-LicenseFiles, Invoke-LicenseCheck, Test-PortedSources,
+  Read-CreditRecord, Find-SourceTags, Test-FollowedSources, Get-FollowedSummary, Read-RoadmapStates,
+  Test-RewriteMarks, Get-RewriteSummary

@@ -29,6 +29,7 @@
 // 2014-2019 Melissa O'Neill and the PCG Project contributors; the licence was read at
 // raw.githubusercontent.com on 2026-12-24. Its notice is kept in third_party/LICENSES.md,
 // "Routines that follow a source".
+// engine-credit: pcg-c
 uint pcg_hash(uint v) {
   const uint state = v * 747796405u + 2891336453u;
   const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -43,6 +44,7 @@ uint rng_seed(uint2 pixel, uint sample_index, uint seed) {
 }
 
 // The same permutation over a carried state (pcg-c, as `pcg_hash` above).
+// engine-credit: pcg-c
 float rng_next(inout uint state) {
   state = state * 747796405u + 2891336453u;
   uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;

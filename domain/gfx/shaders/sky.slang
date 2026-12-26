@@ -170,7 +170,9 @@ float sky_distance_to_top(float bottom, float top, float r, float h, float mu) {
 
 // A unit range and the coordinate that puts 0 and 1 on the first and the last texel's centre.
 // Bruneton's pair; the source and its licence are at `sky_transmittance_uv`.
+// engine-credit: precomputed_atmospheric_scattering
 float sky_tex_from_unit(float x, float n) { return 0.5 / n + x * (1.0 - 1.0 / n); }
+// engine-credit: precomputed_atmospheric_scattering
 float sky_unit_from_tex(float u, float n) { return (u - 0.5 / n) / (1.0 - 1.0 / n); }
 
 // Bilinear through an address: texel (i, j) is at ((i + 0.5) / width, (j + 0.5) / height), and a
@@ -213,6 +215,7 @@ float4 sky_bilinear(uint64_t table, uint width, uint height, float2 uv, bool wra
 // Copyright (c) 2017 Eric Bruneton, Copyright (c) 2008 INRIA; the licence was read at
 // raw.githubusercontent.com on 2026-12-24. Its notices are kept in third_party/LICENSES.md,
 // "Routines that follow a source".
+// engine-credit: precomputed_atmospheric_scattering
 float2 sky_transmittance_uv(SkyParams* sky, float r, float h, float mu) {
   const float bottom = sky->radii.x;
   const float top = sky->radii.y;
@@ -228,6 +231,7 @@ float2 sky_transmittance_uv(SkyParams* sky, float r, float h, float mu) {
 }
 
 // The inverse: the ray a texel stands for.
+// engine-credit: precomputed_atmospheric_scattering
 void sky_transmittance_ray(SkyParams* sky, float2 uv, out float r, out float h, out float mu) {
   const float bottom = sky->radii.x;
   const float top = sky->radii.y;
@@ -287,6 +291,8 @@ float3 sky_multiscatter(SkyParams* sky, float h, float mu_light) {
 // repository's MIT License, so these lines are to be rewritten from the published mathematics:
 // third_party/LICENSES.md, "Routines that follow a source"; what was read is in
 // docs/subsystems/gfx.md, "The sky".
+// engine-credit: UnrealEngineSkyAtmosphere
+// engine-rewrite: R511 the source file's own header reserves all rights
 void sky_horizon(SkyParams* sky, float h, out float zenith_horizon, out float beta) {
   const float bottom = sky->radii.x;
   const float r = bottom + h;
@@ -302,6 +308,8 @@ float sky_azimuth(float3 dir) {
 
 // A direction's coordinate in a table of this parameterization, from an eye at height h.
 // The zenith half is UnrealEngineSkyAtmosphere's: the credit is at `sky_horizon`.
+// engine-credit: UnrealEngineSkyAtmosphere
+// engine-rewrite: R511 the source file's own header reserves all rights
 float2 sky_view_uv(SkyParams* sky, float h, float3 dir) {
   float zenith_horizon;
   float beta;
@@ -320,6 +328,8 @@ float2 sky_view_uv(SkyParams* sky, float h, float3 dir) {
 
 // The direction a table coordinate stands for.
 // The zenith half is UnrealEngineSkyAtmosphere's: the credit is at `sky_horizon`.
+// engine-credit: UnrealEngineSkyAtmosphere
+// engine-rewrite: R511 the source file's own header reserves all rights
 float3 sky_view_direction(SkyParams* sky, float h, float2 uv) {
   float zenith_horizon;
   float beta;

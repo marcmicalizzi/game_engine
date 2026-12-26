@@ -577,16 +577,11 @@ Roadmap T13 ([the harness](fuzzing.md)). A reader's fuzz target is a CPU-only do
 
 ### Licences
 
-`tools/license-check.ps1` holds `third_party/LICENSES.md` to ADR-0014's list, to every
-`FetchContent_Declare` under `cmake/` and in the `CMakeLists.txt` files, to every directory vendored
-under `third_party/`, and, given a configured build tree, to each fetched dependency's own licence
-file. It is cheap (a second or two), so it runs everywhere: in `tools/dev.ps1 lint`, as the CTest
-test `lint.licenses` in every preset (which `-Affected` always selects), and in CI's documentation
-job, with no build. **Its first run found one dependency nobody had recorded**: Jolt Physics
-(v5.6.0, MIT), downloaded by `cmake/EnginePhysics.cmake` since the physics capability landed and
-absent from the record; its row is in now. Every other dependency's licence file agreed with its
-row, and SQLite's amalgamation carries no licence file (the record says public domain, which its
-source header states).
+`tools/license-check.ps1` holds `third_party/LICENSES.md` to ADR-0014's list, to what a configure
+downloads, to what is vendored or ported, and to the routines that follow a source; what it refuses
+and what it cannot see are on [its page](licences.md). It takes seconds and needs no build, so it runs
+everywhere: in `tools/dev.ps1 lint`, as the CTest test `lint.licenses` in every preset (which
+`-Affected` always selects), and in CI's documentation job.
 
 ## Waiting costs more than it looks
 

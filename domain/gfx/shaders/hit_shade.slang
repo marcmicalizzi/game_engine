@@ -195,6 +195,7 @@ uint hit_lamps_clock(ResolveParams* params) { return asuint(params->water_time_s
 uint hit_lamps_clock(ResolveParams* params) { return params->display_pad; }
 #endif
 
+// engine-credit: hash-prospector
 uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
   x ^= x >> 16u;
   x *= 0x7feb352du;
