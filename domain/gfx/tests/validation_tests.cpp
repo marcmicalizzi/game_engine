@@ -117,10 +117,10 @@ bool open_validated(gfx::Device& device, bool synchronization) {
 }  // namespace
 
 TEST_CASE("gfx: synchronization validation is off by default and no device counts nothing") {
-  const gfx::DeviceOptions options;
+  const gfx::DeviceOptions options{};
   CHECK_FALSE(options.validation);
   CHECK_FALSE(options.synchronization_validation);
-  const gfx::DeviceFeatures features;
+  const gfx::DeviceFeatures features{};
   CHECK_FALSE(features.synchronization_validation);
 
   gfx::Device device;
