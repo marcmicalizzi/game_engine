@@ -112,9 +112,9 @@ struct HearingConfig {
   /// from the equations as a page that reproduces them gives them; the standard was not read.
   i32 absorption_cdb_per_km = 498;
   /// The loss at each opening crossed, hundredths of a decibel
-  /// (`perception.hearing.opening_loss_cdb`). 1000: a choice, known from search excerpts only
-  /// (no source behind it was opened) and waiting for a source that someone opens; the grounding
-  /// page says which excerpts.
+  /// (`perception.hearing.opening_loss_cdb`). 1000 is a stated choice and not a finding.
+  /// SOURCE-OWED: it is known from search excerpts only (no source behind it was opened), and
+  /// the grounding page says which.
   i32 opening_loss_cdb = 1000;
   /// Tiers whose listeners are asked, one bit each.
   u32 lod_tiers = k_lod_tiers;
