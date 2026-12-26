@@ -5784,7 +5784,7 @@ R461's `gfx::k_spec_scene_lamp_maps` is one more on the resolve's untraced modul
 
 R270's `gfx::k_spec_transmit_share` (270) is one more on the resolve's family, the bounce's sample and the reference's pipeline, in a scene with a transmitting material loaded with `renderer.glass.share` on, and on none by default ("Glass seen through", "A pane not seen through").
 
-R462's `gfx::k_spec_water_march` (462) is one more on the pipelines made from a `_march` module: where a scene has water, the resolve traces nothing and `renderer.water.march_steps` is over 0, on every class of the fold, since the open sea past its mesh is drawn by the sky's ([water](water.md#reflections-without-rays)). It is the family's twenty-fifth id and no part of the fullest word, which is a traced pipeline's.
+R462's `gfx::k_spec_water_march` (462) is one more on the pipelines made from a `_march` module: where a scene has water, the resolve traces nothing and `renderer.water.march_steps` is over 0, on every class of the fold, since the open sea past its mesh is drawn by the sky's ([water](water.md#reflections-without-rays)). It is one more id of the family's and no part of the fullest word, which is a traced pipeline's.
 
 R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.reflect.cut_m` is over 0, the resolve traces and the scene has a smooth material. Its value is the distance, so each distance is a compile of its own.
 
