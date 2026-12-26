@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W170-rocks",
+  "reason": "One sentence of texture.md's stage 1 says what holds a texture whole: a single triangle with no UV extent along a direction, which the 40 km case met on a card before the page said it.",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/texture.md": 147
+  }
+}
