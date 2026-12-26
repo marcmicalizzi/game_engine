@@ -88,8 +88,9 @@ float3 glossy_trace(ResolveParams* params, RayDesc ray, float sine, float path_m
 // The radiance the pixel's specular share takes, and in `left` how much of the share stays the
 // ambient's, which the caller adds under the occlusion map as it adds the ambient everywhere:
 // `ambient * share * left + (what this returns) * share`; under R458's switch `ambient` is the light
-// along the lobe with the map's opening in it, and goes past the map. `traced` says whether a ray
-// left. The other arguments are `surface_reflection`'s.
+// along the lobe with the map's opening in it, and goes past the map. `traced` says whether the
+// pixel took its direction: a ray left, R253's cut gave it the sky alone, or it was worth nothing.
+// The other arguments are `surface_reflection`'s.
 float3 glossy_reflection(ResolveParams* params, Surface s, BrdfSurface surface, float3 share,
                          float ray_bias, float3 ambient, out float left, out bool traced) {
   left = 0.0;
@@ -154,6 +155,17 @@ float3 glossy_reflection(ResolveParams* params, Surface s, BrdfSurface surface, 
                                 ground_radiance(params->sky.rgb, params->ground.rgb, params->sun),
                                 dir);
   }
+  // R253's cut, as the mirror's own pixels take it: at it and past it no ray leaves, and the pixel
+  // takes the miss, the sky alone, at the weight of a ray that met nothing.
+  const float by_lobe = sampled ? w : w * glossy_middle_weight(surface.roughness, 0.0, 0.0);
+  float near_share = 1.0;
+  if (k_reflect_cut_m != 0u) {
+    near_share = surface_reflect_near(length(s.position - params->camera.xyz));
+    if (!(near_share > 0.0)) {
+      left = 1.0 - by_lobe;
+      return miss * worth * by_lobe;
+    }
+  }
   RayDesc ray;
   ray.Origin = s.position + s.geometric * ray_bias;
   ray.Direction = dir;
@@ -165,7 +177,7 @@ float3 glossy_reflection(ResolveParams* params, Surface s, BrdfSurface surface, 
   const float lobe =
       sampled ? 0.0 : glossy_lobe_width(alpha) * glossy_spread(surface.roughness);
   float hit_m;
-  const float3 seen =
+  float3 seen =
       glossy_trace(params, ray, dot(dir, s.geometric),
                    length(s.position - params->camera.xyz), lobe, miss, hit_m);
   if ((params->shadow_flags & k_shadow_surface_reflect_diagnostic) != 0u) {
@@ -180,6 +192,12 @@ float3 glossy_reflection(ResolveParams* params, Surface s, BrdfSurface surface, 
       cell_m = k_gi_cell_min_m * float(1u << gi_level(from_eye, params->gi_cell_scale));
     }
     part *= glossy_middle_weight(surface.roughness, lobe * max(hit_m, 0.0), cell_m);
+  }
+  // The fade to that sky over the cut's last quarter, the weight's with it: a contact's whole weight
+  // would step at the cut. Nearer than it, nothing is mixed, as in `surface_reflection`.
+  if (k_reflect_cut_m != 0u && near_share < 1.0) {
+    seen = lerp(miss, seen, near_share);
+    part = lerp(by_lobe, part, near_share);
   }
   left = 1.0 - part;
   return seen * worth * part;

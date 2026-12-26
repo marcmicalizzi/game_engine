@@ -69,6 +69,7 @@ struct RestoreReflect {
     (void)tunables::apply_overrides("renderer.reflect.surfaces=1");
     (void)tunables::apply_overrides("renderer.reflect.shell_m=32");
     (void)tunables::apply_overrides("renderer.reflect.cut_m=0");
+    (void)tunables::apply_overrides("renderer.reflect.glossy=0");
   }
 };
 
@@ -933,6 +934,59 @@ TEST_CASE("surface reflect: past the cut no ray is traced, and the sky alone fad
     CHECK(rays < full_rays);
     CHECK(rays == traced);
     CHECK(traced_past == 0);
+  }
+}
+
+// The band past the mirror (R456, `renderer.reflect.glossy`) has a trace of its own, and the cut is
+// its cut too: under one of a metre the honed panel, 0.15, sends no ray, as the panes send none.
+TEST_CASE("surface reflect: past the cut the glossy band traces no ray either") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreReflect restore;
+  const test::TempDir tmp("renderer_surface_cut_glossy");
+  REQUIRE(tmp.ok());
+  REQUIRE(tunables::apply_overrides("renderer.reflect.surfaces=1"));
+  REQUIRE(tunables::apply_overrides("renderer.reflect.glossy=3"));
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    u32 rays[2] = {};
+    bool drawn = true;
+    for (u32 k = 0; k < 2 && drawn; ++k) {
+      CAPTURE(k);
+      REQUIRE(tunables::apply_overrides(k == 0 ? "renderer.reflect.cut_m=0"
+                                               : "renderer.reflect.cut_m=1"));
+      Street street;
+      if (!street.build(gpu.device, tmp.file("ddc"), tier.settings)) {
+        REQUIRE_MESSAGE(street.error == "unavailable", street.error);
+        drawn = false;
+        break;
+      }
+      drawn = street.traced;
+      if (!drawn) break;
+      CapturedFrame shot;
+      REQUIRE_MESSAGE(shoot_with_depth(street, shot), street.error);
+      rays[k] = street.renderer.stats().surface_reflect_rays;
+      // The panel stands in the picture and past the cut, or its sending no ray says nothing.
+      u32 honed = 0;
+      u32 near_cut = 0;
+      for (u32 p = 0; p < shot.width * shot.height; ++p) {
+        if (street.mesh_at(shot, p) != static_cast<i32>(k_fade)) continue;
+        ++honed;
+        if (eye_distance(street, shot, p) < 1.5f) ++near_cut;
+      }
+      REQUIRE(honed > 0);
+      REQUIRE(near_cut == 0);
+    }
+    if (!drawn) {
+      MESSAGE(tier.name << ": not on this device, or it does not trace");
+      continue;
+    }
+    MESSAGE(tier.name << ": rays " << rays[0] << " with no cut, " << rays[1] << " at 1 m");
+    CHECK(rays[0] > 0);
+    CHECK(rays[1] == 0);
   }
 }
 

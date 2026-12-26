@@ -2887,7 +2887,9 @@ shows one frame's sample.
 **Where its rays go.** Where the mirror's go, and by the same functions: `trace_scene_hit` against the
 frame's structures with the eye's shell, `surface_far` for the far field, the resolve's own offset off
 the surface, `shade_hit` through `surface_seen_at` (which `surface_seen` is now a call of). They are
-counted in `Stats::surface_reflect_rays`. A direction under the geometric plane is brought up to graze
+counted in `Stats::surface_reflect_rays`. And only so far: past `renderer.reflect.cut_m` (R253, above)
+no ray of the band leaves either and the pixel takes the sky alone, with the same fade over the cut's
+last quarter. A direction under the geometric plane is brought up to graze
 it, as the mirror's is; one under the shading surface with the whole lobe is worth nothing and sends
 no ray.
 
@@ -2911,7 +2913,8 @@ sample's worth and moments against the lobe, its mean against the BSDF's integra
 form's rule) and the first two cases of `systems/renderer/tests/glossy_reflect_tests.cpp` (off marks
 and compiles nothing). On a card, the rest of that file: the glass street's honed panel, a row of
 spheres by roughness against the reference path tracer, and the first frame and the one after a debug
-view against a held view.
+view against a held view; and in `surface_reflect_tests.cpp` the panel past R253's cut, which traces
+nothing.
 
 ## Glass seen through
 
