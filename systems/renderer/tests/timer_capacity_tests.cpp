@@ -258,12 +258,12 @@ TEST_CASE("timer capacity: the summary carries the most a frame opened and lost 
 // **What holds the renderer's sum** (`SceneRenderer::create`): the features that add a frame its
 // zones, together, for one view — traced shadows near and the cascades far, the bounce, the sun's
 // own pass beside the half-rate one, a sky, the exposure, the white balance, the accumulation, its
-// head and its inputs, the resolve by class, the cull by nodes, the occlusion term's Hi-Z, a
-// medium's four zones, the rain's two, the collision's drawing and the textures' feedback, stood in
-// for, four frame steps, a swaying scene and a tail that changes every frame — and no zone lost. On
-// the vertex path, whose index expansion is a zone more for the picture and one for the cascades
-// than the mesh path has. Flown with the frame's zones published, which gives the
-// timer a class's draw each and names what ran, and without, which is the room a player's frame
+// head and its inputs, the glare (R473), the resolve by class, the cull by nodes, the occlusion
+// term's Hi-Z, a medium's four zones, the rain's two, the collision's drawing and the textures'
+// feedback, stood in for, four frame steps, a swaying scene and a tail that changes every frame —
+// and no zone lost. On the vertex path, whose index expansion is a zone more for the picture and
+// one for the cascades than the mesh path has. Flown with the frame's zones published, which gives
+// the timer a class's draw each and names what ran, and without, which is the room a player's frame
 // has. Not here: live water and its reflection, the reflections' far field, a moving terrain's
 // upload and the textures' residency, which want scenes of their own.
 //
@@ -285,6 +285,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
   const ScopedTunable white("renderer.display.white", "sky");
   const ScopedTunable accumulation("renderer.reconstruction.accumulation", "on");
   const ScopedTunable head("renderer.reconstruction.accumulate_head_rows", "4");
+  const ScopedTunable glare("renderer.display.glare", "lens");
 
   std::string error;
   SceneData data;
@@ -323,10 +324,10 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
                                                   &passes[p], passes[p].zone, &rig.error),
                       rig.error);
     }
-    // The renderer's own three beside them, every pass there is today: the exposure, the white
-    // balance and the accumulation. The table has a place to spare (frame_pass.h).
-    CHECK(rig.renderer.frame_pass_count() == 3 + k_pass_count);
-    CHECK(rig.renderer.frame_pass_count() + 1 == k_max_frame_passes);
+    // The renderer's own four beside them, every pass there is today: the exposure, the white
+    // balance, the accumulation and the glare. The table is full (frame_pass.h).
+    CHECK(rig.renderer.frame_pass_count() == 4 + k_pass_count);
+    CHECK(rig.renderer.frame_pass_count() == k_max_frame_passes);
     for (u32 s = 0; s < k_max_frame_steps; ++s) {
       REQUIRE_MESSAGE(steps[s].create(gpu.device, k_steps[s], 1, rig.error), rig.error);
       REQUIRE_MESSAGE(
@@ -356,6 +357,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
                        {"accumulate", true},
                        {"exposure", true},
                        {"white balance", k_with_sky},
+                       {"glare", true},
                        {"table copy", true},
                        {"shadow cull", rig.resolved.csm},
                        {"shadow cull nodes", rig.resolved.csm},
