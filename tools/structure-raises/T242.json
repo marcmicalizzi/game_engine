@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T242",
+  "reason": "T242: renderer.md says what the two channels a tool measures with are, what they see, how good they are and how their files are laid out; apps.md and protocol.md name them, the result's eye and the version step it owes",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 3540,
+    "page:docs/subsystems/apps.md": 561,
+    "page:docs/subsystems/protocol.md": 273
+  }
+}
