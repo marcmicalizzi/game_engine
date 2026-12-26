@@ -11,6 +11,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <string>
 #include <utility>
 
 using namespace engine;
@@ -82,7 +83,7 @@ void shuffle(Vector<UprightBounds>& bounds, u32 seed) {
 
 TEST_CASE("placement_check: the search finds the pairs the sort along one axis found") {
   for (const Shape& shape : all_shapes) {
-    CAPTURE(shape.name);
+    CAPTURE(std::string(shape.name));
     for (const u32 seed : {1u, 70001u, 140001u, 210001u}) {
       CAPTURE(seed);
       for (const f64 float_m : {0.0, 0.05}) {
@@ -106,7 +107,7 @@ TEST_CASE("placement_check: the search finds the pairs the sort along one axis f
 TEST_CASE("placement_check: the search is right about a few boxes and about none") {
   // Up to past twice what is compared each with each, where the first cuts come.
   for (const Shape& shape : all_shapes) {
-    CAPTURE(shape.name);
+    CAPTURE(std::string(shape.name));
     for (u32 count = 0; count <= 40; ++count) {
       CAPTURE(count);
       const Vector<UprightBounds> bounds = scenes::upright_bounds(shape.make(count, count), 0.05);
@@ -146,7 +147,7 @@ TEST_CASE("placement_check: boxes all in one place, and all through one, are eve
 
 TEST_CASE("placement_check: the search costs the same whatever order the boxes came in") {
   for (const Shape& shape : all_shapes) {
-    CAPTURE(shape.name);
+    CAPTURE(std::string(shape.name));
     Vector<UprightBounds> bounds = scenes::upright_bounds(shape.make(1200, 1), 0.05);
     Found first_found;
     const NeighbourCost first = search(bounds, first_found);
@@ -167,7 +168,7 @@ TEST_CASE("placement_check: the search's cost grows as the boxes where none meet
   // box in the last sets alone: at the larger size every pair is 4,096 a box.
   for (const Shape& shape : all_shapes) {
     if (shape.any_meet) continue;
-    CAPTURE(shape.name);
+    CAPTURE(std::string(shape.name));
     for (const u32 count : {1024u, 8192u}) {
       CAPTURE(count);
       Found searched;
