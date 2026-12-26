@@ -126,6 +126,6 @@ its own:
 pwsh tools/package-notices.Tests.ps1 -BuildDir build/msvc-release
 ```
 
-Without `-BuildDir`, and in the Linux container, it says that this half was not read. **It has not
-been run on a built preset yet** (2026-12-24), so what the real sources yield, the size it adds to a
-zip and the seconds it takes are not known.
+Without `-BuildDir`, and in the Linux container, it says that this half was not read. **Run on
+`msvc-release` on 2026-12-25**: every component's text was found, 24 works in 97 files, 0.6 MB, in 134 s
+beside other builds, so an upper bound. What they add to the zip itself was not read.
