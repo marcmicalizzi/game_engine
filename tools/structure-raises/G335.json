@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G335",
+  "reason": "geometry.md gains the shape masks (their definitions, the values worked by hand, the derived node, what is not grounded) and the mesh surface the cover and the masks share, moved down from the cover; apps.md gains the shape_masks object of a build line; assets.md, which stood just under the default page ceiling, gains what a material asks for",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 506,
+    "page:docs/subsystems/geometry.md": 8552,
+    "page:docs/subsystems/animation.md": -2,
+    "page:docs/experiments/grass-sward.md": -1,
+    "page:docs/experiments/live-water-surface-grounding.md": -7,
+    "page:docs/subsystems/assets.md": 794
+  }
+}

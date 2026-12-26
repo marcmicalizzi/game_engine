@@ -15,10 +15,12 @@ is global but the two mesh-generator registrations.
 
 ## Why this shape
 
-- **One module, not the host query in `domain/geometry`** (ADR-0027). A closest-point BVH over a
-  cluster mesh is generic — a decal or a footprint will want it — but today both of its readers are
-  here, and a capability that grows `geometry` for its own use is the edge ADR-0027 keeps out of the
-  tree. It lives in `host.h` and moves to `geometry` with its second reader.
+- **The host query is `domain/geometry`'s since its second reader** (G335, 2026-12-25; ADR-0027).
+  The welded mesh, its BVH and the openness began here, because a capability does not grow
+  `geometry` for its own use; the shape masks, which every build has, now read them too, so they
+  moved down ([geometry](geometry.md#a-mesh-as-a-surface)). `host.h` keeps what is the cover's: which
+  triangles hold a climber, their roughness, the site and its terms. The move kept every operation in
+  its order, so the pinned vine, nurse log and cover bytes are the ones they were.
 - **A companion, never an edit.** The vine and the cover are meshes of their own placed with the
   host (the same translation, yaw, scale and `ground` flag), so a host's container, its cache entry
   and its pinned hashes never move, and a scene can show a host bare or overgrown by naming the
@@ -51,11 +53,12 @@ holding). The three host kinds a recipe may name: a generated mesh (`.rock.json`
 built in memory under the dependant's options), a `.clusters` container, a glTF or GLB; a host that
 is itself a dependant is followed up to `content_build::k_host_depth` (4) levels.
 
-`HostSurface` (host.h) welds the vertices by exact position (a cluster build's and a part
-boundary's duplicates join), measures each triangle's normal and area and each welded vertex's
-area-weighted normal, and keeps the welded adjacency. `HostBvh` is a median-split BVH (leaves of
-four) for `closest` (Ericson's closest point on a triangle; over every triangle, or the holding
-ones) and `occluded` (Möller–Trumbore against a segment).
+`HostSurface` (host.h) is `geometry::MeshSurface` with the roughness and the holding of each
+triangle: it welds the vertices by exact position (a cluster build's and a part boundary's
+duplicates join), measures each triangle's normal and area and each welded vertex's area-weighted
+normal, and keeps the welded adjacency. `HostBvh` is `geometry::SurfaceBvh`, a median-split BVH
+(leaves of four), for `closest` (Ericson's closest point on a triangle; over every triangle, or the
+holding ones) and `occluded` (Möller–Trumbore against a segment).
 
 ### The exposure terms
 
@@ -67,7 +70,7 @@ the placement's `yaw_deg` (the world's north is −z, sky.md):
 | `up` | the normal's y: 1 a top, 0 a wall, −1 an overhang |
 | `north` | the normal along the world's north |
 | `sun` | max(0, n·L), zero in the host's own shadow (a ray to the light), times 1 − the canopy's shade |
-| `sky` | the cosine-weighted share of 32 fixed directions that no surface hides within `crevice_radius_m` (the ground counts): 1 open, 0 a deep crevice — the ambient-occlusion proxy, its complement the crevice-ness |
+| `sky` | the cosine-weighted share of 32 fixed directions that no surface hides within `crevice_radius_m` (the ground counts): 1 open, 0 a deep crevice — the ambient-occlusion proxy, its complement the crevice-ness; `geometry::openness_at` ([geometry](geometry.md#openness)) |
 | `height` | above the site's ground |
 | `water` | the site's distance to water |
 

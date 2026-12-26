@@ -49,6 +49,7 @@
 #include <domain/atlas/repack.h>
 #include <domain/content_build/container_stats.h>
 #include <domain/content_build/content_build.h>
+#include <domain/content_build/shape_mask_step.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/materials/materials.h>
 #include <domain/texture/material_textures.h>
@@ -120,8 +121,9 @@ const char* k_usage =
     "      --ddc <dir>           the cache root (default: <repo>/ddc, found beside AGENTS.md).\n"
     "                            The images the materials sample are built into\n"
     "                            <ddc>/textures/ whenever the build has a root: with --cache,\n"
-    "                            or with --ddc named outright. A named output with neither\n"
-    "                            writes the container and touches nothing else\n"
+    "                            or with --ddc named outright; masks from the mesh's shape go\n"
+    "                            into <ddc>/shape/ when a material asks for them. A named\n"
+    "                            output with neither writes the container and nothing else\n"
     "      --no-textures         build no textures (the container still records their keys)\n"
     "      --jobs <n>            performance-pool workers: one per primitive here, one per\n"
     "                            mesh in build-all, and a texture's block rows in both\n"
@@ -433,6 +435,20 @@ u32 report_texture_problems(const Vector<TextureResult>& results) {
   return failures;
 }
 
+// The shape masks of one container (G335), when the build has a root to put them in: a result
+// that says `NotAsked` otherwise, and for every mesh whose materials ask for none.
+ShapeMaskResult shape_masks_of(const std::string& container, const std::string& ddc, bool has_root,
+                               jobs::JobSystem& pool) {
+  ShapeMaskResult result;
+  if (!has_root) return result;
+  run_shape_mask_step(container, ddc, pool, result);
+  if (result.state == ShapeMaskState::Failed) {
+    std::fprintf(stderr, "engine-content: %s: %s: %s\n", k_rule_shape_masks, container.c_str(),
+                 result.error.c_str());
+  }
+  return result;
+}
+
 // ---- build ------------------------------------------------------------------------------------
 
 struct BuildCommandOptions {
@@ -507,6 +523,8 @@ int build(const BuildCommandOptions& options_in) {
                      texture_results, options.mesh.categories);
   }
   const u32 texture_failures = report_texture_problems(texture_results);
+  const ShapeMaskResult shape =
+      shape_masks_of(result.path, options.ddc, options.cache || options.ddc_named, pool);
 
   JsonValue summary = JsonValue::object();
   summary.set("path", JsonValue(result.path));
@@ -548,11 +566,13 @@ int build(const BuildCommandOptions& options_in) {
   // The source's class, by name, only when it has one (C62): an unclassified line is unchanged.
   if (!result.content_classes.is_null()) summary.set("content_classes", result.content_classes);
   summary.set("textures", textures_json(texture_results, ~u32{0}, textures, true));
+  // Its shape masks, only when a material asks for them (G335): any other line is unchanged.
+  if (shape.state != ShapeMaskState::NotAsked) summary.set("shape_masks", shape_masks_json(shape));
   summary.set("bytes", JsonValue(result.bytes));
   summary.set("build_ms", JsonValue(result.build_ms));
   summary.set("hash", JsonValue(result.hash));
   print_json(summary);
-  return texture_failures == 0 ? k_exit_ok : k_exit_error;
+  return texture_failures == 0 && shape.state != ShapeMaskState::Failed ? k_exit_ok : k_exit_error;
 }
 
 // A capability's derived output (content_commands.h): one source, always built, into the named
@@ -806,6 +826,17 @@ int build_all(const BuildAllCommandOptions& options) {
   }
   const u32 texture_failures = report_texture_problems(texture_results);
 
+  // The shape masks the containers ask for (G335), one mesh after another and each spread over the
+  // pool; an up-to-date mesh has its file checked, as its textures are.
+  u32 shape_failures = 0;
+  Vector<ShapeMaskResult> shapes(tasks.size());
+  for (u32 m = 0; m < tasks.size(); ++m) {
+    if (tasks[m].state == TaskState::Failed) continue;
+    shapes[m] = shape_masks_of(tasks[m].result.path, options.ddc,
+                               options.cache || options.ddc_named, pool);
+    if (shapes[m].state == ShapeMaskState::Failed) ++shape_failures;
+  }
+
   u32 built = 0;
   u32 skipped = 0;
   u32 failures = 0;
@@ -816,6 +847,8 @@ int build_all(const BuildAllCommandOptions& options) {
     line.set("source", JsonValue(task.entry->source));
     line.set("path", JsonValue(task.result.path));
     line.set("textures", textures_json(texture_results, m, textures, false));
+    if (shapes[m].state != ShapeMaskState::NotAsked)
+      line.set("shape_masks", shape_masks_json(shapes[m]));
     // The source's class, by name, only when it has one (C62), built or skipped alike.
     if (!task.result.content_classes.is_null())
       line.set("content_classes", task.result.content_classes);
@@ -920,7 +953,7 @@ int build_all(const BuildAllCommandOptions& options) {
   summary.set("textures", textures_json(texture_results, ~u32{0}, textures, true));
   summary.set("seconds", JsonValue(static_cast<f64>(time::monotonic_ns() - start_ns) / 1.0e9));
   print_json(summary);
-  return failures == 0 && texture_failures == 0 ? k_exit_ok : k_exit_error;
+  return failures == 0 && texture_failures == 0 && shape_failures == 0 ? k_exit_ok : k_exit_error;
 }
 
 int build_all_command(int argc, char** argv) {

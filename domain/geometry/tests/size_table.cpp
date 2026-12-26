@@ -6,6 +6,8 @@
 #include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/cluster_pages.h>
 #include <domain/geometry/flora_species.h>
+#include <domain/geometry/mesh_surface.h>
+#include <domain/geometry/shape_masks.h>
 #include <domain/geometry/surface_binding.h>
 
 using namespace engine;
@@ -95,6 +97,13 @@ ENGINE_EXPECT_SIZE(12, 4, geometry::VertexExtra);
 ENGINE_EXPECT_SIZE(24, 4, geometry::ClusterFileUv1Slots);
 // R234: section 55, a material's stated IOR, specular factor and colour, and which it stated.
 ENGINE_EXPECT_SIZE(32, 4, geometry::ClusterFileMaterialSpecular);
+// G335: what a material asks of its mesh's shape, laid over the container's bytes; and the masks'
+// own file header, laid over theirs.
+ENGINE_EXPECT_SIZE(16, 4, geometry::ClusterFileMaterialShape);
+ENGINE_EXPECT_SIZE(40, 8, geometry::ShapeMaskFileHeader);
+// The surface a mesh is queried as (mesh_surface.h): a point is three doubles, and one is kept per
+// vertex, per triangle and per welded vertex.
+ENGINE_EXPECT_SIZE(24, 8, geometry::P3);
 ENGINE_EXPECT_SIZE(80, 4, geometry::ClusterFileLight);
 ENGINE_EXPECT_SIZE(80, 4, geometry::ClusterFileCamera);
 
