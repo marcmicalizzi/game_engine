@@ -654,16 +654,29 @@ if(ENGINE_PWSH)
   set_tests_properties(tools.board_power PROPERTIES LABELS "tools")
 
   # The game author's kit (tools/export-game-sdk.ps1, tools/new-game-repo.ps1, templates/game-repo;
-  # docs/game-authoring.md, roadmap P42), end to end from this build: an SDK exported into the
+  # docs/game-authoring.md, roadmap P42), one script as two tests (T489). The first is what the
+  # exporter refuses to write over (T481, T484, T488), over stand-in repositories in the test's
+  # scratch directory: no build, no program of one, no device, no window, so it runs in every
+  # configuration and on every system with the label `tools` alone and holds no lock. Until T489 it was
+  # the first minutes of the test below, which held a GPU chain and the desktop through them.
+  # The finalize's TIMEOUT is enough: docs/ci/what-to-run.md, "A script that needs the card only at
+  # its end is two tests", has its seconds.
+  add_test(NAME tools.game_sdk_refusals
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/export-game-sdk.Tests.ps1" -Part refusals
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.game_sdk_refusals PROPERTIES LABELS "tools")
+
+  # The second, end to end from this build: an SDK exported into the
   # test's scratch directory, the template instantiated from it, its module built with the SDK's
   # relocatable command, run offscreen for 20 frames with a report, and packed with the SDK's
   # package-game.ps1. It runs engine-view, which takes the GPU lock itself, so it has the
-  # end-to-end tests' lock, timeout and skip code; it skips by itself where the build has no
-  # hotload capability (no module, no SDK) and off Windows.
+  # end-to-end tests' lock, timeout and skip code; where the build has no hotload capability (no
+  # module, no SDK) and off Windows it says so and passes.
   math(EXPR _game_sdk_timeout "${ENGINE_TEST_WORK_TIMEOUT_S} + ${ENGINE_TEST_GPU_LOCK_WAIT_S}")
   add_test(NAME tools.game_sdk
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
-            -File "${CMAKE_SOURCE_DIR}/tools/export-game-sdk.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
+            -File "${CMAKE_SOURCE_DIR}/tools/export-game-sdk.Tests.ps1" -Part build -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   # `gpu` too, since its engine-view takes the lock: the finalize below gives it a GPU chain's
   # resource lock with that, and `ctest -L gpu` lists it with the other tests that can wait; and
