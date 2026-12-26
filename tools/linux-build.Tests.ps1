@@ -282,6 +282,10 @@ Test-That 'a build container mounts its checkout''s two volumes and the machine'
   $joined -match '-v engine-linux-src-0123456789ab:/src ' -and $joined -match '-v engine-linux-deps-0123456789ab:/deps ' -and
     $joined -match '-v engine-linux-fetch-cache:/fetch ' -and $joined -match '-v engine-linux-ccache:/ccache '
 }
+Test-That 'T297: a build container and a shell have an init, which reaps what a killed process leaves' {
+  $shell = Get-BuildContainerArgs -SrcVolume s -DepsVolume d -RoleLabel l -Role shell
+  @($runArgs -ceq '--init').Count -eq 1 -and @($shell -ceq '--init').Count -eq 1
+}
 Test-That 'with the cache''s directory and its 30 GB limit, and the cache on' {
   $joined -match '-e CCACHE_DIR=/ccache( |$)' -and $joined -match '-e CCACHE_MAXSIZE=30G( |$)' -and
     $joined -notmatch 'CCACHE_DISABLE' -and $joined -notmatch '--network' -and (Get-CcacheMaxSize) -eq '30G'

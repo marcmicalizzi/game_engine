@@ -399,8 +399,8 @@ function Get-ShaderCacheDir { return $script:ShaderCacheDir }
 function Get-BuildContainerArgs {
   <#
   .SYNOPSIS
-    The `docker run` arguments a checkout's build and shell containers share: its two volumes and
-    the machine's two, the working directory, the locale, the compiler cache's settings, and
+    The `docker run` arguments a checkout's build and shell containers share: an init, its two volumes
+    and the machine's two, the working directory, the locale, the compiler cache's settings, and
     --network none with -Offline. -NoCcache (ENGINE_CCACHE=0) leaves the launcher on the configure
     line — so turning the cache off and on again never reconfigures or rebuilds the tree — and makes
     ccache run the compiler directly (CCACHE_DISABLE), which is also how an object compiled through
@@ -421,6 +421,9 @@ function Get-BuildContainerArgs {
   $cc = Get-SharedVolume ccache
   $runArgs = @(
     '--rm',
+    # Process 1 reaps the orphans, as on any Linux machine; without it that is ctest, which does not
+    # (docs/ci/local-linux.md, "The container has an init").
+    '--init',
     '--label', "$RoleLabel=$Role",
     '-v', "${SrcVolume}:/src",
     '-v', "${DepsVolume}:/deps",

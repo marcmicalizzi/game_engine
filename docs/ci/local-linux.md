@@ -843,6 +843,14 @@ containers holding volumes; the script only asks docker and git and prints.
 `tools/linux-build.Tests.ps1` (CTest `tools.linux_build`, or `Invoke-Pester`) writes a machine down
 with a volume for every row of the table and checks every verdict, without a daemon.
 
+### The container has an init
+
+The build and shell containers run with docker's `--init`, so process 1 reaps the orphans, as it does
+on the machines the container stands in for. Without it process 1 of a test run is `ctest`, which
+waits only for its own children: a process whose parent was killed with it stayed a zombie under
+process 1 and in every process list, and `tools.test_child` read it as one the kill had missed
+(`State: Z (zombie), PPid: 1`; roadmap T297, 2026-12-26). The init passes the exit status through.
+
 ### Why eight jobs — and why the worry was wrong
 
 `-Jobs 8` on a WSL2 VM with 12 CPUs and 15.6 GB. The cap was put there for memory: Jolt and flecs
