@@ -553,6 +553,438 @@ TEST_CASE("renderer: the ambient's ground is the palette's layers by their share
   // And no terrain mesh to read: the root alone.
   CHECK(terrain_ground_albedo(desc, nullptr).x == sand.x);
 }
+
+// ---- The root by a layer's name (W438; renderer.md, "The root by a layer's name") --------------
+
+namespace {
+// Every texel of an RGBA8 map is these four bytes.
+bool all_texels(const Vector<u8>& map, u8 r, u8 g, u8 b, u8 a) {
+  for (u32 p = 0; p + 3 < map.size(); p += 4)
+    if (map[p] != r || map[p + 1] != g || map[p + 2] != b || map[p + 3] != a) return false;
+  return !map.empty();
+}
+// The maps a load bakes for `t`: the layers' entries first, then the root they name.
+void bake_as_a_load(const TerrainDesc& t, u32 side, assets::MeshData& mesh, Vector<u8>& colour,
+                    Vector<u8>& rough) {
+  mesh.materials.emplace_back();  // the root's own entry
+  std::string error;
+  REQUIRE_MESSAGE(append_terrain_materials(t, mesh, &error), error);
+  TerrainSurface root;
+  const bool named = terrain_root_surface(t, mesh, root);
+  bake_terrain_maps(t, side, colour, rough, named ? &root : nullptr);
+}
+}  // namespace
+
+TEST_CASE("renderer: a terrain root that is not named keeps its key and its maps") {
+  // Nothing here names the new field, so the case compiles on the tree before it, where its pin is
+  // taken. No image: the key is then a function of the block's text and its layers' empty paths.
+  TerrainDesc t = ground("");
+  Vector<u8> colour, rough;
+  bake_terrain_maps(t, 4, colour, rough);
+  // The sand, 0.84, 0.69 and 0.47 linear at roughness 0.92. In sRGB, 1.055 v^(1/2.4) - 0.055 of 255
+  // is 236.1, 216.5 (216.46) and 182.4; the roughness is 234.6, rounded.
+  CHECK(all_texels(colour, 236, 216, 182, 255));
+  CHECK(all_texels(rough, 255, 235, 0, 255));
+  FAIL("pin owed at base: terrain_materials_hash of one unnamed-root layer \"ground\" = "
+       << terrain_materials_hash(*t.materials));
+}
+
+TEST_CASE("renderer: a terrain root names a layer of the palette or is refused") {
+  const test::TempDir tmp("terrain_root_names");
+  scene::TerrainMaterials m;
+  for (const char* name : {"meadow", "rock", ""}) {
+    scene::TerrainMaterialLayer l;
+    l.name = name;
+    m.layers.push_back(l);
+  }
+  std::string error;
+  CHECK(validate_terrain_materials(m, &error));
+  for (const char* name : {"meadow", "rock"}) {
+    m.root = name;
+    CHECK_MESSAGE(validate_terrain_materials(m, &error), error);
+  }
+  m.root = "medow";
+  CHECK_FALSE(validate_terrain_materials(m, &error));
+  CHECK(error ==
+        "terrain.materials: root names \"medow\", which the palette does not have; it could be one "
+        "of \"meadow\", \"rock\"");
+  // As a palette the masks weigh, by the same sentence.
+  m.layer_budget = 4;
+  CHECK_FALSE(validate_terrain_materials(m, &error, true));
+  CHECK(error.find("root names \"medow\"") != std::string::npos);
+  // A snow layer's colour is its grain's: refused, and not offered.
+  m.layers[1].response = scene::TerrainResponse::Snow;
+  m.root = "rock";
+  CHECK_FALSE(validate_terrain_materials(m, &error));
+  CHECK(error ==
+        "terrain.materials: root names \"rock\", a Snow layer, whose colour is its grain's and not "
+        "a mean the root can be baked from; it could be one of \"meadow\"");
+  // A palette of one layer, and one whose layer has no name to be called by.
+  m.layers.resize(1);
+  m.root = "meadow";
+  CHECK_MESSAGE(validate_terrain_materials(m, &error), error);
+  m.layers[0].name.clear();
+  CHECK_FALSE(validate_terrain_materials(m, &error));
+  CHECK(error.find("no layer of it has a name it could be") != std::string::npos);
+  // From a scene file, with the file's path before it.
+  const std::string scene = tmp.file("scene.json");
+  SceneDesc d;
+  REQUIRE(io::write_file(scene, R"({"format":"engine.scene.v1","terrain":{"size":17,"extent":8,
+    "materials":{"root":"meadow","layers":[{"name":"meadow"}]}}})") == io::Status::Ok);
+  REQUIRE_MESSAGE(read_scene_file(scene, d, error), error);
+  CHECK(d.terrain.materials->root == "meadow");
+  REQUIRE(io::write_file(scene, R"({"format":"engine.scene.v1","terrain":{"size":17,"extent":8,
+    "materials":{"root":"sand","layers":[{"name":"meadow"}]}}})") == io::Status::Ok);
+  CHECK_FALSE(read_scene_file(scene, d, error));
+  CHECK(error.find("root names \"sand\"") != std::string::npos);
+}
+
+TEST_CASE("renderer: a named root is the layer's mean colour and roughness") {
+  const test::TempDir tmp("terrain_root_mean");
+  // Black and white, half each: the mean is 0.5 linear, which is sRGB code 188, and not the codes'
+  // own mean, 128. The roughness is linear: 0.5 of the factor 0.9 is 0.45, 114.75 of 255.
+  const u8 halves[] = {0, 0, 0, 255, 255, 255, 255, 255};
+  const std::string image = tmp.file("halves.png");
+  REQUIRE(image::write_png(image, 2, 1, 4, halves) == io::Status::Ok);
+  TerrainDesc t = ground(image);
+  t.materials->layers[0].roughness = image;
+  const u64 unnamed = terrain_materials_hash(*t.materials);
+  TerrainSurface root;
+  {
+    assets::MeshData mesh;
+    mesh.materials.emplace_back();
+    std::string error;
+    REQUIRE_MESSAGE(append_terrain_materials(t, mesh, &error), error);
+    CHECK_FALSE(terrain_root_surface(t, mesh, root));  // none named
+  }
+  t.materials->root = "ground";
+  CHECK(terrain_materials_hash(*t.materials) != unnamed);
+  assets::MeshData bare;
+  CHECK_FALSE(terrain_root_surface(t, bare, root));  // no entries to read
+  assets::MeshData mesh;
+  Vector<u8> colour, rough;
+  bake_as_a_load(t, 4, mesh, colour, rough);
+  CHECK(all_texels(colour, 188, 188, 188, 255));
+  CHECK(all_texels(rough, 255, 115, 0, 255));
+}
+
+TEST_CASE("renderer: a named root takes the layer's far colour before its mean") {
+  const test::TempDir tmp("terrain_root_far");
+  const std::string image = tmp.file("colour.png");
+  write_pixel(image, 64, 128, 192);
+  TerrainDesc t = ground(image);
+  t.materials->root = "ground";
+  t.materials->layers[0].roughness_factor = 0.5f;
+  {
+    // One texel, no tint: the mean is the texel, and its code comes back.
+    assets::MeshData mesh;
+    Vector<u8> colour, rough;
+    bake_as_a_load(t, 4, mesh, colour, rough);
+    CHECK(all_texels(colour, 64, 128, 192, 255));
+    CHECK(all_texels(rough, 255, 128, 0, 255));
+  }
+  t.materials->layers[0].far_color = Vec3{.04f, .085f, .025f};
+  assets::MeshData mesh;
+  Vector<u8> colour, rough;
+  bake_as_a_load(t, 4, mesh, colour, rough);
+  TerrainSurface root;
+  REQUIRE(terrain_root_surface(t, mesh, root));
+  CHECK(root.albedo.x == .04f);  // the authored floats, no image in them
+  CHECK(root.albedo.y == .085f);
+  CHECK(root.albedo.z == .025f);
+  // 1.055 v^(1/2.4) - 0.055 of 255: 56.3, 82.3, 43.8. A far colour names no roughness: the mean's.
+  CHECK(all_texels(colour, 56, 82, 44, 255));
+  CHECK(all_texels(rough, 255, 128, 0, 255));
+}
+
+TEST_CASE("renderer: a ridge keeps its own rock over a named root") {
+  const test::TempDir tmp("terrain_root_ridge");
+  const std::string image = tmp.file("colour.png");
+  write_pixel(image, 64, 128, 192);
+  TerrainDesc t = ground(image);
+  t.size = 33;
+  t.extent = 100.0f;
+  t.ridges.push_back(TerrainRidge{Vec2{-50, 0}, Vec2{50, 0}, 30.0f, 20.0f, 0.0f});
+  t.materials->root = "ground";
+  t.materials->layers[0].roughness_factor = 0.5f;
+  const u32 side = terrain_map_side(t);
+  assets::MeshData mesh;
+  Vector<u8> colour, rough;
+  bake_as_a_load(t, side, mesh, colour, rough);
+  const TerrainSampler field(t);
+  u32 rock = 0, plain = 0, wrong = 0;
+  for (u32 row = 0; row < side; ++row)
+    for (u32 col = 0; col < side; ++col) {
+      const f32 x = -t.extent + 2.0f * t.extent * (static_cast<f32>(col) + 0.5f) / 32.0f;
+      const f32 z = -t.extent + 2.0f * t.extent * (static_cast<f32>(row) + 0.5f) / 32.0f;
+      const f32 weight = field.ridge_weight(x, z);
+      const u32 o = (row * side + col) * 4;
+      if (weight >= 0.5f) {
+        // Past the blend's band (0.35) it is rock alone: 0.47, 0.39, 0.32 linear at roughness 0.78,
+        // which are sRGB 182.4, 167.7, 153.3 and 198.9.
+        ++rock;
+        wrong += colour[o] != 182 || colour[o + 1] != 168 || colour[o + 2] != 153 ||
+                         rough[o + 1] != 199
+                     ? 1u
+                     : 0u;
+      } else if (weight == 0.0f) {
+        ++plain;
+        wrong += colour[o] != 64 || colour[o + 1] != 128 || colour[o + 2] != 192 ||
+                         rough[o + 1] != 128
+                     ? 1u
+                     : 0u;
+      }
+    }
+  REQUIRE(rock > 0);
+  REQUIRE(plain > 0);
+  CHECK(wrong == 0);
+  // The ambient's root is the same surfaces by their share: the rock moves it off the plain.
+  TerrainSurface root;
+  REQUIRE(terrain_root_surface(t, mesh, root));
+  const Vec3 mean = terrain_surface_mean_albedo(t, &root);
+  CHECK(mean.x > root.albedo.x);  // 0.47 against 0.05
+  CHECK(mean.z < root.albedo.z);  // 0.32 against 0.53
+}
+
+TEST_CASE("renderer: the ambient's ground takes the named root for its share") {
+  TerrainDesc desc;
+  desc.enabled = true;
+  desc.size = 17;
+  desc.extent = 32;
+  desc.masks.emplace();
+  desc.materials.emplace();
+  desc.materials->layers.resize(2);
+  desc.materials->layers[0].name = "red";
+  desc.materials->layers[1].name = "blue";
+  assets::MeshData mesh;
+  mesh.materials.resize(4);
+  mesh.materials[1].emissive = Vec3{0.6f, 0.1f, 0.1f};
+  mesh.materials[2].emissive = Vec3{0.1f, 0.1f, 0.5f};
+  desc.mask_cover = {0.25f, 0.5f, 0.25f};
+  desc.materials->root = "blue";
+  // A quarter red, half blue, and the root's quarter blue as well.
+  const Vec3 masked = terrain_ground_albedo(desc, &mesh);
+  CHECK(masked.x == doctest::Approx(0.25f * 0.6f + 0.75f * 0.1f));
+  CHECK(masked.z == doctest::Approx(0.25f * 0.1f + 0.75f * 0.5f));
+}
+
+TEST_CASE("renderer: every reader of a terrain's root reads what its named layer baked") {
+  // What makes the field reach the resolve, the hits, the probes, the water's reflections and the
+  // path tracer: each shades the root by the terrain's one material, entry 0, whose colour and
+  // roughness are these two images and nothing else; and the ambient reads the same layer entry.
+  const test::TempDir tmp("terrain_root_load");
+  const std::string image = tmp.file("colour.png");
+  write_pixel(image, 64, 128, 192);
+  SceneDesc desc;
+  desc.meshes.push_back("");
+  desc.terrain = ground(image);
+  desc.terrain.materials->layers[0].weight = 0.0f;  // no cover, so the ground is its root
+  desc.terrain.materials->root = "ground";
+  desc.ddc = tmp.file("ddc");
+  std::string error;
+  desc.cache = false;
+  {
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    const assets::MeshData& mesh = data.sources[0].data;
+    REQUIRE(mesh.materials.size() == 3);
+    const assets::Material& root = mesh.materials[0];
+    REQUIRE(root.base_color_image == 0);
+    REQUIRE(root.metallic_roughness_image == 1);
+    CHECK((root.base_color.x == 1.0f && root.base_color.y == 1.0f && root.base_color.z == 1.0f));
+    CHECK(root.roughness == 1.0f);
+    image::Image decoded;
+    const auto& bytes = mesh.images[0].bytes;
+    REQUIRE(image::decode_image({bytes.data(), bytes.size()}, decoded, 4, &error));
+    u32 wrong = 0;
+    for (u32 p = 0; p < decoded.pixels.size(); p += 4)
+      wrong += decoded.pixels[p] != 64 || decoded.pixels[p + 1] != 128 ||
+                       decoded.pixels[p + 2] != 192
+                   ? 1u
+                   : 0u;
+    CHECK(decoded.width == 16);
+    CHECK(wrong == 0);
+    CHECK(data.ground_albedo.x == mesh.materials[1].emissive.x);
+    CHECK(data.ground_albedo.y == mesh.materials[1].emissive.y);
+    CHECK(data.ground_albedo.z == mesh.materials[1].emissive.z);
+  }
+  // Built, then read back: the same ground. A terrain that names no root is another entry.
+  desc.cache = true;
+  Vec3 ground_of[2];
+  for (u32 pass = 0; pass < 2; ++pass) {
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    CHECK(std::string(data.sources[0].cache) == (pass == 0 ? "miss" : "hit"));
+    ground_of[pass] = data.ground_albedo;
+  }
+  CHECK(ground_of[0].x == ground_of[1].x);
+  CHECK(ground_of[0].y == ground_of[1].y);
+  CHECK(ground_of[0].z == ground_of[1].z);
+  desc.terrain.materials->root.clear();
+  SceneData sand;
+  REQUIRE_MESSAGE(load_scene(desc, sand, error), error);
+  CHECK(std::string(sand.sources[0].cache) == "miss");
+  CHECK(sand.ground_albedo.x == terrain_sand_albedo().x);
+}
+
+TEST_CASE("renderer: where no mask tile is the ground is the named root") {
+  // Needs a card. The probe's level with its tile (-1, -1), x and z in [-16, 0) m, missing: a hole
+  // of root with the west layer round it, which is what a set's edge shows from inside. The layer
+  // fades to its far colour within a metre, so every pixel here is past its detail.
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("no device: " << error);
+    return;
+  }
+  struct Sparse {
+    ProbeReads state;
+    Sparse() {
+      state.sparse = true;
+      probe_reads = &state;
+    }
+    ~Sparse() { probe_reads = nullptr; }
+  } sparse;
+  const test::TempDir tmp("terrain_root_gpu");
+  const u8 checks[] = {40, 160, 60, 255, 90, 200, 110, 255, 90, 200, 110, 255, 40, 160, 60, 255};
+  const std::string image = tmp.file("checks.png");
+  REQUIRE(image::write_png(image, 2, 2, 4, checks) == io::Status::Ok);
+  // No root named; the layer's mean; the layer's far colour.
+  for (u32 mode = 0; mode < 3; ++mode) {
+    CAPTURE(mode);
+    SceneDesc desc;
+    desc.meshes.push_back("");
+    desc.terrain.enabled = true;
+    desc.terrain.size = 17;
+    desc.terrain.extent = 32;
+    desc.terrain.provider = "mask_probe";
+    desc.terrain.materials.emplace();
+    scene::TerrainMaterials& palette = *desc.terrain.materials;
+    palette.layer_budget = 2;
+    palette.detail_near_m = 0.0f;
+    palette.detail_far_m = 1.0f;
+    scene::TerrainMaterialLayer west;
+    west.name = "west";
+    west.base_color = image;
+    if (mode == 2) west.far_color = Vec3{.05f, .09f, .03f};
+    palette.layers.push_back(west);
+    scene::TerrainMaterialLayer east;
+    east.name = "east";
+    east.tint = Vec3{0.05f, 0.05f, 0.7f};
+    palette.layers.push_back(east);
+    if (mode > 0) palette.root = "west";
+    desc.terrain.masks.emplace();
+    desc.cache = false;
+    desc.ddc = tmp.file("ddc");
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    // Traced shadows where the device has them, so the reference has structures to trace.
+    RenderSettings settings;
+    settings.shadows = ShadowMode::RayTraced;
+    ResolvedSettings resolved;
+    resolve_settings(settings, device.features(), &data, resolved);
+    if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
+      settings.shadows = ShadowMode::Off;
+      resolve_settings(settings, device.features(), &data, resolved);
+    }
+    if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
+      MESSAGE("rendering unavailable on this device");
+      break;
+    }
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+    CHECK(scene.terrain_mask_tiles() == 15);
+    SceneRenderer renderer;
+    SceneRenderer::Desc rd;
+    rd.width = 160;
+    rd.height = 120;
+    REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+    Camera camera;
+    camera.position = WorldPos{-8, 18, 10};
+    camera.target = WorldPos{-8, 0, -4};
+    FrameDesc frame;
+    frame.camera = camera;
+    frame.view_mode = static_cast<u32>(gfx::ResolveMode::Albedo);
+    CaptureChannels channels;
+    channels.depth = true;
+    CapturedFrame shot;
+    REQUIRE_MESSAGE(renderer.render_offscreen(frame, &error), error);
+    REQUIRE_MESSAGE(renderer.capture(frame, channels, shot, &error), error);
+    const Mat4 inv = inverse(renderer.views()[0].view_proj);
+    // The least and greatest code of each channel, inside the missing tile (0) and west of it (1).
+    u32 count[2] = {};
+    u8 lo[2][3] = {{255, 255, 255}, {255, 255, 255}};
+    u8 hi[2][3] = {};
+    for (u32 py = 0; py < shot.height; ++py)
+      for (u32 px = 0; px < shot.width; ++px) {
+        const u32 i = py * shot.width + px;
+        if (shot.depth[i] == 0) continue;
+        const f32 ndc_x = (static_cast<f32>(px) + 0.5f) / static_cast<f32>(shot.width) * 2 - 1;
+        const f32 ndc_y = 1 - (static_cast<f32>(py) + 0.5f) / static_cast<f32>(shot.height) * 2;
+        const Vec4 h = inv * Vec4{ndc_x, ndc_y, shot.depth[i], 1.0f};
+        const f32 x = h.x / h.w - 8.0f, z = h.z / h.w + 10.0f;  // the frame's origin is the eye
+        // A metre and a half inside each: the picture is one sample a pixel, a pixel a decimetre
+        // or two of ground, and the layers' own seam is at x = 0.
+        u32 region = 2;
+        if (x > -14.5f && x < -1.5f && z > -14.5f && z < -1.5f) region = 0;
+        if (x > -30.0f && x < -3.0f && z > 1.5f && z < 5.5f) region = 1;  // under the wet band
+        if (region == 2) continue;
+        ++count[region];
+        for (u32 c = 0; c < 3; ++c) {
+          lo[region][c] = std::min(lo[region][c], shot.color[i * 4 + c]);
+          hi[region][c] = std::max(hi[region][c], shot.color[i * 4 + c]);
+        }
+      }
+    MESSAGE("mode " << mode << ": root " << count[0] << " px, layer " << count[1] << " px, red "
+                    << u32{lo[0][0]} << ".." << u32{hi[0][0]} << " against " << u32{lo[1][0]}
+                    << ".." << u32{hi[1][0]});
+    REQUIRE(count[0] > 200);
+    REQUIRE(count[1] > 200);
+    if (mode == 0) {
+      CHECK(lo[0][0] > hi[1][0] + 20);  // the sand, redder than either texel of the layer
+    } else {
+      // The map's code is within half of the layer's own float, and each picture's code within half
+      // of what it shows: 1.5, so 2.
+      for (u32 c = 0; c < 3; ++c) {
+        CAPTURE(c);
+        CHECK(std::max(hi[0][c], hi[1][c]) - std::min(lo[0][c], lo[1][c]) <= 2);
+      }
+    }
+    // The path tracer over the same ground, by the reference tests' bound for a diffuse plane.
+    std::string why;
+    if (mode == 2 && reference_available(resolved, device, &why)) {
+      ReferenceRenderer reference;
+      REQUIRE_MESSAGE(reference.create(device, scene, renderer, {}, &error), error);
+      ReferenceSettings rs;
+      rs.spp = 64;
+      rs.max_bounces = 1;
+      rs.pixel_center = true;
+      ReferenceFrame traced;
+      REQUIRE_MESSAGE(reference.render(camera, rs, traced, &error), error);
+      FrameDesc lit;
+      lit.camera = camera;
+      CapturedFrame lit_shot;
+      REQUIRE_MESSAGE(renderer.render_offscreen(lit, &error), error);
+      REQUIRE_MESSAGE(renderer.capture(lit, CaptureChannels{}, lit_shot, &error), error);
+      image::Image a, b;
+      a.width = b.width = rd.width;
+      a.height = b.height = rd.height;
+      a.channels = b.channels = 4;
+      a.pixels = traced.color;
+      b.pixels = lit_shot.color;
+      image::FloatImage map;
+      REQUIRE(image::flip(a, b, map, image::FlipOptions{}, &error));
+      const f32 flip = image::pool_mean(map);
+      MESSAGE("FLIP mean, resolve against the path tracer over a named root: " << flip);
+      CHECK(flip < 0.05f);
+      reference.destroy();
+    }
+    renderer.destroy();
+    scene.destroy();
+  }
+  device.destroy();
+}
+
 TEST_CASE("renderer: ground masks shade their layers, wet them, and agree with the path tracer") {
   gfx::Device device;
   std::string error;

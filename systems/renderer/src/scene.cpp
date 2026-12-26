@@ -932,23 +932,13 @@ bool load_terrain(const SceneDesc& desc, SourceMesh& out, geometry::ClusterLodMe
   // embedded textures take — so the cache entry carries them and the texture step builds them
   // into mipmapped block-compressed textures beside it like any other image.
   const i64 maps_start_ns = time::monotonic_ns();
+  const char* map_names[2] = {"terrain-base-color", "terrain-metallic-roughness"};
   {
-    const u32 side = terrain_map_side(desc.terrain);
-    Vector<u8> base_color;
-    Vector<u8> metallic_roughness;
-    bake_terrain_maps(desc.terrain, side, base_color, metallic_roughness);
-    const char* names[2] = {"terrain-base-color", "terrain-metallic-roughness"};
-    const Vector<u8>* maps[2] = {&base_color, &metallic_roughness};
-    for (u32 i = 0; i < 2; ++i) {
+    for (const char* name : map_names) {
       assets::ImageRef image;
-      image.name = names[i];
+      image.name = name;
       image.mime_type = "image/png";
-      if (!image::encode_png(side, side, 4, std::span<const u8>(maps[i]->data(), maps[i]->size()),
-                             image.bytes)) {
-        error = std::string("the terrain's ") + names[i] + " map could not be encoded";
-        return false;
-      }
-      out.data.images.push_back(std::move(image));
+      out.data.images.push_back(std::move(image));  // its bytes below, once the layers are in
     }
     assets::Material material;
     material.name = "ground";
@@ -966,6 +956,21 @@ bool load_terrain(const SceneDesc& desc, SourceMesh& out, geometry::ClusterLodMe
     out.part_material.push_back(0);
   }
   if (!append_terrain_materials(desc.terrain, out.data, &error)) return false;
+  {
+    // Baked after the layers, whose entries hold what a named root is drawn as (W438).
+    TerrainSurface root;
+    const bool named = terrain_root_surface(desc.terrain, out.data, root);
+    const u32 side = terrain_map_side(desc.terrain);
+    Vector<u8> maps[2];
+    bake_terrain_maps(desc.terrain, side, maps[0], maps[1], named ? &root : nullptr);
+    for (u32 i = 0; i < 2; ++i) {
+      if (!image::encode_png(side, side, 4, std::span<const u8>(maps[i].data(), maps[i].size()),
+                             out.data.images[i].bytes)) {
+        error = std::string("the terrain's ") + map_names[i] + " map could not be encoded";
+        return false;
+      }
+    }
+  }
   const f64 maps_ms = static_cast<f64>(time::monotonic_ns() - maps_start_ns) / 1.0e6;
   out.part_of_cluster.assign(lod.mesh.clusters.size(), 0u);
   out.primitives = 1;

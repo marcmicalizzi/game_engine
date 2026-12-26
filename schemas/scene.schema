@@ -1120,7 +1120,7 @@ struct TerrainMaterialLayer @version(6) {
   far_color: vec3? @since(6)
 }
 
-struct TerrainMaterials @version(1) {
+struct TerrainMaterials @version(2) @additive(2) {
   /// The layers. With `Terrain.masks` they are a **palette** of any number (up to 254) of which
   /// each mask tile names at most `layer_budget`.
   layers: TerrainMaterialLayer[]
@@ -1131,6 +1131,11 @@ struct TerrainMaterials @version(1) {
   /// Triplanar detail fades to the map's mip-chain average over these eye distances, metres.
   detail_near_m: f32 = 32
   detail_far_m: f32 = 128
+  /// The layer, by its name, that the terrain's root is drawn as (W438; renderer.md, "The root by a
+  /// layer's name"): the ground under a cover short of one and past the masks' tiles takes that
+  /// layer's far colour (`far_color`, or its image's mean) and mean roughness in place of the
+  /// engine's sand. A name the palette lacks, or a `Snow` layer's, is refused. Empty: the sand.
+  root: string @since(2)
 }
 
 /// A region's outline as cells (W224; water_live.md, "A mask region over a live domain"): a grid of
