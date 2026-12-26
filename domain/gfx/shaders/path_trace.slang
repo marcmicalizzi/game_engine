@@ -627,8 +627,12 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       laid.metallic = sampled.metallic;
       laid.emissive = sampled.emissive;
       laid.normal = shading_normal;
+      float dry = 1.0;
+#ifdef PATH_TRACE_WATER
+      dry -= saturate(wet.s);  // none where a body wets the vertex, as in the resolve
+#endif
       const float snow = snow_on_surface(
-          geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0, s.position, s.normal,
+          geo, snow_material_row(geo, instance, entry.y), material.flags, dry, s.position, s.normal,
           s.geometric, float3(0.0), float3(0.0), length(s.position - params->camera.xyz),
           k_snow_read_reference, true, 0.0, laid);
       if (snow > 0.0) {
@@ -637,6 +641,10 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
         sampled.metallic = laid.metallic;
         sampled.emissive = laid.emissive;
         shading_normal = laid.normal;
+#ifdef PATH_TRACE_WATER
+        g_pt_film_light *= 1.0 - snow;
+        wet.bed = lerp(wet.bed, albedo, snow);
+#endif
         snow_fade_material(material, snow);
       }
     }
