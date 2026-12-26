@@ -123,6 +123,18 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   CHECK(scene_pipeline_list_key(rained, resolved, k_target) != key);
   rained.surface_wetness = 0.0f;
   CHECK(scene_pipeline_list_key(rained, resolved, k_target) == key);
+  // Standing water (W409) is another again, where a terrain is there to hold it; how much stands
+  // and where is the map's, and keys nothing.
+  SceneDesc puddled = hills;
+  puddled.terrain.standing_water.emplace();
+  puddled.terrain.standing_water->amount_mm = 5.0f;
+  CHECK(scene_pipeline_list_key(puddled, resolved, k_target) == key);
+  puddled.terrain.enabled = true;
+  const u64 with_puddles = scene_pipeline_list_key(puddled, resolved, k_target);
+  puddled.terrain.standing_water->amount_mm = 20.0f;
+  CHECK(scene_pipeline_list_key(puddled, resolved, k_target) == with_puddles);
+  puddled.terrain.standing_water.reset();
+  CHECK(scene_pipeline_list_key(puddled, resolved, k_target) != with_puddles);
   // Whitecaps (W133) are water's: the switch names nothing on dry ground.
   {
     const ScopedTunable caps("renderer.water.whitecaps", "true");

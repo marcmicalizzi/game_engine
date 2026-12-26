@@ -75,7 +75,7 @@ ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& 
   facts.foliage = variant.foliage;
   facts.light_cap = variant.light_cap;
   facts.specular = variant.specular;
-  facts.reflect = variant.reflect;
+  facts.reflect = variant.reflect || variant.standing_water;  // W409: a puddle mirrors
   // R235, R270: a transmission is a mesh file's to declare, so today's prediction never has one and
   // both are false; written as the early compile's worker writes them for the day it does.
   facts.transmit = surface_transmit_enabled() && variant.transmit;
@@ -92,6 +92,7 @@ ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& 
   facts.unshadowed_lamps = variant.unshadowed;                   // R464
   facts.sun_disc = sun_disc_tunable() != SunDisc::Off;           // R455
   facts.wet = variant.wet;                                       // W408
+  facts.standing_water = variant.standing_water;                 // W409
   return facts;
 }
 
