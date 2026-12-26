@@ -471,7 +471,10 @@ stations over a bank, rises of the level by kind and of the head (`rises.head`, 
 with the solve's seconds a kilometre; the `dry` list in `<out.json>` gives every link that
 carries no water its reason. What it does with a block the scene already holds is read from the
 block's `derived_from` and what it carries, never from its name (`blocks_replaced`,
-`blocks_kept`, `blocks_laid_dropped`).
+`blocks_kept`, `blocks_laid_dropped`). An author's block may name its bed's width as `bed_width_m`,
+and a line most of whose stations are lowered to a film is named on the error stream with that
+remedy (`over_bank.short_of_flow` counts the stations; W437,
+[channels](channels.md#a-bed-its-author-names)).
 `engine-content flow fixture <dir>` writes the closed-form scene the solver is held to. What is
 solved and why, the description's fields and the fixture's derivation:
 [channels](channels.md#the-waters-description).

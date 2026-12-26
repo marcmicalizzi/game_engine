@@ -14,6 +14,10 @@
 #include <string>
 #include <vector>
 
+#if ENGINE_CONTENT_CHANNELS && ENGINE_CONTENT_TILESET
+#include <domain/tileset/tileset.h>
+#endif
+
 using namespace engine;
 
 #if ENGINE_CONTENT_CHANNELS && ENGINE_CONTENT_TILESET
@@ -307,5 +311,142 @@ TEST_CASE("engine-content flow: what a block declares decides what the cook does
   REQUIRE(io::read_file(tmp.file("flow-2.json"), text) == io::Status::Ok);
   REQUIRE(parse_json(text, out2).ok);
   CHECK(out2.find("water_channels")->size() == blocks.size());
+#endif
+}
+
+#if ENGINE_CONTENT_CHANNELS && ENGINE_CONTENT_TILESET
+namespace {
+// A wide river's bed for an author's line (W437; channels.md, "A bed its author names"): 70 m
+// from bank to bank, falling 2 in 1,000 along +x, the same both sides of z = 0. A ripple 5 cm high
+// a metre from the line, a shoal 0.3 m high at 16 m, 0.1 m at the banks' feet at 35 m; the banks
+// 1:1 for 3 m and the ground past them falling away. Every corner is on the metre.
+f64 wide_section(f64 d) {
+  if (d <= 1.0) return 0.05 * d;
+  if (d <= 2.0) return 0.05 * (2.0 - d);
+  if (d <= 16.0) return 0.3 * (d - 2.0) / 14.0;
+  if (d <= 30.0) return 0.3 * (30.0 - d) / 14.0;
+  if (d <= 35.0) return 0.1 * (d - 30.0) / 5.0;
+  return d <= 38.0 ? 0.1 + (d - 35.0) : 3.1 - 0.1 * (d - 38.0);
+}
+// The depth the whole bed carries `discharge` at by Manning's formula with n = 0.04, from a sum
+// of this file's own over the section's corners, a metre apart.
+f64 wide_depth(f64 discharge) {
+  f64 lo = 0.4, hi = 3.0;
+  for (u32 pass = 0; pass < 80; ++pass) {
+    const f64 y = 0.5 * (lo + hi);
+    f64 area = 0.0, perimeter = 0.0;
+    for (f64 d = 0.0; d < 38.0 && wide_section(d) < y; d += 1.0) {
+      const f64 ha = wide_section(d), hb = wide_section(d + 1.0);
+      const f64 share = hb > y ? (y - ha) / (hb - ha) : 1.0;
+      area += 0.5 * share * (2.0 * y - 2.0 * ha - share * (hb - ha));
+      perimeter += share * std::sqrt(1.0 + (hb - ha) * (hb - ha));
+    }
+    const f64 radius = area / perimeter;
+    const f64 carried = 2.0 * area * std::cbrt(radius * radius) * std::sqrt(0.002) / 0.04;
+    (carried < discharge ? lo : hi) = y;
+  }
+  return 0.5 * (lo + hi);
+}
+// Writes that ground and a scene over it with one author's line, 110 m^3/s down its middle.
+void write_wide_scene(const test::TempDir& tmp, const char* name, const char* bed_width) {
+  tileset::Heightfield field;
+  field.width = 129;
+  field.height = 257;
+  field.spacing_mm = 1000;
+  field.origin_z_mm = -128000;
+  for (u32 z = 0; z < field.height; ++z)
+    for (u32 x = 0; x < field.width; ++x)
+      field.data.push_back(static_cast<f32>(20.0 - 0.002 * static_cast<f64>(x) +
+                                            wide_section(std::fabs(static_cast<f64>(z) - 128.0))));
+  std::string error;
+  REQUIRE_MESSAGE(tileset::write_heightfield(tmp.file("wide.json"), field, error), error);
+  const std::string scene =
+      std::string(R"({"format":"engine.scene.v1","name":"wide","terrain":{"provider":"tiles",)") +
+      R"("seed":1,"tiles":{"heightfield":"wide.json","cells":32,"far_levels":0}},)" +
+      R"("water_channels":[{"name":"wide","points":[[4,0,0],[124,0,0]],"discharge_m3s":[110])" +
+      bed_width + "}]}";
+  REQUIRE(io::write_file_atomic(tmp.file(name), scene) == io::Status::Ok);
+}
+}  // namespace
+#endif
+
+TEST_CASE("engine-content flow: a wide river's line with its bed named is solved at its depth") {
+#if !ENGINE_CONTENT_CHANNELS || !ENGINE_CONTENT_TILESET
+  MESSAGE("no channels capability or tiles ground provider in this configuration");
+#else
+  test::TempDir tmp("flow_wide_cmd");
+  REQUIRE(tmp.ok());
+  write_wide_scene(tmp, "scene.json", R"(,"bed_width_m":70)");
+  const auto solved = run({"flow", "solve", tmp.file("scene.json"), tmp.file("flow.json"), "--ddc",
+                           tmp.file("ddc"), "--resistance", "manning"});
+  REQUIRE_MESSAGE(solved.code == 0, solved.text);
+  CHECK(solved.text.find("\"authored_lines\":1") != std::string::npos);
+  CHECK(solved.text.find("\"short_of_flow\":0") != std::string::npos);
+  CHECK(solved.text.find("written as a film") == std::string::npos);
+  std::string text;
+  JsonValue out;
+  REQUIRE(io::read_file(tmp.file("flow.json"), text) == io::Status::Ok);
+  REQUIRE(parse_json(text, out).ok);
+  const JsonValue& blocks = *out.find("water_channels");
+  REQUIRE(blocks.size() == 1);
+  // The bed its author named is still on the block, and the river stands at its own depth over
+  // the shoals, to both banks (35 m and the depth over their feet, 1:1).
+  REQUIRE(blocks[0].find("bed_width_m") != nullptr);
+  CHECK(number(*blocks[0].find("bed_width_m")) == 70.0);
+  const f64 want = wide_depth(110.0);
+  const JsonValue& depth = *blocks[0].find("depth_m");
+  const JsonValue& left = *blocks[0].find("wet_left_m");
+  const JsonValue& right = *blocks[0].find("wet_right_m");
+  REQUIRE(depth.size() >= 2);
+  for (u32 i = 0; i < depth.size(); ++i) {
+    CAPTURE(i);
+    CHECK(std::fabs(number(depth[i]) - want) <= 0.005);
+    CHECK(std::fabs(number(left[i]) - (35.0 + want - 0.1)) <= 0.01);
+    CHECK(std::fabs(number(right[i]) - (35.0 + want - 0.1)) <= 0.01);
+  }
+
+  // Cooked again from its own output, the block is the same: the line's points are its stations
+  // now, and the named bed is read again.
+  JsonValue scene;
+  REQUIRE(io::read_file(tmp.file("scene.json"), text) == io::Status::Ok);
+  REQUIRE(parse_json(text, scene).ok);
+  scene.set("water_channels", blocks);
+  JsonWriteOptions flat;
+  flat.pretty = false;
+  REQUIRE(io::write_file_atomic(tmp.file("again.json"), write_json(scene, flat)) ==
+          io::Status::Ok);
+  const auto twice = run({"flow", "solve", tmp.file("again.json"), tmp.file("flow-2.json"),
+                          "--ddc", tmp.file("ddc"), "--resistance", "manning"});
+  REQUIRE_MESSAGE(twice.code == 0, twice.text);
+  JsonValue out2;
+  REQUIRE(io::read_file(tmp.file("flow-2.json"), text) == io::Status::Ok);
+  REQUIRE(parse_json(text, out2).ok);
+  CHECK(write_json(*out2.find("water_channels"), flat) == write_json(blocks, flat));
+#endif
+}
+
+TEST_CASE("engine-content flow: a line solved to a film is named") {
+#if !ENGINE_CONTENT_CHANNELS || !ENGINE_CONTENT_TILESET
+  MESSAGE("no channels capability or tiles ground provider in this configuration");
+#else
+  test::TempDir tmp("flow_film_cmd");
+  REQUIRE(tmp.ok());
+  // The same river with no bed named: the ripple beside the line is its bank, 5 cm of water is
+  // written where 110 m^3/s runs, and the cook says which line, how much of it and the remedy.
+  write_wide_scene(tmp, "scene.json", "");
+  const auto solved = run({"flow", "solve", tmp.file("scene.json"), tmp.file("flow.json"), "--ddc",
+                           tmp.file("ddc"), "--resistance", "manning"});
+  REQUIRE_MESSAGE(solved.code == 0, solved.text);
+  CHECK(solved.text.find("\"wide\" is written as a film: ") != std::string::npos);
+  CHECK(solved.text.find("name the bed's width in the block's bed_width_m") != std::string::npos);
+  // The fixture's three lines stand at their depths, and nothing is said of them.
+  const std::string dir = tmp.file("fixture");
+  const auto made = run({"flow", "fixture", dir});
+  REQUIRE_MESSAGE(made.code == 0, made.text);
+  const auto quiet = run({"flow", "solve", dir + "/scene.json", tmp.file("fixture.json"), "--ddc",
+                          tmp.file("ddc-fixture"), "--resistance", "manning", "--reach", "6"});
+  REQUIRE_MESSAGE(quiet.code == 0, quiet.text);
+  CHECK(quiet.text.find("\"authored_lines\":3") != std::string::npos);
+  CHECK(quiet.text.find("written as a film") == std::string::npos);
 #endif
 }

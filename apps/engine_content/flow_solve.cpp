@@ -13,8 +13,8 @@
 //     and the point sources it names), a link wet from where that is a sheet's — downstream links
 //     first, so a tributary meets the level its main stem was solved to;
 //   * every `water_channels` block of the scene that declares no writer (`derived_from` empty:
-//     an author's line, its `points` and a `discharge_m3s` of one entry or one a point), by the
-//     same solver. A block that declares an entry solved here is replaced; one that declares
+//     an author's line, its `points`, a `discharge_m3s` of one entry or one a point, and its bed's
+//     width where it names one, `bed_width_m`), by the same solver. A block that declares an entry solved here is replaced; one that declares
 //     another writer is kept; one laid before W120 is dropped (channels.md, "The cook").
 //
 // Writes `{"water_channels": [...], "dry": [...]}` — the blocks for the scene's `water_channels`,
@@ -227,6 +227,7 @@ struct Totals {
   f64 metres = 0;
   u32 crests = 0, falls = 0, jumps = 0, drowned = 0, hung = 0;
   u32 over_bank = 0, over_bank_lines = 0, open_bank = 0;
+  u32 short_of_flow = 0;  // W437: of them, lowered under a tenth of the depth their discharge asks
   f64 over_bank_worst = 0;
   WorldPos over_bank_at{};
   std::string over_bank_line;
@@ -256,6 +257,7 @@ struct Totals {
     hung += s.tail_hung ? 1u : 0u;
     over_bank += s.over_bank;
     open_bank += s.open_bank;
+    short_of_flow += s.short_of_flow;
     over_bank_lines += s.over_bank > 0 ? 1u : 0u;
     pools += s.pools;
     pools_open += s.pools_open;
@@ -659,6 +661,8 @@ int flow_solve_command(int argc, char** argv) {
         line.points.push_back(p);
       for (const f32 q : block.discharge_m3s)
         line.discharge.push_back(static_cast<f64>(q));
+      // The bed its author names, if any (W437): the block keeps it, so a second cook reads it.
+      line.bed_width_m = static_cast<f64>(block.bed_width_m);
       // **A line that runs into a body ends at the body's level**: a lattice past its last
       // point, along its last stretch, stands inside a body's circle or polygon.
       if (line.points.size() >= 2) {
@@ -701,6 +705,23 @@ int flow_solve_command(int argc, char** argv) {
       block.flood_left_m.clear();
       block.flood_right_m.clear();
       totals.add(block.name, profile);
+      // **A river written as a film says so** (W437): most of its stations lowered to a bank that
+      // holds under a tenth of the depth the discharge asks, which on a wide bed is a shoal.
+      if (2 * profile.stats.short_of_flow > profile.stats.stations) {
+        std::fprintf(stderr,
+                     "flow solve: %s is written as a film: %u of its %u stations are lowered to a "
+                     "bank that holds under a tenth of the depth their discharge asks; ",
+                     where.c_str(), profile.stats.short_of_flow, profile.stats.stations);
+        if (line.bed_width_m > 0.0)
+          std::fprintf(stderr,
+                       "the bed it names (bed_width_m %g) stops short of its banks, or the banks "
+                       "are too low for this water\n",
+                       line.bed_width_m);
+        else
+          std::fprintf(stderr,
+                       "the first rise beside the line was read as its bank: if that is a shoal in "
+                       "a wider bed, name the bed's width in the block's bed_width_m\n");
+      }
       by_slope.add(channels::measure_runs(block));
       if (!lines_path.empty()) line_list.push_back(line_stats(block.name, profile, block));
       blocks.push_back(schema::to_json(block));
@@ -975,6 +996,7 @@ int flow_solve_command(int argc, char** argv) {
   over["stations"] = JsonValue(totals.over_bank);
   over["lines"] = JsonValue(totals.over_bank_lines);
   over["open"] = JsonValue(totals.open_bank);  // W131: held at an edge with no bank
+  over["short_of_flow"] = JsonValue(totals.short_of_flow);
   over["worst_m"] = JsonValue(round3(totals.over_bank_worst));
   if (totals.over_bank > 0) {
     over["at"] = place(totals.over_bank_at);
