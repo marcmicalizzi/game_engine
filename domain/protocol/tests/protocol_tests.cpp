@@ -1400,6 +1400,28 @@ TEST_CASE("roots: the paths a record holds are its type's @path fields") {
   }
   CHECK(paths_of("engine.no.such.Type", R"({"mesh": "props/crate.glb"})").empty());
 
+  // As one layer holds it, which a stronger layer may hide: an override that names no type is read
+  // by the composed record's, one that names its own by that, and a tombstone holds nothing.
+  {
+    doc::ObjectRecord own;
+    own.properties.insert_or_assign(std::string("mesh"), JsonValue("props/hidden.glb"));
+    Vector<StoredPath> found;
+    stored_paths(own, "engine.scene.MeshPlacement", found);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].field == "mesh");
+    CHECK(found[0].path == "props/hidden.glb");
+    stored_paths(own, "engine.world.Node", found);
+    CHECK(found.empty());
+    stored_paths(own, "", found);  // no layer defines it: nothing says what its strings are
+    CHECK(found.empty());
+    own.type = "engine.scene.MeshPlacement";
+    stored_paths(own, "engine.world.Node", found);
+    CHECK(found.size() == 1);
+    own.deleted = true;
+    stored_paths(own, "engine.scene.MeshPlacement", found);
+    CHECK(found.empty());
+  }
+
   // At the write: a type the table of two never named is refused by its field, and a string in a
   // field that is no path lands whatever it looks like.
   TempDir tmp("protocol_record_path_fields");

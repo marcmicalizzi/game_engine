@@ -425,8 +425,9 @@ void compose_subject(const Context& ctx, const Session& session, const ReviewSub
     io::Admitted admitted;
     io::Refusal why = io::Refusal::none;
     // Admitted as a stored path is (T174): never an absolute one, then through the roots from the
-    // document's directory. A record's path past the length a listed entry may have is read by no
-    // host, so it is not admitted either, and no item records it.
+    // document's directory. A record's path past the length a listed entry may have, which the
+    // write's check does not bound, is read by no host's digest: not admitted, so no item records
+    // it and no raise is made over it.
     if (ctx.roots != nullptr && f.spelled.size() <= k_file_name_max &&
         io::admit_stored_path(*ctx.roots, f.spelled, session.dir(), admitted, why)) {
       f.native = std::move(admitted.native);
