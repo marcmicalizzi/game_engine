@@ -192,7 +192,7 @@ f64 kib(u64 after, u64 before) {
 f64 median_of(Vector<f64> values) {
   if (values.empty()) return 0.0;
   std::sort(values.begin(), values.end());
-  const usize half = values.size() / 2;
+  const u32 half = values.size() / 2;
   return values.size() % 2 != 0 ? values[half] : 0.5 * (values[half - 1] + values[half]);
 }
 
