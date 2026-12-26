@@ -527,12 +527,21 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     // W409: a puddle at the hit, the resolve's functions. Zero, and folded out, without the
     // scene's constant.
     StandingWater pool = (StandingWater)0;
+#ifndef PATH_TRACE_WATER
     float pool_s = 0.0;
     float pool_film = 0.0;
+#endif
     if ((material.flags & k_material_terrain_layers) != 0) {
       if (k_scene_standing_water) {
         pool = standing_water_at(geo, material, s.position);
+#ifdef PATH_TRACE_WATER
+        // Beside what the shore gave the vertex, as in the resolve (R344), whose switch for every
+        // film leaves the ground dark and lays none.
+        standing_water_wet(pool, wet.s, wet.film);
+        if (wet.film < 0.0) pool.cover = 0.0;
+#else
         standing_water_wet(pool, pool_s, pool_film);
+#endif
       }
       sampled = sample_terrain_material(geo, material, surface_uv, float2(0), float2(0),
                                         s.position, s.normal, float3(0), float3(0),
@@ -590,9 +599,12 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     if (k_scene_standing_water && pool.cover > 0.0) {
       standing_water_lay(pool, standing_water_rings(geo, s.position, pool), shading_normal,
                          roughness, sampled.metallic);
+#ifndef PATH_TRACE_WATER
       // The way out at the ray's own cosine, as the resolve takes it for the eye's; every light's
-      // way in stays the diffuse one the albedo holds (the resolve corrects a direct light's).
+      // way in stays the diffuse one the albedo holds (the resolve corrects a direct light's). The
+      // wet module's `path_wet_ground` below counts the whole film's top, this share of it too.
       albedo = wet_ground_film_top(albedo, pool.cover, dot(shading_normal, -direction));
+#endif
     }
 #endif
 
