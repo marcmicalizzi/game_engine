@@ -372,7 +372,7 @@ struct ResolveMaterial {
   //   stochastic     z's bits the four means                             `set_stochastic`
   //   transmission   w the factor                                        `set_transmission`
   //   clear coat     w's bits its strength and roughness                 `set_clear_coat`
-  //   detail map     w's bits its record's table index                   `set_detail_map`
+  //   detail map     w's bits, or a coated one's z's, its record's index `set_detail_map`
   //   terrain root   z's bits its record's table index                   `set_terrain_root`
   //   terrain layer  weight, porosity, rotation, mean height             `set_terrain_layer`
   //   water          amplitude, wavelength, chop, shore_m                `set_water_material`
@@ -764,7 +764,8 @@ inline constexpr u32 k_spec_transmit_share = 270u;
 // bit of the surface class (the class table below). A second set of maps — a normal, a colour, a
 // roughness, any of them — tiled over the material's own mapping at a scale of its own and faded by
 // the pixel's footprint, whose lost slope widens the roughness. The material names its
-// `DetailMapRecord`, a table entry no cluster names, by the absolute index in `uv_offset.w`'s bits.
+// `DetailMapRecord`, a table entry no cluster names, by the absolute index in the bits of one word
+// of `uv_offset` (`detail_map_word`, below).
 inline constexpr u32 k_material_detail_map = 1u << 6;
 // **A clear coat** (R469; gfx.md, "A clear coat"; brdf.slang, "a clear coat"): bit 7 of the flags
 // word, a bit of the surface class (the class table below), set by `set_clear_coat` where a material
@@ -772,10 +773,11 @@ inline constexpr u32 k_material_detail_map = 1u << 6;
 // 1, are in `uv_offset.w`'s bits: the strength in 65535ths in the low half, the roughness in 32511ths
 // in the high half over 0x80, which keeps the word's exponent from being all zeros or all ones, so
 // it is a normal finite float whatever it carries and no copy of the record may flush or quiet it.
-// An alpha-tested material, one that is seen through and one with a detail map hold numbers of their
-// own in that word and are refused, as another class's material is: each is drawn as it was. Call it
-// after `set_uv_transform`, `set_alpha_mask`, `set_foliage_optics` and `set_transmission`. The
-// answer is null, or the reason nothing changed.
+// An alpha-tested material and one that is seen through hold numbers of their own in that word and
+// are refused, as another class's material is: each is drawn as it was. Call it after
+// `set_uv_transform`, `set_alpha_mask`, `set_foliage_optics` and `set_transmission`, and before
+// `set_detail_map`: the coat says which word a detail map's index is in, so a material that has one
+// already is refused whole. The answer is null, or the reason nothing changed.
 inline constexpr u32 k_material_coat = 1u << 7;
 inline constexpr u32 k_coat_roughness_base = 0x80u;
 inline constexpr u32 k_coat_roughness_steps = 32511u;  // 0x7f7f less the base: under all ones
@@ -790,13 +792,13 @@ inline const char* set_clear_coat(ResolveMaterial& material, f32 factor, f32 rou
   // Another class's bit 7 is its own (the water's open body): it is left as it is.
   if (!material_surface_class(material.flags))
     return "a water, terrain-root or foliage material is drawn by its own class";
+  if ((material.flags & k_material_detail_map) != 0u)
+    return "a detail map is laid after the coat, which says where its record's index is kept";
   material.flags &= ~k_material_coat;
   if ((material.flags & k_material_alpha_mask) != 0u)
     return "an alpha-tested material's factor alpha is in the coat's word";
   if ((material.flags & k_material_transmits) != 0u)
     return "a transmitting material's factor is in the coat's word";
-  if ((material.flags & k_material_detail_map) != 0u)
-    return "a detail map's record index is in the coat's word";
   const u32 word = pack_clear_coat(factor, roughness);
   if ((word & 0xffffu) == 0u) return nullptr;  // no coat, or a NaN: the material it was
   material.flags |= k_material_coat;
@@ -864,10 +866,17 @@ static_assert(offsetof(DetailMapRecord, zero) == offsetof(ResolveMaterial, flags
 inline ResolveMaterial pack_detail_map_record(const DetailMapRecord& record) noexcept {
   return std::bit_cast<ResolveMaterial>(record);
 }
+// **Where a material keeps its record's index**: the bits of `uv_offset.w`, or of `uv_offset.z` on
+// a coated material, whose coat has the other (3 or 2, `Vec4`'s index). The one place the rule is
+// written in C++; the shader's is detail_map.slang's `detail_map_record_index`.
+inline usize detail_map_word(const ResolveMaterial& material) noexcept {
+  return material_coated(material) ? 2u : 3u;
+}
 // Gives a material row the record at `record_index`. Null when it took it, else the reason, the row
-// unchanged. Call it after `set_uv_transform`, `set_alpha_mask`, `set_projection`,
-// `set_transmission` and `set_clear_coat`: it takes the word the second and the last two write, and
-// refuses their materials.
+// unchanged. Call it last, after `set_uv_transform`, `set_alpha_mask`, `set_projection`,
+// `set_transmission`, `set_clear_coat` and `set_stochastic`: an alpha-tested material has both of
+// the words above and a pane has `w`, so they are refused. A coat has `w` and a stochastic material
+// `z`: either alone leaves the index the other, and only a material that is both is refused.
 // `repeats` is the record's: the world form's mapping is known modulo one base tile alone
 // (`projection_phase_mm`), so a detail that does not repeat a whole number of times in one would
 // break at every cell's border.
@@ -879,14 +888,14 @@ inline const char* set_detail_map(ResolveMaterial& material, u32 record_index,
     return "an alpha-tested material keeps its mask in the word the record's index takes";
   if (material_transmits(material))
     return "a pane that is seen through keeps its factor in the word the record's index takes";
-  if (material_coated(material))
-    return "a clear coat keeps its strength and roughness in the word the record's index takes";
+  if (material_coated(material) && (material.flags & k_material_stochastic) != 0u)
+    return "its clear coat and its stochastic means keep both words the record's index could take";
   if (!(repeats > 0.0f)) return "the detail repeats no time in the base mapping";
   if (material_projected(material) && (material.flags & k_material_projected_world) != 0u &&
       repeats != static_cast<f32>(static_cast<u32>(repeats)))
     return "a world-projected material's detail repeats a whole number of times in its tile";
   material.flags |= k_material_detail_map;
-  material.uv_offset.w = std::bit_cast<f32>(record_index);
+  material.uv_offset[detail_map_word(material)] = std::bit_cast<f32>(record_index);
   return nullptr;
 }
 // Whether a material row draws a detail map, and the table index of its record.
@@ -894,7 +903,7 @@ inline bool material_detail_map(const ResolveMaterial& material) noexcept {
   return material_surface_class(material.flags) && (material.flags & k_material_detail_map) != 0u;
 }
 inline u32 detail_map_record_index(const ResolveMaterial& material) noexcept {
-  return std::bit_cast<u32>(material.uv_offset.w);
+  return std::bit_cast<u32>(material.uv_offset[detail_map_word(material)]);
 }
 // The squared slope of a detail normal map's texel at a strength of 1, `x` and `y` in -1..1:
 // detail_map.slang's `detail_map_slope`, its floor on the rebuilt z included. The mean over a
@@ -1003,8 +1012,9 @@ inline void set_alpha_mask(ResolveMaterial& material, f32 cutoff, f32 factor_alp
 // colour's r, g, b and of the mean roughness, each factor included and clamped to 0..1 (the root
 // spends the eight bits where a dark rock's colour is). That word is an alpha-tested material's
 // cutoff, so an alpha-tested material is refused; so is a water material and a terrain root, whose
-// `uv_offset` is theirs. Call it after `set_uv_transform`, which clears the word. (The bit is
-// defined above `set_alpha_mask`, which clears it.)
+// `uv_offset` is theirs, and a coated material that already keeps its detail map's index there
+// (`detail_map_word`). Call it after `set_uv_transform`, which clears the word, and before
+// `set_detail_map`. (The bit is defined above `set_alpha_mask`, which clears it.)
 inline u32 pack_stochastic_means(Vec3 mean_colour, f32 mean_roughness) noexcept {
   const auto byte = [](f32 v) -> u32 {
     const f32 clamped = v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f;  // a NaN reads 0
@@ -1015,12 +1025,13 @@ inline u32 pack_stochastic_means(Vec3 mean_colour, f32 mean_roughness) noexcept 
 }
 
 // Marks `material` stochastic with its means, or refuses (false, nothing changed) an alpha-tested,
-// water or terrain-root material.
+// water or terrain-root material, or a coated one with a detail map.
 inline bool set_stochastic(ResolveMaterial& material, Vec3 mean_colour,
                            f32 mean_roughness) noexcept {
   if ((material.flags & (k_material_alpha_mask | k_material_water | k_material_terrain_layers)) !=
       0)
     return false;
+  if (material_coated(material) && material_detail_map(material)) return false;
   material.flags |= k_material_stochastic;
   material.uv_offset.z = std::bit_cast<f32>(pack_stochastic_means(mean_colour, mean_roughness));
   return true;

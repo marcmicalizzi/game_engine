@@ -1972,8 +1972,9 @@ stage). A mesh has one set at one scale, so at half a metre a wall is a magnifie
 - **What it does to the surface.** The colour and the roughness are factors, the map over its own
   mean, so the surface's mean is its material's, but for what passes 1 and is held there (a pale
   base under a strong detail). A channel whose mean over the map is black (0.001 or less, linear)
-  is left alone, bright texels and all. The normal's slopes are added to the base's. It is the material's own: after the base's maps, the vertex colour and the
-  sward's shade, and before the ground's detail and the wetting.
+  is left alone, bright texels and all. The normal's slopes are added to the base's. It is the
+  material's own: after the base's maps, the vertex colour and the sward's shade, and before the
+  ground's detail and the wetting.
 - **It fades by the pixel's footprint**, counted in repeats of the detail: whole while a pixel covers
   1/128 of one (`fade_start`), gone from 1/32 (`fade_end`), a smoothstep between. A repeat and
   not a texel, so a finer image of the same pattern fades at the same distance. Inside the fade each
@@ -1995,9 +1996,12 @@ stage). A mesh has one set at one scale, so at half a metre a wall is a magnifie
 - **A projected material** reads its detail on its own planes, up to three reads a plane
   ([above](#a-material-mapped-by-its-surfaces-facing)). In the world's form `repeats` is a whole
   number, since the phase is known modulo one tile. A stochastic material's detail is tiled plainly.
-- **Refused, and logged**: water, a layered ground, foliage, an alpha-tested material, a pane and a
-  material drawn with its clear coat ("A clear coat"; the record's index is in the word the last three
-  use). An image with a content class, or a load with no derived data, leaves the set out whole. A
+- **With a clear coat or stochastic sampling** it is drawn: the record's index is in the word a coat
+  uses (`uv_offset.w`) or, on a coated material, in the one the stochastic means use (`uv_offset.z`).
+  A material drawn with both has neither word free, so it draws its coat and its tiling and no
+  detail, until the index has a word of its own (roadmap R534).
+- **Refused, and logged**: that one, water, a layered ground, foliage, an alpha-tested material and a
+  pane. An image with a content class, or a load with no derived data, leaves the set out whole. A
   mesh that arrives with a tile after the load, and a far tile's bake, carry none, so at a hand-over
   between the two the roughness steps by the lost slope.
 - **Off, or with none declared**, no image is read or built, no row or record is written, no
@@ -3286,7 +3290,7 @@ are [clear coat grounding](../experiments/clear-coat-grounding.md).
   smooth enough to. A coat over a matte surface is therefore bright in the sun and blind to the scene.
 - **Not done**: the extension's textures; a coated material that a tile brings to a scene whose load
   had none, which draws without its coat until the next load; a coat under water or seen from there;
-  a coat and R468's detail map on one material, which both want the same word of the record
+  a coat, stochastic sampling and [a detail map](#a-detail-map) on one material, which draws no detail
   ([what it leaves out](../experiments/clear-coat-grounding.md#what-it-leaves-out)).
 - **On ground that carries a water film the two integrators part**, in this stage. The resolve takes
   the ground's highlight out for the film's mirror after the coat has scaled it, the reference path

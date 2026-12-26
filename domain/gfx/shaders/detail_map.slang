@@ -70,6 +70,15 @@ bool material_detail_map(ResolveMaterial material) {
          (material.flags & (k_material_water | 512u | 0xff000000u)) == 0u;
 }
 
+// The table index of the material's record: `uv_offset.w`'s bits, or a coated material's
+// `uv_offset.z`'s (gfx::detail_map_word), whose coat has the other. `material_coated` asks
+// `k_scene_coat` first, so a pipeline made without it, which is every one of a scene with no coat,
+// has no choice left to make and reads `w`. A pipeline of a scene that has both is made with both
+// constants: with this one's alone it would read a coat as an index.
+uint detail_map_record_index(ResolveMaterial material) {
+  return material_coated(material) ? asuint(material.uv_offset.z) : asuint(material.uv_offset.w);
+}
+
 // What a detail map does to a surface: factors on its colour and roughness, a tilt of its shading
 // normal and the slope the pixel does not draw.
 struct DetailMap {
@@ -195,7 +204,7 @@ void detail_map_add(DetailMapRecord r, float weight, float2 uv, float2 duv_dx, f
 DetailMap detail_map_at(SceneGeometry geo, InstanceDesc instance, ResolveMaterial material,
                         TriangleFetch tri, float3 b, float3 normal, bool projected, Projection p,
                         float2 uv, float2 duv_dx, float2 duv_dy) {
-  const DetailMapRecord r = ((DetailMapRecord*)geo.materials)[asuint(material.uv_offset.w)];
+  const DetailMapRecord r = ((DetailMapRecord*)geo.materials)[detail_map_record_index(material)];
   DetailMap sum = detail_map_none();
   if (projected) {
     [unroll] for (uint k = 0; k < 3; ++k) {

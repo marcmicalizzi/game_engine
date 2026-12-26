@@ -121,10 +121,12 @@ Each of these is a stage of its own, none is hidden in a constant:
 - the change of the base's own reflectance under a coat rather than under air, and the widening of its
   highlight by a rough coat;
 - a coat's glints: metallic flakes are another model;
-- a coat and a detail map (roadmap R468) on one material. The two keep their numbers in the same word
-  of the material's record, so a material may not carry both. Each setter, `set_clear_coat` and
-  `set_detail_map`, refuses a material that has the other's; the load sets the coat first, so a coated
-  material draws its coat and no detail. `detail_map_tests.cpp` tries both orders.
+- a coat, stochastic sampling and a detail map (roadmap R468) on one material. The material's record
+  has two words the three need: the coat's, and the one the stochastic means use, which a coated
+  material's detail map takes when it is free. So a coated material draws its detail, a stochastic one
+  too, and one that is both draws no detail, which the load logs (`set_detail_map`). The coat is set
+  first, since it says which word the detail takes. `detail_map_tests.cpp` holds each; R534 would end
+  the refusal.
 
 ## What the other two need
 

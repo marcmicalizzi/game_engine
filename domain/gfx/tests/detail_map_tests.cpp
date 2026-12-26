@@ -13,12 +13,26 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <limits>
 #include <vector>
 
 using namespace engine;
 
 namespace {
+
+// A material's record as its 32 words, so that two are compared to the bit.
+using RecordWords = std::array<u32, sizeof(gfx::ResolveMaterial) / sizeof(u32)>;
+RecordWords words_of(const gfx::ResolveMaterial& material) {
+  RecordWords words;
+  std::memcpy(words.data(), &material, sizeof(material));
+  return words;
+}
+bool same_record(const gfx::ResolveMaterial& a, const gfx::ResolveMaterial& b) {
+  return words_of(a) == words_of(b);
+}
+constexpr std::size_t k_flags_word = offsetof(gfx::ResolveMaterial, flags) / sizeof(u32);
+constexpr std::size_t k_offset_word = offsetof(gfx::ResolveMaterial, uv_offset) / sizeof(u32);
 
 // A map's slopes level by level: 16 x 16 at the finest, each coarser texel the mean of its four.
 struct SlopeChain {
@@ -172,10 +186,6 @@ TEST_CASE("detail map: a black channel has no inverse, and its base's channel is
 }
 
 TEST_CASE("detail map: a material takes a record's index, or says why not and is unchanged") {
-  const auto same = [](const gfx::ResolveMaterial& a, const gfx::ResolveMaterial& b) {
-    using Bytes = std::array<std::byte, sizeof(gfx::ResolveMaterial)>;
-    return std::bit_cast<Bytes>(a) == std::bit_cast<Bytes>(b);
-  };
   gfx::ResolveMaterial plain;
   CHECK_FALSE(gfx::material_detail_map(plain));
   gfx::ResolveMaterial worn = plain;
@@ -185,12 +195,12 @@ TEST_CASE("detail map: a material takes a record's index, or says why not and is
   // The bit and the word, and nothing else.
   worn.flags = plain.flags;
   worn.uv_offset.w = plain.uv_offset.w;
-  CHECK(same(worn, plain));
+  CHECK(same_record(worn, plain));
 
   const auto refused = [&](const gfx::ResolveMaterial& material, f32 repeats) {
     gfx::ResolveMaterial tried = material;
     const char* reason = gfx::set_detail_map(tried, 3u, repeats);
-    CHECK(same(tried, material));
+    CHECK(same_record(tried, material));
     return reason != nullptr;
   };
   gfx::ResolveMaterial other;
@@ -209,16 +219,7 @@ TEST_CASE("detail map: a material takes a record's index, or says why not and is
   gfx::ResolveMaterial pane;
   REQUIRE(gfx::set_transmission(pane, 0.5f));
   CHECK(refused(pane, 8.0f));
-  // A clear coat (R469) keeps its numbers in the same word: whichever is set first stays, whole.
-  gfx::ResolveMaterial coated;
-  REQUIRE(gfx::set_clear_coat(coated, 1.0f, 0.1f) == nullptr);
-  REQUIRE(gfx::material_coated(coated));
-  CHECK(refused(coated, 8.0f));
-  gfx::ResolveMaterial detailed;
-  REQUIRE(gfx::set_detail_map(detailed, 3u, 8.0f) == nullptr);
-  const gfx::ResolveMaterial before = detailed;
-  CHECK(gfx::set_clear_coat(detailed, 1.0f, 0.1f) != nullptr);
-  CHECK(same(detailed, before));
+
   CHECK(refused(plain, 0.0f));
   CHECK(refused(plain, -1.0f));
   CHECK(refused(plain, std::numeric_limits<f32>::quiet_NaN()));
@@ -230,6 +231,86 @@ TEST_CASE("detail map: a material takes a record's index, or says why not and is
   gfx::ResolveMaterial own;
   REQUIRE(gfx::set_projection(own, false, 1000u) == nullptr);
   CHECK(gfx::set_detail_map(own, 3u, 2.5f) == nullptr);
+}
+
+TEST_CASE("detail map: a coated material keeps its coat and takes the index in the z word") {
+  gfx::ResolveMaterial coated;
+  REQUIRE(gfx::set_clear_coat(coated, 1.0f, 0.1f) == nullptr);
+  REQUIRE(gfx::material_coated(coated));
+  RecordWords expected = words_of(coated);
+  expected[k_flags_word] |= gfx::k_material_detail_map;
+  expected[k_offset_word + 2] = 70001u;
+  CHECK(gfx::set_detail_map(coated, 70001u, 8.0f) == nullptr);
+  CHECK(gfx::material_coated(coated));
+  CHECK(gfx::material_detail_map(coated));
+  CHECK(gfx::detail_map_record_index(coated) == 70001u);
+  // The bit and the word, and nothing else: the coat's strength and roughness are as they were.
+  CHECK((words_of(coated) == expected));
+
+  // The coat says which word the index is in, so what would change the answer under an index that
+  // is there already is refused whole: a coat laid second, a coat laid again, and the means.
+  gfx::ResolveMaterial detailed;
+  REQUIRE(gfx::set_detail_map(detailed, 3u, 8.0f) == nullptr);
+  for (const gfx::ResolveMaterial& before : {detailed, coated}) {
+    gfx::ResolveMaterial tried = before;
+    CHECK(gfx::set_clear_coat(tried, 0.5f, 0.3f) != nullptr);
+    CHECK(gfx::set_clear_coat(tried, 0.0f, 0.3f) != nullptr);
+    CHECK(same_record(tried, before));
+  }
+  gfx::ResolveMaterial tried = coated;
+  CHECK_FALSE(gfx::set_stochastic(tried, Vec3{0.25f, 1.0f, 0.0f}, 0.25f));
+  CHECK(same_record(tried, coated));
+}
+
+TEST_CASE("detail map: a stochastic material keeps its means and takes the index in the w word") {
+  gfx::ResolveMaterial stochastic;
+  REQUIRE(gfx::set_stochastic(stochastic, Vec3{0.25f, 1.0f, 0.0f}, 0.25f));
+  RecordWords expected = words_of(stochastic);
+  CHECK(expected[k_offset_word + 2] == gfx::pack_stochastic_means(Vec3{0.25f, 1.0f, 0.0f}, 0.25f));
+  expected[k_flags_word] |= gfx::k_material_detail_map;
+  expected[k_offset_word + 3] = 70001u;
+  CHECK(gfx::set_detail_map(stochastic, 70001u, 8.0f) == nullptr);
+  CHECK((stochastic.flags & gfx::k_material_stochastic) != 0u);
+  CHECK(gfx::material_detail_map(stochastic));
+  CHECK(gfx::detail_map_record_index(stochastic) == 70001u);
+  CHECK((words_of(stochastic) == expected));
+}
+
+// The reason is what the load logs once a material, "detail map refused; the material draws without
+// it" (`GpuScene::upload_detail_maps`), and the row it leaves is the coated, stochastic one.
+TEST_CASE("detail map: a coated and stochastic material is refused with the reason the load logs") {
+  gfx::ResolveMaterial both;
+  REQUIRE(gfx::set_clear_coat(both, 1.0f, 0.1f) == nullptr);
+  REQUIRE(gfx::set_stochastic(both, Vec3{0.25f, 1.0f, 0.0f}, 0.25f));
+  const gfx::ResolveMaterial before = both;
+  const char* reason = gfx::set_detail_map(both, 70001u, 8.0f);
+  REQUIRE(reason != nullptr);
+  CHECK(std::strstr(reason, "clear coat") != nullptr);
+  CHECK(std::strstr(reason, "stochastic") != nullptr);
+  CHECK(same_record(both, before));
+  CHECK(gfx::material_coated(both));
+  CHECK((both.flags & gfx::k_material_stochastic) != 0u);
+  CHECK_FALSE(gfx::material_detail_map(both));
+}
+
+// The words spelled out, not asked of the setter's own helper: bit 6 of the flags and the index in
+// `uv_offset.w`, whatever else the row holds.
+TEST_CASE("detail map: a material with no coat has the record it had byte for byte") {
+  gfx::ResolveMaterial moved;
+  gfx::set_uv_transform(moved, Vec2{0.25f, 0.5f}, 0.3f, Vec2{2.0f, 3.0f});
+  gfx::ResolveMaterial projected;
+  REQUIRE(gfx::set_projection(projected, true, 1000u) == nullptr);
+  gfx::ResolveMaterial stochastic = moved;
+  REQUIRE(gfx::set_stochastic(stochastic, Vec3{0.5f, 0.5f, 0.5f}, 0.5f));
+  for (const gfx::ResolveMaterial& before :
+       {gfx::ResolveMaterial{}, moved, projected, stochastic}) {
+    RecordWords expected = words_of(before);
+    expected[k_flags_word] |= 64u;
+    expected[k_offset_word + 3] = 5u;
+    gfx::ResolveMaterial worn = before;
+    REQUIRE(gfx::set_detail_map(worn, 5u, 8.0f) == nullptr);
+    CHECK((words_of(worn) == expected));
+  }
 }
 
 TEST_CASE("detail map: a record read as a material asks for nothing") {
