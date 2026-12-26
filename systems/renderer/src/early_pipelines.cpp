@@ -1065,7 +1065,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // are laid out: then the keys differ and the renderer makes its own.
   stats_.key.water_reflect_pass =
       variant.water && variant.shadows && water_reflect_pass_tunable();
-  stats_.key.tint = variant.tint;  // R261
+  stats_.key.tint = variant.tint;                    // R261
   stats_.key.lamp_pictures = variant.lamp_pictures;  // R459
   // W133: a guess as R330's is; a scene whose water is all closed or calm holds no whitecaps, and
   // with the switch on its early pipeline is made again.
@@ -1257,8 +1257,8 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.vertex_color != stats_.key.vertex_color) add("vertex_color");  // R244
       if (key.tint != stats_.key.tint) add("tint");                          // R261
       if (key.whitecaps != stats_.key.whitecaps) add("whitecaps");
-      if (key.coat != stats_.key.coat) add("coat");  // R469
-      if (key.unshadowed != stats_.key.unshadowed) add("unshadowed");  // R464
+      if (key.coat != stats_.key.coat) add("coat");                             // R469
+      if (key.unshadowed != stats_.key.unshadowed) add("unshadowed");           // R464
       if (key.lamp_pictures != stats_.key.lamp_pictures) add("lamp_pictures");  // R459
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
