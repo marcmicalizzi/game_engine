@@ -227,7 +227,7 @@ void State::resolve(const Graph& graph, Report& report) {
       }
     }
     seeds_up_.clear();
-    for (usize i = 0; i < up_.size(); ++i) {
+    for (u32 i = 0; i < up_.size(); ++i) {
       for (u32 e : graph.dependents(up_[i])) {
         if (capacity_[e] == 0) continue;
         const u32 p = edges[e].from;
@@ -301,7 +301,7 @@ void State::resolve(const Graph& graph, Report& report) {
       add_down(n);
     }
     seeds_down_.clear();
-    for (usize i = 0; i < down_.size(); ++i) {
+    for (u32 i = 0; i < down_.size(); ++i) {
       const u32 n = down_[i];
       if (grounded(n)) continue;
       const auto [first, last] = supports_of(n);
@@ -460,7 +460,7 @@ bool State::check(const Graph& graph) const {
       queue.push_back(n);
     }
   }
-  for (usize i = 0; i < queue.size(); ++i) {
+  for (u32 i = 0; i < queue.size(); ++i) {
     const u32 n = queue[i];
     for (u32 e : graph.dependents(n)) {
       const u32 p = edges[e].from;

@@ -591,8 +591,9 @@ TEST_CASE("support: a graph does not depend on the order it was described in") {
 
 TEST_CASE("support: a pinned hash over a seeded frame") {
   // Eight frames whose bearings a seed sizes between 5 and 20 cm^2, so some carry their frame
-  // and some do not; then forty seeded damages. The numbers were taken on Clang and are the
-  // same on GCC and MSVC: nothing here is a float, and nothing depends on a container's order.
+  // and some do not; then forty seeded damages. The numbers were taken on Clang and repeated on
+  // GCC, and are owed from MSVC, where they should be the same: nothing here is a float, and
+  // nothing depends on a container's order.
   Rng rng{46};
   Object o;
   for (u32 h = 0; h < 8; ++h)

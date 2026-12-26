@@ -90,6 +90,10 @@ BuildResult Graph::build(const ObjectDesc& object, const Settings& settings) {
   if (!settings.enabled) return {BuildStatus::switched_off, 0};
   if (object.indestructible) return {BuildStatus::indestructible, 0};
   if (object.elements.empty()) return {BuildStatus::no_elements, 0};
+  // An element or a path is a u32 index, `k_none` names none, and there is one node past the last.
+  if (object.elements.size() >= k_none || object.paths.size() >= k_none) {
+    return {BuildStatus::too_many, 0};
+  }
   bool any_destructible = false;
   bool all_flagged = true;
   for (const ElementDesc& e : object.elements) {
@@ -137,8 +141,9 @@ BuildResult Graph::build(const ObjectDesc& object, const Settings& settings) {
 
   // Edges, checked one by one in the order given, then sorted by (from, to).
   Vector<PendingEdge> pending;
-  pending.reserve(object.paths.size());
-  for (u32 i = 0; i < object.paths.size(); ++i) {
+  const u32 given = static_cast<u32>(object.paths.size());
+  pending.reserve(given);
+  for (u32 i = 0; i < given; ++i) {
     const PathDesc& p = object.paths[i];
     const u32 from = find(p.from);
     const u32 to = find(p.to);

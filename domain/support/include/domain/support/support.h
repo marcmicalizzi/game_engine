@@ -149,6 +149,8 @@ enum class BuildStatus : u8 {
   grounded_has_support = 22,
   /// No element rests on the ground, so nothing could be held up.
   no_ground = 23,
+  /// More elements or paths than a 32-bit index names (2^32 - 2 of either). Nothing was read.
+  too_many = 24,
 };
 
 constexpr bool is_refusal(BuildStatus status) noexcept { return static_cast<u8>(status) >= 16; }
@@ -360,7 +362,8 @@ class State {
   Vector<ElementState> elements_;
   Vector<u32> capacity_;
 
-  // Scratch: sized once at reset, never hashed.
+  // Scratch, never hashed. The marks are sized at reset; the lists grow to what a query pushes
+  // and keep it.
   Vector<Mark> marks_;
   Vector<u32> seeds_up_;
   Vector<u32> seeds_down_;

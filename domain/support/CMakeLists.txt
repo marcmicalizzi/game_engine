@@ -13,7 +13,7 @@
 engine_schema_library(NAME support_schemas SCHEMAS schemas/support.schema CAPABILITY support)
 
 engine_module(NAME support LAYER domain OPTIONAL WHOLE_ARCHIVE
-  DEPS base containers math hash support_schemas
+  DEPS base containers hash support_schemas
   SOURCES src/graph.cpp src/state.cpp)
 
 engine_module_tests(NAME support

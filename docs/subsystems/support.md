@@ -97,7 +97,11 @@ on the description). Every later query is local, and relies on the state being s
 So a query in one house reads none of its neighbour's elements, in the same graph or another,
 and its cost is what the damage can affect, never the settlement: `Report::visits` counts every
 read of an element, `State::visited` says whether the last query read a given one, and the tests
-hold both. There is no per-tick work.
+hold both. There is no per-tick work. **That holds for houses that share no element.** Where the
+load of an element is dealt again, everything that rests on it is read for its share, so two
+houses on one footing or one party wall read each other's bearings there, and one ground element
+under a whole settlement would make every query read all that stands on it: give each house its
+own.
 
 `destroy` removes an element (or several in the same instant); `weaken` takes a number of
 newtons from every live path the element rests on or bears, which is how damage short of
@@ -157,8 +161,11 @@ score to apply them to. This module has none.
 `hashed` (`k_determinism`). The graph does not depend on the order it was described in; the
 state is integers; a query's outcome does not depend on the order memory was visited in, since
 paths break a round at a time and shares go by id order; `State::hash` covers the graph, every
-element's state and every path's capacity and is pinned over a seeded frame on Clang and GCC.
-Byte order is little-endian on every supported platform, as `core/hash` assumes.
+element's state and every path's capacity and is pinned over a seeded frame on Clang and GCC; the
+same number from MSVC is owed. Byte order is little-endian on every supported platform, as
+`core/hash` assumes. The module starts no thread, so no answer depends on how many there are: a
+built `Graph` is only read, and any number of threads may query their own `State`s against it,
+but one `State` is one thread's at a time.
 
 **Invariants.** Each is a case in `tests/support_tests.cpp` or `tests/reference_tests.cpp`.
 
@@ -178,7 +185,8 @@ Byte order is little-endian on every supported platform, as `core/hash` assumes.
 - Malformed input is refused and leaves no graph: an edge to nothing, a capacity below zero or
   past 2^32 - 1, no grounded element, two elements with one id, a path to itself, the same path
   twice, a grounded element resting on another. A path of capacity 0 is not malformed: it holds
-  nothing.
+  nothing. (More elements or paths than a 32-bit index names are refused too, `too_many`; no case
+  reaches that, since it takes some 64 GiB of input.)
 - The weight that reaches the ground is the weight of what stands (no newton lost or made).
 - After every query the state equals a linear recomputation (`State::check`).
 - The local query is the rule: on 500 seeded random objects with rings, tight paths and
@@ -192,13 +200,13 @@ Byte order is little-endian on every supported platform, as `core/hash` assumes.
 `Settings`; `State::reset`, `destroy`, `weaken`, `hash`, `check`; `Report`; `strength_of`,
 `category_on`, `bearing_capacity_n`, `weight_n`.
 
-**Depends on.** `base`, `containers`, `math`, `hash`, `support_schemas`.
+**Depends on.** `base`, `containers`, `hash`, `support_schemas`.
 
 **Testing.** `tools/dev.ps1 test -Filter support`; no test needs a GPU. Benchmarks:
 `tools/dev.ps1 bench -Filter 'support.*'`.
 
-**Performance notes.** The budget is the brief's: a query's cost may grow with what the damage
-reaches and not with the settlement. `support.damage` destroys both posts under one plate of a
+**Performance notes.** The budget: a query's cost may grow with what the damage reaches and not
+with the settlement. `support.damage` destroys both posts under one plate of a
 14-element timber frame in a graph of N frames (the plate falls, the roof holds), a different
 frame each iteration; `support.probe` runs a query that changes nothing from one rafter.
 `linux-gcc-release`, x86-64-v3, 2026-12-21, on a shared 4-core container:
@@ -210,13 +218,17 @@ frame each iteration; `support.probe` runs a query that changes nothing from one
 | 4096 | 1.44 us | 0.55 us | 310 ns | 211 ns |
 
 Machine state: the harness's WARNING was raised, "other processes used 100.0% of the CPU and the
-GPU was 0% busy; these numbers are upper bounds" (other agents were building), so the figures
-are upper bounds; the ratio across a row's column, taken in one run, is what the table is for.
+GPU was 0% busy; these numbers are upper bounds" (other builds were running), so the figures
+are upper bounds; the ratio down a column, taken in one run, is what the table is for. Nothing
+has been measured on Windows or on a quiet machine.
 The query is flat from 1 house to 4096 (57,344 elements), the last step being the cache, since
 each iteration lands in another house. The build and the reset are the two passes that are
 allowed to be linear. Memory: 24 bytes an element and 16 a path for the graph; 16 and 4 for the
 hashed state, and 24 an element of scratch marks beside the query's lists, which grow to what a
-query touched and are reused, so a warm query allocates nothing.
+query pushed and are reused. A query that pushes no more than an earlier one therefore has
+nothing to allocate; no case counts it yet. The scratch is each instance's own, and `reset` leaves
+its lists at the whole object's size, so it outweighs the hashed state: many instances at once
+would want to share it.
 
 **Not yet.**
 
