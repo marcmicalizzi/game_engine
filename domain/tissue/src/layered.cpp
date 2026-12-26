@@ -1203,23 +1203,36 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
   // no distance, and is left to the measure below.
   f64 farthest = 0.0;
   u32 farthest_node = 0;
+  u32 past = 0;
   for (u32 v = 0; v < n; ++v) {
     const D3 p = d3(x[v]);
+    f64 out = 0.0;
     for (const f64 along : {p.x, p.y, p.z})
-      if (std::isfinite(along) && std::fabs(along) > farthest) {
-        farthest = std::fabs(along);
-        farthest_node = v;
-      }
+      if (std::isfinite(along)) out = std::max(out, std::fabs(along));
+    if (out > farthest) {
+      farthest = out;
+      farthest_node = v;
+    }
+    past += out >= k_position_reach_m ? 1u : 0u;
   }
+  // What the report says of the whole body: each region once, whatever fields it carries.
+  bool counted = false;
+  for (const RegionReach& one : w_.report.reach)
+    counted = counted || one.region == field.region;
+  if (!counted) w_.report.reach.push_back(RegionReach{field.region, n, past});
   r.value.set("farthest_coordinate_mm", number(farthest * k_mm));
   r.value.set("checked_below_mm", number(k_position_reach_m * k_mm));
   if (farthest >= k_position_reach_m) {
     r.value.set("not_checked", JsonValue("position error"));
+    r.value.set("nodes", JsonValue(n));
+    r.value.set("nodes_not_checked", JsonValue(n));
+    r.value.set("nodes_past_the_distance", JsonValue(past));
     return skip("not checked: node " + str(farthest_node) + " of region " + field.region + " at " +
                 xyz(d3(x[farthest_node])) + " is " + mm(farthest) +
                 " from the origin along an axis, and float32 positions hold the row's 0.1 um only "
                 "below " +
-                mm(k_position_reach_m) + " (roadmap C84)");
+                mm(k_position_reach_m) + ": none of the region's " + str(n) +
+                " nodes is checked, " + str(past) + " of them past it (roadmap C84)");
   }
   const Vector<u32> own = chords(s);
   // The surface's chords by their sorted nodes, and its rim: the chord edges used once.

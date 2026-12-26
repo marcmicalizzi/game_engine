@@ -2,19 +2,24 @@
 // synthetic definition written as an interchange, imported into a container, described, validated
 // and reported, one JSON line each; a broken block or a broken contract refused with exit 1; the
 // capability line; the layered model's fixtures, and a capability failure as exit 3 that the
-// fixture mode never matches; a runtime cage derived from a ten-node body and measured against it;
+// fixture mode never matches; a body part of which is too far from the origin to be checked, as
+// exit 4 with what was not checked named; a runtime cage derived from a ten-node body and measured
+// against it;
 // and the authoring side's native supine fixtures, where the machine has them, reading row for row
 // as they always have and each giving the runtime cage the experiment page records.
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <domain/tissue/sha256.h>
+#include <domain/tissue/tissue_file.h>
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -386,7 +391,118 @@ std::string verdict_of(const JsonValue& result, std::string_view id) {
   return std::string(v);
 }
 
+// `engine-content tissue validate`'s exit when no error row failed and a part of the body was not
+// checked (tissue_commands.cpp).
+constexpr i32 k_exit_not_checked = 4;
+
+// Moves a layered slab `by` metres along x: its nodes, its states and the base under it alike, the
+// certified state's hash with them. Returns the region's furthest coordinate from the origin on any
+// axis, read back from the moved nodes.
+f32 move_slab_along_x(tissue::TissueFile& slab, f32 by) {
+  f32 furthest = 0.0f;
+  for (const char* name :
+       {"fat.nodes", "state.rest", "state.reference", "state.compressed", "base.vertices"}) {
+    tissue::TissueBlock* block = nullptr;
+    for (tissue::TissueBlock& one : slab.blocks)
+      if (one.name == name) block = &one;
+    REQUIRE(block != nullptr);
+    REQUIRE(block->bytes.size() == block->count * sizeof(Vec3));
+    for (u32 at = 0; at < block->bytes.size(); at += static_cast<u32>(sizeof(Vec3))) {
+      Vec3 p;
+      std::memcpy(&p, block->bytes.data() + at, sizeof(Vec3));
+      p.x += by;
+      std::memcpy(block->bytes.data() + at, &p, sizeof(Vec3));
+      if (block->name == "fat.nodes")
+        furthest = std::max({furthest, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)});
+    }
+    tissue::seal_block(slab, *block);
+  }
+  slab.definition.certificates[0].state_sha256 =
+      tissue::sha256_hex(slab.find("state.reference")->bytes);
+  return furthest;
+}
+
 }  // namespace
+
+TEST_CASE("tissue: a body part of which was not checked is exit 4, and the line says how much") {
+  engine::test::TempDir tmp("content_tissue_not_checked");
+  const std::string dir = tmp.file("example");
+  REQUIRE(content({"tissue", "example", dir}).exit_code == 0);
+  tissue::TissueFile built;
+  std::string error;
+  REQUIRE_MESSAGE(tissue::read_tissue_file(dir + "/layered-slab.tissue", built, &error), error);
+  REQUIRE(built.find("fat.nodes") != nullptr);
+  const u64 nodes = built.find("fat.nodes")->count;
+
+  // The slab with an end 2 mm inside 0.5 m, and with that end 1.9 mm past it: moved by whole 512ths
+  // of a metre along x, so its thickness is the bytes it was.
+  struct Body {
+    const char* name;
+    f32 by;
+    bool past;
+  };
+  for (const Body& body : {Body{"just-inside", -0.41796875f, false},
+                           Body{"just-past", -0.421875f, true}}) {
+    INFO("the layered slab " << body.name << ", moved " << body.by << " m along x");
+    tissue::TissueFile slab = built;
+    const f32 furthest = move_slab_along_x(slab, body.by);
+    if (body.past) {
+      REQUIRE(furthest >= 0.5f);
+      REQUIRE(furthest < 0.502f);
+    } else {
+      REQUIRE(furthest < 0.5f);
+      REQUIRE(furthest > 0.497f);
+    }
+    const std::string file = tmp.file(std::string(body.name) + ".tissue");
+    REQUIRE_MESSAGE(tissue::write_tissue_file(file, slab, &error), error);
+
+    const u64 unchecked = body.past ? 1 : 0;
+    Run run = content({"tissue", "validate", file, "--no-modes"});
+    INFO(run.output);
+    CHECK(run.exit_code == (body.past ? k_exit_not_checked : 0));
+    CHECK(count(run.result, "errors") == 0);
+    CHECK(verdict_of(run.result, "fat.thickness_ripple") == (body.past ? "skipped" : "pass"));
+    const JsonValue* share = run.result.find("not_checked");
+    REQUIRE(share != nullptr);
+    CHECK(count(*share, "regions") == unchecked);
+    CHECK(count(*share, "regions_total") == 1);
+    CHECK(count(*share, "nodes") == unchecked * nodes);
+    CHECK(count(*share, "nodes_total") == nodes);
+    const JsonValue* names = share->find("names");
+    REQUIRE(names != nullptr);
+    REQUIRE(names->size() == unchecked);
+    if (!body.past) continue;
+    std::string_view name;
+    (*names)[usize{0}].get_string(name);
+    CHECK(name == "fat");
+
+    // A declaration of exactly this outcome matches it and still accepts no partial check.
+    const std::string declared = tmp.file(std::string(body.name) + ".expected.json");
+    CHECK(content({"tissue", "validate", file, "--no-modes", "--write-expect", declared})
+              .exit_code == 0);
+    run = content({"tissue", "validate", file, "--no-modes", "--expect", declared});
+    CHECK(run.exit_code == k_exit_not_checked);
+    REQUIRE(run.result.find("expect") != nullptr);
+    bool matched = false;
+    run.result.find("expect")->find("matched")->get_bool(matched);
+    CHECK(matched);
+
+    // The report judges nothing, and says the same share.
+    run = content({"tissue", "report", file, "--no-modes"});
+    CHECK(run.exit_code == 0);
+    REQUIRE(run.result.find("not_checked") != nullptr);
+    CHECK(count(*run.result.find("not_checked"), "nodes") == nodes);
+
+    // A file that requires the row fails its own requirement: a failure is exit 1, whatever else
+    // was not checked.
+    slab.definition.requirements.rows.push_back("fat.thickness_ripple");
+    const std::string requiring = tmp.file(std::string(body.name) + "-requiring.tissue");
+    REQUIRE_MESSAGE(tissue::write_tissue_file(requiring, slab, &error), error);
+    run = content({"tissue", "validate", requiring, "--no-modes"});
+    CHECK(run.exit_code == 1);
+    CHECK(verdict_of(run.result, "definition.requirements") == "fail");
+  }
+}
 
 TEST_CASE("tissue: cage derives a runtime cage from the ten-node example, and validates it") {
   engine::test::TempDir tmp("content_tissue_cage");

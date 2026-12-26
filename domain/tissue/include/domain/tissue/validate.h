@@ -15,6 +15,10 @@
 // diagnostic, the acceptance record). `engine-content tissue validate` exits 1 when any error row
 // fails.
 //
+// **A check that did not check is not a pass.** A region too far from the origin for its thickness
+// to be measured is skipped, and beside that row the report keeps which regions were and how much
+// of the body they are (`reach`): `validate` exits 4 when there is one and no error row failed.
+//
 // **The report is the numbers the rows stand on**, grouped by region, frame, binding and state, in
 // millimetres and millilitres, because that is how the reviews state them: `engine-content tissue
 // report` prints it as one JSON line.
@@ -62,17 +66,36 @@ struct ValidateOptions {
   std::string cage_source_sha256;
 };
 
+// A region whose thickness was to be measured (`fat.thickness_ripple`), and how many of its nodes
+// have a coordinate at or past the distance from the origin the measure's tolerance holds to. One
+// is enough for the whole region: nothing of it is measured then.
+struct RegionReach {
+  std::string region;
+  u32 nodes = 0;
+  u32 nodes_past = 0;
+  bool checked() const noexcept { return nodes_past == 0; }
+};
+
 struct TissueReport {
   Vector<ValidationRow> rows;
-  JsonValue numbers;  // the report, by region, frame, binding and state
-  u32 errors = 0;     // error rows that failed
-  u32 warnings = 0;   // warning rows that failed
+  JsonValue numbers;          // the report, by region, frame, binding and state
+  u32 errors = 0;             // error rows that failed
+  u32 warnings = 0;           // warning rows that failed
+  Vector<RegionReach> reach;  // each region whose thickness was to be measured, once
 };
 
 // Runs every validator over a definition read from an interchange or a container.
 void validate_tissue(const TissueFile& file, const ValidateOptions& options, TissueReport& out);
 
-// {"errors", "warnings", "rows": [...]} and, with the numbers, {"rows", "numbers", ...}.
+// How many regions of `report.reach` were not checked.
+u32 regions_not_checked(const TissueReport& report) noexcept;
+// What was not checked and how much of the total, in one line without its newline; empty when
+// everything was.
+std::string not_checked_text(const TissueReport& report);
+
+// {"errors", "warnings", "not_checked": {"regions", "regions_total", "nodes", "nodes_total",
+// "names"}, "rows": [...]} and, with the numbers, {"rows", "numbers", ...}. `not_checked` is
+// always there, its counts zero when everything was checked.
 JsonValue rows_json(const TissueReport& report);
 JsonValue report_json(const TissueReport& report);
 

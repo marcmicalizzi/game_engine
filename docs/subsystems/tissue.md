@@ -666,8 +666,10 @@ them yet — and is never emitted; a file that requires it fails the gate.
 
 `validate_tissue` runs every row; `engine-content tissue validate` prints them as one JSON line and
 exits 1 when an **error** row fails (or, in the fixture mode below, when the outcome is not the
-declared one), and 3, with no rows at all, when the file fails the capability gate
-([Capabilities](#capabilities-and-the-requirements-rule)). Rows with a threshold the plan states but calls a quality gate are **warnings**; rows
+declared one), 3, with no rows at all, when the file fails the capability gate
+([Capabilities](#capabilities-and-the-requirements-rule)), and 4 when no error row failed and a part
+of the body was not checked
+([the distance from the origin](#the-realized-thickness-and-a-contacts-sign)). Rows with a threshold the plan states but calls a quality gate are **warnings**; rows
 the reviews ask to see and never gate are **info**. On a ten-node cage each row that walks cells
 works as "The ten-node cell" says, and on a reference body the two runtime-only limits report
 ("Reference bodies"). The ids:
@@ -845,14 +847,20 @@ parallel surfaces it changes the length to second order.) The tolerance is **not
 distance, which would let the farthest body carry the largest ripple. A region with any coordinate
 at 0.5 m or beyond is **not checked, and named so**: the row is skipped, its note names the region,
 the node and its distance, its value carries `not_checked`, and nothing is measured, so it is
-neither a pass nor a failure whatever its thickness. **Exit 0 does not mean it was checked**:
-of the rows, plain `engine-content tissue validate` (no `--expect`) exits 1 only for an error
-row that failed, so past 0.5 m it exits
-0 when nothing else fails. The result is in the JSON line it prints on stdout, in the row whose
-`id` is `fat.thickness_ripple`: `verdict` `skipped`, a `note` that begins `not checked:`, and
-`not_checked` in its `value`. A script reads that row and not the exit code. A file whose
+neither a pass nor a failure whatever its thickness. **A check that did not check is not a pass**:
+`engine-content tissue validate` then exits **4** where no error row failed, and 1 where one did.
+What was not checked, and how much, is in the JSON line it prints on stdout, as `not_checked`:
+`regions` of `regions_total` (the regions whose thickness was to be measured), `nodes` of
+`nodes_total` (all of an unchecked region's nodes, since nothing of it is measured), and `names`;
+a sentence on stderr says the same. The object is always there, its counts zero when everything was
+checked. In the rows it is the one whose `id` is `fat.thickness_ripple`: `verdict` `skipped`, a
+`note` that begins `not checked:`, and in its `value` `not_checked`, `nodes_not_checked` of `nodes`,
+and `nodes_past_the_distance`, how many of them are too far. A script reads the exit code for
+whether, and the line for what. **Nothing accepts a partial check**: there is no flag for it, and
+`--expect` exits 4 too when the outcome is the declared one and a region was not checked. `report`
+judges nothing and exits 0, with the same `not_checked` in its line. A file whose
 `requirements.rows` names the row **fails `definition.requirements`** there, whose `unmet` says the
-row was skipped, and the command exits 1. Rounding tilts chords too: near 0.5 m a flat
+row was skipped, so that is exit 1. Rounding tilts chords too: near 0.5 m a flat
 surface at a slant whose chords are under about 2.3 mm across can turn past the 1e-9 and be
 skipped as curved, never passed. Measuring a body wherever it stands is roadmap C84.
 
@@ -900,7 +908,9 @@ declares". `engine-content tissue validate <file> --expect <expected.json>` is t
 - **Skipped rows count.** "Every row is evaluated" is the contract, and a row that could not run
   says nothing, so it must be declared (`"verdict": "Skipped"`) or it is a difference. The v1 rule
   names failures only; a fixture whose rows all run is unaffected.
-- **Exit 0 exactly when nothing differs**, whatever the error count; 1 otherwise, with every
+- **Exit 0 exactly when nothing differs**, whatever the error count (4 when nothing does and a
+  region was too far from the origin to be checked: declaring that skip does not accept it); 1
+  otherwise, with every
   difference printed to stderr in a sentence and in the JSON line's `"expect"` (`matched`,
   `declared`, `outcomes`, `differences`); 1 as well when the declaration cannot be read — a file
   that is not a v1 declaration is refused before anything is validated, never read as empty.
@@ -1347,7 +1357,9 @@ and an attachment to a bone refused); the size table pins the two container reco
 the tie's field, enumeration and row; the three layered fixtures imported byte for byte and
 validated clean, the tied slab with its two gap rows; a file requiring a row this build does
 not implement refused by `import` and `validate` with exit 3 and by `--expect` whatever it declares,
-and a declaration naming such a row refused against a sound file; and **the native supine
+and a declaration naming such a row refused against a sound file; the layered slab moved to end 2 mm
+inside 0.5 m (exit 0) and 1.9 mm past it (exit 4, the region and its share of the nodes in the line,
+with `--expect` too, and 1 once the file requires the row); and **the native supine
 fixtures**, found by `ENGINE_TISSUE_SUPINE_NATIVE` or the owner's handoff path and skipped where
 absent: each `reference-native.tissue` checked against its pinned SHA-256 before it is read, copied
 with its `EXPECTED-FAILURES.predeclared.json` to the test's scratch directory, and validated in the

@@ -3601,10 +3601,50 @@ void validate_tissue(const TissueFile& file, const ValidateOptions& options, Tis
   validator.run();
 }
 
+u32 regions_not_checked(const TissueReport& report) noexcept {
+  u32 out = 0;
+  for (const RegionReach& r : report.reach)
+    out += r.checked() ? 0u : 1u;
+  return out;
+}
+
+std::string not_checked_text(const TissueReport& report) {
+  u64 nodes = 0;
+  u64 nodes_total = 0;
+  std::string names;
+  for (const RegionReach& r : report.reach) {
+    nodes_total += r.nodes;
+    if (r.checked()) continue;
+    nodes += r.nodes;
+    names += (names.empty() ? "" : ", ") + r.region + " (" + std::to_string(r.nodes_past) +
+             " of its " + std::to_string(r.nodes) + " nodes too far from the origin)";
+  }
+  if (names.empty()) return {};
+  return "not checked: the thickness of " + std::to_string(regions_not_checked(report)) + " of " +
+         std::to_string(report.reach.size()) + " regions, " + std::to_string(nodes) + " of " +
+         std::to_string(nodes_total) + " nodes: " + names;
+}
+
 JsonValue rows_json(const TissueReport& report) {
   JsonValue out = JsonValue::object();
   out.set("errors", JsonValue(report.errors));
   out.set("warnings", JsonValue(report.warnings));
+  u64 nodes = 0;
+  u64 nodes_total = 0;
+  JsonValue names = JsonValue::array();
+  for (const RegionReach& r : report.reach) {
+    nodes_total += r.nodes;
+    if (r.checked()) continue;
+    nodes += r.nodes;
+    names.push_back(JsonValue(r.region));
+  }
+  JsonValue not_checked = JsonValue::object();
+  not_checked.set("regions", JsonValue(regions_not_checked(report)));
+  not_checked.set("regions_total", JsonValue(static_cast<u64>(report.reach.size())));
+  not_checked.set("nodes", JsonValue(nodes));
+  not_checked.set("nodes_total", JsonValue(nodes_total));
+  not_checked.set("names", std::move(names));
+  out.set("not_checked", std::move(not_checked));
   JsonValue rows = JsonValue::array();
   for (const ValidationRow& r : report.rows) {
     JsonValue e = JsonValue::object();

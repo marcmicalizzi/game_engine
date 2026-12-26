@@ -733,6 +733,12 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     CHECK(number_of(*r, "nodes_measured") == 105.0);
     CHECK(number_of(*r, "checked_below_mm") == 500.0);
     CHECK(r->value.find("not_checked") == nullptr);
+    // The report counts the region and leaves nothing unchecked.
+    REQUIRE(report.reach.size() == 1);
+    CHECK(report.reach[0].region == "fat");
+    CHECK(report.reach[0].nodes_past == 0);
+    CHECK(regions_not_checked(report) == 0);
+    CHECK(not_checked_text(report).empty());
   }
 
   SUBCASE("a body just past that distance is named as not checked, neither passed nor failed") {
@@ -756,8 +762,70 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
         CHECK(r->value.find("not_checked") != nullptr);
         CHECK(number_of(*r, "farthest_coordinate_mm") >= 500.0);
         CHECK(r->value.find("nodes_measured") == nullptr);
+        CHECK(regions_not_checked(report) == 1);
       }
     }
+  }
+
+  SUBCASE("of two regions, the one past that distance is named with its share of the body") {
+    // The slab where it is built, and the same cells again as a region 'far' with a thickness
+    // field of its own, 1.9 mm past the distance along x.
+    TissueFile slab = make_layered_slab();
+    Vector<Vec3> nodes = fixture::read<Vec3>(slab, "fat.nodes");
+    const u32 each = nodes.size();
+    f32 least = 0.0f;
+    u32 past = 0;
+    for (Vec3& p : nodes) {
+      p.x -= 0.421875f;
+      least = std::min(least, p.x);
+      past += p.x <= -0.5f ? 1u : 0u;
+    }
+    INFO("region fat as built, region far moved by (-0.421875, 0, 0)");
+    REQUIRE(farthest(slab) < 0.5f);
+    REQUIRE(least < -0.5f);
+    REQUIRE(past > 0);
+    REQUIRE(past < each);
+    fixture::add(slab, "far.nodes", BlockKind::RegionNodes, nodes);
+    TissueDefinition& d = slab.definition;
+    Region region = d.regions[0];
+    region.name = "far";
+    region.nodes = "far.nodes";
+    d.regions.push_back(region);
+    MaterialBoundarySurface surface = d.material_surfaces[1];
+    REQUIRE(surface.name == "lower");
+    surface.name = "far lower";
+    surface.region = "far";
+    d.material_surfaces.push_back(surface);
+    ThicknessField field = d.thickness_fields[0];
+    field.name = "far";
+    field.region = "far";
+    field.surface = "far lower";
+    d.thickness_fields.push_back(field);
+
+    const TissueReport report = validated(slab);
+    CHECK(row_of(report)->verdict == Verdict::pass);
+    const ValidationRow* r = find(report, "fat.thickness_ripple", "thickness field far");
+    REQUIRE(r != nullptr);
+    CHECK(r->verdict == Verdict::skipped);
+    CHECK(number_of(*r, "nodes") == static_cast<f64>(each));
+    CHECK(number_of(*r, "nodes_not_checked") == static_cast<f64>(each));
+    CHECK(number_of(*r, "nodes_past_the_distance") == static_cast<f64>(past));
+    CHECK(regions_not_checked(report) == 1);
+    CHECK(not_checked_text(report) ==
+          "not checked: the thickness of 1 of 2 regions, " + std::to_string(each) + " of " +
+              std::to_string(2 * each) + " nodes: far (" + std::to_string(past) + " of its " +
+              std::to_string(each) + " nodes too far from the origin)");
+    JsonValue share = JsonValue::object();
+    JsonValue names = JsonValue::array();
+    names.push_back(JsonValue("far"));
+    share.set("regions", JsonValue(1u));
+    share.set("regions_total", JsonValue(u64{2}));
+    share.set("nodes", JsonValue(u64{each}));
+    share.set("nodes_total", JsonValue(u64{each} * 2));
+    share.set("names", std::move(names));
+    const JsonValue line = rows_json(report);
+    REQUIRE(line.find("not_checked") != nullptr);
+    CHECK(write_json(*line.find("not_checked")) == write_json(share));
   }
 
   SUBCASE("a law this build does not evaluate is skipped") {
