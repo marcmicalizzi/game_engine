@@ -477,7 +477,7 @@ record, and no case asserts anything about people. So:
 |---|---|---|
 | `jump_speed`, `gravity`, `run_speed` | 4.0, 9.81, 5.0 | `physics::CharacterConfig`, read; the reach is arithmetic on them |
 | `max_jump_distance` | 0 (none) | the arc is the limit until a game states a physical one |
-| `max_drop_height` | 2.0 m | **a choice, unverified**: about a standing agent's own height; no source read, and it rests on no excerpt above |
+| `max_drop_height` | 2.0 m | **a stated choice, not a finding**: about a standing agent's own height; no source read, and it rests on no excerpt above |
 | `drop_reach` | 1.0 m | a choice: what a 1.5 m/s walk (`walk_speed`) covers while falling 2 m, 0.96 m |
 | `sample_step`, `link_spacing` | 0.5 m, 4 m | sampling choices, not facts about people |
 
@@ -538,6 +538,8 @@ reach is 65,536 cells or more are refused as `InvalidArgument`.
   whose pitch is under 4 m (3 m wide with a metre of air), the link from the first to the second
   and the one from the second to the third are nearer than that at both ends, and the later one is
   dropped: a crossing is lost, not a duplicate. Such a scene sets `link_spacing` below the pitch.
+  Merging only links that join the same two surfaces is the row's second stage, to be done before
+  anything calls `find_jump_links`; today its tests and its bench alone do.
 - **One-way links are not in the region graph.** Its edges are undirected, and its public calls
   were not this stage's to change, so only both-way links are mirrored into it: a drop told to it
   would let the coarse tier promise a climb the detailed mesh refuses. The cost is the opposite
