@@ -4,7 +4,8 @@
 // one axis compares every pair of or near it, and over beams woven along all three axes, which make
 // the search match along each. The ground is flat and no navigation mesh is asked but for the large
 // box, which leaves the boxes' own arithmetic and the search for neighbours. No two boxes touch, so
-// there is nothing to report, but for the large box: it holds all the others, and each is a finding.
+// there is nothing to report, but for the large box: it holds all the others, and each is a
+// finding.
 //
 // Then that search alone against the sort it took the place of, the same bounds to both: over the
 // scatter, which the sort does well, and over the other shapes, at smaller sizes since the sort's
@@ -105,8 +106,8 @@ void sweep_scene(bench::State& state, MakeScene make) {
   u64 handed = 0;
   while (state.keep_running()) {
     Vector<placement_check::UprightBounds> copy = bounds;
-    const placement_check::NeighbourCost cost = placement_check::reference::axis_sweep(
-        copy, [&handed](u32 a, u32 b) { handed += a ^ b; });
+    const placement_check::NeighbourCost cost =
+        placement_check::reference::axis_sweep(copy, [&handed](u32 a, u32 b) { handed += a ^ b; });
     bench::keep(cost.swept);
     bench::keep(handed);
   }

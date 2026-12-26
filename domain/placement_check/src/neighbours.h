@@ -109,10 +109,9 @@ class NeighbourSearch {
   // which no cut along this axis meets again: the depth stays within a few of the logarithm.
   static UprightBounds* cut(Range set, u32 axis) noexcept {
     UprightBounds* middle = set.first + set.count() / 2u;
-    std::nth_element(set.first, middle, set.last,
-                     [axis](const UprightBounds& a, const UprightBounds& b) {
-                       return a.lo[axis] < b.lo[axis];
-                     });
+    std::nth_element(
+        set.first, middle, set.last,
+        [axis](const UprightBounds& a, const UprightBounds& b) { return a.lo[axis] < b.lo[axis]; });
     const f64 at = middle->lo[axis];
     UprightBounds* above = std::partition(
         set.first, middle, [axis, at](const UprightBounds& b) { return b.lo[axis] < at; });

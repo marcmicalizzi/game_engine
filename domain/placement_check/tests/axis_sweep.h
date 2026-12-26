@@ -50,10 +50,9 @@ NeighbourCost axis_sweep(Vector<UprightBounds>& bounds, Visit&& visit) {
   NeighbourCost cost;
   if (bounds.empty()) return cost;
   const u32 along = sweep_axis(bounds);
-  std::sort(bounds.begin(), bounds.end(),
-            [along](const UprightBounds& a, const UprightBounds& b) {
-              return a.lo[along] < b.lo[along];
-            });
+  std::sort(bounds.begin(), bounds.end(), [along](const UprightBounds& a, const UprightBounds& b) {
+    return a.lo[along] < b.lo[along];
+  });
   for (u32 i = 0; i < bounds.size(); ++i) {
     const UprightBounds& a = bounds[i];
     for (u32 j = i + 1; j < bounds.size() && bounds[j].lo[along] <= a.hi[along]; ++j) {

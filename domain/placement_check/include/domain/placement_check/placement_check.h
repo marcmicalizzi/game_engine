@@ -68,9 +68,9 @@ struct CheckNav {
 // The tolerances. They are **choices**, not measurements, and no source is claimed for them: 5 cm
 // is about what a base sunk a little into rough ground hides, and 2 m about an arm and a step.
 struct CheckConfig {
-  f64 float_m = 0.05;       // how far over the ground, or over what holds it, a box may stand
-  f64 overlap_m = 0.05;     // how far two boxes may stand in one another
-  f64 access_m = 2.0;       // how far from a box the nearest walkable point may be
+  f64 float_m = 0.05;    // how far over the ground, or over what holds it, a box may stand
+  f64 overlap_m = 0.05;  // how far two boxes may stand in one another
+  f64 access_m = 2.0;    // how far from a box the nearest walkable point may be
   // How far apart along a box's outline walkable ground is asked for. Zero is the walker's width
   // (`CheckNav::walker_width_m`), so that no stretch of wall one could stand at goes unasked.
   f64 access_step_m = 0.0;

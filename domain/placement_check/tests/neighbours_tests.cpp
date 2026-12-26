@@ -87,8 +87,7 @@ TEST_CASE("placement_check: the search finds the pairs the sort along one axis f
       CAPTURE(seed);
       for (const f64 float_m : {0.0, 0.05}) {
         CAPTURE(float_m);
-        const Vector<UprightBounds> bounds =
-            scenes::upright_bounds(shape.make(800, seed), float_m);
+        const Vector<UprightBounds> bounds = scenes::upright_bounds(shape.make(800, seed), float_m);
         Found ruled, sorted, searched;
         each_with_each(bounds, ruled);
         const NeighbourCost before = sort_along_one_axis(bounds, sorted);

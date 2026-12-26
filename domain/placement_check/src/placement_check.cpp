@@ -516,8 +516,7 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
     } else {
       solid.stands = under.gap <= used.float_m || (box.flags & k_may_float) != 0;
       if (solid.hi.y < under.lowest) {
-        out.add(make_finding(Rule::Buried, Detail::None, box.id, Id128{},
-                             under.lowest - solid.hi.y,
+        out.add(make_finding(Rule::Buried, Detail::None, box.id, Id128{}, under.lowest - solid.hi.y,
                              WorldPos{solid.centre.x, solid.hi.y, solid.centre.z}));
       }
     }
@@ -577,8 +576,8 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
   }
   // Once for the table, and not for each box that would have asked it: the fault is the table's.
   if (report.access_unasked > 0u) {
-    out.add(make_finding(Rule::Unreachable, Detail::NoWalkerWidth, Id128{}, Id128{}, 0.0,
-                         WorldPos{}));
+    out.add(
+        make_finding(Rule::Unreachable, Detail::NoWalkerWidth, Id128{}, Id128{}, 0.0, WorldPos{}));
   }
 
   out.finish(report);
