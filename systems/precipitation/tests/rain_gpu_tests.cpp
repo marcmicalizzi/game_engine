@@ -18,17 +18,15 @@
 #include <systems/renderer/settings.h>
 
 #include "rain_reference.h"
+#include "sheet_scene.h"
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
-#include <fstream>
 #include <string>
 #include <utility>
-#include <vector>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -57,64 +55,6 @@ struct Gpu {
   }
 };
 
-void put(std::vector<u8>& out, const void* bytes, usize n) {
-  const u8* b = static_cast<const u8*>(bytes);
-  out.insert(out.end(), b, b + n);
-}
-void put_u32(std::vector<u8>& out, u32 v) { put(out, &v, 4); }
-
-// One flat rectangle of a black, rough material as a GLB: `a`, and the two sides from it. Its front
-// faces cross(u, v).
-bool write_sheet(const std::string& path, Vec3 a, Vec3 u, Vec3 v) {
-  const Vec3 corners[4] = {a, a + u, a + u + v, a + v};
-  const Vec3 normal = normalize(cross(u, v));
-  std::vector<u8> bin;
-  Vec3 lo = a;
-  Vec3 hi = a;
-  for (const Vec3& p : corners) {
-    put(bin, &p, 12);
-    lo = Vec3{std::fmin(lo.x, p.x), std::fmin(lo.y, p.y), std::fmin(lo.z, p.z)};
-    hi = Vec3{std::fmax(hi.x, p.x), std::fmax(hi.y, p.y), std::fmax(hi.z, p.z)};
-  }
-  for (u32 i = 0; i < 4; ++i)
-    put(bin, &normal, 12);
-  for (const u32 i : {0u, 1u, 2u, 0u, 2u, 3u})
-    put_u32(bin, i);
-  const auto vec = [](Vec3 p) {
-    const auto n = [](f32 x) { return std::to_string(static_cast<f64>(x)); };
-    return "[" + n(p.x) + "," + n(p.y) + "," + n(p.z) + "]";
-  };
-  std::string json =
-      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
-      "\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
-      "\"NORMAL\":1},\"indices\":2,\"material\":0}]}],\"materials\":[{\"doubleSided\":true,"
-      "\"pbrMetallicRoughness\":{\"baseColorFactor\":[0,0,0,1],\"metallicFactor\":0,"
-      "\"roughnessFactor\":1}}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,"
-      "\"count\":4,\"type\":\"VEC3\",\"min\":" +
-      vec(lo) + ",\"max\":" + vec(hi) +
-      "},{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
-      "{\"bufferView\":2,\"componentType\":5125,\"count\":6,\"type\":\"SCALAR\"}],"
-      "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
-      "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
-      "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":24}],\"buffers\":[{\"byteLength\":120}]}";
-  while (json.size() % 4 != 0)
-    json += ' ';
-  std::vector<u8> glb;
-  put_u32(glb, 0x46546c67u);  // "glTF"
-  put_u32(glb, 2u);
-  put_u32(glb, static_cast<u32>(12 + 8 + json.size() + 8 + bin.size()));
-  put_u32(glb, static_cast<u32>(json.size()));
-  put_u32(glb, 0x4e4f534au);  // "JSON"
-  put(glb, json.data(), json.size());
-  put_u32(glb, static_cast<u32>(bin.size()));
-  put_u32(glb, 0x004e4942u);  // "BIN\0"
-  put(glb, bin.data(), bin.size());
-  std::ofstream file(path, std::ios::binary);
-  if (!file.is_open()) return false;
-  file.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
-  return file.good();
-}
-
 struct Rig {
   test::TempDir tmp{"precipitation"};
   SceneData data;
@@ -127,23 +67,7 @@ struct Rig {
   // A black wall 6 m ahead of the eye, filling the view, and over the whole way to it a roof at 3 m
   // or nothing. `lamps`: the stand-in's two point lights.
   bool build(const gfx::Device& device, bool roof, bool lamps = true) {
-    SceneDesc desc;
-    desc.cache = false;
-    desc.meshes.push_back(tmp.file("wall.glb"));
-    if (!write_sheet(tmp.file("wall.glb"), Vec3{-20.0f, 0.0f, -6.0f}, Vec3{40.0f, 0.0f, 0.0f},
-                     Vec3{0.0f, 20.0f, 0.0f})) {
-      error = "the wall was not written";
-      return false;
-    }
-    if (roof) {
-      desc.meshes.push_back(tmp.file("roof.glb"));
-      if (!write_sheet(tmp.file("roof.glb"), Vec3{-20.0f, 3.0f, -7.0f}, Vec3{40.0f, 0.0f, 0.0f},
-                       Vec3{0.0f, 0.0f, 12.0f})) {
-        error = "the roof was not written";
-        return false;
-      }
-    }
-    if (!load_scene(desc, data, error)) return false;
+    if (!sheet_scene::load(tmp, roof, data, error)) return false;
     if (!build_overhead_source(data, {}, overhead, &error)) return false;  // before the upload
     RenderSettings settings;
     settings.shadows = ShadowMode::Off;

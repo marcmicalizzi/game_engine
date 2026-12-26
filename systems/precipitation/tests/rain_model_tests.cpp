@@ -1,19 +1,26 @@
 // The rain as numbers (systems/precipitation/rain_model.h) against the published relations summed
-// here a second way (docs/experiments/rain-grounding.md), and the scene's block. No device.
+// here a second way (docs/experiments/rain-grounding.md), a loaded roof's shelter, and the scene's
+// block. No device.
 #include <core/json/json.h>
 #include <core/json/json_value.h>
+#include <domain/gfx/overhead.h>
 #include <systems/precipitation/precipitation.h>
+#include <systems/renderer/overhead_map.h>
+#include <systems/renderer/scene.h>
 
 #include "rain_reference.h"
+#include "sheet_scene.h"
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
+#include <test_temp_dir.h>
 
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 
 using namespace engine;
 using namespace engine::precipitation;
@@ -189,6 +196,31 @@ TEST_CASE("rain: a drop leans downwind as it falls") {
   CHECK(f.slope.x > 0.0f);
   CHECK(f.slope.y == 0.0f);
   CHECK(static_cast<f64>(f.slope.x) == doctest::Approx(5.0 / rain_lean_speed_m_s(10.0)));
+}
+
+TEST_CASE("precipitation: a loaded roof shelters what is under it") {
+  test::TempDir tmp("precipitation");
+  renderer::SceneData data;
+  std::string error;
+  REQUIRE_MESSAGE(sheet_scene::load(tmp, true, data, error), error);
+  renderer::OverheadSource source;
+  REQUIRE_MESSAGE(renderer::build_overhead_source(data, {}, source, &error), error);
+  renderer::OverheadMap map;
+  map.create(std::move(source));
+  const WorldPos eye{0.0, 1.5, 0.0};
+  map.update(eye);
+  const gfx::OverheadParams p = map.params(eye, 1);
+  const auto dry = [&](Vec3 at) {
+    return gfx::overhead_sheltered(p, map.words().data(), at, Vec2{0.0f, 0.0f}, 0.25f);
+  };
+  // The roof is 1.5 m over the eye, 20 m to either side, 7 m ahead (-z) and 5 m behind; the wall is
+  // 6 m ahead. An edge is good to an eighth of a metre, so 0.1 m inside is dry and outside wet.
+  CHECK(dry(Vec3{0.0f, 0.0f, -1.0f}));
+  CHECK(dry(Vec3{0.4f, 0.2f, -5.9f}));
+  CHECK(dry(Vec3{-19.9f, -1.0f, 4.9f}));
+  CHECK_FALSE(dry(Vec3{0.0f, 0.0f, 5.1f}));
+  CHECK_FALSE(dry(Vec3{20.1f, 0.0f, 0.0f}));
+  CHECK_FALSE(dry(Vec3{0.0f, 1.6f, -1.0f}));  // on top of it
 }
 
 TEST_CASE("precipitation: the street's and the wood's rain is read from their files") {
