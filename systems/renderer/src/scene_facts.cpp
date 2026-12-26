@@ -294,7 +294,8 @@ SceneFactsInput scene_facts_input(const SceneDesc& desc, bool with_regions) {
     in_run[instance.mesh] = 1;
     in.placed.push_back({region_key(rx, rz), instance.mesh});
   }
-  // A file with no instance list places one identity instance of every mesh (`SceneDesc`).
+  // With no instance named, no tile's run places a mesh, so every mesh is the start's: the one mesh
+  // the load places itself, or a streamed world's (`SceneDesc::instances`).
   if (desc.instances.empty()) {
     for (u32 k = 0; k < meshes; ++k)
       outside[k] = 1;

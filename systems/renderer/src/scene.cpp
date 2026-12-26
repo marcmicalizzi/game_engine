@@ -1755,7 +1755,7 @@ void open_scene_meshes(const SceneDesc& desc, u32 count, Vector<u8>& open) {
 // level the cap left out (review of G14, 2026-11-16). A mesh's own `Mesh.texel_density` is the
 // author's word for that mesh and still caps it, read at its largest load-time instance's scale —
 // for an open mesh never under 1, the mesh at its fitted size. A scene with no instances of its own
-// (the load's default identity instances, or a grid) knows no placement at all and caps nothing.
+// (the load's default identity instance, or a grid) knows no placement at all and caps nothing.
 void cap_scene_textures(const SceneDesc& desc, std::span<const geometry::ClusterLodMesh> dags,
                         Vector<SourceMesh>& sources) {
   const f64 scene_density = desc.texel_density >= 0.0f ? static_cast<f64>(desc.texel_density)
@@ -3826,6 +3826,17 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     error = "a scene needs at least one mesh";
     return false;
   }
+  // **Several meshes and no instance is refused** (W444): the load's own instance is of mesh 0, so
+  // the rest would be loaded and never drawn, with nothing said. A streamed world's list may be
+  // empty: its reader left the placement entries in `streamed`, and their tiles place the meshes.
+  // The caller's list is what is asked, not `resolved`'s, which the streamed tail takes from.
+  if (desc.meshes.size() > 1 && desc.instances.empty() && desc.grid_instances <= 1 &&
+      desc.streamed.empty()) {
+    error = "SceneDesc::instances must name every instance of a scene of more than one mesh: " +
+            std::to_string(desc.meshes.size()) + " meshes and " +
+            std::to_string(desc.instances.size()) + " instances";
+    return false;
+  }
   SceneDesc resolved = desc;
   // The grid is hidden under terrain tiles; retaining an authored multi-kilometre source grid
   // here defeats streaming before the first frame. Its extent remains the material's UV frame.
@@ -4226,7 +4237,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     tables = Vector<geometry::ClusterPages>();
   }
 
-  // Instances: the caller's, the grid's, or one identity instance of the one mesh.
+  // Instances: the caller's, the grid's, or one identity instance of mesh 0 (the one mesh, or a
+  // streamed world's first).
   Vector<SceneInstance> instances = std::move(resolved.instances);
   const bool made_here = resolved.grid_instances > 1 || instances.empty();
   if (resolved.grid_instances > 1) {

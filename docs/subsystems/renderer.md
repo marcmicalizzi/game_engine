@@ -1334,6 +1334,8 @@ What holds it on a GPU: `tests/flora_scene_tests.cpp`'s "a tree on a tread's edg
 
 **The scene file is read with no tree of it** (D40), through **its one grammar** (F55; [scene_gen](scene_gen.md#a-scene-files-one-grammar)): `scene_gen::read_scene_text` reads the text straight into `engine.scene.Scene` ([schema](schema.md#json-text-with-no-tree)), the tree path's verdicts word for word, and only `water_channels` and `live_water` as trees, for their older shapes, and checks the format; `read_scene_props` the same, through the same function. One startup stage, `schema read`; `renderer.scene.read_text` (`bench/scene_read_bench.cpp`) times it with no device.
 
+**An empty instance list places one mesh, never several** (W444): one mesh gets one identity instance, and `load_scene` refuses a `SceneDesc` of more than one with none named, unless it asks for a grid or holds `streamed` entries, whose tiles place the meshes. A scene file may leave its list out: the reader names one instance for each of the file's own meshes.
+
 **The two CPU stages by zone** (W150; [measured](../experiments/load-cpu-stages-2026-11-18.md)): every file instance's ground is asked by place (`scene_gen::heights_by_place`, stage `instance heights`; in the file's order the `tiles` cache read the staging's tiles 2.4 times over), `SceneData::streamed` is moved out of the load's copy rather than copied (the authored entry's tree of every streamed instance), and `stream_authored` names its parts (`authored sway`, `rings`, `set`, `params`).
 
 The mask upload (W76, 2026-10-26) counts `GroundMasks::ops->present` from the provider's
