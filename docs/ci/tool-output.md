@@ -151,9 +151,9 @@ child beside the test, and in the test's own check function `Confirm-TestChild` 
 refused, since a value bound by a colon does not survive the second binding, and an error PowerShell
 raises about the call itself (a parameter the script does not have) is printed with the place it was
 called from, over several lines. On Windows such an error is expected to be broken at the console's width as
-well, wherever that width is above zero, because it now has a place in a script; that has not been seen, and
-the first Windows run is where to look: a check that matches such a message across words may need the text
-with its line ends taken out. `tools.test_child` holds all of this, and that every other tools test
+well, wherever that width is above zero, because it now has a place in a script; the first Windows run, the
+whole `msvc-debug` suite on 2026-12-25, had no check fail on it: a check that matches such a message across
+words may need the text with its line ends taken out. `tools.test_child` holds all of this, and that every other tools test
 (21 files start one), in the forms the guard holds, starts its pwsh this way or says why not on the line
 or the one above it (`# test-child: direct, <reason>`: five, four whose subject is the process itself and
 a stand-in's own text).
