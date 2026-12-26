@@ -531,18 +531,18 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     float pool_s = 0.0;
     float pool_film = 0.0;
 #endif
-    if ((material.flags & k_material_terrain_layers) != 0) {
-      if (k_scene_standing_water) {
-        pool = standing_water_at(geo, material, s.position);
+    if (k_scene_standing_water && (material.flags & k_material_terrain_layers) != 0) {
+      pool = standing_water_at(geo, material, s.position);
 #ifdef PATH_TRACE_WATER
-        // Beside what the shore gave the vertex, as in the resolve (R344), whose switch for every
-        // film leaves the ground dark and lays none.
-        standing_water_wet(pool, wet.s, wet.film);
-        if (wet.film < 0.0) pool.cover = 0.0;
+      // Beside what the shore gave the vertex, as in the resolve (R344), whose switch for every
+      // film leaves the ground dark and lays none.
+      standing_water_wet(pool, wet.s, wet.film);
+      if (wet.film < 0.0) pool.cover = 0.0;
 #else
-        standing_water_wet(pool, pool_s, pool_film);
+      standing_water_wet(pool, pool_s, pool_film);
 #endif
-      }
+    }
+    if ((material.flags & k_material_terrain_layers) != 0) {
       sampled = sample_terrain_material(geo, material, surface_uv, float2(0), float2(0),
                                         s.position, s.normal, float3(0), float3(0),
                                         length(s.position - params->camera.xyz), false,
