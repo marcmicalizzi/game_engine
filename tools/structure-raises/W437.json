@@ -1,0 +1,16 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W437",
+  "reason": "a bed its author names: the rule, what it cannot do and what a film is, on channels.md, and the cook's key on apps.md",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -2,
+    "page:docs/subsystems/apps.md": 262,
+    "page:docs/subsystems/channels.md": 6641,
+    "page:docs/ci/what-to-run.md": -7,
+    "page:docs/subsystems/animation.md": -2,
+    "page:docs/experiments/grass-sward.md": -1,
+    "page:docs/experiments/live-water-surface-grounding.md": -7
+  }
+}
