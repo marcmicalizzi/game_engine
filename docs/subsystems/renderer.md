@@ -1573,10 +1573,10 @@ not have; it could be one of "meadow", "rock"`), and a `Snow` layer, whose colou
 worked out at each point, so that its entry has no mean to bake. Of two layers with one name,
 without masks, the first is taken; with masks two of one name are refused already. The layers'
 means are decoded with the C library's `pow`: they decide no terrain key, so two toolchains may
-keep two texture cache entries for one root and never draw a wrong picture. **None named, nothing moves**: the empty field is left out of the hashed text, so
-every terrain keeps its key, and the bake starts from the sand's own constants (`surface_of`,
-`terrain.cpp`). A named one keys the terrain's container apart. The mask level's key never sees the
-field.
+keep two texture cache entries for one root and never draw a wrong picture. **None named, nothing
+moves**: the empty field is left out of the hashed text, so every terrain keeps its key, and the
+bake starts from the sand's own constants (`surface_of`, `terrain.cpp`). A named one keys the
+terrain's container apart. The mask level's key never sees the field.
 
 **What it does not do.**
 

@@ -578,7 +578,8 @@ void bake_as_a_load(const TerrainDesc& t, u32 side, assets::MeshData& mesh, Vect
 
 TEST_CASE("renderer: a terrain root that is not named keeps its key and its maps") {
   // Nothing here names the new field, so the case compiles on the tree before it, where its pin was
-  // taken (msvc-debug, 2026-12-26). No image: the key is then a function of the block's text and its layers' empty paths.
+  // taken (msvc-debug, 2026-12-26). No image: the key is then a function of the block's text and
+  // its layers' empty paths.
   TerrainDesc t = ground("");
   Vector<u8> colour, rough;
   bake_terrain_maps(t, 4, colour, rough);
@@ -723,16 +724,16 @@ TEST_CASE("renderer: a ridge keeps its own rock over a named root") {
         // Past the blend's band (0.35) it is rock alone: 0.47, 0.39, 0.32 linear at roughness 0.78,
         // which are sRGB 182.4, 167.7, 153.3 and 198.9.
         ++rock;
-        wrong += colour[o] != 182 || colour[o + 1] != 168 || colour[o + 2] != 153 ||
-                         rough[o + 1] != 199
-                     ? 1u
-                     : 0u;
+        wrong +=
+            colour[o] != 182 || colour[o + 1] != 168 || colour[o + 2] != 153 || rough[o + 1] != 199
+                ? 1u
+                : 0u;
       } else if (weight == 0.0f) {
         ++plain;
-        wrong += colour[o] != 64 || colour[o + 1] != 128 || colour[o + 2] != 192 ||
-                         rough[o + 1] != 128
-                     ? 1u
-                     : 0u;
+        wrong +=
+            colour[o] != 64 || colour[o + 1] != 128 || colour[o + 2] != 192 || rough[o + 1] != 128
+                ? 1u
+                : 0u;
       }
     }
   REQUIRE(rock > 0);
@@ -798,10 +799,10 @@ TEST_CASE("renderer: every reader of a terrain's root reads what its named layer
     REQUIRE(image::decode_image({bytes.data(), bytes.size()}, decoded, 4, &error));
     u32 wrong = 0;
     for (u32 p = 0; p < decoded.pixels.size(); p += 4)
-      wrong += decoded.pixels[p] != 64 || decoded.pixels[p + 1] != 128 ||
-                       decoded.pixels[p + 2] != 192
-                   ? 1u
-                   : 0u;
+      wrong +=
+          decoded.pixels[p] != 64 || decoded.pixels[p + 1] != 128 || decoded.pixels[p + 2] != 192
+              ? 1u
+              : 0u;
     CHECK(decoded.width == 16);
     CHECK(wrong == 0);
     CHECK(data.ground_albedo.x == mesh.materials[1].emissive.x);
