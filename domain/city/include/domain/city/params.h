@@ -116,6 +116,7 @@ struct Rules {
   u32 elevator_floors = 5;
   u32 units_per_elevator = 60;
   u32 workplaces_per_elevator = 250;
+  // SOURCE-OWED: the three spans are choices, city.schema's defaults (roadmap P75).
   i32 max_span_cm = 900;
   i32 max_span_house_cm = 700;
   i32 max_span_hall_cm = 3000;
@@ -125,6 +126,7 @@ struct Rules {
   i32 window_cm = 140;
   i32 window_sill_cm = 90;
   i32 window_head_cm = 230;
+  // SOURCE-OWED: the bed and its clearance are choices, city.schema's defaults (roadmap P75).
   i32 bed_width_cm = 160;
   i32 bed_length_cm = 200;
   i32 bed_clearance_cm = 60;

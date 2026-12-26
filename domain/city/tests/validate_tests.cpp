@@ -175,6 +175,7 @@ TEST_CASE("city validators: fit") {
   CHECK(r1.by_rule[static_cast<u32>(Rule::FitBed)] == 1);
   // The bed rule at its edge, in numbers and not through the arithmetic the grammar shares with it
   // (src/rule_limits.h): a 160 by 200 cm bed with 60 cm at its side and foot is 220 by 260 cm.
+  // Those are the declared defaults, choices and not published figures (SOURCE-OWED, roadmap P75).
   const auto bed_failures = [&](i32 w, i32 d) {
     r.x1 = r.x0 + w;
     r.z1 = r.z0 + d;
@@ -218,7 +219,8 @@ TEST_CASE("city validators: structure") {
   const Report r = check(plan, b);
   CHECK_MESSAGE(only(r, {Rule::StructureSpan}), rules_of(r));
   // A frame's limit and a house's, each at the limit and a centimetre past it, in numbers and not
-  // through the arithmetic the grammar shares with the rule (src/rule_limits.h).
+  // through the arithmetic the grammar shares with the rule (src/rule_limits.h). 900 and 700 are
+  // the declared defaults, choices and not published figures (SOURCE-OWED, roadmap P75).
   Building frame = make(plan, lot_of(plan, Archetype::ApartmentTower));
   frame.bay_z_cm = 900;
   CHECK(check(plan, frame).passed());
