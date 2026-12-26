@@ -88,13 +88,13 @@ as measured that was not.
   Sandstone 17-183 m, cliff; Hermit 30-274 m, slope; the Supai Group's four units 30-90 m (slope),
   about 90 m (cliff and slope), 30-60 m (ledge and slope) and 60-200 m (ledge and cliff); Redwall
   Limestone 120-240 m, cliff; Muav 41-252 m, cliff; Bright Angel Shale 82-137 m, slope; Tapeats
-  Sandstone 30-100 m, cliff. No survey text that gives these thicknesses could be opened on 2026-12-23
+  Sandstone 30-100 m, cliff. No survey text giving these thicknesses could be opened on 2026-12-23
   (the US Geological Survey's host refused map I-2688, and the National Park Service's inventory report
-  NRR-2020/2195 is larger than could be fetched), so they pin nothing new. Read that day: the Park
-  Service's "Geologic Formations" page, with the Coconino and Redwall as cliffs and the Bright Angel and
+  NRR-2020/2195 was too large to fetch), so they pin nothing new. Read that day: the Park Service's
+  "Geologic Formations" page (no terms noted), with Coconino and Redwall as cliffs, Bright Angel and
   Hermit as slopes; and, as a cross-check only, a student paper of a University of California, Davis
-  course (Kercher 2012, Appendix C), which agrees on the Hermit and the Bright Angel, has the Tapeats at
-  46-76 m, inside the range here, and differs on the Supai's ledge-and-cliff unit (290-410 m) and the
+  course (Kercher 2012, Appendix C; no terms noted), which agrees on Hermit and Bright Angel, has Tapeats at
+  46-76 m, in the range here, and differs on the Supai's ledge-and-cliff unit (290-410 m) and the
   Muav (200-430 m). So: **a member is tens of metres to a
   couple of hundred, cliff-formers and slope-formers alternate, and the units between ("ledge and slope") are a real third kind** —
   thin resistant beds in a weak interval.

@@ -139,11 +139,11 @@ question 3).
 
 | What | Value | Source |
 |---|---|---|
-| A fresh leaf: blue and red 0.04–0.06, green 0.10–0.15 | the engine's live leaf, **(0.055, 0.12, 0.035)** r, g, b, `k_sward_leaf_albedo` | stated band means inside Asner 1998 and Jensen 2007's ranges ([grass sward](grass-sward.md), read there) |
+| A fresh leaf: blue and red 0.04–0.06, green 0.10–0.15 | the engine's live leaf, **(0.055, 0.12, 0.035)** r, g, b, `k_sward_leaf_albedo` | stated band means inside Asner 1998 and Jensen 2007's ranges ([grass sward](grass-sward.md)) |
 | C3 grass leaf, 400–700 nm mean | reflectance 0.05; crops 0.08 reflect and 0.05 transmit | Majasalmi and Bright 2019, *Geosci. Model Dev.* 12:3923, CC BY 4.0 ([grass kinds §7](grass-kinds.md#7-light-through-a-blade), read there) |
 | A grass blade's transmission as a share of its reflectance | **0.8** (0.63 to 1.0 by the same paper), `geometry::k_grass_blade_transmission` | the same |
 | Broadleaf deciduous temperate, 400–700 nm | reflectance 0.08, transmittance 0.06 (0.75 of it) | the same paper ([foliage](foliage-two-sided-light.md#what-the-literature-says), read there) |
-| A standing dead grass canopy | (0.16, 0.135, 0.085) r, g, b | stated band means, [grass sward](grass-sward.md) (read there): a canopy's, darker than one dead leaf |
+| A standing dead grass canopy | (0.16, 0.135, 0.085) r, g, b | stated band means, [grass sward](grass-sward.md): a canopy's, darker than one dead leaf |
 | One dead reed, cattail or sedge leaf | **not read**; the generator's placeholder (0.32, 0.22, 0.105) stands, marked not verified | — |
 
 **Taken by the design**: the monocots' live blade the engine's live leaf (0.055, 0.12, 0.035); a
@@ -415,7 +415,7 @@ australis*; the repository pages and licence statements of `jbferet/prospect`, P
 two data pages and `ccrtm`'s data page; Villa et al. 2021's preprint (*Plant Methods* 17:115), in
 part, which gives no pigment or reflectance number for the wetland species it measured
 (*Phragmites*, *Nuphar*, *Nymphaea*) in its text. **Read there** (the engine's pages): Majasalmi and
-Bright 2019; Asner 1998 and Jensen 2007's ranges; Hovi et al. 2022. **Snippet**: Kew GrassBase,
+Bright 2019; Hovi et al. 2022. **How read, not recorded**: Asner 1998 and Jensen 2007. **Snippet**: Kew GrassBase,
 Watson and Dallwitz, USGS and University of Washington Bothell's cattail pages, Crookston and Moss
 1974, the 2021 grassland PROSPECT study. **Not read** (no number of theirs is used): Féret et al.
 2017 and 2008, Jacquemoud and Baret 1990, Jacquemoud and Ustin's chapter, Féret et al.'s

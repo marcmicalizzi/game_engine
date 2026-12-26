@@ -254,16 +254,16 @@ Wetness moves half its value of the soil's share and three tenths of the thatch'
 tenths of the soil's and two tenths of the thatch's (`sward_floor_mix`). The canopy LAIs sit inside the
 grassland mean plus two deviations, taller and closed swards higher.
 
-**Their reflectance against the blade.** In the visible, plant litter and soil cannot be told apart by
-reflectance alone — only the 2.1 µm cellulose-lignin absorption separates them, and it fades as litter
-ages (Nagler, Daughtry and Goward 2000, *Remote Sensing of Environment* 71: 207–215). Standing litter
-has a disproportionate effect on a grassland canopy's reflectance, and leaf area and leaf angle are its
-main controls (Asner 1998, *Remote Sensing of Environment* 64: 234–253). So the floor's parts take
-linear albedos inside the visible ranges those papers' spectra span, as **stated design values**:
+**Their reflectance against the blade.** Visible reflectance alone cannot tell plant litter from
+soil: only the 2.1 µm cellulose-lignin absorption separates them, and it fades as litter ages (Nagler,
+Daughtry and Goward 2000, *Remote Sensing of Environment* 71: 207–215). Standing litter
+disproportionately affects a grassland canopy's reflectance, and leaf area and angle are its main
+controls (Asner 1998, *Remote Sensing of Environment* 64: 234–253; how either was read is not
+recorded). So the floor's parts take linear albedos inside the visible ranges those papers' spectra span, as **stated design values**:
 thatch (decaying, on the ground, not standing straw) **(0.20, 0.165, 0.10)**, rising to the red;
 moss **(0.045, 0.075, 0.025)**; a moist organic loam **(0.085, 0.065, 0.045)**. The blade keeps its
 material's (0.09, 0.22, 0.06). Roughness: thatch 0.80 (± 0.03 grain), moss 0.95, soil 0.92, the blade
-its 0.70 — the floor is the matte part of a meadow, which is what "too shiny" asked for.
+its 0.70: the floor is the matte part of a meadow, which is what "too shiny" asked for.
 
 **Why the floor is darker than the blades near the eye.** In the reference reels the ground between
 grass crowns is dark: r01's grazed turf on the ridge and its tall flowering meadow, r24's tussock bank
@@ -290,11 +290,11 @@ colours now come from the form's canopy leaf area (the table above), not the dra
 - **Far, the canopy.** The cover along a 10° view, `1 − exp(−0.5 LAI_canopy / sin 10°)`, is 0.987 for
   the short tussock and above 0.996 for the others, so the far colour is the canopy's.
 
-**The canopy's colour.** Green vegetation absorbs in the blue (chlorophyll and carotenoids, about
-450 nm) and the red (chlorophyll, about 670 nm) and reflects most near 550 nm; a single fresh leaf
-reflects roughly 0.04–0.06 of the blue and red and 0.10–0.15 of the green, and a closed canopy less,
+**The canopy's colour.** Green vegetation absorbs blue (chlorophyll and carotenoids, about
+450 nm) and red (chlorophyll, about 670 nm) and reflects most near 550 nm; a fresh leaf
+reflects about 0.04–0.06 of the blue and red and 0.10–0.15 of the green, and a closed canopy less,
 its leaves shading each other (Asner 1998; the standard curve in Jensen, *Remote Sensing of the
-Environment*, 2007, ch. 11). No measured band table for these species was found this session (the
+Environment*, 2007, ch. 11; how either was read is not recorded). No measured band table for these species was found (the
 turfgrass radiometry of Bremer et al. 2011, *Crop Science* 51: 2219–2227, could not be read), so the
 values are **stated band means inside those ranges**, linear:
 
@@ -759,13 +759,13 @@ would then measure its convergence. `ENGINE_SWARD_STEPS_HEIGHT=2160` runs it at 
 suites run it at 1080 rows.
 
 Per pair, over the **window** (the strip's pixels on either side): coverage (the strip's pixels,
-after over before); **ΔE\*ab (CIE 1976)** between the mean colours of the strip's own pixels and
+after over before); **ΔE\*ab (CIE 1976)** between the mean colours of the strip's pixels and
 of the whole window, a mean being the mean of linear light converted once to CIELAB (sRGB
 primaries, D65, the CIE's ε and κ), where 2.3 is the usual just-noticeable difference (Sharma
-2003); the top edge's rise, the mean over columns of the topmost strip pixel, in pixels and in cm
-at the strip; and the share of the window whose pixel moves by more than 10 ΔE\*ab (a threshold
-that is this row's own choice, well above the noticeable, so it counts redrawn structure rather
-than shading noise; it has no citation). Along a walk
+2003; how it was read is not recorded); the top edge's rise, the mean over columns of the topmost
+strip pixel, in pixels and cm at the strip; and the share of the window whose pixel moves by over
+10 ΔE\*ab (this row's own uncited threshold, well above the noticeable, so it counts redrawn
+structure rather than shading noise). Along a walk
 (CPU, `crossings_per_second`): the patches a second whose centre crosses a hand-off's distance
 inside the frame, at 1.4 and 4.5 m/s on a 1 m lattice, which the tool's case holds to the flux
 v 2d sin(half-angle) within 5 %.

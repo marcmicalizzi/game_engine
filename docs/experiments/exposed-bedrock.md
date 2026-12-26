@@ -81,17 +81,17 @@ fitted to it; the two agree only in rising from the same slope to the same slope
 **Resistant beds stand as risers, weak ones weather back into benches.** The form is often said to
 have named a rock: "trap", from the Swedish for a stair, for the terraces that piled basalt sheets
 weather into (*Encyclopaedia Britannica* 1911, "Basalt"). **A letter on the early texts differs**: Hawkes
-("Trap", correspondence, *Geological Magazine*, pp. 77–78, doi 10.1017/S0016756800073544, read
+("Trap", correspondence, *Geological Magazine*, pp. 77–78, year and volume not noted, doi 10.1017/S0016756800073544, read
 2026-12-23 in the PDF's text; its rights field bars passing it on without the publisher's leave) finds the terrace story in Lyell in 1833, but the
-word itself in Rinman in 1754, for dykes that break into rectangular blocks, and in 1776 Bergman
-deriving it from blocks like the stones of a stair; he concludes that the jointing gave the name.
+word in Rinman in 1754, for dykes that break into rectangular blocks, and in 1776 Bergman
+deriving it from blocks like the stones of a stair, and concludes jointing gave the name.
 In the Colorado Plateau "differences in the composition, hardness, arrangement, and
 thickness of the rock layers determine their ability" to form cliffs, ledges or slopes, and a cliff
 former stands only while its cap does: "even a few feet of the Kayenta protect the rock beneath"
 (Lohman, USGS Bulletins 1327 and 1393; source). Selby (1980, *Zeitschrift für Geomorphologie* 24,
 31–51; secondary, Moore, Sanders, Dietrich and Glaser 2009, *ESPL* 34, 1339–1352) "showed that
 variations in rock mass strength along a vertical cliff profile correlated with changing
-lithology", with "steeper slopes on stronger rocks". We did not reach a primary text that states
+lithology", with "steeper slopes on stronger rocks". No primary text reached states
 a riser's height as a function of its bed's thickness; the rule below is geometry.
 
 **A ledge's height is its bed's thickness, measured up.** A resistant unit of thickness `T`
