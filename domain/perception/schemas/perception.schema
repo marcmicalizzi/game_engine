@@ -16,6 +16,7 @@ struct Sound @version(1) @kind(event) {
   loudness_cdb: i32 = 0
   /// The propagation budget: the longest path, in centimetres, the noise is followed along.
   budget_cm: i32 = 0
-  /// The game's own tag for what kind of noise it was; the engine does not read it.
-  kind: u32 = 0
+  /// The game's own tag for what kind of noise it was; the engine does not read it. Eight bytes, so
+  /// that the payload has no padding: the bus hashes a payload's bytes.
+  kind: u64 = 0
 }

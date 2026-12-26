@@ -59,7 +59,7 @@ So an event's cost is the regions inside its budget, at most the cap, and never 
 
 ## The bus
 
-`perception::SoundInbox` (`sound_inbox.h`) is the module's use of the world event bus ([events](events.md)): `attach(bus)` registers the schema type `engine.perception.Sound` (`at`, a world position; `source`; `loudness_cdb`; `budget_cm`; `kind`, the game's own tag) and subscribes to it, and the inbox then holds the tick's sounds in the order the bus delivered them, which is a function of the world. A host resolves them after `EventsIn` and clears the inbox: `source_from(sound, nav_origin)` brings the event's world position into the navigation mesh's frame once, in f64, before anything is narrowed. A tick with no sound delivers nothing and nothing runs. No host makes a bus or an inbox yet, as no host makes a bus for any consumer ([events](events.md#what-is-left-open)); the case drives one by hand.
+`perception::SoundInbox` (`sound_inbox.h`) is the module's use of the world event bus ([events](events.md)): `attach(bus)` registers the schema type `engine.perception.Sound` (`at`, a world position; `source`; `loudness_cdb`; `budget_cm`; `kind`, the game's own tag, a u64 so that the 56-byte payload has no padding: the bus hashes a payload's bytes, and padding carries whatever memory held) and subscribes to it, and the inbox then holds the tick's sounds in the order the bus delivered them, which is a function of the world. A host resolves them after `EventsIn` and clears the inbox: `source_from(sound, nav_origin)` brings the event's world position into the navigation mesh's frame once, in f64, before anything is narrowed. A tick with no sound delivers nothing and nothing runs. No host makes a bus or an inbox yet, as no host makes a bus for any consumer ([events](events.md#what-is-left-open)); the case drives one by hand.
 
 **Owned data.** `Hearing` owns its config, its spreading table and the flood's scratch (24 bytes a region of the graph's node array, stamped by flood so nothing is cleared between events; it grows when the graph's array does, which is the world streaming in and not an event). `SoundInbox` owns the sounds delivered since its last `clear`. The module owns no world state: the graph is nav's, the listeners and their thresholds the caller's.
 
@@ -129,7 +129,7 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 | LOD policy | `HearingConfig::lod_tiers`, `Hearing::asks()` | done |
 | Determinism | `perception::k_determinism` = `hashed`, through `hash_heard` | done; pinned under Clang and GCC |
 | Zero cost when unused | no sounds, no work: per event, never per tick | done |
-| Tests and size table | `tests/hearing_tests.cpp`, `tests/hearing_graph_tests.cpp`, `tests/sound_inbox_tests.cpp`, `tests/size_table.cpp` (`Listener` 32, `Heard` 16, `SoundSource` 20, `PointCm` 24, `HearingConfig` 16, `HearingResult` 24) | done |
+| Tests and size table | `tests/hearing_tests.cpp`, `tests/hearing_graph_tests.cpp`, `tests/sound_inbox_tests.cpp`, `tests/size_table.cpp` (`Listener` 32, `Heard` 16, `SoundSource` 20, the event `Sound` 56, `PointCm` 24, `HearingConfig` 16, `HearingResult` 24) | done |
 | Bench | `domain/perception/bench/perception_bench.cpp` | done |
 | Removal proof | `ENGINE_WITH_PERCEPTION`, off in the minimal build | configured in `linux-clang-minimal`: the module is skipped and listed under `disabled_capabilities` |
 

@@ -15,6 +15,9 @@ using namespace engine::perception;
 ENGINE_EXPECT_SIZE(32, 8, Listener);
 ENGINE_EXPECT_SIZE(16, 8, Heard);
 ENGINE_EXPECT_SIZE(20, 4, SoundSource);
+// The payload the bus copies for each sound: a position (24), an id (16), a level and a budget
+// (4 and 4) and a tag (8). It has no padding, and must have none: the delivery hash reads its bytes.
+ENGINE_EXPECT_SIZE(56, 8, Sound);
 ENGINE_EXPECT_SIZE(24, 8, PointCm);
 ENGINE_EXPECT_SIZE(16, 4, HearingConfig);
 ENGINE_EXPECT_SIZE(24, 4, HearingResult);
