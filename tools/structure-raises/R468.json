@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R468",
+  "reason": "A detail map on a mesh material: the material upload hands its table to the records, the GPU scene holds the images and the records it made, and the two pages say what a detail changes, which materials refuse one and what a scene with none pays",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 1,
+    "renderer.gpu_scene_h.lines": 18,
+    "page:docs/subsystems/renderer.md": 4677,
+    "page:docs/subsystems/gfx.md": 707
+  }
+}
