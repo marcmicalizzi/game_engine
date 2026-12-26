@@ -599,6 +599,10 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
   const ScopedTunable spread("renderer.gi.spread", mode.levers);
   const ScopedTunable memory("renderer.gi.memory", mode.levers);
   const ScopedTunable guide("renderer.gi.guide", mode.levers);
+  // The two pictures are compared, and with the bounce on a full bucket and the young cells' rays
+  // go by the order the card's threads arrive (R500): a cache wide enough, and no young rays.
+  const ScopedTunable cache("renderer.gi.cache_mib", "1024");
+  const ScopedTunable young("renderer.gi.young_rays", "false");
   std::vector<f64> lit, down;
   for (const bool on : {true, false}) {
     Rig rig;
