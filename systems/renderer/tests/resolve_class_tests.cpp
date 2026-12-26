@@ -512,12 +512,13 @@ TEST_CASE("resolve classes: a class drawn by its own module draws the one draw's
   const std::string plane = tmp.file("plane");
   REQUIRE(write_stochastic_plane(plane));
   // A layered ground of 64 m with one layer, under a sky: the eye 3 m over it, towards the
-  // horizon, sees the ground and, past its edge, the sky. A plane edge-on to the eye at the origin
-  // whose material asks for stochastic sampling makes the scene's variant the one with the
+  // horizon, sees the ground and, past its edge, the sky. A plane loaded beside it and placed
+  // nowhere, whose material asks for stochastic sampling, makes the scene's variant the one with the
   // stochastic define (built textures, so through a derived-data root in the scratch directory).
   const auto ground_scene = [&](SceneDesc& desc) {
     desc.meshes.push_back("");
     desc.meshes.push_back(plane + "/plane.gltf");
+    desc.instances.push_back(SceneInstance{0, Transform3::identity()});  // the ground alone
     desc.terrain.enabled = true;
     desc.terrain.size = 33;
     desc.terrain.extent = 64;

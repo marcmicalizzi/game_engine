@@ -1043,6 +1043,7 @@ TEST_CASE("flora motion: a gale's LOD caps leave the terrain rings' padding whol
   SceneDesc desc;
   desc.meshes.push_back(palm);
   desc.meshes.push_back("");  // the terrain's own mesh
+  desc.instances.push_back(SceneInstance{0, Transform3::identity()});  // the palm alone
   desc.ddc = tmp.file("ddc");
   desc.cache = true;
   desc.terrain.enabled = true;
@@ -1056,7 +1057,7 @@ TEST_CASE("flora motion: a gale's LOD caps leave the terrain rings' padding whol
   SceneData data;
   std::string error;
   REQUIRE_MESSAGE(load_scene(desc, data, error), error);
-  // A desc places its first mesh; the terrain's identity instance goes last, as a scene file's does
+  // The desc places the palm; the terrain's identity instance goes last, as a scene file's does
   // (its materials are the GPU scene's to give it).
   REQUIRE(data.terrain_mesh < data.parts.size());
   REQUIRE(data.instances.size() == 1);
