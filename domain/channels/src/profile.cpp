@@ -352,6 +352,18 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
   for (const f64 w : line.width)
     if (!(w > 0.0) || !std::isfinite(w))
       return refuse(error, line.name, "its width must be positive");
+  const bool bed_named = line.bed_width_m != 0.0;
+  if (bed_named) {
+    if (!(line.bed_width_m >= options.lattice_m) || !std::isfinite(line.bed_width_m))
+      return refuse(error, line.name,
+                    "its bed's named width must be a lattice at least (0 where it names none)");
+    if (!line.width.empty())
+      return refuse(error, line.name, "it carries a width a point or names its bed's, not both");
+    if (1.5 * line.bed_width_m + 4.0 * options.lattice_m > k_section_samples * options.lattice_m)
+      return refuse(error, line.name,
+                    "its bed's named width is too wide for the lattice (a section is read 4000 "
+                    "samples each side at the most): solve it on a coarser one");
+  }
   if (!line.d84.empty() && line.d84.size() != count)
     return refuse(error, line.name, "its bed's D84 is absent or one a point");
   for (const f64 d : line.d84)
@@ -380,13 +392,17 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
   c.nodes = steps + 1;
   c.run = total / static_cast<f64>(steps);
   c.step = options.lattice_m;
-  f64 widest = 0.0;
+  // A bed an author names (W437) is one width for the whole line, and bounds the section, the
+  // thalweg and the direction as a planner's widths do; what it says besides is at the crests.
+  const bool bounded = bed_named || !line.width.empty();
+  f64 widest = line.bed_width_m;
   for (const f64 w : line.width)
     widest = std::max(widest, w);
   // Across: where the line names its bed's width, one and a half of the widest each side (a
   // mouth's fan opens the cut past its width) and four lattices more, so both crests are seen.
-  const f64 half = line.width.empty() ? options.reach_m : 1.5 * widest + 4.0 * options.lattice_m;
-  c.centre = std::clamp<u32>(static_cast<u32>(std::ceil(half / c.step)), 2, 4000);
+  const f64 half = bounded ? 1.5 * widest + 4.0 * options.lattice_m : options.reach_m;
+  c.centre = std::clamp<u32>(static_cast<u32>(std::ceil(half / c.step)), 2,
+                             static_cast<u32>(k_section_samples));
   c.across = 2 * c.centre + 1;
   const u32 n = c.nodes;
   c.x.resize(n);
@@ -431,9 +447,9 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
       // at the lip of a step) swung its sections through 120 degrees in under a metre, and they
       // reached over the lip and read the step's foot as the station's bed. A line that names
       // no width keeps the one step.
+      const f64 bed_width = bed_named ? line.bed_width_m : c.width[k];
       const u32 reach_nodes =
-          line.width.empty() ? 1u
-                             : std::max<u32>(1, static_cast<u32>(0.5 * c.width[k] / c.run + 0.5));
+          bounded ? std::max<u32>(1, static_cast<u32>(0.5 * bed_width / c.run + 0.5)) : 1u;
       const u32 p = k > reach_nodes ? k - reach_nodes : 0u;
       const u32 r = std::min(k + reach_nodes, n - 1);
       const f64 dx = c.x[r] - c.x[p], dz = c.z[r] - c.z[p];
@@ -460,11 +476,10 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
       // bench whose downhill bank is missing it ran down the hillside to the section's end or into
       // the line's own next leg below a switchback, and the station stood there, metres under the
       // ground at the line. A line that names no width keeps the nearest hollow.
-      const u32 reach = line.width.empty()
-                            ? 0u
-                            : std::min<u32>(c.centre, static_cast<u32>(0.5 * c.width[k] / c.step));
-      const u32 lo = line.width.empty() ? 0u : c.centre - reach;
-      const u32 hi = line.width.empty() ? c.across - 1 : c.centre + reach;
+      const u32 reach =
+          bounded ? std::min<u32>(c.centre, static_cast<u32>(0.5 * bed_width / c.step)) : 0u;
+      const u32 lo = bounded ? c.centre - reach : 0u;
+      const u32 hi = bounded ? c.centre + reach : c.across - 1;
       u32 t = c.centre;
       for (u32 e = 1; e <= reach; ++e) {
         if (row[c.centre + e] < row[t]) t = c.centre + e;
@@ -487,30 +502,36 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
       // section with no bank (a floor filled flat that no cut crosses, a level spur falling away
       // each side) wets its flat and carries its water as a sheet over it. Held at the thalweg,
       // such a section wet nothing at any level, and its line was refused.
-      u32 crest = t;
-      bool level_bed = true;
-      for (u32 j = t + 1; j < c.across; ++j) {
-        level_bed = level_bed && row[j] == row[t];
-        if (row[j] > row[crest] || level_bed) {
-          crest = j;
-        } else if (row[j] < row[crest] - k_bank_crest_drop_m -
-                                k_bank_crest_drop_share * (row[crest] - row[t])) {
-          break;
+      // **Inside a bed its author names a rise is the bed's shape** (W437; channels.md, "A bed its
+      // author names"): the walk crosses it to `bed_end`, the last sample inside half the named
+      // width, whatever the ground does, and the rule above starts afresh there. The bank is the
+      // higher of what the bed holds and what the walk past it finds, so a width named past the
+      // banks still finds them. A line that names no bed starts at the thalweg and is as it was.
+      const auto crest_of = [&](bool left, u32 bed_end) {
+        const u32 last = left ? c.across - 1 : 0u;
+        bool level_bed = true;
+        u32 j = t;
+        u32 inside = t;
+        while (j != bed_end) {
+          j = left ? j + 1 : j - 1;
+          level_bed = level_bed && row[j] == row[t];
+          if (row[j] >= row[inside]) inside = j;
         }
-      }
-      c.left_end[k] = crest;
-      crest = t;
-      level_bed = true;
-      for (u32 j = t; j-- > 0;) {
-        level_bed = level_bed && row[j] == row[t];
-        if (row[j] > row[crest] || level_bed) {
-          crest = j;
-        } else if (row[j] < row[crest] - k_bank_crest_drop_m -
-                                k_bank_crest_drop_share * (row[crest] - row[t])) {
-          break;
+        u32 crest = j;
+        while (j != last) {
+          j = left ? j + 1 : j - 1;
+          level_bed = level_bed && row[j] == row[t];
+          if (row[j] > row[crest] || level_bed) {
+            crest = j;
+          } else if (row[j] < row[crest] - k_bank_crest_drop_m -
+                                  k_bank_crest_drop_share * (row[crest] - row[t])) {
+            break;
+          }
         }
-      }
-      c.right_end[k] = crest;
+        return row[inside] > row[crest] ? inside : crest;
+      };
+      c.left_end[k] = crest_of(true, bed_named ? hi : t);
+      c.right_end[k] = crest_of(false, bed_named ? lo : t);
       // **A side with no bank is an edge** (W131): a crest no higher than the thalweg holds no
       // water, so it is not a bank the level is lowered to (that wrote a bench's water down to its
       // own bed, a 5 mm film); the level is held to the edge plus the section's critical depth
@@ -1155,6 +1176,12 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
       if (opened[index] != 0) ++stats.open_bank;
       st.flags |= scene_gen::k_channel_over_bank;
       ++stats.over_bank;
+      // The depth its discharge asks: normal depth, or the solved one where that is the less (a
+      // bed that climbs has no normal depth, and a drawdown stands under it).
+      if (lowered) {
+        const f64 asked = std::min(solver.normal(o.node), o.level) - bed;
+        if (st.depth < k_short_depth_share * asked) ++stats.short_of_flow;
+      }
       if (st.over_m > stats.over_bank_worst_m) {
         stats.over_bank_worst_m = st.over_m;
         stats.over_bank_at = WorldPos{st.x, level, st.z};
