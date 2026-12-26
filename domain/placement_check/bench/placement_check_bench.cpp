@@ -1,12 +1,13 @@
 // What a check costs (docs/subsystems/placement_check.md, "Performance notes"): over a square
 // scatter, over that with one box among them that is a million times too large, in its footprint or
-// on every axis, and needs access, as a record gone wrong is, and over the three shapes a sort
-// along one axis compares every pair of or near it. The ground is flat and no navigation mesh is
-// asked but for the large box, which leaves the boxes' own arithmetic and the search for
-// neighbours. No two boxes touch, so there is nothing to report.
+// on every axis, and needs access, as a record gone wrong is, over the three shapes a sort along
+// one axis compares every pair of or near it, and over beams woven along all three axes, which make
+// the search match along each. The ground is flat and no navigation mesh is asked but for the large
+// box, which leaves the boxes' own arithmetic and the search for neighbours. No two boxes touch, so
+// there is nothing to report, but for the large box: it holds all the others, and each is a finding.
 //
 // Then that search alone against the sort it took the place of, the same bounds to both: over the
-// scatter, which the sort does well, and over the three shapes, at smaller sizes since the sort's
+// scatter, which the sort does well, and over the other shapes, at smaller sizes since the sort's
 // pairs there grow as the square.
 #include "../src/neighbours.h"
 #include "../tests/axis_sweep.h"
@@ -143,6 +144,10 @@ ENGINE_BENCH_ARGS(crowd_check, "placement_check.crowd", 10000, 100000) {
   check_scene(state, &scenes::crowd);
 }
 
+ENGINE_BENCH_ARGS(woven_beams_check, "placement_check.woven_beams", 10000, 100000) {
+  check_scene(state, &scenes::woven_beams);
+}
+
 // A forest's staging holds some 470,000 placements.
 ENGINE_BENCH_ARGS(scatter_search, "placement_check.search.square_scatter", 10000, 100000, 470000) {
   search_scene(state, &scenes::square_scatter);
@@ -174,4 +179,12 @@ ENGINE_BENCH_ARGS(crowd_search, "placement_check.search.crowd", 1000, 4000, 1600
 
 ENGINE_BENCH_ARGS(crowd_sweep, "placement_check.sweep.crowd", 1000, 4000, 16000) {
   sweep_scene(state, &scenes::crowd);
+}
+
+ENGINE_BENCH_ARGS(woven_beams_search, "placement_check.search.woven_beams", 1000, 4000, 16000) {
+  search_scene(state, &scenes::woven_beams);
+}
+
+ENGINE_BENCH_ARGS(woven_beams_sweep, "placement_check.sweep.woven_beams", 1000, 4000, 16000) {
+  sweep_scene(state, &scenes::woven_beams);
 }

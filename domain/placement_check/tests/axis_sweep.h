@@ -3,7 +3,8 @@
 // The sort along one axis that found a check's neighbours before `src/neighbours.h` did (roadmap
 // G19), kept as what the search is held to and timed against (docs/subsystems/placement_check.md,
 // "The search for neighbours"). It is quadratic where the bounds all overlap along its axis. For
-// tests and benches alone.
+// tests and benches alone. It takes the search's two types and none of its functions, so that a
+// fault in one of those cannot pass here as well.
 
 #include "../src/neighbours.h"
 
@@ -56,10 +57,14 @@ NeighbourCost axis_sweep(Vector<UprightBounds>& bounds, Visit&& visit) {
   for (u32 i = 0; i < bounds.size(); ++i) {
     const UprightBounds& a = bounds[i];
     for (u32 j = i + 1; j < bounds.size() && bounds[j].lo[along] <= a.hi[along]; ++j) {
+      const UprightBounds& b = bounds[j];
       ++cost.swept;
-      if (!meet(a, bounds[j])) continue;
+      bool apart = false;
+      for (u32 k = 0; k < 3; ++k)
+        apart = apart || a.lo[k] > b.hi[k] || b.lo[k] > a.hi[k];
+      if (apart) continue;
       ++cost.met;
-      visit(a.solid, bounds[j].solid);
+      visit(a.solid, b.solid);
     }
   }
   return cost;

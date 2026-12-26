@@ -30,6 +30,7 @@ const Shape all_shapes[] = {
     {"tall_column", &scenes::tall_column, false},
     {"crowd", &scenes::crowd, false},
     {"crossed_beams", &scenes::crossed_beams, false},
+    {"woven_beams", &scenes::woven_beams, false},
     {"heap", &scenes::heap, true},
     {"on_whole_metres", &scenes::on_whole_metres, true},
     {"misscaled", &scenes::misscaled, true},
@@ -173,6 +174,7 @@ TEST_CASE("placement_check: the search's cost grows as the boxes where none meet
       Found searched;
       const NeighbourCost cost =
           search(scenes::upright_bounds(shape.make(count, 1), 0.05), searched);
+      CAPTURE(cost.swept);
       CHECK(cost.met == 0u);
       CHECK(cost.swept <= 32u * static_cast<u64>(count));
     }

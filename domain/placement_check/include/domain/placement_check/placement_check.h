@@ -149,7 +149,8 @@ struct CheckReport {
   // no box, so a caller that goes by a finding's box has this.
   u32 access_unasked = 0;
   // What the search for neighbours cost: pairs it brought together, and those of them whose upright
-  // bounds met, so that the exact test was run. Both are the same whatever order the boxes came in.
+  // bounds met, so that the exact test was run. A pair can be brought together twice, once for each
+  // way round it is asked, and is tested once. Both are the same whatever order the boxes came in.
   u64 pairs_swept = 0;
   u64 pairs_tested = 0;
 

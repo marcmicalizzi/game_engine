@@ -2,7 +2,7 @@
 
 // Placements for the search for neighbours, the same on every machine: what is common (a scatter on
 // level ground), the three shapes a sort along one axis compares every pair of or near it (roadmap
-// G319), beams laid both ways, and ones that meet. For tests and benches alone.
+// G319), beams laid two ways and three, and ones that meet. For tests and benches alone.
 
 #include "../src/neighbours.h"
 
@@ -125,6 +125,36 @@ inline Vector<PlacedBox> crossed_beams(u32 count, u32 seed) {
     } else {
       const WorldPos at{0.5 * static_cast<f64>(n - half), 1.5, middle + slid};
       boxes.push_back(block(n, at, Vec3(0.1f, 1.0f, length), k_may_float));
+    }
+  }
+  return boxes;
+}
+
+// Thin beams along x, along y and along z woven through one another, a third of each: each kind
+// stands on a square grid a metre apart, and the three grids are half a metre off one another, so
+// that a beam goes through the gaps of both other kinds and meets none. Whichever axis is cut, the
+// kind that lies along it reaches over the cut, and only the axes after it part what is matched.
+inline Vector<PlacedBox> woven_beams(u32 count, u32 seed) {
+  u32 side = 1;
+  while (3u * static_cast<u64>(side) * side < count)
+    ++side;
+  const f32 length = static_cast<f32>(side) + 1.0f;
+  const f64 middle = 0.5 * static_cast<f64>(side);
+  Vector<PlacedBox> boxes;
+  boxes.reserve(count);
+  for (u32 n = 0; n < count; ++n) {
+    const f64 on_whole = static_cast<f64>(n / 3u / side);
+    const f64 on_half = static_cast<f64>(n / 3u % side) + 0.5;
+    const f64 slid = jitter(seed + n);
+    if (n % 3u == 0u) {
+      const WorldPos at{middle + slid, on_whole, on_half};
+      boxes.push_back(block(n, at, Vec3(length, 0.1f, 0.1f), k_may_float));
+    } else if (n % 3u == 1u) {
+      const WorldPos at{on_half, slid, on_whole};
+      boxes.push_back(block(n, at, Vec3(0.1f, length, 0.1f), k_may_float));
+    } else {
+      const WorldPos at{on_whole, on_half, middle + slid};
+      boxes.push_back(block(n, at, Vec3(0.1f, 0.1f, length), k_may_float));
     }
   }
   return boxes;
