@@ -1142,7 +1142,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // `timer_capacity_tests.cpp`, which draws the fullest frame the module's tests can make and
   // requires none lost. It was last counted by hand on 2026-11-18, before several of the passes
   // that stand now. The terms:
-  // - 65, the first view and what a frame has once. 28 for the view: two cull passes, two hardware
+  // - 67, the first view and what a frame has once. 28 for the view: two cull passes, two hardware
   //   draws, two Hi-Z builds, three pool passes and their three allocations, the software raster,
   //   six acceleration structure zones, the trace, the resolve, and room to spare. 12 for the
   //   shadow cascades: their cull and their index expansion, pool pass, allocation and depth
@@ -1150,8 +1150,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   //   for the frame passes (frame_pass.h: the medium's four, the exposure, the accumulation and the
   //   hosts' own) and 1 for the encode after them, 6 for the cluster cache's passes and its build,
   //   1 for the chain's cut past its capacity ("ranges drop"), 2 for the rain (W407: its map's copy
-  //   and its dispatches, one zone for every view), 1 spare. R173's instance passes (the mesh
-  //   bounds, two a cull pass, two with the cascades) were counted into the spare room.
+  //   and its dispatches, one zone for every view), 2 for the meshes the room moves (R222: "mesh
+  //   gather" and "mesh scatter", once a frame whatever the views, in a frame that moves any), 1
+  //   spare. R173's instance passes (the mesh bounds, two a cull pass, two with the cascades) were
+  //   counted into the spare room.
   // - 16 a further view: its own cull, raster, Hi-Z, pool, trace and resolve zones.
   // - 4 with sampling over time's inputs: the motion pass and the pool's second write, once a run.
   // - 1, the live bodies' fit (W241): one zone a frame whatever the views, in a scene that has one.
@@ -1159,7 +1161,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
   const u32 timer_zones = desc.timer_zones != 0
                               ? desc.timer_zones
-                              : 65 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
+                              : 67 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
                                     1 + k_max_frame_steps +
                                     (frame_zones_ ? gfx::k_resolve_classes * views : 0u);
   if (!frames_.create(device, desc.frames_in_flight, error) ||
