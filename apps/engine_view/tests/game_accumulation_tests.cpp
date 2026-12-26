@@ -220,8 +220,10 @@ TEST_CASE("game accumulation: who named the accumulation decides whether a game 
     renderer::SceneData data;
     renderer::RenderSettings settings;
     settings.raster = raster;
+    gfx::DeviceFeatures features;
+    features.mesh_shader = true;  // without them the direct path asked for is the vertex path
     renderer::ResolvedSettings resolved;
-    renderer::resolve_settings(settings, gfx::DeviceFeatures{}, &data, resolved);
+    renderer::resolve_settings(settings, features, &data, resolved);
     hotload::GraphicsState out;
     view::say_movable(resolved, out);
     return out;
