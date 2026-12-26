@@ -14,6 +14,7 @@
 
 using namespace engine;
 using water_live::DomainDesc;
+using water_live::SeamRun;
 using water_live::TiledArea;
 using water_live::TileEvent;
 using water_live::TileObserver;
@@ -75,6 +76,39 @@ DomainDesc fed_reach(u32 nx, u32 ny, i32 cx, i32 cz) {
   d.edge_discharge_m3s[water_live::k_edge_west] =
       k_reach_m2s * static_cast<f64>(ny) * static_cast<f64>(d.grid.cell_m);
   return d;
+}
+
+// The run of a seam the baked answer is wet over, for a seam that has one such run.
+SeamRun wet_run(const water_live::TileEdges& edges, u32 side) {
+  SeamRun found;
+  u32 wet = 0;
+  for (const SeamRun& run : edges.seam[side]) {
+    if (run.kind == water_state::Edge::outflow) continue;
+    found = run;
+    ++wet;
+  }
+  CHECK(wet == 1u);
+  return found;
+}
+
+// Two tiles of 64 x 64 cells side by side on a flat floor, the baked answer dry but for what
+// `lay_patch` lays: `rows` rows from `row` over the whole width, h deep over a bed at `bed`,
+// running hu along x (positive is east).
+DomainDesc two_tiles() {
+  DomainDesc d = flat_area(128, 64, 0, 0);
+  d.hu_m2s.assign(128u * 64u, 0.0);
+  d.hv_m2s.assign(128u * 64u, 0.0);
+  return d;
+}
+
+void lay_patch(DomainDesc& d, u32 row, u32 rows, f64 bed, f64 h, f64 hu) {
+  for (u32 y = row; y < row + rows; ++y) {
+    for (u32 x = 0; x < 128; ++x) {
+      d.bed_m[y * 128 + x] = bed;
+      d.depth_m[y * 128 + x] = h;
+      d.hu_m2s[y * 128 + x] = hu;
+    }
+  }
 }
 
 }  // namespace
@@ -283,7 +317,8 @@ TEST_CASE("water_live: a settled tile retires and what it held over the baked an
   std::string error;
   REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
   REQUIRE(tiles.tile_count() == 2u);
-  REQUIRE(tiles.tile_edges(0).edges.east == water_state::Edge::stage);
+  REQUIRE(tiles.tile_edges(0).seam[water_live::k_edge_east].size() == 1u);
+  REQUIRE(wet_run(tiles.tile_edges(0), water_live::k_edge_east).kind == water_state::Edge::stage);
   const TileEvent west{1.0, 1.0, 2.0, 2.0};
   f64 mound = 0.0;
   tiles.tick(TileTick{0, 0.0, 1.0, {}, {&west, 1}});
@@ -401,19 +436,26 @@ TEST_CASE("water_live: a tile beside a sleeping one meets the baked answer throu
   CHECK(head.edges.west == water_state::Edge::flux);
   CHECK(head.discharge_m3s[water_live::k_edge_west] == doctest::Approx(q).epsilon(1e-9));
   CHECK(head.edges.south == water_state::Edge::outflow);
-  // A tile in the run, its neighbours asleep: the stream runs in over its west seam (a flux edge
-  // of the baked discharge) and out over its east one, subcritical (a stage edge at the baked
-  // level there).
+  // A tile in the run, its neighbours asleep: the stream runs in over its west seam (a flux run of
+  // the baked discharge) and out over its east one, subcritical (a stage run at the baked level
+  // there), each over the stream's own 14 cells with a dry bank, outflow-only, either side (W381).
   const water_live::TileEdges mid = tiles.tile_edges(2);
   CHECK_FALSE(mid.area_edge[water_live::k_edge_west]);
-  CHECK(mid.edges.west == water_state::Edge::flux);
-  CHECK(mid.discharge_m3s[water_live::k_edge_west] == doctest::Approx(q).epsilon(1e-9));
-  CHECK(mid.edges.east == water_state::Edge::stage);
-  CHECK(mid.level_datum_m[water_live::k_edge_east] > 0.0);
+  const SeamRun in = wet_run(mid, water_live::k_edge_west);
+  CHECK(in.kind == water_state::Edge::flux);
+  CHECK(in.cells == 14u);
+  CHECK(in.discharge_m3s == doctest::Approx(q).epsilon(1e-9));
+  const SeamRun out = wet_run(mid, water_live::k_edge_east);
+  CHECK(out.kind == water_state::Edge::stage);
+  CHECK(out.cells == 14u);
+  CHECK(out.level_datum_m > 0.0);
+  CHECK(mid.seam[water_live::k_edge_west].size() == 3u);
+  CHECK(mid.seam[water_live::k_edge_east].size() == 3u);
   // Its east neighbour awake: that seam is a halo.
   tiles.wake(3, TileWake::event);
   CHECK(tiles.tile_edges(2).halo[water_live::k_edge_east]);
-  CHECK(tiles.tile_edges(2).edges.west == water_state::Edge::flux);
+  CHECK(tiles.tile_edges(2).seam[water_live::k_edge_east].empty());
+  CHECK(wet_run(tiles.tile_edges(2), water_live::k_edge_west).kind == water_state::Edge::flux);
 
   // Woken alone from the baked answer, the tile stands within the bound and retires settled, the
   // stream passing through it: what it held over the baked answer is within the bound's volume.
@@ -556,9 +598,11 @@ TEST_CASE("water_live: the account closes where a halo ends on an edge that is n
     REQUIRE(west.halo[water_live::k_edge_south]);
     REQUIRE(west.halo[water_live::k_edge_north]);
     if (asleep) {
-      REQUIRE(west.edges.east == water_state::Edge::stage);
-      REQUIRE(tiles.tile_edges(1).edges.north == water_state::Edge::flux);
-      REQUIRE(tiles.tile_edges(5).edges.south == water_state::Edge::stage);
+      REQUIRE(wet_run(west, water_live::k_edge_east).kind == water_state::Edge::stage);
+      REQUIRE(wet_run(tiles.tile_edges(1), water_live::k_edge_north).kind ==
+              water_state::Edge::flux);
+      REQUIRE(wet_run(tiles.tile_edges(5), water_live::k_edge_south).kind ==
+              water_state::Edge::stage);
     } else {
       REQUIRE(tiles.tile_edges(3).edges.east == water_state::Edge::critical);
     }
@@ -799,6 +843,162 @@ TEST_CASE("water_live: a sleeping tile keeps its part of a flux edge and the res
   tiles.retire(2, false);
   CHECK(std::fabs(handed(0) - 65.0 * cell_q) <= 1e-14 * q);
   CHECK(handed(1) == handed(0));
+}
+
+TEST_CASE("water_live: a tile woken alone beside a bank leaves the bank's hollow dry") {
+  // W381. A stream 14 cells wide runs from the area's flux edge through the west tile, woken alone,
+  // and out over its seam with the sleeping east one. Beside it stands a bank a metre high and
+  // behind the bank a hollow twelve cells wide, its floor 0.2 m under the stream's level, dry in
+  // the baked answer. A seam of one kind held the stream's level outside the hollow too, and 0.2 m
+  // of water ran in from nowhere; its cells are outflow-only now. Nothing else can wet it: the
+  // bank's crest stands 0.7 m over the baked level, and the stream's friction asks a rise of about
+  // 0.07 m over the tile's 16 m (n^2 u^2 / h^(4/3), n 0.03, 1 m/s, 0.3 m).
+  DomainDesc d = two_tiles();
+  for (u32 i = 0; i < d.bed_m.size(); ++i)
+    d.bed_m[i] = 1.0;
+  lay_patch(d, 0, 14, 0.0, 0.3, 0.3);
+  lay_patch(d, 18, 12, 0.1, 0.0, 0.0);  // the hollow
+  d.edges.west = water_state::Edge::flux;
+  const f64 q = 0.3 * 14.0 * 0.25;
+  d.edge_discharge_m3s[water_live::k_edge_west] = q;
+  TiledArea tiles;
+  std::string error;
+  REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
+  REQUIRE(tiles.tile_count() == 2u);
+  tiles.wake(0, TileWake::event);
+  const water_live::TileEdges edges = tiles.tile_edges(0);
+  const SeamRun stream = wet_run(edges, water_live::k_edge_east);
+  REQUIRE(stream.kind == water_state::Edge::stage);
+  CHECK(stream.cells == 14u);
+  CHECK(edges.seam[water_live::k_edge_east].size() == 2u);
+  // The case's subject: the level held outside the stream's cells would stand over the hollow.
+  REQUIRE(stream.level_datum_m - 0.1 > 0.19);
+  f64 deepest = 0.0;
+  for (u32 k = 0; k < 600; ++k) {
+    tiles.advance(k_tick_s);
+    for (u32 y = 18; y < 30; ++y)
+      for (u32 x = 0; x < 64; ++x)
+        deepest = std::fmax(deepest, tiles.depth(x, y));
+  }
+  CHECK(deepest == 0.0);
+  // And the stream ran: ten seconds of it entered, and at least half left over the seam.
+  const water_live::TileAccount& a = tiles.account();
+  MESSAGE("ten seconds: " << a.seam_out_by_side_m3[water_live::k_edge_east] << " m3 out of "
+                          << q * 10.0 << " in, " << a.substeps << " sub-steps");
+  REQUIRE(a.substeps >= 600u);
+  CHECK(a.seam_out_by_side_m3[water_live::k_edge_east] >= 0.5 * q * 10.0);
+  const f64 expect = a.woken_m3 - a.edge_out_m3 - a.seam_out_m3 + a.roundoff_m3;
+  CHECK(std::fabs(tiles.volume_m3() - expect) <=
+        2.0 * rounding_bound(a.substeps, 64u * 64u, a.woken_m3 + 4.0 * q * 10.0));
+}
+
+TEST_CASE("water_live: a seam a stream enters and leaves by passes each as the baked answer does") {
+  // W381. The west tile's seam with the sleeping east one, by rows from the south: dry; a stream
+  // in; dry; a stream out over two beds 0.2 m apart, so at two levels; dry; a thin sheet out faster
+  // than its waves (Froude 1.6); dry. While the tile stands at the baked answer each run's ghost is
+  // the edge cell itself: a flux run's shares are its cells' own, since the depths are level; a
+  // stage run's level is theirs; the copying edge copies. So one short sub-step crosses each run by
+  // the baked momenta, to the ghosts' rounding (1e-9 of it allowed). As one kind a side the net
+  // flow chose: 1.2 m^3/s in and 1.18 out here came to a flux edge of 0.02 over all four waters.
+  // The same at twice the cell, whose cells the runs' ends stand between.
+  DomainDesc d = two_tiles();
+  lay_patch(d, 8, 12, 0.0, 0.4, -0.4);
+  lay_patch(d, 32, 6, 0.0, 0.3, 0.3);
+  lay_patch(d, 38, 6, 0.2, 0.3, 0.46);
+  lay_patch(d, 52, 4, 0.0, 0.04, 0.04);
+  const f64 in_m3s = 0.4 * 12.0 * 0.25;
+  const f64 out_m3s = (0.3 * 6.0 + 0.46 * 6.0 + 0.04 * 4.0) * 0.25;
+  struct Want {
+    water_state::Edge kind;
+    u32 cells;
+    f64 discharge_m3s;
+    f64 level_m;
+  };
+  const Want want[8] = {
+      {water_state::Edge::outflow, 8, 0.0, 0.0},  {water_state::Edge::flux, 12, in_m3s, 0.0},
+      {water_state::Edge::outflow, 12, 0.0, 0.0}, {water_state::Edge::stage, 6, 0.0, 0.3},
+      {water_state::Edge::stage, 6, 0.0, 0.5},    {water_state::Edge::outflow, 8, 0.0, 0.0},
+      {water_state::Edge::open, 4, 0.0, 0.0},     {water_state::Edge::outflow, 8, 0.0, 0.0},
+  };
+  for (const u32 each : {1u, 2u}) {  // the area's cells in one of the tile's
+    CAPTURE(each);
+    TiledArea tiles;
+    std::string error;
+    REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
+    tiles.wake(0, TileWake::event);
+    if (each == 2) REQUIRE(tiles.set_coarse(0, true));
+    const water_live::TileEdges edges = tiles.tile_edges(0);
+    REQUIRE(edges.seam[water_live::k_edge_east].size() == 8u);
+    for (u32 k = 0; k < 8; ++k) {
+      CAPTURE(k);
+      const SeamRun& run = edges.seam[water_live::k_edge_east][k];
+      CHECK(run.kind == want[k].kind);
+      CHECK(run.cells == want[k].cells / each);
+      CHECK(std::fabs(run.discharge_m3s - want[k].discharge_m3s) <= 1e-12);
+      CHECK(std::fabs(run.level_datum_m - want[k].level_m) <= 1e-12);
+    }
+    constexpr f64 dt = 1e-4;
+    REQUIRE(tiles.advance(dt) == 1u);
+    const water_live::TileAccount& a = tiles.account();
+    const f64 in = a.seam_in_by_side_m3[water_live::k_edge_east];
+    const f64 out = a.seam_out_by_side_m3[water_live::k_edge_east];
+    MESSAGE("one sub-step: in " << in / dt << " of " << in_m3s << " m3/s, out " << out / dt
+                                << " of " << out_m3s);
+    CHECK(std::fabs(in - in_m3s * dt) <= 1e-9 * in_m3s * dt);
+    CHECK(std::fabs(out - out_m3s * dt) <= 1e-9 * out_m3s * dt);
+    CHECK(std::fabs(a.seam_out_m3 - (out - in)) <= 1e-12 * out_m3s * dt);
+  }
+}
+
+TEST_CASE("water_live: a seam's runs keep the baked discharge and its levels at either cell") {
+  // W381. Two waters whose rows begin and end inside a coarse cell. A tile at twice the cell reads
+  // each pair of border cells as one, so its runs are fewer and wider, and what they bring in is
+  // the same sum of the baked momenta. Then a still surface that falls 0.4 mm a row along the seam:
+  // a run holds one level, so it is cut wherever its cells' levels would part by more than the
+  // settling bound's floor, a millimetre, and no cell is held off its own by more than that.
+  DomainDesc d = two_tiles();
+  lay_patch(d, 9, 12, 0.0, 0.4, -0.4);
+  lay_patch(d, 33, 8, 0.0, 0.4, -0.1);
+  const f64 whole = (0.4 * 12.0 + 0.1 * 8.0) * 0.25;
+  for (const u32 each : {1u, 2u}) {
+    CAPTURE(each);
+    TiledArea tiles;
+    std::string error;
+    REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
+    tiles.wake(0, TileWake::event);
+    if (each == 2) REQUIRE(tiles.set_coarse(0, true));
+    const water_live::TileEdges edges = tiles.tile_edges(0);
+    u32 cells = 0;
+    f64 discharge = 0.0;
+    for (const SeamRun& run : edges.seam[water_live::k_edge_east]) {
+      cells += run.cells;
+      discharge += run.discharge_m3s;
+    }
+    CHECK(cells == 64u / each);
+    CHECK(edges.seam[water_live::k_edge_east].size() == 5u);
+    CHECK(edges.seam[water_live::k_edge_east][1].cells == (each == 1 ? 12u : 7u));
+    CHECK(std::fabs(discharge - whole) <= 1e-12 * whole);
+  }
+
+  DomainDesc sloping = two_tiles();
+  for (u32 y = 0; y < 64; ++y)
+    lay_patch(sloping, y, 1, 0.0, 0.5 - 0.0004 * y, 0.0);
+  TiledArea tiles;
+  std::string error;
+  REQUIRE_MESSAGE(tiles.create(sloping, {}, &error), error);
+  tiles.wake(0, TileWake::event);
+  const water_live::TileEdges edges = tiles.tile_edges(0);
+  u32 row = 0;
+  f64 worst = 0.0;
+  for (const SeamRun& run : edges.seam[water_live::k_edge_east]) {
+    CHECK(run.kind == water_state::Edge::stage);
+    for (u32 k = 0; k < run.cells; ++k, ++row)
+      worst = std::fmax(worst, std::fabs(run.level_datum_m - (0.5 - 0.0004 * row)));
+  }
+  CHECK(row == 64u);
+  // Three rows a run (0.8 mm across; a fourth would make it 1.2): 21 runs and one of the last row.
+  CHECK(edges.seam[water_live::k_edge_east].size() == 22u);
+  CHECK(worst <= water_live::k_settle_floor_m);
 }
 
 TEST_CASE(

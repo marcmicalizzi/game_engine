@@ -32,15 +32,6 @@ tunables::Float g_coarse_m{
     "Metres from the nearest observer past which (and past the hysteresis) an awake tile steps at "
     "twice the cell (W195), read when an area's tiles are made; 0 (the default): no tile does"};
 
-water_state::Edge kind_of(const water_state::Edges& e, u32 side) noexcept {
-  switch (side) {
-    case k_edge_west: return e.west;
-    case k_edge_east: return e.east;
-    case k_edge_south: return e.south;
-    default: return e.north;
-  }
-}
-
 bool is_x_side(u32 side) noexcept { return side == k_edge_west || side == k_edge_east; }
 
 // The k-th cell of the halo on `side` of a coarse tile's grid of gnx x gny cells, and the cell of
@@ -235,7 +226,8 @@ void TiledArea::lay_coarse_halo(u32 tile, bool beds) {
 // ---- the coarse side ----------------------------------------------------------------------------
 
 // As make_grid, at twice the cell: a halo beside another coarse tile, a wall whose faces are given
-// beside a fine one, and tile_edges' kinds, discharges and levels on every other side.
+// beside a fine one, and tile_edges' kinds, discharges and levels on every other side, a seam's
+// runs in the tile's own cells (W381).
 void TiledArea::make_coarse_grid(u32 tile) {
   Tile& t = tiles_[tile];
   CoarseTile& c = *t.twice;
@@ -249,20 +241,9 @@ void TiledArea::make_coarse_grid(u32 tile) {
   config.nx = c.nx + c.hw + he;
   config.ny = c.ny + c.hs + hn;
   config.cell_m = 2.0 * static_cast<f64>(desc_.grid.cell_m);
-  config.edges = t.edges.edges;
-  // A side's kind over its own cells and a wall at a halo's end cells (W378), as make_grid.
-  water_state::EdgeRun listed[4][3];
-  for (u32 side = 0; side < 4; ++side) {
-    const water_state::Edge kind = kind_of(t.edges.edges, side);
-    const u32 low = is_x_side(side) ? c.hs : c.hw;
-    const u32 high = is_x_side(side) ? hn : he;
-    if (kind == water_state::Edge::closed || low + high == 0) continue;
-    u32 runs = 0;
-    if (low != 0) listed[side][runs++] = {water_state::Edge::closed, low};
-    listed[side][runs++] = {kind, is_x_side(side) ? c.ny : c.nx};
-    if (high != 0) listed[side][runs++] = {water_state::Edge::closed, high};
-    config.edge_runs[side] = std::span<const water_state::EdgeRun>(listed[side], runs);
-  }
+  const u32 ends[4] = {c.hw, he, c.hs, hn};
+  Vector<water_state::EdgeRun> listed[4];  // the Solver keeps a copy of its own
+  list_edges(t, ends, listed, config);
   c.grid = std::make_unique<water_state::Solver>(config);
   const u32 n = config.nx * config.ny;
   c.grid_bed.resize(n);
@@ -376,8 +357,7 @@ bool TiledArea::step_coarse(std::span<const water_state::EdgeWhole, 4> whole, f6
     if (!c.manning.empty()) in.manning = {c.manning.data(), c.manning.size()};
     if (!c.source.empty()) in.source_m_per_s = {c.source.data(), c.source.size()};
     for (u32 e = 0; e < 4; ++e) {
-      in.edge_discharge_m3_per_s[e] = t.edges.discharge_m3s[e];
-      in.edge_level_m[e] = t.edges.level_datum_m[e];
+      edge_inputs(t, e, in);
       if (t.edges.area_edge[e])
         in.edge_whole[e] = {0.5 * whole[e].conveyance, 0.5 * whole[e].cells};
       if (c.given[e].empty()) continue;
