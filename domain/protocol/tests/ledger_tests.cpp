@@ -1291,6 +1291,8 @@ std::string crate_glb(const char* tag) {
 // The test schema's record with more path fields than a placement has (`decal`, `decals`,
 // `renders`) and two that are not paths (`caption`, `notes`): protocol_test_types.schema.
 constexpr const char* k_exhibit = "engine.protocol.test.Exhibit";
+// A type no schema of this process declares, for a record this host does not know the type of.
+constexpr const char* k_unknown = "engine.protocol.test.NotRegistered";
 
 struct DigestWorld {
   // The subject's type: a scene's placement, whose `mesh` its schema marks a path, unless a case
@@ -2362,7 +2364,6 @@ TEST_CASE("ledger: a record's string under a regular file is missing, and the ra
 // under one, is not comparable there, and says the type and the record: never the silent answer of
 // a type that names no file. The digest of the rest is still answered.
 TEST_CASE("ledger: a subject holding a record of a type not registered here does not compare") {
-  constexpr const char* k_unknown = "engine.protocol.test.NotRegistered";
   // The premise: this process has not registered the one type, has registered the others, and the
   // registered subject's type holds the path field the case fills.
   REQUIRE(schema::Registry::global().resolve(k_unknown) == nullptr);
@@ -2469,8 +2470,8 @@ TEST_CASE("ledger: a subject holding a record of a type not registered here does
   CHECK(at(now, "same").as_bool());
   CHECK(at(now, "digest").as_string() == stamp);
 
-  // An ancestor is part of the subject, so one of the unknown type counts; two records under it are
-  // one entry, for the type.
+  // An ancestor is part of the subject, so one of the unknown type counts, though the subject names
+  // no record of that type.
   {
     JsonValue cmds = JsonValue::array();
     cmds.push_back(create(grove, k_unknown, obj({{"name", JsonValue("grove")}})));
@@ -2486,6 +2487,74 @@ TEST_CASE("ledger: a subject holding a record of a type not registered here does
   REQUIRE(at(now, "not_comparable").size() == 1);
   CHECK(at(now, "not_comparable")[0].as_string() ==
         "record " + hex(grove) + " of type " + k_unknown + " (not registered on this host)");
+
+  // Two records of the one unknown type, the grove and the lamp, are one entry: the type is said
+  // once, by the first of them in id order, which is the lamp.
+  retype_lamp(k_unknown);
+  now = opened_detail(h, at(item, "id"));
+  CHECK_FALSE(at(now, "comparable").as_bool());
+  CHECK(num(at(now, "records")) == 4);  // the crate, the lamp, the grove and the node
+  REQUIRE(at(now, "not_comparable").size() == 1);
+  CHECK(at(now, "not_comparable")[0].as_string() == entry);
+}
+
+// The record the judged layer holds itself is read by its own type (protocol.md, "Which strings are
+// files"; roadmap T206), so one of a type this host has not registered counts even where a stronger
+// layer deletes the record and the composed one says nothing of it.
+TEST_CASE("ledger: a judged layer's own record of a type not registered here does not compare") {
+  REQUIRE(schema::Registry::global().resolve(k_unknown) == nullptr);
+  REQUIRE(schema::Registry::global().resolve("engine.world.Node") != nullptr);
+  REQUIRE(holds_stored_paths(k_exhibit));
+
+  test::TempDir tmp("protocol_ledger_unregistered_layer");
+  const std::string dir = tmp.file("doc");
+  Host h;
+  h.open(dir, true);
+  DigestWorld w;
+  w.type = k_exhibit;
+  w.make(h, dir);
+  const auto apply = [&](JsonValue cmds) {
+    const JsonValue done =
+        h.ok("doc.apply", obj({{"commands", cmds}, {"attribution", who("agent", "director")}}));
+    REQUIRE_MESSAGE(at(done, "committed").as_bool(), write_json(done));
+    REQUIRE(num(at(done, "applied")) == static_cast<i64>(cmds.size()));
+  };
+  const JsonValue gone =
+      obj({{"kind", JsonValue("DeleteObject")}, {"id", JsonValue(hex(w.placement))}});
+
+  JsonValue params = w.raise_params("Agent");
+  {
+    JsonValue subject = at(params, "subject");
+    subject.set("layer", at(at(h.ok("doc.layers"), "layers")[0], "name"));
+    params.set("subject", std::move(subject));
+  }
+  const JsonValue item = at(h.ok("review.raise", params), "reviews")[0];
+  CHECK(at(opened_detail(h, at(item, "id")), "comparable").as_bool());
+
+  // The crate made again in the judged layer with the unknown type, then deleted by a layer over
+  // it: the composed record is gone, and the judged layer's own still stands.
+  {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(gone);
+    cmds.push_back(obj({{"kind", JsonValue("CreateObject")},
+                        {"id", JsonValue(hex(w.placement))},
+                        {"type", JsonValue(k_unknown)},
+                        {"parent", JsonValue(hex(w.node))},
+                        {"value", obj({{"mesh", JsonValue("props/crate.glb")}})}}));
+    apply(std::move(cmds));
+  }
+  (void)h.ok("doc.add_layer", obj({{"name", JsonValue("late")}, {"edit", JsonValue(true)}}));
+  {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(gone);
+    apply(std::move(cmds));
+  }
+  const JsonValue now = opened_detail(h, at(item, "id"));
+  REQUIRE(at(now, "gone").size() == 1);  // the premise: no composed record says the type
+  CHECK_FALSE(at(now, "comparable").as_bool());
+  REQUIRE(at(now, "not_comparable").size() == 1);
+  CHECK(at(now, "not_comparable")[0].as_string() ==
+        "record " + hex(w.placement) + " of type " + k_unknown + " (not registered on this host)");
 }
 
 // A pass is thrown away only when the subject moved (protocol.md, "What it costs"): an edit of a
