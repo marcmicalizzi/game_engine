@@ -2859,7 +2859,9 @@ opens from a point to its own width (`glossy_spread`), so a sample begins as the
 0.30 to 0.40 the ambient takes its place (`glossy_traced_weight`); the reflected share's floor is the
 mirror's. The ambient's part of a pixel is added under its occlusion map and the ray's past it, so
 nothing steps at 0.40, and at 0.10 by at most 1/256 of the ambient
-([why](../experiments/glossy-reflections.md#the-band-and-its-ends)).
+([why](../experiments/glossy-reflections.md#the-band-and-its-ends)). With
+[the highlight's own occlusion](#the-indirect-highlights-own-occlusion) on (R458) the ambient's part is
+that switch's light along the lobe, which holds the map's share already and is added past it.
 
 **Two forms of the one ray.**
 

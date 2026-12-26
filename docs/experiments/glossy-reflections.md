@@ -158,7 +158,8 @@ own rule, or the picture would step at 0.40 wherever a map is under 1. (R71's ow
 ambient part past the map with the rest, and so steps at 0.20 there today; the switch does not touch
 it when off. At 0.10, where the mirror's rule meets the band's, the two differ only where the
 reflected share stands within its floor's own fade, 1/256 to 2/256, and there by at most 1/256 of the
-ambient.)
+ambient.) With R458's switch on, a pixel past 0.40 takes the light along its lobe with the map's opening
+in it, so the ambient's part of a pixel in the band is that light and not the ambient under the map.
 
 ## A frame with no history
 

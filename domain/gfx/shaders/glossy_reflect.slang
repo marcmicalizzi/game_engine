@@ -87,8 +87,9 @@ float3 glossy_trace(ResolveParams* params, RayDesc ray, float sine, float path_m
 
 // The radiance the pixel's specular share takes, and in `left` how much of the share stays the
 // ambient's, which the caller adds under the occlusion map as it adds the ambient everywhere:
-// `ambient * share * left + (what this returns) * share`. `traced` says whether a ray left. The
-// other arguments are `surface_reflection`'s.
+// `ambient * share * left + (what this returns) * share`; under R458's switch `ambient` is the light
+// along the lobe with the map's opening in it, and goes past the map. `traced` says whether a ray
+// left. The other arguments are `surface_reflection`'s.
 float3 glossy_reflection(ResolveParams* params, Surface s, BrdfSurface surface, float3 share,
                          float ray_bias, float3 ambient, out float left, out bool traced) {
   left = 0.0;

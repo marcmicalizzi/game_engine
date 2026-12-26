@@ -2943,7 +2943,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       // declared reflectance's where a material states one (R234; brdf.slang), as below.
       float3 reflected = ambient;
       const float3 share = brdf_env_specular_of(surface, n_dot_v);
-      float left = 0.0;  // R456: the share a glossy pixel leaves the ambient, under the map with it
+      float left = 0.0;  // R456: the share a glossy pixel leaves the ambient
       if (k_scene_reflect && surface_reflect_material(material)) {
         // `along_lobe`, the light the highlight takes: `ambient` itself but under R458's switch.
         if (k_scene_glossy) {
@@ -2957,8 +2957,17 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         // The traced share is added after the occlusion map, which darkens what the ambient
         // brings and not what the ray saw (below).
         indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic));
-        if (k_scene_glossy) indirect += ambient * share * left;
         traced_specular = reflected * share;
+        // What a glossy pixel leaves the ambient (R456): the ambient under the map, or under R458's
+        // switch the light along the lobe, which has the opening's share in it and goes past it, as
+        // the pixel past the band takes it below.
+        if (k_scene_glossy) {
+          if (k_highlight_occlusion != 0u) {
+            traced_specular += along_lobe * share * left;
+          } else {
+            indirect += ambient * share * left;
+          }
+        }
       } else
 #endif
       indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic) +
