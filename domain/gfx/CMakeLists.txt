@@ -233,6 +233,9 @@ if(TARGET engine_gfx_tests)
                                           tests/gpu_timer_tests.cpp
                                           # R495: an allocation refused on asking.
                                           tests/memory_refusal_tests.cpp
+                                          # R536: the validation layer's synchronization checks and
+                                          # the count of its messages; two cases need a device.
+                                          tests/validation_tests.cpp
                                           tests/render_graph_tests.cpp tests/bindless_tests.cpp
                                           tests/raster_tests.cpp tests/mesh_shader_tests.cpp
                                           tests/capture_tests.cpp tests/swapchain_tests.cpp

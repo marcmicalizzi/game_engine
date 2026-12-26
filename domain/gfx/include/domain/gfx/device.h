@@ -37,6 +37,13 @@ struct DeviceOptions {
   bool validation = false;
   // Route validation and driver messages through the log when VK_EXT_debug_utils exists.
   bool debug_messenger = true;
+  // Ask the validation layer for its synchronization checks as well (roadmap R536; gfx.md, "The
+  // validation layer's checks and its count"): a missing or too narrow barrier between two uses of
+  // a buffer or an image is a message then, and is none under `validation` alone. Without effect
+  // unless `validation` is on; ignored with a warning in the log where the layer is not installed
+  // or does not offer them. `DeviceFeatures::synchronization_validation` says whether they are on.
+  // For tests: the layer follows every access, so nothing is measured under it.
+  bool synchronization_validation = false;
   // Instance extensions a window system needs for its surface
   // (window::vulkan::instance_extensions(), foundation/window/backend/vulkan/surface.h); creation
   // fails when one is missing.
@@ -88,6 +95,10 @@ struct DeviceFeatures {
   bool pipeline_cache_control = false;
   bool presentation = false;  // VK_KHR_swapchain is enabled
   bool validation = false;    // the validation layer is active
+  // The instance was created with the layer's synchronization checks on
+  // (DeviceOptions::synchronization_validation). False, and no failure, where the layer is not
+  // installed or does not offer them: a case that rests on them asks this first.
+  bool synchronization_validation = false;
   // VK_EXT_debug_utils is enabled on the instance (DeviceOptions::debug_messenger, where the loader
   // has it): command-buffer labels can be recorded (RenderGraph::set_labels, R219).
   bool debug_labels = false;
@@ -134,6 +145,16 @@ struct MemoryBudget {
   u64 heap_free_bytes = 0;
 };
 
+// What the validation layer has said since the device was created or since the last
+// `Device::take_validation_messages` (roadmap R536). The loader's own notes are not in it. A layer
+// may stop repeating one message, so a count above zero says "something is wrong" and not how many
+// times; zero says "nothing was found" only when `counted` is true.
+struct ValidationMessages {
+  bool counted = false;  // the layer is active and its messages reach the engine
+  u64 errors = 0;
+  u64 warnings = 0;
+};
+
 struct Handles;  // the backend's handles; see domain/gfx/backend/vulkan/vulkan.h
 
 class Device {
@@ -172,6 +193,13 @@ class Device {
   // device has VK_EXT_memory_budget. False with `out` untouched when there is no device. It is
   // a driver query, not a frame path — sample it around a measurement, not inside one.
   bool memory_budget(MemoryBudget& out) const noexcept;
+
+  // The validation layer's messages, counted by the callback that logs them (`ValidationMessages`).
+  // `take_validation_messages` reads and puts the counts back to zero, so a case takes once before
+  // the work it judges and once after. Callable from any thread; a message raised by a call is in
+  // the count when that call returns. All zeros with no device, and after `destroy`.
+  ValidationMessages validation_messages() const noexcept;
+  ValidationMessages take_validation_messages() noexcept;
 
   // What the pipeline cache did (pipeline_cache.h). `save_pipeline_cache` writes it now when it
   // grew since it was loaded or last saved — `destroy` does the same — and is true when there was
