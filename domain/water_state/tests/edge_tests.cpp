@@ -709,6 +709,32 @@ TEST_CASE(
   CHECK(hash == k_pinned);
 }
 
+TEST_CASE("water_state: a step's length is known before it is taken, its edges' ghosts in it") {
+  // W436: a still pool of 0.1 m whose east edge holds 0.4 m outside. The ghost's wave is twice the
+  // cells', so the step is shorter than the cells alone allow, and it is the length asked for
+  // first, to the bit. Asking changes nothing of the state.
+  Config config;
+  config.nx = 8;
+  config.ny = 4;
+  config.cell_m = 0.25;
+  config.edges.east = Edge::stage;
+  Solver solver(config);
+  for (f64& h : solver.depth())
+    h = 0.1;
+  std::vector<f64> bed(32, 0.0);
+  Inputs in;
+  CHECK(solver.stable_step(in) == 0.0);  // no bed: the inputs do not fit
+  in.bed_m = bed;
+  in.edge_level_m[1] = 0.4;
+  const u64 before = solver.state_hash();
+  const f64 cells = solver.stable_step();
+  const f64 with_ghosts = solver.stable_step(in);
+  CHECK(solver.state_hash() == before);
+  CHECK(with_ghosts > 0.0);
+  CHECK(with_ghosts < cells);
+  CHECK(solver.step(in, 1.0) == with_ghosts);
+}
+
 TEST_CASE(
     "water_state: a step refuses a flux edge's negative discharge and a stage edge's "
     "unbounded level") {
