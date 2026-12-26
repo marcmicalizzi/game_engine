@@ -133,7 +133,8 @@ class DocumentStore {
   // call, for opened and unopened tiles alike; a tile's own contents — its records against the
   // index's list, each record standing in its tile, a record the index does not list — only when
   // that tile is read, here or by `load_tiles`. A layer whose partition names a field by a former
-  // name is refused in part: opened whole and saved once, it names the current one.
+  // name is refused in part: opened whole and saved once, it names the current one. So is one whose
+  // partition's name is a former name of some type's field, when no record opened still holds it.
   static bool load(const io::Vfs& vfs, std::string_view dir, Document& out,
                    DocumentManifest& manifest, const LoadOptions& options, std::string* error,
                    LoadReport* report = nullptr);

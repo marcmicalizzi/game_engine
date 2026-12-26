@@ -575,8 +575,8 @@ class Transaction {
 // order and once each: a function of the file's records and this build, so a tile's bytes stay a
 // function of the records it holds. Types the schema registry does not have are left out — nothing
 // here can say what version they are. An override-only record names no type and adds none: the
-// layer that defines its object names it, and a document loads whole or not at all.
-// `Layer::to_file` calls it.
+// layer that defines its object names it, and until that object's tile is read and checked no
+// command can name it. `Layer::to_file` calls it.
 void stamp_record_types(LayerFile& file);
 // False, with `why`, when `file` names a record type this build has at an older version than the
 // file was written at: its fields may not be the ones this build would read them as (a `worldpos`

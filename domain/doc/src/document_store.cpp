@@ -1205,6 +1205,25 @@ bool read_tile(const DiskView& disk, const LayerFiles& lf, std::string_view laye
   return true;
 }
 
+// Whether `records` settle that the layer's partition names a field by its current name: no type of
+// this build was ever given another name for it, or a definition here still holds it (the test
+// `follow_partition_rename` calls kept). False when nothing here says, as when no tile was opened.
+bool partition_name_settled(const LayerPartition& partition,
+                            std::span<const ObjectRecord* const> records) {
+  const schema::Registry& registry = schema::Registry::global();
+  const std::string& property = partition.property;
+  if (property.empty() || !registry.is_former_field_name(property)) return true;
+  for (const ObjectRecord* record : records) {
+    if (record->type.empty()) continue;  // an override says nothing of its type
+    const schema::TypeInfo* info = registry.find(record->type);
+    const bool known = info != nullptr && info->kind == schema::Kind::Struct;
+    if (known ? info->find_field(property) != nullptr
+              : record->properties.find_value(property) != nullptr)
+      return true;
+  }
+  return false;
+}
+
 // `canonical`: whether every file of the layer is the bytes a save would write for it (D40).
 // `wanted`: the tiles to open, null for every tile. A tile of the index that is not wanted is left
 // on disk and listed in `unloaded` with its ids (doc.md, "A layer loaded in part").
@@ -1406,6 +1425,16 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
                 "the layer is tiled by '" + former +
                     "', a field's former name: open the layer whole and save it, which writes " +
                     "the current name, before opening it in part");
+      return false;
+    }
+    if (unloaded.any() && !partition_name_settled(index.partition, records)) {
+      // Nothing opened says whether this layer's types renamed the field. Were it opened, a record
+      // made in the field's new name would be filed as untiled under the old one, and the next load
+      // of the layer, which follows the rename, would refuse it there: no load would accept it.
+      set_error(error, index_path,
+                "the layer is tiled by '" + index.partition.property +
+                    "', a former name of some type's field, and no record opened says whether this "
+                    "layer's was renamed: open the layer whole, or with a tile whose records do");
       return false;
     }
     if (!former.empty()) out.set_partition(index.partition);

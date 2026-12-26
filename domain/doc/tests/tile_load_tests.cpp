@@ -1271,6 +1271,74 @@ TEST_CASE("doc tiles: an override renamed once the tile that defines its object 
   CHECK(saved == std::as_const(whole.doc).layer(o).to_json_text());
 }
 
+TEST_CASE("doc tiles: a layer tiled by a former name opens in part where a record settles it") {
+  // `Post` renamed `place` to `spot`; `Stall` still has `place` (former_names.schema). A layer
+  // tiled by `place` with no record read could be either's: a post made in it would be filed as
+  // untiled for want of a `place`, and the next load, which follows the rename, would refuse it.
+  TempDir tmp("engine_doc_tiles_former_grid");
+  io::Vfs vfs;
+  REQUIRE(vfs.mount("docs", tmp.path(), /*writable=*/true) == io::Status::Ok);
+  std::string error;
+  LayerPartition by_place = tiles_of(16);
+  by_place.property = "place";
+  // Three records of `type`, one a tile, as a build before the rename wrote them.
+  const auto build = [&](const std::string& dir, const char* type) {
+    Document doc;
+    DocumentManifest manifest;
+    REQUIRE(DocumentStore::create(vfs, dir, "W", doc, manifest, &error));
+    Layer world(k_world, LayerRole::Feature);
+    for (u32 n = 0; n < 3; ++n) {
+      ObjectRecord r;
+      r.id = id_of(n);
+      r.type = type;
+      r.parent = ObjectId{};
+      r.properties.insert_or_assign("name", JsonValue("r" + std::to_string(n)));
+      r.properties.insert_or_assign("place", point_in(tile_of_n(n), n));
+      world.set(std::move(r));
+    }
+    const u32 w = doc.add_layer(std::move(world));
+    doc.set_layer_partition(w, by_place);
+    REQUIRE_MESSAGE(DocumentStore::save(vfs, dir, doc, manifest, &error), error);
+  };
+  const auto refused = [&](const std::string& dir, const LoadOptions& options,
+                           std::string_view what) {
+    Open open{dir, {}, {}};
+    error.clear();
+    CHECK_FALSE(DocumentStore::load(vfs, dir, open.doc, open.manifest, options, &error));
+    CHECK_MESSAGE(error.find(what) != std::string::npos, error);
+  };
+
+  build("docs://posts", "engine.doc.test.Post");
+  const Files posts = files_on_disk(tmp.file("posts"));
+  refused("docs://posts", only({}), "no record opened says whether this layer's was renamed");
+  refused("docs://posts", only({TileCoord{0, 0}}), "tiled by 'place', a field's former name");
+  CHECK(files_on_disk(tmp.file("posts")) == posts);
+  // Opened whole and saved once, it is tiled by the current name and opens in part.
+  {
+    Open whole{"docs://posts", {}, {}};
+    load_whole(vfs, whole);
+    REQUIRE_MESSAGE(DocumentStore::save(vfs, whole.dir, whole.doc, whole.manifest, &error), error);
+    Open open{"docs://posts", {}, {}};
+    load_part(vfs, open, only({}));
+    const Document& doc = open.doc;
+    CHECK(doc.layer(world_layer(doc)).partition().property == "spot");
+    CHECK(doc.unloaded(world_layer(doc)).tiles.size() == 3);
+  }
+
+  // Stalls: one opened tile settles it, and the rest come in after.
+  build("docs://stalls", "engine.doc.test.Stall");
+  refused("docs://stalls", only({}), "no record opened says whether this layer's was renamed");
+  Open open{"docs://stalls", {}, {}};
+  load_part(vfs, open, only({TileCoord{0, 0}}));
+  const TileCoord rest[] = {TileCoord{1, 0}, TileCoord{2, 0}};
+  REQUIRE_MESSAGE(DocumentStore::load_tiles(vfs, open.dir, open.doc, k_world, rest, &error), error);
+  CHECK_FALSE(open.doc.partly_loaded());
+  SaveReport report;
+  REQUIRE_MESSAGE(DocumentStore::save(vfs, open.dir, open.doc, open.manifest, &error, &report),
+                  error);
+  CHECK(report.files_written == 0);
+}
+
 TEST_CASE("doc tiles: a seeded run beside a document that holds everything, file for file") {
   // Two copies of one world: one opened with no tile and brought in as the run goes, one whole.
   // Every transaction is tried on the first; one it takes is made on the second too, and one it
