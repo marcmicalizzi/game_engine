@@ -3,10 +3,11 @@
 # renderer's AfterResolve registration point (systems/renderer/frame_pass.h).
 #
 # OPTIONAL creates ENGINE_WITH_VOLUMETRICS (ON by default): switching it off, or configuring with
-# ENGINE_MINIMAL=ON, removes this module, its schema types, its shader and its tests from the build,
-# and the rest of the tree still builds and passes: the renderer carries a scene's `medium` block
+# ENGINE_MINIMAL=ON, removes this module, its schema types and its tests from the build, and the
+# rest of the tree still builds and passes: the renderer carries a scene's `medium` block
 # uninterpreted and engine-view says the build has no medium. That is the proof that the capability
-# is additive. WHOLE_ARCHIVE keeps the tunables' static registration objects.
+# is additive. Its shaders are compiled all the same, into a library nothing then links.
+# WHOLE_ARCHIVE keeps the tunables' static registration objects.
 
 # The capability graph (docs/plan/08-toolchain.md section 8.5). `terrain` is itself an optional
 # capability and this one links it (the wind record and the crest lines), so the edge is declared:

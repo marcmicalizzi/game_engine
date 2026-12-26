@@ -92,7 +92,7 @@ struct MediumParams {
 #endif
 };
 
-#ifdef MEDIUM_SUN_VOLUME  // medium_shafts.slang: the fill beside the sun's traced visibility (R465)
+#ifdef MEDIUM_SUN_VOLUME  // the shafts' two fills, beside the sun's traced visibility (R465)
 #include "sun_volume.slang"
 #endif
 

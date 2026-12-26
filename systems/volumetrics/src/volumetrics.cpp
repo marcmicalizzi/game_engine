@@ -1543,7 +1543,8 @@ bool MediumPass::prepare_shafts(const renderer::FramePassContext& c, bool& run,
     shafts_->fill_push[v].params = pipelines_->push[v];
     shafts_->fill_push[v].volume = shafts_->params_[c.slot].address;
   }
-  // Any view's block: what the shadow query reads of it is the frame's, not the view's.
+  // The first view's block. Of what the shadow query reads there, only the solid-by-distance rule's
+  // length and side columns are a view's; the volume is one for every view and takes the first's.
   p.resolve = c.views[0].resolve;
   shafts_->block = shafts_->params_[c.slot].address;
   std::memcpy(shafts_->params_[c.slot].mapped, &p, sizeof(p));

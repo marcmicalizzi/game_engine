@@ -4,7 +4,8 @@
 // arithmetic in the same order, name for name; change one and the other in the same commit.
 //
 // No binding, no push constant and no entry point: the module that asks the rays
-// (sun_volume_trace.slang) and the medium's fill (medium_shafts.slang) both include it.
+// (sun_volume_trace.slang) and the medium's two fills with shafts (medium_shafts.slang, and
+// medium_fog_shafts.slang for a scene with a water fog) include it.
 //
 // Positions are metres from the eye (ADR-0053). `uva` is the volume's order: `a` the world axis the
 // slices are across, `u` and `v` the two after it.
