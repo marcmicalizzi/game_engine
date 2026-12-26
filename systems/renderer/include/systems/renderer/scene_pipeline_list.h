@@ -62,17 +62,17 @@ struct ScenePipelineFacts {
   bool vertex_color = false;  // the meshes' colours are held (`SceneData::vertex_colors`, R244)
   bool tint = false;          // an instance declares a tint (`SceneData::tinted`, R261)
   bool snow = false;          // the ground's snow lies on things (`GpuScene::has_snow_cover`, W410)
-  bool whitecaps = false;  // an open body carries whitecaps (`water_whitecaps_held`, W133)
-  bool live_fit = false;   // a live body's levels are fitted to its state (live_fit.h, W241)
-  bool coat = false;       // a clear coat (`has_coated_materials`, R469)
+  bool whitecaps = false;     // an open body carries whitecaps (`water_whitecaps_held`, W133)
+  bool live_fit = false;      // a live body's levels are fitted to its state (live_fit.h, W241)
+  bool coat = false;          // a clear coat (`has_coated_materials`, R469)
   bool unshadowed_lamps = false;  // a lamp the frame lights casts no shadow (R464)
   bool lamp_pictures = false;  // a lamp the frame lights throws a picture (`scene_light_bits`, R459)
   // The sun's disc is sampled (R455): the renderer's word as R380's is, `renderer.shadow.sun_disc`
   // read once at the load, so a pipeline made later in play carries what the loaded ones do.
   bool sun_disc = false;
-  bool wet = false;        // a surface the rain has wet (`wet_surfaces_held`, W408)
+  bool wet = false;           // a surface the rain has wet (`wet_surfaces_held`, W408)
   bool standing_water = false;  // the scene states puddles (`standing_water_stated`, W409)
-  bool decals = false;     // the scene lists a decal (`SceneData::decals`, R467)
+  bool decals = false;        // the scene lists a decal (`SceneData::decals`, R467)
   bool detail_map = false;    // a material wears a detail map (`GpuScene::has_detail_maps`, R468)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };

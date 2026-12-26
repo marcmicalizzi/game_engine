@@ -517,7 +517,7 @@ TEST_CASE("renderer: a detail map off draws the bytes of a scene with none, and 
       }
       CHECK_FALSE(none.scene.has_detail_maps());
       CHECK_FALSE(off.scene.has_detail_maps());
-      CHECK(on.scene.has_detail_maps());
+      REQUIRE(on.scene.has_detail_maps());
       CHECK(off.scene.texture_bytes() == none.scene.texture_bytes());
       CHECK(on.scene.texture_bytes() > none.scene.texture_bytes());
       // A pixel is 0.6 % of a repeat at 1 m, under the fade, and 4.7 % at 8 m, past it.
@@ -579,9 +579,9 @@ TEST_CASE("renderer: the sun pass asks for a normal a detail map tilted, byte fo
       REQUIRE(unshadowed.build(device, files.scene({bumps_of(files)}), settings));
       // The two pictures are the same bytes where the pass never ran, too: it is in one renderer,
       // and not in the other.
-      CHECK(passed.renderer.sun_pass_built());
-      CHECK_FALSE(inside.renderer.sun_pass_built());
-      CHECK(passed.scene.has_detail_maps());
+      REQUIRE(passed.renderer.sun_pass_built());
+      REQUIRE_FALSE(inside.renderer.sun_pass_built());
+      REQUIRE(passed.scene.has_detail_maps());
       const CapturedFrame own = inside.shot(above(1.0), k_shaded);
       const u32 leaked = differing(own, unshadowed.shot(above(1.0), k_shaded));
       const u32 moved = differing(own, passed.shot(above(1.0), k_shaded));
