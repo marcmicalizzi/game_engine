@@ -595,7 +595,8 @@ TEST_CASE("support: a pinned hash over a seeded frame") {
   // Eight frames whose bearings a seed sizes between 5 and 20 cm^2, so some carry their frame
   // and some do not; then forty seeded damages. The numbers were taken on Clang and repeated on
   // GCC, and are owed from MSVC, where they should be the same: nothing here is a float, and
-  // nothing depends on a container's order.
+  // nothing depends on a container's order. The bearings take their capacity from the softwood
+  // default, which is SOURCE-OWED: if that value changes, these numbers are taken again.
   Rng rng{46};
   Object o;
   for (u32 h = 0; h < 8; ++h)

@@ -1,8 +1,8 @@
 # S46: the strengths behind the support graph's defaults
 
-Grounding for [support](../subsystems/support.md) (roadmap S46, first stage): which published
-figures the default strength of a material category comes from, which were read and which were
-not, and what was chosen inside them. The rule the figures feed is on the subsystem page; it is
+Grounding for [support](../subsystems/support.md) (roadmap S46, first stage): which figures
+the default strength of a material category comes from, which were read and which were not, and
+what was chosen inside them. The rule the figures feed is on the subsystem page; it is
 not a structural analysis, and nothing here makes it one.
 
 **Read this first.** This stage was written where a package registry and one code host could be
@@ -45,11 +45,12 @@ published one. The pinned hash of a seeded frame is worked out from the softwood
 through the frame's capacities: it holds the module's arithmetic and not the figure, and is taken
 again if the figure changes.
 
-The C16 row was checked against two publications that reprint the 2016 table, and it
-agrees. **The two publications are not named on record**, on this page or anywhere else in the
-tree, so the check cannot be repeated from this page. **D30's compression figures, 24 along and 5.3 across the grain, were found in no
-publication: they are in the library's transcription only**, and are marked † below and where
-the code takes one.
+An earlier writer of this page consulted two publications for the C16 row and noted that they
+agree with it. **The two are not named in any record**, so the comparison cannot be repeated and
+**pins nothing**: the C16 figures are `SOURCE-OWED` like the rest. The same note says that D30's
+compression figures, 24 along and 5.3 across the grain, were seen in the library's transcription
+only. That cannot be repeated either; it is kept as a caution, and the two are marked † below and
+where the code takes one.
 
 | Quantity | Symbol | C16 | C24 | D30 | D40 | Source (`SOURCE-OWED`) |
 |---|---|---|---|---|---|---|
@@ -69,8 +70,7 @@ checked against the standard:
 | `timber_softwood` | 2,200 kPa | 16,000 kPa | 370 kg/m^3 | `SOURCE-OWED`; C16: f_c,90,k, f_m,k, rho_mean |
 | `timber_hardwood` | 5,300 kPa † | 30,000 kPa | 640 kg/m^3 | `SOURCE-OWED`; D30: f_c,90,k, f_m,k, rho_mean |
 
-† Hardwood's bearing value, 5,300 kPa, was found in that transcription alone: no other
-publication that was seen has it.
+† By the note above, hardwood's bearing value, 5,300 kPa, was seen in that transcription alone.
 
 **The two timber categories are destructible (on) by default only because these figures exist.**
 `category_on` asks one thing of a category that no setting forces either way: whether its
