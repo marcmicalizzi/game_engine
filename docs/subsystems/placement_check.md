@@ -1,6 +1,6 @@
 # placement_check
 
-Layer: domain. Status (2026-12-23): the library is built and its cases pass with MSVC in a debug build, not yet with Clang or GCC nor in a release build (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the reader that makes boxes of a scene's placements is the next piece of work, and the protocol method comes later ([below](#not-yet)).
+Layer: domain. Status (2026-12-23): the library is built and its cases pass with MSVC in a debug build, not yet with Clang or GCC nor in a release build; its search for neighbours was replaced on 2026-12-25 (G319) and that is not yet built or run (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the reader that makes boxes of a scene's placements is the next piece of work, and the protocol method comes later ([below](#not-yet)).
 
 ## Purpose
 
@@ -44,12 +44,24 @@ None. `check` allocates while it runs and hands back a `CheckReport`; nothing is
 
 - **The report does not depend on the order the boxes came in**, byte for byte: findings are sorted by rule, id and other id, a pair is worked out with the smaller id first, and a finding's spare bytes are named and zero.
 - **Nor on where the world is**: all of it is in f64, and 420 km from the origin the distances are the same to a millimetre. The ground is asked in whole millimetres, as a scene's ground is.
-- **Pairs are found by a sort along one axis**: two boxes apart on it are never compared, and the exact test is run only where their upright bounds meet as well. The axis decides what the search costs and never what it finds: a pair that meets on all three axes meets on whichever is sorted along.
-- **The axis is the one the middle half of the boxes is spread along the furthest**: their middles' values on each axis, ⌊(N−1)/4⌋ left out at either end, and the distance between what is left; x of equal ones, then z, then up. So one box far above the rest, as a record scaled a million times too large is, does not turn the sort upright, where boxes on level ground all overlap: it costs a pair with each other box at the most. Nor do more of them, up to ⌊(N−1)/4⌋. Of four boxes or fewer none is left out. Where the middle half is one place on every axis the sort is along x.
-- **That bounds a scatter and not every input**; the most is every pair of bounds, N(N−1)/2. Three shapes come to it or near it, and they are limits of the search as it is, which roadmap G319 (a grid or a tree in the sort's place) closes. Boxes that all overlap along the axis chosen: long beams laid side by side, a pile. More than a quarter of the boxes in one column taller than the middle half of the rest is wide, which turns the sort upright. And a crowd: where half the boxes or more stand close together and the rest are strung out far along one axis, the crowd alone chooses, and may choose the other. Cases hold the first two as limits. The report's `pairs_swept` is the cost a caller paid, `pairs_tested` how many reached the exact test.
+- **The exact test is run on every pair of boxes whose upright bounds meet, once, and on no other**, bounds within `float_m` of each other up and down counted as meeting. What finds the pairs decides what a check costs and never what it says ([below](#the-search-for-neighbours)).
+- **It runs on the caller's thread**, so there is no thread count for a report to depend on. The search orders by the standard library's `nth_element` and `partition`, whose order among equals differs between toolchains; the sets it cuts, the two counts and the sorted findings do not depend on that order.
 - **A rule keeps its first `max_per_rule` findings and counts the rest** (`found`, `omitted`): what is left out is what sorts last, never what came last.
 - A pair is one finding, `id` the smaller of the two.
 - No trigonometry: a rotation is a quaternion, and it need not be of unit length.
+
+## The search for neighbours
+
+`src/neighbours.h` (roadmap G319, in place of G19's sort along one axis). **It is a tree of the boxes that is walked while it is built and never kept**, because a check asks it once: there is nothing to rebuild and nothing to look up later.
+
+- **Cut.** The bounds are halved at the median of where they begin, along the axis on which they begin the furthest apart for the longest of them. Sixteen or fewer are compared each with each. A median and not a middle, so that a crowd is cut as finely as a scatter is and one box a thousand kilometres up takes one cut.
+- **Match.** Across a cut, the boxes that reach over it are matched with those they reach, one axis after another. A box that holds every beginning left on the other side is done with that axis; any other goes on down the halves. Two intervals meet when one begins within the other, so each pair is met one way and once.
+
+**Why not a grid, or a tree that is kept.** A grid needs a cell, and the boxes have no size in common: a crate, a wall of a hundred metres and a record scaled a million times too large. Beams side by side fill one cell of any grid as coarse as they are long. A tree of bounding boxes is as good as its boxes are small, and a node that holds one long beam of each direction of a floor is as large as the floor. Both do well on what a generator places and can be quadratic on what an agent may write, which is whom this is for.
+
+**The bound**: for N boxes of which K pairs of bounds meet, no more than a constant of N (log N)⁴ + K, whatever the shape: a logarithm for the cuts and one for each axis of a match. That is by reasoning, and is the most; where few boxes reach over a cut, as in a scatter, it is N log N. The three shapes the sort compared every pair of or near it, long beams side by side, more than a quarter of the boxes in one tall column, and a crowd with the rest strung out along one axis, are cases and bench rows.
+
+**What is not bounded is K, which is of upright bounds and not of boxes.** A heap whose boxes do stand in one another is that many findings. But beams side by side and turned 45° have upright bounds that all meet though no two touch, and each of those pairs is tested exactly: N(N−1)/2 of them. `pairs_tested` is that K, and `pairs_swept` the pairs the search brought together to find it.
 
 ## Public API
 
@@ -69,7 +81,7 @@ base, containers, math, ids. Its tests link [scene_gen](scene_gen.md) for the ty
 
 ## Testing
 
-`placement_check_tests.cpp` has a case a rule, each small enough to work out by hand, and the limits stated above held as limits. Two of its scenes are there to make a shorter check fail: planks turned 45° whose upright bounds overlap by 2.5 m, and two cubes edge to edge that only the cross of their edges parts. `nav_access_tests.cpp` asks the engine's own mesh, 420 km out. No case opens a GPU device.
+`placement_check_tests.cpp` has a case a rule, each small enough to work out by hand, and the limits stated above held as limits. Two of its scenes are there to make a shorter check fail: planks turned 45° whose upright bounds overlap by 2.5 m, and two cubes edge to edge that only the cross of their edges parts. `neighbours_tests.cpp` holds the search to the sort it took the place of, kept in `tests/axis_sweep.h`, and to the rule asked of each with each: the same pairs, each once, over eight kinds of generated placement (`tests/neighbour_scenes.h`) at four seeds, and a cost that grows as the boxes do where none meet. `nav_access_tests.cpp` asks the engine's own mesh, 420 km out. No case opens a GPU device.
 
 ```powershell
 tools/dev.ps1 test -Filter placement_check
@@ -77,13 +89,17 @@ tools/dev.ps1 test -Filter placement_check
 
 ## Performance notes
 
-Not measured. The bench is four rows, over flat ground. `placement_check.square_scatter/10000` and `/100000` have no navigation mesh. `placement_check.square_scatter_one_misscaled/100000` is the second with one box whose footprint is a million times too large and which needs access, over a mesh that has nothing near it: a row of its own, so that the plain figure stays the sweep's alone and the difference is the one box's, a pair with each of the others and at most 4,096 points. `placement_check.square_scatter_one_misscaled_all_axes/100000` has that box too large in height as well, and should cost the same: its middle is 500 km up, and the sort stays level. Choosing the axis reads the boxes once an axis and searches each axis's values twice for one of them, which is linear in the boxes; for 100,000 that is one scratch list of 800 kB and little beside the sort that follows it. By count: a box costs 5 to 81 ground queries, which is where the time will be over a ground that is not a table, and the sweep's pairs depend on the layout. A square scatter of N boxes with one box a row's width deep costs about √N/2 pairs a box — 495,000 for 10,000 boxes on a grid — so half a million props would sweep some 10⁸ pairs. Where every box overlaps the others along the sweep's axis it is every pair: 49,995,000 for 10,000 boxes, and some 10¹¹ for half a million. A caller with that many checks a region at a time.
+Not measured (2026-12-25). The bench is over flat ground, in two parts.
+
+- **A whole check**: `placement_check.square_scatter`, `.beams`, `.tall_column` and `.crowd` at 10,000 and 100,000, with no navigation mesh. `placement_check.square_scatter_one_misscaled/100000` has one box whose footprint is a million times too large and which needs access, over a mesh that has nothing near it: a row of its own, so that the difference from the plain one is the one box's, a pair with each of the others and at most 4,096 points. `placement_check.square_scatter_one_misscaled_all_axes/100000` has that box too large in height as well, and should cost the same.
+- **The search alone against the sort**: `placement_check.search.<scene>` and `placement_check.sweep.<scene>`, the scatter at 10,000, 100,000 and 470,000, about what a forest's staging holds, and the three shapes at 1,000, 4,000 and 16,000, where the sort is still short enough to time.
+
+By count: a box costs 5 to 81 ground queries, which is where the time will be over a ground that is not a table. The search holds one list of 56 bytes a box, 26 MB for 470,000, and allocates nothing else. The sort compared about √N/2 pairs a box on a square scatter, 495,000 for 10,000 boxes on a grid and some 10⁸ for half a million, each a cheap one in memory order; the search compares at most 7.5 a box on that grid but moves the bounds about once a cut. So the sort may be the faster of the two on a small scatter, and the bench says where they cross.
 
 ## Not yet
 
 - The reader that makes a `PlacedBox` of a scene's placements (roadmap G19). It waits for nothing below.
-- A search for neighbours bounded by the boxes and the pairs that truly overlap (roadmap G319).
-- The protocol method that hands the check boxes an agent wrote: `validate`'s (roadmap A17), after G319, since such boxes can take any of the three shapes.
+- The protocol method that hands the check boxes an agent wrote: `validate`'s (roadmap A17), after G319, since such boxes can take any shape. It has the turned beams to answer for ([above](#the-search-for-neighbours)).
 - The rest of §7.4's placement line: landmarks hidden from view, and the style guide.
 - Meshes instead of boxes, for the arch and the crown.
 - The scene reader has a check of its own that a prop's base is within a metre of the ground (`systems/renderer/src/scene.cpp`, `k_off_ground_m`); it stays, as a line in the load's log.
