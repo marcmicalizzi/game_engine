@@ -175,8 +175,8 @@ inline constexpr f32 k_fire_flicker_kelvin = 0.04f;
 // the luminance put back.
 Vec3 blackbody_rgb(f32 kelvin) noexcept;
 // **A lamp's temperature** (R464, `read_lamp`): the range the fit above is valid over, where it
-// clamps nothing. A fire's `color_k` goes down to 1,000 K and is drawn at 1,667 below that; a lamp's
-// is refused there, so the colour a lamp is lit by is always the temperature its block names.
+// clamps nothing. A fire's `color_k` goes down to 1,000 K and is drawn at 1,667 below that; a
+// lamp's is refused there, so the colour a lamp is lit by is the temperature its block names.
 inline constexpr f32 k_lamp_min_kelvin = 1667.0f;
 inline constexpr f32 k_lamp_max_kelvin = 25000.0f;
 // The flicker's signal at a time, in [-1, 1]: four sines whose phases are the seed's, each reduced
