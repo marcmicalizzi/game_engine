@@ -1995,10 +1995,11 @@ stage). A mesh has one set at one scale, so at half a metre a wall is a magnifie
 - **A projected material** reads its detail on its own planes, up to three reads a plane
   ([above](#a-material-mapped-by-its-surfaces-facing)). In the world's form `repeats` is a whole
   number, since the phase is known modulo one tile. A stochastic material's detail is tiled plainly.
-- **Refused, and logged**: water, a layered ground, foliage, an alpha-tested material and a pane (the
-  record's index is in the word they use). An image with a content class, or a load with no derived
-  data, leaves the set out whole. A mesh that arrives with a tile after the load, and a far
-  tile's bake, carry none, so at a hand-over between the two the roughness steps by the lost slope.
+- **Refused, and logged**: water, a layered ground, foliage, an alpha-tested material, a pane and a
+  material drawn with its clear coat ("A clear coat"; the record's index is in the word the last three
+  use). An image with a content class, or a load with no derived data, leaves the set out whole. A
+  mesh that arrives with a tile after the load, and a far tile's bake, carry none, so at a hand-over
+  between the two the roughness steps by the lost slope.
 - **Off, or with none declared**, no image is read or built, no row or record is written, no
   pipeline is given the constant, and the compiler folds the lines out. What stays is a test of the
   switch and of each mesh's entry list at the load. A scene's entries are checked either way.

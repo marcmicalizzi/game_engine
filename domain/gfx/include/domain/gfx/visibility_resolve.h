@@ -760,16 +760,22 @@ inline constexpr u32 k_spec_scene_transmit = 235u;
 // material keeps 1 - t of its diffuse lobe wherever it is shaded, with or without a ray through
 // it. Unset, it is 0 and every surface keeps the whole.
 inline constexpr u32 k_spec_transmit_share = 270u;
+// **A detail map** (R468; renderer.md, "A detail map"; detail_map.slang): bit 6 of the flags word, a
+// bit of the surface class (the class table below). A second set of maps — a normal, a colour, a
+// roughness, any of them — tiled over the material's own mapping at a scale of its own and faded by
+// the pixel's footprint, whose lost slope widens the roughness. The material names its
+// `DetailMapRecord`, a table entry no cluster names, by the absolute index in `uv_offset.w`'s bits.
+inline constexpr u32 k_material_detail_map = 1u << 6;
 // **A clear coat** (R469; gfx.md, "A clear coat"; brdf.slang, "a clear coat"): bit 7 of the flags
 // word, a bit of the surface class (the class table below), set by `set_clear_coat` where a material
 // states `KHR_materials_clearcoat` at a factor over zero. Its strength and its roughness, each 0 to
 // 1, are in `uv_offset.w`'s bits: the strength in 65535ths in the low half, the roughness in 32511ths
 // in the high half over 0x80, which keeps the word's exponent from being all zeros or all ones, so
 // it is a normal finite float whatever it carries and no copy of the record may flush or quiet it.
-// An alpha-tested material and one that is seen through hold numbers of their own in that word and
-// are refused, as another class's material is: each is drawn as it was. Call it after
-// `set_uv_transform`, `set_alpha_mask`, `set_foliage_optics` and `set_transmission`. The answer is
-// null, or the reason nothing changed.
+// An alpha-tested material, one that is seen through and one with a detail map hold numbers of their
+// own in that word and are refused, as another class's material is: each is drawn as it was. Call it
+// after `set_uv_transform`, `set_alpha_mask`, `set_foliage_optics` and `set_transmission`. The
+// answer is null, or the reason nothing changed.
 inline constexpr u32 k_material_coat = 1u << 7;
 inline constexpr u32 k_coat_roughness_base = 0x80u;
 inline constexpr u32 k_coat_roughness_steps = 32511u;  // 0x7f7f less the base: under all ones
@@ -789,6 +795,8 @@ inline const char* set_clear_coat(ResolveMaterial& material, f32 factor, f32 rou
     return "an alpha-tested material's factor alpha is in the coat's word";
   if ((material.flags & k_material_transmits) != 0u)
     return "a transmitting material's factor is in the coat's word";
+  if ((material.flags & k_material_detail_map) != 0u)
+    return "a detail map's record index is in the coat's word";
   const u32 word = pack_clear_coat(factor, roughness);
   if ((word & 0xffffu) == 0u) return nullptr;  // no coat, or a NaN: the material it was
   material.flags |= k_material_coat;
@@ -811,12 +819,6 @@ inline Vec2 material_coat(const ResolveMaterial& material) noexcept {
 // (`GpuScene::has_coated_materials`), which it has only when loaded with
 // `renderer.material.clear_coat` on, and to no pipeline otherwise. Unset, it is false.
 inline constexpr u32 k_spec_scene_coat = 469u;
-// **A detail map** (R468; renderer.md, "A detail map"; detail_map.slang): bit 6 of the flags word, a
-// bit of the surface class (the class table below). A second set of maps — a normal, a colour, a
-// roughness, any of them — tiled over the material's own mapping at a scale of its own and faded by
-// the pixel's footprint, whose lost slope widens the roughness. The material names its
-// `DetailMapRecord`, a table entry no cluster names, by the absolute index in `uv_offset.w`'s bits.
-inline constexpr u32 k_material_detail_map = 1u << 6;
 // The specialization constant detail_map.slang's `k_scene_detail_map` is: given, true, to the
 // resolve's, the sun pass's and the reference path tracer's pipelines where the scene holds one
 // (`renderer.material.detail_map` on and one declared), and to no pipeline otherwise, so a scene
@@ -863,8 +865,9 @@ inline ResolveMaterial pack_detail_map_record(const DetailMapRecord& record) noe
   return std::bit_cast<ResolveMaterial>(record);
 }
 // Gives a material row the record at `record_index`. Null when it took it, else the reason, the row
-// unchanged. Call it after `set_uv_transform`, `set_alpha_mask`, `set_projection` and
-// `set_transmission`: it takes the word the second and the last write, and refuses their materials.
+// unchanged. Call it after `set_uv_transform`, `set_alpha_mask`, `set_projection`,
+// `set_transmission` and `set_clear_coat`: it takes the word the second and the last two write, and
+// refuses their materials.
 // `repeats` is the record's: the world form's mapping is known modulo one base tile alone
 // (`projection_phase_mm`), so a detail that does not repeat a whole number of times in one would
 // break at every cell's border.
@@ -876,6 +879,8 @@ inline const char* set_detail_map(ResolveMaterial& material, u32 record_index,
     return "an alpha-tested material keeps its mask in the word the record's index takes";
   if (material_transmits(material))
     return "a pane that is seen through keeps its factor in the word the record's index takes";
+  if (material_coated(material))
+    return "a clear coat keeps its strength and roughness in the word the record's index takes";
   if (!(repeats > 0.0f)) return "the detail repeats no time in the base mapping";
   if (material_projected(material) && (material.flags & k_material_projected_world) != 0u &&
       repeats != static_cast<f32>(static_cast<u32>(repeats)))

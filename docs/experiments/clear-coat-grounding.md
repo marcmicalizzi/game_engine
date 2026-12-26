@@ -122,9 +122,9 @@ Each of these is a stage of its own, none is hidden in a constant:
   highlight by a rough coat;
 - a coat's glints: metallic flakes are another model;
 - a coat and a detail map (roadmap R468) on one material. The two keep their numbers in the same word
-  of the material's record, so a material may not carry both. Neither refuses the other yet, since
-  each was written without the other: whichever of the two rows joins second adds the refusal to both
-  setters, `set_clear_coat` and `set_detail_map`, with a case that tries both orders.
+  of the material's record, so a material may not carry both. Each setter, `set_clear_coat` and
+  `set_detail_map`, refuses a material that has the other's; the load sets the coat first, so a coated
+  material draws its coat and no detail. `detail_map_tests.cpp` tries both orders.
 
 ## What the other two need
 

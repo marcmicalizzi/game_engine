@@ -209,6 +209,16 @@ TEST_CASE("detail map: a material takes a record's index, or says why not and is
   gfx::ResolveMaterial pane;
   REQUIRE(gfx::set_transmission(pane, 0.5f));
   CHECK(refused(pane, 8.0f));
+  // A clear coat (R469) keeps its numbers in the same word: whichever is set first stays, whole.
+  gfx::ResolveMaterial coated;
+  REQUIRE(gfx::set_clear_coat(coated, 1.0f, 0.1f) == nullptr);
+  REQUIRE(gfx::material_coated(coated));
+  CHECK(refused(coated, 8.0f));
+  gfx::ResolveMaterial detailed;
+  REQUIRE(gfx::set_detail_map(detailed, 3u, 8.0f) == nullptr);
+  const gfx::ResolveMaterial before = detailed;
+  CHECK(gfx::set_clear_coat(detailed, 1.0f, 0.1f) != nullptr);
+  CHECK(same(detailed, before));
   CHECK(refused(plain, 0.0f));
   CHECK(refused(plain, -1.0f));
   CHECK(refused(plain, std::numeric_limits<f32>::quiet_NaN()));
