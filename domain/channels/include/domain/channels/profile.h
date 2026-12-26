@@ -98,9 +98,11 @@ inline constexpr f64 k_under_ground_m = 0.05;
 inline constexpr f64 k_section_samples = 4000;
 // **A station short of its discharge** (W437; channels.md, "A bed its author names"): its level was
 // lowered to its bank, and the depth written there is under this share of its section's normal
-// depth for its discharge. In a wide section a tenth of the depth carries (1/10)^(5/3), about a
-// fiftieth, of the water: what is written is a film, and the river is not in it.
-inline constexpr f64 k_short_depth_share = 0.1;
+// depth for its discharge. In a wide section the discharge goes as the depth to the five thirds, so
+// a quarter of the depth carries (1/4)^(5/3), about a tenth, of the water: the river is not in what
+// is written. A tenth of the depth, about a fiftieth of the water, would pass over a river lowered
+// to a shoal a few decimetres high.
+inline constexpr f64 k_short_depth_share = 0.25;
 
 enum class Resistance : u8 { Jarrett = 0, Manning = 1, Ferguson = 2 };
 

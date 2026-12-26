@@ -14,8 +14,9 @@
 //     first, so a tributary meets the level its main stem was solved to;
 //   * every `water_channels` block of the scene that declares no writer (`derived_from` empty:
 //     an author's line, its `points`, a `discharge_m3s` of one entry or one a point, and its bed's
-//     width where it names one, `bed_width_m`), by the same solver. A block that declares an entry solved here is replaced; one that declares
-//     another writer is kept; one laid before W120 is dropped (channels.md, "The cook").
+//     width where it names one, `bed_width_m`), by the same solver. A block that declares an entry
+//     solved here is replaced; one that declares another writer is kept; one laid before W120 is
+//     dropped (channels.md, "The cook").
 //
 // Writes `{"water_channels": [...], "dry": [...]}` — the blocks for the scene's `water_channels`,
 // and every link that carries no water with its reason — and prints one JSON line: links wet and
@@ -227,7 +228,8 @@ struct Totals {
   f64 metres = 0;
   u32 crests = 0, falls = 0, jumps = 0, drowned = 0, hung = 0;
   u32 over_bank = 0, over_bank_lines = 0, open_bank = 0;
-  u32 short_of_flow = 0;  // W437: of them, lowered under a tenth of the depth their discharge asks
+  // W437: of them, lowered under a quarter of the depth their discharge asks (k_short_depth_share).
+  u32 short_of_flow = 0;
   f64 over_bank_worst = 0;
   WorldPos over_bank_at{};
   std::string over_bank_line;
@@ -706,11 +708,12 @@ int flow_solve_command(int argc, char** argv) {
       block.flood_right_m.clear();
       totals.add(block.name, profile);
       // **A river written as a film says so** (W437): most of its stations lowered to a bank that
-      // holds under a tenth of the depth the discharge asks, which on a wide bed is a shoal.
+      // holds under a quarter of the depth the discharge asks (`channels::k_short_depth_share`),
+      // which on a wide bed is a shoal.
       if (2 * profile.stats.short_of_flow > profile.stats.stations) {
         std::fprintf(stderr,
                      "flow solve: %s is written as a film: %u of its %u stations are lowered to a "
-                     "bank that holds under a tenth of the depth their discharge asks; ",
+                     "bank that holds under a quarter of the depth their discharge asks; ",
                      where.c_str(), profile.stats.short_of_flow, profile.stats.stations);
         if (line.bed_width_m > 0.0)
           std::fprintf(stderr,

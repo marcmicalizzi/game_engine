@@ -1007,20 +1007,27 @@ lowered to the shoal. No number in the rule tells a shoal from a low bank, so th
 line, 0 for none.
 
 - **Inside half the named width each side of the line the walk never stops**: a rise there is the
-  bed's shape. Past it the rule above holds as it was, begun afresh at the bed's edge, and the bank
-  is the higher of what the two found. The thalweg is the lowest sample inside that half width, and
-  the section is read one and a half widths and four lattices each side, across the line's direction
-  over the named width (W122's rule for a planner's width).
+  bed's shape. Past it the rule above holds as it was, begun afresh at the bed's edge, and on each
+  side the bank is the higher of the highest rise inside the bed and the crest that walk finds: to
+  leave by that side the water must pass both. The river spills at the lower of its two sides. The
+  thalweg is the lowest sample inside that half width, and the section is read one and a half widths
+  and four lattices each side, across the line's direction over the named width (W122's rule for a
+  planner's width).
 - **A line that names no bed is solved as it was, and so is a planner's.** `FlowLine::width` bounds
   the thalweg and the section and says nothing of the crests; a line with both is refused. A cooked
-  block now writes `"bed_width_m":0` where its author named none, as every field is written.
+  block now writes `"bed_width_m":0` where its author named none, as every field is written. On a
+  block that declares its writer (`derived_from`, "The cook") the width is read by nothing: the
+  block is kept or replaced, never solved as an author's.
 - **Bankfull is still the ground's.** The bankfull stage is where water first spills out of its
   banks ([the grounding](../experiments/channels.md)); the named width says how far apart the banks
   stand, not how high, and the level is still held to the lower one. `width_m` stays what the solve
-  writes, from one bank's top to the other's.
-- **A width named wrong.** Too narrow, and a shoal past it can be read as the bank again, which the
-  cook then says. Too wide, and a hollow past a true bank counts as bed: the thalweg can be found
-  in it.
+  writes, from one bank's top to the other's, so a named bed makes it the whole river's width (76 m
+  on the cases' 70 m bed, where the film wrote 2). The placements keep clear by it: half the width,
+  a quarter of it and 0.4 m from the line ([scene_gen](scene_gen.md#exclusion)), 57 m there, where
+  the bank's top stands at 38. `bank_width_widths` on the block is the author's control of that.
+- **A width named wrong.** Too narrow, and a shoal past it can be read as the bank again; the cook
+  says so where that bank holds under a quarter of the depth asked, and is silent where it holds
+  more. Too wide, and a hollow past a true bank counts as bed: the thalweg can be found in it.
 - **What it costs** is samples: 1.5 widths and four lattices each side. For a 70 m bed at a 0.25 m
   lattice, 849 a node against 97 at the default `--reach` of 12 m, and 27 MB a kilometre of line;
   at 0.5 m, 429 against 49, and 7 MB. Both the reading and each level tried grow with them; the
@@ -1029,12 +1036,17 @@ line, 0 for none.
   lattice lowers that width as it raises the cost.
 
 **What it cannot do.** A level still wets only ground joined to the thalweg under it. A bar or an
-island that stands above the level inside the named bed stops the water, and the thread past it is
-left dry with the whole discharge in the near one, which stands too high for it (the case `a bar
-over the level leaves the far thread dry`). The author takes that dry thread as it is, or splits
-the line there into one line a thread, each with its share of the discharge and its own bed's
-width. A bar the level just drowns joins its far thread at once, so the wetted area steps.
-Letting a section go on over any crest its level drowns is W440's.
+island that stands above the level inside the named bed stops the water, and one thread is left dry
+with the whole discharge in the other, which stands too high for it. **The thread that is kept is
+the one holding the section's lowest sample inside the half width**, on either side of the bar, a
+tie going to the line's; it is chosen again at every node, so round an island it can change side
+from node to node with the bed's noise. And the written reaches are measured from the line: where
+the kept thread lies past the bar, `wet_left_m` or `wet_right_m` runs from the line across the
+near thread and the bar, and describes as wet a thread the solve left dry (the cases `a bar over
+the level leaves the far thread dry` and `past a bar the lower thread is kept`). **At an island,
+split the line there**: one line a thread, each with its share of the discharge and its own bed's
+width. A bar the level just drowns joins its far thread at once, so the wetted area steps. Letting a
+section go on over any crest its level drowns, and counting the threads of a divided one, is W440's.
 
 **What else is settled and what is not.** A pit inside a named bed is wet from bank to bank and no
 pool is counted, because a pool is written only where the level stands over a bank; where it does,
@@ -1042,18 +1054,22 @@ a pool is still looked for 25 m each side of the thalweg, which a wider bed pass
 real line meets that is not known. With no plan the grain follows the bank's height, held to 1 m,
 so naming the bed coarsens it: the bank is the bank's and no longer the shoal's, and whether that
 grain is a wide river's own is not known. A weir in the ground aslant to the line is open too: the
-level drops square to the line, so samples beside such a weir can stand dry.
+level drops square to the line, so samples beside such a weir can stand dry. The cases' bed (shoals
+of 0.3 m and a ripple of 5 cm across 70 m) is a shape made for them: no source is behind the height
+or the spacing of its bars, and W440 owes one.
 
 **A line solved to a film is named.** A station is **short of its discharge** where its level was
-lowered to its bank and the depth written is under a tenth (`k_short_depth_share`) of what its
+lowered to its bank and the depth written is under a quarter (`k_short_depth_share`) of what its
 discharge asks: the section's normal depth with a wall at each crest, or the solved depth where
-that is less. In a wide section a tenth of the depth carries about a fiftieth of the water,
-(1/10)^(5/3). Where more than half of an author's line's stations are short, `flow solve` says so
+that is less. In a wide section the discharge goes as the depth to the five thirds, so a quarter of
+the depth carries about a tenth of the water, (1/4)^(5/3), and a tenth of the depth about a
+fiftieth. Where more than half of an author's line's stations are short, `flow solve` says so
 on the error stream with the count, the likely cause (a shoal read as the bank) and the remedy
 (`bed_width_m`), or, where a bed is already named, that it stops short of its banks or the banks are
 too low. The printed line counts the stations as `over_bank.short_of_flow`; no written file
-changes. A larger share would name lines that only spill, a smaller one would miss films. It is
-not the run's `film_m`, which is water under 5.5 mm whatever its discharge.
+changes. A larger share would name lines that only spill; a tenth missed a river lowered to a shoal
+of 0.3 m where its walls ask about 2.1 (0.14 of it). It is not the run's `film_m`, which is water
+under 5.5 mm whatever its discharge.
 
 ### The cook
 

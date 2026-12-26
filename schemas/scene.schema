@@ -2189,7 +2189,8 @@ struct WaterChannel @version(9) @additive(8, 9) {
   /// docs/subsystems/channels.md, "A bed its author names"): read by `engine-content flow solve`
   /// alone, for a line its author wrote. Inside half of it each side of the line a rise of the
   /// ground is the bed's own shape and never a bank. 0, the default: no bed is named, and the
-  /// first crest beside the line's hollow is its bank. Never `width_m`, which the solve writes.
+  /// first crest beside the line's hollow is its bank. Never `width_m`, which the solve writes. On a
+  /// block that declares its writer (`derived_from`) nothing reads it: that block is no author's.
   bed_width_m: f32 = 0 @since(9) @unit(m)
 }
 
