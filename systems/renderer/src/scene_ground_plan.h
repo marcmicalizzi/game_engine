@@ -31,10 +31,11 @@ struct PlacementRef {
 };
 Vector<PlacementRef> placement_entries(const scene::Scene& file, const std::string& path);
 
-// **How many workers a scene's read and its load run on** (F64; renderer.md, "How many threads a
-// load takes"), for `content_build::job_config`: the caller's `SceneDesc::load_jobs`, or where it
-// names none the host's `renderer.load.workers`, whose 0 is one per performance CPU. Read once a
-// pool; the thread that waits helps, so one more than this works at once.
+// **How many workers the pool a scene's read hands its generators has, and its load's** (F64;
+// renderer.md, "How many threads a load takes"), for `content_build::job_config`: the caller's
+// `SceneDesc::load_jobs`, or where it names none the host's `renderer.load.workers`, whose 0 is one
+// per performance CPU. Read once a pool; the thread that waits helps, so one more than this works
+// at once.
 u32 load_workers(const SceneDesc& desc) noexcept;
 
 // The job system's performance pool, made the first time a generator asks for it: a read of a few

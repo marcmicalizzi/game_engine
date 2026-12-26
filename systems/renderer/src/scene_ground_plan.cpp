@@ -27,9 +27,9 @@ tunables::Bool placement_exclusion{
 // (renderer.md, "How many threads a load takes").
 tunables::Int load_workers_cap{
     "renderer.load.workers", 0, 0, 256,
-    "Workers a scene's read and its load run on beside the thread that waits for them, read at "
-    "each read and load; 0 is one per performance CPU but the caller's. The scene loaded is the "
-    "same at any value"};
+    "Workers of the pool a scene's read hands its placement generators, and of its load's, beside "
+    "the thread that waits for them, read at each read and load; 0 is one per performance CPU but "
+    "the caller's. The scene loaded is the same at any value"};
 
 }  // namespace
 
