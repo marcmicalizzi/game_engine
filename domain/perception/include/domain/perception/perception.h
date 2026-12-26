@@ -5,8 +5,9 @@
 //
 // What a creature or a guard perceived. This stage is **hearing**: a sound event has a position,
 // a loudness and a propagation budget, it spreads over the navigation region graph as a bounded
-// best-first flood (so a wall blocks it and a doorway carries it), and the answer is which
-// listeners heard it and how loud (`hearing.h`). It is gameplay hearing, not the audible mix: no
+// best-first flood (so a wall between two regions blocks it and a way through carries it; a wall
+// inside one region does not, hearing.h), and the answer is which listeners heard it and how
+// loud (`hearing.h`). It is gameplay hearing, not the audible mix: no
 // audio module is linked and no listener's mix changes. Scent is a later stage.
 //
 // The module is additive by construction: nothing under core/ or foundation/, the render graph,
@@ -35,8 +36,8 @@ namespace engine::perception {
 inline constexpr const char* k_phase = "systems";
 
 /// Determinism stance (ADR-0010): "hashed". A sound event and the loudness each listener heard
-/// are integers computed from the region graph and the event alone, the same on every compiler,
-/// and enter the sim hash through `hash_heard`.
+/// are integers computed from the region graph and the event alone, the same on every compiler
+/// for the same tiles, and enter the sim hash through `hash_heard`.
 inline constexpr const char* k_determinism = "hashed";
 
 }  // namespace engine::perception

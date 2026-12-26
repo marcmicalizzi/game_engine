@@ -1,7 +1,8 @@
 # perception capability (ADR-0027): what a creature or a guard heard. A sound event spreads over
-# the navigation region graph as a bounded best-first flood, so a wall blocks it and a doorway
-# carries it, and the answer is which listeners heard it and how loud (plan 05 §5.15). Gameplay
-# hearing, not the audible mix: it links no audio module. Scent is a later stage.
+# the navigation region graph as a bounded best-first flood, so a wall between two regions blocks
+# it and a way through carries it, and the answer is which listeners heard it and how loud (plan
+# 05 §5.15). Gameplay hearing, not the audible mix: it links no audio module. Scent is a later
+# stage.
 #
 # OPTIONAL creates ENGINE_WITH_PERCEPTION (ON by default): switching it off, or configuring with
 # ENGINE_MINIMAL=ON, removes this module, its tests, and its bench from the build, and the rest

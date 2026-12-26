@@ -5,8 +5,10 @@
 //
 // **The model.** A sound has a place, a level one metre from its source and a budget, the longest
 // path it is followed along. It reaches a listener along the shortest path over the navigation
-// region graph (`nav::RegionGraph`), so a wall with no way through is silence and a doorway far
-// off is a long way round. What arrives is the level less three losses, all of the path:
+// region graph (`nav::RegionGraph`), so a wall between two regions with no way through is silence
+// and a doorway far off is a long way round. A wall inside one region is not seen at all, and
+// ground nobody can walk blocks as a wall does (perception.md, "What the graph cannot say").
+// What arrives is the level less three losses, all of the path:
 //
 //   spreading   20 log10 of the path in metres: 6.02 dB a doubling of distance, a point source in
 //               the open; nothing inside the first metre
@@ -17,19 +19,23 @@
 // **Units are integers.** A level is hundredths of a decibel, a length is centimetres, and every
 // float the graph hands over (a centroid, a position) is rounded to centimetres once, by
 // `to_cm`. The spreading law is a table built with `engine::det::log`, never the C library, so a
-// heard set and its loudness are the same bytes from every compiler.
+// heard set and its loudness are the same bytes from every compiler, given the same tiles.
 //
 // **Where the path is measured.** Inside the source's own region the straight distance from the
 // source to the listener is used. Beyond it the path is centroid to centroid from the source's
 // region to the listener's, which does not read where in their regions the two stand: the graph's
-// public accessors give a neighbour's centroid and not the portal a traveller crosses at. In a
-// large region that is an error of up to the two stand-offs from the centroids, largest for a
-// source and a listener close together across a border; the page states it and a case measures it.
+// public accessors give a neighbour's centroid and not the portal a traveller crosses at. Between
+// neighbouring regions that is an error of up to the two stand-offs from the centroids, largest
+// for a source and a listener close together across a border (a case measures it); and since a
+// tile joins its four side neighbours only, a path on the diagonal is up to sqrt(2) too long at
+// any range. **A budget shorter than the way between two centroids (64 m in open 64 m tiles) is
+// heard by nobody outside the source's region**, however near (perception.md, "The model").
 //
 // **The flood is bounded twice.** By the event's budget (no region farther than it is entered)
 // and by `HearingConfig::max_visits`, a cap on the regions a flood settles. A flood that stops at
-// its cap says so (`HearingResult::capped`): the regions it did not reach are unheard, and nothing
-// is dropped silently. An event's cost is the regions inside its budget, never the world's size.
+// its cap says so (`HearingResult::capped`): the regions it did not reach are unheard. A flood
+// that stops at its budget is not capped, and its listeners out of reach are counted in `unheard`.
+// An event's cost is the regions inside its budget, never the world's size.
 //
 // **Ties.** Regions are settled in order of (path length, openings crossed, tile, component), a
 // total order that names a region by what it is and not by its index in the graph, because an
@@ -85,7 +91,7 @@ struct Listener {
   u64 id = 0;
   Vec3 position{};  // read only when the listener stands in the source's own region
   u32 region = nav::k_invalid_region;
-  i32 threshold_cdb = 0;  // heard at this level or louder
+  i32 threshold_cdb = 0;  // heard at this level or louder; 0 is a level of 0 dB, not "none"
   u8 tier = 0;            // its LOD tier (plan 05 §5.4)
 };
 
