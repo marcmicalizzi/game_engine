@@ -141,6 +141,14 @@ TEST_CASE("engine-view: a game switches the accumulation in a live window and re
   REQUIRE(told.game_accumulation.is_object());
   CHECK(text_at(told.game_accumulation, {"set"}) == "off");
 
+  // The runs' lengths beside their hashes, printed green or red (W442): a hash is a link a tick, so
+  // two that differ are a count that differs before they are a camera that does.
+  const auto flown = [](const JsonValue& run) {
+    const f64 ticks = number_at(run, {"interactive", "trajectory", "ticks"});
+    return std::to_string(static_cast<i64>(ticks)) + " (" +
+           text_at(run, {"interactive", "trajectory", "hash"}) + ")";
+  };
+  std::string lengths = "ticks flown: live " + flown(a);
   std::string pictures[2];
   for (u32 i = 0; i < 2; ++i) {
     CAPTURE(i);
@@ -151,6 +159,7 @@ TEST_CASE("engine-view: a game switches the accumulation in a live window and re
     REQUIRE_MESSAGE(replay.exit_code == 0, replay.output);
     JsonValue b;
     REQUIRE_MESSAGE(summary_of(replay, b), replay.output);
+    lengths += ", replay " + flown(b);
     const JsonValue* again = at(b, {"interactive", "game"});
     REQUIRE(again != nullptr);
     REQUIRE(at(*again, {"result"}) != nullptr);
@@ -163,6 +172,7 @@ TEST_CASE("engine-view: a game switches the accumulation in a live window and re
           write_json(*at(a, {"interactive", "trajectory", "hash"})));
     REQUIRE(io::read_file(capture, pictures[i]) == io::Status::Ok);
   }
+  MESSAGE(lengths << "; the run ended at tick " << number_at(*game, {"last_tick"}));
   CHECK_FALSE(pictures[0].empty());
   CHECK(pictures[0] == pictures[1]);
 }

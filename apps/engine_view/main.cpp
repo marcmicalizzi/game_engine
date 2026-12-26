@@ -5455,9 +5455,10 @@ int run_view(int argc, char** argv) {
     bool exit_requested = false;
     // **The run's end, seen** (`--on-end`, game_result_panel above): a live window stays on the
     // result panel when its module ends the run — the default for somebody at the window; an
-    // injected session ends at `end_run` as a replay does unless `--on-end panel` says otherwise.
+    // injected session, events or none, ends at that tick unless `--on-end panel` says otherwise.
     const bool end_panel = interactive.on && !interactive.replay && options.on_end != "quit" &&
-                           (options.on_end == "panel" || interactive.injected.events().empty());
+                           (options.on_end == "panel" || options.inject_input.empty());
+    const auto leaves = [&] { return view::run_leaves(game_over(), game_failed(), end_panel); };
 #if ENGINE_VIEW_GAME
     g_hud_end_panel = end_panel;
 #endif
@@ -5931,7 +5932,7 @@ int run_view(int argc, char** argv) {
           // walker stands, and what was pressed meanwhile reaches neither it nor the recording.
           if (game_held()) edge.clear();
           door.before_ticks(session);  // a write from outside lands at the next tick (T241)
-          (void)session.run(edge.events(), 0, SimTick{to});
+          (void)view::run_until(session, edge.events(), 0, SimTick{to}, leaves);  // W442
           if (session.tick().value > before) {
             // Fed, so recorded: what the log holds is exactly what the camera was flown with.
             // Events still waiting for a tick are neither, and a session that ends with some
@@ -6305,17 +6306,16 @@ int run_view(int argc, char** argv) {
       ++rendered;
 
       // A windowed path flight ends on the path's last frame by its own clock, not on a count.
-      // A game that ended the run (end_run, or an export that failed) ends it after this frame —
-      // unless this is a live window on the result panel (`end_panel`), which stays until Enter,
-      // Escape or the window's close, or R starts a new run; a failure ends it either way.
-      const bool stays = end_panel && game_over() && !game_failed();
+      // A game that ended the run (end_run, or an export that failed) ends it after this frame,
+      // but on the result panel, which stays until Enter, Escape, the window's close or a new run.
+      const bool stays = game_over() && !leaves();
       if (stays && !end_announced) {
         end_announced = true;
         std::fprintf(
             stderr, "engine-view: game: the run is over; Enter or Esc quits, R starts a new run\n");
       }
       const bool last = (options.frames != 0 && rendered >= options.frames && !path_in_window) ||
-                        session_done || (game_over() && !stays);
+                        session_done || leaves();
       if (last && !options.capture.empty()) {
         view_renderer.wait(value);
         view_renderer.collect_visible();
