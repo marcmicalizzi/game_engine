@@ -9592,7 +9592,7 @@ twelve frames to the mesh path's bytes. `tests/accumulation_memory_tests.cpp` an
 
 ### A card with no room for the accumulation
 
-Roadmap R495 (2026-12-25; written, not built or seen on a card). **Where the card's memory budget
+Roadmap R495 (2026-12-26; built, not seen on a card). **Where the card's memory budget
 has no room for the accumulation ([asked first](#the-budget-asked-first)), or the device refuses any
 image or buffer it needs, at the load or at a resize, the session goes on without it**: the renderer
 falls to **the whole of off**, says so once in the log ("no memory for the
@@ -9645,8 +9645,9 @@ two loads, so an image added later is refused too.
 #### The budget asked first
 
 Before anything of the accumulation is made, the renderer sums what it would take and asks the
-driver what the card's budget leaves (`SceneRenderer::accumulation_fits`; R495, 2026-12-25, written,
-not built or seen on a card). With no room, nothing is made and the renderer falls as above.
+driver what the card's budget leaves (`SceneRenderer::accumulation_fits`; R495, 2026-12-26: the sum
+and the rule are tested with no device, the ask itself is not seen on a card). With no room,
+nothing is made and the renderer falls as above.
 
 - **The sum is of what is made.** Each buffer and image is a part in `accumulation_need.cpp`, with
   its name, bytes, format, extent and count; the code that makes one takes all of those from there.
@@ -9711,7 +9712,7 @@ own budget is read.
 
 ### The accumulation switched in play
 
-Roadmap R496 (2026-12-25; written, not built or seen on a card). **A renderer that is drawing turns
+Roadmap R496 (2026-12-26; built, not seen on a card). **A renderer that is drawing turns
 the accumulation on and off with no reload**: `SceneRenderer::request_accumulation(on)`
 (`accumulation_switch.cpp`), which is how
 [a game's own setting](apps.md#the-accumulation-switched-by-a-game) reaches the picture. It follows
