@@ -78,7 +78,8 @@
 // the visibility buffer. A **Panini** view goes one step further: its region holds a wider
 // rectilinear picture, and `panini_x`/`source_x`/`panini_d` map each output pixel back into it.
 //
-// Read through a device address; mirrors gfx::ResolveParams (752 bytes).
+// Read through a device address; mirrors gfx::ResolveParams (752 bytes; a module without water ends
+// at 720).
 struct ResolveParams {
   float4 sky;     // rgb, shown for empty pixels and the hemisphere ambient's upper half
   float4 sun;     // xyz normalized direction towards the light, w intensity
@@ -243,7 +244,8 @@ struct ResolveParams {
   float sward_contact_thickness_m;
   float sward_contact_reach_m;
   // The canopy's own attenuation (gfx::ResolveParams::sward_motion, canopy_*; G250): 0 is off.
-  // Before R273's row, which only the water modules declare and which stays the block's last.
+  // Before R273's and W370's rows, which only the water modules declare and which stay the block's
+  // last.
   uint64_t sward_motion;
   float canopy_lai_over_d;
   uint sward_motion_vertices;
@@ -267,8 +269,9 @@ struct ResolveParams {
 #ifdef RESOLVE_WATER
   // Thin live water on the ground (gfx::ResolveParams::water_live; R273): this frame's copy of the
   // live bodies' grids (water.slang, `WaterLiveRecord`) and their count. Only the water modules
-  // name the row; it is the block's last, so the plain ones end before it. `water_live_flags`:
-  // `k_water_live_relief` where the terrain's layers carry a relief (R273, 2026-12-16).
+  // name the row; it and W370's below are the block's last, so the plain ones end before them.
+  // `water_live_flags`: `k_water_live_relief` where the terrain's layers carry a relief (R273,
+  // 2026-12-16).
   uint64_t water_live;
   uint water_live_count;
   uint water_live_flags;
