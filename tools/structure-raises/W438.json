@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W438",
+  "reason": "the root by a layer's name: which colour, one source, what is refused and what it does not do, on renderer.md, and its line on tileset.md",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 4577,
+    "page:docs/subsystems/tileset.md": 238
+  }
+}
