@@ -131,7 +131,8 @@ const char* k_tissue_usage =
     "exit 3 is a capability failure: the file requires what this build does not have, or the\n"
     "declaration names a row it does not implement; never a validation result.\n"
     "exit 4 is not checked: no error row failed, and a region is too far from the origin for its\n"
-    "thickness to be measured; the line's \"not_checked\" names it and says how much of the body.\n";
+    "thickness to be measured; the line's \"not_checked\" names it and says how much of the\n"
+    "body.\n";
 
 int usage(const char* message) {
   if (message != nullptr) std::fprintf(stderr, "engine-content tissue: %s\n", message);
