@@ -1570,8 +1570,10 @@ read that the entries did not read, and a cache hit bakes nothing.
 
 **Refused, with a sentence**: a name the palette lacks (`root names "medow", which the palette does
 not have; it could be one of "meadow", "rock"`), and a `Snow` layer, whose colour is its grain's,
-worked out at each point, so that its entry has no mean to bake. Of two layers with one name the
-first is taken. **None named, nothing moves**: the empty field is left out of the hashed text, so
+worked out at each point, so that its entry has no mean to bake. Of two layers with one name,
+without masks, the first is taken; with masks two of one name are refused already. The layers'
+means are decoded with the C library's `pow`: they decide no terrain key, so two toolchains may
+keep two texture cache entries for one root and never draw a wrong picture. **None named, nothing moves**: the empty field is left out of the hashed text, so
 every terrain keeps its key, and the bake starts from the sand's own constants (`surface_of`,
 `terrain.cpp`). A named one keys the terrain's container apart. The mask level's key never sees the
 field.
@@ -1592,7 +1594,8 @@ field.
 - *No shape.* The heights past a set are its edge's, held
   ([tileset](tileset.md#what-an-authored-world-still-lacks-after-this), W189).
 - *One layer for the whole outside*, though the ground inside the edge may be several.
-- `domain/contacts` answers the sand's kind past the masks still, whatever the root names.
+- *No kind of ground.* `domain/contacts` answers the base kind its host gives it past the masks;
+  nothing derives that kind from `root`.
 
 The cases are in `terrain_materials_tests.cpp`: the names, the mean, the far colour, a ridge over a
 named root, the load's maps and ambient, the unnamed root's bytes, and, with a card, a missing mask

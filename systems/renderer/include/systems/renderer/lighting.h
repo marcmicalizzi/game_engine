@@ -19,8 +19,8 @@
 // stands its seconds past the scene's epoch along the arc, and an unset hour is the sun it always
 // had. Reach and intensity scale with the scene's radius, intensity with its
 // square because the falloff is inverse square, so a 2 cm mesh and a 20 m heightfield look alike.
-// The ground they light is the scene's own, `SceneData::ground_albedo`: a terrain's sand, or a
-// neutral grey for a scene without one.
+// The ground they light is the scene's own, `SceneData::ground_albedo`: the mean of what its terrain
+// draws, or a neutral grey for a scene without one.
 
 #include <core/base/types.h>
 #include <core/math/math.h>

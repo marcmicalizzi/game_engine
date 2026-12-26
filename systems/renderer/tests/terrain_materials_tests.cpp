@@ -15,6 +15,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -576,8 +577,8 @@ void bake_as_a_load(const TerrainDesc& t, u32 side, assets::MeshData& mesh, Vect
 }  // namespace
 
 TEST_CASE("renderer: a terrain root that is not named keeps its key and its maps") {
-  // Nothing here names the new field, so the case compiles on the tree before it, where its pin is
-  // taken. No image: the key is then a function of the block's text and its layers' empty paths.
+  // Nothing here names the new field, so the case compiles on the tree before it, where its pin was
+  // taken (msvc-debug, 2026-12-26). No image: the key is then a function of the block's text and its layers' empty paths.
   TerrainDesc t = ground("");
   Vector<u8> colour, rough;
   bake_terrain_maps(t, 4, colour, rough);
@@ -585,8 +586,7 @@ TEST_CASE("renderer: a terrain root that is not named keeps its key and its maps
   // is 236.1, 216.5 (216.46) and 182.4; the roughness is 234.6, rounded.
   CHECK(all_texels(colour, 236, 216, 182, 255));
   CHECK(all_texels(rough, 255, 235, 0, 255));
-  FAIL("pin owed at base: terrain_materials_hash of one unnamed-root layer \"ground\" = "
-       << terrain_materials_hash(*t.materials));
+  CHECK(terrain_materials_hash(*t.materials) == 6426668385205424454ull);
 }
 
 TEST_CASE("renderer: a terrain root names a layer of the palette or is refused") {
