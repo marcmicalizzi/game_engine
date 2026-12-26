@@ -1010,8 +1010,9 @@ RpcError name_not_followed_error(const std::string& spelled) {
                     std::move(data));
 }
 
-// A subject naming files outside this host's roots: `entries` by their spelling, and for a bound
-// passed `bound`, `limit` and `figure`, as the raise's refusal gives them.
+// A subject this host cannot read in full: `entries`, the files outside its roots or not read, by
+// their spelling, and the records of a type it has not registered, as the digest answers them; and
+// for a bound passed `bound`, `limit` and `figure`, as the raise's refusal gives them.
 RpcError not_readable_here_error(const Vector<std::string>& entries, std::string message,
                                  const DigestOver* over = nullptr) {
   JsonValue data = JsonValue::object();
@@ -1072,9 +1073,9 @@ bool digest_passes(Context& ctx, const std::string& session_id, DigestFor use, F
     // not know of, and the item would be stamped over what its digest never saw.
     if (use == DigestFor::raise && !plan.unregistered.empty()) {
       error = not_readable_here_error(
-          plan.unregistered, "the subject names " + plan.unregistered[0] +
+          plan.unregistered, "the subject covers " + plan.unregistered[0] +
                                  ", so which files it names is not known here: raise it on a host "
-                                 "that has registered the type of every record it names");
+                                 "that has registered the type of every record it covers");
       return false;
     }
     const SessionManager::DigestReadHook hook = ctx.sessions->digest_read_hook();
@@ -1422,9 +1423,9 @@ bool review_close(Context& ctx, const ReviewCloseParams& params, ReviewsResult& 
           if (!params.digest.empty() && !seen_now.comparable) {
             e2 = not_readable_here_error(
                 seen_now.not_comparable,
-                "review item " + std::to_string(r->id) + " names " + seen_now.not_comparable[0] +
-                    ", which this host could not read: close it on a host that has registered the "
-                    "type of every record and can read every file it names");
+                "review item " + std::to_string(r->id) + " covers " + seen_now.not_comparable[0] +
+                    ", which this host cannot compare: close it on a host that has registered the "
+                    "type of every record it covers and can read every file it names");
             return false;
           }
           if (!params.digest.empty() && params.digest != seen_now.digest) {

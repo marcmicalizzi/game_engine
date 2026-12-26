@@ -14,11 +14,12 @@
 //      itself (a proposal's own opinion), or a mark that it holds none;
 //   4. every blob those records and the subject name, by its SHA-256 name (its content), and
 //      whether the store holds it;
-//   5. every file the subject lists and every file those records name (a string property whose
-//      last component has an extension), by its spelling, with the SHA-256 of its bytes read now,
-//      or a mark saying which of three things it is instead: admitted and not there (`missing`),
-//      admitted and not read (`not readable`, `too large`, `over the subject's bound`), or outside
-//      this host's roots (`outside this host's roots`), which no other host's digest compares with;
+//   5. every file the subject lists and every file those records name (the strings their types'
+//      `@path` fields hold, record_paths.h), by its spelling, with the SHA-256 of its bytes read
+//      now, or a mark saying which of three things it is instead: admitted and not there
+//      (`missing`), admitted and not read (`not readable`, `too large`, `over the subject's
+//      bound`), or outside this host's roots (`outside this host's roots`), which no other host's
+//      digest compares with;
 //   6. a line for each bound the subject passed, naming the bound and the figure.
 //
 // **It hashes content and never trusts a file's time or size**: an asset's bytes are read at every

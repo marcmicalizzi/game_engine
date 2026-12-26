@@ -697,9 +697,9 @@ void finish_subject(SubjectPlan& plan, SubjectState& out) {
     out.unreadable.push_back(u.gltf);
     out.not_comparable.push_back(u.gltf);
   }
-  // A record of a type this host has not registered: which files it names is not known here, so none
-  // was read for it. No line of the stream says so — the record's own composed line is in it, the
-  // same on every host — and the digest is what it was.
+  // A record of a type this host has not registered: which files it names is not known here, so
+  // none was read for it. No line of the stream says so — the record's own composed line is in it,
+  // the same on every host — and the digest is what it was.
   for (const std::string& u : plan.unregistered)
     out.not_comparable.push_back(u);
   out.comparable = out.not_comparable.empty();
