@@ -183,9 +183,13 @@ struct ProfileStats {
   u32 open_bank = 0;
   f64 over_bank_worst_m = 0;
   WorldPos over_bank_at{};
-  // Of them, stations short of their discharge (`k_short_depth_share`): a line most of whose
-  // stations are is solved over its bed's shoals, or down a bed too small for it (W437).
+  // Of `over_bank`, stations with a bank on both sides that are short of their discharge
+  // (`k_short_depth_share`): a line most of whose stations are is solved over its bed's shoals, or
+  // down a bed too small for it (W437).
   u32 short_of_flow = 0;
+  // Of `open_bank`, stations as shallow beside that depth: their ground has no bank on one side at
+  // least, so no shoal was read. No station is in both counts.
+  u32 open_short_of_flow = 0;
   // Stations written as a pool standing in a pit of the line (`k_pool_pit_m`), and stations in a
   // pit whose level met no ground within `k_pool_reach_m` (left over their bank).
   u32 pools = 0;

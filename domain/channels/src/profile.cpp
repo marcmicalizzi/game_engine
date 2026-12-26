@@ -1177,10 +1177,12 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
       st.flags |= scene_gen::k_channel_over_bank;
       ++stats.over_bank;
       // The depth its discharge asks: normal depth, or the solved one where that is the less (a
-      // bed that climbs has no normal depth, and a drawdown stands under it).
+      // bed that climbs has no normal depth, and a drawdown stands under it). A station with an
+      // open side is counted apart: the walls that depth is asked between are not in its ground.
       if (lowered) {
         const f64 asked = std::min(solver.normal(o.node), o.level) - bed;
-        if (st.depth < k_short_depth_share * asked) ++stats.short_of_flow;
+        if (st.depth < k_short_depth_share * asked)
+          ++(opened[index] != 0 ? stats.open_short_of_flow : stats.short_of_flow);
       }
       if (st.over_m > stats.over_bank_worst_m) {
         stats.over_bank_worst_m = st.over_m;

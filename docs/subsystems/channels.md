@@ -1058,18 +1058,26 @@ level drops square to the line, so samples beside such a weir can stand dry. The
 of 0.3 m and a ripple of 5 cm across 70 m) is a shape made for them: no source is behind the height
 or the spacing of its bars, and W440 owes one.
 
-**A line solved to a film is named.** A station is **short of its discharge** where its level was
-lowered to its bank and the depth written is under a quarter (`k_short_depth_share`) of what its
-discharge asks: the section's normal depth with a wall at each crest, or the solved depth where
-that is less. In a wide section the discharge goes as the depth to the five thirds, so a quarter of
-the depth carries about a tenth of the water, (1/4)^(5/3), and a tenth of the depth about a
-fiftieth. Where more than half of an author's line's stations are short, `flow solve` says so
-on the error stream with the count, the likely cause (a shoal read as the bank) and the remedy
-(`bed_width_m`), or, where a bed is already named, that it stops short of its banks or the banks are
+**A line solved to a film is named.** A station with a bank on both sides is **short of its
+discharge** where its level was lowered to its bank and the depth written is under a quarter
+(`k_short_depth_share`) of what its discharge asks: the section's normal depth with a wall at each
+crest, or the solved depth where that is less. In a wide section the discharge goes as the depth to
+the five thirds, so a quarter of the depth carries about a tenth of the water, (1/4)^(5/3), and a
+tenth of the depth about a fiftieth. Where more than half of an author's line's stations are short,
+`flow solve` says so on the error stream with the count, the likely cause (a shoal read as the bank)
+and the remedy (`bed_width_m`), or, where a bed is already named, that it stops short of its banks or the banks are
 too low. The printed line counts the stations as `over_bank.short_of_flow`; no written file
 changes. A larger share would name lines that only spill; a tenth missed a river lowered to a shoal
-of 0.3 m where its walls ask about 2.1 (0.14 of it). It is not the run's `film_m`, which is water
-under 5.5 mm whatever its discharge.
+of 0.3 m, read past its top (`--reach` 24), where its walls ask about 2.1 (0.14 of it). It is not
+the run's `film_m`, which is water under 5.5 mm whatever its discharge.
+
+**Beside an open side the cause is another** (2026-12-26). Where a side has no bank within the
+section read, the level is held at that edge's critical depth
+([The section under the line](#the-section-under-the-line)). That passes the whole discharge, so a
+slow line on level ground is always this shallow, and no shoal was read. Such stations are counted
+apart (`open_short_of_flow`). What an author does: cut a bed under the line, raise a bank, or read
+farther with `--reach` where a bank stands past the section. A wide flat bed whose banks stand past
+it shows as open too, and naming its width is as right there, since that lengthens the section.
 
 ### The cook
 
@@ -1934,7 +1942,8 @@ a new tile set (on the forest, 54 GB cooked again); the solve alone cannot move 
   of a free overfall is about 0.7 of it (Rouse 1936, the end-depth ratio of 0.715; from memory and
   the textbooks that quote it, not re-read tonight) — so the station is written at its solved
   level up to the edge plus its critical depth, flagged over its bank (the draw lays it with no
-  margin past its wet edge) and counted (`open_bank`). On a steep bed the flow is shooting, below
+  margin past its wet edge) and counted (`open_bank`; what an author does about a line thin for it:
+  [A bed its author names](#a-bed-its-author-names)). On a steep bed the flow is shooting, below
   critical depth, and that bound never acts; in a pit on such a bench it does, and the pit's water
   is the pool rule's ([The profile](#the-profile), "A pit on a line is a pool").
 

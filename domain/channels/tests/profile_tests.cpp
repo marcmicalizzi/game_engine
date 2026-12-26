@@ -522,6 +522,8 @@ TEST_CASE("profile: a bed too small for its water is flagged, and no water is wr
   // hold 0.25 of it, 0.24 of the depth asked and about a twelfth of the water.
   CHECK(over.stats.short_of_flow == over.stats.stations);
   CHECK(held.stats.short_of_flow == 0);
+  CHECK(over.stats.open_bank == 0);  // a bank on both sides, so none of them an open side's
+  CHECK(over.stats.open_short_of_flow == 0);
   for (const ProfileStation& s : over.stations) {
     CHECK((s.flags & scene_gen::k_channel_over_bank) != 0);
     // Written at the bank's top: 0.25 m of water, reaching the crests and no further.
@@ -754,17 +756,18 @@ TEST_CASE("profile: a fall's foot beside a shelf has no more head than its lip")
 }
 
 namespace {
-// A ground with no bed across a line running +x (W129.1): a floor falling 1 % along x and level
+// A ground with no bed across a line running +x (W129.1): a floor falling `slope` along x and level
 // across, to `flat_half` either side of z = 0; past it the ground falls away at one in ten (a level
 // spur), or, with a flat half past the section's reach, it is level from edge to edge (a lake's
 // floor filled flat, which no cut crosses).
 struct Level {
   f64 flat_half = 1.0;
+  f64 slope = 0.01;
 };
 f64 level_height(const void* context, i64 x_mm, i64 z_mm) noexcept {
   const Level& l = *static_cast<const Level*>(context);
   const f64 x = static_cast<f64>(x_mm) / 1000.0, z = std::fabs(static_cast<f64>(z_mm) / 1000.0);
-  const f64 floor = 30.0 - 0.01 * x;
+  const f64 floor = 30.0 - l.slope * x;
   return z <= l.flat_half ? floor : floor - 0.1 * (z - l.flat_half);
 }
 }  // namespace
@@ -1157,6 +1160,8 @@ TEST_CASE("profile: a river lowered to a shoal of a few decimetres is short of i
                   error);
   CHECK(p.stats.over_bank == p.stats.stations);
   CHECK(p.stats.short_of_flow == p.stats.stations);
+  CHECK(p.stats.open_bank == 0);  // the shoal is a bank on both sides
+  CHECK(p.stats.open_short_of_flow == 0);
   for (const ProfileStation& s : p.stations) {
     CAPTURE(s.x);
     CHECK(s.depth == doctest::Approx(0.3).epsilon(4e-3));
@@ -1165,6 +1170,37 @@ TEST_CASE("profile: a river lowered to a shoal of a few decimetres is short of i
     CHECK(s.depth + s.over_m < 2.5);
     CHECK(s.wet_left == doctest::Approx(16.0).epsilon(4e-3));
     CHECK(s.wet_right == doctest::Approx(16.0).epsilon(4e-3));
+  }
+}
+
+TEST_CASE("profile: a station with an open side is never counted as lowered to a shoal") {
+  // Ground level across the whole section, 6 m read each side: no bank, so both sides are edges and
+  // the water stands over them at its critical depth. By hand, 1 m^3/s over 12 m (the walls at the
+  // section's ends wet nothing, so R is the depth y): critical y^3 = Q^2 / (g 12^2), y = 0.089 m;
+  // normal y^(5/3) = Q n / (12 sqrt(S)), y = 0.517 m at S = 1e-4 and 0.130 m at S = 0.01. So the
+  // same water is 0.17 of the depth asked on the one and 0.69 on the other.
+  for (const f64 slope : {1e-4, 0.01}) {
+    CAPTURE(slope);
+    Level l;
+    l.flat_half = 100.0;
+    l.slope = slope;
+    scene_gen::Ground ground;
+    ground.surface_fn = &level_height;
+    ground.context = &l;
+    std::string error;
+    Profile p;
+    REQUIRE_MESSAGE(
+        solve_profile(fixture_line("open ground", 0, 40, 0, 1.0), ground, manning(), p, error),
+        error);
+    REQUIRE(p.stations.size() >= 2);
+    CHECK(p.stats.open_bank == p.stats.stations);
+    CHECK(p.stats.open_short_of_flow == (slope < 0.001 ? p.stats.stations : 0u));
+    CHECK(p.stats.short_of_flow == 0);
+    for (const ProfileStation& s : p.stations) {
+      CAPTURE(s.x);
+      CHECK(std::fabs(s.depth - 0.089) <= 0.002);
+      CHECK(s.over_m > 0.0);
+    }
   }
 }
 
@@ -1280,7 +1316,8 @@ TEST_CASE("profile: past a bar the lower thread is kept") {
   // The same limit from the other side (W440): the bed past the bar is 4 cm lower, so the section's
   // lowest sample lies there, 30 m left of the line, and that thread carries the whole discharge.
   // The reaches are measured from the line, so the block's left one runs across the line's own
-  // thread and the bar to the far bank, and describes as wet a thread the solve left dry.
+  // thread and the bar to the far bank, and describes as wet a thread the solve left dry. What it
+  // pins is the thalweg looked for over the named half width, not the crests' rule.
   WideBed bed;
   bed.bar = 2.5;
   bed.past_bar = 0.04;
