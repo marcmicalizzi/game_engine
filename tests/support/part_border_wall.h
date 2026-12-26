@@ -145,9 +145,10 @@ inline PartBorderWall make_part_border_wall(const PartBorderWallOptions& options
 
 // Writes `<dir>/<stem>.gltf` and its `.bin` and returns the glTF's path, empty when a file could
 // not be written: one primitive and one material a part, all over one set of vertices. `masked`
-// names a material that is alpha-tested.
+// names a material that is alpha-tested, and `node_extras` is the one node's `extras`, as JSON.
 inline std::string write_part_border_gltf(const PartBorderWall& wall, const std::string& dir,
-                                          const std::string& stem, u32 masked = ~0u) {
+                                          const std::string& stem, u32 masked = ~0u,
+                                          const std::string& node_extras = "") {
   const u32 vertices = wall.positions.size();
   std::vector<u8> bin(usize{vertices} * 20 + usize{wall.indices.size()} * 4);
   Vec3 low = wall.positions[0];
@@ -191,8 +192,10 @@ inline std::string write_part_border_gltf(const PartBorderWall& wall, const std:
   }
   const std::string json =
       "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
-      "\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[" +
-      primitives + "]}],\"materials\":[" + materials + "],\"accessors\":[" + accessors +
+      "\"nodes\":[{\"mesh\":0" +
+      (node_extras.empty() ? std::string() : ",\"extras\":" + node_extras) +
+      "}],\"meshes\":[{\"primitives\":[" + primitives + "]}],\"materials\":[" + materials +
+      "],\"accessors\":[" + accessors +
       "],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":" + num(vertices * 12) +
       "},{\"buffer\":0,\"byteOffset\":" + num(vertices * 12) +
       ",\"byteLength\":" + num(vertices * 8) +

@@ -1049,6 +1049,9 @@ bool read_cluster_file_identity(std::string_view path, u64& source_hash, u64& bu
 //    none. `ClusterLodOptions::part_borders` is in the key when it is on and every import sets it,
 //    so an import's entry from before is never read again; a mesh of one part is built again into
 //    the same bytes but for section 15, which records the key.)
+// (2026-12-25, G348: nor did holding the open borders a file asks for. Such a file takes a tag in
+//    `assets::source_mesh_hash`, "G348HOLD", so its entry from before is rebuilt; every other
+//    file keeps its key and its bytes.)
 inline constexpr u32 k_cluster_cache_version = 16;
 
 // The cache key: the source's content hash (`assets::source_mesh_hash`) mixed with the build

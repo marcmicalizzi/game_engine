@@ -24,7 +24,7 @@ engine_module_tests(NAME geometry
           tests/vertex_id_tests.cpp tests/size_table.cpp
           tests/determinism_tests.cpp tests/heightfield_fold_tests.cpp tests/far_form_tests.cpp
           tests/aggregate_lod_tests.cpp tests/hostile_cluster_file_tests.cpp
-          tests/part_borders_tests.cpp)
+          tests/part_borders_tests.cpp tests/open_borders_tests.cpp)
 
 # The per-frame half of the limit surface: the operator's matvec at the fixture's size and at the
 # cage-size limit, and the displacement transfer over a region's bound vertices.

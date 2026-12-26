@@ -11,6 +11,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <open_border_module.h>
 #include <part_border_wall.h>
 #include <string>
 
@@ -53,6 +54,54 @@ TEST_CASE("part borders at load: a miss writes the container the content build w
                                            key, result, diagnostic);
   REQUIRE_MESSAGE(ok, diagnostic.message);
   REQUIRE(result.part_borders.positions > 0);  // the two opaque parts', the third being masked
+  geometry::ClusterFileData built;
+  REQUIRE_MESSAGE(geometry::read_cluster_file(output, built, &error), error);
+
+  CHECK(loaded.build_key == built.build_key);
+  loaded.source_path = built.source_path;
+  CHECK(geometry::cluster_file_hash(loaded) == geometry::cluster_file_hash(built));
+}
+
+// The same for the open borders a glTF asks to have held (geometry.md, "A module's open borders,
+// held when its file asks"; roadmap G348): the load reads the node's word as the build does.
+TEST_CASE("open borders at load: a miss writes the container the content build writes") {
+  const test::TempDir tmp("renderer_open_borders");
+  REQUIRE(tmp.ok());
+  test::OpenBorderModuleOptions options;
+  options.split = true;
+  const std::string path =
+      test::write_part_border_gltf(test::make_open_border_module(options), tmp.path(), "module",
+                                   ~0u, "{\"hold_borders\":true}");
+  REQUIRE(!path.empty());
+
+  SceneDesc desc;
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  desc.meshes.push_back(path);
+  desc.instances.push_back(SceneInstance{0, Transform3::identity()});
+  SceneData scene;
+  std::string error;
+  REQUIRE_MESSAGE(load_scene(desc, scene, error), error);
+  REQUIRE(scene.sources.size() == 1);
+  REQUIRE(std::string(scene.sources[0].cache) == "miss");
+  geometry::ClusterFileData loaded;
+  REQUIRE_MESSAGE(geometry::read_cluster_file(scene.sources[0].container, loaded, &error), error);
+  const test::OpenBorderReport report = test::check_open_borders(loaded.mesh);
+  REQUIRE(report.edges == test::module_outline_edges(options));
+  CHECK(report.cuts_short == 0);
+
+  const content_build::MeshOptions mesh_options;
+  u64 source_hash = 0;
+  REQUIRE_MESSAGE(content_build::source_hash_of(path, source_hash, &error), error);
+  const u64 key = content_build::mesh_build_key(path, source_hash, mesh_options);
+  const std::string output = tmp.file("built.clusters");
+  jobs::JobSystem pool(content_build::job_config(1));
+  content_build::BuildResult result;
+  content_build::Diagnostic diagnostic;
+  const bool ok = content_build::build_one(path, output, mesh_options, false, &pool, source_hash,
+                                           key, result, diagnostic);
+  REQUIRE_MESSAGE(ok, diagnostic.message);
+  REQUIRE(result.held_borders.edges > 0);
   geometry::ClusterFileData built;
   REQUIRE_MESSAGE(geometry::read_cluster_file(output, built, &error), error);
 

@@ -82,6 +82,11 @@ struct MeshOptions {
   // beside it the build is the one before both rules. A generated mesh does not read it: a
   // generator hands its own locks over.
   bool part_borders = true;
+  // `build --no-hold-borders`: build a glTF whose nodes ask for held borders (G348;
+  // content_build.md, "Held borders") as if none did, so what holding them costs an asset is a
+  // pair of builds. On by default, which changes nothing for a file that does not ask; off moves
+  // the key (`build_key_of`). A generated mesh does not read it.
+  bool hold_borders = true;
   // `build --generator-loose-islands`: **a measurement, and nothing that ships sets it.** A
   // generated mesh's decimated levels are built without the rule (geometry.md, "Generators: what
   // each would gain"); this builds them with it, under another key, so what the rule would do to
@@ -125,9 +130,9 @@ void attach_repository_pack(std::string_view source, std::string_view executable
                             MeshOptions& options);
 
 // Every key a build records: `geometry::cluster_cache_key` over the source hash and the options,
-// then moved by the two steps outside the geometry — `--no-morph` and `--atlas repack` — each only
-// when it is asked for, so that a container built before either existed is still the answer to
-// the question it answered.
+// then moved by the three steps outside the geometry — `--no-morph`, `--no-hold-borders` and
+// `--atlas repack` — each only when it is asked for, so that a container built before any of them
+// existed is still the answer to the question it answered.
 u64 build_key_of(u64 source_hash, const MeshOptions& options) noexcept;
 geometry::ClusterLodOptions lod_options_of(const MeshOptions& options);
 // The same for an **imported** mesh: with the loose-island rule as `options.loose_islands` has it
@@ -255,6 +260,10 @@ struct BuildResult {
   // borders can raise, for an import of any kind.
   geometry::PartBorderStats part_borders;
   u32 coarsest_triangles = 0;
+  // The open borders the file asked to have held (G348), zero when no node asks and for a
+  // generated mesh; and the nodes whose `hold_borders` was neither true nor false, ignored.
+  geometry::OpenBorderStats held_borders;
+  u32 hold_borders_ignored = 0;
   bool repacked = false;  // `--atlas repack` ran (whether or not it changed anything)
   atlas::RepackReport atlas;
   // The images the texture step builds for this mesh, from the records the container carries.

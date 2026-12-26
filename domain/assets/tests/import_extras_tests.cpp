@@ -907,3 +907,167 @@ TEST_CASE("gltf R469: KHR_materials_clearcoat round-trips through the container"
   CHECK(key_is_bytes("zero", coat("\"clearcoatRoughnessFactor\":0.5")));
   CHECK_FALSE(key_is_bytes("coated", coat("\"clearcoatFactor\":0.5")));
 }
+
+namespace {
+
+// `quad_with_extras(false)` with its nodes replaced: the scene is node 0.
+std::string quad_with_nodes(const std::string& nodes) {
+  std::string json = quad_with_extras(false);
+  const std::string was =
+      "\"nodes\":[{\"mesh\":0,\"scale\":[-2,1,1],\"translation\":[5,0,0]}]";
+  const usize at = json.find(was);
+  REQUIRE(at != std::string::npos);
+  json.replace(at, was.size(), "\"nodes\":[" + nodes + "]");
+  return json;
+}
+
+// The import's lines about an `extras.hold_borders` it ignored (G348).
+struct HoldLines final : log::Sink {
+  u32 count = 0;
+  std::string last_value;
+  std::string last_node;
+  void write(const log::Record& record) override {
+    if (record.message.find("extras.hold_borders") == std::string_view::npos) return;
+    ++count;
+    for (const log::Field& field : record.fields) {
+      if (field.kind != log::Field::Kind::String) continue;
+      if (field.key == "value") last_value = std::string(field.string());
+      if (field.key == "node") last_node = std::string(field.string());
+    }
+  }
+};
+
+}  // namespace
+
+// G348 (content_build.md, "Held borders"): a node's `extras.hold_borders` asks for the open borders
+// of the geometry it places, `true` alone; it is the node's own word, not its children's; and a value that
+// is neither true nor false is said, counted and ignored, with the file loaded.
+TEST_CASE("gltf G348: a node's extras.hold_borders asks for its open borders") {
+  MeshData mesh;
+  std::string error;
+  REQUIRE_MESSAGE(load(quad_with_nodes("{\"mesh\":0,\"extras\":{\"hold_borders\":true},"
+                                       "\"children\":[1]},{\"mesh\":0,\"translation\":[5,0,0]}"),
+                       mesh, error),
+                  error);
+  REQUIRE(mesh.primitives.size() == 4);  // the mesh's two, a node each time
+  CHECK(mesh.primitives[0].hold_borders);
+  CHECK(mesh.primitives[1].hold_borders);
+  CHECK_FALSE(mesh.primitives[2].hold_borders);
+  CHECK_FALSE(mesh.primitives[3].hold_borders);
+  CHECK(mesh.hold_borders_ignored == 0);
+
+  // On a node that places nothing the word has nothing to hold.
+  REQUIRE_MESSAGE(load(quad_with_nodes("{\"extras\":{\"hold_borders\":true},\"children\":[1]},"
+                                       "{\"mesh\":0}"),
+                       mesh, error),
+                  error);
+  REQUIRE(mesh.primitives.size() == 2);
+  CHECK_FALSE(mesh.primitives[0].hold_borders);
+
+  HoldLines lines;
+  log::add_sink(&lines);
+  struct Case {
+    const char* extras;
+    bool asked;
+    u32 ignored;
+    const char* value;
+  };
+  const Case cases[] = {
+      {"{\"hold_borders\":true}", true, 0, ""},
+      {"{\"hold_borders\":false}", false, 0, ""},
+      {"{\"note\":\"hold_borders\"}", false, 0, ""},
+      {"{\"hold_borders\":1}", false, 1, "1"},
+      {"{\"hold_borders\":\"true\"}", false, 1, "true"},
+      {"{\"hold_borders\":null}", false, 1, "null"},
+      {"{\"hold_borders\":{\"edges\":true}}", false, 1, "edges"},
+  };
+  const test::TempDir tmp("assets_g348_hold");
+  REQUIRE(tmp.ok());
+  u32 number = 0;
+  for (const Case& c : cases) {
+    INFO(c.extras);
+    lines.count = 0;
+    lines.last_value.clear();
+    lines.last_node.clear();
+    const std::string json = quad_with_nodes(
+        std::string("{\"name\":\"kerb\",\"mesh\":0,\"extras\":") + c.extras + "}");
+    MeshData loaded;
+    std::string why;
+    REQUIRE_MESSAGE(load(json, loaded, why), why);
+    log::flush();
+    REQUIRE(loaded.primitives.size() == 2);
+    CHECK(loaded.primitives[0].hold_borders == c.asked);
+    CHECK(loaded.primitives[1].hold_borders == c.asked);
+    CHECK(loaded.hold_borders_ignored == c.ignored);
+    CHECK(lines.count == c.ignored);
+    if (c.ignored != 0) {
+      CHECK_MESSAGE(lines.last_value.find(c.value) != std::string::npos, lines.last_value);
+      CHECK(lines.last_node == "kerb");
+    }
+
+    // The key takes its tag exactly when the levels move: an entry built from the same bytes
+    // before the word was read is rebuilt, and every other file's stands.
+    const std::string path = tmp.file("hold" + std::to_string(number++) + ".gltf");
+    {
+      std::ofstream f(path, std::ios::binary);
+      f.write(json.data(), static_cast<std::streamsize>(json.size()));
+      REQUIRE(f.good());
+    }
+    u64 key = 0;
+    u64 bytes = 0;
+    REQUIRE_MESSAGE(source_mesh_hash(path, key, bytes, &why), why);
+    CHECK((key == bytes) == !c.asked);
+  }
+  log::remove_sink(&lines);
+}
+
+// G348 beside G346: an alpha-tested primitive takes no lock and closes no edge, unless its own node
+// asked.
+TEST_CASE("gltf G348: an alpha-tested primitive is held when it asks, and only then") {
+  MeshData mesh;
+  // Two unit quads side by side in the plane z = 0, four vertices each.
+  for (const f32 x : {0.0f, 1.0f}) {
+    const u32 first = mesh.positions.size();
+    mesh.positions.push_back(Vec3{x, 0.0f, 0.0f});
+    mesh.positions.push_back(Vec3{x + 1.0f, 0.0f, 0.0f});
+    mesh.positions.push_back(Vec3{x + 1.0f, 1.0f, 0.0f});
+    mesh.positions.push_back(Vec3{x, 1.0f, 0.0f});
+    mesh.primitives.push_back(Primitive{mesh.indices.size(), 6, first == 0 ? 0 : -1, -1});
+    for (const u32 corner : {0u, 1u, 2u, 0u, 2u, 3u})
+      mesh.indices.push_back(first + corner);
+  }
+  Material masked;
+  masked.alpha_mode = k_alpha_mask;
+  mesh.materials.push_back(masked);
+  const geometry::AttributeSource source = attribute_source(mesh);
+
+  // The opaque one asks: its side against the card is open, and the card is handed no lock.
+  mesh.primitives[1].hold_borders = true;
+  Vector<u8> locked;
+  geometry::PartBorderStats shared;
+  geometry::OpenBorderStats open;
+  part_border_locks(mesh, locked, shared);
+  CHECK(shared.positions == 0);
+  open_border_locks(mesh, locked, open);
+  CHECK(open.parts == 1);
+  CHECK(open.edges == 4);
+  CHECK(open.vertices == 6);  // its four, and the card's copies of the two they share
+  CHECK(part_attribute_source(mesh, mesh.primitives[0], source, locked).locked.empty());
+  CHECK(part_attribute_source(mesh, mesh.primitives[1], source, locked).locked.size() == 8);
+
+  // The card asks: it is a part like any other, so the two share a border, and its outline is held.
+  mesh.primitives[0].hold_borders = true;
+  mesh.primitives[1].hold_borders = false;
+  part_border_locks(mesh, locked, shared);
+  CHECK(shared.positions == 2);
+  open_border_locks(mesh, locked, open);
+  CHECK(open.edges == 3);
+  CHECK(part_attribute_source(mesh, mesh.primitives[0], source, locked).locked.size() == 8);
+
+  // Nobody asks: nothing is found and nothing is marked.
+  mesh.primitives[0].hold_borders = false;
+  part_border_locks(mesh, locked, shared);
+  open_border_locks(mesh, locked, open);
+  CHECK(open.parts == 0);
+  CHECK(locked.empty());
+}
