@@ -26,6 +26,9 @@ using detail::TileMesh;
 constexpr u16 k_no_vertex = 0xffff;     // Recast's RC_MESH_NULL_IDX: the end of a polygon's list
 constexpr u16 k_no_neighbour = 0xffff;  // and, in the neighbour half, an edge with nothing past it
 constexpr f32 k_span_eps = 1.0e-3f;     // a span touching an interval's end is not inside it
+// The farthest a search may reach, in cells: 16 km at 0.25 m. Parameters that ask for more are
+// refused, never cut short.
+constexpr f32 k_max_search_cells = 65536.0f;
 
 constexpr f32 min_f(f32 a, f32 b) noexcept { return a < b ? a : b; }
 constexpr f32 max_f(f32 a, f32 b) noexcept { return a > b ? a : b; }
@@ -101,8 +104,10 @@ struct Finder {
   }
 
   // True when the cylinder of the agent's radius about (x, z), from `lo` to `hi`, is free of
-  // every solid span. Every cell the disc reaches into is read, so a wall one cell thick cannot
-  // slip between two samples of it. An unknown column is not free.
+  // every solid span. Every cell the disc reaches into is read, and the cell its axis stands in
+  // whatever the radius, so a mover of no width still meets the wall it is in. A wall is at least
+  // a cell thick here and the callers step half a cell, so none slips between two samples. An
+  // unknown column is not free.
   bool cylinder_clear(f32 x, f32 z, f32 lo, f32 hi) noexcept {
     const TileHeights& frame = *views[start].heights;
     const i32 i0 = floor_to_int((x - radius - frame.origin.x) / cs);
@@ -116,7 +121,8 @@ struct Finder {
       for (i32 i = i0; i <= i1; ++i) {
         const f32 cell_x0 = frame.origin.x + static_cast<f32>(i) * cs;
         const f32 dx = x < cell_x0 ? cell_x0 - x : (x > cell_x0 + cs ? x - (cell_x0 + cs) : 0.0f);
-        if (!(dx * dx + dz * dz < r2)) continue;
+        const f32 away2 = dx * dx + dz * dz;
+        if (away2 > 0.0f && !(away2 < r2)) continue;
         u32 column = 0;
         const TileHeights* field = field_at(cell_x0 + cs * 0.5f, cell_z0 + cs * 0.5f, column);
         if (field == nullptr) {
@@ -218,8 +224,8 @@ struct Finder {
   // `takeoff >= landing` means the line never leaves the ground: the two ends are one walk,
   // parted only by the band the erosion took beside a step or a kerb, and there is nothing to
   // jump. Otherwise `gap` is the air, with a cell added for the rasterizer, which marks every
-  // cell a face touches, so the two lips together read about a cell wider than they are; the
-  // figure is good to about a cell either way.
+  // cell a face touches, so the two lips together read about a cell nearer than they are. The
+  // figure is good to about a cell either way, so a gap up to a cell wider than a limit can pass.
   struct Lips {
     f32 takeoff = 0.0f;
     f32 landing = 0.0f;
@@ -260,6 +266,10 @@ struct Finder {
   // lip, the feet are taken a climb higher, because there the legs are on ground whose own
   // roughness the mesh has accepted; in the air between there is no stepping over anything, and
   // a bar the feet would clip refuses the link.
+  //
+  // Each sample is tested from the lowest to the highest the body stands anywhere within a step of
+  // it, the arc's top included. Over a narrow gap the arc climbs steeply: tested at the samples'
+  // own heights alone, a fast jump's head passes a slab between one sample and the next.
   bool jump_clear(Vec3 from, Vec3 to, f32 dx, f32 dz, f32 distance, const Lips& lips,
                   bool back) noexcept {
     const f32 v0 = params.jump_speed;
@@ -276,23 +286,31 @@ struct Finder {
 
     const f32 step = cs * 0.5f;
     const f32 span = lips.landing - lips.takeoff;
+    // Where the feet are at `d` along the line: the run, the arc from the lip it left, the run.
+    auto feet_at = [&](f32 d) -> f32 {
+      if (d <= lips.takeoff) return from.y;
+      if (d >= lips.landing) return to.y;
+      const f32 f = (back ? lips.landing - d : d - lips.takeoff) / span;
+      const f32 t = air_time * f;
+      return y_off + v0 * t - 0.5f * g * t * t;
+    };
+    // The arc's top, v0 / g seconds after the takeoff, and where along the line it is.
+    const f32 top_y = y_off + v0 * v0 / (2.0f * g);
+    const f32 top_out = span * (v0 / g / air_time);
+    const f32 top_d = back ? lips.landing - top_out : lips.takeoff + top_out;
+
     const u32 n = static_cast<u32>(std::ceil(distance / step));
     for (u32 k = 0; k <= n; ++k) {
       const f32 d = k == n ? distance : static_cast<f32>(k) * step;
-      f32 y = 0.0f;
-      f32 feet = climb;
-      if (d <= lips.takeoff) {
-        y = from.y;
-      } else if (d >= lips.landing) {
-        y = to.y;
-      } else {
-        // In the air: how far along the arc, from the lip it left.
-        const f32 f = (back ? lips.landing - d : d - lips.takeoff) / span;
-        const f32 t = air_time * f;
-        y = y_off + v0 * t - 0.5f * g * t * t;
-        if (d - lips.takeoff > radius && lips.landing - d > radius) feet = 0.0f;
-      }
-      if (!cylinder_clear(from.x + dx * d, from.z + dz * d, y + feet, y + height)) return false;
+      const f32 here = feet_at(d);
+      const f32 before = feet_at(d - step);
+      const f32 after = feet_at(d + step);
+      const f32 low = min_f(here, min_f(before, after));
+      f32 high = max_f(here, max_f(before, after));
+      if (top_d > d - step && top_d < d + step) high = max_f(high, top_y);
+      const bool in_the_air = d - lips.takeoff > radius && lips.landing - d > radius;
+      const f32 lo = in_the_air ? low : low + climb;
+      if (!cylinder_clear(from.x + dx * d, from.z + dz * d, lo, high + height)) return false;
     }
     return true;
   }
@@ -349,9 +367,15 @@ bool validate(const JumpLinkParams& params) noexcept {
     return false;
   if (!(params.max_drop_height >= 0.0f) || !(params.drop_reach >= 0.0f)) return false;
   if (!(params.max_jump_distance >= 0.0f)) return false;
-  if (!(params.sample_step > 0.0f) || !(params.link_spacing >= 0.0f)) return false;
-  // The search is bounded by the reach; a reach past a tile would read tiles two away.
-  return params.max_drop_height < 1.0e3f && params.run_speed < 1.0e3f;
+  // A step under a millimetre or a spacing past a thousand kilometres is a mistake, and either
+  // would overflow the integers they are counted in. How far out the search goes depends on the
+  // tile's cells too, and `find_jump_links` bounds it (`k_max_search_cells`).
+  if (!(params.sample_step >= 1.0e-3f) || !(params.link_spacing >= 0.0f)) return false;
+  // A flight whose height is not a finite number would be compared with nothing and read as
+  // clear, so the takeoff speed and the gravity are bounded where every arc still is one.
+  if (!(params.jump_speed < 1.0e3f) || !(params.gravity >= 1.0e-3f)) return false;
+  return params.max_drop_height < 1.0e3f && params.run_speed < 1.0e3f &&
+         params.link_spacing < 1.0e6f;
 }
 
 // How far behind a real lip a mesh edge stands, from the tile's own numbers: `build_tile` erodes
@@ -488,7 +512,9 @@ Status find_jump_links(const JumpLinkParams& params, TileCoord start,
   if (params.max_jump_distance > 0.0f) widest_gap = min_f(widest_gap, params.max_jump_distance);
   const f32 drop_limit = setback + params.drop_reach;
   const f32 search = 2.0f * setback + max_f(params.drop_reach, widest_gap);
-  const u32 last_step = static_cast<u32>(std::floor(search / cs));
+  const f32 search_cells = std::floor(search / cs);
+  if (!(search_cells < k_max_search_cells)) return Status::InvalidArgument;
+  const u32 last_step = static_cast<u32>(search_cells);
 
   Vector<Sample> samples;
   Vector<JumpLink> kept;
@@ -536,9 +562,9 @@ Status find_jump_links(const JumpLinkParams& params, TileCoord start,
         const f32 sz = a.z + ez * t - nz * cs;
         if (!finder.in_polygon(home, poly, sx, sz)) continue;
         const f32* box = &home.box[poly * 6];
-        f32 floors[4];
-        if (finder.floors_at(sx, sz, box[4] - slack, box[5] + slack, floors, 1) == 0) continue;
-        const Vec3 from(sx, floors[0], sz);
+        f32 floor_y[1];
+        if (finder.floors_at(sx, sz, box[4] - slack, box[5] + slack, floor_y, 1) == 0) continue;
+        const Vec3 from(sx, floor_y[0], sz);
 
         for (u32 step = 2; step <= last_step && !samples[k].found; ++step) {
           const f32 distance = static_cast<f32>(step + 1) * cs;  // from the inset start
@@ -552,14 +578,16 @@ Status find_jump_links(const JumpLinkParams& params, TileCoord start,
             finder.stats.unknown_columns += 1;
             continue;
           }
-          const u32 found = finder.floors_at(lx, lz, from.y - params.max_drop_height - k_span_eps,
-                                             from.y + climb + k_span_eps, floors, 4);
-          for (u32 f = 0; f < found && !samples[k].found; ++f) {
+          // Every floor of the column in reach, highest first, however many storeys there are.
+          const f32 lowest = from.y - params.max_drop_height - k_span_eps;
+          f32 highest = from.y + climb + k_span_eps;
+          while (!samples[k].found && finder.floors_at(lx, lz, lowest, highest, floor_y, 1) != 0) {
+            highest = floor_y[0] - finder.ch * 0.5f;  // the next is a cell or more under this one
             u32 landing_poly = 0;
-            if (!finder.polygon_at(*there, lx, lz, floors[f], landing_poly)) continue;
+            if (!finder.polygon_at(*there, lx, lz, floor_y[0], landing_poly)) continue;
             // The start's own polygon again is the ground the ray has not left yet.
             if (there == &home && landing_poly == poly) continue;
-            const Vec3 to(lx, floors[f], lz);
+            const Vec3 to(lx, floor_y[0], lz);
             const f32 fall = from.y - to.y;
             finder.stats.landings_tested += 1;
             finder.met_unknown = false;

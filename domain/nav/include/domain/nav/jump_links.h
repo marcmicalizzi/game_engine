@@ -67,7 +67,9 @@ struct JumpLinkParams {
   f32 gravity = 9.81f;    // metres a second squared
   f32 run_speed = 5.0f;   // the most horizontal speed a jump is flown at
   // The widest air a jump may cross, lip to lip, in metres: the figure a published jump distance
-  // is. 0 leaves the arc itself as the only limit (`run_speed` times the time in the air).
+  // is. 0 leaves the arc itself as the only limit (`run_speed` times the time in the air). The
+  // air is read from voxels, to about a cell: a gap up to a cell wider than this can be offered,
+  // so a mover that must never be promised more is given a limit a cell shorter.
   f32 max_jump_distance = 0.0f;
 
   // The farthest fall a link is offered for, by a drop or at the end of a jump. A choice, not a
@@ -142,9 +144,10 @@ struct JumpLinkStats {
 // in any order: the list does not depend on the order, only on which tiles are there. `out` is
 // replaced.
 //
-// `InvalidArgument` for bad parameters, a coordinate named twice, tiles of different grids or
-// agents, or a start tile whose `TileHeights` is missing or not its own; `NotFound` when `start`
-// is not among `tiles`. A start tile with nothing walkable gives an empty list and `Ok`.
+// `InvalidArgument` for bad parameters (a reach of 65,536 cells or more among them), a coordinate
+// named twice, tiles of different grids or agents, or a start tile whose `TileHeights` is missing
+// or not its own; `NotFound` when `start` is not among `tiles`. A start tile with nothing walkable
+// gives an empty list and `Ok`.
 Status find_jump_links(const JumpLinkParams& params, TileCoord start,
                        std::span<const JumpLinkTile> tiles, Vector<JumpLink>& out,
                        JumpLinkStats* stats = nullptr);

@@ -3,8 +3,8 @@
 //
 // The scenes are boxes: a platform is a box whose top is the floor an agent stands on, so its
 // sides are the faces a drop goes down and a gap is the air between two of them. Where a count is
-// pinned it was read off a run and is checked on every toolchain, because the list is meant to be
-// the same on all of them.
+// pinned it was read off a run on Linux and is checked on every toolchain, because the list is
+// meant to be the same on all of them.
 
 #include "nav_test_support.h"
 
@@ -301,8 +301,8 @@ TEST_CASE("nav: a gap beyond reach gets no link") {
   // is on the air between the lips, not on the link, which is a metre and a half longer.
   Vector<JumpLink> links;
   JumpLinkStats stats;
-  const World far = one_tile(two_platforms(5.0f));
-  REQUIRE(far.find(TileCoord{0, 0}, links, &stats) == Status::Ok);
+  const World wide = one_tile(two_platforms(5.0f));
+  REQUIRE(wide.find(TileCoord{0, 0}, links, &stats) == Status::Ok);
   CHECK(links.size() == 0);
   CHECK(stats.open_edges > 0);
   CHECK(stats.samples > 0);
@@ -311,11 +311,11 @@ TEST_CASE("nav: a gap beyond reach gets no link") {
   // The same gap is inside the reach of a faster mover, so it was the reach that refused it.
   JumpLinkParams fast;
   fast.run_speed = 8.0f;
-  REQUIRE(far.find(TileCoord{0, 0}, links, nullptr, fast) == Status::Ok);
+  REQUIRE(wide.find(TileCoord{0, 0}, links, nullptr, fast) == Status::Ok);
   CHECK(links.size() > 0);
 
-  const World near = one_tile(two_platforms(4.0f));
-  REQUIRE(near.find(TileCoord{0, 0}, links) == Status::Ok);
+  const World within = one_tile(two_platforms(4.0f));
+  REQUIRE(within.find(TileCoord{0, 0}, links) == Status::Ok);
   CHECK(links.size() > 0);
   for (const JumpLink& link : links)
     CHECK(distance(link.start, link.end) > jump_reach(JumpLinkParams{}));  // longer than the air
@@ -484,6 +484,57 @@ TEST_CASE("nav: a wall, a low ceiling or a bar across the gap refuses the link")
     }
     CHECK(stats.blocked > 0);
   }
+
+  SUBCASE("a sheet of no thickness standing in the gap") {
+    // Thinner than any sampling: what stops the arc is that the voxels mark every cell a face
+    // touches, so the sheet is a cell thick to the sweep, which steps half a cell.
+    Soup soup = two_platforms(1.0f);
+    add_ramp_x(soup, 24.4f, 12.0f, 24.4f, 52.0f, k_top - 1.0f, k_top + 3.0f);
+    const World world = one_tile(soup);
+    REQUIRE(world.find(TileCoord{0, 0}, links, &stats) == Status::Ok);
+    CHECK(links.size() == 0);
+    CHECK(stats.landings_tested > 0);
+  }
+}
+
+TEST_CASE("nav: a slab the arc rises through between two samples refuses the link") {
+  // Half a metre of air and a jump twice as fast as the walker's: the feet go 3.26 m up, most of
+  // it within the first half cell of the flight. A slab 2.4 m over the ledges leaves an agent of
+  // 2 m room to stand under it, and is above the head at the lip and below the feet at the next
+  // sample: only a sweep of the heights between the two meets it.
+  JumpLinkParams high;
+  high.jump_speed = 8.0f;
+  Vector<JumpLink> links;
+  const World open = one_tile(two_platforms(0.5f));
+  REQUIRE(open.find(TileCoord{0, 0}, links, nullptr, high) == Status::Ok);
+  REQUIRE(links.size() > 0);
+
+  Soup soup = two_platforms(0.5f);
+  add_box(soup, Vec3(24.05f, k_top + 2.4f, 12.0f), Vec3(24.45f, k_top + 2.8f, 52.0f));
+  const World under_slab = one_tile(soup);
+  JumpLinkStats stats;
+  REQUIRE(under_slab.find(TileCoord{0, 0}, links, &stats, high) == Status::Ok);
+  CHECK(links.size() == 0);
+  CHECK(stats.landings_tested > 0);
+}
+
+TEST_CASE("nav: a mover of no width is still stopped by a wall") {
+  // `validate` accepts a radius of zero. The disc then covers no area, and the cell its axis
+  // stands in is what the sweep reads.
+  NavBuildParams params = test_params();
+  params.agent_radius = 0.0f;
+  Vector<JumpLink> links;
+  const World open = one_tile(two_platforms(1.0f), params);
+  REQUIRE(open.find(TileCoord{0, 0}, links) == Status::Ok);
+  REQUIRE(links.size() > 0);
+
+  Soup soup = two_platforms(1.0f);
+  add_box(soup, Vec3(24.3f, k_top - 1.0f, 12.0f), Vec3(24.7f, k_top + 3.0f, 52.0f));
+  const World walled = one_tile(soup, params);
+  JumpLinkStats stats;
+  REQUIRE(walled.find(TileCoord{0, 0}, links, &stats) == Status::Ok);
+  CHECK(links.size() == 0);
+  CHECK(stats.landings_tested > 0);
 }
 
 TEST_CASE("nav: a stair or a slope the agent can walk gets no link") {
@@ -573,7 +624,7 @@ TEST_CASE("nav: tiles built in any order on any worker count give the same list"
   World reference_world;
   const Vector<JumpLink> reference = four_tiles_links(reference_world, soup, 1, forward);
   REQUIRE(reference.size() > 0);
-  CHECK(reference.size() == 14);  // pinned, and the same on every toolchain this has run on
+  CHECK(reference.size() == 14);  // pinned on Linux (GCC 13, Clang 18); owed from MSVC
   // What a second toolchain is compared by: the whole list, in centimetres.
   MESSAGE("jump link list: " << reference.size() << " links, hash " << list_hash(reference));
 
@@ -779,6 +830,29 @@ TEST_CASE("nav: jump link parameters and inputs that cannot be used are refused"
   Vector<JumpLink> links;
   CHECK(world.find(TileCoord{0, 0}, links, nullptr, bad) == Status::InvalidArgument);
   CHECK(world.find(TileCoord{3, 3}, links) == Status::NotFound);
+
+  // Numbers the search could not count: refused, never cut short.
+  JumpLinkParams fine;
+  fine.sample_step = 1.0e-6f;
+  CHECK_FALSE(validate(fine));
+  JumpLinkParams sparse;
+  sparse.link_spacing = 1.0e30f;
+  CHECK_FALSE(validate(sparse));
+  JumpLinkParams endless;
+  endless.gravity = 1.0e-3f;  // the least `validate` takes: 8,000 s in the air
+  endless.run_speed = 900.0f;
+  CHECK(validate(endless));
+  CHECK(world.find(TileCoord{0, 0}, links, nullptr, endless) == Status::InvalidArgument);
+  // Nor a flight whose height is no finite number, which would meet nothing. A limit on the air
+  // keeps the search short here, so the reach is not what refuses it.
+  JumpLinkParams boundless;
+  boundless.jump_speed = 1.0e30f;
+  boundless.max_jump_distance = 1.2f;
+  CHECK_FALSE(validate(boundless));
+  JumpLinkParams weightless;
+  weightless.gravity = 1.0e-30f;
+  weightless.max_jump_distance = 1.2f;
+  CHECK_FALSE(validate(weightless));
 
   // The start tile has to bring its own heights.
   JumpLinkTile bare;

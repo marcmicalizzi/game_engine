@@ -56,8 +56,8 @@ constants, `PathFilter`, `OffMeshLinkId`, `AgentId`, `NavPoint`, `PathResult`, `
 `path_length`. `domain/nav/tile.h`: `NavBuildParams`, `validate`, `TileRegionInfo`, `TilePortal`,
 `NavTileData`, `TileBuildStats`, `TileHeights`, `TileGeometry`, `build_tile`, `tile_bounds`.
 `domain/nav/jump_links.h`: `JumpLinkKind`/`jump_link_kind_name`, `JumpLinkParams`, `validate`,
-`jump_reach`, `JumpLink`, `to_off_mesh_link`, `JumpLinkTile`, `JumpLinkStats`, `find_jump_links`,
-`JumpLinkReport`, `JumpLinkSet`.
+`jump_reach`, `mesh_setback`, `JumpLink`, `to_off_mesh_link`, `JumpLinkTile`, `JumpLinkStats`,
+`find_jump_links`, `JumpLinkReport`, `JumpLinkSet`.
 `domain/nav/nav_mesh.h`: `OffMeshLink`, `NavMeshOptions`, `NavMesh`, and `CrowdOptions`,
 `AgentDesc`, `AgentState`, `Crowd`. `domain/nav/region_graph.h`: `RegionNode`,
 `RegionGraphStats`, `k_invalid_region`, `RegionGraph`. `domain/nav/rebuild_queue.h`:
@@ -376,6 +376,14 @@ regenerated and is never part of the tile's bytes.
    - a jump is offered only where the line between the ends **leaves the ground**: the two lips
      are apart. Without that rule the band the agent's radius erodes beside every stair's side and
      every kerb reads as a gap to jump.
+   - **What can pass between two samples.** Across the line, no wall: the rasterizer marks every
+     cell a face touches, so a sheet of no thickness is a cell thick, and the discs stand half a
+     cell apart. At the disc's side the sliver between two of them is
+     `r - sqrt(r² - (cell/4)²)`, 4 mm at a 0.5 m radius on 0.25 m cells. Along the height,
+     nothing: each sample is tested from the lowest to the highest the body stands anywhere within
+     a step of it, the arc's top included, because over a narrow gap the arc climbs by more than
+     the body's own height between one sample and the next. A mover of no radius is tested against
+     the cell it stands in.
 5. **One link a stretch.** Neighbouring samples on an edge that found the same kind of link, to
    the same tile, at landing heights within a climb, are one stretch, and its middle sample is the
    link. Then a link whose start and end are both nearer than `link_spacing` (4 m) to a link
@@ -397,12 +405,7 @@ within a climb of the start's height, and how far out the floor at the landing's
 The air between them, with one cell added for a rasterizer that marks every cell a face touches,
 is what `max_jump_distance` and the arc's own reach are compared with; it is good to about a cell
 either way. `mesh_setback` is the one place the setback is computed, from the tile's own radius
-and cell size, and it only bounds the search and places a drop's landing.
-
-**What the first commit of this stage measured**, for anyone reading its numbers: the length
-between the link's two ends, edge to edge and a cell inside each, against the arc's reach. With
-the walker's 4.08 m that passed air up to about 2.5 m and refused wider; a mover limited to 1.2 m
-would have been refused a one-metre gap. The case that holds the correction
+and cell size, and it only bounds the search and places a drop's landing. The case that holds this
 (`tests/jump_link_tests.cpp`): two ledges a metre apart give the same links to a mover whose limit
 is 1.2 m as to one with none, and no link to one whose limit is 0.8 m, at both radii.
 
@@ -418,30 +421,23 @@ the ground at `jump_speed` under `gravity`, can run at `run_speed`, and will fal
 which is ground the mesh eroded away but the voxels show as floor and the sweep found clear, and
 the same from the far lip to the end. Three things follow that a game has to know:
 - **The default mover is the engine's walker at a sprint, not a person.** 4.08 m of air is what
-  the walker's numbers give, and the walker is not this row's to change. A reader of the row
-  relays that an ordinary adult's safe standing jump is about 1.2 m and a fit adult's about 1.8 m,
-  their own judgement on two national fitness datasets (mean less two standard deviations) that
-  this page does not name: **the reader's figures, relayed, not read here, and no default or test
-  bound rests on them** ("Grounding", below). A game whose people should jump like people
-  sets `max_jump_distance`, or `run_speed` to the speed its movers jump at; at the walker's own
-  walk the arc gives 1.22 m.
+  the walker's numbers give, and the walker is not this row's to change. What an ordinary adult
+  jumps is a published figure this page does not have yet ("Grounding", below). A game whose
+  people should jump like people sets `max_jump_distance`, or `run_speed` to the speed its movers
+  jump at; at the walker's own walk the arc gives 1.22 m.
 - **The mesh's step is not the walker's.** `NavBuildParams::agent_max_climb` is 0.4 m by default
   and `physics::CharacterConfig::step_height` is 0.35 m, so a ledge between the two is one walk to
   the mesh, gets no link, and stops that character. Build the mesh with the climb of whoever
   walks it.
 - **A link carries no cost of its own.** It is added with `Area::Jump`, and what a path pays for
   it is the caller's `PathFilter::area_cost` for that area, a multiplier on the link's length
-  (1.5 by default, and older than this row). The same reader relays energy figures by which a jump
-  costs about a fixed 25 m of level walking plus its length, and a climb at least 13 m of walking
-  for each metre climbed, derived, the reader says, from one paper this page does not name:
-  **relayed, not read here, and not applied.**
-  They are an energy cost, not a time, and a fixed term cannot be said with a multiplier on a
-  length, so there is no constant here to carry them; when a link gets a cost of its own it is a
-  named tunable described as energy.
+  (1.5 by default, and older than this row). A multiplier on a length cannot say a fixed charge for
+  leaving the ground, if a game wants one; when a link gets a cost of its own it is a named
+  tunable, with its source.
 
 **Grounding: what was read, and what was not.** The row asks for published figures for human
 standing and running jump reach and for a safe drop height beside the defaults. **None was read.**
-In this stage's work (landed 2026-12-21, roadmap S31) two open-access articles were asked for and
+In this stage's work (written 2026-12-21, roadmap S31) two open-access articles were asked for and
 both were refused, the host not resolving from the machine, so neither was opened:
 `https://pmc.ncbi.nlm.nih.gov/articles/PMC4657414/`, asked for the drop heights it used, and
 `https://pmc.ncbi.nlm.nih.gov/articles/PMC7385687`, asked for standing long jump distances. Their
@@ -463,15 +459,15 @@ on one, and each waits for someone who can open its source. Figure by figure:
   figure.
 - **Falls banded at under 1 m, 1 to 2.9 m, 3 to 5.9 m and 6 m or more**: search excerpts of
   trauma cohorts, sources not recorded. Relayed from the excerpts, unread.
-- **1.2 m and 1.8 m of standing jump, 25 m of walking a jump and 13 m a metre climbed** ("Who a
-  link is for"): relayed by a reader of the row and not from these searches; what the reader
-  opened is not on record. Unread here, and in the same class.
+- **Two lengths for an adult's standing jump and two energy costs, of a jump and of a climb**:
+  they reached the row outside these searches with no source named, so they are not given here.
+  One of the lengths was 1.2 m, the figure the tests' longer limit also has (below).
 
 Everything else on this page is the engine's own. Read from its code: the walker's 4.0 m/s,
 9.81 m/s² and 5.0 m/s, its 1.5 m/s walk, and the 0.4 m and 0.35 m steps. Arithmetic on those: the
 0.82 m, the 0.82 s, the 4.08 m, the 1.22 m, the 0.96 m and the setbacks. Choices: the 2.0 m drop,
 the 1.0 m reach, the sampling. The tests' 1.2 m and 0.8 m limits are a fixture's, either side of
-what its one-metre gap needs; whether 1.2 m was picked with the reader's figure in mind is not on
+what its one-metre gap needs; whether 1.2 m was picked with the unsourced length in mind is not on
 record, and no case asserts anything about people. So:
 
 | Default | Value | Where it comes from |
@@ -494,7 +490,8 @@ itself, and the arithmetic is IEEE add, multiply, divide and square root with co
 tree-wide ([ADR-0035](../adr/0035-no-floating-point-contraction.md)) and no C library
 transcendental. GCC 13 release and Clang 18 debug give the same 14 links in the four-tile test
 scene, the same in every field (the test prints a hash of the list for the comparison and pins
-the count). MSVC has not run it.
+the count). That run was of 2026-12-21, before each sample was swept over the heights between it
+and its neighbours; MSVC has not run it.
 
 **Across tiles.** A landing may be in a neighbour: its mesh says where one can stand and its
 `TileHeights` what is in the way. A column belongs to the tile whose square holds it; where that
@@ -514,16 +511,34 @@ and adds again for that tile and for the neighbours whose links reached into it.
 takes a list in order and stops at the first the mesh refuses: that link and the rest of the list
 are dropped, counted in `JumpLinkReport::dropped` with `cap_reached` set, and logged once. With
 lists added in tile order what is lost is the tail, the last tiles' links and within a tile its
-highest-numbered polygons'; nothing already held is displaced.
+highest-numbered polygons'; nothing already held is displaced. That is the only cap: an edge, a
+tile and a column of storeys give as many links and landings as they have, and parameters whose
+reach is 65,536 cells or more are refused as `InvalidArgument`.
 
-**Limits, all of them on the side of offering less.**
+**Limits.** All but the first three are on the side of offering less.
+- **The air is read to about a cell.** The lips come from voxels a quarter of a metre wide, so a
+  gap within a cell of a mover's limit can fall either side of it: one up to a cell **wider** than
+  `max_jump_distance` can be offered. A mover that must never be promised more is given a limit a
+  cell shorter.
+- **Any walkable ground is a landing.** The area under it is not looked at, so a drop into
+  `Water` or onto `Hazard` is offered like one onto `Ground`; `JumpLink::end` is there for a
+  caller that wants to refuse it.
+- **A polygon answers for its whole height range.** A floor counts as under a polygon when it is
+  inside the outline and within a climb of the polygon's lowest-to-highest vertex, not of its
+  surface at that point. Under a long ramp with room to stand beneath it, a landing on floor the
+  mesh left out can be offered on the ramp's word; the mesh then finds no polygon near that end,
+  and the link is inert and holds a place under the cap.
+- **Stepping stones.** `link_spacing` compares ends and not surfaces, so in a row of platforms
+  whose pitch is under 4 m (3 m wide with a metre of air), the link from the first to the second
+  and the one from the second to the third are nearer than that at both ends, and the later one is
+  dropped: a crossing is lost, not a duplicate. Such a scene sets `link_spacing` below the pitch.
 - **One-way links are not in the region graph.** Its edges are undirected, and its public calls
   were not this stage's to change, so only both-way links are mirrored into it: a drop told to it
   would let the coarse tier promise a climb the detailed mesh refuses. The cost is the opposite
   gap, a route that exists only by a drop is unknown to the coarse tier.
 - **The rebuild queue does not carry heights.** `RebuildQueue` builds without them, so links are
   found by a caller that builds tiles itself, or rebuilds one with `build_tile` for the purpose.
-  Wiring it through the queue waits on the queue's own open rows (T376, T379).
+  Wiring it through the queue waits on the queue's own open row, T379.
 - **Possible, not useful.** A link is offered wherever one can be made. Round a pit on flat
   ground the jump across a corner saves two metres of walking and is offered all the same; pruning
   by the walk a link saves needs path queries and is a later stage.
@@ -533,8 +548,6 @@ highest-numbered polygons'; nothing already held is displaced.
   mesh's. Inside the climb Detour snaps an end by; not what an animation should land on.
 - **Sloped ends are refused more often than flat ones**: on the flight's middle the feet get no
   margin, and near a lip only a climb.
-- **The air is read to about a cell.** The lips come from voxels a quarter of a metre wide, so a
-  gap within a cell of a mover's limit can fall either side of it.
 - **Hollow meshes.** The voxels are the rasterized triangles, so the inside of a closed box is
   empty. A path cannot reach it without crossing a face, which is solid in every column it
   touches, so nothing passes through; but a floating volume with no faces is no obstacle.
@@ -587,7 +600,7 @@ area marking (convex volumes, cylinders) after a tile is built; and per-agent qu
 crowd, which today shares one. None of them needs the public surface to change shape; each is an
 addition.
 
-**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. Sixty cases across seven
+**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. The cases, in seven
 files: a tile builds from a floor and spans exactly its grid square; a wall splits a tile into two
 regions, with border portals when the geometry reaches past the tile and none when it stops at it;
 the same input builds byte-identical bytes twice and survives a round trip through `from_bytes`
@@ -627,20 +640,23 @@ give a mover limited to 1.2 m every link an unlimited one gets and a mover limit
 at a 0.5 m and a 0.6 m agent radius, and the same by walking speed; a terrace 1.6 m over a floor gets one-way drops off its faces, the path down takes one and
 the path up still walks round by the ramp; a ledge 2.6 m up gets nothing until the drop height is
 raised; a wall in the gap and a ceiling a metre over it refuse every link, and a bar across half
-the gap leaves links only clear of it; a stair and a ramp wall to wall get none, and a stair up a
+the gap leaves links only clear of it; a sheet of no thickness in the gap refuses every link, and
+so does a slab that a fast jump's head and feet stand either side of at two neighbouring samples;
+a wall stops a mover of no radius too; a stair and a ramp wall to wall get none, and a stair up a
 ledge gets drops off the ledge beside it and nothing down its own run; 64 m of straight ledge,
 sampled over a hundred times, gives eight links; four tiles built forwards, backwards and shuffled
 on one, two and four threads give the same fourteen links, as does the `tiles` span reversed; a
 neighbour whose heights were not handed over loses exactly the links that cross into it; removing
 a tile takes its links and the ones reaching into it out of the mesh and the region graph
 together, and finding again after the rebuild restores the same counts; a mesh capped at four
-links keeps the first four of eight and reports four dropped; and bad parameters, a start tile
-without heights and a coordinate named twice are refused.
+links keeps the first four of eight and reports four dropped; and bad parameters, a reach past
+what can be counted, a flight of no finite height, a start tile without heights and a coordinate
+named twice are refused.
 
 The size table pins `TileCoord` and the two handles at 8 bytes, `PathFilter` at 28, `NavPoint` at
 24, `PathResult` at 12, `RaycastHit` at 32, `TileRegionInfo` at 44 and `TilePortal` at 24 (the
-coarse tier's whole resident cost), `RegionNode` at 52, `OffMeshLink` at 32, and `AgentDesc` and
-`AgentState` at 48 and 56.
+coarse tier's whole resident cost), `RegionNode` at 52, `OffMeshLink` at 32, `JumpLink` at 48,
+and `AgentDesc` and `AgentState` at 48 and 56.
 
 **Performance notes.** `tools/dev.ps1 bench -Preset msvc-release -Filter "nav.*"`, measured on an
 i9-10980XE (18 cores), `RelWithDebInfo`, medians of 15 repeats. The scene is
@@ -681,10 +697,11 @@ the per-triangle reject over sixteen tiles' worth of geometry — which is the m
 
 **Jump links' two rows are counted, not yet timed.** `nav.build.tile_heights` is `nav.build.tile`
 with the heights kept, and `nav.jump_links.find` finds one tile's links over the same ground with
-a 1.6 m terrace or two 3 m platforms a metre apart in every 16 m square. They were written on a
-shared four-core container with no quiet run to be had, so no milliseconds are quoted: the counts
-below are the same on any machine, and the timing is a quiet run's to add
-([bench](bench.md)).
+a 1.6 m terrace or two 3 m platforms a metre apart in every 16 m square. No quiet run was to be
+had when they were written, so no milliseconds are quoted: the counts below are the same on any
+machine, and the timing is a quiet run's to add ([bench](bench.md)). They were read on 2026-12-21,
+before each sample was swept over the heights between it and its neighbours; the lines from
+"landings" down are to be read again.
 
 | `nav.jump_links.find` | 32 m tile | 64 m tile |
 |---|---|---|
