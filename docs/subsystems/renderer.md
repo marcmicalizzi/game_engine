@@ -5393,10 +5393,11 @@ held to that header by value (`gi key probe: ...`, not yet run). The picture: `g
 0.32 m and one above, in every mode, the lamp's light in the dark rooms held to the reference path
 tracer's at two seeds: from 6 m, and in a closed room under cells wider than the wall, where the
 reading says none crosses. It draws with `renderer.gi.cache_mib` at 1024 and `renderer.gi.young_rays`
-off, since it compares two pictures and R500 is open. **What no case holds yet**: at 70 m (one 40 cm
-cell over the partition) and 450 m (one 3.2 m cell over all three floors) it says some does, with the
-hits lit and shadowed; those two pictures, under the same bound, close R487, which mends the key or
-the read. Off, the sky alone and the bounce without lamps bring none of the lamp's light to any cell.
+off, since it compares two pictures and R500 is open. Each drawn case first requires, by name, the
+cache level its surfaces stand at under the cell scale the renderer resolved. **What no case holds
+yet**: at 70 m (one 40 cm cell over the partition) and 450 m (one 3.2 m cell over all three floors)
+it says some does, with the hits lit and shadowed; those two pictures, under the same bound, close
+R487, which mends the key or the read. Off, the sky alone and the bounce without lamps bring none of the lamp's light to any cell.
 `unshadowed` lights hits through walls by its definition, and there the case asks that the light be
 seen.
 

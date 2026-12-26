@@ -292,6 +292,30 @@ RoomView view_of(u32 index) {
   }
 }
 
+// **The cache levels a view is about, by name.** A cell's level is chosen by its distance from the
+// eye and the renderer's cell scale, so a view that drifted or a scale that moved would draw other
+// cells than the case is named for, and hold nothing it says.
+constexpr u32 k_level_25mm = 0;
+constexpr u32 k_level_400mm = 4;
+constexpr u32 k_level_1600mm = 6;
+constexpr u32 k_level_3200mm = 7;
+static_assert(gfx::gi_cell_mm(k_level_25mm) == 25 && gfx::gi_cell_mm(k_level_400mm) == 400 &&
+              gfx::gi_cell_mm(k_level_1600mm) == 1600 && gfx::gi_cell_mm(k_level_3200mm) == 3200);
+
+struct LevelRange {
+  u32 nearest;   // of the nearest surface of the three rooms
+  u32 farthest;  // and of the farthest
+};
+
+constexpr LevelRange levels_of(u32 index) {
+  switch (index) {
+    case k_view_6m: return {k_level_25mm, k_level_25mm};
+    case k_view_70m: return {k_level_400mm, k_level_400mm};
+    case k_view_450m: return {k_level_3200mm, k_level_3200mm};
+    default: return {k_level_1600mm, k_level_3200mm};  // the closed rooms, at a cell scale of 1
+  }
+}
+
 FrameDesc look(const RoomView& view) {
   FrameDesc frame;
   frame.camera.position = WorldPos{view.eye.x, view.eye.y, view.eye.z};
@@ -354,6 +378,26 @@ Seen seen_from(const RoomView& view) {
   return out;
 }
 
+// The levels a view's surfaces stand at under `cell_scale`, by the shader's own rule
+// (`gi key probe: ...` in domain/gfx holds the two together).
+LevelRange levels_at(const Seen& seen, f32 cell_scale) {
+  return {gfx::gi_level(static_cast<f32>(seen.nearest_m), cell_scale),
+          gfx::gi_level(static_cast<f32>(seen.farthest_m), cell_scale)};
+}
+
+// A drawn case's premise, before it checks anything: under the cell scale the renderer resolved,
+// the view stands at the levels it is named for. `gi leak: the views stand at the cells they are
+// named for` measures the same with no device.
+void require_cache_level(u32 index, const Seen& seen, f32 cell_scale) {
+  const LevelRange named = levels_of(index);
+  const LevelRange at = levels_at(seen, cell_scale);
+  const std::string view_name = view_of(index).name;
+  CAPTURE(view_name);
+  CAPTURE(cell_scale);
+  REQUIRE(at.nearest == named.nearest);
+  REQUIRE(at.farthest == named.farthest);
+}
+
 // ---- the lamp and the rig --------------------------------------------------------------------
 
 // The lamp lit, in the stand-in's units, and turned down: not taken away, so that both pictures are
@@ -373,6 +417,15 @@ FireDesc lamp_in_a(f32 intensity) {
   return lamp;
 }
 
+RenderSettings rig_settings() {
+  RenderSettings settings;
+  settings.shadows = ShadowMode::RayTraced;
+  settings.lights = false;  // the stand-in's two orbiting lights
+  settings.scene_lights = true;
+  settings.dither = false;
+  return settings;
+}
+
 struct Rig {
   SceneData data;
   ResolvedSettings resolved;
@@ -388,12 +441,7 @@ struct Rig {
     desc.cache = false;
     if (!load_scene(desc, data, error)) return false;
     data.lamps.push_back(lamp_in_a(intensity));
-    RenderSettings settings;
-    settings.shadows = ShadowMode::RayTraced;
-    settings.lights = false;  // the stand-in's two orbiting lights
-    settings.scene_lights = true;
-    settings.dither = false;
-    resolve_settings(settings, device.features(), &data, resolved);
+    resolve_settings(rig_settings(), device.features(), &data, resolved);
     const RenderAvailability availability = check_availability(resolved, device.features());
     if (availability != RenderAvailability::Ok) {
       error = "unavailable: " + unavailable_reason(availability, device);
@@ -607,6 +655,8 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
   for (const bool on : {true, false}) {
     Rig rig;
     REQUIRE_MESSAGE(rig.build(device, gltf, on ? k_lit : k_out, false), rig.error);
+    // The scale this renderer hands its passes and its resolve.
+    require_cache_level(index, seen, rig.renderer.settings().gi_cell_scale);
     REQUIRE_MESSAGE(rig.light_after(look(view), k_frames, on ? lit : down), rig.error);
     CHECK(rig.renderer.stats().lamp_lights == 1);
     // The mode is the one asked for: `resolve_settings` turns the cache off where it cannot run,
@@ -692,6 +742,11 @@ bool open_device(gfx::Device& device) {
 void every_mode(u32 index) {
   gfx::Device device;
   if (!open_device(device)) return;
+  // The level first, from the settings every renderer below resolves; `hold` asks it again of the
+  // renderer that draws.
+  ResolvedSettings resolved;
+  resolve_settings(rig_settings(), device.features(), nullptr, resolved);
+  require_cache_level(index, seen_from(view_of(index)), resolved.gi_cell_scale);
   const test::TempDir dir("renderer_gi_leak");
   std::string gltf;
   REQUIRE(write_rooms(dir, three_rooms(view_of(index).open), gltf));
@@ -713,7 +768,6 @@ TEST_CASE("gi leak: the views stand at the cells they are named for") {
   // (domain/gfx's `gi cache key: a partition's two sides are apart, ...` holds the reading). The
   // 70 and 450 m views are here and not in a picture's case yet (the file's head).
   const f32 scale = 0.004f;
-  const u32 levels[3] = {0, 4, 7};  // 2.5 cm, 40 cm, 3.2 m
   for (u32 index = k_view_6m; index <= k_view_450m; ++index) {
     const RoomView view = view_of(index);
     CAPTURE(view.name);
@@ -721,8 +775,9 @@ TEST_CASE("gi leak: the views stand at the cells they are named for") {
     MESSAGE(view.name << ": " << seen.nearest_m << " to " << seen.farthest_m << " m; "
                       << seen.counts[k_room_a] << ", " << seen.counts[k_room_b] << " and "
                       << seen.counts[k_room_c] << " pixels of the three rooms");
-    CHECK(gfx::gi_level(static_cast<f32>(seen.nearest_m), scale) == levels[index]);
-    CHECK(gfx::gi_level(static_cast<f32>(seen.farthest_m), scale) == levels[index]);
+    const LevelRange at = levels_at(seen, scale);
+    CHECK(at.nearest == levels_of(index).nearest);
+    CHECK(at.farthest == levels_of(index).farthest);
     for (const u32 room : {k_room_a, k_room_b, k_room_c})
       CHECK(seen.counts[room] > 1000);
   }
@@ -740,6 +795,13 @@ TEST_CASE("gi leak: the views stand at the cells they are named for") {
   CHECK(in_b.counts[k_room_b] > 1000);
   CHECK(in_b.counts[k_room_a] + in_b.counts[k_room_c] == 0);
   CHECK(seen_from(view_of(k_view_in_a)).counts[k_room_a] > 1000);
+  for (const u32 index : {k_view_in_b, k_view_in_a}) {
+    const RoomView view = view_of(index);
+    CAPTURE(view.name);
+    const LevelRange at = levels_at(seen_from(view), 1.0f);
+    CHECK(at.nearest == levels_of(index).nearest);
+    CHECK(at.farthest == levels_of(index).farthest);
+  }
 }
 
 TEST_CASE("gi leak: a lamp's light stays in its room, seen from 6 m") { every_mode(k_view_6m); }
