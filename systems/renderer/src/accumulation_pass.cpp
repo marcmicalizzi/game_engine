@@ -4,6 +4,7 @@
 #include <noted_buffer.h>
 #include <renderer_log.h>
 #include <shaders/accumulate.spv.h>
+#include <utility>
 
 namespace engine::renderer {
 
@@ -24,6 +25,23 @@ static_assert(sizeof(Push) == 16, "accumulate.slang's AccumulatePush");
 
 }  // namespace
 
+void AccumulationPass::embed(gfx::ShaderLibrary& shaders) {
+  shaders.add_embedded("accumulate", shaders::k_accumulate_spirv, shaders::k_accumulate_spirv_size);
+}
+
+bool AccumulationPass::make_pipeline(const gfx::Device& device, const GpuScene& scene,
+                                     const gfx::Shader& shader, gfx::ComputePipeline& out,
+                                     std::string* error) {
+  const gfx::DescriptorSetLayoutHandle set_layout = scene.bindless().layout();
+  const std::span<const gfx::DescriptorSetLayoutHandle> sets(&set_layout, 1);
+  return gfx::create_compute_pipeline(device, shader.module, "accumulate_main", sets, sizeof(Push),
+                                      out, error);
+}
+
+void AccumulationPass::take_pipeline(gfx::ComputePipeline& made) noexcept {
+  std::swap(pipeline_, made);
+}
+
 bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const MotionPass& motion,
                               gfx::ShaderLibrary& shaders, u32 width, u32 height,
                               u32 frames_in_flight, const Options& options, std::string* error) {
@@ -33,14 +51,10 @@ bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const 
   options_ = options;
   width_ = width;
   height_ = height;
-  shaders.add_embedded("accumulate", shaders::k_accumulate_spirv, shaders::k_accumulate_spirv_size);
-  const gfx::Shader* shader = shaders.get("accumulate", error);
-  if (shader == nullptr) return false;
-  const gfx::DescriptorSetLayoutHandle set_layout = scene.bindless().layout();
-  const std::span<const gfx::DescriptorSetLayoutHandle> sets(&set_layout, 1);
-  if (!gfx::create_compute_pipeline(device, shader->module, "accumulate_main", sets, sizeof(Push),
-                                    pipeline_, error)) {
-    return false;
+  if (!pipeline_.pipeline.valid()) {
+    embed(shaders);
+    const gfx::Shader* shader = shaders.get("accumulate", error);
+    if (shader == nullptr || !make_pipeline(device, scene, *shader, pipeline_, error)) return false;
   }
   params_.resize(frames_in_flight);
   for (gfx::BufferResource& block : params_) {

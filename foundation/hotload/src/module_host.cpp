@@ -441,8 +441,9 @@ struct HostCallbacks {
     if (g.hud_remove == nullptr) return Result::Unsupported;
     return g.hud_remove(g.user, id);
   }
-  // From ABI 14 these two grow as well (the white), and are copied as the element is: a state only
-  // as far as the module's `size` reaches, a request only as far as it does, the rest defaults.
+  // From ABI 14 these two grow as well (the white; 15, the accumulation), and are copied as the
+  // element is: a state only as far as the module's `size` reaches, a request only as far as it
+  // does, the rest defaults.
   static Result graphics_state(void* host, GraphicsState* out) {
     const GameServices& g = self(host).game_;
     if (out == nullptr || out->size < k_graphics_state_v4_size) return Result::InvalidArgument;

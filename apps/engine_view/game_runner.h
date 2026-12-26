@@ -31,6 +31,7 @@
 // on a tick, by the host or (the module ABI's rule) by the module.
 
 #include "fly_camera.h"
+#include "game_accumulation.h"
 #include "game_props.h"
 
 #include <core/base/types.h>
@@ -247,6 +248,9 @@ class GameRunner {
     // **The game's content directory** (ABI 6's images and fonts): a path a module names is looked
     // up beside this scene file, then beside the module. Empty: beside the module only.
     std::string scene;
+    // Who runs, as the frame accumulation asks it (ABI 15, game_accumulation.h). Left alone: a host
+    // whose pictures stay as they were loaded, which refuses a game's request with that reason.
+    AccumulationRun accumulation;
   };
 
   // **The session as the state file keeps it** (version 2 of `engine.game.state`, 2026-10-18,
@@ -297,7 +301,7 @@ class GameRunner {
                     bool hdr_available) noexcept;
   // The requests recorded, for the summary; none is applied to a running session (the next safe
   // point is a restart of the session, and engine-view does not restart one yet). A request naming
-  // only a white is applied and not counted here.
+  // only a white or the accumulation is applied and not counted here.
   u32 graphics_requests() const noexcept;
   // **The scene's white as the game has it** (ABI 14, R400; apps.md, "The scene's white, moved by a
   // game"): what the next frame is to be balanced to. The scene's own until a request moves it, and
@@ -306,6 +310,12 @@ class GameRunner {
   bool moved_white(gfx::DisplayWhite& white, f32& degree) const noexcept;
   // `moved_white` to `SceneRenderer::move_white`: the host says it before every frame it submits.
   void hand_white(renderer::SceneRenderer& renderer) const noexcept;
+  // Both settings a game moves without a restart, before every frame the host submits: the white,
+  // and the accumulation (ABI 15, `GameAccumulation::hand`), whose answer the state then says.
+  void hand_graphics(renderer::SceneRenderer& renderer);
+  // What the game was told of the accumulation at the session's start, for a live recording's
+  // header (`SessionHeader::game_accumulation`).
+  JsonValue accumulation_recording() const;
   // The white's three fields of a `GraphicsState`, from what the session resolved: a request may
   // move only a white the scene named and the run did not (renderer.md, "White balance").
   static void say_white(const renderer::ResolvedSettings& resolved,

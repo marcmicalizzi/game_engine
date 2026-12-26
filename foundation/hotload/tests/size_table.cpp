@@ -59,8 +59,18 @@ static_assert(offsetof(hotload::HudElement, font) == hotload::k_hud_element_v4_s
               "ABI 6's fields follow ABI 4's element, which is k_hud_element_v4_size long");
 // ABI 14 (R400) appended the white to both: a 24-byte name and its degree, and to the state whether
 // a request may move it (528 + 32, 112 + 28). The prefixes are what modules of ABI 4 to 13 pass.
-ENGINE_EXPECT_SIZE(560, 4, hotload::GraphicsState);
-ENGINE_EXPECT_SIZE(140, 4, hotload::GraphicsRequest);
+// ABI 15 (R496) appended the accumulation: to the state its 24-byte name, whether a request may
+// move it and a 96-byte reason (560 + 124), to the request the name (140 + 24). Modules of ABI 14
+// pass the prefixes.
+ENGINE_EXPECT_SIZE(684, 4, hotload::GraphicsState);
+ENGINE_EXPECT_SIZE(164, 4, hotload::GraphicsRequest);
+static_assert(offsetof(hotload::GraphicsState, accumulation) == hotload::k_graphics_state_v14_size,
+              "ABI 15's fields follow ABI 14's state, which is k_graphics_state_v14_size long");
+static_assert(offsetof(hotload::GraphicsState, accumulation_movable) == 584);
+static_assert(offsetof(hotload::GraphicsState, accumulation_reason) == 588);
+static_assert(offsetof(hotload::GraphicsRequest, accumulation) ==
+                  hotload::k_graphics_request_v14_size,
+              "ABI 15's fields follow ABI 14's request, which is k_graphics_request_v14_size long");
 static_assert(offsetof(hotload::GraphicsState, white) == hotload::k_graphics_state_v4_size,
               "ABI 14's fields follow ABI 4's state, which is k_graphics_state_v4_size long");
 static_assert(offsetof(hotload::GraphicsRequest, white) == hotload::k_graphics_request_v4_size,

@@ -147,6 +147,14 @@ class AccumulationPass {
     u32 head_rows = 0;
   };
 
+  // The pass's module in the library, and its pipeline from it, into an empty `out`: `create` makes
+  // it unless `take_pipeline` gave it one made before, on another thread (R496).
+  static void embed(gfx::ShaderLibrary& shaders);
+  static bool make_pipeline(const gfx::Device& device, const GpuScene& scene,
+                            const gfx::Shader& shader, gfx::ComputePipeline& out,
+                            std::string* error);
+  void take_pipeline(gfx::ComputePipeline& made) noexcept;
+
   bool create(const gfx::Device& device, GpuScene& scene, const MotionPass& motion,
               gfx::ShaderLibrary& shaders, u32 width, u32 height, u32 frames_in_flight,
               const Options& options, std::string* error);

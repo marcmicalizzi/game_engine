@@ -482,14 +482,18 @@ bool apply_overrides(std::string_view spec, std::string* error) {
         *error = local;
         have_error = true;
       }
+      continue;
     }
+    t->note_named(true);
   }
   return ok;
 }
 
 void reset_all() noexcept {
-  for (Tunable* t : sorted_tunables())
+  for (Tunable* t : sorted_tunables()) {
     t->reset();
+    t->note_named(false);
+  }
 }
 
 bool load_json(const JsonValue& object, Vector<std::string>* problems) {
@@ -515,7 +519,9 @@ bool load_json(const JsonValue& object, Vector<std::string>* problems) {
     if (!t->set_from_json(value, &error)) {
       ok = false;
       if (problems != nullptr) problems->push_back(std::move(error));
+      continue;
     }
+    t->note_named(true);
   }
   return ok;
 }

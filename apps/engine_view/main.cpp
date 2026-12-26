@@ -987,7 +987,7 @@ void note_game_graphics(const gfx::Device& device, const renderer::ResolvedSetti
   s.width = width;
   s.height = height;
   s.ray_tracing = resolved.rt_chain ? 1u : 0u;
-  view::GameRunner::say_white(resolved, s);  // R400
+  view::say_movable(resolved, s);  // the white and the accumulation: R400, R496
   const gfx::DeviceFeatures& f = device.features();
   const bool rays = f.ray_query && f.acceleration_structure;
   const auto reason = [&](const char* text) {
@@ -1121,7 +1121,7 @@ const renderer::OverlayDrawData* game_hud_overlay(renderer::SceneRenderer& rende
   g_game->set_graphics_size(renderer.width(), renderer.height());
   g_game->set_graphics_display(gfx::display_encoding_name(renderer.display()),
                                renderer.display() != gfx::DisplayEncoding::Sdr);
-  g_game->hand_white(renderer);  // as the last tick left it, for the frame about to be submitted
+  g_game->hand_graphics(renderer);  // as the last tick left it, for the frame to be submitted
   if (g_hud == nullptr || !g_hud->valid()) return nullptr;
   static bool said = false;
   std::string error;
@@ -1510,9 +1510,9 @@ view::SessionHeader live_header(const Options& options, const renderer::SceneDat
     h.has_game = true;
     h.game_module = g_game->module_name();
     h.game_build = g_game->build();
-    // What the session restored (`--game-state`), carried in the recording so its replay restores
-    // the same and not the file this session overwrites at its end; and the restored pose as the
-    // session's start, unless `--start` says where (roadmap P47).
+    h.game_accumulation = g_game->accumulation_recording();  // R496: its replay's game hears it too
+    // What the session restored (`--game-state`), so its replay restores the same and not the file
+    // written at this one's end; and that pose as the start, unless `--start` says (roadmap P47).
     if (g_game->restored_json().is_object()) h.game_restored = g_game->restored_json();
     if (const view::GameRunner::SavedSession* saved = g_game->restored_session();
         saved != nullptr && !options.start_given) {
@@ -4521,14 +4521,14 @@ int run_view(int argc, char** argv) {
     view::GameRunner::Config config;
     config.module = options.game;
     config.state_file = options.game_state;
-    // The game's content directory (ABI 6's images and fonts): beside the scene file — the command
-    // line's, or a replay's header's — and then beside the module.
+    config.accumulation = view::accumulation_run(
+        options, interactive.on, interactive.replay ? &interactive.header : nullptr);
+    // Beside which ABI 6's images and fonts are found: the scene file, a replay's header's too.
     config.scene = !options.scene.empty() ? options.scene
                    : interactive.replay   ? std::string(interactive.header.scene)
                                           : std::string();
-    // A replay of a `--game` recording restores what the live session restored — the header's
-    // `game.restored`, or nothing for one that started fresh — and never the state file, which the
-    // live session overwrote at its end (fly_camera.h `SessionHeader::game_restored`).
+    // A replay of a `--game` recording restores what the live session did, the header's or nothing,
+    // and never the state file that session overwrote (fly_camera.h `SessionHeader::game_restored`).
     if (interactive.replay && interactive.header.has_game) {
       config.restore_from_header = true;
       config.restore = interactive.header.game_restored.is_object()

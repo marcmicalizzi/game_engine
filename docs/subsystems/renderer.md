@@ -9605,8 +9605,9 @@ for), and draws the frames of a load that never asked, to the byte. Before, such
   where the load asked for them by themselves. The sun pass's pipeline is made again where it was
   the alternating one. Every reader follows those settings or a pass that is now null, and none
   reads the tunable; `Reconstruction::provider` is `off` in every record from the next frame on.
-- **It lasts the renderer's life.** A later resize to a smaller target does not bring it back, so a
-  picture does not change its look as a window is dragged; a new load asks again. A host that goes
+- **It lasts until it is asked for again**, by a new load or by
+  [a host in play](#the-accumulation-switched-in-play). A later resize to a smaller target does not
+  bring it back, so a picture does not change its look as a window is dragged. A host that goes
   on asking for `on` with a change of the shadow maps still gets
   [its swap](#a-settings-change-swapped-at-a-frames-boundary) (`request_settings`).
 - **A resize** happens between frames with the device idle, and that is the fall's boundary: the
@@ -9633,11 +9634,57 @@ for), and draws the frames of a load that never asked, to the byte. Before, such
   on purpose settles it. What the load makes after the accumulation (the light cache) can still
   find the room gone, and then the load fails.
 - **Why it is off** is `SceneRenderer::accumulation_off_reason()` (`NotOff`, `NotAsked`,
-  `NoMemory`) with `accumulation_refusal()`, the image and the bytes: what a game's setting reads.
+  `NoMemory`, and `Failed` for a switch in play whose pipelines failed) with `accumulation_refusal()`, the image and the bytes: what a game's setting reads.
 
 The cases refuse each allocation in turn through gfx's
 [test seam](gfx.md#an-allocation-refused-for-a-test), taking the list from the difference between
 two loads, so an image added later is refused too.
+
+### The accumulation switched in play
+
+Roadmap R496 (2026-12-25; written, not built or seen on a card). **A renderer that is drawing turns
+the accumulation on and off with no reload**: `SceneRenderer::request_accumulation(on)`
+(`accumulation_switch.cpp`), which is how
+[a game's own setting](apps.md#the-accumulation-switched-by-a-game) reaches the picture. It follows
+[the shadow maps' swap](#a-settings-change-swapped-at-a-frames-boundary): the old picture is drawn
+until the new one can be.
+
+- **The ask** describes the pipelines the side not drawn needs, on the frame's thread, and wants
+  them of a `gfx::PipelineRunner` of the switch's own. On: the accumulation's, the motion pass's
+  where the inputs were not drawn, the linear resolve and the encode where no other frame pass or
+  overlay had them, and the alternating sun pass's where `accumulation_on` turns it on. Off: the
+  plain sun pass's, or nothing. Asked inside a frame, it is begun at the next one's start.
+- **The switch** is the first `begin_frame` that finds them made. It waits for the device once, so
+  no frame in flight reads what goes; then it makes or gives back the inputs, the linear image, the
+  history and the frame pass, puts the pipelines in, and turns `resolved_` to the other side. The
+  frame it begins is the first of the new side: its passes are new, so it reads no history.
+- **Each side is what a load gives**, because both go through the functions the load and the fall
+  use: `accumulation_on` and `accumulation_off` for the settings, `create_accumulation` and
+  `leave_accumulation` for what is made. The filter, the weights and the clips keep the values read
+  at the load; the phases, the turned fade and the sun ray are read when on is described.
+- **No room**: the switch falls as [a load does](#a-card-with-no-room-for-the-accumulation), all of
+  off, `accumulation_off_reason()` `NoMemory`, one warning. Asking again tries again. A pipeline
+  that fails leaves the picture as it was and says `Failed`.
+- **Taken back** before it is made, an ask ends nothing: what is made waits for the next one. A
+  shader reload drops it, and so does a tile whose facts came in since (R402), and it is made again
+  from the next frame's start; a set of facts being made goes in first. A poll for changed shaders
+  waits while a pipeline is being made, which reads the modules a poll replaces.
+- **Refused**, with the reason: on the direct path, beside a named provider, under `mean`.
+- **What it allocates.** The frame that begins the pipelines and the switch's own do, and the few
+  after it whose slots meet the new passes; a settled frame costs one test of a pointer for a
+  renderer nobody asked, and one comparison for one that was. The timer has room for the inputs'
+  four zones in every renderer since, 64 bytes of queries a frame slot.
+- **Weak places.** The switch's frame is long by a wait for the device and the images; the classes'
+  linear twins (`renderer.resolve.classes`, a diagnostic) are compiled on it; the runner keeps a few
+  words for every pipeline it was ever asked for; and a world that streams new facts every frame
+  could put a switch off for as long as it does.
+
+**Its cost** is read, not pinned: fly the forest at 3840x2160, turn the setting on and off some
+seconds apart, and take from the frames' records the frames from the ask to the switch, the
+switch's own CPU milliseconds and the most of the ten after it, cold and with the pipeline cache.
+`accumulation_switch_tests.cpp` holds the bytes of each side against a renderer loaded that way,
+the ask taken back, the ask inside a frame, the card with no room, the inputs that stay, and the
+steady frames' allocations.
 
 ### Leg 3: the sharper read, reactive surfaces and the fade turned with the phase
 
