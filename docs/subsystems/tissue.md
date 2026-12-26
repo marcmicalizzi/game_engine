@@ -772,8 +772,10 @@ distribution (nearest distance to the skin, positive inside), the area fractions
 below the declared range and above 5 mm, and the volume split **total = target × area + excess −
 deficit**, which is an identity on one measure and is checked to hold (`split_residual_ml`); the
 excess over the range's maximum beside it; cover over the local tissue thickness (the roof-to-support
-distance along the inward normal); and the roof-fit residual, cover minus target, with where it is
-worst. The bound-offset estimate Σ w h A that study019 reported is in the volume report under its
+distance along the inward normal); its **ripple** (`ripple_mm`), the greatest nearest distance less
+the least, reported and never gated, because how much a cover may ripple is **SOURCE-OWED**: no
+source we have read gives a limit, and `ripple_limit_mm` is null; and the roof-fit residual, cover
+minus target, with where it is worst. The bound-offset estimate Σ w h A that study019 reported is in the volume report under its
 own name, on the **weighted skin area** — a different measure, never added to the cover split. The
 round-five closure asked for exactly this: an additive split on one measure, never a baseline and a
 positive excess summed as a partition, never the skin's weighted area mixed with the roof's.
@@ -849,8 +851,9 @@ need not be wound to face its region; a node whose cells give no side is counted
 else moves**: the reaction is still removed, so every number the gap printed is the one it
 prints, and the row is still info and never a failure — a state is the runtime solver's fixed
 point, so a reaction's sign at the energy's stationary point is read with the gap beside it, and
-no page states a force below which a pull is noise. A state with no node in unilateral contact
-gets no `unilateral_contact` entry.
+the force below which a pull is noise is **SOURCE-OWED**: no source we have read gives one, so the
+floor is zero (`tensile_floor_n`), every pull is counted, and none fails a body. A state with no
+node in unilateral contact gets no `unilateral_contact` entry.
 
 ## The fixture mode
 
@@ -1455,8 +1458,8 @@ schema, which is the authoring side's to agree, and for the base's own positions
 observation's domain, which the definition does not carry (it holds the base only outside it).
 **The rim step per sector** waits for the same sector definition. **The cover's ripple** — the
 roof's cover thickness against the skin, the version-1 thickness that `cover.report` distributes —
-waits for a review to state its measure and its threshold: no page gives either, and a gate on
-every definition with a depth budget cannot be chosen here. **A modulated field's phase** — that
+is reported there, peak to peak, and as a failure waits for a source that gives its limit
+(SOURCE-OWED): a gate on every definition with a depth budget cannot be chosen here. **A modulated field's phase** — that
 `cosine-modulation-v1`'s crest falls where the law puts it, and not only inside its amplitude —
 waits for the reference surface's (u, v) chart in the definition. **The realized thickness over a
 curved reference surface** waits for a curved evaluation, the six-node face's own normal and a
@@ -1465,7 +1468,7 @@ convergence** waits for the pair it compares — one body at two resolutions, wi
 held between them and its tolerance declared — which is the comparator's
 ([05 §5.16](../plan/05-simulation.md#516-characters-at-run-time)) and which one file does not
 carry. **A tensile unilateral reaction as a failure** waits for the gap as a displacement (below)
-or a stated force floor: until then it is counted, never gated. No tetrahedralizer: the
+or a force floor with a source (SOURCE-OWED): until then it is counted, never gated. No tetrahedralizer: the
 tetrahedral cage kind is imported (the authoring side's Gmsh) or derived from an imported one by
 collapses, never generated. The equilibrium gap
 does not include membranes (a tension field on principal stress, Pipkin's relaxed energy) or cables

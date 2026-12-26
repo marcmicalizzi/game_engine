@@ -1525,6 +1525,9 @@ void Validator::check_attachments() {
 void Validator::check_mechanics() {
   // A unilateral attachment's node reacts along the target's normal only while it touches it.
   constexpr f64 k_contact_m = 1.0e-4;
+  // SOURCE-OWED: the force, newtons, below which a contact's pull is noise. No source read gives
+  // one, so it is zero, every pull is reported, and nothing fails on it.
+  constexpr f64 k_pull_floor_n = 0.0;
   enum : u8 { k_free, k_sliding, k_contact, k_held, k_no_geometry };
   const char* class_names[] = {"free", "sliding", "contact", "held", "no_target_geometry"};
   // Surfaces a sliding or unilateral attachment slides on, built once.
@@ -2177,7 +2180,7 @@ void Validator::check_mechanics() {
               const f64 press = side > 0.0 ? reaction : -reaction;
               if (side == 0.0) {
                 ++sideless_nodes;
-              } else if (press < 0.0) {
+              } else if (press < -k_pull_floor_n) {
                 ++tensile_nodes;
                 if (-press > tensile_max || tensile_node == query::k_none) {
                   tensile_max = -press;
@@ -2241,6 +2244,7 @@ void Validator::check_mechanics() {
         contact.set("nodes", JsonValue(contact_nodes));
         contact.set("tensile_nodes", JsonValue(tensile_nodes));
         contact.set("tensile_max_n", number(tensile_max));
+        contact.set("tensile_floor_n", number(k_pull_floor_n));
         contact.set("tensile_witness_node",
                     tensile_node == query::k_none ? JsonValue::null() : JsonValue(tensile_node));
         contact.set("nodes_without_a_side", JsonValue(sideless_nodes));
@@ -2832,7 +2836,8 @@ void Validator::check_skin_and_depth() {
       ValidationRow& r =
           row("cover.report", subject, Severity::info,
               "reported: total cover = declared layer + excess - deficit, all on the "
-              "roof's area; cover over local tissue thickness; the roof-fit residual",
+              "roof's area; its ripple, greatest less least, against no limit; cover over local "
+              "tissue thickness; the roof-fit residual",
               "one sampling measure throughout: the roof's own dense area");
       JsonValue cover = JsonValue::object();
       cover.set("roof_area_m2", number(area_total));
@@ -2846,6 +2851,11 @@ void Validator::check_skin_and_depth() {
       cover.set(
           "split_residual_ml",
           number((cover_volume - (budget->cover_target_m * area_total + excess - deficit)) * k_ml));
+      // SOURCE-OWED: how much a cover may ripple. No source read gives a limit, so there is none
+      // here: the peak to peak of the nearest distance to the skin is reported and gates nothing.
+      cover.set("ripple_mm",
+                number((percentile(cover_nearest, 1.0) - percentile(cover_nearest, 0.0)) * k_mm));
+      cover.set("ripple_limit_mm", JsonValue::null());
       cover.set("cover_over_tissue", stats(ratio, 1.0));
       cover.set("roof_fit_residual_mm", stats(residual, k_mm));
       cover.set("worst_residual_at", JsonValue(xyz(cap_d[worst_residual_vertex])));

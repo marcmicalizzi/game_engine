@@ -113,6 +113,17 @@ TEST_CASE("validate: the synthetic definition passes every error row") {
   }
   // The cover sits mostly above its 3 mm range on a slab this curved: a warning, with a witness.
   CHECK(fails(report, "cover.range", "dense roof vertex"));
+  // Its ripple is reported, against no limit, and fails nothing: greatest less least.
+  const ValidationRow* cover = find(report, "cover.report");
+  REQUIRE(cover != nullptr);
+  CHECK(cover->verdict == Verdict::info);
+  const JsonValue& distances = find(report, "cover.range")->value;
+  const f64 ripple = number_at(cover->value, {"ripple_mm"});
+  CHECK(ripple > 0.0);
+  CHECK(ripple == doctest::Approx(number_at(distances, {"cover_mm", "max"}) -
+                                  number_at(distances, {"cover_mm", "min"})));
+  REQUIRE(cover->value.find("ripple_limit_mm") != nullptr);
+  CHECK(cover->value.find("ripple_limit_mm")->is_null());
   // Acceptance is reported and never gated.
   CHECK(find(report, "observation.acceptance")->verdict == Verdict::info);
 }
@@ -571,6 +582,9 @@ TEST_CASE("validate: a unilateral contact's reaction is read with its sign") {
   MESSAGE("lifted off it: " << write_json(
               *row->value.find("states")->find("standing")->find("unilateral_contact")));
   CHECK(pull > 0.0);
+  // The floor a pull is read against is stated beside it, zero, and the row above stayed info.
+  CHECK(number_at(row->value, {"states", "standing", "unilateral_contact", "tensile_floor_n"}) ==
+        0.0);
   CHECK(pull == doctest::Approx(number_at(
                     row->value, {"states", "standing", "terms", "sliding_reaction_max_n"})));
   CHECK(number_at(row->value, {"states", "standing", "max_n"}) ==
