@@ -1,8 +1,8 @@
 # Which of two ground tiles carries the seam between them
 
-2026-12-22, roadmap W20; built 2026-12-25, its cases with no device green. **The bench is not run and
-nothing is drawn on a card or flown: every figure but one flight's counts is derived from the code or
-quoted from the page named beside it.**
+2026-12-22, roadmap W20; built 2026-12-25, its cases with no device green and the bench run the same day.
+**Nothing is drawn on a card or flown: every figure but the bench's and one flight's counts is derived
+from the code or quoted from the page named beside it.**
 
 A world tile's mesh depends on the tiles round it: where it meets a coarser one, its edge keeps only the
 coarser lattice's points ([renderer](../subsystems/renderer.md#the-ground-from-the-worlds-tiles)). So
@@ -37,7 +37,19 @@ How to read it:
 
 | cells | heights | mesh | dag | mesh + dag over half as many cells |
 |---:|---:|---:|---:|---:|
-| 8 to 256 | not run | not run | not run | not run |
+| 8 | 42.53 us | 5.11 us | 310.03 us | |
+| 16 | 133.18 us | 18.59 us | 1.760 ms | 5.64 |
+| 32 | 444.03 us | 71.81 us | 8.178 ms | 4.64 |
+| 64 | 1.603 ms | 282.15 us | 30.418 ms | 3.72 |
+| 128 | 5.930 ms | 1.123 ms | 121.247 ms | 3.99 |
+| 256 | 22.441 ms | 4.854 ms | 482.403 ms | 3.98 |
+
+Medians, 2026-12-25, `msvc-release`, each row's spread under 2 %. The harness recorded other processes on
+11.8 % of the CPU and the card idle at these rows, so the times are upper bounds.
+
+**256 cells against 64 is 15.87** (`mesh` plus `dag`, 487.26 ms against 30.70 ms), over the four the row
+asks for, so it goes on. The cost is in step with the triangles, sixteen times as many, and nearly all
+of it is the cluster DAG's. On the endless desert's rings 64 over 32 is 3.72 and 32 over 16 is 4.64.
 
 ## The rule
 
