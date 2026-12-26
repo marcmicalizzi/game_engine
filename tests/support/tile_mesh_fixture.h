@@ -64,8 +64,12 @@ inline std::atomic<TileRockHold>& tile_rock_hold() noexcept {
 // maps the first has — so rocks of one set share their textures by content and rocks of two sets
 // do not. The maps are 32 x 32 TGA files the container carries, written here from hashes. Zero is
 // the rock as it was: no UVs, no images, the bytes every earlier pin was taken on.
+// Bit 2 builds the rock at its finest level alone, for a case that needs its texel density: the
+// UVs are the rock's x and z, and the simplifier can leave a triangle standing upright, with no UV
+// extent along a direction, which makes the density 0 (texel_density.h).
 inline constexpr u32 k_tile_rock_textured = 1u;
 inline constexpr u32 k_tile_rock_masked = 2u;
+inline constexpr u32 k_tile_rock_one_level = 4u;
 inline constexpr u32 k_tile_rock_set_shift = 8u;
 
 inline std::string tile_rock_recipe(i32 x, i32 z, u32 n, u32 look = 0) {
@@ -259,10 +263,12 @@ inline bool tile_rock_build(std::span<const u8> bytes, const assets::MeshGenerat
   Vector<geometry::ClusterLodMesh> parts(2);
   geometry::AttributeSource attributes;
   attributes.uvs = std::span<const Vec2>(uvs.data(), uvs.size());
+  geometry::ClusterLodOptions levels = lod;
+  if ((look & k_tile_rock_one_level) != 0) levels.finest_only = true;
   for (u32 k = 0; k < 2; ++k) {
     if (!geometry::build_cluster_lod(std::span<const Vec3>(positions.data(), positions.size()),
-                                     std::span<const u32>(halves[k].data(), halves[k].size()), lod,
-                                     parts[k], &error, attributes)) {
+                                     std::span<const u32>(halves[k].data(), halves[k].size()),
+                                     levels, parts[k], &error, attributes)) {
       return false;
     }
   }

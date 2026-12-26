@@ -490,3 +490,40 @@ TEST_CASE("texture arrivals: a tile's mesh is measured as it is built, with the 
   CHECK(on.textures[0].key == off.textures[0].key);
   CHECK(on.textures[1].key == off.textures[1].key);
 }
+
+// The premise of mesh_texture_tests.cpp's walk from 40 km, held with no device: each of its four
+// rocks (tiles 0 to 3 on its 24 x 24 grid, in its look) is dense enough to leave level 0 out there.
+TEST_CASE("texture arrivals: the device case's four rocks are dense enough to be bounded") {
+  test::register_tile_rocks();
+  test::TempDir tmp{"engine_renderer_texture_arrival_rocks"};
+  PlacementMeshOptions options;
+  options.ddc = tmp.file("ddc");
+  options.cache = true;
+  options.textures = true;
+  tunables::Tunable* const bound = tunables::find("renderer.textures.bound");
+  REQUIRE(bound != nullptr);
+  const u32 look = test::k_tile_rock_textured | test::k_tile_rock_one_level;
+  for (u32 tile = 0; tile < 4; ++tile) {
+    const i32 x = static_cast<i32>(tile % 2);
+    const i32 z = static_cast<i32>(tile / 2);
+    scene_gen::PlacementMesh mesh;
+    mesh.path = test::tile_rock_path(x, z);
+    mesh.name = "rock";
+    mesh.recipe =
+        test::tile_rock_recipe(x, z, 24, look | ((tile % 2) << test::k_tile_rock_set_shift));
+    std::string error;
+    REQUIRE_MESSAGE(bound->set_from_text("true", &error), error);
+    PlacementMeshData built;
+    const bool ok = load_placement_mesh(mesh, options, built, error);
+    bound->reset();
+    REQUIRE_MESSAGE(ok, error);
+    REQUIRE_MESSAGE(built.textures.size() == 2, built.textures_why);
+    REQUIRE(built.source.texture_least_density.size() == built.source.data.images.size());
+    for (const PlacementTexture& texture : built.textures) {
+      const f64 density = built.source.texture_least_density[texture.image];
+      MESSAGE("rock " << x << " " << z << " image " << texture.image << ": " << density
+                      << " repeats a metre at the least");
+      CHECK(density > 1.0 / 587.0);
+    }
+  }
+}

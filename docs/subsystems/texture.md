@@ -911,7 +911,9 @@ ceiling and decides nothing ADR-0063 leaves open.
    resident mesh, a prop, an actor or a procedural mesh) — gets each image's **least density over
    every triangle of every level** of its cluster DAG (`texture::least_cluster_density`: a
    simplified level's triangles are drawn too and may stretch further than any source triangle) and
-   the sphere round its vertices. The upload (`texture_bound_plan`, gpu_scene_texture_bound.cpp)
+   the sphere round its vertices. One triangle at any level whose UVs have no extent along a
+   direction makes its texture whole at every distance: memory, never a wrong pixel. The upload
+   (`texture_bound_plan`, gpu_scene_texture_bound.cpp)
    holds a key by level only if **every** use of it can be: not an alpha-tested material's base
    colour (the rays' mask tests and the micromap bake read level 0 at any distance), not a mesh an
    instance deforms (the density is the rest pose's), not the terrain's (its layers sample by their

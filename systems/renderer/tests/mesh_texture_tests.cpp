@@ -1400,7 +1400,10 @@ TEST_CASE("mesh textures: with the bound on a tile's admission allocates nothing
 //  - drawn first from 40 km, where the two maps stay without their level 0: the spread of the
 //    rocks' density is wide, so the check is only that it is not the whole chain. A pixel there is
 //    at least 40,000 * 0.0026 = 106 m, so level 1 needs 5.8 texels in it, and one repeat of 32
-//    texels in 580 m is enough; the rock has three in 6 m. Then from the rig's camera: a jump.
+//    texels in 587 m is enough. That is asked of every rock first, because three repeats in 6 m do
+//    not give it: one triangle at any level with no UV extent along a direction makes the density
+//    0 and holds the texture whole at every distance, and these rocks simplified have such
+//    triangles, so they are built at one level. Then from the rig's camera: a jump.
 //  - tiles handed over under the rig's camera with nobody asking: the frame that first draws them
 //    reads nothing and draws them from the floor, counted late; the reader's levels land in the
 //    frames after it as any promotion does, with no settle.
@@ -1412,7 +1415,7 @@ TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held t
     MESSAGE("renderer unavailable here: " << gpu.why);
     return;
   }
-  const u32 look = test::k_tile_rock_textured;
+  const u32 look = test::k_tile_rock_textured | test::k_tile_rock_one_level;
   test::TempDir tmp{"engine_renderer_mesh_textures_bound"};
   Rig whole;
   REQUIRE_MESSAGE(whole.build(gpu.device, describe(tmp, true, look, look), plain(), false, look),
@@ -1459,6 +1462,19 @@ TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held t
   {
     Rig rig;
     start(rig);
+    for (u32 t = 0; t < k_tiles; ++t) {
+      PlacementMeshData built;
+      REQUIRE_MESSAGE(rig.make(t, built), rig.error);
+      REQUIRE(built.textures.size() == 2);
+      REQUIRE(built.source.texture_least_density.size() == built.source.data.images.size());
+      for (const PlacementTexture& texture : built.textures) {
+        const f64 density = built.source.texture_least_density[texture.image];
+        REQUIRE_MESSAGE(density > 1.0 / 587.0,
+                        "rock " << t << " has " << density
+                                << " repeats a metre at the least: at 0 a triangle has no UV extent"
+                                   " along a direction, and its texture is whole at any distance");
+      }
+    }
     admit_all(rig);
     REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
     FrameDesc frame;
