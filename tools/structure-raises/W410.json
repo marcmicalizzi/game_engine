@@ -5,10 +5,10 @@
   "date": "2026-12-26",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.gpu_scene_cpp.lines": 54,
+    "renderer.gpu_scene_cpp.lines": 38,
     "renderer.gpu_scene_h.lines": 7,
-    "page:docs/subsystems/renderer.md": 4915,
-    "page:docs/subsystems/gfx.md": 337,
+    "page:docs/subsystems/renderer.md": 5168,
+    "page:docs/subsystems/gfx.md": 402,
     "page:docs/subsystems/terrain.md": 1355,
     "page:docs/subsystems/tileset.md": 261,
     "page:docs/experiments/README.md": 378
