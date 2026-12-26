@@ -65,6 +65,22 @@ void add_paths(const Vector<StoredPath>& paths, Vector<std::string>& files) {
     files.push_back(p.path);
 }
 
+// A record whose type this host has not registered, as `not_comparable` and a refusal answer it:
+// once a type (`told`), by the first record of it, so a subject of a thousand such records says one
+// thing and not a thousand.
+void note_unregistered(SubjectPlan& plan, HashSet<std::string>& told, Id128 id,
+                       std::string_view type) {
+  if (!told.insert(std::string(type)).second) return;
+  char hex[Id128::k_hex_length + 1];
+  id.to_hex(hex);
+  std::string entry = "record ";
+  entry.append(hex, Id128::k_hex_length);
+  entry += " of type ";
+  entry += type;
+  entry += " (not registered on this host)";
+  plan.unregistered.push_back(std::move(entry));
+}
+
 template <class T>
 void sort_unique(Vector<T>& v) {
   std::sort(v.begin(), v.end());
@@ -340,6 +356,7 @@ void compose_subject(const Context& ctx, const Session& session, const ReviewSub
   HashSet<std::string> blobs;
   Vector<std::string> files;
   Vector<StoredPath> paths;
+  HashSet<std::string> told;  // the unregistered types already noted
   std::string line_text;
   for (const Id128 id : ids) {
     line_text.clear();
@@ -352,7 +369,7 @@ void compose_subject(const Context& ctx, const Session& session, const ReviewSub
         (void)name;
         doc::BlobStore::references(*value, blobs);
       }
-      stored_paths(resolved, paths);
+      if (!stored_paths(resolved, paths)) note_unregistered(plan, told, id, resolved.type);
       add_paths(paths, files);
     }
     if (judged >= 0) {
@@ -367,7 +384,10 @@ void compose_subject(const Context& ctx, const Session& session, const ReviewSub
           (void)name;
           doc::BlobStore::references(value, blobs);
         }
-        stored_paths(*own, resolved.type, paths);
+        if (!stored_paths(*own, resolved.type, paths)) {
+          note_unregistered(plan, told, id,
+                            !own->type.empty() ? std::string_view(own->type) : resolved.type);
+        }
         add_paths(paths, files);
         line.push_back(schema::to_json(*own));
       } else {
@@ -677,6 +697,11 @@ void finish_subject(SubjectPlan& plan, SubjectState& out) {
     out.unreadable.push_back(u.gltf);
     out.not_comparable.push_back(u.gltf);
   }
+  // A record of a type this host has not registered: which files it names is not known here, so none
+  // was read for it. No line of the stream says so — the record's own composed line is in it, the
+  // same on every host — and the digest is what it was.
+  for (const std::string& u : plan.unregistered)
+    out.not_comparable.push_back(u);
   out.comparable = out.not_comparable.empty();
   // 6. Each bound passed, by its name: a subject digested past one is never equal to one that was
   // not, so nothing is digested silently weaker.

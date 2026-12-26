@@ -117,6 +117,9 @@ struct SubjectPlan {
     u64 figure = 0;
   };
   Vector<Unfollowed> unfollowed;
+  // The records whose type this host has not registered, so which files they name is not known
+  // here: one entry a type, as it is answered, naming the type and the first record of it.
+  Vector<std::string> unregistered;
   Vector<DigestOver> over;
   bool refuse_over = false;  // a raise's: a bound passed stops the reads before the first byte
   u64 bytes_read = 0;
@@ -129,7 +132,9 @@ struct SubjectPlan {
 // document directory, as every path a record names does (protocol.md, "Where a relative path
 // starts"). The files a record names are the strings its type's `@path` fields hold
 // (record_paths.h), and one this host cannot admit is outside its roots, as a listed entry is
-// (protocol.md, "Which strings are files").
+// (protocol.md, "Which strings are files"). A record of a type this host has not registered names
+// files this host cannot know of: noted (`unregistered`), no line of the stream, and the subject
+// not comparable here.
 void compose_subject(const Context& ctx, const Session& session, const ReviewSubject& subject,
                      const DigestBounds& bounds, SubjectPlan& plan);
 // The stored spellings a raise records (`ReviewInfo.raised_files`): every file of the plan the

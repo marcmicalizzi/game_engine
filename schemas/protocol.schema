@@ -2978,16 +2978,19 @@ struct SubjectState @version(1) {
   /// Files the subject names that are outside this host's roots (a root it does not have, or a
   /// place its roots do not admit), as they were spelled: never opened.
   outside: string[]
-  /// The digest compares with another host's: every file the subject names was read and hashed
+  /// The digest compares with another host's: this host has registered the type of every record it
+  /// covers, so it knows which files they name, and every file the subject names was read and hashed
   /// here, or is honestly not there. False when `not_comparable` is not empty, and then `same` is
   /// false and a close carrying a digest is refused (`subject not readable here`), never called
   /// "subject moved".
   comparable: bool = false
   /// What keeps this host from comparing, as answered: every entry of `outside`, every name a glTF
   /// of the subject names that was not followed (its URI's rule, the stored path's text rules or
-  /// the roots refused it; never opened), every glTF whose names could not be followed, and every
+  /// the roots refused it; never opened), every glTF whose names could not be followed, every
   /// file the roots admit that is there and could not be read (not a regular file, an open the
-  /// system could not confirm, a read that failed).
+  /// system could not confirm, a read that failed), and each type of the subject's records and
+  /// their ancestors that this host has not registered, with the first record of it: `record <id>
+  /// of type <type> (not registered on this host)`.
   not_comparable: string[]
   /// What the stream covered: the subject's records with their ancestors each once, the blobs and
   /// the assets they and the subject name, and the bytes of the assets read and hashed.

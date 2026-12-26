@@ -1421,6 +1421,30 @@ TEST_CASE("roots: the paths a record holds are its type's @path fields") {
     stored_paths(own, "engine.scene.MeshPlacement", found);
     CHECK(found.empty());
   }
+  // A type this build has not registered is told apart from one that names no file: the answer is
+  // false, by the record's own type or by the composed one's. A deleted record and one of no type
+  // say the same on every host, so they answer true.
+  {
+    doc::ObjectRecord own;
+    own.properties.insert_or_assign(std::string("mesh"), JsonValue("props/hidden.glb"));
+    Vector<StoredPath> found;
+    CHECK(stored_paths(own, "engine.scene.MeshPlacement", found));
+    CHECK(stored_paths(own, "engine.world.Node", found));
+    CHECK(stored_paths(own, "", found));
+    CHECK_FALSE(stored_paths(own, "engine.no.such.Type", found));
+    CHECK(found.empty());
+    own.type = "engine.no.such.Type";
+    CHECK_FALSE(stored_paths(own, "engine.scene.MeshPlacement", found));
+    CHECK(found.empty());
+    own.deleted = true;
+    CHECK(stored_paths(own, "engine.scene.MeshPlacement", found));
+    doc::ResolvedObject composed;
+    composed.type = "engine.no.such.Type";
+    CHECK_FALSE(stored_paths(composed, found));
+    composed.type = "engine.world.Node";
+    CHECK(stored_paths(composed, found));
+    CHECK(found.empty());
+  }
 
   // At the write: a type the table of two never named is refused by its field, and a string in a
   // field that is no path lands whatever it looks like.

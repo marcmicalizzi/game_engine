@@ -1068,6 +1068,15 @@ bool digest_passes(Context& ctx, const std::string& session_id, DigestFor use, F
       return true;
     };
     if (outside_refused()) return false;
+    // Nor over a record whose type this host has not registered: it may name files this host does
+    // not know of, and the item would be stamped over what its digest never saw.
+    if (use == DigestFor::raise && !plan.unregistered.empty()) {
+      error = not_readable_here_error(
+          plan.unregistered, "the subject names " + plan.unregistered[0] +
+                                 ", so which files it names is not known here: raise it on a host "
+                                 "that has registered the type of every record it names");
+      return false;
+    }
     const SessionManager::DigestReadHook hook = ctx.sessions->digest_read_hook();
     void* const hook_context = ctx.sessions->digest_read_context();
     without_dispatch_lock(ctx, [&] {
@@ -1414,8 +1423,8 @@ bool review_close(Context& ctx, const ReviewCloseParams& params, ReviewsResult& 
             e2 = not_readable_here_error(
                 seen_now.not_comparable,
                 "review item " + std::to_string(r->id) + " names " + seen_now.not_comparable[0] +
-                    ", which this host could not read: close it on a host that can read every "
-                    "file it names");
+                    ", which this host could not read: close it on a host that has registered the "
+                    "type of every record and can read every file it names");
             return false;
           }
           if (!params.digest.empty() && params.digest != seen_now.digest) {

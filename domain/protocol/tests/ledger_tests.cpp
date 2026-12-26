@@ -4,11 +4,13 @@
 // and two hosts writing one directory's ledger at once without losing a write.
 #include <core/json/json.h>
 #include <core/log/log.h>
+#include <core/schema/type_info.h>
 #include <domain/protocol/clients.h>
 #include <domain/protocol/dir_watch.h>
 #include <domain/protocol/events.h>
 #include <domain/protocol/listener.h>
 #include <domain/protocol/policy.h>
+#include <domain/protocol/record_paths.h>
 #include <domain/protocol/rpc.h>
 #include <domain/protocol/session.h>
 #include <domain/protocol/side_file.h>
@@ -2353,6 +2355,137 @@ TEST_CASE("ledger: a record's string under a regular file is missing, and the ra
   CHECK(at(now, "comparable").as_bool());
   CHECK(at(now, "same").as_bool());
   CHECK(at(now, "not_comparable").size() == 0);
+}
+
+// A record whose type this host has not registered may name files the host does not know of
+// (protocol.md, "Which strings are files"; roadmap T206), so a subject holding one, or hanging
+// under one, is not comparable there, and says the type and the record: never the silent answer of
+// a type that names no file. The digest of the rest is still answered.
+TEST_CASE("ledger: a subject holding a record of a type not registered here does not compare") {
+  constexpr const char* k_unknown = "engine.protocol.test.NotRegistered";
+  // The premise: this process has not registered the one type, has registered the others, and the
+  // registered subject's type holds the path field the case fills.
+  REQUIRE(schema::Registry::global().resolve(k_unknown) == nullptr);
+  REQUIRE(schema::Registry::global().resolve("engine.world.Node") != nullptr);
+  REQUIRE(schema::Registry::global().resolve(k_exhibit) != nullptr);
+  REQUIRE(holds_stored_paths(k_exhibit));
+
+  test::TempDir tmp("protocol_ledger_unregistered");
+  const std::string dir = tmp.file("doc");
+  Host h;
+  h.open(dir, true);
+  DigestWorld w;
+  w.type = k_exhibit;
+  w.make(h, dir);
+  { std::ofstream(std::filesystem::path(dir) / "props" / "lamp.png", std::ios::binary) << "lamp"; }
+  const Id128 lamp = Id128::from_parts(0x20, 3);
+  const Id128 grove = Id128::from_parts(0x20, 4);
+  const auto apply = [&](JsonValue cmds) {
+    const JsonValue done =
+        h.ok("doc.apply", obj({{"commands", cmds}, {"attribution", who("agent", "director")}}));
+    REQUIRE_MESSAGE(at(done, "committed").as_bool(), write_json(done));
+    REQUIRE(num(at(done, "applied")) == static_cast<i64>(cmds.size()));
+  };
+  const auto create = [&](Id128 id, const char* type, JsonValue value) {
+    return obj({{"kind", JsonValue("CreateObject")},
+                {"id", JsonValue(hex(id))},
+                {"type", JsonValue(type)},
+                {"parent", JsonValue(hex(w.node))},
+                {"value", std::move(value)}});
+  };
+  const auto lamp_as = [&](const char* type) {
+    return create(lamp, type,
+                  obj({{"name", JsonValue("lamp")}, {"mesh", JsonValue("props/lamp.png")}}));
+  };
+  // The lamp made again under the same id, the same but for its type.
+  const auto retype_lamp = [&](const char* type) {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(obj({{"kind", JsonValue("DeleteObject")}, {"id", JsonValue(hex(lamp))}}));
+    cmds.push_back(lamp_as(type));
+    apply(std::move(cmds));
+  };
+  {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(lamp_as(k_exhibit));
+    apply(std::move(cmds));
+  }
+  JsonValue params = w.raise_params("Agent");
+  {
+    JsonValue subject = at(params, "subject");
+    subject.set("records", strings({hex(w.placement).c_str(), hex(lamp).c_str()}));
+    params.set("subject", std::move(subject));
+  }
+
+  // Registered types alone: the raise stands, both files are read, and the detail compares.
+  const JsonValue raised = h.ok("review.raise", params);
+  const JsonValue item = at(raised, "reviews")[0];
+  const std::string stamp(at(item, "raised_digest").as_string());
+  CHECK(num(at(at(raised, "subject"), "assets")) == 2);
+  JsonValue now = opened_detail(h, at(item, "id"));
+  CHECK(at(now, "comparable").as_bool());
+  CHECK(at(now, "same").as_bool());
+  CHECK(at(now, "not_comparable").size() == 0);
+
+  // The lamp becomes a record of the type this host does not know: the subject does not compare,
+  // and one entry names the type and the record. It is no file, so no list of files holds it, and
+  // what the known record names is read and digested as before.
+  retype_lamp(k_unknown);
+  now = opened_detail(h, at(item, "id"));
+  CHECK_FALSE(at(now, "comparable").as_bool());
+  CHECK_FALSE(at(now, "same").as_bool());
+  const std::string entry =
+      "record " + hex(lamp) + " of type " + k_unknown + " (not registered on this host)";
+  REQUIRE(at(now, "not_comparable").size() == 1);
+  CHECK(at(now, "not_comparable")[0].as_string() == entry);
+  CHECK(at(now, "outside").size() == 0);
+  CHECK(at(now, "unreadable").size() == 0);
+  CHECK(at(now, "digest").as_string().size() == 64);
+  CHECK(num(at(now, "records")) == 3);  // the two and their node
+  CHECK(num(at(now, "assets")) == 1);   // the crate's mesh
+  CHECK(num(at(now, "asset_bytes")) == w.mesh_bytes);
+
+  // A close is refused with that detail's own digest, and so is a raise, each naming the type.
+  JsonValue error;
+  CHECK(h.fails("review.close",
+                obj({{"review", at(item, "id")},
+                     {"resolution", JsonValue("Accepted")},
+                     {"digest", at(now, "digest")},
+                     {"attribution", who("reviewer")}}),
+                &error) == codes::k_invalid_argument);
+  CHECK(reason_of(error) == "subject not readable here");
+  CHECK(at(error, "message").as_string().find(k_unknown) != std::string_view::npos);
+  REQUIRE(at(at(error, "data"), "entries").size() == 1);
+  CHECK(at(at(error, "data"), "entries")[0].as_string() == entry);
+  CHECK(h.fails("review.raise", params, &error) == codes::k_invalid_argument);
+  CHECK(reason_of(error) == "subject not readable here");
+  CHECK(at(error, "message").as_string().find(k_unknown) != std::string_view::npos);
+  REQUIRE(at(at(error, "data"), "entries").size() == 1);
+  CHECK(at(at(error, "data"), "entries")[0].as_string() == entry);
+
+  // The lamp as it was: comparable, and the stamp's own digest.
+  retype_lamp(k_exhibit);
+  now = opened_detail(h, at(item, "id"));
+  CHECK(at(now, "comparable").as_bool());
+  CHECK(at(now, "same").as_bool());
+  CHECK(at(now, "digest").as_string() == stamp);
+
+  // An ancestor is part of the subject, so one of the unknown type counts; two records under it are
+  // one entry, for the type.
+  {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(create(grove, k_unknown, obj({{"name", JsonValue("grove")}})));
+    for (const Id128 id : {w.placement, lamp}) {
+      cmds.push_back(obj({{"kind", JsonValue("SetParent")},
+                          {"id", JsonValue(hex(id))},
+                          {"parent", JsonValue(hex(grove))}}));
+    }
+    apply(std::move(cmds));
+  }
+  now = opened_detail(h, at(item, "id"));
+  CHECK_FALSE(at(now, "comparable").as_bool());
+  REQUIRE(at(now, "not_comparable").size() == 1);
+  CHECK(at(now, "not_comparable")[0].as_string() ==
+        "record " + hex(grove) + " of type " + k_unknown + " (not registered on this host)");
 }
 
 // A pass is thrown away only when the subject moved (protocol.md, "What it costs"): an edit of a
