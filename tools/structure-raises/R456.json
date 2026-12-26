@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R456",
+  "reason": "The glossy band writes its blocks and its two reads in record_frame, and the renderer page, the constants list and the experiments index each say what it is",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 7,
+    "page:docs/subsystems/renderer.md": 6616,
+    "page:docs/subsystems/gfx.md": 652,
+    "page:docs/experiments/README.md": 267
+  }
+}
