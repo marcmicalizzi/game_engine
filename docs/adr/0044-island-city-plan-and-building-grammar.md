@@ -51,7 +51,7 @@ Three questions had to be answered, and each had an obvious wrong answer.
 - **The district mix** (downtown 8%, industrial 12%, old town 7%, waterfront 9%, campus 6%, mixed use 24%, residential 34%) and each style's block, lot, setback, coverage, floor and height ranges (city.md's table): typical European dimensions, not measured against anything.
 - **The park rules**: every dwelling within 400 m of a park, a 2.5% central park, district park shares of 3–12%.
 - **The first archetypes**: apartment tower, mid-rise over shops, office, terraced house, detached house, warehouse, and one civic shell (a hospital's bar of departments, used for every civic kind). A tower is a slab — a bar at most twice as wide as deep — not a point tower; footprints are rectangles.
-- **The building rules**: 30 m of travel to a stair, two stairs from four floors, an elevator from five floors and one per 60 units, 9 m spans, the room minimums and a double bed's clearance — building-code rules of thumb, not any one jurisdiction's.
+- **The building rules**: 30 m of travel to a stair, two stairs from four floors, an elevator from five floors and one per 60 units, 9 m spans, the room minimums and a double bed's clearance — stated choices, with no building code or other source cited for any of them; the spans, the bed and its clearance are `SOURCE-OWED` under roadmap P75.
 - **The station** is a civic shell with a transport workplace kind, not a concourse.
 
 ## Revisit when
