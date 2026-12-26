@@ -768,7 +768,7 @@ TEST_CASE("renderer: the ambient's ground takes the named root for its share") {
   CHECK(masked.z == doctest::Approx(0.25f * 0.1f + 0.75f * 0.5f));
 }
 
-TEST_CASE("renderer: every reader of a terrain's root reads the maps its named layer was baked in") {
+TEST_CASE("renderer: every reader of a terrain's root reads what its named layer baked") {
   // What makes the field reach the resolve, the hits, the probes, the water's reflections and the
   // path tracer: each shades the root by the terrain's one material, entry 0, whose colour and
   // roughness are these two images and nothing else; and the ambient reads the same layer entry.

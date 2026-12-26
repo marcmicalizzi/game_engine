@@ -76,8 +76,9 @@ bool terrain_mask_cover(const TerrainDesc& terrain, const scene_gen::GroundProvi
 
 // **The ground the hemisphere ambient's lower half carries** (R185; `SceneData::ground_albedo`):
 // the mean base colour of what the terrain draws. The root is the desert's surfaces by their share
-// (`terrain_surface_mean_albedo`), a named root in the sand's place; a palette with masks is its layers' means (the colour a layer
-// fades to far away, which the content build carries in the layer material's emissive) by
+// (`terrain_surface_mean_albedo`), a named root in the sand's place; a palette with masks is its
+// layers' means (the colour a layer fades to far away, which the content build carries in the layer
+// material's emissive) by
 // `TerrainDesc::mask_cover`, or unweighted where that was not measured; layers without masks
 // composite over the root in array order by their weight times their coverage map's mean, as the
 // resolve does. `source` is the terrain mesh's (`SceneData::sources[terrain_mesh].data`), or null.

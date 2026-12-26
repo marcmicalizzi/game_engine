@@ -23,8 +23,8 @@ u32 root_layer_index(const scene::TerrainMaterials& m) noexcept {
 }
 
 // W438: why `root` cannot be drawn, empty when it can. A snow layer's colour is its grain's, worked
-// out by the shader at the point, and its entry carries no mean of it: baked from the entry it would
-// be white.
+// out by the shader at the point, and its entry carries no mean of it: baked from the entry it
+// would be its image's or white.
 std::string root_refusal(const scene::TerrainMaterials& m) {
   if (m.root.empty()) return std::string();
   const u32 at = root_layer_index(m);
