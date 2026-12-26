@@ -435,9 +435,11 @@ So the build list changes little on this tree: for a tools-only change it gains
 `engine_schemas_impl` with `tools.generate` and `engine_game_walk_poc` with `tools.game_sdk`, both
 of which an app's build already brought, and no test was found that an affected build left without
 its binary today. What the row adds is that the next one cannot arrive unseen: the edge is said
-where the test is, and a test handed the tree with nothing said fails by name. Two registrations
-exist only on Windows and were read, not configured: `tools.gate_scenarios` and
-`tools.check_no_listeners`, neither handed the tree, both over stand-ins by their own words.
+where the test is, and a test handed the tree with nothing said fails by name. The check first ran
+on `msvc-debug` on 2026-12-26: 50 tests that are no module's, 14 of them with a row, and it
+passed. With `tools.package_notices`'s row taken out it failed by that name. The two registrations
+that exist only on Windows, `tools.gate_scenarios` and `tools.check_no_listeners`, are neither
+handed the tree nor name a target.
 Recast's `Tests`, which the row named, is never registered (`RECASTNAVIGATION_TESTS` is off,
 `cmake/EngineNav.cmake`).
 
