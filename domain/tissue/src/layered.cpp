@@ -23,6 +23,14 @@ namespace {
 // tenth of a metre) that is under 4 nm, so 0.1 µm is a few ulps of room and still two orders of
 // magnitude below anything a mechanism would move a node by.
 constexpr f64 k_position_m = 1.0e-7;
+// How far from the origin a length between two such positions stays inside that: every coordinate
+// below this. Under 0.5 m a float32 is at most 2^-26 m from what was rounded; the three axes of
+// one end add to at most sqrt(3) of that along any direction, and the two ends to twice it, 52 nm.
+// From 0.5 m the half step is 2^-25 m and the same sum is 103 nm, over the 0.1 um. The tolerance
+// is not widened for distance: a measure past this is not taken (roadmap C84).
+constexpr f64 k_position_reach_m = 0.5;
+static_assert(12.0 * 0x1p-26 * 0x1p-26 < k_position_m * k_position_m);
+static_assert(12.0 * 0x1p-25 * 0x1p-25 > k_position_m * k_position_m);
 // A rotation's orthonormality and determinant, from JSON's doubles.
 constexpr f64 k_rotation = 1.0e-9;
 // Barycentrics and shares, float32 in their blocks.
@@ -1150,7 +1158,8 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
           "1e-9 of parallel) - from the node along the inward normal to the region's far "
           "boundary - inside the law's own range, within 0.1 um and the chord deviation of the "
           "far face met there: uniform-v1's h_mean; cosine-modulation-v1's h_mean (1 - |d|) to "
-          "h_mean (1 + |d|); the realized least, greatest and peak to peak reported; " +
+          "h_mean (1 + |d|); the realized least, greatest and peak to peak reported; a region "
+          "with a coordinate 0.5 m or more from the origin not checked, and named so; " +
               std::string(k_chordal),
           "a ripple of the far surface moves volume and adds none, so the mass ledger holds "
           "through it, and a positive law says nothing about the cells: the thickness a law "
@@ -1189,6 +1198,29 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
   const SurfaceModel& s = m_.surfaces[si];
   const Vector<Vec3>& x = region->nodes;
   const u32 n = static_cast<u32>(x.size());
+  // Past the distance the tolerance holds to, rounding alone can cross it: neither a pass nor a
+  // failure would mean anything, so nothing is measured. A coordinate that is no finite number is
+  // no distance, and is left to the measure below.
+  f64 farthest = 0.0;
+  u32 farthest_node = 0;
+  for (u32 v = 0; v < n; ++v) {
+    const D3 p = d3(x[v]);
+    for (const f64 along : {p.x, p.y, p.z})
+      if (std::isfinite(along) && std::fabs(along) > farthest) {
+        farthest = std::fabs(along);
+        farthest_node = v;
+      }
+  }
+  r.value.set("farthest_coordinate_mm", number(farthest * k_mm));
+  r.value.set("checked_below_mm", number(k_position_reach_m * k_mm));
+  if (farthest >= k_position_reach_m) {
+    r.value.set("not_checked", JsonValue("position error"));
+    return skip("not checked: node " + str(farthest_node) + " of region " + field.region + " at " +
+                xyz(d3(x[farthest_node])) + " is " + mm(farthest) +
+                " from the origin along an axis, and float32 positions hold the row's 0.1 um only "
+                "below " +
+                mm(k_position_reach_m) + " (roadmap C84)");
+  }
   const Vector<u32> own = chords(s);
   // The surface's chords by their sorted nodes, and its rim: the chord edges used once.
   struct Key {

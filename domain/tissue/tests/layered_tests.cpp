@@ -701,6 +701,65 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     CHECK(number_of(*r, "nodes_measured") == 0.0);
   }
 
+  // The slab with every node moved by `by`, in the construction and every state alike. The offsets
+  // below are whole 512ths of a metre, so what rounds is the slab's own coordinate.
+  const auto moved_slab = [](Vec3 by) {
+    TissueFile slab = make_layered_slab();
+    for (const char* block : {"fat.nodes", "state.rest", "state.reference", "state.compressed"}) {
+      Vector<Vec3> x = fixture::read<Vec3>(slab, block);
+      for (Vec3& p : x)
+        p = p + by;
+      fixture::replace(slab, block, x);
+    }
+    slab.definition.certificates[0].state_sha256 = sha256_hex(slab.find("state.reference")->bytes);
+    return slab;
+  };
+  // The largest coordinate of the construction, metres, whatever its axis and sign.
+  const auto farthest = [](const TissueFile& file) {
+    f32 out = 0.0f;
+    for (const Vec3& p : fixture::read<Vec3>(file, "fat.nodes"))
+      out = std::max({out, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)});
+    return out;
+  };
+
+  SUBCASE("a body just inside the distance the tolerance holds to is checked") {
+    // The upper surface at 499.4 mm, along the axis the thickness is measured on.
+    const TissueFile slab = moved_slab(Vec3{0.0f, 0.0f, 0.484375f});
+    REQUIRE(farthest(slab) < 0.5f);
+    REQUIRE(farthest(slab) > 0.499f);
+    const TissueReport report = validated(slab);
+    const ValidationRow* r = row_of(report);
+    CHECK(r->verdict == Verdict::pass);
+    CHECK(number_of(*r, "nodes_measured") == 105.0);
+    CHECK(number_of(*r, "checked_below_mm") == 500.0);
+    CHECK(r->value.find("not_checked") == nullptr);
+  }
+
+  SUBCASE("a body just past that distance is named as not checked, neither passed nor failed") {
+    // Past it upward by 1.3 mm and, on another axis and side of the origin, by 1.9 mm; each as
+    // built and with an upper node raised a whole millimetre, which no tolerance would cover.
+    for (const Vec3 by : {Vec3{0.0f, 0.0f, 0.486328125f}, Vec3{-0.421875f, 0.0f, 0.0f}}) {
+      TissueFile slab = moved_slab(by);
+      REQUIRE(farthest(slab) >= 0.5f);
+      REQUIRE(farthest(slab) < 0.502f);
+      const u32 above =
+          node_at(fixture::read<Vec3>(make_layered_slab(), "fat.nodes"), 0.0f, 0.0f, 0.015f);
+      for (const f32 raised : {0.0f, 1.0e-3f}) {
+        INFO("moved by (" << by.x << ", " << by.y << ", " << by.z << "), raised " << raised);
+        move_node(slab, above, Vec3{0.0f, 0.0f, raised});
+        const TissueReport report = validated(slab);
+        const ValidationRow* r = row_of(report);
+        CHECK(r->verdict == Verdict::skipped);
+        CHECK(r->witness.empty());
+        CHECK(r->note.rfind("not checked: node ", 0) == 0);
+        CHECK(r->note.find("of region fat at (") != std::string::npos);
+        CHECK(r->value.find("not_checked") != nullptr);
+        CHECK(number_of(*r, "farthest_coordinate_mm") >= 500.0);
+        CHECK(r->value.find("nodes_measured") == nullptr);
+      }
+    }
+  }
+
   SUBCASE("a law this build does not evaluate is skipped") {
     TissueFile slab = make_layered_slab();
     slab.definition.thickness_fields[0].law = "sampled-v1";
