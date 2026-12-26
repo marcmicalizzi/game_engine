@@ -792,8 +792,7 @@ response of +0.75 ml. The decomposition is unchanged and stays exact either way.
 
 ### The realized thickness, and a contact's sign
 
-Two of the rows this page owed (roadmap C43) are measured now, both on what a definition
-carries.
+Two rows this page owed (roadmap C43) are measured now, on what a definition carries.
 
 **`fat.thickness_ripple`: the thickness the cells realize, against the law that declares it.** A
 `ThicknessField` says how thick its region is over a reference surface, and until this row nothing
@@ -809,15 +808,15 @@ surface's own, and holds that distance to the law's own range: `uniform-v1` decl
 `cosine-modulation-v1` the interval h_mean (1 ± |d|). It reads no (u, v): where on the surface the
 law's crest falls is a chart the definition does not carry, so a modulation is held to its
 amplitude and not to its phase. The tolerance is the module's 0.1 µm for float32 positions plus
-the largest distance any face of any of the region's cells can be from its chords (the Bernstein
-bound of `p2_face.h`; nanometres on a canonical reference's straight-sided cells), and the row
-reports the realized least, greatest, mean and peak to peak (`ripple_mm`) beside the declared
-range. **It is evaluated only where the reference surface is flat**: a node whose chords' normals
+the largest distance any face of the region's cells can be from its chords (the Bernstein bound of
+`p2_face.h`; nanometres on a canonical reference's straight-sided cells; a curved cell anywhere
+widens it at every node). The row reports the realized least, greatest, mean and peak to peak
+(`ripple_mm`) beside the declared range. **It is evaluated only where the reference surface is flat**: a node whose chords' normals
 are not parallel to 1e-9 (one minus their cosine) has a curved surface under it, whose normal and
 whose far face are not the chords', so the row is **skipped, never passed**, unless a node it
 could measure already failed; a surface with no node off its rim is skipped too. The fixture mode
-counts a skip, so its declaration must name it. Every far chord is tried for every
-node, each with a 1e-9 margin on its barycentrics, because the ray from a node of a structured
+counts a skip, so its declaration must name it. Every far chord is tried at every
+node, with a 1e-9 margin on its barycentrics, because the ray from a node of a structured
 body leaves exactly through a node of the far surface, where a ray test that is not watertight
 reports a hole; a node whose ray meets nothing fails the row. The fixtures' requirements do not
 list the row; a file whose reader needs it names it in `requirements.rows`.
@@ -908,8 +907,7 @@ separated tie added `"Attachment": 3` to `records`, `Attachment.interface` and `
 record itself did not change. The cage derivation added `"Region": 4` and `"CageDerivation": 1` to
 `records` with their fields, the five `cage.*` rows (`cage.strain_energy` info-only, the rest
 evaluated), and the law family `cage_derivation` with `corner-collapse-v1`; a derived cage requires
-none of them. The realized-thickness row added `"fat.thickness_ripple": "evaluated"` to `rows` and
-nothing else: no record, field, block or law.
+none of them. The realized-thickness row added `"fat.thickness_ripple": "evaluated"` to `rows` alone.
 
 **The rule.** A definition's `requirements` (the `requires` list) names what its meaning depends on:
 `records` — a record (`"ContactPair"`), one field (`"Attachment.enforcement"`), an enumeration or
@@ -1280,7 +1278,7 @@ declarations, the separated tie's one declaration each; a held node moved a micr
 essential attachment, and a version-1 attachment reading as a spring; a file with none of the
 records getting none of the rows; all three round-tripping through the interchange and the
 container to the same report; a required row the data never reaches failing
-`definition.requirements`; and the realized thickness — the box's 105 nodes off the lower surface's rim at 15 mm, one upper corner node raised or lowered 0.02 mm failing `fat.thickness_ripple` alone with the node, the thickness and the excess in its witness while the ledger passes, the same body clean under a law declaring a 1% modulation, a lower surface pushed out of flat skipped, and an unknown law skipped); `capabilities_tests.cpp` (the table's records, fields, blocks, rows and
+`definition.requirements`; and the realized thickness — the box's 105 nodes off the lower surface's rim at 15 mm, one upper corner node raised or lowered 0.02 mm failing `fat.thickness_ripple` alone with the node, the thickness and the excess in its witness while the ledger passes, the same body clean under a law declaring a 1% modulation, a lower surface out of flat, one all rim and an unknown law skipped, one with no far side failing); `capabilities_tests.cpp` (the table's records, fields, blocks, rows and
 laws, `Attachment` at version 3 with its interface enumeration; every emitted row in the table with
 its status, info-only rows at info severity; requirements met, unmet, of an unknown kind or
 unreadable; an older build refusing a new file from the container and the interchange while both

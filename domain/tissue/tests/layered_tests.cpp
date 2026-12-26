@@ -619,6 +619,36 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     CHECK(number_of(*r, "nodes_where_the_surface_turns") > 0.0);
   }
 
+  SUBCASE("a reference surface that is all rim is skipped, and the note blames no curvature") {
+    // One face: its six nodes are all on its edges, so there is no node to measure from.
+    TissueFile slab = make_layered_slab();
+    const Vector<u32> lower = fixture::read<u32>(slab, "surface.lower");
+    fixture::replace(slab, "surface.lower", Vector<u32>{lower[0], lower[1]}, 2);
+    const TissueReport report = validated(slab);
+    const ValidationRow* r = row_of(report);
+    CHECK(r->verdict == Verdict::skipped);
+    CHECK(r->note == "the reference surface has no node off its rim: nothing is measured");
+    CHECK(number_of(*r, "rim_nodes") == 6.0);
+    CHECK(number_of(*r, "nodes_measured") == 0.0);
+    CHECK(r->value.find("realized_min_mm") == nullptr);
+  }
+
+  SUBCASE("a reference surface with nothing across from it fails") {
+    // Both faces of the slab named as the reference surface: what is left of the boundary is the
+    // side walls, which every inward ray runs beside and none meets.
+    TissueFile slab = make_layered_slab();
+    Vector<u32> both = fixture::read<u32>(slab, "surface.lower");
+    for (const u32 v : fixture::read<u32>(slab, "surface.upper"))
+      both.push_back(v);
+    fixture::replace(slab, "surface.lower", both, 2);
+    const TissueReport report = validated(slab);
+    const ValidationRow* r = row_of(report);
+    CHECK(r->verdict == Verdict::fail);
+    CHECK(r->witness.find("no far boundary along the inward normal") != std::string::npos);
+    CHECK(number_of(*r, "nodes_without_far_boundary") == 210.0);
+    CHECK(number_of(*r, "nodes_measured") == 0.0);
+  }
+
   SUBCASE("a law this build does not evaluate is skipped") {
     TissueFile slab = make_layered_slab();
     slab.definition.thickness_fields[0].law = "sampled-v1";
