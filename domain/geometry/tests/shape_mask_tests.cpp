@@ -449,7 +449,7 @@ TEST_CASE("shape masks: a container's masks are the same however the points are 
 
   // The words themselves, in the points' order, which is the positions' and no builder's: the same
   // on every toolchain. Moves only with `k_shape_mask_version`.
-  CHECK(hash_bytes(whole.data(), whole.size() * sizeof(u32)) == G335_STAIR_WORDS_HASH_OWED);
+  CHECK(hash_bytes(whole.data(), whole.size() * sizeof(u32)) == 3588737951853028408ull);
 }
 
 TEST_CASE("shape masks: each material's clusters get its own radii, an unasked one's neutral") {

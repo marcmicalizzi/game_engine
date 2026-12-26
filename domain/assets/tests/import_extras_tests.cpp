@@ -710,9 +710,8 @@ TEST_CASE("gltf G335: a material's extras.shape_masks asks for masks from the me
   CHECK(data.material_shape[0].flags == 0u);
   CHECK(data.material_shape[3].rays == 128u);
   MeshData none;
-  REQUIRE_MESSAGE(
-      load(with_materials("{\"name\":\"plain\"},{\"extras\":{\"shape_masks\":false}}"), none, error),
-      error);
+  const auto unasked = with_materials("{\"name\":\"plain\"},{\"extras\":{\"shape_masks\":false}}");
+  REQUIRE_MESSAGE(load(unasked, none, error), error);
   data.materials.resize(2);
   write_import_sections(none, data);
   CHECK(data.material_shape.empty());

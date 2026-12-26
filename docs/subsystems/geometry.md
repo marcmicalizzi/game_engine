@@ -1243,7 +1243,7 @@ being per channel, is the same number either way.
 
 ## Shape masks
 
-Where a mesh is convex, hollow and sheltered, a value a vertex, so wear, dirt or snow can be placed on any mesh without a painter (G335, first stage; `shape_masks.h`). **Not built or run yet (2026-12-25).** Nothing reads the masks yet.
+Where a mesh is convex, hollow and sheltered, a value a vertex, so wear, dirt or snow can be placed on any mesh without a painter (G335, first stage; `shape_masks.h`). Built, and its cases run without a card, on MSVC in debug on 2026-12-26; GCC and Clang have still to give the same words. Nothing reads the masks yet.
 
 **What each is**, in the mesh's own space and metres, with r the curvature radius and R the openness radius:
 
