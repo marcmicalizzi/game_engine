@@ -284,8 +284,8 @@ listener check, budgets' busy runs, weaker card | after wave two | the same
 A gate's second suite finds a pipeline the first one compiled only while the driver's own disk cache
 still holds it, and the driver drops files between suites
 ([what asks for them](a-runs-pipeline-cache.md#what-asks-for-them)). `-PipelineCache` (T292) names one
-directory for the whole gate. **It is off by default**: no gate has run it yet (2026-12-22), and no
-whole suite but the water's and the renderer's has run under such a directory.
+directory for the whole gate. **It is off by default**: two follow-up gates have run it
+([2026-12-25](a-runs-pipeline-cache.md#flown-twice)), no whole gate has, and what it saves is not shown.
 
 - **Every suite gets the same directory**, `<Logs>/<Batch>-pipeline-cache`, as
   `ENGINE_TEST_PIPELINE_CACHE` in its environment: both waves' suites, either half of the split line, a

@@ -384,9 +384,10 @@ them:
   run's file is read in that program's device stage and counts as the load's own reads (T292,
   2026-12-25: `engine-view: a load reads the scene's file once, with a live domain or without`).
 
-**They are written, behind `tools/gate.ps1 -PipelineCache`, off by default** (T292, 2026-12-22; not
-flown). `Start-DevTest` sets `ENGINE_TEST_PIPELINE_CACHE` beside the GPU lock's log, so every suite,
-second look and the weaker card's wave names one directory, `<Logs>/<Batch>-pipeline-cache`;
+**They are written, behind `tools/gate.ps1 -PipelineCache`, off by default** (T292, 2026-12-22; flown
+twice on 2026-12-25, [below](#flown-twice)). `Start-DevTest` sets `ENGINE_TEST_PIPELINE_CACHE` beside
+the GPU lock's log, so every suite, second look and the weaker card's wave names one directory,
+`<Logs>/<Batch>-pipeline-cache`;
 `-PipelineCacheFrom <dir>` lets a follow-up go on in the first gate's; and the verdict records the
 directory's bytes, its cache files and the part files left ([the gate](gate.md#one-pipeline-cache-for-the-gate-off-by-default)).
 T272 had proposed a second line that removes the directory after the last wave. The gate has none: a
@@ -415,8 +416,8 @@ logs, and there the driver's folder did not hold it. **Measured** is read or sum
 | the follow-up gate, creations of a second or more in the renderer's tests | 1,214 | measured |
 
 - **The first suite's seconds are mostly not the cache's to save.** Most of them were first compiles of
-  modules the night had changed; a run's directory starts empty and answers perhaps 0 to 180 s of them
-  (an estimate). What it is for is the second wave and the follow-up.
+  modules the night had changed; a run's directory starts empty, and how many of those seconds it answers
+  is not measured. What it is for is the second wave and the follow-up.
 - **The follow-up compiled again with no shader changed**: no `.slang` file differs between the two
   commits. Creations of 0.2 s and more in the renderer's tests went from 13 (448 s) to 1,485 (1,817 s)
   in under three hours (measured). That those were the first gate's own pipelines, lost by the driver,
@@ -430,13 +431,40 @@ logs, and there the driver's folder did not hold it. **Measured** is read or sum
 
 So the switch is expected to take the second wave's slow creations from about 1,100 s, most of them
 inferred, to near zero, and most of the follow-up's 1,214 s when it continues in the first gate's
-directory. Neither has been seen.
+directory. Neither has been seen: the two flights below do not show it.
 
-### What the first gate flown with them has to say
+### Flown twice
 
-No night has run what a gate's wave one is, three presets' suites at once with `msvc-debug` and
-`msvc-no-ecs` sharing every executable's file, which is where processes race for the file and part files
-stand. Four things are read from that gate's own logs and verdict:
+On 2026-12-25 the switch was flown on two follow-up gates, one after the other, each reaching the
+renderer's ten parts and one part of the viewer's tests. The ten parts in `msvc-debug`, elapsed seconds
+with the waits for the GPU lock in them:
+
+| flight | the directory at the start | the renderer's parts 1 to 10, s |
+|---|---|---|
+| first | empty | 369, 461, 445, 83, 207, 220, 284, 826, 246, 370 |
+| second | the first's (`-PipelineCacheFrom`) | 345, 326, 638, 105, 201, 216, 275, 661, 182, 361 |
+
+- **The first left 231,798,610 bytes** in five cache files and one part file: the renderer's tests
+  132.8 MB, the viewer's 65.7 MB, engine-cli 9.6 MB, the editor and the host 7.5 MB each. One case failed
+  by the switch: the viewer's read-once case counted the cache's 61.5 MB against its bound of 32 MiB. It
+  now holds the cache off for its load (above).
+- **The second left 607,219,952 bytes** in eight files; the weaker card's suite keeps files of its own. It
+  was green, its first wave 44 min 26 s and its second 43 min 16 s.
+- **What the cache buys is not shown.** The one gate flown without it on the same tree dealt the renderer
+  as seven parts, not ten: four of them took 626, 741, 992 and 1,970 s and one timed out at 2,400 s. So
+  the split into ten and the cache are not told apart, and the second flight, which began with the first's
+  files, was no faster than the first. A pair on one tree with the same parts, with the switch and
+  without, is still owed.
+
+Other work shared the machine during both flights and no state of it was recorded beyond the gate's own,
+so none of these seconds is a lower bound.
+
+### What a whole gate flown with them has to say
+
+No whole gate has flown with the switch: both flights were follow-ups with the reach above. A whole gate's
+first wave is three presets' suites at once with `msvc-debug` and `msvc-no-ecs` sharing every executable's
+file, which is where processes race for the file and part files stand. Four things are read from that
+gate's own logs and verdict:
 
 - the slow creations of the second wave (`gfx.pipelines` lines of a second or more, and the holds of the
   `engine-view` cases above), and whether a second suite still compiled a heavy resolve module;
