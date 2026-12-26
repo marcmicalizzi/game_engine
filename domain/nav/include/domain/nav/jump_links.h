@@ -68,8 +68,9 @@ struct JumpLinkParams {
   f32 run_speed = 5.0f;   // the most horizontal speed a jump is flown at
   // The widest air a jump may cross, lip to lip, in metres: the figure a published jump distance
   // is. 0 leaves the arc itself as the only limit (`run_speed` times the time in the air). The
-  // air is read from voxels, to about a cell: a gap up to a cell wider than this can be offered,
-  // so a mover that must never be promised more is given a limit a cell shorter.
+  // air is read from voxels: a gap up to a cell wider than this along the grid's axes, and up to
+  // 2.33 cells wider on a diagonal, can be offered, so a mover that must never be promised more is
+  // given a limit that much shorter.
   f32 max_jump_distance = 0.0f;
 
   // The farthest fall a link is offered for, by a drop or at the end of a jump. A choice, not a
@@ -183,7 +184,8 @@ class JumpLinkSet {
   // end, `OffMeshLink`'s own default; the ends already stand on polygons, so it is slack and not
   // reach. A both-way link whose mirror image the set already holds (the neighbouring tile found
   // the same gap from its side) is skipped: `mirror_distance` is how near the swapped ends must
-  // be, and the default is `JumpLinkParams::link_spacing`'s.
+  // be, and the default is `JumpLinkParams::link_spacing`'s. It is held to 1,000 km; a negative
+  // one, or one that is not a number, skips nothing.
   JumpLinkReport add(NavMesh& mesh, RegionGraph* graph, std::span<const JumpLink> links,
                      f32 radius = 0.6f, f32 mirror_distance = 4.0f);
 

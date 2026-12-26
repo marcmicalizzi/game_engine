@@ -383,7 +383,9 @@ regenerated and is never part of the tile's bytes.
      nothing: each sample is tested from the lowest to the highest the body stands anywhere within
      a step of it, the arc's top included, because over a narrow gap the arc climbs by more than
      the body's own height between one sample and the next. A mover of no radius is tested against
-     the cell it stands in.
+     the cell it stands in. The sliver's formula is for a radius of a quarter of a cell or more: a
+     narrower mover, one of no radius included, can on a slanting line cut a cell's corner by up to
+     a quarter of a cell (62 mm on 0.25 m cells) with no sample in it.
 5. **One link a stretch.** Neighbouring samples on an edge that found the same kind of link, to
    the same tile, at landing heights within a climb, are one stretch, and its middle sample is the
    link. Then a link whose start and end are both nearer than `link_spacing` (4 m) to a link
@@ -403,8 +405,9 @@ refuse nearly every jump a person can make. So the generator **finds the lips fr
 tile kept** (`find_lips` in `jump_links.cpp`): how far out from the start the floor runs unbroken
 within a climb of the start's height, and how far out the floor at the landing's height begins.
 The air between them, with one cell added for a rasterizer that marks every cell a face touches,
-is what `max_jump_distance` and the arc's own reach are compared with; it is good to about a cell
-either way. `mesh_setback` is the one place the setback is computed, from the tile's own radius
+is what `max_jump_distance` and the arc's own reach are compared with; it is good to a cell
+either way along the grid's axes, and can read up to 2.33 cells short on a diagonal ("Limits",
+below). `mesh_setback` is the one place the setback is computed, from the tile's own radius
 and cell size, and it only bounds the search and places a drop's landing. The case that holds this
 (`tests/jump_link_tests.cpp`): two ledges a metre apart give the same links to a mover whose limit
 is 1.2 m as to one with none, and no link to one whose limit is 0.8 m, at both radii.
@@ -516,10 +519,13 @@ tile and a column of storeys give as many links and landings as they have, and p
 reach is 65,536 cells or more are refused as `InvalidArgument`.
 
 **Limits.** All but the first three are on the side of offering less.
-- **The air is read to about a cell.** The lips come from voxels a quarter of a metre wide, so a
-  gap within a cell of a mover's limit can fall either side of it: one up to a cell **wider** than
-  `max_jump_distance` can be offered. A mover that must never be promised more is given a limit a
-  cell shorter.
+- **The air is read in cells.** The lips come from voxels a quarter of a metre wide. Along the
+  grid's axes a gap within a cell of a mover's limit can fall either side of it, so one up to a
+  cell **wider** than `max_jump_distance`, or than the arc carries, can be offered. Across a gap
+  that runs diagonally it is more: a cell a face touches reaches up to its own diagonal past the
+  face, at both lips, against the half cell the reading adds at the least, so the excess is up to
+  `2√2 - 1/2` = 2.33 cells, 0.58 m on 0.25 m cells (arithmetic on the reading, no run). A mover
+  that must never be promised more is given a limit that much shorter.
 - **Any walkable ground is a landing.** The area under it is not looked at, so a drop into
   `Water` or onto `Hazard` is offered like one onto `Ground`; `JumpLink::end` is there for a
   caller that wants to refuse it.
@@ -649,7 +655,9 @@ on one, two and four threads give the same fourteen links, as does the `tiles` s
 neighbour whose heights were not handed over loses exactly the links that cross into it; removing
 a tile takes its links and the ones reaching into it out of the mesh and the region graph
 together, and finding again after the rebuild restores the same counts; a mesh capped at four
-links keeps the first four of eight and reports four dropped; and bad parameters, a reach past
+links keeps the first four of eight and reports four dropped; a mirror distance of infinity is
+bounded and still finds the link held; and bad parameters (a negative or a not-a-number in any
+field among them), a reach past
 what can be counted, a flight of no finite height, a start tile without heights and a coordinate
 named twice are refused.
 

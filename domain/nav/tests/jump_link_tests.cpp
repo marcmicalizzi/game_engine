@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <thread>
 
 using namespace engine;
@@ -294,6 +295,16 @@ TEST_CASE("nav: a gap inside reach gets a both-way link and a path crosses it") 
   // And an agent that may not jump still cannot cross.
   PathResult walking;
   CHECK(path(mesh, west, east, walk_only_filter(), walking) == Status::Partial);
+
+  // A mirror distance no integer can hold is bounded and not cast: the same link seen from its
+  // other side is still found to be held.
+  JumpLink swapped = links[0];
+  swapped.start = links[0].end;
+  swapped.end = links[0].start;
+  const JumpLinkReport again = set.add(mesh, nullptr, std::span<const JumpLink>(&swapped, 1), 0.6f,
+                                       std::numeric_limits<f32>::infinity());
+  CHECK(again.mirrored == 1);
+  CHECK(again.added == 0);
 }
 
 TEST_CASE("nav: a gap beyond reach gets no link") {
@@ -853,6 +864,18 @@ TEST_CASE("nav: jump link parameters and inputs that cannot be used are refused"
   weightless.gravity = 1.0e-30f;
   weightless.max_jump_distance = 1.2f;
   CHECK_FALSE(validate(weightless));
+  // No field takes a negative or a value that is not a number.
+  for (f32 JumpLinkParams::*field :
+       {&JumpLinkParams::jump_speed, &JumpLinkParams::gravity, &JumpLinkParams::run_speed,
+        &JumpLinkParams::max_jump_distance, &JumpLinkParams::max_drop_height,
+        &JumpLinkParams::drop_reach, &JumpLinkParams::sample_step,
+        &JumpLinkParams::link_spacing}) {
+    JumpLinkParams odd;
+    odd.*field = -1.0f;
+    CHECK_FALSE(validate(odd));
+    odd.*field = std::numeric_limits<f32>::quiet_NaN();
+    CHECK_FALSE(validate(odd));
+  }
 
   // The start tile has to bring its own heights.
   JumpLinkTile bare;

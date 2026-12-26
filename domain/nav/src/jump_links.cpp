@@ -29,6 +29,8 @@ constexpr f32 k_span_eps = 1.0e-3f;     // a span touching an interval's end is 
 // The farthest a search may reach, in cells: 16 km at 0.25 m. Parameters that ask for more are
 // refused, never cut short.
 constexpr f32 k_max_search_cells = 65536.0f;
+// The widest distance two links are compared at, in metres: its square in centimetres fits an i64.
+constexpr f32 k_max_spacing = 1.0e6f;
 
 constexpr f32 min_f(f32 a, f32 b) noexcept { return a < b ? a : b; }
 constexpr f32 max_f(f32 a, f32 b) noexcept { return a > b ? a : b; }
@@ -105,15 +107,18 @@ struct Finder {
 
   // True when the cylinder of the agent's radius about (x, z), from `lo` to `hi`, is free of
   // every solid span. Every cell the disc reaches into is read, and the cell its axis stands in
-  // whatever the radius, so a mover of no width still meets the wall it is in. A wall is at least
-  // a cell thick here and the callers step half a cell, so none slips between two samples. An
-  // unknown column is not free.
+  // whatever the radius, so a mover of no width still meets the wall it is in. That cell is known
+  // by its index and not by a distance of zero, which rounding can miss for a point on a cell's
+  // line. A wall is at least a cell thick here and the callers step half a cell, so none slips
+  // between two samples. An unknown column is not free.
   bool cylinder_clear(f32 x, f32 z, f32 lo, f32 hi) noexcept {
     const TileHeights& frame = *views[start].heights;
     const i32 i0 = floor_to_int((x - radius - frame.origin.x) / cs);
     const i32 i1 = floor_to_int((x + radius - frame.origin.x) / cs);
     const i32 j0 = floor_to_int((z - radius - frame.origin.z) / cs);
     const i32 j1 = floor_to_int((z + radius - frame.origin.z) / cs);
+    const i32 own_i = floor_to_int((x - frame.origin.x) / cs);
+    const i32 own_j = floor_to_int((z - frame.origin.z) / cs);
     const f32 r2 = radius * radius;
     for (i32 j = j0; j <= j1; ++j) {
       const f32 cell_z0 = frame.origin.z + static_cast<f32>(j) * cs;
@@ -121,8 +126,8 @@ struct Finder {
       for (i32 i = i0; i <= i1; ++i) {
         const f32 cell_x0 = frame.origin.x + static_cast<f32>(i) * cs;
         const f32 dx = x < cell_x0 ? cell_x0 - x : (x > cell_x0 + cs ? x - (cell_x0 + cs) : 0.0f);
-        const f32 away2 = dx * dx + dz * dz;
-        if (away2 > 0.0f && !(away2 < r2)) continue;
+        const bool own = i == own_i && j == own_j;
+        if (!own && !(dx * dx + dz * dz < r2)) continue;
         u32 column = 0;
         const TileHeights* field = field_at(cell_x0 + cs * 0.5f, cell_z0 + cs * 0.5f, column);
         if (field == nullptr) {
@@ -224,8 +229,10 @@ struct Finder {
   // `takeoff >= landing` means the line never leaves the ground: the two ends are one walk,
   // parted only by the band the erosion took beside a step or a kerb, and there is nothing to
   // jump. Otherwise `gap` is the air, with a cell added for the rasterizer, which marks every
-  // cell a face touches, so the two lips together read about a cell nearer than they are. The
-  // figure is good to about a cell either way, so a gap up to a cell wider than a limit can pass.
+  // cell a face touches, so the two lips together read about a cell nearer than they are. Along
+  // the grid's axes the figure is good to a cell either way. On a diagonal a touched cell reaches
+  // up to its own diagonal past the face, at both lips, so the air can read up to
+  // 2 * sqrt(2) - 0.5 = 2.33 cells narrower than it is, and a gap that much over a limit can pass.
   struct Lips {
     f32 takeoff = 0.0f;
     f32 landing = 0.0f;
@@ -375,7 +382,7 @@ bool validate(const JumpLinkParams& params) noexcept {
   // clear, so the takeoff speed and the gravity are bounded where every arc still is one.
   if (!(params.jump_speed < 1.0e3f) || !(params.gravity >= 1.0e-3f)) return false;
   return params.max_drop_height < 1.0e3f && params.run_speed < 1.0e3f &&
-         params.link_spacing < 1.0e6f;
+         params.link_spacing < k_max_spacing;
 }
 
 // How far behind a real lip a mesh edge stands, from the tile's own numbers: `build_tile` erodes
@@ -672,12 +679,15 @@ Status find_jump_links(const JumpLinkParams& params, TileCoord start,
 JumpLinkReport JumpLinkSet::add(NavMesh& mesh, RegionGraph* graph, std::span<const JumpLink> links,
                                 f32 radius, f32 mirror_distance) {
   JumpLinkReport report;
+  // The caller's own number, which no `validate` has seen: bounded before it is counted in
+  // centimetres. Negative or not a number finds no mirror.
+  const f32 within = mirror_distance >= 0.0f ? min_f(mirror_distance, k_max_spacing) : 0.0f;
   for (usize i = 0; i < links.size(); ++i) {
     const JumpLink& link = links[i];
     bool mirrored = false;
     if (link.bidirectional) {
       for (const Entry& entry : entries_) {
-        if (near_links(entry.link, link, mirror_distance, true)) {
+        if (near_links(entry.link, link, within, true)) {
           mirrored = true;
           break;
         }
