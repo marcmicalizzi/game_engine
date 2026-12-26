@@ -146,9 +146,10 @@ struct MemoryBudget {
 };
 
 // What the validation layer has said since the device was created or since the last
-// `Device::take_validation_messages` (roadmap R536). The loader's own notes are not in it. A layer
-// may stop repeating one message, so a count above zero says "something is wrong" and not how many
-// times; zero says "nothing was found" only when `counted` is true.
+// `Device::take_validation_messages` (roadmap R536). Every message that reaches the messenger is in
+// it, a driver's own among them, but the loader's notes. A layer may stop repeating one message, so
+// a count above zero says "something is wrong" and not how many times; zero says "nothing was
+// found" only when `counted` is true.
 struct ValidationMessages {
   bool counted = false;  // the layer is active and its messages reach the engine
   u64 errors = 0;

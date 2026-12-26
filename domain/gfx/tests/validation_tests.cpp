@@ -139,7 +139,7 @@ TEST_CASE("gfx: what the instance asks of the validation layer follows from what
   const ValidationOffer layer_alone{true, false};
   const ValidationOffer everything{true, true};
 
-  SUBCASE("validation off enables nothing, whatever is installed or asked beside it") {
+  SUBCASE("validation off enables nothing whatever is installed or asked beside it") {
     for (const ValidationOffer& offer : {nothing, layer_alone, everything}) {
       for (const bool synchronization : {false, true}) {
         const ValidationPlan plan = plan_validation(false, synchronization, offer);
@@ -257,7 +257,7 @@ TEST_CASE("gfx: a device says whether the synchronization checks are on") {
 // The missing barrier comes first: a count that has only ever read zero says nothing. The two
 // halves record the same copies over buffers of the same kind and differ by the barrier alone, so
 // the second half's zero is also what shows that the first half's message was about the barrier.
-TEST_CASE("gfx: a missing barrier is counted, and the same work with it counts nothing") {
+TEST_CASE("gfx: a missing barrier is counted and the same work with it counts nothing") {
   gfx::Device device;
   if (!open_validated(device, true)) return;
   const bool synchronization_checks_on = device.features().synchronization_validation;
@@ -271,8 +271,8 @@ TEST_CASE("gfx: a missing barrier is counted, and the same work with it counts n
   const gfx::ValidationMessages missing = device.take_validation_messages();
   MESSAGE("without the barrier: " << missing.errors << " errors, " << missing.warnings
                                   << " warnings");
-  const u64 missing_total = missing.errors + missing.warnings;
-  REQUIRE(missing_total >= 1u);
+  // An error and not any message: a warning given once at a first submission would land here too.
+  REQUIRE(missing.errors >= 1u);
   const gfx::ValidationMessages after_take = device.validation_messages();
   REQUIRE(after_take.errors == 0);
   REQUIRE(after_take.warnings == 0);
