@@ -112,6 +112,17 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   const u64 with_lamp = scene_pipeline_list_key(lamped, resolved, k_target);
   lamped.lamps.back().picture = 1u;
   CHECK(scene_pipeline_list_key(lamped, resolved, k_target) != with_lamp);
+  // A surface the rain has wet (W408) is another resolve too, and takes both a wetness and a
+  // material that is said to take it.
+  SceneDesc rained = hills;
+  rained.surface_wetness = 1.0f;
+  CHECK(scene_pipeline_list_key(rained, resolved, k_target) == key);
+  rained.mesh_info.resize(rained.meshes.size());
+  REQUIRE_FALSE(rained.mesh_info.empty());
+  rained.mesh_info[0].wetting.push_back(SceneMeshInfo::MaterialWetting{-1, 0.326f});
+  CHECK(scene_pipeline_list_key(rained, resolved, k_target) != key);
+  rained.surface_wetness = 0.0f;
+  CHECK(scene_pipeline_list_key(rained, resolved, k_target) == key);
   // Whitecaps (W133) are water's: the switch names nothing on dry ground.
   {
     const ScopedTunable caps("renderer.water.whitecaps", "true");
