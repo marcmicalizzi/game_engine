@@ -609,6 +609,56 @@ TEST_CASE("city yield: a bed clearance just inside feasible builds only passing 
     CHECK_MESSAGE(built_by[a] > 0, std::string(archetype_name(static_cast<Archetype>(a))));
 }
 
+// A unit's depth is cut to whole decimetres, so a least and a most that are both 6.45 m hold no
+// decimetre between them and still do not contradict each other: the bar is 6.4 m deep.
+TEST_CASE("city yield: equal unit depths between two decimetres build and do not contradict") {
+  const Stressed s = stressed([](BuildingRules& r) {
+    r.unit_depth_min = 6.45f;
+    r.unit_depth_max = 6.45f;
+  });
+  Grammar grammar(s.plan);
+  Building b;
+  u32 bars = 0;
+  for (const u32 l : s.lots) {
+    const Archetype a = s.plan.lots[l].archetype;
+    if (a != Archetype::ApartmentTower && a != Archetype::Office) continue;
+    std::string error;
+    if (!grammar.generate(l, Stage::Rooms, b, &error)) {
+      CHECK_MESSAGE(error.find("contradict") == std::string::npos, error);
+      continue;
+    }
+    ++bars;
+    CHECK(b.bay_z_cm == 640);
+    const Report r = check(s.plan, b);
+    CHECK_MESSAGE(r.passed(), rules_of(r));
+  }
+  CHECK(bars > 0);
+}
+
+// The bedrooms of a unit share its width in whole decimetres. A partition thinner than the
+// decimetre leaves less than that rounding may take: three bedrooms of 2.92 m and their 1 cm
+// partitions beside a 3.2 m living room are 11.99 m, in a unit 12 m wide, and a third of what is
+// left of it rounds down to 2.9 m.
+TEST_CASE("city yield: a thin partition does not round a bedroom under its bed") {
+  const Stressed s = stressed([](BuildingRules& r) {
+    r.partition = 0.01f;
+    r.bed_clearance = 1.32f;
+  });
+  Grammar grammar(s.plan);
+  Building b;
+  u32 exact = 0;  // three-bedroom units with nothing to spare
+  for (const u32 l : s.lots) {
+    if (s.plan.lots[l].archetype != Archetype::ApartmentTower) continue;
+    std::string error;
+    REQUIRE_MESSAGE(grammar.generate(l, Stage::Rooms, b, &error), error);
+    for (const Unit& u : b.units)
+      exact += u.kind == UnitKind::ThreeBed && u.rect.width() == 1200 ? 1u : 0u;
+    const Report r = check(s.plan, b);
+    CHECK_MESSAGE(r.passed(), rules_of(r));
+  }
+  REQUIRE(exact > 0);
+}
+
 // Limits that leave nothing between them are not a building to validate: the build fails, at every
 // stage, with a sentence naming both, and the archetypes the pair does not bind still build.
 TEST_CASE("city building: limits that contradict each other fail the build, naming both") {
@@ -642,6 +692,20 @@ TEST_CASE("city building: limits that contradict each other fail the build, nami
        "the building rules contradict each other: a unit's depth is at least 650 cm "
        "(service_band and a bedroom holding its bed with bed_clearance) and at most 640 cm "
        "(max_span)"},
+      // The same past the deepest unit the rules allow, under the span.
+      {[](BuildingRules& r) { r.bed_clearance = 4.9f; }, Archetype::ApartmentTower,
+       Archetype::Office,
+       "the building rules contradict each other: a unit's depth is at least 890 cm "
+       "(service_band and a bedroom holding its bed with bed_clearance) and at most 880 cm "
+       "(unit_depth_max)"},
+      // A span the unit's depth fits and two modules of the front do not.
+      {[](BuildingRules& r) {
+         r.unit_depth_min = 3.0f;
+         r.max_span = 3.9f;
+       },
+       Archetype::Office, Archetype::DetachedHouse,
+       "the building rules contradict each other: a structural bay is at least 400 cm "
+       "(two of module) and at most 390 cm (max_span)"},
   };
   for (const Case& c : k_cases) {
     const Stressed s = stressed(c.change);

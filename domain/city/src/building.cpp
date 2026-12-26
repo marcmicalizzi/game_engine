@@ -342,11 +342,12 @@ struct Maker {
     const Rect avail{side, style.setback_front_cm, W - side, D - style.setback_rear_cm};
     // A unit's depth, corridor to facade, is one bay of the frame, so it lies between the least a
     // unit needs — the rules' minimum, and in a dwelling the service band with a bedroom's smaller
-    // side behind it — and the most the rules and the span allow. In whole decimetres, like the
-    // depth itself.
+    // side behind it — and the most the rules and the span allow. The depth itself is cut down to
+    // whole decimetres below, so what a bedroom asks is rounded up to one, and a least depth of
+    // 6.45 m is met by 6.4 m; none is under one decimetre, which would be cut to no depth.
     const bool dwellings = a == Archetype::ApartmentTower || a == Archetype::MidRiseOverShops;
     const limits::RoomSides bedroom = limits::bedroom_sides(r);
-    i32 depth_min = r.unit_depth_min_cm;
+    i32 depth_min = std::max(r.unit_depth_min_cm, 10);
     const char* depth_min_of = "unit_depth_min";
     if (dwellings && grid::ceil_to(r.service_band_cm + bedroom.small_cm, 10) > depth_min) {
       depth_min = grid::ceil_to(r.service_band_cm + bedroom.small_cm, 10);
@@ -354,7 +355,7 @@ struct Maker {
     }
     const i32 span = limits::span_limit_cm(r, a);
     const i32 depth_max = std::min(r.unit_depth_max_cm, span);
-    if (grid::floor_to(depth_max, 10) < depth_min)
+    if (depth_max < depth_min)
       return contradiction("a unit's depth", depth_min_of, depth_min,
                            span < r.unit_depth_max_cm ? "max_span" : "unit_depth_max", depth_max);
     if (span < 2 * r.module_cm)
@@ -863,8 +864,11 @@ struct Maker {
         u.entry = add_space(fl, Rect{x0 + bath, sz0, x1 - wc, sz1}, SpaceKind::Entry, ui);
         if (wc > 0) add_space(fl, Rect{x1 - wc, sz0, x1, sz1}, SpaceKind::Wc, ui);
         const i32 living_min = r.min_width_cm[static_cast<u32>(SpaceKind::LivingKitchen)];
-        const i32 bed_w =
-            beds > 0 ? grid::floor_to((x1 - x0 - living_min) / static_cast<i32>(beds), 10) : 0;
+        // Whole decimetres, and never under what the bedroom asks at this depth: a thin partition
+        // leaves less than the decimetre the rounding may take.
+        const i32 bed_least = limits::bedroom_width_cm(limits::bedroom_sides(r), rz1 - rz0);
+        const i32 share = beds > 0 ? (x1 - x0 - living_min) / static_cast<i32>(beds) : 0;
+        const i32 bed_w = beds > 0 ? std::max(bed_least, grid::floor_to(share, 10)) : 0;
         const i32 living = x1 - x0 - bed_w * static_cast<i32>(beds);
         add_space(fl, Rect{x0, rz0, x0 + living, rz1}, SpaceKind::LivingKitchen, ui);
         for (u32 k = 0; k < beds; ++k) {

@@ -63,7 +63,7 @@ The same island and the same 200 lots, with one building rule changed. "Reads it
 
 ### 2026-12-21: the grammar reads the span and the bed clearance
 
-Roadmap P26 taught the grammar the two rules the table above found it not reading ([city](../subsystems/city.md#limits-the-grammar-reads)): a bar's bay is clamped to `max_span`, and a bedroom is as wide and as deep as its bed and clearance ask, by the functions the validators judge them with. The same island, the same 200 lots, `linux-clang-debug` and `linux-gcc-release` (the same counts from both), a cloud container with no GPU; no validator changed. The first two rows of "one limit changed at a time" are now:
+Roadmap P26 taught the grammar the two rules the table above found it not reading ([city](../subsystems/city.md#limits-the-grammar-reads)): a bar's bay is clamped to `max_span`, and a bedroom is as wide and as deep as its bed and clearance ask, by the functions the validators judge them with. The same island, the same 200 lots, `linux-clang-debug` and `linux-gcc-release` (the same counts from both), on Linux with no GPU; no validator changed. The first two rows of "one limit changed at a time" are now:
 
 | change | buildings passing | units passing | dwellings | bedrooms | residents | workplaces |
 |---|---|---|---|---|---|---|
