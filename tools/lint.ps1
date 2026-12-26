@@ -485,6 +485,7 @@ foreach ($dir in $scanRoots) {
 $profileRule = @{
   Name = 'test-device-profile'
   Pending = @('systems/water/tests/channel_relief_tests.cpp',
+              'systems/water/tests/resolve_class_under_water_tests.cpp',
               'systems/water/tests/resolve_class_water_tests.cpp')
 }
 $profileHome = @('domain/gfx/tests/raster_path.h')

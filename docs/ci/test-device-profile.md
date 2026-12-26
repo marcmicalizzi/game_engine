@@ -18,6 +18,7 @@ nothing would have stopped the next one, so a lint rule now does.
 | `domain/gfx/tests` | `gfx_test::open_device(device)`, or with options of the case's: `gfx_test::open_device(device, options)` (`raster_path.h`) |
 | `systems/renderer/tests`, `systems/water/tests` | `device.create(renderer_test::device_options(), &error)` (`<test_device.h>`) |
 | `systems/water_live/tests` | its own `water_live_test_device.h` |
+| `systems/particles/tests` | `open_device` of `device_particles_tests.cpp` |
 | anywhere else whose target links gfx | `test::open_device(device, error)` (`<test_gpu_device.h>`, in `tests/support`) |
 | a case that compares this card with the lower tier in one run | `options.overrides = gfx::test_profile_overrides("titanxp")` for the second device, or those rows added to the profile's |
 
@@ -49,15 +50,15 @@ A reason names what the lower tier lacks, or that the case is about the device i
 
 ## The cases that keep the card's own tier
 
-Moving these would have made them skip or test something else. Everything in the water's three files
+Moving these would have made them skip or test something else. Everything marked in the water's files
 draws with `ShadowMode::RayTraced` and already skips on a card with no ray queries.
 
 | File | Why |
 |---|---|
 | `domain/gfx/tests/device_tests.cpp` | compares the device with its adapter's own report |
 | `domain/gfx/tests/requirements_tests.cpp` | builds machine profiles of its own |
-| `systems/water/tests/refract_scene_tests.cpp` | the refraction ray, and the eye under the water, by the traced module |
-| `systems/water/tests/reflect_scene_tests.cpp` | the traced reflection and the traced bounce; its foliage case takes the profile |
+| `systems/water/tests/refract_scene_tests.cpp`, `water_eye_scene_tests.cpp`, `vertex_colour_bed_tests.cpp`, and the probe of their `refract_shot.h` | the refraction ray, the eye under the water and a coloured bed under it, by the traced module |
+| `systems/water/tests/reflect_scene_tests.cpp`, `reflect_bank_tests.cpp`, and the probe of their `reflect_bank.h` | the traced reflection and the traced bounce; the foliage case takes the profile |
 | `systems/water/tests/channel_light_scene_tests.cpp` | the traced cache's share of the ambient under a roof |
 
 ## The files the rule lists as pending
@@ -71,13 +72,14 @@ for the fault it shows.
 | File | What waits |
 |---|---|
 | `systems/water/tests/channel_relief_tests.cpp` | the picture case, "a bed's clasts break the riffle's surface and nothing else", and the probe that decides whether it runs; the file's two shader cases take the profile |
-| `systems/water/tests/resolve_class_water_tests.cpp` | "a basin's ground by the module without water is the one draw's" and "under the water every class is seen through it" |
+| `systems/water/tests/resolve_class_water_tests.cpp` | "a basin's ground by the module without water is the one draw's"; the file's other cases take the profile |
+| `systems/water/tests/resolve_class_under_water_tests.cpp` | "under the water every class is seen through it", which stood in the file above until T454 |
 
 ## Which runs use it
 
 The merge's weaker-card leg runs the renderer, the water, `water_live`, `scene_collision` and
 `engine-cli` under `titanxp` (`tools/lib/Gate.psm1`). It does not run gfx, `doc_scene`, `scatter`,
-`volumetrics` or the editor (roadmap T441), so a change to one of those is run under the profile by
+`volumetrics`, `precipitation`, `particles` or the editor (roadmap T441), so a change to one of those is run under the profile by
 its author:
 
 ```powershell
