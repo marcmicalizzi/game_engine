@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "C43",
-  "reason": "C43: tissue.md gains the realized-thickness row with each far face's own tolerance, what that tolerance does not hold, the distance from the origin it is checked to, the exit code and the named share of a body past it, the unilateral reaction's sign, and what each validator row still owed waits for, a source included; apps.md gains exit 4 and the line's not_checked",
+  "reason": "C43: tissue.md gains the realized-thickness row with each far face's own tolerance, what that tolerance does not hold, the distance from the origin it is checked to, the exit code and the named share of a body past it, the unchecked cases that exit code does not cover, the unilateral reaction's sign, and what each validator row still owed waits for, a source included; apps.md gains exit 4 and the line's not_checked",
   "date": "2026-12-26",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/apps.md": 619,
-    "page:docs/subsystems/tissue.md": 11742
+    "page:docs/subsystems/apps.md": 1048,
+    "page:docs/subsystems/tissue.md": 12514
   }
 }
