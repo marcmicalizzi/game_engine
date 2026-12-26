@@ -30,7 +30,7 @@ namespace engine::renderer {
 // gpu_scene.cpp's, which the load's textures are made by: one definition each.
 namespace detail {
 gfx::Format built_texture_format(const texture::TextureData& t) noexcept;
-bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean);
+bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean, Vector<u8>& rgba);
 }  // namespace detail
 
 namespace {
@@ -84,8 +84,9 @@ const char* GpuScene::upload_detail_image(const std::string& ddc, u64 key, Detai
       else if (!mean_slope_square(t, l, made.level_square[l]))
         return "its slopes cannot be read";
     }
-  } else if (!detail::built_texture_mean_of(t, made.mean)) {
-    return "its mean cannot be read";
+  } else {
+    Vector<u8> rgba;  // the level's decoded texels, this load's own
+    if (!detail::built_texture_mean_of(t, made.mean, rgba)) return "its mean cannot be read";
   }
   Vector<gfx::ImageLevelData> levels;
   for (u32 l = 0; l < t.levels.size(); ++l) {
