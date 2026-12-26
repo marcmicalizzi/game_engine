@@ -3164,7 +3164,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       if (!traced)
 #endif
       {
-        indirect = highlight_indirect(surface, n_dot_v, indirect, ambient, along_lobe,
+        float3 highlight = along_lobe;
+#ifdef MATERIAL_TERRAIN
+#ifndef RESOLVE_RAY_SHADOWS
+        // W409: a puddle's share has its mirror already (above), so there it is the ambient's own.
+        if (k_scene_standing_water)
+          highlight = lerp(along_lobe, ambient * (openness * vertex_sky), pool.cover);
+#endif
+#endif
+        indirect = highlight_indirect(surface, n_dot_v, indirect, ambient, highlight,
                                       openness * vertex_sky);
       }
     }
