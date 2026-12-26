@@ -20,14 +20,17 @@ engine_capability_requires(water_live water_state)
 # at the default never makes.
 # shaders/water_step_wet.slang is the step's own source again with the wet workgroups' lines in it
 # (W403): a module of its own, so the plain one's bytes are what they were.
+# shaders/water_tiles.slang is the tiles' apply and check (W253), a module of its own for the same
+# reason. It includes no file.
 engine_shaders(NAME water_live SOURCES shaders/water_step.slang shaders/water_fall.slang
-    shaders/water_step_wet.slang shaders/water_fall_toe.slang
+    shaders/water_step_wet.slang shaders/water_fall_toe.slang shaders/water_tiles.slang
   FLAGS -fp-mode precise)
 
 engine_module(NAME water_live LAYER systems OPTIONAL
-  DEPS base containers math gfx sim schemas tunables water_state
+  DEPS base containers math log gfx sim schemas tunables water_state
   SOURCES src/water_live.cpp src/live_water.cpp src/mixed_area.cpp src/tiles.cpp
-    src/tile_bodies.cpp src/live_fall.cpp src/device_fall.cpp src/tile_levels.cpp)
+    src/tile_bodies.cpp src/live_fall.cpp src/device_fall.cpp src/tile_levels.cpp
+    src/tile_table.cpp src/device_tiles.cpp)
 if(TARGET engine_water_live AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live PRIVATE engine_shaders_water_live)
 endif()
@@ -46,7 +49,7 @@ engine_module_tests(NAME water_live
     tests/live_water_trial_device_tests.cpp tests/edge_run_values_device_tests.cpp
     tests/wet_cells_tests.cpp tests/live_region_fill_tests.cpp tests/wet_piece_tests.cpp
     tests/live_fall_tests.cpp tests/device_fall_tests.cpp tests/carried_device_tests.cpp
-    tests/tile_levels_tests.cpp
+    tests/tile_levels_tests.cpp tests/tile_table_tests.cpp tests/device_tiles_tests.cpp
   # scene_gen: the drawn front's measurement (W250, tests/live_front.h) makes the hollow's ground
   # from its ridges and basins, the waves' own arithmetic.
   DEPS scene_gen
@@ -55,7 +58,7 @@ engine_module_tests(NAME water_live
     water_live_edge_device_tests.cpp riser_device_tests.cpp mixed_area_device_tests.cpp
     edge_runs_device_tests.cpp mixed_area_live_tests.cpp live_water_trial_device_tests.cpp
     edge_run_values_device_tests.cpp still_pool_settled_tests.cpp device_fall_tests.cpp
-    live_body_motion_tests.cpp carried_device_tests.cpp)
+    live_body_motion_tests.cpp carried_device_tests.cpp device_tiles_tests.cpp)
 # The SPIR-V case reads the embedded module, and the device cases hold it to the reference.
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live_tests PRIVATE engine_shaders_water_live)
