@@ -402,8 +402,9 @@ inline f64 water_shoaling(f64 k, f64 d) noexcept {
 // number Ur = 3/8 H k / (k d)^3: B = 0.857 / (1 + exp((-0.471 - log10 Ur) / 0.297)), psi = -90 deg
 // + 90 deg tanh(0.815 / Ur^0.672), As = B sin(psi), and beta = -As (the warp's own asymmetry is
 // -beta for a cosine and within a fifth of it at the sharpest crest the train draws), under 0.8.
-// The constants are the paper's as Wikipedia's "Wave nonlinearity" gives them (the paper itself
-// not read); the logarithm's base 10 is recalled. water_waves.slang's `water_train_lean`.
+// The paper was not opened: its constants, and the logarithm's base 10, are as Deltares'
+// D-Morphology User Manual (2026, eqs. 8.172 to 8.175, read) restates them.
+// water_waves.slang's `water_train_lean`.
 inline f64 water_train_lean(f64 height_m, f64 k, f64 d) noexcept {
   const f64 kd = k * std::max(d, 1e-3);
   const f64 ur = 0.375 * height_m * k / std::max(kd * kd * kd, 1e-9);

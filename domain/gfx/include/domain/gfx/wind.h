@@ -329,9 +329,10 @@ inline f64 wind_gust(const WindDesc& w, const WindSample& mean, WorldPos place,
 // model here is the arithmetic every host and reader shares: the Beaufort forces the keys step
 // through, the gust a forced gust brings, and the envelope it rises and dies along.
 
-// **The Beaufort scale's speeds**: v = 0.836 B^(3/2) m/s at 10 m (the modern scale's empirical
-// relation; Beer 1997, *Environmental Oceanography*). Force 0 to 12: 0, 0.84, 2.36, 4.34, 6.69,
-// 9.35, 12.3, 15.5, 18.9, 22.6, 26.4, 30.5 and 34.8 m/s, each inside its force's band.
+// **The Beaufort scale's speeds**: v = 0.836 B^(3/2) m/s at 10 m, Simpson's formula of 1906 and the
+// international scale's since 1946, as Verploegh (1956, KNMI publication 102-66, section 1.5 and
+// chapter 2, read) gives it; Simpson's own report was not opened. Force 0 to 12: 0, 0.84, 2.36,
+// 4.34, 6.69, 9.35, 12.3, 15.5, 18.9, 22.6, 26.4, 30.5 and 34.8 m/s, each inside its force's band.
 inline constexpr u32 k_beaufort_max = 12;
 inline f64 beaufort_speed(u32 force) noexcept {
   const f64 b = static_cast<f64>(force < k_beaufort_max ? force : k_beaufort_max);
