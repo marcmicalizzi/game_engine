@@ -736,7 +736,7 @@ never gate; the one *not-implemented* row is never emitted.
 | `surface.embedding` | error; evaluated, **chordal** | at every state no two chords that share no node cross, no chord without area, no two sharing an edge folded onto each other (normals' dot above −0.99) | a positive det J does not prove the surface does not pass through itself |
 | `fat.thickness_positive` | error; evaluated (skipped for an unknown law) | a `Volume` region and a surface of it; `uniform-v1`'s mean above 0; `cosine-modulation-v1`'s h_mean (1 − \|d\|) above 0 with \|d\| < 1 and L, W above 0 | thickness is a positive material-coordinate field, not softness |
 | `fat.field_jacobian` | error; evaluated | every cell of the field's region proven positive at the construction (Bernstein, depth 4) | a positive thickness proves nothing about the realized offset, which can fold |
-| `fat.thickness_ripple` | error; evaluated, **chordal** (skipped for an unknown law, and where the reference surface is not flat) | at the construction, the realized thickness at every node of the field's reference surface off its rim — from the node along the inward normal to the region's far boundary — inside the law's own range within 0.1 µm and the cells' largest chord deviation: `uniform-v1`'s h_mean; `cosine-modulation-v1`'s h_mean (1 − \|d\|) to h_mean (1 + \|d\|); the realized least, greatest and peak to peak reported | a ripple of the far surface moves volume and adds none, so the ledger holds through it, and a positive law says nothing about the cells ([below](#the-realized-thickness-and-a-contacts-sign)) |
+| `fat.thickness_ripple` | error; evaluated, **chordal** (skipped for an unknown law, and where the reference surface is not flat) | at the construction, the realized thickness at every node of the field's reference surface off its rim — from the node along the inward normal to the region's far boundary — inside the law's own range within 0.1 µm and the chord deviation of the far face met there: `uniform-v1`'s h_mean; `cosine-modulation-v1`'s h_mean (1 − \|d\|) to h_mean (1 + \|d\|); the realized least, greatest and peak to peak reported | a ripple of the far surface moves volume and adds none, so the ledger holds through it, and a positive law says nothing about the cells ([below](#the-realized-thickness-and-a-contacts-sign)) |
 | `fat.depot_partition` | error; evaluated | a field no other partition names; depots named once, each a share in [0, 1] of every cell; in every cell the shares sum to one within 1e-6 | a share that leaves a cell short or over is volume lost or added |
 | `fat.mass_ledger` | error; evaluated | the region's reference volume and mass (exact cells, density × reference volume) within 1e-6 of the field's declared ledger; each partition's depots summing to them within 1e-9 and each within 1e-6 of what it declares; h_mean × the reference surface's area reported beside it, never substituted | a depot never adds volume; mass is stored density times reference volume |
 | `skin.material_binding` | error; evaluated | a material surface; its zero-offset coincidence declared; sampled ids strictly ascending, each a valid point of the surface (barycentrics in [0, 1] summing to one within 1e-6); with an observation, each id one of its vertices and the surface there within 0.1 µm of it at the region's reference | the mechanical skin is the boundary itself; the observation's identity where there is one (D3's, to float32, since a P2 evaluation is arithmetic and not a copy) |
@@ -808,11 +808,13 @@ surface's own, and holds that distance to the law's own range: `uniform-v1` decl
 `cosine-modulation-v1` the interval h_mean (1 ± |d|). It reads no (u, v): where on the surface the
 law's crest falls is a chart the definition does not carry, so a modulation is held to its
 amplitude and not to its phase. The tolerance is the module's 0.1 µm for float32 positions plus
-the largest distance any face of the region's cells can be from its chords (the Bernstein bound of
-`p2_face.h`; nanometres on a canonical reference's straight-sided cells; a curved cell anywhere
-widens it at every node). The row reports the realized least, greatest, mean and peak to peak
-(`ripple_mm`) beside the declared range. **It is evaluated only where the reference surface is flat**: a node whose chords' normals
-are not parallel to 1e-9 (one minus their cosine) has a curved surface under it, whose normal and
+how far **the far face the ray meets** can be from its chords (the Bernstein bound of `p2_face.h`;
+nanometres on a canonical reference's straight-sided cells). It is each far face's own, so a curved
+cell elsewhere, inside the region or on its far side, hides no ripple; where a ray leaves through a
+node or an edge, every face that shares it bounds the surface there and the tightest one holds. The
+row reports the realized least, greatest, mean and peak to peak (`ripple_mm`) beside the declared
+range, and the largest tolerance a node was held within. **It is evaluated only where the reference
+surface is flat**: a node whose chords' normals are not parallel to 1e-9 (one minus their cosine) has a curved surface under it, whose normal and
 whose far face are not the chords', so the row is **skipped, never passed**, unless a node it
 could measure already failed; a surface with no node off its rim is skipped too. The fixture mode
 counts a skip, so its declaration must name it. Every far chord is tried at every
@@ -1278,7 +1280,7 @@ declarations, the separated tie's one declaration each; a held node moved a micr
 essential attachment, and a version-1 attachment reading as a spring; a file with none of the
 records getting none of the rows; all three round-tripping through the interchange and the
 container to the same report; a required row the data never reaches failing
-`definition.requirements`; and the realized thickness — the box's 105 nodes off the lower surface's rim at 15 mm, one upper corner node raised or lowered 0.02 mm failing `fat.thickness_ripple` alone with the node, the thickness and the excess in its witness while the ledger passes, the same body clean under a law declaring a 1% modulation, a lower surface out of flat, one all rim and an unknown law skipped, one with no far side failing); `capabilities_tests.cpp` (the table's records, fields, blocks, rows and
+`definition.requirements`; and the realized thickness — the box's 105 nodes off the lower surface's rim at 15 mm, one upper corner node raised or lowered 0.02 mm failing `fat.thickness_ripple` alone with the node, the thickness and the excess in its witness while the ledger passes, the same ripple still named beside a cell curved by 0.1 mm, the same body clean under a law declaring a 1% modulation, a lower surface out of flat, one all rim and an unknown law skipped, one with no far side failing); `capabilities_tests.cpp` (the table's records, fields, blocks, rows and
 laws, `Attachment` at version 3 with its interface enumeration; every emitted row in the table with
 its status, info-only rows at info severity; requirements met, unmet, of an unknown kind or
 unreadable; an older build refusing a new file from the container and the interchange while both

@@ -1148,9 +1148,9 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
           "at the construction, the realized thickness at every node of the field's reference "
           "surface where that surface is flat (off its rim, its chords' normals there within "
           "1e-9 of parallel) - from the node along the inward normal to the region's far "
-          "boundary - inside the law's own range, within 0.1 um and the cells' largest chord "
-          "deviation: uniform-v1's h_mean; cosine-modulation-v1's h_mean (1 - |d|) to h_mean "
-          "(1 + |d|); the realized least, greatest and peak to peak reported; " +
+          "boundary - inside the law's own range, within 0.1 um and the chord deviation of the "
+          "far face met there: uniform-v1's h_mean; cosine-modulation-v1's h_mean (1 - |d|) to "
+          "h_mean (1 + |d|); the realized least, greatest and peak to peak reported; " +
               std::string(k_chordal),
           "a ripple of the far surface moves volume and adds none, so the mass ledger holds "
           "through it, and a positive law says nothing about the cells: the thickness a law "
@@ -1249,25 +1249,57 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
     }
   }
   // The far boundary: the region's boundary chords that are not the reference surface's.
+  struct FarKey {
+    Key key;
+    u32 chord;
+  };
   Vector<u32> far;
+  Vector<FarKey> far_keys;
   for (u32 t = 0; t + 2 < region->boundary.size(); t += 3) {
     const Key k = key_of(region->boundary.data() + t);
     if (std::binary_search(own_keys.begin(), own_keys.end(), k)) continue;
+    far_keys.push_back(FarKey{k, static_cast<u32>(far.size() / 3)});
     for (u32 c = 0; c < 3; ++c)
       far.push_back(region->boundary[t + c]);
   }
-  // How far a curved face can be from the chords it is measured on: the largest over every face
-  // of every cell (zero to rounding on the straight-sided cells of a canonical reference).
-  f64 deviation = 0.0;
-  if (region->quadratic())
+  std::sort(far_keys.begin(), far_keys.end(),
+            [](const FarKey& a, const FarKey& b) { return a.key < b.key; });
+  // How far each far chord's own curved face can be from its chords (zero to rounding on the
+  // straight-sided cells of a canonical reference). Per face, because it widens the tolerance: one
+  // number for the region would let a curved cell anywhere hide a ripple everywhere.
+  Vector<f64> far_deviation(static_cast<u32>(far.size() / 3), 0.0);
+  if (region->quadratic()) {
+    const auto far_chord = [&](u32 a, u32 b, u32 c) {
+      const u32 t[3] = {a, b, c};
+      const Key k = key_of(t);
+      const auto at = std::lower_bound(far_keys.begin(), far_keys.end(), k,
+                                       [](const FarKey& f, const Key& o) { return f.key < o; });
+      return at != far_keys.end() && !(k < at->key) ? at->chord : query::k_none;
+    };
     for (u32 cell = 0; cell < region->cell_count(); ++cell)
       for (const auto& local : p2::k_face_nodes) {
+        u32 node[6];
+        for (u32 k = 0; k < 6; ++k)
+          node[k] = region->cell(cell)[local[k]];
+        // The middle chord, over the three edge nodes, is this face's alone.
+        if (far_chord(node[3], node[4], node[5]) == query::k_none) continue;
         D3 p[6];
         for (u32 k = 0; k < 6; ++k)
-          p[k] = d3(x[region->cell(cell)[local[k]]]);
-        deviation = std::max(deviation, p2::chord_deviation(p));
+          p[k] = d3(x[node[k]]);
+        const f64 bound = p2::chord_deviation(p);
+        for (const auto& chord : p2::k_chords) {
+          const u32 at = far_chord(node[chord[0]], node[chord[1]], node[chord[2]]);
+          if (at != query::k_none) far_deviation[at] = bound;
+        }
       }
-  const f64 tolerance = k_position_m + deviation;
+  }
+  // The far chords a node's ray meets: how far along it, and the chord's own face's deviation.
+  struct Met {
+    f64 at;
+    f64 deviation;
+  };
+  Vector<Met> met;
+  f64 largest_deviation = 0.0;
 
   u32 rim = 0;
   u32 turning = 0;
@@ -1292,6 +1324,7 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
     const D3 origin = d3(x[v]);
     const D3 direction = query::unit(normal[v]) * -1.0;
     f64 best = std::numeric_limits<f64>::infinity();
+    met.clear();
     for (u32 t = 0; t + 2 < far.size(); t += 3) {
       // Möller and Trumbore, with a margin on the barycentrics.
       const D3 a = d3(x[far[t]]);
@@ -1308,7 +1341,9 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
       const f64 bv = query::dot(direction, qv) * inv;
       if (bv < -k_edge || bu + bv > 1.0 + k_edge) continue;
       const f64 hit = query::dot(e2, qv) * inv;
-      if (hit > 0.0 && hit < best) best = hit;
+      if (!(hit > 0.0)) continue;
+      best = std::min(best, hit);
+      met.push_back(Met{hit, far_deviation[t / 3]});
     }
     if (!std::isfinite(best)) {
       if (unmet == 0)
@@ -1317,6 +1352,13 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
       ++unmet;
       continue;
     }
+    // The tolerance of the face met. A ray through a node or an edge meets every face that shares
+    // it at one place, and each of them bounds the surface there, so the tightest one holds.
+    f64 deviation = std::numeric_limits<f64>::infinity();
+    for (const Met& one : met)
+      if (one.at - best <= k_position_m) deviation = std::min(deviation, one.deviation);
+    largest_deviation = std::max(largest_deviation, deviation);
+    const f64 tolerance = k_position_m + deviation;
     realized.push_back(best);
     sum += best;
     if (best < least) {
@@ -1339,8 +1381,9 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
   }
   r.value.set("declared_min_mm", number(lowest * k_mm));
   r.value.set("declared_max_mm", number(highest * k_mm));
-  r.value.set("tolerance_mm", number(tolerance * k_mm));
-  r.value.set("chord_deviation_mm", number(deviation * k_mm));
+  // The largest a measured node was held within, and the deviation in it.
+  r.value.set("tolerance_mm", number((k_position_m + largest_deviation) * k_mm));
+  r.value.set("chord_deviation_mm", number(largest_deviation * k_mm));
   r.value.set("nodes_measured", JsonValue(static_cast<u64>(realized.size())));
   r.value.set("rim_nodes", JsonValue(rim));
   r.value.set("nodes_where_the_surface_turns", JsonValue(turning));

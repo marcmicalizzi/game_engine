@@ -5,6 +5,7 @@
 // container keeps the report; an essential attachment is exact and never read as a spring, and a
 // separated tie keeps its contact where a coincident one excludes it; and a file that uses none of
 // the records gets none of the rows.
+#include "../src/p2_face.h"
 #include "fixture.h"
 
 #include <core/json/json.h>
@@ -18,6 +19,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -604,6 +606,56 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
           "node " + std::to_string(below) +
               " at (0.00000, 0.00000, 0.00000): the realized thickness is 14.98 mm, 0.02 mm "
               "below the law's 15 mm");
+  }
+
+  SUBCASE("a curved cell elsewhere does not hide a ripple of a far face") {
+    // An edge node 0.2 mm off its edge's middle curves the faces that share it and moves the
+    // thickness nowhere: inside the slab, or along the plane of the upper surface. The last one's
+    // faces share the rippled node itself with straight ones, and the straight ones decide there.
+    struct Curved {
+      const char* where;
+      Vec3 node;
+      Vec3 by;
+    };
+    const Curved places[] = {
+        {"between inner cells", Vec3{0.05f, 0.02f, 0.0075f}, Vec3{0.0f, 0.0f, 2.0e-4f}},
+        {"in the upper surface, away", Vec3{0.05f, 0.02f, 0.015f}, Vec3{0.0f, 2.0e-4f, 0.0f}},
+        {"in the upper surface, beside", Vec3{0.01f, 0.0f, 0.015f}, Vec3{0.0f, 2.0e-4f, 0.0f}}};
+    for (const Curved& place : places) {
+      INFO(place.where);
+      TissueFile slab = make_layered_slab();
+      const Vector<Vec3> nodes = fixture::read<Vec3>(slab, "fat.nodes");
+      const u32 below = node_at(nodes, 0.0f, 0.0f, 0.0f);
+      const u32 above = node_at(nodes, 0.0f, 0.0f, 0.015f);
+      move_node(slab, node_at(nodes, place.node.x, place.node.y, place.node.z), place.by);
+      // The premise: the largest deviation over every face of every cell, about 0.1 mm, is more
+      // than the 0.02 mm ripple, so a tolerance taken from it would cover the ripple.
+      const Vector<Vec3> x = fixture::read<Vec3>(slab, "fat.nodes");
+      const Vector<u32> cells = fixture::read<u32>(slab, "fat.cells");
+      f64 anywhere = 0.0;
+      for (u32 c = 0; c + 9 < cells.size(); c += 10)
+        for (const auto& local : p2::k_face_nodes) {
+          query::D3 p[6];
+          for (u32 k = 0; k < 6; ++k)
+            p[k] = query::d3(x[cells[c + local[k]]]);
+          anywhere = std::max(anywhere, p2::chord_deviation(p));
+        }
+      REQUIRE(anywhere > 2.0e-5);
+      // Curved and not rippled: 15 mm everywhere, and it passes.
+      const TissueReport curved = validated(slab);
+      CHECK(row_of(curved)->verdict == Verdict::pass);
+      CHECK(number_of(*row_of(curved), "ripple_mm") < 1.0e-5);
+      // Rippled as well: the node is named as it is on the straight-sided slab.
+      move_node(slab, above, Vec3{0.0f, 0.0f, 2.0e-5f});
+      const TissueReport rippled = validated(slab);
+      const ValidationRow* r = row_of(rippled);
+      CHECK(r->verdict == Verdict::fail);
+      CHECK(number_of(*r, "nodes_outside_the_range") == 1.0);
+      CHECK(r->witness ==
+            "node " + std::to_string(below) +
+                " at (0.00000, 0.00000, 0.00000): the realized thickness is 15.02 mm, 0.02 mm "
+                "above the law's 15 mm");
+    }
   }
 
   SUBCASE("a lower surface that is not flat is skipped, never passed") {
