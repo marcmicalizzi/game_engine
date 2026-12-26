@@ -2861,7 +2861,9 @@ mirror's. The ambient's part of a pixel is added under its occlusion map and the
 nothing steps at 0.40, and at 0.10 by at most 1/256 of the ambient
 ([why](../experiments/glossy-reflections.md#the-band-and-its-ends)). With
 [the highlight's own occlusion](#the-indirect-highlights-own-occlusion) on (R458) the ambient's part is
-that switch's light along the lobe, which holds the map's share already and is added past it.
+that switch's light along the lobe, which holds the map's share already and is added past it. A clear
+coat (R469) over a surface in the band takes its share from the traced part and the ambient's alike,
+and itself reflects the ambient, never a ray.
 
 **Two forms of the one ray.**
 
@@ -2888,14 +2890,15 @@ shows one frame's sample.
 frame's structures with the eye's shell, `surface_far` for the far field, the resolve's own offset off
 the surface, `shade_hit` through `surface_seen_at` (which `surface_seen` is now a call of). They are
 counted in `Stats::surface_reflect_rays`. And only so far: past `renderer.reflect.cut_m` (R253, above)
-no ray of the band leaves either and the pixel takes the sky alone, with the same fade over the cut's
-last quarter. A direction under the geometric plane is brought up to graze
-it, as the mirror's is; one under the shading surface with the whole lobe is worth nothing and sends
-no ray.
+no ray of the band leaves either and the pixel takes the sky alone, at the weight of a ray that met
+nothing, with the same fade over the cut's last quarter. A direction under the geometric plane is
+brought up to graze it, as the mirror's is; one under the shading surface with the whole lobe is worth
+nothing and sends no ray.
 
-**What a frame carries.** One `gfx::GlossyFrame` (32 bytes) a view behind the light grid's room in the
-slot's resolve buffer: the motion buffer's and last frame's visibility's addresses, the phase, the
-form, the pair count. `ResolveParams::glossy_frame` is its place in bytes from the lights, 0 for none.
+**What a frame carries.** One `gfx::GlossyFrame` (32 bytes) a view, behind the slot's other blocks in
+its resolve buffer (`resolve_block_bytes`; the lamps' maps are among them where a frame has any): the
+motion buffer's and last frame's visibility's addresses, the phase, the form, the pair count.
+`ResolveParams::glossy_frame` is its place in bytes from the lights, 0 for none.
 The resolve pass reads the two buffers only on a frame that asks them. **It is then the first of the
 frame to import last frame's visibility**, which the accumulation reads after it, and the graph holds
 one import a buffer: `read_glossy_frames` returns the handle, the frame carries it in
