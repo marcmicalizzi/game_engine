@@ -1819,8 +1819,8 @@ struct Fire @version(1) {
 /// placing the prop. Version 2 (R239) gave it a direction and a cone: a street light throws its
 /// light down and along the street and none upward. Version 3 (R389) gave it a fixture's
 /// photometric web: the candela a real head throws each way, read from an LM-63 or EULUMDAT file.
-/// R464 gave it a temperature beside its colour, and a word for a lamp that casts no shadow.
-struct Lamp @version(3) @additive(2, 3) @R464_LAMP_VERSION_OWED(version, additive) {
+/// Version 4 (R464) gave it a temperature beside its colour, and a word for one casting no shadow.
+struct Lamp @version(4) @additive(2, 3, 4) {
   name: string
   /// The light's centre (the globe's).
   position: worldpos @unit(m)
@@ -1874,13 +1874,13 @@ struct Lamp @version(3) @additive(2, 3) @R464_LAMP_VERSION_OWED(version, additiv
   /// (`Fire.color_k`), linear Rec. 709 at a luminance of 1, so `intensity`, or a web's candela, says
   /// how bright as it does for a colour. 0 (the default): no temperature, and the lamp is `color`.
   /// A lamp naming both is refused.
-  color_k: f32 = 0 @R464_LAMP_VERSION_OWED(since)
+  color_k: f32 = 0 @since(4)
   /// Whether the lamp's light is shadowed (R464; renderer.md, "A lamp that casts no shadow"). False:
   /// no shadow ray is ever asked toward it, in the picture, at a traced hit or in the reference, and
   /// no shadow map is drawn for it, so its light passes through walls to the end of its reach: a
   /// fill light's, which an author keeps inside its room by `reach_m` or a cone. `radius_m` is then
   /// not read.
-  shadow: bool = true @R464_LAMP_VERSION_OWED(since)
+  shadow: bool = true @since(4)
 }
 
 /// A mesh a scene loads and places nowhere, so that a game module running over the scene
