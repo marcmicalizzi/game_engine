@@ -24,11 +24,11 @@ engine_schema_library(NAME volumetrics_schemas SCHEMAS schemas/volumetrics.schem
 # pipelines only for a scene whose block asks for one of them.
 # Beside them, the shafts under traced shadows (R465): the volume's rays, which include the
 # resolve's one shadow query (visibility_resolve.slang), and the fill that reads their answers.
-# Both are embedded in every build and made into pipelines only with `volumetrics.shafts.on` on a
-# device with ray queries.
+# medium_fog_shafts.slang is that fill for a scene with the water fog too. All are embedded in every
+# build and made into pipelines only with `volumetrics.shafts.on` on a device with ray queries.
 engine_shaders(NAME volumetrics
   SOURCES shaders/medium.slang shaders/medium_fog.slang shaders/medium_shafts.slang
-          shaders/sun_volume_trace.slang)
+          shaders/medium_fog_shafts.slang shaders/sun_volume_trace.slang)
 
 engine_module(NAME volumetrics LAYER systems OPTIONAL WHOLE_ARCHIVE
   DEPS base containers math hash log time tunables json schema schemas gfx renderer scene_gen

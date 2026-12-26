@@ -25,6 +25,7 @@
 #include <schemas/volumetrics.h>
 #include <shaders/medium.spv.h>
 #include <shaders/medium_fog.spv.h>
+#include <shaders/medium_fog_shafts.spv.h>
 #include <shaders/medium_shafts.spv.h>
 #include <shaders/sun_volume_trace.spv.h>
 
@@ -1223,10 +1224,17 @@ bool MediumPass::create(const gfx::Device& device, renderer::SceneRenderer& rend
     const gfx::Shader* fill = nullptr;
     shaders.add_embedded("sun_volume_trace", shaders::k_sun_volume_trace_spirv,
                          shaders::k_sun_volume_trace_spirv_size);
-    shaders.add_embedded("medium_shafts", shaders::k_medium_shafts_spirv,
-                         shaders::k_medium_shafts_spirv_size);
+    // The fill with the volume, and with the water fog where this pass draws one (R466).
+    const char* fill_name = fogged_ ? "medium_fog_shafts" : "medium_shafts";
+    if (fogged_) {
+      shaders.add_embedded(fill_name, shaders::k_medium_fog_shafts_spirv,
+                           shaders::k_medium_fog_shafts_spirv_size);
+    } else {
+      shaders.add_embedded(fill_name, shaders::k_medium_shafts_spirv,
+                           shaders::k_medium_shafts_spirv_size);
+    }
     trace = shaders.get("sun_volume_trace", error);
-    if (trace != nullptr) fill = shaders.get("medium_shafts", error);
+    if (trace != nullptr) fill = shaders.get(fill_name, error);
     if (trace == nullptr || fill == nullptr ||
         !gfx::create_compute_pipeline(device, trace->module, "sun_volume_tiles_main", sets,
                                       sizeof(u64), shafts_->tiles, error) ||
@@ -1501,7 +1509,7 @@ bool MediumPass::ensure_buffers(const renderer::FramePassContext& context, std::
 bool MediumPass::prepare_shafts(const renderer::FramePassContext& c, bool& run,
                                 std::string* error) {
   run = c.traced.on && !c.cascades && c.sun_direction.y > k_sun_volume_low_sun &&
-        (sources_ & (k_source_dust | k_source_plumes | k_source_fire)) != 0;
+        (sources_ & (k_source_dust | k_source_plumes | k_source_fire | k_source_fog)) != 0;
   if (!run) {
     shafts_->state.valid = false;
     return true;

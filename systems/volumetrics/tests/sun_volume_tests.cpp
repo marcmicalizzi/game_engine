@@ -10,9 +10,12 @@
 #include <systems/volumetrics/sun_volume.h>
 
 #include <doctest/doctest.h>
+#include <test_paths.h>
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <string>
 
 using namespace engine;
 using namespace engine::volumetrics;
@@ -474,4 +477,54 @@ TEST_CASE("volumetrics: a frame asks every cell its froxels read, and few of the
     }
     CHECK(missing == 0u);
   }
+}
+
+// Every source the fill lights by the sun asks the volume where there is one: in medium.slang's text
+// each gather of the maps, but the function's own line, stands on the other side of an
+// `#ifdef MEDIUM_SUN_VOLUME`, and each side is there once a source (the dust's line, which the plumes
+// and the smoke share, and the water fog's, R466). A source added with the maps alone is red here.
+TEST_CASE("volumetrics: every light the medium's fill takes from the sun has the volume's side") {
+  const std::string path =
+      test::data_path(ENGINE_SOURCE_DIR "/systems/volumetrics/shaders/medium.slang",
+                      "systems/volumetrics/shaders/medium.slang");
+  if (!test::path_exists(path)) {
+    MESSAGE("not in this bundle: " << path);
+    return;
+  }
+  std::ifstream file(path);
+  REQUIRE(file.good());
+  u32 maps = 0;
+  u32 volumes = 0;
+  u32 number = 0;
+  u32 depth = 0;  // inside such a block, 1 and one more for each condition nested in it
+  bool other = false;  // past the block's own #else
+  std::string line;
+  while (std::getline(file, line)) {
+    ++number;
+    const usize first = line.find_first_not_of(" \t");
+    const std::string text = first == std::string::npos ? std::string() : line.substr(first);
+    if (depth == 0 && text.rfind("#ifdef MEDIUM_SUN_VOLUME", 0) == 0) {
+      depth = 1;
+      other = false;
+      continue;
+    }
+    if (depth != 0) {
+      if (text.rfind("#if", 0) == 0) ++depth;
+      if (text.rfind("#endif", 0) == 0) --depth;
+      if (depth == 1 && text.rfind("#else", 0) == 0) other = true;
+    }
+    if (text.rfind("//", 0) == 0) continue;
+    if (line.find("sun_volume_lit(") != std::string::npos) {
+      ++volumes;
+      CHECK_MESSAGE((depth != 0 && !other), "line " << number << ": " << line);
+    }
+    if (line.find("medium_cascade(") != std::string::npos &&
+        text.rfind("float medium_cascade(", 0) != 0) {
+      ++maps;
+      CHECK_MESSAGE((depth != 0 && other), "line " << number << ": " << line);
+    }
+  }
+  CHECK(depth == 0u);
+  CHECK(maps == 2u);
+  CHECK(volumes == 2u);
 }

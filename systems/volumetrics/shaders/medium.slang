@@ -568,10 +568,11 @@ float4 clouds_at(MediumParams* p, uint2 pixel) {
 #ifdef MEDIUM_FOG
 // ---- water fog, and the ground under each froxel (R466) -----------------------------------------
 //
-// volumetrics.md, "Water fog". Compiled by medium_fog.slang alone. A fog is a layer: its density
-// whole up to a height over its reference and falling off by e every scale height above it. The
-// reference is the terrain under the place, taken towards the low ground round it by a share, so a
-// fog lies along the ground or fills a valley level. A dust that asks for it lies the same way.
+// volumetrics.md, "Water fog". Compiled by medium_fog.slang and medium_fog_shafts.slang alone. A
+// fog is a layer: its density whole up to a height over its reference and falling off by e every
+// scale height above it. The reference is the terrain under the place, taken towards the low ground
+// round it by a share, so a fog lies along the ground or fills a valley level. A dust that asks for
+// it lies the same way.
 
 static const uint k_source_fog = 32u;
 
@@ -1176,7 +1177,11 @@ void froxel_fill_main(uint3 id : SV_DispatchThreadID) {
     const float s = layer_optical_depth(f->fog.x, f->fog.y, top, dir.y, c0, c1) / (c1 - c0) *
                     fog_factor(f, x, c1 - c0);
     if (s > 0.0) {
+#ifdef MEDIUM_SUN_VOLUME
+      const float shadow = sun_volume_lit((SunVolumeParams*)g_push.volume, x) * cloud_sun(p, x);
+#else
       const float shadow = medium_cascade(p, x) * cloud_sun(p, x);
+#endif
       light += s * fog_light(p, f, x, dir, top, shadow) * frame_exposure(p);
       if (fires) light += s * f->light.x * fire_light(p, x, dir) * frame_exposure(p);
       sigma += s;
