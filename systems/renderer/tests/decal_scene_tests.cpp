@@ -717,6 +717,10 @@ TEST_CASE("decals: the bounce carries the colour the material would") {
   REQUIRE(tmp.ok());
   const Fixture fixture(tmp);
   const ScopedTunable bounce("renderer.gi.mode", "bounce");
+  // Two pictures are compared: room for every cell, and no share of the rays whose takers are the
+  // order the waves came in, so that they differ by the decal and the cache's own spread alone.
+  const ScopedTunable room("renderer.gi.cache_mib", "1024");
+  const ScopedTunable young("renderer.gi.young_rays", "false");
   RenderSettings settings;
   settings.shadows = ShadowMode::RayTraced;
   // The material's scene twice, 1 and 3: what they differ by is the cache's own spread.
