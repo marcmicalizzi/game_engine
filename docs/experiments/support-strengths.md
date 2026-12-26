@@ -5,10 +5,10 @@ figures the default strength of a material category comes from, which were read 
 not, and what was chosen inside them. The rule the figures feed is on the subsystem page; it is
 not a structural analysis, and nothing here makes it one.
 
-**Read this first.** This stage was written on a machine whose network reached a package
-registry and one code host and nothing else. One source could be read whole, a transcription of
-EN 338's tables. Everything else the brief asked for (brick, rubble stone, thatch and tile, and
-span tables for joists) **was not read**, so no number for it is in the code: those four
+**Read this first.** This stage was written where a package registry and one code host could be
+reached and nothing else. One source could be read whole, a transcription of
+EN 338's tables. Everything else this stage set out to read (brick, rubble stone, thatch and
+tile, and span tables for joists) **was not read**, so no number for it is in the code: those four
 categories record no strength and are off by default, as
 [ADR-0020](../adr/0020-physically-reactive-world-by-default.md) has it for a category that
 defines none. The rows below say so one by one, with what to read to close each.
@@ -34,7 +34,7 @@ is one; density is given both ways, and the two rows say which.
 be checked against the standard**: EN 338:2016 itself was not read (source 1), and the values
 stand so marked until someone reads it.
 
-A reader checked the C16 row against two publications that reprint the 2016 table, and it
+The C16 row was checked against two publications that reprint the 2016 table, and it
 agrees. **The two publications are not named on record**, on this page or anywhere else in the
 tree, so the check cannot be repeated from this page. **D30's compression figures, 24 along and 5.3 across the grain, were found in no
 publication: they are in the library's transcription only**, and are marked † below and where

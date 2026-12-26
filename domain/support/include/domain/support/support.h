@@ -273,9 +273,11 @@ struct Report {
   /// The paths whose share exceeded their capacity, round by round and within a round in
   /// (`from`, `to`) order.
   Vector<BrokenPath> broken;
-  /// How many times the query read an element.
+  /// How many times the query came to an element. Finding which supports bear an element it came
+  /// to looks at each of them once more, one path down, and that look is not counted.
   u64 visits = 0;
-  /// How many times it went round: once, and once more for each time paths broke.
+  /// How many times it went round: once, and once more for each time paths broke. Nothing caps
+  /// it but the object's paths, since every round but the last breaks at least one.
   u32 rounds = 0;
 
   u32 group_count() const noexcept {
@@ -333,7 +335,7 @@ class State {
   ElementState element(const Graph& graph, u32 id) const noexcept;
   /// The capacity a path has left, or 0 when there is no such path.
   u32 capacity_left(const Graph& graph, u32 from, u32 to) const noexcept;
-  /// Whether the last query read this element.
+  /// Whether the last query came to this element, as `Report::visits` counts it.
   bool visited(const Graph& graph, u32 id) const noexcept;
 
   /// The heap bytes the state holds, scratch included. 0 for an object that is off.

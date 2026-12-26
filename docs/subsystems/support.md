@@ -91,13 +91,19 @@ on the description). Every later query is local, and relies on the state being s
 2. **Downward.** Only that set, what it rested on, and everything below either through bearing
    paths can have a new load. Those loads are dealt again from the top (a higher ring first, then
    the deeper element). An element just outside the set that bears on a member is read for the
-   share it still deals, and nothing beyond it is.
+   share it still deals, and its other supports are looked at to know how many divide its load;
+   nothing beyond them is.
 3. **Again.** Shares that changed are tested; the paths that break are the next round's damage.
+   Every round but the last breaks at least one path, so a query ends after at most one round
+   more than the object has paths. Nothing else caps it: a collapse that goes link by link
+   through a large object is resolved in the one call.
 
 So a query in one house reads none of its neighbour's elements, in the same graph or another,
 and its cost is what the damage can affect, never the settlement: `Report::visits` counts every
-read of an element, `State::visited` says whether the last query read a given one, and the tests
-hold both. There is no per-tick work. **That holds for houses that share no element.** Where the
+time the query came to an element, `State::visited` says whether the last query came to a given
+one, and the tests hold both. (The look at an element's supports to count its bearers is one path
+down from an element that was counted, and is not counted itself.) There is no per-tick work.
+**That holds for houses that share no element.** Where the
 load of an element is dealt again, everything that rests on it is read for its share, so two
 houses on one footing or one party wall read each other's bearings there, and one ground element
 under a whole settlement would make every query read all that stands on it: give each house its
