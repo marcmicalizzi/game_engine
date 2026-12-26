@@ -153,7 +153,9 @@ raises about the call itself (a parameter the script does not have) is printed w
 called from, over several lines. On Windows such an error is expected to be broken at the console's width as
 well, wherever that width is above zero, because it now has a place in a script; the first Windows run, the
 whole `msvc-debug` suite on 2026-12-25, had no check fail on it: a check that matches such a message across
-words may need the text with its line ends taken out. `tools.test_child` holds all of this, and that every other tools test
+words may need the text with its line ends taken out, and its colour codes before them, which PowerShell
+writes to a pipe too, at each end of a wrapped line (`tools.package_notices` failed on that in a Linux
+container, 2026-12-26). `tools.test_child` holds all of this, and that every other tools test
 (21 files start one), in the forms the guard holds, starts its pwsh this way or says why not on the line
 or the one above it (`# test-child: direct, <reason>`: five, four whose subject is the process itself and
 a stand-in's own text).

@@ -43,8 +43,10 @@ function Test-That([string]$what, [scriptblock]$condition) {
   if ($ok) { Write-Host "  ok   $what" } else {
     Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
     Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+    if ($script:Heard) { Write-Host "       the last package script's words, as a check reads them: $($script:Heard.Replace([string][char]27, '<ESC>'))" }
   }
 }
+$Heard = ''  # Invoke-Package's last Said: the report above drops colour codes, which a check would meet
 # The message a call throws, or '' when it does not.
 function Get-Refusal([scriptblock]$call) { try { & $call | Out-Null; return '' } catch { return $_.Exception.Message } }
 
@@ -269,8 +271,12 @@ try {
     $saved = $env:PATH
     $env:PATH = (Join-Path $t.Root 'fake') + [IO.Path]::PathSeparator + $env:PATH
     try { $r = Invoke-TestChild -Script (Join-Path $root "tools/$script") -Arguments $arguments } finally { $env:PATH = $saved }
-    # Said: the same on one line, since an error's text is wrapped at the console's width.
-    return [pscustomobject]@{ Code = $r.Code; Output = $r.Out; Said = ($r.Out -replace '\s+(\|\s+)?', ' ') }
+    # Said: the same on one line, since an error's text is wrapped at the console's width. The colour
+    # codes go first: PowerShell writes them to a pipe too, a set at each end of a wrapped line, where they
+    # would stand between two words. Its view breaks a message at a space alone and leaves a word longer
+    # than the line whole, so a space is what a break is joined with.
+    $script:Heard = $r.Out -replace '\x1b\[[0-9;?]*[A-Za-z]', '' -replace '\s+(\|\s+)?', ' '
+    return [pscustomobject]@{ Code = $r.Code; Output = $r.Out; Said = $script:Heard }
   }
   # An entry of a zip under its one top folder, or $null; -Names lists them.
   function Read-Zip([string]$zip, [string]$rel) {
