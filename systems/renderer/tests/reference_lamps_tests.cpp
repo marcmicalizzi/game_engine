@@ -609,15 +609,21 @@ TEST_CASE("reference lamps: a spot inside its cone, across its edge, and outside
   CHECK(outside > 100);
 }
 
-TEST_CASE("reference lamps: a lamp behind a slab is the model with that lamp removed") {
+namespace {
+
+// The slab over the floor and two lamps, the first behind it from part of the floor. With `casts`
+// false (R464; renderer.md, "A lamp that casts no shadow") the first casts no shadow, and the model
+// is the one with that lamp's shadow term taken out.
+void lamp_behind_slab(bool casts) {
   gfx::Device device;
   if (!open_device(device)) return;
   const test::TempDir dir("renderer_reference_lamps_slab");
   std::string gltf;
   REQUIRE(write_quads(dir, "slab", scene_quads(true), gltf));
-  const std::vector<FireDesc> lamps = {
+  std::vector<FireDesc> lamps = {
       point_lamp(Vec3{-1.0f, 2.2f, 1.2f}, 3.0f, Vec3{1.0f, 0.82f, 0.58f}),
       point_lamp(Vec3{1.4f, 2.0f, 2.4f}, 2.0f, Vec3{0.45f, 0.7f, 1.0f})};
+  lamps[0].shadow = casts;
   // Both pictures carry the stand-in's two leading lights and one fire, at the same frame and the
   // same clock, so their difference is the lamps' alone. It holds an address that does not skip the
   // leading lights, and, with the address at the fire, a count that leaves the fire out (the
@@ -649,7 +655,7 @@ TEST_CASE("reference lamps: a lamp behind a slab is the model with that lamp rem
       if (seen_a < 0 || seen_b < 0) continue;
       if (seen_b == 0) continue;  // the few points the slab hides the second lamp from
       const brdf_ref::Dvec3 want =
-          (seen_a == 1 ? floor_term(p, a) : brdf_ref::Dvec3{}) + floor_term(p, b);
+          (seen_a == 1 || !casts ? floor_term(p, a) : brdf_ref::Dvec3{}) + floor_term(p, b);
       for (u32 ch = 0; ch < 3; ++ch) {
         const f64 got = hdr(on, px, py, ch) - hdr(off, px, py, ch);
         const f64 err = std::fabs(got - channel(want, ch)) / allowance(channel(want, ch));
@@ -665,18 +671,26 @@ TEST_CASE("reference lamps: a lamp behind a slab is the model with that lamp rem
         ++both;
       } else {
         ++hidden;
-        // The hidden lamp's light is visibly missing: the pixel is short of both lamps' light.
-        const brdf_ref::Dvec3 lit = floor_term(p, a);
-        CHECK(hdr(on, px, py, 1) - hdr(off, px, py, 1) <
-              channel(want, 1) + 0.5 * channel(lit, 1) + 1e-6);
+        // The hidden lamp's light is visibly missing: the pixel is short of both lamps' light; or
+        // where that lamp casts no shadow, visibly there.
+        const f64 second = channel(floor_term(p, b), 1);
+        const f64 halfway = second + 0.5 * channel(floor_term(p, a), 1);
+        const f64 got = hdr(on, px, py, 1) - hdr(off, px, py, 1);
+        if (casts) {
+          CHECK(got < halfway + 1e-6);
+        } else {
+          CHECK(got > halfway - 1e-6);
+        }
       }
     }
   }
-  MESSAGE(both << " pixels see both lamps, " << hidden << " the second alone, the worst at "
-               << worst << " of the allowance");
+  MESSAGE(both << " pixels see both lamps, " << hidden << " have the slab before the first, the "
+               << "worst at " << worst << " of the allowance");
   CHECK(both > 500);
   CHECK(hidden > 30);
 }
+
+}  // namespace
 
 // R469 (gfx.md, "A clear coat"), dry: a dark floor under a whole coat, so that the coat is a large
 // part of what it returns. No normal map leans it: that the draw stays unbiased where one does is
@@ -823,7 +837,11 @@ TEST_CASE("reference lamps: a coated floor by the resolve, the path tracer and t
   CHECK(wanted - bare > 0.02);  // else the line above could not tell a coat from none
 }
 
-TEST_CASE("reference lamps: the resolve against the path tracer, and one lamp against every lamp") {
+namespace {
+
+// The resolve against the path tracer on three lamps and the slab, and the one-lamp estimator's
+// mean against the every-lamp value. With `casts` false the first lamp casts no shadow (R464).
+void resolve_against_path_tracer(bool casts) {
   gfx::Device device;
   if (!open_device(device)) return;
   // The resolve traces every lamp's ray at every pixel here: no light too faint to test, and three
@@ -832,11 +850,12 @@ TEST_CASE("reference lamps: the resolve against the path tracer, and one lamp ag
   const test::TempDir dir("renderer_reference_lamps_resolve");
   std::string gltf;
   REQUIRE(write_quads(dir, "slab", scene_quads(true), gltf));
-  const std::vector<FireDesc> lamps = {
+  std::vector<FireDesc> lamps = {
       point_lamp(Vec3{-1.0f, 2.2f, 1.2f}, 3.0f, Vec3{1.0f, 0.82f, 0.58f}),
       point_lamp(Vec3{1.4f, 2.0f, 2.4f}, 2.0f, Vec3{0.45f, 0.7f, 1.0f}),
       spot_lamp(Vec3{0.5f, 2.5f, 0.0f}, 4.0f, Vec3{1.0f, 1.0f, 1.0f}, Vec3{0.0f, -1.0f, 0.2f},
                 15.0f, 30.0f)};
+  lamps[0].shadow = casts;
   Rig with;
   if (!build_or_skip(with, device, gltf, lamps)) return;
   Rig without;
@@ -869,6 +888,8 @@ TEST_CASE("reference lamps: the resolve against the path tracer, and one lamp ag
         band = band || seen[i] < 0;
       }
       if (band) continue;
+      const u32 seen_count = static_cast<u32>(seen[0] + seen[1] + seen[2]);
+      if (!casts) seen[0] = 1;  // the slab hides it and stops none of its light
       // The one-lamp estimator's variance over its choice, from the model: lamp j of term L_j and
       // weight w_j (its luminance) is chosen with p_j = w_j / W and returns v_j L_j W / w_j, so
       // E[X^2] = sum v_j L_j^2 W / w_j and the mean of N choices varies by (E[X^2] - E[X]^2) / N.
@@ -915,7 +936,6 @@ TEST_CASE("reference lamps: the resolve against the path tracer, and one lamp ag
         CHECK(spread <= 5.0);
       }
       ++checked;
-      const u32 seen_count = static_cast<u32>(seen[0] + seen[1] + seen[2]);
       if (seen_count < 3) ++hidden;
       u32 candidates = 0;
       for (u32 i = 0; i < 3; ++i)
@@ -931,6 +951,26 @@ TEST_CASE("reference lamps: the resolve against the path tracer, and one lamp ag
   CHECK(checked > 500);
   CHECK(hidden > 30);
   CHECK(mixed > 300);
+}
+
+}  // namespace
+
+TEST_CASE("reference lamps: a lamp behind a slab is the model with that lamp removed") {
+  lamp_behind_slab(true);
+}
+
+// R464. Fails with `light_casts` left out of `lamp_seen`, or its constant out of reference.cpp.
+TEST_CASE("reference lamps: a lamp that casts no shadow is the model with its shadow taken out") {
+  lamp_behind_slab(false);
+}
+
+TEST_CASE("reference lamps: the resolve against the path tracer, and one lamp against every lamp") {
+  resolve_against_path_tracer(true);
+}
+
+// R464. Fails with `light_casts` left out of either of the two.
+TEST_CASE("reference lamps: the resolve and the path tracer agree on a lamp that casts no shadow") {
+  resolve_against_path_tracer(false);
 }
 
 TEST_CASE(

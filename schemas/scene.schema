@@ -1819,7 +1819,8 @@ struct Fire @version(1) {
 /// placing the prop. Version 2 (R239) gave it a direction and a cone: a street light throws its
 /// light down and along the street and none upward. Version 3 (R389) gave it a fixture's
 /// photometric web: the candela a real head throws each way, read from an LM-63 or EULUMDAT file.
-struct Lamp @version(3) @additive(2, 3) {
+/// R464 gave it a temperature beside its colour, and a word for a lamp that casts no shadow.
+struct Lamp @version(3) @additive(2, 3) @R464_LAMP_VERSION_OWED(version, additive) {
   name: string
   /// The light's centre (the globe's).
   position: worldpos @unit(m)
@@ -1828,7 +1829,7 @@ struct Lamp @version(3) @additive(2, 3) {
   ground: bool = false
   /// The light's colour, linear Rec. 709, each channel [0, 1000]: only its chromaticity is read,
   /// since it is taken to a luminance of 1 and `intensity` says how bright. Absent (all zero):
-  /// white.
+  /// white. Or a temperature instead (`color_k`), one of the two.
   color: vec3
   /// The light's luminous intensity, as a fire's is: candela with a sky (whose light is in lux),
   /// the stand-in's units without one (its sun is 1). A globe lantern is a few tens of candela.
@@ -1868,6 +1869,18 @@ struct Lamp @version(3) @additive(2, 3) {
   /// The fixture's luminous flux, lumens: the web scaled so that it gives this much light in all.
   /// 0 (the default): the file's own candela. Read only with a `profile`.
   flux_lm: f32 = 0 @since(3)
+  /// **Its colour as a temperature** (R464; renderer.md, "A lamp by its temperature"): kelvin,
+  /// [1667, 25000], in place of `color`: the blackbody's chromaticity by a fire's own arithmetic
+  /// (`Fire.color_k`), linear Rec. 709 at a luminance of 1, so `intensity`, or a web's candela, says
+  /// how bright as it does for a colour. 0 (the default): no temperature, and the lamp is `color`.
+  /// A lamp naming both is refused.
+  color_k: f32 = 0 @R464_LAMP_VERSION_OWED(since)
+  /// Whether the lamp's light is shadowed (R464; renderer.md, "A lamp that casts no shadow"). False:
+  /// no shadow ray is ever asked toward it, in the picture, at a traced hit or in the reference, and
+  /// no shadow map is drawn for it, so its light passes through walls to the end of its reach: a
+  /// fill light's, which an author keeps inside its room by `reach_m` or a cone. `radius_m` is then
+  /// not read.
+  shadow: bool = true @R464_LAMP_VERSION_OWED(since)
 }
 
 /// A mesh a scene loads and places nowhere, so that a game module running over the scene
@@ -2606,7 +2619,7 @@ struct Scene @version(16) @additive(14, 15) {
   /// `Unsupported`; the picture never reads it.
   sound: Sound? @since(12)
   /// Steady lamps standing in the world (`Lamp`; roadmap R86): each a point light in the frame's
-  /// lights, at most 64 with the placed props' (a file naming more is refused with the count).
+  /// lights, at most 256 with the placed props' (a file naming more is refused with the count).
   /// Empty: none, and the scene reads and draws exactly as it did.
   lamps: Lamp[] @since(13)
   /// Where on the Earth the scene is (`Georeference`, W186): carried for tools and never read by

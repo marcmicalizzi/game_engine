@@ -1373,10 +1373,24 @@ struct ResolveLight {
   // x cos inner angle, y cos outer angle, z the emitter's radius: a shadow ray stops that far
   // short of the light, so the glass round a lamp does not shadow it (R86); w 0, or on a spot
   // with a photometric web (R389) `web_light_word`'s bits, and x and y then the cone that bounds
-  // the web, which only a pipeline made without `k_spec_scene_webs` reads.
+  // the web, which only a pipeline made without `k_spec_scene_webs` reads. `k_light_unshadowed` in
+  // z's place is a light no shadow ray is asked toward (R464).
   Vec4 spot{};
 };
 static_assert(sizeof(ResolveLight) == 64);
+
+// **A light that casts no shadow** (R464; renderer.md, "A lamp that casts no shadow"): `spot.z`
+// below zero. A radius is never negative and such a light has no ray for one to stop, so the word
+// was free and the struct is the size it was. material.slang's `light_casts` is the shaders' one
+// test of it, and the resolve, a traced hit and the reference path tracer ask it before they ask a
+// ray; the renderer reads it twice, to fit such a light no volume of casters and to give it no
+// shadow map (R461, `lamp_map_candidate`). The shaders read the word only in a pipeline given this
+// constant, true, which the renderer does where a lamp the frame lights is such a one; unset, every
+// light casts, and the read drops out at the driver's compile.
+// **A light with the word in a pipeline without the constant** has its shadow ray run a
+// metre past it, which is a wrong picture: whoever writes the word sets the constant.
+inline constexpr f32 k_light_unshadowed = -1.0f;
+inline constexpr u32 k_spec_scene_unshadowed_lamps = 464u;
 
 // **A lamp's photometric web** (R389; renderer.md, "A lamp's photometric web";
 // assets/photometric.h): a spot whose `spot.w` is not zero reads its intensity each way from an

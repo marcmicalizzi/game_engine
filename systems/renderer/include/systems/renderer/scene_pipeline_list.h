@@ -64,6 +64,7 @@ struct ScenePipelineFacts {
   bool whitecaps = false;  // an open body carries whitecaps (`water_whitecaps_held`, W133)
   bool live_fit = false;   // a live body's levels are fitted to its state (live_fit.h, W241)
   bool coat = false;       // a clear coat (`has_coated_materials`, R469)
+  bool unshadowed_lamps = false;  // a lamp the frame lights casts no shadow (R464)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 
@@ -88,6 +89,11 @@ void scene_tint_specialize(gfx::Specialization& spec, bool tinted) noexcept;
 // R469: `gfx::k_spec_scene_coat` where a material of the scene holds a clear coat, by the same rule
 // and for the same four readers.
 void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept;
+// R464: `gfx::k_spec_scene_unshadowed_lamps` where a lamp the frame lights casts no shadow
+// (`SceneLightBits::unshadowed`), and `spec` as it was otherwise. The choice above and the
+// resolve's class folds take it only where they trace, since no map and no unshadowed tier asks a
+// ray toward a lamp; the bounce's sampling pass and the path tracer trace whenever they run.
+void scene_unshadowed_specialize(gfx::Specialization& spec, bool unshadowed) noexcept;
 
 // The settings read at the load that choose pipelines beyond the resolved settings.
 struct ScenePipelineOptions {

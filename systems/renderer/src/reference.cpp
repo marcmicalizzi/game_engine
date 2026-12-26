@@ -170,12 +170,14 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   // variance is by the resolve's law too: the flume's runs (W365), and the budget of the flow's
   // ripples (R274), which with no footprint here stays in the lobe (water_ground.slang). With none
   // of them the tracer is made
-  // with no constant, the one it was.
+  // with no constant, the one it was. R464's is one of them: a lamp that casts no shadow, where the
+  // frame lights one, whatever the renderer's own shadows, since the tracer always traces its lamps.
   gfx::Specialization spec;
   if ((renderer_->resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u)
     spec.set(gfx::k_spec_scene_webs, 1u);
   vertex_color_specialize(spec, scene_->data().vertex_colors.any());
   scene_tint_specialize(spec, scene_->data().tinted);
+  scene_unshadowed_specialize(spec, renderer_->unshadowed_lamps());
   if (scene_->gives_transmitted_share()) spec.set(gfx::k_spec_transmit_share, 1u);
   water_shore_fade_specialize(spec, wet);
   water_live_flume_specialize(spec, wet, renderer_->resolve_diagnose());

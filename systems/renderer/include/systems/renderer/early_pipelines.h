@@ -73,6 +73,7 @@ struct ResolveVariant {
   u32 diagnose = 0;
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
   bool tint = false;  // an instance declares a tint (R261, `SceneDesc::tints`): the file's to say
+  bool unshadowed = false;  // R464: `SceneLightBits::unshadowed`, set where the resolve traces
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -93,7 +94,8 @@ struct ResolveVariant {
 //     read;
 //   - light_cap: the file's fires, lamps and props (`shadow_light_cap_compiled`), which the load
 //     keeps as they are, read as none under `RenderSettings::scene_lights` off (R361), as the
-//     renderer reads them; the diagnostic word's hits' lamps (R347) by the same reading;
+//     renderer reads them; the diagnostic word's hits' lamps (R347) by the same reading, and a lamp
+//     that casts no shadow (R464, `unshadowed`);
 //   - specular: a generator's `tile_meshes_specular` under the mesh room (R234). What the mesh
 //     files' own materials declare is not read here: `EarlyPipelines`' worker reads the files
 //     (`mesh_files_to_read`, `read_mesh_declarations`) before it compiles, so the load starts at
@@ -117,6 +119,10 @@ struct SceneLightBits {
   // R389: `gfx::k_resolve_diagnose_webs` where a lamp the frame will light names a profile (a
   // scene's or a prop's), or 0 — whatever the shadows, since an unshadowed lamp is webbed too.
   u32 webs = 0;
+  // R464: a lamp the frame will light casts no shadow (`FireDesc::shadow` false, a scene's or a
+  // prop's), whatever the shadows: the reference path tracer traces its own. The resolve's
+  // pipelines take it only where they trace (`resolve_pipeline_choice`).
+  bool unshadowed = false;
 };
 SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneDesc& desc) noexcept;
 SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneData& data) noexcept;
@@ -290,6 +296,7 @@ struct ResolveKey {
   // R469's (`gfx::k_spec_scene_coat`): not guessed either, so a scene with a clear coat under
   // `renderer.material.clear_coat` makes its resolve at creation.
   bool coat = false;
+  bool unshadowed = false;  // R464's (`gfx::k_spec_scene_unshadowed_lamps`), only where it traces
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

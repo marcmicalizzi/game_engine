@@ -83,6 +83,10 @@ struct FireDesc {
   // the web's constant reads. `FireSet::bind_webs` turns the index into the image's slot.
   u32 web = 0;
   Vec3 c0_axis{};
+  // **A lamp that casts no shadow** (R464; renderer.md, "A lamp that casts no shadow"): false, and
+  // no reader of the light array asks a shadow ray toward it, nor has it a shadow map (R461). A
+  // fire's is always true.
+  bool shadow = true;
 };
 
 // The block's numbers checked: false with a sentence naming the field for a size, an intensity, a
@@ -96,7 +100,9 @@ bool read_fire(const scene::Fire& in, FireDesc& out, std::string* error);
 // `profile` (R389) is checked here for what a web forbids — an intensity or a cone of its own
 // (the web is both), a `c0_axis` that is not within a degree of perpendicular to the nadir, a
 // `flux_lm` outside [0, 1e7] — and its nadir (the direction, or straight down) and C0 axis set;
-// the file itself is read by the caller (`read_lamp_web`), which knows where the scene is.
+// the file itself is read by the caller (`read_lamp_web`), which knows where the scene is. A
+// `color_k` (R464; 0: none) is the colour in `color`'s place, `blackbody_rgb` of it: refused where
+// it is not a number, below `k_lamp_min_kelvin`, above `k_lamp_max_kelvin`, or beside a `color`.
 bool read_lamp(const scene::Lamp& in, FireDesc& out, std::string* error);
 // The profile a lamp names, read relative to `scene_dir` (or as given, if absolute), resampled,
 // and added to `webs` unless an entry of the same resolved path is there already; `out.web` set to
@@ -135,6 +141,7 @@ struct FrameFire {
   // plus one (0: none), and its C0 axis in the world, turned with a placed prop as `direction` is.
   u32 web = 0;
   Vec3 c0_axis{};
+  bool shadow = true;  // R464, `FireDesc::shadow`: false, and no shadow ray is asked toward it
 };
 
 // A frame's fires, the scene's and its placed props' together, and the light array's room for
@@ -163,10 +170,15 @@ inline constexpr f32 k_fire_flicker_weight[4] = {0.45f, 0.30f, 0.17f, 0.08f};
 inline constexpr f32 k_fire_flicker_intensity = 0.35f;
 inline constexpr f32 k_fire_flicker_kelvin = 0.04f;
 
-// A blackbody's colour at `kelvin` (1,000 to 25,000; clamped), linear Rec. 709 of luminance 1: the
+// A blackbody's colour at `kelvin` (clamped to 1,667-25,000), linear Rec. 709 of luminance 1: the
 // Planckian locus's chromaticity (Kim et al.'s cubic fit) at Y = 1, negative channels clipped and
 // the luminance put back.
 Vec3 blackbody_rgb(f32 kelvin) noexcept;
+// **A lamp's temperature** (R464, `read_lamp`): the range the fit above is valid over, where it
+// clamps nothing. A fire's `color_k` goes down to 1,000 K and is drawn at 1,667 below that; a lamp's
+// is refused there, so the colour a lamp is lit by is always the temperature its block names.
+inline constexpr f32 k_lamp_min_kelvin = 1667.0f;
+inline constexpr f32 k_lamp_max_kelvin = 25000.0f;
 // The flicker's signal at a time, in [-1, 1]: four sines whose phases are the seed's, each reduced
 // to its cycle in f64 before the sine, so a clock years in is as smooth as one at zero.
 f32 fire_flicker_signal(u32 seed, f64 time_s) noexcept;
@@ -197,7 +209,8 @@ u32 add_fire_lights(std::span<const FrameFire> fires, const WorldPos& eye,
 // in their order, as lights at their centres appended after the lights `out` has, while the array
 // has room: a point (`gfx::k_light_point`), or with a `direction` a spot (`gfx::k_light_spot`, the
 // axis in `direction_type.xyz`, the cone's cosines in `spot.x` and `.y`); either way the globe's
-// radius in `spot.z`. Returns how many it added.
+// radius in `spot.z`, or `gfx::k_light_unshadowed` there for a lamp that casts no shadow (R464).
+// Returns how many it added.
 u32 add_lamp_lights(std::span<const FrameFire> lamps, const WorldPos& eye,
                     FrameLighting& out) noexcept;
 
