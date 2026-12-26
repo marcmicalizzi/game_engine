@@ -147,7 +147,7 @@ How far they are from what `pow` made, counted three ways over every entry (exac
 
 So on glibc a rebaked image is byte for byte what it was, and the new tables are what a correctly rounded `pow` gives. Whether MSVC's `pow` gave these entries too is not known here: the tables' case counts the entries that differ from the running library's `pow` and prints the count, so the first MSVC run says (0 and 0 on glibc). `k_repack_version` is 4 all the same, because a library that rounded one entry the other way baked other bytes under 3, and the key could not tell.
 
-**Pins**, both presets (`linux-clang-debug`, `linux-gcc-release`) agreeing on every word, which is the compiler half and not the library's: the decode table's bytes hash to `0x1a0ebe3a13e6ce9b` and the encode table's to `0x907e97374ebfa124` (`hash_bytes`); held on every toolchain. The repacked fixture (`repack_tests.cpp`'s shredded torus, 4,096 triangles, charted on a proxy), by section, held where the C library is glibc and printed elsewhere, since the fixture's torus is made with `std::sin` and xatlas is still the library's:
+**Pins**, both presets (`linux-clang-debug`, `linux-gcc-release`) agreeing on every word, which is the compiler half and not the library's: the decode table's bytes hash to `0x1a0ebe3a13e6ce9b` and the encode table's to `0x907e97374ebfa124` (`hash_bytes`); held on every toolchain. The repacked fixture (`repack_tests.cpp`'s shredded torus, 4,096 triangles, charted on a proxy), by section, held where these words were taken (glibc 2.39, x86-64-v3) and printed elsewhere, since the fixture's torus is made with `std::sin` and xatlas is still the library's: another glibc release, or this one on a CPU without FMA, for which it picks other kernels, may round those calls otherwise, and that would be no fault of the repack:
 
 | Section | `hash_bytes` |
 |---|---|
@@ -159,10 +159,10 @@ So on glibc a rebaked image is byte for byte what it was, and the new tables are
 | normals | `0xf094a0996283b221` |
 | uvs | `0x05069ce83c892f28` |
 | indices | `0x0a6b6d1f8e907c73` |
-| vertex_ids | `0x9ca066f1a4ab2eea` |
+| vertex_ids (none: `hash_bytes` of nothing) | `0x9ca066f1a4ab2eea` |
 | image (PNG bytes) | `0x481d032f6c26cdc4` |
 
-An MSVC run that prints other `source` words started from another torus and says nothing about the repack; one that prints these four and other words below them has shown xatlas's half on this mesh.
+An MSVC run that prints other `source` words started from another torus and says nothing about the repack; one that prints these four and other words below them has shown xatlas's half on this mesh: its calls below, or its one sort.
 
 **The lint holds it**: `domain/atlas`'s engine code is under the `libm` rule ([geometry](../subsystems/geometry.md#the-same-bytes-from-every-toolchain)). With the rule widened and the code as it stood, it reported three lines of `rebake.cpp`: the two `std::pow` and the `std::acos` of `measure_rebake`, which turns a dot product into the degrees a report prints, decides no byte and carries the marker. `repack.cpp` and `proxy_charts.cpp` call none.
 
@@ -182,6 +182,8 @@ The fetched source at the pin (`f700c779`, 2022-07-26; `source/xatlas/xatlas.cpp
 `setup_abf_relations` is under `computeLeastSquaresConformalMap`, which `ComputeCharts` runs for every chart that is neither planar nor good enough as an orthogonal projection (the step sets no `paramFunc`); the piecewise path is what xatlas falls back to for a chart whose conformal map folds or crosses itself. Both are under `AddMesh` then `ComputeCharts`, which the step calls for the proxy (`proxy_charts.cpp`) and for a mesh charted directly (`repack.cpp`); the `AddUvMesh` pass that packs reaches neither, and the packer calls none.
 
 **Nine of the ten can decide an output byte, and none only feeds a tolerance.** Each reachable one ends in a stored coordinate or a discrete choice: the solve's coefficients become the chart's UVs, which a directly charted mesh keeps and the proxy's transfer reads, and whose folds and crossings decide whether the chart is cut again; the sines' comparison is a branch; the piecewise rotation is a coordinate and then two tests. The tenth would decide (which ear) and is not reached. The rest of what xatlas calls from `<math.h>` is `sqrtf` and `sqrt`, `fabsf` and `fabs`, `floorf` and `ceilf`, which are correctly rounded or exact everywhere.
+
+**One more call is the library's, and it is not arithmetic: `qsort`**, at line 4124 (`nlRowColumnSort`), which orders each row of the conformal solve's matrix by column before the solver sums along it. A row holds a column once (`nlRowColumnAdd` adds to an entry already there), so a sound comparison would leave one order; but `nlCoeffCompare` (line 4117) answers 1 for greater and 0 for less as well as for equal, never a negative number, which C does not define an order for. An implementation that only asks whether the answer is above zero sorts the row; one that asks whether it is below zero may leave another order, and so another last bit in a UV. Whether MSVC's and glibc's leave the same one has not been looked at. No macro over the four names reaches it: a stable replacement for `qsort` in the same forced header would, and G328 settles it either way.
 
 `engine::det` has `sin` and `cos` today and **no `acos` and no `atan2`**; fdlibm's, ported as the others were, are part of any of the ways below. A `float` result is the double port's, rounded: not always the correctly rounded float, and the same float everywhere, which is what is wanted.
 
