@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T279",
+  "reason": "what-to-run.md gains the section on what a test that is no module's starts: the declaration, the tree check's three failures and the survey's table of the 42 such tests (T279)",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/ci/what-to-run.md": 6118
+  }
+}

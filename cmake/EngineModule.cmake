@@ -806,6 +806,11 @@ function(engine_finalize_modules)
   string(APPEND _json "  \"generators\": [${_gens_json}],\n")
   string(APPEND _json "  \"generator_hosts\": {${_hosts_json}},\n")
 
+  # What the tests that are no module's start, and the host tools (EngineTestReach.cmake, T279).
+  _engine_test_starts_finalize(_tests_json _host_tools_json)
+  string(APPEND _json "  \"tests\": ${_tests_json},\n")
+  string(APPEND _json "  \"host_tools\": ${_host_tools_json},\n")
+
   # What this configuration left out (ADR-0027): an agent reading modules.json can otherwise not
   # tell "this capability does not exist" from "this capability is switched off".
   get_property(_off GLOBAL PROPERTY ENGINE_DISABLED_CAPABILITIES)
