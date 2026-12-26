@@ -40,6 +40,10 @@ enum class ScenePipelineSlot : u8 {
   deform_alloc_tiles,
   deform_alloc_scan,
   deform_alloc_place,
+  // W241: a live body's levels fitted to its state (live_fit.h).
+  live_fit_pyramid,
+  live_fit_spans,
+  live_fit_write,
   motion,
   clas_chunks,
   tlas_references,
@@ -90,6 +94,9 @@ enum class ScenePipelineSlot : u8 {
   // of the same entries (`renderer.trace.raster_drawn_only`; cluster_mesh_drawn_only.slang).
   drawn_only,
   drawn_only_masked,
+  // R380: the water's reflection in a pass of its own (`renderer.water.reflect_pass`;
+  // water_reflect_pass.slang).
+  water_reflect,
 };
 
 enum class ScenePipelineKind : u8 { compute, graphics, mesh };
@@ -119,9 +126,11 @@ struct ScenePipelineDesc {
 // R283, R69): the foliage and light-cap words, the declared reflectance and the projection.
 gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept;
 // The bounce's sample (R347, R389): the one bit of the resolve's word it reads, the lamps at its
-// hits and their webs, only where its hits are lit by lamps at all.
-gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts,
-                                                   u32 diagnose) noexcept;
+// hits and their webs, only where its hits are lit by lamps at all. `gi_diagnose` (R431,
+// `ResolvedSettings::gi_diagnose`): the terms out of this pipeline alone; 0 adds no constant, so
+// the pipeline is described as it was without it. No default, so that no caller leaves it out.
+gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
+                                                   u32 gi_diagnose) noexcept;
 
 // What `create_pipelines` creates for these facts and settings, in the order it records them.
 // `options.diagnose` and `options.classes` are read (the resolve's word, and whether it is one

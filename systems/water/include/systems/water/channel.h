@@ -115,12 +115,14 @@ inline f64 capillary_length_m() noexcept {
 inline f64 surface_disturbance_m(f64 q) noexcept { return q * q / (2.0 * k_gravity); }
 // The shear velocity of a channel of mean speed v and depth d at Manning's n.
 f64 shear_velocity(f64 speed, f64 depth_m, f64 n) noexcept;
-// Self-aeration (Chanson; Cummings and Chanson's inception velocities 0.74 to 1.58 m/s): from the
-// critical Froude number at a speed of a metre a second (water.slang's
-// `k_channel_aeration_speed`).
+// Self-aeration: from the critical Froude number at a speed of a metre a second (water.slang's
+// `k_channel_aeration_speed`). The speed is the engine's choice for an open surface: what was read
+// is a plunging round jet's, 0.73 to 1.58 m/s (Chanson, Aoki and Hoque 2004).
 inline constexpr f64 k_channel_aeration_speed = 1.0;
-// Standing waves (Kennedy 1963): stationary in the channel's frame at the wavelength whose wave
-// speed is the flow's, 2 pi v^2 / g, standing where the Froude number is within about [0.8, 1.6].
+// Standing waves: stationary in the channel's frame at the wavelength whose wave speed is the
+// flow's, 2 pi v^2 / g (in the abstract of Kennedy's 1961 report), standing where the Froude number
+// is within [0.8, 1.6]. The band is the engine's choice about the critical 1: Kennedy's own was not
+// found, his 1963 paper not opened.
 inline f64 standing_wavelength_m(f64 speed) noexcept {
   return 2.0 * 3.14159265358979323846 * speed * speed / k_gravity;
 }
@@ -143,8 +145,10 @@ inline constexpr f64 k_channel_profile_max = 1.5;
 // hydraulic depth `D`.
 f64 lateral_speed_share(f64 d, f64 hydraulic_depth) noexcept;
 // **A fall's sheet is glassy until it breaks up** (S106). A nappe of unit discharge q (m^2/s)
-// falls as a coherent sheet for Horeni's (1956) break-up length 5.89 q^0.319 metres (as Ervine,
-// Falvey and Withers 1997 give it) and is white water past it: a 25 cm step is glass at any
+// falls as a coherent sheet for a break-up length of 5.89 q^0.319 metres and is white water past
+// it. The law is credited to Horeni (1956), not opened, by way of Ervine, Falvey and Withers
+// (1997), not opened either; the two numbers are in no source read, and a search's summary has
+// 6 q^0.32 (waterfalls.md, "Break-up"). By it a 25 cm step is glass at any
 // discharge a stream carries (a litre a second a metre breaks up after 0.65 m), a 2 m fall is
 // white at its foot under 34 litres a second a metre and whitening there under 170, and the
 // fixture's 0.58 m^2/s holds its sheet for 4.95 m. The shader fades the white in over
@@ -239,6 +243,27 @@ f64 channel_clast_fade(f64 speed) noexcept;
 // The height drawn: the amplitude times the fade.
 f64 channel_clast_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
                            f64 speed) noexcept;
+// **The same wave held to a flume's table** (W387; water.slang's `water_channel_wave_speed`,
+// `water_channel_flume_share`, `water_channel_flume_height` and `water_channel_flume_lobe`, which
+// these mirror; drawn only with `renderer.water.channel_flume` on;
+// docs/experiments/stream-stationary-wave.md has the runs, the sources and which of these numbers
+// are the engine's own). `mean` is the vertical's mean speed, as the draw has it.
+inline constexpr f64 k_channel_flume_current = 0.95;       // of the surface's speed
+inline constexpr f64 k_channel_flume_froude_from = 0.30;   // the surface's: no wave of the flume's
+inline constexpr f64 k_channel_flume_froude_full = 0.41;   // the surface's: the whole slope
+inline constexpr f64 k_channel_flume_froude_last = 0.68;   // the surface's: the table's end
+inline constexpr f64 k_channel_flume_slope = 0.048;        // the whole surface's rms slope
+inline constexpr f64 k_channel_flume_standing = 0.47;      // the share drawn standing: a choice
+// The uniform current whose stationary wave is drawn: 0.95 of the surface's speed to the table's
+// end, easing to the mean by the Froude number the standing waves' window opens at.
+f64 channel_wave_speed(f64 mean, f64 depth_m) noexcept;
+// How much of the flume's slope stands there, [0, 1].
+f64 channel_flume_share(f64 mean, f64 depth_m) noexcept;
+// The height drawn, metres: the larger of the bed's own wave and the flume's standing part.
+f64 channel_flume_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
+                           f64 mean) noexcept;
+// The slope variance the lobe takes beside a wave of that height, so that the two are the flume's.
+f64 channel_flume_lobe(f64 wavenumber, f64 height_m, f64 depth_m, f64 mean) noexcept;
 // **A station's numbers describe the water that carries its discharge, not all the water at its
 // level** (W144; need 149's blotches on a slow pool; steep-streams.md, "The white's inputs per
 // vertex"). A station's speed, Froude number and fall are its conveying section's: a top width of

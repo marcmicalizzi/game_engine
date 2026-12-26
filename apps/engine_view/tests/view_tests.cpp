@@ -14,6 +14,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 using namespace engine;
@@ -31,18 +33,40 @@ const std::string& view_exe() {
   return path;
 }
 
-Run view(std::vector<std::string> args) {
-  std::vector<std::string_view> argv;
-  argv.push_back(view_exe());
-  for (const std::string& a : args)
-    argv.push_back(a);
+Run view(const std::vector<std::string>& args) {
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(view_exe(), args, run.output);
   return run;
 }
 
+// T382: the launcher takes strings and no views, so an argument list cannot hold a view of a string
+// that is gone by the call. What it refuses is held here, by the compiler.
+using RunProgram = decltype(&view_test::run_program);
+static_assert(std::is_invocable_v<RunProgram, const std::string&, const std::vector<std::string>&,
+                                  std::string&>);
+static_assert(!std::is_invocable_v<RunProgram, const std::string&,
+                                   const std::vector<std::string_view>&, std::string&>,
+              "run_program must not take a list of views");
+static_assert(!std::is_invocable_v<RunProgram, std::string_view, const std::vector<std::string>&,
+                                   std::string&>,
+              "run_program must not take its program as a view");
+
 }  // namespace
+
+// T382: an argument made in the list's own braces reaches the child whole. In a list of views that
+// string was freed at the end of the list's statement, and the child was handed what the heap had
+// put there: the debug heap's fill in msvc-debug, and the old bytes, so a pass, in release (both
+// seen 2026-12-19). It is longer than a string's own buffer, so it is on the heap; a usage error,
+// so no device is asked for.
+TEST_CASE("engine-view: an argument made in the list reaches the program whole") {
+  const auto made = [] { return std::string("--").append(60, 'q'); };
+  const std::vector<std::string> args = {made()};
+  std::string output;
+  const i32 code = view_test::run_program(view_exe(), args, output);
+  CHECK(code == 2);
+  const std::string refusal = std::string("unknown argument ").append(made());
+  CHECK_MESSAGE(output.find(refusal) != std::string::npos, output);
+}
 
 TEST_CASE("engine-view: usage errors exit 2") {
   CHECK(view({"--bogus"}).exit_code == 2);

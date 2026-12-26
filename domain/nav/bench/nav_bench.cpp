@@ -55,6 +55,8 @@ void add_box(Soup& soup, Vec3 lo, Vec3 hi) {
 
 // A deterministic, cheap hash to place the boxes: the same scene every run, with no dependence on
 // a random engine's implementation.
+// lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
+// domain/gfx/shaders/hex_lattice.slang.
 u32 mix(u32 x) noexcept {
   x ^= x >> 16;
   x *= 0x7feb352du;

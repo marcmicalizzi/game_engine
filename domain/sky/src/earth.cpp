@@ -21,6 +21,11 @@ constexpr f64 k_aerosol_g = 0.76;
 constexpr f64 k_least_aerosol_depth = 4.40e-3 * 1.2;
 
 // A small generator with a fixed arithmetic, so the table is the same wherever it is built.
+// `next` follows `pcg32_random_r` of Melissa O'Neill's pcg-c-basic (pcg_basic.c): Apache License,
+// Version 2.0, Copyright 2014 Melissa O'Neill; read at raw.githubusercontent.com on 2026-12-24.
+// Changed here: the increment is one constant, pcg-c's 64-bit default, where the source keeps one a
+// stream, and the rotation is written with 32 - rot; `uniform` and `normal` are the engine's. The
+// notice is kept in third_party/LICENSES.md, "Routines that follow a source".
 struct Pcg {
   u64 state = 0;
   u32 next() noexcept {

@@ -20,7 +20,9 @@
 //   [x] render passes     a frame step the host registers (ADR-0081): LiveWater::record
 //   [-] derived data      none
 //   [-] protocol methods  none
-//   [x] tunables          water_live.fall.sleeping_end (W255, live_fall.h); the step's run-time
+//   [x] tunables          water_live.fall.sleeping_end (W255) and water_live.fall.toe (W377), both
+//                         live_fall.h, water_live.step.wet_groups (W403, live_water.cpp) and
+//                         water_live.tiles.* (W195, tile_levels.cpp); the step's run-time
 //                         parameters arrive in water_state::Config
 //   [-] LOD policy        none: one grid at one resolution; the water's LOD is W173's design
 //   [x] determinism       k_determinism below: derived (ADR-0080 decision 11)
@@ -35,6 +37,7 @@
 #include <domain/gfx/render_graph.h>
 #include <domain/gfx/resources.h>
 #include <domain/water_state/water_state.h>
+#include <systems/water_live/wet_groups.h>
 
 #include <array>
 #include <span>
@@ -66,13 +69,13 @@ enum class Ops : u8 { native = 0, fixed = 1 };
 /// The shader's push constants (`WaterStepParams` in shaders/water_step.slang): the buffers by
 /// device address and the grid's constants. Pinned in tests/size_table.cpp.
 struct StepParams {
-  u64 state_in = 0;   // three planes of nx * ny floats: h, hu, hv
+  u64 state_in = 0;   // DeviceStep::state_planes() planes of nx * ny floats (k_state_planes, below)
   u64 state_out = 0;  // the same, written by the update
   u64 bed = 0;        // nx * ny floats, metres from the grid's datum
   u64 manning = 0;    // nx * ny floats
   u64 source = 0;     // nx * ny floats, m/s; with k_flag_feet, the feet's three planes behind it
   u64 partials = 0;   // one WaterPartial per workgroup
-  u64 ledger = 0;     // one WaterLedger
+  u64 ledger = 0;     // one WaterLedger; a grid that carries has a CarriedParams behind it (W193)
   u32 nx = 0;
   u32 ny = 0;
   u32 groups_x = 0;
@@ -86,8 +89,9 @@ struct StepParams {
   f32 source_scale = 1.0f;  // this step applies source * dt * source_scale (set_source's clock)
   u32 edges = 0;    // each edge's water_state::Edge, four bits an edge, west in the lowest (W251),
                     // or k_edge_by_cell for a side split by cells (W305)
-  u64 faces_x = 0;  // with k_flag_stored_faces: (nx + 1) * ny faces of four floats
-  u64 faces_y = 0;  // nx * (ny + 1) faces
+  u64 faces_x = 0;  // with k_flag_stored_faces: (nx + 1) * ny faces of four floats; with
+                    // StepOptions::wet_groups, which refuses those, the workgroups' words (W403)
+  u64 faces_y = 0;  // nx * (ny + 1) faces; with wet_groups, the update's indirect dispatch
   u64 ghosts = 0;   // the baked edges' values, their ghosts' speeds and their ghosts (W251)
 };
 
@@ -104,8 +108,11 @@ inline constexpr u32 k_flag_stored_faces = 128u;
 inline constexpr u32 k_flag_feet = 256u;  // falls land here: DeviceStep::accept_feet (W255)
 
 /// The state's planes on the card, each nx * ny floats: h, hu, hv, and the source's remainder
-/// (kept only with set_source's `compensate`). The ground's store, the carried quantities and the
-/// bed's mobile layer will be planes after these (docs/subsystems/water_live.md, "The state").
+/// (kept only with set_source's `compensate`): every grid's. A grid that carries quantities
+/// (water_state::Config::carried, W193) has a plane each behind these, amounts per area, and then
+/// one more, the last step's dissipation in W/m^2; one that carries none has neither
+/// (DeviceStep::state_planes). The ground's store and the bed's mobile layer will come after
+/// (docs/subsystems/water_live.md, "The state").
 inline constexpr u32 k_state_planes = 4;
 
 /// How a step is formed (docs/subsystems/water_live.md, "Two forms of the faces").
@@ -114,6 +121,13 @@ struct StepOptions {
   /// false: each cell computes its own four faces (one pass); true: every face is computed once
   /// into a buffer and the update reads it (three passes). The two give the same bytes.
   bool stored_faces = false;
+  /// true: before each update one workgroup lists the workgroups water is in or can come into, and
+  /// the update is dispatched over the list alone (W403, "Only the wet workgroups"). Both copies of
+  /// the state, the records and the ledger are the bytes of the form that steps every cell. Refused
+  /// with stored_faces, whose faces are a pass over the whole grid, and with a dry depth that
+  /// rounds to zero (a dry cell would divide by its depth, and leave no zero behind). For a scene's
+  /// domain the tunable `water_live.step.wet_groups` (off) turns it on as well (live_water.cpp).
+  bool wet_groups = false;
 };
 
 /// A value a run of each side's list (W316; water_state::Inputs' two spans of the same names):
@@ -155,8 +169,31 @@ struct WaterLedger {
   u32 pad = 0;
 };
 
+/// What one carried quantity does on the card (`CarriedQuantity`): water_state::CarriedConfig,
+/// rounded to float.
+struct CarriedQuantity {
+  f32 per_joule = 0.0f;
+  f32 min_speed_m_per_s = 0.0f;
+  f32 decay_s = 0.0f;
+  u32 fronts = 0;  // k_carried_fronts, k_carried_standing
+};
+inline constexpr u32 k_carried_fronts = 1u;    // CarriedConfig::fronts_only
+inline constexpr u32 k_carried_standing = 2u;  // CarriedConfig::standing_fronts (ADR-0091)
+
+/// The carried quantities' block (`CarriedParams`), k_carried_params_at bytes into the ledger's
+/// buffer, which is that long only for a grid that carries any (W193). Behind the ledger because
+/// the push constants are at their limit and the update reads that buffer already.
+struct CarriedParams {
+  f32 water_density = 0.0f;  // kg/m^3
+  f32 front_rise = 0.0f;     // water_state::Config::front_rise
+  u32 pad[2] = {};
+  CarriedQuantity quantity[water_state::k_max_carried] = {};
+};
+inline constexpr u64 k_carried_params_at = 80;
+
 /// The workgroup's side: 16 x 16 cells.
 inline constexpr u32 k_group_side = 16;
+static_assert(k_group_side == k_wet_group_side);
 
 /// The water's account as the card kept it, in the reference's terms (water_state::Ledger).
 struct Ledger {
@@ -181,6 +218,7 @@ struct StepImports {
 struct StepBuffers {
   gfx::RgBuffer state[2];
   gfx::RgBuffer bed, manning, source, partials, ledger, staging, faces_x, faces_y, ghosts;
+  gfx::RgBuffer wet_words, wet_args;  // the wet workgroups' (W403); imported only by that form
 };
 
 /// One rectangle of water on a device: two copies of the state (each cell gathers from one and
@@ -196,7 +234,11 @@ class DeviceStep {
   ENGINE_NON_COPYABLE(DeviceStep);
 
   /// The grid is `config`'s (nx, ny, cell_m, gravity, cfl, dry_depth_m, edges and edge_runs;
-  /// carried and rows_per_job are not read: depth and the momenta only, for now). The edges' lists
+  /// rows_per_job is not read). Its carried quantities ride the water as the reference carries them
+  /// (W193): moved, made by the dissipation or at fronts, faded; a carried source or an exchange
+  /// with the bed is the reference's alone, and so is their account. `carried` zero, the default,
+  /// makes no plane and no block and sets no constant of the pipelines. Refused with
+  /// StepOptions::stored_faces, whose faces have no room for them. The edges' lists
   /// are the reference's (water_state::edge_kinds, W280), copied here: refused as the reference
   /// refuses one that does not fit its side. The state starts dry over a bed of zero, the ledger
   /// empty.
@@ -209,15 +251,28 @@ class DeviceStep {
   const StepOptions& options() const noexcept { return options_; }
   u32 cell_count() const noexcept { return cells_; }
   u32 group_count() const noexcept { return groups_x_ * groups_y_; }
+  /// The planes of one copy of the state: k_state_planes, and for a grid that carries quantities
+  /// one each and the dissipation's.
+  u32 state_planes() const noexcept {
+    return config_.carried == 0 ? k_state_planes : k_state_planes + config_.carried + 1;
+  }
 
-  /// Writes the state (each span nx * ny values, rounded to float) and empties the ledger.
+  /// Writes the state (each span nx * ny values, rounded to float) and empties the ledger, the
+  /// carried quantities and the dissipation.
   bool write_state(std::span<const f64> depth, std::span<const f64> momentum_x,
                    std::span<const f64> momentum_y, std::string* error = nullptr);
   /// Reads the state back, widened to double.
   bool read_state(std::span<f64> depth, std::span<f64> momentum_x, std::span<f64> momentum_y,
                   std::string* error = nullptr);
-  /// The same as the card holds it: k_state_planes * nx * ny floats, plane by plane.
+  /// The same as the card holds it: state_planes() * nx * ny floats, plane by plane.
   bool read_state_bits(std::span<f32> planes, std::string* error = nullptr);
+  /// Carried quantity k's amount per area (its unit times m), written after write_state and read
+  /// back widened (W193); refused for a quantity the grid does not carry.
+  bool write_carried(u32 k, std::span<const f64> amount, std::string* error = nullptr);
+  bool read_carried(u32 k, std::span<f64> amount, std::string* error = nullptr);
+  /// The last step's dissipation, W/m^2, as water_state::Solver::dissipation gives it: what the
+  /// scheme lost where positive, and the bed friction's work. Only a grid that carries keeps it.
+  bool read_dissipation(std::span<f64> watts_per_m2, std::string* error = nullptr);
   /// The ledger, after folding in the last step's sums.
   bool read_ledger(Ledger& out, std::string* error = nullptr);
 
@@ -276,6 +331,17 @@ class DeviceStep {
   /// A grid no fall lands in keeps one plane and the step it had.
   bool accept_feet(std::string* error = nullptr);
   bool accepts_feet() const noexcept { return (flags_ & k_flag_feet) != 0u; }
+  /// The cells a fall lands on (W403): with StepOptions::wet_groups their workgroups run at every
+  /// step, wet or not. Until a first call every workgroup of a grid that accepts feet does; each
+  /// call adds to those before it. DeviceFall::create makes it; whoever else writes the feet's
+  /// planes must name every cell it writes. Nothing to do, and true, without wet_groups.
+  bool add_feet(std::span<const u32> cells, std::string* error = nullptr);
+  /// Whether the update runs over the wet workgroups alone: asked for (StepOptions::wet_groups) and
+  /// the grid within an indirect dispatch's reach (wet_groups_fit). A larger one steps every cell.
+  bool runs_wet_groups() const noexcept { return wet_; }
+  /// Diagnosis: the workgroups' words as the card holds them, k_wet_words_a_group * group_count()
+  /// (wet_groups.h), and how many workgroups the last update ran. Refused without that form.
+  bool read_wet_groups(std::span<u32> words, u32& ran, std::string* error = nullptr);
   /// A recording pass by pass: the step's buffers, imported once a graph; one tick of `length_s`
   /// in `slots` steps, as record_ticks records it; and the last step's sums folded into the ledger,
   /// which leaves the state's bytes and the ledger's sums what they would have been.
@@ -298,7 +364,7 @@ class DeviceStep {
   /// source is on a coarser clock (set_source's `every` > 1), which holds with run_steps only.
   u64 advance(f64 duration_s, std::string* error = nullptr);
 
-  /// FNV-1a over the state's float bytes (every plane); 0 on an error.
+  /// FNV-1a over the state's float bytes (every plane, the carried ones too); 0 on an error.
   u64 state_hash(std::string* error = nullptr);
 
   /// Diagnosis (docs/subsystems/water_live.md, "Two cards"): the workgroups' records and the
@@ -322,7 +388,15 @@ class DeviceStep {
   bool upload(const gfx::BufferResource& target, const void* data, u64 bytes, std::string* error,
               u64 offset = 0);
   bool set_remaining(f32 remaining_s, std::string* error);
+  bool read_plane(u32 plane, std::span<f64> values, std::string* error);
   StepParams params(u32 from) const noexcept;
+  // The wet workgroups' form (W403): its two buffers into a graph that primes or steps; the pass
+  // that lists the workgroups the step's update will run; the inputs' words to the card. Each does
+  // nothing without the form.
+  void import_wet(gfx::RenderGraph& graph, StepBuffers& buffers) const;
+  void add_mark_pass(gfx::RenderGraph& graph, const StepBuffers& buffers, const StepParams& p,
+                     gfx::GpuTimer* timer);
+  bool upload_wet_inputs(std::string* error);
 
   const gfx::Device* device_ = nullptr;
   water_state::Config config_{};
@@ -364,6 +438,15 @@ class DeviceStep {
   gfx::BufferResource faces_x_buffer_;
   gfx::BufferResource faces_y_buffer_;
   gfx::BufferResource staging_;  // host visible: uploads and readbacks
+  // The wet workgroups' form (W403), all of it empty without: whether the step runs it, whether a
+  // fall has named its cells, each workgroup's inputs as the card holds them, and its own pipeline
+  // and buffers.
+  bool wet_ = false;
+  bool feet_named_ = false;
+  Vector<u32> wet_inputs_;
+  gfx::ComputePipeline mark_;
+  gfx::BufferResource wet_words_;
+  gfx::BufferResource wet_args_;
 };
 
 /// FNV-1a over float bytes, in order: the hash the device cases compare.

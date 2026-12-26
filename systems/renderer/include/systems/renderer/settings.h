@@ -245,7 +245,9 @@ struct RenderSettings {
   // Kibibytes of `gfx::DeformCacheVertex` (16 bytes a mesh vertex) the scene may spend on static
   // shape caches, handed out in instance order until it runs out. An instance that gets none runs
   // its static stage every frame over the cut — the same answer for more work, which is the same
-  // graceful degradation `k_no_pool_slot` gives the pool. 0 takes the default.
+  // graceful degradation `k_no_pool_slot` gives the pool — and is counted, in the load's log and by
+  // `GpuScene::static_uncached_instances`. `renderer.deform.shape_cache_policy=near` hands them to
+  // the instances nearest the eye instead (R25). 0 takes the default.
   u32 static_shape_kib = 0;
   bool rt_templates = false;  // instantiate prebuilt cluster templates instead of rebuilding
   // The most device memory the per-frame cluster acceleration structures may take, in mebibytes;
@@ -268,8 +270,8 @@ struct RenderSettings {
   // **The caster horizon** (docs/subsystems/renderer.md, "Shadows"; R94): with traced shadows, a
   // shadow caster — a cluster the cone test or the frustum kept out of the picture — farther from
   // the eye than `shadow_distance` is not built, and is counted (`Stats::horizon_casters`), the
-  // cascades' rule for the rays. Without a `shadow_distance` the horizon is the far side of the
-  // scene's bounds, which no caster passes. Off (and the `renderer.rt.caster_horizon` tunable
+  // cascades' rule for the rays. Without a `shadow_distance` it is not resolved on, and the
+  // volumes alone bound the casters. Off (and the `renderer.rt.caster_horizon` tunable
   // false) keeps every caster the volumes reach — except under the hybrid, whose rays' casters
   // always end at `shadow_ray_distance_m + shadow_ray_band_m`
   // (`ResolvedSettings::caster_horizon_m`).
@@ -436,6 +438,12 @@ struct ResolvedSettings {
   // distance from the eye (`gfx::k_shadow_hybrid`).
   bool hybrid = false;
   u32 shadow_cascades = 0;  // the cascades drawn, 1..4 with `csm`, else 0
+  // The spot lamps that may have a map of their own beside the cascades (R461; renderer.md, "Lamps
+  // in the maps"): `renderer.shadow.lamp_maps` with `csm` and without `hybrid`, whose resolve
+  // traces a lamp's shadow; else 0, and 0 where the atlas would be wider than an image may be.
+  u32 lamp_maps = 0;
+  // The shadow maps' runs of the visible list: a cascade each, then a lamp each.
+  u32 shadow_runs() const noexcept { return csm ? shadow_cascades + lamp_maps : 0u; }
   // The cascades are cut by their own texels as well as the picture's LOD (R103): `csm`, the
   // setting and the `renderer.shadow.texel_lod` tunable all on. `shadow_texel_error` is the world
   // error a cascade accepts, in its texels: `renderer.shadow.texel_error`, by default
@@ -500,6 +508,10 @@ struct ResolvedSettings {
   f32 gi_shell_m = 0.0f;        // `renderer.gi.shell_m`: the casters round the eye (stage 4)
   u32 gi_shell_rays = 0;        // `renderer.gi.shell_rays`: the samples round the eye (stage 4)
   u32 gi_shell_refresh = 1;     // `renderer.gi.shell_refresh`: a whole cell's bounce, frames apart
+  // `renderer.gi.diagnose` (R431): the terms out of the sample pass (`gfx::k_gi_diagnose_*`), a
+  // measurement and a wrong picture by design. 0 with the cache off. A swap that moves it makes
+  // the renderer again, as every field here does.
+  u32 gi_diagnose = 0;
   // **Sampling over time's inputs** (`renderer.reconstruction.inputs`, read at load; R154;
   // renderer.md, "Sampling over time: the inputs"): every frame is drawn at a sub-pixel offset,
   // the motion pass writes where each pixel's surface was last frame, and last frame's views,
@@ -507,17 +519,20 @@ struct ResolvedSettings {
   // buffer, no pipeline, no pass, and the frame is the frame it always was to the byte. Never on
   // the direct path, which has no visibility buffer to read.
   bool reconstruction_inputs = false;
+  // **White balance** (R391, R400; renderer.md, "White balance"): the run's
+  // (`renderer.display.white` and `renderer.display.white_degree`, read at load) where the run
+  // names one, `off` included, and the scene's (`Sky::white` and `white_degree`) where it does not.
+  // `white_by_scene` is which: only a white the scene named is moved in play
+  // (`SceneRenderer::move_white`). Off on the direct path, which has no frame passes to carry it.
+  gfx::DisplayWhite white = gfx::DisplayWhite::Off;
+  f32 white_degree = 1.0f;
+  bool white_by_scene = false;
   // **The engine's own accumulation** (`renderer.reconstruction.accumulation`, read at load; R158;
   // renderer.md, "Sampling over time: the accumulation"): off by default, and then nothing of it
   // exists. On or mean it turns the inputs on, and the frame is a reconstructed one
   // (`Reconstruction::provider` is `Engine`). `reconstruction_phases` is the offsets a cycle holds
   // (`k_sample_phases` without the accumulation); the weight and the two clip widths are the
   // blend's (`renderer.reconstruction.weight`, `.clip_still`, `.clip_moving`).
-  // **White balance** (R391; renderer.md, "White balance"): `renderer.display.white` and
-  // `renderer.display.white_degree`, read at load. Off on the direct path, which has no frame
-  // passes to carry it.
-  gfx::DisplayWhite white = gfx::DisplayWhite::Off;
-  f32 white_degree = 1.0f;
   Accumulation accumulation = Accumulation::Off;
   u32 reconstruction_phases = 8;
   f32 accumulation_weight = 0.1f;
@@ -552,6 +567,10 @@ struct ResolvedSettings {
   // R342: each view's first this many rows of workgroups timed as the zone `accumulate head`, the
   // rest as `accumulate` (`renderer.reconstruction.accumulate_head_rows`, a measurement; 0, off).
   u32 accumulation_head_rows = 0;
+  // R162: the sun pass asks half its pixels a ray a frame and carries the rest from the frame
+  // before (`renderer.shadow.sun_alternate`, off), where the sun pass and traced shadows are on and
+  // the accumulation is `On`: never under `Mean`, the reference, nor with the second light witness.
+  bool sun_alternate = false;
   bool gi_shell_clip = false;   // `renderer.gi.shell_clip`: the eye's rays stop at `gi_shell_m`
   bool gi_shell_first = false;  // `renderer.gi.shell_first`: the directions are the first threads
   u32 gi_preroll = 0;           // `renderer.gi.preroll`: steps before a cold frame's own (stage 5)
@@ -574,6 +593,12 @@ struct ResolvedSettings {
   // `renderer.rt.static_forms` tunable, and build records rather than templates. A scene with no
   // rigid form is unchanged by it.
   bool static_forms = false;
+  // **The instances whose structures are kept, out of the traced frame's lists**
+  // (`renderer.cull.kept_unlisted`, off, read at load; R435; renderer.md, "A kept structure's
+  // instance leaves the traced lists"): `ray_path`, `static_forms` and the switch. Such a renderer
+  // draws no cascade (`csm` needs a path that rasterizes its picture), so every cull run it records
+  // is a camera view's and its cull's pipelines carry the switch, with no word of a run's own.
+  bool kept_unlisted = false;
   // The casters are bounded by the horizon (`RenderSettings::rt_caster_horizon`): casters on, the
   // setting or the `renderer.rt.caster_horizon` tunable, and a `shadow_distance` to bound them by;
   // or the hybrid with casters, whose rays end at `shadow_ray_distance_m + shadow_ray_band_m`.
@@ -874,6 +899,10 @@ bool water_wet_film_tunable() noexcept;
 // `gfx::k_shadow_wet_banks_off`), `cycle` when (f / 8) % 2 is 0, so one flight measures the
 // banks' cost against the same frames without them.
 bool water_banks_tunable(u64 frame_index) noexcept;
+// The two switches above as the bits the wet ground's readers take in their `shadow_flags`: 0 at the
+// defaults. The resolve's block and the reference path tracer's take them from here (R344), so a
+// measurement that turns one off turns it off in both pictures.
+u32 wet_ground_flags(u64 frame_index) noexcept;
 // `renderer.material.normal_filter` (true), read once per scene at its material upload: a built
 // normal map's normal-variance chain is uploaded beside it and widens the GGX roughness by what the
 // pixel's footprint no longer resolves (R97; renderer.md, "Normal filtering"). False uploads no
@@ -890,6 +919,10 @@ bool shadow_hybrid_fit_tunable() noexcept;
 // frustum swept towards the light, widened by the texels its filter reads (R49; renderer.md,
 // "Cascaded shadow maps"); false draws whatever the cascade's box holds, as before.
 bool shadow_cascade_volume_tunable() noexcept;
+// `renderer.shadow.sweep_ground` (false; read when a GPU scene is made): the sun's off-frustum
+// sweep and the cascades' fit reach the ground drawn round the eye, not the load's bounds alone
+// (R436; `swept_ground_m`, renderer.md "Ray-traced").
+bool shadow_sweep_ground_tunable() noexcept;
 // **The occlusion term of the LOD threshold** (R118; renderer.md, "Occlusion-aware LOD"): k, the
 // `renderer.lod.occluded_scale` default — a wholly hidden transition's thresholds are multiplied by
 // 1 + k — and the mip bias of the hidden share's footprint, `renderer.lod.occluded_bias`.
@@ -916,6 +949,9 @@ bool pipeline_queue_tunable() noexcept;
 // `renderer.pipelines.swap` (R405; scene_renderer.h, "A settings change swapped at a frame's
 // boundary"): on by default (the owner, 2026-12-19); off, a host rebuilds for a settings change.
 bool pipeline_swap_tunable() noexcept;
+// `renderer.pipelines.cache_by_list` (R381; scene_pipeline_cache.h): off by default; on, a host's
+// device keeps a pipeline cache file a scene's pipeline list. Read where the device is made.
+bool pipeline_cache_by_list_tunable() noexcept;
 // `renderer.cull.instances` (true): every cull run tests each instance's sphere first and culls
 // only the survivors' pairs, with no lookup (R16, R173; renderer.md, "The cull culls instances
 // first"); off runs the pass over every pair, as before.

@@ -90,13 +90,35 @@ struct MeshMaterialProjection @version(1) {
   tile_m: f32 = 1 @unit(m)
 }
 
+/// The scene's word on how one mesh's instances cast (T151; docs/subsystems/renderer.md, "A mesh's
+/// own caster policy"), for any mesh, imported or generated. A field left out keeps what the mesh
+/// has without it: its species' policy where a generator's container names one, else a rigid
+/// tree's (every light's rays, every cascade, the pose it is drawn in). Two things made from the
+/// mesh do not take its word: a far-forest tile its instances are merged into, which casts by
+/// `renderer.far_forest.stand_light`, and a door leaf a house hangs, which casts as any rigid mesh.
+struct MeshCasterPolicy @version(1) {
+  /// True: no light's ray meets it. It is drawn as before, throws no traced shadow, takes no part
+  /// in the bounce and is not seen in a traced reflection or refraction; a rasterized picture's
+  /// frame builds no structure for it, and a traced picture's only what the camera's rays draw.
+  /// False: every ray meets it.
+  untraced: bool?
+  /// How many of the sun's nearest shadow cascades it is drawn into: 0 none, 4 every one. More is
+  /// refused.
+  cascades: u32?
+  /// True: a cascade draws it from its rest pose, never swaying or skinned; alone, nothing for a
+  /// rigid mesh. With `untraced` it makes any mesh, a rigid one too, what the frame treats as a
+  /// sward: `renderer.sward.caster_m` lets it cast near the eye, and the contact march shades it.
+  rest_pose: bool?
+}
+
 /// One mesh a scene draws.
 ///
 /// Version 2: `texel_density` (roadmap G14; docs/subsystems/texture.md, "Sized by the asset").
 /// Version 3: `sound` (roadmap S112).
 /// Version 4: `sampling` (roadmap T150).
 /// Version 5: `projection` (roadmap R236).
-struct Mesh @version(5) @additive(3, 4, 5) {
+/// Version 6: `caster_policy` (roadmap T151).
+struct Mesh @version(6) @additive(3, 4, 5, 6) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -127,6 +149,8 @@ struct Mesh @version(5) @additive(3, 4, 5) {
   /// How its materials are projected by their surfaces' facing, in order, a later entry over an
   /// earlier one for the same material (R236). Empty: as the file says.
   projection: MeshMaterialProjection[] @since(5)
+  /// How its instances cast (T151). Absent: its species' policy, else every light and cascade.
+  caster_policy: MeshCasterPolicy? @since(6)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.
@@ -566,7 +590,10 @@ struct PropCollision @version(2) @additive(2) {
 /// Version 5 (W206): `collision` says how the instance stops a walker, as a prop's does: absent,
 /// by its mesh's proxy (what every instance did before); a box the scene declares; or no body
 /// (docs/subsystems/scene_collision.md, "How an instance collides").
-struct Instance @version(5) {
+///
+/// Version 6 (R261): `tint` colours the instance's materials without a material of its own
+/// (docs/subsystems/renderer.md, "An instance's tint"). Absent, the instance is drawn as it was.
+struct Instance @version(6) @additive(6) {
   /// Index into the scene's `meshes`.
   mesh: u32 = 0
   name: string
@@ -592,6 +619,12 @@ struct Instance @version(5) {
   /// that frame by its own turn, and more than one) and never its mesh; `None`, no body. A
   /// building's outline as a box, its windows' reveals never met.
   collision: PropCollision? @since(5)
+  /// A factor on the base colour factor of every material this instance draws, linear RGB, each
+  /// channel in [0, 1]: absent or 1, 1, 1 is none. It multiplies the base colour alone, texture
+  /// included; a metal's reflection and a pane's colour follow, since both are made from it, and
+  /// what the material gives off does not. Kept to eight bits a channel. A water's and a layered
+  /// ground's materials take none.
+  tint: vec3? @since(6)
 }
 
 /// One placed mesh as a **document record**: the `Instance` a layer holds, which this file's header
@@ -1236,15 +1269,43 @@ struct TerrainHole @version(1) {
   radius_m: f32 = 0 @unit(m)
 }
 
+/// **A space under the ground** (docs/subsystems/terrain.md, "Spaces under the ground"; roadmap
+/// W323): a prism inside which the terrain's heightfield is not the ground — a station, a cellar, a
+/// tunnel's bore, a mine's gallery, a dry dock. It holds every point strictly inside `polygon` in
+/// plan (x and z of world positions; y is not read; any simple polygon, either winding) from
+/// `floor_m` to `roof_m`, both included, to the millimetre. It draws nothing and cuts nothing: the
+/// surface over it is the terrain's as before, a room is the scene's own meshes, and an opening
+/// through the surface is a `TerrainHole`. Spaces may overlap (a station's levels, a stair), and
+/// where a walker passes from one to the next they **must**, by a tenth of a metre or so: a point
+/// on an edge is outside, so two that only share an edge leave the terrain's ground along it.
+/// A polygon that is not simple or is under two millimetres across, a floor that is not under its
+/// roof, and a `water` name the scene does not have or whose outline does not reach the polygon are
+/// refused, naming the space.
+struct TerrainSpace @version(1) {
+  name: string
+  polygon: worldpos[]
+  /// The lowest height inside it, a world y, metres: under the surface that is walked on, a tenth of
+  /// a metre being enough (what stands on a floor asks from its feet).
+  floor_m: f64 = 0 @unit(m)
+  /// The highest, a world y, metres. At or under the ground's surface where the space is closed;
+  /// over it where it is open to the sky (a stairwell, a dry dock), so that the air of the opening
+  /// is the space's.
+  roof_m: f64 = 0 @unit(m)
+  /// The scene's water bodies that lie in it, by `WaterBody.name`. Inside the space only these are
+  /// water: none, the default, is a dry space, whatever lake lies over it.
+  water: string[]
+}
+
 /// Terrain built into the native cluster LOD DAG. It is built into a cluster LOD DAG like any mesh,
 /// and its derived-data cache entry is keyed by these fields, so it is content-addressed like a
 /// file; every default added later is the record as it was, to the bit. Version 2 added the
 /// generator (a version 1 terrain reads as the waves it always drew), version 4 the provider name
 /// (ADR-0046), version 5 the wind's day and the storms' gains, version 6 sand detail, version 7
 /// authored tile sets, version 8 authored materials, version 9 `masks`, ground materials by
-/// place, version 10 a material layer's `response` (sand and snow, R99), and version 11 `holes`
-/// (W87). Absent optional blocks preserve the earlier behavior.
-struct Terrain @version(11) {
+/// place, version 10 a material layer's `response` (sand and snow, R99), version 11 `holes`
+/// (W87), and version 12 `spaces` (W323), which enters no cache key: it changes no height and no
+/// triangle. Absent optional blocks preserve the earlier behavior.
+struct Terrain @version(12) @additive(12) {
   /// Vertices a side. 2 to 4097.
   size: u32 = 1025
   /// Half the side, in metres: the terrain spans [-extent, extent] in x and z.
@@ -1319,6 +1380,9 @@ struct Terrain @version(11) {
   /// Holes in the ground (`TerrainHole`; a cave's mouth, W87). Empty, the default: the terrain
   /// exactly as it was, every cache key unmoved.
   holes: TerrainHole[] @since(11)
+  /// Spaces under the ground (`TerrainSpace`; a station, a cellar, W323). Empty, the default: every
+  /// reader of the ground answers as it did. No cache key reads it, empty or not.
+  spaces: TerrainSpace[] @since(12)
 }
 
 
@@ -1598,6 +1662,23 @@ struct SkyGlow @version(1) {
   color: vec3? = null
 }
 
+/// **The white a scene is balanced to** (`Sky.white`; R400; docs/subsystems/renderer.md, "White
+/// balance"; docs/experiments/chromatic-adaptation-grounding.md): the light a white card in the
+/// scene is taken to be lit by, which the picture then draws as the display's own white, as a
+/// camera's white balance does. A colour and not a brightness: the exposure is `exposure`'s.
+enum SkyWhite : u8 {
+  /// No balance: the scene draws exactly what it draws without the field.
+  None = 0
+  /// The sky's own light on a white card facing up at the eye, every frame, so it follows the hour.
+  Sky = 1
+  /// A CIE illuminant: the daylights D50 and D55, D65 (the display's own white, so nothing moves),
+  /// and A, an incandescent lamp.
+  D50 = 2
+  D55 = 3
+  D65 = 4
+  A = 5
+}
+
 /// A scene's sky (docs/subsystems/sky.md, ADR-0048): a physical atmosphere lit by a sun and a moon
 /// that a sky provider places on the world's calendar at the scene's latitude, from the one clock the
 /// ground's wind reads (game time since the world's epoch, which is midnight), with stars over it.
@@ -1612,7 +1693,7 @@ struct SkyGlow @version(1) {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(5) @additive(4, 5) {
+struct Sky @version(7) @additive(4, 5, 6, 7) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1675,6 +1756,18 @@ struct Sky @version(5) @additive(4, 5) {
   /// **A lit region's glow** (W350; `SkyGlow`): the night sky over a city. Null, the default: no
   /// glow, and the sky's tables are the bytes they were.
   glow: SkyGlow? @since(5)
+  /// **The white the scene is balanced to** (R400; `SkyWhite`). None, the default: no balance, and
+  /// the scene draws what it drew. A run that names one (`renderer.display.white`, `off` included)
+  /// wins over it; a scene that names one lets a game move it in play (a game that starts neutral
+  /// names D65), which costs the frame passes' linear image.
+  white: SkyWhite = None @since(6)
+  /// How far the balance goes, the degree of adaptation, [0, 1]: 1 takes the white wholly out, as a
+  /// camera does; 0 not at all. Read only with a `white`; refused with a sentence out of its range.
+  white_degree: f32 = 1 @since(6)
+  /// **What falls from the sky** (docs/subsystems/precipitation.md; roadmap W407): an
+  /// `engine.scene.Precipitation`, read by the precipitation capability alone and carried by every
+  /// other reader as it stands. Null, the default: nothing falls, and the scene draws what it drew.
+  precipitation: json @since(7)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising
@@ -3038,6 +3131,45 @@ struct FrameZones @version(2) {
   dropped: u32 = 0
 }
 
+/// **The bytes a frame wrote for the card, staged for it and copied back, by path** (R227;
+/// docs/subsystems/renderer.md, "What a frame writes for the card and copies back";
+/// `renderer::FrameTransferCounts`): what was written since the submission before this frame's,
+/// counted where it was written, with `renderer.frame.transfer` on. `written` is the frame's
+/// thread's own writes for the frame, the sum of `poses` to `lights`, and leaves `staged` out;
+/// `staged` is what was staged for the frame's copies, `streamed` and `fields`; `copied_back` is
+/// what the frame's commands copied into memory the CPU reads, the sum of `statistics` to
+/// `captures`. **Bytes written, not bytes over the link**: every one of these buffers is in the
+/// machine's memory, so a table the shaders read in place crosses as often as their reads miss the
+/// card's caches and a staged byte crosses once.
+struct FrameTransfer @version(1) {
+  written: u64 = 0
+  /// The trees' part poses, the field block and the trail's rows.
+  poses: u64 = 0
+  /// The deform table's copies, the bones and the pose morph weights.
+  deform: u64 = 0
+  /// The motion pass's moved and fresh tables and its blocks.
+  motion: u64 = 0
+  /// Instance, mesh and top-level records, the numbering's runs and the changed nodes.
+  instances: u64 = 0
+  /// The passes' parameter blocks, and what the command buffer carries inline.
+  params: u64 = 0
+  /// The light array and its grid.
+  lights: u64 = 0
+  staged: u64 = 0
+  /// Meshes, textures and geometry pages.
+  streamed: u64 = 0
+  /// A moving ground's fields, evaluated on the workers.
+  fields: u64 = 0
+  copied_back: u64 = 0
+  statistics: u64 = 0
+  /// The geometry pages' feedback.
+  pages: u64 = 0
+  /// The texture residency's feedback.
+  textures: u64 = 0
+  /// A buffer or a picture read back whole between this frame and the one before.
+  captures: u64 = 0
+}
+
 /// **The frame on the GPU's own clock** (W155; docs/subsystems/renderer.md, "What a slot wait
 /// was"): beside the zones' sum in `gpu_ms`, the frame's first command to its last as the GPU ran
 /// them (`span_ms`, from `gfx::GpuTimer`'s two marks, never a CPU clock), and what of it no zone
@@ -3070,8 +3202,15 @@ struct FrameZones @version(2) {
 /// 2026-12-21; the same section): `zones_ns` at `FrameZones` version 2, each start as the gap from
 /// the end of the zone before it (`gap_ns`) where version 4 wrote it whole (`start_ns`, gone and
 /// refused in the same way). The one reader of versions 3 and 4 is `tools/gpu-pass-metrics.ps1`, for
-/// kept binaries (bench.md).
-struct FrameGpu @version(5) @additive(2, 3, 4) {
+/// kept binaries (bench.md). Version 6 (R227): `transfer`, the bytes the frame wrote for the card,
+/// staged for it and copied back, by path (`FrameTransfer`), null with `renderer.frame.transfer`
+/// off. It is a CPU count and stands here because it is read against the frame's span; a frame whose
+/// span did not come back has no block of either. Version 7 (T448; docs/subsystems/renderer.md, "The
+/// timer says when it is full"): the timer zones the frame opened (`timer_zones`) and those of them
+/// past the timer's room (`timer_zones_lost`), which nobody timed: `gpu_ms` is short by them, and
+/// their time is in `untimed_ms`, unless nested in another. `zones_ns.dropped` is another count:
+/// zones the timer timed and the record could not carry.
+struct FrameGpu @version(7) @additive(2, 3, 4, 6, 7) {
   span_ms: f64 = 0
   untimed_ms: f64 = 0
   calibrated: bool = false
@@ -3085,6 +3224,9 @@ struct FrameGpu @version(5) @additive(2, 3, 4) {
   starved_ms: f64 = 0 @since(2)
   first_ns: i64 = 0 @since(3)
   zones_ns: FrameZones? = null @since(4)
+  transfer: FrameTransfer? = null @since(6)
+  timer_zones: u32 = 0 @since(7)
+  timer_zones_lost: u32 = 0 @since(7)
 }
 
 /// **The bounce's counts of one frame** (R327; docs/experiments/frame-waits-on-the-card.md, "The
@@ -3185,7 +3327,10 @@ struct FrameWind @version(1) {
 ///
 /// Version 32 (R327): `gi`, the cache's counts of the frame (`FrameGi`), null where it ran neither
 /// of the cache's passes.
-struct FrameRecord @version(32) @additive(30, 31, 32) {
+///
+/// Version 33 (R444): `rt_cache_overflow` and `rt_cache_unbuilt`, what the cluster structure cache
+/// had no slot for in the frame, and what the frame's own set had no room for either.
+struct FrameRecord @version(33) @additive(30, 31, 32, 33) {
   /// Which pass over the path, from 0.
   repeat: u32 = 0
   /// The path frame, from 0; an interactive session's frame, from 0.
@@ -3289,6 +3434,13 @@ struct FrameRecord @version(32) @additive(30, 31, 32) {
   rt_references: u32 = 0 @since(12)
   rt_cache_built: u32 = 0 @since(12)
   rt_cache_evicted: u32 = 0 @since(12)
+  /// The frame's misses the cache had no slot for (R444), which the frame built in its own set and
+  /// `rt_built` counts: the frame's part of the summary's `rt.cache_overflow`. And of those, the
+  /// ones its own set had no room for either (`rt_cache_unbuilt`): structures the frame traced
+  /// nothing for, so where it is not zero a shadow, or under the ray path the picture, may have a
+  /// hole. Zero without the cache, and in a record before 33.
+  rt_cache_overflow: u32 = 0 @since(33)
+  rt_cache_unbuilt: u32 = 0 @since(33)
   /// Whether the frame's cluster structures named the scene's opacity micromaps (R120;
   /// docs/subsystems/renderer.md, "Opacity micromaps"): its drawn alpha-tested records carried them.
   /// False without the chain, without masks, or with `renderer.shadow.micromaps` off.
@@ -3578,7 +3730,7 @@ struct OcclusionCheck @version(1) {
 /// without the chain. Version 2 (2026-10-25) adds the static structures of rigid forms (renderer.md,
 /// "Static structures for rigid forms"): the forms built once, their clusters and bytes, and the
 /// instance slots and pairs that referenced one at the end.
-struct FlythroughRt @version(7) {
+struct FlythroughRt @version(8) @additive(8) {
   /// R100: admission fallback and the compact chain's capacity arithmetic.
   caster_index_fallbacks: u32 = 0 @since(3)
   frame_estimate: u64 = 0 @since(3)
@@ -3659,6 +3811,12 @@ struct FlythroughRt @version(7) {
   /// had room for, which stand outside the guarantee that two orders of the same placements keep
   /// the same structures (docs/subsystems/renderer.md, "The cache's misses, and the guarantee").
   cache_unbuilt_frames: u64 = 0 @since(7)
+  /// Version 8 (R268): the MiB the cache's slots stand under at the end, and the growths taken and
+  /// refused since the counts were last reset (docs/subsystems/renderer.md, "The cache grown from
+  /// use"). A growth's buffers are made on a worker, so no frame's `buffers` counts them.
+  cache_ceiling_mib: u32 = 0 @since(8)
+  cache_grows: u32 = 0 @since(8)
+  cache_grows_refused: u32 = 0 @since(8)
 }
 
 /// The materials' textures a scene holds on the device (`renderer::GpuScene`): the distinct
@@ -3957,6 +4115,40 @@ struct FlythroughGi @version(1) {
   guided: Percentiles
 }
 
+/// **The bytes written for the card, staged for it and copied back over a run** (R227;
+/// `FrameGpu.transfer`): the records that carried the block, and over the path's frames, of each
+/// frame's median across the repeats, every figure of `FrameTransfer` under its own name, in bytes
+/// a frame: written, not over the link. Read `median` and `max`: a path written on a few frames
+/// only (`streamed`, `instances`) has a median of zero and a most that is not.
+struct FlythroughTransfer @version(1) {
+  records: u32 = 0
+  written: Percentiles
+  poses: Percentiles
+  deform: Percentiles
+  motion: Percentiles
+  instances: Percentiles
+  params: Percentiles
+  lights: Percentiles
+  staged: Percentiles
+  streamed: Percentiles
+  fields: Percentiles
+  copied_back: Percentiles
+  statistics: Percentiles
+  pages: Percentiles
+  textures: Percentiles
+  captures: Percentiles
+}
+
+/// **The GPU timer's room and the most a frame asked of it** (T448; docs/subsystems/renderer.md, "The
+/// timer says when it is full"): the zones a frame has room for, the most zones any one frame opened
+/// and the most any one lost, over every frame the renderer read back since it was made, warm-up and
+/// census included. `most_lost` above 0 says some frame's pass times are short.
+struct FlythroughTimer @version(1) {
+  capacity: u32 = 0
+  most_zones: u32 = 0
+  most_lost: u32 = 0
+}
+
 /// The last line of a flythrough benchmark's `.jsonl`, and engine-view's summary line. An
 /// interactive session measured with `--benchmark` ends its `.jsonl` with one too.
 ///
@@ -3998,7 +4190,13 @@ struct FlythroughGi @version(1) {
 ///
 /// Version 27 (R417): `coverage`, the census's entries by whether their pair or instance owns a
 /// pixel.
-struct FlythroughSummary @version(27) @additive(24, 25, 26, 27) {
+///
+/// Version 28 (R227): `transfer`, the bytes the frames wrote for the card, staged for it and copied
+/// back (`FlythroughTransfer`).
+///
+/// Version 29 (T448): `timer`, the GPU timer's room and the most a frame opened and lost
+/// (`FlythroughTimer`).
+struct FlythroughSummary @version(29) @additive(24, 25, 26, 27, 28, 29) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -4158,4 +4356,10 @@ struct FlythroughSummary @version(27) @additive(24, 25, 26, 27) {
   /// counted frames, with the instances newly seen between consecutive counted frames
   /// (`renderer::coverage_summary`). Null with the tunable off.
   coverage: json @since(27)
+  /// Version 28 (R227): the bytes a frame wrote for the card, staged for it and copied back, by path
+  /// (see `FlythroughTransfer`). Null when no record carries them: `renderer.frame.transfer` off.
+  transfer: FlythroughTransfer? = null @since(28)
+  /// Version 29 (T448): the GPU timer's room and the most a frame opened and lost (see
+  /// `FlythroughTimer`). Null in a run that ended with no renderer.
+  timer: FlythroughTimer? = null @since(29)
 }

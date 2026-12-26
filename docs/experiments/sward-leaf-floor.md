@@ -161,7 +161,7 @@ no other pass as much as 0.2 ms; the rest is the rays through fewer, wider leave
   same visible pairs and within 2 % of the frame, either pose.
 - **The card works as hard at every floor** (398 to 410 W): the time saved is not the card idling.
 
-**The captures, looked at** (kept in the local folder, `game_engine_local\coordinator\b95\morning\G298\`,
+**The captures, looked at** (G298's, kept outside the repository, in the local folder,
 never committed). At native pixels, crouched: at 2.5 mm the near leaves read as threads, dark and
 wiry against the ground; at 5 mm as narrow blades; at 8 mm as broad ones, a coarser grass than the
 species. Standing, the three differ in the nearest part of the picture only (2.5 mm an even fine
@@ -211,8 +211,8 @@ primary rays pay for on a dense fine sward, which this row's counts bound and do
 (16,384 leaves a square metre, the meadow's `tall-sod-crown` with each species in turn, and the cut
 and short turf), each at 5 and at 8 mm, and took: **ryegrass, timothy, wood melick, red fescue and
 wavy hair-grass uncut at 8 mm; ryegrass mown to 5 cm, grazed to 8 cm, trodden, and the short bent at
-5 mm.** The pictures are kept in the local folder (`game_engine_local\coordinator\b96\morning\`,
-`G302-dense` and `G302`), never committed.
+5 mm.** The pictures, G302's two sets, are kept outside the repository, in the local folder,
+never committed.
 
 **The rule, one function of the recipe** (`flora::sward_default_leaf_floor_m`, `sward.h`): a recipe
 that names no floor draws to
@@ -282,8 +282,8 @@ and trodden 3.5 cm and the short bent 6.2 cm, 5 mm. The two nearest the step are
 recipe's ryegrass (11.5 cm, 8 mm) and bent (8.5 cm, 5 mm), neither of which the owner looked at.
 
 **The nine, drawn by the rule and looked at** (2026-12-17, the coordinator, batch 97's gated
-binary, no floor named, one standing pose each; kept in the local folder,
-`game_engine_local\coordinator\b97\morning\G302\`): each takes the floor the owner took, and the
+binary, no floor named, one standing pose each; G302's, kept outside the repository,
+in the local folder): each takes the floor the owner took, and the
 near field reads well on eight. Two faults, neither the floor's: the red fescue's near blades carry
 pale single pixels (roadmap G303), and the mown and the grazed turf turn past some 15 m into a
 tiled, striped field behind a visible line (roadmap G266).

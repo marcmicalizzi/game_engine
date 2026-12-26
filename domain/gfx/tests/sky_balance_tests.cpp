@@ -159,6 +159,10 @@ constexpr f64 k_forward_share = 0.85;
 f64 broadband_aerosol_depth(f64 aod380, f64 aod500) { return 0.27583 * aod380 + 0.35 * aod500; }
 
 // Bird and Hulstrom 1981, at sea level (pvlib `clearsky.bird`).
+// It follows pvlib python's function (pvlib/clearsky.py): BSD-3-Clause, Copyright (c) 2023 pvlib
+// python Contributors, Copyright (c) 2014 PVLIB python Development Team, Copyright (c) 2013 Sandia
+// National Laboratories; the licence was read at raw.githubusercontent.com on 2026-12-24. Its
+// notice is kept in third_party/LICENSES.md, "Routines that follow a source".
 Irradiance bird(f64 zenith_deg, f64 aod380, f64 aod500, f64 albedo) {
   const f64 am = air_mass(zenith_deg);
   const f64 t_rayleigh = std::exp(-0.0903 * std::pow(am, 0.84) * (1.0 + am - std::pow(am, 1.01)));
@@ -188,6 +192,8 @@ Irradiance bird(f64 zenith_deg, f64 aod380, f64 aod500, f64 albedo) {
 }
 
 // Ineichen and Perez 2002, at sea level (pvlib `clearsky.ineichen`, no enhancement).
+// It follows pvlib python's function in part (pvlib/clearsky.py, BSD-3-Clause; the licence was read
+// at raw.githubusercontent.com on 2026-12-24): the credit is at `bird` above.
 Irradiance ineichen(f64 zenith_deg, f64 linke) {
   const f64 am = air_mass(zenith_deg);
   const f64 cos_z = std::cos(zenith_deg * k_rad);

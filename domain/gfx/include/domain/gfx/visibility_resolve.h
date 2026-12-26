@@ -45,7 +45,9 @@ inline constexpr u32 k_no_scene = 0xFFFFFFFFu;
 // top-level structure in `scene`, and a filtered lookup in the cascaded shadow maps behind
 // `shadow_maps` when `k_shadow_cascades` is set. The maps shadow one light, `ShadowMapParams::
 // light`: the sun, or on a sky's night the moon (a directional light of the array, which is when
-// the renderer sets `k_shadow_lights` beside the maps); every other light is unshadowed under them.
+// the renderer sets `k_shadow_lights` beside the maps); every other light is unshadowed under them,
+// but for a spot lamp with a map of its own (R461, off by default; lamp_shadow_map.h), whose frame
+// sets `k_shadow_lights` as well.
 inline constexpr u32 k_shadow_sun = 1u;       // the directional sun casts
 inline constexpr u32 k_shadow_lights = 2u;    // the lights of the array cast
 inline constexpr u32 k_shadow_cascades = 4u;  // the sun's shadow comes from the cascaded maps
@@ -153,6 +155,42 @@ inline constexpr u32 k_water_shore_fade_baked = 0u;
 inline constexpr u32 k_water_shore_fade_both = 1u;
 inline constexpr u32 k_water_shore_fade_neither = 2u;
 inline constexpr u32 k_water_shore_fade_mirror = 3u;
+// **What an eye under a body's surface sees** (roadmap W370; water.md, "An eye under the water";
+// `renderer.water.underwater`, off). The specialization constant water_eye.slang's
+// `k_water_underwater` is, declared by every water module of the resolve: 1 where the switch is on
+// and the scene has water, and then a frame whose eye the host found in a body's water
+// (`ResolveParams::eye_water_flags`) is drawn through it. Unset, it is 0 and the arm is dropped at
+// the driver's compile, so a pipeline made without it is the one made before. Set on every class of
+// the split resolve, since under water every pixel is the water's.
+inline constexpr u32 k_spec_water_underwater = 370u;
+// **The water's reflection in a pass of its own** (roadmap R380; resolve-in-passes.md, "The water's
+// reflection in a pass"; `renderer.water.reflect_pass`, off). The specialization constant
+// water_reflect.slang's `k_water_reflect_pass` is, declared by the ray-traced water modules: true
+// makes a pipeline that reads what `water_reflect_pass.slang` left for the pixel and traces no
+// reflection of the water's own. Unset, it is false, and a pipeline made without it is expected to
+// be the one made before R380, which the driver's statistics have yet to show; set only with the
+// switch on, on the water classes of a traced scene with water.
+inline constexpr u32 k_spec_water_reflect_pass = 380u;
+// The pass's compute workgroup, a side in pixels (water_reflect_pass.slang's `numthreads`).
+inline constexpr u32 k_water_reflect_workgroup = 8u;
+// What a plane's first float holds where the pixel's ray was not asked or met nothing: the resolve
+// keeps its own sky there. Mirrored by water_reflect.slang.
+inline constexpr f32 k_water_reflect_none = -1.0f;
+// **A live body's flow, drawn** (roadmap R274; water-shading.md, "The flow's own surface";
+// `renderer.water.live_detail`, off). The specialization constant water.slang's
+// `k_water_live_detail` is: 1 where the switch is on, and then the resolve reads the momenta of the
+// body's state (`WaterLiveGrid::state`'s second and third planes), draws ripples by them and takes
+// what it draws out of the lobe. Unset, it is false, so a pipeline made without it is the one made
+// before R274; set only with the switch on, on the water modules' pipelines of a scene with a live
+// body, so with it on every grid that names a Manning's n must have those planes.
+inline constexpr u32 k_spec_water_live_detail = 274u;
+// **A live body's lobe by a flume's runs** (roadmap W365; water-shading.md, "The lobe by a
+// flume's runs"; `renderer.water.live_flume_slope`, off). The specialization constant water.slang's
+// `k_water_live_flume` is: 1 where the switch is on, and then the rms slope a flow gives its lobe
+// is `water_live_flume_rms`'s and not R273's judgement. Unset, it is false, so a pipeline made
+// without it is the one made before W365; set only with the switch on, on the water modules'
+// pipelines of a scene with a live body.
+inline constexpr u32 k_spec_water_live_flume = 365u;
 
 // The maps' share of a hybrid pixel's visibility at `distance` from the eye: 0 nearer than
 // `ray_distance` (the ray's answer alone), 1 past `ray_distance + band` (the maps' alone), linear
@@ -262,7 +300,9 @@ inline ShadowCascade make_shadow_cascade(const ShadowLight& light, Vec3 center, 
 // 400 bytes.
 struct ShadowMapParams {
   ShadowCascade cascades[k_max_shadow_cascades];
-  Vec4 light_right{};  // xyz: ShadowLight::right
+  // xyz: ShadowLight::right. w: how many lamps' maps the block right behind this one holds (R461;
+  // `LampMapParams`, lamp_shadow_map.h), and 0, which every block before it wrote, for no block.
+  Vec4 light_right{};
   Vec4 light_up{};     // xyz: ShadowLight::up
   Vec4 light_dir{};    // xyz: ShadowLight::direction, towards the light
   u32 cascade_count = 0;
@@ -325,9 +365,22 @@ struct ResolveMaterial {
   u32 samplers_mr_normal = k_same_samplers;           // low half metallic-roughness, high normal
   u32 samplers_occlusion_emissive = k_same_samplers;  // low half occlusion, high emissive
   // The UV transform, read with k_material_uv_transform: u' = x u + y v + offset.x and
-  // v' = z u + w v + offset.y. `uv_offset.z` and `.w` are an alpha-tested material's cutoff and its
-  // base colour factor's alpha (`set_alpha_mask`); `.z` is a stochastic material's means
-  // (`set_stochastic`, which refuses an alpha-tested one); unused otherwise.
+  // v' = z u + w v + offset.y (`set_uv_transform`, which zeroes `uv_offset.z` and `.w`).
+  // **`uv_offset`'s other meanings**, each behind its bit, each with the one setter that writes it:
+  //   alpha mask     z the cutoff, w the base colour factor's alpha      `set_alpha_mask`
+  //   stochastic     z's bits the four means                             `set_stochastic`
+  //   transmission   w the factor                                        `set_transmission`
+  //   clear coat     w's bits its strength and roughness                 `set_clear_coat`
+  //   terrain root   z's bits its record's table index                   `set_terrain_root`
+  //   terrain layer  weight, porosity, rotation, mean height             `set_terrain_layer`
+  //   water          amplitude, wavelength, chop, shore_m                `set_water_material`
+  //   water, gusts   z's bits the gust word in the chop's place          `set_water_gusts`
+  //   water, relief  x and y a channel's bed sigma and grain             `set_water_channel_relief`
+  // and an entry that is no material's: a water body's depth map (`set_water_depth_map`: the map's
+  // UV at the centre, the UV a metre, the depth's scale), a terrain record (its own fields). A
+  // setter of another class leaves a water material as it is, and `set_water_material` starts the
+  // entry again, so no word is read under another's bit. A word kept as bits is written and read
+  // by a bit cast, never as a number.
   Vec4 uv_transform{1.0f, 0.0f, 0.0f, 1.0f};
   Vec4 uv_offset{};
   // **A dielectric's own reflectance** (R234; `set_dielectric_specular` below; brdf.slang, "a
@@ -457,8 +510,10 @@ static_assert(sizeof(TerrainRecord) == sizeof(ResolveMaterial),
               "a terrain record is one material-table entry");
 inline constexpr u32 k_terrain_no_mask_tile = 0xFFFFFFFFu;
 
-// The root's one terrain word: its record's absolute table index.
+// The root's one terrain word: its record's absolute table index. A water material is left as it
+// is: its `uv_offset` is its own.
 inline void set_terrain_root(ResolveMaterial& root, u32 record_index) noexcept {
+  if ((root.flags & k_material_water) != 0) return;
   root.flags |= k_material_terrain_layers;
   root.uv_offset.z = std::bit_cast<f32>(record_index);
 }
@@ -494,15 +549,16 @@ struct TerrainLayerFields {
   f32 lobe = 0.0f;           // snow: the specular lobe's weight, in multiples of F0 = 0.04
   f32 thickness = 0.0f;      // snow: its height in the height blend (a layer without a map: 0.5)
   f32 wet_darkening = 0.0f;  // beach: the share of Lekner and Dorf's darkening at saturation
-  // **The ground's relief** (R273, 2026-12-16; water.md, "Thin live water on the ground"): the
-  // depth of water, metres, that drowns the layer's grains, carried in the entry's `specular.x`,
-  // a word no layer reads otherwise (R234's reflectance is the pixel's own material's, which on a
-  // layered ground is the root). Read by thin live water's film as its knee, only where
-  // `ResolveParams::water_live_flags` asks. 0, the default, writes nothing, so a palette without it
-  // packs the table it packed.
+  // **The ground's relief** (R273, 2026-12-16; water-shading.md, "Thin live water on the ground"):
+  // the depth of water, metres, that drowns the layer's grains, carried in the entry's
+  // `specular.x`, a word no layer reads otherwise (R234's reflectance is the pixel's own
+  // material's, which on a layered ground is the root). Read by thin live water's film as its knee,
+  // only where `ResolveParams::water_live_flags` asks. 0, the default, writes nothing, so a palette
+  // without it packs the table it packed.
   f32 relief_m = 0.0f;
 };
 inline void set_terrain_layer(ResolveMaterial& layer, const TerrainLayerFields& f) noexcept {
+  if ((layer.flags & k_material_water) != 0) return;  // its words are the water's own
   if (f.relief_m > 0.0f) layer.specular = Vec4{f.relief_m, 0.0f, 0.0f, 0.0f};
   layer.uv_scale = f.pitch_mm;
   layer.uv_transform = Vec4{f.mean_colour.x, f.mean_colour.y, f.mean_colour.z, f.mean_roughness};
@@ -643,6 +699,11 @@ inline const char* set_projection(ResolveMaterial& material, bool world, u32 til
 inline bool material_projected(const ResolveMaterial& material) noexcept {
   return material_surface_class(material.flags) && (material.flags & k_material_projected) != 0u;
 }
+// The specialization constant material.slang's `k_scene_tint` is (R261; renderer.md, "An instance's
+// tint"; cluster_cull.h, `k_band_tint_mask`): given, true, to the resolve's, the bounce's and the
+// reference path tracer's pipelines where an instance of the scene declares a tint, and to no
+// pipeline otherwise, so a scene with none compiles what it compiled. Unset, it is false.
+inline constexpr u32 k_spec_scene_tint = 261u;
 // The world form's phase on one axis: (cell x 64000) modulo the tile, in [0, tile), whole
 // millimetres. **Operation for operation material.slang's `projection_phase_mm`**, the CPU's mirror
 // that world_eye_tests.cpp holds the card's to, bit for bit, and both to the exact remainder: the
@@ -685,6 +746,63 @@ inline f32 material_transmission(const ResolveMaterial& material) noexcept {
 // has a material that is seen through (`GpuScene::has_transmitting_materials`), so every other
 // scene's resolve has none of the through ray's lines. Unset, it is 0.
 inline constexpr u32 k_spec_scene_transmit = 235u;
+// The specialization constant material.slang's `k_transmit_share` is (R270; renderer.md, "A pane
+// not seen through"): 1 only where the scene has a material that states a transmission and was
+// loaded with `renderer.glass.share` on (`GpuScene::gives_transmitted_share`), and then such a
+// material keeps 1 - t of its diffuse lobe wherever it is shaded, with or without a ray through
+// it. Unset, it is 0 and every surface keeps the whole.
+inline constexpr u32 k_spec_transmit_share = 270u;
+// **A clear coat** (R469; gfx.md, "A clear coat"; brdf.slang, "a clear coat"): bit 7 of the flags
+// word, a bit of the surface class (the class table below), set by `set_clear_coat` where a material
+// states `KHR_materials_clearcoat` at a factor over zero. Its strength and its roughness, each 0 to
+// 1, are in `uv_offset.w`'s bits: the strength in 65535ths in the low half, the roughness in 32511ths
+// in the high half over 0x80, which keeps the word's exponent from being all zeros or all ones, so
+// it is a normal finite float whatever it carries and no copy of the record may flush or quiet it.
+// An alpha-tested material and one that is seen through hold numbers of their own in that word and
+// are refused, as another class's material is: each is drawn as it was. Call it after
+// `set_uv_transform`, `set_alpha_mask`, `set_foliage_optics` and `set_transmission`. The answer is
+// null, or the reason nothing changed.
+inline constexpr u32 k_material_coat = 1u << 7;
+inline constexpr u32 k_coat_roughness_base = 0x80u;
+inline constexpr u32 k_coat_roughness_steps = 32511u;  // 0x7f7f less the base: under all ones
+inline u32 pack_clear_coat(f32 factor, f32 roughness) noexcept {
+  const auto unit = [](f32 v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; };  // a NaN reads 0
+  const u32 strength = static_cast<u32>(unit(factor) * 65535.0f + 0.5f);
+  const u32 rough =
+      static_cast<u32>(unit(roughness) * static_cast<f32>(k_coat_roughness_steps) + 0.5f);
+  return strength | ((rough + k_coat_roughness_base) << 16u);
+}
+inline const char* set_clear_coat(ResolveMaterial& material, f32 factor, f32 roughness) noexcept {
+  // Another class's bit 7 is its own (the water's open body): it is left as it is.
+  if (!material_surface_class(material.flags))
+    return "a water, terrain-root or foliage material is drawn by its own class";
+  material.flags &= ~k_material_coat;
+  if ((material.flags & k_material_alpha_mask) != 0u)
+    return "an alpha-tested material's factor alpha is in the coat's word";
+  if ((material.flags & k_material_transmits) != 0u)
+    return "a transmitting material's factor is in the coat's word";
+  const u32 word = pack_clear_coat(factor, roughness);
+  if ((word & 0xffffu) == 0u) return nullptr;  // no coat, or a NaN: the material it was
+  material.flags |= k_material_coat;
+  material.uv_offset.w = std::bit_cast<f32>(word);
+  return nullptr;
+}
+inline bool material_coated(const ResolveMaterial& material) noexcept {
+  return material_surface_class(material.flags) && (material.flags & k_material_coat) != 0u;
+}
+// What the shader reads back (material.slang, `material_coat`): x the strength, y the roughness.
+inline Vec2 material_coat(const ResolveMaterial& material) noexcept {
+  if (!material_coated(material)) return Vec2{0.0f, 0.0f};
+  const u32 bits = std::bit_cast<u32>(material.uv_offset.w);
+  return Vec2{static_cast<f32>(bits & 0xffffu) / 65535.0f,
+              static_cast<f32>((bits >> 16u) - k_coat_roughness_base) /
+                  static_cast<f32>(k_coat_roughness_steps)};
+}
+// The specialization constant material.slang's `k_scene_coat` is: given, true, to the resolve's, the
+// bounce's and the reference path tracer's pipelines where the scene has a coated material
+// (`GpuScene::has_coated_materials`), which it has only when loaded with
+// `renderer.material.clear_coat` on, and to no pipeline otherwise. Unset, it is false.
+inline constexpr u32 k_spec_scene_coat = 469u;
 // Set, a pixel of a material that is seen through gives up its diffuse share to what lies behind
 // it, traced straight through the pane (`surface_through`); clear, it draws what it drew before
 // R235. Only the ray-traced modules read it, and only in a pipeline whose `k_spec_scene_transmit`
@@ -699,7 +817,9 @@ inline constexpr u32 k_shadow_surface_transmit = 1u << 25;
 inline constexpr u32 k_shadow_surface_far = 1u << 27;
 // `ResolveParams::far_word`: the far field's top-level structure's bindless slot in the low 24
 // bits, and bit 31 set where a far hit's sun ray traces the far field (unset: the far hit is lit
-// as if nothing stood beside it).
+// as if nothing stood beside it). That structure's origin is the corner of `ResolveParams::eye`'s
+// cell and not the eye (R276): a ray against it moves its origin there (`far_field_origin`,
+// scene.slang).
 inline constexpr u32 k_far_word_slot = 0xffffffu;
 inline constexpr u32 k_far_word_sun = 1u << 31;
 // A share (0..1) as the four-bit code the byte holds: the nearest fifteenth; a NaN reads 0.
@@ -758,8 +878,10 @@ inline void set_dielectric_specular(ResolveMaterial& material, f32 ior, f32 spec
 }
 
 // Marks `material` alpha-tested at `cutoff` (0..1), with the base colour factor's alpha
-// `factor_alpha`, which multiplies the texture's as glTF says.
+// `factor_alpha`, which multiplies the texture's as glTF says. A water material is left as it is:
+// it has no texture to test, and `uv_offset` is its own.
 inline void set_alpha_mask(ResolveMaterial& material, f32 cutoff, f32 factor_alpha) noexcept {
+  if ((material.flags & k_material_water) != 0) return;
   material.flags |= k_material_alpha_mask;
   // The cutoff takes the word a stochastic material's means are in (below): an alpha-tested
   // material is never stochastic, in either order of the two calls.
@@ -876,6 +998,12 @@ inline WaterChannelBed water_channel_bed(f32 bed_sigma_m, f32 bed_grain_m,
   }
   return bed;
 }
+// **The wave over the clasts held to a flume's table** (W387; water.md, "The surface over the
+// clasts"; `renderer.water.channel_flume`, off). The specialization constant water.slang's
+// `k_water_channel_flume` is, declared by every water module of the resolve and read only where a
+// channel has clasts: 1 where the switch is on. Unset, it is false, and a pipeline made without it
+// is the one made before W387.
+inline constexpr u32 k_spec_water_channel_flume = 387u;
 
 // `k_material_water_plunge`: the water body has **falls landing in it** (docs/subsystems/water.md,
 // "The plunge"; roadmap S98): the entry after its next one — after the spectrum's
@@ -926,7 +1054,8 @@ inline constexpr u32 k_material_water_open = 128u;
 //   albedo        shallow.rgb, roughness       (what every reader takes as the base colour)
 //   emissive      0, metallic 0                (nothing glows, nothing is a metal)
 //   uv_transform  deep.rgb, depth_fade_m       (read only with k_material_uv_transform, never set)
-//   uv_offset     amplitude, wavelength, chop, shore_m
+//   uv_offset     amplitude, wavelength, chop, or the gust word with `k_material_water_gusts`
+//                 (`set_water_gusts`), shore_m
 //   normal_scale, occlusion_strength           the direction's x and z (read only with their maps)
 //   sampler                                    the seed (read only with a base colour texture)
 //
@@ -1085,10 +1214,11 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //            root), 13 (normal_variance), 17 (stochastic), 24-31 (foliage optics, two codes)
 //   terrain  10-12, 14-16, 18 (a layer's projection, height, stochastic tiles, response, formation)
 //   water    6-8 (depth map, open, spectrum), 10 (a channel's clasts, W172), 11 (the ripples,
-//            W338), 18 (live, R265), 20-23 (shore, channel, plunge, volume)
-//   surface  19 (may reflect, R71), 20 (seen through, R235; 21 kept for its map's stage), 22-23
-//            (projected, in the world's space; R236), on a material with no class marker: not
-//            water, no terrain root, no foliage byte
+//            W338), 12 (the gusts over them, W338), 18 (live, R265), 20-23 (shore, channel,
+//            plunge, volume)
+//   surface  7 (a clear coat, R469), 19 (may reflect, R71), 20 (seen through, R235; 21 kept for its
+//            map's stage), 22-23 (projected, in the world's space; R236), on a material with no
+//            class marker: not water, no terrain root, no foliage byte
 //            (`material_surface_class`)
 //   free     none outside a class
 //
@@ -1109,22 +1239,32 @@ inline constexpr u32 k_material_water_spectrum_bit = 256u;  // water_spectrum.h'
 // wind"): the branch moves each band's envelope at the capillary-gravity relation's group speed
 // over its crests', from the band's own k, where without it the speed is gravity's half.
 inline constexpr u32 k_material_water_capillary = 1u << 11;
+// **Cat's paws** (W338 stage 2; water_gust.h): the wind at a pixel is the body's times a gust field
+// carried down the wind, and it sets the short ripples' share and the slope variance no band shows.
+// Set only beside the spectrum's bit and the ripples'; the body's gust word is then `uv_offset.z`'s
+// bits (`set_water_gusts`). Bit 12 of the water class: the terrain class's stochastic bit, which
+// every reader asks of a terrain layer alone.
+inline constexpr u32 k_material_water_gusts = 1u << 12;
 inline constexpr u32 k_material_water_flags =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum_bit |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
     k_material_water_volume | k_material_water_live | k_material_water_relief |
-    k_material_water_capillary;
+    k_material_water_capillary | k_material_water_gusts;
 static_assert(std::popcount(k_material_common_flags) == 17, "two common flags share a bit");
 static_assert(std::popcount(k_material_terrain_flags) == 7, "two terrain flags share a bit");
-static_assert(std::popcount(k_material_water_flags) == 10, "two water flags share a bit");
+static_assert(std::popcount(k_material_water_flags) == 11, "two water flags share a bit");
 static_assert(k_material_water_live == (1u << 18), "live water's bit is 18 of the water class");
 static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
               "a terrain flag is a common flag's bit: readers that ask no class would misread it");
 static_assert((k_material_water_flags & k_material_common_flags) == 0,
               "a water flag is a common flag's bit: readers that ask no class would misread it");
 inline constexpr u32 k_material_surface_flags = k_material_may_reflect | k_material_transmits |
-                                                k_material_projected | k_material_projected_world;
-static_assert(std::popcount(k_material_surface_flags) == 4, "two surface flags share a bit");
+                                                k_material_projected | k_material_projected_world |
+                                                k_material_coat;
+static_assert(std::popcount(k_material_surface_flags) == 5, "two surface flags share a bit");
+static_assert((k_material_coat & (k_material_water_flags | k_material_terrain_flags)) ==
+                  k_material_water_open,
+              "R469's bit is the water class's open bit, and only that: the class tells them apart");
 // R235's bit by name rather than the mask's count, so another row's surface bits join the mask
 // without editing these: bit 20, in the mask, apart from R71's bit 19, no common bit, the water
 // class's shore (only the class tells them apart) and no terrain bit.
@@ -1198,6 +1338,8 @@ static_assert(sizeof(WaterShore) == 112);
 
 inline void set_uv_transform(ResolveMaterial& material, Vec2 offset, f32 rotation,
                              Vec2 scale) noexcept {
+  // A water material is left as it is: both words are its own numbers (`set_water_material`).
+  if ((material.flags & k_material_water) != 0) return;
   const bool identity = offset.x == 0.0f && offset.y == 0.0f && rotation == 0.0f &&
                         scale.x == 1.0f && scale.y == 1.0f;
   if (identity) {
@@ -1379,7 +1521,7 @@ inline constexpr u32 k_resolve_stops = 8;
 // pixel — straight into the target's codes, for a capture to count. A measurement, never a picture.
 inline constexpr u32 k_resolve_count_rays = 0x100u;
 
-// Mirrors ResolveParams in visibility_resolve.slang. 544 bytes.
+// Mirrors ResolveParams in visibility_resolve.slang. 720 bytes.
 struct ResolveParams {
   Vec4 sky{};  // rgb shown for empty pixels, and the hemisphere ambient's upper half
   Vec4 sun{};  // xyz normalized direction towards the light, w intensity
@@ -1583,6 +1725,9 @@ struct ResolveParams {
   // Under the sun pass (R283, `k_resolve_diagnose_sun_pass`) the view's blocks are followed by the
   // pass's mask, a bit a pixel (`sun_pass_words_per_row`), `half_rate_blocks` words in (R288): the
   // half pass keeps its columns beside it, and a view it leaves at full rate names [0, width).
+  // Under the water's reflection pass (R380, `k_spec_water_reflect_pass`) the mask's words are
+  // there whether or not the sun pass runs, and two planes of three f32 a pixel follow them
+  // (`water_reflect_plane_words`); a view neither of the other two passes takes names [0, width).
   u64 half_sun = 0;
   u32 half_x0 = 0;
   u32 half_x1 = 0;
@@ -1712,12 +1857,23 @@ struct ResolveParams {
   u64 sward_motion = 0;
   f32 canopy_lai_over_d = 0.0f;
   u32 sward_motion_vertices = 0;
-  // **Thin live water on the ground** (R273; water.md, "Thin live water on the ground"): this
-  // frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its last
-  // words the body's instance, its water material and the scene's terrain mesh) and their count; 0
-  // and 0 for none. Read only by the resolve's water modules under the diagnose word's
+  // **The sward vertex's own shade** (G245; sward_shade.h; docs/experiments/grass-kinds.md, "The
+  // vertex's own shade"): `sward_shade`, the scene's section 41 records (`GpuScene::sward_shade`),
+  // a u32 a vertex as the clusters name it (scene-wide, or its page pool's when the scene streams:
+  // G313), 0 for none; `sward_shade_vertices`, how many, past which a vertex is neutral. Read by
+  // every resolve module, and only by a pipeline made with `k_spec_sward_shade`, or with
+  // `k_spec_sward_card_law`, which tells a card by them (G305). The last word is pad. A new 16-byte
+  // row at 672, laid before R273's as G250's is, so that the rows only the water modules declare
+  // stay the block's last: the block grew from 704 to 720 bytes.
+  u64 sward_shade = 0;
+  u32 sward_shade_vertices = 0;
+  u32 sward_shade_pad = 0;
+  // **Thin live water on the ground** (R273; water-shading.md, "Thin live water on the ground"):
+  // this frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its
+  // last words the body's instance, its water material and the scene's terrain mesh) and their
+  // count; 0 and 0 for none. Read only by the resolve's water modules under the diagnose word's
   // `k_resolve_diagnose_water_live`, and by the classify pass. A new 16-byte row: the block grew
-  // from 656 to 672 bytes, and the row sits at 672 since G250's (688 in all). `water_live_flags`
+  // from 656 to 672 bytes, and the row sits at 688 since G250's and G245's. `water_live_flags`
   // (the row's last word, its pad until 2026-12-16): `k_water_live_relief` where the scene's
   // terrain layers carry a relief (R273, behind `renderer.water.live_relief_mm`, off), so a ground
   // pixel's film takes its knee there; 0 reads no layer.
@@ -1729,6 +1885,11 @@ struct ResolveParams {
   // less the eye's height, metres (above the eye positive). 0 is the eye dry, and the resolve draws
   // what it drew. Read only by the resolve's water modules, which alone declare the row, after
   // R273's. The third word is pad. A new 16-byte row: the block grew from 688 to 704 bytes.
+  // The flags' word is full: bit 0 `k_eye_water_in`, bit 1 `k_eye_water_open`, and bits 2 to 31
+  // (`k_eye_water_instance_shift`) the body's scene instance plus one, 0 where none is named, whose
+  // optics water_eye.slang reads. Thirty bits name instances 0 to 1,073,741,822; past that the host
+  // leaves them 0 (`eye_water_resolve`) and the frame is the one with the medium's switch off. A
+  // loaded scene stays far under it: it holds at most 2^24 (instance, cluster) pairs.
   u32 eye_water_flags = 0;
   f32 eye_water_depth_m = 0.0f;
   u32 eye_water_pad0 = 0;
@@ -1738,8 +1899,9 @@ struct ResolveParams {
   // mesh 0 is a mesh like any other. `water_refract.slang` reads it to tell a refraction ray's hit
   // on the ground from a thing standing in the water, in every scene: a body with no shore record
   // and no live grid included, where nothing else names the terrain's mesh. Read only by the traced
-  // water modules, and only where `k_spec_water_refract_objects` is set. The row's last word, its
-  // pad until 2026-12-20; the block stays 704 bytes.
+  // water modules where `k_spec_water_refract_objects` is set, and by every water module where
+  // `k_spec_water_underwater` is, to light the bed as a bed (water_eye.slang). The row's last word,
+  // its pad until 2026-12-20; the block stays 704 bytes.
   u32 water_ground_mesh = 0;
 };
 // `ResolveParams::water_ground_mesh` for a scene whose terrain mesh is `terrain_mesh`
@@ -1752,6 +1914,10 @@ inline constexpr u32 k_water_live_relief = 1u;
 // With the first and not the second, the open sea's plane is never drawn (W370).
 inline constexpr u32 k_eye_water_in = 1u;
 inline constexpr u32 k_eye_water_open = 2u;
+// Bits 2 to 31, the rest of the word: the body's scene instance plus one, 0 for a body the host did
+// not name or whose instance is past 1,073,741,822, the last the thirty bits hold (the eye's medium
+// is then not drawn; the open sea's rule above still holds). No bit of the word is left.
+inline constexpr u32 k_eye_water_instance_shift = 2u;
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
 // What the lights past the cap are added at (`ResolveParams::light_cap_rays` bits 8 and 9): the
@@ -1771,7 +1937,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 704);
+static_assert(sizeof(ResolveParams) == 720);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's
@@ -1944,12 +2110,12 @@ inline constexpr u32 k_resolve_diagnose_water_reflect_lite =
 static_assert((k_resolve_diagnose_water_reflect_lite &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
                 k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u))) == 0u);
-// **R273's switch** (water.md, "Thin live water on the ground"): bit 23 of this word, set on every
-// resolve pipeline of a scene with a live body (`GpuScene::water_live_count`), read by the water
-// modules: a ground pixel inside a live body's rectangle reads the state's depth, and a live body's
-// own pixel takes its depth from the state. A bit of the pipeline's key, so that a scene with no
-// live body compiles the pipelines it compiled before, the reading folded away by the driver; not a
-// measurement bit, and neither the sweep's nor `renderer.resolve.diagnose`'s to set.
+// **R273's switch** (water-shading.md, "Thin live water on the ground"): bit 23 of this word, set
+// on every resolve pipeline of a scene with a live body (`GpuScene::water_live_count`), read by the
+// water modules: a ground pixel inside a live body's rectangle reads the state's depth, and a live
+// body's own pixel takes its depth from the state. A bit of the pipeline's key, so that a scene
+// with no live body compiles the pipelines it compiled before, the reading folded away by the
+// driver; not a measurement bit, and neither the sweep's nor `renderer.resolve.diagnose`'s to set.
 inline constexpr u32 k_resolve_diagnose_water_live = 8388608u;
 static_assert((k_resolve_diagnose_water_live &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
@@ -2170,6 +2336,13 @@ inline HalfRateWindow half_rate_window(f32 sides, bool centre, u32 frame_width, 
 // The half pass's words for a view's region: one u32 per 2x2 block.
 inline u64 half_rate_blocks(u32 source_width, u32 source_height) noexcept {
   return u64{(source_width + 1) / 2} * ((source_height + 1) / 2);
+}
+
+// The water reflection pass's words for a view's region (R380): two planes, the water's top and the
+// film on its bed, of three f32 a pixel. Whole floats and not a packed colour, so the resolve reads
+// the very radiance it would have computed: 24 bytes a pixel, 190 MiB at 3840x2160.
+inline u64 water_reflect_plane_words(u32 source_width, u32 source_height) noexcept {
+  return u64{source_width} * source_height * 6;
 }
 
 }  // namespace engine::gfx

@@ -48,9 +48,13 @@
 #include <systems/renderer/fire.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/frame_step.h>
+#include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/lighting.h>
+#include <systems/renderer/live_fit.h>
 #include <systems/renderer/overlay.h>
+#include <systems/renderer/rt_cache_growth.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
@@ -191,6 +195,27 @@ struct FrameGpu {
   // goes.
   i64 first_ns = 0;
   std::span<const gfx::GpuTimer::Zone> zones;
+  // R227: the bytes this frame wrote for the card and copied back from it (frame_transfer.h),
+  // `counted` false with `renderer.frame.transfer` off. Good whether or not the span is `valid`;
+  // the record carries it only beside one.
+  FrameTransferCounts transfer;
+  // T448: the timer zones this frame opened and those of them past the timer's room
+  // (`TimerStats::capacity`), which nobody timed: `gpu_total` and the buckets are short by them
+  // (`gpu_total` not by one nested in another). Good whether or not the span is `valid`. "Lost" and
+  // not "dropped", which in a record's `zones_ns` counts zones that were timed and did not fit the
+  // record.
+  u32 timer_zones = 0;
+  u32 timer_zones_lost = 0;
+};
+
+// **The GPU timer's room and the most a frame asked of it** (T448; renderer.md, "The timer says
+// when it is full"): the zones a frame has room for, and since the renderer was made the most zones
+// one frame opened and the most one frame lost. `reset_stats` keeps it, since a census flown after
+// the timed pass resets the stats before the summary is written.
+struct TimerStats {
+  u32 capacity = 0;
+  u32 most_zones = 0;
+  u32 most_lost = 0;
 };
 
 // **The bounce's counts of one frame** (R327; the record's `gi`, docs/experiments/
@@ -258,13 +283,15 @@ struct GiStats {
 //   terrain_upload a moving terrain's field uploads
 //   sky            a sky's passes, every view's; what it adds to the resolve is in `resolve`
 //   frame_passes   the frame passes (frame_pass.h) and the encode they end on
-//   half_sun       the half-rate sun pass (R126), every view's
+//   half_sun       the half-rate sun pass (R126) and the sun pass (R283), every view's, and with
+//                  `renderer.water.reflect_pass` the water's reflection beside them (R380): read
+//                  that pass by its own zone, "water reflect", never by this bucket
 //   gi_trace, gi_fold  the world-space cache's sample pass and fold (R69)
 //   resolve_classify   the resolve's classify pass (R151); the per-class draws are in `resolve`
 //   motion         the motion pass and the pool's second write (R154)
 //   frame_steps    every registered frame step's zone (frame_step.h; R252)
 //   clas, blas, clas_cache  shares of `rt`: the cluster structures, the bottom-level build, the
-//                  cluster cache's build of the frame's misses
+//                  cluster cache's build of the frame's misses, both slot classes' (R268)
 //   rt_records, rt_ranges, rt_drop, rt_emit, rt_cache, tlas  the rest of `rt`, zone by zone (R130):
 //                  the bucketing, the ranges' scan, the walk a frame past its capacity makes and
 //                  the kept instances' scan after it (zero on a frame that did not record them),
@@ -388,10 +415,13 @@ struct FrameStats {
   // was folded — is not once a growth landed between the two (R128). Zero without the chain.
   u32 rt_built_capacity = 0;
   // The cluster cache's part of the frame (RtStats): its references, what it built into the cache
-  // (zero once the flight's clusters are resident), and the slots it evicted.
+  // (zero once the flight's clusters are resident), and the slots it evicted; the misses it had no
+  // slot for and, of those, the ones the frame's own set had no room for either (R444).
   u32 rt_references = 0;
   u32 rt_cache_built = 0;
   u32 rt_cache_evicted = 0;
+  u32 rt_cache_overflow = 0;
+  u32 rt_cache_unbuilt = 0;
   // The frame's drawn alpha-tested records named the scene's opacity micromaps (R120).
   bool rt_micromaps = false;
   // The water's traced reflection and refraction as this frame was recorded (`Stats::water_*`;
@@ -599,6 +629,10 @@ struct RtStats {
   u32 reference_shrinks = 0;
   u32 cache_misses = 0;
   u32 cache_built = 0;
+  // The last frame's own overflow and unbuilt misses (R444), which `cache_overflow` and
+  // `cache_unbuilt` below are the sums of: the fold adds these and reads the words once.
+  u32 cache_frame_overflow = 0;
+  u32 cache_frame_unbuilt = 0;
   u32 cache_occupied = 0;
   u64 cache_built_total = 0;
   u64 cache_build_frames = 0;
@@ -608,11 +642,18 @@ struct RtStats {
   // the guarantee that two orders of the same placements keep the same set.
   u64 cache_unbuilt_frames = 0;
   u64 cache_evictions = 0;
+  // **The cache grown from use** (R268; renderer.md, "The cache grown from use"): the MiB its slots
+  // stand under now, and over the run the growths taken and the ones the device had no room for.
+  // The last two are zero at the default `renderer.rt.cache_grow_mib`.
+  u32 cache_ceiling_mib = 0;
+  u32 cache_grows = 0;
+  u32 cache_grows_refused = 0;
 };
 
 struct Stats {
   u64 frames = 0;         // frames submitted
   u64 timed_frames = 0;   // frames whose timestamps came back
+  TimerStats timer;       // the timer's room, and the most a frame opened and lost (T448)
   u32 visible_hw = 0;     // the hardware pass's survivors, one frame late
   u32 visible_pass2 = 0;  // occlusion pass 2's
   u32 visible_sw = 0;     // the software rasterizer's
@@ -666,6 +707,13 @@ struct Stats {
   u32 shadow_pairs = 0;
   u32 shadow_fallback = 0;
   u32 shadow_pairs_per_cascade[gfx::k_max_shadow_cascades] = {};
+  // **Lamps in the maps** (R461; renderer.md, the section of that name): the lamps given a map this
+  // frame, the lit spots given none for a cone too wide for one (`k_lamp_map_min_cos`), and the
+  // pairs the lamps' runs drew, which `shadow_pairs` and `shadow_fallback` count too, one frame
+  // late as they are. All zero with `renderer.shadow.lamp_maps` at 0.
+  u32 lamp_maps = 0;
+  u32 lamp_maps_too_wide = 0;
+  u32 lamp_map_pairs = 0;
   u32 visible_min = ~u32{0};
   u32 visible_max = 0;
   // **The visible list's runs, sized by the frame** (W51-5; renderer.md, "The visible list's runs
@@ -738,8 +786,8 @@ struct Stats {
   // **Lights by reach** (gfx/light_grid.h; renderer.md, "Lights by reach"; R87): the last
   // recorded frame's grid — its cells, and the set bits over them (a light counted once in each
   // cell its reach touches) — or 0 and 0 when it built none (no light with a reach,
-  // `renderer.lights.grid` off, or a grid whose cell at the eye held every light, R87's mend) and
-  // every pixel walked the whole array.
+  // `renderer.lights.grid` off, or a grid whose cell at the eye would hold every light; R87's mend,
+  // R214) and every pixel walked the whole array.
   u32 light_grid_cells = 0;
   u32 light_grid_refs = 0;
   // **The cap on the shadow rays a pixel traces** (renderer.md; R213), one frame late like the
@@ -971,6 +1019,9 @@ class SceneRenderer {
     // overrides it either way. What the renderer changes it puts back, the priority the thread had
     // before: on that thread when the frames move to another, and when the renderer goes.
     u8 frame_priority = 0;
+    // A test's (T448): the zones the GPU timer holds a frame, 0 the renderer's own sum. No host
+    // sets it; `timer_capacity_tests.cpp` makes a timer too small with it.
+    u32 timer_zones = 0;
   };
 
   SceneRenderer() noexcept = default;
@@ -1051,6 +1102,8 @@ class SceneRenderer {
   // maps. The fit is the CPU's (`fit_shadow_cascades`), so this is what the frame used, not a
   // readback.
   const ShadowCascades& shadow_cascades() const noexcept { return cascades_; }
+  // The lamps with a map in the frame last recorded (R461); none with the switch off.
+  const LampShadowMaps& lamp_shadow_maps() const noexcept { return lamp_maps_; }
   // The scene's sky (sky.h): inactive for a scene that names none. Its buffers are what the
   // reference path tracer reads after a frame has built them.
   const SkyPass& sky() const noexcept { return sky_; }
@@ -1128,6 +1181,13 @@ class SceneRenderer {
                                          std::string* why = nullptr);
   void release_texture(u64 key) noexcept;
   bool texture_resident(u64 key) const;
+  // **Whether these instances can be drawn exactly now** (W170; texture.md, "Stage 1", item 5):
+  // with `renderer.textures.bound` on, false while a texture the load holds by level lacks a level
+  // an instance of a tile's mesh can need where it will stand; the level is asked of the reader,
+  // and recorded frames bring it in. Asked before a tail that adds the instances is handed over;
+  // one handed over without asking is drawn from the levels held until the reader's land. True with
+  // the bound off, under a ceiling, and before the first frame.
+  bool textures_ready(std::span<const SceneInstance> instances) noexcept;
 
   // ---- one frame ------------------------------------------------------------------------------
   // Waits for the slot to come free, folds the statistics and timings of the frame that last
@@ -1266,13 +1326,32 @@ class SceneRenderer {
   u32 resolve_diagnose() const noexcept { return resolve_diagnose_; }
   // Whether the sun pass's pipeline was made, which a frame that shades then records (R283).
   bool sun_pass_built() const noexcept { return pipelines_.sun_pass.pipeline.valid(); }
+  // **The sun's ray on alternating pixels** (R162; src/sun_alternate.h): the device bytes it keeps,
+  // zero without `renderer.shadow.sun_alternate`; the bits the last submitted frame wrote — each
+  // view's plane of the pixels whose own ray was asked, then of those it was blocked for — or null;
+  // and whether that frame could take answers from the one before it. For a test and a report.
+  u64 sun_alternate_bytes() const noexcept;
+  const gfx::BufferResource* sun_alternate_history() const noexcept;
+  bool sun_alternate_carries() const noexcept;
+  // Whether the water's reflection is a pass of its own in this renderer (R380): the switch as its
+  // creation read it, where nothing refused it, and the pass's pipeline made.
+  bool water_reflect_pass_built() const noexcept {
+    return water_reflect_pass_ && pipelines_.water_reflect.pipeline.valid();
+  }
   // **The eye's adaptation as the last submitted frame left it** (exposure.h): waits for the
   // device. False when adaptation is off in this renderer.
   bool exposure_state(ExposureState& out);
   // **The white balance as the last submitted frame left it** (white_balance.h; R391): its matrix,
   // its source white and, for `sky`, the sky sums it read. Waits for the device. False when
-  // `renderer.display.white` is off in this renderer.
+  // neither the run nor the scene named a white at this renderer's load.
   bool white_balance_state(WhiteBalanceBlock& out);
+  // **The scene's white, moved in play** (R400; renderer.md, "White balance"): the frames submitted
+  // from now on are balanced to `white` at `degree` in [0, 1], `Off` included; between
+  // `begin_frame` and `submit_frame` it moves the frame begun. Makes nothing and waits for nothing,
+  // so a host may say it every frame. False, and nothing moved, where the scene
+  // named no white (nothing was made to balance with) or the run named one (`ResolvedSettings::
+  // white_by_scene`), and for a degree out of its range.
+  bool move_white(gfx::DisplayWhite white, f32 degree) noexcept;
   // The next frame has no frame before it (`FrameDesc::history_reset`, for a host that knows before
   // it has a frame to say it on). Nothing without `renderer.reconstruction.inputs`.
   void reset_history() noexcept;
@@ -1427,6 +1506,11 @@ class SceneRenderer {
     gfx::ComputePipeline deform_alloc_tiles;
     gfx::ComputePipeline deform_alloc_scan;
     gfx::ComputePipeline deform_alloc_place;
+    // live_fit.slang (W241; live_fit.h): a live body's levels fitted to its state, built only for
+    // a scene with a body `renderer.water.live_levels` left its levels.
+    gfx::ComputePipeline live_fit_pyramid;
+    gfx::ComputePipeline live_fit_spans;
+    gfx::ComputePipeline live_fit_write;
     gfx::ComputePipeline hiz;
     gfx::ComputePipeline records;
     // clas_records.slang's ranges (two dispatches, and five more past the capacity: the cut's
@@ -1457,6 +1541,9 @@ class SceneRenderer {
     // The same module's `sun_pass_main`: the sun's ray for every pixel, a bit a pixel (R283), built
     // only where the resolve's pipelines are made with the sun pass.
     gfx::ComputePipeline sun_pass;
+    // water_reflect_pass.slang (R380): the water's reflection rays and their hits' shading, built
+    // only for a renderer that draws them in a pass of their own (`water_reflect_pass_`).
+    gfx::ComputePipeline water_reflect;
     gfx::ComputePipeline motion;
     // gi_update.slang: the world-space cache's sample and fold passes (R69; renderer.md, "Indirect
     // light: the world-space cache"), built only where `renderer.gi.mode` is on.
@@ -1517,7 +1604,9 @@ class SceneRenderer {
     // The half pass's answers, one u32 per 2x2 block of every view's region, back to back (R126;
     // renderer.md, "A shading rate by region"), each view's followed by the sun pass's mask, a bit
     // a pixel, where the renderer runs the sun pass (R283, R288): made by the first frame that
-    // records either pass, so a frame at full rate keeps none resident.
+    // records either pass, so a frame at full rate keeps none resident. Under the water's
+    // reflection pass (R380) the mask's words are always there and two planes of radiance follow
+    // them, 24 bytes a pixel.
     gfx::BufferResource half;
     u64 half_words = 0;
     Vector<ViewTarget> views;
@@ -1528,8 +1617,9 @@ class SceneRenderer {
     bool hiz_dirty = true;
     // `want_sun_mask`: the renderer's resolve reads the sun pass (R283), fixed for its life, so
     // each view's share of `half` takes the mask behind its blocks; without it, the blocks alone.
+    // `want_water_reflect` (R380), as fixed: the mask and the reflection's planes behind it.
     bool create(const gfx::Device& device, const ViewSet& views, bool want_hiz, bool want_depth,
-                bool want_sun_mask, std::string* error);
+                bool want_sun_mask, bool want_water_reflect, std::string* error);
     // Makes the Hi-Z and the depth image if a frame wants them and they are not made: at a create
     // or a resize, or at the frame a setting first asks for one (never in a steady state, since a
     // made target is kept until the next resize). A new pyramid is marked dirty, so it is cleared.
@@ -1590,16 +1680,37 @@ class SceneRenderer {
   // The cull's instance pass and its buffers (src/cull_instances.h; R16, R173): made with the
   // renderer, its buffers sized by the first frame that culls instances first.
   struct CullInstances* cull_instances_ = nullptr;
+  // The live bodies' levels fitted to their state (W241; live_fit.h, src/live_fit.cpp): empty, and
+  // records nothing, for a scene with no body `renderer.water.live_levels` left its levels.
+  // `live_fit_of_` is each fitted body's place among the scene's live ones.
+  LiveFitPass live_fit_;
+  Vector<u32> live_fit_of_;
+  Vector<u64> live_fit_grids_;  // this recording's grid records, one a fitted body
+  bool create_live_fit(std::string* error);
+  // Records the pass where there is a body to fit, and hands back the LOD table's handle: `table`
+  // where the frame had imported it, an import of its own otherwise. `record_frame` declares it
+  // with the scene's other tables, so every pass that reads the scene stands after the fit.
+  gfx::RgBuffer record_live_fit(gfx::RenderGraph& graph, gfx::RgBuffer table);
   // The engine's own accumulation (src/accumulation_pass.h): null unless
   // `renderer.reconstruction.accumulation` is on or mean.
   class AccumulationPass* accumulation_ = nullptr;
+  // The sun's ray on alternating pixels (src/sun_alternate.h; R162): null unless
+  // `renderer.shadow.sun_alternate` is on beside what it needs (settings.cpp says what). The
+  // functions are sun_alternate.cpp's; `dispatch_sun_pass` records one view of the sun pass, with
+  // whichever of the two pipelines its slot holds.
+  class SunAlternate* sun_alternate_ = nullptr;
+  void embed_sun_alternate();
+  bool create_sun_alternate(std::string* error);
+  void destroy_sun_alternate() noexcept;
+  void dispatch_sun_pass(gfx::CommandList cb, u32 view, u64 resolve_address, u32 width,
+                         u32 height) const;
   // A provider found by name (src/reconstruction_pass.h; R159): null unless
   // `renderer.reconstruction.provider` names one other than the engine's own.
   class ReconstructionPass* reconstruction_ = nullptr;
   // The eye's adaptation (src/exposure_pass.h; R168): null unless `renderer.exposure.adapt` or the
   // scene's `Sky.exposure: Adapted`.
   class ExposurePass* exposure_ = nullptr;
-  // The white balance (src/white_balance_pass.h; R391): null unless `renderer.display.white`.
+  // The white balance (src/white_balance_pass.h; R391, R400): null unless a white was named.
   class WhiteBalancePass* white_balance_ = nullptr;
   // Which level of each texture the frames asked for (src/texture_feedback.h; R172): null unless
   // `renderer.textures.feedback` names a file.
@@ -1648,6 +1759,34 @@ class SceneRenderer {
   // The module's embedded SPIR-V into the library; nothing is loaded until a pipeline names it.
   void add_drawn_only_shader();
   bool drawn_only_refused_logged_ = false;  // a frame was refused the switch, said once
+  // **The water's reflection in a pass of its own** (R380; src/scene_renderer_water_reflect.cpp).
+  // `latch_water_reflect_pass` reads `renderer.water.reflect_pass` once, at the creation and after
+  // the views are laid out, and says in the log why it refuses it; `water_reflect_pass_frame`:
+  // whether a frame of this shading mode records the pass.
+  void add_water_reflect_shaders();
+  void latch_water_reflect_pass(const GpuScene& scene);
+  bool water_reflect_pass_frame(u32 shade_mode) const noexcept;
+  struct WaterReflectInputs {
+    gfx::RgBuffer planes;  // `Targets::half`, whose last words a view are the pass's
+    u32 views = 0;
+    // What a hit's light and the air before it read: the sky's transmittance, view, aerial and
+    // frame tables, and the bounce's cells. A handle the frame did not import is not valid, and
+    // declares nothing.
+    gfx::RgBuffer light[5];
+    gfx::RgBuffer far_field[3];    // the reflections' far structures (R260), as `light`
+    u64 params[k_max_views] = {};  // each view's resolve block, which the pass reads as it is
+    // What the receiver's reconstruction and the rays read: `record_frame`'s declaration for the
+    // sun passes, by its own handles. Called while the pass is added, so `user` outlives it.
+    void (*receiver)(const void* user, gfx::PassBuilder& builder) = nullptr;
+    const void* user = nullptr;
+    template <typename Reads>
+    void read_as(const Reads& reads) noexcept {
+      receiver = [](const void* own, gfx::PassBuilder& b) { (*static_cast<const Reads*>(own))(b); };
+      user = &reads;
+    }
+  };
+  void add_water_reflect_pass(gfx::RenderGraph& graph, const WaterReflectInputs& in);
+  bool water_reflect_pass_ = false;
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
   bool record_frame_steps(gfx::RenderGraph& graph, gfx::BindlessSet& bindless, u32 slot,
@@ -1672,6 +1811,7 @@ class SceneRenderer {
     gfx::ComputePipeline half_sun;
     gfx::ComputePipeline sun_pass;
     gfx::ComputePipeline gi_sample;
+    gfx::ComputePipeline water_reflect;  // R380, only where the load made its own
     void destroy(const gfx::Device& device) noexcept;
   };
   // One set being made. Formed on the frame's thread before its `want`; read and written by the
@@ -1683,7 +1823,9 @@ class SceneRenderer {
     ScenePipelineFacts pipeline_facts;
     const gfx::Shader* resolve = nullptr;
     const gfx::Shader* half = nullptr;  // where the resolve traces shadows
+    const gfx::Shader* sun_alternate = nullptr;  // where the sun pass alternates (R162)
     const gfx::Shader* gi = nullptr;    // where the bounce is on
+    const gfx::Shader* water_reflect = nullptr;  // where the reflection is a pass (R380)
     bool one_draw = false;
     bool linear = false;
     bool refused = false;        // a module could not be had: held for good, said once
@@ -1811,6 +1953,10 @@ class SceneRenderer {
   u32 shadow_texture_slot_ = gfx::BindlessSet::k_invalid_slot;
   u32 shadow_sampler_slot_ = gfx::BindlessSet::k_invalid_slot;
   ShadowCascades cascades_;
+  // R461: this frame's lamps with a map, whose runs follow the cascades', and per frame slot how
+  // many cascades it drew, which is where they began.
+  LampShadowMaps lamp_maps_;
+  Vector<u32> slot_cascades_;
   // The scene's fires (fire.h): its own and its placed props', found again when the tail changes,
   // and this frame's burnt at the world's clock (reserved once: a frame allocates nothing).
   FireSet fires_;
@@ -1926,6 +2072,7 @@ class SceneRenderer {
   // R327: the cache's frame count each slot's frame ran its bounce to, 0 for a frame that ran none:
   // only such a frame copied its counts into the slot's statistics block.
   Vector<u32> slot_gi_frame_;
+  Vector<FrameTransferCounts> slot_transfer_;  // R227: a slot's frame's; empty with the count off
   Vector<u32> slot_holes_;
   Vector<u32> slot_table_slots_;  // and what it wrote into the table set it flipped to
   Vector<u32> slot_table_pairs_;
@@ -1948,6 +2095,10 @@ class SceneRenderer {
   GpuScene::TableUpdate tables_;  // the frame being recorded's table update; its copies are kept
   // The frame being recorded's terrain levels: its table, the fields it copies in and reads.
   GpuScene::TerrainUpdate terrain_frame_;
+  // Its geometry copies by pair of buffers, and one pair's regions (R440, src/geometry_copies.h):
+  // empty while runs are off; else kept, with the staged list's capacity, so no frame allocates.
+  Vector<u32> geometry_order_;
+  Vector<gfx::BufferCopy> geometry_regions_;
   // The frame being recorded's record upload: instances moved and ring slots' records since the
   // last frame (GpuScene::prepare_records); its lists are kept, so a frame of moves allocates none.
   GpuScene::RecordUpdate records_;
@@ -2058,6 +2209,16 @@ class SceneRenderer {
   void cancel_rt_step();
   void note_rt_step(u32 before, u32 references_before);
   void note_rt_bytes() noexcept;
+  // **The cluster cache grown from use** (R268; rt_cache_growth.h; renderer.md, "The cache grown
+  // from use"): the policy fed each folded frame's overflow, the MiB it last asked for (0: none),
+  // the submission number of the first frame recorded against the cache as it is, and the step a
+  // `begin_frame` that took none of the chain's asks of the worker or takes from it.
+  RtCacheGrowth rt_cache_growth_;
+  u32 rt_cache_grow_to_ = 0;
+  u64 rt_cache_grown_at_ = 0;
+  void reset_rt_cache_growth();
+  void note_rt_cache_grown() noexcept;
+  void step_rt_cache();
 };
 
 }  // namespace engine::renderer

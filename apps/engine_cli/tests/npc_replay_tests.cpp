@@ -394,20 +394,48 @@ TEST_CASE("npc: residents that cross the simulated edge, streamed, saved, loaded
 
 // The migration corpus's resident save (content/migration-corpus/README.md, "Adding a version"):
 // a small resident world, streamed 300 ticks and saved, into `ENGINE_SAVE_CORPUS_NPC_OUT` when that
-// is set. Without the variable it does nothing, so the suite never writes into the repository.
+// is set: a new directory under the tests' scratch root, the one place this host may write. Without
+// the variable it does nothing, so the suite never writes into the repository.
 TEST_CASE("save corpus: write the resident save when asked") {
   const std::string out = test::detail::environment("ENGINE_SAVE_CORPUS_NPC_OUT");
-  if (out.empty()) return;
+  if (out.empty()) {
+    MESSAGE("ENGINE_SAVE_CORPUS_NPC_OUT is not set: no save written");
+    return;
+  }
   const test::TempDir tmp("cli_npc_corpus_write");
   REQUIRE(tmp.ok());
   const std::string doc = tmp.file("doc");
-  make_world(doc, resident_world(400));
+  const npc::GeneratorParams params = resident_world(400);
+  make_world(doc, params);
   Host host;
   REQUIRE(host.ok);
   const std::string s = "{\"session\":\"" + open_session(host, doc) + "\"";
+  // One resident's routine interrupted as an author does it (npc.md, "An override"), so a committed
+  // file holds the four properties of `Resident` version 3: it eats at its service place from 2 s
+  // until 5.5 s, in force at the save (5 s) and over inside the second the corpus test runs on.
+  char who[Id128::k_hex_length + 1];
+  npc::resident_id(params.seed, 0).to_hex(who);
+  const std::string set =
+      std::string("{\"kind\":\"SetProperty\",\"id\":\"") + who + "\",\"name\":\"override_";
+  const JsonValue applied = host.call(
+      "doc.apply",
+      s + ",\"commands\":[" + set + "from\",\"value\":2000000}," + set +
+          "until\",\"value\":5500000}," + set + "state\",\"value\":\"Eating\"}," + set +
+          "place\",\"value\":\"Service\"}]," +
+          R"("attribution":{"actor":"save-test","role":"environment","task":"t","rationale":"a resident sent to eat"}})");
+  REQUIRE(at(result_of(applied), "committed") == JsonValue(true));
   REQUIRE(number(result_of(host.call("session.run_headless",
                                      s + ",\"seconds\":5" + stream_params() + "}")),
                  "tick") == 300);
+  // In force, and written back: no save is written of a resident that is not where it was sent.
+  const JsonValue got = host.call("doc.get", s + ",\"id\":\"" + who + "\"}");
+  const JsonValue& resident = at(result_of(got), "properties");
+  REQUIRE(text(resident, "state") == "Eating");
+  REQUIRE(number(resident, "next_event") == 5'500'000);
+  REQUIRE(number(resident, "override_from") == 2'000'000);
+  REQUIRE(number(resident, "override_until") == 5'500'000);
+  REQUIRE(text(resident, "override_state") == "Eating");
+  REQUIRE(text(resident, "override_place") == "Service");
   const JsonValue saved = host.call("session.save_game", s + ",\"path\":" + json_string(out) + "}");
   MESSAGE("wrote " << out << ": " << write_json(result_of(saved), JsonWriteOptions{false}));
 }

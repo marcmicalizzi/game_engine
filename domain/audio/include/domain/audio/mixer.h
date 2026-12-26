@@ -439,6 +439,7 @@ class Mixer {
   Vector<SourceSpatial> sources_;
   Vector<NoiseState> noise_;   // a shaped-noise voice's state, by slot (noise_voice.h)
   Vector<f32> decoder_state_;  // voices x decoder_->state_floats
+  Vector<f32> decoder_table_;  // decoder_->table_floats: written once, by its `prepare` (S40)
   Vector<f32> air_state_;      // the air's low-pass, two channels a voice (S114)
   f32 air_db_per_m_8k_ = 0.0f;
   f32 air_db_per_m_1k_ = 0.0f;

@@ -18,7 +18,7 @@ set(_content_deps base containers math hash time log platform jobs io json geome
     assets atlas texture content_build image)
 set(_content_tests tests/content_tests.cpp tests/determinism_tests.cpp tests/limit_dump_tests.cpp
     tests/normal_cases_tests.cpp tests/texture_tests.cpp tests/ground_tests.cpp tests/facts_tests.cpp
-    tests/static_kit_tests.cpp)
+    tests/static_kit_tests.cpp tests/pdb_name_tests.cpp)
 if(TARGET engine::tissue)
   list(APPEND _content_deps tissue schemas)
   list(APPEND _content_tests tests/tissue_tests.cpp)
@@ -49,8 +49,9 @@ if(TARGET engine::city)
 endif()
 # The audio capability's derived step, the `.clip` (docs/subsystems/audio.md, "Built clips"), the
 # same way: `build` of a WAV, FLAC or MP3, a manifest's "clips" and `info` of a `.clip` exist when
-# this configuration has audio. content_build holds the step's table, not the capability, so it is
-# this app that links audio and hands the step over (clip_commands.cpp).
+# this configuration has audio. The step registers itself with content_build from the audio module
+# (domain/audio/src/clip_step.cpp), so linking the capability is all this app does for it; `info`
+# reads the file here (clip_commands.cpp).
 # The npc generator's command; its test runs either way, and without the capability checks the
 # refusal.
 list(APPEND _content_tests tests/npc_tests.cpp)
@@ -156,9 +157,10 @@ engine_app(NAME engine_content OUTPUT engine-content
           facts_commands.cpp
           alpha_merge_commands.cpp
           flow_commands.cpp flow_solve.cpp
-          dwellings_commands.cpp village_commands.cpp
+          dwellings_commands.cpp village_commands.cpp micromaps_commands.cpp
   DEPS ${_content_deps}
   E2E_TESTS ${_content_tests} tests/soil_tests.cpp tests/morphs_tests.cpp tests/matgen_tests.cpp
+            tests/micromaps_tests.cpp
   # engine-content links the renderer for its scene reader and opens no GPU device, and its tests
   # start nothing else: they run in the CPU pool, not a GPU chain (roadmap T170, what-to-run.md,
   # "Tests that open no device"). A command that opens one takes this off.

@@ -53,7 +53,7 @@ inline constexpr u32 k_pt_alpha_masks = 8u;
 // is the default (R346; docs/experiments/line-light-grounding.md, "Stage 2").
 inline constexpr u32 k_pt_one_lamp = 16u;
 
-// Mirrors PathTraceParams in path_trace.slang. 384 bytes.
+// Mirrors PathTraceParams in path_trace.slang. 432 bytes, the last 48 read by the wet module alone.
 struct PathTraceParams {
   // Clip space to the world direction of a primary ray, `clip_to_ray(projection, view)`
   // (view_ray.h): the camera's rotation and projection, never its position.
@@ -143,6 +143,22 @@ struct PathTraceParams {
   u64 lamps = 0;
   u32 lamp_count = 0;
   u32 lamps_pad = 0;
+  // **The ground's wetness** (R344): what `water_ground_wetness_of` (water_ground.slang) reads of a
+  // block, by `ResolveParams`' names and with the values the frame's resolve was given — the shore
+  // records, the frame's place's copies of the live bodies' grids, the water's clock and the tide's
+  // phase, the white tier, and of `shadow_flags` the wet ground's two measurement bits alone. Read
+  // by the wet module (path_trace_water.slang), which a scene with a record or a live body takes; 0
+  // everywhere in every other scene, whose module does not declare them. Three rows (384 to 432).
+  u64 water_shores = 0;  // WaterShore[water_shore_count]
+  u64 water_live = 0;    // WaterLiveGrid[water_live_count]
+  u32 water_shore_count = 0;
+  u32 water_live_count = 0;
+  u32 water_live_flags = 0;
+  u32 water_white_tier = 0;
+  f32 water_time_s = 0.0f;
+  f32 water_tide_phase = 0.0f;
+  u32 shadow_flags = 0;
+  u32 water_pad = 0;
 };
 
 // A linear-space colour into the byte a UNORM target would hold, in double precision so the
@@ -154,7 +170,7 @@ inline u32 pack_unorm_rgba8(Vec4 color) noexcept {
   };
   return quantize(color.x) | (quantize(color.y) << 8) | (quantize(color.z) << 16) | (255u << 24);
 }
-static_assert(sizeof(PathTraceParams) == 384);
+static_assert(sizeof(PathTraceParams) == 432);
 static_assert(sizeof(PathTraceParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 
 // Russian roulette starts after this many scattering events, so a short path is never cut and a

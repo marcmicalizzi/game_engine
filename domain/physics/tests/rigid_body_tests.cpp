@@ -252,6 +252,40 @@ TEST_CASE("physics: contact begin is reported once per pair") {
   CHECK(seen_user_data);
 }
 
+TEST_CASE("physics: a contact's begin says how fast the two closed - before the solve") {
+  // sqrt(2 g h) for a drop of 5 cm, half a metre and a metre and a quarter.
+  const f32 heights[] = {0.05f, 0.5f, 1.25f};
+  for (const f32 height : heights) {
+    CAPTURE(height);
+    World world;
+    REQUIRE(world.init(small_world_options()) == Status::Ok);
+    add_ground(world);
+    ShapeId shape;
+    REQUIRE(world.create_box(Vec3(0.5f, 0.5f, 0.5f), shape) == Status::Ok);
+    BodyDesc desc;
+    desc.shape = shape;
+    desc.transform.position = place(Vec3(0.0f, 0.5f + height, 0.0f));
+    BodyId box;
+    REQUIRE(world.create_body(desc, box) == Status::Ok);
+    f32 first = -1.0f;
+    bool later = false;
+    for (u32 i = 0; i < 90; ++i) {
+      REQUIRE(world.step() == Status::Ok);
+      for (const ContactEvent& event : world.contact_events()) {
+        CHECK(event.approach_speed >= 0.0f);
+        if (event.phase != ContactPhase::Begin) {
+          later = later || event.approach_speed != 0.0f;
+        } else if (first < 0.0f) {
+          first = event.approach_speed;
+        }
+      }
+    }
+    CHECK_FALSE(later);
+    // A step of gravity is 0.16 m/s, and the backend may meet the ground a step early or late.
+    CHECK(std::abs(first - std::sqrt(2.0f * 9.81f * height)) < 0.35f);
+  }
+}
+
 TEST_CASE("physics: the debris pool recycles the oldest piece") {
   WorldOptions options = small_world_options();
   options.debris_cap = 4;

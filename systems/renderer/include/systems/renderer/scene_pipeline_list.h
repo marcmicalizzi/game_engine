@@ -44,6 +44,7 @@ struct ScenePipelineFacts {
   bool specular = false;     // a declared reflectance (`has_specular_materials`, R234)
   bool reflect = false;      // a smooth material (`has_reflective_materials`, R71)
   bool transmit = false;     // a material seen through (`has_transmitting_materials`, R235)
+  bool pane_share = false;   // a pane gives up its share (`gives_transmitted_share`, R270)
   bool projection = false;   // a projected material (`has_projected_materials`, R236)
   bool masked = false;       // an alpha-tested material (`has_masked`)
   bool morphed = false;      // morph targets (`GpuScene::morphed`)
@@ -54,16 +55,39 @@ struct ScenePipelineFacts {
   bool sky_adapted = false;  // that sky asks for the eye's adaptation (`SkyExposure::Adapted`)
   bool sky_glow = false;     // that sky declares a lit region's glow (`SkyPass::has_glow`, W350)
   bool wet_reach = false;    // the wet ground's reach table is held (`GpuScene::water_reach`, R330)
+  // The renderer draws the water's reflection in a pass of its own (R380): not the scene's word but
+  // the renderer's, read once from `renderer.water.reflect_pass` and refused where it cannot be
+  // (`SceneRenderer::water_reflect_pass_built`), so the pass and the resolve that reads it agree.
+  bool water_reflect_pass = false;
+  bool vertex_color = false;  // the meshes' colours are held (`SceneData::vertex_colors`, R244)
+  bool tint = false;          // an instance declares a tint (`SceneData::tinted`, R261)
+  bool whitecaps = false;  // an open body carries whitecaps (`water_whitecaps_held`, W133)
+  bool live_fit = false;   // a live body's levels are fitted to its state (live_fit.h, W241)
+  bool coat = false;       // a clear coat (`has_coated_materials`, R469)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 
 // The resolve's module and its specialization (R177, R213, R234, R71, R235, R236, R283).
 struct ResolvePipelineChoice {
-  const char* module = nullptr;  // its name in the shader library (`resolve_module_name`)
+  // Its name in the shader library (`resolve_module_name`, or R462's `water_march_module`).
+  const char* module = nullptr;
   gfx::Specialization specialization;
 };
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
                                               u32 diagnose) noexcept;
+// Whether these facts and shadows make the water's reflection pass (R380), and the pass's module
+// and specialization: the resolve's own word without the constant that makes it read the pass, so
+// a hit is shaded by the terms the resolve would have shaded it by.
+bool water_reflect_pass_made(const ScenePipelineFacts& facts, bool shadows) noexcept;
+ResolvePipelineChoice water_reflect_pass_choice(const ScenePipelineFacts& facts,
+                                                u32 diagnose) noexcept;
+// R261: `gfx::k_spec_scene_tint` where an instance of the scene declares a tint, and `spec` as it
+// was otherwise: the one rule the choice above, the resolve's class folds, the bounce's sampling
+// pass and the reference path tracer take, so no reader of a tinted scene is made without it.
+void scene_tint_specialize(gfx::Specialization& spec, bool tinted) noexcept;
+// R469: `gfx::k_spec_scene_coat` where a material of the scene holds a clear coat, by the same rule
+// and for the same four readers.
+void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept;
 
 // The settings read at the load that choose pipelines beyond the resolved settings.
 struct ScenePipelineOptions {
@@ -77,7 +101,7 @@ struct ScenePipelineOptions {
   // the encode, and the classes' linear twins (`SceneRenderer::linear_wanted`).
   bool frame_passes = false;
   bool exposure = false;           // the eye's adaptation (`exposure_options_from_tunables`)
-  bool white_sky = false;          // the white balance from the sky (`renderer.display.white`)
+  bool white_sky = false;          // the white balance from the sky (`white_balance_reads_sky`)
   bool texture_feedback = false;   // `TextureFeedback::path_wanted` names a file
   bool texture_residency = false;  // the scene's textures have a ceiling (`texture_residency_run`)
   bool accumulation = false;       // the engine's own accumulation (`Accumulation` not off)

@@ -88,7 +88,9 @@ changes only when stamped and nothing walks the window each frame.
   516 KiB a slot for rows, and for columns every row that held a lean. The first upload after the
   first stamp is the whole ring, 2 MiB a slot. On a frame that copies, the device buffer is taken as
   last read everywhere, so the copy waits for the frame in flight whose motion pool still reads its
-  slot's region (the record upload's rule).
+  slot's region (the record upload's rule). Since R419 the region is the frame's place's and not
+  its slot's, and since R423 the rows a recording took are dirty again unless the queue accepted
+  that recording ([renderer](../subsystems/renderer.md#the-frames-place)).
 - **How it moves without a copy**: a cell's place in the ring is its lattice index modulo the side
   (the lattice is the world's, from its origin, in whole cells), so the window moves by changing its
   corner. The rows and columns that leave are cleared, and they are exactly the ones the new ground

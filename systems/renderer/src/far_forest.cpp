@@ -187,6 +187,16 @@ void make_form(const geometry::ClusterLodMesh& dag, const SourceMesh& source, Fa
 
 // ---- one far tile ------------------------------------------------------------------------------
 
+// One part of a tile: a material of a mesh over the trees that have it and one tint (R261), so a
+// tinted tree's part is a part of its own whose material is the product. Untinted, one part per
+// (mesh, material) in the order it always was.
+struct FarPart {
+  u64 id = 0;    // mesh << 32 | material + 1
+  u32 tint = 0;  // `FarForestInstance::tint`
+  u32 mesh() const noexcept { return static_cast<u32>(id >> 32); }
+  i32 material() const noexcept { return static_cast<i32>(static_cast<u32>(id)) - 1; }
+};
+
 struct TileJob {
   // In.
   i32 x = 0;
@@ -201,7 +211,7 @@ struct TileJob {
   // Out.
   geometry::ClusterLodMesh mesh;
   Vector<u32> part_of_cluster;
-  Vector<u64> parts;  // (mesh << 32 | material + 1), sorted: the tile's materials
+  Vector<FarPart> parts;  // by id, then tint: the tile's materials
   u64 key = 0;
   u32 triangles = 0;
   bool hit = false;
@@ -296,6 +306,9 @@ u64 tile_key_of(const TileJob& job) noexcept {
     h = hash_bytes(&instance.transform.rotation, sizeof(Quat), h);
     h = hash_bytes(&instance.transform.scale, sizeof(Vec3), h);
     h = hash_bytes(&instance.origin, sizeof(WorldPos), h);
+    // R261: a tint splits the tile's parts. Only where there is one, so an untinted tile's key and
+    // its entry are what they were.
+    if (instance.tint != 0) h = hash_combine(h, instance.tint);
   }
   return h;
 }
@@ -399,12 +412,14 @@ bool read_entry(const std::string& path, u64 key, geometry::ClusterLodMesh& mesh
   return true;
 }
 
-// One part of a tile — one material of one mesh, over every tree of the tile that has it — as a
-// DAG: with a cross level when the mesh's form is a star (an element a tree, the cross held to the
-// largest of its trees' measured errors), else one level of clusters that never coarsen, which is
-// what the mesh itself draws from that far.
-bool build_part(const TileJob& job, u32 mesh_index, i32 material, geometry::ClusterLodMesh& out,
+// One part of a tile — one material of one mesh, over every tree of the tile that has it and the
+// part's tint — as a DAG: with a cross level when the mesh's form is a star (an element a tree, the
+// cross held to the largest of its trees' measured errors), else one level of clusters that never
+// coarsen, which is what the mesh itself draws from that far.
+bool build_part(const TileJob& job, const FarPart& part, geometry::ClusterLodMesh& out,
                 u32& triangles, std::string& error) {
+  const u32 mesh_index = part.mesh();
+  const i32 material = part.material();
   const FarForm& form = job.forms[mesh_index];
   Vector<Vec3> positions;
   Vector<Vec3> normals;
@@ -417,7 +432,7 @@ bool build_part(const TileJob& job, u32 mesh_index, i32 material, geometry::Clus
   f32 cross_error = 0.0f;
   for (const u32 i : job.trees) {
     const FarForestInstance& instance = job.instances[i];
-    if (instance.mesh != mesh_index) continue;
+    if (instance.mesh != mesh_index || instance.tint != part.tint) continue;
     bool has = false;
     for (const i32 m : form.material)
       has = has || m == material;
@@ -512,10 +527,16 @@ void run_tile(void* data) {
   for (const u32 i : job.trees) {
     const FarForestInstance& instance = job.instances[i];
     for (const i32 m : job.forms[instance.mesh].material)
-      job.parts.push_back(part_id(instance.mesh, m));
+      job.parts.push_back(FarPart{part_id(instance.mesh, m), instance.tint});
   }
-  std::sort(job.parts.begin(), job.parts.end());
-  job.parts.erase(std::unique(job.parts.begin(), job.parts.end()), job.parts.end());
+  std::sort(job.parts.begin(), job.parts.end(), [](const FarPart& a, const FarPart& b) {
+    return a.id != b.id ? a.id < b.id : a.tint < b.tint;
+  });
+  job.parts.erase(std::unique(job.parts.begin(), job.parts.end(),
+                              [](const FarPart& a, const FarPart& b) {
+                                return a.id == b.id && a.tint == b.tint;
+                              }),
+                  job.parts.end());
   job.key = tile_key_of(job);
   const FarForestOptions& options = *job.options;
   const std::string path =
@@ -537,10 +558,8 @@ void run_tile(void* data) {
   Vector<geometry::ClusterLodMesh> built(job.parts.size());
   job.triangles = 0;
   for (u32 p = 0; p < job.parts.size(); ++p) {
-    const u32 mesh = static_cast<u32>(job.parts[p] >> 32);
-    const i32 material = static_cast<i32>(static_cast<u32>(job.parts[p])) - 1;
     u32 triangles = 0;
-    if (!build_part(job, mesh, material, built[p], triangles, job.error)) {
+    if (!build_part(job, job.parts[p], built[p], triangles, job.error)) {
       job.error =
           "far tile (" + std::to_string(job.x) + ", " + std::to_string(job.z) + "): " + job.error;
       return;
@@ -582,13 +601,19 @@ void make_source(const TileJob& job, std::span<const SourceMesh> sources, Source
   out = SourceMesh{};
   out.cache = "none";
   for (u32 p = 0; p < job.parts.size(); ++p) {
-    const u32 mesh = static_cast<u32>(job.parts[p] >> 32);
-    const i32 material = static_cast<i32>(static_cast<u32>(job.parts[p])) - 1;
+    const u32 mesh = job.parts[p].mesh();
+    const i32 material = job.parts[p].material();
     out.part_material.push_back(material < 0 ? -1 : static_cast<i32>(out.data.materials.size()));
     if (material < 0) continue;
     const SourceMesh& source = sources[mesh];
     if (out.texture_ddc.empty()) out.texture_ddc = source.texture_ddc;
     assets::Material copy = source.data.materials[static_cast<u32>(material)];
+    if (job.parts[p].tint != 0) {  // R261: the factor its instances' tint makes of it near
+      const Vec3 tint = gfx::unpack_instance_tint(job.parts[p].tint);
+      copy.base_color.x *= tint.x;
+      copy.base_color.y *= tint.y;
+      copy.base_color.z *= tint.z;
+    }
     const bool records = source.textures.size() == source.data.images.size();
     for (i32* image : {&copy.base_color_image, &copy.metallic_roughness_image, &copy.normal_image,
                        &copy.occlusion_image, &copy.emissive_image}) {

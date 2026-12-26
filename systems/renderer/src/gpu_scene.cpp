@@ -1,4 +1,5 @@
-#include "texture_bound_state.h"  // R172: the bound's state, which `texture_bound_` owns
+#include "texture_bound_reserve.h"  // W169: the staging ring's arithmetic
+#include "texture_bound_state.h"    // R172: the bound's state, which `texture_bound_` owns
 
 #include <core/base/assert.h>
 #include <core/containers/hash_map.h>
@@ -27,6 +28,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/terrain_materials.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
@@ -40,13 +42,14 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <pending_copies.h>
 #include <renderer_log.h>
 
 namespace engine::renderer {
 
 // R71: gpu_scene_textures.cpp's, the least a texture can give at its level nearest 32 x 32.
 namespace detail {
-bool built_texture_least_of(const texture::TextureData& t, Vec4& least);
+bool built_texture_least_of(const texture::TextureData& t, Vec4& least, Vector<u8>& rgba);
 bool decoded_texture_least_of(const image::Image& decoded, bool srgb, Vec4& least);
 }  // namespace detail
 
@@ -256,7 +259,7 @@ struct SceneTexture {
 // level's mean is the image's to within that kernel's and the block encoding's rounding — and
 // decoding at most 256 texels costs nothing at load, where reading level 0 back would cost a
 // decode of the whole image. False for a chain that will not decode.
-bool built_texture_mean(const texture::TextureData& t, Vec4& mean) {
+bool built_texture_mean(const texture::TextureData& t, Vec4& mean, Vector<u8>& rgba) {
   if (t.levels.empty()) return false;
   u32 level = t.levels.size() - 1u;
   for (u32 l = 0; l < t.levels.size(); ++l) {
@@ -265,7 +268,6 @@ bool built_texture_mean(const texture::TextureData& t, Vec4& mean) {
       break;
     }
   }
-  Vector<u8> rgba;
   if (!texture::decode_level(t.format, t.level_bytes(level), t.levels[level].width,
                              t.levels[level].height, rgba))
     return false;
@@ -573,8 +575,8 @@ namespace detail {
 gfx::Format built_texture_format(const texture::TextureData& t) noexcept {
   return texture_gpu_format(t);
 }
-bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean) {
-  return built_texture_mean(t, mean);
+bool built_texture_mean_of(const texture::TextureData& t, Vec4& mean, Vector<u8>& rgba) {
+  return built_texture_mean(t, mean, rgba);
 }
 gfx::SamplerDesc material_sampler_desc(const geometry::TextureSampler& sampler, bool mipmapped) {
   return sampler_desc(sampler, mipmapped);
@@ -687,7 +689,7 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
   view_count_ = resolved.view_count > 0 ? resolved.view_count : 1;
   // Before anything is sized: a cascade's run is part of the visible list, and so of the pool's
   // per-entry table.
-  cascade_count_ = resolved.csm ? resolved.shadow_cascades : 0u;
+  cascade_count_ = resolved.shadow_runs();  // the cascades', and the lamps' behind them (R461)
   cluster_count_ = data.cluster_count();
   leaf_count_ = data.leaf_count();
   instance_count_ = data.instances.size();
@@ -706,8 +708,8 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
   // **The caster policy, per mesh** (renderer.md, "The caster policy"; R95): the species the
   // generator section names (a distance form keeps its source's), its catalogue row's policy as
   // InstanceDesc flag bits, ORed into every instance of the mesh — here for the load's, in
-  // `write_slots` for the tail's. A mesh with no species, or a species with the trees' defaults,
-  // has none, and its instances keep exactly the flags they had.
+  // `write_slots` for the tail's; a scene's own word goes over it (T151). A mesh with neither, or
+  // with the trees' defaults, has none, and its instances keep exactly the flags they had.
   mesh_policy_.assign(data.parts.size(), 0u);
   for (u32 m = 0; m < data.parts.size(); ++m)
     mesh_policy_[m] = mesh_caster_policy(data, m);
@@ -745,6 +747,7 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
     pair_stride_ = pair_count_;
     run_capacity_ = pair_stride_;
   }
+  sweep_ground_m_ = swept_ground_m(ring_slots_.empty() ? nullptr : rings, dynamic_, data.world);
   // Room for the meshes that arrive with their tiles, after the rings' slots: mesh records, an
   // arena of clusters and the vertices and triangles it owns, and no instance or pair — a tile's
   // instances are the tail's (gpu_scene_meshes.cpp; renderer.md, "Meshes that come and go").
@@ -796,7 +799,7 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
   }
 
   if (!bindless_.create(device, bindless_config(), error) || !create_streaming(resolved, error) ||
-      !upload_geometry(resolved, error)) {
+      !upload_geometry(resolved, error) || !create_sward_shade(error)) {
     destroy();
     return false;
   }
@@ -1050,6 +1053,16 @@ namespace {
 // hand-overs between two flips push follows how the tiles bunch, which is timing.
 u32 pending_run_bound(u32 capacity) noexcept { return capacity / 2 + 2; }
 
+// Slots `[from, to)` of the CPU's table take the numbering pending for them (T154): what a sweep of
+// a list of runs calls for the slots it settles (pair_shift.h, R210).
+struct TakeFirstPairs {
+  Vector<gfx::InstanceDesc>& table;
+  void operator()(const PairShift& run, u32 from, u32 to) const {
+    for (u32 slot = from; slot < to; ++slot)
+      table[slot].first_pair = shifted(run, table[slot].first_pair);
+  }
+};
+
 template <class Run>
 void push_run(Vector<Run>& runs, Run run) {
   if (!runs.empty() && runs.size() == runs.capacity()) {
@@ -1091,6 +1104,7 @@ void reserve_table_update(GpuScene::TableUpdate& out, u32 runs) {
 }  // namespace
 
 void GpuScene::mark_instance_written(u32 instance) {
+  reflect_far_.note_written(instance);  // R276: its kept top level is stale once this is staged
   if (!dynamic_) {
     pending_instance_writes_.push_back(instance);
     return;
@@ -1684,6 +1698,7 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
         }
         if (!make_instance(*data_, source, 0, probe, error)) return false;
       }
+      if (!check_tail_tint(*data_, source, error)) return false;  // R261
       // **A deformed tail instance** — skinned, or of a mesh with morph channels, which deforms
       // whatever the flags say — is the next stage (renderer.md, "The pool and the chain over
       // the tail"): the deform table is laid out once, for the load's instances, so a tail
@@ -1750,6 +1765,7 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
                      change.slots_written, error)) {
       return false;
     }
+    texture_bound_placed();  // W170: nothing with the bound off
   }
   {
     ENGINE_STARTUP_STAGE("tiles fit tables");
@@ -1847,8 +1863,17 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
   part.emplace("slots table sized");
   instance_table_.resize(end);
   tail_keys_.resize(end);
-  // A numbering the CPU's table has not taken yet no longer applies past the end (T154).
-  remove_shift_range(cpu_shift_, end, ~u32{0}, shift_scratch_);
+  // The slots written below carry their numbers, and those past the end are nobody's: no numbering
+  // still pending applies to either (T154). One sweep a list (R210), a set's and the carry's too,
+  // whose copies of the written slots would win over it anyway.
+  write_order_.reserve(writes_.capacity());  // nothing unless `writes_` has grown
+  order_writes(writes, write_order_);
+  const std::span<const u32> order(write_order_.data(), write_order_.size());
+  take_written_shifts(cpu_shift_, writes, order, end, shift_scratch_,
+                      TakeFirstPairs{instance_table_});
+  for (TableSet& set : sets_)
+    drop_written_shifts(set.shift, writes, order, end, shift_scratch_);
+  drop_written_shifts(grown_from_.shift, writes, order, end, shift_scratch_);
   // The policy counts follow the table slot by slot (W81): a slot made here counts as what it holds
   // until it is written below, as `policy_counts` would count it.
   for (u32 slot = had; slot < end; ++slot)
@@ -1860,9 +1885,6 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
   flora_stats_.still_rings = still_rings;
   for (const SlotWrite& write : writes) {
     if (write.inst_count == 0) continue;
-    // Written with its number: nothing pending applies to it (T154).
-    remove_shift_range(cpu_shift_, write.inst_begin, write.inst_begin + write.inst_count,
-                       shift_scratch_);
     u32 first_pair = write.pair_begin;
     const DynamicBlock* block = write.source < blocks.size() ? &blocks[write.source] : nullptr;
     for (u32 k = 0; k < write.inst_count; ++k) {
@@ -1878,7 +1900,7 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
         // A mesh of the room is placed as it was built: no fit (renderer.md, "Meshes that come
         // and go"). Checked resident before the layout was touched.
         if (source.mesh >= data_->parts.size() && mesh_resident(source.mesh)) {
-          place_instance(source, Mat4::identity(), first_pair, desc);
+          place_instance(source, Mat4::identity(), first_pair, desc, tail_tint_of(*data_, source));
         } else if (!make_instance(*data_, source, first_pair, desc, error)) {
           return false;
         }
@@ -1952,41 +1974,40 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
 // which takes them when it is read (`settle_first_pairs`). Nothing here visits a slot: a few runs a
 // block, where T137 added up every slot's number (3.7 to 5.8 ms over the forest staging's 349,000
 // 96-byte records on this machine, the table larger than the cache) and each set staged every
-// moved record again (29 MB, 16 to 24 ms a set).
+// moved record again (29 MB, 16 to 24 ms a set). The sets take a partly rewritten block's run
+// whole and the CPU's table all but its written slots, so a list is cut at a chunk at most (R210).
 void GpuScene::number_first_pairs(u32& renumbered) {
-  for (const SlotWrite& write : writes_) {
-    if (write.inst_count == 0) continue;
-    remove_shift_range(change_shifts_, write.inst_begin, write.inst_begin + write.inst_count,
-                       shift_scratch_);
+  const std::span<const SlotWrite> writes(writes_.data(), writes_.size());
+  const std::span<const u32> order(write_order_.data(), write_order_.size());  // `write_slots`'
+  const u32 end = layout_.instance_end();
+  drop_written_shifts(change_shifts_, writes, order, end, shift_scratch_);
+  const std::span<const PairShift> whole(change_shifts_.data(), change_shifts_.size());
+  for (TableSet& set : sets_) {
+    if (!set.all) compose_shifts(set.shift, whole, shift_scratch_);
   }
-  renumbered = static_cast<u32>(
-      shift_slots(std::span<const PairShift>(change_shifts_.data(), change_shifts_.size())));
-  if (change_shifts_.empty()) return;
+  if (grown_from_.valid) compose_shifts(grown_from_.shift, whole, shift_scratch_);
+  u32 taken = 0;  // the kept slots numbered here: `write_slots` left nothing pending for them
+  const TakeFirstPairs take{instance_table_};
+  take_written_shifts(change_shifts_, writes, order, end, shift_scratch_,
+                      [&](const PairShift& run, u32 from, u32 to) {
+                        take(run, from, to);
+                        taken += to - from;
+                      });
+  const std::span<const PairShift> runs(change_shifts_.data(), change_shifts_.size());
+  renumbered = taken + static_cast<u32>(shift_slots(runs));
+  if (renumbered == 0) return;
   // Slots this change did not write name other pairs now: last frame's pairs are not followed
   // (R194).
   fresh_whole_ = true;
-  const std::span<const PairShift> runs(change_shifts_.data(), change_shifts_.size());
   compose_shifts(cpu_shift_, runs, shift_scratch_);
-  for (TableSet& set : sets_) {
-    if (!set.all) compose_shifts(set.shift, runs, shift_scratch_);
-  }
-  if (grown_from_.valid) compose_shifts(grown_from_.shift, runs, shift_scratch_);
+  ENGINE_ASSERT(cpu_shift_.size() <= shift_run_bound(end - static_instances_, declared_tiles_),
+                "the CPU's pending numbering is a run a block and a cut a chunk (R210)");
 }
 
-// Slots `[begin, end)` of the CPU's table take whatever numbering they have not taken yet (T154).
-void GpuScene::settle_first_pairs(u32 begin, u32 end) {
-  if (cpu_shift_.empty() || begin >= end) return;
-  bool any = false;
-  for (const PairShift& run : cpu_shift_) {
-    if (run.end <= begin) continue;
-    if (run.begin >= end) break;
-    const u32 from = std::max(run.begin, begin);
-    const u32 to = std::min({run.end, end, static_cast<u32>(instance_table_.size())});
-    for (u32 slot = from; slot < to; ++slot)
-      instance_table_[slot].first_pair = shifted(run, instance_table_[slot].first_pair);
-    any = true;
-  }
-  if (any) remove_shift_range(cpu_shift_, begin, end, shift_scratch_);
+// The slots a set copies, sorted and disjoint, and the chunks they stand in, take whatever
+// numbering the CPU's table has not taken yet (T154, R210).
+void GpuScene::settle_first_pairs(std::span<const InstanceRange> copied) {
+  settle_shifts(cpu_shift_, copied, shift_scratch_, TakeFirstPairs{instance_table_});
 }
 
 void GpuScene::reserve_shift_lists() {
@@ -1994,10 +2015,10 @@ void GpuScene::reserve_shift_lists() {
   const u32 tail =
       instance_capacity_ > static_instances_ ? instance_capacity_ - static_instances_ : 0u;
   for (Vector<PairShift>* runs :
-       {&change_shifts_, &cpu_shift_, &shift_scratch_, &expand_runs_, &grown_from_.shift})
-    reserve_shift_runs(*runs, tail);
+       {&change_shifts_, &cpu_shift_, &shift_scratch_, &grown_from_.shift})
+    reserve_shift_runs(*runs, tail, declared_tiles_);
   for (TableSet& set : sets_)
-    reserve_shift_runs(set.shift, tail);
+    reserve_shift_runs(set.shift, tail, declared_tiles_);
   // F37: and what a hand-over grows by the slot, to the instance capacity, so no grouping of tiles
   // inside it grows one on a frame: each set's pending runs (`push_run`), the drop order's ranks,
   // and the CPU's table and keys, whose room (W155) is then made only toward the next capacity.
@@ -2017,11 +2038,13 @@ void GpuScene::reserve_shift_lists() {
 void GpuScene::declare_dynamic_tiles(u32 tiles) {
   declared_tiles_ = tiles;
   over_declared_said_ = false;
+  if (dynamic_) reserve_shift_lists();  // their bound follows the declared blocks (R210)
   if (tiles == 0) return;
   layout_.reserve(tiles);
   requests_.reserve(tiles);
   admitted_.reserve(tiles);
   writes_.reserve(TileLayout::writes_bound(tiles));
+  write_order_.reserve(writes_.capacity());  // an index a write (R210)
   block_stamps_.reserve(3 * tiles + 256);
   stamps_kept_.reserve(3 * tiles + 256);
   // F41: and the tail's admission, by the block: a byte a live block and a block handed over, and
@@ -2177,6 +2200,7 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
   reserve_table_update(out, pending_run_bound(instance_capacity_));  // F37
   ENGINE_STARTUP_STAGE("table set");
   tables_changed_ = false;
+  reflect_far_.top.latch();  // R276: this frame's set takes the writes, so its far build has them
   // A frame whose changes were all records written in place (a move: `mark_instance_written`) still
   // flips and copies, but every pair names what it named and every deform record is where it was.
   out.layout = layout_changed_;
@@ -2274,34 +2298,16 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
   runs.resize(merged);
   // **The records to copy are those runs alone** (T154): the slots a change wrote, each with its
   // top-level record. A slot whose first pair alone moved is numbered again on the GPU from the
-  // set's runs (`shift`) and its pairs expanded again from runs of slots (`expand_runs_`): nothing
+  // set's runs (`shift`) and its pairs expanded again from runs of slots (`expand_shifts`): nothing
   // of it is staged, where T137 copied every such record again (29 MB a set at the forest's cap).
   // The CPU's table takes its pending numbering over what is copied first.
   const Vector<InstanceRange>& descs = runs;
-  for (const InstanceRange& run : descs)
-    settle_first_pairs(run.begin, run.end);
-  // The slots numbered again and not copied, whose pairs are written again: the adds' runs (a free
-  // run's slots, set, are null), less the copies, with their slot prefix for the shader's search.
-  expand_runs_.clear();
-  u32 expand_run_slots = 0;
-  {
-    u32 c = 0;
-    for (const PairShift& shift : set.shift) {
-      if (shift.set != 0) continue;
-      u32 at = shift.begin;
-      const u32 end = std::min(shift.end, instance_count_);
-      while (at < end) {
-        while (c < descs.size() && descs[c].end <= at)
-          ++c;
-        const u32 stop = c < descs.size() ? std::min(end, std::max(at, descs[c].begin)) : end;
-        if (stop > at) {
-          expand_runs_.push_back(PairShift{at, stop, expand_run_slots, 0});
-          expand_run_slots += stop - at;
-        }
-        at = c < descs.size() && descs[c].begin <= stop ? std::max(stop, descs[c].end) : stop;
-      }
-    }
-  }
+  const std::span<const InstanceRange> copied(descs.data(), descs.size());
+  settle_first_pairs(copied);
+  // The slots numbered again and not copied, whose pairs are written again: counted here, and
+  // written straight into the staging below, so no list of them is kept (R210).
+  const std::span<const PairShift> shifts(set.shift.data(), set.shift.size());
+  const ShiftExpansion expansion = expand_shifts(shifts, copied, instance_count_, nullptr);
   u32 slot_count = 0;
   u32 expand = 0;
   for (const InstanceRange& run : descs) {
@@ -2348,8 +2354,7 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
   const u64 shifts_at = (records_at + record_bytes + 15) / 16 * 16;
   const u64 expand_runs_at = shifts_at + u64{set.shift.size()} * sizeof(PairShift);
   // At least a line: a frame that only carries a set over still names the slot's staging.
-  const u64 bytes =
-      std::max<u64>(64, expand_runs_at + u64{expand_runs_.size()} * sizeof(PairShift));
+  const u64 bytes = std::max<u64>(64, expand_runs_at + u64{expansion.runs} * sizeof(PairShift));
   if (slot >= table_staging_.size()) table_staging_.resize(slot + 1);
   gfx::BufferResource& staging = table_staging_[slot];
   if (staging.size < bytes) {
@@ -2404,14 +2409,20 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
   // The numbering's runs and the expansion's (T154).
   if (!set.shift.empty()) {
     std::memcpy(base + shifts_at, set.shift.data(), set.shift.size() * sizeof(PairShift));
-    std::memcpy(base + expand_runs_at, expand_runs_.data(),
-                expand_runs_.size() * sizeof(PairShift));
+    (void)expand_shifts(shifts, copied, instance_count_,
+                        reinterpret_cast<PairShift*>(base + expand_runs_at));
   }
+  // R227: what was written, without the alignment between the four.
+  transfer_.add(TransferPath::Records,
+                instance_bytes + u64{listed} * sizeof(u32) + record_bytes +
+                    (set.shift.empty()
+                         ? 0u
+                         : u64{set.shift.size() + expansion.runs} * sizeof(PairShift)));
   out.shift_address = set.shift.empty() ? 0 : staging.address + shifts_at;
   out.shift_runs = set.shift.size();
-  out.expand_runs_address = expand_runs_.empty() ? 0 : staging.address + expand_runs_at;
-  out.expand_runs = expand_runs_.size();
-  out.expand_run_slots = expand_run_slots;
+  out.expand_runs_address = expansion.runs == 0 ? 0 : staging.address + expand_runs_at;
+  out.expand_runs = expansion.runs;
+  out.expand_run_slots = expansion.slots;
   set.shift.clear();
   runs.clear();
   out.write = true;
@@ -2521,8 +2532,10 @@ bool GpuScene::prepare_records(u32 slot, RecordUpdate& out, std::string* error) 
   stage(pending_mesh_writes_, mesh_at, sizeof(gfx::MeshDesc), mesh_descs_.data(), out.meshes);
   record_uploads_ += pending_instance_writes_.size() + pending_mesh_writes_.size();
   record_upload_bytes_ += bytes;
+  transfer_.add(TransferPath::Records, bytes);
   pending_instance_writes_.clear();
   pending_mesh_writes_.clear();
+  if (!dynamic_) reflect_far_.top.latch();  // R276: as `prepare_tables` does for a dynamic scene
   out.staging = staging;
   out.bytes = bytes;
   return true;
@@ -3102,11 +3115,9 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
   // An imported asset's tangents, second UV set and colours (G2; gfx.md, "The author's tangent
   // frame"): scene-wide like the skin stream and only when some mesh carries one, so a scene of
   // meshes without them uploads nothing. A terrain ring's slot vertices lie past it and read none.
-  extra_vertices = static_cast<u32>(lod.mesh.extra.size());
-  if (extra_vertices != 0 &&
-      !gfx::upload_buffer(device, lod.mesh.extra.data(),
-                          u64{extra_vertices} * sizeof(geometry::VertexExtra), k_storage, extra,
-                          error)) {
+  // Behind it, the colours a material is multiplied by, where the load collected any (R244).
+  if (!upload_vertex_streams(device, lod.mesh, data_->vertex_colors, k_storage, extra,
+                             extra_vertices, error)) {
     return false;
   }
   return upload_room(device, lod.mesh.attributes.data(),
@@ -3136,6 +3147,10 @@ GpuScene::PageStage GpuScene::page_stage_layout(u32 page) const noexcept {
   out.triangles =
       align16(out.attributes + u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
   out.total = align16(out.triangles + u64{desc.triangle_count} * sizeof(u32));
+  if (page_sward_at_ != 0) {  // G313
+    out.sward = out.total;
+    out.total += align16(u64{desc.vertex_count} * sizeof(geometry::ClusterFileSwardVertex));
+  }
   if (!ray_tracing_) return out;
   // The float positions a CLAS build reads, and their 8-bit indices.
   out.vertices = out.total;
@@ -3173,8 +3188,8 @@ u64 GpuScene::stream_params_address(u32 slot) const noexcept {
 //     *scene's*: `merge_cluster_meshes` concatenated every mesh's channels and keyed the slices
 //     by the global cluster index, so one block serves every mesh and every view of a frame.
 //   - one weights region per frame place, `2 * channels` floats per deformed instance. The static
-//     half is written once here and again whenever the settings' weights change; the pose half is
-//     what a frame writes from `FrameDesc::morph_weights`.
+//     half is written here and again, after a change, by the frame whose place it is (R425); the
+//     pose half is what a frame writes from `FrameDesc::morph_weights`.
 //   - the static shape caches, handed out in instance order until the budget runs out. An
 //     instance that gets none keeps `DeformDesc::cache` at zero and runs its static stage every
 //     frame over the cut — the same answer for more work, which is the same graceful degradation
@@ -3231,13 +3246,14 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
   }
   std::memset(morph_weights.mapped, 0, weight_floats * sizeof(f32) * k_joint_slots);
 
-  // The caches. Budget first, then hand out blocks in instance order.
+  // The caches. Budget first, then hand out blocks in instance order, or as the eye asks (R25).
   const u64 budget = u64{resolved.settings.static_shape_kib > 0 ? resolved.settings.static_shape_kib
                                                                 : k_default_static_shape_kib} *
                      1024;
   const u32 total_vertices = data_->lod.mesh.vertices.size();
   Vector<u32> cache_offset(deform_descs_.size(), ~0u);
   u64 used = 0;
+  const bool by_distance = start_shape_cache();
   for (u32 d = 0; d < deform_descs_.size(); ++d) {
     if ((deform_descs_[d].stages & gfx::k_deform_stage_static) == 0) continue;
     const u32 instance = deform_instance_[d];
@@ -3246,7 +3262,15 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
                          ? data_->parts[instance_table_[instance].mesh + 1].first_vertex
                          : total_vertices;
     const u64 bytes = u64{next - part.first_vertex} * sizeof(gfx::DeformCacheVertex);
-    if (used + bytes > budget) continue;
+    if (by_distance) {  // the buffer is a shape for every entry, or the budget
+      shape_cache_.room(d, next - part.first_vertex);
+      used = std::min(budget, used + bytes);
+      continue;
+    }
+    if (used + bytes > budget) {
+      ++static_uncached_instances_;
+      continue;
+    }
     cache_offset[d] = static_cast<u32>(used / sizeof(gfx::DeformCacheVertex));
     used += bytes;
     ++static_cached_instances_;
@@ -3263,45 +3287,9 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
       desc.cache = static_cache.address + u64{cache_offset[d]} * sizeof(gfx::DeformCacheVertex);
     }
   }
-  // The static weights, written into every slot's static half. They are the scene's, so they are
-  // written once here and again only when the caller changes them.
-  set_static_weights(resolved.settings.morph_static_weights);
-
-  // **What a morphing instance needs from the cull pass**, exactly as a skinned one does: the
-  // cluster spheres and both LOD spheres are the *rest* pose's, and a vertex a channel moves is
-  // no longer inside them. `bounds_padding` is added to all three, so the bound here is
-  // `geometry::morph_bounds_padding`'s — the sum over channels of |weight| x the channel's
-  // largest displacement, which is the triangle inequality and nothing cleverer, because the
-  // channels of a face move the same region in the same direction as often as not.
-  //
-  // The static half is known (the weights are the scene's); the **pose** half is not, so every
-  // channel is priced at weight 1, which is the range a glTF weights track lives in. That is
-  // conservative in the honest direction — a sphere too big draws a cluster that might have been
-  // culled, a sphere too small drops a limb off the screen — and it is a per-instance float, so
-  // tightening it later costs nothing to anyone.
-  static_cache_pending_.assign(deform_descs_.size(), u8{0});
-  static_cache_rebuild_.assign(deform_descs_.size(), u8{0});
-  morph_base_padding_.assign(deform_descs_.size(), 0.0f);
-  for (u32 d = 0; d < deform_descs_.size(); ++d) {
-    const gfx::DeformDesc& desc = deform_descs_[d];
-    if (desc.channel_count == 0) continue;
-    f32 padding = 0.0f;
-    for (u32 c = 0; c < desc.channel_count; ++c) {
-      const geometry::MorphChannel& channel = mesh.morph_channels[desc.first_channel + c];
-      const u32 at = desc.first_channel + c;
-      const f32 weight = at < resolved.settings.morph_static_weights.size()
-                             ? resolved.settings.morph_static_weights[at]
-                             : 0.0f;
-      const f32 magnitude = weight < 0.0f ? -weight : weight;
-      padding += (magnitude + 1.0f) * channel.max_displacement;
-    }
-    gfx::InstanceDesc& instance = instance_table_[deform_instance_[d]];
-    morph_base_padding_[d] = instance.bounds_padding;
-    instance.bounds_padding += padding;
-  }
-  // `set_static_weights` above marked every entry before the vectors were sized: mark them now.
-  for (u32 d = 0; d < deform_descs_.size(); ++d)
-    static_cache_pending_[d] = 1;
+  // The static weights into every place's region, each entry's cull padding priced from them, and
+  // every cache marked (gpu_scene_morph.cpp).
+  start_static_shapes(resolved.settings.morph_static_weights);
   // Re-upload the table now that the caches and the weights are on it. A morphed scene needs the
   // **per-frame** table even when nothing is skinned, because the pose weights live in a per-slot
   // region and the record has to point at this slot's. A skinned scene already has one; this is
@@ -3311,79 +3299,9 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
                   log::field("deltas", mesh.morph_delta_count),
                   log::field("slices", mesh.morph_slices.size()),
                   log::field("cached_instances", static_cached_instances_),
+                  log::field("uncached_instances", static_uncached_instances_),
                   log::field("cache_bytes", static_cache_bytes_),
                   log::field("normal_pool_bytes", u64{deform_pool_vertices_} * sizeof(u32)));
-  return true;
-}
-
-void GpuScene::set_static_weights(std::span<const f32> weights) {
-  if (morph_channel_count_ == 0 || morph_weights.mapped == nullptr) return;
-  // Every slot, not just the current one: the static weights are the scene's, so a slot the frame
-  // loop has not reached yet must already hold them rather than the previous character's.
-  for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    f32* region = morph_weight_slot(place_at(slot));
-    for (u32 d = 0; d < deform_descs_.size(); ++d) {
-      const u32 first = deform_descs_[d].first_channel;
-      const u32 count = deform_descs_[d].channel_count;
-      // The static half is the first `morph_channel_count_` floats of this entry's pair of halves.
-      f32* statics = region + u64{d} * 2 * morph_channel_count_;
-      for (u32 c = 0; c < count; ++c)
-        statics[c] = first + c < weights.size() ? weights[first + c] : 0.0f;
-    }
-  }
-  for (u8& pending : static_cache_pending_)
-    pending = 1;
-  static_cache_dirty_ = true;
-}
-
-u32 GpuScene::instance_morph_channels(u32 instance) const noexcept {
-  if (morph_channel_count_ == 0 || instance >= instance_table_.size()) return 0;
-  const u32 d = instance_table_[instance].deform;
-  // The weights' regions hold the load's entries (`morph_weight_floats`); a tail's have none.
-  return d < deform_descs_.size() && d < load_deforms_ && deform_instance_[d] == instance
-             ? deform_descs_[d].channel_count
-             : 0u;
-}
-
-bool GpuScene::set_instance_static_weights(u32 instance, std::span<const f32> weights,
-                                           std::string* error) {
-  const u32 channels = instance_morph_channels(instance);
-  if (channels == 0 || morph_weights.mapped == nullptr) {
-    if (error != nullptr)
-      *error = "instance " + std::to_string(instance) + " has no morph channels";
-    return false;
-  }
-  if (weights.size() > channels) {
-    if (error != nullptr) {
-      *error = std::to_string(weights.size()) + " weights for instance " +
-               std::to_string(instance) + "'s " + std::to_string(channels) + " morph channels";
-    }
-    return false;
-  }
-  const u32 d = instance_table_[instance].deform;
-  // Every slot, as `set_static_weights` writes them: a slot the frame loop has not reached yet
-  // must already hold the new shape. Only this entry's static half; every other instance keeps its.
-  for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    f32* statics = morph_weight_slot(place_at(slot)) + u64{d} * 2 * morph_channel_count_;
-    for (u32 c = 0; c < channels; ++c)
-      statics[c] = c < weights.size() ? weights[c] : 0.0f;
-  }
-  // The cull's padding from the new static weights, priced as the load priced it: |static| + 1 (the
-  // pose half at its range) times each channel's reach, on the instance's padding before any morph.
-  const geometry::ClusterMesh& mesh = data_->lod.mesh;
-  const gfx::DeformDesc& desc = deform_descs_[d];
-  f32 padding = 0.0f;
-  for (u32 c = 0; c < channels; ++c) {
-    const f32 weight = c < weights.size() ? weights[c] : 0.0f;
-    const f32 magnitude = weight < 0.0f ? -weight : weight;
-    padding += (magnitude + 1.0f) * mesh.morph_channels[desc.first_channel + c].max_displacement;
-  }
-  if (d < morph_base_padding_.size()) {
-    instance_table_[instance].bounds_padding = morph_base_padding_[d] + padding;
-    mark_instance_written(instance);
-  }
-  if (d < static_cache_pending_.size()) static_cache_pending_[d] = 1;
-  static_cache_dirty_ = true;
   return true;
 }
 
@@ -3524,21 +3442,6 @@ void GpuScene::set_water_live_reads(const gfx::RenderGraph* graph, gfx::RgBuffer
   water_live_read_count_ = 0;
   for (const gfx::RgBuffer r : {state, bed})
     if (r.valid()) water_live_reads_[water_live_read_count_++] = r;
-}
-
-u32 GpuScene::take_static_cache_rebuilds() noexcept {
-  u32 rebuilds = 0;
-  for (u32 d = 0; d < static_cache_rebuild_.size(); ++d) {
-    const bool due = d < static_cache_pending_.size() && static_cache_pending_[d] != 0 &&
-                     d < deform_descs_.size() && deform_descs_[d].cache != 0 &&
-                     (deform_descs_[d].stages & gfx::k_deform_stage_static) != 0;  // W192: a grid
-    static_cache_rebuild_[d] = due ? u8{1} : u8{0};
-    if (due) ++rebuilds;
-  }
-  for (u8& pending : static_cache_pending_)
-    pending = 0;
-  static_cache_dirty_ = false;
-  return rebuilds;
 }
 
 // **The trees' device side** (renderer.md, "The flora stage"): the scene's motion vertex stream —
@@ -3719,13 +3622,16 @@ bool GpuScene::make_flora_poses(std::string* error) {
 // trees sway").
 void GpuScene::put_deform_record(u32 index, const gfx::DeformDesc& desc) noexcept {
   if (index >= deform_capacity_) return;
-  if (deform_table.mapped != nullptr)
+  if (deform_table.mapped != nullptr) {
     static_cast<gfx::DeformDesc*>(deform_table.mapped)[index] = desc;
+    transfer_.add(TransferPath::Deform, sizeof(desc));
+  }
   // Every per-frame copy takes it too, a skinned scene's included (T213): the motion pool reads last
   // frame's copy, which a skinned frame's rewrite of its own never reached (renderer.md).
   if (deform_frames.mapped != nullptr) {
     for (u32 slot = 0; slot < k_joint_slots; ++slot)
       deform_frame(place_at(slot))[index] = desc;
+    transfer_.add(TransferPath::Deform, u64{k_joint_slots} * sizeof(desc));
   }
 }
 
@@ -3880,6 +3786,7 @@ u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u
     const u32 tick = handoff_tick();
     std::memcpy(&block.push.w, &tick, sizeof(tick));
     std::memcpy(region, &block, sizeof(block));
+    transfer_.add(TransferPath::Poses, sizeof(block) + trail_.copied_bytes());  // R227
     field_last_ = block;
     field_moving = block.wind.z > 0.0f || block.walker.w > 0.0f || gfx::trail_present(block);
   }
@@ -3915,6 +3822,12 @@ u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u
   flora_stats_.pose_ns_max = std::max(flora_stats_.pose_ns_max, static_cast<u64>(pose_ns));
   ++flora_stats_.posed_frames;
   flora_stats_.posed_place = ring;  // the region just written, for the case that holds it (T383)
+  // R227: the poses written, every instance's parts; the region's room past them is not.
+  if (transfer_.on()) {
+    for (const FloraInstance& fi : flora_instances_)
+      transfer_.add(TransferPath::Poses,
+                    u64{flora_meshes_[fi.mesh].part_count()} * sizeof(gfx::FloraPartPose));
+  }
   flora_stats_.pushed_parts = posed.pushed_parts;
   flora_moving_ = posed.moving || field_moving;
   measure_motion(place, eye);  // the census's (R206): nothing unless it measures
@@ -4142,6 +4055,7 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
       out.retire.push_back(staging);
     pending_staging_.clear();
     out.geometry_bytes = pending_geometry_bytes_;
+    transfer_.add(TransferPath::Streamed, out.geometry_bytes);
     pending_geometry_bytes_ = 0;
     if (staging_ring_.mapped != nullptr) ring_slot_end_[region] = ring_head_;
   };
@@ -4194,6 +4108,7 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
       copy.bytes = room;
       copy.last = p.done + room == p.bytes;
       out.copies.push_back(copy);
+      transfer_.add(TransferPath::Fields, room);  // the piece this frame copies (R227)
       if (!p.urgent) budget -= room;
       p.done += room;
       if (!copy.last) {
@@ -4224,6 +4139,7 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
     still = still && std::memcmp(&desc, &l.drawn, sizeof(desc)) == 0;
     l.drawn = desc;
   }
+  transfer_.add(TransferPath::Params, u64{terrain_.size()} * sizeof(gfx::TerrainLevelDesc));
   terrain_still_ = still && out.copies.empty();
   out.table =
       terrain_table_.address + u64{region} * terrain_.size() * sizeof(gfx::TerrainLevelDesc);
@@ -4365,7 +4281,8 @@ bool GpuScene::lay_out_rings(const ResolvedSettings& resolved, TerrainLevelSet& 
 }
 
 bool GpuScene::create_staging_ring(std::string* error) {
-  const u64 bytes = u64(terrain_staging_mib.get()) * 1024 * 1024;
+  const u64 bytes = std::max(u64(terrain_staging_mib.get()) * 1024 * 1024,
+                             texture_bound_ring_bytes());  // W169: 0 with no texture held by level
   if (!gfx::create_buffer(*device_, bytes, gfx::BufferUsage::TransferSrc, true, staging_ring_,
                           error)) {
     return false;
@@ -4381,12 +4298,8 @@ bool GpuScene::create_staging_ring(std::string* error) {
 }
 
 bool GpuScene::ring_fits(u64 bytes) const noexcept {
-  const u64 capacity = staging_ring_.size;
-  if (staging_ring_.mapped == nullptr || bytes == 0 || bytes > capacity) return false;
-  const u64 at = ring_head_ % capacity;
-  // A staging never wraps: one that would run past the end starts again at the front.
-  const u64 skip = at + bytes > capacity ? capacity - at : 0;
-  return ring_head_ + skip + bytes - ring_tail_ <= capacity;
+  return staging_ring_.mapped != nullptr &&
+         staging_ring_fits(staging_ring_.size, ring_head_, ring_tail_, bytes);
 }
 
 bool GpuScene::ring_take(u64 bytes, u64& offset) noexcept {
@@ -4620,8 +4533,7 @@ void GpuScene::terrain_chunk_show(u32 level, u32 s, bool on) noexcept {
     // **Turned on, the slot's instance stands at its chunk's corner** (renderer.md, "The ground's
     // tiles are placed at their corners"), written in the same frame as the record that names the
     // chunk's clusters — and flagged, since its UVs are from that corner too, so the material puts
-    // them back in the grid's frame. Turned off, it stays where it was: a slot with no clusters
-    // draws nothing.
+    // them back in the grid's frame. Turned off, it stays where it was and draws nothing.
     if (slot.on) {
       const u32 instance = ring.first_instance + s;
       gfx::set_terrain_corner(instance_table_[instance], slot.corner_x_mm, slot.corner_z_mm);
@@ -4629,9 +4541,9 @@ void GpuScene::terrain_chunk_show(u32 level, u32 s, bool on) noexcept {
       mark_instance_written(instance);
     }
     if (!on && slot.loaded) {
-      // Nothing recorded from the next frame on reads it, and the copy that reuses its ranges is
-      // ordered after the frames in flight that may (the frame imports the geometry as last read
-      // everywhere), so the slot and its arena ranges are free at once.
+      // Free at once: nothing recorded from the next frame on reads it, the copy that reuses it is
+      // ordered after the frames in flight that may, and its own copies still pending go (R441).
+      drop_chunk_copies(pending_geometry_, *this, ring, s);
       give_range(ring.free_vertices, slot.vertices);
       give_range(ring.free_triangles, slot.triangles);
       slot.vertices = slot.triangles = Range{};
@@ -4687,6 +4599,9 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   if (page_slots_ == 0) page_slots_ = 1;
   if (page_slots_ > page_count_) page_slots_ = page_count_;
 
+  // Every tail of it, each from the last one's end (G313); before any page's layout is asked for.
+  const u64 attribute_bytes = lay_out_page_sward(u64{page_slots_} * slot_vertices_ *
+                                                 sizeof(geometry::VertexAttributes));
   u64 largest_payload = 0;
   for (u32 p = 0; p < page_count_; ++p)
     largest_payload = std::max(largest_payload, page_payload_bytes(p));
@@ -4713,8 +4628,7 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   bool ok =
       gfx::create_buffer(device, slot_vertices * 3 * sizeof(u16), k_pool, false, quantized,
                          error) &&
-      gfx::create_buffer(device, slot_vertices * sizeof(geometry::VertexAttributes), k_pool, false,
-                         attributes, error) &&
+      gfx::create_buffer(device, attribute_bytes, k_pool, false, attributes, error) &&
       gfx::create_buffer(device, slot_triangles * sizeof(u32), k_pool, false, triangles, error) &&
       gfx::upload_buffer(device, table.pages.data(),
                          u64{page_count_} * sizeof(geometry::ClusterPageDesc), k_storage,
@@ -5061,8 +4975,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                gfx::create_image_view(device, uploaded, view, &image_error);
           if (!ok && uploaded.image.valid()) destroy_held_image(chunks, uploaded);
           if (ok) ++textures_built_;
-          if (ok) made.has_mean = built_texture_mean(t, made.mean);
-          if (ok) made.has_least = detail::built_texture_least_of(t, made.least);  // R71
+          Vector<u8> small_level;  // decoded by both
+          if (ok) made.has_mean = built_texture_mean(t, made.mean, small_level);
+          if (ok) made.has_least = detail::built_texture_least_of(t, made.least, small_level);
         } else {
           // The encoded bytes — embedded, or the file as it is now — are what a decoded texture
           // is keyed by, so they are read and hashed before anything is decoded: a repeat costs
@@ -5294,9 +5209,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                             log::field("mesh", m), log::field("material", source_material_index),
                             log::field("reason", refused));
         }
-        // An open sea's waves from the spectrum (water.md, "The spectrum"): the table in the five
-        // entries after the material's next one, which is then always there (empty at the low
-        // tier with no map). With the ripples, the capillary bit (W338: `water_material_spectrum`).
+        // A body's waves and their bits (water.md, "The spectrum"; W338): a table after the
+        // material's next entry, which is then always there (empty at the low tier with no map).
         gfx::ResolveMaterial wave_entries[gfx::k_water_wave_entries];
         const bool spectrum =
             water && water_material_spectrum(*data_->mesh_info[m].water, material, wave_entries);
@@ -5334,7 +5248,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         }
         bool record_entry = false;  // the terrain's record: an entry no cluster names
         if (m == data_->terrain_mesh && data_->terrain.materials.has_value()) {
-          material.flags &= ~gfx::k_material_may_reflect;  // R71: the ground's class, not a surface
+          material.flags &= ~(gfx::k_material_may_reflect | gfx::k_material_coat);  // R71: a ground
           // The native terrain's entries (renderer.md, "Native authored terrain materials",
           // "Ground materials by place"): the root, an ordinary material that names its record by
           // one word; the layers (the palette, with masks); then the record, which no cluster
@@ -5409,6 +5323,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                                  material, plunge_entry, data_->mesh_info[m].water->plunges.data(),
                                  static_cast<u32>(data_->mesh_info[m].water->plunges.size())) > 0;
         ++source_material_index;
+        const u32 own_entry = material_table.size();
         material_table.push_back(material);
         table_material.push_back(record_entry ? u8{0} : u8{1});
         if (volume || spectrum || plunges ||
@@ -5418,6 +5333,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         }
         if (spectrum) {
           water_wave_entries_.push_back(WaterWaveEntry{m, material_table.size()});
+          ENGINE_ASSERT(own_entry + gfx::k_water_waves_after_material == material_table.size(),
+                        "a wave table stands where its own material's readers look for it");
           for (const gfx::ResolveMaterial& entry : wave_entries) {
             material_table.push_back(entry);
             table_material.push_back(u8{0});
@@ -5452,12 +5369,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     // textures are the scene's for its life.
     if (mesh_room_.slots != 0) {
       for (const SceneTexture& held : scene_textures.all()) {
-        // A texture the bound holds by level is not offered: a tile's mesh brings its own whole,
-        // since the bound does not see a tile's instances. Under a ceiling alone it is (W167): the
-        // feedback reads every pixel that samples it, and a swap rewrites the tile's records too.
-        if (held.form != k_form_built ||
-            (texture_bound_manages(held.content) && texture_bound_slot(held.content) == ~0u))
-          continue;
+        // One held by level is offered too (W167, W170): the bound learns a tile's meshes, the
+        // feedback reads every pixel that samples it, and a swap rewrites the tile's records.
+        if (held.form != k_form_built) continue;
         TextureInfo info;
         info.slot = held.slot;
         info.normal_rg = held.stored == texture::TextureFormat::bc5;
@@ -5554,6 +5468,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   has_terrain_materials_ = false;
   has_masked_ = false;
   has_foliage_materials_ = false;
+  has_coated_materials_ = false;
   u32 reflective = 0;
   u32 transmitting = 0;
   u32 stochastic = 0;
@@ -5580,15 +5495,21 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     if (gfx::material_reflects(material)) ++reflective;  // R71
     if (gfx::material_transmits(material)) ++transmitting;  // R235
     if (gfx::material_projected(material)) ++projected;  // R236
+    if (gfx::material_coated(material)) has_coated_materials_ = true;  // R469
   }
   // R236: a scene with no projected material compiles none of its lines (k_spec_scene_projection).
   has_projected_materials_ = projected != 0;
   if (projected != 0)
     ENGINE_LOG_INFO(log_renderer, "projected materials", log::field("materials", projected));
   has_reflective_materials_ = reflective != 0;
-  has_transmitting_materials_ = transmitting != 0;
-  if (transmitting != 0)  // R235: which scenes compile the through ray, said by the load
+  // Either glass switch marks a pane; each has its own constant (R235's ray, R270's share).
+  has_transmitting_materials_ = transmitting != 0 && surface_transmit_enabled();
+  gives_transmitted_share_ = transmitting != 0 && transmit_share_enabled();
+  if (has_transmitting_materials_)  // R235: which scenes compile the through ray, said by the load
     ENGINE_LOG_INFO(log_renderer, "materials seen through", log::field("materials", transmitting));
+  if (gives_transmitted_share_)
+    ENGINE_LOG_INFO(log_renderer, "materials that give up their transmitted share",
+                    log::field("materials", transmitting));
   if (reflective != 0)  // R71: which scenes compile the reflection, said by the load
     ENGINE_LOG_INFO(log_renderer, "materials that may reflect",
                     log::field("materials", reflective));
@@ -5845,10 +5766,10 @@ bool GpuScene::create_working_set(const ResolvedSettings& resolved, std::string*
                           shadow_args, error)) &&
       gfx::create_buffer(device, u64{pair_stride_} * view_count_ * sizeof(u32), k_address, false,
                          pair_entries, error) &&
-      // The cross-fade's tables (renderer.md, "The cross-fade"): a u32x2 per pair for every
-      // view and one the cascades share, only in a scene with coverage errors.
-      (!has_coverage_ || gfx::create_buffer(device, u64{pair_stride_} * (view_count_ + 1u) * 8u,
-                                            k_address, false, fade, error)) &&
+      // The cross-fade's tables (renderer.md, "The cross-fade"), in a scene with coverage errors.
+      (!has_coverage_ ||
+       gfx::create_buffer(device, u64{pair_stride_} * (view_count_ + 1u) * 8u,
+                          k_address | gfx::BufferUsage::TransferDst, false, fade, error)) &&
       gfx::create_buffer(device, u64{gfx::k_draw_args_bytes} * view_count_, k_args, false, sw_args,
                          error);
   for (u32 i = 0; i < 2; ++i) {
@@ -6164,9 +6085,9 @@ bool GpuScene::build_static_forms(std::string* error) {
 // `gfx::k_cluster_cache_max_clusters` clusters, gets three keys a cluster; the slots are the
 // driver's most for one cluster each, as many as the cached clusters twice over (the drawn and the
 // caster forms) up to the ceiling — `renderer.rt.cache_mib`, or with it 0 a sixty-fourth of the
-// device (R114, `resolve_rt_cache_mib`) — made here once and never grown: a cache that fills
-// evicts, which is a cost the frame pays in builds and never a reallocation inside a flight, and
-// what a frame cannot place in it the frame builds in its own set (`cache_assign_main`). Slot 0 is
+// device (R114, `resolve_rt_cache_mib`) — made here at the load's size: a cache that fills evicts,
+// what a frame cannot place in it the frame builds in its own set (`cache_assign_main`), and only
+// frames that keep overflowing make it larger, under a cap (R268, `take_rt_cache_step`). Slot 0 is
 // built now, with no active triangle, for a reference neither had room for.
 bool GpuScene::create_rt_cache(std::string* error) {
   rt_cache_base_.clear();
@@ -6423,6 +6344,8 @@ u64 GpuScene::rt_cache_tables_address(u32 slot) noexcept {
   ENGINE_ASSERT(slot < k_rt_cache_table_copies, "more frames in flight than the table's copies");
   const u32 copy = slot % k_rt_cache_table_copies;
   write_rt_cache_tables(copy);
+  transfer_.add(TransferPath::Params,  // R227: the copy's block, and the small class's (R268)
+                (rt_cache_small_slots_ != 0 ? 2u : 1u) * sizeof(gfx::ClusterCacheTables));
   return c.tables.address + u64{copy} * sizeof(gfx::ClusterCacheTables);
 }
 
@@ -7187,6 +7110,7 @@ void GpuScene::destroy() noexcept {
   tail_keys_.clear();
   requests_.clear();
   writes_.clear();
+  cpu_shift_.clear();  // a scene made again has nothing pending (R210)
   compactions_ = 0;
   null_mesh_ = 0;
   declared_tiles_ = 0;  // a load's caller declares again (F37)
@@ -7288,6 +7212,7 @@ void GpuScene::destroy() noexcept {
   terrain_ring_bytes_ = terrain_chunk_uploads_ = terrain_chunk_upload_bytes_ = 0;
   gfx::destroy_buffer(device, deform_normals);
   gfx::destroy_buffer(device, flora_motion_);
+  gfx::destroy_buffer(device, sward_shade_);
   gfx::destroy_buffer(device, flora_poses_);
   gfx::destroy_buffer(device, sway_caps_);
   sway_lod_on_ = false;
@@ -7391,11 +7316,11 @@ void GpuScene::destroy() noexcept {
   deform_descs_.clear();
   deform_instance_.clear();
   deform_mesh_clusters_.clear();
-  morph_channel_count_ = static_cached_instances_ = 0;
+  morph_channel_count_ = static_cached_instances_ = static_uncached_instances_ = 0;
   static_cache_bytes_ = 0;
-  static_cache_dirty_ = false;
-  static_cache_pending_.clear();
-  static_cache_rebuild_.clear();
+  shapes_.clear();
+  shape_cache_.clear();
+  pose_reach_.clear();
   morph_base_padding_.clear();
   device_ = nullptr;
   data_ = nullptr;
@@ -7425,7 +7350,7 @@ void GpuScene::destroy() noexcept {
   mesh_policy_.clear();
   page_count_ = page_slots_ = slot_vertices_ = slot_triangles_ = max_requests_ = 0;
   upload_budget_bytes_ = 0;
-  page_budget_bytes_ = stream_bytes_ = geometry_bytes_ = 0;
+  page_budget_bytes_ = stream_bytes_ = geometry_bytes_ = page_sward_at_ = 0;
 }
 
 bool GpuScene::place_instances(std::span<const u32> indices,

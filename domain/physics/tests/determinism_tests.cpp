@@ -59,16 +59,57 @@ void build_scene(World& world, Vector<BodyId>& bodies) {
   world.optimize_broad_phase();
 }
 
-void run(jobs::JobSystem* job_system, u32 worker_count, u32 steps, Vector<BodyTransform>& out,
-         WorldStats& stats) {
-  WorldOptions options = small_world_options();
-  options.job_system = job_system;
-  options.worker_count = worker_count;
+// Ten pairs of plates hinged edge to edge, thrown onto the ground from different heights with
+// different spins: free ones, ones with limits, and two whose motors drive them against the floor.
+void build_hinges(World& world, Vector<BodyId>& bodies) {
+  add_ground(world);
+  ShapeId plate;
+  REQUIRE(world.create_box(Vec3(0.25f, 0.1f, 0.2f), plate) == Status::Ok);
+  for (u32 i = 0; i < 10; ++i) {
+    const f32 n = static_cast<f32>(i);
+    const Vec3 middle(static_cast<f32>(i % 5) * 1.1f - 2.2f, 1.0f + n * 0.4f,
+                      static_cast<f32>(i / 5) * 0.3f);
+    BodyDesc desc;
+    desc.shape = plate;
+    desc.friction = 0.5f;
+    desc.angular_velocity = Vec3(0.3f * n, 0.5f, 1.0f - 0.2f * n);
+    HingeConstraintDesc hinge;
+    desc.transform.position = place(middle + Vec3(0.3f, 0.0f, 0.0f));
+    REQUIRE(world.create_body(desc, hinge.ends.a) == Status::Ok);
+    desc.transform.position = place(middle - Vec3(0.3f, 0.0f, 0.0f));
+    REQUIRE(world.create_body(desc, hinge.ends.b) == Status::Ok);
+    bodies.push_back(hinge.ends.a);
+    bodies.push_back(hinge.ends.b);
+
+    hinge.ends.anchor_a = Vec3(-0.3f, 0.0f, 0.0f);
+    hinge.ends.anchor_b = Vec3(0.3f, 0.0f, 0.0f);
+    hinge.axis_a = Vec3::unit_z();
+    hinge.axis_b = Vec3::unit_z();
+    if (i % 2 == 1) {
+      hinge.min_angle = -1.0f;
+      hinge.max_angle = 0.5f;
+    }
+    if (i % 5 == 0) {
+      hinge.motor.mode = MotorMode::Velocity;
+      hinge.motor.target = 2.0f;
+      hinge.motor.max_force = 50.0f;
+    }
+    ConstraintId id;
+    REQUIRE(world.create_constraint(hinge, id) == Status::Ok);
+  }
+  REQUIRE(world.constraint_count() == 10);
+  world.optimize_broad_phase();
+}
+
+using SceneBuilder = void (*)(World&, Vector<BodyId>&);
+
+void run_scene(SceneBuilder build, const WorldOptions& options, u32 steps,
+               Vector<BodyTransform>& out, WorldStats& stats) {
   World world;
   REQUIRE(world.init(options) == Status::Ok);
 
   Vector<BodyId> bodies;
-  build_scene(world, bodies);
+  build(world, bodies);
   for (u32 i = 0; i < steps; ++i)
     REQUIRE(world.step() == Status::Ok);
 
@@ -76,6 +117,28 @@ void run(jobs::JobSystem* job_system, u32 worker_count, u32 steps, Vector<BodyTr
   world.read_transforms(std::span<const BodyId>(bodies), std::span<BodyTransform>(out));
   stats = world.stats();
   CHECK(world.tick().value == steps);
+}
+
+WorldOptions options_on(jobs::JobSystem* job_system, u32 worker_count) {
+  WorldOptions options = small_world_options();
+  options.job_system = job_system;
+  options.worker_count = worker_count;
+  return options;
+}
+
+void run(jobs::JobSystem* job_system, u32 worker_count, u32 steps, Vector<BodyTransform>& out,
+         WorldStats& stats) {
+  run_scene(&build_scene, options_on(job_system, worker_count), steps, out, stats);
+}
+
+// FNV-1a over the transforms' bytes (a `BodyTransform` has no padding): a number two builds can be
+// compared by.
+u64 bytes_hash(const Vector<BodyTransform>& transforms) {
+  const auto* bytes = reinterpret_cast<const unsigned char*>(transforms.data());
+  u64 hash = 0xCBF29CE484222325ull;
+  for (usize i = 0; i < transforms.size() * sizeof(BodyTransform); ++i)
+    hash = (hash ^ bytes[i]) * 0x100000001B3ull;
+  return hash;
 }
 
 // Occupies one pool worker until it is told to stop, so that a step has to do its own work on
@@ -116,6 +179,44 @@ TEST_CASE("physics: 600 steps give bit-identical transforms with 1 and with 8 wo
   // The worlds really did split their work differently, or the comparison proved nothing.
   CHECK(eight_stats.backend_jobs > one_stats.backend_jobs);
   CHECK(one_stats.steps == 600);
+}
+
+TEST_CASE("physics: ten hinged pairs give bit-identical transforms with 1 and with 4 workers") {
+  jobs::JobSystemConfig config;
+  config.performance_workers = 4;
+  jobs::JobSystem job_system(config);
+
+  Vector<BodyTransform> one;
+  Vector<BodyTransform> four;
+  WorldStats one_stats;
+  WorldStats four_stats;
+  run_scene(&build_hinges, options_on(&job_system, 1), 600, one, one_stats);
+  run_scene(&build_hinges, options_on(&job_system, 4), 600, four, four_stats);
+
+  REQUIRE(one.size() == 20);
+  REQUIRE(four.size() == 20);
+  CHECK(std::memcmp(one.data(), four.data(), one.size() * sizeof(BodyTransform)) == 0);
+  // The worlds did split their work differently.
+  CHECK(four_stats.backend_jobs > one_stats.backend_jobs);
+  // They came down, the highest from 4.6 m: a scene where nothing happens agrees with itself too.
+  for (u32 i = 0; i < one.size(); ++i)
+    CHECK(one[i].position.y < 2.0);
+}
+
+TEST_CASE("physics: a world that may hold constraints and holds none steps as one that may not") {
+  WorldOptions none = small_world_options();
+  none.max_constraints = 0;
+  Vector<BodyTransform> without;
+  Vector<BodyTransform> with;
+  WorldStats without_stats;
+  WorldStats with_stats;
+  run_scene(&build_scene, none, 600, without, without_stats);
+  run_scene(&build_scene, small_world_options(), 600, with, with_stats);
+  REQUIRE(without.size() == 64);
+  REQUIRE(with.size() == 64);
+  CHECK(std::memcmp(without.data(), with.data(), with.size() * sizeof(BodyTransform)) == 0);
+  // Printed rather than pinned: comparing two builds of the engine is a person's to do.
+  MESSAGE("the 64-body scene after 600 steps hashes to " << bytes_hash(with));
 }
 
 TEST_CASE("physics: the job adapter runs backend jobs on core/jobs workers") {

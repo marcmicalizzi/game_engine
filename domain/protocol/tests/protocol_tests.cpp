@@ -11,7 +11,10 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 using namespace engine;
 using namespace engine::protocol;
@@ -211,6 +214,72 @@ TEST_CASE("protocol: typed params report diagnostics") {
         codes::k_invalid_argument);
 }
 
+TEST_CASE("protocol: a host's observer is told of a client's commits and steps, not the engine's") {
+  TempDir tmp("engine_protocol_observer");
+  struct Seen {
+    std::vector<std::string> told;
+    static void committed(void* context, const Session& session, std::string_view action,
+                          u32 index) {
+      // After the save, so the journal already holds the patch the index names. A CHECK: a REQUIRE
+      // would throw through the session, which is built without exceptions.
+      CHECK(index < session.document().journal().size());
+      static_cast<Seen*>(context)->told.push_back(session.id() + " " + std::string(action) + " " +
+                                                  std::to_string(index));
+    }
+  } seen;
+  Host host;
+  const auto open = [&](const char* name) {
+    return std::string(at(host.ok("session.open", obj({{"path", JsonValue(tmp.file(name))},
+                                                       {"create", JsonValue(true)}})),
+                          "session")
+                           .as_string());
+  };
+  const auto create = [&](const std::string& session, u64 n) {
+    JsonValue commands = JsonValue::array();
+    commands.push_back(
+        create_command(Id128::from_parts(0x35, n), "engine.content.AssetProvenance"));
+    const JsonValue applied = host.ok("doc.apply", obj({{"session", JsonValue(session)},
+                                                        {"commands", std::move(commands)},
+                                                        {"attribution", attribution()}}));
+    CHECK(at(applied, "committed") == JsonValue(true));
+  };
+  // One session open when the observer is set and one opened after it: both are told of.
+  const std::string first = open("first");
+  host.sessions.set_commit_observer(CommitObserver{&seen, &Seen::committed});
+  const std::string second = open("second");
+  create(first, 1);
+  create(first, 2);
+  create(second, 3);
+  (void)host.ok("doc.undo", obj({{"session", JsonValue(first)}, {"steps", JsonValue(2)}}));
+  (void)host.ok("doc.redo", obj({{"session", JsonValue(first)}}));
+  CHECK(seen.told == std::vector<std::string>{first + " commit 0", first + " commit 1",
+                                              second + " commit 0", first + " undo 1",
+                                              first + " undo 0", first + " redo 0"});
+
+  // The engine's own writer (the runtime world's write-back) is not a client's edit, and the next
+  // client's is told of again.
+  seen.told.clear();
+  Session* session = host.sessions.find(second);
+  REQUIRE(session != nullptr);
+  doc::Command own;
+  own.kind = doc::CommandKind::CreateObject;
+  own.id = Id128::from_parts(0x35, 4);
+  own.type = "engine.content.AssetProvenance";
+  doc::Attribution system;
+  system.actor = "system";
+  ApplyResult result;
+  RpcError error;
+  REQUIRE(session->apply(std::span<const doc::Command>(&own, 1), system, true, result, error));
+  REQUIRE(result.committed);
+  CHECK(seen.told.empty());
+  create(second, 5);
+  CHECK(seen.told == std::vector<std::string>{second + " commit 2"});
+
+  host.sessions.set_commit_observer({});
+  create(second, 6);
+  CHECK(seen.told.size() == 1);
+}
+
 TEST_CASE("protocol: the Phase 0 exit criterion over the dispatcher") {
   TempDir tmp("engine_protocol");
   const std::string dir = tmp.file("world");
@@ -335,6 +404,14 @@ TEST_CASE("protocol: the Phase 0 exit criterion over the dispatcher") {
                                               {"from_layer", JsonValue("base")},
                                               {"to_layer", JsonValue("quest")}}));
     CHECK(at(diff, "commands").size() >= 1);
+    // And in words (diff_summary_tests.cpp has the function): the layer above overrides the one
+    // property and names no type, which is no change of type.
+    const JsonValue& summary = at(diff, "summary");
+    const std::string words(at(summary, "text").as_string());
+    CHECK(words.find("1 engine.content.AssetProvenance changed\n") != std::string::npos);
+    CHECK(words.find("retyped") == std::string::npos);
+    CHECK(words.find("generator was \"dune-gen\", now \"quest-override\"") != std::string::npos);
+    CHECK(at(summary, "groups_left_out") == JsonValue(u32{0}));
     CHECK(host.error_code("doc.diff", obj({{"session", JsonValue(session)},
                                            {"from_layer", JsonValue("base")},
                                            {"to_layer", JsonValue("nope")}})) ==

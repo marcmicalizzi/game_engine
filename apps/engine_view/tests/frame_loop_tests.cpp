@@ -28,11 +28,14 @@
 // (apps/engine_view/CMakeLists.txt): the three flights take about 220 s in `msvc-debug` and 60 s in
 // `msvc-release`, which inside `engine_view` would double its run and bring it near its timeout. So
 // they are marked `doctest::skip()`, which the `engine_view` run honours, and
-// `engine_view.frame_loop` runs the same executable with `--no-skip` and these cases alone.
+// `engine_view.frame_loop` runs the same executable with `--no-skip` and these cases alone. Two
+// flights are such tests of their own, each its one case: `engine_view.frame_transfer` (R227) and,
+// under a texture ceiling, `engine_view.frame_loop_ceiling` (W169).
 #include "view_process.h"
 
 #include <core/json/json.h>
 #include <foundation/image/decode.h>
+#include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
@@ -41,8 +44,10 @@
 
 #include <cstring>
 #include <filesystem>
+#include <span>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace engine;
@@ -63,14 +68,9 @@ struct Run {
 };
 
 Run view(const std::vector<std::string>& args) {
-  std::vector<std::string_view> argv;
   const std::string exe = test::app_path(ENGINE_APP_PATH);
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(exe, args, run.output);
   return run;
 }
 
@@ -112,6 +112,9 @@ struct Flown {
   // R289: the second flight's records whose `gpu_frame` carries `zones_ns`, and what building that
   // flight's records allocated (the summary's `measured[].record_allocations`; ~0 when absent).
   u32 zone_records = 0;
+  u32 transfer_records = 0;  // R227: the same of `gpu_frame.transfer`
+  // The zones' names over the flights, each once, in the order they were first timed.
+  std::vector<std::string> zone_names;
   u64 record_allocations = ~u64{0};
   JsonValue summary;
 };
@@ -119,7 +122,7 @@ struct Flown {
 // Flies `scene` along `path` and reads the `.jsonl` back. False (and a MESSAGE) when this machine
 // cannot draw it, which is a skip and not a failure.
 Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& scene,
-          const std::string& path, const std::vector<std::string>& extra) {
+          const std::string& path, const std::vector<std::string>& extra, u32 frames = k_frames) {
   Flown out;
   const std::string jsonl = tmp.file(name + ".jsonl");
   std::vector<std::string> args = {"--scene",
@@ -130,7 +133,7 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
                                    "--benchmark",
                                    jsonl,
                                    "--frames",
-                                   std::to_string(k_frames),
+                                   std::to_string(frames),
                                    "--repeat",
                                    std::to_string(k_repeats),
                                    "--warmup",
@@ -171,6 +174,14 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
     const JsonValue* zones = gpu != nullptr && gpu->is_object() ? gpu->find("zones_ns") : nullptr;
     if (zones != nullptr && zones->is_object() && number(value, "repeat") == k_repeats - 1)
       ++out.zone_records;
+    const JsonValue* moved = gpu != nullptr && gpu->is_object() ? gpu->find("transfer") : nullptr;
+    if (moved != nullptr && moved->is_object() && number(value, "repeat") == k_repeats - 1)
+      ++out.transfer_records;
+    // A name is written once a file, in the record of the frame that first timed it (`added`).
+    const JsonValue* added =
+        zones != nullptr && zones->is_object() ? zones->find("added") : nullptr;
+    for (usize n = 0; added != nullptr && n < added->size(); ++n)
+      out.zone_names.emplace_back((*added)[n].as_string());
     const u64 a = number(value, "allocations");
     const u64 b = number(value, "buffers");
     REQUIRE_MESSAGE(a != ~u64{0}, "a record without `allocations`: " << line.substr(0, 200));
@@ -188,7 +199,7 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
                    " allocations, " + std::to_string(b) + " buffers";
     }
   }
-  REQUIRE(out.records == k_frames * k_repeats);
+  REQUIRE(out.records == frames * k_repeats);
   const JsonValue* loop = out.summary.find("frame_loop");
   REQUIRE_MESSAGE(loop != nullptr, "the summary has no frame_loop block");
   // The summary's block is the records' totals.
@@ -211,7 +222,7 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
   const JsonValue* device = out.summary.find("device");
   REQUIRE(device != nullptr);
   CHECK_FALSE(device->as_string().empty());
-  MESSAGE(name << " on " << device->as_string() << ", " << k_frames
+  MESSAGE(name << " on " << device->as_string() << ", " << frames
                << " frames a flight: the first " << out.first_allocations << " allocations and "
                << out.first_buffers << " device buffers on the frame's thread, the second "
                << out.allocations << " and " << out.buffers
@@ -340,6 +351,39 @@ TEST_CASE(
   CHECK(on.zone_records == k_frames);
   CHECK(on.record_allocations == off.record_allocations + 3 * u64{k_frames});
 }
+
+// Roadmap R227 (renderer.md, "What a frame writes for the card and copies back"): with
+// `renderer.frame.transfer` on, every write of the frame adds to a count held inline and the
+// frame's snapshot goes into its slot's place, so the frame allocates nothing, nor does building
+// its record (the block is fifteen numbers). The other flights of this file are the switch off, and
+// their records carry the field as null. Named apart from them, because CTest runs it alone
+// (`engine_view.frame_transfer`, CMakeLists.txt): `engine_view.frame_loop` has no time to spare.
+TEST_CASE(
+    "frame transfer loop: the desert overlook with its count on allocates nothing in its second "
+    "flight" *
+    doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_transfer");
+  const std::string file = overlook_scene(tmp);
+  if (file.empty()) return;
+  const std::string path = committed_dir("desert-overlook") + "/camera-path.json";
+  const Flown on = fly(tmp, "desert-overlook transfer on", file, path,
+                       {"--tunable", "renderer.frame.transfer=true"});
+  if (!on.ran) return;
+  CHECK_MESSAGE(on.allocations == 0, on.first << '\n' << on.allocation_sites);
+  CHECK(on.buffers == 0);
+  if (on.transfer_records == 0) {
+    MESSAGE("no record carries a transfer block: this device's timer gives no frame span");
+    return;
+  }
+  CHECK(on.transfer_records == k_frames);
+  CHECK(on.record_allocations == 0);  // the zones' case above has the base's own figure, none
+  const JsonValue* moved = on.summary.find("transfer");
+  REQUIRE(moved != nullptr);
+  REQUIRE(moved->is_object());
+  const JsonValue* params = moved->find("params");
+  REQUIRE(params != nullptr);
+  CHECK(number(*moved, "records") >= k_frames);
+}
 // Roadmap R158 (renderer.md, "Sampling over time: the accumulation"): with the engine's own
 // accumulation on, its images are made at load and at a resize and nothing in a frame, and its
 // inputs (the motion pass, last frame's buffers, the moved table) keep what they had. The same
@@ -372,6 +416,68 @@ TEST_CASE("frame loop: the desert overlook with the sun pass allocates nothing i
                           {"--shadows", "rt", "--tunable", "renderer.shadow.sun_pass=true"});
   if (!flown.ran) return;
   REQUIRE(number(flown.summary, "resolve_diagnose") == 8u);  // gfx::k_resolve_diagnose_sun_pass
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
+
+// Roadmap R162 (renderer.md, "The sun's ray on alternating pixels"): the same with half the pass's
+// rays, whose two histories and blocks are made at the load; a frame swaps them and writes a block
+// a view. The premise is the provider's name and the pass's bit; that the rays alternate is
+// systems/renderer's own cases'.
+TEST_CASE("frame loop: the desert overlook with the sun's alternating rays allocates nothing" *
+          doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_sun_alternate");
+  const std::string file = overlook_scene(tmp);
+  if (file.empty()) return;
+  const Flown flown =
+      fly(tmp, "desert-overlook sun alternate", file,
+          committed_dir("desert-overlook") + "/camera-path.json",
+          {"--shadows", "rt", "--tunable", "renderer.shadow.sun_pass=true", "--tunable",
+           "renderer.shadow.sun_alternate=true", "--tunable",
+           "renderer.reconstruction.accumulation=on"});
+  if (!flown.ran) return;
+  REQUIRE(flown.provider == "engine");
+  REQUIRE(number(flown.summary, "resolve_diagnose") == 8u);  // gfx::k_resolve_diagnose_sun_pass
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
+
+// Whether this engine-view reads a scene with water: defined for this target, 0 or 1
+// (CMakeLists.txt).
+constexpr bool k_view_has_water = ENGINE_VIEW_WATER != 0;
+
+// Roadmap R380 (resolve-in-passes.md, "The water's reflection in a pass"): as the sun pass's flight
+// above, over the oasis pool, because the pass is refused where a scene has no water. Its planes
+// are made by the first frame that records it and every later frame dispatches into them. The
+// switch is no bit of the resolve's word, so the premise is the pass's own zone in the records.
+// Tier: a device with ray queries; elsewhere engine-view refuses the rays and nothing is judged.
+TEST_CASE(
+    "frame loop: the oasis pool with the water's reflection in a pass allocates nothing in "
+    "its second flight" *
+    doctest::skip()) {
+  if constexpr (!k_view_has_water) {
+    MESSAGE("this engine-view was built without water");
+    return;
+  }
+  const std::string dir = committed_dir("oasis-pool");
+  if (!test::path_exists(dir + "/scene.json")) {
+    MESSAGE("the oasis pool is not in this bundle");
+    return;
+  }
+  const test::TempDir tmp("engine_view_frame_loop_water_reflect");
+  const Flown flown =
+      fly(tmp, "oasis-pool water reflect", dir + "/scene.json", dir + "/camera-path.json",
+          {"--shadows", "rt", "--tunable", "renderer.water.reflect_pass=true", "--tunable",
+           "renderer.frame.zones=true"});
+  if (!flown.ran) return;
+  if (flown.zone_records == 0) {
+    MESSAGE("no zones on this device, so the pass is not known to have run");
+  } else {
+    bool passed = false;
+    for (const std::string& zone : flown.zone_names)
+      passed = passed || zone == "water reflect";
+    REQUIRE(passed);
+  }
   CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
   CHECK(flown.buffers == 0);
 }
@@ -944,5 +1050,156 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
 }
 #endif  // ENGINE_VIEW_TESTS_FLORA
 #endif  // ENGINE_VIEW_WORLD
+
+namespace {
+
+constexpr u32 k_wall_panels = 6;
+constexpr u32 k_ceiling_frames = 960;   // a flight's: room for the reads (T474, at the case)
+constexpr u32 k_wall_image = 512;       // a whole chain is 349,552 bytes
+constexpr f32 k_wall_spacing_m = 8.0f;  // from 3.9 m the frame is 6.8 m wide: one panel at a time
+
+// A row of panels 2 m a side facing +z, `k_wall_spacing_m` apart along +x, each with a map of its
+// own (their colours differ, so no two share a content key) whose corner an eighth across it wears:
+// a panel's 47 pixels then read its 64 texels at level 0. Written as glTF into `tmp`, with a scene
+// of it and a path that walks past every panel and back.
+void write_panels(const test::TempDir& tmp) {
+  std::string bin;
+  const auto put = [&bin](const auto& v) {
+    char bytes[sizeof(v)];
+    std::memcpy(bytes, &v, sizeof(v));
+    bin.append(bytes, sizeof(v));
+  };
+  const f32 positions[12] = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0};
+  const f32 normals[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  const f32 m = 0.125f;
+  const f32 uvs[8] = {0, m, m, m, m, 0, 0, 0};
+  const u16 indices[6] = {0, 1, 2, 0, 2, 3};
+  for (const f32 v : positions)
+    put(v);
+  for (const f32 v : normals)
+    put(v);
+  for (const f32 v : uvs)
+    put(v);
+  for (const u16 v : indices)
+    put(v);
+  REQUIRE(io::write_file(tmp.file("panels.bin"), bin) == io::Status::Ok);
+  std::string roots, nodes, meshes, materials, textures, images;
+  for (u32 i = 0; i < k_wall_panels; ++i) {
+    const std::string at = std::to_string(i);
+    const std::string sep = i == 0 ? "" : ",";
+    roots += sep + at;
+    nodes += sep + R"({"mesh":)" + at + R"(,"translation":[)" +
+             std::to_string(k_wall_spacing_m * static_cast<f32>(i)) + ",0,0]}";
+    meshes += sep +
+              R"({"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},)"
+              R"("indices":3,"material":)" +
+              at + "}]}";
+    materials += sep + R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":)" + at +
+                 R"(},"metallicFactor":0,"roughnessFactor":1},"doubleSided":true})";
+    textures += sep + R"({"source":)" + at + "}";
+    images += sep + R"({"uri":"panel)" + at + R"(.png"})";
+    Vector<u8> rgba(k_wall_image * k_wall_image * 4);
+    for (u32 y = 0; y < k_wall_image; ++y) {
+      for (u32 x = 0; x < k_wall_image; ++x) {
+        u8* p = &rgba[(y * k_wall_image + x) * 4];
+        p[0] = static_cast<u8>(x / 2);
+        p[1] = static_cast<u8>(y / 2);
+        p[2] = static_cast<u8>(40 * i);
+        p[3] = 255;
+      }
+    }
+    Vector<u8> png;
+    REQUIRE(image::encode_png(k_wall_image, k_wall_image, 4,
+                              std::span<const u8>(rgba.data(), rgba.size()), png));
+    const std::string_view bytes(reinterpret_cast<const char*>(png.data()), png.size());
+    REQUIRE(io::write_file(tmp.file("panel" + at + ".png"), bytes) == io::Status::Ok);
+  }
+  const std::string gltf =
+      R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[)" + roots + R"(]}],"nodes":[)" +
+      nodes + R"(],"meshes":[)" + meshes + R"(],"materials":[)" + materials + R"(],"textures":[)" +
+      textures + R"(],"images":[)" + images +
+      R"(],"accessors":[)"
+      R"({"bufferView":0,"componentType":5126,"count":4,"type":"VEC3",)"
+      R"("min":[-1,-1,0],"max":[1,1,0]},)"
+      R"({"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},)"
+      R"({"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"},)"
+      R"({"bufferView":3,"componentType":5123,"count":6,"type":"SCALAR"}],)"
+      R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},)"
+      R"({"buffer":0,"byteOffset":48,"byteLength":48},)"
+      R"({"buffer":0,"byteOffset":96,"byteLength":32},)"
+      R"({"buffer":0,"byteOffset":128,"byteLength":12}],)"
+      R"("buffers":[{"uri":"panels.bin","byteLength":140}]})";
+  REQUIRE(io::write_file(tmp.file("panels.gltf"), gltf) == io::Status::Ok);
+  REQUIRE(io::write_file(tmp.file("panels.json"),
+                         R"({"format":"engine.scene.v1","name":"frame-loop-ceiling",)"
+                         R"("meshes":[{"path":"panels.gltf"}],)"
+                         R"("instances":[{"mesh":0,"translation":[0,0,0]}]})") == io::Status::Ok);
+  const std::string last = std::to_string(k_wall_spacing_m * static_cast<f32>(k_wall_panels - 1));
+  const std::string walk =
+      R"({"format":"engine.camera-path.v1","name":"past-the-panels","fps":30,)"
+      R"("keys":[{"time":0,"position":[0,0,3.9],"target":[0,0,0]},)"
+      R"({"time":2,"position":[)" +
+      last + R"(,0,3.9],"target":[)" + last +
+      R"(,0,0]},{"time":4,"position":[0,0,3.9],"target":[0,0,0]}]})";
+  REQUIRE(io::write_file(tmp.file("walk.json"), walk) == io::Status::Ok);
+}
+
+}  // namespace
+
+// **A swap under a texture ceiling allocates nothing either** (roadmap W169; texture.md,
+// "Stage 3: the bytes go back to the device", item 7). The scene is read whole and admits no tile
+// in either flight, so its zero is the swaps' alone: what an admission allocates under a ceiling is
+// W385's (item 8), held in the renderer's mesh_texture_tests.cpp and by no flight of a world yet.
+// Six panels, each with a 512-texel map of its own, walked past and back under a 10 KiB ceiling
+// with a hold of 0.05 s (three frames of the residency's clock): a panel out of view is trimmed to
+// its floor and one that comes back is promoted, all along both flights, into chunks of 1 MiB. The
+// first flight is the warm-up, as in the cases above; the second holds the rule with no exception:
+// no engine allocation and no device buffer on the frame's thread, in the frames that trim, promote
+// and move included. The premise is the flights' own account: textures did go and come back.
+//
+// **960 frames a flight, ten times `k_frames`** (roadmap T474, 2026-12-24). The levels a swap
+// needs are read on a thread of their own, in wall time, and nothing paces the flight or waits for
+// them. At 96 frames a panel in the middle of the walk was in view for 8 to 10 and a read took 5 to
+// 8 (worked out from the counts, not timed), so a panel came back before its trim had landed, or
+// left before its promotion had, and the swap was lost: 10 to 16 promotions a run, where reads that
+// land at once give 20 and the check asks for 12. At 960 a panel in the middle of the walk is in
+// view for about 80 frames, and the first panel for about 50 at each end of a flight. That is room
+// and not a wait: a reader held off the processor for tens of frames would lose swaps again, and a
+// frame that waits for the reads asked before it is T475.
+//
+// **A CTest test of its own**, `engine_view.frame_loop_ceiling`, beside `engine_view.frame_loop`,
+// whose budget its cases fill: so its name does not begin with "frame loop", which is that test's
+// filter. It needs nothing fetched and no generator.
+TEST_CASE("ceiling frame loop: textures trimmed and promoted allocate nothing in a second flight" *
+          doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_ceiling");
+  write_panels(tmp);
+  const Flown flown = fly(
+      tmp, "panels under a ceiling", tmp.file("panels.json"), tmp.file("walk.json"),
+      {"--tunable", "renderer.textures.ceiling_mib=0.01", "--tunable",
+       "renderer.textures.hold_s=0.05", "--tunable", "renderer.textures.chunk_mib=1"},
+      k_ceiling_frames);
+  if (!flown.ran) return;
+  const JsonValue* textures = flown.summary.find("textures");
+  REQUIRE_MESSAGE(textures != nullptr, "the summary has no textures block");
+  const u64 held = number(*textures, "bound_textures");
+  if (held == 0) {
+    MESSAGE("no texture is held by level here (no block compression on this device); skipped");
+    return;
+  }
+  const u64 demotions = number(*textures, "residency_demotions");
+  const u64 promotions = number(*textures, "bound_promotions");
+  MESSAGE("over both flights " << demotions << " demotions and " << promotions << " promotions of "
+                               << held << " textures");
+  CHECK(held == k_wall_panels);
+  // In each flight each panel leaves the view and comes back, once at the least. These are totals:
+  // no record says which frames swapped.
+  CHECK(demotions != ~u64{0});
+  CHECK(demotions >= u64{k_repeats} * k_wall_panels);
+  CHECK(promotions != ~u64{0});
+  CHECK(promotions >= u64{k_repeats} * k_wall_panels);
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
 
 #endif  // ENGINE_VIEW_TESTS_DUNES

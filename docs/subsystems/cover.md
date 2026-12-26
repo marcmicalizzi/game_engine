@@ -205,8 +205,8 @@ The stand-in: every split triangle whose strongest smooth kind (moss, lichen, al
 `film_threshold` or more over its corners is drawn again `film_offset_m` (4 mm) off the surface along
 the welded normals, in that kind's material (`moss/mat`, `lichen/crust`, `algae/film`). It is
 coarse — a patch's edge is a triangle's at `sample_m` — and costs a triangle per covered sample. The
-brief's other stand-in, baking the mask into the host's vertex colour, is not possible: no
-material reads a vertex colour (the glTF import reads none, assets.md) and baking would edit the
+brief's other stand-in, baking the mask into the host's vertex colour, is not taken: a colour only
+multiplies the host's own material (R244, off; renderer.md), and baking would edit the
 host. **R90's design**: the resolve reads the mask through the attribute path — the companion's
 section 40, uploaded beside the host's vertices in the host's vertex order, one u32 a vertex — and
 a second material index per cluster (the cover set's), and blends the second set's base colour,

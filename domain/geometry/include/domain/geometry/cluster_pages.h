@@ -326,6 +326,14 @@ class PageResidencyManager {
 
   // Marks a resident page as used this frame, which is what keeps it out of the eviction order.
   void touch(u32 page) noexcept;
+  // Keeps a resident page from being evicted while its bytes are on their way, and lets it go
+  // (R520). A page being read is drawn by nothing, so nothing touches it and it is the least
+  // recently used of all: without the hold, a budget the view does not fit takes back every page
+  // admitted before its read has landed, and the pool stops filling. Touching it instead is not
+  // enough, since a tie goes to the lowest page. Its parents stay too, by the rule that keeps a
+  // page with a resident child. Whoever begins the read lets go when the read ends, however it
+  // ends; `reset` lets go of everything. Holding a page that is not resident does nothing.
+  void hold(u32 page, bool held) noexcept;
   // Queues a page to be loaded. A page that is already resident is touched instead; a page
   // already queued keeps the better of the two priorities rather than being queued twice.
   void request(u32 page);
@@ -354,7 +362,8 @@ class PageResidencyManager {
   // Evicts least-recently-used pages, ties broken by page index, until the resident bytes are
   // within the budget or nothing may go. Only a page with no resident child page and no
   // `k_page_root` flag is a candidate, so residency stays ancestor-closed and the cut stays
-  // crack-free. Returns how many were evicted.
+  // crack-free; nor is a held page, so the resident bytes may stand over the budget by the pages
+  // held and the parents they keep. Returns how many were evicted.
   u32 evict_to_budget();
 
   const PageResidency& page_residency() const noexcept { return residency_; }
@@ -381,6 +390,7 @@ class PageResidencyManager {
   Vector<u32> bytes_;  // per page
   Vector<u64> used_;   // the frame each page was last touched
   Vector<u8> root_;    // k_page_root: resident from the start, never evicted
+  Vector<u8> held_;    // its bytes are on their way: not evicted until let go (R520)
   // The page table's child lists, copied so that eviction can check the ancestor-closure
   // invariant without the caller keeping the table alive.
   Vector<u32> child_first_;

@@ -1,3 +1,5 @@
+#include "pipeline_recorder.h"
+
 #include <core/hash/hash.h>
 #include <core/json/json.h>
 #include <core/log/log.h>
@@ -661,9 +663,11 @@ bool ShaderLibrary::load_bytes(Entry& entry, std::span<const u8> bytes, bool fro
     if (error != nullptr) error->insert(0, entry.name + ": ");
     return false;
   }
+  // Once for the entry and for the keys of the module's pipelines (T417).
+  const u64 hash = hash_bytes(bytes.data(), bytes.size());
   ShaderModuleHandle module;
   if (device_ != nullptr) {
-    module = create_shader_module(*device_, bytes.data(), bytes.size(), error);
+    module = detail::make_shader_module(*device_, bytes.data(), bytes.size(), hash, error);
     if (!module) {
       if (error != nullptr) error->insert(0, entry.name + ": ");
       return false;
@@ -675,7 +679,7 @@ bool ShaderLibrary::load_bytes(Entry& entry, std::span<const u8> bytes, bool fro
   entry.shader.module = module;
   entry.shader.reflection = std::move(reflection);
   entry.shader.spirv = std::move(words);
-  entry.shader.hash = hash_bytes(bytes.data(), bytes.size());
+  entry.shader.hash = hash;
   entry.shader.generation = generation;
   entry.shader.from_file = from_file;
   entry.loaded = true;

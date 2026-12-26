@@ -47,14 +47,29 @@ inline std::atomic<u32>& tile_rock_builds() noexcept {
   return builds;
 }
 
+// **A build a test can hold open** (T228; world.md, "Testing"): what every load of a rock calls as
+// it hashes the rock's recipe, on the thread that loads it — before the derived-data cache is
+// asked, so a rock found in the cache passes here as one built does — and null unless a test sets
+// it. A function that blocks here keeps a real build in flight for as long as it blocks; whoever
+// sets one lets every thread it holds go and sets it back to null on every way out.
+using TileRockHold = void (*)(i32 x, i32 z);
+inline std::atomic<TileRockHold>& tile_rock_hold() noexcept {
+  static std::atomic<TileRockHold> hold{nullptr};
+  return hold;
+}
+
 // **A rock's look** (R147; texture.md, "Textures that arrive after the load"), the recipe's `"k"`:
 // bit 0 gives its first material a base colour map and a normal map, bit 1 makes its second
 // alpha-tested through a map with holes in it, and bits 8 and up pick which of several base colour
 // maps the first has — so rocks of one set share their textures by content and rocks of two sets
 // do not. The maps are 32 x 32 TGA files the container carries, written here from hashes. Zero is
 // the rock as it was: no UVs, no images, the bytes every earlier pin was taken on.
+// Bit 2 builds the rock at its finest level alone, for a case that needs its texel density: the
+// UVs are the rock's x and z, and the simplifier can leave a triangle standing upright, with no UV
+// extent along a direction, which makes the density 0 (texel_density.h).
 inline constexpr u32 k_tile_rock_textured = 1u;
 inline constexpr u32 k_tile_rock_masked = 2u;
+inline constexpr u32 k_tile_rock_one_level = 4u;
 inline constexpr u32 k_tile_rock_set_shift = 8u;
 
 inline std::string tile_rock_recipe(i32 x, i32 z, u32 n, u32 look = 0) {
@@ -199,6 +214,8 @@ inline bool tile_rock_source_hash(std::span<const u8> bytes, u64& out, std::stri
   i32 z = 0;
   u32 n = 0;
   if (!tile_rock_parse(bytes, x, z, n, error)) return false;
+  if (const TileRockHold wait = tile_rock_hold().load(std::memory_order_acquire); wait != nullptr)
+    wait(x, z);
   const u64 words[3] = {tile_rock_seed(x, z), n, 0x74696c65726f636bull};  // and a version
   out = hash_bytes(words, sizeof(words));
   // A look is part of what the rock is; none leaves the hash every earlier pin was taken on.
@@ -246,10 +263,12 @@ inline bool tile_rock_build(std::span<const u8> bytes, const assets::MeshGenerat
   Vector<geometry::ClusterLodMesh> parts(2);
   geometry::AttributeSource attributes;
   attributes.uvs = std::span<const Vec2>(uvs.data(), uvs.size());
+  geometry::ClusterLodOptions levels = lod;
+  if ((look & k_tile_rock_one_level) != 0) levels.finest_only = true;
   for (u32 k = 0; k < 2; ++k) {
     if (!geometry::build_cluster_lod(std::span<const Vec3>(positions.data(), positions.size()),
-                                     std::span<const u32>(halves[k].data(), halves[k].size()), lod,
-                                     parts[k], &error, attributes)) {
+                                     std::span<const u32>(halves[k].data(), halves[k].size()),
+                                     levels, parts[k], &error, attributes)) {
       return false;
     }
   }

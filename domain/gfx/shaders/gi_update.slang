@@ -55,6 +55,47 @@ static const uint k_gi_stat_followed = 14u;
 static const uint k_gi_stat_guided = 15u;
 uint gi_now(ResolveParams* params) { return params->gi_frame + g_push.gi_step; }
 
+// **What says that the frame traces** (R450): either light's bit, for a frame whose sun reaches
+// nothing asks no ray of it (`k_shadow_sun` clear) and still has a sky and lamps to bounce.
+// Wherever this pass runs, the renderer sets both or neither before that. The sky's own visibility
+// ray asks with the two together, which `shadow_ray_blocked` takes for the sun's in this file's
+// modules alone.
+static const uint k_gi_traced = k_shadow_sun | k_shadow_lights;
+
+// **The sample pass with its terms out** (R431; gfx::k_spec_gi_sample_diagnose, the bits
+// gfx::k_gi_diagnose_*; docs/experiments/frame-waits-on-the-card.md §20). A measurement and a wrong
+// picture by design. 0 unless a pipeline is given it, and then every test below is a constant the
+// driver folds. The tests stand in this file, round the calls, and in no file the resolve includes.
+[vk::constant_id(431)] const uint k_gi_sample_diagnose = 0u;
+static const uint k_gi_out_shading = 1u;
+static const uint k_gi_out_material = 2u;
+static const uint k_gi_out_sun = 4u;
+static const uint k_gi_out_read = 8u;
+static const uint k_gi_out_shell = 16u;
+bool gi_term_out(uint bit) { return (k_gi_sample_diagnose & bit) != 0u; }
+
+// What a ray brings back with its shading out, in parts of the harmonics its sample is a ratio to:
+// all of them where it escapes, a half where it hits, a quarter where it hits within
+// `k_gi_open_near_m`. Three values and not one, because a program whose result does not depend on
+// the ray need not trace it: the first two keep the traversal, and the hit's distance keeps it to
+// the nearest surface, where whether it hit at all could be answered by any.
+static const float k_gi_out_escaped = 1.0;
+static const float k_gi_out_hit = 0.5;
+static const float k_gi_out_near = 0.25;
+
+// The surface every hit has with its material out: a mid grey, rough and dull, with no light of
+// its own. Not a measured surface; its one job is to keep the lighting's arithmetic alive.
+MaterialSample gi_grey_sample() {
+  MaterialSample grey;
+  grey.albedo = float3(0.5);
+  grey.roughness = 0.8;
+  grey.metallic = 0.0;
+  grey.emissive = float3(0.0);
+  grey.detail_mask = 1.0;
+  grey.normal_filter = false;
+  return grey;
+}
+
 // The environment along `dir`: what an escaped ray carries.
 float3 gi_environment(ResolveParams* params, float3 dir) {
   if (params->sky_params != 0) {
@@ -94,8 +135,9 @@ float gi_surface_crown(ResolveParams* params, ResolveMaterial material, Instance
 // more than one bounce. A hit whose cells are empty takes the bounded fallback (stage 2, below).
 // The nearest surface is found with the shadow rays' masks decided as they decide them (a masked
 // candidate by its mask at level 0, the opaque proxy's solid clusters, a caster as solid), kept
-// nearest rather than first.
-float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
+// nearest rather than first. `base` is the harmonics' luminance the sample is a ratio to, read only
+// with the shading out (R431).
+float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   RayQuery<RAY_FLAG_NONE> query;
   RayDesc ray;
   ray.Origin = origin;
@@ -137,7 +179,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
       uint* coverage = (uint*)params->shadow_coverage;
       const uint byte = (coverage[entry.y >> 2] >> ((entry.y & 3u) * 8u)) & 0xffu;
       if (byte >= params->shadow_opaque_coverage) {
-        if (fade_keeps(masks, pair, g_fade_pixel)) query.CommitNonOpaqueTriangleHit();
+        if (ray_fade_keeps(masks, instance, pair, g_fade_pixel)) query.CommitNonOpaqueTriangleHit();
         continue;
       }
     }
@@ -146,6 +188,10 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
                                 query.CandidateTriangleBarycentrics(), pair, g_fade_pixel)) {
       query.CommitNonOpaqueTriangleHit();
     }
+  }
+  if (gi_term_out(k_gi_out_shading)) {  // R431: the ray alone
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return float3(base * k_gi_out_escaped);
+    return float3(base * (query.CommittedRayT() < k_gi_open_near_m ? k_gi_out_near : k_gi_out_hit));
   }
   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return gi_environment(params, dir);
   const SceneGeometry geo = geometry_of(params);
@@ -162,9 +208,14 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   const float2 bary = query.CommittedTriangleBarycentrics();
   const Surface hit =
       surface_at(geo, instance, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y), origin);
-  const ResolveMaterial material = material_of(geo, instance, entry.y);
-  MaterialSample sampled;
-  bool ground = false;
+  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
+  // R431: a grey surface in place of the ground's blend, the projection and the textures. The
+  // material's record is still read above: its flags choose foliage, the crown, the specular and a
+  // pane's share (R270) below, the lighting's. The grey is the declaration's own value, so no path
+  // can read the surface unwritten; with the term in, the ground or the textures write over it all.
+  const bool grey = gi_term_out(k_gi_out_material);
+  MaterialSample sampled = gi_grey_sample();
+  bool ground = grey;
 #ifdef MATERIAL_TERRAIN
   // **A hit on the ground takes the ground's own material** (stage 5; R129's
   // `terrain_hit_material`, terrain_material.slang: the masks' weights at the hit blending the
@@ -176,7 +227,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   // the masks are read at a coarse mip and the bounce's colour is the patch's, not a texel's.
   // Only the terrain module (gi_update_terrain.slang) has the branch; the plain one is the bytes
   // it was.
-  if ((material.flags & k_material_terrain_layers) != 0) {
+  if (!grey && (material.flags & k_material_terrain_layers) != 0) {
     const float cell =
         k_gi_cell_min_m *
         float(1u << gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale));
@@ -196,6 +247,10 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
                                         float3(1.0 - bary.x - bary.y, bary.x, bary.y), hit.normal),
                         false)
                   : sample_material(material, material_uv(material, surface_uv * material.uv_scale));
+    // R244: as the resolve multiplies it, so a coloured wall bounces its colour.
+    if (k_scene_vertex_color)
+      sampled.albedo *= vertex_color_tint(geo, instance, tri,
+                                          float3(1.0 - bary.x - bary.y, bary.x, bary.y));
   }
   float3 n = hit.normal;
   if (dot(n, hit.geometric) < 0.0) n = -n;
@@ -206,8 +261,11 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   surface.roughness = sampled.roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234, as the resolve reads it
-  surface.diffuse_keep = 1.0;  // R235: a hit keeps its whole diffuse
+  surface.diffuse_keep = material_diffuse_keep(material);  // R235: whole at a hit, but for R270's
   float3 light = sampled.emissive;
+  // R469: the clear coat over the hit's surface, as a traced hit's (hit_shade.slang).
+  const BrdfCoat coat = material_coat(material, n, hit.geometric, surface.view, 0.0);
+  if (k_scene_coat && coat.weight > 0.0) light *= 1.0 - coat.share;
   const float3 sun_dir = params->sun.xyz;
   // **A foliage hit is lit as the resolve lights it** (R177; renderer.md, "Foliage lit from both
   // sides"; brdf.slang, "foliage"): the sun from behind its sheet through `transmit` and, for its
@@ -220,14 +278,17 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   if (optics ? brdf_foliage_lights(surface, sun_dir, transmit, spread) : dot(n, sun_dir) > 0.0) {
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const float3 side = optics ? ray_side(hit.geometric, sun_dir) : hit.geometric;
-    if (!shadow_ray_blocked(params, k_shadow_sun, hit.position + side * bias, sun_dir, 1e30)) {
+    if (gi_term_out(k_gi_out_sun) ||  // R431: the hit lit as if nothing stood before the sun
+        !shadow_ray_blocked(params, k_shadow_sun, hit.position + side * bias, sun_dir, 1e30)) {
       float3 sun = float3(params->sun.w);
       if (params->sky_params != 0) {
         SkyParams* sky = (SkyParams*)params->sky_params;
         sun = sky_light_at(sky, hit.position, sun_dir, sky->sun_illuminance.rgb);
       }
-      light += optics ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
-                      : brdf_direct(surface, sun_dir, sun);
+      float3 lit = optics ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
+                          : brdf_direct(surface, sun_dir, sun);
+      if (k_scene_coat && coat.weight > 0.0) lit = brdf_coat_over(coat, surface, sun_dir, sun, lit);
+      light += lit;
     }
   }
   // **R347: the fires and lamps at the hit** (hit_shade.slang, `hit_lamps`; renderer.md, "What a
@@ -237,7 +298,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u ^
                                      asuint(dir.x) ^ hit_lamps_hash(asuint(dir.z)));
-    light += hit_lamps(params, surface, hit.position, hit.geometric, optics, transmit, spread,
+    light += hit_lamps(params, surface, coat, hit.position, hit.geometric, optics, transmit, spread,
                        bias, true, seed);
   }
   // The cache at the hit, and **nothing** where its cells are empty: only the picture's pixels
@@ -260,7 +321,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   //
   // **Stage 7: a hit on foliage reads the crown's cells and its own prior**, as a foliage pixel
   // does (`scene_ambient`): the harmonics there are the harmonics under the tree's own shade.
-  float3 ratio;
+  float3 ratio = float3(0.0);
   float3 harmonics = gi_harmonics(params, n);
   const bool fallback = (params->gi_flags & k_gi_hit_fallback) != 0u;
   const float crown = gi_surface_crown(params, material, instance, hit.position, n);
@@ -269,11 +330,14 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   float3 ambient = fallback ? harmonics * gi_openness(query.CommittedRayT()) : float3(0.0);
   const uint hit_level =
       gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale);
-  const float taken =
-      gi_read(params->gi_cells, params->gi_count, params->gi_flags, params->eye, hit.position,
-              foliage ? min(hit_level + k_gi_crown_read, k_gi_levels - 1u) : hit_level,
-              foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u), hit.normal, ratio,
-              foliage);
+  float taken = 0.0;
+  if (!gi_term_out(k_gi_out_read)) {  // R431: without it, the fallback's light alone
+    taken =
+        gi_read(params->gi_cells, params->gi_count, params->gi_flags, params->eye, hit.position,
+                foliage ? min(hit_level + k_gi_crown_read, k_gi_levels - 1u) : hit_level,
+                foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u), hit.normal, ratio,
+                foliage);
+  }
   if (taken > 0.0) {
     ambient = lerp(ambient, ratio * gi_luminance(harmonics), gi_confidence_weight(taken));
   }
@@ -293,6 +357,9 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
         brdf_foliage_share(sampled.albedo, transmit), spread);
     return light + diffuse * env_albedo * (1.0 - sampled.metallic);
   }
+  // R469: under a coat the diffuse keeps what the coat leaves it. The coat's own share of the
+  // ambient is left out with the surface's specular share, which this bounce never added.
+  if (k_scene_coat && coat.weight > 0.0) ambient *= 1.0 - coat.share;
   return light + ambient * env_albedo * (1.0 - sampled.metallic);
 }
 
@@ -465,8 +532,8 @@ uint gi_trace_and_add(ResolveParams* params, uint2 p, Surface s, InstanceDesc in
   if (!lit) {
     // Nothing to trace.
   } else if ((params->gi_flags & k_gi_bounce) != 0u) {
-    radiance = gi_bounce(params, origin, dir);
-  } else if (!shadow_ray_blocked(params, k_shadow_sun, origin, dir, 1e30)) {
+    radiance = gi_bounce(params, origin, dir, base);
+  } else if (!shadow_ray_blocked(params, k_gi_traced, origin, dir, 1e30)) {
     radiance = gi_environment(params, dir);
   }
   const float3 ratio = min(radiance / base, float3(k_gi_ratio_max)) * counts;
@@ -597,8 +664,12 @@ void gi_sample_pixel(ResolveParams* params, uint t) {
   // two never pass `gi_rays` together).
   bool want = false;
   uint2 q = uint2(0u);
-  Surface sq;
-  InstanceDesc iq;
+  // R232: no surface, the values `gi_pixel_surface` itself gives a pixel with none. No thread
+  // samples from them: `traced` holds only where `want` does, and `want` is set only where that
+  // call wrote both and answered true. slangc sees only that they were assigned on some paths,
+  // and warned (E41035).
+  Surface sq = (Surface)0;
+  InstanceDesc iq = (InstanceDesc)0;
   float crown_q = -1.0;
   if (stride >= 2u && (params->gi_flags & k_gi_young_rays) != 0u) {
     const uint young_index = t * stride + (offset + stride / 2u) % stride;
@@ -710,7 +781,7 @@ void gi_sample_main(uint3 id : SV_DispatchThreadID) {
   ResolveParams* params = (ResolveParams*)g_push.params;
   // The cache's first frame: the fold clears what the buffer held, so nothing is added before it.
   if (params->gi_cells == 0 || params->gi_stride == 0) return;
-  if ((params->shadow_flags & k_shadow_sun) == 0 || params->scene == k_no_scene) return;
+  if ((params->shadow_flags & k_gi_traced) == 0 || params->scene == k_no_scene) return;
   uint t = id.y * k_gi_dispatch_pitch * 64u + id.x;
   if (params->gi_shell_rays != 0u) {
     // Stage 8: the directions are the pass's first threads (`gfx::k_gi_shell_first`), so their
@@ -728,7 +799,9 @@ void gi_sample_main(uint3 id : SV_DispatchThreadID) {
       bool near = false;
       bool kept = false;
       uint rays = 0u;
-      if (t - shell_base < params->gi_shell_rays) {
+      // R431: with the term out these threads run empty and the dispatch, the windows' threads and
+      // the young half's budget are what they were; the program loses one call of the bounce.
+      if (!gi_term_out(k_gi_out_shell) && t - shell_base < params->gi_shell_rays) {
         rays = gi_shell_sample(params, t - shell_base, hit, near, kept);
       }
       const uint traced = WaveActiveSum(rays);

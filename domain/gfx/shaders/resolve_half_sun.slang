@@ -124,6 +124,13 @@ uint half_sun_block(ResolveParams* params, uint2 block) {
 // answer for it (`sun_pass_said_blocked`) as it does with the switch off. So the side columns keep
 // the half pass's picture and its quarter of the rays, and this pass traces exactly the pixels the
 // resolve would have traced itself. Its mask lies behind the blocks (`sun_pass_mask`).
+//
+// **Under accumulation** (R162; sun_alternate.slang, which includes this file with
+// `RESOLVE_SUN_ALTERNATE` defined): the same function asked of half the pixels, which also wants to
+// know whether a ray was asked at all, and an entry point of its own in place of the two below.
+#ifdef RESOLVE_SUN_ALTERNATE
+static bool g_sun_asked = false;  // set by `sun_pass_pixel` just before its ray
+#endif
 bool sun_pass_pixel(ResolveParams* params, uint2 p) {
   if (p.x >= params->width || p.y >= params->height) return false;
   if (params->mode != 3u && params->mode != 6u) return false;
@@ -187,9 +194,13 @@ bool sun_pass_pixel(ResolveParams* params, uint2 p) {
   const float ray_bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
   g_fade_pixel = p;
   const float3 origin = s.position + (foliage ? ray_side(s.geometric, sun) : s.geometric) * ray_bias;
+#ifdef RESOLVE_SUN_ALTERNATE
+  g_sun_asked = true;
+#endif
   return shadow_ray_blocked(params, k_shadow_sun, origin, sun, 1e30);
 }
 
+#ifndef RESOLVE_SUN_ALTERNATE
 // A word of the mask a row of 32 threads: each sets its pixel's bit in the group's word for its
 // row, and the row's first thread writes it. Every thread reaches both barriers.
 groupshared uint g_sun_words[4];  // gfx::k_sun_pass_rows
@@ -225,3 +236,4 @@ void half_sun_main(uint3 id : SV_DispatchThreadID) {
   uint* answers = (uint*)params->half_sun;
   answers[id.y * blocks_x + bx] = half_sun_block(params, uint2(bx, id.y));
 }
+#endif  // RESOLVE_SUN_ALTERNATE

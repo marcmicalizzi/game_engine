@@ -1,5 +1,6 @@
 #include <core/base/assert.h>
 #include <core/log/log.h>
+#include <core/schema/json_reflect.h>
 #include <domain/ecs/components.h>
 #include <domain/ecs/identity.h>
 #include <domain/ecs/materialize.h>
@@ -33,6 +34,13 @@ usize RecordMaterializer::writeback_bytes() const noexcept {
     bytes += r.writable_term.capacity();
     if (r.query != nullptr) bytes += sizeof(ecs_query_t);
   }
+  bytes += static_cast<usize>(reported_.capacity()) * sizeof(Reported) + before_.capacity() +
+           static_cast<usize>(again_.capacity()) * sizeof(Id128) +
+           static_cast<usize>(field_.capacity()) * sizeof(FieldBlock) +
+           static_cast<usize>(quiet_.capacity()) * (sizeof(Id128) + sizeof(Vector<u32>)) +
+           static_cast<usize>(quiet_.bucket_count()) * sizeof(u32);
+  for (u32 i = 0; i < quiet_.size(); ++i)
+    bytes += static_cast<usize>(quiet_.value_at(i).capacity()) * sizeof(u32);
   return bytes;
 }
 
@@ -60,6 +68,8 @@ sim::MaterializeTarget RecordMaterializer::target() noexcept {
   target.has_component = &RecordMaterializer::has_component;
   target.resolve = &RecordMaterializer::resolve;
   target.collect_writeback = &RecordMaterializer::collect_writeback;
+  target.knew = &RecordMaterializer::knew;
+  target.put_back = &RecordMaterializer::put_back;
   return target;
 }
 
@@ -86,6 +96,27 @@ sim::EntityHandle RecordMaterializer::resolve(void* context, const Id128& id) {
 
 void RecordMaterializer::collect_writeback(void* context, Vector<sim::WriteBackChange>& out) {
   static_cast<RecordMaterializer*>(context)->collect(out);
+}
+
+bool RecordMaterializer::knew(void* context, const Id128& record, u32 row, const JsonValue& value) {
+  auto* self = static_cast<RecordMaterializer*>(context);
+  const Reported* reported = self->find_reported(record, row);
+  return reported == nullptr || self->baseline_was(*reported, value);
+}
+
+void RecordMaterializer::put_back(void* context, const Id128& record, u32 row, sim::PutBack why) {
+  auto* self = static_cast<RecordMaterializer*>(context);
+  if (why == sim::PutBack::Ask) {
+    self->unquiet(record, row);
+    return;
+  }
+  const Reported* reported = self->find_reported(record, row);
+  if (reported == nullptr || !self->restore(*reported)) return;
+  if (why == sim::PutBack::Edited) {
+    self->quiet_[record].push_back(row);
+  } else if (self->again_.empty() || !(self->again_.back() == record)) {
+    self->again_.push_back(record);  // once for its rows, which come together
+  }
 }
 
 // ---- one mapping, resolved against this world ---------------------------------------------------
@@ -136,6 +167,10 @@ u32 RecordMaterializer::resolve_mapping(const schema::MaterializeInfo& info) {
     if ((row.flags & schema::MaterializeFlag::writeback) != 0) {
       r.writable.push_back(i);
       r.shadow_bytes += static_cast<u32>(field->type.size);
+      ENGINE_ASSERT(field->type.align <= alignof(FieldBlock),
+                    "ecs::RecordMaterializer: a written-back field aligned past 16 bytes");
+      const u32 blocks = static_cast<u32>(field->type.size / sizeof(FieldBlock)) + 1;
+      if (field_.size() < blocks) field_.resize(blocks);
     }
   }
   resolved_[index] = std::move(r);
@@ -274,6 +309,8 @@ void RecordMaterializer::snapshot(const Id128& id, u32 resolved, flecs::entity_t
     watch = watches_.find_value(id);
     if (config_.scan == WritebackScan::Changed && r.query == nullptr) make_query(resolved);
   }
+  // The record has been read, with whatever was edited in it.
+  if (!quiet_.empty()) quiet_.erase(id);
   // What was just written is the baseline: a field differs from it only once a system writes it.
   u8* shadow = r.shadow.data() + static_cast<usize>(watch->slot) * r.shadow_bytes;
   u32 offset = 0;
@@ -293,6 +330,7 @@ void RecordMaterializer::release_watch(const Id128& id) {
   if (watch == nullptr) return;
   resolved_[watch->resolved].free_slots.push_back(watch->slot);
   watches_.erase(id);
+  if (!quiet_.empty()) quiet_.erase(id);
 }
 
 // The tracked scan's query for one mapping: `Identity` first, then each component a writable row
@@ -328,6 +366,9 @@ void RecordMaterializer::make_query(u32 resolved) {
 
 void RecordMaterializer::collect(Vector<sim::WriteBackChange>& out) {
   ++stats_.writeback_scans;
+  reported_.clear();
+  before_.clear();
+  reported_sorted_ = false;
   const u32 before = out.size();
   if (config_.scan == WritebackScan::Every) {
     collect_every(out);
@@ -350,6 +391,7 @@ void RecordMaterializer::collect(Vector<sim::WriteBackChange>& out) {
       }
     }
   }
+  again_.clear();
   // By record, then row: the hash map's order and flecs' table order are not orders anything may
   // depend on.
   std::sort(out.begin() + before, out.end(),
@@ -399,58 +441,149 @@ void RecordMaterializer::collect_changed(Vector<sim::WriteBackChange>& out) {
           const schema::FieldInfo& field = *r.fields[row];
           const u32 size = static_cast<u32>(field.type.size);
           const u8* component = columns_[k] + static_cast<usize>(row_index) * group.size;
-          const u8* now = component + field.offset;
-          if (std::memcmp(now, shadow + offset, size) != 0) {
-            sim::WriteBackChange change;
-            change.record = id;
-            change.mapping = r.info;
-            change.row = row;
-            if (schema::write_mapped(r.info->fields[row], field, component, change.value))
-              out.push_back(std::move(change));
-            std::memcpy(shadow + offset, now, size);
-          }
+          if (std::memcmp(component + field.offset, shadow + offset, size) != 0)
+            report(id, index, row, component, offset, shadow, out);
           offset += size;
         }
       }
     }
+  }
+  // A row to say again was marked before a collect that has counted the mark: nothing says its
+  // table changed. One the walk above has taken compares equal here.
+  if (again_.empty()) return;
+  const IdentityMap* map = identity_map_if_present(*world_);
+  if (map == nullptr) return;
+  for (const Id128& id : again_) {
+    const Watch* watch = watches_.find_value(id);
+    const flecs::entity_t entity = map->find(id);
+    if (watch != nullptr && entity != 0) compare(id, *watch, entity, out);
   }
 }
 
 void RecordMaterializer::collect_every(Vector<sim::WriteBackChange>& out) {
   const IdentityMap* map = identity_map_if_present(*world_);
   if (map == nullptr) return;
-  ecs_world_t* raw = world_->c_ptr();
   // A byte comparison per writable field of every watched entity: no allocation when nothing
   // changed, and a JSON value only for a field that did.
   for (u32 i = 0; i < watches_.size(); ++i) {
     const Id128 id = watches_.key_at(i);
-    const Watch& watch = watches_.value_at(i);
-    Resolved& r = resolved_[watch.resolved];
     const flecs::entity_t entity = map->find(id);
-    if (entity == 0) continue;
-    ++stats_.writeback_rows;
-    u8* shadow = r.shadow.data() + static_cast<usize>(watch.slot) * r.shadow_bytes;
-    u32 offset = 0;
-    for (const u32 row : r.writable) {
-      const Group& group = r.groups[r.row_group[row]];
-      const schema::FieldInfo& field = *r.fields[row];
-      const u32 size = static_cast<u32>(field.type.size);
-      const void* component = ecs_get_id(raw, entity, group.component);
-      if (component != nullptr) {
-        const u8* now = static_cast<const u8*>(component) + field.offset;
-        if (std::memcmp(now, shadow + offset, size) != 0) {
-          sim::WriteBackChange change;
-          change.record = id;
-          change.mapping = r.info;
-          change.row = row;
-          if (schema::write_mapped(r.info->fields[row], field, component, change.value))
-            out.push_back(std::move(change));
-          std::memcpy(shadow + offset, now, size);
-        }
-      }
-      offset += size;
-    }
+    if (entity != 0) compare(id, watches_.value_at(i), entity, out);
   }
+}
+
+void RecordMaterializer::compare(const Id128& id, const Watch& watch, flecs::entity_t entity,
+                                 Vector<sim::WriteBackChange>& out) {
+  ++stats_.writeback_rows;
+  Resolved& r = resolved_[watch.resolved];
+  u8* shadow = r.shadow.data() + static_cast<usize>(watch.slot) * r.shadow_bytes;
+  u32 offset = 0;
+  for (const u32 row : r.writable) {
+    const schema::FieldInfo& field = *r.fields[row];
+    const u32 size = static_cast<u32>(field.type.size);
+    const auto* component = static_cast<const u8*>(
+        ecs_get_id(world_->c_ptr(), entity, r.groups[r.row_group[row]].component));
+    if (component != nullptr && std::memcmp(component + field.offset, shadow + offset, size) != 0)
+      report(id, watch.resolved, row, component, offset, shadow, out);
+    offset += size;
+  }
+}
+
+void RecordMaterializer::report(const Id128& id, u32 resolved, u32 row, const u8* component,
+                                u32 offset, u8* shadow, Vector<sim::WriteBackChange>& out) {
+  // Before the value is made: a row left to an edit allocates nothing for as long as it is left.
+  if (is_quiet(id, row)) return;
+  const Resolved& r = resolved_[resolved];
+  const schema::FieldInfo& field = *r.fields[row];
+  const usize size = field.type.size;
+  sim::WriteBackChange change;
+  change.record = id;
+  change.mapping = r.info;
+  change.row = row;
+  if (schema::write_mapped(r.info->fields[row], field, component, change.value)) {
+    out.push_back(std::move(change));
+    reported_.push_back(Reported{id, resolved, row, offset, before_.size()});
+    before_.append(std::span<const u8>(shadow + offset, size));
+  }
+  std::memcpy(shadow + offset, component + field.offset, size);
+}
+
+// ---- what the document did not take -------------------------------------------------------------
+
+// Sorted at the first question: a flush over a document that nobody edited, and that takes what it
+// is given, pays for the list and not for its order.
+const RecordMaterializer::Reported* RecordMaterializer::find_reported(const Id128& record,
+                                                                      u32 row) {
+  const auto before = [](const Reported& a, const Reported& b) {
+    if (!(a.record == b.record)) return a.record < b.record;
+    return a.row < b.row;
+  };
+  if (!reported_sorted_) std::sort(reported_.begin(), reported_.end(), before);
+  reported_sorted_ = true;
+  Reported wanted;
+  wanted.record = record;
+  wanted.row = row;
+  const Reported* end = reported_.data() + reported_.size();
+  const Reported* at = std::lower_bound(static_cast<const Reported*>(reported_.data()), end, wanted,
+                                        before);
+  return at != end && at->record == record && at->row == row ? at : nullptr;
+}
+
+bool RecordMaterializer::baseline_was(const Reported& reported, const JsonValue& value) {
+  const Resolved& r = resolved_[reported.resolved];
+  const schema::MaterializeField& row = r.info->fields[reported.row];
+  // The field on its own, at the start of a buffer aligned for it.
+  schema::FieldInfo field = *r.fields[reported.row];
+  field.offset = 0;
+  const usize size = field.type.size;
+  const u8* before = before_.data() + reported.before;
+  void* scratch = field_.data();
+  std::memcpy(scratch, before, size);
+  // Either way round. A baseline the world read is found by reading the value again, which need not
+  // be the number the bytes convert back to. One the world wrote itself is found as the value it
+  // wrote: a unit conversion need not read back to the same bytes. The second makes a value, so it
+  // is asked second.
+  schema::ReadContext ctx;
+  if (schema::read_mapped(row, field, scratch, value, ctx) &&
+      std::memcmp(scratch, before, size) == 0) {
+    return true;
+  }
+  std::memcpy(scratch, before, size);
+  JsonValue written;
+  return schema::write_mapped(row, field, scratch, written) && written == value;
+}
+
+bool RecordMaterializer::restore(const Reported& reported) {
+  const Watch* watch = watches_.find_value(reported.record);
+  if (watch == nullptr || watch->resolved != reported.resolved) return false;
+  Resolved& r = resolved_[reported.resolved];
+  u8* shadow = r.shadow.data() + static_cast<usize>(watch->slot) * r.shadow_bytes;
+  std::memcpy(shadow + reported.offset, before_.data() + reported.before,
+              r.fields[reported.row]->type.size);
+  return true;
+}
+
+bool RecordMaterializer::is_quiet(const Id128& record, u32 row) const noexcept {
+  if (quiet_.empty()) return false;
+  const Vector<u32>* rows = quiet_.find_value(record);
+  if (rows == nullptr) return false;
+  for (const u32 quiet : *rows) {
+    if (quiet == row) return true;
+  }
+  return false;
+}
+
+void RecordMaterializer::unquiet(const Id128& record, u32 row) {
+  Vector<u32>* rows = quiet_.find_value(record);
+  if (rows == nullptr) return;
+  for (u32 i = 0; i < rows->size(); ++i) {
+    if ((*rows)[i] != row) continue;
+    (*rows)[i] = rows->back();
+    rows->pop_back();
+    again_.push_back(record);
+    break;
+  }
+  if (rows->empty()) quiet_.erase(record);
 }
 
 }  // namespace engine::ecs

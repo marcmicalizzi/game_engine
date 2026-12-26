@@ -151,7 +151,9 @@ Proposed as open rows; the coordinator numbers them.
    cards; and the flora baker's atlas pass, run over arbitrary masked geometry, writes section 38.
 4. **A mesh ground the reader can query.** A scene `Mesh` (or instance) marked as ground, sampled by a
    ray down through its clusters, so `instances off the ground` checks a hand-placed world, a seat
-   can be applied, and a water body over it finds its bottom.
+   can be applied, and a water body over it finds its bottom. **The query is built and tested**
+   (T149, 2026-12-23, [mesh_ground](../subsystems/mesh_ground.md)), over triangles rather than
+   clusters; no reader uses it yet.
 5. **Stochastic sampling an imported material can ask for.** A per-material flag a glTF can carry
    (`extras`) or the scene's `Mesh` names, so a large imported surface stops tiling. **Done** (T150,
    2026-11-26): `extras.sampling` and `Mesh.sampling`, the scene's word winning
@@ -162,7 +164,11 @@ Proposed as open rows; the coordinator numbers them.
    `visibility_resolve_rt`, the frame's GPU median 0.494 / 0.497 / 0.494 ms before against
    0.494 / 0.494 / 0.492 ms after and the resolve's 0.174 / 0.174 / 0.173 against 0.174 / 0.173 /
    0.173 ms, and a capture at frame 120 of the path is the same PNG bytes from both.
-6. **The caster policy as data on the scene's `Mesh`**, for an imported species.
+6. **The caster policy as data on the scene's `Mesh`**, for an imported species. **Built, not
+   yet priced** (T151, 2026-12-23): `Mesh.caster_policy` with `untraced`, `cascades` and `rest_pose`,
+   each optional and laid over the species' row
+   ([renderer](../subsystems/renderer.md#a-meshs-own-caster-policy)). This world's meshes say
+   nothing, so its flags and its pairs are what they were.
 
 ## Bought foliage
 
@@ -416,9 +422,9 @@ and is the better home once it is on main.
 | Sway, the field kind | rigid, silently | T148 |
 | Coverage LOD, the cross-fade | **yes** for every `MASK` primitive since T147's second leg: coverage errors (section 39) on its island levels, so its leaves go by the foliage threshold and take the cross-fade as the forest's do; opaque twigs stay on the geometric threshold | T147 |
 | An impostor chain | nothing: what would bring a bought tree's wood down to a generated one's | T147 (section 38, not started) |
-| The off-ground check, seating, water depth over the mesh ground | nothing | T149 |
+| The off-ground check, seating, water depth over the mesh ground | nothing: a mesh ground can be asked its height ([mesh_ground](../subsystems/mesh_ground.md)) and no reader asks | T149 |
 | Stochastic sampling | **asked for** since T150: a material's `extras.sampling` of `"stochastic"`, or the scene's `Mesh.sampling` for a file that cannot say it ([assets](../subsystems/assets.md#stochastic-sampling-an-imported-material-asks-for)); the static world's ground does not ask yet | T150 |
-| The caster policy | defaults | T151 |
+| The caster policy | defaults, unless the scene's `Mesh.caster_policy` says otherwise (2026-12-23) | T151 |
 | One variant of a multi-variant file | nothing: the whole row is one mesh, now with a line at import | (a row: a scene `Mesh` naming a node) |
 
 ## Real bought assets, for the owner to approve

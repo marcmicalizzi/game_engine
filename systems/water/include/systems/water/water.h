@@ -154,7 +154,10 @@ bool in_outline(const Body& body, f32 x, f32 z) noexcept;
 // for an open body, wherever the point is (its sea goes on past the outline) — of its level less
 // the ground's surface there, never below zero; 0 outside every body. A function of
 // the point and the scene alone, so a walk that asks it replays bit for bit. `ground` absent: the
-// ground is at 0.
+// ground is at 0. **In a space the scene declares under the ground** (`ground.spaces`, W323;
+// water.md, "Dry under a lake") the point's height is read: only the bodies the space names are
+// water there, and the depth is the level less `at.y`, since the ground's surface is overhead.
+// `ground.spaces` null, as every caller that asks by place leaves it: the height is not read.
 f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at) noexcept;
 
 // **The depth over a floor** (W307; water.md, "Wading"): the deepest of the bodies that hold the
@@ -164,7 +167,7 @@ f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, Worl
 // where `ground`'s surface is below its level (the ground absent at 0, as `depth_at` reads it),
 // which is where the picture draws its plane. `depth_at` is this with `floor_m` the ground's
 // surface at the point; nothing else changes, and `depth_at`'s own answer is the one every other
-// reader keeps.
+// reader keeps. In a declared space, `depth_at`'s bodies there.
 f32 depth_over(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at,
                f64 floor_m) noexcept;
 

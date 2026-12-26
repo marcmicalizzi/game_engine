@@ -47,6 +47,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/terrain.h>
+#include <systems/world/tile_changes.h>
 #include <systems/world/tile_meshes.h>
 #include <systems/world/tile_ring.h>
 #include <systems/world/world.h>
@@ -102,12 +103,19 @@ struct PlacementTilesConfig {
   f32 handoff_margin_m = 1.0f;
   f32 handoff_hold_m = 2.0f;
   u32 handoff_lead_updates = 2;
+  // **A large placement is kept by its size** (W84; scatter.md, "A large placement is kept by its
+  // size"): a generator that places a kind to a distance and no farther is told, for each of its
+  // resident meshes and each ring, the least scale at which a placement is still this many pixels
+  // across at the ring's floor (`renderer::least_kept_scale`), and keeps those past the distance.
+  // Zero, the default: it is told nothing and its own rule decides. The value is the tunable's
+  // (`admission_tunables`) and is read by `create`.
+  f32 keep_px = 0.0f;
 };
 
 // The tunables' values (`world.placements.admit_bias`, `admit_spare_pairs`, `admit_hold_off`, and
 // the hand-off cells': `handoff_cell_m`, `handoff_margin_m`, `handoff_hold_m`,
 // `handoff_lead_updates`, with the band's end from `renderer.flora.sward_near_m` and
-// `sward_fade_m`), written into a host's config.
+// `sward_fade_m`; and `world.placements.keep_px`), written into a host's config.
 void admission_tunables(PlacementTilesConfig& config) noexcept;
 
 // **The most blocks one hand-over names** (F37, F43; renderer.md, "The frame loop allocates
@@ -340,6 +348,16 @@ class PlacementTiles {
     u64 version = 0;
   };
   void tile_own(Vector<TileOwn>& out) const;
+  // **The tiles whose `tile_own` entry may have changed since a reader last asked** (S138;
+  // world.md, "The tiles that changed"): drawn, let go, withheld or given a new version, by key,
+  // with repeats. `cursor` is the reader's own, zero to begin with, so any number of readers follow
+  // the one list and none takes another's entries. False: walk `tile_own` whole (the first ask, a
+  // reader that fell more than the list's room behind, a new scene), and the next ask follows on
+  // from that walk. The entry of a listed key is `tile_own_of`. The committing thread's, as every
+  // reader of the tiles is.
+  bool tile_changes(u64& cursor, Vector<u64>& keys) const { return changes_.read(cursor, keys); }
+  // One tile's `tile_own` entry as it stands; a count of zero for a tile `tile_own` does not list.
+  TileOwn tile_own_of(u64 key) const noexcept;
   // **A tile's own run** (T215): what it draws (`drawn`, its build or what it held while that
   // waits) less the near placements its hand-off cells hold (`cell_instances`, G205), which follow
   // the run. Empty when the tile is fresh (never built since it activated, or yielded its meshes),
@@ -501,6 +519,7 @@ class PlacementTiles {
     }
   };
   struct TileBlock {
+    u64 key = 0;  // the tile it holds, set as it is taken (S138): what a change of it is listed by
     u8 ring = k_inactive;
     bool withheld = false;  // held, and left out of the tail by the pair budget
     // With a build budget: its instances are not its ring's yet (`due`), and it was never built
@@ -574,6 +593,7 @@ class PlacementTiles {
   void stage(TileBlock& block);     // before a build: what it draws now is kept as `held_*`
   void finalize(TileBlock& block);  // its build is what it draws from here
   u32 count_pairs(const TileBlock& block) const noexcept;
+  bool textures_ready(const TileBlock& block) const;  // W170: the sink's answer, for its build
   void admit_meshes();
   void release_tickets(Vector<u32>& tickets) noexcept;
 
@@ -688,6 +708,7 @@ class PlacementTiles {
   Vector<u32> split_counts_;
   bool take(const TileEvent& event);
   void recycle(u64 key, TileBlock&& block);
+  void set_withheld(TileBlock& block, bool out) noexcept;  // a held tile's `withheld`, and listed
   void build_due();
   void commit_tail();  // a commit past `build_due`: the admission, the runs, the sink
   void admit();
@@ -720,7 +741,10 @@ class PlacementTiles {
   mutable bool tail_stale_ = false;
   void write_tail() const;
   Vector<TileRange> runs_;  // the last commit's, for a run sink
-  u64 next_version_ = 0;
+  // S138: the tiles whose `own()` run or `version` changed, and the versions themselves. Three ways
+  // in, each of which lists the tile: a new version (`changes_.next_version(block.key)`, the only
+  // place one comes from), `set_withheld`, and `recycle`, called before every erase of a tile.
+  TileChanges changes_;
   RunSink run_sink_ = nullptr;
   void* run_sink_context_ = nullptr;
   u32 tail_pairs_ = 0;

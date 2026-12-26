@@ -16,8 +16,8 @@
 // The rule is the CPU half, with no device: the per-cell range mirrors `live_water_vertex`
 // (domain/gfx/shaders/deform.slang) operation for operation, a min/max pyramid over the cells, a
 // cover of at most two texels a side for a sphere, and the errors written into a copy of the
-// builder's table. The pass that runs it on the card each frame is a later part of the row
-// (live-grid-levels.md, "The pass"); nothing draws through this yet.
+// builder's table. The pass is the renderer's (systems/renderer/live_fit.h), recorded each frame
+// for a scene with a fitted body; none is fitted unless `renderer.water.live_levels` is set.
 //
 // **Why the errors stay a DAG's**: a transition's two readers (the finer side's parent and the
 // coarser side's own) hold the same sphere and the same builder error, so they compute the same

@@ -37,6 +37,7 @@
 #include <systems/renderer/fire.h>
 #include <systems/renderer/ring_forms.h>
 #include <systems/renderer/terrain.h>
+#include <systems/renderer/vertex_colors.h>
 
 #include <memory>
 #include <optional>
@@ -117,7 +118,8 @@ struct SceneInstance {
   u32 motion_key = ~0u;
   // **The hand-off role** (G136; renderer.md, "The hand-off by distance"):
   // `scene_gen::k_handoff_near` or `k_handoff_far` for a patch placed as both its forms, which the
-  // renderer gives the band `renderer.flora.sward_near_m`/`sward_fade_m` say; 0, everything else.
+  // renderer gives the band `renderer.flora.sward_near_m`/`sward_fade_m` say, or its mesh's own
+  // (G246; `SceneMeshInfo::handoff`); 0, everything else.
   // Bits 2-6: the sward's density share (G272; `scene_gen::handoff_thinning`).
   u8 handoff = 0;
   // **It stands on the ground** (G201 stage 2; renderer.md, "A tree seated by its footprint"): a
@@ -142,6 +144,17 @@ struct SceneInstance {
 };
 
 inline constexpr u32 k_motion_key_load = ~0u;
+
+// **One instance's tint** (R261; renderer.md, "An instance's tint"): a linear factor on its
+// material's base colour factor, as the code its record carries (`gfx::pack_instance_tint`). Kept
+// in a list beside the instances and not in `SceneInstance`, so an instance with none costs
+// nothing. A list is sorted by `instance`, an entry an instance at most.
+struct InstanceTint {
+  u32 instance = 0;
+  u32 tint = 0;
+};
+// The code `tints` has for `instance`, 0 for none: a binary search, for a load or a tail's commit.
+u32 instance_tint_of(std::span<const InstanceTint> tints, u32 instance) noexcept;
 
 // The world position `source` stands at once a fit's translation has gone through its rotation and
 // scale: `origin + transform.position + (R S)(fit's translation)`, in f64. What `load_scene` and
@@ -267,6 +280,24 @@ struct SceneWater {
   // (`gfx::water_spectrum`'s `ripples`). The `renderer.water.ripples` tunable's value when the
   // scene was read; false, the default, is the table as before W338.
   bool ripples = false;
+  // **Cat's paws** (W338 stage 2; water_gust.h): the body's short ripples and its slope variance
+  // follow a gust field over its wind, pixel by pixel, and the table above holds those bands whole.
+  // The `renderer.water.gusts` tunable's value when the scene was read, and never without
+  // `ripples`; `gust_intensity` is the scene's turbulence intensity (`gfx::wind_turbulence`).
+  bool gusts = false;
+  f32 gust_intensity = 0.0f;
+  // **Whitecaps and wind streaks** (W133; water.md, "Whitecaps and wind streaks"): the
+  // `renderer.water.whitecaps` tunable's value when the scene was read. An open body with a table
+  // then carries its whitecaps behind it (`water_whitecaps_on`); false, the default, nothing does.
+  // `whitecaps_fresh` is `renderer.water.whitecaps_fresh`'s, read with it: all the cover as white as
+  // fresh foam, in place of foam that thins as it ages (gfx::water_whitecaps_of).
+  bool whitecaps = false;
+  bool whitecaps_fresh = false;
+  // **A live grid body's levels fitted to its state** (W241; live_fit.h): the mesh was built with
+  // every level, its `finest_only` set aside, and the renderer writes their errors each frame.
+  // `renderer.water.live_levels` when the scene was read, for a body whose shape is a grid; false,
+  // the default, for every other: the mesh is its finest level and no pass is recorded.
+  bool live_levels = false;
   // **The scene's wind** (gfx.md, "The water reads the wind"; W136): the body follows the scene's
   // wind
   // (`Sky.wind`; the body's `wind_follow`): its wind and direction are the scene's. A varying one's
@@ -341,9 +372,12 @@ void water_surface_of(const SceneWater& water, const WaterSwashNumbers& n, gfx::
 // **A body's wave table into its resolve material** (S93; W338 stage 1; water.md, "Ripples under a
 // light wind"): when the body has a table (`gfx::k_water_waves` waves), the table into `entries`
 // and the material's flags `gfx::k_material_water_spectrum`, with `gfx::k_material_water_capillary`
-// where the table was drawn with the ripples (`SceneWater::ripples`) — the resolve's half of the
-// switch, written here so a case reads it with no device (the GPU scene's one caller). False, with
-// nothing written, for a body that draws its four sines.
+// where the table was drawn with the ripples (`SceneWater::ripples`), and with the gusts beside
+// them (`SceneWater::gusts`, stage 2) the gust bit and the gust word in the chop's slot
+// (`gfx::set_water_gusts`) — the resolve's half of the switches, written here so a case reads it
+// with no device (the GPU scene's one caller). With `SceneWater::whitecaps`, an open body's record
+// for its load's wind goes in after the waves (W133; gfx/water_whitecaps.h). False, with nothing
+// written, for a body that draws its four sines.
 bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& material,
                              gfx::ResolveMaterial (&entries)[gfx::k_water_wave_entries]);
 
@@ -420,11 +454,24 @@ struct SceneMeshInfo {
     u32 bits = 0;
   };
   Vector<MaterialProjection> projection;
+  // **How its instances cast, declared** (schema `Mesh.caster_policy`; T151): each field the file
+  // left out is empty and keeps the mesh's species' policy, or a rigid tree's where it has none.
+  // Read by `mesh_casters` (pair_account.h) alone; a distance form copies it with its source.
+  struct CasterPolicy {
+    std::optional<bool> untraced;
+    std::optional<u32> cascades;  // the nearest `n`; gfx::k_max_shadow_cascades or more: every one
+    std::optional<bool> rest_pose;
+  };
+  CasterPolicy caster_policy;
   // A water body's (`SceneWater`): set for a mesh the scene's `water` block made, and only then.
   std::optional<SceneWater> water{};
   // **Built at one level** (W226): its generator's `scene_gen::PlacementMesh::finest_only`, which
   // the load's cluster build of a glTF honours (`geometry::ClusterLodOptions::finest_only`).
   bool finest_only = false;
+  // **Its own hand-off band, by size** (G246): its generator's `scene_gen::PlacementMesh::handoff`.
+  // Every mesh made from this one (a ring's form, a proxy) copies it, so a form hands over where
+  // its source does. Zero: the session's band (handoff_band.h).
+  scene_gen::HandoffBand handoff;
 };
 
 // **The scene's word over a mesh's materials, the one rule** (T150; `SceneMeshInfo::sampling`):
@@ -731,6 +778,10 @@ struct SceneDesc {
   // entry's `scene_gen::Placements::blocks`, each naming its instance by its place in `instances`,
   // in that order. The load renames them by the loaded place (`SceneData::paint_blocks`).
   Vector<scene_gen::PaintBlock> paint_blocks;
+  // **Its instances' tints** (R261), each naming its instance by its place in `instances`, in that
+  // order; a list out of order, past the instances or naming one with a `handoff` is refused by the
+  // load. Empty when none has one; not empty, the scene's pipelines read tints.
+  Vector<InstanceTint> tints;
   // The leaves the read hung (`SceneLeaf`, the whole read's instances): one instance of each leaf's
   // mesh after every other instance and before the terrain's, beside each instance of a mesh that
   // declares one. Empty for a scene with none.
@@ -826,10 +877,13 @@ struct SceneDesc {
   // refusal: the author may mean it. Zero for a scene with no terrain. **One over a building is
   // not floating** (need 153 (f)): an instance more than the threshold up whose x and z a
   // placement entry's disc or polygon covers — a house's footprint, which it stands on a floor of
-  // or hangs from a joist of — is counted in `instances_in_structures` instead.
+  // or hangs from a joist of — is counted in `instances_in_structures` instead. **One in a space
+  // the scene declares under its terrain is not buried** (W323; terrain.md, "Spaces under the
+  // ground"): it is counted in `instances_under_space` instead.
   u32 instances_floating = 0;
   u32 instances_in_structures = 0;
   u32 instances_buried = 0;
+  u32 instances_under_space = 0;
   f64 floating_max_m = 0.0;
   f64 buried_max_m = 0.0;
   u32 floating_first = 0;
@@ -1062,9 +1116,9 @@ struct SourceMesh {
   // **Each image's least density** (R172 stage 1; texture.md, "Levels resident by what the frame
   // samples"): parallel to `textures`, `texture::least_cluster_density` over every cluster of every
   // level, UV units a metre; empty when the bound does not manage this mesh's textures (it is open
-  // as the cap's rule has it, or `renderer.textures.bound` is off). `texture_sphere` is the
-  // mesh-space sphere round its vertices (xyz centre, w radius) the bound measures an observer's
-  // nearest approach to.
+  // as the cap's rule has it, or `renderer.textures.bound` is off). A tile's mesh has it too, with
+  // the bound on (W170). `texture_sphere` is the mesh-space sphere round its vertices (xyz centre,
+  // w radius) the bound measures an observer's nearest approach to.
   Vector<f64> texture_least_density;
   Vec4 texture_sphere{};
   // The derived-data root those textures are looked up under; empty when the load reads no cache
@@ -1083,6 +1137,11 @@ struct SourceMesh {
   Vector<geometry::ClusterFileMotionPart> motion_parts;
   Vector<geometry::ClusterFileMotionVertex> motion_vertices;
   Vector<geometry::ClusterFileStructuralPart> structural_parts;
+  // **The vertices' own shade** (G245; the container's section 41; grass-kinds.md, "The vertex's
+  // own shade"): one record a vertex of this mesh's run, a form's remapped with its vertices. Empty
+  // for a container without the section, and everywhere with both `renderer.sward.vertex_shade` and
+  // `renderer.sward.card_law` (G305, which tells a card by them) off.
+  Vector<geometry::ClusterFileSwardVertex> sward_vertices;
   // **A distance form's parts are the ones its vertices use** (renderer.md, "A form carries only
   // the parts it uses"; R95): `stream_authored` prunes a form's copy of the table to the parts its
   // motion records name and their ancestors, remapping the records, the parents and the structural
@@ -1138,10 +1197,12 @@ struct SceneLoadReport {
   std::string materials;
   // The file's `ground: false` instances more than a metre above (`floating`) or below (`buried`)
   // the ground they stand over (`SceneDesc::instances_floating`); only counted, never refused.
-  // Those over a building's footprint are `in_structures`, not floating.
+  // Those over a building's footprint are `in_structures`, not floating; those in a declared space
+  // under the ground are `under_space`, not buried (W323).
   u32 instances_floating = 0;
   u32 instances_in_structures = 0;
   u32 instances_buried = 0;
+  u32 instances_under_space = 0;
   // **Seating by the footprint** (G201 stage 2; renderer.md, "A tree seated by its footprint"):
   // the loaded instances standing on the ground whose mesh has a seat (`seated`, each 17 ground
   // queries), the ones of those lowered because the rim stood over ground falling faster than the
@@ -1261,6 +1322,9 @@ struct SceneData {
   // (`geometry::merge_paged_cluster_meshes`). Empty means the scene is uploaded whole.
   geometry::ClusterPages pages;
   Vector<SourceMesh> sources;  // parallel to `parts`
+  // The meshes' vertex colours (R244): empty with `renderer.material.vertex_color` off, on a
+  // streamed scene, and where no mesh carries one.
+  SceneVertexColors vertex_colors;
   // One per instance, in order of `first_pair`, with `world`, `mesh`, `first_pair`,
   // `scale_max`, and the uniform-scale flag filled in. `material_base` and `deform` are the GPU
   // scene's to fill, because both depend on tables it lays out.
@@ -1269,6 +1333,13 @@ struct SceneData {
   // instance each lays, in that order, which the GPU scene lays out as its paint pool
   // (`gfx::paint_pool_share`). Empty: no block, and no pool.
   Vector<scene_gen::PaintBlock> paint_blocks;
+  // The scene declared a tint (R261, `SceneDesc::tints`), for an instance loaded or streamed: what
+  // the resolve's, the bounce's and the reference's pipelines are made from.
+  bool tinted = false;
+  // **The streamed instances' tints** (R261), each by its place in the whole read, which its
+  // placement carries as `SceneInstance::motion_key` in every ring and every block: what
+  // `make_instance` finds a tail instance's by. A loaded instance's is in its record already.
+  Vector<InstanceTint> tail_tints;
   // Bone matrices per instance, parallel to `instances`, or empty when nothing is skinned. It is
   // the *capacity* an instance was declared with, not what a frame hands over; the GPU scene reads
   // it to decide which instances get a skinning `gfx::DeformDesc`.
@@ -1302,6 +1373,9 @@ struct SceneData {
   // scene makes a terrain level of when the terrain moves (renderer.md, "The dunes in time-lapse").
   u32 terrain_mesh = ~0u;
   Vector<SceneMeshInfo> mesh_info;
+  // G246 (handoff_band.h): each mesh's own hand-off band under the load's projection, 0 for a mesh
+  // that declares none. Empty when no mesh of the scene declares one.
+  Vector<u32> handoff_bands;
   std::string name;
   u64 file_hash = 0;
   // Each mesh's fit (`MeshFit`) as the matrix every instance of it is placed through, identity for
@@ -1487,19 +1561,26 @@ u32 read_instance_count(const SceneData& scene) noexcept;
 // fit, then the instance's transform, at `first_pair` in the prefix sum. For an instance added
 // after the load. False, with `error`, for a mesh the scene has not or a skinned instance (an
 // instance that comes and goes is rigid: its joints would need a deform entry the GPU scene lays
-// out once).
+// out once) or one `check_tail_tint` refuses. Its tint is `tail_tint_of`'s (R261).
 bool make_instance(const SceneData& scene, const SceneInstance& source, u32 first_pair,
                    gfx::InstanceDesc& out, std::string* error = nullptr);
 // The placement alone, through a fit the caller names: what `make_instance` does once it has
 // checked the mesh, and what the GPU scene does for a mesh that arrived after the load (a tile's
-// mesh, whose fit is the identity; renderer.md, "Meshes that come and go").
+// mesh, whose fit is the identity; renderer.md, "Meshes that come and go"). `tint` is its tint's
+// code (R261), which an instance with a `handoff` has no room for.
 void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair,
-                    gfx::InstanceDesc& out);
+                    gfx::InstanceDesc& out, u32 tint = 0);
+// The code `scene.tail_tints` has for a tail instance, by its `motion_key`; 0 for none (R261).
+u32 tail_tint_of(const SceneData& scene, const SceneInstance& source) noexcept;
 // The record's hand-off role for `SceneInstance::handoff` and the band it carries (G136;
 // `gfx::set_instance_handoff`, stamp 0): no role, and a zero band, for an instance with none. The
 // byte's density share (G272, `scene_gen::handoff_thinning`) goes into the band's thinning bits,
 // with a role or without.
 void apply_handoff(gfx::InstanceDesc& out, u8 handoff, u32 band) noexcept;
+// Whether `source` may have the tint `tail_tint_of` finds for it (R261): true with none, or
+// false, with `error`, in a scene not `tinted`, whose pipelines read no tint, and beside a
+// hand-off, whose bits it would take.
+bool check_tail_tint(const SceneData& scene, const SceneInstance& source, std::string* error);
 
 // Where the prefix sum ends after `instances`, starting at `first_pair`: `first_pair` plus each
 // instance's mesh's clusters. False, with `error`, for a mesh the scene has not or a sum past

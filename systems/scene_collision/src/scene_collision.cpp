@@ -1167,6 +1167,16 @@ u32 SceneCollision::refresh(WorldPos at, f32 reach) {
   return done;
 }
 
+bool SceneCollision::ground_under(WorldPos at, f32& out) const noexcept {
+  f32 height = 0.0f;
+  if (!ground_height(at, height)) return false;
+  // A held tile answered, so there is a scene; one that declares no space pays the first test.
+  const scene_gen::TerrainSpaces& spaces = scene_->terrain.spaces;
+  if (!spaces.empty() && spaces.contains(at)) return false;
+  out = height;
+  return true;
+}
+
 bool SceneCollision::ground_height(WorldPos at, f32& out) const noexcept {
   const i64 xm = floor_mm(at.x);
   const i64 zm = floor_mm(at.z);
@@ -1605,7 +1615,10 @@ u32 SceneCollision::follow(physics::CharacterBody& walker) {
   // (0.3 (1 / cos 40 - 1) = 9 cm, and the backend's padding), is a held tile's heightfield.
   f32 before = 0.0f;
   bool standing = false;
-  if (walker.state().ground == physics::Ground::OnGround && ground_height(feet, before)) {
+  // The feet's own ground (`ground_under`): in a room the scene declares under the terrain there is
+  // none, so the sand that moves overhead neither carries a walker there nor lifts it through the
+  // ceiling onto the surface.
+  if (walker.state().ground == physics::Ground::OnGround && ground_under(feet, before)) {
     physics::RayHit hit;
     // Every body the collision made (`k_scene_surfaces`): a walker on a moved box or a door is on
     // that, not on the ground.
@@ -1616,7 +1629,7 @@ u32 SceneCollision::follow(physics::CharacterBody& walker) {
   }
   const u32 done = refresh(feet, walker.config().radius);
   f32 after_f32 = 0.0f;
-  if (!ground_height(feet, after_f32)) return done;
+  if (!ground_under(feet, after_f32)) return done;
   const f64 after = static_cast<f64>(after_f32);
   WorldPos to = feet;
   if (standing && after_f32 != before) {
@@ -2954,10 +2967,7 @@ void SceneCollision::submit_builds(WorldPos at, Vec3 velocity) {
     return;
   }
   const f64 tile_m = static_cast<f64>(tile_mm_) / 1000.0;
-  const f64 ring_m =
-      tile_m * static_cast<f64>(config_.ring_radius_tiles > 0.0f
-                                    ? config_.ring_radius_tiles
-                                    : std::max(config_.prefetch_radius_tiles - 1.0f, 0.5f));
+  const f64 ring_m = tile_m * static_cast<f64>(ring_tiles());
   const f64 vx = static_cast<f64>(velocity.x);
   const f64 vz = static_cast<f64>(velocity.z);
   const f64 vv = vx * vx + vz * vz;
@@ -3019,6 +3029,50 @@ void SceneCollision::submit_builds(WorldPos at, Vec3 velocity) {
     hand_over(build);
     ++busy;
   }
+}
+
+// **Whether the ring's update would block** (W200; docs: "The walker held, not the frame"): the
+// tiles `activate` is about to be handed, read against what `take_build` would find of each. The
+// ring scores a tile's centre in float32 metres and this in f64 tiles, so a build under way is
+// asked about a hundred-thousandth of the radius early (`reach`): never one the ring already wants
+// and this does not.
+bool SceneCollision::ring_ready(WorldPos at) noexcept {
+  if (!can_prefetch()) return true;
+  const f64 tile_m = static_cast<f64>(tile_mm_) / 1000.0;
+  const f64 r = static_cast<f64>(ring_tiles());
+  const f64 reach = r * 1.00001;
+  const f64 fx = at.x / tile_m;
+  const f64 fz = at.z / tile_m;
+  bool ready = true;
+  const i64 x1 = static_cast<i64>(std::floor(fx + reach));
+  const i64 z1 = static_cast<i64>(std::floor(fz + reach));
+  for (i64 z = static_cast<i64>(std::floor(fz - reach)); z <= z1; ++z) {
+    for (i64 x = static_cast<i64>(std::floor(fx - reach)); x <= x1; ++x) {
+      const f64 dx = static_cast<f64>(x) + 0.5 - fx;
+      const f64 dz = static_cast<f64>(z) + 0.5 - fz;
+      const f64 d2 = dx * dx + dz * dz;
+      if (d2 > reach * reach || !fits_i32(x) || !fits_i32(z)) continue;
+      const world::TileCoord coord{static_cast<i32>(x), static_cast<i32>(z)};
+      if (tiles_.find_value(world::tile_key(coord)) != nullptr) continue;
+      const Build* found = nullptr;
+      for (const std::unique_ptr<Build>& build : builds_)
+        if (build->coord.x == coord.x && build->coord.z == coord.z) found = build.get();
+      if (found != nullptr) {
+        ready = ready && found->state.load(std::memory_order_acquire) == Build::k_done;
+        continue;
+      }
+      // None: past the lattice's index there never will be one, and the activation refuses the tile
+      // at once (`build_ground`); anywhere else the last look for tiles was short of it.
+      if (d2 > r * r) continue;  // not wanted yet, and nobody has begun it
+      i64 i0 = 0;
+      i64 j0 = 0;
+      u32 n = 0;
+      if (!ground_window(coord, i0, j0, n)) continue;
+      prefetched_once_ = false;
+      ready = false;
+    }
+  }
+  return ready;
 }
 
 // ---- the consumer

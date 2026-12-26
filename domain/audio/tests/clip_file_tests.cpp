@@ -6,6 +6,7 @@
 
 #include <core/hash/hash.h>
 #include <domain/audio/audio.h>
+#include <domain/content_build/content_build.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <string_view>
 
 using namespace engine;
 using namespace engine::audio;
@@ -287,6 +289,21 @@ TEST_CASE("a built clip is the same bytes from every toolchain") {
     CHECK(file_hash == g.file_hash);
     CHECK(samples == g.samples_hash);
   }
+}
+
+// Nothing in a program refers to the step's object by name, so a linker told to keep only what is
+// referred to drops it, and the content build then has no step for "clips" and says so in a warning:
+// a build that lost its sound without failing. This is the case that fails instead.
+TEST_CASE("the content build's step for clips is registered by linking the module") {
+  const content_build::DerivedStep* clips = nullptr;
+  for (const content_build::DerivedStep* step : content_build::derived_steps()) {
+    if (std::string_view(step->manifest_array) == "clips") clips = step;
+  }
+  REQUIRE(clips != nullptr);
+  CHECK(std::string_view(clips->name) == "audio");
+  CHECK(clips->accepts("a/Tone.WAV"));
+  CHECK_FALSE(clips->accepts("a/tone.gltf"));
+  CHECK(clips->build_key(7) == clip_cache_key(7));
 }
 
 TEST_CASE("the store takes a built clip named directly: a copy, or a stream by range") {

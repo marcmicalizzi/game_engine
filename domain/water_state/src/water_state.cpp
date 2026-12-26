@@ -28,7 +28,11 @@
 //     implicitly so it can stop a flow and never reverse it (derived on the page);
 //   - the ground's take by Green and Ampt's rate, integrated implicitly (derived on the page);
 //   - the dissipation as the residual of each cell's energy balance, with the same flux formula
-//     carrying the energy across the faces (derived on the page).
+//     carrying the energy across the faces (derived on the page);
+//   - a front, for the foam, as a face whose shallow side shoots into the deep one, the front's own
+//     speed taken out by the mass that crosses it (W193, derived on the page), feeding it where the
+//     surface rises as a breaking wave's does (Kennedy et al. 2000's onset, ADR-0080) or, by an
+//     option that is off, where the front stands (ADR-0091, proposed).
 
 namespace engine::water_state {
 
@@ -216,8 +220,50 @@ bool edge_kinds(const Config& config, std::span<Edge> out) noexcept {
   return fit;
 }
 
+CarriedConfig foam_config(const Config& config, FoamWater water, f64 plume_depth_m) noexcept {
+  ENGINE_ASSERT(plume_depth_m > 0.0, "water_state: the foam's plume has no depth");
+  CarriedConfig foam;
+  foam.decay_s =
+      water == FoamWater::fresh ? plume_depth_m / k_foam_bubble_rise_m_per_s : k_foam_salt_decay_s;
+  foam.per_joule = k_foam_air_share / (config.water_density * config.gravity * plume_depth_m);
+  foam.min_speed_m_per_s = k_foam_entrain_speed_m_per_s;
+  foam.fronts_only = true;
+  return foam;
+}
+
+// Mass across a front that moves at c: h_a (u_a - c) = h_b (u_b - c), so the water of the shallow
+// side meets it at u_a - c = h_b (u_a - u_b) / (h_b - h_a). With the shallow side on the left that
+// is positive into the front, on the right negative, and u_l - u_r has the sign that makes both the
+// same number. A front of first order is spread over several faces, and each of those whose
+// shallow side still shoots is one (docs/subsystems/water_state.md, "A front, and the foam it
+// makes").
+f64 front_speed(f64 gravity, f64 dry_depth_m, f64 rise, f64 hl, f64 ul, f64 hr, f64 ur) noexcept {
+  const f64 ha = hl < hr ? hl : hr;
+  const f64 hb = hl < hr ? hr : hl;
+  const f64 dh = hb - ha;
+  const f64 du = ul - ur;
+  if (!(ha >= dry_depth_m) || !(dh > 0.0) || !(dh >= rise * ha) || !(du > 0.0)) return 0.0;
+  const f64 w = hb * du / dh;
+  return w >= std::sqrt(gravity * ha) ? w : 0.0;
+}
+
+bool front_stands(f64 gravity, f64 hl, f64 ul, f64 hr, f64 ur) noexcept {
+  const bool left = hl < hr;  // the shallow side
+  const f64 ha = left ? hl : hr;
+  const f64 hb = left ? hr : hl;
+  const f64 ua = left ? ul : ur;
+  const f64 ub = left ? ur : ul;
+  return ua * ua >= gravity * ha && ub * ub < gravity * hb;
+}
+
+bool surface_breaks(f64 gravity, f64 h0, f64 h1, f64 dt) noexcept {
+  const f64 rate = (h1 - h0) / dt;
+  return rate >= k_breaking_rise * std::sqrt(gravity * h0);
+}
+
 Solver::Solver(const Config& config) : config_(config) {
   ENGINE_ASSERT(config_.carried <= k_max_carried, "water_state: too many carried quantities");
+  ENGINE_ASSERT(config_.front_rise > 0.0, "water_state: a front's rise is not positive");
   ENGINE_ASSERT(config_.push_cap_cells >= 0.0, "water_state: the push's cap is negative or NaN");
   if (config_.carried > k_max_carried) config_.carried = k_max_carried;
   if (config_.rows_per_job == 0) config_.rows_per_job = 1;
@@ -253,6 +299,13 @@ Solver::Solver(const Config& config) : config_(config) {
   fy_t_.resize(y_faces, 0.0);
   fy_g_.resize(y_faces, 0.0);
   fy_c_.resize(carried * y_faces, 0.0);
+  bool fronts = false;
+  for (u32 k = 0; k < carried; ++k)
+    fronts = fronts || config_.carried_config[k].fronts_only;
+  if (fronts) {
+    fx_w_.resize(x_faces, 0.0);
+    fy_w_.resize(y_faces, 0.0);
+  }
   const u32 edge_cells = 2 * (nx + ny);
   ghost_h_.resize(edge_cells, 0.0);
   ghost_n_.resize(edge_cells, 0.0);
@@ -318,11 +371,11 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
   if (!fits(in.landing_m_per_s) || !fits(in.momentum_source_x_m2_per_s2) ||
       !fits(in.momentum_source_y_m2_per_s2))
     return false;
-  const bool k = !in.ground_conductivity_m_per_s.empty();
+  const bool k = !in.ground_effective_conductivity_m_per_s.empty();
   const bool s = !in.ground_suction_m.empty();
   const bool c = !in.ground_capacity_m.empty();
   if (k != s || k != c) return false;
-  if (!fits(in.ground_conductivity_m_per_s) || !fits(in.ground_suction_m) ||
+  if (!fits(in.ground_effective_conductivity_m_per_s) || !fits(in.ground_suction_m) ||
       !fits(in.ground_capacity_m))
     return false;
   for (u32 q = 0; q < k_max_carried; ++q) {
@@ -331,6 +384,7 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
       return false;
   }
   if (!edges_fit_) return false;
+  if (!edge_faces_fit(in)) return false;  // W195, src/levels.cpp
   for (u32 e = 0; e < k_edge_count; ++e) {
     // A value a run (W316): none, or one a run of the side's list, each read (and so checked) at a
     // run of its kind alone. A side given them does not read its one value, so that is not checked.
@@ -350,6 +404,12 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
       const f64 q = in.edge_discharge_m3_per_s[e];
       if (!(q >= 0.0) || !std::isfinite(q)) return false;
     }
+    const EdgeWhole& whole = in.edge_whole[e];
+    if (flux_cells_[e] != 0 && whole.cells != 0.0 &&
+        (!run_q.empty() || !(whole.cells >= static_cast<f64>(flux_cells_[e])) ||
+         !std::isfinite(whole.cells) || !(whole.conveyance >= 0.0) ||
+         !std::isfinite(whole.conveyance)))
+      return false;
     if (edge_stage_[e] && run_level.empty() && !std::isfinite(in.edge_level_m[e])) return false;
   }
   return true;
@@ -416,6 +476,13 @@ f64 Solver::stable_step(jobs::JobSystem* jobs) {
   return config_.cfl * config_.cell_m / speed;
 }
 
+f64 flux_conveyance(f64 depth_m, f64 manning, f64 dry_depth_m) noexcept {
+  if (!(depth_m >= dry_depth_m)) return 0.0;
+  const f64 cb = cube_root(depth_m);
+  const f64 n = manning > 0.0 ? manning : 1.0;
+  return depth_m * cb * cb / n;
+}
+
 // ---- the baked edges (W251; docs/subsystems/water_state.md, "Edges") --------------------------
 //
 // Kept apart from the interior's faces so that a change to the interior's reconstruction and a
@@ -449,7 +516,8 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
     // A flux edge shares its discharge by each wet cell's conveyance h^(5/3) / n (Manning's law per
     // strip of the section), summed along the edge in its order; with no wet cell, evenly. On a
     // side split by cells, over its flux cells alone; with a value a run (W316), each flux run's
-    // discharge over that run's flux cells, its sum taken in the same order over the run alone.
+    // discharge over that run's flux cells, its sum taken in the same order over the run alone. On
+    // an edge wider than the grid (W379) the sum is the caller's, over the whole edge.
     const std::span<const f64> run_q = in.edge_run_discharge_m3_per_s[e];
     const std::span<const f64> run_level = in.edge_run_level_m[e];
     const u32* run_of = edge_run_.data() + base;
@@ -461,13 +529,7 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
       for (u32 k = 0; k < count; ++k) {
         if (kinds[k] != Edge::flux) continue;
         const u32 i = cell_of(k);
-        const f64 h = h_[i];
-        f64 conveyance = 0.0;
-        if (h >= dry) {
-          const f64 cb = cube_root(h);
-          const f64 n = manning != nullptr && manning[i] > 0.0 ? manning[i] : 1.0;
-          conveyance = h * cb * cb / n;
-        }
+        const f64 conveyance = flux_conveyance(h_[i], manning != nullptr ? manning[i] : 0.0, dry);
         ghost_h_[base + k] = conveyance;  // kept here until the shares are known
         if (run_q.empty())
           conveyance_sum += conveyance;
@@ -491,15 +553,17 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
         // The side's discharge over its flux cells, or (W316) the cell's run's over the run's.
         f64 discharge = in.edge_discharge_m3_per_s[e];
         f64 sum = conveyance_sum;
-        u32 sharers = flux_cells_[e];
+        f64 sharers = static_cast<f64>(flux_cells_[e]);
         if (!run_q.empty()) {
           const u32 r = run_of[k];
           discharge = run_q[r];
           sum = run_conveyance_[first_run + r];
-          sharers = run_flux_cells_[first_run + r];
+          sharers = static_cast<f64>(run_flux_cells_[first_run + r]);
+        } else if (in.edge_whole[e].cells != 0.0) {
+          sum = in.edge_whole[e].conveyance;
+          sharers = in.edge_whole[e].cells;
         }
-        const f64 share = sum > 0.0 ? discharge * ghost_h_[base + k] / sum
-                                    : discharge / static_cast<f64>(sharers);
+        const f64 share = sum > 0.0 ? discharge * ghost_h_[base + k] / sum : discharge / sharers;
         const f64 q = share / config_.cell_m;  // into the rectangle, m^2/s
         const f64 s = flux_ghost_root(sqrt_g, out + 2.0 * c, q);
         hg = s * s;
@@ -551,6 +615,7 @@ void Solver::ghost_face(const f64* bed, u32 cell, u32 ghost, bool ghost_first, f
   out.nr[index] = f.n - pressure(g, hr);
   out.t[index] = f.t;
   out.g[index] = f.g;
+  if (out.w != nullptr) out.w[index] = 0.0;  // a ghost stands for no water, so it makes no front
   const u32 carried = config_.carried;
   if (carried != 0) {
     // Water that comes in carries the edge cell's concentration, as the open edge's copied ghost
@@ -639,6 +704,10 @@ void Solver::face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, 
   out.nr[index] = nr;
   out.t[index] = f.t;
   out.g[index] = f.g;
+  if (out.w != nullptr) {
+    const f64 into = front_speed(g, config_.dry_depth_m, config_.front_rise, hl, ln, hr, rn);
+    out.w[index] = into > 0.0 && front_stands(g, hl, ln, hr, rn) ? -into : into;
+  }
   const u32 carried = config_.carried;
   if (carried != 0) {
     const u32 up = f.h > 0.0 ? l : r;
@@ -653,8 +722,8 @@ void Solver::face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, 
 
 void Solver::x_face_rows(const Inputs& in, u32 begin, u32 end) noexcept {
   const u32 nx = config_.nx;
-  const Faces out{fx_h_.data(), fx_nl_.data(), fx_nr_.data(),        fx_t_.data(),
-                  fx_g_.data(), fx_c_.data(),  (nx + 1) * config_.ny};
+  const Faces out{fx_h_.data(), fx_nl_.data(), fx_nr_.data(), fx_t_.data(),
+                  fx_g_.data(), fx_c_.data(),  fx_w_.data(),  (nx + 1) * config_.ny};
   const f64* bed = in.bed_m.data();
   for (u32 y = begin; y < end; ++y) {
     const u32 row = y * nx;
@@ -674,7 +743,7 @@ void Solver::y_face_rows(const Inputs& in, u32 begin, u32 end) noexcept {
   const u32 nx = config_.nx;
   const u32 ny = config_.ny;
   const Faces out{fy_h_.data(), fy_nl_.data(), fy_nr_.data(), fy_t_.data(),
-                  fy_g_.data(), fy_c_.data(),  nx * (ny + 1)};
+                  fy_g_.data(), fy_c_.data(),  fy_w_.data(),  nx * (ny + 1)};
   const f64* bed = in.bed_m.data();
   for (u32 r = begin; r < end; ++r) {
     const u32 frow = r * nx;
@@ -715,10 +784,12 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
       in.momentum_source_x_m2_per_s2.empty() ? nullptr : in.momentum_source_x_m2_per_s2.data();
   const f64* push_y =
       in.momentum_source_y_m2_per_s2.empty() ? nullptr : in.momentum_source_y_m2_per_s2.data();
-  const f64* ground_k =
-      in.ground_conductivity_m_per_s.empty() ? nullptr : in.ground_conductivity_m_per_s.data();
+  const f64* ground_k = in.ground_effective_conductivity_m_per_s.empty()
+                            ? nullptr
+                            : in.ground_effective_conductivity_m_per_s.data();
   const f64* ground_s = in.ground_suction_m.data();
   const f64* ground_cap = in.ground_capacity_m.data();
+  const bool fronts = !fx_w_.empty();  // some quantity is fed at fronts only (W193)
   // Each quantity's decay over this step, the same factor in every cell.
   std::array<f64, k_max_carried> keep{};
   for (u32 k = 0; k < carried; ++k) {
@@ -793,6 +864,8 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
         scheme_loss = -rho * ((energy1 - energy0) / dt + through / config_.cell_m);
       }
       sums.scheme_loss += scheme_loss * area * dt;
+      // The transport's own rise, before the clamp and before any source adds water (W193).
+      const bool breaks = fronts && surface_breaks(g, h0, h, dt);
       // Under the step's limit the depth cannot go negative in exact arithmetic
       // (docs/subsystems/water_state.md, "The step's length"); what rounding leaves below zero is
       // clamped and counted.
@@ -880,13 +953,31 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
         hv = 0.0;
       }
       sums.friction += friction * area * dt;
-      const f64 dissipation = (scheme_loss > 0.0 ? scheme_loss : 0.0) + friction;
+      const f64 lost = scheme_loss > 0.0 ? scheme_loss : 0.0;
+      const f64 dissipation = lost + friction;
+      // The fastest water entering a front through this cell's faces, and entering one that stands;
+      // 0 beside none.
+      f64 front = 0.0;
+      f64 stands = 0.0;
+      if (fronts) {
+        const std::array<f64, 4> into{fx_w_[w], fx_w_[e], fy_w_[s], fy_w_[n]};
+        for (const f64 at : into) {
+          const f64 speed_in = at < 0.0 ? -at : at;
+          front = speed_in > front ? speed_in : front;
+          stands = -at > stands ? -at : stands;
+        }
+      }
       for (u32 k = 0; k < carried; ++k) {
         const CarriedConfig& cc = config_.carried_config[k];
         CarriedLedger& account = sums.carried[k];
         f64& q = carried_[k * cells_ + i];
-        if (cc.per_joule > 0.0 && speed >= cc.min_speed_m_per_s) {
-          const f64 made = cc.per_joule * dissipation * dt;
+        // At fronts only: the scheme's own loss there, where the surface rises as a breaking wave's
+        // or (standing_fronts) the front stands, gated by the water entering the front.
+        const f64 enters = breaks ? front : (cc.standing_fronts ? stands : 0.0);
+        const bool feeds = cc.fronts_only ? enters > 0.0 && enters >= cc.min_speed_m_per_s
+                                          : speed >= cc.min_speed_m_per_s;
+        if (cc.per_joule > 0.0 && feeds) {
+          const f64 made = cc.per_joule * (cc.fronts_only ? lost : dissipation) * dt;
           q += made;
           account.from_dissipation += made * area;
         }
@@ -977,6 +1068,7 @@ f64 Solver::step(const Inputs& in, f64 max_dt, jobs::JobSystem* jobs) {
   const f64 dt = stable < max_dt ? stable : max_dt;
   for_rows(jobs, config_.ny, [this, &in](u32 begin, u32 end) { x_face_rows(in, begin, end); });
   for_rows(jobs, config_.ny + 1, [this, &in](u32 begin, u32 end) { y_face_rows(in, begin, end); });
+  take_edge_faces(in, dt);  // the faces a finer grid gives (W195, src/levels.cpp); none: nothing
   for_rows(jobs, config_.ny,
            [this, &in, dt](u32 begin, u32 end) { update_rows(in, dt, begin, end); });
   // The rows' sums, added in row order: the same bytes at any thread count.

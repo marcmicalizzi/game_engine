@@ -14,6 +14,12 @@ namespace engine::city::test {
 
 inline constexpr u64 k_golden_seed = 2026;
 
+// The archetypes the shipped style tables deal: every one but the point tower, the last, which no
+// shipped district gives a weight (`point_tower_tests.cpp` holds it to that). The cases that ask
+// something of each archetype of a default island ask it of these.
+inline constexpr u32 k_shipped_archetypes = static_cast<u32>(Archetype::PointTower);
+static_assert(k_shipped_archetypes + 1 == k_archetypes);
+
 inline Params make_params(u64 seed, f32 radius) {
   IslandParams source = default_island_params();
   source.seed = seed;
@@ -33,8 +39,8 @@ inline Plan make_plan(const Params& p) {
   return plan;
 }
 
-// The default island (radius 2 km) at the golden seed: every district kind, park kind and
-// archetype.
+// The default island (radius 2 km) at the golden seed: every district kind, every park kind and
+// every shipped archetype (`k_shipped_archetypes`), so no point tower.
 inline const Plan& default_plan() {
   static const Plan plan = make_plan(make_params(k_golden_seed, 2000.0f));
   return plan;

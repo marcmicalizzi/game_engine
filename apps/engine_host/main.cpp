@@ -14,6 +14,7 @@
 #include "ops_methods.h"
 #include "profile_methods.h"
 #include "render_methods.h"
+#include "script_methods.h"
 
 #include <core/json/json.h>
 #include <core/log/host_level_spec.h>
@@ -566,6 +567,8 @@ int main(int argc, char** argv) {
   // (ops_methods.h): the rest of plan 06 §6.9's day-one list.
   host::add_ops_methods(dispatcher);
   host::add_profile_methods(dispatcher);
+  // script.types and script.check where the scripting capability is built, nothing where it is not.
+  host::add_script_methods(dispatcher);
 #if defined(ENGINE_HOST_AUDIO)
   audio::register_methods(dispatcher);
 #endif

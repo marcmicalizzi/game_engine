@@ -104,6 +104,7 @@ void GpuScene::write_sway_caps(u32 slot) noexcept {
                                      u64{slot} * sway_cap_count_ * sizeof(f32));
   for (u32 m = 0; m < sway_cap_count_; ++m)
     caps[m] = sway_cap_of(m);
+  transfer_.add(TransferPath::Params, u64{sway_cap_count_} * sizeof(f32));  // R227
   sway_cap_written_[slot] = sway_cap_version_;
 }
 

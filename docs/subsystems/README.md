@@ -65,8 +65,12 @@ One page per module, created in the same change that creates the module. Templat
 | tissue (capability) | domain | [tissue.md](tissue.md) |
 | sim | domain | [sim.md](sim.md) |
 | events (capability) | domain | [events.md](events.md) |
+| economy (capability) | domain | [economy.md](economy.md) |
+| contacts (capability) | domain | [contacts.md](contacts.md) |
 | audio (capability) | domain | [audio.md](audio.md) |
 | scene_gen | domain | [scene_gen.md](scene_gen.md) |
+| mesh_ground | domain | [mesh_ground.md](mesh_ground.md) |
+| placement_check | domain | [placement_check.md](placement_check.md) |
 | ruins (capability) | domain | [ruins.md](ruins.md) |
 | terrain (capability) | domain | [terrain.md](terrain.md) |
 | tileset (capability) | domain | [tileset.md](tileset.md) |
@@ -93,10 +97,12 @@ One page per module, created in the same change that creates the module. Templat
 | village | domain | [village.md](village.md) |
 | water_state | domain | [water_state.md](water_state.md) |
 | wind_field | domain | [wind_field.md](wind_field.md) |
+| fracture | domain | [fracture.md](fracture.md) |
 | renderer | systems | [renderer.md](renderer.md) |
 | animation | systems | [animation.md](animation.md) |
 | audio_system (capability) | systems | [audio_system.md](audio_system.md) |
 | kinematics (capability) | systems | [kinematics.md](kinematics.md) |
+| bodies (capability) | systems | [bodies.md](bodies.md) |
 | world (capability) | systems | [world.md](world.md) |
 | npc | systems | [npc.md](npc.md) |
 | scene_collision (capability) | systems | [scene_collision.md](scene_collision.md) |
@@ -106,7 +112,10 @@ One page per module, created in the same change that creates the module. Templat
 | muscle_sim | systems | [muscle_sim.md](muscle_sim.md) |
 | volumetrics | systems | [volumetrics.md](volumetrics.md) |
 | water | systems | [water.md](water.md) |
+| water: the live surface's shading (no module of its own) | systems | [water-shading.md](../water-shading.md) |
 | world_sound | systems | [world_sound.md](world_sound.md) |
 | water_live | systems | [water_live.md](water_live.md) |
+| particles (capability) | systems | [particles.md](particles.md) |
+| precipitation (capability) | systems | [precipitation.md](precipitation.md) |
 | engine_host, engine_cli, engine_view, engine_editor, engine_content, engine_input, engine_image, mcp_bridge (engine-mcp) | apps | [apps.md](apps.md) |
 | engine_shell (static files served by engine-host --listen) | apps | [engine_shell.md](engine_shell.md) |

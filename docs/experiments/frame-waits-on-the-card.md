@@ -142,7 +142,7 @@ Roadmap R228 asked where the 3.2 ms by which the standing frame's wall exceeded 
 
 **And the median overstated it** (inferred: read from R219's records by the row's first leg, whose analysis and script were not kept, so the interval pattern below is that leg's reading and has not been read again). In those two flights the frame's interval alternated, three of about 20.5 ms and one of about 10 (the wake's lateness growing by about 2.9 ms a frame and resetting every fourth), so the median wall is 3 ms over the span while **the mean is 1.4 to 1.6 ms over it** (standing 18.85 against 17.27, walking 21.94 against 20.58): with two frames in flight a late wake costs the card only when it and the thread's own work outlast the frame queued behind it. **A median of `frame_ms` or `sections.wall_ms` is not a frame's cost whenever its intervals beat like this; the GPU's median, or the wall's mean, is** — and the record now carries the difference itself (below).
 
-**Tonight, main's code** (`<local>\coordinator\b79\bin-gated`, 3f710067, copied out), the same path and settings as R219's (the owner's: 3840 × 2160 offscreen, `--raster rt --shadows rt`, micromaps, the bounce with its guide and memory, accumulation on, flora motion at wind 0.7, `--time-of-day 15`; the fires' lights on), the frame thread pinned to logical CPU 4 as [bench](../subsystems/bench.md) pins it, 22:23 with others' CPU at 16 % at the start and 100 % at the end:
+**Tonight, main's code** (the binaries kept from the merge of 2026-11-29, 3f710067, copied out), the same path and settings as R219's (the owner's: 3840 × 2160 offscreen, `--raster rt --shadows rt`, micromaps, the bounce with its guide and memory, accumulation on, flora motion at wind 0.7, `--time-of-day 15`; the fires' lights on), the frame thread pinned to logical CPU 4 as [bench](../subsystems/bench.md) pins it, 22:23 with others' CPU at 16 % at the start and 100 % at the end:
 
 | part | wall median (p10–p90) | wall mean | GPU span median | mean wall − mean span | `wait_late_ms` median / p90 | submission (`sections.submit_ms`) median / p90 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -362,7 +362,7 @@ Every pass of 0.05 ms or more a frame, the median and 10th to 90th percentile; t
 
 ### The forest by pass
 
-What was read first is the desert (D1, above): the tie, the two joins side by side, the desert by pass. The forest is flown with the afternoon's arguments (§"How it was measured", first bullet; `--no-lights`, the standing pose held 150 s) with `--tunable renderer.frame.zones=true`, the joined binary, `record` labelled with `-Delay 200 -Duration 30`, then `read` (the default `-SampleAt start`): two flights of the standing pose and one of the grounded walk, each in 24 GB of free physical memory. The by-zone table above is what each prints, with every other rate the set samples beside it; the side-by-side table checks the forest's resolve and builds against their labels as D1's were, and the cross-table says where each label's instants went. Which pass is the 1 to 2 ms after the resolve that issues at 44 % (§7), and which compute pass waits on traversal and which on memory, are that table's to say. The two commands, with the staging's arguments in `<args>` (the list in `$env:ENGINE_LOCAL_ROOT\coordinator\b81\R285\fly.ps1`, which flies one capture of them):
+What was read first is the desert (D1, above): the tie, the two joins side by side, the desert by pass. The forest is flown with the afternoon's arguments (§"How it was measured", first bullet; `--no-lights`, the standing pose held 150 s) with `--tunable renderer.frame.zones=true`, the joined binary, `record` labelled with `-Delay 200 -Duration 30`, then `read` (the default `-SampleAt start`): two flights of the standing pose and one of the grounded walk, each in 24 GB of free physical memory. The by-zone table above is what each prints, with every other rate the set samples beside it; the side-by-side table checks the forest's resolve and builds against their labels as D1's were, and the cross-table says where each label's instants went. Which pass is the 1 to 2 ms after the resolve that issues at 44 % (§7), and which compute pass waits on traversal and which on memory, are that table's to say. The two commands, with the staging's arguments in `<args>` (the list in R285's flight script, in the local folder, which flies one capture of them):
 
 ```powershell
 pwsh tools/gpu-pass-metrics.ps1 record -Exe <engine-view.exe> -Out <dir outside the tree> -CameraPath <standing-150s.json> -Delay 200 -Duration 30 -EngineArgs @(<args>, '--tunable', 'renderer.frame.zones=true')
@@ -812,7 +812,7 @@ Four settings at 3840×2160, the same stand and flight shape as above, the tree'
 - **The rest of the frame rises.** On the static world's quiet round the frame less its sample pass is 3.896 and 3.930 ms at B against 3.864 and 3.858 at A (+0.05 at the mean; the first round, beside the builds, +0.04), no single pass carrying it, so the span falls only 0.03 ms at the mean (4.324 against 4.352). On the forest `trace` takes 1.785 and 1.845 ms at B against 1.545 and 1.555 at A, and the frame's untimed time 0.05 to 0.08 more: the span is 17.01 and 17.17 ms at the mean against 16.79 and 16.85, the frame less its sample pass +0.37. The order A B B A puts the rise in both B processes and neither A, so it is not a process's level; R359's forest flights recorded no `trace` to compare.
 - **Not settled**: why the motion pass's screen-sized write after the light's section lengthens the primary rays on the forest and nothing named on the static world. The forest's B were the quiet ones and its A-1 was not, so a busier first A would have read longer, not shorter.
 
-**The gate's red of 2026-12-12 against these levels** (R395; [the gate](../ci/gate.md), "The second red, and the first read with its pair"). The red flight's own frame records say `gi sample` was at the fast level: by the engine's GPU timer inside the capture's 8 s (1,402 frames on the host clock) its median was 0.342 ms, its mean 0.371 and 0.767 of its frames under 0.42, where the pair's two tip flights read 0.337 and 0.340, 0.371 and 0.371, and 0.766 and 0.764, the span 3.906 against 3.930 and 3.933; its slow frames sit in the walk's runs (247, 247, 247, 52, 51, 51 and 26 frames, at the same places in every repeat), as every flight's do. The slow level on this scene is tonight's A (0.50 ms, 0.17 to 0.19 fast), or the gate's own warm-up flight of batch 91's binary in its second and third repeats (0.454 and 0.455, 0.20 to 0.21 fast). So the red was not a process at the slow level: its 0.567 ms exists only in the profiler's deal of its instants by the zones' starts (the same capture's labels read the pass 0.456 ms, the pair's 0.453 to 0.456), and where those idle instants lay frame by frame is not in what was kept.
+**The gate's red of 2026-12-12 against these levels** (R395; [the gate](../ci/gate-occupancy.md), "The second red, and the first read with its pair"). The red flight's own frame records say `gi sample` was at the fast level: by the engine's GPU timer inside the capture's 8 s (1,402 frames on the host clock) its median was 0.342 ms, its mean 0.371 and 0.767 of its frames under 0.42, where the pair's two tip flights read 0.337 and 0.340, 0.371 and 0.371, and 0.766 and 0.764, the span 3.906 against 3.930 and 3.933; its slow frames sit in the walk's runs (247, 247, 247, 52, 51, 51 and 26 frames, at the same places in every repeat), as every flight's do. The slow level on this scene is tonight's A (0.50 ms, 0.17 to 0.19 fast), or the gate's own warm-up flight of batch 91's binary in its second and third repeats (0.454 and 0.455, 0.20 to 0.21 fast). So the red was not a process at the slow level: its 0.567 ms exists only in the profiler's deal of its instants by the zones' starts (the same capture's labels read the pass 0.456 ms, the pair's 0.453 to 0.456), and where those idle instants lay frame by frame is not in what was kept.
 
 ## 17. The zones on every record (R289, batch 92, 2026-12-11)
 
@@ -879,3 +879,84 @@ The unit case now fails at 1,024 bytes a steady record of sixty, and prints both
 **What makes the row a failure**: an id on the held pose that differs anywhere but on a drawn-only instance's silhouette, along an alpha-tested one's cut edges (the rasterizer's mask level against the ray's level 0, which nothing bounds) or within the two writers' depth difference of a traced surface (about 1e-7 of the distance for a posed instance, and √3/2 of its mesh's grid step more for one drawn off its grid; [the derivation](../subsystems/renderer.md#drawn-only-instances-by-the-rasterizer-in-a-traced-frame)); a walk not at least 1 ms shorter at that picture; a standing pose more than 0.1 ms dearer. A failure is written here as measured, and the switch stays off either way until the owner says whether a traced frame that rasterizes its sward counts as the traced setting.
 
 **How it scales down** (to be read off the same records): the chain's MB with the switch on against off is the figure for a card with less memory, before the milliseconds.
+
+## 19. What the walk moves over the link (R227, 2026-12-22)
+
+**The instrument is written, its flights owed.** The base flights ("two things no frame record said", above) found a walk that moves 1,180 MB/s to the card and 971 back at the median, against 0.1 to 0.2 GB/s standing, with nothing in the frame record that says what. The record can now carry the bytes the engine itself writes and copies back, by path, and a flight the link's rate beside it ([renderer](../subsystems/renderer.md#what-a-frame-writes-for-the-card-and-copies-back), [bench](../subsystems/bench.md#the-cards-watts-beside-a-flight)). This section holds what the code says and no measurement.
+
+**What the rates are a frame, as arithmetic.** At that walk's 20.89 ms, 1,180 MB/s is 24.7 MB a frame to the card and 971 MB/s 20.3 MB back.
+
+**Where the buffers live, read from the code.** Every buffer the CPU writes or reads is in the machine's memory, so a table the shaders read in place crosses the link when the card reads it and again when a read misses its caches; a staging copy and a readback cross once. That makes the tables candidates for the 24.7 MB, and three things are already known of them:
+
+- **The part poses are the largest table by its room and a weak candidate.** The forest's pose table is 38.4 MB, which is three places' regions: at most 12.8 MB written a frame, about half of the 24.7. The standing pose writes the same table, and at its 17.61 ms that is about 730 MB/s written while the link reads 100 to 200: a written byte need not cross. So either the walk reads the table many times over what the stand does, or it is not the walk's traffic.
+- **The streamed tiles' traffic was already summed inside the renderer** (`FrameStats::terrain_upload_bytes`) and never reached the record under its own name; it is staged on the frame's thread between frames, and only a moving ground's fields are written by workers.
+- **Nothing the engine copies back is near 20 MB a frame.** The copies counted are the statistics blocks and the two feedbacks; those not counted, and the places where the card writes the machine's memory by itself, are listed on the renderer's page ("What is not counted", the section above): each is small, and each but live water's ledger is behind a switch that is off. So the 20.3 MB back is expected to remain when the count is taken, and the candidates for it are the driver's: memory it pages out as the walk's new tiles arrive on a card two thirds full, and what the link's own counter includes (the protocol's overhead and the replies to reads).
+
+**The flights** (owed; the quiet card, one device user): the forest's grounded walk and its standing pose at 3840×2160, `--raster rt --shadows rt`, the bounce on, no accumulation and no upscaler, `renderer.frame.transfer=true` and `ENGINE_BOARD_LINK=1`; the bytes a frame by path times the frame rate, against the link's MB/s each way. The same walk with `renderer.flora.motion=false` (the poses out) and under `--raster hw` (the chain's records out). One pair of the switch off and on, for what the count itself costs, with the link's sampler on neither side.
+
+**How it is read.** Only what is copied once may be summed against the link's receive rate: `staged`, and `instances` less its nodes (the changed nodes are read in place and stand inside `instances` unsplit: a 16-byte header and an entry a node, and none with `renderer.cull.nodes` off, as these flights have it). `written` is not that sum: it leaves `staged` out and holds the tables. A table read in place (`poses`, `deform`, `motion`, `params`, `lights`) is a candidate whatever its size, and stays one until a flight without it moves the receive rate: the poses out, above, is the one planned. Back, `copied_back` is the sum, every byte of it copied once. **What makes the row a failure**: the bytes copied once and the tables whose own flight moved the rate explaining together under half of the receive rate, or `copied_back` under half of the send rate; this section then names the rest as unexplained by anything the engine writes, the driver's own the first candidate, and says what would show it (the driver's residency budget logged beside each second of the walk, and a flight on a scene of a third of the memory), and the row stays open. So is an allocation in the frame loop, or a frame's span that moves with the switch.
+## 20. The bounce's sample pass with its terms out (R431, 2026-12-22)
+
+**Built; the cases that need no device pass (2026-12-22). Not yet run on a card, and not flown.** This section says what the instrument takes out, how it can mislead and what its figures decide; its tables are empty.
+
+**The question.** `gi sample` stands in the frame with the resolve's own signature: 0.81 ms standing at 15 % issue, 36 % of its warps, the RT core at 16 % and 45 % instruction requests, where the resolve reads 15, 21, 16 and 44 ([the ladder](resolve-build-up-ladder.md)'s counters, accumulation on). Its pipeline is a large one: 96 registers, 128 B of local memory, a binary of 648,064 bytes (2026-12-02's, [the cache's read](gi-cache-read.md)). The published case against one large program on a card ([the resolve in passes](resolve-in-passes.md) has the source, of which the abstract alone was read) would explain both, and so would rays that wait on the RT core and on memory. Counters over the whole pass cannot tell the two apart. Taking a term out can: its bytes leave with it, and its work.
+
+**The instrument**: `renderer.gi.diagnose` (0), a specialization constant of the sample pipeline alone, so the driver compiles the program without the term. The bits add.
+
+| bit | out | left |
+|---:|---|---|
+| 1 | everything after the ray commits | the ray with its masks, the guide, the cells' inserts and writes; the sample is a constant by whether and how near it hit |
+| 2 | the hit's ground, projection and textures | a grey surface, lit; the material's record is still read, since its flags choose the lighting's branches |
+| 4 | the sun's ray at the hit | the hit lit by the sun as if nothing stood before it |
+| 8 | the hit's own read of the cache | the fallback light (`renderer.gi.hit_fallback`) |
+| 16 | the samples round the eye | the picture's own pixels; the shell's threads run empty |
+
+Bits 1 to 8 act on a hit's shading, so they do nothing under `renderer.gi.mode=sky`. The lamps at a hit (R347) go only with bit 1; the forest's flights pass `--no-lights`, which folds them out of every rung.
+
+**How it can mislead, and what is done about each.**
+
+- **The driver removes what nothing uses.** With the shading out, a constant for every ray would let it drop the ray, and a constant by hit or miss would let it stop at any hit. So the constant depends on the hit's distance as well: 1, ½ or ¼ of the harmonics, the last within a metre. The case `gi cache: with a term out the bounce's rays still find what is over them` holds that the ray is still traced, by drawing one view with and without a roof the camera cannot see, after dark, when nothing but the cache's rays can tell the two apart. That it is traced to the nearest surface rests on the constant's form, not on a case. **The record's `rays` cannot hold it**: that word counts the threads that meant to trace, not the queries the card ran, and it would read the same with the ray gone.
+- **A changed bounce changes the next frame.** A cell's key does not depend on its light, so at one pose the same cells are asked for in every rung. What can move is what learns from the light: the memory lets go by it (`renderer.gi.memory`) and the guide draws its directions by it (`renderer.gi.guide`), and a guided direction under the surface counts as a ray though none is traced. So every rung states `rays`, `dropped` and `cells` from the record's `gi` (R327), and the milliseconds are compared **per million rays**. Bit 16 takes up to two rays a direction out of the count, so it can be read no other way.
+- **`rays` leaves out the sun's rays at the hits**, before and after. Bit 4's milliseconds per counted ray therefore hold a second ray's worth of traversal, not only a term's bytes.
+- **The resolve reads the changed cells.** Its time may move with the picture. The figure is the pass's own zone, never the frame.
+- **The pass runs at two levels** (§12). Each rung states the share of its frames at each, and is compared with the flights at 0 at the same level.
+- **A term out takes its work with its bytes**, so no rung alone says which of the two was paid for. One pair holds the work still: bit 16 against 0, both with `renderer.gi.shell_rays=0`. Neither traces round the eye and the counts are the same, but the second is compiled with the code for it, a call of the bounce among it, which no thread enters. So the pair prices code that is **compiled and never run**: the registers and the local memory a warp is given for the whole program, and where the driver lays the rest. It does not price the fetching of instructions, since neither side fetches that code. No difference therefore says only that unused code is free; the bytes a thread does run are read from the instruction requests beside the milliseconds, in a capture of words 0 and 1.
+
+**The programs** (one load a rung, `ENGINE_PIPELINE_STATISTICS=1`; owed). Word 0 must equal the binary before the change, by every figure the driver gives; a row that differs there has made the default path pay.
+
+| word | registers | local memory | binary | compile |
+|---:|---|---|---|---|
+| before the change | | | | |
+| 0 | | | | |
+| 1 | | | | |
+| 2 | | | | |
+| 4 | | | | |
+| 8 | | | | |
+| 16 | | | | |
+
+**The flights** (owed; the quiet card, one device user): the forest at 3840×2160, `--raster rt --shadows rt`, the bounce on, no accumulation and no upscaler, `--no-lights`, `renderer.frame.zones=true`, standing and walking. One flight a word between two flights at 0, then the pair above. `ENGINE_PIPELINE_STATISTICS` unset, since a run that captures statistics is not a timing.
+
+| word | pose | `gi sample` ms, low level (share) | high level (share) | Mrays | ms per Mray against 0 | dropped | cells | W |
+|---:|---|---|---|---|---|---|---|---|
+| 0, first | | | | | | | | |
+| 1 | | | | | | | | |
+| 2 | | | | | | | | |
+| 4 | | | | | | | | |
+| 8 | | | | | | | | |
+| 16 | | | | | | | | |
+| 0, last | | | | | | | | |
+| 0, no shell rays | | | | | | | | |
+| 16, no shell rays | | | | | | | | |
+
+**What it decides.**
+
+| read | then |
+|---|---|
+| bit 1 takes half or more of the time per ray | a row that keeps the ray here and shades its hits in a pass of their own, with this figure as the ceiling of what it can return: the rung drops the shading's work, the sun's ray included, and a division only moves it |
+| most of that is bit 2's | divide by what was hit, the layered ground apart from the meshes, as R380 divides the water |
+| most of it is bit 8's | the read's own rows come first; they pay here as they do in the resolve |
+| bit 1 takes little | the pass waits on its rays; dividing it is closed, and this page says so |
+| the time falls and the instruction requests do not (a capture of words 0 and 1) | the program's size is not the cause, and the ladder's page is told |
+| the pair with no shell rays differs | code that never runs is paid for; the programs' table says whether in registers. If it does not differ, unused code is free, and nothing is said of the code that runs |
+
+**What makes it a failure**: every rung inside the spread of the two flights at 0. Then the pass is not divided on this evidence, and the table is kept as the reason.

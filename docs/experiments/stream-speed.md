@@ -27,7 +27,7 @@ which gives the same equation in feet with its limits. What each row rests on is
 
 | Source | What is taken | How far read |
 |---|---|---|
-| Jarrett (1984), "Hydraulics of high-gradient streams", *J. Hydraulic Engineering* 110(11); **Jarrett (1985), "Determination of roughness coefficients for streams in Colorado", USGS WRI 85-4004** | n = 0.39 S^0.38 R^-0.16 with R in feet (0.32 in metres: 0.39 x 0.3048^0.16 = 0.322), from current-meter measurements at **21 higher-gradient sites in Colorado**, standard error 28 %; "applicable within a range of slopes from 0.002 to 0.04 and for hydraulic radii from 0.5 to 7 ft" (**0.15 to 2.1 m**), with caution asked above 0.04 "because the applicability of the equations is questionable"; cobble and boulder beds | The 1984 paper not read; **the 1985 report read in its own text** (pubs.usgs.gov, pp. 34–35, the equation, its error and its four limitations). The engine's clamp of S to 0.09 is beyond the stated 0.04 |
+| Jarrett (1984), "Hydraulics of high-gradient streams", *J. Hydraulic Engineering* 110(11); **Jarrett (1985), "Determination of roughness coefficients for streams in Colorado", USGS WRI 85-4004** | n = 0.39 S^0.38 R^-0.16 with R in feet (0.32 in metres: 0.39 x 0.3048^0.16 = 0.322), from current-meter measurements at **21 higher-gradient sites in Colorado**, standard error 28 %; "applicable within a range of slopes from 0.002 to 0.04 and for hydraulic radii from 0.5 to 7 ft" (**0.15 to 2.1 m**), with caution asked above 0.04 "because the applicability of the equations is questionable"; cobble and boulder beds | The 1984 paper not read; **the 1985 report read in its own text** (pubs.usgs.gov, pp. 34–35, the equation, its error and its four limitations). The engine held S to 0.09, beyond the stated 0.04, until W420 (2026-12-25), and to 0.04 since |
 | Ferguson (2007), "Flow resistance equations for gravel- and boulder-bed streams", *Water Resources Research* 43, W05427 | **The variable-power equation (VPE)**: V / u* = a1 a2 (R / D84) / sqrt(a1^2 + a2^2 (R / D84)^(5/3)), u* = sqrt(g R S), **a1 = 6.5, a2 = 2.5 with the roughness length D84**; asymptotic to a roughness-layer law, V / u* = a2 R / D84, in shallow flow and to a Manning–Strickler law, V / u* = a1 (R / D84)^(1/6), in deep flow | The paper refused (above). **The form and the constants checked in the full text of Mendicino and Colosimo (2019)**, equation 13: the friction factor's sqrt(8/f) = b1 b2 (R / d84) / sqrt(b1^2 + b2^2 (R / d84)^(5/3)), "with b1 = 6.5 and b2 = 2.5 (Ferguson, 2007), which is suitable for all relative submergence values", d84 the roughness length — the same as the code's. Ferguson's own data ranges were not read |
 | Rickenmann and Recking (2011), "Evaluation of flow resistance in gravel-bed rivers through a large field data set", *Water Resources Research* 47, W07538 | 2,890 field measurements; of the conventional equations **the best overall performance is Ferguson's**, the two power laws for deep and shallow flow joined; the speed in steep shallow flow goes with about the 0.6 power of the unit discharge | The paper refused (above). **Their modified VPE read in Mendicino and Colosimo (2019)**, equation 14: V / u* = 4.416 (R / D84)^1.904 / (1 + (R / (1.283 D84))^1.618)^1.083. Computed here against Ferguson's at R / D84 of 0.15, 0.3, 0.5 and 1: 0.12, 0.40, 0.95, 2.54 against 0.37, 0.74, 1.22, 2.33 — **slower than Ferguson's by a third to two thirds over the forest's 0.15 to 0.5**, the same above 1. Not used (the speed it gives a steep shallow stream is lower still); it says the VPE is the faster of the two fits where the forest's streams are. Their discharge-based equation was not read |
 | Bathurst, Li and Simons (1981); Bathurst (1985) | The flow classes by relative submergence: large-scale roughness at d / D84 under about 1.2, intermediate 1.2 to 4, small-scale over 4 where the boundary-layer laws hold; below about 10 the friction factor rises above the logarithmic law's | A search summary quoting the classes. Not opened |
@@ -55,6 +55,12 @@ depth under 15 cm — the roughness of a boulder bed, on a gravel brook. That is
 low on the gentle reaches, where the law's error is largest: Jarrett's n stands for the steep
 streams of his data, and the clamp gave a 2 % brook a third of a 9 % torrent's n regardless of what
 the brook's bed is made of.
+
+(W420, 2026-12-25: `--resistance jarrett` holds S to 0.04 now, the report's own end, so a small
+section on any bed over 4 % takes n = 0.128, where one over 9 % took 0.174. **Every Jarrett figure
+on this page is the older bound's**, W137's comparison as it was made: in uniform flow those on beds
+over 4 % would come out faster and shallower now, and the steepest would shoot: by the law, a wide
+section of R 0.15 m passes critical depth at a slope of 0.30, where the older bound put it at 0.56.)
 
 **The law that has data at these depths is Ferguson's.** Its variable is the relative submergence
 R / D84, a property of the section itself (its depth) and of its bed (the clasts the plan lays), and
@@ -277,7 +283,7 @@ form of W132), not a faster mean.
 |---|---|---|
 | VPE a1 | 6.5 | Ferguson (2007), as restated in the full text of Mendicino and Colosimo (2019), eq. 13; Ferguson's text itself unread |
 | VPE a2 | 2.5 | the same |
-| Jarrett's range | S 0.002 to 0.04, R 0.15 to 2.1 m | Jarrett (1985), USGS WRI 85-4004, read; the engine's clamps (S 0.09, R 0.15) are what the old law used and are kept as they were |
+| Jarrett's range | S 0.002 to 0.04, R 0.15 to 2.1 m | Jarrett (1985), USGS WRI 85-4004, read; the engine's bounds since W420 (S was held to 0.09 before, as on this page's Jarrett figures) |
 | VPE roughness length | D84 of the bed's surface | the same |
 | u* | sqrt(g R S_f), the friction slope in place of S in a varied profile | the textbook's reading of a resistance law in the standard step method ([stream-profile](stream-profile.md)) |
 | A line with no plan's bed | D84 from the plan's own sediment law at the section's own bank height and slope | `ChannelSediment`'s rules, [channels](../subsystems/channels.md#bed-sediment) |

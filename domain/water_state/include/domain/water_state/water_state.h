@@ -34,6 +34,7 @@
 #include <core/base/macros.h>
 #include <core/base/types.h>
 #include <core/containers/vector.h>
+#include <domain/water_state/levels.h>
 
 #include <array>
 #include <span>
@@ -107,9 +108,53 @@ struct CarriedConfig {
   /// Amount made per joule of mechanical energy the step dissipates in a cell (the scheme's loss at
   /// a bore or a jump and the bed friction's work), per area; 0: none. The foam's source.
   f64 per_joule = 0.0;
-  /// The dissipation feeds the quantity only where the water is at least this fast, m/s.
+  /// The dissipation feeds the quantity only where the water is at least this fast, m/s: the cell's
+  /// own speed, or with `fronts_only` the speed at which water enters the front.
   f64 min_speed_m_per_s = 0.0;
+  /// false: the cell's whole given-out dissipation feeds the quantity, the bed friction's work with
+  /// it. true (W193, the foam's): only what the scheme loses in a cell beside a front, a face whose
+  /// water runs into deeper water faster than its own waves (docs/subsystems/water_state.md, "A
+  /// front, and the foam it makes"), and there only while the cell's surface rises as a breaking
+  /// wave's does (surface_breaks, ADR-0080's gate). A solver with no such quantity keeps no array
+  /// for it.
+  bool fronts_only = false;
+  /// Read only with `fronts_only`. true: a cell beside a front that stands (front_stands) feeds the
+  /// quantity too, whether or not its surface rises, so a jump standing in a stream is white. That
+  /// is ADR-0091, proposed and not accepted: off by default, and off is ADR-0080's decision.
+  bool standing_fronts = false;
 };
+
+/// The rise across one face, over the depth on its shallow side, from which the face may be a
+/// front's (Config::front_rise): 2^(1/4) - 1, a jump at the undular limit (h2 / h1 = 2) spread
+/// evenly over four faces, about what a first-order front takes. The limit is read, the four faces
+/// are the engine's own. A rise across a face is a slope times the cell, so on cells as wide as the
+/// water is deep a smooth wave passes it too; what keeps that wave dark is surface_breaks.
+inline constexpr f64 k_front_rise = 0.19;
+
+/// How fast a surface rises where a wave breaks, over sqrt(g h): the onset Kennedy et al. (2000)
+/// give, as FUNWAVE-TVD's documentation states it (docs/experiments/water-state-grounding.md §4).
+/// ADR-0080's gate (the owner's ninth decision there); the card's `k_breaking_rise`.
+inline constexpr f64 k_breaking_rise = 0.65;
+
+// ---- the foam (W193; docs/experiments/water-state-grounding.md, "The foam's numbers") ----------
+
+/// The water the foam stands on: fresh water's bubbles rise out and burst, salt water's foam stays.
+enum class FoamWater : u8 { fresh = 0, salt = 1 };
+
+/// The speed at which water must enter a front to take air in, m/s. The engine's own, inside the
+/// 0.73 to 1.58 read since for plunging round jets (Chanson, Aoki and Hoque 2004).
+inline constexpr f64 k_foam_entrain_speed_m_per_s = 1.0;
+/// The share of a front's loss that goes into holding air down against its buoyancy. The engine's
+/// own: the middle of what the surf zone's studies give, 0.17 to 0.22, by a secondary reading, and
+/// over the 0.13 to 0.18 that the one study read has at most (Hossain 2024). A secondary reading
+/// suggests 0.1 for a stream's jump (the page named above).
+inline constexpr f64 k_foam_air_share = 0.2;
+/// A bubble's rise, m/s: a fresh plume clears in its depth over this. The engine's own, inside
+/// the 0.2 to 0.3 read since (Chanson, Aoki and Maruyama 2002; Chanson, Aoki and Hoque 2004).
+inline constexpr f64 k_foam_bubble_rise_m_per_s = 0.25;
+/// The e-folding time of salt water's foam, s: the engine's choice inside a range read from an
+/// abstract (Callaghan et al. 2012).
+inline constexpr f64 k_foam_salt_decay_s = 2.6;
 
 /// Everything fixed for a solver's life. Cells are square, `cell_m` on a side; cell (x, y) is at
 /// index y * nx + x, x along +x (east), y along +y (north).
@@ -134,6 +179,8 @@ struct Config {
   f64 water_density = 1000.0;  // kg/m^3, for the bed stress and the dissipation
   u32 carried = 0;             // carried quantities in use, at most k_max_carried
   std::array<CarriedConfig, k_max_carried> carried_config{};
+  /// Read only for a quantity with CarriedConfig::fronts_only; positive.
+  f64 front_rise = k_front_rise;
   Edges edges{};
   /// Per edge (west, east, south, north), its kinds cell by cell as a run-length list (W280). An
   /// empty list is the side as one run of `edges`' kind; a list whose runs are all one kind is that
@@ -147,12 +194,57 @@ struct Config {
   u32 rows_per_job = 16;  // rows a job takes when a JobSystem is given; does not change the bytes
 };
 
+/// A flux cell's weight in the sharing of its edge's discharge: its conveyance h^(5/3) / n,
+/// Manning's law for a strip of the section, n 1 where `manning` is not above 0, and 0 below the
+/// dry depth (Config::dry_depth_m). The one expression the step's own sum and a caller's sum over
+/// an edge wider than one grid (EdgeWhole) both take, so the two agree to the bit.
+/// SOURCE-OWED (W379): it supposes one friction slope across the whole section; how far measured
+/// sections keep to that is not read yet (docs/experiments/water-tiles.md, "What the sharing
+/// supposes").
+f64 flux_conveyance(f64 depth_m, f64 manning, f64 dry_depth_m) noexcept;
+
+/// The whole of a flux edge that runs on past one grid (W379; docs/subsystems/water_state.md, "An
+/// edge wider than its grid"): the conveyance summed over all its flux cells, this grid's among
+/// them, from the state the step starts from, and how many cells those are, both counted in this
+/// grid's own cells: beside a grid of another cell (W195) a flux cell twice as wide as this one's
+/// counts twice in both, and one half as wide by half. `cells` 0: the grid's side is the whole edge.
+struct EdgeWhole {
+  f64 conveyance = 0.0;
+  f64 cells = 0.0;
+};
+
 /// The edges' kinds cell by cell (W280), from `config.edges` and `config.edge_runs`: `out` holds
 /// 2 * (nx + ny) kinds, west's ny, east's ny, south's nx and north's nx, each side from its low end
 /// (the order of a solver's ghosts and of the card's). False, with `out` all walls, when a list
 /// does not fit its side or `out` is not that long. The one reading of the lists the reference and
 /// the card share.
 bool edge_kinds(const Config& config, std::span<Edge> out) noexcept;
+
+/// The foam as a carried quantity (W193): the air a front takes in, as a depth of air over the cell
+/// (m), so its concentration is metres of air a metre of water. Made at fronts alone, where the
+/// water enters at k_foam_entrain_speed_m_per_s or faster: a joule holds k_foam_air_share /
+/// (rho g d) cubic metres of air `plume_depth_m` (d, positive) down, with `config`'s density and
+/// gravity. Fading in d / k_foam_bubble_rise_m_per_s in fresh water, in k_foam_salt_decay_s in
+/// salt. Its `standing_fronts` is off; a caller that wants a standing jump white sets it.
+CarriedConfig foam_config(const Config& config, FoamWater water, f64 plume_depth_m) noexcept;
+
+/// The speed at which water enters a front through the face between two reconstructed states, each
+/// a depth and a velocity along the face's axis, m/s; 0 where the face is no front's. With a the
+/// shallow side and b the deep one, w = h_b (u_l - u_r) / (h_b - h_a), the front's own speed taken
+/// out by the mass that crosses it, and a front has w >= sqrt(g h_a), h_a at least `dry_depth_m`
+/// and h_b - h_a at least `rise` h_a. The card's `front_speed` line for line (water_step.slang).
+f64 front_speed(f64 gravity, f64 dry_depth_m, f64 rise, f64 hl, f64 ul, f64 hr, f64 ur) noexcept;
+
+/// Whether a front's face passes from shooting to tranquil in the ground's frame: the shallow
+/// side's u^2 >= g h and the deep side's u^2 < g h. So a jump that stands in a stream does; a bore
+/// that runs into still or slow water does not, since that water does not shoot over the ground.
+/// The card's `front_stands` line for line.
+bool front_stands(f64 gravity, f64 hl, f64 ul, f64 hr, f64 ur) noexcept;
+
+/// Whether a cell's surface rises as a breaking wave's does (ADR-0080's gate): its depth goes from
+/// h0 to h1 over a transport dt long, over a bed the transport leaves alone, at k_breaking_rise
+/// sqrt(g h0) or faster. The card's `surface_breaks` line for line.
+bool surface_breaks(f64 gravity, f64 h0, f64 h1, f64 dt) noexcept;
 
 /// The inputs of one step, read and never kept: a step may find any of them changed.
 /// Every non-empty span has nx * ny values in the state's index order.
@@ -161,10 +253,12 @@ struct Inputs {
   std::span<const f64> manning;         // Manning's n, s m^-1/3; empty: no friction
   std::span<const f64> source_m_per_s;  // water added per area (rain, a spring); negative takes
   /// The ground's store, by Green and Ampt's rate (docs/subsystems/water_state.md, "The ground's
-  /// store"): the saturated conductivity K (m/s), the suction at the wetting front times the
-  /// moisture deficit (m), and the store's capacity, the soil's depth times its deficit (m). All
-  /// three or none; none: the bed takes nothing.
-  std::span<const f64> ground_conductivity_m_per_s;
+  /// store"): the K that law takes, the wetted soil's effective conductivity (m/s); the suction at
+  /// the wetting front times the moisture deficit (m); and the store's capacity, the soil's depth
+  /// times its deficit (m). The effective K is about half the saturated one, since air stays in the
+  /// wetted soil: a caller with a soil table's saturated figure halves it, and the step halves
+  /// nothing (W415). All three or none; none: the bed takes nothing.
+  std::span<const f64> ground_effective_conductivity_m_per_s;
   std::span<const f64> ground_suction_m;
   std::span<const f64> ground_capacity_m;
   /// Per carried quantity: an outside source (amount per area per second), and the exchange with
@@ -190,6 +284,13 @@ struct Inputs {
   /// given the same value.
   std::array<std::span<const f64>, k_edge_count> edge_run_discharge_m3_per_s{};
   std::array<std::span<const f64>, k_edge_count> edge_run_level_m{};
+  /// Per edge, the whole flux edge its flux cells are a part of (W379). With `cells` not 0 the
+  /// edge's one discharge above is the whole edge's, and each cell here takes its conveyance's part
+  /// of it over `conveyance`, or 1 / `cells` of it where that is 0 (no cell of the edge is wet).
+  /// Read for a side with a flux cell alone; it does not fit with fewer cells than the side's own
+  /// flux cells, a conveyance that is negative or not finite, or values a run for the same side.
+  /// The caller's sum is trusted to hold this grid's cells. The card's step has no such input.
+  std::array<EdgeWhole, k_edge_count> edge_whole{};
   /// A fall's landing water (W255; docs/subsystems/water_state.md, "The foot's momentum"): water
   /// added per area a second, m/s, not negative, beside `source_m_per_s` and after it, a term of
   /// its own as on the card (water_step.slang), so a sink under a fall takes from the pool and not
@@ -200,6 +301,13 @@ struct Inputs {
   /// friction; a cell left dry keeps none. Empty: none, and the step's arithmetic is what it was.
   std::span<const f64> momentum_source_x_m2_per_s2;
   std::span<const f64> momentum_source_y_m2_per_s2;
+  /// Per edge, the faces a finer grid beside this one computed (W195, levels.h;
+  /// docs/subsystems/water_state.md, "Faces given by a finer grid"): over a run of the side's walls
+  /// the step takes these fluxes in place of a wall's, and counts them in the edge's sum. They
+  /// belong to one step from one state, so they are given to step(), not to advance(). Refused on
+  /// cells that are no walls, past the side's end, not finite, or in a solver that carries
+  /// quantities. Empty: none, and the step's bytes are what they were.
+  std::array<EdgeFaces, k_edge_count> edge_faces{};
 };
 
 /// The water's account since construction or reset_ledger(), in cubic metres, summed in a fixed
@@ -285,6 +393,12 @@ class Solver {
     return {run_out_.data() + run_first_[edge], config_.edge_runs[edge].size()};
   }
 
+  /// The last step's fluxes through one face (W195): the x face west of cell (f, y), f from 0 to
+  /// nx, and the y face south of cell (x, r), r from 0 to ny. A coarse grid beside this one takes
+  /// its own from these (join_faces).
+  FaceFlux x_face(u32 f, u32 y) const noexcept;
+  FaceFlux y_face(u32 x, u32 r) const noexcept;
+
   /// The step the stability limit allows for the current state, seconds (infinite when no cell
   /// holds water). Reads the state only, so a step through a flux, stage or critical edge may be
   /// shorter: its ghosts' speeds join the limit (docs: "Edges").
@@ -327,6 +441,9 @@ class Solver {
     f64* t;
     f64* g;
     f64* c;
+    // The speed into a front (front_speed), negative where that front stands (front_stands); null
+    // when no quantity asks for fronts.
+    f64* w;
     u32 count;
   };
 
@@ -350,6 +467,9 @@ class Solver {
   void y_face_rows(const Inputs& in, u32 begin, u32 end) noexcept;
   void update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept;
   void add_run_sums(f64 dt) noexcept;
+  // The faces a finer grid gives (W195, src/levels.cpp).
+  bool edge_faces_fit(const Inputs& in) const noexcept;
+  void take_edge_faces(const Inputs& in, f64 dt) noexcept;
 
   Config config_{};
   u32 cells_ = 0;
@@ -370,6 +490,9 @@ class Solver {
   Vector<RowSums> rows_;
   Vector<f64> fx_h_, fx_nl_, fx_nr_, fx_t_, fx_g_, fx_c_;
   Vector<f64> fy_h_, fy_nl_, fy_nr_, fy_t_, fy_g_, fy_c_;
+  // Each face's speed into a front, signed as Faces::w (W193); empty unless a carried quantity is
+  // fed at fronts only.
+  Vector<f64> fx_w_, fy_w_;
   // The baked edges' ghosts, one an edge cell: west's ny, east's ny, south's nx, north's nx, in
   // that order. Depth, the velocity along the face's axis (x for an x face) and the one across it.
   Vector<f64> ghost_h_, ghost_n_, ghost_t_;

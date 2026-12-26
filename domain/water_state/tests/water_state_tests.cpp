@@ -271,9 +271,10 @@ namespace {
 // 48 x 40 cells of 0.5 m; the bed falls 2 % to the east, with bumps; a block of 0.3 m on the west
 // quarter; a spring and a drain; Manning n 0.03; an open east edge; on the east half a sandy ground
 // (Rawls et al. 1993 via the grounding page's table: K 236 mm/h, psi 49.5 mm; a deficit of 0.35
-// chosen) whose store holds 10 mm. With `carried`, two quantities: a foam made by the dissipation
-// and decaying in 4 s, and a sediment the water starts with at 0.5 a cubic metre, settling
-// everywhere and lifted in one patch.
+// chosen) whose store holds 10 mm. That K is the table's saturated column, about twice what the
+// law takes of such a sand (W415); here it is a number to count water with. With `carried`, two
+// quantities: a foam made by the dissipation and decaying in 4 s, and a sediment the water starts
+// with at 0.5 a cubic metre, settling everywhere and lifted in one patch.
 
 struct Slope {
   Config config;
@@ -330,7 +331,7 @@ void build_slope(Slope& s, bool carried, u32 rows_per_job = 16) {
   s.in.bed_m = s.bed;
   s.in.manning = s.manning;
   s.in.source_m_per_s = s.source;
-  s.in.ground_conductivity_m_per_s = s.ground_k;
+  s.in.ground_effective_conductivity_m_per_s = s.ground_k;
   s.in.ground_suction_m = s.ground_s;
   s.in.ground_capacity_m = s.ground_cap;
   if (carried) s.in.carried_exchange[1] = s.exchange;
@@ -401,6 +402,9 @@ TEST_CASE("water_state: the ground takes ponded water at Green and Ampt's rate u
   // (the grounding page, section 3) is solved here by Newton; the step integrates the rate
   // implicitly, first order in a step of about 0.07 s, so after an hour the two agree to well under
   // a part in a thousand, which is the bound. A second column with a store of 20 mm stops at it.
+  // The K is the table's saturated column, about twice what the law takes of a loam (W415): the
+  // step and the closed form are given the same number, so the case holds the arithmetic and says
+  // nothing of a soil.
   Config config;
   config.nx = 4;
   config.ny = 2;
@@ -416,7 +420,7 @@ TEST_CASE("water_state: the ground takes ponded water at Green and Ampt's rate u
     solver.depth()[i] = 1.0;
   Inputs in;
   in.bed_m = bed;
-  in.ground_conductivity_m_per_s = gk;
+  in.ground_effective_conductivity_m_per_s = gk;
   in.ground_suction_m = gs;
   in.ground_capacity_m = cap;
   constexpr f64 t = 3600.0;

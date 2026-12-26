@@ -112,6 +112,8 @@ struct Isolated {
   test::ScopedEnv until{gpu_lock::k_env_wait_until, ""};
   // Unset is the lock as it was (T387), which is what every case but "a holder that ends" is about.
   test::ScopedEnv alive{gpu_lock::k_env_alive, ""};
+  // CTest's name for this very test, which a default purpose would carry (T397).
+  test::ScopedEnv test_name{gpu_lock::k_env_test_name, ""};
 };
 
 // Marks asked for, by this case's probes at this case's own lock. Declared after Isolated.
@@ -199,6 +201,43 @@ TEST_CASE("device hold: the first device takes the lock, later ones share it, th
   CHECK_FALSE(exists(path));
   CHECK_FALSE(gpu_lock::hold_status().keeper_running);
   CHECK(test::detail::environment(gpu_lock::k_env_holder).empty());  // put back as it was
+}
+
+TEST_CASE("device hold: the lock says which test its holder belongs to") {
+  // The configure names every test to its processes (cmake/EngineTesting.cmake's finalize): under
+  // CTest, which is where ENGINE_TEST_DEVICES is set, the name is there too.
+  if (!test::detail::environment(gpu_lock::k_env_test_devices).empty())
+    CHECK_FALSE(test::detail::environment(gpu_lock::k_env_test_name).empty());
+
+  const Isolated isolated;
+  test::TempDir dir("gpu_hold_test_name");
+  const std::string path = dir.file("gpu.lock");
+  gpu_lock::HoldConfig config = config_at(path);
+  config.purpose.clear();  // the default: what gfx::Device's hold writes
+  // Read from the file and not through gpu_lock::read, which keeps 200 bytes of a purpose.
+  const auto purpose_written = [&] {
+    gpu_lock::DeviceHold hold;
+    REQUIRE(hold.acquire(config) == gpu_lock::HoldMode::Taken);
+    JsonValue body;
+    REQUIRE(parse_json(read_file(path), body).ok);
+    const JsonValue* purpose = body.find("purpose");
+    std::string_view text;
+    REQUIRE(purpose != nullptr);
+    REQUIRE(purpose->get_string(text));
+    return std::string(text);
+  };
+  const std::string outside = purpose_written();
+  CHECK(outside.rfind("gpu device: ", 0) == 0);
+  CHECK(outside.find(", test ") == std::string::npos);
+  {
+    const test::ScopedEnv named(gpu_lock::k_env_test_name, "engine_view.4");
+    CHECK(purpose_written() == outside + ", test engine_view.4");
+  }
+  // Whatever the environment holds, the purpose stays one line and the name one word of 80 bytes:
+  // a space, a line's end, a tab and the two bytes of a letter past ASCII are each a `_`.
+  const test::ScopedEnv odd(gpu_lock::k_env_test_name,
+                            "a b\n\"c\"\t\xC3\xA9" + std::string(100, 'x'));
+  CHECK(purpose_written() == outside + ", test a_b_\"c\"___" + std::string(70, 'x'));
 }
 
 TEST_CASE("device hold: the keeper keeps a short lease alive while the device lives") {

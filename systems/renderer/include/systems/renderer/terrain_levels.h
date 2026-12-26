@@ -47,6 +47,15 @@ namespace engine::renderer {
 // level masks are 32 bits.
 inline constexpr u32 k_max_terrain_levels = 16;
 
+// **A fan's rest** (ADR-0092): the heights one edge of a tile was built from at a finer level's
+// spacing, over that level's lattice points along the edge. The tile's own rest has none of the
+// points between its own, and a field of `level` is what draws them.
+struct TerrainFanRest {
+  u32 level = 0;
+  gfx::TerrainField window;
+  Vector<f32> rest;
+};
+
 // One chunk of one level, as the renderer keeps it: where it is, what decides its mesh, its slot
 // in the GPU scene once it has one, its DAG until it is uploaded, and its **rest heights** — the
 // heights its DAG was built from, what its bounds and LOD errors were fit to and what a moving
@@ -73,6 +82,7 @@ struct TerrainChunk {
   // where the chunk has no vertex: its share of a ring's hole).
   gfx::TerrainField rest_window;
   Vector<f32> rest;
+  Vector<TerrainFanRest> fans;  // a world tile's fanned edges; none unless the coarser side carries
 };
 
 // **The scene grid's UV frame**, in millimetres from the world's origin: the square the terrain's
@@ -99,6 +109,17 @@ struct TerrainRingLayout {
   bool operator==(const TerrainRingLayout&) const = default;
 };
 
+struct WorldDesc;
+class TerrainLevelSet;
+
+// **How far the sun's sweep must reach for the ground that is drawn** (R436; caster_volume.h,
+// "Whose bounds"), metres from the eye, decided once when a GPU scene is made: `levels`' own extent
+// (null: the scene draws none), and for a scene whose instances come and go the extent of the rings
+// its tail stands on, whichever is larger. 0 — the scene's bounds alone — with
+// `renderer.shadow.sweep_ground` off, and for a scene with neither. In terrain_tiles.cpp.
+f32 swept_ground_m(const TerrainLevelSet* levels, bool streamed_tail,
+                   const WorldDesc& world) noexcept;
+
 class TerrainLevelSet {
  public:
   virtual ~TerrainLevelSet();
@@ -122,6 +143,10 @@ class TerrainLevelSet {
   virtual const scene_gen::TileSource* source() const noexcept { return nullptr; }
   // The far levels drawn past the outermost ring (ADR-0051): the tiles' own, none for the rings.
   virtual u32 far_levels() const noexcept { return 0; }
+  // How far from the camera the levels' ground is drawn, metres, where it goes with the camera out
+  // of the scene's own bounds (the tiles: `terrain_extent_m`; R436). 0 for the rings, whose squares
+  // stay inside the scene's grid.
+  virtual f64 extent_m() const noexcept { return 0.0; }
 
   // The layout as built last. What the frame draws may be an older one, which its holder keeps.
   virtual TerrainRingLayout layout() const noexcept = 0;
@@ -154,8 +179,9 @@ class TerrainLevelSet {
   // with nothing touching the chunk lists but `padding`: the chunks whose key changed are rebuilt
   // from the heights at `time_s` — read from `fields[level]` where given and covering, asked for
   // otherwise — every other chunk kept with its slot, its rest and no DAG. `moved` is a mask of the
-  // levels whose chunk lists changed; `chunks(level)` is then the new list, new chunks with no
-  // slot.
+  // levels whose chunk lists changed, or whose field a new chunk of a coarser level is now drawn
+  // from at points of its own (`TerrainFanRest`), so that their padding is measured again;
+  // `chunks(level)` is then the new list, new chunks with no slot.
   struct Heights {
     const f32* heights = nullptr;
     gfx::TerrainField window;
@@ -171,6 +197,9 @@ class TerrainLevelSet {
                       const gfx::TerrainField& window) const = 0;
   static f64 padding_of(std::span<const TerrainChunk> chunks, std::span<const f32> field,
                         const gfx::TerrainField& window);
+  // The same over one window of rest heights.
+  static f64 padding_of(const gfx::TerrainField& rest_window, std::span<const f32> rest,
+                        std::span<const f32> field, const gfx::TerrainField& window);
 
   // **What the last `update` changed**, for a set that knows (`changed_only`: the world's tiles,
   // after any rebuild but a whole one): each level's chunks it added, by index into

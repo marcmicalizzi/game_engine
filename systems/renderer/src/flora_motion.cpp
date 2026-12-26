@@ -126,6 +126,22 @@ tunables::Bool sward_transmission{
     "A sward's blades transmit a grass leaf's share of what they reflect, so a blade lit from "
     "behind glows (G237); read at the load. false, the default, draws them as sheets lit from the "
     "front alone"};
+// **A sward vertex's own shade** (G245; docs/experiments/grass-kinds.md, "The vertex's own shade"):
+// off until the owner has walked it.
+tunables::Bool sward_vertex_shade{
+    "renderer.sward.vertex_shade", false,
+    "A mesh's vertices that carry a sward's shade (the container's section 41) draw it: the base "
+    "takes less of the sky's and the bounce's light, fading out by the start of the hand-off to "
+    "the cards, and a blade its own green or its straw (G245); read at the load and when the "
+    "renderer is made. false, the default, keeps no record and draws one tone a kind"};
+// **A sward's card shaded as its blades** (G305; docs/experiments/grass-sward.md, "The card's law
+// (G305)"): off until the owner has walked it.
+tunables::Bool sward_card_law{
+    "renderer.sward.card_law", false,
+    "A sward's distant cards take the sun, the lights and the sky as the mean of the blades they "
+    "stand for, turned every way about the patch's up axis, so a card's brightness does not move "
+    "as its patch turns and meets the blades' at the hand-off (G305); read at the load and when "
+    "the renderer is made. false, the default, shades a card as the plane it is"};
 
 // **The trees' shadows stop swaying past a distance** (renderer.md, "The caster policy"; R95):
 // a cascade's texel past a few tens of metres is larger than a twig's travel, so a tree there can
@@ -155,6 +171,8 @@ tunables::Float flora_field_rest_fade_m{
 constexpr f32 k_tau = 6.28318530717958647692f;
 
 // A 32-bit integer hash (the "lowbias32" finalizer): the seed's phases, nothing that needs more.
+// lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
+// domain/gfx/shaders/hex_lattice.slang.
 u32 hash32(u32 x) noexcept {
   x ^= x >> 16;
   x *= 0x7feb352du;
@@ -310,6 +328,16 @@ f32 sward_canopy_lai() noexcept {
   return casters ? 0.0f : sward_canopy_lai_tunable();
 }
 bool sward_transmission_tunable() noexcept { return sward_transmission.get(); }
+bool sward_vertex_shade_tunable() noexcept { return sward_vertex_shade.get(); }
+void sward_shade_specialize(gfx::Specialization& spec) noexcept {
+  if (!sward_vertex_shade_tunable()) return;
+  const f32 end_m = gfx::handoff_from_m(sward_handoff_band_tunable());
+  spec.set(gfx::k_spec_sward_shade, gfx::pack_sward_shade_fade(end_m));
+}
+bool sward_card_law_tunable() noexcept { return sward_card_law.get(); }
+void sward_card_law_specialize(gfx::Specialization& spec) noexcept {
+  if (sward_card_law_tunable()) spec.set(gfx::k_spec_sward_card_law, 1u);
+}
 f32 flora_rest_pose_cascades_m_tunable() noexcept {
   return static_cast<f32>(flora_rest_pose_cascades_m.get());
 }

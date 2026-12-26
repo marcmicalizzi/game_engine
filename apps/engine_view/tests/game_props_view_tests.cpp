@@ -39,13 +39,8 @@ struct Run {
 
 Run run_view(const std::vector<std::string>& args) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
-  std::vector<std::string_view> argv;
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(exe, args, run.output);
   return run;
 }
 
@@ -356,7 +351,7 @@ TEST_CASE(
   REQUIRE(at(*game_of(summary), {"hud_elements"}) != nullptr);
   CHECK(at(*game_of(summary), {"hud_elements"})->size() == elements->size());
   CHECK(number_at(*game_of(summary), {"abi"}) ==
-        13.0);  // the fixture is built against this header (ABI 13)
+        14.0);  // the fixture is built against this header (ABI 14)
   // ABI 4's graphics state, as the fixture read it on its first tick, is the session's: the same
   // raster path and shadows the report's machine block names; its one request the host can make
   // is recorded, and the one it cannot (no such raster path) refused.

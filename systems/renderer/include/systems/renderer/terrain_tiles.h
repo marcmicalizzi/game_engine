@@ -23,6 +23,12 @@
 // a function of its
 // **key**: its coordinates, its level, and the levels of the eight tiles round it.
 //
+// **Or, between two rings, the coarser tile carries the seam** (`seam_coarse_side`, off; ADR-0092,
+// roadmap W20): the finer tile keeps its whole edge, and the coarser one's edge cells are split
+// into fans that meet every vertex of it, each named at the finer level; a corner with only rings
+// round it names the finest of the four. A tile is then built again for its finer neighbours and
+// never for a coarser ring's. A far level's border is as above whichever way this stands.
+//
 // **Fields.** A level's fields cover a square window of its lattice round a centre on the tile
 // grid: every tile the level can hold while the camera is within `margin` of the centre, and a
 // point of apron. The window moves when the camera leaves the margin, or when a tile of the level
@@ -88,6 +94,17 @@ struct TerrainTilesDesc {
   u32 far_levels = 0;
   u32 far_cells = 16;
   u32 far_ratio = 4;
+  // **A far tile drawn whole or not at all** (roadmap F6 and W18; renderer.md, "Ground to the
+  // horizon"): not zero, the rings draw the world tiles under a tile of the finest far level only
+  // when every one of them can be drawn, and otherwise that far tile draws its whole square, so its
+  // mesh does not depend on what the rings hold. Zero, the default, cuts what the rings hold out of
+  // it. In force only where `terrain_whole_far_tiles` says so. A word and not a bool, so that a
+  // description has no padding and two of them compare byte for byte.
+  u32 far_whole_tiles = 0;
+  // **Between two rings, the coarser tile carries the seam** (roadmap W20, ADR-0092): not zero, the
+  // coarser of two rings' tiles meets the finer one's whole edge with fans. Zero, the default, the
+  // finer one drops its edge onto the coarser lattice. A word for the same reason.
+  u32 seam_coarse_side = 0;
 };
 
 // A tile's cells a side in `ring`: the description's, or 64 in the inner ring halving outwards to
@@ -112,7 +129,8 @@ struct TerrainFarError {
 bool derive_terrain_far(TerrainTilesDesc& desc, std::span<const TerrainFarError> measured,
                         f64 error_px, f64 proj_scale, u32 ratio_override = 0,
                         std::string* error = nullptr);
-// Assumes a filled outer ring; withheld world tiles can expose the fallback closer.
+// Assumes a filled outer ring; withheld world tiles can expose the fallback closer. With whole far
+// tiles in force the first starts nearer by a far tile's diagonal.
 f64 terrain_far_start_m(const TerrainTilesDesc& desc, u32 k) noexcept;
 struct RenderSettings;
 bool terrain_far_settings(TerrainTilesDesc& desc, const RenderSettings& settings, u32 height,
@@ -141,10 +159,23 @@ struct TerrainFarLevel {
 };
 // The far level `k` (1..desc.far_levels) of a valid description.
 TerrainFarLevel terrain_far_level(const TerrainTilesDesc& desc, u32 k) noexcept;
+// World tiles along a side of the finest far level's tile, the **block** a far tile covers; 0 with
+// no far levels.
+u32 terrain_far_block(const TerrainTilesDesc& desc) noexcept;
+// Whether a valid description draws its far tiles whole or not at all: it asks to
+// (`far_whole_tiles`), a block is more than one world tile, and its outermost ring is at least a
+// block's diagonal thick, and thick enough past the inner ring's hysteresis that a block waiting
+// for a tile the ring does not reach holds no inner ring's tile back.
+bool terrain_whole_far_tiles(const TerrainTilesDesc& desc) noexcept;
 // How far the ground reaches from a camera at the worst place its windows let it stand, metres: the
 // last far level's half-side less how far its centre can be from the camera (the outermost ring's
 // reach with no far level).
 f64 terrain_far_reach_m(const TerrainTilesDesc& desc) noexcept;
+// The other bound of the same ground (R436): no drawn tile, ring's or far level's, has a point
+// farther than this from the camera along the ground, wherever its windows let the camera stand —
+// the last far level's corner with its centre as far off as it can be, or the outermost ring's
+// reach past its hysteresis. Metres; 0 with no ring. Along the ground: heights are not in it.
+f64 terrain_extent_m(const TerrainTilesDesc& desc) noexcept;
 
 // **The ring's first-fill rule**: every tile whose centre is within the outermost radius of the
 // camera on the ground, in the first ring whose radius its centre's distance is within, in tile
@@ -165,7 +196,9 @@ u32 compact_tile_changes(Vector<TerrainTile>& changes, HashMap<u64, u32>& place)
 // Edges are -x, +x, -z, +z; corners (-x, -z), (+x, -z), (-x, +z), (+x, +z).
 struct TerrainTileNeighbours {
   u8 edge[4] = {};
-  u8 corner[4] = {};  // the coarsest of the three other tiles at the corner
+  // The coarsest of the three other tiles at the corner; with the coarser tile carrying the seam
+  // and only rings among them, the finest.
+  u8 corner[4] = {};
 };
 // A tile's mesh at `level` (`cells` a side, `spacing_mm` apart) with its neighbours: positions on
 // the world's lattice from `heights` — `(cells + 3)^2` of them, a point of apron round the tile,
@@ -185,10 +218,13 @@ struct TerrainTileMesh {
   Vector<Vec2> uvs;
   Vector<u8> locked;
   Vector<u32> indices;
-  // Of each vertex: its lattice point, and the level it is drawn from (its own, or a coarser one).
+  // Of each vertex: its lattice point, and the level it is drawn from (its own, or another tile's).
   Vector<i32> lattice_i;
   Vector<i32> lattice_j;
   Vector<u8> drawn_from;
+  // The vertices on the tile's own lattice, which come first. Any past them are its fans'
+  // (ADR-0092), whose lattice points are counted on the lattice of the level that draws them.
+  u32 own_vertices = 0;
 };
 struct TerrainTileMeshSpec {
   i32 x = 0;  // in tiles of this level's own size (a far level's are larger than the world's)
@@ -219,9 +255,28 @@ struct TerrainTileMeshSpec {
   // too and the UVs were in the frame itself — thousands, 420 km out, against a twin's fractions —
   // so a tile's DAG, whose simplification weighs UVs, depended on where the tile was.
   i64 uv_size_mm = 1;
+  // **Which side of a seam carries it** (ADR-0092): of each level, the finest level whose edge its
+  // tiles meet with fans, at least its own where they do that at all. 0 for a far level, and for
+  // every level while the finer tile drops its edge. Both tiles of a border read one entry, the
+  // coarser one's level's, so they cannot disagree.
+  u8 fans_to[k_max_terrain_levels] = {};
 };
+// A tile's edge that meets a finer ring's tile with fans: the level that draws its vertices (0: it
+// has no fans) and how many of that level's cells one of the tile's is (1: the same lattice, so the
+// vertices are named and none is added).
+struct TerrainTileFan {
+  u8 level = 0;
+  u32 pieces = 0;
+};
+TerrainTileFan terrain_tile_fan(const TerrainTileMeshSpec& spec, u32 edge) noexcept;
+// The heights the fanned edges need beside the tile's own, at the finer levels' spacing: for each
+// such edge in order, `cells * pieces + 1` of them along the edge, both corners in. Empty with no
+// fanned edge. False when the source has none there.
+bool terrain_fan_heights(const TerrainTileMeshSpec& spec, const scene_gen::TileSource& source,
+                         f64 time_s, Vector<f32>& out);
+// `fan_heights` is `terrain_fan_heights`' and may be left out of a tile with no fanned edge.
 void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f32> heights,
-                             TerrainTileMesh& out);
+                             TerrainTileMesh& out, std::span<const f32> fan_heights = {});
 // The key a tile's mesh is a function of, besides its heights.
 u64 terrain_tile_key(const TerrainTileMeshSpec& spec) noexcept;
 
@@ -290,10 +345,15 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool chunk_spec(u32 level, u32 index, TerrainTileMeshSpec& out) const;
 
   // Where each drawn tile's chunk is: its level, and its place in `chunks(level)`. False for a tile
-  // the set does not draw (not held, or withheld: its level's window does not cover it).
+  // the set does not draw (not held; withheld: its level's window does not cover it; or held back).
   bool find(i32 x, i32 z, u32& level, u32& index) const noexcept;
   // Tiles the last rebuild left out because their level's window does not cover them.
   u32 withheld() const noexcept { return withheld_; }
+  // Tiles the last rebuild could have drawn and left to the finest far level because another tile
+  // of their block could not be (`TerrainTilesDesc::far_whole_tiles`; 0 where the rule is not in
+  // force). Counted apart from `withheld`: a tile its window does not cover asks for the window to
+  // move, and no window's move would draw one of these.
+  u32 held_back() const noexcept { return held_back_; }
   // Tiles of the layout built last that the terrain's holes leave without a triangle (W189): held
   // and keyed as any, drawn as nothing — no cluster DAG, no slot, no instance. By level, and over
   // every level.
@@ -328,6 +388,7 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool shares_vertices() const noexcept override { return true; }
   const scene_gen::TileSource* source() const noexcept override { return &source_; }
   u32 far_levels() const noexcept override { return far_; }
+  f64 extent_m() const noexcept override { return terrain_extent_m(tiles_); }
   TerrainRingLayout layout() const noexcept override;
   gfx::TerrainField field_window(u32 level,
                                  const TerrainRingLayout& layout) const noexcept override;
@@ -384,11 +445,33 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool rebuild_changes(const TerrainRingLayout& target, f64 time_s, jobs::JobSystem* jobs,
                        u32& moved, std::string* error);
   void index_chunks();
+  // **Whole far tiles** (`whole_tiles_`). The rule, in one place for both rebuilds: whether a block
+  // with so many drawable tiles is the rings' (`whole_block`), and the level a tile is drawn at by
+  // that and its own drawable level, 0 for one its block holds back (`drawn_level`).
+  bool whole_block(u32 drawable) const noexcept;
+  u8 drawn_level(u64 tile) const noexcept;
+  // What each rebuild asks it over: the block a world tile is in, by its packed coordinates; a
+  // tile's drawable level noted in `drawable_`, its level's count and its block's; the blocks those
+  // notes turned, whose tiles join `touched_`, and then every touched tile's drawn level; and the
+  // whole rebuild's form, every block counted afresh from the tiles its windows and its budget
+  // left, and those held back taken out of `level_of`.
+  u64 block_of(u64 tile) const noexcept;
+  void note_drawable(u64 tile, u8 level);
+  void turn_blocks();
+  void hold_part_blocks(HashMap<u64, u8>& level_of);
   TerrainTileMeshSpec spec_of(i32 x, i32 z, u8 level, const HashMap<u64, u8>& level_of,
                               const TerrainRingLayout& layout) const noexcept;
   // Why a tile `build_tile` refused could not be made: its level, the lattice it asked for, and
   // whether the source had no heights there or its cluster LOD failed (roadmap W77).
   std::string refusal_of(const TerrainTileMeshSpec& spec, f64 time_s) const;
+  // **The seam on the coarser side** (`seam_coarse_side`). `fill_fans` decides `fans_to_` at the
+  // build; `fan_padding` is the largest distance of `level`'s field from the rests the coarser
+  // rings' fans were built from (0 with no fans), over every chunk a frame may draw or only those
+  // the last rebuild added; and `fan_levels` the levels a chunk's fans are drawn from, as a mask.
+  void fill_fans();
+  f64 fan_padding(u32 level, std::span<const f32> field, const gfx::TerrainField& window,
+                  bool added_only) const;
+  static u32 fan_levels(const TerrainChunk& chunk) noexcept;
   bool build_tile(const TerrainTileMeshSpec& spec, u64 key, f64 time_s, TerrainChunk& chunk,
                   Vector<f32>& h, TerrainTileMesh& mesh, std::atomic<i64>& heights_ns,
                   std::atomic<i64>& mesh_ns) const;
@@ -417,6 +500,7 @@ class TerrainTileSet final : public TerrainLevelSet {
   u32 far_ = 0;                                 // far levels, 1..far_
   i64 far_tile_mm_[k_max_terrain_levels] = {};  // a far level's tile
   i64 far_snap_mm_[k_max_terrain_levels] = {};  // where its window's centre may stand
+  u8 fans_to_[k_max_terrain_levels] = {};       // `TerrainTileMeshSpec::fans_to`
   // Each far level's drawn tiles, by their coordinates in its tiles, to their place in its list;
   // and the worker's scratch for laying them out.
   HashMap<u64, u32> far_at_[k_max_terrain_levels];
@@ -457,6 +541,20 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool whole_last_ = true;
   // Held tiles the last whole rebuild held back for a level's slots, not yet asked again.
   u32 budget_withheld_ = 0;
+  // Whole far tiles, decided at the build (`terrain_whole_far_tiles`), and empty without them: the
+  // level each tile may be drawn at — what `level_of_` holds without the rule, and `count_` counts
+  // these — and each block's count of such tiles, with whether the rings draw it. The worker's, and
+  // reserved at the build.
+  struct FarBlock {
+    u32 drawable = 0;
+    bool drawn = false;
+  };
+  bool whole_tiles_ = false;
+  i32 block_side_ = 0;  // world tiles
+  HashMap<u64, u8> drawable_;
+  HashMap<u64, FarBlock> blocks_;
+  Vector<u64> block_keys_;  // the blocks whose count a rebuild changed
+  u32 held_back_ = 0;
   Vector<TerrainTile> building_;
   u64 generation_ = 0;
   u32 withheld_ = 0;

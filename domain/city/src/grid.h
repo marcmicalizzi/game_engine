@@ -13,6 +13,17 @@
 
 namespace engine::city::grid {
 
+// The longest length an island's parameters give, metres: the island's own, a style's, the building
+// rules' and a point tower's limits are all held to it, or to a shorter one of their own, before
+// they become centimetres. Every length the plan keeps in centimetres is an `i32`, and `to_cm`
+// casts it there unchecked: a length held only from below took 2^30 m to a tile of 0 cm and an
+// infinite one to whatever `llround` gives (T198). 100 km is twice
+// the largest island's radius, so no honest length is longer, and 10^7 cm leaves the planner's sums
+// and products of them far inside `i32` and `i64`.
+inline constexpr f32 k_max_length_m = 100'000.0f;
+// The largest area of the building rules and of a tower's limits: that length squared, m2.
+inline constexpr f32 k_max_area_m2 = 1.0e10f;
+
 // Every choice draws from a seed, a constant naming what the draw is for, and an index, so a draw
 // added for one purpose moves no other.
 inline u64 draw(u64 seed, u64 purpose, u64 index) noexcept {

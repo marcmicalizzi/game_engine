@@ -1,0 +1,10 @@
+// The state of walk_poc_white, the fixture module that moves the scene's white (white_probe.cpp;
+// roadmap R400). It has one so that a run can be started again: the host puts a module's state back
+// at its defaults for a new run, and refuses one to a module that keeps none.
+namespace engine.walk_poc
+
+/// Where the fixture is in its fixed list of asks.
+struct WhiteProbe @version(1) {
+  /// Ticks since the run began.
+  ticks: u32 = 0
+}

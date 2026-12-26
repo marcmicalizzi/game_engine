@@ -66,6 +66,12 @@ struct TreeReport {
   // The birch (G81; zero for the others).
   u32 stems = 0;          // stems from the root collar, named or the seed's choice
   f32 twig_slope = 0.0f;  // the terminal twigs' mean direction's height, -1 straight down
+  // Atlases shared by a size class (G230; atlas_share.h; zero for a recipe that shares none): the
+  // crown's class, and how many of the chain's levels draw the class's atlas.
+  u32 crown_clear_class = 0;
+  u32 crown_length_class = 0;
+  u32 crown_width_class = 0;
+  u32 shared_levels = 0;
 };
 
 // One shoot of an allometric crown (G72), for a test or a tool to check the structure against the

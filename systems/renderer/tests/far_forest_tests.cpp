@@ -314,6 +314,104 @@ TEST_CASE(
       [](const Vec3& p, const Vec3& q) { return p.x == q.x && p.y == q.y && p.z == q.z; }));
 }
 
+TEST_CASE("far forest: a tinted instance keeps its tint in its far tile, and no other tile moves") {
+  // R261 (renderer.md, "An instance's tint"): the tile's part for it is a material whose factor is
+  // the product, and only the tile it stands on has another key.
+  if (!generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  const test::TempDir tmp("renderer_far_tint");
+  REQUIRE(tmp.ok());
+  REQUIRE(prepare(tmp));
+  std::string error;
+  SceneDesc plain_desc;
+  SceneData plain;
+  REQUIRE_MESSAGE(load(tmp, tmp.file("ddc"), true, 1, plain_desc, plain, error), error);
+  const FarForestData& was = plain.far_forest;
+  REQUIRE(was.tiles.size() > 4);
+
+  SceneDesc desc;
+  REQUIRE_MESSAGE(read_scene_file(tmp.file("scene.json"), desc, error), error);
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  desc.load_jobs = 1;
+  desc.authored.far_forest = true;
+  REQUIRE(desc.authored_count > 0);
+  const SceneInstance& oak = desc.instances[desc.authored_first];
+  REQUIRE(oak.mesh == 0);
+  const u32 code = gfx::pack_instance_tint(Vec3{1.0f, 0.5f, 0.25f});
+  desc.tints.push_back(InstanceTint{desc.authored_first, code});
+  const Vec3 factor = gfx::unpack_instance_tint(code);
+  const u64 home = far_tile_key(
+      static_cast<i32>(std::floor((oak.origin.x + static_cast<f64>(oak.transform.position.x)) /
+                                  32.0)),
+      static_cast<i32>(std::floor((oak.origin.z + static_cast<f64>(oak.transform.position.z)) /
+                                  32.0)));
+  SceneData tinted;
+  REQUIRE_MESSAGE(load_scene(desc, tinted, error), error);
+  const FarForestData& now = tinted.far_forest;
+  REQUIRE(now.tiles.size() == was.tiles.size());
+  CHECK(now.stats.trees == was.stats.trees);
+  CHECK(now.stats.triangles == was.stats.triangles);
+  // Every other tile is read back from what the untinted load wrote.
+  CHECK(now.stats.cache_misses == 1);
+  CHECK(now.stats.cache_hits == was.stats.tiles - 1);
+
+  const auto same = [](const Vec4& a, const Vec4& b, const Vec3& f) {
+    return a.x == b.x * f.x && a.y == b.y * f.y && a.z == b.z * f.z && a.w == b.w;
+  };
+  u32 homes = 0;
+  for (u32 t = 0; t < now.tiles.size(); ++t) {
+    CAPTURE(t);
+    REQUIRE(now.tiles[t].key == was.tiles[t].key);
+    const Vector<assets::Material>& before = plain.sources[was.tiles[t].mesh].data.materials;
+    const Vector<assets::Material>& after = tinted.sources[now.tiles[t].mesh].data.materials;
+    u32 coloured = 0;
+    for (const assets::Material& m : after) {
+      bool kept = false;
+      bool product = false;
+      for (const assets::Material& b : before) {
+        kept = kept || same(m.base_color, b.base_color, Vec3{1.0f, 1.0f, 1.0f});
+        product = product || same(m.base_color, b.base_color, factor);
+      }
+      CHECK((kept || product));
+      coloured += !kept && product ? 1u : 0u;
+    }
+    const bool own = now.tiles[t].key == home;
+    homes += own ? 1u : 0u;
+    CHECK((coloured > 0) == own);
+    if (!own) CHECK(after.size() == before.size());
+  }
+  CHECK(homes == 1);
+
+  // What colours cost the far tiles: a part is a colour's, so a colour a tree cuts a tile into more
+  // clusters, and one colour over every tree cuts it as none does.
+  const auto clusters_of = [&](bool one_colour) {
+    SceneDesc all;
+    REQUIRE_MESSAGE(read_scene_file(tmp.file("scene.json"), all, error), error);
+    all.ddc = tmp.file("ddc");
+    all.cache = true;
+    all.load_jobs = 1;
+    all.authored.far_forest = true;
+    for (u32 i = 0; i < all.authored_count; ++i) {
+      const u32 own = ((i % 255u + 1u) << 16) | (((i / 255u) & 0xffu) << 24);
+      all.tints.push_back(InstanceTint{all.authored_first + i, one_colour ? code : own});
+    }
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(all, data, error), error);
+    CHECK(data.far_forest.stats.trees == was.stats.trees);
+    return data.far_forest.stats.clusters;
+  };
+  const u64 one = clusters_of(true);
+  const u64 each = clusters_of(false);
+  MESSAGE("far tiles: " << was.stats.tiles << " of " << was.stats.trees << " trees, "
+                        << was.stats.clusters << " clusters with no tint, " << one
+                        << " with one colour, " << each << " with a colour a tree");
+  CHECK(one == was.stats.clusters);
+  CHECK(each > one);
+}
+
 TEST_CASE(
     "far forest: renderer.far_forest.stand_light gives the far tiles their bits at the load, and "
     "nothing else") {

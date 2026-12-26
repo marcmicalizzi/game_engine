@@ -140,10 +140,10 @@ inline f64 vertex_height(const Field& f, const std::vector<f64>& h, i32 x, i32 z
 // Where the drawn depth crosses `depth` along the line of vertices from cell (x, z) on by
 // (dx, dz): between the first vertex whose drawn surface stands more than `depth` over its ground
 // and the next that does not (both linear along a mesh edge, the ground the bed), in cells from
-// (x, z). Depth 0 is the drawn edge; the shading fades a film over its last 3 cm (water.md, "How a
-// live body is shaded"), so the contours at a few millimetres and centimetres are where a viewer
-// sees the water end. False when (x, z) does not stand over it or nothing within `reach` cells is
-// under it.
+// (x, z). Depth 0 is the drawn edge; the shading fades a film over its last 3 cm (water-shading.md,
+// "How a live body is shaded"), so the contours at a few millimetres and centimetres are where a
+// viewer sees the water end. False when (x, z) does not stand over it or nothing within `reach`
+// cells is under it.
 inline bool edge_along(const Field& f, const std::vector<f64>& h, i32 x, i32 z, i32 dx, i32 dz,
                        u32 reach, f64 depth, f64& at, Rule rule = Rule::as_built) {
   const auto over = [&](i32 cx, i32 cz) {

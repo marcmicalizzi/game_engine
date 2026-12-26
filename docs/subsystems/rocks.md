@@ -1028,17 +1028,17 @@ the scheduler, or another capability, and it can be removed from the build the s
 | Registration point | This capability | Status |
 |---|---|---|
 | Capabilities it requires | none | this capability stands alone |
-| Component and event types | `domain/rocks/schemas/rocks.schema`: `RockType`, `RockShape`, `RockMaterial`, `Boulder`, `Outcrop`, `Scree`, `CliffPoint`, `Cliff`, `RockFile`, `DepositBlock`, `DepositPatch`, `DepositLithology`, `DepositLayer` | parameters, not components: a rock has no runtime state |
+| Component and event types | `domain/rocks/schemas/rocks.schema`: `RockType`, `RockShape`, `RockMaterial`, `Boulder`, `Outcrop`, `Scree`, `CliffPoint`, `Cliff`, `RockFile`, `DepositBlock`, `DepositPatch`, `DepositLithology`, `DepositClimate`, `DepositLayer` | parameters, not components: a rock has no runtime state |
 | Tick scheduler entry | none | the solver runs at content-build time and has no tick |
 | Render-graph passes | none | a rock is a cluster mesh like any other |
 | Content-build derived step | `engine-content rocks`, mesh generators `rock` and `deposit` (and through them `build`, `build-all`) | [the build](#the-build): keyed by the canonical parameters and `k_rocks_version` |
 | Scene generator | `cliffs` and `deposits`, placement generators | [The cliffs generator](#the-cliffs-generator) |
 | Protocol methods | none | not needed |
-| Tunables | none | everything the solver reads is a parameter of the file |
+| Tunables | `rocks.deposits.resident_samples` | what [a tiled layer](#a-layer-that-tiles-itself) keeps in memory; everything the solver reads is a parameter of the file |
 | LOD policy | the budget ladder, then the cluster DAG's | [the budget ladder](#the-budget-ladder) |
 | Determinism | `rocks::k_determinism` = `derived`; the same bytes on every toolchain | [above](#determinism) |
 | Zero cost when unused | nothing runs unless a scene names `cliffs` / `deposits` or a `.rock.json` / `.deposit.json` mesh | plan 11 §11.10: absent work |
-| Tests and size table | `tests/rocks_tests.cpp`, `tests/cliff_tests.cpp`, `tests/deposits_tests.cpp`, `tests/deposits_cone_tests.cpp`, `tests/size_table.cpp` (`RockReport`, 36 bytes; `CliffReport`, 76; `DepositPlan`, 176; `DepositPile`, 72; `DepositPlanBlock`, 128) | written |
+| Tests and size table | `tests/rocks_tests.cpp`, `tests/cliff_tests.cpp`, `tests/deposits_tests.cpp`, `tests/deposits_cone_tests.cpp`, `tests/size_table.cpp` (`RockReport`, 36 bytes; `CliffReport`, 76; `DepositPlan`, 208; `DepositPile`, 72; `DepositPlanBlock`, 128) | written |
 | Bench | none | no hot path |
 | Removal proof | `ENGINE_WITH_ROCKS`, off in the minimal build | works |
 
@@ -1106,7 +1106,8 @@ erosion rate or rockfall hazard prediction is implied; the talus conserves the s
 given, not a mass balance through time.
 
 The region is the complete catchment for this bake. Its boundary admits no unknown inflow.
-Changing it can change drainage and deposits. The entire region is planned once on `open` (no patch's
+Changing it can change drainage and deposits. The entire region is planned once on `open` unless
+[the layer tiles itself](#a-layer-that-tiles-itself) (no patch's
 mesh is solved there: [A tile solves](#a-tile-solves)), then
 split into patches aligned to world tiles (`patch_m`, default 8 m), each at most 32 m and
 64 cells across. The patch edge divides the tile and is a whole number of sample spacings.
@@ -1311,8 +1312,35 @@ By setting: an alpine wall's Holocene, 3-4.2 m (Mohadjer et al. 2020's 0.27-0.38
 11 ka); a temperate wall since deglaciation, 4.3-7.8 m (Hinchliffe and Ballantyne); a wall in
 recent rockfall, Sanders' 7-18 mm a year for decades after the event. At 1.2 m a 10 m crag is
 buried 42% and a 100 m wall 15%; at the alpine 3.5 m, 59% and 25% (the talus' 20 m cap holds the
-latter at 20%). What sets it from the world (a layer's elevation, aspect and climate from
-`scene_gen::Site`, G144, and the age of the deglaciation) is not read yet; the field is the knob.
+latter at 20%). With a `climate` it is read from the site ([below](#a-supply-read-from-the-site));
+the age of the deglaciation is not read, and `supply_m` stays the knob for it.
+
+### A supply read from the site
+
+G193 (2026-12-22, first built 2026-12-24; `DepositLayer` version 5, `DepositClimate`;
+[grounding](../experiments/deposit-climate-grounding.md)). A layer may name a `climate`: **each face
+sample's share of `supply_m` is a function of the yearly mean temperature of the wall where the
+sample stands**. The evidence for the pattern is divided, so it is an author's choice, and **no scene
+names one until each number on that page is checked against its paper**.
+
+| Step | Rule |
+|---|---|
+| The wall's temperature | the air's, `temperature_c` at the height `datum_m` and `lapse_c_per_km` colder a kilometre up, plus `aspect_c` times (1 + the part of the unit normal toward the equator): a vertical wall facing the pole stands at the air's, one facing the equator twice `aspect_c` over it |
+| Its share | 1 between `frost_min_c` and `frost_max_c`, falling by a smoothstep over `soft_c` past either end to `outside` |
+| The supply | the sample's face area times its share: what is routed to the foot, and what a rising pile buries |
+
+**Which way the equator is, the site's latitude says** ([scene_gen](scene_gen.md#the-site)): south of
+a scene whose sky's `latitude_deg` is over 0, north under 0, no way at 0. A scene naming none is read
+at 30° north. `supply_m` is then the retreat of a wall inside the band. The share is a
+function of the world's point and of nothing of the plan's window; the ground is read five metres
+either side, so a boulder's face has no aspect of its own. `DepositPile::face_m2` is the weighted
+area. The shed blocks' density is not scaled.
+
+**No `climate`, the default, asks the site nothing**: every sample's area counts whole through the
+same expression as before, and no patch's bytes or key move (`deposits: a layer with no climate lays
+what it laid, whatever the site`). The process's plan key covers the site's latitude and the heights
+its derivatives read when there is one, so two hosts at two latitudes never share a plan. A climate
+costs five ground reads a face sample in the plan and four a sample in the key, once a load.
 
 ### Cones that climb their gullies
 
@@ -1421,7 +1449,8 @@ every bound is refused, never cast").
 and holds only its toe: 37% of what it was asked at 35 degrees, and a moved pile against a 45-degree
 drop 40-57%; the volume not held is not drawn (the wedge law `h² a = q` has no term for the toe's
 concave apron, the part that holds it). The plan's region still ends where `region_max` says, so a
-pile whose run-out crosses it is cut by the region (G192). The 35-to-31-degree profile is one
+pile whose run-out crosses it is cut by the region; a layer over a whole world is one that
+[tiles itself](#a-layer-that-tiles-itself). The 35-to-31-degree profile is one
 setting a layer; a rock-avalanche runout past the shadow line is not modelled.
 
 ### The edge and the seams
@@ -1714,6 +1743,47 @@ first step), not the plan. `deposit_plans_made()` counts the plans a process mad
 holds two opens and a close-and-open to one (`deposits: a tile's patches arrive with it, none past
 far_rings, and one plan a load`). The log says `deposits planned` once and `deposits plan reused`
 for every later open.
+
+### A layer that tiles itself
+
+G192 (2026-12-22, first built 2026-12-24; `DepositLayer` version 6, `cell_m` and `apron_m`;
+[grounding](../experiments/rockfall-deposits.md#g192-a-layer-that-tiles-itself-2026-12-22)). One
+plan holds at most `max_samples`, about a kilometre square at a metre, so a world was cut into
+layers and every face a seam crossed lost its foot. With `cell_m` above zero the region is planned
+a cell at a time, each when a tile first reads one of its samples: a **cell** of `cell_m` on the
+world's lattice, planned over a **window** `apron_m` wider on every side (cut at the region) and
+kept for its own samples. `open` checks the fields and plans nothing.
+
+| What | Rule | Why it holds |
+|---|---|---|
+| A sample | is one cell's, the shared borders of patches too | two patches either side of a cell's edge read one value there, however wrong the apron: no seam opens |
+| A pile, a shed block | is the cell's its foot, or its centre, stands in | counted once |
+| Run-out | `apron_m` at least twice `runout_m` and a spacing, or refused | a pile reaches `runout_m` either side of its apex, so every sample one that reaches the cell can cover is in the window, and the bare one past it |
+| Drainage | `channel_area_m2` at most `apron_m` times `spacing_m`, or refused | a flow from past the window has crossed an apron of samples, so it is a channel in both plans or in neither |
+| A face | has to fit in the apron, crest to foot | not refused, since only the ground says it: a pile near the cell whose fall lines came in over the window's edge is counted (`DepositCellReport::open_feet`) and the log warns with the place |
+| The rest | `cell_m` whole tiles and spacings, at most 65,536 cells, a window within `max_samples` | the open's refusals, by name |
+
+**Always**: a cell is a function of its own window, so a tile hands the same recipes under the same
+names in any order and on any threads, and two cells never part at their edge. **It is the region's
+plan bit for bit only where all its deposits depend on lies in its window** (`deposits tiled: the
+cells together are the region's plan, every sample once`). No apron promises that of every ground:
+piles along an unbroken wall share supply from each to the next, a pile moved or refused changes its
+neighbours', and a shed block may come 1,000 m. There a cell's piles may differ from the whole's.
+
+**Choosing the two.** The apron is the tallest face's width in plan, crest to foot, plus the
+run-out. The ground planned is `(1 + 2 apron_m / cell_m)²` of the region, four times with 256 m
+cells and 128 m aprons; at a metre that window is the default `max_samples` to the sample.
+
+**What it holds and when it works.** A cell is 28 bytes a sample; an entry keeps
+`rocks.deposits.resident_samples` of them (4,194,304, about 117 MB) and lets go the ones asked for
+longest ago, never one being read; a cell let go is planned again to the same bytes. The work moves
+from the load to the walk: the first tile in a cell plans it, up to four where a tile meets a
+corner, on whichever thread asks. Its cost over a walk is not measured. A plan the ground refuses (a
+height that is not finite) is the tile's refusal and not the open's, and a covered patch that would
+not fit `patch.triangle_budget` is refused at the open, whether or not the ground lays one.
+
+**`cell_m` 0, the default, is one plan as before**, by the same functions over the region, no key,
+recipe or pin moved.
 
 ### A patch under the cluster limit
 

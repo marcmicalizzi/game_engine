@@ -147,7 +147,8 @@ bool primitive_schema(std::string_view t, JsonValue& out) {
 bool SchemaGen::load_methods(std::string& error) {
   JsonValue result;
   HostClient::Error e;
-  if (host_.call("engine.methods", JsonValue(), result, e) != HostClient::Status::ok) {
+  if (host_.call("engine.methods", JsonValue(), result, e,
+                 call_deadline_ms(options_, "engine.methods")) != HostClient::Status::ok) {
     error = "engine.methods failed: " + e.message;
     return false;
   }
@@ -181,7 +182,8 @@ bool SchemaGen::describe(std::string_view qualified, JsonValue& out, std::string
   params.set("type", JsonValue(qualified));
   JsonValue result;
   HostClient::Error e;
-  if (host_.call("schema.describe", params, result, e) != HostClient::Status::ok) {
+  if (host_.call("schema.describe", params, result, e,
+                 call_deadline_ms(options_, "schema.describe")) != HostClient::Status::ok) {
     error = "schema.describe " + std::string(qualified) + " failed: " + e.message;
     return false;
   }

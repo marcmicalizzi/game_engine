@@ -36,7 +36,7 @@ tool's, a bench's smoke run — is held to it without its author asking; a test 
 keeps it, and no device test's bound moves.
 
 So the change makes the bound **explicit and uniform**, and **no longer**:
-set on the test, it is in CTest's listing, which `build.test_timeouts` reads, and it holds whether
+set on the test, it is in the files CTest reads, where `build.test_timeouts` checks it, and it holds whether
 or not an invocation reads `DartConfiguration.tcl`. Why 1,500 s:
 
 - **Room for an honest slow run.** A timeout that ends a slow run on a loaded night is a red gate of
@@ -62,19 +62,35 @@ or not an invocation reads `DartConfiguration.tcl`. Why 1,500 s:
 
 ## The check
 
-`build.test_timeouts` (`cmake/CheckTestTimeouts.cmake`, run as `cmake -P` with this build's
-`ctest`, label `build`) reads CTest's own listing of the generated tree, `ctest --test-dir
-<build> --show-only=json-v1`, and fails naming every test whose `TIMEOUT` is missing or not above 0;
+`build.test_timeouts` (`cmake/CheckTestTimeouts.cmake`, run as `cmake -P`, label `build`) reads the
+`CTestTestfile.cmake` files of the generated tree, the ones CTest reads, and fails naming every test
+whose `TIMEOUT` is missing or not above 0;
 on a pass it prints the count and the shortest and longest timeouts. The finalize cannot hold
 itself: a test registered after it ran (a deferred call of the top directory's, as
 `tools.gate_scenarios` is, which sets its own) or a `TIMEOUT 0` set after it would still have none,
-and only the listing shows that. A failure is a fatal error reading `build.test_timeouts: <n> of
-<total> tests in <build> have no TIMEOUT (or 0) in CTest's listing: <names>`. On the `msvc-debug`
+and those files, written when the whole configure is done, show it. A failure is a fatal error reading
+`build.test_timeouts: <n> of <total> tests in <build> have no TIMEOUT (or 0) in the CTest files:
+<names>`. On the `msvc-debug`
 tree of 2026-12-09 the configure printed `Test timeouts: 168 tests with none of their own given
-1500 s (T324)` and the check passed in 1 to 32 s over three runs (it lists the tree once through
-`ctest`), printing `206
+1500 s (T324)` and the check passed, printing `206
 of 206 tests have a TIMEOUT; the shortest 30.0 s (platform.error_mode), the longest 3000.0 s
 (tools.gate_scenarios)`.
+
+**It starts no `ctest`** (T403, 2026-12-22; its first run on `msvc-debug` read 221 of 221 tests, the
+number `ctest -N` gives there, in under a second). Until then it read `ctest
+--show-only=json-v1`, which took it 1 to 32 s. It runs inside a CTest run of the same build directory,
+and CTest opens a log for a listing too: it writes `LastTest.log.tmp`, removing one that is there, and
+renames it to `LastTest.log` when it closes. The run around it is still writing a file of that name. No
+damaged log was seen on Windows; by CMake's source (3.28), a run on Linux would lose its log to the
+listing's. Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` and `tools.no_driver` share, evaluates
+the files as CTest does: subdirectories, included scripts, a property for every test of its name.
+The seconds print as the files hold them, `30 s` and not `30.0 s`.
+
+**It cannot pass by seeing less.** The finalize counts the tests of every directory from CMake's own
+list and gives both checks the number (`ENGINE_TEST_REGISTERED`, in their environment). Files that show
+fewer fail: `add <n> tests and the configure registered <m>`. More is right, since
+`tools.gate_scenarios` is registered after the count. Run by hand, without the variable, a check compares
+nothing. `tools.test_costs` holds each refusal over fixtures.
 
 **The demonstration** that settled the default (2026-12-09, a scratch project, never the tree):
 `DART_TESTING_TIMEOUT` set to 5 before `include(CTest)`, and three tests, one with `TIMEOUT 5`, one
@@ -106,7 +122,7 @@ the machine: read what that case was doing before raising anything.
 
 ## The shortcut's case, cold (T325)
 
-The reflection shortcut's case in `systems/water/tests/resolve_class_water_tests.cpp` is a standing
+The reflection shortcut's case in `systems/water/tests/resolve_sweep_water_tests.cpp` is a standing
 form the suite runs and a long form behind `ENGINE_WATER_RESOLVE_LONG_CASES=1`. The base's case made
 three renderers on each of two grounds, the layered one's three traced resolves among them, and
 took 603 s in its author's first device run against the 600 s of work a part has. The standing form
@@ -167,18 +183,23 @@ its warm cost until a device has run it. A new file also deals the parts again: 
 it, and what stands beside it cold, is read from the configure as below.
 
 **The table holds a cold figure after a night that changes the water's shaders** (T386, 2026-12-21):
-the merge's gate then meets the pipelines cold itself, and its rows, 324 s for this file and 453 s
-for `reflect_scene_tests.cpp`, are what the suite's four parts are dealt by until a warm gate writes
-them again ([the water suite in four parts](parts-and-the-line.md#the-water-suite-in-four-parts-t386)).
-The parts named above are the three of 2026-12-09.
+the merge's gate then meets the pipelines cold itself, and its rows, 324 s for the shortcut's file and
+453 s for `reflect_scene_tests.cpp`, are what the suite's four parts are dealt by until a warm gate
+writes them again ([the water suite in four parts](parts-and-the-line.md#the-water-suite-in-four-parts-t386)).
+The parts named above are the three of 2026-12-09, and the file is the `resolve_class_water_tests.cpp`
+of that date, which held seven cases by 2026-12-23 and is three files since
+([the water's three long files, split](parts-and-the-line.md#the-waters-three-long-files-split-t454)).
 
 **When the long form runs.** A change to the water reflection's shortcut (`renderer.water.reflect_lite`,
 `gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `domain/gfx/shaders/hit_shade.slang`, which `water_reflect.slang` computes from the word) or to
-what the layered ground's reflected hit reads runs it once on a device before it is handed over:
+what the layered ground's reflected hit reads runs it once on a device before it is handed over. So does
+a change to the reflection's own pass (R380, `renderer.water.reflect_pass`), whose cases in
+`systems/water/tests/water_reflect_pass_tests.cpp` have a long form under the same variable, for the
+pipelines no standing case draws; its part is the one whose command names that file:
 
 ```powershell
 $env:ENGINE_WATER_RESOLVE_LONG_CASES = '1'
 pwsh tools/dev.ps1 test -Preset msvc-debug -Filter '^water\.<n>$'
 ```
 
-Through CTest, so the part's own `TIMEOUT` bounds it, never the executable started bare. `<n>` is the part whose command names `resolve_class_water_tests.cpp`: after a configure, `ctest --preset msvc-debug -N -V -R '^water\.'` prints each part's command with its `--source-file=` list, and the deal follows `cmake/test-costs.txt`, so read it each time rather than remembering it.
+Through CTest, so the part's own `TIMEOUT` bounds it, never the executable started bare. `<n>` is the part whose command names `resolve_sweep_water_tests.cpp`: after a configure, `ctest --preset msvc-debug -N -V -R '^water\.'` prints each part's command with its `--source-file=` list, and the deal follows `cmake/test-costs.txt`, so read it each time rather than remembering it.

@@ -18,11 +18,13 @@
 #include <systems/world/world.h>
 
 #include <doctest/doctest.h>
+#include <test_temp_dir.h>
 
 #include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -491,6 +493,74 @@ TEST_CASE(
   CHECK(info.kind == HitKind::prop);
   CHECK(info.instance == 7);
   CHECK(info.mesh == 0);
+}
+
+// **A prop's turned box stops the walker at its turned front** (W270; docs: "How an instance
+// collides"): the box turns about its own centre in the prop's frame, positive degrees about +y
+// taking +x toward -z, and the prop's own turn is applied after it. The boxes are read from a scene
+// file, 4 m along x by 1 m along z by 1 m high, at z = 20, and the walker comes from z = 15.
+// - Turned 90: the long side lies along z, so the front is at 20 - 2 = 18 (unturned, 19.5).
+// - The same on a prop turned 90 itself: a half turn, the long side along x again, front 19.5
+//   (the prop's turn alone would put it at 18).
+// - Turned 30, which tells the turn's sign: the near face's normal, -z turned 30, is (-sin 30,
+//   -cos 30) in x and z, half a metre from the centre, so on the line x the face stands at
+//   20 - (0.5 + 0.5 x) / cos 30: 18.8453 at x = 1 and 20 at x = -1, met by two rays along +z. A
+//   turn the other way swaps the two.
+TEST_CASE("scene_collision: a prop's turned box stops the walker at its turned front") {
+  const test::TempDir tmp("scene_collision_prop_turn");
+  REQUIRE(tmp.ok());
+  const std::string path = tmp.file("props.json");
+  {
+    std::ofstream f(path, std::ios::binary);
+    f << R"({"format":"engine.scene.v1","name":"turned-props",)"
+         R"("meshes":[{"name":"a","path":"a.glb"}],"props":[)"
+         R"({"name":"quarter","mesh":"a.glb","collision":{"shape":"Box",)"
+         R"("half_extents":[2,0.5,0.5],"center":[0,0.5,0],"yaw_deg":90}},)"
+         R"({"name":"thirty","mesh":"a.glb","collision":{"shape":"Box",)"
+         R"("half_extents":[2,0.5,0.5],"center":[0,0.5,0],"yaw_deg":30}}]})";
+    REQUIRE(f.good());
+  }
+  renderer::SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(renderer::read_scene_file(path, desc, error), error);
+  REQUIRE(desc.props.size() == 2);
+  REQUIRE(desc.props[0].collider.shape == renderer::PropShape::box);
+  REQUIRE(desc.props[1].collider.shape == renderer::PropShape::box);
+
+  renderer::SceneData scene;
+  crate_scene(scene);
+  const f32 radius = physics::CharacterConfig{}.radius;
+  Rig rig(scene);
+  PropBody quarter = crate_at(20.0f);
+  quarter.collider = desc.props[0].collider;
+  rig.hand({quarter});
+  CHECK(rig.collision.stats().prop_bodies == 1);
+  const f32 at_quarter = rig.walk();
+  MESSAGE("a prop's box turned 90: stopped at z " << at_quarter);
+  CHECK(at_quarter == doctest::Approx(18.0f - radius).epsilon(0.002));
+
+  rig.hand({});
+  quarter.rotation = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, 0.5f * k_pi);
+  rig.hand({quarter});
+  const f32 at_half = rig.walk();
+  MESSAGE("the same on a prop turned 90: stopped at z " << at_half);
+  CHECK(at_half == doctest::Approx(19.5f - radius).epsilon(0.002));
+
+  rig.hand({});
+  PropBody thirty = crate_at(20.0f);
+  thirty.collider = desc.props[1].collider;
+  rig.hand({thirty});
+  const auto face = [&](f32 x) {
+    physics::RayHit hit;
+    REQUIRE(rig.physics.cast_ray(place(Vec3{x, 0.5f, 12.0f}), Vec3{0.0f, 0.0f, 20.0f}, hit));
+    CHECK(rig.collision.describe_hit(hit.body, hit.child).kind == HitKind::prop);
+    return relative(hit.position, WorldPos::origin()).z;
+  };
+  const f32 near_end = face(1.0f);
+  const f32 far_end = face(-1.0f);
+  MESSAGE("a prop's box turned 30: its face at z " << near_end << " and " << far_end);
+  CHECK(std::fabs(near_end - 18.8453f) < 0.005f);
+  CHECK(std::fabs(far_end - 20.0f) < 0.005f);
 }
 
 // **A moved box is met by every cast the walker and a module make** (scene_collision.md, "What a

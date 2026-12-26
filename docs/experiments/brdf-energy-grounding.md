@@ -42,7 +42,7 @@ No number on this page is taken from any source's code: every number below was c
 ## How the numbers were made
 
 A scratch integrator (Python, standard library, one core, outside the repository and not
-committed; under `$env:ENGINE_LOCAL_ROOT\coordinator\b92\R238\`) evaluates `brdf_reference.h`'s
+committed; kept in the local folder with R238's other scratch) evaluates `brdf_reference.h`'s
 stand-in branch (no declared reflectance: F0 0.04 for a dielectric, the base colour for a metal,
 F90 1) term for term — `alpha_of`, `d_ggx`, `v_smith`, `f_schlick`, the n·v clamp at 10⁻⁴ — and
 integrates the directional albedo E(μ_o) = ∫ f μ_i dω_i:
@@ -60,6 +60,12 @@ at roughness 1 — 0.9726 against 0.9726; and R234's 1.71 at roughness 0.1, n·v
 Four times the samples moves E by 0.003 at the hardest cell (roughness 0.1, n·v 0.01) and by less
 than 10⁻⁴ elsewhere. "Roughness" throughout is the perceptual roughness the material holds, α its
 square.
+
+**Corrected 2026-12-22** ([brdf energy fit](brdf-energy-fit.md#two-corrections-to-the-earlier-pages-numbers)):
+at roughness 1 a closed form gives 0.9538 at n·v 0.01 and 0.8478 at 0.05 for a white metal, not the
+0.949 and 0.851 below, and the average at roughness 0.1 is nearer 0.9994 than 0.998. The integrator
+also divided D out before evaluating it, so it did not see the floor `d_ggx` puts under its
+denominator, which cuts the drawn lobe below roughness 0.065.
 
 ## Today's model
 
@@ -214,7 +220,8 @@ multiplier comes in.
    that glTF's mix of a dielectric and a metal BRDF gives — so it folds into `diffuse_keep` and
    holds no register of its own; the specular lobe keeps its single blended F0 as today.
 4. **The hemisphere by Fdez-Agüera's split** from the same (A, B), so the ambient and the lights
-   agree.
+   agree. **Dropped 2026-12-22**: the two agree only on white, so the hemisphere takes step 2's
+   multiplier ([brdf energy fit](brdf-energy-fit.md#one-form-for-every-light)).
 
 With the structured fit made one-sided, the integrated furnace over a 40 × 30 grid is **0.958 to
 1.000** for a white dielectric and **0.920 to 1.000** for a white metal (the low end at roughness 1

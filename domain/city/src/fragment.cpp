@@ -7,6 +7,7 @@
 // park that spans six tiles is six pieces, one per tile. So the union of every tile's proxies is
 // the whole plan's, piece for piece, which is the identity the tests assert, and a tile
 // materialized alone is the same as the same tile cut from the whole.
+#include "building_proxies.h"
 #include "grid.h"
 
 #include <core/hash/hash.h>
@@ -241,86 +242,99 @@ const char* proxy_mesh_name(ProxyMesh mesh) noexcept {
   return i < k_proxy_meshes ? k_mesh_names[i] : "unknown";
 }
 
-void append_building_proxies(const Plan& plan, const Building& b, Stage detail,
-                             Vector<Proxy>& out) {
-  (void)plan;
+Proxy floor_slab_proxy(const Building& b, u32 floor) {
+  return box(plan_rect(b, b.footprint), b.floors[floor].elevation_cm, k_slab_cm, ProxyMesh::slab,
+             b.lot_id, static_cast<u16>(floor));
+}
+
+void append_facade_bands(const Rules& rules, const Building& b, u32 floor, Vector<Proxy>& out) {
+  // The facades as four walls a floor, and a band of glass along each one with daylight.
+  const i32 ext = rules.exterior_cm;
   const u32 lot = b.lot_id;
-  const Rect foot = plan_rect(b, b.footprint);
-  if (detail == Stage::Massing || b.stage == Stage::Massing) {
-    out.push_back(box(foot, 0, b.height_cm(),
-                      b.archetype == Archetype::CivicShell ? ProxyMesh::civic : ProxyMesh::massing,
-                      lot, 0));
-    return;
-  }
-  const i32 ext = plan.params.rules.exterior_cm;
-  for (u32 f = 0; f < b.floors.size(); ++f) {
-    const Floor& fl = b.floors[f];
-    out.push_back(box(foot, fl.elevation_cm, k_slab_cm, ProxyMesh::slab, lot, static_cast<u16>(f)));
-    if (detail == Stage::Floors || b.stage == Stage::Floors) {
-      // The facades as four walls a floor, and a band of glass along each one with daylight.
-      const Rect& fp = b.footprint;
-      const Rect sides[4] = {
-          wall_rect(fp.x0, fp.z0, fp.x1, fp.z0, ext), wall_rect(fp.x1, fp.z0, fp.x1, fp.z1, ext),
-          wall_rect(fp.x0, fp.z1, fp.x1, fp.z1, ext), wall_rect(fp.x0, fp.z0, fp.x0, fp.z1, ext)};
-      for (u32 k = 0; k < 4; ++k) {
-        out.push_back(box(plan_rect(b, sides[k]), fl.elevation_cm + k_slab_cm,
-                          fl.height_cm - k_slab_cm, ProxyMesh::exterior_wall, lot,
-                          static_cast<u16>(f)));
-        if (b.exposed[k] == 0) continue;
-        Rect glass = sides[k];
-        const i32 inset = (k % 2 == 0 ? glass.width() : glass.depth()) / 10;
-        if (k % 2 == 0) {
-          glass.x0 += inset;
-          glass.x1 -= inset;
-          glass.z0 -= 2;
-          glass.z1 += 2;
-        } else {
-          glass.z0 += inset;
-          glass.z1 -= inset;
-          glass.x0 -= 2;
-          glass.x1 += 2;
-        }
-        const i32 sill = plan.params.rules.window_sill_cm;
-        const i32 head = std::min(plan.params.rules.window_head_cm, fl.height_cm - k_slab_cm);
-        if (head > sill)
-          out.push_back(box(plan_rect(b, glass), fl.elevation_cm + k_slab_cm + sill, head - sill,
-                            ProxyMesh::window, lot, static_cast<u16>(f)));
-      }
+  const Floor& fl = b.floors[floor];
+  const Rect& fp = b.footprint;
+  const Rect sides[4] = {
+      wall_rect(fp.x0, fp.z0, fp.x1, fp.z0, ext), wall_rect(fp.x1, fp.z0, fp.x1, fp.z1, ext),
+      wall_rect(fp.x0, fp.z1, fp.x1, fp.z1, ext), wall_rect(fp.x0, fp.z0, fp.x0, fp.z1, ext)};
+  for (u32 k = 0; k < 4; ++k) {
+    out.push_back(box(plan_rect(b, sides[k]), fl.elevation_cm + k_slab_cm, fl.height_cm - k_slab_cm,
+                      ProxyMesh::exterior_wall, lot, static_cast<u16>(floor)));
+    if (b.exposed[k] == 0) continue;
+    Rect glass = sides[k];
+    const i32 inset = (k % 2 == 0 ? glass.width() : glass.depth()) / 10;
+    if (k % 2 == 0) {
+      glass.x0 += inset;
+      glass.x1 -= inset;
+      glass.z0 -= 2;
+      glass.z1 += 2;
+    } else {
+      glass.z0 += inset;
+      glass.z1 -= inset;
+      glass.x0 -= 2;
+      glass.x1 += 2;
     }
+    const i32 sill = rules.window_sill_cm;
+    const i32 head = std::min(rules.window_head_cm, fl.height_cm - k_slab_cm);
+    if (head > sill)
+      out.push_back(box(plan_rect(b, glass), fl.elevation_cm + k_slab_cm + sill, head - sill,
+                        ProxyMesh::window, lot, static_cast<u16>(floor)));
   }
-  out.push_back(
-      box(foot, b.height_cm(), k_slab_cm, ProxyMesh::slab, lot, static_cast<u16>(b.floors.size())));
+}
+
+void append_roof_and_cores(const Building& b, Vector<Proxy>& out) {
+  out.push_back(box(plan_rect(b, b.footprint), b.height_cm(), k_slab_cm, ProxyMesh::slab, b.lot_id,
+                    static_cast<u16>(b.floors.size())));
   for (const Core& c : b.cores) {
     const i32 y = b.floors[c.floor_from].elevation_cm;
     const Floor& top = b.floors[c.floor_to];
     out.push_back(box(plan_rect(b, c.rect), y, top.elevation_cm + top.height_cm - y,
-                      ProxyMesh::core, lot, c.floor_from));
+                      ProxyMesh::core, b.lot_id, c.floor_from));
   }
+}
+
+Proxy wall_proxy(const Building& b, const Wall& wall) {
+  const Floor& fl = b.floors[wall.floor];
+  const bool exterior = wall.kind == WallKind::Exterior;
+  return box(plan_rect(b, wall_rect(wall.x0, wall.z0, wall.x1, wall.z1, wall.thickness_cm)),
+             fl.elevation_cm + k_slab_cm, fl.height_cm - k_slab_cm,
+             exterior ? ProxyMesh::exterior_wall : ProxyMesh::interior_wall, b.lot_id, wall.floor);
+}
+
+Proxy window_proxy(const Building& b, const Opening& o) {
+  const Wall& wall = b.walls[o.wall];
+  const Floor& fl = b.floors[wall.floor];
+  const i32 t = wall.thickness_cm + 4;
+  Rect r;
+  if (wall.z0 == wall.z1) {
+    const i32 cx = wall.x0 + o.at_cm;
+    r = wall_rect(cx - o.width_cm / 2, wall.z0, cx - o.width_cm / 2 + o.width_cm, wall.z0, t);
+  } else {
+    const i32 cz = wall.z0 + o.at_cm;
+    r = wall_rect(wall.x0, cz - o.width_cm / 2, wall.x0, cz - o.width_cm / 2 + o.width_cm, t);
+  }
+  return box(plan_rect(b, r), fl.elevation_cm + k_slab_cm + o.sill_cm, o.head_cm - o.sill_cm,
+             ProxyMesh::window, b.lot_id, wall.floor);
+}
+
+void append_building_proxies(const Plan& plan, const Building& b, Stage detail,
+                             Vector<Proxy>& out) {
+  if (detail == Stage::Massing || b.stage == Stage::Massing) {
+    out.push_back(box(plan_rect(b, b.footprint), 0, b.height_cm(),
+                      b.archetype == Archetype::CivicShell ? ProxyMesh::civic : ProxyMesh::massing,
+                      b.lot_id, 0));
+    return;
+  }
+  for (u32 f = 0; f < b.floors.size(); ++f) {
+    out.push_back(floor_slab_proxy(b, f));
+    if (detail == Stage::Floors || b.stage == Stage::Floors)
+      append_facade_bands(plan.params.rules, b, f, out);
+  }
+  append_roof_and_cores(b, out);
   if (detail != Stage::Rooms || b.stage != Stage::Rooms) return;
-  for (u32 w = 0; w < b.walls.size(); ++w) {
-    const Wall& wall = b.walls[w];
-    const Floor& fl = b.floors[wall.floor];
-    const bool exterior = wall.kind == WallKind::Exterior;
-    out.push_back(
-        box(plan_rect(b, wall_rect(wall.x0, wall.z0, wall.x1, wall.z1, wall.thickness_cm)),
-            fl.elevation_cm + k_slab_cm, fl.height_cm - k_slab_cm,
-            exterior ? ProxyMesh::exterior_wall : ProxyMesh::interior_wall, lot, wall.floor));
-  }
+  for (const Wall& wall : b.walls)
+    out.push_back(wall_proxy(b, wall));
   for (const Opening& o : b.openings) {
-    if (o.kind != OpeningKind::Window) continue;
-    const Wall& wall = b.walls[o.wall];
-    const Floor& fl = b.floors[wall.floor];
-    const i32 t = wall.thickness_cm + 4;
-    Rect r;
-    if (wall.z0 == wall.z1) {
-      const i32 cx = wall.x0 + o.at_cm;
-      r = wall_rect(cx - o.width_cm / 2, wall.z0, cx - o.width_cm / 2 + o.width_cm, wall.z0, t);
-    } else {
-      const i32 cz = wall.z0 + o.at_cm;
-      r = wall_rect(wall.x0, cz - o.width_cm / 2, wall.x0, cz - o.width_cm / 2 + o.width_cm, t);
-    }
-    out.push_back(box(plan_rect(b, r), fl.elevation_cm + k_slab_cm + o.sill_cm,
-                      o.head_cm - o.sill_cm, ProxyMesh::window, lot, wall.floor));
+    if (o.kind == OpeningKind::Window) out.push_back(window_proxy(b, o));
   }
 }
 

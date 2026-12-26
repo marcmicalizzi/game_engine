@@ -553,7 +553,7 @@ void WorldField::add_to_bed(const Crown& c, const WorldPos& listener, f64 law, c
 }
 
 f64 WorldField::wind10_at(f64 x, f64 z, Vec2& to, f64& z0) const noexcept {
-  const Vec2 place{static_cast<f32>(x), static_cast<f32>(z)};
+  const WorldPos place{x, 0.0, z};  // R232: never narrowed, so a source far out has its own gust
   z0 = wind_.scene != nullptr ? wind_.scene->roughness_m : 0.03;
   const f64 t = wind_.sky_time_s;
   const f64 tw = wind_.world_time_s;  // the gust's clock, as the sway's (S118)
@@ -721,6 +721,8 @@ struct SnapHash {
     f32v(s.surf_similarity);
     f32v(s.period_s);
     f32v(s.arrival_s);
+    f32v(s.phase_spread);  // S128: both are read by `compute`
+    f32v(s.across_m);
   }
 };
 

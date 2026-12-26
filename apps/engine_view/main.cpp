@@ -63,6 +63,7 @@ struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 }  // namespace engine::view
 #endif
 #include "time_controls.h"
+#include "view_rain.h"
 #include "window_input.h"
 #include "world_view.h"  // empty without the world capability (ENGINE_VIEW_WORLD)
 
@@ -107,6 +108,7 @@ struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 #include <systems/renderer/reference.h>
 #include <systems/renderer/request.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_pipeline_cache.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/temporal_change.h>
@@ -717,6 +719,7 @@ void report_device(const gfx::Device& device, const renderer::ResolvedSettings& 
   g_report.resolve_diagnose = renderer::resolve_diagnose_of(resolved);  // R283
   g_report.trace_field_out = resolved.trace_field_out;                  // R321
   g_report.trace_raster_drawn_only = resolved.trace_raster_drawn_only;  // R226
+  g_report.gi_diagnose = resolved.gi_diagnose;                          // R431
   g_report.width = width;
   g_report.height = height;
   note_game_graphics(device, resolved, width, height);
@@ -984,6 +987,7 @@ void note_game_graphics(const gfx::Device& device, const renderer::ResolvedSetti
   s.width = width;
   s.height = height;
   s.ray_tracing = resolved.rt_chain ? 1u : 0u;
+  view::GameRunner::say_white(resolved, s);  // R400
   const gfx::DeviceFeatures& f = device.features();
   const bool rays = f.ray_query && f.acceleration_structure;
   const auto reason = [&](const char* text) {
@@ -1117,6 +1121,7 @@ const renderer::OverlayDrawData* game_hud_overlay(renderer::SceneRenderer& rende
   g_game->set_graphics_size(renderer.width(), renderer.height());
   g_game->set_graphics_display(gfx::display_encoding_name(renderer.display()),
                                renderer.display() != gfx::DisplayEncoding::Sdr);
+  g_game->hand_white(renderer);  // as the last tick left it, for the frame about to be submitted
   if (g_hud == nullptr || !g_hud->valid()) return nullptr;
   static bool said = false;
   std::string error;
@@ -1368,8 +1373,8 @@ int prepare_interactive(Options& options, Interactive& it) {
       return fail("replay", options.replay_input + ": " + error);
     }
     // A journal a session left when it died (T216) runs to the tick it last reached.
-    if (it.log.has_through() && it.log.through().value > it.header.ticks)
-      it.header.ticks = it.log.through().value;
+    if (it.log.has_through() && view::run_journal_to(it.header, it.log.through().value))
+      std::fputs(view::k_journal_holds_note, stderr);
     if (!view::trajectory_comparable(it.header)) {
       std::fprintf(stderr,
                    "engine-view: %s was recorded with fly camera integration version %u (float32 "
@@ -1597,17 +1602,25 @@ struct Wading {
   // **The water at the eye** (W370; renderer/water_eye.h): the same query at the frame's eye, once
   // a frame, a body's answer only (a channel's medium is a row of its own), with the last frame's
   // answer kept inside the band either side of the level.
+  Vector<u32> placed;  // each body's scene instance, whose water the eye sees through
   renderer::EyeWater eye_last{};
   renderer::EyeWater eye(WorldPos at) noexcept {
     water::WaterPoint p;
     query.sample(at, p);
     const bool body = p.wet && p.source == 1u && p.index < bodies.size();  // 1: k_water_body
     const bool sea = body && bodies[p.index].open;
-    eye_last = renderer::eye_water_next(eye_last, body, p.level, sea, at.y);
+    const u32 instance = body ? placed[p.index] : renderer::k_eye_water_no_instance;
+    eye_last = renderer::eye_water_next(eye_last, body, p.level, sea, at.y,
+                                        renderer::k_eye_water_band_m, instance);
     return eye_last;
+  }
+  // The same for a timed flight (`renderer::FlightOptions::eye_water`).
+  static renderer::EyeWater flight_eye(void* self, WorldPos at) {
+    return static_cast<Wading*>(self)->eye(at);
   }
   void attach(const renderer::SceneData& scene, view::Walker& walker) {
     bodies.clear();
+    placed.clear();
 #if ENGINE_VIEW_GAME
     // Dry is an answer: a scene with no water answers every point dry, in a build that has water.
     if (g_game != nullptr) g_game->set_water(&Wading::sample, this);
@@ -1624,11 +1637,16 @@ struct Wading {
       if (!water::read_body(info.water->body, body, nullptr)) continue;
       bodies.push_back(std::move(body));
       maps.push_back(&info.water->depth);
+      const u32 mesh = static_cast<u32>(&info - scene.mesh_info.data());
+      placed.push_back(renderer::water_underwater_tunable()  // W370: off, no instance is looked for
+                           ? renderer::eye_water_instance_of(scene.instances, mesh)
+                           : renderer::k_eye_water_no_instance);
     }
     if (bodies.empty() && query.empty()) return;
     if (scene.terrain.enabled) {
       terrain = std::make_unique<renderer::TerrainSampler>(scene.terrain);
       if (terrain->ok()) ground = terrain->provider().view();
+      if (!scene.terrain.spaces.empty()) ground.spaces = &scene.terrain.spaces;  // dry rooms (W323)
     }
     // A body that fills is flooded over the same ground the scene's reader flooded it over
     // (water.md, "A body that fills"), so the walker wades in its region and not in every hollow
@@ -1871,7 +1889,7 @@ void describe_run(const renderer::SceneData& scene_data, const Options& options,
   summary.pairs = scene_data.pair_count;
   summary.pair_breakdown = gpu_scene.pair_summary();
   summary.clusters = scene_data.cluster_count();
-  if (view.valid()) renderer::summarize_rt(view.stats().rt, summary.rt);
+  if (view.valid()) renderer::summarize_stats(view.stats(), summary);
   renderer::summarize_textures(gpu_scene, summary.textures);
   // Offscreen's target; a window's run puts its swapchain's in after this.
   summary.output = output_summary(view, resolved, options, nullptr);
@@ -2010,6 +2028,7 @@ JsonValue load_summary(const renderer::SceneLoadReport& load, const gfx::Device&
   out.set("instances_floating", JsonValue(load.instances_floating));
   out.set("instances_in_structures", JsonValue(load.instances_in_structures));  // need 153 (f)
   out.set("instances_buried", JsonValue(load.instances_buried));
+  out.set("instances_under_space", JsonValue(load.instances_under_space));  // W323
   JsonValue textures = JsonValue::object();
   textures.set("references", JsonValue(load.references));
   textures.set("distinct", JsonValue(load.textures));
@@ -2061,6 +2080,7 @@ gfx::DeviceOptions device_options_of(const Options& options) {
   device_options.adapter_index = options.adapter;
   device_options.validation = options.validation;
   device_options.pipeline_cache_dir = pipeline_cache_dir(options);
+  device_options.pipeline_cache_by_list = renderer::pipeline_cache_by_list_tunable();  // R381
   device_options.overrides = gfx::test_device_overrides();
   return device_options;
 }
@@ -2122,6 +2142,7 @@ int run_reference(Options& options) {
     } else {
       desc.meshes.push_back(options.mesh);
     }
+    renderer::open_scene_pipeline_list(device, desc, options.settings, offscreen_format(options));
 #if ENGINE_VIEW_ANIMATION
     // The same three steps the windowed path takes, in the same order and through the same
     // functions: which instances are skinned (before the load, because the deform table is laid
@@ -2399,6 +2420,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
   renderer::SceneRenderer renderer_off;
   view::CollisionCopy collision_copy;  // T138: before the draw and the walker, which read it
   ViewMedium medium;  // brief-volumetrics: after the renderer, so it unregisters first
+  view::ViewRain rain;  // W407: the same
   ViewCollisionDraw collision_draw;  // P62: after the renderer, so it unregisters first
   renderer::VisibleCensus census;
 #if ENGINE_VIEW_WORLD
@@ -2503,11 +2525,13 @@ int run_offscreen(Options& options, Interactive& interactive) {
         break;
       }
       read_rules(options, desc);
+      renderer::open_scene_pipeline_list(device, desc, options.settings, offscreen_format(options));
       desc.facts_from_early =  // R411: the facts key formed once, on the worker
           renderer::start_early_resolve(early_resolve, device, desc, options.settings,
                                         offscreen_format(options), options.shaders);
     } else {
       desc.meshes.push_back(options.mesh);
+      renderer::open_scene_pipeline_list(device, desc, options.settings, offscreen_format(options));
     }
     if (options.world && !desc.world.enabled) {
       exit_code = fail("world", "--world streams a scene file's ruins; name one with --scene");
@@ -2619,6 +2643,10 @@ int run_offscreen(Options& options, Interactive& interactive) {
     }
     view::copy_collision_geometry(scene_data, interactive.on ? &interactive.header.walk : nullptr,
                                   options.collision_draw, collision_copy);  // before create (W51-4)
+    if (!rain.take(scene_data, &error)) {
+      exit_code = fail("rain", error);  // W407: before create too, which frees what it copies
+      break;
+    }
     {
       ENGINE_STARTUP_STAGE("gpu scene");
       scene_requested = resolved;
@@ -2685,6 +2713,10 @@ int run_offscreen(Options& options, Interactive& interactive) {
         exit_code = fail("medium", error);  // brief-volumetrics
         break;
       }
+      if (!rain.start(device, view_renderer, &error)) {
+        exit_code = fail("rain", error);  // W407: after the medium, which it falls in front of
+        break;
+      }
       if (!start_collision_draw(collision_draw, device, view_renderer, scene_data, options, error,
                                 collision_copy.get())) {
         exit_code = fail("collision-draw", error);  // P62
@@ -2713,6 +2745,11 @@ int run_offscreen(Options& options, Interactive& interactive) {
     auto animate_frame = [&]([[maybe_unused]] renderer::FrameDesc& frame,
                              [[maybe_unused]] u64 frame_ticks, bool water_ticks = true) {  // W191
       view::live_water_frame(interactive.on || !water_ticks ? 0 : frame_ticks, clock.world_rate);
+#if ENGINE_VIEW_WATER
+      // W370: a path's frames and the last capture ask too, where the medium is drawn.
+      if (renderer::water_underwater_tunable())
+        frame.eye_water = wading.eye(frame.camera.position);
+#endif
 #if ENGINE_VIEW_ANIMATION
       if (!animated || timed_flight) return;
       if (!interactive.on) {
@@ -2803,6 +2840,10 @@ int run_offscreen(Options& options, Interactive& interactive) {
     };
 #endif
 
+#if ENGINE_VIEW_WATER
+    if (!interactive.on && renderer::water_underwater_tunable())
+      wading.attach(scene_data, walker);  // W370: for the eye alone; nothing walks here
+#endif
     if (interactive.on) {
       // ---- a recorded session, flown again ----------------------------------------------------
       // With the recording's walk numbers, on the scene as loaded (walk.h): a recorded walk
@@ -3163,6 +3204,12 @@ int run_offscreen(Options& options, Interactive& interactive) {
         return ok;
       };
       flight_options.before_frame_context = &world_hook;
+#if ENGINE_VIEW_WATER
+      if (renderer::water_underwater_tunable()) {  // W370
+        flight_options.eye_water = &Wading::flight_eye;
+        flight_options.eye_water_context = &wading;
+      }
+#endif
       flight_options.measure_world = true;  // the record's `world` (W82)
       renderer::Flight flight;
       if (!renderer::fly_camera_path(view_renderer, path, flight_options, flight, &error)) {
@@ -3302,8 +3349,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         door.drawn(frame.camera, f,
                    have_path      ? view::CameraMode::path
                    : door.holds() ? view::CameraMode::still
-                                  : view::CameraMode::orbit,
-                   0);
+                                  : view::CameraMode::orbit);
         frame.frame_index = f;
         frame.sky_time_s = sun_at(frame.frame_index);
         frame.world_time_s = clock.world_at(frame.frame_index);
@@ -3618,7 +3664,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         view::with_micromaps(load_summary(scene_data.load, device, early_resolve), scene);  // R207
     if (JsonValue* made = summary.load.find("pipelines"))  // R402: the queue's, beside them
       made->set("queue", view_renderer.pipeline_queue_json());
-    summary.runs = g_report.runs = renderer::runs_summary(view_renderer.stats());  // T216
+    summary.runs = g_report.note_renderer(view_renderer.stats());  // T216
     if (startup.on()) {
       std::string why;
       summary.startup = startup.finish(&why);
@@ -3656,6 +3702,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
 #if ENGINE_VIEW_VOLUMETRICS
   medium.pass.destroy();  // brief-volumetrics: its frame pass and buffers, before the renderer
 #endif
+  rain.stop();  // W407: the same
 #if ENGINE_VIEW_WALK_PHYSICS
   collision_draw.draw.destroy();  // P62: its frame pass and buffers, before the renderer
 #endif
@@ -4692,6 +4739,7 @@ int run_view(int argc, char** argv) {
   renderer::SceneRenderer view_renderer;
   view::CollisionCopy collision_copy;  // T138: before the draw and the walker, which read it
   ViewMedium medium;  // brief-volumetrics: after the renderer, so it unregisters first
+  view::ViewRain rain;  // W407: the same
   ViewCollisionDraw collision_draw;  // P62: after the renderer, so it unregisters first
 #if ENGINE_VIEW_WORLD
   // A streamed world, following the camera a frame behind: the loop below knows a frame's camera
@@ -4952,11 +5000,13 @@ int run_view(int argc, char** argv) {
           return false;
         }
         read_rules(options, desc);
+        renderer::open_scene_pipeline_list(device, desc, options.settings, swapchain.format());
         desc.facts_from_early =  // R411: the facts key formed once, on the worker
             renderer::start_early_resolve(early_resolve, device, desc, options.settings,
                                           swapchain.format(), options.shaders);
       } else {
         desc.meshes.push_back(options.mesh);  // empty: the procedural heightfield
+        renderer::open_scene_pipeline_list(device, desc, options.settings, swapchain.format());
       }
       if (options.world && !desc.world.enabled) {
         exit_code = fail("world", "--world streams a scene file's ruins; name one with --scene");
@@ -5110,6 +5160,10 @@ int run_view(int argc, char** argv) {
     // ---- the device's stages, on this thread, pumping between their slices ----------------------
     view::copy_collision_geometry(scene_data, interactive.on ? &interactive.header.walk : nullptr,
                                   options.collision_draw, collision_copy);  // before create (W51-4)
+    if (!rain.take(scene_data, &error)) {
+      exit_code = fail("rain", error);  // W407: before create too, which frees what it copies
+      break;
+    }
     profiling::TraceStage gpu_scene_stage("gpu scene");
     scene_requested = resolved;
     // W51-3: the upload-only streams go inside `create`, as `release_host_geometry` would after it.
@@ -5225,6 +5279,10 @@ int run_view(int argc, char** argv) {
     }
     if (!start_medium(medium, device, view_renderer, scene_data, options, error)) {
       exit_code = fail("medium", error);  // brief-volumetrics
+      break;
+    }
+    if (!rain.start(device, view_renderer, &error)) {
+      exit_code = fail("rain", error);  // W407: after the medium, which it falls in front of
       break;
     }
     if (!start_collision_draw(collision_draw, device, view_renderer, scene_data, options, error,
@@ -5975,8 +6033,7 @@ int run_view(int argc, char** argv) {
             frame.camera, session.third_person());
         frame.frame_index = session.frame_index();
         door.drawn(frame.camera, frame.frame_index,
-                   session.walking() ? view::CameraMode::walk : view::CameraMode::fly,
-                   session.teleports());
+                   session.walking() ? view::CameraMode::walk : view::CameraMode::fly);
         view::set_frame_walker(walker, session.walking(), frame.flora);  // the trees' push
 #if ENGINE_VIEW_WATER
         frame.flora.water = &Wading::flora;  // the trees' water (W182), asked when it is on
@@ -6024,8 +6081,7 @@ int run_view(int argc, char** argv) {
         door.drawn(frame.camera, rendered,
                    !window_path.keys.empty() ? view::CameraMode::path
                    : door.holds()            ? view::CameraMode::still
-                                             : view::CameraMode::orbit,
-                   0);
+                                             : view::CameraMode::orbit);
         frame.frame_index = rendered;
         // As offscreen: a sixtieth of a second a frame, so frame f is lit as `--frames` lights it.
         sun.time_s =
@@ -6481,8 +6537,8 @@ int run_view(int argc, char** argv) {
   // The chain's bytes move with its capacity, so the figure is the run's last, not the load's.
   if (stats.rt.bytes > 0) rt_bytes = stats.rt.bytes;
   const std::string rt_text = write_json(rt_summary(stats.rt), JsonWriteOptions{.pretty = false});
-  g_report.runs = renderer::runs_summary(stats);  // T216: the report carries the runs too
-  const std::string runs_text = write_json(g_report.runs, {.pretty = false});
+  // T216: the report carries the runs too, and the timer's room (T448).
+  const std::string runs_text = write_json(g_report.note_renderer(stats), {.pretty = false});
   const std::string pairs_text =
       write_json(scene.pair_summary(), JsonWriteOptions{.pretty = false});
   const std::string shadow_fit_text = shadow_fit_json(resolved, view_renderer);
@@ -6502,6 +6558,7 @@ int run_view(int argc, char** argv) {
 #if ENGINE_VIEW_VOLUMETRICS
   medium.pass.destroy();  // brief-volumetrics: its frame pass and buffers, before the renderer
 #endif
+  rain.stop();  // W407: the same
 #if ENGINE_VIEW_WALK_PHYSICS
   collision_draw.draw.destroy();  // P62: its frame pass and buffers, before the renderer
 #endif

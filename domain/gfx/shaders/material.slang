@@ -85,7 +85,7 @@ struct ResolveMaterial {
   uint samplers_occlusion_emissive; // low half occlusion, high half emissive
   float4 uv_transform;              // u' = x u + y v + offset.x, v' = z u + w v + offset.y
   float4 uv_offset;                 // xy; z an alpha-tested material's cutoff or a stochastic one's
-                                    // means, w the alpha-tested one's factor alpha
+                                    // means, w the alpha-tested one's factor alpha or a coat's bits
   float4 specular;                  // R234: rgb the dielectric's F0 - 0.04, w 1 - its F90; 0 none
 };
 
@@ -117,6 +117,48 @@ bool material_is_foliage(ResolveMaterial material) {
 [vk::constant_id(234)] const bool k_scene_specular = true;
 float4 material_specular(ResolveMaterial material) {
   return k_scene_specular ? material.specular : float4(0.0);
+}
+// **A pane gives up its transmitted share where nothing is seen through it**
+// (gfx::k_spec_transmit_share, R270; renderer.md, "A pane not seen through"): set true by a scene
+// with a transmitting material loaded with `renderer.glass.share` on. The share of its diffuse lobe
+// a surface keeps (BrdfSurface::diffuse_keep): 1 less the transmission of a material that states
+// one, by its record alone, and 1 for every other. Every reader that shades a material takes it
+// here, traced or not, so a pane is as dark in a mirror and to a bounce as it is to the eye. Unset,
+// which is the default, it is the constant 1 every reader wrote before.
+static const uint k_material_transmits = 1u << 20;  // gfx::k_material_transmits
+[vk::constant_id(270)] const bool k_transmit_share = false;
+float material_diffuse_keep(ResolveMaterial material) {
+  if (!k_transmit_share) return 1.0;
+  // The surface class alone: bit 20 of the water class is its shore (gfx::material_transmits).
+  if ((material.flags & (k_material_water | 512u | 0xFF000000u | k_material_transmits)) !=
+      k_material_transmits)
+    return 1.0;
+  return brdf_transmitting_keep(material.uv_offset.w);
+}
+// **A clear coat** (gfx::set_clear_coat, R469; gfx.md, "A clear coat"; brdf.slang, "a clear coat"):
+// bit 7 of the flags word on the surface class, the coat's strength and roughness in `uv_offset.w`'s
+// bits. `k_scene_coat` (gfx::k_spec_scene_coat) is set true only where the scene holds a coated
+// material and was loaded with `renderer.material.clear_coat` on. Unset, which is the default, no
+// material is coated, and every line below a `material_coated` folds out of the pipeline.
+static const uint k_material_coat = 1u << 7;  // gfx::k_material_coat
+[vk::constant_id(469)] const bool k_scene_coat = false;
+bool material_coated(ResolveMaterial material) {
+  // The surface class alone: bit 7 of the water class is its open body's (gfx::material_coated).
+  return k_scene_coat && (material.flags & (k_material_water | 512u | 0xFF000000u |
+                                            k_material_coat)) == k_material_coat;
+}
+// The coat over a point: `normal` the surface's interpolated normal with no normal map, turned to
+// the side of its plane, and `geometric_alpha2` what the pixel's footprint widens its lobe by, as
+// the surface's own is widened (0 at a ray's hit, which has no pixel). A material with no coat has
+// `brdf_coat_none`, whose weight is 0.
+BrdfCoat material_coat(ResolveMaterial material, float3 normal, float3 geometric, float3 view,
+                       float geometric_alpha2) {
+  if (!material_coated(material)) return brdf_coat_none();
+  const uint bits = asuint(material.uv_offset.w);
+  const float weight = float(bits & 0xffffu) / 65535.0;
+  const float roughness = float((bits >> 16u) - 0x80u) / 32511.0;
+  return brdf_coat_of(weight, brdf_filter_roughness(roughness, 0.0, geometric_alpha2),
+                      dot(normal, geometric) < 0.0 ? -normal : normal, view);
 }
 float material_foliage_transmit(ResolveMaterial material) {
   return float((material.flags >> 24u) & 15u) / 15.0;
@@ -161,6 +203,9 @@ struct ResolveLight {
 // gfx::k_spec_scene_webs): set true by the renderer where the scene's lamps name a profile, so a
 // pipeline made for any other scene folds `light_web` out and is the one it was before R389.
 [vk::constant_id(389)] const bool k_scene_webs = false;
+// A mesh's vertex colour multiplies its material's base colour (R244, `vertex_color_tint`;
+// gfx::k_spec_scene_vertex_color): true only where the scene holds the colours' table.
+[vk::constant_id(244)] const bool k_scene_vertex_color = false;
 static const uint k_web_columns = 128u;  // gfx::k_web_columns: C from 0, wrapping
 static const uint k_web_rows = 129u;     // gfx::k_web_rows: gamma from 0 to 180 inclusive
 // gfx::web_axis_basis, the same arithmetic.
@@ -286,6 +331,34 @@ float4 decode_tangent(uint packed) {
 uint extra_word(SceneGeometry geo, uint vertex, uint word, uint none) {
   if (geo.extra == 0 || vertex >= geo.extra_vertices) return none;
   return vertex_extra_word(geo.extra, vertex, word);
+}
+
+// The vertex colour at `b` of triangle `tri`, linear, which multiplies the material's base colour
+// after its texture (R244; docs/subsystems/gfx.md, "A mesh's vertex colour"): white for an instance
+// whose mesh carries none, and for a mesh or a vertex the load did not know (a tile's, a ring's).
+// The table is domain/gfx/vertex_color.h's, behind the imported stream: the mesh count, a
+// `VertexColorRun` a mesh, the colours. By the scene-wide vertex, so a deformed instance takes its
+// rest vertices' colours. **Called only under `k_scene_vertex_color`**: with no table there is no
+// count to read.
+static const uint k_vertex_color_run_words = 4u;
+float3 vertex_color_tint(SceneGeometry geo, InstanceDesc instance, TriangleFetch tri, float3 b) {
+  uint* words = (uint*)geo.extra;
+  const uint table = geo.extra_vertices * k_vertex_extra_words;
+  if (instance.mesh >= words[table]) return float3(1.0);
+  const uint run = table + 1u + instance.mesh * k_vertex_color_run_words;
+  const uint first = words[run];
+  const uint count = words[run + 1u];
+  const uint at = words[run + 2u];
+  const uint stride = words[run + 3u];
+  float3 sum = float3(0.0);
+  for (uint i = 0; i < 3; ++i) {
+    // A vertex under the run's first wraps past its count, so one test holds both ends.
+    const uint v = tri.local[i] - first;
+    if (v >= count) return float3(1.0);
+    const uint c = words[at + v * stride];
+    sum += b[i] * float3(float(c & 0xffu), float((c >> 8) & 0xffu), float((c >> 16) & 0xffu));
+  }
+  return sum / 255.0;
 }
 
 // The three vertices of triangle `triangle` of cluster `cluster` under `instance`, in the frame's
@@ -1009,6 +1082,46 @@ float3 apply_normal_map_grad(ResolveMaterial material, float2 uv, float2 duv_dx,
   return apply_normal_map_plain_grad(material, uv, duv_dx, duv_dy, normal, tangent, bitangent);
 }
 #endif  // MATERIAL_STOCHASTIC
+
+// ---- an instance's tint (R261) ------------------------------------------------------------------
+//
+// **A linear factor an instance puts on its material's base colour factor** (renderer.md, "An
+// instance's tint"; gfx::k_band_tint_mask). Applied to the row as it is read, so everything made
+// from the base colour follows it with no line of its own: the albedo map's product, a metal's F0,
+// a pane's colour, a projected material's three planes, the stochastic blend, whose means carry the
+// factor and are scaled with it. Emissive, roughness, metallic and the normal are the material's.
+//
+// **Every reader that shades a surface's colour takes its row from here** (the resolve, a traced
+// hit, the bounce, the ray through water, the pane's tint, the reference path tracer), so the
+// picture and what reflects it cannot differ; a reader that asks the row for its flags alone keeps
+// `material_of`. A water material's and a terrain root's `albedo` are not a base colour (their
+// own classes read them), so neither takes a tint.
+//
+// `k_scene_tint` (gfx::k_spec_scene_tint) is set true only where an instance of the scene declares
+// one: every other pipeline is `material_of` and nothing else.
+[vk::constant_id(261)] const bool k_scene_tint = false;
+ResolveMaterial tinted_material_of(SceneGeometry geo, InstanceDesc instance, uint cluster_index) {
+  ResolveMaterial material = material_of(geo, instance, cluster_index);
+  if (!k_scene_tint) return material;
+  const uint code = instance_tint_code(instance);
+  if (code == 0u || (material.flags & (k_material_water | 512u)) != 0u) return material;
+  // gfx::unpack_instance_tint, operation for operation.
+  const float3 root = float3(float(255u - ((code >> 16) & 0xffu)), float(255u - (code >> 24)),
+                             float(255u - (code & 0xffu))) *
+                      (1.0 / 255.0);
+  material.albedo.rgb *= root * root;
+#ifdef MATERIAL_STOCHASTIC
+  // The means are the square roots of the mean colour, factor included
+  // (gfx::pack_stochastic_means), so they scale by the tint's root; the top byte is a roughness.
+  if (material_stochastic(material)) {
+    const uint w = asuint(material.uv_offset.z);
+    const uint3 mean = uint3(
+        float3(float(w & 0xffu), float((w >> 8) & 0xffu), float((w >> 16) & 0xffu)) * root + 0.5);
+    material.uv_offset.z = asfloat(mean.x | (mean.y << 8) | (mean.z << 16) | (w & 0xff000000u));
+  }
+#endif
+  return material;
+}
 
 // ---- a material mapped by its surface's own facing (R236) ----------------------------------------
 //

@@ -13,6 +13,7 @@
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <domain/scene_gen/terrain_spaces.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/scene.h>
 #include <systems/water/water.h>
@@ -1588,6 +1589,71 @@ TEST_CASE("water: the depth over a floor is the level less it, in the bodies dep
   CHECK(water::depth_over(open_one, ground, sea, 0.25) == 0.0f);
 }
 
+// **A room under a pool** (W323; water.md, "Dry under a lake"): the pool stands on the bowl, 2 m
+// deep at its centre, and the room's roof is a metre under that bed. Undeclared, a floor in it
+// wades the whole column from the pool's level down.
+TEST_CASE("water: a declared space under a body is dry unless it names the body") {
+  const auto square = [](f64 x0, f64 x1, f64 z0, f64 z1, f64 floor_m, f64 roof_m) {
+    scene::TerrainSpace space;
+    space.name = "room";
+    space.polygon = {WorldPos{x0, 0.0, z0}, WorldPos{x1, 0.0, z0}, WorldPos{x1, 0.0, z1},
+                     WorldPos{x0, 0.0, z1}};
+    space.floor_m = floor_m;
+    space.roof_m = roof_m;
+    return space;
+  };
+  scene::WaterBody blocks[2] = {circle_block(100.0, 50.0, 12.0f, 0.0),
+                                circle_block(100.0, 50.0, 2.0f, -9.0)};
+  blocks[1].name = "sump";
+  const water::Body bodies[2] = {read(blocks[0]), read(blocks[1])};
+  const WorldPos floor{100.0, -10.0, 50.0};
+  const WorldPos beside{102.5, -10.0, 50.0};  // in the room, past the sump's outline
+  const WorldPos bed{100.0, -2.0, 50.0};      // on the bowl, over the room's roof
+  const scene_gen::Ground bare = bowl_ground();
+  CHECK(water::depth_over(bodies, bare, floor, -10.0) == 10.0f);
+
+  scene::TerrainSpace room = square(97.0, 103.0, 47.0, 53.0, -10.5, -3.0);
+  scene_gen::TerrainSpaces spaces;
+  std::string error;
+  REQUIRE_MESSAGE(spaces.build({&room, 1}, blocks, &error), error);
+  scene_gen::Ground ground = bowl_ground();
+  ground.spaces = &spaces;
+  // Naming nothing, dry, whichever way the depth is asked; and the pool over it is what it was.
+  CHECK(water::depth_at(bodies, ground, floor) == 0.0f);
+  CHECK(water::depth_over(bodies, ground, floor, -10.0) == 0.0f);
+  CHECK(water::depth_at(bodies, ground, bed) == 2.0f);
+  CHECK(water::depth_at(bodies, ground, bed) == water::depth_at(bodies, bare, bed));
+  CHECK(water::depth_over(bodies, ground, bed, -0.5) == 0.5f);
+  // Naming its sump, the sump's depth over the floor, in the sump's outline, and never the pool's.
+  room.water.push_back("sump");
+  REQUIRE_MESSAGE(spaces.build({&room, 1}, blocks, &error), error);
+  CHECK(water::depth_at(bodies, ground, floor) == 1.0f);
+  CHECK(water::depth_over(bodies, ground, floor, -10.0) == 1.0f);
+  CHECK(water::depth_at(bodies, ground, beside) == 0.0f);
+  CHECK(water::depth_over(bodies, ground, beside, -10.0) == 0.0f);
+  // Naming the pool too, it is flooded to the pool's level: the space says what is let in.
+  room.water.push_back("pool");
+  REQUIRE_MESSAGE(spaces.build({&room, 1}, blocks, &error), error);
+  CHECK(water::depth_over(bodies, ground, floor, -10.0) == 10.0f);
+
+  // A dry dock open to the sky in an open sea: dry on its floor, the sea's depth past its wall.
+  blocks[0].open = true;
+  const water::Body sea[1] = {read(blocks[0])};
+  scene::TerrainSpace dock = square(105.0, 109.0, 48.0, 52.0, -6.5, 3.0);
+  REQUIRE_MESSAGE(spaces.build({&dock, 1}, blocks, &error), error);
+  const WorldPos in_dock{107.0, -6.0, 50.0};
+  const WorldPos past{103.0, 0.0, 50.0};
+  CHECK(water::depth_at(sea, bare, in_dock) > 1.0f);
+  CHECK(water::depth_at(sea, ground, in_dock) == 0.0f);
+  CHECK(water::depth_over(sea, ground, in_dock, -6.0) == 0.0f);
+  CHECK(water::depth_at(sea, ground, past) > 1.8f);
+  CHECK(water::depth_at(sea, ground, past) == water::depth_at(sea, bare, past));
+  // Flooded, when the dock names the sea.
+  dock.water.push_back("pool");
+  REQUIRE_MESSAGE(spaces.build({&dock, 1}, blocks, &error), error);
+  CHECK(water::depth_over(sea, ground, in_dock, -6.0) == 6.0f);
+}
+
 // **An open sea's waves from the spectrum** (gfx::water_spectrum; water.md, "The spectrum"; S93):
 // the table's sixteen waves hold the variance JONSWAP puts in the band they are drawn from, centred
 // on the wind with Donelan-Banner's spread, each a whole number of cycles a period, the crests'
@@ -1887,11 +1953,11 @@ f64 cliff(const void*, i64 x_mm, i64) noexcept {
 
 }  // namespace
 
-// **A grid body's map holds all of its ground** (R265, 2026-11-29; water.md, "How a live body is
-// shaded"): the resolve lifts the map to the live surface, so ground clipped at a still body's 2 m
-// bank would read as metres of water under a film. Every texel answers the ground within one step
-// of the 16 bits; a circle over the same ground keeps its 2 m bank; past 655.35 m of range the bank
-// is clipped where a step is a centimetre.
+// **A grid body's map holds all of its ground** (R265, 2026-11-29; water-shading.md, "How a live
+// body is shaded"): the resolve lifts the map to the live surface, so ground clipped at a still
+// body's 2 m bank would read as metres of water under a film. Every texel answers the ground within
+// one step of the 16 bits; a circle over the same ground keeps its 2 m bank; past 655.35 m of range
+// the bank is clipped where a step is a centimetre.
 TEST_CASE("water: a grid body's depth map holds its ground however high it stands over the level") {
   scene::WaterBody block;
   block.name = "slope";

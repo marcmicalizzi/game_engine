@@ -458,4 +458,20 @@ class StepDeferral {
   u32 waited_ = 0;
 };
 
+// **Where block `block` of the cross-fade's table starts** (renderer.md, "The cross-fade"; R438):
+// blocks 0 to `views` - 1 are the views', `views` the shadow cascades', each `stride` entries of 8
+// bytes from `base`; 0 for a scene with no table.
+//
+// **With the ray tracing chain every view's block is the first.** A ray of one view meets what any
+// view's cull put in the frame's structures, and with a table a view it read a word its own view
+// never wrote. One table is right because the frame has one cut for every view (renderer.md, "One
+// cut for every view"): the splits come from the one eye, scale and threshold, so two views that
+// list a pair write the same word, and the word is there whichever view listed it. Without the
+// chain a view may take a coarser cut, nothing but its own rasterizer reads its words, and each
+// view keeps its own. The cascades keep theirs either way: their level of detail can be scaled.
+constexpr u64 fade_table_address(u64 base, u32 stride, u32 views, bool chain, u32 block) noexcept {
+  if (base == 0) return 0;
+  return base + u64{chain && block < views ? 0u : block} * stride * 8u;
+}
+
 }  // namespace engine::renderer

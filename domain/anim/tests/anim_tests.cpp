@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -444,6 +445,24 @@ TEST_CASE("anim clip: a track that does not add up is refused") {
   CHECK_FALSE(clip.add_track(0, k_channel_translation, k_interp_linear, 3, backwards, six));
   CHECK(clip.tracks.size() == 1);
 
+  // A key at no finite time, which would be the clip's duration.
+  const f32 weights[2] = {0.0f, 1.0f};
+  constexpr f32 k_infinite = std::numeric_limits<f32>::infinity();
+  constexpr f32 k_nan = std::numeric_limits<f32>::quiet_NaN();
+  for (const f32 bad : {k_infinite, k_nan}) {
+    const f32 endless[2] = {0.0f, bad};
+    CHECK_FALSE(clip.add_track(0, k_channel_translation, k_interp_linear, 3, endless, six));
+    CHECK_FALSE(clip.add_weight_track(0, 1, k_interp_linear, endless, weights));
+    CHECK(clip.duration == 1.0f);
+    Clip stated = clip;
+    stated.duration = bad;
+    std::string why;
+    CHECK_FALSE(stated.validate(&why));
+    CHECK(why.find("duration is not finite") != std::string::npos);
+  }
+  CHECK(clip.tracks.size() == 1);
+  CHECK(clip.weight_tracks.empty());
+
   // A rotation track with three components would be read as a quaternion with a garbage w.
   const Track copy = clip.tracks[0];
   clip.tracks.push_back(copy);
@@ -685,4 +704,40 @@ TEST_CASE("anim skinning: the CPU reference is linear blend skinning out of 255"
                  std::span<const JointMatrix>(matrices.data(), 2),
                  std::span<Vec3>(skinned.data(), skinned.size()));
   CHECK(near(skinned[0], Vec3{}));
+}
+
+TEST_CASE("anim: a clip's marks are held in time order inside the clip and change no sample") {
+  Clip clip;
+  const f32 times[2] = {0.0f, 1.0f};
+  const f32 moves[6] = {0, 0, 0, 1, 0, 0};
+  REQUIRE(clip.add_track(1, k_channel_translation, k_interp_linear, 3, times, moves));
+  const Skeleton skeleton = two_bone();
+  Pose before;
+  rest_pose(skeleton, before);
+  clip.sample(0.5f, before);
+
+  CHECK(clip.add_mark(0, 0.25f));
+  CHECK(clip.add_mark(1, 0.75f));
+  CHECK_FALSE(clip.add_mark(0, 0.5f));  // before the last one
+  CHECK_FALSE(clip.add_mark(0, -1.0f));
+  CHECK_FALSE(clip.add_mark(0, std::nanf("")));
+  REQUIRE(clip.marks.size() == 2u);
+  std::string error;
+  CHECK_MESSAGE(clip.validate(&error), error);
+  Pose after;
+  rest_pose(skeleton, after);
+  clip.sample(0.5f, after);
+  CHECK(after.translation[1] == before.translation[1]);
+
+  Clip bad = clip;
+  bad.marks[1].time = 1.5f;
+  CHECK_FALSE(bad.validate(&error));
+  CHECK(error.find("clip mark 1") != std::string::npos);
+  bad = clip;
+  bad.marks[1].time = 0.1f;
+  CHECK_FALSE(bad.validate(&error));
+  bad = clip;
+  bad.marks[0].joint = 9;
+  CHECK_FALSE(bad.validate(&error));
+  CHECK(error.find("joint 9") != std::string::npos);
 }

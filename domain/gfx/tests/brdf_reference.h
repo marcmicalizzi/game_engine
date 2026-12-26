@@ -63,6 +63,11 @@ struct Surface {
   // The share of the diffuse lobe kept (R235, brdf.slang's `diffuse_keep`): 1 but on a pane seen
   // through, which gives the rest to what lies behind it; the albedo stays whole for the F0.
   double diffuse_keep = 1.0;
+  // A clear coat (R469; brdf.slang, `BrdfCoat`): its strength, 0 for none, its roughness, and its
+  // unit normal, the surface's with no normal map. `coat_share` below is what it returns to the eye.
+  double coat = 0.0;
+  double coat_roughness = 0.0;
+  Dvec3 coat_normal{0.0, 0.0, 1.0};
 };
 
 // Mirrors gfx::ResolveLight, plus what the resolve's shadow ray decides about it: `shadowed`
@@ -306,10 +311,80 @@ inline Dvec3 foliage_eval_cos(const Surface& s, Dvec3 light_dir) {
   return sheet * (1.0 - s.spread) + diffuse * (back * (1.0 - s.spread) + sphere * s.spread);
 }
 
-// What the resolve calls for a light: `brdf_direct`, or `brdf_foliage_direct` for foliage.
+// ---- a clear coat (brdf.slang, "a clear coat"; R469) -------------------------------------------
+
+// `brdf_lobe_albedo`: E1 and B, what a GGX lobe returns towards one direction for a reflectance of
+// one and by Schlick's fifth power alone. R386's fit as the shader spells it out;
+// clear_coat_tests.cpp holds it to energy_fit.h's `evaluate`, which the fitter's cases hold to the
+// integral.
+struct LobeAlbedo {
+  double e1 = 0.0;
+  double b = 0.0;
+};
+inline LobeAlbedo lobe_albedo(double roughness, double n_dot_x) {
+  const double r =
+      roughness < k_min_roughness ? k_min_roughness : (roughness > 1.0 ? 1.0 : roughness);
+  const double x = n_dot_x < k_min_n_dot_v ? k_min_n_dot_v : (n_dot_x > 1.0 ? 1.0 : n_dot_x);
+  const double y = r * r;
+  const double y2 = y * y;
+  const double root = std::sqrt(x);
+  const double p = 0.610515727 + 0.978133235 * y - 6.73635083 * root * y + 11.7455668 * y2 -
+                   9.1794042 * root * y2 + 8.18550096 * x * y;
+  const double q = 2.97612213 * y + 2.36782216 * root * r * y + 1.73801213 * x;
+  const double white = 1.0 - x * y2 * p / (x * x * x + y2 * q);
+  const double v = y + 1.09331281 * x - 0.377439946 * root * r;
+  const double n = 15.2421712 + 25.8469763 * y + 7.46308342 * r - 38.6963527 * root * r;
+  const double d = 19.3196725 + 16.527085 * x + 70.1868359 * y - 58.2202225 * root * r;
+  const double w = ((1.0 - x) * v + y2 * n) / (v + y2 * d);
+  const double w2 = w * w;
+  LobeAlbedo out;
+  out.e1 = white < 1.0 ? white : 1.0;
+  const double b = out.e1 * (w2 * w2 * w);
+  out.b = b > 0.0 ? (b < out.e1 ? b : out.e1) : 0.0;
+  return out;
+}
+
+inline constexpr double k_coat_f0 = 0.04;
+
+// `brdf_coat_albedo`: the coat's directional albedo at strength one.
+inline double coat_albedo(double roughness, double n_dot_x) {
+  const LobeAlbedo lobe = lobe_albedo(roughness, n_dot_x);
+  return k_coat_f0 * lobe.e1 + (1.0 - k_coat_f0) * lobe.b;
+}
+
+// `BrdfCoat::share`: what the coat returns towards the eye, its strength in it.
+inline double coat_share(const Surface& s) {
+  return s.coat > 0.0 ? s.coat * coat_albedo(s.coat_roughness, dot(s.coat_normal, s.view)) : 0.0;
+}
+
+// `brdf_coat_lobe`: the coat's lobe with its strength and without the cosine.
+inline double coat_lobe(const Surface& s, Dvec3 light_dir, double n_dot_l) {
+  const double raw_n_dot_v = dot(s.coat_normal, s.view);
+  const double n_dot_v = raw_n_dot_v > k_min_n_dot_v ? raw_n_dot_v : k_min_n_dot_v;
+  const Dvec3 half_sum = light_dir + s.view;
+  const Dvec3 h = dot(half_sum, half_sum) > 1e-12 ? normalize(half_sum) : s.coat_normal;
+  const double alpha = alpha_of(s.coat_roughness);
+  const double f = f_schlick(splat(k_coat_f0), clamp01(dot(s.view, h))).x;
+  return s.coat * f *
+         (d_ggx(clamp01(dot(s.coat_normal, h)), alpha) * v_smith(n_dot_v, n_dot_l, alpha));
+}
+
+// `brdf_coat_over`: one light's answer with the coat over it, `under` the surface's own.
+inline Dvec3 coat_over(const Surface& s, Dvec3 light_dir, Dvec3 radiance, Dvec3 under) {
+  if (s.coat <= 0.0 || dot(s.normal, light_dir) <= 0.0) return under;
+  const double n_dot_l = dot(s.coat_normal, light_dir);
+  const double towards_eye = coat_share(s);
+  const double towards_light = s.coat * coat_albedo(s.coat_roughness, n_dot_l);
+  const Dvec3 kept = under * (1.0 - (towards_eye > towards_light ? towards_eye : towards_light));
+  if (n_dot_l <= 0.0) return kept;
+  return kept + radiance * (coat_lobe(s, light_dir, n_dot_l) * n_dot_l);
+}
+
+// What the resolve calls for a light: `brdf_direct`, `brdf_foliage_direct` for foliage, or
+// `brdf_coat_over` the first for a coated surface, which is never foliage (`set_clear_coat`).
 inline Dvec3 direct(const Surface& s, Dvec3 light_dir, Dvec3 radiance) {
-  if (!is_foliage(s)) return sheet_direct(s, light_dir, radiance);
-  return foliage_eval_cos(s, light_dir) * radiance;
+  if (is_foliage(s)) return foliage_eval_cos(s, light_dir) * radiance;
+  return coat_over(s, light_dir, radiance, sheet_direct(s, light_dir, radiance));
 }
 
 // `brdf_foliage_ambient`: the diffuse weights of the hemisphere for foliage; `transmit` is the
@@ -485,6 +560,34 @@ inline Dvec3 hemisphere_ambient(Dvec3 sky, Dvec3 ground, double normal_y) {
   return lerp(ground, sky, clamp01(normal_y * 0.5 + 0.5));
 }
 
+// ---- the indirect highlight's own direction and occlusion (highlight_occlusion.slang; R458) ----
+//
+// The double-precision twins of that file's functions; what the closed forms are worth against the
+// lobe itself is highlight_occlusion_reference.h's to say. docs/experiments/highlight-occlusion.md.
+inline Dvec3 highlight_direction(Dvec3 normal, Dvec3 view, double n_dot_v, double alpha) {
+  return normalize(lerp(normal * (2.0 * n_dot_v) - view, normal, alpha));
+}
+inline double highlight_slope_mass(double edge, double n_dot_v, double alpha2) {
+  const double reach = edge + n_dot_v;
+  const double m = alpha2 + (edge - n_dot_v) / reach;
+  const double q = 4.0 * alpha2 * (1.0 - edge * edge) / (reach * reach);
+  return 0.5 * (1.0 - m / std::sqrt(m * m + q));
+}
+inline double highlight_rough_mass(double edge, double n_dot_v) {
+  const double mass = (1.0 - edge) - n_dot_v * std::log((1.0 + n_dot_v) / (edge + n_dot_v));
+  return mass > 0.0 ? mass : 0.0;
+}
+inline double highlight_open_share(double n_dot_v, double alpha, double open) {
+  if (open >= 1.0) return 1.0;
+  const double c = n_dot_v > k_min_n_dot_v ? n_dot_v : k_min_n_dot_v;
+  const double edge = std::sqrt(1.0 - (open > 0.0 ? open : 0.0));
+  const double alpha2 = alpha * alpha;
+  const double slopes =
+      highlight_slope_mass(edge, c, alpha2) / highlight_slope_mass(0.0, c, alpha2);
+  const double rough = highlight_rough_mass(edge, c) / highlight_rough_mass(0.0, c);
+  return clamp01(slopes + (rough - slopes) * alpha);
+}
+
 // The whole shaded branch of fs_resolve: sun, analytic lights, the hemisphere (the sky above the
 // horizon and the lit ground below it, `ground_radiance`, blended by the normal: diffuse, plus the
 // specular lobe's share of it, `env_specular`, so metals are not black and rough dielectrics stay
@@ -493,10 +596,13 @@ inline Dvec3 hemisphere_ambient(Dvec3 sky, Dvec3 ground, double normal_y) {
 // a shadowed light contributes nothing, and nothing else about the surface changes — the ground's
 // bounce of the sun included. `occlusion` is the material's ambient occlusion (`occlusion_of`),
 // and it multiplies the hemisphere term alone — never a light, never the emission — which is the
-// one place the resolve applies it.
+// one place the resolve applies it. `highlight` is `gfx::k_spec_highlight_occlusion` (R458): the
+// highlight's share of that term reads the hemisphere along the lobe's own direction and takes the
+// lobe's own share of the occlusion; the diffuse share is what it was. There is no cache here, so
+// the resolve's gain over it is 1.
 inline Dvec3 shade(const Surface& s, Dvec3 sun_dir, double sun_intensity, Dvec3 sky, Dvec3 ground,
                    const Light* lights, u32 light_count, Dvec3 emissive, bool sun_shadowed = false,
-                   double occlusion = 1.0) {
+                   double occlusion = 1.0, bool highlight = false) {
   Dvec3 color = sun_shadowed ? Dvec3{} : direct(s, sun_dir, splat(sun_intensity));
   for (u32 i = 0; i < light_count; ++i) {
     const Light& light = lights[i];
@@ -519,6 +625,17 @@ inline Dvec3 shade(const Surface& s, Dvec3 sun_dir, double sun_intensity, Dvec3 
   const double n_dot_v = dot(s.normal, s.view);
   const Dvec3 specular = env_specular_of(s, n_dot_v > 0.0 ? n_dot_v : 0.0);
   const Dvec3 albedo = env_albedo(s, n_dot_v > 0.0 ? n_dot_v : 0.0);  // R234: s.albedo, or less
+  if (highlight) {
+    const double alpha = alpha_of(s.roughness);
+    const double c = n_dot_v > 0.0 ? n_dot_v : 0.0;
+    const Dvec3 lobe = highlight_direction(s.normal, s.view, c, alpha);
+    // The resolve's `along_lobe`, the share taken first: what R71's mirror ray fades to as well, so
+    // a pixel at the fade's end is this one whether or not its ray left (highlight_fade_tests.cpp).
+    const Dvec3 along = hemisphere_ambient(sky_radiance(sky), lit_ground, lobe.y) *
+                        highlight_open_share(c, alpha, occlusion);
+    // Under a coat (R469) this keeps what the coat leaves it, as the rest of the ambient does below.
+    color = color + specular * (along - ambient * occlusion) * (1.0 - coat_share(s));
+  }
   if (is_foliage(s)) {
     const auto at = [&](Dvec3 n) { return hemisphere_ambient(sky_radiance(sky), lit_ground, n.y); };
     const Dvec3 diffuse = foliage_ambient(ambient, at(-s.normal), at(s.view), at(-s.view),
@@ -526,7 +643,11 @@ inline Dvec3 shade(const Surface& s, Dvec3 sun_dir, double sun_intensity, Dvec3 
     return color + (diffuse * albedo * (1.0 - s.metallic) + ambient * specular) * occlusion +
            emissive;
   }
-  color = color + ambient * (albedo * (1.0 - s.metallic) + specular) * occlusion + emissive;
+  // R469: the coat's share of the ambient before the occlusion, and the emission through the coat.
+  const double share = coat_share(s);
+  const Dvec3 under = ambient * (albedo * (1.0 - s.metallic) + specular);
+  const Dvec3 indirect = under * (1.0 - share) + ambient * share;
+  color = color + indirect * occlusion + emissive * (1.0 - share);
   return color;
 }
 
@@ -566,6 +687,10 @@ inline u8 display(double linear) {
 // The generator is mirrored bit for bit rather than replaced by `<random>`, because it is the
 // one part of the sampler whose *exact* values a capture's determinism depends on.
 
+// As in sampling.slang, `pcg_hash` and `rng_next` follow the code of Melissa O'Neill's pcg-c
+// (include/pcg_variants.h): Apache-2.0 OR MIT, taken under MIT, Copyright 2014-2019 Melissa O'Neill
+// and the PCG Project contributors; the licence was read at raw.githubusercontent.com on
+// 2026-12-24. Its notice is kept in third_party/LICENSES.md, "Routines that follow a source".
 inline u32 pcg_hash(u32 v) {
   const u32 state = v * 747796405u + 2891336453u;
   const u32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -577,6 +702,7 @@ inline u32 rng_seed(u32 pixel_x, u32 pixel_y, u32 sample_index, u32 seed) {
   return pcg_hash(mixed + sample_index * 2654435761u);
 }
 
+// The same permutation over a carried state (pcg-c, as `pcg_hash` above).
 inline double rng_next(u32& state) {
   state = state * 747796405u + 2891336453u;
   u32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -620,23 +746,60 @@ inline double ggx_g1(double n_dot_v, double alpha) {
   return 2.0 * n_dot_v / (denom < 1e-9 ? 1e-9 : denom);
 }
 
-// Heitz 2018. Local frame, z up, `v` away from the surface.
+// Draws one micronormal of a GGX surface as the view meets it: with density
+// ggx_g1(v.z) * max(0, dot(v, m)) * d_ggx(m.z) / v.z per steradian. `v` is the unit view in the
+// surface's local frame, pointing away from the surface and above it, `alpha` the GGX width, `u1`
+// and `u2` two uniform numbers. The result is of unit length and never below the surface. The same
+// construction as the shader's function of this name, in double precision.
+//
+// Method: Eric Heitz, "Sampling the GGX Distribution of Visible Normals", Journal of Computer
+// Graphics Techniques 7(4), 1-13, 2018. A surface of any width is a unit dome stretched sideways,
+// and the normals the view meets are the points spread evenly over that dome's outline as the view
+// sees it.
+//
+// Construction: one width means nothing depends on the compass direction of the view, so the dome
+// is worked in the upright plane that holds the view and the normal, where the view is a sine and a
+// cosine, and the result is turned to the view's heading at the end.
 inline Dvec3 sample_ggx_vndf(Dvec3 v, double alpha, double u1, double u2) {
-  const Dvec3 vh = normalize(Dvec3{alpha * v.x, alpha * v.y, v.z});
-  const double len_sq = vh.x * vh.x + vh.y * vh.y;
-  const Dvec3 t1 =
-      len_sq > 0.0 ? Dvec3{-vh.y, vh.x, 0.0} * (1.0 / std::sqrt(len_sq)) : Dvec3{1.0, 0.0, 0.0};
-  const Dvec3 t2 = cross(vh, t1);
-  const double r = std::sqrt(u1);
-  const double phi = 2.0 * k_pi * u2;
-  const double p1 = r * std::cos(phi);
-  double p2 = r * std::sin(phi);
-  const double s = 0.5 * (1.0 + vh.z);
-  const double one_minus = 1.0 - p1 * p1;
-  p2 = (1.0 - s) * std::sqrt(one_minus > 0.0 ? one_minus : 0.0) + s * p2;
-  const double z = 1.0 - p1 * p1 - p2 * p2;
-  const Dvec3 nh = t1 * p1 + t2 * p2 + vh * std::sqrt(z > 0.0 ? z : 0.0);
-  return normalize(Dvec3{alpha * nh.x, alpha * nh.y, nh.z > 0.0 ? nh.z : 0.0});
+  // The view's horizontal run and its heading. A run under 1e-15 counts as none, as in the shader,
+  // and then any heading serves.
+  const double run_squared = v.x * v.x + v.y * v.y;
+  double run = 0.0;
+  double heading_x = 1.0;
+  double heading_y = 0.0;
+  if (run_squared > 1.0e-30) {
+    run = std::sqrt(run_squared);
+    heading_x = v.x / run;
+    heading_y = v.y / run;
+  }
+
+  // The view that sees the unit dome as `v` sees the stretched one: its tilt from the normal.
+  const double reach = alpha * run;
+  const double view_length = std::sqrt(reach * reach + v.z * v.z);
+  const double tilt_sin = reach / view_length;
+  const double tilt_cos = v.z / view_length;
+
+  // An even point of the unit disk, x level and y climbing towards the normal. Each upright chord
+  // is then shrunk towards its upper end by the one factor that lays its lower end on the dome's
+  // rim; `drop` is the depth below the upper end after that.
+  const double radius = std::sqrt(u1);
+  const double angle = 2.0 * k_pi * u2;
+  const double x = radius * std::cos(angle);
+  const double half_chord = std::sqrt(clamp01(1.0 - x * x));
+  const double drop = (0.5 + 0.5 * tilt_cos) * (half_chord - radius * std::sin(angle));
+  const double y = half_chord - drop;
+
+  // The dome's height towards the view over that point: half_chord^2 - y^2, written as a product.
+  const double toward_view = std::sqrt(clamp01(drop * (2.0 * half_chord - drop)));
+
+  // The dome point along the heading and along the normal. On the rim `up` is zero, and rounding
+  // may take it to either side.
+  const double ahead = toward_view * tilt_sin - y * tilt_cos;
+  const double up = clamp01(toward_view * tilt_cos + y * tilt_sin);
+
+  // Back to the surface's own width, and to the view's heading.
+  return normalize(Dvec3{alpha * (ahead * heading_x - x * heading_y),
+                         alpha * (ahead * heading_y + x * heading_x), up});
 }
 
 inline double ggx_vndf_pdf(Dvec3 v, Dvec3 l, double alpha) {
@@ -662,7 +825,7 @@ inline double bsdf_pdf(Dvec3 v, Dvec3 l, double alpha, double p_specular) {
 }
 
 // sampling.slang's `ggx_vndf_pdf_below`: the VNDF reflection's density for a direction under the
-// surface, which foliage keeps (R164-3).
+// surface, which foliage keeps (R164-3) and a coat's draw keeps too (R469).
 inline double ggx_vndf_pdf_below(Dvec3 v, Dvec3 l, double alpha) {
   if (v.z <= 0.0 || l.z >= 0.0) return 0.0;
   const Dvec3 h = normalize(v + l);
@@ -711,6 +874,65 @@ inline bool sample_bsdf(const Surface& s, Dvec3 v_local, double u_lobe, double u
   local.normal = Dvec3{0.0, 0.0, 1.0};
   local.view = v_local;
   out.weight = eval(local, l_local) * (l_local.z / out.pdf);
+  return true;
+}
+
+// sampling.slang's `coat_probability`: how often the coat's lobe is drawn, its share of the view
+// against what the surface under it has left to return.
+inline double coat_probability(double share, Dvec3 albedo, double metallic, Dvec3 fresnel) {
+  const double specular = luminance(fresnel);
+  const double under = specular + (1.0 - metallic) * luminance(albedo) * (1.0 - specular);
+  const double total = share + (1.0 - share) * under;
+  if (total <= 1e-6) return 0.5;
+  const double p = share / total;
+  return p < 0.05 ? 0.05 : (p > 0.95 ? 0.95 : p);
+}
+
+// path_trace.slang's draw on a coated surface (R469): the coat's visible normals about the coat's
+// own normal with `coat_probability`, the two-lobe mixture above otherwise, and every direction
+// weighed by the whole mixture's density. The local frame is the surface's shading normal's, z up,
+// and `coat_local` the coat's normal in it. `u` is four uniforms: the coat's choice, the lobe's and
+// the direction's two. Returns false where the shader ends the path.
+inline bool sample_coated_bsdf(const Surface& s, Dvec3 v_local, Dvec3 coat_local, const double u[4],
+                               BsdfSample& out) {
+  if (v_local.z <= 0.0) return false;
+  const double alpha = alpha_of(s.roughness);
+  const double coat_alpha = alpha_of(s.coat_roughness);
+  const Dvec3 fresnel = fresnel_of(s, v_local.z);
+  const double p_specular = specular_probability(s.albedo * s.diffuse_keep, s.metallic, v_local.z,
+                                                 fresnel);
+  Dvec3 tangent;
+  Dvec3 bitangent;
+  onb_from_normal(coat_local, tangent, bitangent);
+  const Dvec3 v_coat = to_local(v_local, tangent, bitangent, coat_local);
+  Surface local = s;
+  local.normal = Dvec3{0.0, 0.0, 1.0};
+  local.view = v_local;
+  local.coat_normal = coat_local;
+  const double p_coat = v_coat.z > 0.0 ? coat_probability(coat_share(local),
+                                                          s.albedo * s.diffuse_keep, s.metallic,
+                                                          fresnel)
+                                       : 0.0;
+  Dvec3 l_local;
+  if (u[0] < p_coat) {
+    const Dvec3 h = sample_ggx_vndf(v_coat, coat_alpha, u[2], u[3]);
+    l_local = to_world(h * (2.0 * dot(v_coat, h)) - v_coat, tangent, bitangent, coat_local);
+  } else if (u[1] < p_specular) {
+    const Dvec3 h = sample_ggx_vndf(v_local, alpha, u[2], u[3]);
+    l_local = h * (2.0 * dot(v_local, h)) - v_local;
+  } else {
+    l_local = sample_cosine_hemisphere(u[2], u[3]);
+  }
+  if (l_local.z <= 0.0) return false;
+  // The coat's draw may go under the coat's own plane and still be over the surface's, where the two
+  // normals lean apart: kept, so its density is counted there too.
+  const Dvec3 l_coat = to_local(l_local, tangent, bitangent, coat_local);
+  out.pdf = p_coat * (ggx_vndf_pdf(v_coat, l_coat, coat_alpha) +
+                      ggx_vndf_pdf_below(v_coat, l_coat, coat_alpha)) +
+            (1.0 - p_coat) * bsdf_pdf(v_local, l_local, alpha, p_specular);
+  if (!(out.pdf > 0.0)) return false;
+  out.direction = l_local;
+  out.weight = direct(local, l_local, splat(1.0)) * (1.0 / out.pdf);
   return true;
 }
 

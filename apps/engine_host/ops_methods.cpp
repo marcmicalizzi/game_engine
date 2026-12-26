@@ -4,6 +4,7 @@
 #include "ops_methods.h"
 
 #include "host_state.h"
+#include "world_bodies.h"
 
 #include <core/json/json.h>
 #include <core/json/json_value.h>
@@ -117,9 +118,11 @@ ENGINE_LOG_CATEGORY_DEFINE(log_ops, "host.ops");
 // capability: a flecs world (`ecs::SimWorld`) whose systems the scheduler runs inside its phases
 // (`ecs::ScheduledTick`, ADR-0038), the entity store's hook (`ecs::RecordMaterializer`) first in
 // the hooks table, and every ticking capability the host links installed into it — `kinematics`
-// (so `Mover` records move), `animation` (over an empty clip library) and `audio_system` (over a
-// mixer on the null backend). Without it: the scheduler alone, which still has the tick and the
-// game clock, and a driver with no target, which materializes nothing and says so in its report.
+// (so `Mover` records move), `animation` (over a clip library that starts empty), `audio_system`
+// (over a mixer on the null backend) and `bodies` (over a physics world made with the first record
+// that has a body, world_bodies.h). Without it: the scheduler alone, which still has the tick and
+// the game clock, and a driver with no target, which materializes nothing and says so in its
+// report.
 class RuntimeWorld {
  public:
   // A world starts at tick 0 and game time 0, or — loaded from a save — where the save was taken,
@@ -157,9 +160,15 @@ class RuntimeWorld {
   u32 entities() const noexcept;
   u32 materialized() const noexcept { return driver_.live(); }
   const sim::MaterializeStats& driver_stats() const noexcept { return driver_.stats(); }
-  const Vector<std::string>& systems() const noexcept { return systems_; }
+  // What it ticks, by name: the flecs systems in registration order, then the scheduler's table as
+  // it is now, which the rigid bodies' systems join with the first record that has a body.
+  void list_systems(Vector<std::string>& out) const;
+  // The world's rigid bodies, for a call's report; nothing without the capability or a body.
+  WorldBodies& rigid_bodies() noexcept { return rigid_bodies_; }
   // A live entity's component, by the schema's name, as JSON; false without one.
   bool component_json(const Id128& id, std::string_view component, JsonValue& out);
+  // What `animation.*` reaches (ops_methods.h): null pointers without the capability.
+  WorldAnimation& clips_played() noexcept { return clips_played_; }
 
 #if defined(ENGINE_HOST_AUDIO_SYSTEM)
   const audio::ClipStore& clips() const noexcept { return clips_; }
@@ -214,6 +223,9 @@ class RuntimeWorld {
   // open.
   store::Database* store_database() noexcept;
   store::EventLog* store_log() noexcept;
+  // The one to write events to: `store_log`, opened first when nothing has been and the document
+  // keeps a store. Null when it keeps none, or it does not open.
+  store::EventLog* writable_log();
 #endif
 
  private:
@@ -265,9 +277,10 @@ class RuntimeWorld {
   std::string session_;
   protocol::Session* session_ptr_ = nullptr;
   io::Vfs* vfs_ = nullptr;
-  Vector<std::string> systems_;
+  Vector<std::string> flecs_systems_;  // by name; empty without the entity store
   // The write-back cadence the last call ran at (the driver's own default until one does).
   u32 writeback_every_ = 1;
+  WorldAnimation clips_played_;
   sim::SimScheduler scheduler_;
 #if defined(ENGINE_HOST_ECS)
   ecs::SimWorld sim_;
@@ -284,8 +297,8 @@ class RuntimeWorld {
   sim::ObserverSet npc_observers_;
 #endif
 #if defined(ENGINE_HOST_ANIMATION)
-  // An empty library: the capability is installed and its three systems tick, over the instances
-  // something attaches — a record whose mapping names `AnimationPlayer`, once a clip is loaded.
+  // A library that starts empty: the capability is installed and its systems tick, over the
+  // instances `animation.attach` makes, which also loads the files their clips are in.
   animation::Library library_;
   animation::AnimationSystem animation_;
 #endif
@@ -297,13 +310,18 @@ class RuntimeWorld {
   audio::AudioSystem audio_;
 #endif
 #endif
+  // The physics world and the system that steps it, once a record has a body (world_bodies.h;
+  // docs/subsystems/bodies.md, "In engine-host"). After the entity world and the scheduler, so it
+  // lets go of both before they go.
+  WorldBodies rigid_bodies_;
   sim::Materializer driver_;
 #if defined(ENGINE_HOST_ECS)
   // Last, so it is the first to go: it detaches from the scheduler and the world it drives.
   std::unique_ptr<ecs::ScheduledTick> tick_;
 #endif
 #if defined(ENGINE_HOST_STORE)
-  // The document's `world.db`, opened for writing the first time a write-back has events to log.
+  // The document's `world.db`, opened for writing the first time a write-back, or a logged edit of
+  // a client's, has events for it.
   std::unique_ptr<store::Database> db_;
   std::unique_ptr<store::EventLog> log_;
   bool store_checked_ = false;
@@ -392,6 +410,8 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
 #endif
 #if defined(ENGINE_HOST_ANIMATION)
   animation_.install(sim_);
+  clips_played_.library = &library_;
+  clips_played_.system = &animation_;
 #endif
 #if defined(ENGINE_HOST_AUDIO_SYSTEM)
   audio_.install(sim_);
@@ -406,6 +426,9 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
   // After the entity store's: it attaches to the entity that hook made, and lets go of it first.
   scheduler_.add_hooks(npc_.hooks());
 #endif
+  // After the store's as well: it finds the entity that hook made. It makes no physics world until
+  // a record has a body. From then on the tick steps that world, and this class never does.
+  rigid_bodies_.install(sim_, scheduler_);
   driver_.set_target(records_.target());
 #if defined(ENGINE_HOST_NPC)
   // The schedule index (npc.md): a tile's pass brings in the residents whose routines have them in
@@ -421,15 +444,22 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
 #if defined(ENGINE_HOST_ECS)
   tick_ = std::make_unique<ecs::ScheduledTick>(sim_, scheduler_);
   for (const ecs::RegisteredSystem& system : ecs::systems(sim_.world()).all())
-    systems_.push_back(system.desc.name != nullptr ? system.desc.name : "?");
+    flecs_systems_.push_back(system.desc.name != nullptr ? system.desc.name : "?");
 #endif
-  for (u16 i = 0; i < scheduler_.system_count(); ++i) {
-    const char* name = scheduler_.system(i).name;
-    systems_.push_back(name != nullptr ? name : "?");
-  }
 }
 
 RuntimeWorld::~RuntimeWorld() = default;
+
+WorldAnimation& world_animation(RuntimeWorld& world) noexcept { return world.clips_played(); }
+
+void RuntimeWorld::list_systems(Vector<std::string>& out) const {
+  for (const std::string& name : flecs_systems_)
+    out.push_back(name);
+  for (u16 i = 0; i < scheduler_.system_count(); ++i) {
+    const char* name = scheduler_.system(i).name;
+    out.push_back(name != nullptr ? name : "?");
+  }
+}
 
 sim::MaterializeReport RuntimeWorld::materialize(const doc::Document& document,
                                                  const sim::MaterializeScope& scope) {
@@ -895,30 +925,8 @@ void RuntimeWorld::log_writeback([[maybe_unused]] const sim::WriteBackBatch& bat
   // The store's log is the persistent world's record of what happened (03 §3.5, ADR-0003): a
   // write-back happened, so it is an event there as well as a commit in the journal. Only where the
   // document keeps one — `session.events`' convention, `world.db` in its directory — and through
-  // the tile store's connection when the world is streamed with one (`store_log`).
-  store::EventLog* event_log = store_log();
-  if (event_log == nullptr && !store_checked_) {
-    store_checked_ = true;
-    std::string native;
-    const std::string wanted = io::join_path(session_ptr_->dir(), "world.db");
-    if (vfs_ != nullptr && vfs_->resolve(wanted, native) == io::Status::Ok && io::exists(native)) {
-      auto db = std::make_unique<store::Database>();
-      store::OpenOptions options;
-      options.create = false;
-      if (db->open(native, options) == store::Status::Ok) {
-        auto events = std::make_unique<store::EventLog>(*db);
-        if (events->open() == store::Status::Ok) {
-          db_ = std::move(db);
-          log_ = std::move(events);
-        }
-      }
-      if (log_ == nullptr) {
-        ENGINE_LOG_WARN(log_ops, "world.db is there but could not be opened for writing",
-                        log::field("path", native));
-      }
-    }
-  }
-  if (event_log == nullptr) event_log = log_.get();
+  // the tile store's connection when the world is streamed with one (`writable_log`).
+  store::EventLog* event_log = writable_log();
   if (event_log == nullptr) return;
   const doc::Document& document = session_ptr_->document();
   const u32 type = schema::stable_type_id(schema::type_of<world::WriteBack>().qualified_name);
@@ -975,10 +983,51 @@ store::Database* RuntimeWorld::store_database() noexcept {
 #endif
   return db_.get();
 }
+
+store::EventLog* RuntimeWorld::writable_log() {
+  if (store::EventLog* open = store_log(); open != nullptr) return open;
+  // Looked for once a world, and only when the world is bound to a session.
+  if (store_checked_ || session_ptr_ == nullptr) return nullptr;
+  store_checked_ = true;
+  std::string native;
+  const std::string wanted = io::join_path(session_ptr_->dir(), "world.db");
+  if (vfs_ == nullptr || vfs_->resolve(wanted, native) != io::Status::Ok || !io::exists(native))
+    return nullptr;
+  auto db = std::make_unique<store::Database>();
+  store::OpenOptions options;
+  options.create = false;
+  if (db->open(native, options) == store::Status::Ok) {
+    auto events = std::make_unique<store::EventLog>(*db);
+    if (events->open() == store::Status::Ok) {
+      db_ = std::move(db);
+      log_ = std::move(events);
+    }
+  }
+  if (log_ == nullptr) {
+    ENGINE_LOG_WARN(log_ops, "world.db is there but could not be opened for writing",
+                    log::field("path", native));
+  }
+  return log_.get();
+}
+
+WorldLog world_log(RuntimeWorld& world) {
+  return WorldLog{world.writable_log(), world.tick(), world.game_time_us()};
+}
+#else
+WorldLog world_log(RuntimeWorld& world) {
+  return WorldLog{nullptr, world.tick(), world.game_time_us()};
+}
 #endif
 
 OpsHost::OpsHost() noexcept = default;
 OpsHost::~OpsHost() = default;
+
+RuntimeWorld* OpsHost::held(std::string_view session) noexcept {
+  for (const std::unique_ptr<RuntimeWorld>& w : worlds_) {
+    if (w->session() == session) return w.get();
+  }
+  return nullptr;
+}
 
 RuntimeWorld* OpsHost::world_at(std::string_view session, const protocol::SessionManager& sessions,
                                 u64 tick, i64 game_time_us) {
@@ -1150,6 +1199,62 @@ void fill_output(const content_build::MeshTask& task, bool want_stats,
   }
 }
 
+// One derived output as the client sees it. Its error is a sentence the step or the reader wrote
+// about a native path, so it is shown by the roots' names, as `source` is (T174).
+void fill_derived(const protocol::Context& ctx, const content_build::DerivedTask& task,
+                  protocol::ContentBuildDerived& out) {
+  out.step = task.step->name;
+  out.source = protocol::portable_path(ctx, task.entry->source);
+  out.path = task.path;
+  out.cached = task.entry->output.empty();
+  out.source_hash = task.source_hash;
+  out.build_key = task.build_key;
+  out.bytes = task.bytes;
+  switch (task.state) {
+    case content_build::TaskState::Built:
+      out.status = "built";
+      out.build_ms = task.build_ms;
+      out.report = task.report;
+      break;
+    case content_build::TaskState::Skipped: out.status = "skipped"; break;
+    case content_build::TaskState::Failed:
+      out.status = "failed";
+      out.rule = task.error.rule;
+      out.error = protocol::shown_message(task.error.message,
+                                          std::span<const protocol::ShownPath>{}, ctx.roots);
+      break;
+  }
+}
+
+// **The one door for a manifest's entries**, a mesh's and a derived step's alike (T84): the client
+// wrote both paths, so the source is admitted as a read and a named output as a write, from the
+// manifest's directory, and `source` and `output` become the admitted native paths. False with
+// `error` for a path the roots refuse, or an entry with no output in a call that asked for no
+// cache. Every entry of every array passes here before anything is made or built.
+bool admit_manifest_entry(protocol::Context& ctx, const protocol::ContentBuildParams& params,
+                          std::string_view manifest_dir, std::string& source, std::string& output,
+                          protocol::RpcError& error) {
+  if (output.empty() && !params.cache) {
+    error = invalid("manifest '" + params.manifest + "' entry '" + source +
+                    "' has no \"output\" and cache was not asked for");
+    return false;
+  }
+  io::Admitted from;
+  if (!protocol::admit_client_path(ctx, "manifest.source", source, manifest_dir, io::Access::read,
+                                   from, error)) {
+    return false;
+  }
+  source = from.native;
+  if (output.empty()) return true;
+  io::Admitted to;
+  if (!protocol::admit_client_path(ctx, "manifest.output", output, manifest_dir, io::Access::write,
+                                   to, error)) {
+    return false;
+  }
+  output = to.native;
+  return true;
+}
+
 bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildParams& params,
                           protocol::ContentBuildResult& out, protocol::RpcError& error) {
   const i64 start_ns = time::monotonic_ns();
@@ -1181,6 +1286,9 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
   // directory (the survey's row 17) — and a manifest's entries the same, from its directory.
   const std::string base = protocol::client_base(ctx, {});
   Vector<content_build::ManifestEntry> entries;
+  // The derived steps this build has (a manifest's clips, with audio), and each one's entries.
+  const std::span<const content_build::DerivedStep* const> steps = content_build::derived_steps();
+  Vector<Vector<content_build::DerivedEntry>> derived_entries(static_cast<u32>(steps.size()));
   if (!params.manifest.empty()) {
     io::Admitted manifest;
     if (!protocol::admit_client_path(ctx, "manifest", params.manifest, base, io::Access::read,
@@ -1192,33 +1300,50 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
       return false;
     }
     std::string message;
+    // A manifest of a step's entries alone has no meshes, and is read as `build-all` reads one.
+    Vector<const char*> step_arrays;
+    for (const content_build::DerivedStep* step : steps)
+      step_arrays.push_back(step->manifest_array);
     // No categories table (C62): a manifest naming a categories file is refused here, because
     // that path would be read without the roots' admission every other path of the call takes.
-    if (!content_build::read_manifest(manifest.native, options, entries, message)) {
-      error = invalid(std::move(message));
+    if (!content_build::read_manifest(
+            manifest.native, options, entries, message,
+            std::span<const char* const>(step_arrays.data(), step_arrays.size()))) {
+      // Clips alone, on a host without audio, are "no meshes" to the reader: say what is lacking.
+      for (const content_build::Diagnostic& w :
+           content_build::unbuilt_step_arrays(manifest.native)) {
+        message += "; " + w.message;
+      }
+      error =
+          invalid(protocol::shown_message(std::move(message), manifest.native, params.manifest));
       return false;
     }
     const std::string manifest_dir(io::parent_path(manifest.native));
     for (content_build::ManifestEntry& entry : entries) {
-      if (entry.output.empty() && !params.cache) {
-        error = invalid("manifest '" + params.manifest + "' entry '" + entry.source +
-                        "' has no \"output\" and cache was not asked for");
+      if (!admit_manifest_entry(ctx, params, manifest_dir, entry.source, entry.output, error))
+        return false;
+    }
+    for (u32 s = 0; s < steps.size(); ++s) {
+      if (!content_build::read_derived_entries(manifest.native, *steps[s], derived_entries[s],
+                                               message)) {
+        error = invalid(
+            protocol::shown_message(std::move(message), manifest.native, params.manifest));
         return false;
       }
-      io::Admitted source;
-      if (!protocol::admit_client_path(ctx, "manifest.source", entry.source, manifest_dir,
-                                       io::Access::read, source, error)) {
-        return false;
-      }
-      entry.source = source.native;
-      if (!entry.output.empty()) {
-        io::Admitted output;
-        if (!protocol::admit_client_path(ctx, "manifest.output", entry.output, manifest_dir,
-                                         io::Access::write, output, error)) {
+      for (content_build::DerivedEntry& entry : derived_entries[s]) {
+        if (!admit_manifest_entry(ctx, params, manifest_dir, entry.source, entry.output, error))
           return false;
-        }
-        entry.output = output.native;
       }
+    }
+    // An array for a step this build does not have is said in the answer, as `build-all` says it
+    // on stderr: the meshes are built and the client is told what was not.
+    for (content_build::Diagnostic& w : content_build::unbuilt_step_arrays(manifest.native)) {
+      ENGINE_LOG_WARN(log_ops, "a manifest's entries are not built", log::field("rule", w.rule),
+                      log::field("detail", w.message));
+      protocol::Diagnostic d;
+      d.path = w.rule;
+      d.message = std::move(w.message);
+      out.warnings.push_back(std::move(d));
     }
   } else {
     content_build::ManifestEntry entry;
@@ -1240,12 +1365,19 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
   }
   // An admitted output's directory is made, as a capture's is: a document's `out/` exists only once
   // something is written under it. The message names no host path.
+  const auto make_output_directory = [&error](const std::string& file) {
+    if (file.empty()) return true;
+    const io::Status made = io::make_directories(io::parent_path(file));
+    if (made == io::Status::Ok) return true;
+    error = io_error(std::string("cannot make an output's directory: ") + io::status_name(made));
+    return false;
+  };
   for (const content_build::ManifestEntry& entry : entries) {
-    if (entry.output.empty()) continue;
-    const io::Status made = io::make_directories(io::parent_path(entry.output));
-    if (made != io::Status::Ok) {
-      error = io_error(std::string("cannot make an output's directory: ") + io::status_name(made));
-      return false;
+    if (!make_output_directory(entry.output)) return false;
+  }
+  for (const Vector<content_build::DerivedEntry>& list : derived_entries) {
+    for (const content_build::DerivedEntry& entry : list) {
+      if (!make_output_directory(entry.output)) return false;
     }
   }
   // A generated mesh's parts fall back to the repository's material pack, as `engine-content build`
@@ -1261,6 +1393,11 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
   bool to_cache = false;
   for (const content_build::ManifestEntry& entry : entries)
     to_cache = to_cache || entry.output.empty();
+  bool derived_to_cache = false;  // a step's task makes its own directory under the root
+  for (const Vector<content_build::DerivedEntry>& list : derived_entries) {
+    for (const content_build::DerivedEntry& entry : list)
+      derived_to_cache = derived_to_cache || entry.output.empty();
+  }
   std::string ddc;
   if (!params.ddc.empty()) {
     // A client-named cache is a place the host writes: under a writable root, as any output.
@@ -1271,7 +1408,7 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     }
     ddc = named.native;
   }
-  if (to_cache && ddc.empty()) {
+  if ((to_cache || derived_to_cache) && ddc.empty()) {
     // The host's own derived-data root, as a session's load takes it.
     ddc = protocol::derived_data_root(ctx, nullptr);
     if (ddc.empty()) {
@@ -1302,6 +1439,18 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     task.force = params.force;
     tasks.push_back(std::move(task));
   }
+  // In the manifest's order, which is the order they are answered in: each job writes its own task.
+  Vector<content_build::DerivedTask> derived;
+  for (u32 s = 0; s < steps.size(); ++s) {
+    for (const content_build::DerivedEntry& entry : derived_entries[s]) {
+      content_build::DerivedTask task;
+      task.step = steps[s];
+      task.entry = &entry;
+      task.ddc = &ddc;
+      task.force = params.force;
+      derived.push_back(std::move(task));
+    }
+  }
   Vector<content_build::TextureResult> texture_results;
   {
     jobs::JobSystem pool(content_build::job_config(params.jobs));
@@ -1314,6 +1463,9 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
       content_build::run_mesh_tasks(std::span<content_build::MeshTask>(tasks.data(), tasks.size()),
                                     pool);
     }
+    // The derived outputs after the meshes, as in `build-all`: nothing a mesh builds needs one.
+    content_build::run_derived_tasks(
+        std::span<content_build::DerivedTask>(derived.data(), derived.size()), pool);
     // The texture step once every container is settled, as `build-all` runs it: in manifest order
     // and then image order, a texture two meshes share built once, and a mesh that was skipped
     // still has its textures checked, from its container.
@@ -1362,7 +1514,24 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     }
     out.outputs.push_back(std::move(output));
   }
+  for (const content_build::DerivedTask& task : derived) {
+    protocol::ContentBuildDerived output;
+    fill_derived(ctx, task, output);
+    switch (task.state) {
+      case content_build::TaskState::Built: ++out.derived_built; break;
+      case content_build::TaskState::Skipped: ++out.derived_skipped; break;
+      case content_build::TaskState::Failed:
+        ++out.derived_failed;
+        ENGINE_LOG_WARN(log_ops, "derived output not built", log::field("step", output.step),
+                        log::field("source", output.source), log::field("rule", output.rule),
+                        log::field("detail", output.error));
+        break;
+    }
+    out.derived.push_back(std::move(output));
+  }
+  u32 texture_failures = 0;  // the state engine-content's exit code counts, and no other
   for (const content_build::TextureResult& r : texture_results) {
+    if (r.state == content_build::TextureState::Failed) ++texture_failures;
     if (r.state == content_build::TextureState::Built ||
         r.state == content_build::TextureState::Skipped ||
         r.state == content_build::TextureState::Shared) {
@@ -1373,6 +1542,7 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
                     log::field("detail", r.error));
   }
   out.textures = content_build::textures_json(texture_results, ~u32{0}, textures, false);
+  out.ok = out.failed == 0 && out.derived_failed == 0 && texture_failures == 0;
   // The derived-data root as a root's name and a path under it (the host's `ddc`, or the
   // client's own admitted one), never the host's directory.
   out.ddc = protocol::portable_path(ctx, ddc);
@@ -2242,6 +2412,8 @@ bool session_run_headless(protocol::Context& ctx, const protocol::RunHeadlessPar
   streamed = streamed || world->streaming();
 #endif
   if (streamed) scope = sim::MaterializeScope::live();
+  // Before the pass, so the bodies it makes are this call's.
+  world->rigid_bodies().begin_report();
   const sim::MaterializeReport pass = world->materialize(session->document(), scope);
   protocol::MaterializeResult report;
   fill_materialize(pass, RuntimeWorld::tier(), report);
@@ -2291,13 +2463,13 @@ bool session_run_headless(protocol::Context& ctx, const protocol::RunHeadlessPar
   out.hz = RuntimeWorld::hz();
   out.world = world->kind();
   out.executor = "scheduler";
-  for (const std::string& name : world->systems())
-    out.systems.push_back(name);
+  world->list_systems(out.systems);
   out.entities = world->entities();
   out.materialized = world->materialized();
   out.materialize = std::move(report);
   out.write_backs = static_cast<u32>(world->driver_stats().writeback_flushes - flushes_before);
   out.written_fields = static_cast<u32>(world->driver_stats().writeback_fields - fields_before);
+  world->rigid_bodies().fill_report(out.bodies);
 #if defined(ENGINE_HOST_WORLD)
   if (streamed) {
     protocol::HeadlessWorldResult tiles;
@@ -2907,8 +3079,9 @@ void add_ops_methods(protocol::Dispatcher& d) {
                          &content_build_method>(
       "content.build",
       "Build one glTF or GLB file, or a manifest of them, into .clusters containers in the host's "
-      "process: engine-content build and build-all, with the derived-data cache, the job pool, "
-      "the identity skip, and each output's content-build metrics."));
+      "process, with the manifest's sound clips into .clip files: engine-content build and "
+      "build-all, with the derived-data cache, the job pool, the identity skip, and each output's "
+      "content-build metrics. ok is false when anything failed."));
   d.add(protocol::read_only(protocol::method<protocol::SessionEventsParams,
                                              protocol::SessionEventsResult, &session_events>(
       "session.events",
@@ -2916,6 +3089,8 @@ void add_ops_methods(protocol::Dispatcher& d) {
       "and, when the host has the store capability and the document a world.db, the world's event "
       "log. Filter by kind and actor; pass next back as cursor to continue or to poll.")));
   add_store_query_method(d);
+  add_animation_methods(d);
+  add_agent_events(d);
   d.add(protocol::read_only(protocol::method<protocol::BudgetsParams, protocol::BudgetsResult,
                                              &engine_budgets>(
       "engine.budgets",
@@ -2932,7 +3107,7 @@ void add_ops_methods(protocol::Dispatcher& d) {
       "document, attributed to system. With `stream`, the document is materialized a tile at a "
       "time round declared observers that may walk, and each tile reconciled from the document's "
       "store (the world capability). Returns ticks, game time, the materialization, the "
-      "write-backs and the streamed tiles."));
+      "write-backs, the rigid bodies with those refused one, and the streamed tiles."));
   // A write (protocol.md, "What a read may do"): it changes the session's running world, which
   // every other client of the session runs and reads.
   d.add(protocol::method<protocol::MaterializeParams, protocol::MaterializeResult,

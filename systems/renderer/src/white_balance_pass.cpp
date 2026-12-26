@@ -9,21 +9,14 @@ namespace engine::renderer {
 
 bool WhiteBalancePass::create(const gfx::Device& device, GpuScene& scene,
                               gfx::ShaderLibrary& shaders, u32 frames_in_flight,
-                              gfx::DisplayWhite white, f32 degree, bool sky, std::string* error) {
+                              gfx::DisplayWhite white, f32 degree, bool sky_pipeline,
+                              std::string* error) {
   device_ = &device;
   white_ = white;
   degree_ = degree;
-  dispatch_ = white == gfx::DisplayWhite::Sky && sky;
-  // A declared white: the matrix once, in double, rounded once (display.h). The stand-in's light
-  // is the working space's white, so `sky` on a scene with none keeps the identity.
-  if (white != gfx::DisplayWhite::Sky) {
-    f64 w[3];
-    gfx::display_white_rec709(white, w);
-    gfx::display_mat3_rows(gfx::white_balance_rec709(w, static_cast<f64>(degree)), fixed_.rows);
-    for (u32 c = 0; c < 3; ++c)
-      fixed_.white[c] = static_cast<f32>(w[c]);
-  }
-  if (dispatch_) {
+  sky_pipeline_ = sky_pipeline;
+  fix();
+  if (sky_pipeline_) {
     shaders.add_embedded("white_balance", shaders::k_white_balance_spirv,
                          shaders::k_white_balance_spirv_size);
     const gfx::Shader* shader = shaders.get("white_balance", error);
@@ -35,16 +28,20 @@ bool WhiteBalancePass::create(const gfx::Device& device, GpuScene& scene,
       return false;
     }
   }
-  params_.resize(frames_in_flight);
+  // The parameters are the sky's dispatch's alone, so a white the run declared makes none.
+  if (sky_pipeline_) params_.resize(frames_in_flight);
   blocks_.resize(frames_in_flight);
+  stale_.resize(frames_in_flight);
   for (u32 i = 0; i < frames_in_flight; ++i) {
     const gfx::BufferUsage usage =
         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
-    if (!gfx::create_buffer(device, sizeof(WhiteBalanceParams), usage, true, params_[i], error) ||
+    if ((sky_pipeline_ &&
+         !gfx::create_buffer(device, sizeof(WhiteBalanceParams), usage, true, params_[i], error)) ||
         !gfx::create_buffer(device, sizeof(WhiteBalanceBlock), usage, true, blocks_[i], error)) {
       return false;
     }
     std::memcpy(blocks_[i].mapped, &fixed_, sizeof(WhiteBalanceBlock));
+    stale_[i] = 0;
   }
   // What the run is balanced to, said once at load (the summary's output block is owed: R391).
   const f32* m = fixed_.rows;
@@ -57,9 +54,31 @@ bool WhiteBalancePass::create(const gfx::Device& device, GpuScene& scene,
   return true;
 }
 
+// A declared white: the matrix once, in double, rounded once (display.h). `off` has none, and the
+// stand-in's light is the working space's white, so `sky` where no dispatch writes it (a scene with
+// no sky) is the identity too.
+void WhiteBalancePass::fix() noexcept {
+  fixed_ = WhiteBalanceBlock{};
+  if (white_ == gfx::DisplayWhite::Off || white_ == gfx::DisplayWhite::Sky) return;
+  f64 w[3];
+  gfx::display_white_rec709(white_, w);
+  gfx::display_mat3_rows(gfx::white_balance_rec709(w, static_cast<f64>(degree_)), fixed_.rows);
+  for (u32 c = 0; c < 3; ++c)
+    fixed_.white[c] = static_cast<f32>(w[c]);
+}
+
+void WhiteBalancePass::move(gfx::DisplayWhite white, f32 degree) noexcept {
+  if (white == white_ && degree == degree_) return;
+  white_ = white;
+  degree_ = degree;
+  fix();
+  for (u8& stale : stale_)
+    stale = 1;
+}
+
 void WhiteBalancePass::destroy() noexcept {
   if (device_ == nullptr) return;
-  if (dispatch_) gfx::destroy_compute_pipeline(*device_, pipeline_);
+  if (sky_pipeline_) gfx::destroy_compute_pipeline(*device_, pipeline_);
   for (gfx::BufferResource& block : params_)
     gfx::destroy_buffer(*device_, block);
   for (gfx::BufferResource& block : blocks_)
@@ -76,8 +95,8 @@ WhiteBalanceBlock WhiteBalancePass::latest() const noexcept {
 }
 
 u64 WhiteBalancePass::device_bytes() const noexcept {
-  return (sizeof(WhiteBalanceParams) + sizeof(WhiteBalanceBlock)) *
-         static_cast<u64>(blocks_.size());
+  return sizeof(WhiteBalanceParams) * static_cast<u64>(params_.size()) +
+         sizeof(WhiteBalanceBlock) * static_cast<u64>(blocks_.size());
 }
 
 bool WhiteBalancePass::record_thunk(const FramePassContext& context, void* user,
@@ -92,14 +111,25 @@ bool WhiteBalancePass::record(const FramePassContext& context, std::string* erro
     return false;
   }
   last_slot_ = slot;
-  recorded_ = true;
+  // `off` in play (R400): no block named, so the encode's address is 0 and its branch not taken.
+  recorded_ = white_ != gfx::DisplayWhite::Off;
+  if (!recorded_) return true;
   gfx::RenderGraph& graph = *context.graph;
-  // Host-visible and per slot: written by the CPU before the frame is submitted, or by the sky's
-  // dispatch below, and read by this frame's encode.
+  // Host-visible and per slot: written by the CPU here, before the frame is submitted, when the
+  // slot's block holds another white (the frame that last read it has finished: the slot is this
+  // frame's), or by the sky's dispatch below, and read by this frame's encode.
+  const bool dispatch =
+      white_ == gfx::DisplayWhite::Sky && sky_pipeline_ && context.sky_params != 0;
+  if (dispatch) {
+    stale_[slot] = 1;  // the dispatch's words, not `fixed_`'s
+  } else if (stale_[slot] != 0) {
+    std::memcpy(blocks_[slot].mapped, &fixed_, sizeof(WhiteBalanceBlock));
+    stale_[slot] = 0;
+  }
   const gfx::RgBuffer block =
       graph.import_buffer("white balance", blocks_[slot], gfx::PipelineStage::AllCommands,
                           gfx::MemoryAccess::MemoryRead | gfx::MemoryAccess::MemoryWrite);
-  if (dispatch_ && context.sky_params != 0) {
+  if (dispatch) {
     WhiteBalanceParams p;
     p.sky = context.sky_params;
     p.block = blocks_[slot].address;

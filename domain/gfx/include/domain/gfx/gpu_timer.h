@@ -90,6 +90,14 @@ class GpuTimer {
   // Zones of the most recently completed frame in the slot begin_frame() was last called with.
   std::span<const Zone> results() const noexcept { return {results_.data(), results_.size()}; }
   const FrameSpan& frame_span() const noexcept { return span_; }
+  // **Whether the timer was full** (T448), of the frame `results()` describe: the zones it began,
+  // and those of them begun past `max_zones()`, which were timed by nobody and are in no result, so
+  // `total_ms` is short by them. Counted as the zones begin and never read from the device: they
+  // hold for a frame whose timestamps did not come back.
+  u32 zones_opened() const noexcept { return zones_opened_; }
+  u32 zones_dropped() const noexcept { return zones_dropped_; }
+  // The zones a frame has room for (`create`).
+  u32 max_zones() const noexcept { return max_zones_; }
   // Whether the marks are placed on the host's clock (the device calibrates).
   bool calibrated() const noexcept { return calibrated_; }
   // The zones' milliseconds, those at the top alone (a nested zone's are inside one counted).
@@ -103,6 +111,7 @@ class GpuTimer {
     Vector<const char*> names;  // zones recorded in this slot's last frame
     Vector<u32> depths;         // and each one's depth, as `Zone::depth`
     u32 used = 0;               // queries taken, two a zone
+    u32 dropped = 0;            // zones begun with no queries left (T448)
     u8 marks = 0;               // the frame's marks written: 1 the first, 2 the last
   };
   bool calibrate() noexcept;
@@ -119,6 +128,8 @@ class GpuTimer {
   static constexpr u32 k_no_query = ~u32{0};
   u32 open_ends_[k_max_depth] = {};
   u32 depth_ = 0;
+  u32 zones_opened_ = 0;  // `results()`' frame's (T448)
+  u32 zones_dropped_ = 0;
   f64 period_ns_ = 0.0;
   FrameSpan span_;
   bool calibrated_ = false;

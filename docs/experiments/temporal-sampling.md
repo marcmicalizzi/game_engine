@@ -453,6 +453,70 @@ bounce reads a world-space cache. Once frames accumulate:
   stochastic *for* the accumulation (the fade's hash, a soft sun) changes with the phase; a term
   with a history of its own does not.
 
+### The sun's ray on alternating pixels, as written
+
+R162, 2026-12-23; built 2026-12-24, not yet run on a card. [The renderer's
+page](../subsystems/renderer.md#the-suns-ray-on-alternating-pixels) has the rule; here is the
+arithmetic it was chosen by and what a flight has to show.
+
+**The order of the offsets decides it.** A pixel that traces every other frame sees every other
+offset, and in Halton (2, 3)'s own order those are all on one side of the pixel in x, since base 2's
+first digit is the index's parity. A shadow's straight edge through a pixel, at twelve angles and a
+range of places, its coverage accumulated at weight 0.1 over 16 offsets with half the frames
+carrying the answer before; the error's rms, in coverage (1 is lit against shadowed):
+
+| Pattern | rays | after 16 frames | steady |
+|---|---:|---:|---:|
+| every frame, the order as it is | 100 % | 0.018 | 0.041 |
+| alternating, the order as it is | 50 % | 0.21 to 0.23 | 0.22 to 0.24 |
+| alternating, the colours swapped again every 16 frames | 53 % | not kept | 0.119 |
+| the same every 5 frames | 60 % | not kept | 0.083 |
+| **alternating, the offsets in pairs m, m + 8** | **50 %** | **0.070** | **0.079** |
+
+The ranges are two sets of edges. The last row is what is built: each colour's own offsets are a
+run of eight of the sequence, spread over the pixel. **A pixel therefore settles on eight offsets'
+coverage and not sixteen's**: over straight edges at 24 angles the two halves' plain means stand
+0.063 rms from the whole cycle's, 6 codes of a contrast of 100. This is arithmetic of an edge at
+rest, and no clip, motion or leaf is in it.
+
+**The same on a case's own shadow** (`sun_alternate_tests.cpp`: five bars' shadows on a plain ground
+at 256 × 144, the blend's running mean as the accumulation keeps it, against the cycle's mean, over
+the 912 pixels an edge crosses): with every pixel tracing 0.018 after 16 frames and 0.031 after 32;
+alternating as built 0.074 and 0.082; alternating in the order as it is 0.262 and 0.276. The case
+holds the picture to 0.15 over those pixels alone, since over the whole picture a wrong order hides.
+
+**The row's own bound is owed.** Stage 2's 8 codes rms were set on leaf-cards' mid crowns, held,
+against the reference after 16 frames; nothing here speaks for a crown, whose pixels are nearly all
+edges. That flight, with the switch on, is what the row closes on.
+
+**What a pixel that carries still executes**: a read of its visibility word; its vector, its
+expected depth and one or two words of last frame's bits; last frame's visibility word; up to four
+neighbours' words for the depth's slope; and one more word for the answer. It reconstructs no
+surface, reads no instance, material or mask and starts no traversal. A group of 256 packs the
+pixels that trace into its first threads, which is meant to free the others' lanes; that is not
+measured. In the resolve it executes what it did under the sun pass. A pixel that asks no ray in its
+turn (it faces away, is water, or is a half pass's block's) has nothing to carry: it goes through
+the sun pass's function in every frame, and its ray was never there to give back.
+
+**What bounds the saving: no gain is claimed, and there may be none.** Half the rays is the most,
+and a ray costs the same in the pass as in the resolve: R283's pair, 2026-12-01, the forest staging
+at 3840 × 2160 on a standing path with other work on the CPU, was cost-neutral, 0.546 and 0.531 ms
+in the pass against about 0.6 out of the resolve ([the pairs](resolve-in-passes.md#the-pairs)). Half
+of the pass is **at most about 0.27 ms**, before the carry's own reads. A pixel on an outline changes
+cluster with the offset and traces out of its turn, and under a forest's crowns most pixels may be
+on an outline, which can leave nothing.
+
+**What the pair must show.** The forest staging at 3840 × 2160, native, `--raster rt --shadows rt`,
+the bounce and the accumulation on, no upscaler, at the stand and along the walk; three arms
+interleaved three times: the sun pass off, the sun pass on, the sun pass alternating. The row is
+worth its default only if the third arm's frame is shorter than **both** others' by more than the
+repeats' spread, in both flights, read as the frame less the bounce's trace, which wanders by a
+quarter of a millisecond between flights; the zones `half sun` and `resolve` say where. The share of
+pixels that traced is reported beside it, or a null result has no reason; the pass's history holds
+it (`SceneRenderer::sun_alternate_history`), which only a test reads, so a flight needs a
+reader first, off in the timed arms: a count or a read-back costs time of its own. A frame that
+accumulates is reported under `reconstructed` and never as a budget.
+
 ### How the invariants stay testable
 
 The picture is a function of the scene in every test today, and stays so:

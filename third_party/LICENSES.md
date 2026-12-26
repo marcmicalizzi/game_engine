@@ -43,6 +43,160 @@ each file (roadmap T86, 2026-11-11).
 | fdlibm (Sun Microsystems; netlib.org/fdlibm) | e_exp.c 1.6 and s_expm1.c 1.5 (04/04/22); e_log.c, s_log1p.c, s_tanh.c, s_asinh.c, k_sin.c, k_cos.c, s_sin.c, s_cos.c 1.3 and e_rem_pio2.c 1.4 (95/01/18) | Sun Microsystems' permission notice: use, copy, modify and distribute freely granted, provided that the notice is preserved (the 1993 notice, "Developed at SunSoft", and the 2004 notice; attribution only, so permissive in ADR-0014's sense) | `exp`, `expm1`, `log`, `log1p`, `tanh`, `asinh`, `sin`, `cos` and the medium pi/2 reduction: the algorithms, their reductions and kernels, the coefficients as bit patterns | `core/math/include/core/math/deterministic.h` |
 | fdlibm (Sun Microsystems; netlib.org/fdlibm) | s_atan.c 1.3 (95/01/18) | Sun Microsystems' permission notice, as above (the 1993 notice) | `atan`: the reduction against atan(0.5), atan(1), atan(1.5) and atan(inf) and the odd polynomial, the coefficients as bit patterns | `domain/flora/src/sward.cpp` (`sward_atan`) |
 
+## Routines that follow a source
+
+Nothing below is fetched or compiled as it was published: each is a routine or two of an engine
+source that follows published code under a licence that allows adaptation, except the one row marked
+**to be rewritten**, whose source's own header reserves all rights. A comment beside each
+routine names its source, whether or not the licence asks for credit, except in two files:
+`domain/gfx/tests/ground_detail_reference_v1.h` and `domain/gfx/tests/ground_detail_reference_v2.h`
+are credited here alone, because they are frozen copies that later changes must not touch. The notice a
+licence asks to be kept is quoted here, under the table (roadmap R490). A port whose notice stands at
+its own head belongs in the table above, which `tools/license-check.ps1` holds to its list; it does
+not read this one.
+
+| Work | Version | License | What follows it | Where |
+|---|---|---|---|---|
+| precomputed_atmospheric_scattering, `atmosphere/functions.glsl` (Eric Bruneton; github.com/ebruneton/precomputed_atmospheric_scattering) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | BSD-3-Clause: Copyright (c) 2017 Eric Bruneton; Copyright (c) 2008 INRIA | the transmittance table's mapping and its inverse, with the unit range to texel centre pair | `domain/gfx/shaders/sky.slang` (`sky_transmittance_uv`, `sky_transmittance_ray`, `sky_tex_from_unit`, `sky_unit_from_tex`) and its CPU mirror `domain/gfx/tests/sky_reference.h` |
+| pcg-c, `include/pcg_variants.h` (Melissa O'Neill and the PCG Project contributors; github.com/imneme/pcg-c) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | Apache-2.0 OR MIT, taken here under MIT: Copyright 2014-2019 Melissa O'Neill and the PCG Project contributors (the file's own line; `LICENSE-MIT.txt` says 2014-2017) | the 32-bit RXS-M-XS output permutation and its constants, as a hash and as a generator | `domain/gfx/shaders/sampling.slang` (`pcg_hash`, `rng_next`), `domain/gfx/shaders/ground_detail.slang` (`ground_pcg`), `domain/gfx/shaders/gi_cache.slang` (`gi_shell_hash`); the CPU mirrors `domain/gfx/tests/brdf_reference.h` and `domain/gfx/tests/ground_detail_reference.h`; `domain/gfx/tests/gi_cache_key_tests.cpp`; and `domain/gfx/tests/ground_detail_reference_v1.h` and `domain/gfx/tests/ground_detail_reference_v2.h` (`pcg`), which are frozen by their own rule and so are credited here alone |
+| pcg-c-basic, `pcg_basic.c` (Melissa O'Neill; github.com/imneme/pcg-c-basic) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | Apache-2.0, the one licence the file's header and the repository's `LICENSE.txt` state: Copyright 2014 Melissa O'Neill | pcg32 (`pcg32_random_r`): the 64-bit state's step, the output permutation and their constants; changed here: the increment is one constant, pcg-c's 64-bit default, and the rotation is written with 32 - rot | `domain/sky/src/earth.cpp` (`Pcg`) |
+| UnrealEngineSkyAtmosphere, `Resources/RenderSkyCommon.hlsl` (Sebastien Hillaire; github.com/sebh/UnrealEngineSkyAtmosphere) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | **All rights reserved, to be rewritten**: the file's own line, "Copyright Epic Games, Inc. All Rights Reserved.", governs the file; the repository's `LICENSE` is MIT, Copyright (c) 2020 Epic Games, Inc. | the sky-view table's zenith mapping, its horizon and its inverse | `domain/gfx/shaders/sky.slang` (`sky_horizon`, `sky_view_uv`, `sky_view_direction`) and its CPU mirror `domain/gfx/tests/sky_reference.h` |
+| "Gradient noise derivatives" (Inigo Quilez; iquilezles.org/articles/gradientnoise) | the article and the site's index page, read at iquilezles.org on 2026-12-24 | MIT, stated on the site's index page (iquilezles.org/articles) for all its technical code snippets; the article itself states no terms, and neither page gives a copyright line | 2D gradient noise with its analytic derivative: the quintic fade, the fade's derivative, the value and the gradient | `domain/gfx/shaders/water.slang` (`water_channel_noise`, and the value half in `water_channel_noise_wrapped`), `domain/gfx/shaders/ground_detail.slang` (`ground_gradient_noise3`); the CPU mirrors `domain/gfx/tests/water_live_detail_reference.h` (`channel_noise`) and `domain/gfx/tests/ground_detail_reference.h` (`gradient_noise3`), and `domain/gfx/tests/ground_detail_reference_v2.h`, which is frozen by its own rule and so is credited here alone |
+| pvlib python, `pvlib/clearsky.py` (github.com/pvlib/pvlib-python) | default branch; licence read at raw.githubusercontent.com on 2026-12-24 | BSD-3-Clause: Copyright (c) 2023 pvlib python Contributors; Copyright (c) 2014 PVLIB python Development Team; Copyright (c) 2013 Sandia National Laboratories | two clear-sky models at sea level: `bird` (Bird and Hulstrom 1981) and, in part, `ineichen` (Ineichen and Perez 2002) | `domain/gfx/tests/sky_balance_tests.cpp` (`bird`, `ineichen`), a test only |
+| meshoptimizer, `demo/clusterlod.h` (Arseny Kapoulkine; github.com/zeux/meshoptimizer), which the first table also records as a dependency | v1.2; licence read at raw.githubusercontent.com on 2026-12-24 | MIT: Copyright (c) 2016-2026 Arseny Kapoulkine | the cluster LOD builder's loop (`clodBuild`), its cap on an error by the longest edge, and the shell of its `simplify` | `domain/geometry/src/cluster_lod.cpp` (`build_lod_groups`, `limit_error_by_edges`, `simplify_regular`, `simplify_heightfield`, `simplify_loose`) |
+| hash-prospector, `README.md` (Chris Wellons; github.com/skeeto/hash-prospector) | default branch; `UNLICENSE` read at raw.githubusercontent.com on 2026-12-24 | The Unlicense (public domain); it asks for no credit and no notice | the 32-bit integer mixer lowbias32, its shifts and multipliers | `domain/gfx/shaders/hex_lattice.slang` (`hex_hash`, where the credit stands), `domain/gfx/shaders/alpha_mask.slang`, `domain/gfx/shaders/field_rest.slang`, `domain/gfx/shaders/formation.slang`, `domain/gfx/shaders/hit_shade.slang`, `domain/gfx/shaders/scene.slang`, `domain/gfx/shaders/water_waves.slang`; `domain/gfx/include/domain/gfx/formation.h`, `domain/gfx/include/domain/gfx/water_spectrum.h`, `domain/gfx/src/rt_keep.cpp`, `systems/renderer/src/flora_motion.cpp`, `apps/engine_content/static_kit_commands.cpp`; and in tests and benches `domain/gfx/tests/stochastic_material_tests.cpp`, `domain/gfx/tests/terrain_hex_reference.h`, `domain/gfx/tests/water_reference.h`, `systems/renderer/tests/reflect_city_tests.cpp`, `domain/gfx/bench/shaders/occupancy_common.slang`, `domain/nav/bench/nav_bench.cpp`, `domain/placement_check/bench/placement_check_bench.cpp` |
+| smhasher, `src/MurmurHash3.cpp` (Austin Appleby; github.com/aappleby/smhasher) | default branch; the file's header read at raw.githubusercontent.com on 2026-12-24 | public domain, by the file's own header; it asks for no credit and no notice | MurmurHash3's 64-bit finalizer, and the body step and 32-bit finalizer of its x86_32 function | the 64-bit finalizer: `core/hash/include/core/hash/hash.h` (`mix64`), `domain/gfx/include/domain/gfx/gi_cache.h` and `domain/gfx/shaders/gi_cache.slang` (`gi_mix`); the 32-bit pair: `domain/gfx/shaders/opacity_micromap_bake.slang` (`mix32`, `finish32`) |
+
+### The notices
+
+**precomputed_atmospheric_scattering**, whose file carries this text twice, once under each of its
+copyright lines:
+
+```
+Copyright (c) 2017 Eric Bruneton
+All rights reserved.
+
+Precomputed Atmospheric Scattering
+Copyright (c) 2008 INRIA
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holders nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+THE POSSIBILITY OF SUCH DAMAGE.
+```
+**pvlib python**, whose text numbers no condition:
+
+```
+Copyright (c) 2023 pvlib python Contributors
+Copyright (c) 2014 PVLIB python Development Team
+Copyright (c) 2013 Sandia National Laboratories
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    Redistributions of source code must retain the above copyright notice, this
+    list of conditions and the following disclaimer.
+
+    Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+
+    Neither the name of the copyright holder nor the names of its contributors
+    may be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+**pcg-c-basic**, the notice at the head of its file. The Apache License's text is the engine's own
+[LICENSE](../LICENSE), the same licence; the repository lists no NOTICE file:
+
+```
+PCG Random Number Generation for C.
+
+Copyright 2014 Melissa O'Neill <oneill@pcg-random.org>
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+For additional information about the PCG random number generation scheme,
+including its license and other licensing options, visit
+
+      http://www.pcg-random.org
+```
+
+**The works taken under the MIT License**: one permission notice, under each work's own copyright
+line. UnrealEngineSkyAtmosphere is not among them: its repository's MIT notice is not relied on for a
+file whose own header reserves all rights:
+
+```
+pcg-c:
+Copyright 2014-2019 Melissa O'Neill <oneill@pcg-random.org>,
+                    and the PCG Project contributors.
+Copyright (c) 2014-2017 Melissa O'Neill and PCG Project contributors
+
+Gradient noise derivatives:
+Inigo Quilez, iquilezles.org (MIT by the index page, iquilezles.org/articles; no copyright line there)
+
+meshoptimizer:
+Copyright (c) 2016-2026 Arseny Kapoulkine
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 ## Consulted, not vendored
 
 Nothing below is fetched, linked, or compiled into anything; each is recorded because a published

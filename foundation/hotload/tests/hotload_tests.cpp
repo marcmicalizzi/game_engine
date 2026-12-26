@@ -15,11 +15,13 @@
 
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <schemas/hotload_test.h>
 #include <span>
 #include <string>
+#include <string_view>
 
 #if defined(__linux__)
 #include <dlfcn.h>
@@ -1128,6 +1130,78 @@ TEST_CASE("hotload: ABI 4's entries forward to the game services, and answer Uns
   CHECK(state.width == 1920);
   CHECK(state.size == sizeof(GraphicsState));
   CHECK(request_graphics(&context, GraphicsRequest{}) == Result::Unsupported);  // not forwarded
+}
+
+TEST_CASE("hotload: ABI 14's white forwards, and an older module's structs are neither overrun") {
+  // R400: the graphics state and the request grew at their end. No module: the table called as one
+  // built against 14 calls it, and then with the sizes one built against 4 to 13 passes.
+  ModuleHost host;
+  ModuleContext context{host.context()->api, nullptr};
+  const HostApi* api = host.context()->api;
+  struct Seen {
+    GraphicsRequest request;
+    u32 calls = 0;
+  } seen;
+  GameServices services;
+  services.user = &seen;
+  services.graphics_state = [](void*, GraphicsState& out) {
+    out.width = 1920;
+    std::memcpy(out.reasons[3], "last", 5);
+    std::memcpy(out.white, "d55", 4);
+    out.white_degree = 0.5f;
+    out.white_movable = 1;
+    return Result::Ok;
+  };
+  services.request_graphics = [](void* user, const GraphicsRequest& r) {
+    static_cast<Seen*>(user)->request = r;
+    ++static_cast<Seen*>(user)->calls;
+    return Result::Ok;
+  };
+  host.set_game_services(services);
+
+  GraphicsState state;
+  CHECK(graphics_state(&context, state) == Result::Ok);
+  CHECK(std::string_view(state.white) == "d55");
+  CHECK(state.white_degree == 0.5f);
+  CHECK(state.white_movable == 1);
+  GraphicsRequest ask;
+  std::memcpy(ask.white, "a", 2);
+  ask.white_degree = 0.25f;
+  CHECK(request_graphics(&context, ask) == Result::Ok);
+  CHECK(std::string_view(seen.request.white) == "a");
+  CHECK(seen.request.white_degree == 0.25f);
+
+  // The older state: its own 528 bytes written, and what lies behind them in its module left alone.
+  GraphicsState older;
+  older.size = k_graphics_state_v4_size;
+  std::memset(older.white, 0x5A, sizeof(older.white));
+  older.white_degree = 7.0f;
+  older.white_movable = 9;
+  CHECK(api->graphics_state(api->host, &older) == Result::Ok);
+  CHECK(older.size == k_graphics_state_v4_size);
+  CHECK(older.width == 1920);
+  CHECK(std::string_view(older.reasons[3]) == "last");  // the last bytes it has
+  for (const char c : older.white)
+    CHECK(c == 0x5A);
+  CHECK(older.white_degree == 7.0f);
+  CHECK(older.white_movable == 9);
+
+  // The older request: what lies behind it is not read, and it asks for no white.
+  GraphicsRequest old_ask = ask;
+  old_ask.size = k_graphics_request_v4_size;
+  std::memcpy(old_ask.display, "sdr", 4);
+  CHECK(api->request_graphics(api->host, &old_ask) == Result::Ok);
+  CHECK(seen.request.size == k_graphics_request_v4_size);
+  CHECK(std::string_view(seen.request.display) == "sdr");
+  CHECK(seen.request.white[0] == '\0');
+  CHECK(seen.request.white_degree == 1.0f);
+
+  // Smaller than ABI 4's: refused before anything is forwarded.
+  older.size = k_graphics_state_v4_size - 4;
+  CHECK(api->graphics_state(api->host, &older) == Result::InvalidArgument);
+  old_ask.size = k_graphics_request_v4_size - 4;
+  CHECK(api->request_graphics(api->host, &old_ask) == Result::InvalidArgument);
+  CHECK(seen.calls == 2);
 }
 
 TEST_CASE(

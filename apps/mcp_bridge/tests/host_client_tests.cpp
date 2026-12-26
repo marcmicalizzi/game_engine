@@ -1,5 +1,6 @@
-// engine-mcp's HostClient attached to a running host (`--connect`), driven in process against a
-// test's own loopback server (docs/subsystems/net.md, "Closing from another thread").
+// engine-mcp's HostClient and Bridge attached to a running host (`--connect`), driven in process
+// against a test's own loopback server (docs/subsystems/net.md, "Closing from another thread";
+// docs/subsystems/apps.md, "Deadlines").
 #include "../bridge.h"
 
 #include <core/json/json.h>
@@ -9,7 +10,11 @@
 #include <doctest/doctest.h>
 
 #include <atomic>
+#include <chrono>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace engine;
 
@@ -72,4 +77,217 @@ TEST_CASE("mcp: an attached bridge's close only sends, and its reader takes the 
   server.stop();
   CHECK(host.closed_count.load() == k_rounds);
   CHECK(server.connections() == 0);
+}
+
+// ---- a call's own time (roadmap A6; docs/subsystems/apps.md, "A shorter time for one call") -----
+
+// Every value against every deadline an operator can set: what comes out is at least a millisecond
+// (0 would wait for ever) and never longer than the operator's.
+TEST_CASE("mcp: a timeout_s read or spent never passes the operator's deadline") {
+  constexpr u64 k_deadlines[] = {0, 1, 500, 120'000, 3'600'000, mcp::k_longest_call_timeout_ms};
+  constexpr f64 k_values[] = {1e-300, 1e-9,  0.0004, 0.001,     0.4996,    0.5,  1.0,
+                              119.9,  120.0, 121.0,  2592000.0, 2592000.1, 1e19, 1e300};
+  for (const u64 deadline : k_deadlines) {
+    const u64 most = deadline != 0 ? deadline : mcp::k_longest_call_timeout_ms;
+    for (const f64 value : k_values) {
+      CAPTURE(deadline);
+      CAPTURE(value);
+      mcp::AskedTimeout asked;
+      REQUIRE(mcp::read_timeout_s(JsonValue(value), deadline, asked));
+      CHECK(asked.ms >= 1);
+      CHECK(asked.ms <= most);
+      CHECK(asked.lowered == (value * 1000.0 > static_cast<f64>(most)));
+      // Spent, at the start, part of the way and at the end, by a call of any class.
+      const mcp::CallBudget::Clock::time_point start = mcp::CallBudget::Clock::now();
+      const mcp::CallBudget budget = mcp::CallBudget::starting(asked.ms, start);
+      for (const u64 configured : k_deadlines) {
+        for (const u64 spent : {u64{0}, asked.ms / 2, asked.ms - 1}) {
+          u64 left = 0;
+          REQUIRE(budget.next_deadline_ms(
+              configured, start + std::chrono::milliseconds(static_cast<i64>(spent)), left));
+          CHECK(left >= 1);
+          CHECK(left <= asked.ms - spent);
+          CHECK((configured == 0 || left <= configured));
+        }
+        u64 left = 0;
+        CHECK_FALSE(budget.next_deadline_ms(configured, budget.due, left));
+        CHECK_FALSE(budget.next_deadline_ms(configured, budget.due + std::chrono::hours(1), left));
+      }
+    }
+  }
+  // With no timeout_s every deadline is the operator's, none included.
+  for (const u64 configured : k_deadlines) {
+    u64 left = 7;
+    REQUIRE(mcp::CallBudget().next_deadline_ms(configured, mcp::CallBudget::Clock::now(), left));
+    CHECK(left == configured);
+  }
+  // What is no time above 0.
+  mcp::AskedTimeout asked;
+  for (const JsonValue& bad : {JsonValue(0), JsonValue(-1), JsonValue(-0.0), JsonValue("5"),
+                               JsonValue(true), JsonValue(), JsonValue::array()}) {
+    CHECK_FALSE(mcp::read_timeout_s(bad, 1000, asked));
+  }
+
+  // A tool's ceiling is the longest deadline among its methods, and none where one has none.
+  mcp::BridgeOptions options;
+  options.call_timeout_ms = 5000;
+  options.long_call_timeout_ms = 9000;
+  CHECK(mcp::tool_ceiling_ms(options, "session.list") == 5000);
+  CHECK(mcp::tool_ceiling_ms(options, "render.load render.capture") == 9000);
+  CHECK(mcp::tool_ceiling_ms(options, "session.list render.capture") == 9000);
+  CHECK(mcp::tool_ceiling_ms(options, "") == 5000);
+  options.long_call_timeout_ms = 0;
+  CHECK(mcp::tool_ceiling_ms(options, "render.capture session.list") == 0);
+  CHECK(mcp::tool_ceiling_ms(options, "session.list") == 5000);
+}
+
+namespace {
+
+// A host with three methods, behind two tools: `host_info` (engine.info, then engine.ping) and
+// `budgets`. It keeps every request it is sent, takes `k_info_ms` over each engine.info, and can be
+// told to leave engine.ping unanswered and to take its time over a new connection's client.hello.
+struct SlowHost final : net::ServerHandler {
+  static constexpr i64 k_info_ms = 500;
+  std::mutex mutex;
+  std::vector<std::string> requests;
+  bool silent_ping = false;
+  i64 hello_ms = 0;
+
+  void http(const net::HttpRequest&, net::HttpResponse& response) override {
+    response = net::http_error(404);
+  }
+  bool accept(u64, const net::HttpRequest&, u16&, std::string&) override { return true; }
+  std::string message(u64, std::string_view text) override {
+    JsonValue request;
+    if (!parse_json(text, request).ok || request.find("id") == nullptr) return {};
+    const std::string method = mcp::text_of(request, "method");
+    bool silent = false;
+    i64 pause_ms = method == "engine.info" ? k_info_ms : 0;
+    {
+      const std::lock_guard<std::mutex> lock(mutex);
+      requests.emplace_back(text);
+      silent = silent_ping && method == "engine.ping";
+      if (method == "client.hello") pause_ms = hello_ms;
+    }
+    if (silent) return {};
+    if (pause_ms != 0) std::this_thread::sleep_for(std::chrono::milliseconds(pause_ms));
+    JsonValue result = JsonValue::object();
+    if (method == "engine.methods") {
+      JsonValue methods = JsonValue::array();
+      for (const char* name : {"engine.info", "engine.ping", "engine.budgets"}) {
+        JsonValue m = JsonValue::object();
+        m.set("name", JsonValue(name));
+        methods.push_back(std::move(m));
+      }
+      result.set("methods", std::move(methods));
+    }
+    JsonValue response = JsonValue::object();
+    response.set("jsonrpc", JsonValue("2.0"));
+    response.set("id", *request.find("id"));
+    response.set("result", std::move(result));
+    return write_json(response, JsonWriteOptions{.pretty = false});
+  }
+
+  void leave_ping_unanswered(bool on) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    silent_ping = on;
+  }
+  void take_over_hello(i64 milliseconds) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    hello_ms = milliseconds;
+  }
+  // The last request for `method`, as it was sent; empty when there was none.
+  std::string last(std::string_view method) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    const std::string named = "\"method\":\"" + std::string(method) + "\"";
+    for (usize i = requests.size(); i > 0; --i) {
+      if (requests[i - 1].find(named) != std::string::npos) return requests[i - 1];
+    }
+    return {};
+  }
+};
+
+JsonValue call_tool(mcp::Bridge& bridge, const std::string& name, const std::string& arguments) {
+  const JsonValue response = bridge.handle_text(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"" + name +
+      "\",\"arguments\":" + arguments + "}}");
+  const JsonValue* result = response.find("result");
+  REQUIRE_MESSAGE(result != nullptr, write_json(response));
+  return *result;
+}
+
+}  // namespace
+
+// `host_info` makes two calls. The first takes half a second of the call's six and the second is
+// never answered: what the second waited for is what the first left, by the bridge's own account,
+// so no clock is read here and a loaded machine only makes it less, down to a second call that is
+// not sent, which waited 0 and is the same proof. The bound is 6 less the half second, with a tenth
+// for a sleep that ends early; a budget given anew to each call would say 6. What is left to a
+// stall is engine.info's own answer: an in-process round trip with 5.5 s to spare.
+TEST_CASE("mcp: a tool of several calls spends one timeout_s over all of them") {
+  SlowHost host;
+  net::Server server;
+  std::string error;
+  REQUIRE_MESSAGE(server.start(0, host, error), error);
+  mcp::BridgeOptions options;
+  options.actor = "mcp-test";
+  options.connect_port = server.port();
+  options.connect_token = "test-token";
+  options.call_timeout_ms = 60'000;
+  options.long_call_timeout_ms = 60'000;
+  {
+    mcp::Bridge bridge(options);
+    REQUIRE_MESSAGE(bridge.start(error), error);
+    const u32 generation = bridge.host().generation();
+
+    host.leave_ping_unanswered(true);
+    const JsonValue late = call_tool(bridge, "host_info", R"({"timeout_s":6})");
+    CHECK(mcp::bool_of(late, "isError"));
+    const JsonValue* data = late.find("structuredContent");
+    REQUIRE(data != nullptr);
+    const JsonValue* failed = data->find("error");
+    REQUIRE(failed != nullptr);
+    CHECK(mcp::text_of(*failed, "method") == "engine.ping");
+    CHECK(mcp::bool_of(*failed, "timed_out"));
+    CHECK(mcp::real_of(*failed, "timeout_s") == 6.0);
+    const bool sent_late = failed->find("seconds") != nullptr;
+    const f64 waited = mcp::real_of(*failed, "seconds");
+    CHECK(waited <= 5.6);
+    // The host is not the bridge's: it was left running, on the connection it had.
+    const std::string hint = mcp::text_of(*failed, "hint");
+    if (sent_late) {
+      CHECK(hint.find("still working on it") != std::string::npos);
+    } else {
+      MESSAGE(
+          "engine.info used the call's whole timeout_s: engine.ping was not sent, and the hint "
+          "was not read");
+    }
+    CHECK(bridge.host().running());
+
+    // The next call has no timeout_s and none of the last one's: it is answered as ever.
+    host.leave_ping_unanswered(false);
+    const JsonValue plain = call_tool(bridge, "host_info", "{}");
+    CHECK_FALSE(mcp::bool_of(plain, "isError"));
+    CHECK(bridge.host().generation() == generation);
+
+    // The host is sent the tool's own arguments and never the bridge's.
+    const JsonValue budgets = call_tool(bridge, "budgets", R"({"timeout_s":1e9})");
+    CHECK_FALSE(mcp::bool_of(budgets, "isError"));
+    const std::string sent = host.last("engine.budgets");
+    CHECK(sent.find("\"params\":{}") != std::string::npos);
+    CHECK(sent.find("timeout") == std::string::npos);
+    const JsonValue* applied = budgets.find("structuredContent");
+    REQUIRE(applied != nullptr);
+    CHECK(mcp::real_of(*applied, "timeout_s_applied") == 60.0);
+
+    // A connection made again inside a call is not taken from the call's time: the host takes 3.5 s
+    // over the new connection's client.hello, and a call given 3 s is still answered. Load makes
+    // the first longer, which is no matter; the call has its 3 s for one in-process round trip.
+    host.take_over_hello(3500);
+    bridge.host().stop();
+    const JsonValue again = call_tool(bridge, "budgets", R"({"timeout_s":3})");
+    CHECK_FALSE(mcp::bool_of(again, "isError"));
+    CHECK(bridge.host().generation() == generation + 1);
+  }
+  server.stop();
 }

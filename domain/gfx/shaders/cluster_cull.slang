@@ -186,6 +186,11 @@ static const uint k_cull_rejected = 0u;
 static const uint k_cull_hidden = 1u;
 static const uint k_cull_kept = 2u;
 
+// gfx::k_spec_kept_unlisted (R435; `append_instance_items`, below): set by a renderer that traces
+// its primary rays with `renderer.cull.kept_unlisted` on. False, the default, and the test it
+// stands before is not in the pipeline.
+[vk::constant_id(435)] const bool k_kept_unlisted = false;
+
 // gfx::CullParams::hiz_flags and the debug counters' layout (gfx::k_hidden_*).
 static const uint k_cull_hiz_lod_only = 1;
 static const uint k_cull_hiz_term_foliage = 2;
@@ -1100,8 +1105,11 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
   }
   // The cross-fade's table (alpha_mask.slang, `fade_keeps`): every pair this view draws or casts
   // with, its two splits and its instance's seed, read by the masked readers of this frame only.
-  // The seed is the instance's placement (`fade_seed`, scene.slang), never `instance_index`, which
-  // follows the order the instances arrived in (R170).
+  // A traced frame's views write one table, and two that keep a pair write it the same word, since
+  // everything the splits come from is the frame's (`renderer::fade_table_address`, R438): a term
+  // of a view's own here would let one view's ray read another view's answer. The seed is the
+  // instance's placement (`fade_seed`, scene.slang), never `instance_index`, which follows the
+  // order the instances arrived in (R170).
   // Under the accumulation the splits are turned with the phase (`fade_turn`): a pixel's threshold
   // then takes every 1/n of the ring over a cycle of n, so it is kept in its band's share of the
   // frames and the two levels blend; a pair outside every band keeps its "everything" as it is.
@@ -1175,7 +1183,8 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
   // (docs/subsystems/gfx.md, "The tie rule"). A pair is drawn at most once per view per frame —
   // pass 2 skips what pass 1 drew, the software and hardware runs split the survivors, a caster is
   // not drawn — so one word per pair per view is enough, and a word left over from an earlier
-  // frame is never read: only a pair this frame drew can be under a pixel.
+  // frame is never read: a pair under a pixel is one this frame drew, or (R435) one of a kept
+  // structure the lists leave out, which is rigid, and only a deformed instance's word is read.
   if (params->pair_entries != 0) {
     uint* pair_entries = (uint*)params->pair_entries;
     pair_entries[pair] = entry;
@@ -1328,6 +1337,13 @@ void cull_instances_main(uint3 thread_id : SV_DispatchThreadID) {
 // A surviving instance's items, a run of k_cull_item_pairs of its clusters, one atomic a wave. Every
 // lane of the wave calls it. With `k_cull_census` the wave's survivors are added to the pad word
 // behind the run's count (R188 stage 0).
+//
+// **Under `k_kept_unlisted` an instance whose structure is kept appends none** (R435; renderer.md,
+// "A kept structure's instance leaves the traced lists"): the top level names its mesh's static
+// structure whatever this pass says, the records pass drops its entries, a hit on it names its own
+// cluster, and no ray asks its fade word (alpha_mask.slang, `ray_fade_keeps`), so no pass that
+// makes the picture reads what listing it writes. The record is in hand for the mesh, so the test
+// adds no load. The census still counts it a survivor.
 void append_instance_items(CullParams* params, uint i, bool survives) {
   if ((params->cull_flags & k_cull_census) != 0u) {
     const uint kept = WaveActiveCountBits(survives);
@@ -1339,6 +1355,7 @@ void append_instance_items(CullParams* params, uint i, bool survives) {
     MeshDesc* meshes = (MeshDesc*)params->meshes;
     const uint clusters = meshes[instances[i].mesh].cluster_count;
     n = (clusters + k_cull_item_pairs - 1u) / k_cull_item_pairs;
+    if (k_kept_unlisted && (instances[i].flags & k_instance_static_rt) != 0u) n = 0u;
   }
   const uint total = WaveActiveSum(n);
   if (total == 0u) return;

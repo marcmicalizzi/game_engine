@@ -23,8 +23,9 @@
 //   [-] derived data      the procedural rock's GLB, written once under a name that is its hash
 //   [-] protocol methods  none: a layer reaches the host as a scene's placements entry
 //   [-] tunables          none: a layer's budget is its own data
-//   [x] LOD policy        the budget: a kind's `far` (rings past it place none of it) and the
-//                         layer's `per_tile` cap; far tiers place fewer kinds, not smaller meshes
+//   [x] LOD policy        the budget: a kind's `far` (rings past it place none of it, or, where the
+//                         host asks, only what is still large enough to see: W84) and the layer's
+//                         `per_tile` cap; far tiers place fewer kinds, not smaller meshes
 //   [x] determinism       "derived": integer millimetres and a pure hash, no C-library rounding
 //   [x] zero cost unused  a scene that names no layer never calls it; OFF removes it
 //   [x] docs, tests, size table
@@ -182,6 +183,19 @@ struct Site {
   PlaceCounts* counts = nullptr;
 };
 
+// **What a ring places of a layer** (W84; scatter.md, "A large placement is kept by its size"), a
+// bit a kind: `whole`, every placement of the kind; `some`, only the ones the ring still sees by
+// their own size. A kind in neither is left out.
+struct RingKinds {
+  u32 whole = 0;
+  u32 some = 0;
+};
+
+// A ring that keeps part of a kind draws a tier of its own, numbered from here by the ring: past
+// every count of kinds left out (`k_max_kinds`).
+inline constexpr u32 k_some_tier = 64;
+static_assert(k_some_tier > k_max_kinds, "a ring's own tier is no count of kinds");
+
 // The layer read, checked and turned into the integers it decides in: what every query runs
 // against. Immutable once opened, so `place` may run on as many threads as there are tiles.
 class Placer {
@@ -226,8 +240,20 @@ class Placer {
   // radius: the largest `clear` of the kinds, millimetres.
   i64 earlier_reach_mm() const noexcept;
 
-  // The kinds a ring places: those whose `far` is 0 or past the ring's nearest tile.
+  // The same with some kinds kept by size: every placement of the kinds in `kinds.whole`, and of
+  // those in `kinds.some` the ones scaled at least `kept_scale[kind]`. Decided after the cap like
+  // the mask, so it only leaves some out.
+  void place_tile(scene_gen::TileCoord tile, const Site& site, RingKinds kinds,
+                  std::span<const f32> kept_scale, Vector<Point>& out) const;
+
+  // The kinds a ring's distance places: those whose `far` is 0 or past the ring's nearest tile.
   u32 ring_kind_mask(const scene_gen::Context& context) const noexcept;
+  // The kinds a ring places (W84): those, and past their `far` the kinds the host still sees some
+  // or all of by size (`scene_gen::Context::kept_scale`). With none said it is the mask, whole.
+  RingKinds ring_kinds(const scene_gen::Context& context) const noexcept;
+  // The far tier a ring draws, the generator's `representation`: how many kinds it leaves out, or
+  // `k_some_tier` and the ring where it keeps part of one.
+  u8 ring_tier(const scene_gen::Context& context) const noexcept;
 
  private:
   struct Impl;

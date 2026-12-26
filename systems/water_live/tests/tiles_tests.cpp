@@ -62,6 +62,21 @@ TileTick at(u64 tick) {
   return t;
 }
 
+// A flowing reach of `nx` x `ny` cells with its corner at world cell (cx, cz), walls along it: a
+// flux edge west of a third of a m^2/s in every cell, a critical edge east, 0.35 m deep.
+constexpr f64 k_reach_m2s = 1.0 / 3.0;
+DomainDesc fed_reach(u32 nx, u32 ny, i32 cx, i32 cz) {
+  DomainDesc d = flat_area(nx, ny, cx, cz);
+  d.depth_m.assign(nx * ny, 0.35);
+  d.hu_m2s.assign(nx * ny, k_reach_m2s);
+  d.hv_m2s.assign(nx * ny, 0.0);
+  d.edges.west = water_state::Edge::flux;
+  d.edges.east = water_state::Edge::critical;
+  d.edge_discharge_m3s[water_live::k_edge_west] =
+      k_reach_m2s * static_cast<f64>(ny) * static_cast<f64>(d.grid.cell_m);
+  return d;
+}
+
 }  // namespace
 
 TEST_CASE("water_live: every tile awake steps as one grid over the area, to the bit") {
@@ -430,6 +445,360 @@ TEST_CASE("water_live: a tile beside a sleeping one meets the baked answer throu
   CHECK(a.seam_out_by_side_m3[water_live::k_edge_east] >= 0.5 * through);
   CHECK(std::fabs(a.woken_m3 - a.retired_m3 - a.seam_out_m3 - a.edge_out_m3 + a.roundoff_m3) <=
         rounding_bound(a.substeps, 64u * 64u, a.woken_m3));
+}
+
+TEST_CASE("water_live: a reach cut by a tile line settles to the uncut flow") {
+  // W378. A reach 4 m long and twelve cells (3 m) across, fed 1 m^3/s by a flux edge, settled by
+  // itself for 30 s from a depth that is not its own: once as one grid with no tiles and once cut
+  // along its length into two tiles of 6 and 6 cells, 3 and 9, 1 and 11. Each tile's grid reaches
+  // one cell into the other. Were that cell a cell of the flux edge too, a tile of n cells would
+  // keep n / (n + 1) of its share, and the cut reach would settle to 0.857, 0.863 and 0.882 of the
+  // discharge: at least 118 times the thousandth asked here. The answer is the same in every row,
+  // so the tiles' shares are the uncut edge's own and only rounding parts the two flows.
+  // Settled: the reach relaxes in S / 1.5 Q = 2.8 s behind a critical outlet, so 30 s is over ten
+  // times that and e^-10 of the start is left; the last second's inflow and outflow say so.
+  const DomainDesc whole = fed_reach(16, 12, 0, 0);
+  const f64 q = whole.edge_discharge_m3s[water_live::k_edge_west];
+  water_state::Config c;
+  c.nx = 16;
+  c.ny = 12;
+  c.cell_m = static_cast<f64>(whole.grid.cell_m);
+  c.edges = whole.edges;
+  water_state::Solver one(c);
+  Vector<f64> manning(whole.bed_m.size(), whole.manning);
+  for (u32 i = 0; i < whole.bed_m.size(); ++i) {
+    one.depth()[i] = whole.depth_m[i];
+    one.momentum_x()[i] = whole.hu_m2s[i];
+  }
+  water_state::Inputs in;
+  in.bed_m = {whole.bed_m.data(), whole.bed_m.size()};
+  in.manning = {manning.data(), manning.size()};
+  in.edge_discharge_m3_per_s[water_live::k_edge_west] = q;
+  for (u32 k = 0; k < 1740; ++k)
+    one.advance(in, k_tick_s);
+  one.reset_ledger();
+  for (u32 k = 0; k < 60; ++k)
+    one.advance(in, k_tick_s);
+  const f64 entered = -one.ledger().edge_out_m3[water_live::k_edge_west];
+  const f64 left = one.ledger().edge_out_m3[water_live::k_edge_east];
+  MESSAGE("the uncut reach's last second: " << entered << " m3 in, " << left << " m3 out");
+  // The flux edge passes its discharge to the ghosts' approximation (0.05 % where W255 read it).
+  REQUIRE(std::fabs(entered - q) <= 1e-2 * q);
+  REQUIRE(std::fabs(entered - left) <= 1e-3 * q);
+
+  f64 worst = 0.0;
+  for (const u32 low : {6u, 3u, 1u}) {
+    CAPTURE(low);
+    // The tile line stands `low` cells in: the corner at world cell 64 - low across the flow.
+    const DomainDesc cut = fed_reach(16, 12, 0, 64 - static_cast<i32>(low));
+    TiledArea tiles;
+    std::string error;
+    REQUIRE_MESSAGE(tiles.create(cut, {}, &error), error);
+    REQUIRE(tiles.tile_count() == 2u);
+    REQUIRE(tiles.rect(0).ny == low);
+    tiles.wake(0, TileWake::event);
+    tiles.wake(1, TileWake::event);
+    for (u32 k = 0; k < 1800; ++k)
+      tiles.advance(k_tick_s);
+    // The tiles stepped: 1800 ticks, each at least one sub-step.
+    REQUIRE(tiles.account().substeps >= 1800u);
+    f64 depth_off = 0.0;
+    f64 flow_off = 0.0;
+    for (u32 y = 0; y < 12; ++y) {
+      for (u32 x = 0; x < 16; ++x) {
+        const u32 i = y * 16 + x;
+        const f64 h = one.depth()[i];
+        const f64 hu = one.momentum_x()[i];
+        depth_off = std::fmax(depth_off, std::fabs(tiles.depth(x, y) - h) / h);
+        flow_off = std::fmax(flow_off, std::fabs(tiles.momentum_x(x, y) - hu) / hu);
+      }
+    }
+    MESSAGE("cut at " << low << " of 12 cells, " << tiles.account().substeps
+                      << " sub-steps: the worst cell's depth is off by " << depth_off
+                      << " of the uncut flow's and its discharge by " << flow_off);
+    CHECK(depth_off <= 1e-3);
+    CHECK(flow_off <= 1e-3);
+    worst = std::fmax(worst, std::fmax(depth_off, flow_off));
+  }
+  MESSAGE("the worst cell of the three cuts is off by " << worst << " of the uncut flow");
+  // The thousandth is what the row asks. The two flows differ by rounding alone, 7e-16 when this
+  // first ran (2026-12-22, msvc-debug), so a fault far under the thousandth is caught here.
+  CHECK(worst <= 1e-13);
+}
+
+TEST_CASE("water_live: the account closes where a halo ends on an edge that is not a wall") {
+  // W378. A reach of 32 x 66 cells whose tile lines cut it into two tiles along the flow and three
+  // across, one, 64 and one cell wide, so the middle row's grids have a halo at both ends of their
+  // sides and the outer rows' at one. The water runs east and slants south, out over an
+  // outflow-only bank. With every tile awake, halos end on the flux edge, the critical one and the
+  // bank; with the middle east tile (3) asleep they end on its three seams too: a stage edge east
+  // of tile 2, a flux edge north of tile 1, a stage edge south of tile 5. A crossing counted by two
+  // tiles, or one counted and thrown away with a halo's update, is a cell's share of a side's
+  // discharge, hundredths of a m^3 in the second this runs; the bound is the rounding's.
+  DomainDesc d = fed_reach(32, 66, 48, 63);
+  d.hv_m2s.assign(32u * 66u, -0.05);
+  d.edges.south = water_state::Edge::outflow;
+  for (const bool asleep : {false, true}) {
+    CAPTURE(asleep);
+    TiledArea tiles;
+    std::string error;
+    REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
+    REQUIRE(tiles.tiles_x() == 2u);
+    REQUIRE(tiles.tiles_y() == 3u);
+    REQUIRE(tiles.rect(0).nx == 16u);
+    REQUIRE(tiles.rect(0).ny == 1u);
+    REQUIRE(tiles.rect(2).ny == 64u);
+    REQUIRE(tiles.rect(4).ny == 1u);
+    for (u32 t = 0; t < tiles.tile_count(); ++t)
+      if (!asleep || t != 3) tiles.wake(t, TileWake::event);
+    const water_live::TileEdges west = tiles.tile_edges(2);
+    REQUIRE(west.edges.west == water_state::Edge::flux);
+    REQUIRE(west.halo[water_live::k_edge_south]);
+    REQUIRE(west.halo[water_live::k_edge_north]);
+    if (asleep) {
+      REQUIRE(west.edges.east == water_state::Edge::stage);
+      REQUIRE(tiles.tile_edges(1).edges.north == water_state::Edge::flux);
+      REQUIRE(tiles.tile_edges(5).edges.south == water_state::Edge::stage);
+    } else {
+      REQUIRE(tiles.tile_edges(3).edges.east == water_state::Edge::critical);
+    }
+    for (u32 k = 0; k < 60; ++k)
+      tiles.advance(k_tick_s);
+    const water_live::TileAccount& a = tiles.account();
+    // The tiles stepped: sixty ticks, each at least one sub-step. An area that never stepped would
+    // close its account at nothing crossed.
+    REQUIRE(a.substeps >= 60u);
+    const f64 expect =
+        a.woken_m3 - a.retired_m3 + a.source_m3 - a.edge_out_m3 - a.seam_out_m3 + a.roundoff_m3;
+    const f64 error_m3 = tiles.volume_m3() - expect;
+    // The rounding of the water laid and of what ran through in the second, a discharge in and as
+    // much out at most twice over, the crossings being rounded once more by the edges' sums.
+    const f64 through = 4.0 * d.edge_discharge_m3s[water_live::k_edge_west];
+    const f64 bound = 2.0 * rounding_bound(a.substeps, 32u * 66u, a.woken_m3 + through);
+    MESSAGE("tile 3 " << std::string(asleep ? "asleep" : "awake") << ": edges out " << a.edge_out_m3
+                      << " m3, seams out " << a.seam_out_m3 << " m3, the account off by "
+                      << error_m3 << " m3 of " << bound);
+    CHECK(std::fabs(error_m3) <= bound);
+    if (asleep) {
+      // The seams were crossed: 0.2 m^3/s in north of tile 1, over 5 m^3/s out east of tile 2.
+      CHECK(a.seam_in_by_side_m3[water_live::k_edge_north] > 0.1);
+      CHECK(a.seam_out_by_side_m3[water_live::k_edge_east] > 1.0);
+    } else {
+      CHECK(a.seam_out_m3 == 0.0);
+      // The area's own edge was crossed: tile 2's share of the flux edge is 64/66 of 5.5 m^3/s, in,
+      // so negative out. `advance` never clears the side's sum (a tick does): it is the second's.
+      CHECK(tiles.lip_out_m3(2, water_live::k_edge_west) < -1.0);
+    }
+  }
+}
+
+TEST_CASE("water_live: a cut flux edge brings in the declared discharge whatever the baked sum") {
+  // W380. The reach of twelve cells across cut by a tile line into 3 and 9, its baked momenta 0.9
+  // of the discharge its flux edge declares, as a baked answer that is not quite the area's own
+  // leaves them. The tiles' parts are the declared discharge's, 3 and 9 twelfths, and add up to it;
+  // taken from the momenta themselves they would be 0.9 of it, and so would the water.
+  DomainDesc d = fed_reach(16, 12, 0, 61);
+  const f64 q = d.edge_discharge_m3s[water_live::k_edge_west];
+  d.hu_m2s.assign(16u * 12u, 0.9 * k_reach_m2s);
+  TiledArea tiles;
+  std::string error;
+  REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
+  REQUIRE(tiles.tile_count() == 2u);
+  REQUIRE(tiles.rect(0).ny == 3u);
+  // Each tile's own part: its edge while the other sleeps.
+  const water_live::TileEdges low = tiles.tile_edges(0);
+  const water_live::TileEdges high = tiles.tile_edges(1);
+  tiles.wake(0, TileWake::event);
+  tiles.wake(1, TileWake::event);
+  REQUIRE(low.edges.west == water_state::Edge::flux);
+  REQUIRE(high.edges.west == water_state::Edge::flux);
+  // Twelve equal terms summed in two groups, a division and a product: a few roundings each.
+  const f64 low_q = low.discharge_m3s[water_live::k_edge_west];
+  const f64 high_q = high.discharge_m3s[water_live::k_edge_west];
+  CHECK(std::fabs(low_q - 0.25 * q) <= 1e-14 * q);
+  CHECK(std::fabs(high_q - 0.75 * q) <= 1e-14 * q);
+  CHECK(std::fabs(low_q + high_q - q) <= 1e-14 * q);
+  // And the water: a second of it, counted at the edge (`advance` never clears a side's sum). The
+  // flux edge passes its discharge to the ghosts' approximation, a hundredth allowed; the momenta's
+  // sum would be a tenth short.
+  for (u32 k = 0; k < 60; ++k)
+    tiles.advance(k_tick_s);
+  REQUIRE(tiles.account().substeps >= 60u);
+  const f64 entered = -tiles.lip_out_m3(0, water_live::k_edge_west) -
+                      tiles.lip_out_m3(1, water_live::k_edge_west);
+  MESSAGE("a second's inflow over the cut edge: " << entered << " m3 of " << q << " declared");
+  CHECK(std::fabs(entered - q) <= 1e-2 * q);
+
+  // A baked answer that runs out over the low tile's cells gives that tile no part, and the other
+  // the whole discharge, to the bit.
+  for (u32 y = 0; y < 3; ++y)
+    d.hu_m2s[y * 16u] = -0.1;
+  TiledArea turned;
+  REQUIRE_MESSAGE(turned.create(d, {}, &error), error);
+  CHECK(turned.tile_edges(0).edges.west == water_state::Edge::outflow);
+  CHECK(turned.tile_edges(1).edges.west == water_state::Edge::flux);
+  CHECK(turned.tile_edges(1).discharge_m3s[water_live::k_edge_west] == q);
+  // One that stands still along the edge splits nothing: the tiles take their cells' parts.
+  d.hu_m2s.assign(16u * 12u, 0.0);
+  TiledArea still;
+  REQUIRE_MESSAGE(still.create(d, {}, &error), error);
+  CHECK(still.tile_edges(0).edges.west == water_state::Edge::flux);
+  CHECK(still.tile_edges(0).discharge_m3s[water_live::k_edge_west] == 0.25 * q);
+  CHECK(still.tile_edges(1).discharge_m3s[water_live::k_edge_west] == 0.75 * q);
+}
+
+TEST_CASE("water_live: a cut flux edge steps as one grid while the live depths are not the baked") {
+  // W379. The reach of twelve cells across, cut by a tile line into 6 and 6 cells, 3 and 9, 1 and
+  // 11, every tile awake, beside the uncut grid from the same state, compared to the bit at every
+  // tick of two seconds. Two states whose depths across the flux edge the baked answer does not
+  // have, so that shares taken from it would part the two at the first tick:
+  //   - leaning: a level baked answer 0.35 m deep, and live water a centimetre deeper a cell across
+  //     the flow (0.35 m to 0.46 m), which then sloshes from bank to bank;
+  //   - a dry low tile: the baked answer 0.2 m deep over the high tile alone. The live water runs
+  //     out over the low tile's dry floor, and once it is wet there the edge feeds it too, where
+  //     the baked answer's part for it is nothing for good.
+  // One sub-step a tick, as both ran on 2026-12-24: by hand the limit is about 0.0187 s in the first
+  // (|u| + c 3.6 m/s at the critical edge's ghosts and |v| + c 2.45) and 0.0218 s in the second
+  // (2.4, and 2.8 at Ritter's tip), over the tick's 0.0167. Past the limit the tiles take the length
+  // of the slowest tile and one grid that of its cells and ghosts together, which need not be one
+  // figure, so a sub-step a tick is required of both.
+  for (const bool dry_low : {false, true}) {
+    CAPTURE(dry_low);
+    for (const u32 low : {6u, 3u, 1u}) {
+      CAPTURE(low);
+      DomainDesc d = fed_reach(16, 12, 0, 64 - static_cast<i32>(low));
+      if (dry_low) {
+        for (u32 i = 0; i < 16u * 12u; ++i) {
+          d.depth_m[i] = i / 16 < low ? 0.0 : 0.2;
+          d.hu_m2s[i] = i / 16 < low ? 0.0 : 0.1;
+        }
+        d.edge_discharge_m3s[water_live::k_edge_west] = 0.1 * 12.0 * 0.25;
+      }
+      const f64 q = d.edge_discharge_m3s[water_live::k_edge_west];
+      TiledArea tiles;
+      std::string error;
+      REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
+      REQUIRE(tiles.tile_count() == 2u);
+      REQUIRE(tiles.rect(0).ny == low);
+      tiles.wake(0, TileWake::event);
+      tiles.wake(1, TileWake::event);
+      if (!dry_low) {
+        for (u32 t = 0; t < 2; ++t) {
+          const water_live::TileRect r = tiles.rect(t);
+          std::span<f64> h = tiles.page_depth(t);
+          for (u32 y = 0; y < r.ny; ++y)
+            for (u32 x = 0; x < r.nx; ++x)
+              h[y * r.nx + x] += 0.01 * static_cast<f64>(r.y0 + y);
+        }
+      }
+      // Both tiles are flux edges handed the whole discharge, which the step shares.
+      for (u32 t = 0; t < 2; ++t) {
+        REQUIRE(tiles.tile_edges(t).edges.west == water_state::Edge::flux);
+        REQUIRE(tiles.tile_edges(t).discharge_m3s[water_live::k_edge_west] == q);
+      }
+
+      water_state::Config c;
+      c.nx = 16;
+      c.ny = 12;
+      c.cell_m = static_cast<f64>(d.grid.cell_m);
+      c.edges = d.edges;
+      water_state::Solver one(c);
+      Vector<f64> manning(d.bed_m.size(), d.manning);
+      for (u32 i = 0; i < 16u * 12u; ++i) {
+        one.depth()[i] = tiles.depth(i % 16, i / 16);
+        one.momentum_x()[i] = d.hu_m2s[i];
+      }
+      water_state::Inputs in;
+      in.bed_m = {d.bed_m.data(), d.bed_m.size()};
+      in.manning = {manning.data(), manning.size()};
+      in.edge_discharge_m3_per_s[water_live::k_edge_west] = q;
+      u64 one_steps = 0;
+      u64 tile_steps = 0;
+      u32 differ = 0;       // cells and values apart, over every tick
+      u32 first_apart = 0;  // the first tick with one, from 1
+      f64 low_part = 0.0;   // the low tile's part of the first tick's inflow
+      for (u32 k = 1; k <= 120; ++k) {
+        one_steps += one.advance(in, k_tick_s);
+        tile_steps += tiles.advance(k_tick_s);
+        for (u32 i = 0; i < 16u * 12u; ++i) {
+          differ += tiles.depth(i % 16, i / 16) != one.depth()[i] ? 1u : 0u;
+          differ += tiles.momentum_x(i % 16, i / 16) != one.momentum_x()[i] ? 1u : 0u;
+          differ += tiles.momentum_y(i % 16, i / 16) != one.momentum_y()[i] ? 1u : 0u;
+        }
+        if (differ != 0 && first_apart == 0) first_apart = k;
+        if (k == 1) {
+          const f64 low_in = -tiles.lip_out_m3(0, water_live::k_edge_west);
+          low_part = low_in / (low_in - tiles.lip_out_m3(1, water_live::k_edge_west));
+        }
+      }
+      MESSAGE("cut at " << low << " of 12 cells: " << differ << " values apart, the first at tick "
+                        << first_apart << "; the low tile took " << low_part
+                        << " of the first tick's inflow, " << tile_steps << " sub-steps");
+      REQUIRE(one_steps == 120u);
+      REQUIRE(tile_steps == 120u);
+      CHECK(differ == 0u);
+      // The subject is there: the live depths split the inflow unlike the baked answer's low / 12
+      // (by h^(5/3), 0.88, 0.82 and 0.78 of it in the leaning state), and the tile the baked answer
+      // is dry over is fed in the end.
+      if (dry_low) {
+        CHECK(low_part == 0.0);
+        CHECK(tiles.lip_out_m3(0, water_live::k_edge_west) < 0.0);
+      } else {
+        CHECK(low_part < 0.95 * static_cast<f64>(low) / 12.0);
+      }
+    }
+  }
+}
+
+TEST_CASE("water_live: a sleeping tile keeps its part of a flux edge and the rest is shared") {
+  // W379. A reach of 66 cells across in three tiles of one, 64 and one cell, a sixty-sixth of the
+  // discharge a cell by the baked answer. The two outer tiles are no neighbours, so what one of
+  // them wakes to must reach the other over the sleeping tile between them. Every inflow is a
+  // second's, counted at the edge: `advance` never clears a side's sum.
+  const DomainDesc d = fed_reach(16, 66, 0, 63);
+  const f64 q = d.edge_discharge_m3s[water_live::k_edge_west];
+  TiledArea tiles;
+  std::string error;
+  REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
+  REQUIRE(tiles.tile_count() == 3u);
+  REQUIRE(tiles.rect(0).ny == 1u);
+  REQUIRE(tiles.rect(1).ny == 64u);
+  const auto handed = [&tiles](u32 tile) {
+    return tiles.tile_edges(tile).discharge_m3s[water_live::k_edge_west];
+  };
+  const auto second = [&tiles] {
+    f64 before = 0.0;
+    f64 after = 0.0;
+    for (u32 t = 0; t < 3; ++t)
+      before += tiles.lip_out_m3(t, water_live::k_edge_west);
+    for (u32 k = 0; k < 60; ++k)
+      tiles.advance(k_tick_s);
+    for (u32 t = 0; t < 3; ++t)
+      after += tiles.lip_out_m3(t, water_live::k_edge_west);
+    return before - after;
+  };
+  const f64 cell_q = q / 66.0;
+  tiles.wake(0, TileWake::event);
+  CHECK(std::fabs(handed(0) - cell_q) <= 1e-14 * q);
+  const f64 alone = second();
+  CHECK(std::fabs(alone - cell_q) <= 1e-2 * cell_q);
+  tiles.wake(2, TileWake::event);
+  CHECK(std::fabs(handed(0) - 2.0 * cell_q) <= 1e-14 * q);
+  CHECK(handed(2) == handed(0));
+  // Tile 0 left with the edge it had would bring in half its part: 1.5 cells' for the two.
+  const f64 outer = second();
+  CHECK(std::fabs(outer - 2.0 * cell_q) <= 1e-2 * 2.0 * cell_q);
+  tiles.wake(1, TileWake::event);
+  for (u32 t = 0; t < 3; ++t)
+    CHECK(handed(t) == q);
+  const f64 all = second();
+  CHECK(std::fabs(all - q) <= 1e-2 * q);
+  MESSAGE("a second's inflow: one outer tile " << alone << ", both " << outer << ", all three "
+                                               << all << " m3 of " << q);
+  REQUIRE(tiles.account().substeps >= 180u);
+  tiles.retire(2, false);
+  CHECK(std::fabs(handed(0) - 65.0 * cell_q) <= 1e-14 * q);
+  CHECK(handed(1) == handed(0));
 }
 
 TEST_CASE(

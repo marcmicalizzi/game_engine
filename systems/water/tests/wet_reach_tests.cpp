@@ -10,9 +10,15 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/cluster_cull.h>
+#include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline.h>
+#include <domain/gfx/reflect_cut.h>
 #include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/sward_card.h>
+#include <domain/gfx/sward_shade.h>
+#include <domain/gfx/vertex_color.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wet_ground.h>
 #include <domain/gfx/wet_reach.h>
 #include <foundation/tunables/tunables.h>
@@ -142,7 +148,7 @@ Vec3 to_reference(const World& w, u32 i, Vec3 p) {
   return Vec3{p.x - zero.x, p.y - zero.y, p.z - zero.z};
 }
 
-// Whether the walk (visibility_resolve.slang, `water_ground_wetness_of`) asks a record's formula at
+// Whether the walk (water_ground.slang, `water_ground_wetness_of`) asks a record's formula at
 // a point of the reference's frame: a body's own height test in its box, or a bank that wets it. A
 // body asked may still answer nothing (a swash's front is elsewhere): the table has to hold it.
 bool walk_asks(const World& w, Vec3 p) {
@@ -424,9 +430,22 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
     const bool water = (gfx::k_resolve_class_water_mask & (1u << c)) != 0u;
     CHECK(spec.count == (water ? 1u : 0u));
   }
-  // The fullest word the resolve can be made with, every scene fact and every switch of the water's
-  // off its default, still has room: eleven of the twelve.
+  // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
+  // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
+  // switch on. Twelve constants first, then each of the others added alone, so that one that stops
+  // being set, or that takes another's place, is named; twenty-five in all, and there is room.
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides(
+          "renderer.water.shore_fade=baked,renderer.water.underwater=false,"
+          "renderer.sward.vertex_shade=false,renderer.sward.card_law=false,"
+          "renderer.water.live_flume_slope=false,renderer.water.live_detail=false,"
+          "renderer.reflect.cut_m=0,renderer.water.channel_flume=false,"
+          "renderer.ambient.highlight=false");
+    }
+  } restore;
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
+  REQUIRE(tunables::apply_overrides("renderer.water.underwater=true"));
   ScenePipelineFacts full;
   full.water = true;
   full.wet_reach = true;
@@ -436,9 +455,51 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   full.reflect = true;
   full.transmit = true;
   full.projection = false;
-  const ResolvePipelineChoice most =
-      resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
-  REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=baked"));
-  CHECK(most.specialization.count == 11u);
-  CHECK(most.specialization.count <= gfx::k_max_specialization);
+  const u32 word = gfx::k_resolve_diagnose_webs | gfx::k_resolve_diagnose_water_live;
+  const auto made = [&] { return resolve_pipeline_choice(full, true, word).specialization; };
+  gfx::Specialization fullest = made();
+  CHECK(fullest.count == 12u);
+  CHECK(spec_value(fullest, gfx::k_spec_resolve_diagnose) == word);
+  // `id` is not in the word before what sets it, and is the one constant more after.
+  const auto adds = [&](u32 id) {
+    CAPTURE(id);
+    const gfx::Specialization now = made();
+    CHECK(spec_value(fullest, id) == ~0u);
+    CHECK(spec_value(now, id) != ~0u);
+    CHECK(now.count == fullest.count + 1u);
+    fullest = now;
+  };
+  // Every module's: G245's, G305's and R458's switches (off).
+  REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true"));
+  adds(gfx::k_spec_sward_shade);
+  REQUIRE(tunables::apply_overrides("renderer.sward.card_law=true"));
+  adds(gfx::k_spec_sward_card_law);
+  REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=true"));
+  adds(gfx::k_spec_highlight_occlusion);
+  // A live body's water: W365's and R274's switches (off).
+  REQUIRE(tunables::apply_overrides("renderer.water.live_flume_slope=true"));
+  adds(gfx::k_spec_water_live_flume);
+  REQUIRE(tunables::apply_overrides("renderer.water.live_detail=true"));
+  adds(gfx::k_spec_water_live_detail);
+  // What the renderer or the scene says: R380's pass, R244's colours, R261's tints, W133's caps.
+  full.water_reflect_pass = true;
+  adds(gfx::k_spec_water_reflect_pass);
+  full.vertex_color = true;
+  adds(gfx::k_spec_scene_vertex_color);
+  full.tint = true;
+  adds(gfx::k_spec_scene_tint);
+  full.whitecaps = true;  // W133: an open body of the scene carries whitecaps
+  adds(gfx::k_spec_water_whitecaps);
+  full.pane_share = true;  // R270: a transmitting material, loaded with its share given up
+  adds(gfx::k_spec_transmit_share);
+  full.coat = true;  // R469: a material with a clear coat, loaded with its switch on
+  adds(gfx::k_spec_scene_coat);
+  // R253's switch (0), on every traced module where a material may reflect.
+  REQUIRE(tunables::apply_overrides("renderer.reflect.cut_m=100"));
+  adds(gfx::k_spec_reflect_cut);
+  // W387's switch (off), on every water module.
+  REQUIRE(tunables::apply_overrides("renderer.water.channel_flume=true"));
+  adds(gfx::k_spec_water_channel_flume);
+  CHECK(fullest.count == 25u);
+  CHECK(fullest.count <= gfx::k_max_specialization);
 }

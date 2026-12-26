@@ -69,9 +69,9 @@ u32 water_reflect_shadow_flags(u64 frame_index) noexcept;
 // bits, `..._lite_ambient` or `..._lite_root`.
 u32 water_reflect_lite_word() noexcept;
 
-// `renderer.water.live_relief_mm` (0, off; R273, 2026-12-16; water.md, "Thin live water on the
-// ground"): a relief, metres, that the GPU scene packs into every terrain layer's entry for thin
-// live water's film to take its knee at, read when a scene is loaded; 0 packs none. A stand-in
+// `renderer.water.live_relief_mm` (0, off; R273, 2026-12-16; water-shading.md, "Thin live water on
+// the ground"): a relief, metres, that the GPU scene packs into every terrain layer's entry for
+// thin live water's film to take its knee at, read when a scene is loaded; 0 packs none. A stand-in
 // for each layer's own relief until a layer declares one, there to be looked at before it is kept.
 f32 water_live_relief_tunable_m() noexcept;
 
@@ -92,5 +92,25 @@ void water_shore_fade_specialize(gfx::Specialization& spec, bool water) noexcept
 // run the water module (`gfx::k_resolve_class_water_mask`, the water and the wet ground, which
 // holds the ground inside a live grid's film), so the mask is read here alone.
 void water_shore_fade_specialize_class(gfx::Specialization& spec, u32 resolve_class) noexcept;
+
+// `renderer.water.reflect_pass` (false; roadmap R380; resolve-in-passes.md, "The water's reflection
+// in a pass"): the water's reflection rays and the shading of what they meet in a compute pass
+// before the resolve, which reads the radiance. Read once, when a renderer is made
+// (`SceneRenderer::water_reflect_pass_built`); every later choice of a pipeline is by what it read
+// then, since the pass, its buffer and the resolve that reads it are one thing.
+bool water_reflect_pass_tunable() noexcept;
+
+// Sets `gfx::k_spec_water_reflect_pass` on `spec` where `on`, and leaves `spec` as it was otherwise:
+// a renderer without the pass asks for its pipelines with the words it gave before R380. That the
+// driver makes the same programs of the traced water modules, whose SPIR-V holds the new read, is
+// expected and yet to be read (resolve-in-passes.md). `on` is the renderer's answer, never the
+// tunable's: a resolve that reads planes no pass wrote would draw garbage.
+void water_reflect_pass_specialize(gfx::Specialization& spec, bool on) noexcept;
+// The same for a class's pipeline: the classes whose pixels may be water, as W373's above.
+void water_reflect_pass_specialize_class(gfx::Specialization& spec, bool on,
+                                         u32 resolve_class) noexcept;
+// The pass's module beside the resolve's of the same scene: the ground's layers and the stochastic
+// materials a hit samples are the resolve's modules' own difference, so the pass has it too.
+const char* water_reflect_pass_module(bool terrain, bool stochastic) noexcept;
 
 }  // namespace engine::renderer

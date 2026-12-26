@@ -118,7 +118,7 @@
           A flight whose entry carries `limits` is judged by Test-OccupancyLimits (T262): the entry's
           `limits.state` and the step's `state`, red (over, the flight's own summary quiet: T276),
           inconclusive (over, the summary not quiet, without the field, or unread), green, none.
-          -Previous <kept binaries> (T327; gate.md, "An over judged by a pair"): a flight over its
+          -Previous <kept binaries> (T327; gate-occupancy.md, "An over judged by a pair"): a flight over its
           limits, and only one, is flown again as the budgets' pair flies (a warm-up of the kept binary,
           then kept, tip, tip, kept, each recorded and read alike, every side `--ddc <repo>/ddc`) and
           judged by Test-OccupancyPair at the budget file's pair floor: pass and paired make it green,
@@ -371,7 +371,7 @@ function Get-FlightQuiet {
   [pscustomobject]@{ quiet = [bool]($s.PSObject.Properties['quiet'] -and $s.quiet); why = "the flight's summary: $(Format-MachineState $s)" }
 }
 
-# **A limit per pass and statistic** (T262; docs/ci/gate.md, "The limit per pass"). The budget file's
+# **A limit per pass and statistic** (T262; docs/ci/gate-occupancy.md, "The limit per pass"). The budget file's
 # occupancy flight carries `limits`: the frame's milliseconds at most (`frame_ms`), and per zone its
 # milliseconds at most (`ms`) and its SM issue and warps in flight at least (`issue`, `warps`, the
 # median's share, %), each outside the floor seven flights of one scene gave. A zone or the frame past
@@ -415,7 +415,7 @@ function Test-OccupancyLimits {
   return $r
 }
 
-# **The lines a pair reads** (T327; docs/ci/gate.md, "An over judged by a pair"): one flight's table
+# **The lines a pair reads** (T327; docs/ci/gate-occupancy.md, "An over judged by a pair"): one flight's table
 # against the limits, a line a statistic the limits hold (the frame's milliseconds, each zone's
 # milliseconds, SM issue and warps in flight), with its value, its limit and whether it is over by
 # Test-OccupancyLimits' own rule: milliseconds past theirs, a share under its limit only in a zone past
@@ -444,7 +444,7 @@ function Get-OccupancyLines {
 }
 
 <#
-  **An over judged by a pair** (T327; docs/ci/gate.md, "An over judged by a pair"). The budgets' pair
+  **An over judged by a pair** (T327; docs/ci/gate-occupancy.md, "An over judged by a pair"). The budgets' pair
   (ADR-0085; tools/lib/FrameBudget.psm1's Test-FrameBudgetPair) over the occupancy's lines: -Kept and
   -Tip are the two kept-binary flights' and the two tip flights' tables in flight order (kept 1,
   kept 2; tip 1, tip 2; $null for a flight that recorded none), -Sessions the four flights' session
@@ -502,7 +502,7 @@ function Test-OccupancyPair {
 
 # The column's state after a pair (T327): **a quiet over stays red whatever the pair says**
 # (ADR-0085 decision 2 holds the budgets' quiet over so, and whether the occupancy may differ is the
-# owner's choice, not made: docs/ci/gate.md, "What the owner decides about the pair", point 1), so the
+# owner's choice, not made: docs/ci/gate-occupancy.md, "What the owner decides about the pair", point 1), so the
 # pair over a red flight is evidence and decides nothing. Over a busy flight's inconclusive a pair that
 # settles decides (`pass` and `paired` green, `pair-over` red) and one that cannot (`busy`) leaves it.
 function Resolve-OccupancyPairState([string]$Before, [string]$Verdict) {

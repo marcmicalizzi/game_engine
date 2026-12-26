@@ -113,10 +113,16 @@ u64 shift_slots(std::span<const PairShift> runs) noexcept {
   return slots;
 }
 
-u32 shift_run_bound(u32 slots) noexcept { return slots; }
+u32 shift_run_bound(u32 slots, u32 tiles) noexcept {
+  const u64 by_slots = u64{slots} / k_shift_piece_slots + 1;
+  const u64 pieces = tiles != 0 ? std::min(u64{2} * tiles + 1, by_slots) : by_slots;
+  // The chunks' edges inside the tail, and one for each end that is not on one.
+  const u64 bound = pieces + slots / k_settle_chunk + 2;
+  return static_cast<u32>(std::min(bound, u64{slots}));  // never more than a run a slot
+}
 
-void reserve_shift_runs(Vector<PairShift>& runs, u32 slots) {
-  const u32 bound = shift_run_bound(slots);
+void reserve_shift_runs(Vector<PairShift>& runs, u32 slots, u32 tiles) {
+  const u32 bound = shift_run_bound(slots, tiles);
   if (runs.capacity() < bound) runs.reserve(bound);
 }
 

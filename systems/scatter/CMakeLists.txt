@@ -30,9 +30,12 @@ engine_module(NAME scatter LAYER systems OPTIONAL WHOLE_ARCHIVE GENERATOR placem
 # scatter_seam_tests.cpp: the exclusion by earlier placements and the moving ground, on the placer
 # and through the world's placements consumer (world: a non-capability module).
 # scatter_dense_tests.cpp: a dense tile's bytes pinned, and how the placer reaches them (W236).
+# scatter_keep_tests.cpp: a large placement kept past its kind's `far` by its size (W84): the
+# renderer's rule, the placer, the registry and the world's consumer over a streamed field.
 engine_module_tests(NAME scatter
   SOURCES tests/scatter_tests.cpp tests/scatter_scene_tests.cpp tests/scatter_seam_tests.cpp tests/scatter_exclusion_tests.cpp
-          tests/scatter_site_tests.cpp tests/scatter_dense_tests.cpp tests/size_table.cpp
+          tests/scatter_site_tests.cpp tests/scatter_dense_tests.cpp tests/scatter_keep_tests.cpp
+          tests/size_table.cpp
   DEPS renderer gfx world)
 
 # The scattered variant of desert-endless is held field for field to the scene beside it.

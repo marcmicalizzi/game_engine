@@ -1,10 +1,13 @@
 #include <core/log/log.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/opacity_micromap.h>
 #include <domain/gfx/requirements.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
@@ -304,6 +307,13 @@ tunables::Bool pipelines_swap{
     "A change of the shadow maps' mode in a running host makes the new pipelines on a thread of "
     "their own while the old ones draw, and swaps them in at a frame's start (R405); false "
     "rebuilds the scene and the renderer, as before"};
+// **A pipeline cache a list** (R381; gfx.md, "A file a list"): read by a host when it makes its
+// device (`gfx::DeviceOptions::pipeline_cache_by_list`), so a value set after that is the next
+// device's. Off: one file a device and driver, as before.
+tunables::Bool pipelines_cache_by_list{
+    "renderer.pipelines.cache_by_list", false,
+    "The engine's pipeline cache is a file a scene's pipeline list, and a load reads its own "
+    "list's alone (R381); false is one file for every pipeline drawn under the root, as before"};
 // **Instances culled before their pairs** (R16, R173; renderer.md, "The cull culls instances
 // first"): read once a frame in `record_frame`.
 tunables::Bool cull_instances{
@@ -337,11 +347,19 @@ tunables::Bool cull_retest{
     "renderer.cull.retest", false,
     "With occlusion's two passes, the second tests only the instances (or, with "
     "renderer.cull.nodes, the nodes) the first kept or rejected by the Hi-Z alone (R188 stage 2)"};
+// R435: off until its flight; keyed on the instance's own flag, whatever put it in the scene.
+tunables::Bool cull_kept_unlisted{
+    "renderer.cull.kept_unlisted", false,
+    "With traced primary rays, the cull lists no cluster of an instance whose structure is kept "
+    "between frames (renderer.rt.static_forms); false lists them like any other's. No effect where "
+    "the picture is rasterized (renderer.md, A kept structure's instance leaves the traced lists; "
+    "read at load)"};
 }  // namespace
 bool cull_census_tunable() noexcept { return cull_census.get(); }
 bool cull_retest_tunable() noexcept { return cull_retest.get(); }
 bool pipeline_queue_tunable() noexcept { return pipelines_queue.get(); }
 bool pipeline_swap_tunable() noexcept { return pipelines_swap.get(); }
+bool pipeline_cache_by_list_tunable() noexcept { return pipelines_cache_by_list.get(); }
 bool cull_pair_table_tunable() noexcept { return cull_pair_table.get(); }
 bool cull_instances_tunable() noexcept { return cull_instances.get(); }
 bool cull_nodes_tunable() noexcept { return cull_nodes.get(); }
@@ -451,6 +469,12 @@ tunables::Bool shadow_sun_pass{
     "renderer.shadow.sun_pass", false,
     "The sun's shadow ray in a pass of its own before the resolve, a bit a pixel, which the "
     "resolve reads instead of tracing; the picture is the same (R283; renderer.md, Shadows)"};
+tunables::Bool shadow_sun_alternate{
+    "renderer.shadow.sun_alternate", false,
+    "The sun pass's ray on alternating pixels while frames accumulate: a pixel traces every other "
+    "frame and takes its surface's last answer between; needs renderer.shadow.sun_pass, traced "
+    "shadows and renderer.reconstruction.accumulation=on, not mean, with light_moments 0 (R162; "
+    "renderer.md, The sun's ray on alternating pixels)"};
 tunables::Bool resolve_half_rate_centre{
     "renderer.resolve.half_rate_centre", false,
     "The centre's sun ray at half rate too, so the whole frame's (renderer.md, A shading rate by "
@@ -481,8 +505,9 @@ tunables::Int shadow_light_rays{
 tunables::Float shadow_light_cap_share{
     "renderer.shadow.light_cap_share", 0.002, 0.0, 1.0,
     "Under the cap, a pixel traces fewer than its rays once the untraced lights' irradiance is at "
-    "most this share of the traced lights' (0.2%; R213 measured 2%, the Weber fraction Lightcuts' "
-    "abstract and course pages give, too coarse; the paper was not read)"};
+    "most this share of the traced lights' (0.2%; R213 measured 2% as too coarse, the share the "
+    "Lightcuts paper's authors took from experience; the paper puts Weber's law at just under 1% "
+    "at worst)"};
 tunables::Int shadow_light_cap_fill{
     "renderer.shadow.light_cap_fill", 0, 0, 2,
     "What the lights past the cap are added at: 0 the traced lights' visibility weighted by their "
@@ -791,6 +816,15 @@ tunables::Int gi_shell_refresh{
     "Frames between the bounces of a direction round the eye whose surface's cells are already "
     "whole: between them it stops at the eye's ray and stamps its cells (1: a bounce every frame; "
     "0: never) (renderer.md, Indirect light, Stage 8; read at load)"};
+// A measurement (R431; frame-waits-on-the-card.md §20): the sample pass timed with its terms out,
+// which says what part of its program the card waits in. The word is the sample pipeline's
+// specialization constant and no other's; 0 gives the pipeline no value at all.
+tunables::Int gi_diagnose{
+    "renderer.gi.diagnose", 0, 0, static_cast<i64>(gfx::k_gi_diagnose_all),
+    "Measurement only, a wrong picture by design: terms out of the cache's sample pass, added: 1 "
+    "everything after the ray, 2 the hit's material, 4 the sun's ray at the hit, 8 the hit's read "
+    "of the cache, 16 the samples round the eye; 1 to 8 act under renderer.gi.mode=bounce; 0, the "
+    "default, none (frame-waits-on-the-card.md section 20; read at load)"};
 tunables::Bool reconstruction_inputs{
     "renderer.reconstruction.inputs", false,
     "Draw every frame at a sub-pixel offset (Halton 2,3 over eight frames), write the motion "
@@ -799,18 +833,26 @@ tunables::Bool reconstruction_inputs{
     "over time reads, with nothing reading it yet (false: none of it exists and the frame is "
     "unchanged to the byte) (ADR-0064; renderer.md, Sampling over time: the inputs; read at load)"};
 // **White balance** (R391; white_balance_pass.h; renderer.md, "White balance";
-// docs/experiments/chromatic-adaptation-grounding.md). Indexed by `gfx::DisplayWhite`.
-constexpr const char* k_display_white_choices[] = {"off", "sky", "d50", "d55", "d65", "a"};
-tunables::Enum<gfx::DisplayWhite> display_white{
-    "renderer.display.white", gfx::DisplayWhite::Off, k_display_white_choices,
+// docs/experiments/chromatic-adaptation-grounding.md). What a run may say: `gfx::DisplayWhite`'s
+// six in their order, then `scene`, the default, which leaves the white to the scene file (R400).
+// A choice of its own, so that `off` is a run's word against a scene that names a white.
+enum class RunWhite : u8 { Off = 0, Sky, D50, D55, D65, A, Scene };
+static_assert(static_cast<u8>(RunWhite::Off) == static_cast<u8>(gfx::DisplayWhite::Off) &&
+                  static_cast<u8>(RunWhite::A) == static_cast<u8>(gfx::DisplayWhite::A),
+              "a run's white is gfx::DisplayWhite's, by number");
+constexpr const char* k_display_white_choices[] = {"off", "sky", "d50", "d55", "d65", "a", "scene"};
+tunables::Enum<RunWhite> display_white{
+    "renderer.display.white", RunWhite::Scene, k_display_white_choices,
     "White balance: take the scene's white to the display's D65 by linear Bradford before the "
-    "display's curve. off, nothing (no pass, the frame to the byte); sky, the sky's light on an "
-    "up-facing white card at the eye, every frame; d50, d55, d65, a, that CIE illuminant "
+    "display's curve. scene, the white the scene file names, and nothing where it names none (no "
+    "pass, the frame to the byte); off, nothing, whatever the scene names; sky, the sky's light on "
+    "an up-facing white card at the eye, every frame; d50, d55, d65, a, that CIE illuminant "
     "(renderer.md, White balance; read at load)"};
 tunables::Float display_white_degree{
     "renderer.display.white_degree", 1.0, 0.0, 1.0,
-    "The white balance's degree of adaptation D: 1 discounts the white completely, as a camera's "
-    "white balance does; 0 not at all (read at load)"};
+    "The degree of adaptation D of the white renderer.display.white names: 1 discounts the white "
+    "completely, as a camera's white balance does; 0 not at all. Not read under scene, whose white "
+    "brings its own degree (read at load)"};
 // The engine's own accumulation (accumulation_pass.h; renderer.md, "Sampling over time: the
 // accumulation"; R158). Indexed by `Accumulation`.
 constexpr const char* k_accumulation_choices[] = {"off", "on", "mean"};
@@ -986,6 +1028,11 @@ tunables::Bool shadow_cascade_volume{
     "renderer.shadow.cascade_volume", true,
     "A cascade draws only the casters inside some view's frustum swept towards the light, widened "
     "by its filter's texels; false draws its whole box (R49; renderer.md, Cascaded shadow maps)"};
+tunables::Bool shadow_sweep_ground{
+    "renderer.shadow.sweep_ground", false,
+    "The sun's sweep for casters outside the frustum, and the cascades' fit, reach the world's "
+    "tiles and far ground drawn round the eye; false stops them at the bounds of what the scene "
+    "was loaded with (R436; renderer.md, Ray-traced; read at load)"};
 
 // ---- R139: the sun's masks by region and by distance (renderer.md, "The sun's masks by region
 // and by distance"). Off by default: the sides return the milliseconds and move crown-sized
@@ -1034,6 +1081,10 @@ bool water_banks_tunable(u64 frame_index) noexcept {
   const WaterBanksChoice choice = water_banks.get();
   if (choice == WaterBanksChoice::Cycle) return (frame_index / 8u) % 2u == 0u;
   return choice == WaterBanksChoice::On;
+}
+u32 wet_ground_flags(u64 frame_index) noexcept {
+  return (water_wet_film_tunable() ? 0u : gfx::k_shadow_wet_film_off) |
+         (water_banks_tunable(frame_index) ? 0u : gfx::k_shadow_wet_banks_off);
 }
 
 SunRegionRule sun_region_rule(u64 frame_index) noexcept {
@@ -1154,6 +1205,7 @@ bool normal_filter_tunable() noexcept { return material_normal_filter.get(); }
 f32 shadow_rest_texels_tunable() noexcept { return static_cast<f32>(shadow_rest_texels.get()); }
 bool shadow_hybrid_fit_tunable() noexcept { return shadow_hybrid_fit.get(); }
 bool shadow_cascade_volume_tunable() noexcept { return shadow_cascade_volume.get(); }
+bool shadow_sweep_ground_tunable() noexcept { return shadow_sweep_ground.get(); }
 
 DisplayLevels display_levels(const RenderSettings& settings) {
   DisplayLevels out;
@@ -1202,6 +1254,36 @@ void authored_rules(const RenderSettings& settings, u32 height, f32 fov_y,
           ? flora_sway_m_tunable()
           : 0.0f;
 }
+
+namespace {
+
+// **Whose white the frame is balanced to** (R391, R400; renderer.md, "White balance"): the run's
+// where it names one, `off` included, with the run's degree; otherwise the scene's with the
+// scene's; otherwise none. The degree always comes from whoever named the white, so a run's white
+// is never drawn at a scene's degree nor the other way round.
+void resolve_white(RasterMode raster, const SceneData* data, ResolvedSettings& out) {
+  static_assert(
+      static_cast<u8>(scene::SkyWhite::None) == static_cast<u8>(gfx::DisplayWhite::Off) &&
+          static_cast<u8>(scene::SkyWhite::Sky) == static_cast<u8>(gfx::DisplayWhite::Sky) &&
+          static_cast<u8>(scene::SkyWhite::D50) == static_cast<u8>(gfx::DisplayWhite::D50) &&
+          static_cast<u8>(scene::SkyWhite::D55) == static_cast<u8>(gfx::DisplayWhite::D55) &&
+          static_cast<u8>(scene::SkyWhite::D65) == static_cast<u8>(gfx::DisplayWhite::D65) &&
+          static_cast<u8>(scene::SkyWhite::A) == static_cast<u8>(gfx::DisplayWhite::A),
+      "a scene's white is gfx::DisplayWhite's, by number");
+  out.white_degree = static_cast<f32>(display_white_degree.get());
+  if (raster == RasterMode::Direct) return;  // no frame passes to carry it
+  if (const RunWhite run = display_white.get(); run != RunWhite::Scene) {
+    out.white = static_cast<gfx::DisplayWhite>(run);
+    return;
+  }
+  if (data == nullptr || !data->sky.has_value() || data->sky->white == scene::SkyWhite::None)
+    return;
+  out.white = static_cast<gfx::DisplayWhite>(data->sky->white);
+  out.white_degree = data->sky->white_degree;
+  out.white_by_scene = true;
+}
+
+}  // namespace
 
 void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures& features,
                       const SceneData* scene, ResolvedSettings& out, const PairAccount* account) {
@@ -1320,6 +1402,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
     out.shadow_texel_cover = static_cast<f32>(shadow_texel_cover.get());
     out.shadow_texel_lod =
         s.shadow_texel_lod && shadow_texel_lod.get() && out.shadow_texel_error > 0.0f;
+    out.lamp_maps = resolve_lamp_maps(out.hybrid, out.shadow_cascades, s.shadow_map);  // R461
   }
   out.rt_chain = out.ray_path || out.shadows;
   // The opaque shadow proxy is the shadow rays' (R109): read once, here, so a scene bakes its
@@ -1363,13 +1446,13 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_shell_m = static_cast<f32>(gi_shell_m.get());
   out.gi_shell_rays = static_cast<u32>(gi_shell_rays.get());
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());
+  out.gi_diagnose = out.gi_mode != GiMode::Off ? static_cast<u32>(gi_diagnose.get()) : 0u;
   // The accumulation reads the inputs, so it turns them on; neither on the direct path.
   // (`s`, the settings being resolved: `out.settings` is still the caller's until the end.)
   out.accumulation =
       s.raster != RasterMode::Direct ? reconstruction_accumulation.get() : Accumulation::Off;
-  // The white balance (R391): a frame pass, so not on the direct path either.
-  out.white = s.raster != RasterMode::Direct ? display_white.get() : gfx::DisplayWhite::Off;
-  out.white_degree = static_cast<f32>(display_white_degree.get());
+  // The white balance (R391, R400): a frame pass, so not on the direct path either.
+  resolve_white(s.raster, scene, out);
   // A provider named outright (R159): `engine` is the accumulation; any other turns it off and the
   // inputs on, and the renderer finds it in the registry at load.
   std::memset(out.reconstruction_provider, 0, sizeof(out.reconstruction_provider));
@@ -1407,6 +1490,28 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.accumulation_light_moments = static_cast<f32>(reconstruction_light_moments.get());
   out.accumulation_witness_view = reconstruction_witness_view.get();
   out.accumulation_head_rows = static_cast<u32>(reconstruction_accumulate_head_rows.get());
+  // R162: half the sun pass's rays, which only a blend can answer for. Refused with its reason, and
+  // the frame is then the one the other switches give. `mean` is what a picture is held to, and a
+  // pixel under the switch sees half the cycle's offsets; the second light witness restarts a pixel
+  // whose sample strays two frames running, and a carried answer repeats every stray.
+  if (shadow_sun_alternate.get()) {
+    const char* refused = nullptr;
+    if (!out.shadows || s.raster == RasterMode::Direct)
+      refused = "the resolve traces no sun ray";
+    else if (!shadow_sun_pass.get())
+      refused = "renderer.shadow.sun_pass is off";
+    else if (out.accumulation == Accumulation::Mean)
+      refused = "renderer.reconstruction.accumulation is mean, the reference: it has every ray";
+    else if (out.accumulation != Accumulation::On)
+      refused = "the accumulation is off, or a named provider stands in its place";
+    else if (out.accumulation_light_moments > 0.0f)
+      refused = "renderer.reconstruction.light_moments is on, and reads a carried answer as change";
+    out.sun_alternate = refused == nullptr;
+    if (refused != nullptr) {
+      ENGINE_LOG_WARN(log_renderer, "the sun's ray not on alternating pixels",
+                      log::field("reason", refused));
+    }
+  }
   out.gi_shell_clip = gi_shell_clip.get();
   out.gi_shell_first = gi_shell_first.get();
   out.gi_preroll = static_cast<u32>(gi_preroll.get());
@@ -1665,6 +1770,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   }
   out.static_forms = out.rt_chain && s.cull && s.rt_static_forms && rt_static_forms_tunable() &&
                      !s.rt_templates && !out.stream;
+  out.kept_unlisted = out.ray_path && out.static_forms && cull_kept_unlisted.get();  // R435
   // **A morphed mesh is not streamed**, and the reason is said out loud rather than discovered as
   // a wrong picture. A page's payload is the cluster's positions, attributes, triangles and
   // bindings; the morph stream is keyed by cluster too, but its slice directory indexes a

@@ -75,7 +75,7 @@ could differ in its last bit.
 
 **Footprint** (*stated, not minimised*): the state is 32 + 8k bytes a cell, the outputs 32, the
 velocities 16 and the faces 2 × (40 + 8k), about **160 + 24k bytes a cell**, 208 with two carried
-quantities. A `float` step keeps what it keeps; this one is not its model for memory.
+quantities; a quantity fed at fronts only adds 16 (a speed a face, W193). A `float` step keeps what it keeps; this one is not its model for memory.
 
 ## The step
 
@@ -84,7 +84,8 @@ water_state::Solver solver(config);            // allocates everything
 solver.depth()[i] = ...;                       // the initial state, written in place
 water_state::Inputs in;                        // spans of nx * ny doubles; all but bed_m may be empty
 in.bed_m = bed;  in.manning = n;  in.source_m_per_s = s;
-in.ground_conductivity_m_per_s = k;  in.ground_suction_m = psi;  in.ground_capacity_m = cap;
+in.ground_effective_conductivity_m_per_s = k;  // about half a soil's saturated figure
+in.ground_suction_m = psi_deficit;  in.ground_capacity_m = cap;
 in.carried_source[0] = ...;  in.carried_exchange[1] = ...;
 f64 dt = solver.step(in, max_dt, jobs);        // one step of min(stable, max_dt) s; 0 if the inputs do not fit
 u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the last step shortened
@@ -310,6 +311,23 @@ two streams, and a west side of two flux runs of one kind given 0.02 and 0.06, t
 W175's bounds as the split case is (the depth in L1; the momenta reported, since the streams
 turn).
 
+**An edge wider than its grid** (W379, 2026-12-24). An area cut into
+grids that step side by side may have a flux edge that runs over several of them, and the edge has
+one discharge. `Inputs::edge_whole` names that whole edge to a grid, a side: the conveyance summed
+over all the edge's flux cells and their count, both in this grid's own cells (one twice as wide, of
+a grid at twice the cell, counts for two). The side's discharge is then the whole edge's, and a
+cell takes q c / S over that sum S, or q over that count where nothing on the edge is wet. The
+caller takes the sum with `flux_conveyance`, the step's own expression, from the state the step
+starts from; taken in the edge's order it is one grid's sum to the bit, and so are the shares. It is
+refused with a count under the side's own flux cells, a sum that is negative or not finite, or values
+a run on the same side, and is not read on a side with no flux cell. A count of 0, the default, is
+the arithmetic without it. The card's step has no such input: its tiles are not built. The user is
+[water-tiles](../experiments/water-tiles.md#seams), which also says what the weight h^(5/3)/n
+supposes and what is still to be read for it (SOURCE-OWED). The case (`edge_run_values_tests.cpp`): a
+side told that it is half of an edge of twice its conveyance, its cells and its discharge steps the
+bytes of the side alone, wet and dry (with the whole edge not read, both part from it), and what does
+not fit is refused.
+
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed
 whose ripples made it rougher. The state does not move with the bed: each cell keeps its depth (its
@@ -323,9 +341,16 @@ F' = ½ ((F + K Δt) + √((F + K Δt)² + 4 K Δt ψΔθ)), finite from F = 0, 
 then settles towards K, with only a square root). The take is the least of F' − F, the water in the
 cell and the room the store has left (its capacity, the soil's depth times its deficit, is an input),
 so a full store takes nothing: the loss falls from capillarity's to K and then to nothing. The
-soil's three numbers are an input field (Rawls et al.'s by texture are on the grounding page). The
-store does not drain or dry between wettings yet (SWMM's 2 to 14 days, the grounding page's): that is
-the design's, with a store's life across a session.
+soil's three numbers are an input field (Rawls et al.'s by texture are on the grounding page).
+**The K given is the effective conductivity**, `ground_effective_conductivity_m_per_s` (W415): air
+stays in the wetted soil, so the law's K is about half the saturated one (the grounding page's §3,
+with its source), and a caller who has a saturated figure, a soil table's say, hands over half of it.
+The step halves nothing, since it cannot tell which it was given and would halve an effective figure
+twice; a saturated figure handed over whole takes water up to twice too fast. No schema field or scene
+gives a K yet. The two cases below that name one use the table's saturated column, as numbers to hold
+the arithmetic with.
+The store does not drain or dry between wettings yet (SWMM's 2 to 14 days, the grounding page's): that
+is the design's, with a store's life across a session.
 
 **The dissipation.** Per cell, what the transport lost of the water's mechanical energy
 E = ρ (h |**u**|² / 2 + g h² / 2 + g h z): D = −[(E' − E)/Δt + (G_e − G_w + G_n − G_s)/Δx], E' after the
@@ -355,6 +380,81 @@ from the state's speed and bed stress before each step and hands it in, so the s
 transport path and knows nothing of grains. Each quantity's `CarriedLedger` counts what it was given,
 made, exchanged, lost to decay and carried out. Nothing in the step tells one quantity from another.
 
+**A front, and the foam it makes** (W193, 2026-12-22). The whole dissipation is the wrong food for
+foam: friction's work would whiten every fast run, and what the scheme smears on a smooth slope or
+loses at a calm lip is no breaking ([ADR-0080](../adr/0080-water-carries-a-state.md), decision 6 and
+the owner's ninth). A quantity with `CarriedConfig::fronts_only` is fed by **the scheme's own loss
+alone**, its positive part, **in the cells beside a front whose surface rises as a breaking wave's**,
+times `per_joule` × Δt.
+
+*Which face is a front's* (`front_speed`, *derived*). Between a face's two reconstructed states let a
+be the shallow side and b the deep one. Mass crossing a front that moves at c gives
+h_a (u_a − c) = h_b (u_b − c), so the shallow water enters it at w = h_b (u_l − u_r) / (h_b − h_a)
+whichever side it is on, and the front's own motion drops out: a jump standing in a stream and a bore
+running up a still beach are one test. The face is a front's where w ≥ √(g h_a), the shallow side
+shooting into the deep one, h_a is at least the dry depth, and the rise h_b − h_a is at least
+`Config::front_rise` × h_a. Still water, a wall's mirrored ghost (equal depths), water drawing apart
+and a sheet on a plane (equal speeds) give no w at all; the depths are the reconstructed ones, so a
+step in the bed under a level surface is no rise. A ghost beyond a baked edge makes no front. The
+deep side is not asked to be tranquil: a first-order front is spread over eight faces or so, the
+leading ones shoot on both sides, and their loss is the front's too.
+
+*The least rise* is 0.19 (`k_front_rise`), 2^¼ − 1: a jump at the undular limit, h₂ / h₁ = 2 at a Froude
+number of 1.7 (the grounding page's table: weaker ones are standing waves with no white), spread
+evenly over four faces; the four are the engine's choice. A front the scheme has smeared keeps its
+width in cells, so for a true front the test is much the same on any cell. **For a smooth wave it is
+not**: a rise between two centres is a slope times the cell, so on cells wider than the water is deep
+a gentle unbroken face passes it, and the gate below is what keeps that face dark. Nor is it one
+limit for every front: a jump that stands still, which the scheme holds in two or three faces, passes
+at a lower h₂ / h₁ than a running bore, and by how much is owed from the built step. A test on the
+whole front would need a search across cells.
+
+*The gate* (`surface_breaks`) is ADR-0080's, as its ninth decision has it: a cell beside a front feeds
+where its surface rises at `k_breaking_rise` × √(g h) or faster, 0.65, the rise being its depth after
+the step's transport less its depth before, over Δt. No plane is kept for it. It lights a bore that
+moves and keeps an unbroken wave dark (a case for each). *Two things follow from it.* A first-order
+front rises over the time it takes to cross the cells it is smeared on, so the rise falls as the cell
+grows while the onset stays: of the loss beside the same bore's front 98.5 % passes on 0.1 m cells and
+**none on 0.25 m, the live scenes' size** (2026-12-23, a case that holds neither): there a moving bore
+is dark too, which goes to the owner with ADR-0091. And **a jump that stands still
+raises its surface nowhere, so the gate keeps it dark**: a stream's white below a weir or in a riffle
+is not made, which a case holds so that the choice is visible.
+
+*The standing term*, `CarriedConfig::standing_fronts` (**off unless asked for**; proposed to the owner
+as [ADR-0091](../adr/0091-a-standing-jump-feeds-the-foam.md), roadmap T391). With it the cells beside
+a face where the water passes from shooting to tranquil **over the ground** feed as well
+(`front_stands`: u_a² ≥ g h_a on the shallow side and u_b² < g h_b on the deep one), whatever their
+surface does. A bore running into still water does not shoot over the ground ahead of it, so the term
+adds nothing there. What feeds is the loss in the two cells beside the one face that passes: 99.6 % of
+the jump's whole loss in the case's jump (2026-12-23).
+
+*The speed that takes air in*: `min_speed_m_per_s` is compared with w and not with the cell's own
+speed, since the speeds at which air starts to be drawn in are given against the water being struck,
+and the deep side of a jump, which is where the loss falls, moves slowly.
+
+*The foam* is `foam_config(config, water, plume_depth)`: amounts are metres of air (a volume an area),
+made at 0.2 / (ρ g d) a joule for a plume d deep, where the water enters at 1 m/s or faster, and
+fading in d / 0.25 m/s in fresh water (one second for 0.25 m) or in 2.6 s in salt. **The share of
+0.2, the metre a second and the quarter metre a second are the engine's own, unread**; the grounding
+page has the ranges published for each, by secondary readings (the share is the middle of the surf
+zone's), and how each was read ([the foam's numbers](../experiments/water-state-grounding.md#the-foams-numbers)).
+
+*What it costs when no quantity asks*: nothing. The per-face speeds (w, its sign negative where the
+front also stands) are two arrays made only for a solver with such a quantity, and every other
+configuration takes the arithmetic it took, which the slope's pinned bytes (two carried quantities,
+the first fed by the whole dissipation) hold.
+
+**Faces given by a finer grid** (W195, 2026-12-24;
+[water-nested-tiles](../experiments/water-nested-tiles.md)). Where a grid of cells twice as wide
+meets a finer one, the finer grid's step computes the faces between them and the coarser takes the
+sum: `Solver::x_face` and `y_face` read a step's fluxes, `join_faces` (`levels.h`) makes two into
+one, and `Inputs::edge_faces` hands them, a run a side, to a side whose cells there are walls. They
+replace the wall's fluxes before the update and are counted in that edge's sum, so the ledger closes
+over them. Refused on cells that are no walls, past the side, not finite, or for a solver with
+carried quantities. A step given none runs two short loops over four empty lists and the arithmetic
+it ran. `coarsen` and `refine`, beside them, make four cells one and one four, keeping the water and
+the momentum. Held by `tests/levels_tests.cpp`; the seam at work is water_live's.
+
 ## The cases
 
 `domain/water_state/tests/water_state_tests.cpp` and `hollow_tests.cpp`, each with its bound and
@@ -372,6 +472,16 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | `two carried quantities are counted and the step does not know which is which` | the rough slope with a foam made by the dissipation (decay 4 s) and a sediment settling and lifted, 30 s; again with the two swapped | each account closes to 1e-12; swapped, every byte of each quantity and of the water is the same | foam 0, sediment 1.9e-14 |
 | `a carried concentration makes no new extremum` | a concentration in [0.2, 0.8] over a dam's break on a bumpy bed, 20 s | inside [0.2, 0.8] to 1e-12 in every cell over 1 µm deep | 0.20023 to 0.79940 |
 | `a bore's dissipation is the jump's head loss times the flux through it` | Stoker's case at 800 cells, 4 s to 6 s | the step's loss rate within 25 % of Bélanger's; the given-out dissipation within 50 %, four fifths of it within 0.5 m of the bore | +9 %; +27 %; 93 % |
+| `a dam's break makes foam at its bore, as much as the bore's loss pays for` (W193, `foam_tests.cpp`, with the nine rows after it; measured 2026-12-23) | 1 m onto 0.2 m, 400 cells of 0.1 m, 2 s | what the account gained within 1e-9 of the sum, step by step, of the loss in the cells beside a front whose surface rises past the gate, worked out again outside the solver; more than none in the last half second; none behind the dam, 1e-6 ahead of the bore; four fifths of the loss within a metre of the bore is beside a front | 91 % |
+| `how much of a bore's loss passes the gate, by the cell` | the same dam on 0.1 m and on 0.25 m cells | the account within 1e-9 of what the gate says, and the standing term adding nothing to a running bore; the share of the loss that passes from 1.5 to 2 s is **reported and not held** | 98.5 % on 0.1 m, **0 on 0.25 m**, for the owner with ADR-0091 |
+| `the foam's account closes and its bytes are one on every toolchain` | the dam on 0.1 m, and along y | held + out + decayed = made to 1e-12; the state's hash pinned; along y the same foam to 1e-12 | pinned on MSVC, held by GCC and Clang 2026-12-23 |
+| `a standing jump is dark under the gate and white with the standing term` | 0.2 m at 4.43 m/s into 0.8 m, held by the level downstream, 10 to 12 s | the loss beside its front within 2 % of ρ g q (h₂ − h₁)³ / (4 h₁ h₂); under the gate alone no foam to the bit; with the term what the loss beside the passing face pays for, to 1e-9; none upstream | 99.6 % beside the front, all of it fed by the term |
+| `a bore too slow to take air in makes no foam` | the dam at 1/200, 5 mm onto 1 mm, 0.14 s | zero; not zero with the least speed taken away | 0 |
+| `water that loses energy with no front makes no foam` | a run on a 5 % plane, a calm sill, a wave of 0.3 m on a metre that breaks into a weak bore, a smooth wave of 6 cm on 10 cm of water on 0.25 m cells stopped before it breaks; the least speed taken away, with the standing term and without | zero | 0 |
+| `a still pool makes no foam at any tick` | two pools and a wall over a stepped bed, 600 steps | zero | — |
+| `a patch of foam with no source fades by e in its stated time` | still water, fresh and salt | 1e-12 | — |
+| `a front's speed is the water's into it, whoever watches and from any side` | the closed form's jump, standing and drifting, both ways round; six faces that are none | 1e-12; zero | — |
+| `a jump that stands is told from a bore that runs` | the same jump standing, both ways round, running and drifting; a metre of water rising a hundredth either side of the onset, still and falling | yes or no | — |
 | `a bowl's water sloshes as Thacker's planar surface` | SWASHES §4.2.2, one period at 0.08 and 0.04 m cells | L1 order ≥ 0.5, the check with teeth; the finest L1 ≤ 0.20 and its mean velocity's error ≤ 0.24 of the speed are regression pins (measured and 15 %), not bounds of correctness | L1 0.324, 0.173 (order 0.90); velocity off 0.41, 0.21 |
 | `a hollow fills to its lip and spills at critical depth over it` | W176's geometry (below), 0.125 m cells, Q 0.1 and 0.02 m³/s, both starts, 900 s; optimised builds only | critical flow on the lip, settled, outflow, count, both starts, the crest energies' ratio (below); the lake's level is not held | below |
 | `a hollow at twice the cell is recorded beside it` | the same at 0.25 m, Q 0.1 | the same less the lip | below |
@@ -670,10 +780,40 @@ least `plunge_pool_depth_m` deep (Rand's sequent depth) the tailwater sets h_w i
 step alike, and nothing is missing. On a floor, or in a shallower pool, the real floor turns the jet
 and raises h_w to Rand's y_p; nothing in a height field turns a jet, so the step's h_w is only what
 its own balance holds, the run-out leaves near critical, and about half the toe's force is lost. At
-0.6 m³/s from a lip 2 m wide onto a floor 1 m below, 1.43 m/s where Rand's toe has 4.08. The step
-does not ask which it has (`LiveFall::deep_foot` tells a caller); the toe's branch is roadmap W377,
-and the numbers and the balance are [the grounding's](../experiments/live-falls-grounding.md#the-foot).
+0.6 m³/s from a lip 2 m wide onto a floor 1 m below, 1.43 m/s where Rand's toe has 4.08. By default
+the step does not ask which it has (`LiveFall::deep_foot` tells a caller), and the toe's branch below
+is what asks; the numbers and the balance are [the grounding's](../experiments/live-falls-grounding.md#the-foot).
 A link made with no lip width (a face's film) carries no momentum: not built.
+
+**The toe's branch** (W377, 2026-12-24, off by default; `FootToe`, `add_foot_toe`)
+gives a foot the push its turned jet would stand water behind it for, less what the water already
+there gives the step: beside q v_b, **max(0, W − g h²/2)** a metre of lip over the density, h the live
+depth one cell back up the fall. So the wall's push is counted once, whichever of the two gives it.
+Below the depth h_s = √(2W/g) what leaves the foot is q v_b + W whatever h is, which is the toe's own
+force; from h_s up it is the balance above, and nothing is added, to the bit. The two agree at h_s, and
+the tailwater that holds h_s there is the toe's **sequent depth**, by the same balance, so a pool that
+rises through it drowns the foot without a step and one that falls gives the toe back: one steady
+state on each side, so no memory of which way it came. A tail under the sequent depth is swept off
+downstream and the jump stands where the step puts it; nothing here draws or places one.
+- **W is a setting** (`FootToe`), since Rand's fits part from one another below a d_c / H of about 0.08
+  ([the grounding](../experiments/live-falls-grounding.md#the-toes-push-and-where-his-fits-part)).
+  `jet`, the default, is W = 0 and the behaviour above it. `toe` is W = q²/y_1 + g y_1²/2 − q v_b with
+  y_1 = 0.54 H (d_c/H)^1.275 (`toe_depth_m`), so the run-out is his toe at every drop. `pool` is
+  W = g y_p²/2, y_p = H (d_c/H)^0.66, his water behind the nappe. Neither passes
+  q √(2gH + 3 v_c²) − q v_b, the run-out at the speed of the fall's whole energy, H + 1.5 d_c.
+  The fits are second-hand and their range is not known; the form chosen is applied at every d_c/H a
+  free fall has, up to 1/3, with that energy its only limit: under about 0.08, an extrapolation.
+- **H here is the wall**, the lip's bed over the foot's, a height of ground; the link's own drop is
+  between levels and sets the delay.
+- **The depth behind** (`foot_back_cells`, `foot_behind_m`): the first cell off the foot walking back up
+  the fall's direction, found once, its surface over the foot's bed; the foot's own depth where that
+  cell's bed stands over the foot's water, since a wall pushes back with what stands against it.
+- **What it does not hold.** The law is a flume's, a sheet as wide as its floor: a narrow jet on a wide
+  floor lets the water behind it out round its sides. The push is read from the tick's first depths
+  and held over its sub-steps. The scheme's face behind the foot takes about a hundredth of the toe's
+  force while a centimetre of water stands there (*derived*); once it has run off, nothing. The foot still makes no foam, though a jump past it feeds W193's loss as any does.
+- **Where the water lands is unchanged**: the projectile's distance, on a floor as in a pool (the
+  grounding says why not Rand's).
 
 **A lip that is one run of a side.** A side given as runs (`Config::edge_runs`) keeps each run's
 own net sum, `Solver::edge_run_out_m3(edge)`, cleared with the ledger; a lip between two banks reads
@@ -699,8 +839,16 @@ settled in a strip with the drop's wall behind the foot, over 0.6 m of tailwater
 floor, the balance held within 1 % of the jet's force in both, the water behind the foot within 2 %
 of the balance's 0.518 m in the pool, and on the floor under 0.6 of the toe's force and half its
 speed. Measured at 0.125 m cells: 0.517 m behind the foot in the pool; on the floor 0.094 m behind
-it and a run-out 0.206 m deep at 1.46 m/s, 0.516 of the toe's force. The case prints both, and a
-toe's branch (W377) turns the floor's half round.
+it and a run-out 0.206 m deep at 1.46 m/s, 0.516 of the toe's force. That is the default, `jet`.
+**The toe's branch** is held beside it (W377, first run 2026-12-24): the same strip with it on runs out within
+5 % of the toe's depth and speed and 3 % of its force over the floor and under 0.3 m of tailwater,
+and stands where the jet's does under 0.52 and 0.6 m; a tail taken from 0.3 to 0.6 m and back finds
+the first state again; each form's push against its own fit written out apart; the law swept over
+801 depths on three falls and both forms, continuous and the wall's push counted once at each; no
+form over a d_c / H from 0.001 to 1/3 leaving with more than the fall's energy; the default adding nothing to the bit, and what misfits refused.
+Measured at 0.25 and 0.125 m cells: 0.0735 m deep at 4.08 m/s over the floor and under 0.3 m alike,
+the toe's force to 1e-5 of itself, the water behind the foot run off to under 0.05 mm; 0.428 and
+0.517 m behind it under 0.52 and 0.6 m, the jet's to a micrometre.
 
 **The cases** (`tests/fall_link_tests.cpp`, eleven, first run 2026-12-17; each bound's derivation is beside
 it): the table's first water, ticks and shares; a rate changed in flight and a rate of 0, every tick
@@ -756,7 +904,8 @@ that is to be the same bytes on every card would therefore have to:
 - replace the **cube root and the decay's `exp`** by fixed polynomials in `+ − ×` over a range
   reduction done with integer operations, as `core/math/deterministic.h` does in `double`;
 - forbid **contraction**: a SPIR-V compiler may fuse `a × b + c` unless the result is decorated
-  `NoContraction` (Slang's `precise`), so every arithmetic the bytes depend on carries it;
+  `NoContraction` (slangc's `-fp-mode precise`; the keyword `precise` alone marks nothing), so every
+  arithmetic the bytes depend on carries it;
 - fix **denormals** and **the order of every sum**: flushing a denormal to zero is a device's choice
   unless the float-controls feature that preserves it is required, and a reduction must stay in a
   fixed order (no atomics in a sum), as the rows' sums here are.
@@ -764,7 +913,21 @@ that is to be the same bytes on every card would therefore have to:
 The maximum that sets the step's length and the comparisons and branches on h are exact on every
 device and need nothing.
 
+**The port some of the foam's bounds were first tried on** (W193, 2026-12-22). The foam was written
+before it could be compiled, and an earlier form of it, without the gate, was tried on a one-row port
+of the step to another language's doubles. The port is held to this step by one number only, the
+pinned bytes of Stoker's case at 800 cells, which carries nothing. Its foam's bytes are this one's too:
+built with the gate answering true everywhere and the share at the 0.4 it then had, the step gave the
+port's hash, the number the case names (MSVC, 2026-12-23). **The foam's pin is still owed**: the case
+prints it, and it is held on the other toolchains before it is filled in.
+
 ## Not yet built
+
+- **What the foam still lacks** (W193): anything that draws it, the closed forms it replaces switched
+  off, and a comparison of the air it makes with the air a jump is measured to take in (the grounding
+  page says what was not reached). **A standing jump is dark** until ADR-0091's term is asked for. And
+  **a fall's foot makes no foam at all**: a link sets its water down in the pool after the transport,
+  so the plunge's energy never passes the scheme's loss, which is all the foam is fed by ("The foot").
 
 - **An edge that makes waves**: the surf row will need an edge that generates an incoming wave train
   and lets reflected waves leave through it (a generating-absorbing boundary); the baked edges (W251)
@@ -776,9 +939,10 @@ device and need nothing.
   bed that steps"), not held until a reconstruction keeps moving steady states (W199).
 - The ground's store draining and drying between wettings, and a water table for gaining reaches.
 - A law for the carried quantities' exchange with the bed (W178's): the hook is in, the law is not.
-- **A fall as a link, what is left** (W255): a face's film's momentum at its toe; a jet turned by a
-  foot shallower than it dives, whose run-out is too slow until then (W377); a drop that shrinks as
-  its pool rises; lips opened at run time where water first crosses a brink (ADR-0084).
+- **A fall as a link, what is left** (W255): a face's film's momentum at its toe; the toe's branch
+  on by default, so that a jet on a shallow floor runs out at its speed without being asked (W377); a
+  drop that shrinks as its pool rises; lips opened at run time where water first crosses a brink
+  (ADR-0084).
 
 ## Testing
 
@@ -820,7 +984,7 @@ Read on 2026-11-25 through the fetch tool, as HTML renderings; equations only we
 | the bed's roughness | s m^(−1/3) | when the bed's form does | double | 32-bit float |
 | the soil's class | an index | never | per cell | 8 bits |
 
-**Single precision throughout in the first form** (ADR-0080, decision 3): 28 bytes a cell that change (with one carried scalar and the compensated sum's remainder), about 12 that do not, and 16 for what a step gives out (the speed, the two components of the stress at the bed, the dissipation); a step that reads one copy of the changing state and writes another holds two, so **about 84 bytes a cell on the card** (*derived*; the step W175 measured moves 32 of them). Smaller number types are a shortcut, and two of them are known not to work as they stand: a loam's take in one sixtieth of a second is 6 × 10⁻⁸ m ([grounding §3](../experiments/water-state-grounding.md#3-the-ground-takes-water-until-it-is-saturated), 13.2 mm/h), under the last bit of a 16-bit field over any useful range and under the last bit of a single-precision depth of one metre (1.2 × 10⁻⁷ m), so a naive step takes the wrong amount from the water (W175 measured 3.3 % too little just under a metre of depth; by the same arithmetic it is nearly double between one and two metres and nothing at all below two). The ground's take and the bed's change therefore go through a compensated sum, which costs a plane of the state; a coarser clock alone was measured to help only when sixty-four times coarser, and then in lumps; W175 holds "a pond over loam loses what the store gains" and "a bed that moves slowly moves" as cases before anything leans on either.
+**Single precision throughout in the first form** (ADR-0080, decision 3): 28 bytes a cell that change (with one carried scalar and the compensated sum's remainder), about 12 that do not, and 16 for what a step gives out (the speed, the two components of the stress at the bed, the dissipation); a step that reads one copy of the changing state and writes another holds two, so **about 84 bytes a cell on the card** (*derived*; the step W175 measured moves 32 of them). Smaller number types are a shortcut, and two of them are known not to work as they stand: a loam's take in one sixtieth of a second at its saturated K is 6 × 10⁻⁸ m ([grounding §3](../experiments/water-state-grounding.md#3-the-ground-takes-water-until-it-is-saturated), 13.2 mm/h; half that at the effective K), under the last bit of a 16-bit field over any useful range and under the last bit of a single-precision depth of one metre (1.2 × 10⁻⁷ m), so a naive step takes the wrong amount from the water (W175 measured 3.3 % too little just under a metre of depth; by the same arithmetic it is nearly double between one and two metres and nothing at all below two). The ground's take and the bed's change therefore go through a compensated sum, which costs a plane of the state; a coarser clock alone was measured to help only when sixty-four times coarser, and then in lumps; W175 holds "a pond over loam loses what the store gains" and "a bed that moves slowly moves" as cases before anything leans on either.
 
 The surface a cell draws and balances is its depth plus its bed, and **the bed is a height from one datum for the whole domain**, so that a lake at rest stays at rest in single precision wherever in the world the domain stands and across every seam inside it; whether it does is the first thing W175 measures.
 
@@ -843,7 +1007,7 @@ Memory is not what limits a domain on any card the engine runs on; the step's ti
 
 ### Level of detail
 
-In the order the stages build it: **one domain, tiled from the start, at one cell size**; then **whole tiles asleep or awake** by need and by the observers' distance ([ADR-0010](../adr/0010-deterministic-sim-and-lod-contract.md)), a sleeping tile drawing its baked answer; then **nested tiles two to one**, a far tile at twice the cell, the coarse face receiving exactly the sum of what its fine faces sent over all of the fine side's sub-steps; and beyond every tile the baked far field. A tile retires when its state has settled to the baked answer within the bound W176's check states; an unsettled tile retires only beyond every observer's range (by distance with hysteresis, never a view frustum), its difference going to the ledger. Stepping far tiles less often and the cheaper waves where they are provably enough ([grounding §1](../experiments/water-state-grounding.md#what-hydrology-uses-instead-three-cheaper-waves)) are shortcuts and come after, each with its switch.
+In the order the stages build it: **one domain, tiled from the start, at one cell size**; then **whole tiles asleep or awake** by need and by the observers' distance ([ADR-0010](../adr/0010-deterministic-sim-and-lod-contract.md)), a sleeping tile drawing its baked answer; then **nested tiles two to one**, a far tile at twice the cell, the coarse face receiving exactly the sum of what its fine faces sent over all of the fine side's sub-steps (written in the reference with one sub-step length for both, W195, [water-nested-tiles](../experiments/water-nested-tiles.md)); and beyond every tile the baked far field. A tile retires when its state has settled to the baked answer within the bound W176's check states; an unsettled tile retires only beyond every observer's range (by distance with hysteresis, never a view frustum), its difference going to the ledger. Stepping far tiles less often and the cheaper waves where they are provably enough ([grounding §1](../experiments/water-state-grounding.md#what-hydrology-uses-instead-three-cheaper-waves)) are shortcuts and come after, each with its switch.
 
 **Steep ground stays baked.** What was read: a uniform flow on Manning friction breaks into roll waves past a Froude number of 1.5, which is physics a solver should show and cannot hold still; the wet and dry schemes read were tested on gentle slopes only (about 0.05); and a decimetre grid resolves neither a step's jet nor its clasts. What was not read: the slope at which the hydrostatic assumption itself fails (two sources reached only as search summaries, so no number is used here; one read on 2026-12-01 as far as its abstract, with a second paper's, under "The mixed tier" below). So the rule is by the steady solve's own classing of reaches: a step-pool or cascade reach keeps its reach-averaged answer, and its steps enter a live pool below them as sources of momentum, air and foam. The pools, the confluences, the water behind a dam and the shore are where the state runs.
 
@@ -881,7 +1045,7 @@ The game's question about the water at a point keeps its guarantee (the same bit
 
 - **The step is cheap on the fastest card** (the budget, above), **and it is the same step as far as its cases reach**: on the dam breaks the card and the reference differ by about 1e-7 m in L1, a thousandth of the stated bound; the slope in two dimensions is compared cell by cell with all four edges open; and an independent reading of the shader against the reference's source found the same operations. Not yet shown: a cell-by-cell difference in two dimensions that is held and not only reported, and any second device.
 - **A lake at rest needs the datum.** In single precision, with world heights near 2,000 m and no datum, every wet cell of a small lake moved (2,592 of 3,072 cells); with the bed as a height from the grid's own datum an exact lake did not move at all and an inexact one drifted by 6e-8 m. One datum for a domain is a requirement of the first form, not a nicety.
-- **A slow exchange needs its own arithmetic.** A loam's take from a pond a metre deep came out 3.3 % short with the plain step, no better on a clock eight times coarser, 0.4 % short applied every 64 steps, and 0.001 % short with a compensated sum that costs 8 bytes a cell. The compensated sum is the first form's, and it adds a plane to the state.
+- **A slow exchange needs its own arithmetic.** A loam's saturated K taken from a pond a metre deep came out 3.3 % short with the plain step, no better on a clock eight times coarser, 0.4 % short applied every 64 steps, and 0.001 % short with a compensated sum that costs 8 bytes a cell. The compensated sum is the first form's, and it adds a plane to the state.
 - **The same bytes on every device are not free, and not yet shown.** A step built from addition, subtraction and multiplication alone cost 17 to 59 % more than the native one on the one card measured, and no second device has been compared. The shader is also compiled with contraction forbidden by a flag (`-fp-mode precise`), because the shading language's `precise` keyword was found to mark nothing when the compiler in use (Slang 2026.17.1) writes SPIR-V directly; other shaders in the tree that rely on the keyword are in the same position, which is a finding for their own rows. ADR-0080's first decision for the owner stands as recommended until a second device is measured.
 - **The reference does not yet hold a lake's level over a lip the bed steps up to.** Where the bed rises between two cells by a fraction of the depth or more, the hydrostatic reconstruction carries too little of the discharge through the face and the level upstream stands too high: 38 and 48 % above the crest's critical energy at the two discharges of the hollow W176 first specified, with its half-metre wall, the same at twice the cell where that was measured and, by the derivation, independent of the cell. The mechanism is on the reference's sections above; the published account of it was read only as far as its abstract. So the reference is trusted today for conservation, a lake at rest, dam breaks and bores, the ground's take and its bytes, and **not** for a dam's lip, a weir, a ledge in a stream, or thin water over terrain sampled coarser than its relief; a foam fed by dissipation would also light up wrongly there, which a source taken from a resolved jump would not. The scheme needs a reconstruction that keeps moving water steady before W176's tie is built or W192's dam is judged: that is row W199.
 ### The stages
@@ -893,7 +1057,7 @@ The game's question about the water at a point keeps its guarantee (the same bit
 | W176 | the check that a settled state stands where the steady solve says | W184 |
 | W191 | the state in a running scene: one domain, tiled from the start, one cell size; sources and events on the world clock; advanced by ticks; pools on first use; absent free | W184, W175 |
 | W192 | drawing reads the state: the surface, the shore per pixel, the traced structures; a pond that fills and a dam that spills, judged standing alone | W191, W199 |
-| W193 | the foam as a consequence: fed by the energy lost at a bore or a jump, carried, fading; a stream's white and a wave's the same | W192 |
+| W193 | the foam as a consequence: fed by the energy lost at a bore or a jump, carried, fading; a stream's white and a wave's the same (its source, gate and decay here and on the card written 2026-12-22: "A front, and the foam it makes"; drawn by nothing yet) | W192 |
 | W194 | the tiers: baked, live and mixed as the game's setting; waking by observers and retiring; the ledger at the seam; what a save carries (designed 2026-12-01, below; built by W251 to W254) | W192, W176 |
 | W195 | tiles by distance and nested two to one, the range and the memory by card, the state's lines in the frame budgets | W194 |
 | W196 | the surf: a corridor driven at an edge that generates the train and lets the reflected one leave (an edge the reference gains first), breaking as bores, the swash as a front | W193, W195 |
@@ -987,7 +1151,7 @@ Cell for cell: each of the edge's cells is asked the predicate the rule beside b
 
 A link wakes full of the solved discharge, its baked answer (ADR-0080's fourth decision); at a retirement the lip's input returns to the solved discharge and the ring drains within one delay, counted. A save drops its contents, counted, as ADR-0083's seventh decision drops the ledger's balance, and a load refills it with the solved discharge; a stale reach's link is saved with its depth and momentum (ADR-0080's third and eighth owner's decisions). **Determinism**: `derived`, its input being the card's edge sum (ADR-0080's eleventh decision); on one device a function of the ticks, since the delay is fixed state time, the ticks' lengths are in their records, and the sum is in a fixed order. The other periods this design counts are state time too: the routing's interval (choice 1), and ADR-0083's settle check, whose 30 ticks plus 30 are 1 s at a rate of 1 and r s at a rate r, so the by-need margin a front needs at 4 m/s is 16 cells times the rate (64 cells, a whole tile, at four times; *derived*). A link between sleeping tiles reads the solve alone.
 
-**The foot.** The arriving mass enters the pool's cells under the landing segment, at the projectile's distance from the lip (Rand's L_d is shorter and his range at drop numbers near 10⁻⁵ is not read). A height field takes the horizontal momentum, ρ q v_b a metre into a pool deeper than Rand's sequent depth, ρ q²/y_1 along a floor or a shallower pool where Rand's toe applies; the vertical part is the plunge's roller and spray, which no height field holds, and its energy (ρ g q H a metre less what is kept) is the foam's source in ADR-0080's sixth decision's terms. A changing fall sends a long wave of about Δq / c each way into the pool: 5 to 9 mm when the forest stream's fall dries, 41 to 82 mm at ten times its discharge (*derived*). Into a sleeping body the foot is today's plunge disc and the water goes to the body's seam count.
+**The foot.** The arriving mass enters the pool's cells under the landing segment, at the projectile's distance from the lip (Rand's L_d is shorter and his range at drop numbers near 10⁻⁵ is not read). A height field takes the horizontal momentum, ρ q v_b a metre into a pool deeper than Rand's sequent depth, ρ q²/y_1 along a floor or a shallower pool where Rand's toe applies; the vertical part is the plunge's roller and spray, which no height field holds, and its energy (ρ g q H a metre less what is kept) is the foam's source in ADR-0080's sixth decision's terms. **That source is not built**: the foot's water is added after the step's transport, so the scheme's loss never holds it and the foot makes no foam (W193's is fed by that loss alone). A changing fall sends a long wave of about Δq / c each way into the pool: 5 to 9 mm when the forest stream's fall dries, 41 to 82 mm at ten times its discharge (*derived*). Into a sleeping body the foot is today's plunge disc and the water goes to the body's seam count.
 
 **The picture.** Each drawn quantity is the baked fall's closed form at the live q (the sheet as q^(2/3), the landing as q^(1/3), the break-up as q^(2/3) by S104's scaled form or q^0.319 by Horeni's drawn rule, six-fold apart on the forest stream, which W257 settles; the mist by the discharge broken to fines, never the impact speed alone, which would leave mist over a dry face), so **at the solved discharge a live fall draws the baked one's bytes**, which is how ADR-0083's sixth decision is met and tested. Towards nothing: no sheet under d_c 1 cm (11 % of the forest stream's discharge), rivulets under about 1.4 × 10⁻⁴ m²/s, then wet rock drying by the ground's store (W197). At ten times: the forest stream's 2 m fall lands 1.26 m out instead of 0.58 and stays a fall, a 1 m drop barely, a 0.5 m step drowns into S103's hole, which the draw must then take. The sheet stays rigid while its path holds within a tolerance and is moved in the vertex stage through the deformed-vertex pool beyond it (the path is a closed form of a vertex's column and travel time): under 0.01 ms a fall for 4,096 vertices, an **estimate**; the per-frame structures of a deformed instance are the larger cost and **not estimated**. A CPU re-cook at each change of path is the alternative, free while q holds.
 

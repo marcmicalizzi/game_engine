@@ -215,6 +215,88 @@ TEST_CASE("water_state: values a run that do not fit the side's list are refused
   CHECK(solver.step(good, 1.0) > 0.0);
 }
 
+TEST_CASE("water_state: a side that is half of a wider flux edge takes its cells' half") {
+  // W379 (docs/subsystems/water_state.md, "An edge wider than its grid"). The stream's north side
+  // told that its four flux cells are half of an edge of eight with twice their conveyance, which
+  // brings in twice its discharge: each cell's share is 2 q c / 2 S, and doubling a double twice
+  // over leaves its quotient alone, so the state is the stream's to the bit at every step. The sum
+  // is taken by the caller, before the step, by the step's own expression. Then the same with the
+  // cells dry, where the edge shares evenly: 2 q / 8 is q / 4.
+  Config config;
+  config.nx = k_nx;
+  config.ny = k_ny;
+  config.cell_m = k_cell;
+  config.gravity = k_g;
+  const std::vector<EdgeRun> north{EdgeRun{Edge::closed, k_groove}, EdgeRun{Edge::flux, 4},
+                                   EdgeRun{Edge::closed, k_groove}};
+  const std::vector<EdgeRun> south{EdgeRun{Edge::outflow, k_groove}, EdgeRun{Edge::stage, 4},
+                                   EdgeRun{Edge::outflow, k_groove}};
+  config.edge_runs[2] = south;
+  config.edge_runs[3] = north;
+  const f64 level = stream_bed(k_groove, 0) + k_stage;
+  std::vector<f64> bed(k_nx * k_ny), manning(k_nx * k_ny, 0.03);
+  for (u32 y = 0; y < k_ny; ++y)
+    for (u32 x = 0; x < k_nx; ++x)
+      bed[y * k_nx + x] = stream_bed(x, y);
+  Inputs plain;
+  plain.bed_m = bed;
+  plain.manning = manning;
+  plain.edge_discharge_m3_per_s = {0.0, 0.0, 0.0, k_stream_q};
+  plain.edge_level_m = {0.0, 0.0, level, 0.0};
+  for (const bool dry : {false, true}) {
+    CAPTURE(dry);
+    Solver one(config);
+    Solver half(config);
+    for (u32 i = 0; i < k_nx * k_ny; ++i) {
+      const f64 h = dry || bed[i] >= level ? 0.0 : level - bed[i];
+      one.depth()[i] = h;
+      half.depth()[i] = h;
+    }
+    Inputs in = plain;
+    in.edge_discharge_m3_per_s[3] = 2.0 * k_stream_q;
+    u32 apart = 0;
+    for (u32 s = 0; s < 200; ++s) {
+      f64 sum = 0.0;
+      for (u32 k = 0; k < 4; ++k) {
+        const u32 i = (k_ny - 1) * k_nx + k_groove + k;
+        sum += water_state::flux_conveyance(half.depth()[i], manning[i], config.dry_depth_m);
+      }
+      if (s == 0) CHECK((sum == 0.0) == dry);
+      in.edge_whole[3] = water_state::EdgeWhole{2.0 * sum, 8};
+      const f64 a = one.step(plain, 1.0);
+      const f64 b = half.step(in, 1.0);
+      REQUIRE(a > 0.0);
+      apart += a != b || one.state_hash() != half.state_hash() ? 1u : 0u;
+    }
+    CHECK(apart == 0u);
+    CHECK(one.ledger().edge_out_m3[3] < 0.0);  // the edge did feed the stream
+  }
+
+  // What does not fit is refused and changes nothing; a side with no flux cell reads none of it.
+  Solver solver(config);
+  solver.depth()[(k_ny - 1) * k_nx + k_groove] = 0.1;
+  const u64 before = solver.state_hash();
+  const std::vector<f64> run_q{0.0, k_stream_q, 0.0};
+  const water_state::EdgeWhole bad[] = {
+      {1.0, 3},                                     // fewer cells than the side's own four
+      {-1.0, 8},                                    // a negative conveyance
+      {k_nan, 8},                                   // not a number
+      {std::numeric_limits<f64>::infinity(), 8}};   // unbounded
+  for (const water_state::EdgeWhole& whole : bad) {
+    Inputs in = plain;
+    in.edge_whole[3] = whole;
+    CHECK(solver.step(in, 1.0) == 0.0);
+  }
+  Inputs both = plain;
+  both.edge_whole[3] = water_state::EdgeWhole{1.0, 8};
+  both.edge_run_discharge_m3_per_s[3] = run_q;  // values a run beside a whole edge
+  CHECK(solver.step(both, 1.0) == 0.0);
+  CHECK(solver.state_hash() == before);
+  Inputs unread = plain;
+  unread.edge_whole[2] = water_state::EdgeWhole{k_nan, 1};
+  CHECK(solver.step(unread, 1.0) > 0.0);
+}
+
 TEST_CASE("water_state: two streams over one side each bring their own discharge") {
   // The two grooves (above, "two streams leaving one side"), each full to its outlet's level and
   // still, the banks dry; the west groove's flux run brings 0.02 m^3/s and the east one's 0.05, as

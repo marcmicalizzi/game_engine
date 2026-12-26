@@ -41,6 +41,9 @@
 #include <systems/renderer/far_tile.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
+#include <systems/renderer/handoff_band.h>
+#include <systems/renderer/page_sward.h>
+#include <systems/renderer/pair_account.h>  // mesh_casters
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
 #include <systems/renderer/scene_wind.h>
@@ -652,7 +655,12 @@ void lay_out_pages(const SceneDesc& desc, const char* what, u32 page_bytes, Sour
   std::string page_error;
   geometry::ClusterPagesOptions options;
   if (page_bytes > 0) options.page_bytes = page_bytes;
+  // A sward's records go with the vertices they belong to (G313; page_sward.h).
+  Vector<geometry::ClusterDesc> before;
+  if (!out.sward_vertices.empty()) before = lod.mesh.clusters;
   if (geometry::build_cluster_pages(lod, options, pages, &page_error, &source_of_cluster)) {
+    move_sward_records({before.data(), before.size()},
+                       {source_of_cluster.data(), source_of_cluster.size()}, out.sward_vertices);
     geometry::permute_cluster_array(source_of_cluster, out.part_of_cluster);
     if (!out.lod_coverage.empty())
       geometry::permute_cluster_array(source_of_cluster, out.lod_coverage);
@@ -762,6 +770,10 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
       }
     }
   }
+  // The vertices' own shade (G245), only for a load that will draw it, or tell a card by it (G305).
+  if ((sward_vertex_shade_tunable() || sward_card_law_tunable()) &&
+      container_data.sward_vertices.size() == lod.mesh.vertices.size())
+    out.sward_vertices = std::move(container_data.sward_vertices);
   out.part_of_cluster = std::move(container_data.cluster_material);
   if (container_data.lod_coverage.size() == lod.mesh.clusters.size())
     out.lod_coverage = std::move(container_data.lod_coverage);
@@ -785,7 +797,9 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
     pages = std::move(container_data.pages);
     if (pages.pages.empty()) {
       lay_out_pages(desc, container.c_str(), 0, out, lod, pages);
-      // The layout renumbers the vertices, and the motion records are the container's order.
+      // The layout renumbers the vertices, and the motion records are the container's order. A
+      // sward's are not dropped: the layout moved them (G313), and its far cards' container, which
+      // the cook writes without a table, is told as cards by nothing else.
       out.motion_parts.clear();
       out.motion_vertices.clear();
       out.structural_parts.clear();
@@ -1358,6 +1372,7 @@ struct MeshKey {
   // A mesh handed as its recipe (scene_gen.md, "A tile's meshes"): what it is, whatever its path.
   u64 identity = 0;
   bool finest_only = false;  // W226: one file at one level and with its levels is two meshes
+  scene_gen::HandoffBand handoff{};  // G246: and one file under two bands is two meshes
 };
 Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> meshes,
                                     Vector<std::pair<MeshKey, u32>>& seen, SceneDesc& out,
@@ -1372,7 +1387,8 @@ Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> me
     for (const auto& [key, scene_mesh] : seen) {
       if (identity != 0 ? key.identity == identity
                         : key.identity == 0 && key.path == mesh.path && key.name == mesh.name &&
-                              key.hash == mesh.hash && key.finest_only == mesh.finest_only) {
+                              key.hash == mesh.hash && key.finest_only == mesh.finest_only &&
+                              key.handoff == mesh.handoff) {
         found = scene_mesh;
         break;
       }
@@ -1392,8 +1408,11 @@ Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> me
       info.name = mesh.name;
       info.hash = mesh.hash;
       info.finest_only = mesh.finest_only;
+      info.handoff = mesh.handoff;
       out.mesh_info.push_back(std::move(info));
-      seen.push_back({MeshKey{mesh.path, mesh.name, mesh.hash, identity, mesh.finest_only}, found});
+      seen.push_back({MeshKey{mesh.path, mesh.name, mesh.hash, identity, mesh.finest_only,
+                              mesh.handoff},
+                      found});
     }
     index.push_back(found);
   }
@@ -1793,50 +1812,53 @@ void cap_scene_textures(const SceneDesc& desc, std::span<const geometry::Cluster
   }
 }
 
-// **What the bound needs of each mesh** (R172 stage 1; texture.md, "Levels resident by what the
-// frame samples"): its images' least densities over every cluster (`least_cluster_density`) and the
-// sphere round its vertices. Only for a mesh with built textures that nothing after the load may
-// place larger (`open_scene_meshes`): the bound is evaluated over the instances the scene holds,
-// and a placement that arrives near an observer would want a level before a promotion could bring
-// it. Such a mesh's textures, and any texture an open mesh shares, are uploaded whole.
+// **What the bound needs of a mesh** (R172 stage 1; texture.md, "Levels resident by what the frame
+// samples"): its images' least densities over every cluster (`least_cluster_density`) and the
+// sphere round its vertices; nothing for a mesh with no built textures.
+void bound_mesh_textures(const geometry::ClusterLodMesh& dag, SourceMesh& mesh) {
+  if (mesh.textures.empty() || mesh.texture_ddc.empty() ||
+      mesh.part_of_cluster.size() != dag.mesh.clusters.size() || dag.mesh.vertices.empty()) {
+    return;
+  }
+  Vector<geometry::ClusterFileMaterial> materials;
+  Vector<geometry::ClusterFileMaterialSampling> sampling;
+  Vector<u32> cluster_material;
+  density_inputs(mesh, dag, materials, sampling, cluster_material);
+  texture::least_cluster_density(
+      dag, {cluster_material.data(), cluster_material.size()}, {materials.data(), materials.size()},
+      {sampling.data(), sampling.size()}, static_cast<u32>(mesh.textures.size()),
+      mesh.texture_least_density);
+  Vec3 lo = dag.mesh.vertices[0];
+  Vec3 hi = lo;
+  for (const Vec3& v : dag.mesh.vertices) {
+    lo = Vec3{std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
+    hi = Vec3{std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+  }
+  const Vec3 centre{0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z)};
+  f64 radius_sq = 0.0;
+  for (const Vec3& v : dag.mesh.vertices) {
+    const f64 dx = static_cast<f64>(v.x) - static_cast<f64>(centre.x);
+    const f64 dy = static_cast<f64>(v.y) - static_cast<f64>(centre.y);
+    const f64 dz = static_cast<f64>(v.z) - static_cast<f64>(centre.z);
+    radius_sq = std::max(radius_sq, dx * dx + dy * dy + dz * dz);
+  }
+  // Rounded up by a part in a thousand: the sphere has to hold every vertex after f32 rounding.
+  mesh.texture_sphere =
+      Vec4{centre.x, centre.y, centre.z, static_cast<f32>(std::sqrt(radius_sq) * 1.001 + 1e-4)};
+}
+
+// The load's meshes, but for one something after the load may place (`open_scene_meshes`): the
+// bound is evaluated over the instances the scene holds, and a placement that arrives near an
+// observer would want a level before a promotion could bring it. Such a mesh's textures, and any
+// texture an open mesh shares, are uploaded whole. (A tile's own mesh is not one of these: it is
+// measured as it is built, `load_placement_textures`, and waits for its levels, W170.)
 void bound_scene_textures(const SceneDesc& desc, std::span<const geometry::ClusterLodMesh> dags,
                           Vector<SourceMesh>& sources) {
   if (!texture_bound_enabled()) return;
   Vector<u8> open;
   open_scene_meshes(desc, sources.size(), open);
-  Vector<geometry::ClusterFileMaterial> materials;
-  Vector<geometry::ClusterFileMaterialSampling> sampling;
-  Vector<u32> cluster_material;
-  for (u32 m = 0; m < sources.size() && m < dags.size(); ++m) {
-    SourceMesh& mesh = sources[m];
-    const geometry::ClusterLodMesh& dag = dags[m];
-    if (open[m] != 0 || mesh.textures.empty() || mesh.texture_ddc.empty() ||
-        mesh.part_of_cluster.size() != dag.mesh.clusters.size() || dag.mesh.vertices.empty()) {
-      continue;
-    }
-    density_inputs(mesh, dag, materials, sampling, cluster_material);
-    texture::least_cluster_density(
-        dag, {cluster_material.data(), cluster_material.size()},
-        {materials.data(), materials.size()}, {sampling.data(), sampling.size()},
-        static_cast<u32>(mesh.textures.size()), mesh.texture_least_density);
-    Vec3 lo = dag.mesh.vertices[0];
-    Vec3 hi = lo;
-    for (const Vec3& v : dag.mesh.vertices) {
-      lo = Vec3{std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
-      hi = Vec3{std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
-    }
-    const Vec3 centre{0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z)};
-    f64 radius_sq = 0.0;
-    for (const Vec3& v : dag.mesh.vertices) {
-      const f64 dx = static_cast<f64>(v.x) - static_cast<f64>(centre.x);
-      const f64 dy = static_cast<f64>(v.y) - static_cast<f64>(centre.y);
-      const f64 dz = static_cast<f64>(v.z) - static_cast<f64>(centre.z);
-      radius_sq = std::max(radius_sq, dx * dx + dy * dy + dz * dz);
-    }
-    // Rounded up by a part in a thousand: the sphere has to hold every vertex after f32 rounding.
-    mesh.texture_sphere =
-        Vec4{centre.x, centre.y, centre.z, static_cast<f32>(std::sqrt(radius_sq) * 1.001 + 1e-4)};
-  }
+  for (u32 m = 0; m < sources.size() && m < dags.size(); ++m)
+    if (open[m] == 0) bound_mesh_textures(dags[m], sources[m]);
 }
 
 // ---- a streamed world's own instances (renderer.md, "Authored instances per tile") -------------
@@ -1902,6 +1924,17 @@ void prune_form_parts(SourceMesh& form) {
   }
   form.motion_parts = std::move(parts);
   form.motion_part_ids = std::move(ids);
+}
+
+// A form's share of its source's vertex shades (G245), in the form's own vertex order.
+Vector<geometry::ClusterFileSwardVertex> form_sward_vertices(const SourceMesh& source,
+                                                             const geometry::LodFormMap& map) {
+  Vector<geometry::ClusterFileSwardVertex> out;
+  if (source.sward_vertices.empty()) return out;
+  out.reserve(map.vertices.size());
+  for (const u32 v : map.vertices)
+    out.push_back(source.sward_vertices[v]);
+  return out;
 }
 
 // **Seats the instances standing on the ground by their meshes' seats** (G201 stage 2; renderer.md,
@@ -2218,6 +2251,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
               copy.cluster_named_part.push_back(source.cluster_named_part[c]);
           }
           copy.lod_coverage = std::move(coverage);
+          copy.sward_vertices = form_sward_vertices(source, map);
           if (source.motion_vertices.size() == dags[m].mesh.vertices.size()) {
             for (const u32 v : map.vertices)
               copy.motion_vertices.push_back(source.motion_vertices[v]);
@@ -2268,14 +2302,20 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
   Vector<std::pair<u64, u64>> tile_pairs;  // (tile key, pairs), sorted afterwards
   tile_pairs.reserve(taken);
   set.instances.reserve(taken);
+  // R261: the scene's tints, each to the list of the side its instance goes to.
+  Vector<InstanceTint> kept_tints;
+  u32 next_tint = 0;
   // The whole read's index to the loaded one (`SceneData::loaded_of_read`), the tail's none.
   out.loaded_of_read.assign(resolved.instances.size(), k_not_loaded);
   for (u32 i = 0; i < resolved.instances.size(); ++i) {
     const SceneInstance& instance = resolved.instances[i];
+    const bool has = next_tint < resolved.tints.size() && resolved.tints[next_tint].instance == i;
+    const u32 tint = has ? resolved.tints[next_tint++].tint : 0u;
     if (i < first || i >= first + count || take[i - first] == 0) {
       // Kept, at the place the whole read would have given it (`SceneInstance::motion_key`), so a
       // swaying landmark has the whole read's phase.
       out.loaded_of_read[i] = kept_instances.size();
+      if (tint != 0) kept_tints.push_back(InstanceTint{kept_instances.size(), tint});
       kept_instances.push_back(instance);
       if (kept_instances.back().motion_key == k_motion_key_load)
         kept_instances.back().motion_key = i;
@@ -2291,6 +2331,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     a.scale = instance.transform.scale;
     a.id = i - first + 1;
     set.instances.push_back(a);
+    if (tint != 0) out.tail_tints.push_back(InstanceTint{i, tint});  // the key its tile gives it
     const u64 pairs = dags[instance.mesh].mesh.clusters.size();
     stats.whole_pairs += pairs;
     const i64 tx = static_cast<i64>(std::floor(a.translation.x / static_cast<f64>(tile)));
@@ -2321,10 +2362,14 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
   if (rules.far_forest) {
     Vector<FarForestInstance> far;
     far.reserve(taken);
+    u32 far_tint = 0;  // R261: the tail's tints, walked beside the instances they are of
     for (u32 i = 0; i < count; ++i) {
       if (take[i] == 0) continue;
       const SceneInstance& instance = resolved.instances[first + i];
-      far.push_back(FarForestInstance{instance.mesh, instance.transform, instance.origin});
+      const bool has =
+          far_tint < out.tail_tints.size() && out.tail_tints[far_tint].instance == first + i;
+      const u32 tint = has ? out.tail_tints[far_tint++].tint : 0u;
+      far.push_back(FarForestInstance{instance.mesh, instance.transform, tint, instance.origin});
     }
     Vector<FarForestFit> far_fits(meshes);
     for (u32 m = 0; m < meshes; ++m)
@@ -2346,6 +2391,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     out.far_forest.mesh_lean = std::move(lean_k);  // W158: the far tiles lean by their trees'
   }
   resolved.instances = std::move(kept_instances);
+  resolved.tints = std::move(kept_tints);
   // G308: a paint block follows its patch to the kept place, and goes with one the set took.
   {
     u32 kept = 0;
@@ -2481,8 +2527,9 @@ bool make_placement_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
     // mesh drawn nearer as itself, at its own LOD, would change at the ring's edge. A mesh its
     // caster policy leaves untraced (the litter) gains nothing from a structure built once, and its
     // forms are cut forms the cull chooses over like the mesh, which hand over with no pixel.
-    const geometry::FloraSpeciesInfo* policy = geometry::flora_species_info(own.species);
-    const u8 static_form = policy == nullptr || policy->casters.traced ? 1u : 0u;
+    const geometry::FloraCasterPolicy casts =
+        mesh_casters(&resolved.mesh_info[m], geometry::flora_species_info(own.species));
+    const u8 static_form = casts.traced ? 1u : 0u;
     // The mesh's frame as a placement places it (its fit), and how far it reaches from there.
     FitParts fit;
     const MeshFit& mf = resolved.mesh_info[m].fit;
@@ -2561,6 +2608,7 @@ bool make_placement_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
               copy.cluster_named_part.push_back(source.cluster_named_part[c]);
           }
           copy.lod_coverage = std::move(coverage);
+          copy.sward_vertices = form_sward_vertices(source, map);
           copy.motion_vertices = Vector<geometry::ClusterFileMotionVertex>();
           if (sways && !still) {
             // **A swaying cut** keeps its vertices' records and the parts they use, each with its
@@ -2656,7 +2704,40 @@ bool make_placement_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
   return true;
 }
 
+// Whether `desc.tints` names the scene's instances in their order, each once, and none with a
+// hand-off, whose bits it would take (R261): what the walks of `stream_authored` and the instance
+// table rest on.
+bool check_scene_tints(const SceneDesc& desc, std::string& error) {
+  if (desc.tints.empty()) return true;
+  if (desc.grid_instances > 1) {
+    error = "a grid's instances are the load's own and take no tint (SceneDesc::tints)";
+    return false;
+  }
+  for (u32 k = 0; k < desc.tints.size(); ++k) {
+    const u32 i = desc.tints[k].instance;
+    if (i >= desc.instances.size() || (k > 0 && i <= desc.tints[k - 1].instance)) {
+      error = "SceneDesc::tints must name the scene's instances in their order, each once: entry " +
+              std::to_string(k) + " names instance " + std::to_string(i) + " of " +
+              std::to_string(desc.instances.size());
+      return false;
+    }
+    if (desc.instances[i].handoff != 0) {
+      error = "instance " + std::to_string(i) +
+              " has a hand-off and takes no tint: the two share the record's bits";
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
+
+u32 instance_tint_of(std::span<const InstanceTint> tints, u32 instance) noexcept {
+  const auto at =
+      std::lower_bound(tints.begin(), tints.end(), instance,
+                       [](const InstanceTint& t, u32 wanted) { return t.instance < wanted; });
+  return at != tints.end() && at->instance == instance ? at->tint : 0u;
+}
 
 u32 loaded_instance(const SceneData& scene, u32 read) noexcept {
   if (scene.loaded_of_read.empty()) return read < scene.instances.size() ? read : k_not_loaded;
@@ -2737,26 +2818,26 @@ bool read_scene_file(const std::string& path, SceneDesc& out, std::string& error
 namespace {
 
 // A declared body (`engine.scene.PropCollision`): a prop's (P45) and, since `Instance` version 5,
-// an instance's (W206). False for a box that is not one: a half extent at or under zero, or a
-// number that is not finite.
+// an instance's (W206). False for a box that is not one: a half extent at or under zero, a rotation
+// too short to say a turn, or a number that is not finite.
 constexpr const char* k_box_refused =
-    "a box's half_extents must each be above zero, its rotation a turn (not zero), and the box "
-    "finite";
+    "a box's half_extents must each be above zero, its rotation a turn (a quaternion longer than "
+    "0.000001), and the box finite";
 // One box (W220: since `PropCollision` version 2 it turns): `rotation`, then `yaw_deg` about +y,
 // about its centre. A box with neither is turned by the identity, so a box written before reads to
 // the same corners. The yaw's half angle through `portable_sin_cos`, so a turned box is the same
-// bits on every compiler.
+// bits on every compiler. **A rotation `normalize` would answer with the identity is refused**
+// (W270): the test is its own, `length` above `k_epsilon`, so no turn an author wrote is dropped.
 bool read_box(Vec3 half_extents, Vec3 center, Quat rotation, f32 yaw_deg,
               PropCollider& out) noexcept {
   out.half_extents = half_extents;
   out.center = center;
   const Vec3 h = half_extents;
-  const f32 length2 = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z +
-                      rotation.w * rotation.w;
+  const f32 turn_length = length(rotation);
   if (!(h.x > 0.0f && h.y > 0.0f && h.z > 0.0f && std::isfinite(h.x) && std::isfinite(h.y) &&
         std::isfinite(h.z) && std::isfinite(center.x) && std::isfinite(center.y) &&
-        std::isfinite(center.z) && std::isfinite(yaw_deg) && length2 > 0.0f &&
-        std::isfinite(length2)))
+        std::isfinite(center.z) && std::isfinite(yaw_deg) && turn_length > k_epsilon &&
+        std::isfinite(turn_length)))
     return false;
   if (yaw_deg == 0.0f && rotation == Quat::identity()) {
     out.turn = Quat::identity();
@@ -2859,6 +2940,12 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
               ": a ground time (--ground-time, render.load's ground_time_s) is asked for beside a "
               "sky by place and civil time: it would move the sky's clock off its date and "
               "time_of_day_h, so drop the ground time (or the sky's civil fields)";
+      return false;
+    }
+    // Its white (R400; renderer.md, "White balance") is the renderer's and no provider's: the
+    // degree's range is held here. Written so that a NaN is refused too.
+    if (!(file.sky->white_degree >= 0.0f && file.sky->white_degree <= 1.0f)) {
+      error = path + ": sky.white_degree must be within [0, 1]";
       return false;
     }
     out.sky = *file.sky;
@@ -2982,6 +3069,17 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
           {entry.material, geometry::material_sampling_projection(
                                projected, entry.space == scene::MeshProjectionSpace::World,
                                static_cast<u32>(tile_mm + 0.5))});
+    }
+    if (mesh.caster_policy.has_value()) {  // T151: the mesh's own word on how it casts
+      const scene::MeshCasterPolicy& casters = *mesh.caster_policy;
+      if (casters.cascades.has_value() && *casters.cascades > gfx::k_max_shadow_cascades) {
+        error = where + ": caster_policy.cascades must be 0 (none) to " +
+                std::to_string(gfx::k_max_shadow_cascades) + " (every one)";
+        return false;
+      }
+      info.caster_policy.untraced = casters.untraced;
+      info.caster_policy.cascades = casters.cascades;
+      info.caster_policy.rest_pose = casters.rest_pose;
     }
     std::string resolved =
         io::is_absolute_path(mesh.path) || dir.empty() ? mesh.path : io::join_path(dir, mesh.path);
@@ -3175,6 +3273,13 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     // Holes in the ground (`Terrain.holes`, W87; terrain.md, "Holes"): compiled once here, read by
     // every level's mesh and by the collision.
     if (!out.terrain.holes.build({t.holes.data(), t.holes.size()}, &error)) {
+      error = path + ": " + error;
+      return false;
+    }
+    // Spaces under it (`Terrain.spaces`, W323; terrain.md, "Spaces under the ground"): compiled
+    // beside the holes, each one's water looked up in the file's, and refused with a sentence.
+    if (!out.terrain.spaces.build({t.spaces.data(), t.spaces.size()},
+                                  {file.water.data(), file.water.size()}, &error)) {
       error = path + ": " + error;
       return false;
     }
@@ -3376,6 +3481,20 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     const std::span<f32> heights(instance_ground.data(), n);
     scene_gen::heights_by_place(ground.provider(), out.terrain.time_s, x_mm, z_mm, heights);
   }
+  // **A room's furniture is not buried** (W323; renderer.md, "Instances off the ground"): an
+  // instance the count below would call buried that stands in a space the scene declares under its
+  // terrain is held against its own height there, and counted apart. One test, here, for a scene
+  // that declares none; `ground: true` is a height over the surface by the author's word, and is.
+  if (!out.terrain.spaces.empty()) {
+    for (u32 i = 0; i < instance_ground.size(); ++i) {
+      const scene::Instance& entry = file.instances[i];
+      const f64 under = static_cast<f64>(instance_ground[i]) - entry.translation.y;
+      if (entry.ground || !(under > k_off_ground_m)) continue;
+      if (!out.terrain.spaces.contains(entry.translation)) continue;
+      instance_ground[i] = static_cast<f32>(entry.translation.y);
+      ++out.instances_under_space;
+    }
+  }
   const auto instance_ground_at = [&](u32 i) {
     return out.terrain.enabled ? static_cast<f64>(instance_ground[i]) : 0.0;
   };
@@ -3486,6 +3605,20 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         }
       }
     }
+    // A tint (Instance version 6; R261): a factor on the material's base colour, linear, refused
+    // outside [0, 1] (a NaN included) rather than clamped, so a file draws what it says.
+    if (entry.tint.has_value()) {
+      const Vec3 t = *entry.tint;
+      const auto factor = [](f32 v) { return v >= 0.0f && v <= 1.0f; };
+      if (!factor(t.x) || !factor(t.y) || !factor(t.z)) {
+        error = path + ": instance " + std::to_string(i) + ": tint (" + std::to_string(t.x) + ", " +
+                std::to_string(t.y) + ", " + std::to_string(t.z) +
+                ") is not three factors in [0, 1]";
+        return false;
+      }
+      const u32 code = gfx::pack_instance_tint(t);
+      if (code != 0) out.tints.push_back(InstanceTint{out.instances.size(), code});
+    }
     out.instances.push_back(instance);
   }
   // Scatters, expanded here from their seeds, so the renderer sees plain instances and two
@@ -3582,6 +3715,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         log::field("buried_first",
                    out.instances_buried > 0 ? named(out.buried_first) : std::string()),
         log::field("in_structures", out.instances_in_structures),
+        log::field("under_space", out.instances_under_space),
         log::field("threshold_m", k_off_ground_m));
   }
   profiling::TraceStage water_stage("water");
@@ -3738,6 +3872,9 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     error = "SceneDesc::mesh_info must be empty or parallel to meshes";
     return false;
   }
+  if (!check_scene_tints(resolved, error)) return false;
+  out.tinted = !resolved.tints.empty();  // R261: as the early compile read it, before any is taken
+  out.tail_tints.clear();
   // **Content classes, before any geometry is read** (C64; renderer.md, "Content classes at
   // load"): each mesh's own class, the scene's policy and table, and which meshes are read at all.
   // One pool for the whole load, made first: the class read's file reads run on it (C72), then
@@ -3771,6 +3908,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.load.instances_floating = resolved.instances_floating;
   out.load.instances_in_structures = resolved.instances_in_structures;
   out.load.instances_buried = resolved.instances_buried;
+  out.load.instances_under_space = resolved.instances_under_space;
   content_build::ImageIdentities identities(resolved.cache ? resolved.ddc : std::string(),
                                             materials::pack_at(resolved.materials));
   {
@@ -3968,6 +4106,11 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     }
   }
   out.mesh_info = resolved.mesh_info;
+  // G246: under the projection the load's distance forms are cut for (`AuthoredStreaming`).
+  mesh_handoff_bands({out.mesh_info.data(), out.mesh_info.size()},
+                     resolved.authored.proj_scale > 0.0f ? resolved.authored.proj_scale
+                                                         : k_default_form_proj_scale,
+                     out.handoff_bands);
   out.name = resolved.name;
   out.file_hash = resolved.file_hash;
   out.mesh_primitives = out.sources[0].primitives;
@@ -4062,6 +4205,16 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       }
     }
   }
+  // R244 (`renderer.material.vertex_color`, off): the colours of the meshes that carry one, taken
+  // before the meshes go. A streamed scene collects none: its vertices are its pages'.
+  if (!paged && vertex_color_tunable()) {
+    const std::span<const geometry::ClusterLodMesh> meshes =
+        out.parts.size() == 1 ? std::span<const geometry::ClusterLodMesh>(&out.lod, 1)
+                              : std::span<const geometry::ClusterLodMesh>(dags.data(), dags.size());
+    collect_vertex_colors(
+        meshes, std::span<const geometry::ClusterMeshPart>(out.parts.data(), out.parts.size()),
+        out.lod.mesh, out.vertex_colors);
+  }
   merge_stage.end();
   // **The per-mesh DAGs go as soon as the merge has copied them** (T73): nothing below reads them,
   // and held to the end of the load they were a second copy of every cluster, vertex and triangle
@@ -4129,6 +4282,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // scene. `kept_of` maps a prefix index to its loaded one when something was left out.
   Vector<u32> kept_of;
   u32 next_block = 0;  // G308: the paint blocks, in their instances' order
+  u32 next_tint = 0;   // R261: and the tints, checked to be in it (`check_scene_tints`)
   for (u32 j = 0; j < instances.size(); ++j) {
     const SceneInstance& source = instances[j];
     while (next_block < resolved.paint_blocks.size() &&
@@ -4162,7 +4316,13 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     // space (gfx::InstanceDesc::bounds_padding). It is the caller's number: only the caller knows
     // which clips this instance will play.
     instance.bounds_padding = source.bounds_padding;
-    apply_handoff(instance, source.handoff, handoff_band);
+    apply_handoff(instance, source.handoff,
+                  mesh_handoff_band({out.handoff_bands.data(), out.handoff_bands.size()},
+                                    source.mesh, handoff_band));
+    while (next_tint < resolved.tints.size() && resolved.tints[next_tint].instance < j)
+      ++next_tint;  // an omitted instance's entry goes with it
+    if (next_tint < resolved.tints.size() && resolved.tints[next_tint].instance == j)
+      gfx::set_instance_tint(instance, resolved.tints[next_tint].tint);
     pair_count += out.parts[source.mesh].cluster_count;
     // An instance may only be skinned by a mesh that carries a binding stream, and never by more
     // joints than that stream's palette: a binding names a palette slot with one byte, so a
@@ -4305,9 +4465,16 @@ bool make_instance(const SceneData& scene, const SceneInstance& source, u32 firs
     }
     return false;
   }
+  if (!check_tail_tint(scene, source, error)) return false;
   const Mat4 fit =
       source.mesh < scene.mesh_fit.size() ? scene.mesh_fit[source.mesh] : Mat4::identity();
-  place_instance(source, fit, first_pair, out);
+  place_instance(source, fit, first_pair, out, tail_tint_of(scene, source));
+  // G246: the mesh's own band in place of the session's, where the scene has one.
+  if (source.handoff != 0 && !scene.handoff_bands.empty()) {
+    apply_handoff(out, source.handoff,
+                  mesh_handoff_band({scene.handoff_bands.data(), scene.handoff_bands.size()},
+                                    source.mesh, sward_handoff_band_tunable()));
+  }
   // A still form's instance is padded as its swaying source's are (G204;
   // `SceneData::still_padding`): the cull's choice over it is its choice over the mesh.
   if (source.mesh < scene.still_padding.size() &&
@@ -4318,13 +4485,34 @@ bool make_instance(const SceneData& scene, const SceneInstance& source, u32 firs
 }
 
 void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair,
-                    gfx::InstanceDesc& out) {
+                    gfx::InstanceDesc& out, u32 tint) {
   out = gfx::InstanceDesc{};
   place_scene_instance(out, source, fit);
   out.mesh = source.mesh;
   out.first_pair = first_pair;
   out.bounds_padding = source.bounds_padding;
-  if (source.handoff != 0) apply_handoff(out, source.handoff, sward_handoff_band_tunable());
+  if (source.handoff != 0) {
+    apply_handoff(out, source.handoff, sward_handoff_band_tunable());
+  } else if (tint != 0) {
+    gfx::set_instance_tint(out, tint);  // R261
+  }
+}
+
+u32 tail_tint_of(const SceneData& scene, const SceneInstance& source) noexcept {
+  if (scene.tail_tints.empty()) return 0;
+  return instance_tint_of({scene.tail_tints.data(), scene.tail_tints.size()}, source.motion_key);
+}
+
+bool check_tail_tint(const SceneData& scene, const SceneInstance& source, std::string* error) {
+  if (tail_tint_of(scene, source) == 0) return true;
+  if (scene.tinted && source.handoff == 0) return true;
+  if (error != nullptr) {
+    *error = scene.tinted
+                 ? "an instance with a hand-off takes no tint: the two share the record's bits"
+                 : "an instance has a tint in a scene made with none (SceneData::tinted), whose "
+                   "pipelines read no tint";
+  }
+  return false;
 }
 
 void apply_handoff(gfx::InstanceDesc& out, u8 handoff, u32 band) noexcept {
@@ -4569,6 +4757,9 @@ void load_placement_textures(const SceneDesc& desc, const PlacementMeshOptions& 
     }
     out.textures.push_back(std::move(texture));
   }
+  // W170: what the bound needs to know what of a texture this mesh's instances can read, measured
+  // here because the building thread is not the frame's.
+  if (texture_bound_evaluated()) bound_mesh_textures(out.lod, out.source);
 }
 
 u64 PlacementTexture::staged_bytes() const noexcept {

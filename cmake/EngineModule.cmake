@@ -839,7 +839,8 @@ endfunction()
 # An executable in the apps layer: engine_<name> built as <exe> into ${CMAKE_BINARY_DIR}/bin,
 # recorded in modules.json, linked against the named modules. E2E_TESTS builds
 # engine_<name>_tests (linked against the same modules, core/platform, and the test main, not
-# against the app) with ENGINE_APP_PATH defined to the built executable, and registers it.
+# against the app) with ENGINE_APP_PATH defined to the built executable in the sources that read it
+# (cmake/EngineTestPaths.cmake), and registers it.
 # E2E_PARTS registers it as <n> tests, <name>.1 to <name>.<n>, dealt as engine_module_tests' PARTS
 # are (_engine_test_parts): engine_view's run was the longest single test on the machine, 1,536 s
 # in msvc-debug and 1,941 s in msvc-release on gate b57 (docs/ci/what-to-run.md).

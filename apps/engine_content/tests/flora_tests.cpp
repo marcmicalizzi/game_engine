@@ -315,6 +315,89 @@ TEST_CASE("engine-content flora: a sward cook's provenance holds its cover targe
   CHECK(written("leaf_floor_m") == doctest::Approx(flora::k_sward_leaf_floor_m).epsilon(1e-12));
   CHECK(written("drawn_width_scale") ==
         doctest::Approx(flora::sward_drawn_width_scale(file.sward)).epsilon(1e-12));
+  // G246 (docs/experiments/sward-band-by-leaf-width.md): the width a placement entry's band reads.
+  CHECK(written("drawn_leaf_width_mm") ==
+        doctest::Approx(1000.0 * flora::sward_drawn_leaf_width_m(file.sward)).epsilon(1e-12));
+}
+
+// G275 (docs/experiments/grass-sward.md, "The far card's steps (G275)"): a recipe that names
+// `card_steps` cooks that many thinner cards beside `distance.clusters`, the top sixteenths, and
+// says in its provenance what each kept; one that names none writes none and says nothing.
+TEST_CASE("engine-content flora: a sward cook writes the far card's steps it is asked for (G275)") {
+  const test::TempDir tmp("engine_content_sward_steps");
+  REQUIRE(tmp.ok());
+  const auto cook = [&tmp](const char* name, const char* steps) {
+    const std::string params = tmp.file(std::string(name) + ".flora.json");
+    write_text(params, std::string(R"({"species":"sward","sward":{"seed":8801,"blades_m2":64,)") +
+                           R"("card_px":32,"fit_lods":false)" + steps + "}}");
+    const std::string dir = tmp.file(name);
+    const Output built = run({"flora", params, tmp.file(std::string(name) + ".clusters"),
+                              "--no-materials", "--sward-assets", dir});
+    REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+    return dir;
+  };
+  const std::string none = cook("none", ""), some = cook("some", R"(,"card_steps":2)");
+  const auto bytes = [](const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  CHECK_FALSE(std::filesystem::exists(none + "/distance-s15.clusters"));
+  CHECK_FALSE(std::filesystem::exists(some + "/distance-s13.clusters"));
+  CHECK(bytes(none + "/provenance.json").find("card_steps") == std::string::npos);
+  JsonValue provenance;
+  REQUIRE(parse_json(bytes(some + "/provenance.json"), provenance).ok);
+  const JsonValue* steps = provenance.find("card_steps");
+  REQUIRE(steps != nullptr);
+  REQUIRE(steps->is_array());
+  REQUIRE(steps->size() == 2);
+  u64 groups = 0;
+  for (usize i = 0; i < 2; ++i) {
+    const JsonValue& row = (*steps)[i];
+    CHECK(number(row, "sixteenths") == 14 + i);
+    CHECK(number(row, "triangles") == 6 * number(row, "groups"));
+    CHECK(number(row, "groups") >= groups);  // the finer step holds the coarser one's groups
+    groups = number(row, "groups");
+    const std::string path = some + (i == 0 ? "/distance-s14.clusters" : "/distance-s15.clusters");
+    const Output info = run({"info", path});
+    CHECK_MESSAGE(info.exit_code == 0, info.text);
+  }
+}
+
+// G168 (docs/experiments/meadow-community.md, "The wet margin's colour (G168)"): a cook of a recipe
+// that names its ground's wetness bakes over that ground's floor, and its provenance says so.
+TEST_CASE("engine-content flora: a wet recipe's floor is the wet ground's (G168)") {
+  const test::TempDir tmp("engine_content_sward_wet");
+  REQUIRE(tmp.ok());
+  const std::string recipe =
+      R"({"species":"sward","sward":{"species":"cocksfoot","seed":8801,"blades_m2":64,)"
+      R"("growth":1,"site_wet":0.5}})";
+  const std::string params = tmp.file("patch.flora.json");
+  write_text(params, recipe);
+  const std::string out_dir = tmp.file("sward");
+  const Output built = run(
+      {"flora", params, tmp.file("patch.clusters"), "--no-materials", "--sward-assets", out_dir});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+  std::ifstream in(out_dir + "/provenance.json", std::ios::binary);
+  REQUIRE(in.good());
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  JsonValue provenance;
+  REQUIRE_MESSAGE(parse_json(text, provenance).ok, text);
+  flora::FloraFile file;
+  std::string error;
+  REQUIRE_MESSAGE(flora::read_flora_file(recipe, file, error), error);
+  const flora::SwardFloor bed =
+      flora::sward_default_floor(flora::sward_recipe_form(file.sward), .5);
+  const auto written = [](const JsonValue& from, const char* name) {
+    f64 v = -1;
+    const JsonValue* found = from.find(name);
+    return found != nullptr && found->get_f64(v) ? v : -1.0;
+  };
+  const JsonValue* under = provenance.find("floor");
+  REQUIRE(under != nullptr);
+  CHECK(written(*under, "site_wet") == doctest::Approx(.5).epsilon(1e-12));
+  CHECK(written(*under, "moss") == doctest::Approx(bed.mix.moss).epsilon(1e-12));
+  CHECK(written(*under, "soil") == doctest::Approx(bed.mix.soil).epsilon(1e-12));
+  CHECK(written(provenance, "standing_dead") == doctest::Approx(bed.standing_dead).epsilon(1e-12));
 }
 
 namespace {

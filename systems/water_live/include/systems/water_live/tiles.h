@@ -18,6 +18,7 @@
 #include <domain/water_state/fall_link.h>
 #include <domain/water_state/water_state.h>
 #include <systems/water_live/live_water.h>
+#include <systems/water_live/tile_levels.h>
 
 #include <memory>
 #include <span>
@@ -57,12 +58,20 @@ struct TileEvent {
 };
 
 /// What wakes and holds a tile by distance (ADR-0080 decision 4): an observer within `wake_m` of a
-/// tile's rectangle wakes it; it stays held while one is within `wake_m + hysteresis_m`. W195 sets
-/// the range; 64 m is the design's assumed one (ADR-0083, "What it costs").
+/// tile's rectangle wakes it; it stays held while one is within `wake_m + hysteresis_m`. 64 m is
+/// the design's assumed range (ADR-0083, "What it costs").
 struct TileRanges {
   f64 wake_m = 64.0;
   f64 hysteresis_m = 16.0;
+  /// W195 (docs/experiments/water-nested-tiles.md): an awake tile whose nearest observer is past
+  /// `coarse_m + hysteresis_m` steps at twice the cell, and at the cell again once one is within
+  /// `coarse_m`. 0: no tile does.
+  f64 coarse_m = 0.0;
 };
+
+/// The ranges as the tunables `water_live.tiles.wake_m`, `.hysteresis_m` and `.coarse_m` hold them
+/// now (W195). A host reads them once, for `TiledArea::create`, and never inside a step.
+TileRanges tile_ranges() noexcept;
 
 /// Why a tile is awake: the reason that woke it since it last slept, except that an event on a tile
 /// an observer woke makes it the event's.
@@ -83,8 +92,8 @@ struct TileTick {
 ///
 /// The area's account since `create`, m^3, summed in tile order at each sub-step:
 ///   volume == woken - retired + source - edge_out - seam_out (+ roundoff)
-/// except where a halo's end cell stands at a seam or an area edge that is not a wall: there a
-/// crossing is counted by two tiles (docs/experiments/water-tiles.md, "Seams").
+/// A crossing is counted by the tile whose cell it leaves or enters and by no other: a halo's end
+/// cells are walls in the grid that borrows them (W378; docs/experiments/water-tiles.md, "Seams").
 /// `balance` is what retiring tiles held over the baked answer (live - baked), the ledger's balance
 /// ADR-0083 decision 7 spends downstream (not built) and drops at a save.
 struct TileAccount {
@@ -106,6 +115,11 @@ struct TileAccount {
   u64 retires_settled = 0;
   u64 retires_unheld = 0;
   u64 retries = 0;  // sub-steps taken again because a tile's ghosts were faster than the cells
+  // W195: the awake tiles' own cells summed over the sub-steps, a coarse tile's at twice the cell
+  // (what coarse tiles save, a count and no time); tiles taken coarse, and taken fine again.
+  u64 cell_steps = 0;
+  u64 coarsened = 0;
+  u64 refined = 0;
 };
 
 /// One tile's place in the area, in the area's cells (a tile at the area's edge may be partial).
@@ -118,11 +132,13 @@ struct TileRect {
 
 /// The edges a tile's grid meets, and what each imposes (W251's kinds), in `EdgeSide` order. A side
 /// that faces an awake tile is a halo; its `kind` is then the halo's outer wall and nothing crosses
-/// it that the account reads.
+/// it that the account reads. Every other side's kind and value are its own cells', not the cells
+/// of a halo at its ends (W378).
 struct TileEdges {
   water_state::Edges edges{};
   bool halo[4] = {};
   bool area_edge[4] = {};
+  /// A flux seam's own discharge; on the area's flux edge, what its awake tiles share (W379).
   f64 discharge_m3s[4] = {};
   f64 level_datum_m[4] = {};  // a stage edge's level over the area's datum
 };
@@ -161,11 +177,14 @@ class TiledArea {
   /// Retires a tile to the baked answer: what it held less the baked answer goes to the balance.
   void retire(u32 tile, bool settled);
 
-  /// **The one function that hands a tile its edges' kinds** (W253; roadmap W305 replaces the one
-  /// kind a side with a kind per border cell here and nowhere else). A side on the area's edge
-  /// takes the area's kind (a flux edge its share of the discharge, the baked answer's across the
-  /// tile's own cells, outflow-only where that is dry); a side facing an awake tile is a halo; a
-  /// side facing a sleeping tile is W251's edge with the baked answer outside it (decision 4):
+  /// **The one function that hands a tile its edges' kinds** (W253; a kind per border cell would
+  /// replace the one kind a side here and nowhere else). A side on the area's edge
+  /// takes the area's kind. An area's flux edge brings in the discharge the area declares: a
+  /// sleeping tile's part of it stays the baked answer's (its inflow across the tile's cells
+  /// against the whole edge's, W380), and the awake tiles share the rest by the live conveyance of
+  /// all their cells of the edge (W379), so each is handed that rest whole; outflow-only where the
+  /// sleeping tiles keep it all. A side facing an awake tile is a halo; a side facing a
+  /// sleeping tile is W251's edge with the baked answer outside it (decision 4):
   /// outflow-only where the baked answer is dry along the seam, a flux edge of its discharge where
   /// it runs in, a stage edge at its mean level where it runs out subcritical, the copying edge
   /// where it runs out supercritical.
@@ -184,11 +203,6 @@ class TiledArea {
 
   // ---- a fall's two ends (W255; live_fall.h joins them) ----
 
-  /// The area's own edge on `side` is a fall's lip, read tile by tile through lip_out_m3. Called
-  /// before the first tick. A tile's grid then has a wall at that side's halo end cells, so its sum
-  /// is its own cells' alone (W305's mend, water-tiles.md "Seams", for this side only); an area
-  /// with no lip builds the grids it built.
-  void expect_lip(u32 side);
   /// Falls land in this area: makes the planes their water and momentum are laid in. Called before
   /// the first tick; an area no fall lands in keeps none and steps the arithmetic it stepped.
   void accept_feet();
@@ -197,6 +211,10 @@ class TiledArea {
   /// cell whose tile sleeps takes nothing: `asleep_share` says how much of a foot that is. False,
   /// landing nothing, for what add_foot_momentum refuses or an area that accepts no feet.
   bool land(const water_state::Foot& foot, f64 tick_s);
+  /// The toe's branch of a foot just landed (W377; water_state::add_foot_toe), its push behind
+  /// each cell from `behind_m`. False, adding nothing, for what that refuses.
+  bool land_toe(const water_state::Foot& foot, const water_state::FootWall& wall,
+                std::span<const f64> behind_m, f64 tick_s);
   /// The share of `cells` whose tiles sleep, 0 to 1.
   f64 asleep_share(std::span<const u32> cells) const noexcept;
   /// Net out through the area's own edge on `side` by tile `tile` in the last finish_tick, m^3; 0
@@ -217,6 +235,21 @@ class TiledArea {
   void hold_linked(u32 tile) noexcept { tiles_[tile].linked = true; }
   const DomainDesc& desc() const noexcept { return desc_; }
 
+  // ---- a far tile at twice the cell (W195; src/tile_levels.cpp) ----
+
+  /// Whether an awake tile steps at twice the cell.
+  bool coarse(u32 tile) const noexcept { return tiles_[tile].coarse; }
+  u32 coarse_count() const noexcept { return coarse_count_; }
+  /// Whether a tile may: its cells pair up from the world's grid (a tile the area's edge cuts at an
+  /// odd cell stays fine), and no fall lands in the area (a foot is laid on fine cells, and the
+  /// toe's branch reads the depth behind it from them, W377).
+  bool can_coarsen(u32 tile) const noexcept;
+  /// Takes an awake tile to twice the cell, or back, its water and momentum kept
+  /// (water_state::coarsen, refine). begin_tick does this by TileRanges::coarse_m; the cases do it
+  /// by hand. It allocates, as a wake does. False, changing nothing, for a sleeping tile or one
+  /// that may not.
+  bool set_coarse(u32 tile, bool to_coarse);
+
   /// The awake tiles stepped by `duration_s` of state time, every sub-step one length for all.
   u64 advance(f64 duration_s);
 
@@ -224,7 +257,8 @@ class TiledArea {
   f64 depth(u32 x, u32 y) const noexcept;
   f64 momentum_x(u32 x, u32 y) const noexcept;
   f64 momentum_y(u32 x, u32 y) const noexcept;
-  /// A tile's live depth, writable: the cases disturb a woken tile through it.
+  /// A tile's live depth, writable: the cases disturb a woken tile through it. Not a coarse tile's,
+  /// whose pages are laid from its own cells after every step (W195): disturb it fine.
   std::span<f64> page_depth(u32 tile) noexcept;
   /// Water in the awake tiles, m^3, summed in tile order then index order.
   f64 volume_m3() const noexcept;
@@ -254,6 +288,9 @@ class TiledArea {
     bool linked = false;
     Vector<f64> land, push_x, push_y;
     f64 side_out_m3[4] = {};
+    // W195: stepping at twice the cell, from `twice` (kept once made, as the pages are).
+    bool coarse = false;
+    std::unique_ptr<CoarseTile> twice;
   };
   struct Decision {
     u64 apply_at = 0;
@@ -265,6 +302,13 @@ class TiledArea {
     return (y + off_y_) / k_tile_cells * tiles_x_ + (x + off_x_) / k_tile_cells;
   }
   i32 neighbour(u32 tile, u32 side) const noexcept;
+  /// The part of the declared discharge that the awake tiles on the area's flux edge on `side`
+  /// bring in together, `tile` counted as awake, 0 to 1: all but the sleeping tiles' parts (W380).
+  f64 awake_flux_part(u32 tile, u32 side) const noexcept;
+  /// The live conveyance of those tiles' cells of the edge, and their count (W379), in the area's
+  /// own cells: one at twice the cell counts for two. Nothing for fewer than two awake tiles.
+  water_state::EdgeWhole awake_conveyance(u32 side) const noexcept;
+  void flux_sharers_changed(u32 tile) noexcept;
   f64 bound_at(u32 i) const noexcept;
   f64 tile_distance(u32 tile, const TileObserver& o) const noexcept;
   bool tile_touches(u32 tile, const TileEvent& e) const noexcept;
@@ -273,6 +317,19 @@ class TiledArea {
   void check(const TileTick& t);
   f64 substep(f64 max_dt);
   void load_feet();
+  // The coarse tiles (W195, src/tile_levels.cpp). Each is called only while there is one, or while
+  // a range asks for one, but make_coarse_grid and keep_coarse, which are called for one.
+  bool coarse_neighbour(u32 tile, u32 side) const noexcept;
+  void set_levels(std::span<const TileObserver> observers);
+  void lay_coarse(u32 tile);
+  void lay_page(u32 tile);
+  void lay_pages();
+  void lay_coarse_halo(u32 tile, bool beds);
+  void make_coarse_grid(u32 tile);
+  void load_coarse_grid(u32 tile);
+  void gather_faces(u32 tile, u32 side);
+  bool step_coarse(std::span<const water_state::EdgeWhole, 4> whole, f64& dt, bool& again);
+  void keep_coarse(u32 tile);
 
   DomainDesc desc_;
   TileRanges ranges_;
@@ -290,14 +347,14 @@ class TiledArea {
   TileAccount account_;
   u32 pages_made_ = 0;
   u64 now_ = 0;  // the tick `tick` is at, which a wake records
-  // Falls (W255): the sides that are lips; the coming tick's feet over the area's cells (their
-  // water, m/s, and momentum, m^2/s^2), made by accept_feet; whether this tick lands any, and
-  // whether the last one did, so that its rates are taken out again.
-  bool lip_[4] = {};
+  // Falls (W255): the coming tick's feet over the area's cells (their water, m/s, and momentum,
+  // m^2/s^2), made by accept_feet; whether this tick lands any, and whether the last one did, so
+  // that its rates are taken out again.
   bool feet_ = false;
   bool landing_ = false;
   bool landed_before_ = false;
   Vector<f64> land_m_, land_x_, land_y_;
+  u32 coarse_count_ = 0;  // awake tiles at twice the cell (W195)
 };
 
 }  // namespace engine::water_live

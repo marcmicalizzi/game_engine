@@ -11,7 +11,9 @@
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene_pipeline_descs.h>
+#include <systems/renderer/vertex_colors.h>
 
 #include <string>
 
@@ -60,12 +62,19 @@ gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) n
                                 facts.projection);
 }
 
-gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts,
-                                                   u32 diagnose) noexcept {
+gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
+                                                   u32 gi_diagnose) noexcept {
   const u32 lamps = (diagnose & gfx::k_resolve_diagnose_hit_lamps) != 0u
                         ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
                         : 0u;
-  return resolve_diagnosed(scene_fact_specialization(facts), diagnose & lamps);
+  gfx::Specialization out = resolve_diagnosed(scene_fact_specialization(facts), diagnose & lamps);
+  vertex_color_specialize(out, facts.vertex_color);  // R244: the bounce's hits, as the resolve's
+  // R261: the sampling pass alone shades a hit's colour; the fold and the half pass read none.
+  scene_tint_specialize(out, facts.tint);
+  if (facts.pane_share) out.set(gfx::k_spec_transmit_share, 1u);  // R270: at the bounce's hits
+  scene_coat_specialize(out, facts.coat);                         // R469: the same
+  if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
+  return out;
 }
 
 Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& facts,
@@ -91,6 +100,13 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
     out.push_back(compute(Slot::deform_alloc_tiles, alloc, "deform_alloc_tiles_main", places));
     out.push_back(compute(Slot::deform_alloc_scan, alloc, "deform_alloc_scan_main", places));
     out.push_back(compute(Slot::deform_alloc_place, alloc, "deform_alloc_place_main", places));
+  }
+  // W241: a live body's levels fitted to its state, before the cut. Only for a scene with one.
+  if (facts.live_fit) {
+    const u32 block = sizeof(LiveFitPush);
+    out.push_back(compute(Slot::live_fit_pyramid, "live_fit", "live_fit_pyramid_main", block));
+    out.push_back(compute(Slot::live_fit_spans, "live_fit", "live_fit_spans_main", block));
+    out.push_back(compute(Slot::live_fit_write, "live_fit", "live_fit_write_main", block));
   }
   if (resolved.reconstruction_inputs)
     out.push_back(compute(Slot::motion, "motion", "motion_main", sizeof(u64)));
@@ -174,9 +190,24 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
       ScenePipelineDesc sun = half;
       sun.slot = Slot::sun_pass;
       sun.entry = "sun_pass_main";
+      // R162: another module in the same slot, with the same push constant. The constants are set
+      // below for both: whatever specializes the sun pass specializes the alternating one.
+      if (resolved.sun_alternate) {
+        sun.module = "sun_alternate";
+        sun.entry = "sun_alternate_main";
+      }
       sun.specialization = resolve_diagnosed(scene_fact_specialization(facts),
                                              facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
       out.push_back(sun);
+    }
+    // R380: the water's reflection before the resolve, only for a renderer made with it.
+    if (!direct && water_reflect_pass_made(facts, resolved.shadows)) {
+      const ResolvePipelineChoice choice = water_reflect_pass_choice(facts, options.diagnose);
+      ScenePipelineDesc reflect =
+          compute(Slot::water_reflect, choice.module, "water_reflect_main", sizeof(u64));
+      reflect.bindless_set = true;
+      reflect.specialization = choice.specialization;
+      out.push_back(reflect);
     }
   }
   // Indirect light (R69): the terrain module where the scene has terrain layers.
@@ -185,7 +216,8 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
     ScenePipelineDesc sample =
         compute(Slot::gi_sample, gi, "gi_sample_main", sizeof(gfx::GiStepPush));
     sample.bindless_set = true;
-    sample.specialization = scene_gi_sample_specialization(facts, options.diagnose);
+    sample.specialization =
+        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_diagnose);
     out.push_back(sample);
     ScenePipelineDesc fold = compute(Slot::gi_fold, gi, "gi_fold_main", sizeof(gfx::GiStepPush));
     fold.bindless_set = true;
@@ -275,12 +307,15 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
   out.push_back(
       compute(Slot::cull, "cluster_cull", indexed ? "cull_vertex_main" : "cull_main", word));
   out.push_back(compute(Slot::cull_instances, "cluster_cull", "cull_instances_main", word));
+  // R435: the two entries that call `append_instance_items`; unset, both are asked for as before.
+  if (resolved.kept_unlisted) out.back().specialization.set(gfx::k_spec_kept_unlisted, 1u);
   out.push_back(compute(Slot::cull_items, "cluster_cull",
                         indexed ? "cull_items_vertex_main" : "cull_items_main", word));
   out.push_back(compute(Slot::mesh_bounds, "cluster_cull", "mesh_bounds_main", word));
   out.push_back(compute(Slot::cull_nodes, "cluster_cull", "cull_nodes_main", word));
   out.push_back(
       compute(Slot::cull_node_instances, "cluster_cull", "cull_node_instances_main", word));
+  if (resolved.kept_unlisted) out.back().specialization.set(gfx::k_spec_kept_unlisted, 1u);
   out.push_back(compute(Slot::cull_node_measure, "cluster_cull", "cull_node_measure_main", word));
   out.push_back(compute(Slot::cull_node_guard, "cluster_cull", "cull_node_guard_main", word));
   out.push_back(compute(Slot::hiz, "hiz_build", "hiz_build_main", sizeof(gfx::HizParams)));

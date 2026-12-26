@@ -20,7 +20,7 @@
 //   [ ] scheduler entry   the SystemDesc fields below, registered when the scheduler lands
 //   [x] render passes     none: scripts return data, they do not draw
 //   [x] derived data      none yet: scripts compile at load (a bytecode cache is a later step)
-//   [ ] protocol methods  none yet: `script.check` and `script.types` are the obvious first two
+//   [x] protocol methods  `script.types` and `script.check`, which engine-host registers
 //   [x] tunables          scripting.memory_limit_mb, scripting.step_budget,
 //   scripting.time_budget_us [x] LOD policy        ScriptingSystem::lod_tier(): near instances
 //   tick, far ones are dormant [x] determinism       k_determinism below: outputs are a function of

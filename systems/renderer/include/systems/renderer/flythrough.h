@@ -129,8 +129,14 @@ struct FrameSpans {
 };
 scene::FrameSections frame_sections(const FrameSpans& spans);
 // The run's ray tracing chain into the summary's `rt` block, all but the per-frame percentiles
-// `summarize_frames` fills; both hosts call it after the flight so the numbers are the run's.
+// `summarize_frames` fills.
 void summarize_rt(const RtStats& stats, scene::FlythroughRt& out);
+// The GPU timer's room and the most a frame opened and lost (T448): the summary's `timer` block,
+// and engine-view's report's.
+scene::FlythroughTimer timer_block(const TimerStats& stats);
+// What the renderer's own stats say of the run, its `rt` and `timer` blocks; both hosts call it
+// after the flight so the numbers are the run's.
+void summarize_stats(const Stats& stats, scene::FlythroughSummary& out);
 // The scene's textures into the summary's `textures` block: distinct textures built and decoded,
 // the images that shared another mesh's upload, and the bytes uploaded and saved
 // (docs/subsystems/renderer.md, "One upload per distinct image").
@@ -185,6 +191,11 @@ class FlightBookkeeping {
 struct FlightOptions {
   FlightHook before_frame = nullptr;
   void* before_frame_context = nullptr;
+  // **The water at the eye** (W370; water_eye.h), asked at every frame's camera, warm-ups and the
+  // drain included, into `FrameDesc::eye_water`. Null: every eye is dry, as before it. It must not
+  // allocate: it runs inside the frame the flight counts.
+  EyeWater (*eye_water)(void* context, WorldPos eye) = nullptr;
+  void* eye_water_context = nullptr;
   // Each record carries `world`: the hook's wall time as `total_ms`, split by the parts the hook
   // names in `FlightStep::world` and the rest as `other_ms` (W82). A flight's `cpu_ms` stays the
   // renderer's own; the hook's turn is in `frame_ms`, and now named beside it.
@@ -267,6 +278,13 @@ void summarize_slow(std::span<const scene::FrameRecord> records, f64 limit_ms,
 inline constexpr f64 k_ground_wait_frame_ms = 1.0;
 void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 threshold_ms,
                             scene::FlythroughSummary& out);
+
+// **The bytes written for the card, staged for it and copied back over a run** (R227; renderer.md,
+// "What a frame writes for the card and copies back"): over the path's frames that carry
+// `gpu_frame.transfer`, each frame's median across its repeats, figure by figure, into
+// `out.transfer`; null when no record carries it. `summarize_frames` calls it.
+void summarize_transfer(std::span<const scene::FrameRecord> records, u32 frames, u32 repeats,
+                        scene::FlythroughSummary& out);
 
 // The run frame a marker at the path's own rate lands on when the path is flown in `frames`.
 u32 marker_frame(const CameraPath& path, u32 marker, u32 frames) noexcept;

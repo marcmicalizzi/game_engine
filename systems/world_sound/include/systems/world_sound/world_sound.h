@@ -212,6 +212,13 @@ struct Surf {
   f32 surf_similarity = 0.0f;
   f32 period_s = 0.0f;
   f32 arrival_s = 0.0f;
+  // **A stretch the zone was joined across** (S128; world_sound.md, "One line a shore stretch"):
+  // the share of the period its crests' arrivals are spread over, evenly about `arrival_s` (0: one
+  // crest, which a host's own records and S122's lines are; 1: a steady hiss), and how far its
+  // breakers stand from the line across the shore, the power-weighted root mean square in metres
+  // (0: all on it).
+  f32 phase_spread = 0.0f;
+  f32 across_m = 0.0f;
 };
 /// The wave power a stretch of shore takes in, watts a metre: a sea's deep-water energy flux,
 /// rho g^2 H^2 T / (64 pi) for significant height H and peak period T, which shoaling keeps to the
@@ -224,7 +231,10 @@ f64 surf_bound_db(const Surf& surf, const WorldPos& listener) noexcept;
 /// **The airborne efficiency** (S113; docs/experiments/world-sound.md, "Read again by S113"): the
 /// share of the power running water and breaking waves give up that is heard in the air. No
 /// source read gives it; it is **a stated choice**, anchored on Bolin and Abom's 60 dB over surf
-/// of 0.4 m (a Baltic sea of 3 s, read 20 m from the break line: the distance is a choice).
+/// of 0.4 m (a Baltic sea of 3 s, read 20 m from the break line: the distance is a choice). The 60
+/// is taken as unweighted. The paper's abstract names no weighting, and Bolin's thesis of 2009
+/// plots its levels A-weighted: were the 60 dB(A), every stream, fall and surf would be 2.5 dB
+/// louder.
 inline constexpr f64 k_water_airborne_efficiency = 1.75e-7;
 /// **The surf joined into lines** (S122; world_sound.md, "The surf joined into lines"): a host's
 /// records of one body, neighbouring along its shore, joined before the path into line sources —
@@ -236,7 +246,20 @@ inline constexpr f64 k_water_airborne_efficiency = 1.75e-7;
 /// at their power-weighted height, similarity and phase, and carries **their power, W' L summed**,
 /// spread over its length. A record alone in its group is kept as it is. Appends to `out` in a
 /// deterministic order (the squares', then the groups' keys); answers the lines appended.
+///
+/// **With `audio.world.surf_stretch` on** (S128, off by default; world_sound.md, "One line a shore
+/// stretch") the records of a stretch of shore are one line across the whole depth of the surf
+/// zone, whatever their crests' arrival and their breakers' kind: those a chain of neighbours no
+/// more than `k_surf_stretch_gap_m` apart, middle to middle, reaches from the stretch's first,
+/// whose shore runs within 22.5 degrees of its, over at most `k_surf_stretch_m` along the shore
+/// and across it. The line carries the power they are heard with (a surging breaker's quarter
+/// taken), how far the arrivals spread (`Surf::phase_spread`) and how deep the zone is
+/// (`Surf::across_m`). Records that would sound nothing (no power, length or period, or a value
+/// that is not finite) are left out, and the lines are a function of the records' values, never of
+/// their order.
 inline constexpr f64 k_surf_join_m = 64.0;
+inline constexpr f64 k_surf_stretch_m = 128.0;
+inline constexpr f64 k_surf_stretch_gap_m = 32.0;
 u32 join_surf(const Surf* records, u32 count, Vector<Surf>& out);
 struct SurfSink {
   void* user = nullptr;
@@ -246,6 +269,28 @@ struct SurfSource {
   void* user = nullptr;
   void (*visit)(void* user, const WorldPos& centre, f64 reach_m, const SurfSink& sink) = nullptr;
 };
+/// **A line and the rows it stands for** (S128; world_sound.md, "Near the water the rows are kept
+/// apart"): near it a listener hears each row break, so `join_surf` in this form also appends to
+/// `rows` what S122's join makes of the line's own records, `row_count` of them from `first_row`
+/// (0: the line is all there is, as S122's lines are and a zone one crest deep is). `emit_surf`
+/// sends the rows while the listener is nearer the zone's edge than `near_m`
+/// (`world_surf_near_m()`), the line past it, and both over `k_surf_near_band_m` about it, their
+/// power shared by the distance (the band's 40 m is a design value, for a listen to settle). What
+/// is out of `reach_m` is not sent. The lines are those of the form above, in its order; a host may
+/// reorder `lines`, never `rows`.
+struct SurfLine {
+  Surf line;
+  u32 first_row = 0;
+  u32 row_count = 0;
+};
+inline constexpr f64 k_surf_near_band_m = 40.0;
+u32 join_surf(const Surf* records, u32 count, Vector<SurfLine>& lines, Vector<Surf>& rows);
+void emit_surf(const SurfLine& stretch, const Vector<Surf>& rows, const WorldPos& listener,
+               f64 reach_m, f64 near_m, const SurfSink& sink) noexcept;
+/// `audio.world.surf_near_m` (160): where the swing a line loses against its rows falls to about
+/// 1 dB, a choice for a listen to settle (SOURCE-OWED at the surf's slow rate). A host reads it
+/// once a visit and the stage when it opens, to rank the voices: set it before the stage opens.
+f64 world_surf_near_m() noexcept;
 
 /// `audio.world.near_m` (96): a canopy table walks its crowns one by one within this of the
 /// listener and sends farther ones merged, one crown a class a group (the capability's LOD).

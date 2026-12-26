@@ -25,6 +25,7 @@
 #include <domain/anim/skeleton.h>
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_lod.h>
+#include <domain/geometry/stress_mesh.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/dispatch.h>
@@ -208,9 +209,13 @@ struct Rig {
   GpuScene scene;
   SceneRenderer renderer;
   std::string error;
+  bool tinted = false;         // the scene declared a tint (R261)
+  Vector<InstanceTint> tints;  // and its streamed instances', by their places in the whole read
 
   bool build(const gfx::Device& device, std::span<const SceneInstance> instances, bool dynamic,
              const RenderSettings& settings, u32 frames_in_flight = 2) {
+    data.tinted = tinted;
+    data.tail_tints = tints;
     if (!make_scene(instances, dynamic, data, error)) return false;
     resolve_settings(settings, device.features(), &data, resolved);
     if (!scene.create(device, data, resolved, &error)) return false;
@@ -618,6 +623,90 @@ TEST_CASE("dynamic instances: a tail added and removed between frames draws the 
   settings.raster = RasterMode::Vertex;
   settings.shadows = ShadowMode::Off;
   run_sequence(gpu.device, settings, "vertex, occlusion");
+}
+
+// A tail instance's tint is found by its place in the whole read (R261, `SceneData::tail_tints`),
+// so it draws what a scene loaded with it draws wherever in the tail it stands: handed last, taken
+// away, and handed first. The same tail under other keys draws untinted. One with a hand-off, and
+// one in a scene that declared none, are refused by name.
+TEST_CASE("dynamic instances: a tail instance is drawn with the tint its key names") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE(gpu.why);
+    return;
+  }
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  const Vector<SceneInstance> head = prefix();
+  Vector<SceneInstance> plain = tile_a();
+  Vector<SceneInstance> coloured = tile_a();
+  for (u32 i = 0; i < 6; ++i) {
+    plain[i].motion_key = 20 + i;  // six places the list does not name
+    coloured[i].motion_key = 2 + i;
+  }
+  // The box nearest the eye is place 7 of the read, between two entries that name nothing here.
+  const u32 code = gfx::pack_instance_tint(Vec3{0.9f, 0.1f, 0.1f});
+  Vector<InstanceTint> tints;
+  tints.push_back(InstanceTint{1, 0x00ff0000u});
+  tints.push_back(InstanceTint{7, code});
+  tints.push_back(InstanceTint{9, 0xff000000u});
+  Vector<SceneInstance> turned;
+  for (u32 i = 6; i > 0; --i)
+    turned.push_back(coloured[i - 1]);
+  const Vector<SceneInstance> nothing;
+  const auto hand = [](Rig& rig, const Vector<SceneInstance>& tail, std::string& error) {
+    return rig.renderer.set_dynamic_instances(
+        std::span<const SceneInstance>(tail.data(), tail.size()), &error);
+  };
+  std::string error;
+  Rig rig;
+  rig.tinted = true;
+  rig.tints = tints;
+  REQUIRE_MESSAGE(rig.build(gpu.device, std::span<const SceneInstance>(head.data(), head.size()),
+                            true, settings),
+                  rig.error);
+  // The empty hand-over between two tails has each written whole.
+  CapturedFrame shot[3];
+  const Vector<SceneInstance>* tails[3] = {&coloured, &turned, &plain};
+  for (u32 s = 0; s < 3; ++s) {
+    REQUIRE_MESSAGE(hand(rig, nothing, error), error);
+    REQUIRE_MESSAGE(hand(rig, *tails[s], error), error);
+    REQUIRE_MESSAGE(rig.renderer.capture(frame_at(k_eye), channels(), shot[s], &error), error);
+  }
+  const Vector<SceneInstance> whole = join({&head, &coloured});
+  Rig loaded;
+  loaded.tinted = true;
+  loaded.tints = tints;
+  REQUIRE_MESSAGE(
+      loaded.build(gpu.device, std::span<const SceneInstance>(whole.data(), whole.size()), false,
+                   settings),
+      loaded.error);
+  CapturedFrame expected;
+  REQUIRE_MESSAGE(loaded.renderer.capture(frame_at(k_eye), channels(), expected, &error), error);
+  CHECK(compare(shot[0], expected).color == 0);
+  CHECK(compare(shot[1], expected).color == 0);
+  CHECK(compare(shot[2], shot[0]).color > 0);
+  CHECK(compare(shot[2], shot[0]).ids == 0);
+
+  // Refused before anything is touched: the tail it held is still the one it draws.
+  Vector<SceneInstance> role = coloured;
+  role[5].handoff = scene_gen::k_handoff_near;
+  error.clear();
+  CHECK_FALSE(hand(rig, role, error));
+  CHECK_MESSAGE(error.find("hand-off") != std::string::npos, error);
+  CapturedFrame held;
+  REQUIRE_MESSAGE(rig.renderer.capture(frame_at(k_eye), channels(), held, &error), error);
+  CHECK(compare(held, shot[2]).color == 0);
+
+  Rig undeclared;
+  undeclared.tints = tints;
+  REQUIRE_MESSAGE(
+      undeclared.build(gpu.device, std::span<const SceneInstance>(head.data(), head.size()), true,
+                       settings),
+      undeclared.error);
+  error.clear();
+  CHECK_FALSE(hand(undeclared, coloured, error));
+  CHECK_MESSAGE(error.find("SceneData::tinted") != std::string::npos, error);
 }
 
 TEST_CASE(
@@ -1150,6 +1239,22 @@ TEST_CASE("dynamic instances: runs sized by the frame draw the same, and a full 
   CHECK(short_runs.run_drops + short_runs.cascade_run_drops == 0);  // the frame returned drew all
   CHECK(dynamic.scene.run_capacity() > fullest / 2);
   CHECK(diff.ids + diff.depth + diff.color == 0);
+  // **The first frame after a reset counts its drops** (R444). Two settled frames, one a slot, are
+  // numbered 0 and 1 from a reset, and the frame after the next reset is 0 again in the slot that
+  // last summed 0: a reset that keeps that number leaves the frame's drops out of the sums while
+  // its redraw is counted.
+  dynamic.renderer.reset_stats();
+  for (u32 f = 0; f < 2; ++f)
+    REQUIRE_MESSAGE(dynamic.renderer.render_offscreen(frame_at(k_eye), &error), error);
+  REQUIRE(dynamic.renderer.stats().run_redraws == 0);  // two frames were two submissions
+  dynamic.renderer.reset_stats();
+  dynamic.renderer.wait_idle();
+  REQUIRE_MESSAGE(dynamic.scene.fit_runs(fullest / 2, nullptr, &error), error);
+  REQUIRE_MESSAGE(dynamic.scene.relayout(&error, nullptr), error);
+  REQUIRE_MESSAGE(dynamic.renderer.render_offscreen(frame_at(k_eye), &error), error);
+  CHECK(dynamic.renderer.stats().run_redraws > 0);
+  CHECK(dynamic.renderer.stats().run_drops_total > 0);
+  CHECK(dynamic.renderer.stats().run_drop_frames == dynamic.renderer.stats().run_redraws);
   // The policy on: nothing drops, and the picture is the loaded scene's.
   REQUIRE(tunables::apply_overrides("renderer.runs.by_frame=true"));
   diff = draw("the policy on again", 6);
@@ -1738,9 +1843,52 @@ SceneInstance bar_placement(Vec3 at) {
   return standing;
 }
 
-// Three meshes — the bar (skinned, and first, so the merged mesh carries a skin), the box and the
-// ground — and the instances: the bar standing at `bar_at`, skinned with two joints, then `others`
-// (meshes 1 and 2), placed as the tail is.
+// Three meshes — the deforming one in `parts[0]`, the box and the ground, which are built here —
+// and the instances: `first`, of the deforming mesh with `joints` joints (none for a morphed one),
+// then `others` (meshes 1 and 2), placed as the tail is.
+bool make_deformed_scene(geometry::ClusterLodMesh (&parts)[3], const SceneInstance& first,
+                         u32 joints, std::span<const SceneInstance> others, bool dynamic,
+                         SceneData& out, std::string& error) {
+  if (!leaves_as_roots(box_mesh(), parts[1], error)) return false;
+  if (!leaves_as_roots(sheet_mesh(), parts[2], error)) return false;
+  if (!geometry::merge_cluster_meshes(std::span<const geometry::ClusterLodMesh>(parts, 3), out.lod,
+                                      out.parts, &error)) {
+    return false;
+  }
+  for (u32 m = 0; m < 3; ++m) {
+    SourceMesh source;
+    source.part_material.push_back(-1);
+    source.part_of_cluster.resize(out.parts[m].cluster_count, 0u);
+    out.sources.push_back(std::move(source));
+    out.mesh_fit.push_back(Mat4::identity());
+  }
+  const auto add = [&](const SceneInstance& source, u32 bones) {
+    gfx::InstanceDesc instance;
+    std::string why;
+    if (!make_instance(out, source, out.pair_count, instance, &why)) {
+      error = why;
+      return false;
+    }
+    out.pair_count += out.parts[source.mesh].cluster_count;
+    out.instances.push_back(instance);
+    out.instance_joints.push_back(bones);
+    out.skinned_instances += bones > 0 ? 1u : 0u;
+    return true;
+  };
+  if (!add(first, joints)) return false;
+  for (const SceneInstance& source : others) {
+    if (!add(source, 0)) return false;
+  }
+  out.max_joints = joints;
+  out.dynamic = dynamic;
+  update_scene_bounds(out);
+  out.center = WorldPos{};
+  out.radius = 14.0f;
+  return true;
+}
+
+// The bar's scene: the bar skinned with two joints and first, so that the merged mesh carries a
+// skin, standing at `bar_at`.
 bool make_skinned_scene(const Bar& bar, std::span<const SceneInstance> others, bool dynamic,
                         Vec3 bar_at, SceneData& out, std::string& error) {
   geometry::ClusterLodMesh parts[3];
@@ -1755,42 +1903,33 @@ bool make_skinned_scene(const Bar& bar, std::span<const SceneInstance> others, b
           geometry::ClusterLodOptions{}, parts[0], &error, attributes)) {
     return false;
   }
-  if (!leaves_as_roots(box_mesh(), parts[1], error)) return false;
-  if (!leaves_as_roots(sheet_mesh(), parts[2], error)) return false;
-  if (!geometry::merge_cluster_meshes(std::span<const geometry::ClusterLodMesh>(parts, 3), out.lod,
-                                      out.parts, &error)) {
+  return make_deformed_scene(parts, bar_placement(bar_at), 2, others, dynamic, out, error);
+}
+
+// The same scene, its tail able to come and go, with a sphere of four morph channels for the bar:
+// motion_tests.cpp's ball, which is local to that file.
+bool make_morphed_scene(std::span<const SceneInstance> others, SceneData& out, std::string& error) {
+  geometry::MorphFixtureOptions options;
+  options.segments = 48;
+  options.rings = 24;
+  options.channels = 4;
+  options.falloff = 0.4f;
+  options.amplitude = 0.25f;
+  geometry::MorphFixtureMesh ball;
+  geometry::build_morph_sphere(options, ball);
+  geometry::ClusterLodMesh parts[3];
+  geometry::AttributeSource attributes;
+  attributes.normals = std::span<const Vec3>(ball.normals.data(), ball.normals.size());
+  attributes.morph =
+      std::span<const geometry::MorphChannelSource>(ball.morph.data(), ball.morph.size());
+  if (!geometry::build_cluster_lod(
+          std::span<const Vec3>(ball.positions.data(), ball.positions.size()),
+          std::span<const u32>(ball.indices.data(), ball.indices.size()),
+          geometry::ClusterLodOptions{}, parts[0], &error, attributes)) {
     return false;
   }
-  for (u32 m = 0; m < 3; ++m) {
-    SourceMesh source;
-    source.part_material.push_back(-1);
-    source.part_of_cluster.resize(out.parts[m].cluster_count, 0u);
-    out.sources.push_back(std::move(source));
-    out.mesh_fit.push_back(Mat4::identity());
-  }
-  const auto add = [&](const SceneInstance& source, u32 joints) {
-    gfx::InstanceDesc instance;
-    std::string why;
-    if (!make_instance(out, source, out.pair_count, instance, &why)) {
-      error = why;
-      return false;
-    }
-    out.pair_count += out.parts[source.mesh].cluster_count;
-    out.instances.push_back(instance);
-    out.instance_joints.push_back(joints);
-    out.skinned_instances += joints > 0 ? 1u : 0u;
-    return true;
-  };
-  if (!add(bar_placement(bar_at), 2)) return false;
-  for (const SceneInstance& source : others) {
-    if (!add(source, 0)) return false;
-  }
-  out.max_joints = 2;
-  out.dynamic = dynamic;
-  update_scene_bounds(out);
-  out.center = WorldPos{};
-  out.radius = 14.0f;
-  return true;
+  return make_deformed_scene(parts, placed(0, Vec3{-3.0f, 0.5f, 0.5f}, 1.0f), 0, others, true, out,
+                             error);
 }
 
 // A list of the box-and-ground scene's instances on this scene's mesh numbers.
@@ -1811,6 +1950,10 @@ struct SkinnedRig {
              bool dynamic, const RenderSettings& settings, Vec3 bar_at = k_bar_at,
              u32 frames_in_flight = 2) {
     if (!make_skinned_scene(bar, others, dynamic, bar_at, data, error)) return false;
+    return finish(device, settings, frames_in_flight);
+  }
+  // The same from a `SceneData` the caller filled in itself (the morphed sphere's).
+  bool finish(const gfx::Device& device, const RenderSettings& settings, u32 frames_in_flight) {
     resolve_settings(settings, device.features(), &data, resolved);
     if (!scene.create(device, data, resolved, &error)) return false;
     SceneRenderer::Desc rd;
@@ -2092,6 +2235,130 @@ TEST_CASE(
     CHECK_FALSE(dynamic.renderer.move_instances(std::span<const u32>(&index, 1),
                                                 std::span<const SceneInstance>(&box, 1), &error));
     CHECK(error.find("a mesh it is not") != std::string::npos);
+  }
+}
+
+namespace {
+
+// A frame step that refuses one recording when told to: the steps are recorded after the frame has
+// flipped to its table set and emptied that set's runs (`record_frame`, `prepare_tables`).
+struct RefuseOnce {
+  bool refuse = false;
+  u32 refused = 0;
+};
+
+bool refuse_once_step(const FrameStepContext&, void* user, std::string* error) {
+  RefuseOnce& step = *static_cast<RefuseOnce*>(user);
+  if (!step.refuse) return true;
+  step.refuse = false;
+  ++step.refused;
+  if (error != nullptr) *error = "the test step refused";
+  return false;
+}
+
+}  // namespace
+
+// **A morphed instance's padding outlives a refused recording in a streamed scene** (roadmap R425;
+// renderer.md, "A changed shape is told a place at a time"). A changed shape raises the padding its
+// spheres are culled by, which is in the instance's record, and every table set is owed that
+// record. The frame after the change writes one set. Here the frame after that, with a tail handed
+// over, flips to a set still owed the padding, empties its runs and is refused, so its copy never
+// runs. The next recording has to owe the record to every set again, and the set each frame then
+// reads must hold the CPU's padding, to the bit. The ids are not compared with a loaded scene: the
+// refused recording loses its tail's records on that set as well, which is R443's.
+//
+// What makes it red, by reading, since the case was written without a device to run it on: with
+// `StaticShapes::refused` emptied, the refused arm's `morph_submitted(false)` taken out of
+// `submit_recorded`, or the resend's loop taken out of `morph_padding_frame`, the first frame after
+// the refusal changes no table, draws from the set the refused one flipped to, and that set holds
+// the load's padding: the comparison fails at k = 0, and again each time that set comes round.
+TEST_CASE(
+    "dynamic instances: a morphed instance's padding is in every set after a refused recording") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE(gpu.why);
+    return;
+  }
+  RenderSettings settings;
+  settings.raster = RasterMode::Hardware;  // the vertex path where there are no mesh shaders
+  settings.shadows = ShadowMode::Off;
+  settings.occlusion = false;
+  const Vector<SceneInstance> head = renumbered(prefix());
+  const Vector<SceneInstance> a = renumbered(tile_a());
+  const Vector<SceneInstance> c = renumbered(tile_c());
+  // The two tails handed over by turns: each has another count, so a hand-over always writes slots
+  // and the frame after it always flips.
+  const Vector<SceneInstance> tails[2] = {join({&a, &c}), a};
+  for (const u32 in_flight : {2u, 3u}) {
+    CAPTURE(in_flight);
+    SkinnedRig rig;
+    REQUIRE_MESSAGE(make_morphed_scene(std::span<const SceneInstance>(head.data(), head.size()),
+                                       rig.data, rig.error),
+                    rig.error);
+    REQUIRE_MESSAGE(rig.finish(gpu.device, settings, in_flight), rig.error);
+    REQUIRE(rig.scene.dynamic());
+    REQUIRE(rig.scene.morphed());
+    REQUIRE(rig.resolved.deform_pass);
+    const u32 sets = rig.scene.table_sets();
+    REQUIRE(sets == in_flight);
+    std::string error;
+    RefuseOnce step;
+    REQUIRE_MESSAGE(
+        rig.renderer.add_frame_step(refuse_once_step, nullptr, &step, "test refuse", &error),
+        error);
+    u32 handed = 0;
+    const auto hand_over = [&]() {
+      const Vector<SceneInstance>& tail = tails[handed++ % 2];
+      return rig.renderer.set_dynamic_instances(
+          std::span<const SceneInstance>(tail.data(), tail.size()), &error);
+    };
+
+    // Every set written whole, and grown to the larger tail, before anything is measured.
+    for (u32 k = 0; k < 2 * sets; ++k) {
+      REQUIRE_MESSAGE(hand_over(), error);
+      REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame_at(k_eye), &error), error);
+    }
+    const u32 stride = rig.scene.pair_stride();
+
+    // The shape grows, and one accepted frame writes its padding into one set.
+    const f32 before = rig.scene.instance_record(0)->bounds_padding;
+    const f32 shape[4] = {1.0f, 0.0f, 0.75f, -0.5f};
+    REQUIRE_MESSAGE(
+        rig.renderer.set_instance_morph_weights(0u, std::span<const f32>(shape, 4), &error), error);
+    const f32 want = rig.scene.instance_record(0)->bounds_padding;
+    REQUIRE(want > before);
+    REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame_at(k_eye), &error), error);
+
+    // The next set's turn, refused after it was flipped to.
+    REQUIRE_MESSAGE(hand_over(), error);
+    step.refuse = true;
+    CHECK_FALSE(rig.renderer.render_offscreen(frame_at(k_eye), &error));
+    REQUIRE(step.refused == 1u);
+
+    // The first frame with nothing changed since, then a hand-over before each, so that every set
+    // is read again.
+    Vector<u64> visited;  // the sets the frames read, by their tables' addresses
+    u32 stale = 0;
+    for (u32 k = 0; k < 2 * sets; ++k) {
+      CAPTURE(k);
+      if (k > 0) REQUIRE_MESSAGE(hand_over(), error);
+      REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame_at(k_eye), &error), error);
+      const gfx::InstanceDesc held = gpu_record(gpu.device, rig.scene, 0);
+      CHECK(held.bounds_padding == want);
+      CHECK(rig.scene.instance_record(0)->bounds_padding == want);
+      stale += held.bounds_padding != want ? 1u : 0u;
+      bool seen = false;
+      for (const u64 address : visited)
+        seen = seen || address == rig.scene.instances.address;
+      if (!seen) visited.push_back(rig.scene.instances.address);
+    }
+    MESSAGE(in_flight << " in flight: the padding " << before << " grown to " << want << "; "
+                      << stale << " of " << 2 * sets << " frames read a set without it, over "
+                      << visited.size() << " sets");
+    CHECK(visited.size() == sets);
+    // A growth would have carried the sets over and hidden the fault.
+    REQUIRE(rig.scene.pair_stride() == stride);
+    rig.renderer.remove_frame_step(refuse_once_step, &step);
   }
 }
 

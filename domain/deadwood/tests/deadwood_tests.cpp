@@ -272,6 +272,18 @@ TEST_CASE("deadwood: schema validation, canonical identity and registry") {
       generator->source_hash({reinterpret_cast<const u8*>(text.data()), text.size()}, hash, error));
   CHECK(hash == deadwood::source_hash(recipe()));
 }
+TEST_CASE("deadwood: a source tree that shares its atlases leaves the remain's key alone") {
+  // G230: the recipe's tree block is often the living tree's own, and a remain draws no card.
+  const auto own = recipe();
+  auto shares = recipe();
+  shares.tree.share_atlases = true;
+  CHECK(deadwood::canonical_json(shares) == deadwood::canonical_json(own));
+  CHECK(deadwood::source_hash(shares) == deadwood::source_hash(own));
+  // Nor does the step of the living trees' size classes, which only a tree that shares reads.
+  shares.tree.atlas_class_step = 1.26;
+  CHECK(deadwood::canonical_json(shares) == deadwood::canonical_json(own));
+  CHECK(deadwood::source_hash(shares) == deadwood::source_hash(own));
+}
 TEST_CASE("deadwood: leaning support contact is checked and hashed") {
   auto p = recipe();
   p.pitch_deg = 55;

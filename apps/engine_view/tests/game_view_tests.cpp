@@ -36,13 +36,8 @@ struct Run {
 
 Run run_view(const std::vector<std::string>& args) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
-  std::vector<std::string_view> argv;
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(exe, args, run.output);
   return run;
 }
 
@@ -811,8 +806,7 @@ TEST_CASE("package-game: the zip plays where it is unpacked and leaves its repor
   const JsonValue* args = manifest.find("args");
   REQUIRE(args != nullptr);
   REQUIRE(args->is_array());
-  std::vector<std::string> command;
-  command.push_back(folder + "/engine-view.exe");
+  std::vector<std::string> command;  // the manifest's arguments, after the program
   for (usize i = 0; i < args->size(); ++i) {
     std::string a((*args)[static_cast<u32>(i)].as_string());
     const usize at_dir = a.find("{dir}");
@@ -821,10 +815,8 @@ TEST_CASE("package-game: the zip plays where it is unpacked and leaves its repor
   }
   command.push_back("--frames");
   command.push_back("20");
-  std::vector<std::string_view> argv(command.begin(), command.end());
   std::string played;
-  const i32 code =
-      view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()), played);
+  const i32 code = view_test::run_program(folder + "/engine-view.exe", command, played);
   if (code == 3) {
     MESSAGE("engine-view unavailable here: " << played);
     return;

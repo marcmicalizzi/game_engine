@@ -37,6 +37,7 @@
 #include <core/base/types.h>
 #include <core/containers/vector.h>
 #include <core/math/math.h>
+#include <core/math/world.h>
 #include <domain/gfx/water_spectrum.h>
 
 #include <algorithm>
@@ -285,16 +286,22 @@ inline constexpr u32 k_wind_gust_sines = 8;
 inline constexpr f64 k_wind_gust_f_low = 0.004;  // Hz: a four-minute lull, inside the spectral gap
 inline constexpr f64 k_wind_gust_f_high = 0.5;   // Hz: a two-second gust
 
-// **The gust**: the instantaneous wind speed at `place` (x, z) and time `time_s`, for a wind whose
+// **The gust**: the instantaneous wind speed at `place` and time `time_s`, for a wind whose
 // mean there is `mean`: the mean plus Kaimal's turbulence frozen into the flow and carried down the
 // wind at the mean speed. Never below zero. `time_s` is the world's clock (S118: a medium that moves
 // is on world time); the mean is the caller's, taken at the sky's hour.
-inline f64 wind_gust(const WindDesc& w, const WindSample& mean, Vec2 place, f64 time_s) noexcept {
+//
+// The place is a `WorldPos` (R232, ADR-0053), whose x and z are read: the gust is one height's. An
+// f32 pair steps by a metre 10,000 km out, so two places in one metre heard one gust and a walker
+// heard it in steps. The travel down the wind stays one f64 sum, never a cell and a local apart:
+// the sines have no period in the grid's cells, so a phase taken from the local alone would tear at
+// every cell's edge.
+inline f64 wind_gust(const WindDesc& w, const WindSample& mean, WorldPos place,
+                     f64 time_s) noexcept {
   const f64 u = mean.speed_m_s;
   if (!(u > 0.0)) return 0.0;
   const f64 sigma = wind_turbulence(w.roughness_m) * u;
-  const f64 along = static_cast<f64>(place.x) * static_cast<f64>(mean.to.x) +
-                    static_cast<f64>(place.y) * static_cast<f64>(mean.to.y);
+  const f64 along = place.x * static_cast<f64>(mean.to.x) + place.z * static_cast<f64>(mean.to.y);
   const f64 tau = time_s - along / std::max(u, 1.0);
   const f64 ratio = std::log(k_wind_gust_f_high / k_wind_gust_f_low);
   const u32 seed = w.kind == WindKind::climate ? w.climate.seed : 1u;
@@ -684,9 +691,13 @@ inline constexpr f64 k_water_grid_max_ratio = 32.0;
 // bit. A state with the ripples (W338 stage 1; `SeaState::ripples`): the wind sea drawn at its
 // share (`SeaState::sea_share`, the onset at the wind now; the swells keep theirs, the share they
 // were drawn with having gone with them), and every band's wavenumber the capillary-gravity
-// relation's.
+// relation's. With `gust_fetch_m`, the body's fetch, over 0 beside the ripples (W338 stage 2;
+// water_gust.h) the bands shorter than `k_water_gust_short_m` are the grown sea of the wind now
+// over it, whole: a ripple's memory is a second, so it holds no history, and each pixel scales it
+// by the onset at its own gust.
 inline void water_spectrum_on_grid(const SeaState& s, WaterWaveGrid grid, u32 seed,
-                                   WaterWave (&out)[k_water_waves]) noexcept {
+                                   WaterWave (&out)[k_water_waves],
+                                   f64 gust_fetch_m = 0.0) noexcept {
   for (WaterWave& w : out)
     w = WaterWave{};
   if (!grid.valid()) return;
@@ -709,31 +720,44 @@ inline void water_spectrum_on_grid(const SeaState& s, WaterWaveGrid grid, u32 se
   // W338: the drawn share of the wind sea's energy, as `water_spectrum` takes it.
   const bool ripples = s.ripples;
   const f64 calm = s.sea_share * s.sea_share;
+  // W338 stage 2: the grown sea of the wind now, which the bands a gust drives are drawn from.
+  const bool gusts = ripples && gust_fetch_m > 0.0 && s.wind_m_s > 0.0;
+  const f64 gust_grown = gusts ? water_grown_fetch(s.wind_m_s, gust_fetch_m) : 0.0;
+  const f64 gust_peak = gusts ? jonswap_peak(s.wind_m_s, gust_grown) : 0.0;
+  const JonswapShape gust_shape = gusts ? jonswap_shape(s.wind_m_s, gust_grown) : JonswapShape{};
+  const f64 gust_nu = gusts ? jonswap_nu(s.wind_m_s, gust_grown) : 0.0;
   f64 ka[k_water_waves];
   f64 breaking[k_water_waves];
   for (u32 i = 0; i < k_water_waves; ++i) {
     const f64 a0 = std::exp(lo + step * static_cast<f64>(i));
     const f64 a1 = std::exp(lo + step * static_cast<f64>(i + 1));
     const f64 omega = std::sqrt(a0 * a1);
+    const f64 k = ripples ? water_capillary_k(omega) : omega * omega / k_water_spectrum_g;
+    const bool gust_band = gusts && k > k_water_gust_short_k;
     f64 s_sea = sea ? jonswap(omega, shape, peak) : 0.0;
     if (ripples) s_sea *= calm;
+    if (gust_band) s_sea = jonswap(omega, gust_shape, gust_peak);
     const f64 s_swell = swell ? jonswap(omega, swell_alpha, swell_peak) : 0.0;
     f64 density = s_sea;
     if (swell) density += s_swell;
     // The arriving swell's variance in the band, integrated (W136-3): narrow, so not sampled.
     const f64 v_ground = ground ? groundswell_band_variance(s, a0, a1) : 0.0;
     const f64 amplitude = std::sqrt(2.0 * (density * (a1 - a0) + v_ground));
-    const f64 k = ripples ? water_capillary_k(omega) : omega * omega / k_water_spectrum_g;
     // The band's direction and spread: the wind sea's where it holds the band, the swell's where
     // the swell does (Donelan-Banner about each one's own peak), the arriving swell's where it does
     // (Goda's spreading at its distance's s_max).
     const bool ground_band = ground && v_ground > density * (a1 - a0);
-    const bool swell_band = !ground_band && swell && (!sea || s_swell > s_sea);
-    const Vec2 about = ground_band ? s.groundswell_to : swell_band ? s.swell_to : s.sea_to;
+    const bool swell_band =
+        !ground_band && swell && ((!sea && !gust_band) || s_swell > s_sea);
+    const Vec2 about = ground_band  ? s.groundswell_to
+                       : swell_band ? s.swell_to
+                       : gust_band  ? s.wind_to
+                                    : s.sea_to;
     // W136-3: the wind sea's spread opens above its peak as its age says (`wind_sea_beta`).
     const f64 beta = ground_band
                          ? spread_beta_of_s(goda_spread_s(omega / ground_peak, s.groundswell_s))
                      : swell_band ? donelan_banner_beta(omega / swell_peak)
+                     : gust_band  ? wind_sea_beta(omega / gust_peak, gust_nu)
                      : peak > 0.0 ? wind_sea_beta(omega / peak, nu)
                                   : donelan_banner_beta(1.0);
     const f64 u = water_wave_uniform(seed, i, 1);
@@ -754,8 +778,8 @@ inline void water_spectrum_on_grid(const SeaState& s, WaterWaveGrid grid, u32 se
     w.amplitude = static_cast<f32>(amplitude);
     w.cycles = static_cast<f32>(std::max(1.0, std::floor(omega * k_water_period_s / two_pi + 0.5)));
     w.phase = static_cast<f32>(water_wave_uniform(seed, i, 0));
-    if (sea) {
-      const f64 q = peak / omega;
+    if (sea || gust_band) {
+      const f64 q = (gust_band ? gust_peak : peak) / omega;
       w.grow = static_cast<f32>(0.625 * q * q * q * q);
     }
     ka[i] = k * amplitude;

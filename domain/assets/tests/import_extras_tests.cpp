@@ -316,11 +316,14 @@ TEST_CASE("gltf G2: lights and cameras at their nodes, and the material extensio
   CHECK(m.emissive_strength == 4.0f);
   // The rest are read, recorded and not drawn.
   CHECK((m.extensions & k_ext_emissive_strength) != 0);
-  // (Every one but the specular textures and the transmission texture, which this file does not
-  // name: R234, R235. The transmission factor is drawn since R235, and recorded as stated.)
+  // (Every one but the specular, transmission and coat textures, which this file does not name: R234,
+  // R235, R469. The transmission and coat factors are drawn, each behind its switch, and recorded as
+  // stated.)
   CHECK((m.extensions & k_ext_not_drawn) ==
-        (k_ext_not_drawn & ~(k_ext_specular_textures | k_ext_transmission_texture)));
+        (k_ext_not_drawn &
+         ~(k_ext_specular_textures | k_ext_transmission_texture | k_ext_clearcoat_textures)));
   CHECK((m.extensions & k_ext_transmission) != 0);
+  CHECK((m.extensions & k_ext_clearcoat) != 0);
   CHECK(m.ior == 1.4f);
   CHECK(m.clearcoat == 0.5f);
   CHECK(m.clearcoat_roughness == 0.1f);
@@ -778,7 +781,7 @@ TEST_CASE("gltf R234: KHR_materials_ior and _specular round-trip through the con
   }
   for (const geometry::ClusterFileMaterialSpecular& r : read.material_specular) {
     CHECK(r.transmission == 0.0f);
-    CHECK(r.reserved == 0u);
+    CHECK(r.clear_coat == 0u);
   }
 
   // A file whose materials state neither writes no section 55: its container is the bytes it was.
@@ -791,4 +794,116 @@ TEST_CASE("gltf R234: KHR_materials_ior and _specular round-trip through the con
     plain_data.materials.push_back(cluster_file_material(m));
   write_import_sections(plain, plain_data);
   CHECK(plain_data.material_specular.empty());
+}
+
+// R469 (assets.md, "Material extensions"; geometry.md, "A material's own reflectance"): a coat's two
+// factors validated as read, carried through section 55 in the word it had spare, and nothing moved
+// for a file that states no coat or a coat of strength zero.
+TEST_CASE("gltf R469: KHR_materials_clearcoat round-trips through the container") {
+  const f32 positions[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  std::vector<u8> buffer;
+  append(buffer, positions, 9);
+  const auto with_materials = [&](const std::string& materials, u32 count) {
+    std::string json =
+        "{\"asset\":{\"version\":\"2.0\"},\"extensionsUsed\":[\"KHR_materials_clearcoat\"],"
+        "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
+        "\"meshes\":[{\"primitives\":[";
+    for (u32 m = 0; m < count; ++m) {
+      json += std::string(m == 0 ? "" : ",") + "{\"attributes\":{\"POSITION\":0},\"material\":" +
+              std::to_string(m) + "}";
+    }
+    json += "]}],\"materials\":[" + materials + "],";
+    json +=
+        "\"images\":[{\"uri\":\"coat.png\"}],\"textures\":[{\"source\":0}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\","
+        "\"min\":[0,0,0],\"max\":[1,1,0]}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}],";
+    json += buffer_json(buffer) + "}";
+    return json;
+  };
+  const auto coat = [](const char* body) {
+    return std::string("{\"extensions\":{\"KHR_materials_clearcoat\":{") + body + "}}}";
+  };
+  const std::string materials =
+      coat("\"clearcoatFactor\":0.75,\"clearcoatRoughnessFactor\":0.25") + "," +
+      coat("\"clearcoatFactor\":3,\"clearcoatRoughnessFactor\":-1") + "," +
+      coat("\"clearcoatRoughnessFactor\":0.5") + "," +
+      coat("\"clearcoatFactor\":1,\"clearcoatTexture\":{\"index\":0}") + ",{}";
+  MeshData mesh;
+  std::string error;
+  REQUIRE_MESSAGE(load(with_materials(materials, 5), mesh, error), error);
+  REQUIRE(mesh.materials.size() == 5);
+  CHECK(mesh.materials[0].clearcoat == 0.75f);
+  CHECK(mesh.materials[0].clearcoat_roughness == 0.25f);
+  CHECK(mesh.materials[1].clearcoat == 1.0f);  // clamped, both of them
+  CHECK(mesh.materials[1].clearcoat_roughness == 0.0f);
+  CHECK(mesh.materials[2].clearcoat == 0.0f);  // the extension's default: no coat
+  CHECK((mesh.materials[2].extensions & k_ext_clearcoat) != 0u);
+  CHECK((mesh.materials[3].extensions & k_ext_clearcoat_textures) != 0u);
+  CHECK((mesh.materials[0].extensions & k_ext_clearcoat_textures) == 0u);
+  CHECK(mesh.materials[4].extensions == 0u);
+  // The factors are drawn (behind the renderer's switch); the maps are what is read and not drawn.
+  CHECK((k_ext_not_drawn & k_ext_clearcoat) == 0u);
+  CHECK((k_ext_not_drawn & k_ext_clearcoat_textures) != 0u);
+
+  geometry::ClusterFileData data;
+  REQUIRE_MESSAGE(geometry::build_cluster_lod(mesh.positions, mesh.indices,
+                                              geometry::ClusterLodOptions{}, data.mesh, &error,
+                                              attribute_source(mesh)),
+                  error);
+  for (const Material& m : mesh.materials)
+    data.materials.push_back(cluster_file_material(m));
+  data.cluster_material.assign(data.mesh.mesh.clusters.size(), 0u);
+  write_import_sections(mesh, data);
+  REQUIRE(data.material_specular.size() == 5);
+  const test::TempDir tmp("assets_r469_coat");
+  REQUIRE(tmp.ok());
+  const std::string path = tmp.file("coat.clusters");
+  REQUIRE_MESSAGE(geometry::write_cluster_file(path, data, &error), error);
+  CHECK(section_55_record_size(path) == sizeof(geometry::ClusterFileMaterialSpecular));
+  geometry::ClusterFileData read;
+  REQUIRE_MESSAGE(geometry::read_cluster_file(path, read, &error), error);
+  REQUIRE(read.material_specular.size() == 5);
+  for (u32 m = 0; m < 5; ++m) {
+    INFO("material " << m);
+    Material back;
+    set_material_specular(back, read.material_specular[m]);
+    const Material& source = mesh.materials[m];
+    CHECK(((back.extensions & k_ext_clearcoat) != 0u) == (source.clearcoat > 0.0f));
+    // Within half a step of the word's 65535ths.
+    CHECK(near(back.clearcoat, source.clearcoat, 8e-6f));
+    const f32 rough = source.clearcoat > 0.0f ? source.clearcoat_roughness : 0.0f;
+    CHECK(near(back.clearcoat_roughness, rough, 8e-6f));
+    CHECK(back.transmission_factor == 0.0f);
+    CHECK((read.material_specular[m].clear_coat != 0u) == (source.clearcoat > 0.0f));
+  }
+
+  // Coats of strength zero alone: no section 55, so the container is the bytes it was.
+  MeshData none = mesh;
+  for (Material& m : none.materials)
+    m.clearcoat = 0.0f;
+  geometry::ClusterFileData none_data;
+  for (const Material& m : none.materials)
+    none_data.materials.push_back(cluster_file_material(m));
+  write_import_sections(none, none_data);
+  CHECK(none_data.material_specular.empty());
+
+  // The cache key takes its tag exactly when the bytes move.
+  const auto key_is_bytes = [&](const char* stem, const std::string& stated) {
+    const std::string file = tmp.file(std::string(stem) + ".gltf");
+    const std::string json = with_materials(stated, 1);
+    {
+      std::ofstream f(file, std::ios::binary);
+      f.write(json.data(), static_cast<std::streamsize>(json.size()));
+      REQUIRE(f.good());
+    }
+    u64 key = 0;
+    u64 bytes = 0;
+    std::string why;
+    REQUIRE_MESSAGE(source_mesh_hash(file, key, bytes, &why), why);
+    return key == bytes;
+  };
+  CHECK(key_is_bytes("plain", "{}"));
+  CHECK(key_is_bytes("zero", coat("\"clearcoatRoughnessFactor\":0.5")));
+  CHECK_FALSE(key_is_bytes("coated", coat("\"clearcoatFactor\":0.5")));
 }

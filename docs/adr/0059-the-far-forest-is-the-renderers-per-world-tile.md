@@ -46,7 +46,8 @@ Facts that decided it:
    `renderer.far_forest.max_triangles` (512), and merges them **per world tile** into one rigid
    mesh: every instance's coarsest form — the clusters of its DAG whose parent error is terminal,
    which is the whole-tree star where the flora container has one — with the instance's transform
-   applied, the tile's corner its origin, one part per (mesh, material). Each tile is a mesh after
+   applied, the tile's corner its origin, one part per (mesh, material), and per tint where an
+   instance has one (R261, 2026-12-22). Each tile is a mesh after
    every other and an instance after the prefix: the far forest is its own run of the prefix,
    which never moves.
 2. **One world tile is one far tile.** The hand-off is the tail's own block list: a far tile is

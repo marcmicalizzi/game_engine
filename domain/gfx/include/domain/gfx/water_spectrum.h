@@ -19,6 +19,7 @@
 #include <core/base/types.h>
 #include <core/math/math.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <domain/gfx/water_gust.h>
 
 #include <algorithm>
 #include <cmath>
@@ -29,9 +30,14 @@ namespace engine::gfx {
 // The waves an open sea sums, and the material entries their table takes (32 bytes a wave, 112 an
 // entry until R234 and 128 since): 16 waves are 512 bytes, five entries of 112. Four of 128 would
 // hold them; the table keeps five so the water's layout, and its readers' entry counts, stay as
-// they were (the fifth entry's tail is the material default and nothing reads it).
+// they were. The fifth entry holds an open body's whitecaps where the scene draws them
+// (water_whitecaps.h, W133); otherwise it is the material default and nothing reads it.
 inline constexpr u32 k_water_waves = 16;
 inline constexpr u32 k_water_wave_entries = 5;
+// The table's first entry, counted from the water material's own (the material, its next entry,
+// the table): water.slang's `water_waves`, the GPU scene's record of where a table went, and from
+// it the gust word's place in a wind's redraw (scene_wind.cpp).
+inline constexpr u32 k_water_waves_after_material = 2;
 
 // `k_material_water_spectrum`: the water material's waves are the table in the five entries after
 // its next one (`set_water_spectrum`) instead of the four sines. Only an open body with a wind.
@@ -166,11 +172,12 @@ inline f64 water_envelope_cells(f64 cycles, f64 group = 0.5) noexcept {
 // `renderer.water.ripples`, off) that it did not before:
 //
 // **The onset.** Wind waves start at a friction velocity near 2 cm/s (Kahma and Donelan 1988),
-// which over aerodynamically smooth water (z0 = 0.11 ν_air / u*, the form Banner et al. 1999 quote
-// for winds under 3 m/s) is about 0.6 m/s at 10 m; Beaufort 1 ends, and the engine's swash starts,
-// at 1.5 m/s. The wind sea's amplitudes are its own times a smoothstep of the wind over [0.6, 1.5]
-// m/s: glass at and under 0.6, whole from 1.5. The ramp's shape between is the engine's choice; no
-// source measures it. A swell, which the wind now did not raise, is not gated.
+// which over aerodynamically smooth water (z0 = 0.11 ν_air / u*, the light-wind term of Larsen,
+// Imberger and Floors 2026, eq. 17) is about 0.6 m/s at 10 m; Beaufort 1 ends, and the engine's
+// swash starts, at 1.5 m/s. Clean water's: a film can raise the onset several times over.
+// The wind sea's amplitudes are its own times a smoothstep of the wind over [0.6, 1.5] m/s: glass
+// at and under 0.6, whole from 1.5. The ramp's shape between is the engine's choice; no source
+// measures it. A swell, which the wind now did not raise, is not gated.
 inline constexpr f64 k_water_ripple_onset_m_s = 0.6;
 inline constexpr f64 k_water_ripple_whole_m_s = 1.5;
 inline f64 water_ripple_share(f64 u10) noexcept {
@@ -211,6 +218,8 @@ inline f64 water_capillary_group_ratio(f64 k) noexcept {
 }
 // The lattice's hash: the cell along (already reduced modulo the cells), the cell across, and the
 // wave's own salt (its phase's bits), to two values in [-1, 1].
+// The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
+// `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
 inline u32 water_envelope_hash(u32 along, u32 across, u32 salt) noexcept {
   u32 h = along * 0x8DA6B343u ^ across * 0xD8163841u ^ salt * 0xCB1AB31Fu;
   h ^= h >> 16;
@@ -414,6 +423,8 @@ inline void water_band_steepness(const f64 (&ka)[k_water_waves],
 
 // An integer hash of the seed, the wave and what it is drawn for, in (0, 1): never 0 or 1, so the
 // spreading's inverse never meets atanh(±1).
+// The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
+// `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
 inline f64 water_wave_uniform(u32 seed, u32 wave, u32 salt) noexcept {
   u32 h = seed * 0x9E3779B9u + (wave + 1u) * 0x85EBCA6Bu + (salt + 1u) * 0xC2B2AE35u;
   h ^= h >> 16;
@@ -430,9 +441,13 @@ inline f64 water_wave_uniform(u32 seed, u32 wave, u32 salt) noexcept {
 // the capillary-gravity relation's at its frequency (the envelope's speed, that relation's group
 // speed from k, is the shader's under the body's capillary flag: `set_water_spectrum`,
 // `k_water_surface_capillary`); the frequencies, the phases, the directions and the clock's wrap
-// are the same. Without it, the table it was before W338, to the bit.
+// are the same. Without it, the table it was before W338, to the bit. With `gusts` beside the
+// ripples (W338 stage 2; water_gust.h) the bands shorter than `k_water_gust_short_m` are drawn
+// whole, since each pixel scales them by the onset at its own gust; the longer ones keep the mean
+// wind's share. Without the ripples `gusts` changes nothing.
 inline void water_spectrum(f64 u10, f64 fetch_m, Vec2 wind, u32 seed,
-                           WaterWave (&out)[k_water_waves], bool ripples = false) noexcept {
+                           WaterWave (&out)[k_water_waves], bool ripples = false,
+                           bool gusts = false) noexcept {
   for (WaterWave& w : out)
     w = WaterWave{};
   if (!(u10 > 0.0) || !(fetch_m > 0.0)) return;
@@ -453,10 +468,10 @@ inline void water_spectrum(f64 u10, f64 fetch_m, Vec2 wind, u32 seed,
     const f64 a0 = std::exp(lo + step * static_cast<f64>(i));
     const f64 a1 = std::exp(lo + step * static_cast<f64>(i + 1));
     const f64 omega = std::sqrt(a0 * a1);  // the band's geometric centre
-    f64 density = jonswap(omega, shape, peak);
-    if (ripples) density *= calm;
-    const f64 amplitude = std::sqrt(2.0 * density * (a1 - a0));
     const f64 k = ripples ? water_capillary_k(omega) : omega * omega / k_water_spectrum_g;
+    f64 density = jonswap(omega, shape, peak);
+    if (ripples && !(gusts && k > k_water_gust_short_k)) density *= calm;
+    const f64 amplitude = std::sqrt(2.0 * density * (a1 - a0));
     const f64 beta = wind_sea_beta(omega / peak, nu);
     const f64 u = water_wave_uniform(seed, i, 1);
     const f64 theta = std::atanh(std::tanh(beta * 3.141592653589793) * (2.0 * u - 1.0)) / beta;

@@ -1,8 +1,10 @@
 // The scene's wind as the renderer reads and draws it (scene_wind.h; docs/subsystems/gfx.md, "The
 // wind a scene names"; roadmap W136).
+#include <domain/gfx/water_whitecaps.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene_wind.h>
+#include <systems/renderer/water_caps.h>
 
 #include <algorithm>
 #include <cmath>
@@ -313,9 +315,27 @@ void water_surface_follow(const WaterWindBody& b, const gfx::SeaState& state, u3
   }
 }
 
-// The table and the surface into the frame's copies, and the lift's bound the sea now needs.
+// **Cat's paws follow the wind the body draws** (W338 stage 2; water_gust.h): its gust word at the
+// wind now, and the fetch its short bands are drawn over (`gfx::water_spectrum_on_grid`); 0 and 0
+// for a body with no paws, whose table and copies are then what they were without them.
+u32 body_gust_word(const WaterWindBody& b, f64 wind_m_s) noexcept {
+  return b.gusts ? gfx::water_gust_word(wind_m_s, b.gust_intensity, b.gust_cells) : 0u;
+}
+f64 body_gust_fetch(const WaterWindBody& b) noexcept { return b.gusts ? b.fetch_m : 0.0; }
+// The gust word's place before the table's first entry, bytes.
+constexpr u64 k_gust_word_before_table =
+    u64{gfx::k_water_waves_after_material} * sizeof(gfx::ResolveMaterial) -
+    gfx::k_water_gust_word_offset;
+
+// The table and the surface into the frame's copies, and the lift's bound the sea now needs. With
+// paws the gust word goes with the table, after it, into the water material the table belongs to
+// (`gfx::k_water_waves_after_material` entries before the table's first, as gpu_scene.cpp has it).
+// `wind` is the one the table is drawn for and `sea_fetch_m` the wind sea's fetch in it, a growing
+// sea's shorter than its water's (0: none in it, and the water's is taken): the whitecaps' cover,
+// way and size (W133).
 void water_wind_write(WaterWindBody& b, const gfx::WaterWave (&waves)[gfx::k_water_waves],
-                      gfx::WaterSurface& surface, Vector<WaterWindUpload>& uploads) {
+                      const gfx::WindSample& wind, f64 sea_fetch_m, gfx::WaterSurface& surface,
+                      Vector<WaterWindUpload>& uploads) {
   for (u32 i = 0; i < gfx::k_water_waves; ++i)
     surface.waves[i] = waves[i];
   if (b.surface_offset != ~u64{0})
@@ -326,7 +346,24 @@ void water_wind_write(WaterWindBody& b, const gfx::WaterWave (&waves)[gfx::k_wat
     up.offset = b.entry_offset;
     up.bytes = static_cast<u32>(sizeof(waves));
     std::memcpy(up.data, waves, sizeof(waves));
+    if (b.whitecaps) {
+      const gfx::WaterWhitecaps caps =
+          gfx::water_whitecaps_of(waves, wind.speed_m_s, wind.to,
+                                  sea_fetch_m > 0.0 ? sea_fetch_m : b.fetch_m, b.whitecaps_fresh);
+      static_assert(gfx::k_water_whitecaps_offset == sizeof(waves));
+      static_assert(sizeof(waves) + sizeof(caps) <= sizeof(up.data));
+      std::memcpy(up.data + sizeof(waves), &caps, sizeof(caps));
+      up.bytes = static_cast<u32>(sizeof(waves) + sizeof(caps));
+    }
     uploads.push_back(up);
+    if (b.gusts && b.entry_offset >= k_gust_word_before_table) {
+      WaterWindUpload word;
+      word.surface = false;
+      word.offset = b.entry_offset - k_gust_word_before_table;
+      word.bytes = static_cast<u32>(sizeof(b.gust_word));
+      std::memcpy(word.data, &b.gust_word, sizeof(b.gust_word));
+      uploads.push_back(word);
+    }
   }
   if (b.surface_offset != ~u64{0}) {
     WaterWindUpload up;
@@ -399,7 +436,11 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
       }
       const f64 now[5]{state.drawn_sea_m(), state.sea_period_s, state.swell_height_m,
                        state.groundswell_height_m, static_cast<f64>(state.sea_to.x)};
-      if (b.key_kind == 3 && !live_moved(b.live_key, now)) continue;
+      // W338 stage 2: under the onset the drawn sea stands still while the wind over it moves, and
+      // the paws follow the wind, a step of the gust word at a time.
+      const u32 gust_word = body_gust_word(b, state.wind_m_s);
+      if (b.key_kind == 3 && !live_moved(b.live_key, now) && gust_word == b.gust_word) continue;
+      b.gust_word = gust_word;
       for (u32 i = 0; i < 5; ++i)
         b.live_key[i] = now[i];
       b.key_kind = 3;
@@ -408,7 +449,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
       gfx::WaterWave waves[gfx::k_water_waves];
       gfx::WaterSurface surface = b.load_surface;
       if (b.live_grid.valid()) {
-        gfx::water_spectrum_on_grid(state, b.live_grid, b.seed, waves);
+        gfx::water_spectrum_on_grid(state, b.live_grid, b.seed, waves, body_gust_fetch(b));
       } else {
         std::memcpy(waves, b.load_waves, sizeof(waves));
         for (gfx::WaterWave& w : waves) {
@@ -417,7 +458,8 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
         }
       }
       water_surface_follow(b, state, 3, false, surface);
-      water_wind_write(b, waves, surface, uploads);
+      water_wind_write(b, waves, gfx::WindSample{state.wind_m_s, state.wind_to}, state.sea_fetch_m,
+                       surface, uploads);
       continue;
     }
     // What the body draws now, and the key that says so: 0 the load's table, 1 a hand wind or
@@ -473,11 +515,15 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
     b.hand_key[4] = key[4];
     gfx::WaterWave waves[gfx::k_water_waves];
     gfx::WaterSurface surface = b.load_surface;
+    gfx::WindSample wind{b.load_wind_m_s, b.direction};
+    f64 sea_fetch_m = b.fetch_m;
     if (kind == 0) {
       std::memcpy(waves, b.load_waves, sizeof(waves));
+      b.gust_word = body_gust_word(b, b.load_wind_m_s);
     } else {
       const gfx::SeaState state = kind == 1 ? gfx::sea_state(held, quantum, b.fetch_m, b.ripples)
                                             : gfx::sea_state(b.sea, quantum, b.fetch_m, b.ripples);
+      b.gust_word = body_gust_word(b, state.wind_m_s);
       gfx::WaterWaveGrid grid = b.grid;
       if (kind == 1) {
         // The hand's grid, drawn again only when the hand moves (a scene sea under it keeps its
@@ -504,7 +550,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
         if (b.hand_grid.valid()) grid = b.hand_grid;
       }
       if (grid.valid()) {
-        gfx::water_spectrum_on_grid(state, grid, b.seed, waves);
+        gfx::water_spectrum_on_grid(state, grid, b.seed, waves, body_gust_fetch(b));
       } else {
         // No grid to draw on (a calm hand wind on a body whose table is its load's): the load's
         // bands, flat.
@@ -518,8 +564,10 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
       water_surface_follow(b, state, kind, swell_here, surface);
       b.drawn_sea = state;
       b.drawn_grid = grid;
+      wind = gfx::WindSample{state.wind_m_s, state.wind_to};
+      sea_fetch_m = state.sea_fetch_m;
     }
-    water_wind_write(b, waves, surface, uploads);
+    water_wind_write(b, waves, wind, sea_fetch_m, surface, uploads);
   }
 }
 
@@ -550,7 +598,7 @@ bool scene_flora_wind(const gfx::WindDesc& wind, f64 sky_time_s, f64 world_time_
     const f64 forced = gfx::wind_live_speed(live, held.roughness_m) - live.mean_m_s;
     to = mean.to;
     strength =
-        static_cast<f32>((gfx::wind_gust(held, mean, Vec2{0.0f, 0.0f}, world_time_s) + forced) /
+        static_cast<f32>((gfx::wind_gust(held, mean, WorldPos::origin(), world_time_s) + forced) /
                          k_flora_wind_mean_m_s);
     return true;
   }
@@ -558,7 +606,7 @@ bool scene_flora_wind(const gfx::WindDesc& wind, f64 sky_time_s, f64 world_time_
   if (used.kind == gfx::WindKind::none) return false;
   const gfx::WindSample mean = gfx::wind_at(used, sky_time_s);
   to = mean.to;
-  strength = static_cast<f32>(gfx::wind_gust(used, mean, Vec2{0.0f, 0.0f}, world_time_s) /
+  strength = static_cast<f32>(gfx::wind_gust(used, mean, WorldPos::origin(), world_time_s) /
                               k_flora_wind_mean_m_s);
   return true;
 }
@@ -667,6 +715,8 @@ std::span<const WaterWindUpload> GpuScene::water_wind_frame(f64 sky_time_s,
       b.fetch_m = static_cast<f64>(water.fetch_m);
       b.seed = water.shading.seed;
       b.ripples = water.ripples;  // W338
+      b.whitecaps = water_whitecaps_on(water);  // W133
+      b.whitecaps_fresh = water.whitecaps_fresh;
       b.direction = water.shading.direction;
       b.swell =
           water.body.open && water.body.swell_height_m > 0.0f && water.body.swell_period_s > 0.0f;
@@ -676,6 +726,11 @@ std::span<const WaterWindUpload> GpuScene::water_wind_frame(f64 sky_time_s,
       b.sea = water.sea;
       b.sky_swell = water.scene_swell && water.swell_train_m > 0.0f;
       b.load_wind_m_s = static_cast<f64>(water.wind_m_s);
+      // W338 stage 2: the paws, as the load's material word has them (`water_material_spectrum`).
+      b.gusts = water.gusts;
+      b.gust_intensity = static_cast<f64>(water.gust_intensity);
+      b.gust_cells = gfx::water_gust_cells(b.load_wind_m_s);
+      b.gust_word = body_gust_word(b, b.load_wind_m_s);
       if (b.sky_swell) {
         b.train_to = water.swell_train_to;
       } else if (b.swell) {

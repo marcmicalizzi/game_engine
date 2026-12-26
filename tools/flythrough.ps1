@@ -47,6 +47,10 @@
   flies, reduced over the summary's measured windows only, and written into summary.json as
   `board_power` and into the table; absent with a reason where nothing could be read. On by default
   here (ENGINE_BOARD_POWER=0 turns it off); tools/frame-budget.ps1 samples only with =1 (T259).
+  With ENGINE_BOARD_LINK=1 a second sampler reads the PCIe link once a second into `<tag>.link.txt`,
+  and the summary carries it as `board_link` (R227; the same section of bench.md). It ends by its
+  own count, so each run then waits for its last round, about five seconds. ENGINE_BOARD_POWER=0
+  turns both off.
 
   Exit code: 0 when every run succeeded, 1 otherwise.
 #>
@@ -193,10 +197,12 @@ foreach ($res in $Resolutions) {
     Write-Host "== $tag" -ForegroundColor Cyan
     # The sampler is this script's child for exactly the run: stopped on every way out of it.
     $sampler = $null
+    $linkSampler = $null  # the link's (R227), started only with ENGINE_BOARD_LINK=1
     try {
       $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$tag.power.csv")
+      $linkSampler = Start-BoardLinkSampler -Path (Join-Path $Out "$tag.link.txt")
       $r = Invoke-View $argv
-    } finally { Stop-BoardPowerSampler $sampler }
+    } finally { Stop-BoardPowerSampler $sampler; Stop-BoardPowerSampler $linkSampler }
     if ($r.Code -ne 0 -or $null -eq $r.Summary) {
       $failed++
       Write-Warning "flythrough: $tag exited $($r.Code)"
@@ -208,6 +214,11 @@ foreach ($res in $Resolutions) {
     $power = Get-BoardPower -Sampler $sampler -Summary $r.Summary
     $r.Summary | Add-Member -NotePropertyName board_power -NotePropertyValue $power -Force
     Write-Host "   board power over the measured frames: $(Format-BoardPower $power)"
+    if ($null -ne $linkSampler) {
+      $link = Get-BoardLink -Sampler $linkSampler -Summary $r.Summary
+      $r.Summary | Add-Member -NotePropertyName board_link -NotePropertyValue $link -Force
+      Write-Host "   the link over the measured frames: $(Format-BoardLink $link)"
+    }
     $results += [pscustomobject]@{ Tag = $tag; Resolution = $res; Occlusion = $o; Summary = $r.Summary; Warnings = $r.Warnings }
   }
 }

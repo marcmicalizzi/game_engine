@@ -27,12 +27,13 @@
 
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
 namespace engine::assets::test_fixture {
 
-// How the fixture writes the two skinning attributes, and the one way it can be written wrong.
+// How the fixture writes the two skinning attributes, and the ways it can be written wrong.
 struct SkinnedGlbOptions {
   bool joints_u16 = false;          // JOINTS_0 as UNSIGNED_SHORT rather than UNSIGNED_BYTE
   bool weights_u8 = false;          // WEIGHTS_0 as normalized UNSIGNED_BYTE rather than float
@@ -42,6 +43,7 @@ struct SkinnedGlbOptions {
   // weights and a `weights` animation channel — so one fixture covers a mesh that is skinned
   // *and* morphed, which is the case the deform chain's order exists for.
   bool morph_targets = false;
+  bool endless_key = false;  // the tip's last rotation key is at infinity
 };
 
 // The two morph targets the fixture writes, in the file's vertex order. `bulge` pushes the middle
@@ -170,7 +172,7 @@ inline bool write_skinned_glb(const std::string& path, const SkinnedGlbOptions& 
   // LINEAR rotation on the tip: identity, then a quarter turn about +z.
   const u32 rotation_time_offset = static_cast<u32>(bin.size());
   put_f32(bin, 0.0f);
-  put_f32(bin, 1.0f);
+  put_f32(bin, options.endless_key ? std::numeric_limits<f32>::infinity() : 1.0f);
   const u32 rotation_value_offset = static_cast<u32>(bin.size());
   const f32 quarter = 0.70710678f;
   const f32 rotations[8] = {0, 0, 0, 1, 0, 0, quarter, quarter};

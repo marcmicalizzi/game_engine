@@ -1,6 +1,7 @@
 // ScriptContext: the VM, the sandbox, the budgets, loading and hot reload, calls, and the engine
 // API a script sees (docs/subsystems/scripting.md).
 
+#include "compile.h"
 #include "context_impl.h"
 
 #include <core/base/assert.h>
@@ -12,9 +13,7 @@
 #include <foundation/tunables/tunables.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
-#include <luacode.h>
 #include <string>
 
 namespace engine::scripting {
@@ -468,30 +467,9 @@ void set_error(Impl& impl, Status status, std::string_view chunk, u32 line,
 
 Status compile_chunk(Impl& impl, std::string_view name, std::string_view source,
                      PrepareEnv prepare) {
-  lua_CompileOptions options{};
-  options.optimizationLevel = 1;  // no inlining: line numbers in errors stay the source's
-  options.debugLevel = 1;         // line info and function names, for errors
-  size_t size = 0;
-  char* bytecode = luau_compile(source.data(), source.size(), &options, &size);
-  if (bytecode == nullptr) {
-    set_error(impl, Status::CompileError, name, 0, "the compiler produced nothing");
-    return Status::CompileError;
-  }
-  if (size == 0 || bytecode[0] == 0) {
-    // An encoded compile error: a zero byte, then ":<line>: <message>".
-    std::string_view text =
-        size > 1 ? std::string_view(bytecode + 1, size - 1) : std::string_view();
-    u32 line = 0;
-    if (!text.empty() && text[0] == ':') {
-      usize i = 1;
-      while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
-        line = line * 10 + static_cast<u32>(text[i] - '0');
-        ++i;
-      }
-      if (i + 1 < text.size() && text[i] == ':' && text[i + 1] == ' ') text = text.substr(i + 2);
-    }
-    set_error(impl, Status::CompileError, name, line, text);
-    std::free(bytecode);
+  CompiledSource compiled = compile_source(source);
+  if (compiled.bytecode == nullptr) {
+    set_error(impl, Status::CompileError, name, compiled.line, compiled.message);
     return Status::CompileError;
   }
 
@@ -509,8 +487,9 @@ Status compile_chunk(Impl& impl, std::string_view name, std::string_view source,
   chunkname.reserve(name.size() + 1);
   chunkname.push_back('=');
   chunkname.append(name.data(), name.size());
-  const int loaded = luau_load(thread, chunkname.c_str(), bytecode, size, 0);
-  std::free(bytecode);
+  const int loaded =
+      luau_load(thread, chunkname.c_str(), compiled.bytecode.get(), compiled.size, 0);
+  compiled.bytecode.reset();
   if (loaded != 0) {
     size_t len = 0;
     const char* text = lua_tolstring(thread, -1, &len);

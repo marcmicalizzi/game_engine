@@ -77,3 +77,8 @@ engine_finalize_modules()
 # checks the build against that classification (ADR-0031, ADR-0034).
 engine_cpu_baseline_finalize()
 include(EngineStructureCheck)
+# The last directory of the tree, and it has to stay the last: CTest reads the GPU chains' locks
+# from it once it has every test they are given to (roadmap T394).
+if(ENGINE_BUILD_TESTS)
+  add_subdirectory(cmake/gpu_chains)
+endif()

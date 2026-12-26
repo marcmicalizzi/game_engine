@@ -198,6 +198,11 @@ Both are left out of the canonical text when off
 The suite's case holds their counts; their covers, which need the fit and four views of every rung
 (minutes in `msvc-debug`), are a case skipped unless `ENGINE_SWARD_LONG_CASES=1`, which no suite,
 gate or CI sets: run it on a change to the coarse rung, the crown's blade or `fit_lods`.
+**`coarse_drawn_axis` (G258, off, needs `sliver`)**: a coarse blade stands on one of the leaves it stands
+for, drawn by the seed in proportion to their widths, not on the first and most upright, so the blades
+lean and reach as the near leaves do at the same triangles; it takes that leaf's part, hue and age, and
+a blade that stands for one leaf does not move. Left out of the canonical text when off
+([why](../experiments/grass-kinds.md#a-coarse-blade-on-a-leaf-drawn-from-its-crown-g258)).
 **`species_habit` (G261, off)**: each leaf rises up its shoot's erect sheath and its blade leaves at
 its species' angle from upright, the youngest near upright and the oldest at the species' widest,
 in place of the lean and droop from the root that splay a short shoot flat; only for the species
@@ -261,8 +266,11 @@ Every blade has a parentless motion part; coarse blades reuse it and clumps add 
 parts. Section 36 is linear arc fraction, not squared flex; the posing formula applies the bend.
 Section 37 has no load-bearing or collider flags. Section 41 is ao/thickness/hue/age, four
 unorm8 bytes per **cluster** vertex after page reordering. Phase needs no stored attribute.
-Current main ignores section 41 in shading; its gradient AO and colour controls are not yet
-visually effective. UVs cover each blade, and cards address their own atlas rectangle.
+The resolve reads its ao, hue and age behind `renderer.sward.vertex_shade`, off by default (G245,
+[grass kinds](../experiments/grass-kinds.md), section 10);
+thickness is read by nothing. `renderer.sward.card_law`, off, tells a card by them (G305, [the
+law](../experiments/grass-sward.md#the-cards-law-g305)). UVs cover each blade, and cards address
+their own atlas rectangle.
 
 **A seed mix (G238)**: `mix` names up to three kinds beside `species` (`k_sward_mix_most`), each
 with its share of the patch's crowns, the lead taking what they leave; five lawn profiles join the
@@ -275,8 +283,8 @@ mix), the far forms' size the longest kind's, and the ground's undrawn leaves an
 (`sward_height_scale_m`) the kinds'; a cook's provenance adds each kind's `drawn_width_scales`
 (`sward_kind_drawn_width_scale`). Shares beside the lead sum to at most 0.99, with a millionth of
 slack for their f32s. A sod's only; empty is every recipe before it, its bytes
-and its key unchanged, so `k_sward_version` does not move. The kinds' colour waits on section 41's
-reader (G245) ([a lawn of several kinds](../experiments/grass-kinds.md#9-a-lawn-of-several-kinds-g238);
+and its key unchanged, so `k_sward_version` does not move. Every kind's section 41 has the same
+range, so the kinds' colour is still a cook's to give ([a lawn of several kinds](../experiments/grass-kinds.md#9-a-lawn-of-several-kinds-g238);
 recipes in [`content/test-scenes/lawn/`](../../content/test-scenes/lawn/README.md)).
 `engine-content flora patch.flora.json patch.clusters --no-materials --sward-assets <outside-dir>`
 also writes a 256² top-view colour/normal/height/roughness set, a `distance.clusters` cut at
@@ -286,15 +294,19 @@ ground is the top view composed over a floor of thatch, moss and soil (G141, "Th
 sward", below), its blades at the blade's roughness 0.7 and the floor between them at the floor's.
 The deliberately
 permissive cut selects the authored card rung; the cook rejects any retained non-card cluster.
-This is a ring policy, **not** a one-pixel error guarantee. Blades and cards keep
-roughness 0.7. External material overrides are refused for sward to preserve the bake's source.
+This is a ring policy, **not** a one-pixel error guarantee.
+A recipe's `card_steps` (G275; 0 to 15, 0 none and out of the key) adds that many thinner cards,
+`distance-sNN.clusters`, NN sixteenths of the drawn leaves, nested, over the card's one atlas.
+Blades and cards keep roughness 0.7. External material overrides are refused for sward to preserve the bake's source.
 Generated files stay outside
 the checkout. The optional `bake_level` depth output leaves existing atlas bytes unchanged.
 
 The `sward` placement generator reads `SwardPlacements`: a bounded tile window, 1/2 m cells,
 the mask's **palette** layer index, and ascending density families of near/card mesh paths.
 The same cooked `TerrainMaskPaint` is the runtime density field. Ring 1 picks a class by
-cell hash; ring 0 and a whole read draw the class above, thinned in the cell (G272), and a 1 m
+cell hash, or with `far_share` on (G275, off by default; its families name `steps`) draws the card's
+cooked step nearest the paint's share, which is then an even inner cell's card too
+([the far card's steps](../experiments/grass-sward.md#the-far-cards-steps-g275)); ring 0 and a whole read draw the class above, thinned in the cell (G272), and a 1 m
 cell a painted edge crosses draws the class at its densest point with a feathered line across
 its square, fit to the paint at nine points (G278, bit 7 of `Placement::handoff`, its card
 thinned evenly to the line's mean; [grass sward](../experiments/grass-sward.md#a-painted-edge-that-is-not-the-cell-grid)).
@@ -308,6 +320,9 @@ since stage 2 (2026-12-20) the patch carries the block's mean as its thinning co
 ring's card a block of its own in its own frame, the whole read carries the blocks, and the
 renderer reads a read-whole scene's blocks part by part; it stays off until a streamed tile's
 blocks reach the renderer ([stage 2](../experiments/sward-brush-paint.md#stage-2-as-built)).
+`handoff_leaf_px` (G246, off) gives the entry its own near-to-card band, centred where its drawn leaf
+(`leaf_width_mm`, a cook's `drawn_leaf_width_mm`) covers that many pixels and `handoff_fade` of the
+distance wide; no placement moves ([the band](../experiments/sward-band-by-leaf-width.md)).
 The finite lattice gives collision-free nonzero u32 IDs, one a cell (the cover beneath an edge
 shares its cell's); windows exceeding that ID space are refused. **Ring 0 places each patch twice** (G136, 2026-11-08): its near form, named
 `k_handoff_near`, and after every near form its card, `k_handoff_far`, at the same place and turn
@@ -326,8 +341,8 @@ that the brief proposed is not placed, because ring 2 holds about ten times ring
 pair budget already withholds tiles in the owner's 4K run (renderer.md, "The pair accounting").
 Shade and excluded regions can be cooked into paint before runtime, so the generator does not
 apply those factors twice. The meadow cook uses an authored canopy-light proxy and mask regions;
-stature by wetness, slope and shade is the growth-form rule below (G137); wetness-dependent colour is
-not implemented. Earlier
+stature by wetness, slope and shade is the growth-form rule below (G137), and colour by wetness a
+class's wetter families (G168, below). Earlier
 footprints exclude the entire patch, but do not repaint the ground beneath the exclusion.
 Place this entry last: the host still derives footprints from mesh bounds, so a zero-footprint
 override needs an engine seam. It is not hidden behind the collider flag.
@@ -388,6 +403,16 @@ the other stature, then both. Everything is a function of the cell and the field
 request order never participate. **An entry that names no forms and no forbs places exactly what it
 did**: the family pick is the same arithmetic over a list that is every family (the forms tests pin
 eeb8077c's placements of a graded, sloped tile to the bit).
+
+**A class by the cell's wetness (G168)**: a family that repeats its form's last density with a greater
+`site_wet` is that class grown wetter. Paint and form pick the class as before; the cell's wetness (the
+stature rule's) then picks among its families, mixing the two either side of it by the cell's hash
+(stream 15), the same for the near form, its card or a card's step (G275) in either ring, and the cover
+beneath an edge. A recipe's own `site_wet` halves its standing dead at 1, a design value, and gives its
+floor more moss
+([why](../experiments/meadow-community.md#the-wet-margins-colour-g168)).
+The author keeps the two `site_wet`s equal: nothing compares them. An entry that repeats no density
+reads none of it; one that does and names no form or community reads the site of each cell it draws.
 
 **The slope is measured with no call to the C library** (G138; the 2026-11-09 review's defect 5). A
 form decided on a slope is placement output that has to be the same bits on every toolchain, and
@@ -485,7 +510,7 @@ past one as a meadow's do; the
 species' leaf and flower sets (roles: a buttercup's and a marigold's yellow cup, a clover's magenta
 head, a cranesbill's violet saucer, a daisy's white ray, an umbel's white, a sedge's and a rush's
 leaf, a bilberry's leaf), grazing and soil as niche axes, per-species tolerances fitted to plot data,
-and the sward's colour by wetness; zero-footprint
+and the ground's image and far colour by wetness within one layer (G168); zero-footprint
 host support; field sway, persistent contact/recovery fields and caster policy on the engine side; far-ground wind sheen. The
 current-main shadow stand-in is CSM with a short shadow distance, never claimed as final policy.
 The sward's own shadow under the rays has two candidates behind switches that are off, and a plan
@@ -681,7 +706,7 @@ the drawn one's, so where the near sward is drawn sparse the hand-off from the d
 colour shows: that mismatch is measured and reported (grass-sward.md), not bent away.
 **Not yet.** A per-cell ground that follows the stature rule's form across a mixed field (a mask
 layer per form, or the sward placement writing the ground it stands on); photographed floor parts
-(the pack roles above); wetness-dependent floor colour; a far colour that follows the view's elevation
+(the pack roles above); a floor by wetness within one layer (a recipe's is one, G168); a far colour that follows the view's elevation
 rather than one stated 10°; more blades a tuft at every rung's triangles (G141's stage 4, measured and
 designed in the grounding page, not built: the blades are already the species' width, and their
 number is 2 to 5 % of a measured sward's leaves).
@@ -1299,17 +1324,15 @@ images of both materials (the last two since G93); same-path edits invalidate th
 hash takes each image's hash from the host's `hash_image` when it has one (since W75: a load's one
 identity per image, a material pack's from its index, so a cooked forest reads no base colour to key
 its trees) and from the bytes otherwise — the same number either way.
-**Which species the images key is the species table's answer** (G122, 2026-11-18): every profile
-of the table (`geometry::k_flora_species` with `profile`, `detail::is_tree_species`) bakes a chain
-from `Tree::card_bake_px`/`impostor_px`, so every one is keyed by its atlases, beside the bare
-`broadleaf`, `birch`, `ancient`, `conifer`, the alpine profiles and every regeneration form. Until
-then a list kept beside the key named maple, oak, elm, beech, ash and walnut and missed the five
-profiles added after it — basswood, black_cherry, sycamore, aspen and alder baked their atlases and
-an edit to a leaf or bark image did not move their key. `impostor_tests.cpp` walks the table and
-flips a byte of each atlas for every profile. **What rebuilds**: in a world with any of the five
-whose recipe bakes a chain (the default does) and whose materials name an image (a recipe's or a
-pack's), each such container is keyed anew once and recooks at its next load; no other species'
-key moves, and a world without images keys them as it did.
+**Which recipes the images key is the answer the bake asks too** (`far_bake`, flora.cpp; G321,
+2026-12-22): it says, in `solve_flora`'s order, which families hand back a chain, which of those
+sample images (all but the sward) and whether the recipe's resolutions ask for a level; the build
+refuses levels it does not expect. A list beside the key had missed five tree profiles until G122
+and, until G321, the five shrub profiles: an edit to a leaf or bark image their recipe names served
+the old star from the cache (a fetched pack's image was keyed by the hashes in its `pack.json`).
+`impostor_tests.cpp` walks every kind of recipe and flips a byte of each image. **What rebuilds**:
+a shrub profile's container that bakes a star and whose materials name an image (a recipe's or a
+pack's), once; no other key moves, nor any without images.
 Direct pure calls without an image host retain solver colours and the ellipse fallback, and the
 faces' geometry normals and the leaf's scalar roughness. Solver cache version **9** invalidated
 the previous geometry and atlases. Normal and roughness images are baked since G93 (the bake
@@ -1561,6 +1584,47 @@ into `flora_source_hash`, so a world recooks its birches' and ancient trees' con
 nothing else, the deadwood's keys included (the forest staging: 67 birch and 4 ancient of the
 3,159 flora containers it names). Nothing resident changes: the atlases are the same
 size, only which texels pass the mask.
+
+#### Atlases shared by a size class
+
+(G230, 2026-12-23.) A recipe bakes its own atlases, so a scene that shapes
+every tree pays textures by the recipe. **`FloraFile::share_atlases`** (off by default;
+`atlas_share.h`) draws its size class's instead. It needs a species that can be grown from a size
+alone, one with a growth profile (`FloraSpeciesInfo::profile`, the species that read `tree`), and
+refuses any other, and a `regeneration`: `broadleaf`, `conifer`, `birch` and `ancient` are drawn by a
+parameter block of their own, so no tree of the species stands for a class.
+
+- **The class** is three rungs measured on the solved crown: the clear stem, the leaves' height and
+  twice their farthest reach. A rung is **`atlas_class_step`** times the last, the recipe's (1.587 by
+  default, 1.25 to 4, anything else refused as it is read): a quantization step, and what its width
+  can move in the picture is
+  [worked out](../experiments/tree-allometry.md#the-size-class-of-a-crown). The edges are products of
+  the step, compared and never a logarithm, so every compiler finds the same class.
+- **The stand-in**, the tree baked for a class, is the species' profile asked for the middle of the
+  rungs, seeded by the class, with the recipe's materials, tile sizes and triangle budget and nothing
+  else of it (not its age or vitality). It depends on no other tree, so adding one cooks that one.
+- **Its images** are the same bytes in every container of the class, and a texture is keyed by its
+  bytes, so they are [one upload](renderer.md#one-upload-per-distinct-image). Each container keeps its
+  own copy on disk. The star's planes move to the stand-in's, scaled to this tree's height and reach
+  about its trunk, so the painted trunk stands on the trunk.
+- **A level is shared only** where both trees lay it out alike and the shared cards draw 0.75 to 1.25
+  of this tree's coverage (`k_shared_kept_tolerance`, authored); otherwise it keeps its own bake.
+
+**Keys.** Off, the step is not read, the canonical parameters leave both fields out and no version is
+mixed in: every key and byte is what it was. On, the canonical parameters name both and the
+container's key takes `k_atlas_share_version` and the step, so two steps never read each other's
+containers; a built texture is keyed by its bytes, which are the stand-in's. `flora_source_hash` and
+the deadwood's keys do not move.
+
+**How much is shared**, over the ten trees of `content/flora/species/` cooked with their bakes on: at
+1.587, 34 of 39 levels (elm keeps three of its five, ash and beech one each); at 1.26, 29 of 39. An
+18 m maple 300 years old and its unaged twin fall in one class and hold six images in common, 3.9 MB
+of the older's 4.4.
+
+**Owed**: the saving in a scene (`engine-view`'s `textures` block, one scene cooked both ways; the
+command's line says `shared_atlases` a tree), a source or a look for the two numbers, and the
+crown an instance would carry. `atlas_share_tests.cpp` holds the rest.
+
 ### The broadleaf
 
 An oak by default (12 m, `content/flora/oak.flora.json`). The **trunk** leans by `lean_deg` towards

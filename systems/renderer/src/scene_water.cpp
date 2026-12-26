@@ -24,6 +24,7 @@
 #include <cstring>
 #include <renderer_log.h>
 #include <scene_water.h>
+#include <systems/renderer/water_caps.h>
 
 namespace engine::renderer {
 
@@ -37,6 +38,29 @@ tunables::Bool water_ripples{
     "Small water under a light wind (W338 stage 1): every wave table's sea is glass at and under "
     "0.6 m/s and whole from 1.5, and its short bands take the capillary-gravity relation's "
     "wavenumber and group speed; read when a scene is read. Off: the table as before W338"};
+
+// **Cat's paws** (W338 stage 2; water_gust.h; water.md, "Ripples under a light wind"): read once
+// when a scene is read, into every body's `SceneWater::gusts`, and only beside the ripples: the
+// paws are the onset taken at each pixel's own gust, and without the ripples there is no onset.
+tunables::Bool water_gusts{
+    "renderer.water.gusts", false,
+    "Cat's paws on small water (W338 stage 2), with renderer.water.ripples on: the wind at a pixel "
+    "is the body's times a gust field carried down the wind, which sets its short ripples and its "
+    "roughness, so a light wind's glass is crossed by dark patches; read when a scene is read. "
+    "Off, or with the ripples off: the picture without it"};
+
+// **A live grid body's levels** (W241; water.md, "A body drawn from the live state"): read once when
+// a scene is read, into every grid body's `SceneWater::live_levels`. The water generator says what
+// is true of the file it writes, that its rest pose measures no error in any collapse, and hands a
+// grid body `finest_only` whatever this says; the renderer owns the pass that makes the levels
+// honest each frame, so it is here, where the reader takes the generator's word, that the word is
+// set aside. Nothing after the load reads the tunable: what was loaded says what is fitted.
+tunables::Bool water_live_levels{
+    "renderer.water.live_levels", false,
+    "A water body drawn from a live grid keeps its levels of detail, their errors fitted on the "
+    "card every frame to the heights its state holds, so its still water and flat dry ground "
+    "coarsen with distance and its shores and fronts keep their cells; read when a scene is read "
+    "(W241; docs/experiments/live-grid-levels.md). Off: built and drawn at its finest level"};
 
 // The water generator's parameters (systems/water's `generator_params`, which this module cannot
 // call): the block's bodies under "bodies", and the claimed body's index under "claimed" (W227).
@@ -302,6 +326,13 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   // to predict: engine-view's clip loader asks each mesh's `origin` and never opens a generated
   // one as a clip source (docs/subsystems/apps.md, "Mixed scenes"), whatever its index.
   const bool ripples = water_ripples.get();  // W338: once a scene, every body alike
+  const bool gusts = water_gusts.get() && ripples;
+  if (water_gusts.get() && !ripples)
+    ENGINE_LOG_WARN(log_renderer, "renderer.water.gusts draws nothing without the ripples",
+                    log::field("needs", "renderer.water.ripples"));
+  const bool whitecaps = water_whitecaps_tunable();  // W133: once a scene too
+  const bool whitecaps_fresh = water_whitecaps_fresh_tunable();
+  const bool live_levels = water_live_levels.get();  // W241: the same
   for (u32 k = 0, p = 0; k < file.water.size(); ++k) {
     if (k == claim) continue;  // R266: mesh p is body k, the claimed body handed to no generator
     const u32 mesh = out.meshes.size();
@@ -309,9 +340,11 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     SceneMeshInfo info;
     info.name = placed.meshes[p].name;
     info.origin = "water";
-    info.finest_only = placed.meshes[p].finest_only;  // W226: the generator's word, read as said
     SceneWater water;
     water.body = file.water[k];
+    water.live_levels = live_levels && file.water[k].shape.grid.has_value();
+    // W226: the generator's word, read as said, but for a body whose levels the renderer fits.
+    info.finest_only = placed.meshes[p].finest_only && !water.live_levels;
     f32 wind = 0.0f;
     water.shading = shading_of(file.water[k], out.terrain, ground, wind);
     // **Every body's waves from the spectrum** (water.md, "The spectrum"; S100 stage B): an open
@@ -333,6 +366,12 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     }
     water.wind_m_s = wind;
     water.ripples = ripples;
+    // A body drawn from a live state takes its surface from the state, not from this table.
+    water.gusts = gusts && !file.water[k].shape.grid.has_value();
+    if (water.gusts)
+      water.gust_intensity = static_cast<f32>(gfx::wind_turbulence(out.wind.roughness_m));
+    water.whitecaps = whitecaps;
+    water.whitecaps_fresh = whitecaps_fresh;
     water.depth = read_depth_map(placed.meshes[p].path);
     water.fetch_m = file.water[k].fetch_km * 1000.0f;
     if (!file.water[k].open && (wind > 0.0f || scene_wind))
@@ -383,7 +422,8 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
           water.swell_train_to = range.groundswell_to;
         }
         gfx::WaterWave waves[gfx::k_water_waves];
-        gfx::water_spectrum_on_grid(range.max_state, range.grid, file.water[k].seed, waves);
+        gfx::water_spectrum_on_grid(range.max_state, range.grid, file.water[k].seed, waves,
+                                    water.gusts ? static_cast<f64>(water.fetch_m) : 0.0);
         for (const gfx::WaterWave& wave : waves)
           water.waves.push_back(wave);
         ENGINE_LOG_INFO(
@@ -397,7 +437,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     } else if (wind > 0.0f && water.fetch_m > 0.0f) {
       gfx::WaterWave waves[gfx::k_water_waves];
       gfx::water_spectrum(static_cast<f64>(wind), static_cast<f64>(water.fetch_m),
-                          water.shading.direction, file.water[k].seed, waves, ripples);
+                          water.shading.direction, file.water[k].seed, waves, ripples, water.gusts);
       for (const gfx::WaterWave& wave : waves)
         water.waves.push_back(wave);
     }

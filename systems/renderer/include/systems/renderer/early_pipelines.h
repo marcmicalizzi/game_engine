@@ -72,6 +72,7 @@ struct ResolveVariant {
   // R283: the diagnostic word (`resolve_diagnose_of`, which reads `direct` too).
   u32 diagnose = 0;
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
+  bool tint = false;  // an instance declares a tint (R261, `SceneDesc::tints`): the file's to say
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -243,7 +244,8 @@ Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc);
 // **The worker's reads, as a function of their own** (so a case off any device counts them): the
 // records listed once, a handed recipe's record, then `files` in order until every fact is known,
 // from `declared` (what the scene file said). A water body's file (`MeshFileToRead::water`) says
-// nothing of reflection, its own or through a record. `through` is `surface_transmit_enabled()`,
+// nothing of reflection, its own or through a record. `through` is whether the key takes the
+// transmission at all, `surface_transmit_enabled()` or `transmit_share_enabled()` (R235, R270);
 // `blades` `sward_transmission_tunable()` (G237).
 struct DeclarationReads {
   MeshDeclarations declared;
@@ -275,9 +277,19 @@ struct ResolveKey {
   gfx::BindlessConfig layout;
   bool reflect = false;     // R71's specialization
   bool transmit = false;    // R235's
+  bool pane_share = false;  // R270's (`gfx::k_spec_transmit_share`)
   bool projection = false;  // R236's
   u32 diagnose = 0;         // R283's word (`gfx::k_spec_resolve_diagnose`)
   bool wet_reach = false;   // R330's: the scene holds the table its pipeline reads
+  bool water_reflect_pass = false;  // R380's: it reads the reflection a pass before it left
+  // R244's: the scene holds vertex colours. The early compile does not guess it, so a coloured scene
+  // under `renderer.material.vertex_color` makes its resolve at creation.
+  bool vertex_color = false;
+  bool tint = false;  // R261's (`gfx::k_spec_scene_tint`)
+  bool whitecaps = false;           // W133's: an open body of the scene carries whitecaps
+  // R469's (`gfx::k_spec_scene_coat`): not guessed either, so a scene with a clear coat under
+  // `renderer.material.clear_coat` makes its resolve at creation.
+  bool coat = false;
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

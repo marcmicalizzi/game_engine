@@ -244,6 +244,21 @@ void acceleration_build_barrier(CommandList commands, PipelineStage dst_stage,
   vkCmdPipelineBarrier2(vk::native(commands), &dependency);
 }
 
+void transfer_barrier(CommandList commands, PipelineStage dst_stage,
+                      MemoryAccess dst_access) noexcept {
+  VkMemoryBarrier2 barrier{};
+  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+  barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+  barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+  barrier.dstStageMask = vk::native(dst_stage);
+  barrier.dstAccessMask = vk::native(dst_access);
+  VkDependencyInfo dependency{};
+  dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+  dependency.memoryBarrierCount = 1;
+  dependency.pMemoryBarriers = &barrier;
+  vkCmdPipelineBarrier2(vk::native(commands), &dependency);
+}
+
 void destroy_acceleration_structure(const Device& device, AccelerationStructure& as) noexcept {
   if (as.handle)
     vkDestroyAccelerationStructureKHR(device.handles().device, vk::native(as.handle), nullptr);

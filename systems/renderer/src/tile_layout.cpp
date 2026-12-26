@@ -41,6 +41,33 @@ u32 block_capacity(u32 count, u32 granularity) noexcept {
   return capacity > 0xffffffffull ? 0xffffffffu : static_cast<u32>(capacity);
 }
 
+void order_writes(std::span<const SlotWrite> writes, Vector<u32>& order) {
+  order.clear();
+  for (u32 i = 0; i < writes.size(); ++i) {
+    if (writes[i].inst_count != 0) order.push_back(i);
+  }
+  std::sort(order.begin(), order.end(), [&](u32 a, u32 b) {
+    const ShiftCut x = written_cut(writes[a]);
+    const ShiftCut y = written_cut(writes[b]);
+    return x.begin != y.begin ? x.begin < y.begin : x.applied < y.applied;
+  });
+}
+
+void drop_written_shifts(Vector<PairShift>& runs, std::span<const SlotWrite> writes,
+                         std::span<const u32> order, u32 end, Vector<PairShift>& scratch) {
+  const u32 count = static_cast<u32>(order.size());
+  sweep_shifts(
+      runs, count + 1,
+      [&](u32 i) {
+        if (i >= count) return ShiftCut{end, ~0u, end};
+        ShiftCut cut = written_cut(writes[order[i]]);
+        if (writes[order[i]].skip != 0) cut.end = cut.begin;  // a part of a block: nothing leaves
+        cut.applied = cut.begin;
+        return cut;
+      },
+      scratch, [](const PairShift&, u32, u32) {});
+}
+
 void TileLayout::reset(u32 static_instances, u32 static_pairs) noexcept {
   static_instances_ = static_instances;
   static_pairs_ = static_pairs;

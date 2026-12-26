@@ -44,7 +44,10 @@ bool break_stale(const std::string& path, const std::string& judged);
 bool remove_file(const std::string& path);
 
 // Appends one line to a file, in one write, so lines from several processes do not interleave.
-void append_line(const std::string& path, std::string_view line);
+// False when the file could not be opened now: on Windows `fopen_s` shares nothing with another
+// writer, so of two appends at one instant one is refused (hold_log.cpp tries again; a hold's own
+// line does not, and holds of one lock do not end together).
+bool append_line(const std::string& path, std::string_view line);
 
 struct ParsedLock {
   bool readable = false;

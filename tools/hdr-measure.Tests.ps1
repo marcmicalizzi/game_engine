@@ -23,6 +23,7 @@
 [CmdletBinding()]
 param([switch]$KeepTemp)
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 
 $script = Join-Path $PSScriptRoot 'hdr-measure.ps1'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -33,7 +34,7 @@ New-Item -ItemType Directory -Force -Path $root | Out-Null
 
 function Check([bool]$condition, [string]$what) {
   $script:checks++
-  if (-not $condition) { $script:failures.Add($what) }
+  if (-not (Confirm-TestChild $condition)) { $script:failures.Add((@($what) + @(Get-TestChildReport | ForEach-Object { "       $_" })) -join "`n") }
 }
 
 function Invoke-Measure([string[]]$arguments) {
@@ -41,8 +42,8 @@ function Invoke-Measure([string[]]$arguments) {
   # the checkout CTest runs this from (a broken stand-in once wrote its arguments there as files).
   Push-Location $root
   try {
-    $output = & pwsh -NoProfile -File $script @arguments *>&1 | Out-String
-    return [pscustomobject]@{ Code = $LASTEXITCODE; Text = $output }
+    $r = Invoke-TestScript $script @arguments
+    return [pscustomobject]@{ Code = $r.Code; Text = $r.Out }
   } finally {
     Pop-Location
   }
@@ -171,6 +172,7 @@ exit 0
   Check ($readme -match '2/1/3 \(pq, 10 bits\)') 'the README carries the distinct codes'
   Check ($readme -match 'present_ms 1\.25/2\.5') 'the README carries the present timings'
   Check ($readme -match 'HDR is \*\*on\*\*') 'the README says what the probe found'
+  Check $true 'no child was lost after the last check above'
 } finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
 }

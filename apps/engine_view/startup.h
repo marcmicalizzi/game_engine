@@ -40,7 +40,9 @@ struct Readiness {
 
 class StartupTrace {
  public:
-  // Starts the trace dated from the process's launch; `main_ns` is when `main` began.
+  // Starts the trace dated from the process's launch; `main_ns` is when `main` began, which is
+  // where its first stage, `command line`, begins and where a pair of startups takes its zero
+  // (T308): the stretch before it is the machine's, reported as `before_main_ms` and in no stage.
   bool start(const std::string& path, i64 main_ns, std::string* error);
   bool on() const noexcept { return on_; }
   // A milestone the first time it is named; later calls do nothing.
@@ -69,6 +71,8 @@ class StartupTrace {
   bool on_ = false;
   bool finished_ = false;
   std::string path_;
+  bool launch_known_ = false;  // the OS said when the process was made, at or before `main`
+  i64 before_main_ns_ = 0;     // from there to `main`
   bool reached_[k_startup_milestone_count] = {};
   u32 stable_ = 0;
   i64 stable_since_ = 0;

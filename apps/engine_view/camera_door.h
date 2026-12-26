@@ -97,13 +97,16 @@ struct CameraWrite {
 
 // What the frame thread made of a write. `refused_over_nothing` is a walker's teleport to a place
 // with nothing under it to stand on, on a scene with no terrain (W310, W353): the walker stands
-// where it stood.
+// where it stood. `refused_replaced` is a write a game's teleport took the place of before it
+// landed (W354): the last request of a tick stands, and one that waits for its ground gives way to
+// the next.
 enum class WriteOutcome : u32 {
   applied = 1,
   refused_walking,
   refused_flying,
   refused_no_walker,
-  refused_over_nothing
+  refused_over_nothing,
+  refused_replaced
 };
 const char* write_refusal(WriteOutcome outcome) noexcept;
 // The refusal's sentence for a write to `position`: `write_refusal`'s, and for a teleport over
@@ -144,8 +147,8 @@ class CameraDoor {
   bool wait_answer(u64 number, i64 wait_ms, CameraAnswer& out) const;
   u64 posted() const noexcept { return posted_.load(std::memory_order_acquire); }
   // A write whose wait ran out withdraws its number: a write the frame thread had taken by then is
-  // never answered after it, so a later teleport the session counts cannot answer a refused one
-  // `applied` (W310). A write taken after it is answered as before.
+  // never answered after it, its handler having said `taken: false` (W310). A write taken after it
+  // is answered as before.
   void withdraw(u64 number) noexcept { withdrawn_.store(number, std::memory_order_release); }
   u64 withdrawn() const noexcept { return withdrawn_.load(std::memory_order_acquire); }
   CameraDrawn drawn() const noexcept;
@@ -191,10 +194,11 @@ class DoorFrame {
   bool holds() const noexcept { return holds_; }
   const renderer::Camera& still() const noexcept { return still_; }
   // After the frame's camera is known: published for `camera.get`, and a write this frame drew
-  // answered. `teleports` is the session's count (FlySession::teleports), 0 with none. A teleport
-  // the session refused over nothing since `before_ticks` took it (FlySession::teleports_refused,
-  // read from the session `before_ticks` was given) is answered `refused_over_nothing` (W353).
-  void drawn(const renderer::Camera& camera, u64 frame, CameraMode mode, u32 teleports);
+  // answered. A live session's write is answered by how the teleport it asked for ended
+  // (FlySession::watched_teleport_end, of the session `before_ticks` was given; W354): landed is
+  // `applied`, over nothing `refused_over_nothing` (W353), replaced by a game's `refused_replaced`,
+  // and one still waiting is not answered yet.
+  void drawn(const renderer::Camera& camera, u64 frame, CameraMode mode);
 
  private:
   CameraDoor* door_ = nullptr;
@@ -203,11 +207,9 @@ class DoorFrame {
   // Taken, applied, and waiting for the frame that draws it.
   bool pending_ = false;
   u64 pending_number_ = 0;
-  u32 teleports_before_ = 0;
   bool withdrawable_ = false;  // taken before its wait ran out (CameraDoor::withdraw)
-  // The live session the pending write went to, and its refusals then (W353); null with none.
+  // The live session the pending write went to, which watches its teleport; null with none.
   const FlySession* session_ = nullptr;
-  u32 refused_before_ = 0;
 };
 
 // The camera a write asks for, from the camera it replaces (`current`'s field of view and near

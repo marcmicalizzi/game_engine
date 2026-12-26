@@ -11,20 +11,25 @@
 #include <domain/gfx/flora_motion.h>
 #include <domain/gfx/formation.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/lamp_shadow_map.h>
 #include <domain/gfx/light_grid.h>
 #include <domain/gfx/ground_detail.h>
 #include <domain/gfx/motion.h>
+#include <domain/gfx/overhead.h>
 #include <domain/gfx/path_trace.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/ray_visibility.h>
 #include <domain/gfx/resources.h>
 #include <domain/gfx/rhi.h>
+#include <domain/gfx/rt_cache_keep.h>
 #include <domain/gfx/rt_keep.h>
 #include <domain/gfx/sky.h>
+#include <domain/gfx/vertex_color.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
+#include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wet_reach.h>
 #include <domain/gfx/wind.h>
 
@@ -162,6 +167,9 @@ ENGINE_EXPECT_SIZE(136, 8, gfx::ClusterCacheTables);
 // four addresses and the keys' length, read by `clas_records.slang`'s keep passes through
 // `ClusterRecordParams::keep`.
 ENGINE_EXPECT_SIZE(88, 8, gfx::ClusterKeepTables);
+// The key block of a frame short of its structure cache and its own set (rt_cache_keep.h, R190):
+// six indirect dispatches, the cut and the counts it was made from, 32 words the device writes.
+ENGINE_EXPECT_SIZE(128, 4, gfx::ClusterCacheKeyBlock);
 // tlas_references.slang's push block: two addresses and the count (2026-10-04).
 // 80, not 24: the instance table and the frame's eye, because the dispatch writes each record's
 // transform from the eye every frame as well as its reference (ADR-0053, 2026-10-05).
@@ -340,13 +348,15 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // contact shadow in the grass (G249 candidate c), a row of its own after R260's (the two rows
 // were written apart on one base and laid in the order batch 80's join carried them).
 // 672, not 656: thin live water on the ground — this frame's live grids' address and their count
-// (R273; water.md, "Thin live water on the ground"), a row of its own that only the water modules
-// read. 688, not 672: the canopy's own attenuation (G250) — the motion stream's address, the
-// canopy's leaf area over Campbell's denominator, and the stream's record count — a row of its own,
-// joined after R273's (batch 98) but laid before it, at 656, so that R273's row, which only the
-// water modules declare, stays the block's last. 704 since W370's row after R273's: the host's
+// (R273; water-shading.md, "Thin live water on the ground"), a row of its own that only the water
+// modules read. 688, not 672: the canopy's own attenuation (G250) — the motion stream's address,
+// the canopy's leaf area over Campbell's denominator, and the stream's record count — a row of its
+// own, joined after R273's (batch 98) but laid before it, at 656, so that R273's row, which only
+// the water modules declare, stays the block's last. 704 since W370's row after R273's: the host's
 // answer at the eye (its flags and depth, two pad words), which only the water modules declare.
-ENGINE_EXPECT_SIZE(704, 8, gfx::ResolveParams);
+// 720, not 704: the sward vertex's own shade (G245) — the records' address and their count, a pad
+// word — a row of its own that every module declares, laid at 672 before the water modules' rows.
+ENGINE_EXPECT_SIZE(720, 8, gfx::ResolveParams);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).
 ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);
@@ -367,6 +377,12 @@ ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
 // The wet ground's reach table's header (R330), after the last shore record, mirrored by
 // wet_reach.slang's `WetReach`: a multiple of 16, so the cells after it stay aligned with it.
 ENGINE_EXPECT_SIZE(48, 4, gfx::WetReach);
+// One mesh's vertex colours (R244), behind the imported stream, read as four words by
+// material.slang's `vertex_color_tint`.
+ENGINE_EXPECT_SIZE(16, 4, gfx::VertexColorRun);
+// An open body's whitecaps (W133), after its wave table's sixteen waves, mirrored by
+// water_whitecaps.slang's `WaterWhitecaps`: a multiple of 16, inside the table's fifth entry.
+ENGINE_EXPECT_SIZE(64, 4, gfx::WaterWhitecaps);
 // A body's height function (water_swash.h; S100), GPU-mirrored by water_waves.slang's
 // `WaterSurface`: the header, then the spectrum's sixteen waves. 624 since S100 stage B: what the
 // mesh resolves (three spacings, one in the old pad) and the swell's flag. 632 since S102: the
@@ -415,6 +431,12 @@ ENGINE_EXPECT_SIZE(560, 4, gfx::GroundDetailParams);
 // a device-address block beside the resolve's own rather than more words in it.
 ENGINE_EXPECT_SIZE(80, 4, gfx::ShadowCascade);
 ENGINE_EXPECT_SIZE(400, 4, gfx::ShadowMapParams);
+// R461: a lamp's map and the frame's block of them, right behind the block above in a frame whose
+// lamps have maps (`renderer.shadow.lamp_maps`, off): a lamp's place, its tile's three axes with a
+// scale in each lane beside them, and which light and which texels. Read at a pixel a mapped lamp
+// lights, as the cascades are.
+ENGINE_EXPECT_SIZE(80, 4, gfx::LampShadowMap);
+ENGINE_EXPECT_SIZE(336, 4, gfx::LampMapParams);
 
 // The ray path's primary block (ray_visibility.slang, mirrored field by field). 256 until R293,
 // which added `flags` (the second look's switch) at the end, at offset 256, and three pad words to
@@ -438,8 +460,15 @@ static_assert(offsetof(gfx::RayVisibilityParams, tie_counts) == 264);  // R298, 
 // row.
 // 384, not 368: the frame's fires and lamps, an address and a count where the frame uploaded them
 // for the resolve, and a pad (R346, 2026-12-10). The block had no spare word, so it grew a row.
-ENGINE_EXPECT_SIZE(384, 8, gfx::PathTraceParams);
+// 432, not 384: what the ground's wetness is read by, the resolve's words by its names (R344,
+// 2026-12-22): two addresses, six words, the two measurement bits and a pad, three rows that the
+// wet module alone declares.
+ENGINE_EXPECT_SIZE(432, 8, gfx::PathTraceParams);
 static_assert(offsetof(gfx::PathTraceParams, lamps) == 368);
+static_assert(offsetof(gfx::PathTraceParams, water_shores) == 384);
+static_assert(offsetof(gfx::PathTraceParams, water_shore_count) == 400);
+static_assert(offsetof(gfx::PathTraceParams, water_time_s) == 416);
+static_assert(offsetof(gfx::PathTraceParams, shadow_flags) == 424);
 
 // 112, not 64: the occlusion and emissive textures, the occlusion strength, a sampler for each
 // slot (two 16-bit halves per word, the base colour keeping `sampler`) and one UV transform (a
@@ -516,6 +545,12 @@ static_assert(offsetof(gfx::LightGrid, first) == 32);
 static_assert(offsetof(gfx::LightGrid, count) == 36);
 static_assert(offsetof(gfx::LightGrid, refs) == 40);
 static_assert(offsetof(gfx::LightGrid, cells) == 44);
+// What stands overhead (overhead.h, W407), mirrored in overhead.slang, and where its fields are.
+ENGINE_EXPECT_SIZE(48, 8, gfx::OverheadParams);
+static_assert(offsetof(gfx::OverheadParams, eye_cell) == 8);
+static_assert(offsetof(gfx::OverheadParams, first) == 16);
+static_assert(offsetof(gfx::OverheadParams, base) == 24);
+static_assert(offsetof(gfx::OverheadParams, cells) == 32);
 
 // The RHI's own vocabulary (rhi.h, docs/subsystems/gfx.md "The RHI surface and the backend
 // surface"). A handle carries the bits of the Vulkan handle it replaced, so it is that handle's 8
@@ -535,6 +570,11 @@ ENGINE_EXPECT_SIZE(8, 8, gfx::CommandList);
 ENGINE_EXPECT_SIZE(40, 8, gfx::BufferResource);
 ENGINE_EXPECT_SIZE(40, 8, gfx::ImageResource);
 ENGINE_EXPECT_SIZE(16, 8, gfx::ComputePipeline);
+// Cold: a pipeline's constants and the description that carries them by value, copied once a
+// creation. 516 is sixty-four ids, sixty-four values and the count (260 while the limit was 32;
+// R501, 2026-12-24), and the description's other fields are 64 bytes with 4 of padding.
+ENGINE_EXPECT_SIZE(516, 4, gfx::Specialization);
+ENGINE_EXPECT_SIZE(584, 8, gfx::GraphicsPipelineDesc);
 ENGINE_EXPECT_SIZE(24, 8, gfx::BufferCopy);
 ENGINE_EXPECT_SIZE(16, 4, gfx::DrawIndirectArgs);
 ENGINE_EXPECT_SIZE(20, 4, gfx::DrawIndexedIndirectArgs);

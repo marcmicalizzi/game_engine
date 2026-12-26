@@ -90,6 +90,42 @@ u64 call_deadline_ms(const BridgeOptions& options, std::string_view method) noex
 // Seconds as a reader writes them: "120", "0.5".
 std::string seconds_text(u64 milliseconds);
 
+// The argument every tool takes beside its own: how long this one call may take. The bridge takes
+// it out of the arguments before a tool sees them, so no protocol call ever carries it.
+inline constexpr std::string_view k_timeout_argument = "timeout_s";
+// The longest time a `timeout_s` counts, thirty days: what --call-timeout takes at most
+// (main.cpp's read_seconds), and far inside what a clock's time point holds.
+inline constexpr u64 k_longest_call_timeout_ms = 30ull * 24 * 3600 * 1000;
+
+// The longest deadline the operator gives any protocol call of a tool whose methods are `methods`,
+// space-separated; 0 when one of them has none. What a tool's `timeout_s` is lowered to.
+u64 tool_ceiling_ms(const BridgeOptions& options, std::string_view methods) noexcept;
+
+// A `timeout_s` as read: at least a millisecond, and never over the ceiling it was read under.
+struct AskedTimeout {
+  u64 ms = 0;
+  // More was asked for than the ceiling allows: the result has to say so.
+  bool lowered = false;
+};
+// Reads a `timeout_s` value: a number of seconds above 0, lowered to `ceiling_ms` (0: none, and
+// then to k_longest_call_timeout_ms). False for anything else.
+bool read_timeout_s(const JsonValue& value, u64 ceiling_ms, AskedTimeout& out) noexcept;
+
+// One tool call's `timeout_s`, spent over every protocol call the tool makes. It only ever
+// shortens: a protocol call under it waits for what is left of it or for its own class's deadline,
+// whichever is sooner, so nothing an agent passes outlasts what the operator allowed.
+struct CallBudget {
+  using Clock = std::chrono::steady_clock;
+  u64 total_ms = 0;  // 0: the call gave no timeout_s, and every deadline is the operator's
+  Clock::time_point due{};
+
+  static CallBudget starting(u64 ms, Clock::time_point now) noexcept;
+  // The deadline of the next protocol call, whose class has `configured_ms` (0: none). False when
+  // the budget is spent: the call is then not to be made. A deadline of 0, which waits for ever,
+  // is answered only when there is no budget and the operator set none.
+  bool next_deadline_ms(u64 configured_ms, Clock::time_point now, u64& deadline_ms) const noexcept;
+};
+
 // ---- the host --------------------------------------------------------------------------------
 
 // One engine-host behind the bridge, spoken to one JSON-RPC line at a time. A host that has died
@@ -109,6 +145,11 @@ class HostClient {
     JsonValue data;
     // For `timed_out`: the deadline that ran out, in milliseconds.
     u64 deadline_ms = 0;
+    // For `timed_out`: the host was left running, because it is not the bridge's (attached).
+    bool left_running = false;
+    // For `timed_out`: the `timeout_s` that set the deadline, in milliseconds; 0 when the deadline
+    // was the operator's. Bridge::call fills it, since only it knows of the tool call.
+    u64 asked_ms = 0;
   };
 
   HostClient();
@@ -120,8 +161,10 @@ class HostClient {
   // code; `timed_out` says which call it failed to answer and in how long. Either way the process
   // is reaped, and the next `start` makes a new one. Attached, `gone` is the connection closing
   // (the next `start` connects again) and `timed_out` leaves the host alone: its late answer is
-  // recognised by its id and dropped.
-  Status call(std::string_view method, const JsonValue& params, JsonValue& result, Error& error);
+  // recognised by its id and dropped. `deadline_ms` is how long the answer may take, 0 for as long
+  // as it takes: `call_deadline_ms`, or less where a tool call's budget leaves less.
+  Status call(std::string_view method, const JsonValue& params, JsonValue& result, Error& error,
+              u64 deadline_ms);
   bool running() const noexcept { return process_ != nullptr || socket_ != nullptr; }
   bool attached() const noexcept { return attached_; }
 
@@ -169,8 +212,8 @@ class HostClient {
   EventSink sink_ = nullptr;
   void* sink_user_ = nullptr;
   std::unique_ptr<Reader> reader_;
+  // How long `stop` waits for a spawned host to exit: the quick class's deadline.
   u64 call_timeout_ms_ = k_default_call_timeout_ms;
-  u64 long_call_timeout_ms_ = k_default_long_call_timeout_ms;
   u64 next_id_ = 1;
   u32 generation_ = 0;
   u16 last_close_code_ = 1006;
@@ -191,7 +234,8 @@ class SchemaGen {
     std::string result_type;
   };
 
-  explicit SchemaGen(HostClient& host) : host_(host) {}
+  // `options` for the deadlines of the calls it makes; both outlive it.
+  SchemaGen(HostClient& host, const BridgeOptions& options) : host_(host), options_(options) {}
 
   bool load_methods(std::string& error);
   const Method* method(std::string_view name) const noexcept;
@@ -209,6 +253,7 @@ class SchemaGen {
   bool type_schema_at(std::string_view type, u32 depth, JsonValue& out, std::string& error);
 
   HostClient& host_;
+  const BridgeOptions& options_;
   Vector<Method> methods_;
   FlatMap<std::string, JsonValue> described_;
 };
@@ -263,6 +308,8 @@ std::span<const ToolDef> tool_table() noexcept;
 
 // ---- the bridge --------------------------------------------------------------------------------
 
+struct PromptDef;  // prompts.h
+
 class Bridge {
  public:
   explicit Bridge(BridgeOptions options);
@@ -284,6 +331,9 @@ class Bridge {
 
   // Calls the host, starting a new one first when the last one died. On failure `out` is the
   // error result — the code, the message, the diagnostics and a hint — and the call returns false.
+  // Inside a tool call with a `timeout_s`, the call waits for no more than is left of it, and is
+  // not made when nothing is. A host it has to start comes up under the operator's deadline first,
+  // and that wait is not taken from the `timeout_s`.
   bool call(std::string_view method, const JsonValue& params, JsonValue& result, ToolOutcome& out);
 
   // A scene the render tools work on: `scene` as given, or `load` loaded now — or reused, when
@@ -331,6 +381,12 @@ class Bridge {
     std::string method;
     bool by_role;
   };
+  // A prompt of the table (prompts.h) and the tool its text names that this bridge does not offer;
+  // empty when it offers them all, which is when the prompt is offered.
+  struct Prompt {
+    const PromptDef* def;
+    std::string missing;
+  };
   struct LoadedScene {
     std::string key;
     std::string id;
@@ -346,6 +402,10 @@ class Bridge {
   bool on_resources_read(const JsonValue* params, JsonValue& result, std::string& why);
   // Subscriptions to resources' updates, which only an attached bridge can deliver.
   void on_resources_subscribe(const JsonValue* params, bool subscribe);
+  // The prompts, for a person at the client to choose (prompts.h). False with a reason that names
+  // the prompt or the argument.
+  JsonValue on_prompts_list() const;
+  bool on_prompts_get(const JsonValue* params, JsonValue& result, std::string& why) const;
   bool on_tools_call(const JsonValue* params, JsonValue& result, i32& code, std::string& message);
   JsonValue tool_result(const ToolOutcome& outcome) const;
   const Tool* find_tool(std::string_view name) const noexcept;
@@ -357,6 +417,9 @@ class Bridge {
   SchemaGen schemas_;
   Vector<Tool> tools_;
   Vector<Withheld> withheld_;
+  Vector<Prompt> prompts_;
+  // The running tool call's `timeout_s`; no budget outside one.
+  CallBudget budget_;
   Vector<LoadedScene> scenes_;
   u32 scenes_generation_ = 0;
   std::string protocol_version_;

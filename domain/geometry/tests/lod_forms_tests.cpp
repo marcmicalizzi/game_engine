@@ -221,6 +221,71 @@ TEST_CASE("distance forms: from the cut's distance the form selects what the mes
   }
 }
 
+// R435 (renderer.md, "A kept structure's instance leaves the traced lists"). A form whose structure
+// is kept is drawn at its frontier: the renderer's copy of its LOD data has the frontier's parent
+// terminal and every other cluster's own error terminal (GpuScene, "A rigid form is drawn at its
+// frontier"), and the coverage halves with them. Made here the same way, the two splits the cull
+// writes for a cluster it lists are 0 and 1 at every distance, threshold and band, which is the
+// word that keeps every pixel, so a ray that knows the instance needs no word at all; and a cluster
+// off the frontier is never listed, so it has no word to disagree.
+TEST_CASE("distance forms: at a kept form's fixed cut the fade word keeps every pixel") {
+  const Fixture f = fixture();
+  const LodView base = view_1080p();
+  u32 looked = 0;
+  u32 off_frontier = 0;
+  for (const f32 cut_distance : {20.0f, 60.0f}) {
+    ClusterLodMesh form;
+    Vector<u32> coverage;
+    LodFormMap map;
+    std::string error;
+    REQUIRE_MESSAGE(extract_lod_form(f.lod, f.coverage, cut_at(base, cut_distance, 0.1f), form,
+                                     coverage, map, &error),
+                    error);
+    REQUIRE(form.lod.size() == coverage.size());
+    for (u32 i = 0; i < form.lod.size(); ++i) {
+      // The own and the parent half of a coverage word at their terminal, +inf as a half float.
+      if (form.lod[i].level == 0) {
+        form.lod[i].parent_error = k_lod_terminal_error;
+        coverage[i] = (coverage[i] & 0xffffu) | 0x7C000000u;
+      } else {
+        form.lod[i].own_error = k_lod_terminal_error;
+        coverage[i] = (coverage[i] & 0xffff0000u) | 0x7C00u;
+      }
+    }
+    for (const f32 distance : {1.0f, 12.0f, 60.0f, 900.0f, 40000.0f}) {
+      for (const f32 fade : {0.0f, 0.1f, 0.5f}) {
+        for (const f32 scale : {0.25f, 1.0f, 8.0f}) {
+          CAPTURE(cut_distance);
+          CAPTURE(distance);
+          CAPTURE(fade);
+          CAPTURE(scale);
+          LodView view = lod_view_scaled(base, scale);
+          view.fade = fade;
+          view.camera = normalize(Vec3{0.6f, 0.4f, -0.7f}) * distance;
+          for (u32 i = 0; i < form.lod.size(); ++i) {
+            const ClusterLodDesc& d = form.lod[i];
+            if (d.level != 0) {
+              ++off_frontier;
+              CHECK_FALSE(lod_selects(d, view, coverage[i]));
+              continue;
+            }
+            ++looked;
+            CHECK(lod_selects(d, view, coverage[i]));
+            for (const bool step : {false, true}) {
+              CHECK(lod_fade_split(d.own, d.own_error, lod_coverage_own(coverage[i]), view, step) ==
+                    0.0f);
+              CHECK(lod_fade_split(d.parent, d.parent_error, lod_coverage_parent(coverage[i]), view,
+                                   step) == 1.0f);
+            }
+          }
+        }
+      }
+    }
+  }
+  CHECK(looked > 0);
+  CHECK(off_frontier > 0);  // a form with one level alone would not try the second rule
+}
+
 TEST_CASE("distance forms: far enough, only the root level is left") {
   const Fixture f = fixture();
   ClusterLodMesh form;

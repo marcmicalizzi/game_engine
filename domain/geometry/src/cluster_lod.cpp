@@ -312,6 +312,7 @@ size_t count_folds(const clodMesh& mesh, const std::vector<unsigned int>& indice
 
 // The regular simplification of one group, as clusterlod's `simplify` makes it: permissive, sparse,
 // absolute error, and the permissive fallback upstream has for a config that is not permissive.
+// Follows meshoptimizer's demo/clusterlod.h (MIT): the credit is at `build_lod_groups`.
 void simplify_regular(const clodConfig& config, const clodMesh& mesh,
                       const std::vector<unsigned int>& indices,
                       const std::vector<unsigned char>& locks, size_t target_count, float* error,
@@ -1025,6 +1026,7 @@ f64 restore_island_area(clodMesh& mesh, VertexPool& pool, const std::vector<unsi
 
 // clusterlod's optional cap on a group's error by its longest edge (off in the default config),
 // as upstream's `simplify` applies it.
+// Follows meshoptimizer's demo/clusterlod.h (MIT): the credit is at `build_lod_groups`.
 void limit_error_by_edges(const clodConfig& config, const clodMesh& mesh,
                           const std::vector<unsigned int>& indices, float* error) {
   if (!(config.simplify_error_edge_limit > 0)) return;
@@ -1075,6 +1077,8 @@ constexpr u32 k_fold_rounds = 8;
 // `locks` is the build's own array: the locks added here touch only this group's vertices (a
 // vertex two groups share is on their border and locked already), and `lockBoundary` clears them
 // when the next level starts.
+//
+// Its shell follows meshoptimizer's demo/clusterlod.h (MIT): the credit is at `build_lod_groups`.
 std::vector<unsigned int> simplify_heightfield(const clodConfig& config, const clodMesh& mesh,
                                                const std::vector<unsigned int>& indices,
                                                std::vector<unsigned char>& locks,
@@ -1181,6 +1185,8 @@ struct LooseBuild {
 // With `LooseBuild::enabled` false, or on a group with no island of either kind, this is
 // upstream's `simplify` line for line, so a mesh that is one connected surface per group builds
 // the bytes `clodBuild` built.
+//
+// Its shell follows meshoptimizer's demo/clusterlod.h (MIT): the credit is at `build_lod_groups`.
 std::vector<unsigned int> simplify_loose(const clodConfig& config, clodMesh& mesh,
                                          const std::vector<unsigned int>& indices,
                                          std::vector<unsigned char>& locks,
@@ -1267,6 +1273,10 @@ std::vector<unsigned int> simplify_loose(const clodConfig& config, clodMesh& mes
 // `finest_only` (W226; geometry.md, "A mesh built at one level") outputs every group of the first
 // pass as a group whose simplification was refused is output, terminal and unsimplified, so the
 // loop ends after one pass with the source's clusters alone.
+//
+// The source is meshoptimizer v1.2's demo/clusterlod.h: MIT License, Copyright (c) 2016-2026 Arseny
+// Kapoulkine; the licence was read at raw.githubusercontent.com on 2026-12-24. Its notice is kept
+// in third_party/LICENSES.md, "Routines that follow a source".
 size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuard* guard,
                         FoldGuardStats& stats, LooseBuild& loose, f32* group_cover,
                         void* output_context, clodOutput output_callback, bool finest_only) {

@@ -462,6 +462,11 @@ struct Entry {
   // named, form 0 (`any`) holds every family and the pick is the one it always was.
   Vector<u32> form_families[5];
   bool forms = false;
+  // G168: for each family the next wetter one of its form and density, or 0 for none (family 0 is
+  // always a class's first), and how many such there are. They stand in no form's list, so the
+  // density's pick, share, edge and block read the classes alone.
+  Vector<u32> wetter;
+  u32 wetter_count = 0;
   // The first community mesh in `meshes`; the community's follow every family's.
   u32 forb_base = 0;
   // G140: the community's species, in the entry's order, and each one's far form: its mesh in
@@ -471,6 +476,10 @@ struct Entry {
   Vector<u32> far_thin;
   // G167: each species' drift odds factor (`meadow_drift_scale`), in 1/65536.
   Vector<u32> drift_scale;
+  // G275: with `far_share` on, each family's first step mesh in `meshes` and how many steps each of
+  // its cards has; the steps follow every other mesh, so no index before them moves. Empty off.
+  Vector<u32> step_base;
+  Vector<u32> step_count;
 };
 constexpr u32 k_forms = 5;
 constexpr u32 k_forb_id_bit = 0x80000000u;
@@ -540,9 +549,16 @@ u32 card_of(const Entry& entry, u32 near_mesh) {
 }
 u32 thinning_code(f32 share, f64 unit);                 // below, with the share
 u32 block_thinning(const scene_gen::PaintBlock& block);  // below, with `lay_block`
-void hand_off(const Entry& entry, const Vector<Quat>& card_turns, scene_gen::Placements& out) {
+// G275: what a near form's card is, where the entry's `far_share` is on: a mesh of the entry (the
+// card ring 1 draws in that cell, at the paint's share already, so its code is 0), or one of these.
+constexpr u32 k_card_own = ~0u;       // the near form's own card, thinned as it is (G272, G278)
+constexpr u32 k_card_none = ~0u - 1;  // no card: the cell's share rounds to no step, as in ring 1
+// `card_meshes` is empty with `far_share` off: every near form's card is its own.
+void hand_off(const Entry& entry, const Vector<Quat>& card_turns, const Vector<u32>& card_meshes,
+              scene_gen::Placements& out) {
   const u32 nears = out.instances.size();
   ENGINE_ASSERT(card_turns.size() == nears, "one card turn per near form");
+  ENGINE_ASSERT(card_meshes.empty() || card_meshes.size() == nears, "one card per near form");
   out.instances.reserve(2 * nears);
   u32 next_block = 0;  // G308: the blocks name near forms in the list's order
   const u32 nears_with_blocks = out.blocks.size();
@@ -554,6 +570,14 @@ void hand_off(const Entry& entry, const Vector<Quat>& card_turns, scene_gen::Pla
     // an edge's card thins evenly to the edge's mean over the square.
     scene_gen::Placement card = out.instances[i];
     out.instances[i].handoff = static_cast<u8>(card.handoff | scene_gen::k_handoff_near);
+    if (!card_meshes.empty() && card_meshes[i] != k_card_own) {
+      if (card_meshes[i] == k_card_none) continue;
+      card.mesh = card_meshes[i];
+      card.rotation = card_turns[i];
+      card.handoff = scene_gen::k_handoff_far;
+      out.instances.push_back(card);
+      continue;
+    }
     if ((card.handoff & scene_gen::k_handoff_edge) != 0) {
       const u32 code = scene_gen::handoff_thinning(card.handoff);
       f32 mean = 0;
@@ -617,7 +641,7 @@ bool open_forms(Entry& entry, const scene_gen::Context& context, std::string* er
       return fail(error, form == 0 ? "last density family must cover weight 1"
                                    : "last density family of each form must cover weight 1");
   }
-  if (!entry.forms && entry.form_families[0].size() != p.families.size())
+  if (!entry.forms && entry.form_families[0].size() + entry.wetter_count != p.families.size())
     return fail(error, "either every family names a form or none does");
   if (entry.forms) {
     const auto& s = p.stature;
@@ -709,6 +733,7 @@ f64 slope_degrees(f64 slope) noexcept { return sward_atan(slope) * 57.2957795130
 struct CellSite {
   MeadowNiche niche;
   u32 form = 0;
+  f64 wet = 0;  // the stature rule's wetness (`meadow_wetness`), which G168's families read too
 };
 constexpr u32 k_cell_site_fields = scene_gen::k_site_form | scene_gen::k_site_water;
 // G137's inputs and G140's (flora.md, "Growth forms by site", "The meadow community"): the site at
@@ -728,8 +753,9 @@ CellSite cell_site(const Entry& entry, const scene_gen::Context& context, u32 ta
         site.shade += static_cast<f64>(sample.weight[ch]);
   const auto here = context.site_mm(x_mm, z_mm, k_cell_site_fields);
   out.niche = meadow_niche(p.meadow, here, paint_wet, site.shade);
+  if (entry.forms || entry.wetter_count != 0) out.wet = meadow_wetness(p.meadow, out.niche);
   if (!entry.forms) return out;
-  site.wet = meadow_wetness(p.meadow, out.niche);
+  site.wet = out.wet;
   site.slope_deg = slope_degrees(here.slope);
   const u64 base = hash_combine(context.world_seed, p.seed);
   const f64 x = static_cast<f64>(x_mm) * .001, z = static_cast<f64>(z_mm) * .001;
@@ -821,6 +847,22 @@ bool share_family(const SwardPlacements& p, const Vector<u32>& list, f32 density
   share = density >= at ? 1.0f : density / at;
   return true;
 }
+// **G168, a class by the cell's wetness** (flora.md, "Growth forms by site (G137)"): of `family`
+// and those that are its class grown wetter, the wettest at or under `wet` or the next above it,
+// by `unit`, a uniform of the cell's own hash, in proportion to where `wet` lies between the two:
+// the density classes' unbiased interpolation over the wetness. Under the class's first wetness,
+// and for a class with no wetter family, `family` itself.
+u32 wet_family(const Entry& entry, u32 family, f64 wet, f64 unit) {
+  const auto& families = entry.params.families;
+  u32 at = family;
+  while (entry.wetter[at] != 0 && static_cast<f64>(families[entry.wetter[at]].site_wet) <= wet)
+    at = entry.wetter[at];
+  const u32 next = entry.wetter[at];
+  if (next == 0) return at;
+  const f64 low = static_cast<f64>(families[at].site_wet);
+  const f64 high = static_cast<f64>(families[next].site_wet);
+  return unit * (high - low) < wet - low ? next : at;
+}
 // The share's thinning code (`scene_gen::handoff_thinning`; the renderer keeps (31 - code) / 31 of
 // the parts), rounded up or down by `unit`, a uniform of the cell's own hash, so a field's codes
 // average its share: unbiased, as the pick between classes was, but within a cell's parts rather
@@ -829,6 +871,56 @@ constexpr u32 k_thin_max = scene_gen::k_handoff_thin_mask >> scene_gen::k_handof
 u32 thinning_code(f32 share, f64 unit) {
   const f64 code = (1.0 - static_cast<f64>(share)) * static_cast<f64>(k_thin_max) + unit;
   return std::min(static_cast<u32>(code), k_thin_max);
+}
+// **G275, the far card's step** (grass-sward.md, "The far card's steps (G275)"): the mesh that
+// draws `density` in a cell past the pool's reach, where no part can be thinned. The meshes between
+// one class of the form and the next are a ladder: the class below whole (nothing under the
+// thinnest), the cooked steps of the class above that are denser than it, and the class above
+// whole. The density lies between two rungs, and `unit`, a uniform of the cell's own hash, picks
+// the upper with the odds that make the two average it: the pick between classes (`pick_family`)
+// over a finer ladder, and that pick exactly where a class names no steps. A low `unit` takes the
+// denser rung, as it takes the denser thinning code, so the near form and the card round together.
+// `k_card_none` where the cell draws no card. `random` picks the variant, as every ring's does.
+// G168: the class above and the one below are each drawn by the cell's wetness, `wet_unit` the near
+// form's own draw for it. A wetter family has its class's density, so the rungs are the list's.
+u32 far_card(const Entry& entry, const Vector<u32>& list, f32 density, u64 random, f64 unit,
+             f64 wet, f64 wet_unit) {
+  if (!(density > 0)) return k_card_none;
+  const auto& families = entry.params.families;
+  u32 upper = 0;
+  while (upper + 1 < list.size() && families[list[upper]].density < density)
+    ++upper;
+  const auto grown = [&](u32 first) {
+    return entry.wetter_count != 0 ? wet_family(entry, first, wet, wet_unit) : first;
+  };
+  const u32 above = grown(list[upper]);
+  // In sixteenths of the class above.
+  const f64 whole = static_cast<f64>(k_sward_card_sixteenths);
+  const f64 at = static_cast<f64>(families[above].density);
+  const f64 wanted = std::min(whole, whole * static_cast<f64>(density) / at);
+  f64 low = upper == 0 ? 0.0 : whole * static_cast<f64>(families[list[upper - 1]].density) / at;
+  f64 high = whole;
+  u32 low_step = 0, high_step = k_sward_card_sixteenths;  // 0: the class below
+  const u32 steps = entry.step_count[above];
+  for (u32 k = k_sward_card_sixteenths - steps; k < k_sward_card_sixteenths; ++k) {
+    const f64 rung = static_cast<f64>(k);
+    if (!(rung > low)) continue;
+    if (rung > wanted) {
+      high = rung;
+      high_step = k;
+      break;
+    }
+    low = rung;
+    low_step = k;
+  }
+  const u32 step = unit * (high - low) < wanted - low ? high_step : low_step;
+  if (step == 0 && upper == 0) return k_card_none;
+  const u32 family = step == 0 ? grown(list[upper - 1]) : above;
+  const u32 variants = families[family].near.size();
+  const u32 variant = static_cast<u32>(random % variants);
+  if (step == 0 || step == k_sward_card_sixteenths)
+    return entry.family_base[family] + variants + variant;
+  return entry.step_base[family] + variant * steps + step - (k_sward_card_sixteenths - steps);
 }
 // The layer's painted density in a mask sample (the words' first holds each channel's layer).
 f32 layer_density(std::span<const u32> words, const scene_gen::MaskSample& sample, u32 layer) {
@@ -1067,6 +1159,47 @@ f32 settled_class(const Entry& entry, f32 density) {
     if (std::fabs(density - family.density) <= k_settle) return family.density;
   return -1.0f;
 }
+// G275: the families' steps, read where `far_share` is on alone, after every mesh the entry had.
+bool open_steps(Entry& entry, const scene_gen::Context& context, std::string* error) {
+  const auto& p = entry.params;
+  if (p.far_share == SwardFarShare::off) return true;
+  if (static_cast<u32>(p.far_share) > static_cast<u32>(SwardFarShare::quartered))
+    return fail(error, "unknown far_share");
+  bool any = false;
+  for (const auto& family : p.families) {
+    const u32 cards = family.cards.size();
+    const u32 steps = family.steps.size() / cards;
+    if (family.steps.size() != steps * cards || steps >= k_sward_card_sixteenths)
+      return fail(error, "a family's steps are the same number for each of its cards, 0..15");
+    entry.step_base.push_back(entry.meshes.size());
+    entry.step_count.push_back(steps);
+    any = any || steps != 0;
+    for (const auto& path : family.steps) {
+      if (path.empty()) return fail(error, "empty family mesh path");
+      const auto resolved = (std::filesystem::path(context.dir) / path).lexically_normal();
+      entry.meshes.push_back({resolved.generic_string(), "sward", 0});
+    }
+  }
+  return any || fail(error, "far_share needs a family that names steps");
+}
+// G246 (docs/experiments/sward-band-by-leaf-width.md): the entry's own hand-off band, declared on
+// every mesh of its families, near forms and cards alike, so the two forms of a patch share one
+// band. Called once every mesh is in the list; the community's have no role and are left as they
+// are. No placement is touched, with the band named or not. Nothing at all where it is not named.
+bool declare_band(Entry& entry, std::string* error) {
+  const auto& p = entry.params;
+  if (p.handoff_leaf_px == 0) return true;
+  if (!(p.handoff_leaf_px >= .1f && p.handoff_leaf_px <= 8))
+    return fail(error, "handoff_leaf_px must be 0 or 0.1..8");
+  if (!(p.leaf_width_mm >= .1f && p.leaf_width_mm <= 100))
+    return fail(error, "leaf_width_mm must be 0.1..100");
+  if (!(p.handoff_fade >= .05f && p.handoff_fade <= 1))
+    return fail(error, "handoff_fade must be 0.05..1");
+  const scene_gen::HandoffBand band{p.leaf_width_mm * .001f / p.handoff_leaf_px, p.handoff_fade};
+  for (scene_gen::PlacementMesh& mesh : entry.meshes)
+    if (mesh.name == "sward") mesh.handoff = band;
+  return true;
+}
 bool open(const JsonValue& params, const scene_gen::Context& context, void** state,
           std::string* error) {
   *state = nullptr;
@@ -1091,15 +1224,28 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   if (p.families.empty() || p.families.size() > 16)
     return fail(error, "need 1..16 ascending density families");
   f32 previous[k_forms] = {};
+  u32 last[k_forms] = {};  // G168: each form's last family, a class's wettest so far
+  entry->wetter.resize(p.families.size(), 0u);
   for (u32 index = 0; index < p.families.size(); ++index) {
     const auto& family = p.families[index];
     const u32 form = static_cast<u32>(family.form);
     if (form >= k_forms) return fail(error, "unknown family form");
-    if (!(family.density > previous[form] && family.density <= 1) || family.near.empty() ||
-        family.near.size() > 16 || family.cards.size() != family.near.size())
+    if (!(family.site_wet >= 0 && family.site_wet <= 1))
+      return fail(error, "a family's site_wet is 0..1");
+    // G168: the density of the form's last family, more wetness: that class grown wetter.
+    const bool wetter = !entry->form_families[form].empty() && family.density == previous[form] &&
+                        family.site_wet > p.families[last[form]].site_wet;
+    if (!((family.density > previous[form] || wetter) && family.density <= 1) ||
+        family.near.empty() || family.near.size() > 16 || family.cards.size() != family.near.size())
       return fail(error, "families need ascending density and equal near/cards lists (1..16)");
     previous[form] = family.density;
-    entry->form_families[form].push_back(index);
+    if (wetter) {
+      entry->wetter[last[form]] = index;
+      ++entry->wetter_count;
+    } else {
+      entry->form_families[form].push_back(index);
+    }
+    last[form] = index;
     entry->family_base.push_back(entry->meshes.size());
     for (const auto* paths : {&family.near, &family.cards}) {
       for (const auto& path : *paths) {
@@ -1109,10 +1255,13 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
       }
     }
   }
-  if (!open_forms(*entry, context, error)) return false;
+  if (!open_forms(*entry, context, error) || !open_steps(*entry, context, error)) return false;
   scene_gen::GroundMasks masks;
   if (!context.ground.masks(masks, error)) return false;
   if (!masks.valid()) return fail(error, "requires the cooked terrain mask level");
+  // Last, so that whatever this function opens before it is in the list: a mesh pushed after it
+  // would hand over in the session's band beside a patch that hands over in the entry's.
+  if (!declare_band(*entry, error)) return false;
   *state = entry.release();
   return true;
 }
@@ -1283,6 +1432,12 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
   bool row_set = false;
   Vector<Forb> forbs;
   Vector<Quat> card_turns;  // ring 0: each near form's card's turn, in the near forms' order
+  // G275 (grass-sward.md, "The far card's steps (G275)"): in the two rings that draw cards of a
+  // streamed world, an evenly painted cell's card is the cooked step nearest its paint's share.
+  const bool far_share = p.far_share != SwardFarShare::off && context.ring <= 1;
+  const bool far_centred = far_share && p.far_share != SwardFarShare::moved;
+  const bool far_quartered = far_share && p.far_share == SwardFarShare::quartered;
+  Vector<u32> card_meshes;  // ring 0 with `far_share`: each near form's card (`hand_off`)
   // G308: a cell's block paint, the world's frame, kept for the call (empty with blocks off).
   Vector<f32> texels(
       p.paint_blocks ? scene_gen::k_paint_block_max_side * scene_gen::k_paint_block_max_side : 0u);
@@ -1372,8 +1527,9 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // the inner ring and a read outside a world, `out.kind` 0 — no cell's class is a pick any
       // more: it draws the lowest class at or above its density, thinned to it by the share, so
       // every such cell is certain and tiles as G257's settled ones do. Ring 1's cards are past
-      // the pool's reach and keep the pick, the free turn and the move.
-      const bool settled = settled_at >= 0 || shared;
+      // the pool's reach and keep the pick, the free turn and the move; with G275's `far_share`
+      // they draw a cooked step in every cell too, and stand at its centre unless it says `moved`.
+      const bool settled = settled_at >= 0 || shared || far_centred;
       // The forbs' drift keeps the place it had in every ring: the moved centre where the class is
       // not certain.
       const f64 bx = settled_at >= 0 ? wx : wx + (unit_of(random, 1) * 2 - 1) * k_jitter * cell;
@@ -1414,7 +1570,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // the families of the form the site picks, when the entry names forms.
       const bool plants = !entry.community.empty() && out.kind <= 1;
       CellSite at_cell;
-      if (entry.forms || plants) {
+      if (entry.forms || plants || entry.wetter_count != 0) {
         const TileSplit::Timed timed(split, TileSplit::k_site);
         at_cell = cell_site(entry, context, words[0], sample, scene_gen::nearest_mm(bx),
                             scene_gen::nearest_mm(bz), random);
@@ -1431,6 +1587,11 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       bool edge = false;
       f32 thinnest = 0;  // G282: an edge's thinnest painted point, drawn beneath it
       bool laid = false;  // G308: a block lays the paint below the cell
+      // G275: the card this cell draws past the pool's reach, rounded by the near form's own draw.
+      const u32 far_mesh = far_share
+                               ? far_card(entry, entry.form_families[form], density, random,
+                                          unit_of(random, 13), at_cell.wet, unit_of(random, 15))
+                               : k_card_none;
       if (shared) {
         f32 share = 1.0f;
         const bool even = share_family(p, entry.form_families[form], density, upper, share);
@@ -1451,6 +1612,9 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
                           thinning, quarter, thinnest);
         }
         if (!even && !edge && !laid) continue;
+      } else if (far_share) {
+        // The pick no longer decides whether ring 1 draws; it still decides the cell's forbs.
+        if (far_mesh == k_card_none) thinning = k_thin_max;
       } else if (!picked) {
         continue;
       }
@@ -1461,6 +1625,12 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         }
         continue;
       }
+      // G168: the class's family by the cell's wetness, one draw for the patch, the cover beneath
+      // its edge and its card in either ring, so within its density class no hand-off changes it
+      // (ring 1 may pick the class below, whose families may name other wetnesses). A mesh chosen
+      // from the density's list by any other path asks `wet_family` with this draw too.
+      if (entry.wetter_count != 0)
+        upper = wet_family(entry, upper, at_cell.wet, unit_of(random, 15));
       const auto& family = p.families[upper];
       scene_gen::Placement placed;
       placed.id = id;
@@ -1468,6 +1638,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
                                        (edge ? scene_gen::k_handoff_edge : 0u));
       placed.mesh = entry.family_base[upper] + static_cast<u32>(random % family.near.size()) +
                     (out.kind == 1 ? family.near.size() : 0);
+      if (far_share && out.kind == 1) placed.mesh = far_mesh;
       const i64 px_mm = scene_gen::nearest_mm(px), pz_mm = scene_gen::nearest_mm(pz);
       {
         const TileSplit::Timed timed(split, TileSplit::k_ground);
@@ -1483,10 +1654,16 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         // near form, its card and the cover beneath an edge alike.
         const Quat free_turn = patch_rotation(context.ground, px_mm, pz_mm, cell, p.max_tilt_deg,
                                               free_yaw, &placed.lift);
-        placed.rotation = !settled || out.kind == 1 ? free_turn
-                                                    : patch_rotation(context.ground, px_mm, pz_mm,
-                                                                     cell, p.max_tilt_deg, yaw);
-        if (context.ring == 0) card_turns.push_back(free_turn);
+        const bool turned = !settled || (out.kind == 1 && !far_quartered);
+        placed.rotation = turned ? free_turn
+                                 : patch_rotation(context.ground, px_mm, pz_mm, cell,
+                                                  p.max_tilt_deg, yaw);
+        // G275: an evenly painted cell's card is ring 1's own, so its groups are the ones that
+        // stand there on the other side of the ring's edge; an edge's and a block's keep theirs.
+        const bool stepped = far_share && !edge && !laid;
+        const Quat card_turn = far_quartered && stepped ? placed.rotation : free_turn;
+        if (context.ring == 0) card_turns.push_back(card_turn);
+        if (context.ring == 0 && far_share) card_meshes.push_back(stepped ? far_mesh : k_card_own);
       }
       // A height field is sampled per patch, which is turned about its axis, moved in its cell and
       // tipped onto the ground. Wetness-specific morphology requires separately cooked families,
@@ -1507,6 +1684,8 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         const bool covers = share_family(p, entry.form_families[form], thinnest, under, share);
         const u32 code = thinning_code(share, unit_of(random, 14));
         if (covers && code < k_thin_max) {
+          if (entry.wetter_count != 0)
+            under = wet_family(entry, under, at_cell.wet, unit_of(random, 15));
           scene_gen::Placement beneath = placed;
           beneath.handoff = static_cast<u8>(code << scene_gen::k_handoff_thin_shift);
           beneath.mesh =
@@ -1520,6 +1699,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
           if (context.ring == 0) {
             const Quat card_turn = card_turns.back();  // the edge's card's free turn
             card_turns.push_back(card_turn);
+            if (far_share) card_meshes.push_back(k_card_own);
           }
         }
       }
@@ -1529,7 +1709,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       }
     }
   }
-  if (context.ring == 0) hand_off(entry, card_turns, out);
+  if (context.ring == 0) hand_off(entry, card_turns, card_meshes, out);
   // G137's forbs follow the hand-off's pair, with no role: a herb draws at every distance of the
   // near ring, and hand_off must never see one (its card twin would be a mesh that is no card).
   keep_forbs(entry, forbs, out);

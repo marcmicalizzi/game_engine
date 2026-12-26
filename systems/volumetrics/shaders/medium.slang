@@ -84,7 +84,12 @@ struct MediumParams {
   uint fire_near;         // how many of them the apply marches as a near flame
   float4 fire_terms;      // x the smoke's albedo, y the near flames' steps, z the per-pixel fire light's samples, w its reach in slice depths
   uint64_t fire_scatter;  // uint2[x * y * z]: this view's scatter x transmittance grid, 0 without near fires (R117)
+#ifdef MEDIUM_FOG
+  uint64_t fog;           // MediumFog* (R466), 0 for a scene that asks for none
+  uint pad[8];
+#else
   uint pad[10];
+#endif
 };
 
 struct MediumPush {
@@ -553,6 +558,130 @@ float4 clouds_at(MediumParams* p, uint2 pixel) {
   return sum;
 }
 
+#ifdef MEDIUM_FOG
+// ---- water fog, and the ground under each froxel (R466) -----------------------------------------
+//
+// volumetrics.md, "Water fog". Compiled by medium_fog.slang alone. A fog is a layer: its density
+// whole up to a height over its reference and falling off by e every scale height above it. The
+// reference is the terrain under the place, taken towards the low ground round it by a share, so a
+// fog lies along the ground or fills a valley level. A dust that asks for it lies the same way.
+
+static const uint k_source_fog = 32u;
+
+// Mirrors volumetrics::MediumFog (128 bytes): the frame's, every view's.
+struct MediumFog {
+  float4 fog;       // x extinction in the layer /m, y scale height m, z the layer's depth m, w its pool share
+  float4 light;     // x the droplets' albedo, y their phase's g, zw 0
+  float4 noise;     // xyz the noise's coordinate at the eye, in its cells, w its strength
+  float4 dust;      // x 1 when the dust lies on the ground under each place, y its pool share, z cells a metre, w 0
+  float4 map;       // xy the ground map's first point (frame x, z), z its points a metre, w its base's y in the frame
+  uint4 ids;        // x the map's points a side (0: no terrain), y the noise's period in cells, z its seed, w 0
+  uint64_t ground;  // float2[side * side]: the ground and the low ground round it, metres over the base
+  uint pad[6];
+};
+
+// The y, in the frame, a layer of pool share `pool` stands on at a place: volumetrics.cpp's
+// `ground_reference`, bilinear between the map's points and held at its edge past it.
+float fog_reference(MediumFog* f, float2 xz, float pool) {
+  if (f->ids.x < 2) return f->map.w;
+  const uint side = f->ids.x;
+  const float2 c = clamp((xz - f->map.xy) * f->map.z, float2(0.0), float2(float(side - 1)));
+  const uint2 c0 = uint2(c);
+  const uint2 c1 = min(c0 + 1, uint2(side - 1));
+  const float2 t = c - float2(c0);
+  float2* ground = (float2*)f->ground;
+  const float2 a = lerp(ground[c0.y * side + c0.x], ground[c0.y * side + c1.x], t.x);
+  const float2 b = lerp(ground[c1.y * side + c0.x], ground[c1.y * side + c1.x], t.x);
+  const float2 g = lerp(a, b, t.y);
+  return f->map.w + lerp(g.x, g.y, pool);
+}
+
+// volumetrics.cpp's `layer_optical_depth`, the same arithmetic: a layer of extinction `sigma0` whose
+// top is at the frame's y `top`, along the eye's ray of vertical component `dy` between distances a
+// and b. Bounded whichever side of the top the eye is on, where `dust_optical_depth` takes the eye
+// to be over its ground.
+float layer_integral(float h, float H) { return h <= 0.0 ? h : H * (1.0 - exp(-h / H)); }
+float layer_optical_depth(float sigma0, float H, float top, float dy, float a, float b) {
+  if (b <= a || sigma0 <= 0.0) return 0.0;
+  const float ha = a * dy - top;
+  const float hb = b * dy - top;
+  if (abs(hb - ha) < 0.01 * H) return sigma0 * exp(-max(0.5 * (ha + hb), 0.0) / H) * (b - a);
+  return sigma0 * (layer_integral(hb, H) - layer_integral(ha, H)) / dy;
+}
+
+// The noise's factor on the fog's density at a point, 1 in the mean (volumetrics.cpp's
+// `fog_factor`), fading out where the froxel is deeper than the noise's cell and would sample it
+// once.
+float fog_factor(MediumFog* f, float3 x, float depth) {
+  if (f->noise.w <= 0.0) return 1.0;
+  const float3 q = f->noise.xyz + x * f->dust.z;
+  const int period = int(f->ids.y);
+  const float n = 0.65 * value_noise(q, period, f->ids.z) +
+                  0.35 * value_noise(2.0 * q, 2 * period, f->ids.z + 1u);
+  const float strength = f->noise.w * saturate(1.5 - depth * f->dust.z);
+  return 1.0 + strength * (2.0 * n - 1.0);
+}
+
+// volumetrics.cpp's `fog_phase`: the droplets' lobe with the share `spread` of it sent evenly every
+// way. It integrates to 1 over the sphere whatever the share.
+float fog_phase(float mu, float g, float spread) {
+  return lerp(hg_phase(mu, g), 1.0 / (4.0 * k_pi), spread);
+}
+
+// What a unit of the fog's scattering coefficient sends towards the eye, per metre. The sun that
+// reaches the point, dimmed by the fog above it and by the shadow, sent out by `fog_phase`: the
+// constant share scattered more than once is taken out of that light and not added to it, as
+// `source_light` adds it, so no more leaves than the beam lost. And the sky's ambient. `top` the
+// layer's y.
+float3 fog_light(MediumParams* p, MediumFog* f, float3 x, float3 dir, float top, float shadow) {
+  const float over = x.y - top;
+  const float H = f->fog.y;
+  const float above = over <= 0.0 ? H - over : H * exp(-over / H);
+  const float tau = f->fog.x * above / max(p->sun.y, 0.02);
+  const float mu = dot(p->sun.xyz, dir);
+  return f->light.x *
+         (sun_at(p, x) * (fog_phase(mu, f->light.y, p->terms.x) * shadow * exp(-tau)) +
+          ambient_at(p));
+}
+
+// The dust in a froxel between t0 and t1 along `dir`: the frame's one ground as it was, or the mean
+// over the cell with the ground under the cell's centre.
+float dust_in_cell(MediumParams* p, float3 x, float3 dir, float t0, float t1) {
+  MediumFog* f = (MediumFog*)p->fog;
+  if (f->dust.x == 0.0) return dust_extinction(p, x);
+  const float top = fog_reference(f, x.xz, f->dust.y);
+  return layer_optical_depth(p->dust.x, p->dust.y, top, dir.y, t0, t1) / (t1 - t0);
+}
+
+// Both media past the froxels, in closed form over the ground under the point where the ray leaves
+// them: the light they send, not yet exposed, and their transmittance. No noise and no shadow, and
+// one height of ground for the rest of the ray (volumetrics.md, "Water fog", its limits).
+float4 fog_tail(MediumParams* p, float3 dir, float from, float to) {
+  MediumFog* f = (MediumFog*)p->fog;
+  const float3 at = dir * from;
+  float tau_dust = 0.0;
+  float tau_fog = 0.0;
+  float3 light = float3(0.0);
+  if ((p->grid.w & k_source_dust) != 0) {
+    tau_dust = f->dust.x == 0.0
+                   ? dust_optical_depth(p, dir.y, from, to)
+                   : layer_optical_depth(p->dust.x, p->dust.y, fog_reference(f, at.xz, f->dust.y),
+                                         dir.y, from, to);
+    tau_dust = min(tau_dust, 80.0);
+    light += tau_dust * p->dust_albedo.rgb * source_light(p, at, dir, p->dust_albedo.w, 1.0);
+  }
+  if ((p->grid.w & k_source_fog) != 0) {
+    const float top = fog_reference(f, at.xz, f->fog.w) + f->fog.z;
+    tau_fog = min(layer_optical_depth(f->fog.x, f->fog.y, top, dir.y, from, to), 80.0);
+    light += tau_fog * fog_light(p, f, at, dir, top, 1.0);
+  }
+  const float tau = tau_dust + tau_fog;
+  if (tau <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
+  const float transmittance = exp(-tau);
+  return float4(light / tau * (1.0 - transmittance), transmittance);
+}
+#endif
+
 // ---- fire (R85) --------------------------------------------------------------------------------
 //
 // volumetrics.md, "Fire" (R113 reworks the flame's top). Each fire of the frame (renderer::FrameFire, its light already in the
@@ -986,7 +1115,12 @@ void froxel_fill_main(uint3 id : SV_DispatchThreadID) {
   float sigma = 0.0;
   float3 scatter = float3(0.0);
   if ((p->grid.w & k_source_dust) != 0) {
+#ifdef MEDIUM_FOG
+    const float s = dust_in_cell(p, x, dir, slice_distance(p, float(id.z)),
+                                 slice_distance(p, float(id.z) + 1.0));
+#else
     const float s = dust_extinction(p, x);
+#endif
     if (s > 0.0) {
       sigma += s;
       scatter += s * p->dust_albedo.rgb;
@@ -1020,6 +1154,25 @@ void froxel_fill_main(uint3 id : SV_DispatchThreadID) {
     // The fires' light scattered towards the eye, exposed the same way.
     if (fires) light += scatter * fire_light(p, x, dir) * frame_exposure(p);
   }
+#ifdef MEDIUM_FOG
+  // The water fog (R466) beside the rest, with its own phase: the layer's mean over the cell, so a
+  // slice deeper than the layer holds its share of it.
+  if ((p->grid.w & k_source_fog) != 0) {
+    MediumFog* f = (MediumFog*)p->fog;
+    const float c0 = slice_distance(p, float(id.z));
+    const float c1 = slice_distance(p, float(id.z) + 1.0);
+    const float top = fog_reference(f, x.xz, f->fog.w) + f->fog.z;
+    const float s = layer_optical_depth(f->fog.x, f->fog.y, top, dir.y, c0, c1) / (c1 - c0) *
+                    fog_factor(f, x, c1 - c0);
+    if (s > 0.0) {
+      const float shadow = medium_cascade(p, x) * cloud_sun(p, x);
+      light += s * fog_light(p, f, x, dir, top, shadow) * frame_exposure(p);
+      if (fires) light += s * f->light.x * fire_light(p, x, dir) * frame_exposure(p);
+      sigma += s;
+      scatter += s * float3(f->light.x);
+    }
+  }
+#endif
   // The far flames' own light, which needs no scatterer: the blob absorbs nothing (fire_sources).
   if (fires) light += emission * frame_exposure(p);
   const uint index = (id.z * p->grid.y + id.y) * p->grid.x + id.x;
@@ -1137,6 +1290,13 @@ void medium_apply_main(uint3 id : SV_DispatchThreadID) {
   // The near fires' light in the air along this pixel's own ray (R117), where the fill left it out.
   if ((p->grid.w & k_source_fire) != 0 && p->fire_near != 0 && p->fire_scatter != 0)
     light += near_fire_light(p, dir, min(distance, far), uv);
+#ifdef MEDIUM_FOG
+  if (distance > far && (p->grid.w & (k_source_dust | k_source_fog)) != 0) {
+    const float4 tail = fog_tail(p, dir, far, distance);
+    light += transmittance * tail.rgb * exposure;
+    transmittance *= tail.a;
+  }
+#else
   if (distance > far && (p->grid.w & k_source_dust) != 0) {
     const float tau = dust_optical_depth(p, dir.y, far, distance);
     const float tail_t = exp(-min(tau, 80.0));
@@ -1147,6 +1307,7 @@ void medium_apply_main(uint3 id : SV_DispatchThreadID) {
     light += transmittance * tail * (1.0 - tail_t);
     transmittance *= tail_t;
   }
+#endif
   if (!touched && transmittance >= 1.0 && all(light <= float3(0.0))) return;
   radiance = radiance * transmittance + light;  // the froxels' light and the tail are exposed
   g_storage_images[p->source.z][target] = float4(radiance, 1.0);

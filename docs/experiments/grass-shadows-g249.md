@@ -573,7 +573,7 @@ named, as a capture:
 
     <bin>\engine-view.exe --scene $env:ENGINE_LOCAL_ROOT\sward\g237-meadow\scene.json `
       --ddc $env:ENGINE_LOCAL_ROOT\sward\g237-ddc --materials $env:ENGINE_LOCAL_ROOT\staging\v41\materials-b69 `
-      --camera-path $env:ENGINE_LOCAL_ROOT\coordinator\b84\after-merge\path-west.json `
+      --camera-path <folder of the west view's camera path>\path-west.json `
       --terrain-far 0 --time-of-day 18 --time-rate 0 --width 3840 --height 2160 --raster rt --shadows rt `
       --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
       --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true `
@@ -784,7 +784,7 @@ binaries; `<bin>` is the folder holding engine-view, `<L>` the local folder). Fa
 
 ```
 <bin>\engine-view.exe --scene <L>\sward\g237-meadow\scene.json --ddc <L>\sward\g237-ddc
-  --materials <L>\staging\v41\materials-b69 --camera-path <L>\coordinator\b85\after-merge\path-west.json
+  --materials <L>\staging\v41\materials-b69 --camera-path <folder of the two views' camera paths>\path-west.json
   --terrain-far 0 --time-of-day 18 --time-rate 0 --width 3840 --height 2160 --raster rt --shadows rt
   --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true
   --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true
@@ -1141,11 +1141,12 @@ the shadow views alike, multiplied into the sun's visibility beside the contact 
   blade, whose records are zero too). Each returns exactly 1, so the sun keeps its bytes.
 
 **With G245's occlusion byte.** The sward vertex's `ao` byte (section 41, `89 + 166 · arc`, baked
-at the cook) is the same depth darkening for light from every side, and the resolve does not read
-it yet (G245, open). The two compose by kind: **the law takes the sun alone, the ao byte the sky's
-and the bounce's light alone**; G245 must not multiply the sun, or the base's sun is taken twice.
-Until G245 lands the base's sky light stays unattenuated, so at a low sun a base reads as lit by
-the sky and not the sun.
+at the cook) is the same depth darkening for light from every side. The two compose by kind: **the
+law takes the sun alone, the ao byte the sky's and the bounce's light alone**; G245 must not
+multiply the sun, or the base's sun is taken twice. The resolve reads the byte so since G245
+(written 2026-12-22, `renderer.sward.vertex_shade`, off; [grass kinds](grass-kinds.md), section 10,
+which sets the byte beside this law's own canopy). With that switch off the base's sky light stays
+unattenuated, so at a low sun a base reads as lit by the sky and not the sun.
 
 **Beside the near casters: refused.** The law takes the whole canopy's leaf area, the drawn blades'
 included, where the cook's ground takes only the undrawn (`canopy − drawn`, `sward.cpp`). How much

@@ -20,10 +20,12 @@
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
+#include <test_temp_dir.h>
 
 #include <chrono>
 #include <cmath>
 #include <facade_fixture.h>
+#include <fstream>
 #include <string>
 #include <thread>
 
@@ -244,22 +246,43 @@ TEST_CASE("scene_collision: an instance declared a box is one shape of twelve tr
 // instance carry several (no turn, one box): the walker's 1,200 states folded to one word, pinned
 // on the tree before W220 (msvc-debug, 2026-12-02), so a box turned by nothing is the twelve
 // triangles it was, to the bit. The backend is built cross-platform deterministic, so the pin holds
-// on every compiler.
+// on every compiler. **Walked twice** (W270): against the box built here, and against the body the
+// scene reader makes of a file written in the old form (`shape`, `half_extents` and `center` and no
+// other field), so a reader that read such a body to another turn, centre or count of boxes is
+// caught too. Only the body is the file's: the facade it stands for is the fixture's.
 TEST_CASE("scene_collision: a present-day declared box walks the states it walked") {
   constexpr u64 k_present_day_box_walk = 0x8fafb75eaf79718dull;
-  renderer::SceneData boxed;
-  facades(1, boxed);
-  boxed.colliders.push_back(box_collider());
-  boxed.instance_colliders.push_back(1);
-  const Walk w = walk(boxed, 6.0, false);
-  u64 folded = 0xcbf29ce484222325ull;
-  for (const u64 state : w.hashes)
-    folded = (folded ^ state) * 0x100000001b3ull;
-  MESSAGE("a present-day box's walk: " << folded << " (decimal), the walker at z " << w.feet.z);
-  CHECK(w.hashes.size() == 1200);
-  CHECK(w.stats.box_shapes == 1);
-  CHECK(w.stats.box_triangles == 12);
-  CHECK(folded == k_present_day_box_walk);
+  const test::TempDir tmp("scene_collision_old_form");
+  REQUIRE(tmp.ok());
+  const std::string path = tmp.file("old-form.json");
+  {
+    std::ofstream f(path, std::ios::binary);
+    f << R"({"format":"engine.scene.v1","name":"old-form","meshes":[{"name":"a","path":"a.glb"}],)"
+         R"("instances":[{"mesh":0,"translation":[6,0,6],"scale":[0.9,0.9,0.9],)"
+         R"("collision":{"shape":"Box","half_extents":[1,1.5,0.5],"center":[0,1.5,0.5]}}]})";
+    REQUIRE(f.good());
+  }
+  renderer::SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(renderer::read_scene_file(path, desc, error), error);
+  REQUIRE(desc.instances.size() == 1);
+  REQUIRE(desc.colliders.size() == 1);
+  for (const bool from_file : {false, true}) {
+    CAPTURE(from_file);
+    renderer::SceneData boxed;
+    facades(1, boxed);
+    boxed.colliders.push_back(from_file ? desc.colliders[0] : box_collider());
+    boxed.instance_colliders.push_back(from_file ? desc.instances[0].collider : u16{1});
+    const Walk w = walk(boxed, 6.0, false);
+    u64 folded = 0xcbf29ce484222325ull;
+    for (const u64 state : w.hashes)
+      folded = (folded ^ state) * 0x100000001b3ull;
+    MESSAGE("a present-day box's walk: " << folded << " (decimal), the walker at z " << w.feet.z);
+    CHECK(w.hashes.size() == 1200);
+    CHECK(w.stats.box_shapes == 1);
+    CHECK(w.stats.box_triangles == 12);
+    CHECK(folded == k_present_day_box_walk);
+  }
 }
 
 // **`None` has no body and builds none ahead** (W206). The facade declared none: no piece, no

@@ -1445,6 +1445,87 @@ TEST_CASE("gi cache: every place of the motion pass draws the same bytes, frame 
   CHECK(changed > 0);
 }
 
+// R431 (`renderer.gi.diagnose`; frame-waits-on-the-card.md §20). A term taken out of the sample
+// pass must leave the ray, or the rung times nothing: a program whose result does not depend on
+// its ray need not trace it. The record's count of rays cannot see that, since it counts threads
+// and not queries. A roof can: over the field, out of the frame, twelve hours on, when the sun is
+// down and the harmonics know no geometry, so the cache's rays are the only thing in the frame
+// that can tell the field under it from the field without it. With the mode off the two pictures
+// are the floor. To see it red, give gi_update.slang's `k_gi_out_escaped`, `k_gi_out_hit` and
+// `k_gi_out_near` one value: word 1's two pictures should then be one. (Not that the ray goes to
+// the nearest surface: a hit against a miss alone moves the picture.)
+TEST_CASE("gi cache: with a term out the bounce's rays still find what is over them") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("engine_gi_terms_out");
+  const Fixture field = field_fixture(tmp.native(), WorldPos{});
+  SceneDesc roofed = field.desc;
+  SceneInstance roof;  // the slab's own size, 13.75 m over it and inside the volume round the eye
+  roof.transform.position = Vec3{0.0f, 14.0f, 0.0f};
+  roof.transform.scale = Vec3{24.0f, 0.5f, 24.0f};
+  roofed.instances.push_back(roof);
+  constexpr f64 k_night_s = 43200.0;
+  constexpr u32 k_frames = 16;
+  const auto drawn = [&](const SceneDesc& desc, const char* mode, u32 word, f64 sky_time_s,
+                         CapturedFrame& out) {
+    const ScopedTunable gi("renderer.gi.mode", mode);
+    const std::string text = std::to_string(word);
+    const ScopedTunable terms("renderer.gi.diagnose", text.c_str());
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, false), rig.error);
+    CHECK(rig.resolved.gi_diagnose == (rig.resolved.gi_mode == GiMode::Off ? 0u : word));
+    FrameDesc frame;
+    frame.camera = field.camera;
+    frame.sky_time_s = sky_time_s;
+    for (u32 i = 0; i + 1 < k_frames; ++i) {
+      frame.frame_index = i;
+      REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &rig.error), rig.error);
+    }
+    frame.frame_index = k_frames - 1;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, CaptureChannels{}, out, &rig.error), rig.error);
+    return rig.renderer.stats().gi;
+  };
+
+  CapturedFrame open;
+  CapturedFrame covered;
+  (void)drawn(field.desc, "off", 0u, k_night_s, open);
+  (void)drawn(roofed, "off", 0u, k_night_s, covered);
+  const u64 floor = bytes_apart(open, covered);
+  const u64 pixels = static_cast<u64>(k_width) * k_height;
+  MESSAGE("the mode off, by night: the roof moves " << floor << " colour steps");
+  for (const u32 word : {0u, gfx::k_gi_diagnose_shading, gfx::k_gi_diagnose_material,
+                         gfx::k_gi_diagnose_sun, gfx::k_gi_diagnose_read,
+                         gfx::k_gi_diagnose_shell, gfx::k_gi_diagnose_all}) {
+    INFO("word " << word);
+    const GiStats without = drawn(field.desc, "bounce", word, k_night_s, open);
+    const GiStats with = drawn(roofed, "bounce", word, k_night_s, covered);
+    const u64 apart = bytes_apart(open, covered);
+    MESSAGE("word " << word << ", by night: the roof moves " << apart << " colour steps; rays "
+                    << without.rays << " open and " << with.rays << " covered, " << without.dropped
+                    << " and " << with.dropped << " inserts turned away");
+    CHECK(apart > floor + pixels);  // more than a step a pixel past the floor
+    CHECK(without.rays > 0u);
+    CHECK(with.rays > 0u);
+    // The samples round the eye are what the last bit takes out, and nothing else does.
+    CHECK((without.shell == 0u) == ((word & gfx::k_gi_diagnose_shell) != 0u));
+  }
+
+  // And each term of the hit's was in the picture: by day, with it out, another is drawn.
+  CapturedFrame whole;
+  (void)drawn(field.desc, "bounce", 0u, 0.0, whole);
+  for (const u32 word : {gfx::k_gi_diagnose_shading, gfx::k_gi_diagnose_material,
+                         gfx::k_gi_diagnose_sun, gfx::k_gi_diagnose_read}) {
+    CapturedFrame out;
+    (void)drawn(field.desc, "bounce", word, 0.0, out);
+    const u64 apart = bytes_apart(whole, out);
+    MESSAGE("word " << word << ", by day: " << apart << " colour steps from word 0");
+    CHECK(apart > 0u);
+  }
+}
+
 TEST_CASE("gi cache: the frames with the cache on make no buffer and allocate as the mode off") {
   Gpu gpu;
   if (!gpu.ok) {

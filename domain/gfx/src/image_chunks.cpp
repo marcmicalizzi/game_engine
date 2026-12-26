@@ -121,8 +121,7 @@ struct ImageChunks::Impl {
       if (!chunks[i].live) index = i;
     if (index == ~0u) {
       index = chunks.size();
-      chunks.push_back(Chunk{});
-      order.reserve(chunks.size());
+      chunks.push_back(Chunk{});  // within `limit`, which both tables are reserved to
     }
     Chunk& c = chunks[index];
     c.memory = memory;
@@ -139,7 +138,7 @@ ImageChunks::ImageChunks() noexcept = default;
 ImageChunks::~ImageChunks() { destroy(); }
 
 bool ImageChunks::create(const Device& device, u64 chunk_bytes, u32 expected_images,
-                         std::string* error) {
+                         std::string* error, u32 max_allocations) {
   destroy();
   if (!device.valid() || chunk_bytes == 0) {
     if (error != nullptr) *error = "ImageChunks::create: no device, or a chunk of no size";
@@ -170,8 +169,11 @@ bool ImageChunks::create(const Device& device, u64 chunk_bytes, u32 expected_ima
     set_error(error, "vmaFindMemoryTypeIndexForImageInfo", r);
     return false;
   }
-  impl->chunks.reserve(64);
-  impl->order.reserve(64);
+  impl->use.limit = image_chunk_limit(
+      max_allocations != 0 ? max_allocations : device.caps().max_memory_allocation_count,
+      expected_images);
+  impl->chunks.reserve(impl->use.limit);
+  impl->order.reserve(impl->use.limit);
   impl->placed.reserve(expected_images);
   impl->free_placed.reserve(expected_images);
   impl->by_image.reserve(expected_images);
@@ -223,6 +225,7 @@ bool ImageChunks::create_sampled_image_levels(u32 width, u32 height, Format form
   vkGetImageMemoryRequirements(h.device, image, &requirements);
   if ((requirements.memoryTypeBits & (1u << m.memory_type)) == 0) {
     // Not the pool's memory type: the device allocator's, as gfx makes any other image.
+    ++m.use.outside;
     vkDestroyImage(h.device, image, nullptr);
     return gfx::create_sampled_image_levels(device, width, height, format, levels, out, error);
   }
@@ -246,6 +249,13 @@ bool ImageChunks::create_sampled_image_levels(u32 width, u32 height, Format form
       chunk = i;
       break;
     }
+  }
+  if (chunk == ~0u && m.use.chunks >= m.use.limit) {
+    // Another chunk would pass the pool's share of the device's allocations (W169): the device
+    // allocator takes the image into blocks it shares, or alone where the driver prefers that.
+    ++m.use.outside;
+    vkDestroyImage(h.device, image, nullptr);
+    return gfx::create_sampled_image_levels(device, width, height, format, levels, out, error);
   }
   if (chunk == ~0u) {
     // One larger than a chunk takes a chunk of its own size, which takes no other image and goes

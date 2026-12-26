@@ -21,16 +21,21 @@ engine_schema_library(NAME city_schemas SCHEMAS schemas/city.schema CAPABILITY c
 
 # `schemas` is the proxy fragment's (an `engine.scene.Scene`, schemas/scene.schema); `jobs` the
 # performance pool that generates many buildings at once; `io` the plan and fragment files;
-# `scene_gen` the registry the generator "city" registers into.
+# `scene_gen` the registry the generator "city" registers into; `tunables` the interior cells'
+# distances and budgets (P30), registered at static initialization like the generator.
 engine_module(NAME city LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR placement:city
-  DEPS base containers math hash json schema schemas io log jobs city_schemas scene_gen
+  DEPS base containers math hash json schema schemas io log jobs city_schemas scene_gen tunables
   SOURCES src/params.cpp src/plan.cpp src/plan_io.cpp src/building.cpp src/walls.cpp
+          src/interior.cpp src/interior_cells.cpp
+          src/point_tower.cpp src/tower_limits.cpp
           src/validate.cpp src/fragment.cpp src/scene_generator.cpp)
 
 engine_module_tests(NAME city
   SOURCES tests/plan_tests.cpp tests/building_tests.cpp tests/validate_tests.cpp
-          tests/scene_generator_tests.cpp tests/size_table.cpp)
+          tests/interior_tests.cpp
+          tests/point_tower_tests.cpp tests/scene_generator_tests.cpp tests/size_table.cpp)
 
-# The plan, one building, and the validators over one building (plan 11 §11.8).
+# The plan, one building, and the validators over one building (plan 11 §11.8); one floor's rooms
+# and an update of the interior cells that moves nothing (P30).
 engine_module_bench(NAME city
-  SOURCES bench/city_bench.cpp)
+  SOURCES bench/city_bench.cpp bench/interior_bench.cpp)

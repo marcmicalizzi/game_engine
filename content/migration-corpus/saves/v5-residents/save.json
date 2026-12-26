@@ -1,0 +1,1151 @@
+{
+  "document": "document",
+  "files": [
+    {
+      "bytes": 18115,
+      "hash": "b4d5bee6438146d0",
+      "path": "document/journal.jsonl"
+    },
+    {
+      "bytes": 70,
+      "hash": "1d7844d80e1824e3",
+      "path": "document/layers/base.json"
+    },
+    {
+      "bytes": 28401,
+      "hash": "478364aa856e0ce3",
+      "path": "document/layers/residents/index.json"
+    },
+    {
+      "bytes": 8844,
+      "hash": "857e7dde1d6e1d43",
+      "path": "document/layers/residents/tiles/-1_-1.json"
+    },
+    {
+      "bytes": 1137,
+      "hash": "42cc7e5ff30625e5",
+      "path": "document/layers/residents/tiles/-1_-2.json"
+    },
+    {
+      "bytes": 2837,
+      "hash": "54ec9fcac53e365e",
+      "path": "document/layers/residents/tiles/-1_-3.json"
+    },
+    {
+      "bytes": 7104,
+      "hash": "7836916c8de93a87",
+      "path": "document/layers/residents/tiles/-1_-4.json"
+    },
+    {
+      "bytes": 1477,
+      "hash": "e736673680be54dc",
+      "path": "document/layers/residents/tiles/-1_0.json"
+    },
+    {
+      "bytes": 3372,
+      "hash": "cbaa1f0ebb8edab2",
+      "path": "document/layers/residents/tiles/-1_1.json"
+    },
+    {
+      "bytes": 14835,
+      "hash": "3cad4745104f4229",
+      "path": "document/layers/residents/tiles/-2_-1.json"
+    },
+    {
+      "bytes": 5849,
+      "hash": "8864c8a2bf46b101",
+      "path": "document/layers/residents/tiles/-2_-4.json"
+    },
+    {
+      "bytes": 6637,
+      "hash": "e651941a8a9969ca",
+      "path": "document/layers/residents/tiles/-2_0.json"
+    },
+    {
+      "bytes": 6203,
+      "hash": "37d9dcb686eb34b7",
+      "path": "document/layers/residents/tiles/-2_1.json"
+    },
+    {
+      "bytes": 7028,
+      "hash": "2a16668fc48b10eb",
+      "path": "document/layers/residents/tiles/-2_2.json"
+    },
+    {
+      "bytes": 8279,
+      "hash": "ef7a755e1be37def",
+      "path": "document/layers/residents/tiles/-2_3.json"
+    },
+    {
+      "bytes": 6339,
+      "hash": "67a7e985d8cdc002",
+      "path": "document/layers/residents/tiles/-3_-1.json"
+    },
+    {
+      "bytes": 6220,
+      "hash": "fedca07089686936",
+      "path": "document/layers/residents/tiles/-3_-2.json"
+    },
+    {
+      "bytes": 7161,
+      "hash": "5912cb6ff9501ac5",
+      "path": "document/layers/residents/tiles/-3_-3.json"
+    },
+    {
+      "bytes": 1486,
+      "hash": "75877693dfdb0768",
+      "path": "document/layers/residents/tiles/-3_-4.json"
+    },
+    {
+      "bytes": 11768,
+      "hash": "881a97bacba4071d",
+      "path": "document/layers/residents/tiles/-3_0.json"
+    },
+    {
+      "bytes": 7484,
+      "hash": "9ccf3229e18f3c61",
+      "path": "document/layers/residents/tiles/-3_1.json"
+    },
+    {
+      "bytes": 1740,
+      "hash": "d1017e6550adc208",
+      "path": "document/layers/residents/tiles/-3_2.json"
+    },
+    {
+      "bytes": 11239,
+      "hash": "c52ec77ab5985283",
+      "path": "document/layers/residents/tiles/-3_3.json"
+    },
+    {
+      "bytes": 7853,
+      "hash": "2d9af725addb7fe1",
+      "path": "document/layers/residents/tiles/-4_-1.json"
+    },
+    {
+      "bytes": 8180,
+      "hash": "17d1fcacec0fefaa",
+      "path": "document/layers/residents/tiles/-4_-2.json"
+    },
+    {
+      "bytes": 2691,
+      "hash": "de75e6fcf1a671c9",
+      "path": "document/layers/residents/tiles/-4_-3.json"
+    },
+    {
+      "bytes": 4892,
+      "hash": "965721e3822c7e15",
+      "path": "document/layers/residents/tiles/-4_-4.json"
+    },
+    {
+      "bytes": 5556,
+      "hash": "93b9b4c230beda9b",
+      "path": "document/layers/residents/tiles/-4_1.json"
+    },
+    {
+      "bytes": 3447,
+      "hash": "df36b3b3c4367106",
+      "path": "document/layers/residents/tiles/-4_2.json"
+    },
+    {
+      "bytes": 8626,
+      "hash": "af1781e1f32fa578",
+      "path": "document/layers/residents/tiles/-4_3.json"
+    },
+    {
+      "bytes": 2015,
+      "hash": "81f33ab2908be0d4",
+      "path": "document/layers/residents/tiles/0_-2.json"
+    },
+    {
+      "bytes": 8014,
+      "hash": "004452ff5ea8e1ad",
+      "path": "document/layers/residents/tiles/0_-3.json"
+    },
+    {
+      "bytes": 3263,
+      "hash": "bfeb01c447ce0d50",
+      "path": "document/layers/residents/tiles/0_-4.json"
+    },
+    {
+      "bytes": 8177,
+      "hash": "0f63a649d6c68178",
+      "path": "document/layers/residents/tiles/0_0.json"
+    },
+    {
+      "bytes": 9084,
+      "hash": "0e5ed838c6099a7f",
+      "path": "document/layers/residents/tiles/0_2.json"
+    },
+    {
+      "bytes": 9128,
+      "hash": "677b9eb47d8bed2b",
+      "path": "document/layers/residents/tiles/0_3.json"
+    },
+    {
+      "bytes": 8360,
+      "hash": "74890f37b02e796f",
+      "path": "document/layers/residents/tiles/1_-1.json"
+    },
+    {
+      "bytes": 1137,
+      "hash": "1b2a4ef66e7b08ff",
+      "path": "document/layers/residents/tiles/1_-2.json"
+    },
+    {
+      "bytes": 2340,
+      "hash": "4cfb7e6debd26721",
+      "path": "document/layers/residents/tiles/1_-3.json"
+    },
+    {
+      "bytes": 2877,
+      "hash": "006384a9ea6b031a",
+      "path": "document/layers/residents/tiles/1_-4.json"
+    },
+    {
+      "bytes": 5047,
+      "hash": "5ea36690e6cdf03c",
+      "path": "document/layers/residents/tiles/1_0.json"
+    },
+    {
+      "bytes": 1733,
+      "hash": "7dd4ef554e41169e",
+      "path": "document/layers/residents/tiles/1_2.json"
+    },
+    {
+      "bytes": 6191,
+      "hash": "49c012f55c571207",
+      "path": "document/layers/residents/tiles/1_3.json"
+    },
+    {
+      "bytes": 2605,
+      "hash": "5b111498246dcb80",
+      "path": "document/layers/residents/tiles/2_-1.json"
+    },
+    {
+      "bytes": 2907,
+      "hash": "3f8042de918084ab",
+      "path": "document/layers/residents/tiles/2_-2.json"
+    },
+    {
+      "bytes": 2674,
+      "hash": "e699ccb8cabd163e",
+      "path": "document/layers/residents/tiles/2_-3.json"
+    },
+    {
+      "bytes": 3812,
+      "hash": "2ace64c9a636f95b",
+      "path": "document/layers/residents/tiles/2_-4.json"
+    },
+    {
+      "bytes": 3213,
+      "hash": "bfa2295775803488",
+      "path": "document/layers/residents/tiles/2_0.json"
+    },
+    {
+      "bytes": 1735,
+      "hash": "28629a6059924b7b",
+      "path": "document/layers/residents/tiles/2_1.json"
+    },
+    {
+      "bytes": 3474,
+      "hash": "41beef6920e3aa94",
+      "path": "document/layers/residents/tiles/2_2.json"
+    },
+    {
+      "bytes": 3482,
+      "hash": "3ff4c9bfa46f1741",
+      "path": "document/layers/residents/tiles/2_3.json"
+    },
+    {
+      "bytes": 3222,
+      "hash": "bff98ce1ac343a99",
+      "path": "document/layers/residents/tiles/3_-1.json"
+    },
+    {
+      "bytes": 1737,
+      "hash": "30bb05c9ccd869e9",
+      "path": "document/layers/residents/tiles/3_-2.json"
+    },
+    {
+      "bytes": 2338,
+      "hash": "c8d996f50bd6c4e6",
+      "path": "document/layers/residents/tiles/3_-4.json"
+    },
+    {
+      "bytes": 7760,
+      "hash": "2eaa86de00caadb1",
+      "path": "document/layers/residents/tiles/3_0.json"
+    },
+    {
+      "bytes": 3922,
+      "hash": "8335a4f7c8083fc7",
+      "path": "document/layers/residents/tiles/3_1.json"
+    },
+    {
+      "bytes": 4092,
+      "hash": "f4f78083507d9059",
+      "path": "document/layers/residents/tiles/3_2.json"
+    },
+    {
+      "bytes": 3262,
+      "hash": "323b5d3633b49b1d",
+      "path": "document/layers/residents/tiles/3_3.json"
+    },
+    {
+      "bytes": 390,
+      "hash": "666a9344772a74b2",
+      "path": "document/manifest.json"
+    },
+    {
+      "bytes": 40960,
+      "hash": "d3d2fa4ad81061bc",
+      "path": "world.db"
+    }
+  ],
+  "format": "engine.save",
+  "game_time_us": 5000100,
+  "hz": 60,
+  "ring": {
+    "hysteresis": 0.15000000596046448,
+    "max_activations": 8,
+    "max_deactivations": 16,
+    "observers": [
+      {
+        "position": [
+          -99.9980054795742,
+          1.7,
+          0.0
+        ],
+        "velocity": [
+          20.0,
+          0.0,
+          0.0
+        ],
+        "weight": 1.0
+      },
+      {
+        "position": [
+          0.0,
+          1.7,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "weight": 1.0
+      }
+    ],
+    "player": null,
+    "rings": [
+      2.0,
+      6.0
+    ],
+    "simulated": 2,
+    "store": true,
+    "tile_size": 64.0,
+    "tiles": [
+      {
+        "ring": 1,
+        "x": -8,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": -8,
+        "z": -3
+      },
+      {
+        "ring": 1,
+        "x": -8,
+        "z": -2
+      },
+      {
+        "ring": 1,
+        "x": -8,
+        "z": -1
+      },
+      {
+        "ring": 1,
+        "x": -8,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": -8,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": -8,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": -8,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": -3
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": -2
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": -1
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": -7,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": -6
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": -3
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": -2
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": -1
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": -6,
+        "z": 5
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": -6
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": -3
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": -2
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": -1
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": -5,
+        "z": 5
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": -6
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": -3
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": -2
+      },
+      {
+        "ring": 0,
+        "x": -4,
+        "z": -1
+      },
+      {
+        "ring": 0,
+        "x": -4,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": -4,
+        "z": 5
+      },
+      {
+        "ring": 1,
+        "x": -3,
+        "z": -6
+      },
+      {
+        "ring": 1,
+        "x": -3,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": -3,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": -3,
+        "z": -3
+      },
+      {
+        "ring": 0,
+        "x": -3,
+        "z": -2
+      },
+      {
+        "ring": 0,
+        "x": -3,
+        "z": -1
+      },
+      {
+        "ring": 0,
+        "x": -3,
+        "z": 0
+      },
+      {
+        "ring": 0,
+        "x": -3,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": -3,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": -3,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": -3,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": -3,
+        "z": 5
+      },
+      {
+        "ring": 1,
+        "x": -2,
+        "z": -6
+      },
+      {
+        "ring": 1,
+        "x": -2,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": -2,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": -2,
+        "z": -3
+      },
+      {
+        "ring": 0,
+        "x": -2,
+        "z": -2
+      },
+      {
+        "ring": 0,
+        "x": -2,
+        "z": -1
+      },
+      {
+        "ring": 0,
+        "x": -2,
+        "z": 0
+      },
+      {
+        "ring": 0,
+        "x": -2,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": -2,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": -2,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": -2,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": -2,
+        "z": 5
+      },
+      {
+        "ring": 1,
+        "x": -1,
+        "z": -6
+      },
+      {
+        "ring": 1,
+        "x": -1,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": -1,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": -1,
+        "z": -3
+      },
+      {
+        "ring": 0,
+        "x": -1,
+        "z": -2
+      },
+      {
+        "ring": 0,
+        "x": -1,
+        "z": -1
+      },
+      {
+        "ring": 0,
+        "x": -1,
+        "z": 0
+      },
+      {
+        "ring": 0,
+        "x": -1,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": -1,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": -1,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": -1,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": -1,
+        "z": 5
+      },
+      {
+        "ring": 1,
+        "x": 0,
+        "z": -6
+      },
+      {
+        "ring": 1,
+        "x": 0,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": 0,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": 0,
+        "z": -3
+      },
+      {
+        "ring": 0,
+        "x": 0,
+        "z": -2
+      },
+      {
+        "ring": 0,
+        "x": 0,
+        "z": -1
+      },
+      {
+        "ring": 0,
+        "x": 0,
+        "z": 0
+      },
+      {
+        "ring": 0,
+        "x": 0,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": 0,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": 0,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": 0,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": 0,
+        "z": 5
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": -6
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": -3
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": -2
+      },
+      {
+        "ring": 0,
+        "x": 1,
+        "z": -1
+      },
+      {
+        "ring": 0,
+        "x": 1,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": 1,
+        "z": 5
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": -3
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": -2
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": -1
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": 2,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": -5
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": -3
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": -2
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": -1
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": 3,
+        "z": 4
+      },
+      {
+        "ring": 1,
+        "x": 4,
+        "z": -4
+      },
+      {
+        "ring": 1,
+        "x": 4,
+        "z": -3
+      },
+      {
+        "ring": 1,
+        "x": 4,
+        "z": -2
+      },
+      {
+        "ring": 1,
+        "x": 4,
+        "z": -1
+      },
+      {
+        "ring": 1,
+        "x": 4,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": 4,
+        "z": 1
+      },
+      {
+        "ring": 1,
+        "x": 4,
+        "z": 2
+      },
+      {
+        "ring": 1,
+        "x": 4,
+        "z": 3
+      },
+      {
+        "ring": 1,
+        "x": 5,
+        "z": -2
+      },
+      {
+        "ring": 1,
+        "x": 5,
+        "z": -1
+      },
+      {
+        "ring": 1,
+        "x": 5,
+        "z": 0
+      },
+      {
+        "ring": 1,
+        "x": 5,
+        "z": 1
+      }
+    ]
+  },
+  "rng": [],
+  "saved_by": "engine-host 0.0.1",
+  "state_hash": "1afb9c0e47fad1b1",
+  "store": "world.db",
+  "tick": 300,
+  "version": 2,
+  "versions": [
+    {
+      "name": "engine.doc.DocumentManifest",
+      "version": 1
+    },
+    {
+      "name": "engine.doc.LayerFile",
+      "version": 2
+    },
+    {
+      "name": "engine.doc.Patch",
+      "version": 2
+    },
+    {
+      "name": "engine.npc.Place",
+      "version": 2
+    },
+    {
+      "name": "engine.npc.Resident",
+      "version": 3
+    },
+    {
+      "name": "engine.world.SaveFile",
+      "version": 1
+    },
+    {
+      "name": "engine.world.SaveManifest",
+      "version": 2
+    },
+    {
+      "name": "engine.world.SaveObserver",
+      "version": 2
+    },
+    {
+      "name": "engine.world.SaveRing",
+      "version": 1
+    },
+    {
+      "name": "engine.world.SaveRngStream",
+      "version": 1
+    },
+    {
+      "name": "engine.world.SaveTile",
+      "version": 1
+    },
+    {
+      "name": "engine.world.SaveVersion",
+      "version": 1
+    },
+    {
+      "name": "engine.world.TileProjection",
+      "version": 2
+    },
+    {
+      "name": "engine.world.WriteBack",
+      "version": 1
+    },
+    {
+      "name": "store.tables",
+      "version": 2
+    }
+  ],
+  "world_seed": 1,
+  "write_back_every": 60
+}

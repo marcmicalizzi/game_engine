@@ -125,6 +125,9 @@ void fit_shadow_cascades(const ViewSet& views, const Camera& camera, Vec3 toward
   // terrain would otherwise spend its first cascade on.
   f32 first = to_center - scene_radius;
   first = first > camera.znear ? first : camera.znear;
+  // Ground laid round the eye begins at its feet, however far off the scene's bounds are (R436).
+  const f32 ground = fit.ground_reach_m;
+  if (ground > 0.0f) first = camera.znear;
   // **Where the maps begin** (`ShadowFit::begin_distance`, the hybrid's ray distance): a point at
   // least that far from the eye is, in a view whose widest corner ray has secant s, at least
   // that distance over s deep along the view's axis; the smallest over the views is where the
@@ -193,8 +196,10 @@ void fit_shadow_cascades(const ViewSet& views, const Camera& camera, Vec3 toward
     Vec3 center{static_cast<f32>(centre.x), static_cast<f32>(centre.y), static_cast<f32>(centre.z)};
     f32 radius = quantize_radius(static_cast<f32>(std::sqrt(farthest(corners, count, centre))));
     // A sphere that would hold the whole scene is replaced by the scene's own bounds, which are
-    // smaller and hold every receiver there is, so this cascade is the last one.
-    const bool whole_scene = length(center - scene_center) + scene_radius <= radius;
+    // smaller and hold every receiver there is, so this cascade is the last one — unless ground is
+    // drawn past those bounds, which they do not hold.
+    const bool whole_scene = length(center - scene_center) + scene_radius <= radius &&
+                             !(ground > 0.0f && to_center + ground > scene_radius);
     if (whole_scene) {
       center = scene_center;
       radius = quantize_radius(scene_radius);
@@ -205,7 +210,12 @@ void fit_shadow_cascades(const ViewSet& views, const Camera& camera, Vec3 toward
     // Every caster between the light and the sphere: to the far side of the scene towards the
     // light, and at least the sphere's own radius. A thousandth more so that a caster exactly on
     // the bounds is inside the depth range rather than on its clipping edge.
-    const f32 beyond = dot(scene_center - center, out.light.direction) + scene_radius;
+    f32 beyond = dot(scene_center - center, out.light.direction) + scene_radius;
+    if (ground > 0.0f) {
+      // The far side of the ground's own ball about the eye, whichever is farther (R436).
+      const f32 ground_far = dot(eye - center, out.light.direction) + ground;
+      beyond = ground_far > beyond ? ground_far : beyond;
+    }
     const f32 towards = (beyond > radius ? beyond : radius) * 1.001f;
     out.cascades[c] = gfx::make_shadow_cascade(out.light, center, radius, towards, out.resolution,
                                                k_shadow_bias_texels);

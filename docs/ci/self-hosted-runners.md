@@ -110,7 +110,8 @@ network does not think about. In it:
 - `bin/` — every test, bench and app executable the preset built, flattened into one directory.
   **No PDBs** unless `-WithSymbols`: for `msvc-release` the 56 executables are 109 MB and their
   PDBs are 751 MB, which is most of the free disk on the machine this exists for, so symbols are
-  what you send *after* a stack trace asks for them. Flattened because `bundle.json` names each
+  what you send *after* a stack trace asks for them; with the switch each PDB lies beside its
+  executable, where a debugger looks for it. Flattened because `bundle.json` names each
   test by its executable and the layout under `build/` is a CMake detail nobody at the far end
   should have to learn.
 - `content/input-logs/` — the device-log corpus `foundation/input` replays. **Bundled rather than
@@ -129,6 +130,8 @@ network does not think about. In it:
   from `ctest --show-only=json-v1`** rather than from a glob: each test's executable, arguments,
   labels, `RESOURCE_LOCK` and timeout, because ctest is the only thing that knows them and the
   runner has to serialize the GPU end-to-end tests exactly the way a ctest run does.
+- `LICENSE`, `NOTICE` and `third_party/` — the engine's licence, the licence listing and the licence
+  text of every component the build fetched. A bundle that cannot find one is refused ([package notices](package-notices.md)).
 - `run-tests.ps1`, `run-tests.cmd`, `README.txt`.
 
 **On the far end**: unzip the folder, double-click `run-tests.cmd`, send back `results.json`,

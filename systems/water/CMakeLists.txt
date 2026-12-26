@@ -23,20 +23,32 @@ engine_module(NAME water LAYER systems OPTIONAL WHOLE_ARCHIVE
 # water_scene_tests.cpp: the renderer's reader over a scene with a `water` block (meshes, instances,
 # materials, the collision mark), and on a GPU the oasis pool's captures with and without it.
 #
-# PARTS 4 (T386; three since T268): the suite's work is mostly the driver's first compiles of the
-# water resolve's pipelines, so it swings with what the driver's cache kept. On 2026-12-21, after a
-# night of changes to those shaders, it was 1,913 s in msvc-debug, three parts of 638 s against a
-# GPU test's 600 s of work, which a configure refuses. Dealt by cmake/test-costs.txt, four are 479,
-# 478, 478 and 478 s (docs/ci/parts-and-the-line.md, "The water suite in four parts").
-engine_module_tests(NAME water PARTS 4
+# PARTS 6 (T454; five since T416, four since T386): the suite's work is mostly the driver's first
+# compiles of the water resolve's pipelines, so it swings with what the driver's cache kept. On
+# 2026-12-21, after a night of changes to those shaders, it was 1,913 s in msvc-debug, three parts
+# of 638 s against a GPU test's 600 s of work, which a configure refuses; four were 479, 478, 478
+# and 478 s (docs/ci/parts-and-the-line.md, "The water suite in four parts"). A day on, with the
+# estimates of files not yet measured, the rows are 2,179 s and four parts 545 s, one new test file
+# from the line; five are 453 s at the most, which is one file ("The renderer's suite in seven
+# parts, the water's in five", the same page). By the rows of 2026-12-24 five are 573 s, ten
+# rows of them estimates and one measured row from a refusal; six are 477 s at the most, and no file
+# is more than 305 s ("The water's three long files, split", the same page).
+engine_module_tests(NAME water PARTS 6
   SOURCES tests/water_tests.cpp tests/query_tests.cpp tests/water_scene_tests.cpp tests/fill_tests.cpp tests/shore_scene_tests.cpp tests/size_table.cpp tests/swash_tests.cpp tests/swash_scene_tests.cpp
           tests/channel_tests.cpp tests/channel_scene_tests.cpp tests/reflect_scene_tests.cpp
           tests/wet_ground_scene_tests.cpp
           tests/refract_scene_tests.cpp
+          # T454: the cases that compile pipelines of their own on a cold card, a file each: the
+          # reflected bank of sand, the eye under the water, and a coloured bed under it.
+          tests/reflect_bank_tests.cpp tests/water_eye_scene_tests.cpp
+          tests/vertex_colour_bed_tests.cpp
           # S107: ground outside an outline is dry ground, whatever its height.
           tests/dry_bank_scene_tests.cpp
           # R151: the resolve by pixel class on a basin, the ground by the module without water.
           tests/resolve_class_water_tests.cpp
+          # W370, R316: the same from under the water, and the resolve's measurement words and the
+          # reflection's shortcut (T454: apart, for the pipelines each compiles).
+          tests/resolve_class_under_water_tests.cpp tests/resolve_sweep_water_tests.cpp
           # W136: the "water wind" pass and the lift's bound, on a GPU.
           tests/wind_scene_tests.cpp
           # W161: a channel's water lit as the scene lets it, and shaded by its vertices.
@@ -44,6 +56,8 @@ engine_module_tests(NAME water PARTS 4
           # W172: the surface over a channel's clasts, its limits and its packing, and on a GPU
           # a riffle 12 cm deep over flat ground with and without them.
           tests/channel_relief_tests.cpp
+          # W387: that surface's wave held to a flume's table, behind its switch; a probe on a GPU.
+          tests/channel_flume_tests.cpp
           # W188: a harbour's outline of any shape, as a polygon and as a fill bounded by one.
           tests/outline_tests.cpp
           # W192: a live body drawn by every rasterizer and the ray path, which agree.
@@ -54,6 +68,9 @@ engine_module_tests(NAME water PARTS 4
           tests/wind_street_tests.cpp
           # W338: ripples under a light wind, the onset and the capillary-gravity bands; no device.
           tests/ripple_tests.cpp
+          # W338 stage 2: cat's paws, the gust field and its word; and on a GPU the resolve's
+          # reading of the ripples' bit and the word, by a compute probe.
+          tests/gust_tests.cpp
           # W234: many channels' stretches by place answer as the scan of every stretch; no device.
           tests/channel_index_tests.cpp
           # W246: a body's outline bounded by place answers as without it; no device.
@@ -64,6 +81,8 @@ engine_module_tests(NAME water PARTS 4
           tests/live_claim_trial_tests.cpp
           # W241: a live grid body's levels fit to its state, on the CPU; no device.
           tests/live_levels_tests.cpp
+          # W241: the pass that fits them on the card, against that rule, and a scene drawn with it.
+          tests/live_fit_tests.cpp
           # W360: a fall's foot at a live domain's edge is the grid body's plunge, drawn on its state.
           tests/live_plunge_tests.cpp
           # W190: an open body's plane meets its outline and its depth map's square as one surface.
@@ -74,18 +93,31 @@ engine_module_tests(NAME water PARTS 4
           tests/reflect_ambient_scene_tests.cpp
           # R330: the wet ground's reach table, on the CPU and drawn.
           tests/wet_reach_tests.cpp tests/wet_reach_scene_tests.cpp
+          # W370: an eye under a body's surface: the window, the path's light, the switch; no device.
+          tests/water_eye_tests.cpp
+          # R380: the water's reflection from a pass of its own is the resolve's own bytes.
+          tests/water_reflect_pass_tests.cpp
+          # R462: the reflection through the frame's own depth, where nothing is traced.
+          tests/water_march_tests.cpp
+          # W133: whitecaps and wind streaks, their cover counted over the double mirror; no device.
+          tests/whitecap_tests.cpp
+          # R344: the reference path tracer's wet ground against the resolve's.
+          tests/wet_reference_scene_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-  # refract_scene_tests.cpp holds the hit's sun under the water to gfx's double-precision water
-  # reference (S86), which lives with gfx's tests; wind_scene_tests.cpp opens its device through
-  # the renderer's test profile (test_device.h).
+  # refract_scene_tests.cpp and water_eye_scene_tests.cpp hold the light under the water to gfx's
+  # double-precision water reference (S86, W370), which lives with gfx's tests;
+  # wind_scene_tests.cpp opens its device through the renderer's test profile (test_device.h).
   target_include_directories(engine_water_tests PRIVATE ${CMAKE_SOURCE_DIR}/domain/gfx/tests
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)
 endif()
 # W172: water.slang's waves over the clasts, read back from a compute probe and held to their
-# double mirror in channel.h (channel_relief_tests.cpp; tests/shaders/clast_probe.slang).
-engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang)
+# double mirror in channel.h (channel_relief_tests.cpp and W387's channel_flume_tests.cpp;
+# tests/shaders/clast_probe.slang). W338 stage 2: its reading of the ripples' bit and the gust word
+# (gust_tests.cpp; gust_probe.slang).
+engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang
+                                        tests/shaders/gust_probe.slang)
 if(TARGET engine_water_tests AND TARGET engine_shaders_water_tests)
   target_link_libraries(engine_water_tests PRIVATE engine_shaders_water_tests)
 endif()

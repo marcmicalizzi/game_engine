@@ -1,5 +1,7 @@
 // The day-one method set (docs/plan/06-agent-tooling.md §6.9): sessions, document editing and
 // introspection, tunables, the log ring, and schema discovery.
+#include "diff_summary.h"
+
 #include <core/base/macros.h>
 #include <core/log/log.h>
 #include <core/schema/json_reflect.h>
@@ -482,7 +484,10 @@ bool doc_diff(Context& ctx, const DiffParams& params, DiffResult& out, RpcError&
                        "no layer named " + (from < 0 ? params.from_layer : params.to_layer));
     return false;
   }
-  out.commands = doc::diff_layers(d.layer(static_cast<u32>(from)), d.layer(static_cast<u32>(to)));
+  const doc::Layer& a = d.layer(static_cast<u32>(from));
+  const doc::Layer& b = d.layer(static_cast<u32>(to));
+  out.commands = doc::diff_layers(a, b);
+  out.summary = summarize_diff(doc::diff_records(a, b), a, b);
   return true;
 }
 
@@ -848,7 +853,8 @@ void add_builtin_methods(Dispatcher& d) {
   d.add(method<StepParams, StepResult, &doc_undo>("doc.undo", "Undo committed patches."));
   d.add(method<StepParams, StepResult, &doc_redo>("doc.redo", "Redo undone patches."));
   d.add(read_only(method<DiffParams, DiffResult, &doc_diff>(
-      "doc.diff", "Commands that turn one layer into another.")));
+      "doc.diff",
+      "Commands that turn one layer into another, and a bounded summary of what they change.")));
   d.add(method<MergeParams, MergeResult, &doc_merge>(
       "doc.merge",
       "Three-way merge of two layers over their common base into a layer, as one transaction."));

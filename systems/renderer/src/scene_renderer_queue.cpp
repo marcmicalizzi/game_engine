@@ -46,7 +46,8 @@ void SceneRenderer::FactPipelines::destroy(const gfx::Device& device) noexcept {
   if (half_sun.pipeline.valid()) gfx::destroy_compute_pipeline(device, half_sun);
   if (sun_pass.pipeline.valid()) gfx::destroy_compute_pipeline(device, sun_pass);
   if (gi_sample.pipeline.valid()) gfx::destroy_compute_pipeline(device, gi_sample);
-  half_sun = sun_pass = gi_sample = {};
+  if (water_reflect.pipeline.valid()) gfx::destroy_compute_pipeline(device, water_reflect);
+  half_sun = sun_pass = gi_sample = water_reflect = {};
 }
 
 // The resolve's pipeline as every maker of it describes it: the frame's own, its linear twin and
@@ -80,7 +81,7 @@ gfx::Specialization SceneRenderer::fact_specialization(const ScenePipelineFacts&
 gfx::Specialization SceneRenderer::gi_sample_specialization(const ScenePipelineFacts& facts) const {
   ScenePipelineFacts capped = facts;
   capped.light_cap = light_cap_;
-  return scene_gi_sample_specialization(capped, resolve_diagnose_);
+  return scene_gi_sample_specialization(capped, resolve_diagnose_, resolved_.gi_diagnose);
 }
 
 // At the load, after its own list: only with the tunable on and a mesh room (the one way a fact
@@ -155,13 +156,23 @@ void SceneRenderer::request_fact_set(u32 lack) {
   set.resolve = shaders_.get(choice.module, &why);
   if (set.resolve != nullptr && resolved_.shadows)
     set.half = shaders_.get("resolve_half_sun", &why);
+  // R162: the sun pass's slot made from the alternating module, by the renderer's own test.
+  const bool sun_alternates = sun_alternate_ != nullptr;
+  if (set.half != nullptr && sun_alternates)
+    set.sun_alternate = shaders_.get("sun_alternate", &why);
   if (set.resolve != nullptr && resolved_.gi_mode != GiMode::Off)
     set.gi =
         shaders_.get(scene_->has_terrain_materials() ? "gi_update_terrain" : "gi_update", &why);
+  const bool reflect_pass = water_reflect_pass_made(facts, resolved_.shadows) && !resolved_.direct;
+  if (set.resolve != nullptr && reflect_pass)  // R380: a stochastic fact picks its module too
+    set.water_reflect =
+        shaders_.get(water_reflect_pass_choice(facts, resolve_diagnose_).module, &why);
   set.one_draw = true;  // `create_pipeline_queue` keeps the queue off otherwise
   set.linear = linear_wanted();
   if (set.resolve == nullptr || (resolved_.shadows && set.half == nullptr) ||
-      (resolved_.gi_mode != GiMode::Off && set.gi == nullptr)) {
+      (sun_alternates && set.sun_alternate == nullptr) ||
+      (resolved_.gi_mode != GiMode::Off && set.gi == nullptr) ||
+      (reflect_pass && set.water_reflect == nullptr)) {
     set.refused = true;  // the meshes stay held, as for a failed entry (decision 6)
     set.error = why;
     return;
@@ -170,6 +181,8 @@ void SceneRenderer::request_fact_set(u32 lack) {
   // reload is a new entry, never the forgotten one's, which may stand `ready` with nothing made.
   set.key = hash_combine(set.resolve->hash, set.half != nullptr ? set.half->hash : 0u);
   set.key = hash_combine(set.key, set.gi != nullptr ? set.gi->hash : 0u);
+  if (set.water_reflect != nullptr) set.key = hash_combine(set.key, set.water_reflect->hash);
+  if (set.sun_alternate != nullptr) set.key = hash_combine(set.key, set.sun_alternate->hash);
   set.key = hash_combine(set.key, static_cast<u64>(set.facts));
   set.key = hash_combine(set.key, fact_generation_);
   gfx::PipelineQueueEntryDesc entry;
@@ -230,14 +243,26 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
                                       sizeof(u64), spec, set.made.half_sun, error)) {
       return false;
     }
+    // One creation for both modules (R162), as `describe_scene_pipelines` has one description:
+    // whatever specializes the sun pass specializes the alternating one.
     if ((resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u &&
         !gfx::create_compute_pipeline(
-            device, set.half->module, "sun_pass_main", layouts, sizeof(u64),
+            device, set.sun_alternate != nullptr ? set.sun_alternate->module : set.half->module,
+            set.sun_alternate != nullptr ? "sun_alternate_main" : "sun_pass_main", layouts,
+            sizeof(u64),
             resolve_diagnosed(spec,
                               set.pipeline_facts.water ? gfx::k_resolve_diagnose_pass_water : 0u),
             set.made.sun_pass, error)) {
       return false;
     }
+  }
+  // R380: beside the resolve that reads it, so the two shade a hit by the same facts.
+  if (set.water_reflect != nullptr &&
+      !gfx::create_compute_pipeline(
+          device, set.water_reflect->module, "water_reflect_main", layouts, sizeof(u64),
+          water_reflect_pass_choice(set.pipeline_facts, resolve_diagnose_).specialization,
+          set.made.water_reflect, error)) {
+    return false;
   }
   return set.gi == nullptr ||
          gfx::create_compute_pipeline(
@@ -285,6 +310,7 @@ void SceneRenderer::adopt_fact_set() {
     std::swap(pipelines_.sun_pass, made.sun_pass);
   }
   if (pending_.gi != nullptr) std::swap(pipelines_.gi_sample, made.gi_sample);
+  if (pending_.water_reflect != nullptr) std::swap(pipelines_.water_reflect, made.water_reflect);
   retired_set_ = made;
   made = FactPipelines{};
   retired_at_ = frames_ever_;

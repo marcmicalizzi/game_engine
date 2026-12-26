@@ -30,7 +30,7 @@ enum class Status : u8 {
   Ok,
   InvalidArgument,  // the caller's data is not a body, shape, or mesh we can build
   NotFound,         // a stale or null handle
-  LimitReached,     // a world limit (max bodies, debris cap, backend job count) is full
+  LimitReached,     // a world limit (max bodies or constraints, debris cap, job count) is full
   Unsupported,      // a combination the backend does not implement
   BackendError,     // the backend refused and said why in the log
 };
@@ -50,8 +50,10 @@ const char* status_name(Status status) noexcept;
 //   Kinematic  animation- or code-driven bodies (platforms, doors, a character's capsule).
 //              Tested against Moving and Debris; two kinematic bodies pass through each other
 //              because neither would respond.
-//   Query      collision geometry that exists only to be raycast or overlapped (triggers,
-//              cover volumes, aim probes). Never simulated against anything.
+//   Query      collision geometry that exists only to be raycast or overlapped (cover volumes,
+//              aim probes). Never simulated against anything, so a sensor (`BodyDesc::sensor`)
+//              in it reports nothing: a trigger that says who entered is a sensor in Static or
+//              Kinematic (physics.md, "Sensors").
 enum class Layer : u8 { Static, Moving, Debris, Kinematic, Query, Count };
 
 constexpr u32 k_layer_count = static_cast<u32>(Layer::Count);
@@ -123,6 +125,14 @@ struct SoftBodyId {
   constexpr explicit operator bool() const noexcept { return !is_null(); }
   constexpr bool operator==(const SoftBodyId&) const noexcept = default;
   constexpr auto operator<=>(const SoftBodyId&) const noexcept = default;
+};
+
+struct ConstraintId {
+  SlotHandle handle{};
+  constexpr bool is_null() const noexcept { return handle.is_null(); }
+  constexpr explicit operator bool() const noexcept { return !is_null(); }
+  constexpr bool operator==(const ConstraintId&) const noexcept = default;
+  constexpr auto operator<=>(const ConstraintId&) const noexcept = default;
 };
 
 }  // namespace engine::physics

@@ -6,8 +6,19 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/flora_motion.h>
+#include <systems/renderer/highlight_occlusion.h>
+#include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/water_caps.h>
+#include <systems/renderer/water_channel_flume.h>
+#include <systems/renderer/water_eye.h>
+#include <systems/renderer/water_live_detail.h>
+#include <systems/renderer/water_live_slope.h>
+#include <systems/renderer/water_march.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
@@ -62,7 +73,7 @@ ResolveClassPlan plan_resolve_classes(const ResolveClassFrame& frame, gfx::Pipel
   plan.classes = frame.water ? gfx::k_resolve_class_all
                              : gfx::k_resolve_class_all & ~gfx::k_resolve_class_water_mask;
   if (frame.mode == ResolveClassMode::Modules && frame.water && plain_module.valid() &&
-      !frame.open_sea && !frame.resample && !frame.measuring) {
+      !frame.open_sea && !frame.underwater && !frame.resample && !frame.measuring) {
     plan.plain = plan.classes & ~gfx::k_resolve_class_water_mask;
     plan.plain_module = plain_module;
   }
@@ -145,6 +156,7 @@ ResolveClassPlan SceneRenderer::plan_frame_classes(u64 frame_index, bool frame_p
   frame.one_draw = (frame_passes_on ? pipelines_.resolve_linear : pipelines_.resolve).valid();
   frame.water = scene.has_water();
   frame.open_sea = scene.water_open_instance() != gfx::k_no_water_open;
+  frame.underwater = frame.water && water_underwater_tunable();
   frame.resample = views_.resample();
   frame.measuring = resolve_stop_tunable(frame_index) != 0;
   frame.mask = resolve_class_measure_tunables().mask;
@@ -243,14 +255,50 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
         } else {
           folded.specialization = resolve_diagnosed(
               spec, resolve_diagnose_ | ((c + 1u) << gfx::k_resolve_diagnose_class_shift));
+          // R253: the choice's mirror cut (`resolve_pipeline_choice`), which `spec` predates.
+          surface_reflect_cut_specialize(folded.specialization,
+                                         resolved_.shadows && scene_->has_reflective_materials());
           // W369: the choice's own switch (`resolve_pipeline_choice`), which `spec` predates.
           if (resolved_.shadows && water && water_refract_objects_tunable())
             folded.specialization.set(gfx::k_spec_water_refract_objects, 1u);
+          // W365: a live body's lobe, on the water classes alone, with its switch on.
+          water_live_flume_specialize_class(folded.specialization, resolve_diagnose_, c);
+          // R274: its flow drawn, on the same classes, with its switch on.
+          water_live_detail_specialize_class(folded.specialization, resolve_diagnose_, c);
+          // R270: the choice's pane share, on every class.
+          if (scene_->gives_transmitted_share())
+            folded.specialization.set(gfx::k_spec_transmit_share, 1u);
           // W373: the choice's other water switch, on the water classes alone, off the default.
           water_shore_fade_specialize_class(folded.specialization, c);
+          // R462: the walk's constant, on every class, since each is made from the choice's module.
+          water_march_specialize(folded.specialization, water, resolved_.shadows);
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
+          // W133: on every class, where an open body carries whitecaps: past the sea's mesh its
+          // plane is drawn by the sky's class, and has to show the white the mesh does.
+          water_whitecaps_specialize(folded.specialization,
+                                     water && water_whitecaps_held(scene_->data()));
+          // W370: on every class of a scene with water, the sky's and the ground's included.
+          water_underwater_specialize(folded.specialization, water);
+          sward_shade_specialize(folded.specialization);     // G245: on every class
+          sward_card_law_specialize(folded.specialization);  // G305: the same
+          // R458: the same.
+          highlight_occlusion_specialize(folded.specialization);
+          // R461: on every class of a resolve that traces nothing.
+          lamp_maps_specialize(folded.specialization, resolved_.shadows);
+          // R380: the water classes read the pass's planes; where another class's draw meets the
+          // open sea it traces, as it did. A class with a module of its own (above) keeps the
+          // choice's whole word, this constant with it, so the sky's and the ground's modules read
+          // the planes: in a scene with an open sea the pass writes every pixel of them.
+          water_reflect_pass_specialize_class(folded.specialization, water && water_reflect_pass_,
+                                              c);
+          // R244: on every class, where the scene holds colours; R261: where it holds a tint.
+          vertex_color_specialize(folded.specialization, scene_->data().vertex_colors.any());
+          scene_tint_specialize(folded.specialization, scene_->data().tinted);
+          // W387: the choice's switch for the baked channels' wave, on the water classes alone.
+          water_channel_flume_specialize_class(folded.specialization, c);
+          scene_coat_specialize(folded.specialization, scene_->has_coated_materials());  // R469
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

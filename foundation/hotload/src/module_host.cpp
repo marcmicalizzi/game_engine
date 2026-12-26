@@ -441,25 +441,32 @@ struct HostCallbacks {
     if (g.hud_remove == nullptr) return Result::Unsupported;
     return g.hud_remove(g.user, id);
   }
+  // From ABI 14 these two grow as well (the white), and are copied as the element is: a state only
+  // as far as the module's `size` reaches, a request only as far as it does, the rest defaults.
   static Result graphics_state(void* host, GraphicsState* out) {
     const GameServices& g = self(host).game_;
-    if (out == nullptr || out->size < sizeof(GraphicsState)) return Result::InvalidArgument;
+    if (out == nullptr || out->size < k_graphics_state_v4_size) return Result::InvalidArgument;
     if (g.graphics_state == nullptr) return Result::Unsupported;
-    GraphicsState state;  // the host's own size, copied back over the module's
+    GraphicsState state;
     const Result r = g.graphics_state(g.user, state);
     if (r == Result::Ok) {
-      const u32 size = out->size;
-      *out = state;
-      out->size = size;
+      state.size = out->size;  // the module's, kept
+      const usize n = out->size < sizeof(GraphicsState) ? out->size : sizeof(GraphicsState);
+      std::memcpy(static_cast<void*>(out), &state, n);
     }
     return r;
   }
   static Result request_graphics(void* host, const GraphicsRequest* request) {
     const GameServices& g = self(host).game_;
-    if (request == nullptr || request->size < sizeof(GraphicsRequest))
+    if (request == nullptr || request->size < k_graphics_request_v4_size)
       return Result::InvalidArgument;
     if (g.request_graphics == nullptr) return Result::Unsupported;
-    return g.request_graphics(g.user, *request);
+    GraphicsRequest r;
+    const usize n =
+        request->size < sizeof(GraphicsRequest) ? request->size : sizeof(GraphicsRequest);
+    std::memcpy(static_cast<void*>(&r), request, n);
+    r.size = static_cast<u32>(n);
+    return g.request_graphics(g.user, r);
   }
   // ---- ABI 5: actors and the ground ----
   static Result actor_find(void* host, const char* name, u64 length, u32* out_actor) {

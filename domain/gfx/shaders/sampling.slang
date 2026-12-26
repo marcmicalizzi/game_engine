@@ -24,6 +24,11 @@
 
 // ---- random numbers -------------------------------------------------------------------------
 
+// `pcg_hash` and `rng_next` follow the code of Melissa O'Neill's pcg-c (include/pcg_variants.h, the
+// 32-bit RXS-M-XS output and its constants): Apache-2.0 OR MIT, taken under MIT, Copyright
+// 2014-2019 Melissa O'Neill and the PCG Project contributors; the licence was read at
+// raw.githubusercontent.com on 2026-12-24. Its notice is kept in third_party/LICENSES.md,
+// "Routines that follow a source".
 uint pcg_hash(uint v) {
   const uint state = v * 747796405u + 2891336453u;
   const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -37,6 +42,7 @@ uint rng_seed(uint2 pixel, uint sample_index, uint seed) {
   return pcg_hash(mixed + sample_index * 2654435761u);
 }
 
+// The same permutation over a carried state (pcg-c, as `pcg_hash` above).
 float rng_next(inout uint state) {
   state = state * 747796405u + 2891336453u;
   uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -94,26 +100,59 @@ float ggx_g1(float n_dot_v, float alpha) {
   return 2.0 * n_dot_v / max(denom, 1e-9);
 }
 
-// A half vector from the distribution of **visible** normals (Heitz 2018, "Sampling the GGX
-// Distribution of Visible Normals"): stretch the view into the hemispherical configuration,
-// sample the projected area of the visible hemisphere as a disc, unstretch. Local frame, z up,
-// `v` pointing away from the surface. Sampling visible normals rather than the whole
-// distribution is what keeps the estimator's variance finite at grazing angles, where half the
-// ordinary D-sampled normals are masked and thrown away.
+// Draws one micronormal of a GGX surface as the view meets it: with density
+// ggx_g1(v.z) * max(0, dot(v, m)) * brdf_d_ggx(m.z) / v.z per steradian. `v` is the unit view in
+// the surface's local frame, pointing away from the surface and above it, `alpha` the GGX width,
+// `u` two uniform numbers whose ends, 0 and 1, may both occur. The result is of unit length and
+// never below the surface.
+//
+// Method: Eric Heitz, "Sampling the GGX Distribution of Visible Normals", Journal of Computer
+// Graphics Techniques 7(4), 1-13, 2018. A surface of any width is a unit dome stretched sideways,
+// and the normals the view meets are the points spread evenly over that dome's outline as the view
+// sees it.
+//
+// Construction: one width means nothing depends on the compass direction of the view, so the dome
+// is worked in the upright plane that holds the view and the normal, where the view is a sine and a
+// cosine, and the result is turned to the view's heading at the end.
 float3 sample_ggx_vndf(float3 v, float alpha, float2 u) {
-  const float3 vh = normalize(float3(alpha * v.x, alpha * v.y, v.z));
-  const float len_sq = vh.x * vh.x + vh.y * vh.y;
-  const float3 t1 =
-      len_sq > 0.0 ? float3(-vh.y, vh.x, 0.0) * rsqrt(len_sq) : float3(1.0, 0.0, 0.0);
-  const float3 t2 = cross(vh, t1);
-  const float r = sqrt(u.x);
-  const float phi = 2.0 * k_brdf_pi * u.y;
-  const float p1 = r * cos(phi);
-  float p2 = r * sin(phi);
-  const float s = 0.5 * (1.0 + vh.z);
-  p2 = (1.0 - s) * sqrt(max(0.0, 1.0 - p1 * p1)) + s * p2;
-  const float3 nh = p1 * t1 + p2 * t2 + sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2)) * vh;
-  return normalize(float3(alpha * nh.x, alpha * nh.y, max(0.0, nh.z)));
+  // The view's horizontal run and its heading. A run under 1e-15 is far below what the unit view
+  // resolves: it counts as none, and then any heading serves. The bound also keeps the square clear
+  // of the smallest numbers a float holds.
+  const float run_squared = v.x * v.x + v.y * v.y;
+  float run = 0.0;
+  float2 heading = float2(1.0, 0.0);
+  if (run_squared > 1.0e-30) {
+    run = sqrt(run_squared);
+    heading = float2(v.x / run, v.y / run);
+  }
+
+  // The view that sees the unit dome as `v` sees the stretched one: its tilt from the normal.
+  const float reach = alpha * run;
+  const float view_length = sqrt(reach * reach + v.z * v.z);
+  const float tilt_sin = reach / view_length;
+  const float tilt_cos = v.z / view_length;
+
+  // An even point of the unit disk, x level and y climbing towards the normal. Each upright chord
+  // is then shrunk towards its upper end by the one factor that lays its lower end on the dome's
+  // rim; `drop` is the depth below the upper end after that.
+  const float radius = sqrt(u.x);
+  const float angle = 2.0 * k_brdf_pi * u.y;
+  const float x = radius * cos(angle);
+  const float half_chord = sqrt(saturate(1.0 - x * x));
+  const float drop = (0.5 + 0.5 * tilt_cos) * (half_chord - radius * sin(angle));
+  const float y = half_chord - drop;
+
+  // The dome's height towards the view over that point: half_chord^2 - y^2, written as a product.
+  const float toward_view = sqrt(saturate(drop * (2.0 * half_chord - drop)));
+
+  // The dome point along the heading and along the normal. On the rim `up` is zero, and rounding
+  // may take it to either side.
+  const float ahead = toward_view * tilt_sin - y * tilt_cos;
+  const float up = saturate(toward_view * tilt_cos + y * tilt_sin);
+
+  // Back to the surface's own width, and to the view's heading.
+  return normalize(float3(alpha * (ahead * heading.x - x * heading.y),
+                          alpha * (ahead * heading.y + x * heading.x), up));
 }
 
 // Density of a **direction** produced by reflecting `v` about a VNDF half vector, per steradian.
@@ -129,7 +168,8 @@ float ggx_vndf_pdf(float3 v, float3 l, float alpha) {
 // The same density for a reflection that went **below** the surface (l.z < 0): a VNDF half vector
 // far enough from the normal reflects a grazing view under the plane. A sheet ends the path there;
 // foliage keeps the direction (its back lobe), so its mixture density must count the GGX
-// sampler's share of it as well as the back lobe's (R164-3, review B5). Zero above the surface.
+// sampler's share of it as well as the back lobe's (R164-3, review B5), and so does a coat's draw,
+// whose plane may lean from the surface's (R469). Zero above the surface.
 float ggx_vndf_pdf_below(float3 v, float3 l, float alpha) {
   if (v.z <= 0.0 || l.z >= 0.0) return 0.0;
   const float3 h = normalize(v + l);
@@ -149,6 +189,18 @@ float specular_probability(float3 albedo, float metallic, float n_dot_v, float3 
   const float total = specular + diffuse;
   if (total <= 1e-6) return 0.5;
   return clamp(specular / total, 0.05, 0.95);
+}
+
+// How often a clear coat's lobe is sampled (R469; brdf.slang, "a clear coat"): its share of the view
+// against what the surface under it has left to return, clamped as the pick above and unbiased for
+// the same reason. `albedo` is what the diffuse lobe keeps of the base colour.
+float coat_probability(float share, float3 albedo, float metallic, float3 fresnel) {
+  const float specular = sampling_luminance(fresnel);
+  const float under =
+      specular + (1.0 - metallic) * sampling_luminance(albedo) * (1.0 - specular);
+  const float total = share + (1.0 - share) * under;
+  if (total <= 1e-6) return 0.5;
+  return clamp(share / total, 0.05, 0.95);
 }
 
 // The density of a direction under the two-lobe mixture, which is what the estimator divides by:

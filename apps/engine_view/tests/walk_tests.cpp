@@ -318,6 +318,69 @@ TEST_CASE("walk: a session header's walk block reads back, and another walk vers
   CHECK(error.find("crouch") != std::string::npos);
 }
 
+// **A log that may hold its walker is refused by a reader that does not know how** (W200; walk.h,
+// `k_walk_version_held`): such a reader takes `k_walk_version` alone and would step on the ticks
+// the recording held. Red when a held block is written under the version every reader takes, or an
+// unheld one under any other, and when a block is read whose version and `hold_s` disagree.
+TEST_CASE("walk: a held walk's log is written under a version of its own") {
+  // Above the version it stands beside, never equal to it (walk.h): a change that moves one and
+  // forgets the other fails here.
+  CHECK(view::k_walk_version_held > view::k_walk_version);
+  view::SessionHeader held = walk_header();
+  held.walk.hold_s = 0.5f;
+  held.has_holds = true;
+  const JsonValue unheld_json = view::session_to_json(walk_header());
+  const JsonValue held_json = view::session_to_json(held);
+  u64 version = 0;
+  REQUIRE(unheld_json.find("walk")->find("version")->get_u64(version));
+  CHECK(version == view::k_walk_version);
+  REQUIRE(held_json.find("walk")->find("version")->get_u64(version));
+  CHECK(version == view::k_walk_version_held);
+  CHECK(version != view::k_walk_version);
+  view::SessionHeader back;
+  std::string error;
+  REQUIRE_MESSAGE(view::session_from_json(held_json, back, &error), error);
+  CHECK(back.walk.hold_s == 0.5f);
+  CHECK(back.has_holds);
+  const auto refused_under = [&](const JsonValue& json, u32 as) {
+    JsonValue changed = json;
+    JsonValue walk = *changed.find("walk");
+    walk.set("version", static_cast<u64>(as));
+    changed.set("walk", std::move(walk));
+    error.clear();
+    return !view::session_from_json(changed, back, &error) &&
+           error.find("walk integration version") != std::string::npos;
+  };
+  CHECK(refused_under(held_json, view::k_walk_version));
+  CHECK(refused_under(unheld_json, view::k_walk_version_held));
+}
+
+// **A journal's header has no holds to replay, and its replay does not pretend to** (W200;
+// fly_camera.h, `run_journal_to`): the header is written as the session begins, so a session that
+// died left an empty list, which a replay would read as a walk never held. Red when the empty list
+// is kept, and when a journal of a session that could not hold loses its landings or anything else.
+TEST_CASE("walk: a journal of a held walk is replayed by the replay's own holds") {
+  view::SessionHeader unheld = walk_header();
+  unheld.walk.landing_s = 0.5f;
+  unheld.has_landings = true;
+  unheld.ticks = 7;
+  view::SessionHeader run = unheld;
+  CHECK_FALSE(view::run_journal_to(run, 900));
+  CHECK(run.ticks == 900);
+  CHECK(run.has_landings);
+  view::SessionHeader held = unheld;
+  held.walk.hold_s = 0.5f;
+  held.has_holds = true;
+  CHECK(view::run_journal_to(held, 900));
+  CHECK(held.ticks == 900);
+  CHECK_FALSE(held.has_holds);
+  CHECK_FALSE(held.has_landings);
+  CHECK(held.walk.hold_s == 0.5f);
+  // Nothing goes back: a journal's last tick below the header's leaves the header's.
+  CHECK_FALSE(view::run_journal_to(run, 12));
+  CHECK(run.ticks == 900);
+}
+
 // **The crouch layer's pose** (crouch_pose.h; apps.md "The crouch layer"): on a body of its own in
 // centimetres — hips at 95, knees at 50 a little ahead, ankles at 8, the trunk's pivot at 105, the
 // eye at 165 and 8 ahead — a full crouch's 0.55 m: the turns put each ankle back where it stood
@@ -853,10 +916,15 @@ void ask_teleports(void* user, const view::FlySession& session, const input::Inp
 
 // A session over the stair scene from 5 m over the floor, started walking, with `asked`'s
 // teleports. `map` is the caller's and outlives the session: the session's input state keeps its
-// address (input.h `InputState::set_map`) and reads it every tick.
+// address (input.h `InputState::set_map`) and reads it every tick. `landings`, when given, are the
+// ticks each jump waits before it lands, in order, as a recording's header gives them (W239): this
+// scene has no ground to read, so without them every jump lands at once.
 void start_on_floor(view::FlySession& session, view::Walker& walker, GameTeleports& asked,
-                    const input::ActionMap& map) {
+                    const input::ActionMap& map, std::span<const u32> landings = {}) {
   view::SessionHeader header = walk_header();
+  header.has_landings = !landings.empty();
+  for (const u32 ticks : landings)
+    header.landings.push_back(ticks);
   header.start.position = WorldPos{0.0, 5.0, 3.0};
   header.start.yaw = 0.0f;
   header.start.pitch = 0.0f;
@@ -991,7 +1059,7 @@ TEST_CASE("walk: with no terrain, a door's teleport over nothing is answered by 
   frame.before_ticks(session);
   for (u64 t = 10; t <= 15; ++t)
     cursor = session.run(no_events, cursor, SimTick{t});
-  frame.drawn(session.camera(), 1, view::CameraMode::walk, session.teleports());
+  frame.drawn(session.camera(), 1, view::CameraMode::walk);
   CHECK(session.teleports() == 0);
   CHECK(session.teleports_refused() == 1);
   CHECK(door.last_answer().number == n);
@@ -1009,12 +1077,145 @@ TEST_CASE("walk: with no terrain, a door's teleport over nothing is answered by 
   frame.before_ticks(session);
   for (u64 t = 16; t <= 30; ++t)
     cursor = session.run(no_events, cursor, SimTick{t});
-  frame.drawn(session.camera(), 2, view::CameraMode::walk, session.teleports());
+  frame.drawn(session.camera(), 2, view::CameraMode::walk);
   CHECK(session.teleports() == 1);
   CHECK(session.teleports_refused() == 1);
   CHECK(door.last_answer().number == m);
   CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
   CHECK(door.last_answer().frame == 2u);
+}
+
+TEST_CASE("walk: with no terrain, a door's teleport is answered by its own end beside a game's") {
+  // W354: until it the door read the session's two counts, which a game's teleports move as well,
+  // so a game's landing or refusal in the frame's ticks answered the door's write. Every frame
+  // below but the last was answered wrongly; each says how.
+  const renderer::SceneData scene = stair_scene();
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  if (std::string(k_collision) != "physics") {
+    MESSAGE("no physics in this build: a scene with no terrain has no walker to teleport");
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  const WorldPos over_nothing{50.0, 5.0, 0.0};  // 40 m past the floor's edge
+  const WorldPos over_landing{0.0, 5.0, -6.8};  // the stair's landing, its top at 1.26
+  const WorldPos over_floor{3.0, 5.0, 3.0};     // the floor, its top at 0
+  const WorldPos over_west{-3.0, 5.0, 3.0};     // the floor again, 6 m away
+  // The ticks each jump that begins to wait does wait, in the order they begin.
+  const u32 waits[] = {0, 0, 0, 3, 4, 4, 4};
+  GameTeleports asked;
+  const input::ActionMap map = view::default_fly_map();  // declared first: outlives the session
+  view::FlySession session;
+  start_on_floor(session, walker, asked, map, waits);
+  REQUIRE(session.walking());
+  view::CameraDoor door;
+  door.configure(false, true);
+  view::DoorFrame frame(&door);
+  u32 cursor = 0;
+  u64 at = 0;
+  const auto run_to = [&](u64 tick) {
+    while (at < tick)
+      cursor = session.run(std::span<const input::RawEvent>{}, cursor, SimTick{++at});
+  };
+  const auto post = [&](const WorldPos& to) {
+    view::CameraWrite write;
+    write.kind = view::CameraWriteKind::teleport;
+    write.position = to;
+    const u64 number = door.post(write);
+    frame.before_ticks(session);
+    return number;
+  };
+  const auto draw = [&](u64 index) {
+    frame.drawn(session.camera(), index, view::CameraMode::walk);
+  };
+  run_to(9);
+
+  // Frame 1: the door's is refused at tick 10, a game's lands at tick 12. Was `applied`.
+  asked.tick[0] = 12;
+  asked.to[0] = over_landing;
+  const u64 refused = post(over_nothing);
+  run_to(15);
+  draw(1);
+  CHECK(session.teleports() == 1);
+  CHECK(session.teleports_refused() == 1);
+  CHECK(door.last_answer().number == refused);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::refused_over_nothing);
+  CHECK(std::fabs(walker.feet().y - 1.26) < 0.05);
+
+  // Frame 2: a game asks at the tick that would have taken the door's, and stands in its place;
+  // the game's is refused. Was `refused_over_nothing`, of a place that has ground.
+  asked.tick[0] = 16;
+  asked.to[0] = over_nothing;
+  const u64 replaced = post(over_floor);
+  run_to(16);
+  draw(2);
+  CHECK(session.teleports() == 1);
+  CHECK(session.teleports_refused() == 2);
+  CHECK(door.last_answer().number == replaced);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::refused_replaced);
+
+  // Frame 3: a game's teleport asked at tick 20 is refused at tick 23, the tick that takes the
+  // door's, which waits four ticks more. Was `refused_over_nothing`, before it had landed.
+  asked.tick[0] = 20;
+  run_to(22);
+  CHECK(session.teleports_refused() == 2);
+  const u64 waiting = post(over_floor);
+  run_to(23);
+  draw(3);
+  CHECK(session.teleports_refused() == 3);
+  CHECK(session.teleports() == 1);
+  CHECK(door.last_answer().number == replaced);  // no answer yet
+  // Frame 4: landed at tick 27, and answered so. Was left at frame 3's refusal.
+  run_to(26);
+  CHECK(session.teleports() == 1);
+  run_to(30);
+  draw(4);
+  CHECK(session.teleports() == 2);
+  CHECK(door.last_answer().number == waiting);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
+  CHECK(door.last_answer().frame == 4u);
+  CHECK(std::fabs(walker.feet().x - 3.0) < 0.05);
+  CHECK(std::fabs(walker.feet().y) < 0.05);
+
+  // Frame 5: the door's, taken at tick 31, waits; a game's at tick 33 moves where the jump lands,
+  // at tick 35, four ticks after it was first asked for. Was `applied`, at the game's place.
+  asked.tick[0] = 33;
+  asked.to[0] = over_west;
+  const u64 moved = post(over_landing);
+  run_to(32);
+  draw(5);
+  CHECK(door.last_answer().number == waiting);  // no answer yet
+  run_to(36);
+  draw(6);
+  CHECK(session.teleports() == 3);
+  CHECK(door.last_answer().number == moved);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::refused_replaced);
+  CHECK(std::fabs(walker.feet().x + 3.0) < 0.05);
+
+  // Frame 7: the walk is left while the door's waits. Taken at tick 37 and due at tick 41, it lands
+  // at tick 39, the press's, as a flight's does: the camera at the place asked for, 5 m up and not
+  // at an eye's height over the landing, and the write `applied`. The counts answered this one
+  // rightly too; it fails if the walk's leaving does not tell the request its end (`on_tick`'s
+  // `end_teleport` beside `forget_landing`), which leaves the door waiting and frame 6's answer.
+  const input::RawEvent leave[] = {key(39, k_key_f, true), key(40, k_key_f, false)};
+  const u64 left = post(over_landing);
+  run_to(38);
+  draw(7);
+  CHECK(session.walking());
+  CHECK(door.last_answer().number == moved);  // no answer yet
+  u32 pressed = 0;
+  while (at < 40)
+    pressed = session.run(leave, pressed, SimTick{++at});
+  draw(8);
+  CHECK_FALSE(session.walking());
+  CHECK(session.teleports() == 4);
+  CHECK(session.teleports_refused() == 3);
+  CHECK(door.last_answer().number == left);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
+  CHECK(door.last_answer().frame == 8u);
+  CHECK(std::fabs(session.state().position.y - 5.0) < 0.05);
+  CHECK(std::fabs(session.state().position.z + 6.8) < 0.05);
 }
 
 TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next drop stands") {
@@ -1300,6 +1501,202 @@ TEST_CASE("walk: a walker on a floor above the water's level stays dry over floo
   CHECK(walked.stats.wading_ticks == 0u);
   CHECK(walked.stats.max_depth_m == 0.0f);
   CHECK(walked.feet.x > 2.9);  // full speed: 3 m in 2 s
+}
+
+namespace {
+
+// The room of the two cases below, under the waves' terrain (about a metre either side of 0): 20 m
+// a side, its floor's top at -12 m and its ceiling 3 m over it.
+constexpr f64 k_room_floor = -12.0;
+constexpr f64 k_room_ceiling = -9.0;
+
+// The space that holds it, declared a tenth of a metre under its floor.
+void declare_space(renderer::SceneData& scene, f64 x0, f64 x1, f64 floor_m, f64 roof_m,
+                   const char* name) {
+  scene::TerrainSpace space;
+  space.name = name;
+  space.polygon = {WorldPos{x0, 0.0, -10.0}, WorldPos{x1, 0.0, -10.0}, WorldPos{x1, 0.0, 10.0},
+                   WorldPos{x0, 0.0, 10.0}};
+  space.floor_m = floor_m;
+  space.roof_m = roof_m;
+  std::string error;
+  REQUIRE_MESSAGE(scene.terrain.spaces.build({&space, 1}, {}, &error), error);
+}
+
+// The floor (`floor_scene`'s box) and a second instance of the same mesh as the ceiling.
+renderer::SceneData room_scene(bool declared) {
+  renderer::SceneData scene = floor_scene(true, static_cast<f32>(k_room_floor));
+  std::string error;
+  renderer::SceneInstance ceiling;
+  ceiling.transform.position = Vec3{0.0f, static_cast<f32>(k_room_ceiling), 0.0f};
+  gfx::InstanceDesc desc;
+  REQUIRE_MESSAGE(renderer::make_instance(scene, ceiling, scene.pair_count, desc, &error), error);
+  scene.instances.push_back(desc);
+  // Copied first: a push of the vector's own element would read it after the vector has moved.
+  const u16 collider = scene.instance_colliders[0];
+  scene.instance_colliders.push_back(collider);
+  scene.pair_count += scene.parts[0].cluster_count;
+  if (declared) declare_space(scene, -10.0, 10.0, k_room_floor - 0.1, k_room_ceiling, "platform");
+  return scene;
+}
+
+struct RoomWalk {
+  bool physical = false;
+  bool refused = false;
+  bool ready = false;    // `ground_ready` at every tick
+  f64 worst_m = 0.0;     // the feet's largest distance from the floor's top
+  f64 overhead_m = 0.0;  // `collision_ground` over the room, at the end
+  bool overhead = false;
+  WorldPos feet{};
+  view::WalkStats stats;
+};
+
+// Put down from the middle of the room's air, then four seconds east.
+RoomWalk walk_room(const renderer::SceneData& scene) {
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  RoomWalk out;
+  out.physical = std::string(walker.collision()) == "physics";
+  (void)walker.drop(WorldPos{-4.0, -10.5, 0.0});
+  out.refused = walker.refused();
+  if (!out.physical || out.refused) return out;
+  out.ready = walker.ground_ready();
+  view::WalkInput in;
+  in.move = Vec2{0.0f, 1.0f};
+  in.yaw = -1.5707963f;  // +x
+  for (u32 t = 0; t < 960; ++t) {
+    (void)walker.step(in);
+    out.ready = out.ready && walker.ground_ready();
+    out.worst_m = std::max(out.worst_m, std::fabs(walker.feet().y - k_room_floor));
+  }
+  out.feet = walker.feet();
+  out.stats = walker.stats();
+  out.overhead = walker.collision_ground(out.feet.x, out.feet.z, out.overhead_m);
+  return out;
+}
+
+}  // namespace
+
+// **A room under the street** (W323; terrain.md, "Spaces under the ground"): the terrain overhead
+// is still, so nothing moves a walker off its floor, and the declaration moves nothing either: the
+// walk is the one the same scene without it gives, to the bit.
+TEST_CASE(
+    "walk: a walker stands in a declared room under a still terrain and walks it to the same end "
+    "twice") {
+  const renderer::SceneData scene = room_scene(true);
+  const RoomWalk a = walk_room(scene);
+  if (!a.physical) {
+    // Following the ground there is no floor to know of: refused, not put on the street.
+    MESSAGE("no physics in this build: the drop inside the space is refused");
+    CHECK(a.refused);
+    return;
+  }
+  REQUIRE_FALSE(a.refused);
+  MESSAGE("feet (" << a.feet.x << ", " << a.feet.y << "), at most " << a.worst_m
+                   << " m off the floor, walked " << a.stats.distance_m << " m, hash "
+                   << a.stats.hash);
+  CHECK(a.ready);
+  CHECK(a.worst_m < static_cast<f64>(k_feet_slack));
+  CHECK(a.feet.x > 1.8);  // six metres from -4 at a walk
+  CHECK(a.stats.climb_m < 0.05);
+  // The place's ground is still the street: what the ears' shelter and a game ask by (x, z).
+  REQUIRE(a.overhead);
+  CHECK(a.overhead_m > -2.0);
+  const RoomWalk b = walk_room(scene);
+  CHECK(a.stats.hash == b.stats.hash);
+  CHECK(a.feet == b.feet);
+  const RoomWalk undeclared = walk_room(room_scene(false));
+  CHECK(a.stats.hash == undeclared.stats.hash);
+  CHECK(a.feet == undeclared.feet);
+}
+
+// **No floor in a space is nothing to stand on** (W323), as no collision is with no terrain (W303):
+// the street overhead is not what a camera in a tunnel is put down on.
+TEST_CASE("walk: a drop in a declared space with nothing under it is refused, naming the place") {
+  const WorldPos inside{2.0, -11.5, 3.0};
+  renderer::SceneData scene = waves_scene();
+  std::string error;
+  {
+    // Undeclared, the same drop comes up to the surface: what the declaration is for.
+    view::Walker walker;
+    REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+    (void)walker.drop(inside);
+    CHECK_FALSE(walker.refused());
+    CHECK(walker.feet().y > -2.0);
+  }
+  declare_space(scene, -10.0, 10.0, -14.0, -9.0, "bore");
+  view::Walker walker;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  REQUIRE(walker.available());
+  CHECK(std::string(walker.collision()) == k_collision);
+  CHECK(walker.player());  // over a terrain there is one to wait for before its first drop
+  // Put down outside it first: on the street over it, and beside it at its own height.
+  for (const WorldPos outside : {WorldPos{2.0, 20.0, 3.0}, WorldPos{20.0, -11.5, 3.0}}) {
+    (void)walker.drop(outside);
+    CHECK_FALSE(walker.refused());
+    CHECK(walker.player());
+    CHECK(walker.feet().y > -2.0);
+  }
+  CHECK(walker.summary_json().find("refusals") == nullptr);
+  const WorldPos back = walker.drop(inside);
+  CHECK(walker.refused());
+  CHECK_FALSE(walker.player());
+  CHECK(back == inside);  // the camera flies on from where it was
+  CHECK(walker.stats().drops == 2u);
+  const JsonValue summary = walker.summary_json();
+  const JsonValue* refusals = summary.find("refusals");
+  REQUIRE(refusals != nullptr);
+  u64 count = 0;
+  CHECK(refusals->get_u64(count));
+  CHECK(count == 1u);
+  const JsonValue* at = summary.find("refused_at");
+  REQUIRE(at != nullptr);
+  REQUIRE(at->size() == 3);
+  const f64 expected[3] = {inside.x, inside.y, inside.z};
+  for (usize k = 0; k < 3; ++k) {
+    f64 value = 0.0;
+    CHECK((*at)[k].get_f64(value));
+    CHECK(value == expected[k]);
+  }
+  // Refused is not stopped: the next drop that finds ground stands on it.
+  (void)walker.drop(WorldPos{2.0, 20.0, 3.0});
+  CHECK_FALSE(walker.refused());
+  CHECK(walker.player());
+  // A teleport refused leaves the walker standing where it stood, a player still.
+  (void)walker.teleport(inside);
+  CHECK(walker.refused());
+  CHECK(walker.player());
+}
+
+// A space open to the sky, a dry dock whose heights hold the surface and 0 m (W323). A question by
+// place is asked at y = 0 (`collision_ground`) and is still answered there. The ground-follow has
+// no floor to meet, so the dock is an edge it stops at rather than a ground it walks over.
+TEST_CASE(
+    "walk: over a space open to the sky a place has its ground, and the ground-follow stops") {
+  renderer::SceneData scene = waves_scene();
+  declare_space(scene, 1.5, 10.0, -6.0, 5.0, "dock");
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  (void)walker.drop(WorldPos{0.0, 20.0, 0.0});
+  REQUIRE_FALSE(walker.refused());
+  if (std::string(walker.collision()) == "physics") {
+    f64 height = 0.0;
+    REQUIRE(walker.collision_ground(5.0, 0.0, height));
+    CHECK(std::fabs(height) < 2.0);
+    MESSAGE("physics in this build: the walker stands on what its collision holds");
+    return;
+  }
+  view::WalkInput in;
+  in.move = Vec2{0.0f, 1.0f};
+  in.yaw = -1.5707963f;  // +x
+  for (u32 t = 0; t < 480; ++t)
+    (void)walker.step(in);
+  CHECK(walker.feet().x > 1.45);
+  CHECK(walker.feet().x <= 1.5005);  // the edge itself is outside, to the nearest millimetre
+  (void)walker.drop(WorldPos{4.0, 20.0, 0.0});
+  CHECK(walker.refused());
 }
 
 #if ENGINE_VIEW_WALK_PHYSICS

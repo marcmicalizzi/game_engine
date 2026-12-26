@@ -673,6 +673,21 @@ TEST_CASE("animation: a host with no flecs drives the capability through Id128 a
   u32 count = 0;
   CHECK_FALSE(animation.joint_run(a, first, count));
   CHECK(count == 0);
+
+  // What a host asks before it changes anything (S36): whether the world holds the id, and which
+  // skeleton an attached entity rides — still, at LOD3, where it has no slot. An entity nothing
+  // attached is held and rides none; an id the world does not hold is neither.
+  const Id128 c = Id128::from_seed(0xc0ffee, 3);
+  commands.create(c);
+  commands.apply();
+  Id128 rides;
+  CHECK(animation.holds(a));
+  REQUIRE(animation.skeleton(a, rides));
+  CHECK(rides == fixture.skeleton);
+  CHECK(animation.holds(c));
+  CHECK_FALSE(animation.skeleton(c, rides));
+  CHECK_FALSE(animation.holds(Id128::from_seed(0xc0ffee, 99)));
+  CHECK_FALSE(animation.skeleton(Id128::from_seed(0xc0ffee, 99), rides));
 }
 
 TEST_CASE("animation: the displacement bound covers every vertex at every phase of a clip") {

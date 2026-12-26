@@ -314,6 +314,72 @@ TEST_CASE(
                                         << " cascades hold the rolled slices");
 }
 
+// **Ground laid round an eye far from the load's bounds** (R436): the end of `desert-endless`'s
+// flight, 9.3 km from the middle of a load 4.3 km in radius, looking back at it with a low sun
+// behind. Fit to the load alone the first slice starts 4.9 km out and the last cascade is the
+// load's own sphere, and a caster three kilometres behind a receiver is past the depth of the
+// cascade that receiver reads. Given how far the ground is drawn, the slices start at the eye, no
+// cascade is the load's, and the cascade a receiver reads holds that caster.
+TEST_CASE("renderer: the cascades hold the ground laid round an eye far from the scene's bounds") {
+  std::string error;
+  ViewSet views;
+  REQUIRE(views.build(ViewSetDesc{}, 1280, 720, &error));
+  const WorldPos center = WorldPos::origin();
+  const f32 radius = 4344.5f;
+  const Vec3 outward = normalize(Vec3{8242.6f, 0.0f, -4242.6f});
+  Camera camera;
+  camera.position = absolute(WorldPos::origin(), Vec3{8242.6f, 90.0f, -4242.6f});
+  camera.target = camera.position + outward * -700.0f;
+  camera.znear = 0.1f;
+  views.update(camera);
+  const f32 elevation = radians(8.0f);
+  const Vec3 sun = outward * std::cos(elevation) + Vec3{0.0f, std::sin(elevation), 0.0f};
+  // Sand 200 m ahead and 90 m down, and a caster 3 km from it towards the sun.
+  const Vec3 sand = outward * -200.0f + Vec3{0.0f, -90.0f, 0.0f};
+  const Vec3 caster = sand + sun * 3000.0f;
+  const auto inside = [](const ShadowCascades& cascades, u32 c, Vec3 p) {
+    const Vec4 clip = cascades.cascades[c].view_proj * Vec4{p.x, p.y, p.z, 1.0f};
+    return std::fabs(clip.x) <= 1.0f && std::fabs(clip.y) <= 1.0f && clip.z >= 0.0f &&
+           clip.z <= 1.0f;
+  };
+  // The cascade the resolve reads for a surface: the first that holds it; the count for none.
+  const auto reads = [&](const ShadowCascades& cascades, Vec3 p) {
+    u32 c = 0;
+    while (c < cascades.count && !inside(cascades, c, p))
+      ++c;
+    return c;
+  };
+
+  ShadowCascades load;
+  fit_shadow_cascades(views, camera, sun, center, radius, ShadowFit{}, load);
+  const f32 to_center = static_cast<f32>(length(camera.position - center));
+  CHECK(load.splits[0] == doctest::Approx(to_center - radius).epsilon(1e-4));
+  REQUIRE(load.count >= 1);
+  CHECK(load.scene_bounds[load.count - 1]);
+  const u32 before = reads(load, sand);
+  const bool caster_before = before < load.count && inside(load, before, caster);
+  CHECK_FALSE(caster_before);
+
+  ShadowFit fit;
+  fit.ground_reach_m = 200'000.0f;
+  ShadowCascades ground;
+  fit_shadow_cascades(views, camera, sun, center, radius, fit, ground);
+  REQUIRE(ground.count == 4);
+  CHECK(ground.splits[0] == camera.znear);
+  CHECK(ground.splits[4] == load.splits[load.count]);  // the maps reach as deep as they did
+  for (u32 c = 0; c < ground.count; ++c)
+    CHECK_FALSE(ground.scene_bounds[c]);
+  check_corners(views, camera, ground);
+  const u32 now = reads(ground, sand);
+  REQUIRE(now < ground.count);
+  CHECK(inside(ground, now, caster));
+  MESSAGE("the load's fit: " << load.count << " cascade(s) from " << load.splits[0]
+                             << " m, the sand read from cascade " << before
+                             << "; the ground's: " << ground.count << " from " << ground.splits[0]
+                             << " m, the sand read from cascade " << now << " at "
+                             << ground.cascades[now].texel_world * 100.0f << " cm a texel");
+}
+
 // **The hybrid's cascades begin where its rays hand over** (R103; renderer.md, "Rays near, maps
 // far"). With `ShadowFit::begin_distance` the first slice starts at the least view depth a point
 // that far from the eye can have — the distance over the widest corner ray's secant — so every

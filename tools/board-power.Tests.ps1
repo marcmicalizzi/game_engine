@@ -9,7 +9,9 @@
   the percentiles, `[N/A]`, a card nvidia-smi does not find, no window at all), and a stand-in for
   nvidia-smi (ENGINE_BOARD_POWER_SMI, a script printing a line every 50 ms until it is stopped) is
   started and stopped: the samples land in the run's folder and the sampler is gone afterwards,
-  also when the tool that started it ends without running its `finally`. Then tools/flythrough.ps1
+  also when the tool that started it ends without running its `finally`. The link's sampler (R227)
+  runs over a stand-in that prints only when its count is reached, and is stopped in mid-round: it
+  leaves by itself and its file holds whole rounds. Then tools/flythrough.ps1
   over a stand-in engine-view puts the watts of its measured window in summary.json and the table,
   and tools/frame-budget.ps1 -FromSummaries reports them as a column held to no limit.
 
@@ -19,6 +21,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'lib/BoardPower.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
@@ -29,7 +32,11 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { Write-Host "       threw: $($_.Exception.Message)"; $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    Get-TestChildReport | ForEach-Object { Write-Host "       $_" }
+  }
 }
 
 # A sampler line as nvidia-smi writes it (local time), `ms` after a fixed local instant.
@@ -77,9 +84,52 @@ $localMin = [int]([DateTimeOffset]$t0).Offset.TotalMinutes
 $off = Read-BoardPowerSamples -Lines @((Line 0 '400')) -OffsetMinutes ($localMin + 60)
 Test-That 'a stamp is read in the sampler''s own offset' { $off.Samples[0].UnixMs -eq ($t0ms - 3600000) }
 
+Write-Host 'the link beside the watts (R227)'
+# Twelve seconds of `nvidia-smi dmon -s pucvmt -o DT -d 1` recorded beside a flight on 2026-11-30:
+# the sampler's own form (`-s t`) has fewer columns, and both are read by the header's names. Its
+# header comes twice and its clock skips a second, as dmon's does.
+$dmon = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'testdata/dmon-link.txt'))
+$link = Read-BoardLinkSamples -Lines $dmon -OffsetMinutes 0
+$l0 = [DateTimeOffset]::new(2026, 11, 30, 15, 23, 0, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+Test-That 'every row of the recording is a sample, its columns found by name, the headers none' {
+  $link.Samples.Count -eq 10 -and -not $link.Said -and $link.Samples[0].UnixMs -eq ($l0 + 12000) -and
+  $link.Samples[0].rx_mb_s -eq 348 -and $link.Samples[0].tx_mb_s -eq 8 -and
+  $link.Samples[4].UnixMs -eq ($l0 + 16000) -and $link.Samples[4].rx_mb_s -eq 67 -and $link.Samples[4].tx_mb_s -eq 111
+}
+# From 14 s to 21 s: the stamps 14, 15, 16, 18, 19 and 20, whose whole seconds lie inside it.
+$lw = Get-BoardLinkWindow -Samples $link.Samples -Windows @([pscustomobject]@{ repeat = 0; start_unix_ms = $l0 + 14000; end_unix_ms = $l0 + 21000 })
+Test-That 'a window''s whole seconds are reduced as the watts are' {
+  $lw.count -eq 6 -and -not $lw.absent -and $lw.rx_mb_s.median -eq 364.5 -and $lw.rx_mb_s.p10 -eq 69 -and
+  $lw.rx_mb_s.p90 -eq 696.5 -and $lw.tx_mb_s.median -eq 92.5
+}
+$lp = Get-BoardLinkWindow -Samples $link.Samples -Windows @([pscustomobject]@{ repeat = 0; start_unix_ms = $l0 + 14001; end_unix_ms = $l0 + 20999 })
+Test-That 'a second the window only partly holds is left out at both ends' { $lp.count -eq 4 }
+$own = Read-BoardLinkSamples -OffsetMinutes 0 -Lines @('#Date       Time        gpu  rxpci  txpci', '#YYYYMMDD   HH:MM:SS    Idx   MB/s   MB/s',
+  ' 20261130   15:23:14      0   1180    971', ' 20261130   15:23:15      0      -      -')
+$ow = Get-BoardLinkWindow -Samples $own.Samples -Windows @([pscustomobject]@{ repeat = 0; start_unix_ms = $l0 + 14000; end_unix_ms = $l0 + 16000 })
+Test-That 'the sampler''s own columns read the same way, and a - is no number' {
+  $own.Samples.Count -eq 2 -and $null -eq $own.Samples[1].rx_mb_s -and $ow.count -eq 2 -and $ow.rx_mb_s.count -eq 1 -and
+  (Format-BoardLink $ow) -eq 'to the card 1,180 MB/s (1,180-1,180), from it 971 (971-971), n 2'
+}
+$ls = Read-BoardLinkSamples -OffsetMinutes 0 -Lines @('No devices were found')
+Test-That 'no card, no column and no window: absent with the reason, never a zero' {
+  (Get-BoardLinkWindow -Samples $ls.Samples -Windows @((Window 0 5000)) -Said $ls.Said).absent -eq 'nvidia-smi said: No devices were found' -and
+  (Get-BoardLinkWindow -Samples @($own.Samples[1]) -Windows @([pscustomobject]@{ start_unix_ms = $l0; end_unix_ms = $l0 + 60000 })).absent -match 'no PCIe rate' -and
+  (Get-BoardLinkWindow -Samples $link.Samples -Windows @()).absent -match 'no measured window'
+}
+
 # A scratch directory of the test's own, removed at the end.
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("engine-board-power-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+
+$savedLink = $env:ENGINE_BOARD_LINK
+try {
+  $env:ENGINE_BOARD_LINK = ''
+  $notAsked = Join-Path $scratch 'never-written.link.txt'
+  Test-That 'the link sampler starts nothing and writes nothing unless it is asked for' {
+    $null -eq (Start-BoardLinkSampler -Path $notAsked) -and @(Get-ChildItem -LiteralPath $scratch).Count -eq 0
+  }
+} finally { $env:ENGINE_BOARD_LINK = $savedLink }
 
 Write-Host 'absent, with a reason'
 $na = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((Line 1000 '[N/A]'), (Line 1250 '[N/A]'))).Samples -Windows @((Window 0 2000))
@@ -157,6 +207,47 @@ try {
   Stop-BoardPowerSampler $sampler
   Test-That 'stopping twice is harmless' { $sampler.Process.HasExited }
 
+  Write-Host 'the link''s sampler ends by its own count (R227)'
+  # A stand-in that keeps its rows back until its count is reached, as a program with a buffered
+  # output does: ended in mid-round it would print none of them. It notes each round as it begins,
+  # so the stop below lands inside the second one, whatever the machine's load.
+  $rounds = Join-Path $scratch 'rounds.txt'
+  $linkSmi = Join-Path $scratch "smi-stub-$tag-link.ps1"
+  @(
+    '$n = [int]$args[[array]::IndexOf($args, ''-c'') + 1]'
+    "[IO.File]::AppendAllText('$($rounds -replace "'", "''")', 'round' + [Environment]::NewLine)"
+    '$rows = @(for ($i = 0; $i -lt $n; $i++) {'
+    '  Start-Sleep -Milliseconds 300'
+    '  '' {0}      0   {1}      8'' -f (Get-Date).ToString(''yyyyMMdd   HH:mm:ss'', [Globalization.CultureInfo]::InvariantCulture), (100 + $i)'
+    '})'
+    '''#Date       Time        gpu  rxpci  txpci'''
+    '''#YYYYMMDD   HH:MM:SS    Idx   MB/s   MB/s'''
+    '$rows'
+    'exit 0'
+  ) | Set-Content $linkSmi
+  $begun = { if (Test-Path -LiteralPath $rounds) { @(Get-Content -LiteralPath $rounds).Count } else { 0 } }
+  $linkFile = Join-Path $scratch 'run.link.txt'
+  try {
+    $env:ENGINE_BOARD_POWER_SMI = $linkSmi
+    $env:ENGINE_BOARD_LINK = '1'
+    $from = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
+    $linker = Start-BoardLinkSampler -Path $linkFile
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ((& $begun) -lt 2 -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 }
+    Stop-BoardPowerSampler $linker
+  } finally { $env:ENGINE_BOARD_POWER_SMI = $smi; $env:ENGINE_BOARD_LINK = $savedLink }
+  $to = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
+  $ran = & $begun
+  $wide = [pscustomobject]@{ measured = @([pscustomobject]@{ repeat = 0; start_unix_ms = $from - 5000; end_unix_ms = $to + 5000 }) }
+  $linked = Get-BoardLink -Sampler $linker -Summary $wide
+  Test-That 'stopped in mid-round it leaves by itself, not ended by the tool' {
+    -not $linker.Absent -and $linker.Process.HasExited -and $linker.Process.ExitCode -eq 0 -and (Get-Stubs).Count -eq 0
+  }
+  Test-That 'and its file holds whole rounds, the one under way at the stop included' {
+    $ran -ge 2 -and -not $linked.absent -and $linked.count -eq 5 * $ran -and $linked.rx_mb_s.median -eq 102 -and $linked.tx_mb_s.median -eq 8
+  }
+  Test-That 'the stop file and the loop''s own output are gone' { -not (Test-Path "$linkFile.stop") -and -not (Test-Path "$linkFile.out") }
+
   if ($IsWin) {
     Write-Host 'a tool that ends without its finally'
     # The child starts a sampler and leaves at once through Environment.Exit, which runs no
@@ -168,7 +259,10 @@ try {
       'Start-Sleep -Milliseconds 700'
       '[Environment]::Exit(0)'
     ) | Set-Content $child
-    & pwsh -NoProfile -File $child
+    # Its output goes to files and only the process is waited for: the sampler inherits the child's
+    # output, and a call that reads a pipe to its end would wait for the sampler and hide it.
+    $abrupt = Start-TestChild -Script $child -Log (Join-Path $scratch 'abrupt.log')
+    $null = $abrupt.WaitForExit(120000)
     Start-Sleep -Milliseconds 500
     Test-That 'the sampler is gone with the tool that started it' { (Test-Path (Join-Path $scratch 'abrupt.power.csv')) -and (Get-Stubs).Count -eq 0 }
 
@@ -223,7 +317,7 @@ try {
   $flyOut = Join-Path $scratch 'fly'
   $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = Join-Path $flyOut 'substitute-640x360-occlusion-on.power.csv'
   try {
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'flythrough.ps1') -Exe $view -Resolutions 640x360 -Occlusion on -WaitQuiet 0 -Out $flyOut *> $null
+    $null = Invoke-TestScript (Join-Path $PSScriptRoot 'flythrough.ps1') -Exe $view -Resolutions 640x360 -Occlusion on -WaitQuiet 0 -Out $flyOut
     $code = $LASTEXITCODE
   } finally { $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = '' }
   $summary = @(Get-Content (Join-Path $flyOut 'summary.json') -Raw | ConvertFrom-Json)[0]
@@ -264,7 +358,7 @@ try {
   }
   $keptSummary | ConvertTo-Json -Depth 12 -Compress | Set-Content (Join-Path $kept 'scene-1080p.jsonl')
   $lines | Set-Content (Join-Path $kept 'scene-1080p.power.csv')
-  $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report') 2>&1 | Out-String
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report')).Out
   $report = Get-Content (Join-Path $scratch 'kept-report/report.md') -Raw
   Test-That 'the verdict is the milliseconds'' alone, and the watts are said beside it' { $LASTEXITCODE -eq 0 -and $said -match 'board power \(recorded, no limit\): 465 W \(445-485\)' }
   Test-That 'the report has the watts as a column held to no limit' { $report -match '\| scene-1080p \| pass \| 465\.0 \| 445\.0 \| 485\.0 \| 97 \| 6 \| \|' }
@@ -273,7 +367,7 @@ try {
     $j.BoardPower.watts.median -eq 465 -and $j.BoardPower.count -eq 6
   }
   Remove-Item (Join-Path $kept 'scene-1080p.power.csv')
-  $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report-2') 2>&1
+  $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report-2')
   Test-That 'a flight with no sampler file is reported absent, and still judged' {
     $LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $scratch 'kept-report-2/report.md') -Raw) -match 'absent: no sampler file beside the run'
   }
@@ -288,7 +382,7 @@ try {
       $env:ENGINE_BOARD_POWER = $mode
       $liveOut = Join-Path $scratch "live-$(if ($mode) { 'on' } else { 'off' })"
       $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = if ($mode) { Join-Path $liveOut 'scene-1080p.power.csv' } else { '' }
-      $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -Exe $view -AnyDevice -FrameCpu free -WaitQuiet 0 -Out $liveOut 2>&1
+      $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -Exe $view -AnyDevice -FrameCpu free -WaitQuiet 0 -Out $liveOut
       $j = @(Get-Content (Join-Path $liveOut 'report.json') -Raw | ConvertFrom-Json)[0]
       $stubs = (Get-Stubs).Count
       if (-not $mode) {
@@ -403,11 +497,9 @@ try {
   }
   # A command that cannot be started (T373 review, c2): exit 2 with the reason on stderr, no throw,
   # no sampler left. In its own pwsh, so stderr is the process's; no array of arguments is passed.
-  $missingErr = Join-Path $scratch 'session/missing.err'
-  & $pwshExe -NoProfile -File $sessionTool -Report (Join-Path $scratch 'session/missing.json') -Command "no-such-program-$tag" 2> $missingErr | Out-Null
-  $missingCode = $LASTEXITCODE
+  $missing = Invoke-TestChild -Script $sessionTool -Arguments @('-Report', (Join-Path $scratch 'session/missing.json'), '-Command', "no-such-program-$tag") -HostPath $pwshExe
   Test-That 'a command that is not found: exit 2, the reason on stderr, no sampler left and no file' {
-    $missingCode -eq 2 -and (Get-Content -Raw $missingErr) -match 'not a program or a script' -and
+    $missing.Code -eq 2 -and $missing.Err -match 'not a program or a script' -and
     -not (Test-Path (Join-Path $scratch 'session/missing.power.json')) -and (Get-Stubs).Count -eq 0
   }
   # Relative paths are read against $PWD, where the session runs and writes (T373 review, c3); the
@@ -424,6 +516,7 @@ try {
     $hereCode -eq 0 -and $null -ne $hereOut -and $hereOut.report -eq (Join-Path $here 'here.json') -and
     $hereOut.windows.source -eq 'report' -and -not $hereOut.board_power.absent
   }
+  Test-That 'no child was lost after the last check above' { $true }
 } finally {
   $env:ENGINE_BOARD_POWER_SMI = $savedSmi
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue

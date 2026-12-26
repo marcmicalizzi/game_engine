@@ -1,0 +1,50 @@
+// The params and results of engine-host's `script.*` methods (script_methods.h; docs/subsystems/
+// scripting.md, "Checking a script before it runs"; roadmap G49). They live beside the host rather
+// than in schemas/protocol.schema because the methods are the host's own and exist only with the
+// scripting capability: the library leaves the build with it, as audio.devices' result does.
+namespace engine.host
+
+/// Parameters of `script.types`.
+struct ScriptTypesParams @version(1) {
+  /// The schema types to declare, by qualified name ("engine.doc.Attribution"), each with every
+  /// type it holds. Absent declares every type this host has, which is a large file; an empty list
+  /// declares the engine API alone. A name no type has is refused, naming it.
+  types: string[]?
+}
+
+/// A Luau definition file (`.d.luau`): the engine API content logic sees as the global `engine`,
+/// and each schema type as a type whose fields are read-only.
+struct ScriptTypesResult @version(1) {
+  definitions: string
+}
+
+/// Parameters of `script.check`.
+struct ScriptCheckParams @version(1) {
+  /// The script's text, at most 1 MiB of it.
+  source: string
+  /// What the caller calls the script, given back in the answer. The host opens nothing by it.
+  path: string = ""
+}
+
+/// One thing wrong with a script.
+struct ScriptDiagnostic @version(1) {
+  /// The line it is on, from 1; 0 when it has none.
+  line: u32 = 0
+  message: string
+}
+
+struct ScriptCheckResult @version(1) {
+  /// No diagnostic: the script compiles and, when `types_checked` says they were looked at, its
+  /// types hold.
+  ok: bool = false
+  /// Whether the script's types were checked. False means the answer is about syntax alone: a
+  /// misspelt field, a wrong argument and a method that does not exist are all still `ok`.
+  types_checked: bool = false
+  /// The caller's `path`.
+  path: string
+  /// In the order of their lines, at most 200. A check of syntax alone has one at most, the first
+  /// error, because the compiler stops there.
+  diagnostics: ScriptDiagnostic[]
+  /// How many more there were than `diagnostics` holds.
+  left_out: u32 = 0
+}

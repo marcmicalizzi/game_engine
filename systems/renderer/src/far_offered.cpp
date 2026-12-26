@@ -165,6 +165,7 @@ bool offer_far_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
       copy.lod_coverage = Vector<u32>();
       copy.motion_vertices = Vector<geometry::ClusterFileMotionVertex>();
       copy.motion_parts = Vector<geometry::ClusterFileMotionPart>();
+      copy.sward_vertices = Vector<geometry::ClusterFileSwardVertex>();
       copy.far_form = geometry::FarForm{};
       const u32 drawn = resolved.meshes.size();
       std::string path = resolved.meshes[m];  // a copy: never push a Vector's own element

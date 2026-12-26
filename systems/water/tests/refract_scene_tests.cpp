@@ -16,24 +16,25 @@
 // and no live grid, whose ground the block names (`ResolveParams::water_ground_mesh`). Off, the
 // pipelines and the pictures are the ones before. Every case sets the switch for each shot and
 // puts it back to its default.
+//
+// The pool and its shots are refract_shot.h's, shared with the eye under the water
+// (water_eye_scene_tests.cpp) and the vertex colours of a bed (vertex_colour_bed_tests.cpp).
+#include "refract_shot.h"
+
 #include <core/json/json.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <core/schema/json_reflect.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline.h>
-#include <domain/gfx/resources.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flythrough.h>
-#include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_pipeline_list.h>
-#include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
-#include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_refract.h>
 
 #include <doctest/doctest.h>
@@ -41,8 +42,6 @@
 
 #include <cmath>
 #include <cstdio>
-#include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 #include <water_reference.h>  // domain/gfx/tests
@@ -140,9 +139,10 @@ TEST_CASE("water refract: the objects switch is on, and moves no pipeline while 
   const ScenePipelineFacts dry;
   const ResolvePipelineChoice no_water = resolve_pipeline_choice(dry, true, 0);
   CHECK(spec_value(no_water.specialization, gfx::k_spec_water_refract_objects, ~0u) == ~0u);
-  // The fullest word the resolve can be made with: six scene facts set away from their defaults,
-  // the diagnostic word and the lamps' webs, and the switch — nine, inside the room (eight before
-  // W369, where this case would stop at the specialization's own check).
+  // The word with this switch beside six scene facts set away from their defaults, the diagnostic
+  // word and the lamps' webs: nine, inside the room (eight before W369, where this case would stop
+  // at the specialization's own check). The later switches (W373, R330, R380) are off here; the
+  // fullest word, with them, is wet_reach_tests.cpp's.
   ScenePipelineFacts full;
   full.water = true;
   full.foliage = false;
@@ -172,335 +172,11 @@ TEST_CASE("water refract: the block names the scene's ground by its mesh plus on
   CHECK(at + sizeof(u32) == sizeof(gfx::ResolveParams));
 }
 
-// W370 (water_eye.h): the host's answer at the eye, from the query's and the eye's height. In
-// where wet and under the level by more than the band, out where dry or over it by more, and
-// between the last frame's answer, so a view at the waterline does not flicker.
-TEST_CASE("water eye: in under the band, out over it, the last answer between") {
-  const f64 level = -2.0;
-  const f64 band = k_eye_water_band_m;
-  const EyeWater dry{};
-  const EyeWater under = eye_water_next(dry, true, level, false, level - 0.7);
-  CHECK(under.in_water);
-  CHECK(!under.open);
-  CHECK(under.level == level);
-  CHECK(!eye_water_next(dry, false, level, false, level - 0.7).in_water);  // dry column: out
-  CHECK(!eye_water_next(under, true, level, false, level + band + 0.01).in_water);
-  // Inside the band either side of the level: the last frame's answer, in or out.
-  CHECK(eye_water_next(under, true, level, false, level + 0.5 * band).in_water);
-  CHECK(eye_water_next(under, true, level, false, level - 0.5 * band).in_water);
-  CHECK(!eye_water_next(dry, true, level, false, level - 0.5 * band).in_water);
-  CHECK(eye_water_next(dry, true, level, true, level - 1.0).open);  // the open sea says so
-  // As the resolve reads it: dry writes the block's zeros; in, the flag and the depth over the eye.
-  gfx::ResolveParams block;
-  eye_water_resolve(dry, level - 0.7, block);
-  CHECK(block.eye_water_flags == 0u);
-  eye_water_resolve(under, level - 0.7, block);
-  CHECK(block.eye_water_flags == gfx::k_eye_water_in);
-  CHECK(std::fabs(block.eye_water_depth_m - 0.7f) < 1e-5f);
-}
-
 #if ENGINE_WATER_TESTS_DUNES
 
+using namespace engine::refract_test;
+
 namespace {
-
-std::string base64(const std::vector<u8>& bytes) {
-  static const char* k = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  std::string out;
-  for (size_t i = 0; i < bytes.size(); i += 3) {
-    const u32 a = bytes[i];
-    const u32 b = i + 1 < bytes.size() ? bytes[i + 1] : 0u;
-    const u32 c = i + 2 < bytes.size() ? bytes[i + 2] : 0u;
-    const u32 w = (a << 16) | (b << 8) | c;
-    out += k[(w >> 18) & 63];
-    out += k[(w >> 12) & 63];
-    out += i + 1 < bytes.size() ? k[(w >> 6) & 63] : '=';
-    out += i + 2 < bytes.size() ? k[w & 63] : '=';
-  }
-  return out;
-}
-
-template <typename T>
-void put(std::vector<u8>& out, T value) {
-  u8 raw[sizeof(T)];
-  std::memcpy(raw, &value, sizeof(T));
-  out.insert(out.end(), raw, raw + sizeof(T));
-}
-
-// A closed box from (-hx, 0, -hz) to (hx, h, hz) of one colour, as a glTF with its buffer inline.
-std::string box_gltf(f32 hx, f32 h, f32 hz, const char* color) {
-  const f32 x0 = -hx, x1 = hx, y0 = 0.0f, y1 = h, z0 = -hz, z1 = hz;
-  struct Face {
-    f32 n[3];
-    f32 p[4][3];
-  };
-  const Face faces[6] = {
-      {{1, 0, 0}, {{x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {x1, y0, z1}}},
-      {{-1, 0, 0}, {{x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}, {x0, y0, z0}}},
-      {{0, 1, 0}, {{x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}}},
-      {{0, -1, 0}, {{x0, y0, z1}, {x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}}},
-      {{0, 0, 1}, {{x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}, {x0, y0, z1}}},
-      {{0, 0, -1}, {{x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}, {x1, y0, z0}}},
-  };
-  std::vector<u8> bin;
-  for (const Face& f : faces)
-    for (const auto& p : f.p)
-      for (const f32 v : p)
-        put(bin, v);
-  for (const Face& f : faces)
-    for (u32 c = 0; c < 4; ++c)
-      for (const f32 v : f.n)
-        put(bin, v);
-  for (u16 f = 0; f < 6; ++f) {
-    const u16 b = static_cast<u16>(f * 4);
-    const u16 tri[6] = {b, static_cast<u16>(b + 2), static_cast<u16>(b + 1),
-                        b, static_cast<u16>(b + 3), static_cast<u16>(b + 2)};
-    for (const u16 i : tri)
-      put(bin, i);
-  }
-  char text[4096];
-  std::snprintf(text, sizeof(text), R"({
-  "asset": {"version": "2.0"},
-  "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
-  "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [%s, 1],
-                 "metallicFactor": 0, "roughnessFactor": 1}}],
-  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2,
-                              "material": 0}]}],
-  "buffers": [{"byteLength": %u, "uri": "data:application/octet-stream;base64,%s"}],
-  "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 288},
-                  {"buffer": 0, "byteOffset": 288, "byteLength": 288},
-                  {"buffer": 0, "byteOffset": 576, "byteLength": 72}],
-  "accessors": [
-    {"bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3",
-     "min": [%g, 0, %g], "max": [%g, %g, %g]},
-    {"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"},
-    {"bufferView": 2, "componentType": 5123, "count": 36, "type": "SCALAR"}]
-})",
-                color, static_cast<u32>(bin.size()), base64(bin).c_str(), static_cast<f64>(x0),
-                static_cast<f64>(z0), static_cast<f64>(x1), static_cast<f64>(y1),
-                static_cast<f64>(z1));
-  return text;
-}
-
-// The pool: a basin of the renderer's ground (a bowl 6 m deep, 30 m in radius, in a plain), a body
-// that fills it from its middle at 2 m below the plain, its water clear and calm. `objects` are
-// the scene's instances after the meshes `log` (a yellow log 1.2 m by 0.3 m by 0.3 m) and `plate`
-// (a white plate 6 m square, 0.2 m thick). W369: `basin_depth` deepens or shallows the bowl, so
-// the water over its middle is `basin_depth - 2` metres.
-std::string pool_scene(const char* instances, bool flat, const char* water_extra = "",
-                       f64 basin_depth = 6.0) {
-  char text[4096];
-  std::snprintf(text, sizeof(text), R"({
-  "format": "engine.scene.v1",
-  "name": "refract-test",
-  "meshes": [{"name": "log", "path": "log.gltf"}, {"name": "plate", "path": "plate.gltf"}],
-  "instances": [%s],
-  "terrain": {"size": 129, "extent": 128, "seed": 2, "dune_height": 0,
-              "basins": [{"center": [0, 0], "radius": 30, "depth": %g}]},
-  "water": [{"name": "pool", "level_m": -2,
-             "shape": {"fill": {"seed": [0, 0, 0], "max_extent_m": 60}},
-             "wind_follow": false, "wave_amplitude_m": %s, "wave_length_m": 2.0%s}]
-})",
-                instances, basin_depth, flat ? "0" : "0.01", water_extra);
-  return text;
-}
-
-// W369: a live body over flat ground, the grid body of live_body_scene_tests.cpp (16 m by 12 m,
-// its datum the ground at y = 0, no wet band) with the same two meshes; its depths come from the
-// shot (`ShotDesc::live_depths`).
-std::string live_scene(const char* instances) {
-  char text[4096];
-  std::snprintf(text, sizeof(text), R"({
-  "format": "engine.scene.v1",
-  "name": "refract-live",
-  "meshes": [{"name": "log", "path": "log.gltf"}, {"name": "plate", "path": "plate.gltf"}],
-  "instances": [%s],
-  "terrain": {"size": 65, "extent": 96, "seed": 1, "dune_height": 0, "dune_wavelength": 40},
-  "water": [{"name": "basin", "level_m": 0.4,
-             "shape": {"grid": {"corner": [-8, 0, -6], "nx": 64, "nz": 48, "cell_m": 0.25}},
-             "wave_amplitude_m": 0, "wet_m": 0, "foam_m": 0}]
-})",
-                instances);
-  return text;
-}
-constexpr u32 k_live_nx = 64;
-constexpr u32 k_live_nz = 48;
-
-bool gpu_here() {
-  gfx::Device probe;
-  std::string why;
-  if (!probe.create(gfx::DeviceOptions{}, &why)) {
-    MESSAGE("renderer unavailable here: " << why);
-    return false;
-  }
-  const bool ok = probe.features().buffer_int64_atomics && probe.features().ray_query &&
-                  probe.features().acceleration_structure;
-  probe.destroy();
-  if (!ok) MESSAGE("no 64-bit atomics or ray queries here: nothing under the water is traced");
-  return ok;
-}
-
-struct Shot {
-  CapturedFrame frame;
-  u32 water_instance = ~0u;
-  u32 log_instance = ~0u;  // W369: the first instance of the `log` mesh (mesh 0)
-  Stats stats;
-  u32 shores = 0;  // W369: the scene's shore records (`GpuScene::water_shore_count`)
-  u32 live = 0;    // and its live grids
-  u32 ground = 0;  // and the block's ground word (`GpuScene::water_ground_mesh`)
-};
-
-struct Restore {
-  ~Restore() {
-    (void)tunables::apply_overrides("renderer.water.refract=1");
-    (void)tunables::apply_overrides("renderer.water.refract_volume=true");
-    (void)tunables::apply_overrides("renderer.water.refract_objects=true");  // the default
-    (void)tunables::apply_overrides("renderer.resolve.diagnose=0");
-  }
-};
-
-struct ShotDesc {
-  const char* scene = nullptr;
-  WorldPos eye{};
-  WorldPos target{};
-  bool refract = true;
-  bool volume = true;
-  bool objects = false;  // W369: `renderer.water.refract_objects`
-  bool light_volumes = true;
-  bool linear = false;  // capture the linear radiance (`DisplayEncoding::Linear`)
-  const char* log_color = "0.85, 0.8, 0.2";
-  // The `log` mesh's half width, height and half depth (W369's stone, post and plank use the slot).
-  f32 log_hx = 0.6f;
-  f32 log_h = 0.3f;
-  f32 log_hz = 0.15f;
-  bool set_raster = false;  // W369: draw by `raster` rather than the settings' default
-  RasterMode raster = RasterMode::Hardware;
-  // W369: a live body's depths, cell (i, j) at j * 64 + i over a bed at the datum; null for none.
-  const std::vector<f32>* live_depths = nullptr;
-  EyeWater eye_water{};  // W370: the host's answer at the eye (`FrameDesc::eye_water`)
-  u32 diagnose = 0;      // W370: `renderer.resolve.diagnose`, a measurement's word
-  u32 width = 480;
-  u32 height = 320;
-};
-
-void shoot_scene(const gfx::Device& device, const ShotDesc& d, const SceneData& data,
-                 const ResolvedSettings& resolved, u64 state, u64 bed, u32 shots, Shot* out);
-
-// Draws `desc.scene` `shots` times, each after a frame that fills the one-frame-late counts.
-void shoot(const gfx::Device& device, const test::TempDir& tmp, const ShotDesc& d, u32 shots,
-           Shot* out) {
-  REQUIRE(tunables::apply_overrides(d.refract ? "renderer.water.refract=1"
-                                              : "renderer.water.refract=0"));
-  REQUIRE(tunables::apply_overrides(d.volume ? "renderer.water.refract_volume=true"
-                                             : "renderer.water.refract_volume=false"));
-  REQUIRE(tunables::apply_overrides(d.objects ? "renderer.water.refract_objects=true"
-                                              : "renderer.water.refract_objects=false"));
-  const std::string diagnose = "renderer.resolve.diagnose=" + std::to_string(d.diagnose);
-  REQUIRE(tunables::apply_overrides(diagnose));
-  {
-    std::ofstream file(tmp.file("log.gltf"), std::ios::binary);
-    file << box_gltf(d.log_hx, d.log_h, d.log_hz, d.log_color);
-  }
-  {
-    std::ofstream file(tmp.file("plate.gltf"), std::ios::binary);
-    file << box_gltf(3.0f, 0.2f, 3.0f, "0.8, 0.8, 0.8");
-  }
-  const std::string path = tmp.file("pool.json");
-  {
-    std::ofstream file(path, std::ios::binary);
-    file << d.scene;
-  }
-  SceneDesc desc;
-  std::string error;
-  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
-  desc.ddc = tmp.file("ddc");
-  SceneData data;
-  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
-  RenderSettings settings;
-  settings.shadows = ShadowMode::RayTraced;
-  settings.off_frustum_casters = d.light_volumes;
-  if (d.set_raster) settings.raster = d.raster;
-  ResolvedSettings resolved;
-  resolve_settings(settings, device.features(), &data, resolved);
-  REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
-  REQUIRE(resolved.casters);
-  // W369: a live body's state and bed, alive until the last capture (live_body_scene_tests.cpp).
-  gfx::BufferResource state_buffer;
-  gfx::BufferResource bed_buffer;
-  if (d.live_depths != nullptr) {
-    REQUIRE(d.live_depths->size() == u64{k_live_nx} * k_live_nz);
-    const std::vector<f32> bed(d.live_depths->size(), 0.0f);
-    constexpr gfx::BufferUsage k_usage =
-        gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
-    REQUIRE_MESSAGE(gfx::upload_buffer(device, d.live_depths->data(),
-                                       d.live_depths->size() * sizeof(f32), k_usage, state_buffer,
-                                       &error),
-                    error);
-    REQUIRE_MESSAGE(gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage,
-                                       bed_buffer, &error),
-                    error);
-  }
-  shoot_scene(device, d, data, resolved, state_buffer.address, bed_buffer.address, shots, out);
-  if (d.live_depths != nullptr) {
-    gfx::destroy_buffer(device, bed_buffer);
-    gfx::destroy_buffer(device, state_buffer);
-  }
-}
-
-// The renderer's half of `shoot`, in a scope of its own so the scene and the renderer are gone
-// before a live body's buffers are (`state` and `bed` 0 where the scene has none).
-void shoot_scene(const gfx::Device& device, const ShotDesc& d, const SceneData& data,
-                 const ResolvedSettings& resolved, u64 state, u64 bed, u32 shots, Shot* out) {
-  std::string error;
-  GpuScene scene;
-  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
-  REQUIRE(scene.has_water());
-  if (d.live_depths != nullptr) {
-    REQUIRE(scene.water_live_count() == 1);
-    REQUIRE(scene.set_water_live_source(0, state, bed));
-  }
-  SceneRenderer renderer;
-  SceneRenderer::Desc rd;
-  rd.width = d.width;
-  rd.height = d.height;
-  if (d.linear) {
-    rd.display = gfx::DisplayEncoding::Linear;
-    rd.color_format = gfx::Format::R16G16B16A16Sfloat;
-  }
-  REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
-  FrameDesc frame;
-  frame.camera.position = d.eye;
-  frame.camera.target = d.target;
-  frame.camera.fov_y = 60.0f * 3.14159265f / 180.0f;
-  frame.sky_time_s = 0.0;
-  frame.world_time_s = 3.0;
-  frame.eye_water = d.eye_water;
-  CaptureChannels channels;
-  channels.ids = true;
-  channels.light = d.linear;
-  channels.color = !d.linear;  // a linear target has no 8-bit picture, only its light
-  u32 water_instance = ~0u;
-  u32 log_instance = ~0u;
-  for (u32 i = 0; i < data.instances.size(); ++i) {
-    const u32 mesh = data.instances[i].mesh;
-    if (mesh < data.mesh_info.size() && data.mesh_info[mesh].water.has_value()) water_instance = i;
-    if (mesh == 0u && log_instance == ~0u) log_instance = i;
-  }
-  CapturedFrame warm;
-  REQUIRE_MESSAGE(renderer.capture(frame, channels, warm, &error), error);
-  for (u32 s = 0; s < shots; ++s) {
-    REQUIRE_MESSAGE(renderer.capture(frame, channels, out[s].frame, &error), error);
-    out[s].water_instance = water_instance;
-    out[s].log_instance = log_instance;
-    out[s].stats = renderer.stats();
-    out[s].shores = scene.water_shore_count();
-    out[s].live = scene.water_live_count();
-    out[s].ground = scene.water_ground_mesh();
-  }
-}
-
-bool is_water(const CapturedFrame& f, u32 p, u32 water_instance) {
-  return f.ids[p * k_id_words] == water_instance;
-}
 
 // Water pixels whose colour moved from `a` to `b` towards the log's yellow: red and green each up
 // by at least three codes more than blue.
@@ -514,21 +190,6 @@ u32 yellower(const CapturedFrame& a, const CapturedFrame& b, u32 water_instance)
     if (dr - db >= 3 && dg - db >= 3) ++n;
   }
   return n;
-}
-
-struct Changes {
-  u32 changed = 0;
-  u32 off_water = 0;
-};
-
-Changes changes(const CapturedFrame& a, const CapturedFrame& b, u32 water_instance) {
-  Changes c;
-  for (u32 p = 0; p < a.width * a.height; ++p) {
-    if (std::memcmp(&a.color[p * 4], &b.color[p * 4], 3) == 0) continue;
-    ++c.changed;
-    if (!is_water(a, p, water_instance)) ++c.off_water;
-  }
-  return c;
 }
 
 // W369: water pixels whose colour moved from `a` to `b` towards the post's red: red up by at least
@@ -819,66 +480,6 @@ TEST_CASE("water refract: what lies under a live body's shallow water is seen, w
     const bool close = own[k] * 100u <= own[0] * 115u && own[0] * 100u <= own[k] * 115u;
     CHECK(close);
   }
-}
-
-// W370, the stray lower surface (docs/experiments/underwater-view-grounding.md, "The mend, and the
-// case that holds it gone"). A pond filling a basin 8 m deep at -1.5 m, and an open sea at -3 m
-// laid over dry ground off in a corner; the eye 0.7 m under the pond, looking down across its
-// floor. The open sea's plane is drawn wherever a pixel's ray meets its level before the pixel's
-// surface and the eye is above that level, so the pond's floor below -3 m was drawn as the sea, a
-// surface with a shore of its own lower than the eye. With the host's answer that the eye is in
-// the pond's water the frame is the frame with the sea's test taken out (R319's measurement bit),
-// to the byte: no pixel is the sea's. Without the answer the two differ on the floor.
-TEST_CASE("water eye: an eye in a closed body's water sees no open sea's plane") {
-  if (!gpu_here()) return;
-  const test::TempDir tmp("water_eye_sea");
-  Restore restore;
-  gfx::Device device;
-  std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
-  const std::string scene = R"({
-  "format": "engine.scene.v1",
-  "name": "w370-under",
-  "terrain": {"size": 129, "extent": 64, "seed": 2, "dune_height": 0,
-              "basins": [{"center": [0, 0], "radius": 14, "depth": 8}]},
-  "water": [
-    {"name": "pond", "level_m": -1.5, "shape": {"fill": {"seed": [0, 0, 0], "max_extent_m": 30}},
-     "wind_follow": false, "wave_amplitude_m": 0.03, "wave_length_m": 1.5, "wet_m": 1.0,
-     "foam_m": 0},
-    {"name": "sea", "level_m": -3.0, "open": true,
-     "shape": {"polygon": [[20, 0, 20], [28, 0, 20], [28, 0, 28], [20, 0, 28]]}}
-  ]
-})";
-  ShotDesc d;
-  d.scene = scene.c_str();
-  d.eye = WorldPos{4.0, -2.2, 0.0};
-  d.target = WorldPos{-6.0, -6.5, 0.0};
-  Shot today[1], in_water[1], no_sea[1];
-  shoot(device, tmp, d, 1, today);  // no answer from the host: the eye taken for dry
-  d.eye_water.in_water = true;
-  d.eye_water.level = -1.5;
-  shoot(device, tmp, d, 1, in_water);
-  d.eye_water = EyeWater{};
-  d.diagnose = gfx::k_resolve_diagnose_open_sea;
-  shoot(device, tmp, d, 1, no_sea);
-  // From over the pond the pond's own surface is each floor pixel's surface, so the sea's test
-  // never reached it: the same pair the same bytes, with the mend as without it.
-  Shot above[1], above_no_sea[1];
-  d.eye = WorldPos{4.0, 1.5, 0.0};
-  d.target = WorldPos{-6.0, -5.0, 0.0};
-  shoot(device, tmp, d, 1, above_no_sea);
-  d.diagnose = 0;
-  shoot(device, tmp, d, 1, above);
-  device.destroy();
-  CHECK(above[0].frame.color == above_no_sea[0].frame.color);
-  const Changes sea = changes(no_sea[0].frame, today[0].frame, ~0u);
-  const Changes mended = changes(no_sea[0].frame, in_water[0].frame, ~0u);
-  MESSAGE("under the pond: the sea's plane drawn on " << sea.changed << " pixels without the eye's "
-                                                      << "answer, " << mended.changed
-                                                      << " with it");
-  CHECK(today[0].frame.ids == no_sea[0].frame.ids);  // the plane is shading: no surface moves
-  CHECK(sea.changed > 1000u);  // the floor below -3 m, drawn as the sea before the mend
-  CHECK(in_water[0].frame.color == no_sea[0].frame.color);
 }
 
 TEST_CASE("water refract: the submerged volume puts what is under the frame in the water") {

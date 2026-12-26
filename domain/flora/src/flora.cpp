@@ -9,6 +9,7 @@
 #include <core/schema/json_reflect.h>
 #include <domain/assets/mesh_generator.h>
 #include <domain/flora/alpine.h>
+#include <domain/flora/atlas_share.h>
 #include <domain/flora/flora.h>
 #include <domain/flora/palm.h>
 #include <domain/flora/regeneration.h>
@@ -39,6 +40,12 @@ namespace engine::flora {
 namespace {
 bool materials_in_range(const FloraFile& file, std::string& error);
 bool read_flora_value(const JsonValue& root, FloraFile& out, std::string& error);
+// Whether the file asks for its size class's atlases and can have them (G230): its species must be
+// one that can be grown from a size alone, the species table's `FloraSpeciesInfo::profile`, since
+// that tree is the class's stand-in. A species whose look is a parameter block of its own has none.
+bool shares_atlases(const FloraFile& file) {
+  return file.share_atlases && !file.regeneration && detail::is_tree_species(file.species);
+}
 }  // namespace
 
 bool read_flora_file(std::string_view text, FloraFile& out, std::string& error) {
@@ -68,6 +75,13 @@ bool read_flora_value(const JsonValue& root, FloraFile& out, std::string& error)
     error = text_errors.empty() ? std::string("not an engine.flora.FloraFile") : text_errors;
     return false;
   }
+  if (out.share_atlases && !shares_atlases(out)) {
+    error = "share_atlases needs a species with a growth profile (one that reads `tree`), not \"" +
+            out.species + (out.regeneration ? "\" with regeneration" : "\"");
+    return false;
+  }
+  // The classes' step is read only by a recipe that shares (G230), so only there is it checked.
+  if (out.share_atlases && !class_step_in_range(out.atlas_class_step, error)) return false;
   if (out.regeneration)
     return regeneration_in_range(out.species, *out.regeneration, error) &&
            materials_in_range(out, error);
@@ -273,19 +287,42 @@ bool seated_species(const FloraFile& file) {
           s == k_species_ancient || detail::is_tree_species(s));
 }
 
-// The families whose solver hands back an impostor chain (`solve_flora`'s `levels`), whose cards
-// and impostors `bake_chain` bakes a normal atlas for: a regeneration form, the alpine and shrub
-// profiles, every tree species, `broadleaf`, `conifer`, `birch`, `ancient` and the sward. The
-// willow, the orchard, the plain shrub, the fern, the tuft, the herb, the meadow plant, the roots
-// and the date palm solve no chain and bake no normal.
+// What a recipe's far forms are baked from (G321; flora.md, "The impostor chain"): the one answer
+// the key (`flora_source_hash_with`, `bakes_normals`) and the bake (`build_flora_container`) both
+// ask, so neither can hold a list the other does not.
+struct FarBake {
+  bool family = false;  // the family's solver hands back a chain, whose normals `bake_chain` bakes
+  bool images = false;  // the bake samples the images of the recipe's first two materials
+  bool on = false;      // the recipe's resolutions ask for a level
+};
+
+// In `solve_flora`'s order. The families are those whose solver hands back an impostor chain
+// (`solve_flora`'s `levels`): a regeneration form, the alpine and shrub profiles, every tree
+// species, `broadleaf`, `conifer`, `birch`, `ancient` and the sward, which paints its own blades
+// and takes no material set. The willow, the orchard, the plain shrub, the fern, the tuft, the
+// herb, the meadow plant, the roots and the date palm solve no chain and bake nothing. Answered
+// before any solve, so a plant that grows no leaf (a shrub of dead stems) is asked by its
+// resolution alone and is keyed by images it does not bake: a rebuild too many, never a stale one.
+FarBake far_bake(const FloraFile& file) {
+  const auto sampled = [](u32 card_px, u32 far_px) {
+    return FarBake{true, true, card_px != 0 || far_px != 0};
+  };
+  const std::string& s = file.species;
+  if (file.regeneration) return sampled(0, file.regeneration->impostor_px);
+  if (alpine_profile(s) != nullptr) return sampled(0, file.alpine.impostor_px);
+  if (shrub_profile(s) != nullptr) return sampled(0, file.shrub_growth.impostor_px);
+  if (detail::is_tree_species(s)) return sampled(file.tree.card_bake_px, file.tree.impostor_px);
+  if (s == k_species_broadleaf)
+    return sampled(file.broadleaf.card_bake_px, file.broadleaf.impostor_px);
+  if (s == k_species_conifer) return sampled(file.conifer.card_bake_px, file.conifer.impostor_px);
+  if (s == k_species_birch) return sampled(file.birch.card_bake_px, file.birch.impostor_px);
+  if (s == k_species_ancient) return sampled(file.ancient.card_bake_px, file.ancient.impostor_px);
+  if (s == "sward") return FarBake{true, false, true};
+  return FarBake{};
+}
 }  // namespace
 
-bool bakes_normals(const FloraFile& file) {
-  const std::string& s = file.species;
-  return file.regeneration || alpine_profile(s) != nullptr || shrub_profile(s) != nullptr ||
-         detail::is_tree_species(s) || s == k_species_broadleaf || s == k_species_conifer ||
-         s == k_species_birch || s == k_species_ancient || s == "sward";
-}
+bool bakes_normals(const FloraFile& file) { return far_bake(file).family; }
 
 namespace {
 
@@ -315,6 +352,14 @@ u64 container_hash(const FloraFile& file) {
   if (!file.regeneration &&
       (s == k_species_broadleaf || s == k_species_conifer || detail::is_tree_species(s)))
     h = hash_combine(h, k_flora_structure_version);
+  // The atlases of a size class (G230): the container's images and its star's planes, never the
+  // tree's shape, so here and not in `flora_source_hash`; and only for a recipe that asks for them.
+  // The classes' step with it, by its bits: `flora_source_hash` drops both fields, so this is the
+  // one place the step reaches the key, and two steps never answer for each other's container.
+  if (file.share_atlases) {
+    h = hash_combine(h, k_atlas_share_version);
+    h = hash_combine(h, hash_bytes(&file.atlas_class_step, sizeof(file.atlas_class_step)));
+  }
   return h;
 }
 }  // namespace
@@ -330,28 +375,11 @@ bool flora_source_hash_with(const FloraFile& file, const assets::MeshGeneratorIn
   // The bake samples a material's base-colour, normal and roughness images (G93), so the three of
   // each of the two materials key the tree. The key moves exactly when the atlases' bytes can: a
   // pack with no normal or roughness image hashes the base colours alone, as it did, and the
-  // species that bake no chain take none of this. The conifers bake one since G120. Every profile
-  // of the species table bakes one from `Tree::card_bake_px`/`impostor_px` (`resolve`,
-  // species.cpp), so the table answers, not a list kept beside it: until G122 a list named six
-  // broadleaf profiles and missed the five added after it (basswood, black_cherry, sycamore, aspen,
-  // alder), whose atlases did not move their key.
-  const bool baked = file.regeneration.has_value() || file.species == k_species_broadleaf ||
-                     file.species == k_species_birch || file.species == k_species_ancient ||
-                     builds_conifer(file.species) || detail::is_tree_species(file.species) ||
-                     alpine_profile(file.species) != nullptr;
-  if (!baked) return true;
-  const bool enabled = file.regeneration ? file.regeneration->impostor_px != 0
-                       : alpine_profile(file.species) != nullptr ? file.alpine.impostor_px != 0
-                       : file.species == k_species_broadleaf
-                           ? file.broadleaf.card_bake_px != 0 || file.broadleaf.impostor_px != 0
-                       : file.species == k_species_birch
-                           ? file.birch.card_bake_px != 0 || file.birch.impostor_px != 0
-                       : file.species == k_species_ancient
-                           ? file.ancient.card_bake_px != 0 || file.ancient.impostor_px != 0
-                       : file.species == k_species_conifer
-                           ? file.conifer.card_bake_px != 0 || file.conifer.impostor_px != 0
-                           : file.tree.card_bake_px != 0 || file.tree.impostor_px != 0;
-  if (!enabled) return true;
+  // species that bake no chain take none of this. `far_bake` says which recipes bake from images,
+  // and the bake asks it too: lists kept here missed five tree profiles until G122 and the five
+  // shrub profiles until G321, whose atlases did not move their key.
+  const FarBake baked = far_bake(file);
+  if (!baked.images || !baked.on) return true;
   geometry::ClusterFileData materials;
   materials.materials.resize(2);
   materials.material_sampling.resize(2);
@@ -428,6 +456,8 @@ std::string canonical_flora_json(const FloraFile& file) {
     return (name == "sliver" && !file.sward.sliver) ||
            (name == "coarse_crown" && !file.sward.coarse_crown) ||
            (name == "shared_base" && !file.sward.shared_base) ||
+           (name == "site_wet" && file.sward.site_wet == 0) ||                // G168
+           (name == "coarse_drawn_axis" && !file.sward.coarse_drawn_axis) ||  // G258
            (name == "species_habit" && !file.sward.species_habit) ||
            (name == "species_width" && !file.sward.species_width) ||
            (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||  // G298
@@ -439,6 +469,7 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "crown_clump_m" && file.sward.crown_clump_m == 0) ||
            (name == "crown_corners" && file.sward.crown_corners == 0) ||
            (name == "caster_leaves" && file.sward.caster_leaves == 0) ||      // G274
+           (name == "card_steps" && file.sward.card_steps == 0) ||            // G275
            (name == "card_tile_coverage" && !file.sward.card_tile_coverage);  // G248
   };
   if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {
@@ -449,6 +480,12 @@ std::string canonical_flora_json(const FloraFile& file) {
   }
   if (!file.regeneration && !detail::is_tree_species(file.species) && file.tree.age_years > 0)
     canonical.set("tree", schema::to_json(file.tree));
+  // G230: named only when it is asked for, so every other recipe's canonical bytes are the ones it
+  // had; and the classes' step only beside it, since nothing else reads it.
+  if (file.share_atlases) {
+    canonical.set("share_atlases", JsonValue(true));
+    canonical.set("atlas_class_step", JsonValue(file.atlas_class_step));
+  }
   JsonWriteOptions compact;
   compact.pretty = false;
   return write_json(canonical, compact);
@@ -462,6 +499,13 @@ u64 fold_foliage_optics(u64 h) noexcept {
 }
 
 u64 flora_source_hash(const FloraFile& file) {
+  // The hash is the tree's shape, which sharing an atlas leaves alone (G230): the deadwood that
+  // kills this tree keys by it.
+  if (file.share_atlases) {
+    FloraFile shape = file;
+    shape.share_atlases = false;
+    return flora_source_hash(shape);
+  }
   const std::string canonical = canonical_flora_json(file);
   u64 h = hash_bytes(canonical.data(), canonical.size());
   h = hash_combine(h, hash_bytes(file.species.data(), file.species.size()));
@@ -562,20 +606,53 @@ bool solve_flora(const FloraFile& file, assets::MeshData& mesh, Motion& motion,
 
 namespace {
 
-// Bakes every level of the chain and appends what draws it: per level a colour and a normal atlas
-// (and, where the pack gave the leaf or the bark a roughness image, a metallic-roughness atlas)
-// embedded in the container as PNG (sections 21 and 22; the texture step builds them like any
-// embedded image) and a material — white, masked at one half, two-sided, the atlas's colour and
-// tangent-space normal — at `mesh.materials.size() + k`, the index the clusters were given.
-bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
-                geometry::ClusterFileData& out, Vector<f32>& coverage, std::string& error,
-                const assets::MeshGeneratorHosts* hosts) {
+// The species' own materials, as the solver made them, in the container's shape.
+void append_species_materials(const assets::MeshData& mesh, geometry::ClusterFileData& out) {
+  for (const assets::Material& m : mesh.materials) {
+    geometry::ClusterFileMaterial material;
+    material.base_color = m.base_color;
+    material.metallic = m.metallic;
+    material.roughness = m.roughness;
+    material.base_color_image = m.base_color_image;
+    material.normal_image = m.normal_image;
+    material.metallic_roughness_image = geometry::encode_optional_image(m.metallic_roughness_image);
+    material.occlusion_image = geometry::encode_optional_image(m.occlusion_image);
+    material.emissive_image = geometry::encode_optional_image(m.emissive_image);
+    material.emissive = m.emissive;
+    material.normal_scale = m.normal_scale;
+    material.alpha = geometry::alpha_word_with_foliage(  // R164: the part's foliage optics
+        geometry::encode_alpha_word(m.alpha_mode, m.double_sided, m.alpha_cutoff), m.transmission,
+        m.normal_spread);
+    out.materials.push_back(material);
+    out.material_sampling.push_back(
+        geometry::encode_material_sampling(m.sampling, m.occlusion_strength));
+  }
+}
+
+// What the bake draws with: `look`, and the decoded images it points into, so one is filled where
+// it stands and neither copied nor moved.
+struct ChainLook {
+  ChainLook() = default;
+  ChainLook(const ChainLook&) = delete;
+  ChainLook& operator=(const ChainLook&) = delete;
   BakeLook look;
+  image::Image images[2];
+  image::Image normals[2];
+  image::Image roughnesses[2];
+  bool filled = false;
+};
+
+// Fills it from the solver's materials and the images `out`'s first two name, read through `hosts`.
+bool fill_chain_look(const assets::MeshData& mesh, const geometry::ClusterFileData& out, bool sward,
+                     const assets::MeshGeneratorHosts* hosts, ChainLook& chain_look,
+                     std::string& error) {
+  BakeLook& look = chain_look.look;
+  image::Image(&images)[2] = chain_look.images;
+  image::Image(&normals)[2] = chain_look.normals;
+  image::Image(&roughnesses)[2] = chain_look.roughnesses;
   look.bark = mesh.materials[0].base_color;
   look.leaf = mesh.materials.size() > 1 ? mesh.materials[1].base_color : look.leaf;
-  const bool sward = out.generator_kind == "sward";
   if (sward) look.leaf = mesh.materials[0].base_color;
-  image::Image images[2];
   if (hosts != nullptr && hosts->read_image != nullptr && out.materials.size() > 1) {
     for (u32 material = 0; material < 2; ++material) {
       const i32 slot = out.materials[material].base_color_image;
@@ -602,7 +679,6 @@ bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
   // The rest of the pack (G93): each material's normal map and metallic-roughness image, read the
   // way the base colour is, so the far cards bend the shading normal and vary the roughness as the
   // near leaves do. A material with no image keeps the faces' normals and the solver's scalar.
-  image::Image normals[2], roughnesses[2];
   look.leaf_roughness =
       mesh.materials.size() > 1 ? mesh.materials[1].roughness : look.leaf_roughness;
   look.bark_roughness = mesh.materials[0].roughness;
@@ -644,6 +720,20 @@ bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
   look.leaf_outline =
       out.materials.size() > 1 && geometry::alpha_word_mode(out.materials[1].alpha) != 0u;
   if (look.leaf_outline) look.leaf_cutoff = geometry::alpha_word_cutoff(out.materials[1].alpha);
+  chain_look.filled = true;
+  return true;
+}
+
+// Bakes every level of the chain and appends what draws it: per level a colour and a normal atlas
+// (and, where the pack gave the leaf or the bark a roughness image, a metallic-roughness atlas)
+// embedded in the container as PNG (sections 21 and 22; the texture step builds them like any
+// embedded image) and a material — white, masked at one half, two-sided, the atlas's colour and
+// tangent-space normal — at `mesh.materials.size() + k`, the index the clusters were given. A level
+// `shared` holds an atlas for takes that one, unbaked (G230); empty, every level bakes its own.
+bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain, const BakeLook& look,
+                Vector<SharedLevel>& shared, geometry::ClusterFileData& out, Vector<f32>& coverage,
+                std::string& error) {
+  const bool sward = out.generator_kind == "sward";
   if (out.images.size() < out.image_paths.size()) out.images.resize(out.image_paths.size());
   for (const TreeLevel& level : chain.levels) {
     if (sward && level.jobs.empty()) {
@@ -671,8 +761,15 @@ bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
     // times what it changes at the pixel, kept rising so the cut's foliage term is monotonic along
     // every path. A coverage-kept level (a conifer's, G120) is fitted to draw as much as the
     // geometry does first (`bake_matched`).
-    TreeLevel fitted = level;
-    const f32 difference = bake_matched(mesh, chain, fitted, look, atlas);
+    const u32 k = static_cast<u32>(&level - chain.levels.data());
+    f32 difference = 0.0f;
+    if (k < shared.size() && shared[k].used) {
+      atlas = std::move(shared[k].atlas);
+      difference = shared[k].difference;
+    } else {
+      TreeLevel fitted = level;
+      difference = bake_matched(mesh, chain, fitted, look, atlas);
+    }
     f32 level_coverage = level.feature_m * difference;
     // A shrub's star waits for its stems (G123; `TreeLevel::coverage_floor_m`).
     if (level_coverage < level.coverage_floor_m) level_coverage = level.coverage_floor_m;
@@ -812,12 +909,37 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
     }
   } else if (!solve_flora(file, mesh, motion, report, tree_report, error, &chain))
     return false;
+  // G230 (flora.md, "Atlases shared by a size class"): before the DAG, since a shared star's planes
+  // move to where the class's stand. The bake's look is taken here from the same materials the
+  // container is given below.
+  ChainLook chain_look;
+  Vector<SharedLevel> shared_atlases;
+  if (shares_atlases(file) && !chain.levels.empty()) {
+    geometry::ClusterFileData sampled;
+    append_species_materials(mesh, sampled);
+    apply_flora_materials(file, pack, sampled);
+    if (!fill_chain_look(mesh, sampled, false, hosts, chain_look, error)) return false;
+    if (!share_atlases(file, chain_look.look, motion, mesh, chain, shared_atlases, tree_report,
+                       error))
+      return false;
+  }
   // The impostor chain (impostor.h, flora.md "The impostor chain"): the leaves' primitive takes the
   // levels above its finest, every other primitive hands over to the whole-tree impostor where it
   // stands, and every level's view is baked from the finest geometry.
   const bool has_chain = !chain.levels.empty();
   const bool has_tree = has_chain && chain.levels.back().kind == ImpostorKind::tree;
   const f32 tree_error = has_tree ? chain.levels.back().error : 0.0f;
+  // The key takes the images `far_bake` says are baked (G321), so the bake is held to the same
+  // answer: levels it does not expect are refused, never cached under a key their images cannot
+  // move, and a recipe it says samples none is given no host to read one through.
+  const FarBake baked = far_bake(file);
+  if (has_chain && !baked.on) {
+    error = "the solver of \"" + file.species +
+            "\" made far levels that far_bake (flora.cpp) does not expect, so their images would "
+            "not be in the container's key";
+    return false;
+  }
+  if (!baked.images) hosts = nullptr;
   Vector<geometry::ClusterLodLevel> leaf_levels;
   for (const TreeLevel& level : chain.levels)
     leaf_levels.push_back(geometry::ClusterLodLevel{level.indices, level.error});
@@ -982,28 +1104,16 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   out.cluster_material.reserve(part_of_cluster.size());
   for (const u32 part : part_of_cluster)
     out.cluster_material.push_back(part_material[part]);
-  for (const assets::Material& m : mesh.materials) {
-    geometry::ClusterFileMaterial material;
-    material.base_color = m.base_color;
-    material.metallic = m.metallic;
-    material.roughness = m.roughness;
-    material.base_color_image = m.base_color_image;
-    material.normal_image = m.normal_image;
-    material.metallic_roughness_image = geometry::encode_optional_image(m.metallic_roughness_image);
-    material.occlusion_image = geometry::encode_optional_image(m.occlusion_image);
-    material.emissive_image = geometry::encode_optional_image(m.emissive_image);
-    material.emissive = m.emissive;
-    material.normal_scale = m.normal_scale;
-    material.alpha = geometry::alpha_word_with_foliage(  // R164: the part's foliage optics
-        geometry::encode_alpha_word(m.alpha_mode, m.double_sided, m.alpha_cutoff), m.transmission,
-        m.normal_spread);
-    out.materials.push_back(material);
-    out.material_sampling.push_back(
-        geometry::encode_material_sampling(m.sampling, m.occlusion_strength));
-  }
+  append_species_materials(mesh, out);
   apply_flora_materials(file, pack, out);
   Vector<f32> coverage;
-  if (has_chain && !bake_chain(mesh, chain, out, coverage, error, hosts)) return false;
+  if (has_chain) {
+    if (!chain_look.filled &&
+        !fill_chain_look(mesh, out, out.generator_kind == "sward", hosts, chain_look, error))
+      return false;
+    if (!bake_chain(mesh, chain, chain_look.look, shared_atlases, out, coverage, error))
+      return false;
+  }
   // G248 (flora.md, "Grass sward (G90)"; texture.md, "An atlas of tiles"): a sward that asks for
   // its cards' coverage held tile by tile has its card atlas's colour built with the card tile as
   // the coverage tile, which moves that one record's options and key. Off, every record is the

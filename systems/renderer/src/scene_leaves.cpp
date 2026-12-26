@@ -188,6 +188,8 @@ bool hang_scene_leaves(SceneDesc& desc, std::string& error) {
       if (house.mesh != m || house.joints != 0) continue;
       if (streams && i >= desc.authored_first && i - desc.authored_first < desc.authored_count)
         continue;
+      // A leaf is a copy of its house, its tint too (R261); the leaves' entries follow every other.
+      const u32 tint = instance_tint_of({desc.tints.data(), desc.tints.size()}, i);
       for (u32 l = 0; l < leaves.size(); ++l) {
         const geometry::ClusterFileDoor& record = leaves[l].record;
         SceneInstance leaf = house;
@@ -203,6 +205,7 @@ bool hang_scene_leaves(SceneDesc& desc, std::string& error) {
         leaf.motion_key = k_motion_key_load;
         desc.leaves.push_back(SceneLeaf{desc.instances.size(), i, l, leaf_mesh[l],
                                         house.transform.scale.x, leaf_declared_mdeg(record)});
+        if (tint != 0) desc.tints.push_back(InstanceTint{desc.instances.size(), tint});
         desc.instances.push_back(leaf);
       }
     }

@@ -73,6 +73,19 @@ class LedgerWaker {
   void* context_ = nullptr;
 };
 
+class Session;
+
+// Who in the host is told of a client's edit to a document (roadmap D35): called once for every
+// patch committed, undone or redone, after it is saved, on the thread of the call and before its
+// answer, with `action` "commit", "undo" or "redo" and the patch's index in the journal. Unlike
+// `event.journal` it needs no subscriber. The engine's own writer, `Session::apply` without a
+// caller, is not told of: that is the runtime world saying what it did, never an input to it.
+struct CommitObserver {
+  void* context = nullptr;
+  void (*committed)(void* context, const Session& session, std::string_view action,
+                    u32 index) = nullptr;
+};
+
 class Session {
  public:
   Session(io::Vfs& vfs, std::string id, std::string dir);
@@ -159,6 +172,9 @@ class Session {
   // Where this session's `journal` and `session` events go (events.h); null publishes none. Set by
   // the SessionManager that opened it.
   void set_events(Subscriptions* events) noexcept { events_ = events; }
+  // Who is told of a client's edits (`CommitObserver`); none by default. Set by the SessionManager
+  // that opened it.
+  void set_commit_observer(const CommitObserver& observer) noexcept { observer_ = observer; }
   // `event.session` for this session: "opened", "closed", or a lease's change with the lease.
   // `connection` is the one whose call made the change; `reason` says why a lease went when its
   // holder did not ask.
@@ -398,6 +414,11 @@ class Session {
   // `event.journal` for the patch at `index`, after it was committed, undone or redone and saved,
   // naming the connection whose call made it (0: stdio, the host, the engine's write-back).
   void publish_journal(std::string_view action, u32 index, u64 connection) const;
+  // The same moment, for the host's own observer.
+  void tell_observer(std::string_view action, u32 index) const {
+    if (observer_.committed != nullptr && !own_write_)
+      observer_.committed(observer_.context, *this, action, index);
+  }
 
   bool load_side_files(RpcError& error);
   bool hold_host_mark(RpcError& error);
@@ -454,6 +475,8 @@ class Session {
   TransactionsFile transactions_;
   Vector<TransactionHold> transaction_holds_;
   Subscriptions* events_ = nullptr;
+  CommitObserver observer_;
+  bool own_write_ = false;           // the engine's own `apply` is committing (tell_observer)
   u32 test_fail_rollback_at_ = ~0u;  // fail_rollback_for_test
   bool test_fail_take_back_ = false;
   bool test_fail_transactions_write_ = false;  // fail_transactions_write_for_test
@@ -561,6 +584,9 @@ class SessionManager {
   // A session opened or closed with events set publishes `event.session`.
   void set_events(Subscriptions* events) noexcept;
   Subscriptions* events() const noexcept { return events_; }
+  // Who is told of clients' edits, for the sessions open now and every one opened later. The
+  // observer's context must outlive the sessions' last edit.
+  void set_commit_observer(const CommitObserver& observer) noexcept;
   // The host's roots (Context::roots), given to every session open now and opened later, so a path
   // a record gains is admitted as it lands (Session::set_roots). A host sets it once at start,
   // before its own document is opened; `session.open` sets it from the context when it is unset.
@@ -656,6 +682,7 @@ class SessionManager {
   Vector<std::unique_ptr<Session>> sessions_;
   u32 next_id_ = 1;
   Subscriptions* events_ = nullptr;
+  CommitObserver observer_;
   const io::Roots* roots_ = nullptr;
   // Connections that held a lease in a session closed under them, still connected (ascending),
   // and those of them that have since ended: a reopen drops the second kind's leases.

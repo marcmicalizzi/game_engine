@@ -7,7 +7,18 @@
 
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/flora_motion.h>
+#include <systems/renderer/highlight_occlusion.h>
+#include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/vertex_colors.h>
+#include <systems/renderer/water_caps.h>
+#include <systems/renderer/water_channel_flume.h>
+#include <systems/renderer/water_eye.h>
+#include <systems/renderer/water_live_detail.h>
+#include <systems/renderer/water_live_slope.h>
+#include <systems/renderer/water_march.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
@@ -28,6 +39,14 @@ void add(Vector<ScenePipeline>& out, const char* shader, const char* entry) {
 
 }  // namespace
 
+void scene_tint_specialize(gfx::Specialization& spec, bool tinted) noexcept {
+  if (tinted) spec.set(gfx::k_spec_scene_tint, 1u);
+}
+
+void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept {
+  if (coated) spec.set(gfx::k_spec_scene_coat, 1u);
+}
+
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
                                               u32 diagnose) noexcept {
   ResolvePipelineChoice out;
@@ -36,16 +55,66 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
       resolve_diagnosed(resolve_specialization(facts.foliage, facts.light_cap, facts.specular,
                                                facts.reflect, facts.transmit, facts.projection),
                         diagnose);
+  // R253 (`renderer.reflect.cut_m`, 0): only where the resolve traces and a material may reflect;
+  // at 0 every pipeline's words are the ones they were.
+  surface_reflect_cut_specialize(out.specialization, shadows && facts.reflect);
   // W369 (`renderer.water.refract_objects`, on): only the traced water modules declare it, so
   // only their pipelines carry it; off, every pipeline's word is the one it was.
   if (shadows && facts.water && water_refract_objects_tunable())
     out.specialization.set(gfx::k_spec_water_refract_objects, 1u);
+  // W365 (`renderer.water.live_flume_slope`, off): the water modules of a scene with a live body,
+  // whose word says so (`gfx::k_resolve_diagnose_water_live`); off, nothing is set.
+  water_live_flume_specialize(out.specialization, facts.water, diagnose);
+  // R274 (`renderer.water.live_detail`, off): the same pipelines; off, nothing is set.
+  water_live_detail_specialize(out.specialization, facts.water, diagnose);
+  // R270 (`renderer.glass.share`, off): every module declares it, traced or not.
+  if (facts.pane_share) out.specialization.set(gfx::k_spec_transmit_share, 1u);
   // W373 (`renderer.water.shore_fade`, `baked`): every water module declares it, traced or not;
   // set only off the default, so at the default every pipeline's word is the one it was.
   water_shore_fade_specialize(out.specialization, facts.water);
+  // R462 (`renderer.water.march_steps`, 0): the untraced water modules' `_march` twin with the
+  // walk's constant; off, the module and the word are the ones above.
+  if (const char* march =
+          water_march_module(facts.water, shadows, facts.terrain, facts.stochastic)) {
+    out.module = march;
+    water_march_specialize(out.specialization, facts.water, shadows);
+  }
   // R330: on every water module's pipeline too, where the scene holds the table that
   // `renderer.water.wet_reach` (off) builds, so no pipeline reads a table that is not there.
   water_wet_reach_specialize(out.specialization, facts.water && facts.wet_reach);
+  // W133: the same, where an open body carries the record `renderer.water.whitecaps` (off) writes.
+  water_whitecaps_specialize(out.specialization, facts.water && facts.whitecaps);
+  // W370 (`renderer.water.underwater`, off): every water module declares it; off, no word moves.
+  water_underwater_specialize(out.specialization, facts.water);
+  // G245 (`renderer.sward.vertex_shade`, off): every module declares it; off, nothing is set.
+  sward_shade_specialize(out.specialization);
+  sward_card_law_specialize(out.specialization);  // G305 (`renderer.sward.card_law`, off): the same
+  // R458 (`renderer.ambient.highlight`, off): every module declares it; off, nothing is set.
+  highlight_occlusion_specialize(out.specialization);
+  // R461 (`renderer.shadow.lamp_maps`, off): the untraced modules alone declare it.
+  lamp_maps_specialize(out.specialization, shadows);
+  // R380: on the traced water modules' pipelines, where the renderer draws the reflection in a pass
+  // of its own (`renderer.water.reflect_pass`, off), so no pipeline reads planes no pass wrote.
+  water_reflect_pass_specialize(out.specialization, water_reflect_pass_made(facts, shadows));
+  // R244: on every module, where the scene holds colours (`renderer.material.vertex_color`, off).
+  vertex_color_specialize(out.specialization, facts.vertex_color);
+  scene_tint_specialize(out.specialization, facts.tint);  // R261
+  // W387 (`renderer.water.channel_flume`, off): on every water module's pipeline, only while on.
+  water_channel_flume_specialize(out.specialization, facts.water);
+  scene_coat_specialize(out.specialization, facts.coat);  // R469 (`renderer.material.clear_coat`)
+  return out;
+}
+
+bool water_reflect_pass_made(const ScenePipelineFacts& facts, bool shadows) noexcept {
+  return shadows && facts.water && facts.water_reflect_pass;
+}
+
+ResolvePipelineChoice water_reflect_pass_choice(const ScenePipelineFacts& facts,
+                                                u32 diagnose) noexcept {
+  ScenePipelineFacts traced = facts;
+  traced.water_reflect_pass = false;
+  ResolvePipelineChoice out = resolve_pipeline_choice(traced, true, diagnose);
+  out.module = water_reflect_pass_module(facts.terrain, facts.stochastic);
   return out;
 }
 
@@ -66,6 +135,12 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
     add(out, alloc, "deform_alloc_tiles_main");
     add(out, alloc, "deform_alloc_scan_main");
     add(out, alloc, "deform_alloc_place_main");
+  }
+  // A live body's levels fitted to its state (W241), under `renderer.water.live_levels`.
+  if (facts.live_fit) {
+    add(out, "live_fit", "live_fit_pyramid_main");
+    add(out, "live_fit", "live_fit_spans_main");
+    add(out, "live_fit", "live_fit_write_main");
   }
   if (resolved.reconstruction_inputs) add(out, "motion", "motion_main");
   // The ray tracing chain: its records in their plain variant, and the cached one beside it with
@@ -112,8 +187,24 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   }
   if (resolved.shadows) {
     add(out, "resolve_half_sun", "half_sun_main");
-    if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u)
-      add(out, "resolve_half_sun", "sun_pass_main");
+    if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u) {
+      if (resolved.sun_alternate)  // R162
+        add(out, "sun_alternate", "sun_alternate_main");
+      else
+        add(out, "resolve_half_sun", "sun_pass_main");
+    }
+    // R380: the water's reflection in a pass of its own, by the resolve's module's own difference.
+    if (facts.water && facts.water_reflect_pass && !direct) {
+      const char* reflect = "water_reflect_pass";
+      if (facts.terrain && facts.stochastic) {
+        reflect = "water_reflect_pass_terrain_stochastic";
+      } else if (facts.terrain) {
+        reflect = "water_reflect_pass_terrain";
+      } else if (facts.stochastic) {
+        reflect = "water_reflect_pass_stochastic";
+      }
+      add(out, reflect, "water_reflect_main");
+    }
   }
   if (resolved.gi_mode != GiMode::Off) {
     const char* gi = facts.terrain ? "gi_update_terrain" : "gi_update";

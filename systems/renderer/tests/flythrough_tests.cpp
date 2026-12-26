@@ -2503,6 +2503,37 @@ TEST_CASE("flythrough: the frames that waited for the ground are counted and sum
   CHECK_FALSE(summary.ground_waits.has_value());
 }
 
+// **What the cluster cache could not hold rides the record** (R444, record version 33;
+// renderer.md, "An overflow is built in the frame's own set"): a frame's overflow and its unbuilt
+// misses reach its record and the record's JSON, each under its own name, and a record written
+// before them reads both as 0 through the step the schema declares additive. Fails without
+// `frame_record`'s two lines (the first two checks), with the two swapped (the values differ), and
+// with version 33 left out of `@additive` (the older record is refused for want of a migration).
+TEST_CASE("flythrough: the record carries the cluster cache's overflow and unbuilt misses") {
+  FrameStats stats;
+  stats.rt_cache_built = 11;
+  stats.rt_cache_overflow = 640;
+  stats.rt_cache_unbuilt = 25;
+  const scene::FrameRecord record = frame_record(stats, 0, 0, 0.0);
+  CHECK(record.rt_cache_overflow == 640);
+  CHECK(record.rt_cache_unbuilt == 25);
+  const scene::FrameRecord back = through_json(record);
+  CHECK(back.rt_cache_built == 11);
+  CHECK(back.rt_cache_overflow == 640);
+  CHECK(back.rt_cache_unbuilt == 25);
+  // The same line as a version 32 writer left it: without the two members.
+  JsonValue older = schema::to_json(record);
+  REQUIRE(older.as_object().erase(std::string("rt_cache_overflow")) == 1);
+  REQUIRE(older.as_object().erase(std::string("rt_cache_unbuilt")) == 1);
+  scene::FrameRecord read;
+  schema::ReadContext ctx;
+  REQUIRE(schema::from_json_versioned(read, older, 32, ctx));
+  REQUIRE(ctx.ok());
+  CHECK(read.rt_cache_built == 11);
+  CHECK(read.rt_cache_overflow == 0);
+  CHECK(read.rt_cache_unbuilt == 0);
+}
+
 // **The bounce's counts ride the record** (R327, record version 32, summary version 26;
 // frame-waits-on-the-card.md, "The bounce's counts in the record"): a frame's `FrameStats::gi`
 // reaches its record and the record's JSON whole, a frame that ran no bounce has none (null, not a

@@ -9,17 +9,19 @@
 // different way of reaching the listener's ears is a different `Decoder`, and nothing else:
 //
 //   * the stereo panner (v0, `k_stereo_panner`): constant power between the front pair;
-//   * a vector-base amplitude panner over every speaker of a declared layout, heights included;
+//   * a vector-base amplitude panner over every speaker of a declared layout, heights included
+//     (`k_vbap_panner`, S40);
 //   * an ambisonic encoder into an intermediate bus and a decoder from it to the layout;
 //   * the platform's object renderer (Windows Spatial Sound), which takes sources as objects;
 //   * binaural rendering over headphones (Steam Audio's HRTF);
 //   * an object stream to an external renderer — a sound card or receiver that places positional
 //     objects against its own room calibration — which emits objects instead of channels.
 //
-// Only the first is built (the docs page's "Not yet" says what each other one's seam is). What they
-// need from the mixer is here already: the source's signal before any panning, the direction and
-// spread from the source model, the 2D flag and channel mapping for a non-diegetic source, the
-// layout's channel-position table, and per-source state of a size the decoder declares.
+// The first two are here, and the first is the default (the docs page's "Not yet" says what each
+// other one's seam is). What they need from the mixer is here already: the source's signal before
+// any panning, the direction and spread from the source model, the 2D flag and channel mapping for
+// a non-diegetic source, the layout's channel-position table, per-source state of a size the
+// decoder declares, and a table a mixer the decoder works out once from the layout.
 //
 // **Why a table of function pointers and not a virtual interface** (ADR-0027: registration points
 // are constant-initialized tables): the mixer calls `decode` once per source per block, and the
@@ -66,6 +68,9 @@ struct DecodeInput {
   // listener's basis beside it, instead of the stereo panner's summary above.
   const SourceSpatial* source = nullptr;
   const ListenerBasis* listener = nullptr;
+  // What the decoder's own `prepare` made of the layout: `Decoder::table_floats` floats the mixer
+  // keeps, the same for every source. Null for a decoder with no `prepare`.
+  const f32* table = nullptr;
 };
 
 struct Decoder {
@@ -80,6 +85,12 @@ struct Decoder {
   // channels. Reads and rewrites `state`. Called on the audio thread: no allocation, no lock, no
   // log.
   void (*decode)(const DecodeInput& in, const LayoutInfo& layout, f32* state, f32* out) noexcept;
+  // What a decoder works out from the layout alone, once, so that no block pays for it: the mixer
+  // allocates `table_floats` floats, zeroed, and calls `prepare` on them in its constructor, off
+  // the audio thread; every `decode` then reads them through `DecodeInput::table`. 0 and null for
+  // a decoder that keeps nothing.
+  u32 table_floats = 0;
+  void (*prepare)(const LayoutInfo& layout, f32* table) noexcept = nullptr;
 };
 
 // v0's decoder. Constant power between the layout's front pair for a mono 3D source, panned by the
@@ -90,6 +101,17 @@ struct Decoder {
 // a source with no change in flight costs the plain multiply-add, and one at rest at zero costs
 // nothing.
 extern const Decoder k_stereo_panner;
+
+// Vector-base amplitude panning (S40; docs/subsystems/audio.md, "The vector-base panner"): a 3D
+// source feeds the speakers whose span holds its direction — a pair where every speaker is at ear
+// height, a triplet above it where the layout has heights — at constant power, and `spread` takes
+// it from there toward every speaker alike. A direction no span holds (off the plane of a flat
+// layout, below one with heights) keeps its azimuth and shares what it lost round the ear-height
+// speakers. 2D sources map exactly as the stereo panner maps them, and **on a layout of two
+// positioned speakers this is the stereo panner**, by calling it. The LFE takes nothing from a 3D
+// source. Never the default: a caller names it in `MixerConfig::decoder`. Supports every layout
+// with two or more positioned speakers.
+extern const Decoder k_vbap_panner;
 
 // Writes nothing: the mix is silence whatever the sources do. For tests that exercise the mixer's
 // bookkeeping with the decode stage out of the picture, and the proof that the stage is one.

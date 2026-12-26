@@ -9,7 +9,7 @@
 //
 //   1. the densities integrate to one (quadrature, sharing nothing with the sampler);
 //   2. the sampler draws from the density it claims to — a histogram of the half vectors against
-//      the same quadrature, band by band;
+//      the same quadrature, band by band, and sector by sector for a view turned round the normal;
 //   3. what a sample is *worth* is exactly what the model says it is: for a metal, where the
 //      diffuse lobe vanishes, `f cos / pdf` reduces analytically to `F G2 / G1`, and that
 //      identity holds at every roughness including the ones a quadrature cannot resolve;
@@ -93,6 +93,30 @@ double integrate_band(F&& f, double theta_lo, double theta_hi, u32 theta_steps, 
     total += ring * sin_theta * d_theta * d_phi;
   }
   return total;
+}
+
+// And over one compass sector, from the normal to the horizon: what a view's heading decides.
+template <typename F>
+double integrate_sector(F&& f, double phi_lo, double phi_hi, u32 theta_steps, u32 phi_steps) {
+  double total = 0.0;
+  const double d_theta = (brdf_ref::k_pi * 0.5) / static_cast<double>(theta_steps);
+  const double d_phi = (phi_hi - phi_lo) / static_cast<double>(phi_steps);
+  for (u32 i = 0; i < theta_steps; ++i) {
+    const double theta = (static_cast<double>(i) + 0.5) * d_theta;
+    const double sin_theta = std::sin(theta);
+    double ring = 0.0;
+    for (u32 j = 0; j < phi_steps; ++j)
+      ring += f(direction_of(theta, phi_lo + (static_cast<double>(j) + 0.5) * d_phi));
+    total += ring * sin_theta * d_theta * d_phi;
+  }
+  return total;
+}
+
+// `v` turned by `angle` round the normal, from the first axis towards the second.
+Dvec3 turned(Dvec3 v, double angle) {
+  const double c = std::cos(angle);
+  const double s = std::sin(angle);
+  return Dvec3{c * v.x - s * v.y, s * v.x + c * v.y, v.z};
 }
 
 Surface white_surface(double roughness, double metallic) {
@@ -225,6 +249,73 @@ TEST_CASE("sampling: the sampler draws from the density it reports") {
         // allowed to hold two thousandths, while a band that should hold a third is held to
         // within a percent of the total — which is what 200k samples supports.
         CHECK(std::fabs(measured - expected) < 0.01);
+      }
+    }
+  }
+}
+
+TEST_CASE("sampling: a view turned round the normal turns what is drawn with it") {
+  // Every other case here looks along the first axis, so its heading is that axis and a sampler
+  // that forgot to turn its result to the view's compass direction would pass them all: the bands
+  // above are rings round the normal and hold the same share whichever way the view faces (R490).
+  // Two statements, at three headings off both axes and in three quadrants.
+  //
+  // First, the distribution: a histogram by **compass sector** against the same quadrature, with
+  // the bound the bands have. The drawn normals lean towards the view, so a heading left out puts
+  // them in the wrong sectors.
+  constexpr u32 k_sectors = 12;
+  constexpr u32 k_samples = 200000u;
+  constexpr double k_turn = 2.0 * brdf_ref::k_pi;
+  const double headings[3] = {0.61, 2.27, 4.36};
+  for (const double roughness : {0.6, 1.0}) {
+    const double alpha = alpha_of(roughness);
+    for (const double heading : headings) {
+      const Dvec3 v = turned(Dvec3{std::sqrt(1.0 - 0.4 * 0.4), 0.0, 0.4}, heading);
+      u32 histogram[k_sectors] = {};
+      u32 rng = rng_seed(static_cast<u32>(roughness * 100.0), static_cast<u32>(heading * 100.0), 4u,
+                         4242u);
+      for (u32 i = 0; i < k_samples; ++i) {
+        const Dvec3 h = sample_ggx_vndf(v, alpha, rng_next(rng), rng_next(rng));
+        const double phi = std::atan2(h.y, h.x);
+        u32 sector = static_cast<u32>((phi < 0.0 ? phi + k_turn : phi) / k_turn * k_sectors);
+        if (sector >= k_sectors) sector = k_sectors - 1;
+        ++histogram[sector];
+      }
+      for (u32 sector = 0; sector < k_sectors; ++sector) {
+        const double lo = static_cast<double>(sector) / k_sectors * k_turn;
+        const double hi = static_cast<double>(sector + 1) / k_sectors * k_turn;
+        const double expected =
+            integrate_sector([&](Dvec3 h) { return vndf_density(v, h, alpha); }, lo, hi, 256, 32);
+        const double measured = static_cast<double>(histogram[sector]) / k_samples;
+        INFO("roughness ", roughness, " heading ", heading, " sector ", sector, ": expected ",
+             expected, " measured ", measured);
+        CHECK(std::fabs(measured - expected) < 0.01);
+      }
+    }
+  }
+
+  // Second, the sharp one, at the widths a quadrature cannot resolve as well: a surface of one
+  // width has no compass direction of its own, so the same two numbers under a turned view give
+  // the same normal, turned.
+  u32 rng = rng_seed(8u, 13u, 5u, 55u);
+  for (const double roughness : {0.05, 0.3, 1.0}) {
+    const double alpha = alpha_of(roughness);
+    for (const double n_dot_v : {0.95, 0.4, 0.02}) {
+      const Dvec3 along{std::sqrt(1.0 - n_dot_v * n_dot_v), 0.0, n_dot_v};
+      for (const double heading : headings) {
+        const Dvec3 v = turned(along, heading);
+        for (u32 i = 0; i < 16; ++i) {
+          const double u1 = rng_next(rng);
+          const double u2 = rng_next(rng);
+          const Dvec3 expected = turned(sample_ggx_vndf(along, alpha, u1, u2), heading);
+          const Dvec3 h = sample_ggx_vndf(v, alpha, u1, u2);
+          INFO("roughness ", roughness, " n.v ", n_dot_v, " heading ", heading, " numbers ", u1,
+               " ", u2);
+          CHECK(std::fabs(h.x - expected.x) < 1e-9);
+          CHECK(std::fabs(h.y - expected.y) < 1e-9);
+          CHECK(std::fabs(h.z - expected.z) < 1e-9);
+          CHECK(dot(v, h) > -1e-9);
+        }
       }
     }
   }

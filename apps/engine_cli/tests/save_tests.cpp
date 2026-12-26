@@ -618,6 +618,16 @@ const std::vector<CorpusSave>& corpus() {
        {"engine.doc.Patch 1 -> 2", "engine.npc.Resident 2 -> 3"},
        "31278070c16babc9",
        {"engine.npc.Resident", "engine.npc.Place"}},
+      // The residents at `Resident` version 3 (an override of its routine, S53): the same world in
+      // v5's formats, one of its residents sent to eat from 2 s until 5.5 s, so its override is in
+      // force in the save and ends in the second after it.
+      {"v5-residents",
+       300,
+       "1afb9c0e47fad1b1",
+       "1afb9c0e47fad1b1",
+       {},
+       "eb71a7d7f68aafc3",
+       {"engine.npc.Resident", "engine.npc.Place"}},
   };
   return saves;
 }
@@ -797,7 +807,12 @@ TEST_CASE("document corpus: every save's document opens and saves to what this v
     host.call("session.close", "{\"session\":\"" + session + "\"}");
     // A build without the capability a record type is a capability's keeps its records as data
     // and leaves the type out of the layer's table, so its bytes are not the corpus's.
-    if (can_load(save)) saved[save.name] = once;
+    if (can_load(save)) {
+      saved[save.name] = once;
+    } else {
+      MESSAGE(name << ": this build has no " << save.needs.front()
+                   << ", so its saved bytes are not compared with the corpus's");
+    }
   }
   const auto committed = [&](const char* name) {
     return document_files(root + "/" + name + "/document");
@@ -806,6 +821,7 @@ TEST_CASE("document corpus: every save's document opens and saves to what this v
   if (saved.count("v3") != 0) CHECK(saved["v3"] == committed("v4"));
   if (saved.count("v4") != 0) CHECK(saved["v4"] == committed("v4"));
   if (saved.count("v5") != 0) CHECK(saved["v5"] == committed("v5"));
+  if (saved.count("v5-residents") != 0) CHECK(saved["v5-residents"] == committed("v5-residents"));
   if (saved.count("v4-residents") != 0) {
     // Written before a resident could hold an override (`Resident` version 3, roadmap S53), which
     // none of its residents has: what this version saves differs in the version its layers' type

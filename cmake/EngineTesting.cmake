@@ -76,7 +76,7 @@ target_compile_definitions(engine_test_main PRIVATE
 # CTest's `TimeOut` default (DART_TESTING_TIMEOUT, which include(CTest) writes into
 # DartConfiguration.tcl) already holds, and which those tests ran under in a plain `ctest` run
 # until T324 (shown 2026-12-09: docs/ci/test-timeouts.md, "The demonstration"). Set on the test,
-# the bound is in CTest's own listing, which `build.test_timeouts` reads, and it holds wherever the
+# the bound is in the files CTest reads, where `build.test_timeouts` checks it, and holds wherever the
 # property is read, whatever the invocation's configuration file says. Not longer: the longest
 # such test at the merge gate of 2026-12-08 was `flora`, 847 s in `msvc-no-ecs` beside three suites
 # and the containers (819 s in `msvc-debug`, 509 s in `linux-clang-debug`), 1.8 times under it, and
@@ -192,6 +192,13 @@ function(_engine_test_seconds test out)
   endif()
 endfunction()
 
+# What the COST of a test in a GPU chain starts from (roadmap T398; docs/ci/parts-and-the-line.md,
+# "A suite starts its chains first"). CTest starts the costlier test first, and places a test with
+# no COST by the average seconds it has measured for it in this build tree, which a test's TIMEOUT
+# bounds. So the floor is one figure above every TIMEOUT in the tree (the largest a preset gives is
+# the GPU server's 9,000 s), and `build.chain_order` below holds that it is.
+set(_engine_chain_cost_floor 100000)
+
 #   _engine_finalize_tests()
 # Deferred to the end of the top-level CMakeLists.txt, when every test of every directory exists.
 # What a parallel CTest run needs, set by label and property so that a test registered anywhere —
@@ -201,7 +208,11 @@ endfunction()
 #     no more than ENGINE_TEST_GPU_CHAINS such tests of one invocation run at once (above). The
 #     chains are dealt by the cost table's seconds (engine_deal_gpu_chains, EngineTestDeal.cmake),
 #     and tests that share another resource lock — the desktop's — are dealt as one, since they
-#     run one at a time whichever chain holds them;
+#     run one at a time whichever chain holds them. The chain's lock is not set here as a property,
+#     which a run could not take back: it goes into a script CTest includes when it starts
+#     (_engine_gpu_chain_script, below), so a run given no driver does without it (roadmap T394).
+#     It gives the test a COST too, above every other test's, so a run with jobs starts the chains
+#     first (T398, _engine_chain_cost_floor);
 #   - `desktop` adds RESOURCE_LOCK `e2e_apps` (windows and input devices, one of each; engine_app):
 #     an app that can open a window. A headless app's end-to-end test has `e2e` and not this;
 #   - `wall_clock` (above) adds RUN_SERIAL;
@@ -212,17 +223,27 @@ endfunction()
 #     without `gpu`, so a `gfx::Device::create` anywhere in its tree ends that process with a line
 #     and a failure instead of opening a device outside the chains, and `report` with it, which the
 #     test main turns into a marker file and reports, at the end of a run that passed, a test that
-#     never tried to open one (foundation/gpu_lock/device_hold.h, tests/support/test_main.cpp).
+#     never tried to open one (foundation/gpu_lock/device_hold.h, tests/support/test_main.cpp);
+#   - every test gets its own name as ENGINE_TEST_NAME, inherited the same way (roadmap T397): a
+#     device hold writes it into the GPU lock's purpose, so the line that breaks a dead holder's
+#     lock says which test left it.
 # A RESOURCE_LOCK orders the tests of one `ctest` and nothing else: two invocations at once (the
 # gate's suites side by side) still share the card through the lock itself (ADR-0049), and so do
 # two chains of one invocation.
+#
+# The script that gives the chains' locks at test time (engine_write_gpu_chain_script). It is written
+# at every configure, empty of tests when none is labelled `gpu`, because cmake/gpu_chains, the
+# tree's last directory, names it to CTest whatever it holds, and CTest stops on a missing one.
+set(_engine_gpu_chain_script "${CMAKE_BINARY_DIR}/gpu-chains.cmake")
 function(_engine_finalize_tests)
   _engine_test_directories("${CMAKE_SOURCE_DIR}" _dirs)
   set(_gpu_tests "")
   set(_given 0)
+  set(_registered 0)
   foreach(_dir IN LISTS _dirs)
     get_property(_tests DIRECTORY "${_dir}" PROPERTY TESTS)
     foreach(_test IN LISTS _tests)
+      math(EXPR _registered "${_registered} + 1")
       get_property(_timeout TEST "${_test}" DIRECTORY "${_dir}" PROPERTY TIMEOUT)
       if("${_timeout}" STREQUAL "" OR "${_timeout}" STREQUAL "0")
         set_property(TEST "${_test}" DIRECTORY "${_dir}" PROPERTY TIMEOUT ${_engine_test_timeout_s})
@@ -243,9 +264,14 @@ function(_engine_finalize_tests)
       else()
         set_property(TEST "${_test}" DIRECTORY "${_dir}" APPEND PROPERTY ENVIRONMENT "ENGINE_TEST_DEVICES=forbidden")
       endif()
+      set_property(TEST "${_test}" DIRECTORY "${_dir}" APPEND PROPERTY ENVIRONMENT "ENGINE_TEST_NAME=${_test}")
     endforeach()
   endforeach()
   message(STATUS "Test timeouts: ${_given} tests with none of their own given ${_engine_test_timeout_s} s (T324)")
+  # How many tests the two checks below must find in the CTest files, at the least: counted from
+  # CMake's own properties, so a reader that loses some is refused (T403, ReadCTestFiles.cmake).
+  set_property(TEST build.test_timeouts build.chain_order DIRECTORY "${CMAKE_SOURCE_DIR}"
+    APPEND PROPERTY ENVIRONMENT "ENGINE_TEST_REGISTERED=${_registered}")
 
   # One item a test, or a group of the tests that share a resource lock other than a chain's; its
   # seconds the sum of what was measured, and none when nothing of it was.
@@ -278,6 +304,7 @@ function(_engine_finalize_tests)
     endif()
   endforeach()
   if(NOT _items)
+    engine_write_gpu_chain_script("${_engine_gpu_chain_script}" "")
     return()
   endif()
   set(_deal_items "")
@@ -295,32 +322,66 @@ function(_engine_finalize_tests)
 
   math(EXPR _last "${_engine_gpu_chains} - 1")
   set(_summary "")
+  set(_chained "")   # `<test>=<every lock it holds with a driver>`, the script's entries
   foreach(_k RANGE 0 ${_last})
     math(EXPR _n "${_k} + 1")
     set(_count 0)
+    set(_chain_tests "")
     foreach(_item IN LISTS _chain_${_k})
       get_property(_members GLOBAL PROPERTY "_ENGINE_GPU_ITEM:${_item}")
       foreach(_test IN LISTS _members)
         get_property(_dir GLOBAL PROPERTY "_ENGINE_GPU_TEST_DIR:${_test}")
-        set_property(TEST "${_test}" DIRECTORY "${_dir}" APPEND PROPERTY RESOURCE_LOCK "gpu_device.${_n}")
+        get_property(_locks TEST "${_test}" DIRECTORY "${_dir}" PROPERTY RESOURCE_LOCK)
+        list(APPEND _locks "gpu_device.${_n}")
+        list(JOIN _locks "," _held)
+        list(APPEND _chained "${_test}=${_held}")
         math(EXPR _count "${_count} + 1")
+        _engine_test_seconds("${_test}" _s)
+        if("${_s}" STREQUAL "")
+          list(APPEND _chain_tests "${_test}")
+        else()
+          list(APPEND _chain_tests "${_test}=${_s}")
+        endif()
       endforeach()
+    endforeach()
+    # The chain's tests start before every test outside the chains, longest first (T398).
+    engine_order_gpu_chain("${_chain_tests}" ${_engine_chain_cost_floor} _ordered)   # EngineTestDeal.cmake
+    foreach(_entry IN LISTS _ordered)
+      string(REPLACE "=" ";" _entry "${_entry}")
+      list(GET _entry 0 _name)
+      list(GET _entry 1 _cost)
+      get_property(_dir GLOBAL PROPERTY "_ENGINE_GPU_TEST_DIR:${_name}")
+      set_property(TEST "${_name}" DIRECTORY "${_dir}" PROPERTY COST ${_cost})
     endforeach()
     list(APPEND _summary "gpu_device.${_n} ${_count} tests ${_chain_load_${_k}} s")
   endforeach()
+  engine_write_gpu_chain_script("${_engine_gpu_chain_script}" "${_chained}")
   string(JOIN ", " _summary ${_summary})
   list(LENGTH _gpu_tests _total)
   message(STATUS "GPU chains: ${_engine_gpu_chains} (ENGINE_TEST_GPU_CHAINS ${ENGINE_TEST_GPU_CHAINS}) over ${_total} gpu-labelled tests (${_summary} by cmake/test-costs.txt; ${_unmeasured} unmeasured)")
 endfunction()
 cmake_language(DEFER CALL _engine_finalize_tests)
 
-# The finalize's promise, read back from CTest's own listing of the generated tree (roadmap T324):
-# a test registered after the finalize ran (a deferred call of the top directory's), or one whose
-# TIMEOUT was set to 0, would have none, and this fails naming it.
+# A path a test is compiled with goes to the sources that read it, not to the whole target, so that
+# the rest of a target's sources compile the same in every checkout (roadmap T395).
+include(EngineTestPaths)
+
+# The finalize's promise, read back from the CTestTestfile.cmake files the configure wrote (roadmap
+# T324) and never through a second ctest (T403; cmake/ReadCTestFiles.cmake says why): a test
+# registered after the finalize ran (a deferred call of the top directory's), or one whose TIMEOUT
+# was set to 0, would have none, and this fails naming it.
 add_test(NAME build.test_timeouts
-  COMMAND "${CMAKE_COMMAND}" "-DCTEST=${CMAKE_CTEST_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+  COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
           -P "${CMAKE_SOURCE_DIR}/cmake/CheckTestTimeouts.cmake")
 set_tests_properties(build.test_timeouts PROPERTIES LABELS "build")
+
+# And the chains' order, read back from the same files (roadmap T398): every test in a chain costs
+# more than any test outside them can, and a chain's costs fall by its tests' seconds, longest first.
+add_test(NAME build.chain_order
+  COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+          "-DTABLE=${_engine_cost_file}" "-DFLOOR=${_engine_chain_cost_floor}"
+          -P "${CMAKE_SOURCE_DIR}/cmake/CheckChainOrder.cmake")
+set_tests_properties(build.chain_order PROPERTIES LABELS "build")
 
 # Banned-pattern lint as a test so CI cannot forget it.
 find_program(ENGINE_PWSH NAMES pwsh powershell)
@@ -346,6 +407,14 @@ if(ENGINE_PWSH)
             -File "${CMAKE_SOURCE_DIR}/tools/slot.Tests.ps1"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.slot PROPERTIES LABELS "tools")
+
+  # How every tools test here starts its child pwsh (tools/lib/TestChild.psm1, T297): a child that
+  # never ran is told from one that answered, over hosts of the test's own that cannot start.
+  add_test(NAME tools.test_child
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/test-child.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.test_child PROPERTIES LABELS "tools")
 
   # The merge gate and the step after it (T217): tools.gate is the module's functions and the
   # refusals that start one process (seconds), in every configuration; tools.gate_scenarios runs the
@@ -396,6 +465,22 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.gpu_pass_metrics PROPERTIES LABELS "tools")
 
+  # The startup trace's reader (T308, docs/subsystems/profiling.md) over traces written in the test:
+  # every time counts from `main`, one trace alone and a pair. No engine binary runs.
+  add_test(NAME tools.startup_trace_summary
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/startup-trace-summary.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.startup_trace_summary PROPERTIES LABELS "tools")
+
+  # What an image holds and what a launch of it costs (T308): an image and a linker's map written in
+  # the test, and launches of a stand-in. No engine binary, no linker, no device.
+  add_test(NAME tools.launch_image
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/launch-image.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.launch_image PROPERTIES LABELS "tools")
+
   # The miscompile scan's matcher (T197, docs/experiments/msvc-ob2-avx2-miscompile.md) over canned
   # listings: no compiler runs, so it holds on every system though the scan itself is MSVC's.
   add_test(NAME tools.miscompile_scan
@@ -413,10 +498,11 @@ if(ENGINE_PWSH)
 
   # The generator-service tool (docs/content-generation.md), offline: the ComfyUI workflow
   # conversion against a synthetic /object_info, and the provenance sidecar through the Tripo
-  # folder backend, which needs no service. Nothing here reaches a network or spends a credit.
+  # folder backend, which needs no service. Nothing here reaches a network or spends a credit. The
+  # sidecar is held to this tree's own generated schema, never the newest tree's (T400).
   add_test(NAME tools.generate
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
-            -File "${CMAKE_SOURCE_DIR}/tools/generate.Tests.ps1"
+            -File "${CMAKE_SOURCE_DIR}/tools/generate.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.generate PROPERTIES LABELS "tools")
 
@@ -425,7 +511,7 @@ if(ENGINE_PWSH)
   # GPU and no captures.
   add_test(NAME tools.e10_harness
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
-            -File "${CMAKE_SOURCE_DIR}/tools/e10-harness.Tests.ps1"
+            -File "${CMAKE_SOURCE_DIR}/tools/e10-harness.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.e10_harness PROPERTIES LABELS "tools")
 
@@ -492,11 +578,15 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.affected PROPERTIES LABELS "tools")
 
-  # The no-driver form (tools/lib/NoDriver.psm1, `tools/dev.ps1 test -NoDriver`): its four
-  # variables set together and put back, nothing without the switch. No test runs, no GPU, no lock.
+  # The no-driver form (tools/lib/NoDriver.psm1, `tools/dev.ps1 test -NoDriver`): its five
+  # variables set together and put back, nothing without the switch; and the GPU chains' locks, which
+  # a run has with a driver and not without one (roadmap T394): over a tree written in the test by
+  # CTest's own listing, and over this one by the files CTest reads, with no second ctest in it
+  # (T403, ReadCTestFiles.cmake). No test runs, no GPU, no lock.
   add_test(NAME tools.no_driver
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_SOURCE_DIR}/tools/no-driver.Tests.ps1"
+            -Tree "${CMAKE_BINARY_DIR}" -CMakeExe "${CMAKE_COMMAND}" -CTestExe "${CMAKE_CTEST_COMMAND}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.no_driver PROPERTIES LABELS "tools")
 
@@ -535,6 +625,15 @@ if(ENGINE_PWSH)
             -File "${CMAKE_SOURCE_DIR}/tools/license-check.Tests.ps1"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.license_check PROPERTIES LABELS "tools")
+
+  # The notices a package and an SDK carry (tools/lib/ThirdPartyNotices.psm1, roadmap T458): the
+  # rules and the three scripts over fixture trees, then this preset's fetched sources, so a
+  # dependency whose licence text no package could find fails here and not at the packaging.
+  add_test(NAME tools.package_notices
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/package-notices.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.package_notices PROPERTIES LABELS "tools")
 
   # The frame-budget gate's rules (tools/lib/FrameBudget.psm1, ADR-0018) over summaries written in
   # the test, and the committed budget file read: no GPU. The gate itself flies the scenes on the
@@ -583,7 +682,7 @@ if(ENGINE_PWSH)
   set_tests_properties(tools.test_costs PROPERTIES LABELS "tools")
 else()
   message(WARNING "pwsh not found; lint.banned_patterns, tools.lint, tools.new_capability, tools.generate, tools.e10_harness, tools.blender_run, docs_check, tools.docs_check, tools.machine_lock, tools.affected, tools.frame_budget, and tools.linux_build tests not registered")
-  message(WARNING "pwsh not found; lint.banned_patterns, lint.licenses, tools.lint, tools.new_capability, tools.generate, tools.e10_harness, tools.blender_run, docs_check, tools.docs_check, tools.machine_lock, tools.affected, tools.license_check and tools.frame_budget tests not registered")
+  message(WARNING "pwsh not found; lint.banned_patterns, lint.licenses, tools.lint, tools.new_capability, tools.generate, tools.e10_harness, tools.blender_run, docs_check, tools.docs_check, tools.machine_lock, tools.affected, tools.license_check, tools.package_notices and tools.frame_budget tests not registered")
 endif()
 
 # The CI documentation gate is bash, because it runs on the hosted Linux runner

@@ -95,14 +95,6 @@ TEST_CASE("wind_field: a block's cavity and displacement are Fackrell's and URoc
   CHECK(cavity_length(0.0, 1.0, 1.0) == 0.0);
 }
 
-TEST_CASE("wind_field: a street canyon's regime is Oke's by its height to width") {
-  CHECK(canyon_regime(4.0, 20.0) == CanyonRegime::isolated_roughness);  // H/W 0.2
-  CHECK(canyon_regime(10.0, 20.0) == CanyonRegime::wake_interference);  // 0.5
-  CHECK(canyon_regime(20.0, 20.0) == CanyonRegime::skimming);           // 1.0
-  CHECK(canyon_regime(6.0, 20.0) == CanyonRegime::wake_interference);   // 0.3, the boundary
-  CHECK(canyon_regime(14.0, 20.0) == CanyonRegime::skimming);           // 0.7
-}
-
 TEST_CASE("wind_field: a windbreak's lee is the extension service's table") {
   // The rows at their classes' middles (EC 91-1763-B as Utah State reproduces it).
   const f64 x[5] = {5.0, 10.0, 15.0, 20.0, 30.0};

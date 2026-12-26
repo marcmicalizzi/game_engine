@@ -93,6 +93,8 @@ struct ResolveClassFrame {
   ResolveClassMode mode = ResolveClassMode::Off;  // the tunable, this frame
   bool water = false;      // the scene has a water material: the two water classes exist
   bool open_sea = false;   // an open body: any pixel may be the sea's, so every class needs water
+  // W370 (`renderer.water.underwater`): under a body's surface every pixel is the water's.
+  bool underwater = false;
   bool resample = false;   // a Panini view: the resolve reads a source pixel the map names
   bool measuring = false;  // a stop word (R115): the frame is a measurement's, drawn by one module
   // The one draw's pipeline exists. A renderer made under `draws` or `modules` builds none (the

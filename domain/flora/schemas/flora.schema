@@ -804,7 +804,7 @@ enum CrownPattern : u8 {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
+struct Sward @version(12) @additive(5, 6, 7, 8, 9, 10, 11, 12) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137); kentucky_bluegrass, creeping_bentgrass, chewings_fescue,
   /// hard_fescue, annual_bluegrass (G238, a lawn's).
@@ -942,6 +942,27 @@ struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// it; `false` builds the atlas G248 found, and is left out of the key, so such a recipe keeps
   /// the key and the derived data it had.
   card_tile_coverage: bool = true @since(9)
+  /// G275: how many thinner forms of the card `engine-content flora --sward-assets` writes beside
+  /// `distance.clusters`, 0..15: the top that many sixteenths of the patch's drawn leaves, each the
+  /// card groups of the next with some left out, over the whole card's one atlas and material. 0
+  /// writes none and is left out of the key. A placement reads them by `SwardFamily.steps`
+  /// (docs/experiments/grass-sward.md, "The far card's steps (G275)").
+  card_steps: u32 = 0 @since(10)
+  /// G168: the wetness of the ground this recipe grows on, 0..1 on the stature rule's own scale
+  /// (`meadow_wetness`: 0 the ground's own moisture, 1 a wet margin's). It draws fewer of the
+  /// `straw_share`'s dead leaves (half at 1, a design value), and `--sward-assets` bakes a floor with
+  /// more moss and a far colour with less standing dead; no leaf moves and no live leaf's colour
+  /// does. A placement picks among recipes of several wetnesses by `SwardFamily.site_wet`. Left out
+  /// of the key at 0 (docs/experiments/meadow-community.md, "The wet margin's colour (G168)").
+  site_wet: f32 = 0.0 @since(11)
+  /// G258, with sliver: a coarse blade (a shoot's, or a crown's with `coarse_crown`) stands on the
+  /// axis of one of the leaves it stands for, drawn by the seed with a chance in proportion to the
+  /// leaf's width, in place of the first and most upright of them. So over a patch the coarse blades
+  /// lean, reach and rise as the near leaves do, and hide what those hide at a grazing view as from
+  /// above, for the same triangles. A blade that stands for one leaf is that leaf either way. Off by
+  /// default, which enters no key (docs/experiments/grass-kinds.md, "A coarse blade on a leaf drawn
+  /// from its crown (G258)").
+  coarse_drawn_axis: bool = false @since(12)
 }
 
 
@@ -1130,7 +1151,7 @@ struct MeadowPlant @version(1) {
 /// A flora file, `<name>.flora.json`: the species and its parameters. A scene's mesh table names
 /// one as it names a glTF, and `engine-content flora` builds one into a container; either way the
 /// build is keyed by the chosen species' canonical parameters, materials and solver version.
-struct FloraFile @version(11) {
+struct FloraFile @version(12) @additive(12) {
   /// The species: "date_palm", "broadleaf", "conifer", "birch", "willow", "orchard", "ancient",
   /// "shrub", "fern", "tuft", "herb", "sward" or "roots" read their own parameter block. Named tree profiles
   /// in domain/geometry/flora_species.h read `tree`; the five named shrub profiles read `shrub_growth`.
@@ -1165,6 +1186,18 @@ struct FloraFile @version(11) {
   regeneration: Regeneration? @since(10)
   /// G167: a meadow's drift of herbs posed as a field; species must be meadow.
   meadow: MeadowPlant @since(11)
+  /// G230: the tree's baked card and far images are those of its species and crown's size class,
+  /// the same bytes in every tree of the class, wherever they stand for its leaves well enough;
+  /// off, its own. Only for a species with a growth profile (one that reads `tree`), which can be
+  /// grown from a size alone, and without `regeneration`.
+  share_atlases: bool = false @since(12)
+  /// G230: how much larger one of those size classes is than the last, 1.25 to 4; the classes'
+  /// edges are 1 m times its powers, on the clear stem and the crown's height and width alike. A
+  /// smaller step stands a closer tree for each and shares among fewer. Read only with
+  /// `share_atlases`, and part of the container's key then; without it, neither checked nor keyed.
+  /// The default is 4^(1/3), a quantization step and not a law of trees; that a viewer accepts it is
+  /// SOURCE-OWED (docs/experiments/tree-allometry.md, "The size class of a crown").
+  atlas_class_step: f64 = 1.5874010519681994 @since(12)
 }
 
 /// G137: a sward's growth form (Briske and Derner 1998: caespitose bunch grasses against
@@ -1177,8 +1210,21 @@ enum SwardForm : u8 {
   short_sod
   short_tussock
 }
+/// G275: how the far cards (ring 1's, and the inner ring's card of an evenly painted cell) meet a
+/// density between two classes, and where such a card stands.
+enum SwardFarShare : u8 {
+  /// Ring 1 picks a class by whole cells, moved and freely turned; the families' `steps` are not
+  /// read.
+  off
+  /// The card's step nearest the paint's share, at the cell's centre with the free turn.
+  centred
+  /// The step, moved and freely turned as the pick's cards are.
+  moved
+  /// The step at the cell's centre on the near form's quarter turn, in both rings.
+  quartered
+}
 /// One density class, shared patches in two resident forms. Paths resolve relative to the scene.
-struct SwardFamily @version(2) {
+struct SwardFamily @version(4) @additive(3, 4) {
   /// Rendered density fraction: (0,1], ascending across the placement entry's families.
   density: f32 = 1.0
   /// Equal nonempty lists, 1..16 variants. Cards are cooked distance forms of the same meshes.
@@ -1187,6 +1233,18 @@ struct SwardFamily @version(2) {
   /// The growth form this family is a density class of (G137). Either every family of an entry
   /// names a form or none does; each named form's families ascend to a density of 1 on their own.
   form: SwardForm = any @since(2)
+  /// G275: the cards' thinner steps, read only where the entry's `far_share` is on: for each of
+  /// `cards` in order, the same number n of step meshes (0..15), ascending, which are the shares
+  /// (16 - n) / 16 to 15/16 of that card. Empty: this class has none, and its cells take it or the
+  /// class below whole.
+  steps: string[] @since(3)
+  /// G168: the wetness its recipes were cooked for (`Sward.site_wet`), 0..1; the author keeps the
+  /// two equal, for the placement sees the cooked mesh's path alone. A family that repeats
+  /// the density of its form's last family with a greater `site_wet` is that class grown wetter: a
+  /// cell draws the class by its paint as before, then one of the class's families by its own
+  /// wetness, the two either side of it mixed by the cell's hash. With no density repeated it is
+  /// not read (docs/subsystems/flora.md, "Growth forms by site (G137)").
+  site_wet: f32 = 0.0 @since(4)
 }
 /// G137's stature rule (flora.md, "Growth forms by site"): two scores per cell, tall against
 /// short and tussock against sod, each a weighted sum of the site's fields and a value noise of the
@@ -1256,7 +1314,7 @@ struct MeadowSpecies @version(1) {
 }
 /// The sward placement registry's parameters. The paint already contains shade, wet margins,
 /// slopes and excluded trails; do not apply those factors twice at runtime.
-struct SwardPlacements @version(5) @additive(5) {
+struct SwardPlacements @version(7) @additive(5, 6, 7) {
   seed: u64 = 1
   /// Patch edge, metres: 1 or 2. Must divide the context tile size.
   cell_m: f32 = 1.0 @unit(m)
@@ -1301,4 +1359,20 @@ struct SwardPlacements @version(5) @additive(5) {
   /// renderer reads a read-whole scene's blocks part by part (`gfx::paint_pool_share`); a streamed
   /// tile's blocks have no pool yet and thin evenly to their mean, so it stays off.
   paint_blocks: bool = false @since(5)
+  /// G275 (docs/experiments/grass-sward.md, "The far card's steps (G275)"): ring 1's card is the
+  /// class above the paint at the cooked step nearest its share, rounded by the cell's hash, and
+  /// not a class picked by whole cells; needs a family that names `steps`. Off by default.
+  far_share: SwardFarShare = off @since(6)
+  /// G246 (docs/experiments/sward-band-by-leaf-width.md): the entry's own near-to-card band, by its
+  /// leaf's projected width. The band's centre is the distance at which `leaf_width_mm` covers this
+  /// many pixels under the load's projection, 0.1..8; it never ends past the session's band
+  /// (`renderer.flora.sward_near_m`, `sward_fade_m`). 0, the default: the session's band, unchanged.
+  handoff_leaf_px: f32 = 0.0 @since(7)
+  /// G246: the width the entry's leaves are drawn at, 0.1..100 mm, read only with `handoff_leaf_px`:
+  /// a cook's `drawn_leaf_width_mm`, the largest of an entry whose families differ. The default is
+  /// the engine's drawn floor (`k_sward_leaf_floor_m`).
+  leaf_width_mm: f32 = 8.0 @unit(mm) @since(7)
+  /// G246: the band's width as a share of its centre's distance, 0.05..1, read only with
+  /// `handoff_leaf_px`. The default is the session band's own share, 8 m at 25.
+  handoff_fade: f32 = 0.32 @since(7)
 }

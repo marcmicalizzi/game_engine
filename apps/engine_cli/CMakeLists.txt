@@ -7,9 +7,11 @@ engine_app(NAME engine_cli OUTPUT engine-cli
   SOURCES main.cpp
   # `sim` and `io` for --bisect, which reads two hash logs and two captures with no host.
   DEPS base containers json platform sim io
-  E2E_TESTS tests/cli_tests.cpp tests/render_tests.cpp tests/ops_tests.cpp tests/policy_tests.cpp
+  E2E_TESTS tests/agent_events_tests.cpp tests/animation_methods_tests.cpp
+            tests/cli_tests.cpp tests/render_tests.cpp tests/ops_tests.cpp tests/policy_tests.cpp
             tests/save_tests.cpp tests/npc_replay_tests.cpp tests/console_tests.cpp
-            tests/content_build_parity_tests.cpp tests/profile_tests.cpp
+            tests/content_build_parity_tests.cpp tests/content_build_clips_tests.cpp
+            tests/profile_tests.cpp tests/script_methods_tests.cpp tests/world_bodies_tests.cpp
   # The engine-host these tests start opens a GPU device for render.* (render_tests.cpp, and
   # console_tests.cpp's captured frame) and for engine.budgets' device memory (ops_tests.cpp), and
   # so can wait for the machine-wide GPU lock (ADR-0049): those three files are `engine_cli.gpu`, in
@@ -64,10 +66,22 @@ if(TARGET engine_engine_cli_tests)
   if(TARGET engine::kinematics)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_KINEMATICS=1)
   endif()
+  # animation.* plays clips in a session's running world when the host has the animation capability
+  # (docs/subsystems/animation.md, "Through the protocol"); without it each answers 1006, which is
+  # what the case then checks. The fixture is written by the test, so nothing is linked.
+  if(TARGET engine::animation)
+    target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_ANIMATION=1)
+  endif()
   # session.run_headless streams a partitioned document tile by tile when the host has the world
   # capability (docs/subsystems/world.md); without it the `stream` field is 1006 Unavailable.
   if(TARGET engine::world)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_WORLD=1)
+  endif()
+  # session.run_headless drops and rests `PhysicsProp` records when the host has the bodies
+  # capability (world_bodies_tests.cpp); without it the records are of a type the build never heard
+  # of, and the file's one case checks that the report says so.
+  if(TARGET engine::bodies)
+    target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_BODIES=1)
   endif()
   # A world of 10^5 scheduled residents, streamed, saved, loaded and replayed (npc.md, "Held to the
   # clause"): the test writes its document with the generator itself, so it links the capability
@@ -78,8 +92,10 @@ if(TARGET engine_engine_cli_tests)
   endif()
   # console_tests.cpp runs Luau scripts through `engine-host --console` and `engine-cli --console`
   # (apps.md, "The console") when the host has the scripting capability; without it the case checks
-  # that --console says so and exits 2. The scripts are content/console/'s.
+  # that --console says so and exits 2. The scripts are content/console/'s. script_methods_tests.cpp
+  # nests a script to the module's own limit, which is not one number in every build.
   if(TARGET engine::scripting)
+    target_link_libraries(engine_engine_cli_tests PRIVATE engine::scripting)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_SCRIPTING=1)
   endif()
   # engine-content, which the tissue case below makes its fixture with and the parity case
@@ -92,6 +108,13 @@ if(TARGET engine_engine_cli_tests)
   # The parity case builds a palm, which needs the flora capability's mesh generator in both hosts.
   if(TARGET engine::flora)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_FLORA=1)
+  endif()
+  # content_build_clips_tests.cpp builds a manifest's "clips" through both hosts where they have the
+  # audio capability, and without it checks that both say the clips were not built (T84). The word
+  # is the build's, not the programs': asked what step it has, a program that lost the step's
+  # registration would answer none, and the cases would pass by skipping.
+  if(TARGET engine::audio)
+    target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_AUDIO=1)
   endif()
   # engine.run_tests runs the tissue validators when the host has the tissue capability; the case
   # makes its fixture with `engine-content tissue example`, which is built in the same

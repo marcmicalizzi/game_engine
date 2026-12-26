@@ -61,6 +61,20 @@ float surface_reflect_weight(float roughness) {
                   (k_reflect_roughness_end - k_reflect_roughness_full));
 }
 
+// **A distance past which no mirror ray is traced** (R253; renderer.md, "A distance past which no
+// mirror ray is traced"; gfx/reflect_cut.h, which this mirrors): gfx::k_spec_reflect_cut, the cut
+// in whole metres from the eye, 0 where no pipeline sets it, which is the default: every line
+// behind it then folds away and every smooth pixel traces.
+[vk::constant_id(253)] const uint k_reflect_cut_m = 0u;
+static const float k_reflect_cut_fade = 0.25;  // gfx::k_reflect_cut_fade (SOURCE-OWED there)
+
+// The ray's share at `distance_m` from the eye (gfx::reflect_cut_weight): 1 to three quarters of
+// the cut, 0 from the cut on. Asked only where the cut is over 0.
+float surface_reflect_near(float distance_m) {
+  const float cut = float(k_reflect_cut_m);
+  return saturate((cut - distance_m) / (cut * k_reflect_cut_fade));
+}
+
 // Whether a material may trace at all: the surface class — not water, not the ground's layers
 // (each has its own reflection or none), not foliage (its branch is its own) — with
 // `k_material_may_reflect`, which the upload sets where the roughness factor times the least its
@@ -127,7 +141,7 @@ void surface_far(ResolveParams* params, RayDesc ray, float sine, inout bool met,
   hit.far_shadow = true;  // the frame's hit, if it stands, takes the far field's sun ray too
   if (!(far_ray.TMax > far_ray.TMin)) return;
   SceneHit far_hit;
-  if (!trace_hit_in(params, params->far_word & 0xffffffu, 0xffu, far_ray, far_hit)) return;
+  if (!trace_far_hit(params, far_ray, far_hit)) return;
   if (met && far_hit.instance_id == hit.instance_id && hit.t - far_hit.t < params->far_self_m)
     return;
   far_hit.far = true;
@@ -163,7 +177,8 @@ void surface_reflect_count(ResolveParams* params) {
 
 // The radiance the pixel's specular share takes in place of `ambient`: the scene along the mirror
 // direction where the pixel traces, mixed with `ambient` by the fade; `ambient` itself where it
-// does not. `share` is the pixel's `brdf_env_specular`. `traced` says whether a ray left.
+// does not. `share` is the pixel's `brdf_env_specular`. `traced` says whether the pixel took its
+// mirror direction: a ray left, or R253's cut gave it the sky alone.
 float3 surface_reflection(ResolveParams* params, Surface s, BrdfSurface surface, float3 share,
                           float ray_bias, float3 ambient, out bool traced) {
   traced = false;
@@ -192,14 +207,25 @@ float3 surface_reflection(ResolveParams* params, Surface s, BrdfSurface surface,
                                 r);
   }
   traced = true;
+  // R253: at the cut and past it no ray leaves and the pixel takes the miss, the sky alone. It
+  // still says `traced`, so its share is added past the occlusion map as its nearer neighbour's is:
+  // were it not, the map would step at the cut.
+  float near_share = 1.0;
+  if (k_reflect_cut_m != 0u) {
+    near_share = surface_reflect_near(length(s.position - params->camera.xyz));
+    if (!(near_share > 0.0)) return lerp(ambient, miss, w);
+  }
   surface_reflect_count(params);
   bool met = false;
-  const float3 seen = surface_trace(params, s.position + s.geometric * ray_bias, r,
-                                    dot(r, s.geometric), length(s.position - params->camera.xyz),
-                                    miss, met);
+  float3 seen = surface_trace(params, s.position + s.geometric * ray_bias, r,
+                              dot(r, s.geometric), length(s.position - params->camera.xyz),
+                              miss, met);
   if ((params->shadow_flags & k_shadow_surface_reflect_diagnostic) != 0u) {
     return float3(met ? 0.0 : 1.0, met ? 1.0 : 0.0, 0.0) * k_surface_reflect_diagnostic_scale;
   }
+  // The fade to that sky over the cut's last quarter; nearer than it `seen` is left as it is, not
+  // mixed at a weight of one, so those pixels hold the bytes they have with no cut.
+  if (k_reflect_cut_m != 0u && near_share < 1.0) seen = lerp(miss, seen, near_share);
   return lerp(ambient, seen, w);
 }
 
@@ -218,7 +244,6 @@ float3 surface_reflection(ResolveParams* params, Surface s, BrdfSurface surface,
 // Every line sits behind `k_scene_transmit`, so a scene with no such material folds them out at the
 // driver's compile.
 static const uint k_shadow_surface_transmit = 1u << 25;  // gfx::k_shadow_surface_transmit
-static const uint k_material_transmits = 1u << 20;        // gfx::k_material_transmits
 static const uint k_transmit_rays = 4u;
 [vk::constant_id(235)] const bool k_scene_transmit = false;  // gfx::k_spec_scene_transmit
 
@@ -249,7 +274,7 @@ bool hit_pane_tint(ResolveParams* params, RayDesc ray, SceneHit hit, out float3 
   const uint2 entry = hit_pair(params->visible, params->instances, params->mesh, visible_index,
                                hit.instance_id, is_static);
   const InstanceDesc instance = instances[entry.x];
-  const ResolveMaterial material = material_of(geo, instance, entry.y);
+  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   const float t = surface_transmission(params, material);
   if (!(t > 0.0)) return false;
   float metallic = material.emissive.w;

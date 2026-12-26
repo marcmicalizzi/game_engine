@@ -493,7 +493,7 @@ presets now set 7,200: a ceiling of 9,000 s. **On 2026-11-09 (gate b57) it ran p
 6,389 s on gate b56, and on b57's first run it was still in its last files when the 9,000 s ran
 out, on a stack that carried R69 stage 3 (pulled before the second run) and on a server that ran
 every long test about three-tenths slower than it did six hours later (`water` 1,656 s against
-1,268, `engine_view` 1,934 against 1,436; its load was not recorded, so the cause is not known) — and the suite is now registered as four CTest tests, `renderer.1` to `renderer.4`,
+1,268, `engine_view` 1,934 against 1,436; its load was not recorded, so the cause is not known) — and the suite was then registered as four CTest tests (ten since T476), `renderer.1` to `renderer.4`,
 the test files dealt round them in name order (`engine_module_tests(... PARTS 4)`, doctest's
 `--source-file=` filter; [renderer](../subsystems/renderer.md#testing)), each under the same
 ceiling; the budget stays at 7,200. The second run, as parts and without stage 3, took 862, 1,414,
@@ -545,7 +545,9 @@ What it misses on purpose: a source that *uses* a checkout's absolute path from 
 rewrites path arguments and not the insides of a definition. In the warm run 201 of the 1576
 compiles carried one; a source that does not expand the macro misses ccache's direct mode and hits
 its preprocessed one (the output is the same text), and one that does is compiled once per
-checkout: most, by that count, of the warm run's 97.
+checkout: most, by that count, of the warm run's 97. Since T395 only a source that reads such a
+macro is compiled with it ([the paths a test is compiled with](test-paths.md)), so the others should
+hit the direct mode here too; not measured again.
 
 Measured 2026-10-20, `-Preset linux-server -Test -Filter "tools|docs|lint"` (the filter selects one
 test there, since the PowerShell ones do not exist on that machine), each from a checkout the server

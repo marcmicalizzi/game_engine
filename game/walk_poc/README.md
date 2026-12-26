@@ -89,7 +89,11 @@ replay rules with. Beside them, a module of its own source, **`walk_poc_world`**
 collision it asks the world — the supports near a tree's crown, a post's declared perch and a
 boulder's top, landing a prop `bird` on each; a ray at the trunk, sixteen down through the crown, a
 sphere at the boulder and a ray into the pond that stops at the water; the water at five points of
-the pond — and ends the run with every answer, which `world_queries_view_tests.cpp` holds.
+the pond — and ends the run with every answer, which `world_queries_view_tests.cpp` holds. And
+**`walk_poc_white`** (`white_probe.cpp`, hotload ABI 14, roadmap R400), whose state is the tick it is
+at (`white_probe.schema`): it reads the white the session is balanced to, asks for ones the host must
+refuse and for ones it must take, and ends the run with every answer, which `game_runner_tests.cpp`
+holds with no device, a new run after it included.
 
 **Its own art** (hotload ABI 6): with `hud/panel.png` beside the scene file (or the module), every
 build draws that image nine-sliced as a panel behind the `[E] Pick up` prompt, and with

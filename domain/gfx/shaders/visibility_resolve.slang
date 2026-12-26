@@ -57,9 +57,12 @@
 #include "canopy.slang"
 #include "display.slang"
 #include "ground_detail.slang"
+#include "highlight_occlusion.slang"
 #include "material.slang"
 #include "scene.slang"
 #include "sky.slang"
+#include "sward_card.slang"
+#include "sward_shade.slang"
 #ifdef RESOLVE_WATER
 #include "water.slang"
 #endif
@@ -243,6 +246,11 @@ struct ResolveParams {
   uint64_t sward_motion;
   float canopy_lai_over_d;
   uint sward_motion_vertices;
+  // The sward vertex's own shade (gfx::ResolveParams::sward_shade; G245): 0 is none. Before R273's
+  // row for the reason G250's is.
+  uint64_t sward_shade;
+  uint sward_shade_vertices;
+  uint sward_shade_pad;
 #ifdef RESOLVE_WATER
   // Thin live water on the ground (gfx::ResolveParams::water_live; R273): this frame's copy of the
   // live bodies' grids (water.slang, `WaterLiveRecord`) and their count. Only the water modules
@@ -253,6 +261,7 @@ struct ResolveParams {
   uint water_live_flags;
   // The eye under a body's surface (gfx::ResolveParams::eye_water_*; W370): `k_eye_water_*` and
   // the body's level less the eye's height; 0 the eye dry. After R273's, the water modules' alone.
+  // Above the flags' two bits, the body's instance plus one (water_eye.slang).
   uint eye_water_flags;
   float eye_water_depth_m;
   uint eye_water_pad0;
@@ -367,6 +376,16 @@ static const uint k_diagnose_sweep = 4096u;
 static const uint k_diagnose_sweep_shift = 10u;
 // gfx::k_resolve_diagnose_canopy (G250): the canopy's own attenuation, a bit of the pipeline's key.
 static const uint k_diagnose_canopy = 2147483648u;
+// gfx::k_spec_sward_shade (G245): 0 reads no vertex's shade and the driver folds the read, its
+// loads and what they change out; else where the occlusion's fade ends for an instance with no
+// hand-off band of its own (sward_shade.slang, `sward_shade_fade_end`).
+[vk::constant_id(245)] const uint k_sward_shade_fade = 0u;
+// gfx::k_spec_sward_card_law (G305): 0 shades a sward's card as the plane it is and the driver
+// folds the law, its test of a pixel and its reads out (sward_card.slang).
+[vk::constant_id(305)] const uint k_sward_card_law = 0u;
+// gfx::k_spec_highlight_occlusion (R458): 0 gives the indirect highlight the ambient at the normal
+// times the occlusion map and the driver folds the rest out (highlight_occlusion.slang).
+[vk::constant_id(458)] const uint k_highlight_occlusion = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -464,7 +483,7 @@ struct ShadowCascade {
 // Mirrors gfx::ShadowMapParams (400 bytes).
 struct ShadowMapParams {
   ShadowCascade cascades[4];  // gfx::k_max_shadow_cascades
-  float4 light_right;
+  float4 light_right;  // w: how many lamps' maps follow this block (R461), 0 for no block
   float4 light_up;
   float4 light_dir;  // towards the light
   uint cascade_count;
@@ -621,7 +640,7 @@ bool candidate_keeps_counted(MaskTables tables, uint64_t clusters, uint64_t tria
   if (tables.materials == 0) return true;
   const uint material = pair_material(tables, instance, cluster_index);
   if (!material_is_masked(tables, material)) return true;
-  if (!fade_keeps(tables, pair, pixel)) return false;
+  if (!ray_fade_keeps(tables, instance, pair, pixel)) return false;
   if (g_count_sun) ++g_sun_masks;
   ClusterDesc* all = (ClusterDesc*)clusters;
   const float2 uv = hit_uv(tables, triangles, all[cluster_index], primitive, barycentrics);
@@ -661,6 +680,11 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
   if ((params->shadow_flags & bit) == 0 || params->scene == k_no_scene || t_max <= 0.0) {
     return false;
   }
+#ifdef RESOLVE_GI_STEP
+  // R450: the bounce's open-sky ray asks with either light's bit (gi_update.slang, `k_gi_traced`)
+  // and is the sun's ray from here on. In the cache's modules alone: the resolve's have no test.
+  if (bit == (k_shadow_sun | k_shadow_lights)) bit = k_shadow_sun;
+#endif
   // R283's diagnostic mask (above): a consumer's rays taken away, lit, at the driver's compile.
   if (bit == k_shadow_sun && diagnosed(k_diagnose_sun)) return false;
   if (bit == k_shadow_lights && diagnosed(k_diagnose_lights)) return false;
@@ -729,7 +753,8 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
         uint* coverage = (uint*)params->shadow_coverage;
         const uint byte = (coverage[entry.y >> 2] >> ((entry.y & 3u) * 8u)) & 0xffu;
         if (byte >= params->shadow_opaque_coverage) {
-          if (fade_keeps(masks, pair, g_fade_pixel)) masked.CommitNonOpaqueTriangleHit();
+          if (ray_fade_keeps(masks, instance, pair, g_fade_pixel))
+            masked.CommitNonOpaqueTriangleHit();
           continue;
         }
       }
@@ -847,6 +872,9 @@ float cascade_visibility(ShadowMapParams* maps, float3 position, float3 geometri
   }
   return 1.0;
 }
+#ifndef RESOLVE_RAY_SHADOWS
+#include "lamp_shadow_map.slang"  // R461: a spot lamp's own tile of the same atlas
+#endif
 
 // **The resolve's shadow query: one function, two implementations** (04 §4.4). How much of a
 // light reaches the surface, from 0 (blocked) to 1 (lit). `k_shadow_cascades` in `shadow_flags`
@@ -856,9 +884,10 @@ float cascade_visibility(ShadowMapParams* maps, float3 position, float3 geometri
 // it offset along the geometric normal by `offset` — `ray_offset`'s, `shadow_bias` plus
 // `shadow_bias_steps` of the receiver's own grid — and the map is looked up at it unmoved.
 //
-// The maps are drawn from one light, `ShadowMapParams::light`: the sun (0) — every map before a sky
-// was, and the only one the lights array ever had — or, on a sky's night, the moon, a directional
-// light of the array (`owner` is the light's index plus one, 0 for the sun).
+// The cascades are drawn from one light, `ShadowMapParams::light`: the sun (0) — every map before a
+// sky was, and the only one the lights array ever had — or, on a sky's night, the moon, a
+// directional light of the array (`owner` is the light's index plus one, 0 for the sun). Any other
+// light is lit, but for a spot lamp the frame drew a map of its own (R461; lamp_shadow_map.slang).
 //
 // **Rays near, maps far** (`k_shadow_hybrid` beside `k_shadow_cascades`; renderer.md, "Rays near,
 // maps far"): the surface's distance from this view's eye picks the implementation — the ray
@@ -870,7 +899,14 @@ float cascade_visibility(ShadowMapParams* maps, float3 position, float3 geometri
 float map_visibility(ResolveParams* params, uint owner, float3 position, float3 geometric) {
   if (params->shadow_maps == 0) return 1.0;
   ShadowMapParams* maps = (ShadowMapParams*)params->shadow_maps;
-  if (maps->light != owner) return 1.0;
+  if (maps->light != owner) {
+#ifndef RESOLVE_RAY_SHADOWS
+    // R461: a lamp's own map, where the frame drew it one; folded out without the constant.
+    if (k_scene_lamp_maps)
+      return lamp_map_visibility(params->shadow_maps, owner, position, geometric);
+#endif
+    return 1.0;
+  }
   return cascade_visibility(maps, position, geometric);
 }
 
@@ -1039,6 +1075,51 @@ float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch t
                     dot(up, params->sun.xyz), saturate(1.0 - height));
 }
 
+// **The sward vertex's own shade** (G245; sward_shade.slang; docs/experiments/grass-kinds.md, "The
+// vertex's own shade"): what the pixel's triangle's three records say of its albedo and of the
+// sky's share. Asked of every mesh by its vertices alone, so the record the asset carries decides;
+// a vertex past the stream (a terrain ring's, a tile's mesh that came later) or of a mesh with no
+// record is neutral. It reads the triangle's scene-wide vertices, which every rasterizer, the ray
+// path and the drawn-only draw over it name through the one visibility word, and which a deformed
+// instance keeps as it bends, so every tier reads the same three words. **The occlusion is gone
+// where the instance's own hand-off band starts** (`InstanceDesc::band`, which the scene gave it:
+// G136), whichever of the two forms it is, and at the constant's distance for an instance with no
+// role, whose band says nothing of a distance (gfx::sward_shade_end_m is this choice on the CPU).
+// A streamed scene's records are laid out by its page slots' vertices, which are the ones its
+// triangles name (`GpuScene::sward_shade`, G313).
+SwardShade sward_vertex_shade(ResolveParams* params, InstanceDesc instance, TriangleFetch tri,
+                              float3 b, float distance_m) {
+  if (k_sward_shade_fade == 0u || params->sward_shade == 0) return sward_shade_none();
+  const uint last = max(tri.local[0], max(tri.local[1], tri.local[2]));
+  if (last >= params->sward_shade_vertices) return sward_shade_none();
+  uint* records = (uint*)params->sward_shade;
+  const float end_m = (instance.flags & k_instance_handoff_mask) != 0u
+                          ? handoff_from(instance)
+                          : sward_shade_fade_end(k_sward_shade_fade);
+  return sward_shade_at(records[tri.local[0]], records[tri.local[1]], records[tri.local[2]], b,
+                        sward_shade_weight(end_m, distance_m));
+}
+
+// **Whether a pixel is a sward's card** (G305; sward_card.slang; docs/experiments/grass-sward.md,
+// "The card's law (G305)"), from what its asset declares and never from what made it: an instance
+// of the field kind (`sward_canopy`'s test) whose triangle carries a sward's vertex records, a
+// corner at least away from the neutral one, under a material with a normal map, which in such a
+// mesh is the picture of the blades the card stands for; a modelled blade has its own normals and
+// none. The cards that page's "What is not told" lists stay the planes they were.
+bool sward_card_pixel(ResolveParams* params, InstanceDesc instance, TriangleFetch tri,
+                      ResolveMaterial material) {
+  if (k_sward_card_law == 0u || params->sward_shade == 0) return false;
+  if (material.normal_texture == k_no_texture) return false;
+  const uint field = k_instance_untraced | k_instance_shadow_rest;
+  if ((instance.flags & field) != field) return false;
+  const uint last = max(tri.local[0], max(tri.local[1], tri.local[2]));
+  if (last >= params->sward_shade_vertices) return false;
+  uint* records = (uint*)params->sward_shade;
+  return records[tri.local[0]] != k_sward_shade_neutral ||
+         records[tri.local[1]] != k_sward_shade_neutral ||
+         records[tri.local[2]] != k_sward_shade_neutral;
+}
+
 // The hemisphere ambient along `x` and along `-x` before the scene's cache scales it — the sky's
 // harmonics, or the stand-in's two halves, as `fs_resolve` takes it for the shading normal — from
 // one evaluation: the harmonics' even part (orders 0 and 2) is the same at `x` and `-x` and their
@@ -1085,6 +1166,20 @@ void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sk
   against = max(even - odd, float3(0.0));
 }
 
+// R458: the ambient along the indirect highlight's own lobe (highlight_occlusion.slang), scaled by
+// what the scene let through at the normal: `ambient` over the hemisphere it was scaled from, which
+// is evaluated again here for the reason foliage's is (R164-2).
+float3 highlight_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, BrdfSurface s,
+                         float n_dot_v, float3 ambient) {
+  const float3 lobe = highlight_direction(s.normal, s.view, n_dot_v, brdf_alpha(s.roughness));
+  float3 raw_normal, raw_along, against;
+  foliage_raw_ambient_pair(params, sky, has_sky, s.normal, raw_normal, against);
+  foliage_raw_ambient_pair(params, sky, has_sky, lobe, raw_along, against);
+  const float3 gain =
+      select(raw_normal > float3(1e-9), ambient / max(raw_normal, float3(1e-9)), float3(1.0));
+  return gain * raw_along;
+}
+
 // **A water pixel** (water.slang; docs/subsystems/water.md, "Shading"): the waves' normal at the
 // body-local point — the surface point less the instance's own place in the frame, so the waves
 // belong to the body and not to the eye or the world (ADR-0053) — faded by this pixel's footprint
@@ -1099,7 +1194,12 @@ void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sk
 #include "water_reflect.slang"
 #include "water_refract.slang"  // S86: what is under the water
 #endif
+#ifdef RESOLVE_WATER_MARCH
+#include "water_march.slang"  // R462: the untraced `_march` modules alone
+#endif
 #include "wet_reach.slang"  // R330: where the wet ground's walk can find anything
+#include "water_ground.slang"  // R344: that walk, one function with the reference path tracer
+#include "water_whitecaps.slang"  // W133: the open sea's white by the wind
 // **What the scene lets through reaches under the water** (W161; water.md, "Translucent by
 // volume"): every ambient term the water takes — the bed's light and the volume's scattered light
 // coming down through the surface, the foam's, the white's — is the hemisphere `harmonics` scaled
@@ -1129,10 +1229,7 @@ float3 wet_film_sky(ResolveParams* params, SkyParams* sky, bool has_sky, float3 
   if (has_sky) reflected = sky_environment(sky, (SkyFrame*)sky->frame, r);
   return reflected;
 }
-float3 wet_film_weigh(float3 reflected, float3 normal, float3 view, float roughness) {
-  const float n_dot_v = max(dot(normal, view), 0.0);
-  return reflected * brdf_env_specular(float3(k_wet_film_f0), roughness, n_dot_v).x;
-}
+// The second half, `wet_film_weigh`, is water_ground.slang's.
 float3 wet_film_mirror(ResolveParams* params, SkyParams* sky, bool has_sky, Surface s,
                        float3 normal, float3 view, float roughness, float ray_bias) {
   const float3 r = reflect(-view, normal);
@@ -1192,7 +1289,14 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   }
   const float3 bottom = local + path.t * path.length;
   float3 albedo = w.shallow;
+#ifdef RESOLVE_WATER_REFLECT_PASS
+  // R380: the pass asks the bed for the film's mirror alone (its normal there, `n_b`), so not where
+  // the tier's top is whole or the bed dry, which is where that mirror weighs nothing. The
+  // resolve's line stands apart as it was, so the modules that trace nothing keep their source.
+  if (top < 1.0 && wet_s > 0.0 && o.ground != k_water_no_ground) {
+#else
   if (o.ground != k_water_no_ground) {
+#endif
     const float2 uv = o.ground_uv + bottom.xz * o.ground_uv_per_m;
     albedo = water_ground_albedo(materials[o.ground], uv, dp_dx.xz * o.ground_uv_per_m,
                                  dp_dy.xz * o.ground_uv_per_m);
@@ -1222,6 +1326,13 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   } else if (wet_s > 0.0) {
     albedo = wet_ground_film_top(albedo, bed_film, cos_bed);
   }
+#ifdef RESOLVE_WATER_REFLECT_PASS
+  // R380: the two rays the loop below traces, by its own conditions, said and not traced; the rest
+  // of the tier (the sun's queries, the ambient, the volume, the refraction) is the resolve's.
+  if (top > 0.0) water_reflect_ask(s, ray_bias, 0u, water_reflected(n, view));
+  if (bed_film * (1.0 - top) > 0.0) water_reflect_ask(s, ray_bias, 1u, reflect(-view, n_b));
+  return float3(0.0);
+#else
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
   float3 sun = float3(0.0);
@@ -1270,18 +1381,29 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   const float3 film_r = reflect(-view, n_b);
   float3 film_reflected = float3(0.0);
   if (mirror > 0.0) film_reflected = wet_film_sky(params, sky, has_sky, film_r);
-  const uint first_ray = top > 0.0 ? 0u : 1u;
-  const uint end_ray = mirror > 0.0 ? 2u : 1u;
-  [loop] for (uint which = first_ray; which < end_ray; ++which) {
-    const bool own = which == 0u;
-    const float3 met = water_reflection(params, s, own ? r : film_r, ray_bias,
-                                        own ? reflected : film_reflected, own);
-    if (own) {
-      reflected = met;
-    } else {
-      film_reflected = met;
+  if (k_water_reflect_pass) {
+    // R380 (`renderer.water.reflect_pass`, off): both rays were asked by a pass before this one,
+    // which left what they met; a constant of the pipeline, for the driver to fold to one branch.
+    if (top > 0.0) reflected = water_reflect_read(params, 0u, reflected);
+    if (mirror > 0.0) film_reflected = water_reflect_read(params, 1u, film_reflected);
+  } else {
+    const uint first_ray = top > 0.0 ? 0u : 1u;
+    const uint end_ray = mirror > 0.0 ? 2u : 1u;
+    [loop] for (uint which = first_ray; which < end_ray; ++which) {
+      const bool own = which == 0u;
+      const float3 met = water_reflection(params, s, own ? r : film_r, ray_bias,
+                                          own ? reflected : film_reflected, own);
+      if (own) {
+        reflected = met;
+      } else {
+        film_reflected = met;
+      }
     }
   }
+#endif
+#ifdef RESOLVE_WATER_MARCH
+  // R462 (`renderer.water.march_steps`, off): the top's own reflection, where nothing is traced.
+  if (top > 0.0) reflected = water_march_reflection(params, s, r, ray_bias, reflected);
 #endif
   float3 under = water_volume(o, path, n_b, albedo, params->sun.xyz, sun, sun_surface,
                               sun_bottom, ambient, top);
@@ -1311,6 +1433,7 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
 #endif
   }
   return water_foam_over(radiance, foam, sun * sun_surface, params->sun.xyz, ambient);
+#endif  // RESOLVE_WATER_REFLECT_PASS
 }
 
 // The low tier's surface: the sun's glitter through the shadow query on the flat surface, the
@@ -1318,6 +1441,10 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
 // by `depth`, the shore by `edge`.
 float3 water_pixel_low(ResolveParams* params, Surface s, float3 n, float3 view, WaterParams w,
                        float ray_bias, float depth, float edge, float foam) {
+#ifdef RESOLVE_WATER_REFLECT_PASS
+  water_reflect_ask(s, ray_bias, 0u, water_reflected(n, view));  // R380, as the volume tier's
+  return float3(0.0);
+#else
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
   float3 sun = float3(0.0);
@@ -1343,12 +1470,20 @@ float3 water_pixel_low(ResolveParams* params, Surface s, float3 n, float3 view, 
   }
   ambient = water_scene_ambient(params, s, s.normal, ambient);  // W161
 #ifdef RESOLVE_RAY_SHADOWS
-  // R129: the scene, or the sky
-  reflected = water_reflection(params, s, r, ray_bias, reflected, true);
+  // R129: the scene, or the sky; under R380's switch as its pass found it
+  if (k_water_reflect_pass) {
+    reflected = water_reflect_read(params, 0u, reflected);
+  } else {
+    reflected = water_reflection(params, s, r, ray_bias, reflected, true);
+  }
+#endif
+#ifdef RESOLVE_WATER_MARCH
+  reflected = water_march_reflection(params, s, r, ray_bias, reflected);  // R462, as the volume's
 #endif
   const float3 radiance =
       water_radiance(w, n, view, float2(edge, depth), params->sun.xyz, sun, ambient, reflected);
   return water_foam_over(radiance, foam, sun, params->sun.xyz, ambient);
+#endif  // RESOLVE_WATER_REFLECT_PASS
 }
 
 // How far past its terminator the top tier's white is lit (W139; a wrap of the cosine, a choice).
@@ -1555,7 +1690,16 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
       if (a.inside) {
         depth = a.depth;
         live_slope = a.slope;
-        live_dropped = water_live_dropped(grids[k], a.depth, a.slope);
+        // R274 (off): the flow's own ripples in the slope, and what they draw out of the lobe
+        // (water_live_detail.slang), as the ground's pixels beside it take them.
+        if (k_water_live_detail) {
+          const WaterLiveFlow flow = water_live_flow(grids[k], local.xz);
+          live_dropped = water_live_total(flow);
+          live_slope += water_live_detail(flow, grids[k].cell_m, local.xz, params->water_time_s,
+                                          footprint, live_dropped);
+        } else {
+          live_dropped = water_live_dropped(grids[k], a.depth, a.slope);
+        }
         live_read = true;
       }
       break;
@@ -1659,7 +1803,10 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     float bank = 0.0;
     float outline = 1.0;
     n = water_surface_normal((WaterSurface*)swash.surface, local.xz, s.uv.x, params->water_time_s,
-                             params->water_tide_phase, footprint, dropped, wave_y, bank, outline);
+                             params->water_tide_phase, footprint,
+                             water_gust_of(w, material.flags, local.xz, params->water_time_s,
+                                           footprint),
+                             dropped, wave_y, bank, outline);
     surface_y = lerp(wave_y, local.y, bank);
     bank_share = bank;
     // **An open body's mesh meets its plane as its surface does** (W190; water.slang,
@@ -1781,6 +1928,15 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     w.shore = 1.0;
     edge = water_live_film(depth);
   }
+  // W133 (`renderer.water.whitecaps`): the wind's own white offshore, over and beside the shore's.
+  // By the map's still depth, as the plane past the outline takes it: a lifted body's `depth` has
+  // each wave's height in it by now, and the white would come and go with them.
+  if (k_water_whitecaps) {
+    const float still = has_map ? water_depth_sample(map, local.xz) : depth;
+    foam = 1.0 - (1.0 - foam) * (1.0 - water_whitecaps(geo.materials, index, material.flags,
+                                                       local.xz, params->water_time_s, footprint,
+                                                       still));
+  }
   // A fall's plunge into this body (k_material_water_plunge; water.md, "The plunge"; S98).
   white = water_plunge_foam(geo.materials, index, material.flags, local.xz,
                             params->water_time_s, footprint, w.seed);
@@ -1796,6 +1952,10 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     if (abs(det) > 1e-8) slope = float2(d1 * e2.y - d2 * e1.y, e1.x * d2 - e2.x * d1) / det;
   }
   }
+  // W370: the eye is in this body's water (fs_resolve hands no other water here then), so the pixel
+  // is its surface from below, at the normal the branches above found (water_eye.slang).
+  if (water_eye_active(params))
+    return water_eye_ceiling(params, normalize(from_eye), n, length(from_eye));
   // **One call shades every water** (S108): a body's and a channel's surface go through the same
   // tier, and the white water — a channel's foam, a body's plunge — is laid over the result as a
   // white diffuse surface lit by the sun and the sky. A pixel that is all white water asks the
@@ -1817,9 +1977,11 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
       color = water_pixel_low(params, s, n, view, w, ray_bias, depth, edge, foam);
     }
   }
+#ifndef RESOLVE_WATER_REFLECT_PASS  // R380: the white traces the sun and reflects nothing
   if (white > 0.0)
     color = lerp(color, water_white_water(params, s, white_plane, ray_bias, white_shade, white_wrap),
                  white);
+#endif
   // The low tier draws the bottom as the body's shallow tint, so a bared pixel is that tint's
   // Lekner and Dorf darkening (S99: no longer a fixed sand's 0.35).
   if ((material.flags & k_material_water_volume) == 0 && bared_wet >= 0.0)
@@ -1919,6 +2081,11 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   n = water_micro_normal(n, local.xz, params->water_time_s, footprint, dropped, w.direction);
   const float3 view = -ray;
   const float edge = water_edge(w, material.flags, 0.0, depth);
+  // W133: the white the mesh's pixels take beside it, from the same record, point and depth.
+  float foam = 0.0;
+  if (k_water_whitecaps)
+    foam = water_whitecaps(geo.materials, index, material.flags, local.xz, params->water_time_s,
+                           footprint, depth);
   Surface s;
   s.position = position;
   s.normal = float3(0.0, 1.0, 0.0);
@@ -1928,9 +2095,9 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   float3 radiance;
   if ((material.flags & k_material_water_volume) != 0) {
     radiance = water_pixel_volume(params, geo, instance, index, float2(0.0, 0.0), dp_dx, dp_dy, s,
-                                  local, n, view, w, ray_bias, depth, in_map, map, edge, 0.0);
+                                  local, n, view, w, ray_bias, depth, in_map, map, edge, foam);
   } else {
-    radiance = water_pixel_low(params, s, n, view, w, ray_bias, depth, edge, 0.0);
+    radiance = water_pixel_low(params, s, n, view, w, ray_bias, depth, edge, foam);
   }
   // The air between the eye and the plane, the exposure and the output encode, as every surface.
   float knee = 1.0;
@@ -1946,141 +2113,9 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   return true;
 }
 
-// **The wet ground's saturation at a pixel** (S99; water.md, "The swash" and "Channels"): what the
-// scene's shore records say of a ground pixel — a terrain's material, a terrain tile, or the scene's
-// terrain mesh — before its material is sampled: the static band's fringe (S97), the swash's clock
-// (S94), or a channel stretch's bank (S99), the wettest of them; the film's weight; the swash's
-// foam. A pixel outside every record's bounds pays the bounds test alone, and one that is not
-// ground pays nothing.
-//
-// **The footprint the swash's foam is drawn at is the ground's own** (S102, second pass; water.md,
-// "One sheet"): the larger of the position's two screen gradients, which is what the water's pixel
-// beside it takes (`water_pixel`), found from the kept triangle the first time a swash asks. Until
-// this pass it was the distance over half the rows — the footprint across the view — and at a low
-// eye, where a pixel is many times longer along the view than across it, the sheet's foam was a
-// crisp lace on the ground's pixels and a grey mean on the mesh's. A traced hit (hit_shade.slang)
-// has no kept triangle and gives its own footprint, as it did.
-WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial material,
-                                       InstanceDesc instance, float3 position, float footprint,
-                                       TriangleFetch tri, ScreenBarycentrics at) {
-  WaterWetGround g;
-  g.s = 0.0;
-  g.film = 0.0;
-  g.foam = 0.0;
-  g.sheet = 0.0;
-  g.body = 0u;
-  g.sheet_slope = float2(0.0, 0.0);
-  g.sheet_smooth = 1.0;
-  g.sheet_dropped = 0.0;
-  g.planed = 0.0;
-  // **Thin live water** (R273; water.slang, `water_live_wetness`): a ground point inside a live
-  // body's rectangle takes the state's depth there, by the same ground test. Only where the scene
-  // has a live body (the pipeline's `k_diagnose_water_live`), so every other folds it away.
-  if (resolve_water_live() && params->water_live_count != 0 && !stop_skips(k_stop_water)) {
-    WaterLiveRecord* grids = (WaterLiveRecord*)params->water_live;
-    InstanceDesc* bodies = (InstanceDesc*)params->instances;
-    const bool on_ground = (material.flags & k_water_wet_materials) != 0 ||
-                           (instance.flags & k_instance_uv_from_corner) != 0 ||
-                           instance.terrain != 0 || instance.mesh == grids[0].terrain_mesh;
-    // **The ground's relief, carried in its layers' entries** (R273, 2026-12-16, the owner's
-    // carrier; behind `renderer.water.live_relief_mm`, off, which alone sets the flag): the largest
-    // relief, metres, in the `specular.x` word of the layers the pixel's layered root names, a word
-    // no layer reads otherwise. The largest and not the mask's blend: the blend's weights are the
-    // material's to find, after this reading (water.md says what that leaves). Only the terrain
-    // variant names a layered root; every other module reads none.
-    float relief = 0.0;
-#ifdef MATERIAL_TERRAIN
-    if ((params->water_live_flags & k_water_live_relief) != 0u &&
-        (material.flags & k_material_terrain_layers) != 0u) {
-      ResolveMaterial* table = (ResolveMaterial*)params->materials;
-      const TerrainRecord rec = ((TerrainRecord*)params->materials)[terrain_record_index(material)];
-      for (uint l = 0; l < rec.layer_count; ++l)
-        relief = max(relief, table[rec.first_layer + l].specular.x);
-    }
-#endif
-    for (uint k = 0; on_ground && k < params->water_live_count; ++k) {
-      const WaterLiveRecord r = grids[k];
-      const float3 local = position - instance_from_eye(bodies[r.instance], params->eye);
-      g = water_live_wetness(r, local, g, relief);
-    }
-  }
-  if (params->water_shore_count == 0 || stop_skips(k_stop_water)) return g;
-  WaterShore* shores = (WaterShore*)params->water_shores;
-  InstanceDesc* instances = (InstanceDesc*)params->instances;
-  const bool ground = (material.flags & k_water_wet_materials) != 0 ||
-                      (instance.flags & k_instance_uv_from_corner) != 0 || instance.terrain != 0 ||
-                      instance.mesh == shores[0].terrain_mesh;
-  if (!ground) return g;
-  if (wet_counting()) g_wet_ground = true;  // R330
-  // Where no record can wet the pixel, what the walk would add: nothing (wet_reach.slang; the
-  // constant folds it away unless `renderer.water.wet_reach` is on).
-  if (k_water_wet_reach && !water_wet_reach_holds(params, position)) return g;
-  uint b = 0;
-  for (; b < params->water_shore_count; ++b) {
-    const WaterShore shore = shores[b];
-    if (water_shore_channel(shore)) break;  // the bodies' records end where the banks' tree starts
-    const float3 local = position - instance_from_eye(instances[shore.instance], params->eye);
-    if (any(local.xz < shore.lo) || any(local.xz > shore.hi)) continue;
-    if (wet_counting()) ++g_wet_boxes;  // R330
-    if (!water_swash_on(shore) && !(shore.tide_m > 0.0)) {
-      g.s = max(g.s, water_wet_saturation(local.y, shore.wet_m));
-      continue;
-    }
-    // Only where the front and the tide can reach, and the fringe above.
-    const float top = max(shore.wet_m, 1.5 * shore.run_up_m) + shore.tide_m;
-    if (!(local.y < top) || !(local.y > -shore.tide_m - 1.5 * shore.run_up_m)) continue;
-    if (footprint < 0.0) {
-      float3 dp_dx;
-      float3 dp_dy;
-      screen_position_gradients_at(tri, at, dp_dx, dp_dy);
-      footprint = max(length(dp_dx), length(dp_dy));
-    }
-    if (wet_counting()) ++g_wet_swashes;  // R330
-    const WaterWetGround here = water_swash_saturation(
-        shore, local.xz, local.y, params->water_time_s, params->water_tide_phase, footprint,
-        params->water_white_tier);
-    g.s = max(g.s, here.s);
-    g.film = max(g.film, here.film);
-    g.foam = max(g.foam, here.foam);
-    g.planed = max(g.planed, here.planed);
-    if (here.sheet > g.sheet) {
-      g.sheet = here.sheet;
-      g.body = here.body;
-      g.sheet_slope = here.sheet_slope;
-      g.sheet_smooth = here.sheet_smooth;
-      g.sheet_dropped = here.sheet_dropped;
-    }
-  }
-  // The channels' banks (gfx::build_bank_tree): depth first, a node missed skips its subtree by
-  // its escape index, so a point far from every channel tests the few nodes above it. A record's
-  // square and its kind are read first and the rest of it only for a stretch the point is inside:
-  // most of a walk is squares missed. `renderer.water.banks` (a measurement switch) skips it.
-  if (b < params->water_shore_count && (params->shadow_flags & k_shadow_wet_banks_off) == 0) {
-    const float3 local = position - instance_from_eye(instances[shores[b].instance], params->eye);
-    // A bank's saturation is at most k_wet_film_from (water_channel_saturation), so a pixel already
-    // that wet ends the walk: no stretch can raise it.
-    while (b < params->water_shore_count && g.s < k_wet_film_from) {
-      const float2 lo = shores[b].lo;
-      const float2 hi = shores[b].hi;
-      const float4 head = shores[b].stretch_a;
-      const bool inside = all(local.xz >= lo) && all(local.xz <= hi);
-      if (wet_counting()) {  // R330: a record tested, and a stretch's square the point is inside
-        ++g_wet_tests;
-        if (inside && head.w >= 0.0) ++g_wet_boxes;
-      }
-      if (head.w < 0.0) {
-        const bool level = local.y >= head.x && local.y <= head.y;
-        b = inside && level ? b + 1 : max(shores[b].material, b + 1);
-        continue;
-      }
-      if (inside) g.s = max(g.s, water_channel_saturation(shores[b], local));
-      ++b;
-    }
-  }
-  return g;
-}
-
-// A shaded pixel's: the footprint from its kept triangle, when a swash asks.
+// The ground's wetness at a point, `water_ground_wetness_of`, is water_ground.slang's (R344), which
+// the reference path tracer reads as well. A shaded pixel's: the footprint from its kept triangle,
+// when a swash asks.
 WaterWetGround water_ground_wetness(ResolveParams* params, ResolveMaterial material,
                                     InstanceDesc instance, float3 position, TriangleFetch tri,
                                     ScreenBarycentrics at) {
@@ -2096,8 +2131,12 @@ WaterWetGround water_ground_wetness(ResolveParams* params, ResolveMaterial mater
                                  none_tri, none_at);
 }
 
-// An empty pixel: the open sea where its ray looks down at it, the sky otherwise.
+#include "water_eye.slang"  // W370: what an eye under a body's surface sees
+
+// An empty pixel: the open sea where its ray looks down at it, the sky otherwise; from under water
+// (W370), the surface overhead or the water itself.
 float4 empty_pixel(ResolveParams* params, float2 source, uint2 noise_pixel) {
+  if (water_eye_active(params)) return water_eye_empty(params, source, noise_pixel);
   float4 sea;
   if (resolve_water_tier() && !diagnosed(k_diagnose_open_sea) &&  // R287's rung, R319's
       !stop_skips(k_stop_water) && open_water_pixel(params, source, noise_pixel, false, 0.0, float3(0.0), sea))
@@ -2288,7 +2327,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                params->terrain_uv_per_mm);
   if (params->mode == 5) return float4(frac(surface_uv), 0.0, 1.0);
 
-  ResolveMaterial material = material_of(geo, instance, entry.y);
+  ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   // R287: a class's own pipeline takes the flags its exit proved (`classify_pixel_facts`'s order:
   // water first, then the layered ground, the alpha-tested, the deformed and the rest; the wet class
   // is any of the four that is not water), so every branch that asks them is decided at the compile.
@@ -2321,9 +2360,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   }
   if (diagnosed(k_diagnose_ground)) material.flags &= ~512u;  // R316: the layered ground alone
 #ifdef RESOLVE_WATER
+  // W370: a frame seen through a body's water (water_eye.slang; false at compile with the switch
+  // off). What stands over the level is behind the surface, and another water's sheet under it is
+  // water in water: both are the pixel an empty one is.
+  const bool eye_wet = water_eye_active(params);
+  if (eye_wet) {
+    const bool water_here = (material.flags & k_material_water) != 0;
+    if (water_here ? entry.x != water_eye_instance(params) : water_eye_above(params, from_eye))
+      return water_eye_empty(params, source, noise_pixel);
+  }
   // The open sea in front of a surface that is not water (water.md, "To the horizon"): the ground
   // below the level, seen through the plane, is under the sea.
-  if ((material.flags & k_material_water) == 0 && resolve_water_tier() &&
+  if (!eye_wet && (material.flags & k_material_water) == 0 && resolve_water_tier() &&
       !diagnosed(k_diagnose_open_sea) && !stop_skips(k_stop_water) && !g_count &&
       !wet_counting()) {  // R319, R330
     float4 sea;
@@ -2390,6 +2438,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     wet_sheet_dropped = wet.sheet_dropped;
     wet_planed = wet.planed;
   }
+  // W370: a ground under the eye's water is the volume tier's bed, wet whole (`water_eye_surface`),
+  // where the shore's records say so and where they do not reach: a bed past every fringe, or a
+  // body with no record. Given here so that a layered ground takes it at its own porosity.
+  if (eye_wet && (material.flags & k_material_water) == 0 &&
+      water_eye_is_ground(params, material.flags, instance)) {
+    wet_s = 1.0;
+    wet_film = 1.0;
+  }
 #endif
   // R330: the walk's count in place of the pixel's colour (gfx::k_wet_count_*), black for a pixel
   // the walk did not ask as ground: water, and every pixel of a module without water.
@@ -2425,6 +2481,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                            : sample_material_grad(material, uv, duv_dx, duv_dy);
 #endif
   float3 albedo = sampled.albedo;
+  // R244: the mesh's vertex colour, before the wetness and the ground's detail, which darken what
+  // the surface is. White on a layered ground, whose mesh the engine makes with no colour.
+  if (k_scene_vertex_color) albedo *= vertex_color_tint(geo, instance, tri, at.b);
+  // G245: the vertex's own shade, its leaf's chlorophyll and age in the albedo every light shares
+  // (and so in what a blade transmits) and its share of the sky below, on the indirect light alone.
+  // Folded out without the constant.
+  float vertex_sky = 1.0;
+  if (k_sward_shade_fade != 0u) {
+    const SwardShade shade = sward_vertex_shade(params, instance, tri, at.b, length(from_eye));
+    albedo = sward_shade_albedo(albedo, shade.chlorophyll, shade.age);
+    vertex_sky = shade.sky;
+  }
   if (params->mode == 7) return float4(display_encode(albedo), 1.0);
 #ifdef MATERIAL_TERRAIN
   float3 shading_normal = terrain_normal;
@@ -2449,6 +2517,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // the lights on the far side of it through the surface. A normal merely leaning away from the
   // eye on the camera's side of its triangle is left alone; that is what the clamp is for.
   if (dot(shading_normal, s.geometric) < 0.0) shading_normal = -shading_normal;
+  // **A sward's card takes the mean of the blades it stands for** (G305; sward_card.slang) in place
+  // of its own plane and the normal baked onto it: from here its shading normal is the direction of
+  // the mean of the blades' normals the eye sees, which the hemisphere and the cache are read
+  // along.
+  const bool card_law = k_sward_card_law != 0u && sward_card_pixel(params, instance, tri, material);
+  SwardCard card = (SwardCard)0;
+  if (card_law) {
+    card = sward_card_of(
+        normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y)),
+        normalize(-from_eye));
+    shading_normal = card.normal;
+  }
   // The ground's detail (ground_detail.slang): ripples in the shading normal, grain in the albedo
   // and the roughness, a function of the point's world (x, z) filtered by this pixel's footprint —
   // the reconstruction's own derivatives, from the triangle, as the UV's are. Only a material that
@@ -2457,6 +2537,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   if (sampled.normal_filter) {
     roughness = brdf_filter_roughness(roughness, 0.0,
                                       screen_geometric_alpha2_at(geo, instance, tri, at));
+  }
+  // The card law's leaves are spread already, so the spread of the baked normals does not widen the
+  // lobe a second time: the blades' own roughness, but for a card with a roughness map, whose
+  // texel comes back filtered and is taken as it is.
+  if (card_law && material.metallic_roughness_texture == k_no_texture) {
+    roughness = material.albedo.w;
   }
   const bool detailed =
       (material.flags & k_material_ground_detail) != 0 && params->ground_detail != 0;
@@ -2520,7 +2606,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   surface.roughness = roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234: zero but where the material declares its own
-  surface.diffuse_keep = 1.0;
+  surface.diffuse_keep = material_diffuse_keep(material);  // R270: 1 unless its switch is on
 #ifdef RESOLVE_RAY_SHADOWS
   // R235: a pane seen through keeps 1 - t of its diffuse lobe (brdf.slang), which every light and
   // the ambient take; its albedo stays whole, which a metallic part's reflectance reads.
@@ -2528,6 +2614,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   if (k_scene_transmit && transmission > 0.0)
     surface.diffuse_keep = brdf_transmitting_keep(transmission);
 #endif
+  // R469: a clear coat over the surface, which no other line builds; none in a pipeline without the
+  // constant. Its lobe is widened by the pixel's footprint where the surface's is.
+  float coat_alpha2 = 0.0;
+  if (material_coated(material) && sampled.normal_filter)
+    coat_alpha2 = screen_geometric_alpha2_at(geo, instance, tri, at);
+  const BrdfCoat coat =
+      material_coat(material, s.normal, s.geometric, surface.view, coat_alpha2);
   // **Foliage optics** (R164; brdf.slang, "foliage"; renderer.md, "Foliage lit from both sides"):
   // a material that declares them takes a light from behind its sheet (transmitted) and, for the
   // share of it whose normals are a sphere's, from any side; its shadow ray leaves from the side of
@@ -2535,6 +2628,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // The two shares are read from the flags word where they are used, never held in registers
   // across the stages between (R164-2: what a pixel that declares nothing would pay for).
   const bool foliage = material_is_foliage(material) && !diagnosed(k_diagnose_foliage);  // R316
+  // The card law's transmission (G305): the material's, nothing where it declares no optics. A card
+  // under the law asks every light, whichever side of its plane it is on: some of its blades face
+  // it.
+  const float3 card_share =
+      card_law && foliage ? brdf_foliage_share(albedo, material_foliage_transmit(material))
+                          : float3(0.0);
 
   // Shadows are `shadow_visibility`'s: a ray leaves the surface offset along the geometric normal
   // by `ray_offset` (so that the quantized position the resolve reconstructs cannot start it
@@ -2551,8 +2650,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // a pixel that is black here is a pixel the sun term is missing from there. A ray answers 0 or 1;
   // the cascaded maps answer the filtered fraction, so their penumbra is grey between the two.
   if (params->mode == 6) {
-    if (foliage ? !foliage_lights(material, surface, params->sun.xyz)
-                : dot(surface.normal, params->sun.xyz) <= 0.0) {
+    if (!card_law && (foliage ? !foliage_lights(material, surface, params->sun.xyz)
+                              : dot(surface.normal, params->sun.xyz) <= 0.0)) {
       return float4(0.5, 0.5, 0.5, 1.0);
     }
     // The sun pass's answer (R283), or the half pass's block where it took this pixel's (R288),
@@ -2567,8 +2666,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #endif
     const float v = shadow_visibility_given(
                         params, k_shadow_sun, 0u, s.position,
-                        foliage ? ray_side(s.geometric, params->sun.xyz) : s.geometric, ray_bias,
-                        params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
+                        foliage || card_law ? ray_side(s.geometric, params->sun.xyz) : s.geometric,
+                        ray_bias, params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
                     sward_contact(params, instance, material.flags, s.position, s.geometric,
                                   pixel) *                  // G249
                     sward_canopy(params, instance, tri, at.b);  // G250
@@ -2614,6 +2713,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       !diagnosed(k_diagnose_water_pixels) && !stop_skips(k_stop_water)) {  // R319
     color = water_pixel(params, geo, instance, visible_index, entry.y, id & 0xff, source, s,
                         from_eye, material, ray_bias);
+  } else if (eye_wet) {
+    // W370: under the level, in the light the water lets down and over the eye's path in it.
+    color = water_eye_surface(params, instance, material.flags, surface, sampled.emissive, wet_bed,
+                              s, from_eye, ray_bias);
   } else
 #endif
   {
@@ -2624,15 +2727,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // "Foliage lit from both sides"): below the top tier a sheet whose sun is behind it asks no ray
     // here; its sun is held unshadowed and added once the cache's measure of the point is known.
     float3 backlit_sun = float3(0.0);
-    if (foliage && (params->shadow_flags & k_shadow_foliage_backlit_estimate) != 0u &&
+    if (foliage && !card_law && (params->shadow_flags & k_shadow_foliage_backlit_estimate) != 0u &&
         dot(surface.normal, params->sun.xyz) <= 0.0 && !g_count &&
         foliage_lights(material, surface, params->sun.xyz)) {
       float3 sun = float3(params->sun.w);
       if (has_sky) sun = sky_light_at(sky, s.position, params->sun.xyz, sky->sun_illuminance.rgb);
       backlit_sun = foliage_direct(material, surface, params->sun.xyz, sun,
                                    brdf_direct(surface, params->sun.xyz, sun));
-    } else if (foliage ? foliage_lights(material, surface, params->sun.xyz)
-                       : dot(surface.normal, params->sun.xyz) > 0.0) {
+    } else if (card_law || (foliage ? foliage_lights(material, surface, params->sun.xyz)
+                                    : dot(surface.normal, params->sun.xyz) > 0.0)) {
       g_count_sun = g_count;
       // The sun pass's answer (R283, R288; above, the shadow view's), read only by a pipeline made
       // with it.
@@ -2647,8 +2750,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       const float v = stop_skips(k_stop_sun_shadow)
                           ? 1.0
                           : shadow_visibility_given(params, k_shadow_sun, 0u, s.position,
-                                                    foliage ? ray_side(s.geometric, params->sun.xyz)
-                                                            : s.geometric,
+                                                    foliage || card_law
+                                                        ? ray_side(s.geometric, params->sun.xyz)
+                                                        : s.geometric,
                                                     ray_bias, params->sun.xyz, 1e30, sun_from_pass,
                                                     sun_pass_said) *
                                 sward_contact(params, instance, material.flags, s.position,
@@ -2668,9 +2772,17 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         float3 sun = float3(params->sun.w);
         if (has_sky) sun = sky_light_at(sky, s.position, params->sun.xyz, sky->sun_illuminance.rgb);
         // Every pixel's sheet lobe, and foliage's diffuse added after it (R164-2).
-        color = brdf_direct(wet_lit(surface, film_light, film_cos_view, params->sun.xyz),
-                            params->sun.xyz, sun * v);
-        if (foliage) color = foliage_direct(material, surface, params->sun.xyz, sun * v, color);
+        if (card_law) {
+          color = sward_card_direct(card,
+                                    wet_lit(surface, film_light, film_cos_view, params->sun.xyz),
+                                    params->sun.xyz, sun * v, card_share);
+        } else {
+          color = brdf_direct(wet_lit(surface, film_light, film_cos_view, params->sun.xyz),
+                              params->sun.xyz, sun * v);
+          if (foliage) color = foliage_direct(material, surface, params->sun.xyz, sun * v, color);
+          if (k_scene_coat && coat.weight > 0.0)
+            color = brdf_coat_over(coat, surface, params->sun.xyz, sun * v, color);
+        }
       }
     }
     if (g_count) return float4(0.0, 0.0, 64.0 / 255.0, 1.0);  // the sun was not asked
@@ -2701,6 +2813,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       const float3 ground = ground_radiance(params->sky.rgb, params->ground.rgb, params->sun);
       ambient = ambient_radiance(params->sky.rgb, ground, surface.normal);
     }
+    // A card under the law takes it over its blades' faces, not along one normal (G305).
+    if (card_law) {
+      float3 along, against;
+      foliage_raw_ambient_pair(params, sky, has_sky, card.normal, along, against);
+      ambient = sward_card_ambient(card.facing, along, against);
+    }
     // **What the scene lets through of it** (R69; renderer.md, "Indirect light: the world-space
     // cache"): where the frame reads the cache, the cells round this point scale that hemisphere
     // by what the frame's structures let through; anywhere else it is the hemisphere, to the bit.
@@ -2710,24 +2828,51 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       float crown = -1.0;
       if ((material.flags & k_material_masked) != 0u) {
         crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
-                               s.position, s.normal);
+                               s.position, card_law ? card.normal : s.normal);
       }
       ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                               params->gi_cell_scale, params->eye, s.position,
-                              length(s.position - params->camera.xyz), s.normal, ambient, crown);
+                              length(s.position - params->camera.xyz),
+                              card_law ? card.normal : s.normal, ambient, crown);
 #ifdef TERRAIN_PARTS_OUT
       // R224: what the pixel's own read did, in place of its colour (gi_cache.slang). Here, before
       // a reflection's hit reads the cache through the same function.
       if (gi_counting()) return gi_count_codes();
 #endif
     }
-    const float n_dot_v = max(dot(surface.normal, surface.view), 0.0);
+    const float n_dot_v = card_law ? card.n_dot_v : max(dot(surface.normal, surface.view), 0.0);
+    // R458: the light the highlight takes: `ambient` itself with the switch off and on a card under
+    // the law, whose lobe is its blades'; else the light along the lobe, times the share of it the
+    // opening holds. Here, before R71's ray, whose fade ends in this light, so the pixel just past
+    // the fade and the one just under it agree under a map too. The map is read again below.
+    float3 along_lobe = ambient;
+    if (k_highlight_occlusion != 0u && !card_law) {
+      float open = vertex_sky;
+      if (material.occlusion_texture != k_no_texture) {
+        open *= projected ? sample_occlusion_projected(material, projection)
+                          : sample_occlusion(material, uv, duv_dx, duv_dy);
+      }
+      along_lobe = highlight_ambient(params, sky, has_sky, surface, n_dot_v, ambient) *
+                   highlight_open_share(n_dot_v, brdf_alpha(surface.roughness), open);
+    }
     float3 indirect;
 #ifdef RESOLVE_RAY_SHADOWS
     bool traced = false;  // R71: a smooth surface's ray left, and its share is `traced_specular`
     float3 traced_specular = float3(0.0);
 #endif
-    if (foliage) {
+    if (card_law) {
+      // The card's blades (G305): the hemisphere over the faces the eye sees, and through them the
+      // one over the others, each scaled by what the scene lets through, as foliage's is below.
+      float3 along, against;
+      foliage_raw_ambient_pair(params, sky, has_sky, card.normal, along, against);
+      const float3 front = sward_card_ambient(card.facing, along, against);
+      const float3 gain =
+          select(front > float3(1e-9), ambient / max(front, float3(1e-9)), float3(1.0));
+      const float3 diffuse =
+          ambient + card_share * gain * sward_card_ambient(-card.facing, along, against);
+      indirect = diffuse * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic)) +
+                 ambient * brdf_env_specular_of(surface, n_dot_v);
+    } else if (foliage) {
       // Foliage's diffuse takes the hemisphere its sheet's back sees, through `transmit`, and its
       // sphere's share the n.v-weighted mean over a sphere's visible normals (brdf.slang,
       // `brdf_foliage_ambient`), each scaled by what the scene lets through, as the front's is.
@@ -2766,7 +2911,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       float3 reflected = ambient;
       const float3 share = brdf_env_specular_of(surface, n_dot_v);
       if (k_scene_reflect && surface_reflect_material(material)) {
-        reflected = surface_reflection(params, s, surface, share, ray_bias, ambient, traced);
+        reflected = surface_reflection(params, s, surface, share, ray_bias, along_lobe, traced);
       }
       if (traced) {
         // The traced share is added after the occlusion map, which darkens what the ambient
@@ -2778,9 +2923,37 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic) +
                             brdf_env_specular_of(surface, n_dot_v));
     }
+    float openness = 1.0;  // R458 reads what the two lines below multiplied by
     if (material.occlusion_texture != k_no_texture) {
-      indirect *= projected ? sample_occlusion_projected(material, projection)
-                            : sample_occlusion(material, uv, duv_dx, duv_dy);
+      openness = projected ? sample_occlusion_projected(material, projection)
+                           : sample_occlusion(material, uv, duv_dx, duv_dy);
+      indirect *= openness;
+    }
+    // G245: the vertex's share of the sky, as a map's: the sky's light and the bounce's, never the
+    // sun's, which the canopy's law and the casters take.
+    if (k_sward_shade_fade != 0u) indirect *= vertex_sky;
+    // R458: the highlight of `along_lobe` in place of the one the lines above darkened by the map
+    // (highlight_occlusion.slang). Not on a card under the law, nor where a ray brought the
+    // highlight (R71): its share, what its fade left to `along_lobe` included, is added below, and
+    // the map never darkened what the ray saw.
+    if (k_highlight_occlusion != 0u && !card_law) {
+#ifdef RESOLVE_RAY_SHADOWS
+      if (!traced)
+#endif
+      {
+        indirect = highlight_indirect(surface, n_dot_v, indirect, ambient, along_lobe,
+                                      openness * vertex_sky);
+      }
+    }
+    // R469: the coat's share of the ambient, and the rest under it, R458's highlight with it: the
+    // coat takes the ambient the map and the vertex's sky left, so it goes after both. The coat
+    // itself reflects the ambient, not a traced ray; what the surface under it traced keeps the
+    // rest too.
+    if (k_scene_coat && coat.weight > 0.0) {
+      indirect = brdf_coat_ambient(coat, indirect, ambient * (openness * vertex_sky));
+#ifdef RESOLVE_RAY_SHADOWS
+      traced_specular *= 1.0 - coat.share;
+#endif
     }
 #ifdef RESOLVE_RAY_SHADOWS
     // R71: after the occlusion map. The constant first, so a pipeline without it drops the line and
@@ -2808,7 +2981,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                        (params->shadow_flags & (k_shadow_lights | k_shadow_cascades)) ==
                            k_shadow_lights;
     const float3 k_luma = float3(0.2126, 0.7152, 0.0722);
-    const float rest = params->light_tolerance * dot(color + indirect + sampled.emissive, k_luma);
+    float3 emitted = sampled.emissive;
+    if (k_scene_coat && coat.weight > 0.0) emitted *= 1.0 - coat.share;  // R469: through the coat
+    const float rest = params->light_tolerance * dot(color + indirect + emitted, k_luma);
     // The analytic lights: inverse square windowed to zero at the radius, spots by their cone, and
     // a shadow ray that stops short of the light itself; a directional light (the moon) has neither
     // falloff nor end. The cascaded maps shadow only the light they were drawn from.
@@ -2866,8 +3041,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         float3 radiance;
         float light_distance;
         if (!light_sample(lights[i], s.position, light_dir, radiance, light_distance)) continue;
-        if (!(foliage ? foliage_lights(material, surface, light_dir)
-                      : dot(surface.normal, light_dir) > 0.0)) {
+        if (!(card_law || (foliage ? foliage_lights(material, surface, light_dir)
+                                   : dot(surface.normal, light_dir) > 0.0))) {
           continue;
         }
         const float w = light_cap_weight(radiance, surface.normal, light_dir);
@@ -2913,12 +3088,20 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         radiance = sky_light_at(sky, s.position, light_dir, radiance);
       }
       // Every pixel's sheet lobe, and foliage's diffuse added after it (R164-2).
-      float3 lit =
-          brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir), light_dir, radiance);
-      if (foliage) lit = foliage_direct(material, surface, light_dir, radiance, lit);
+      float3 lit;
+      if (card_law) {
+        lit = sward_card_direct(card, wet_lit(surface, film_light, film_cos_view, light_dir),
+                                light_dir, radiance, card_share);
+      } else {
+        lit = brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir), light_dir,
+                          radiance);
+        if (foliage) lit = foliage_direct(material, surface, light_dir, radiance, lit);
+        if (k_scene_coat && coat.weight > 0.0)
+          lit = brdf_coat_over(coat, surface, light_dir, radiance, lit);
+      }
       float v = 1.0;
-      if ((foliage ? foliage_lights(material, surface, light_dir)
-                   : dot(surface.normal, light_dir) > 0.0) &&
+      if ((card_law || (foliage ? foliage_lights(material, surface, light_dir)
+                                : dot(surface.normal, light_dir) > 0.0)) &&
           !stop_skips(k_stop_light_shadows)) {
         if (weigh && max(lit.r, max(lit.g, lit.b)) <= rest) {
           v = sun_visibility;  // too faint to test, whether ranked or not
@@ -2939,7 +3122,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
           // The ray stops short of the light by the bias and by its emitter's radius
           // (`spot.z`: a lamp's globe, R86), so the glass round a light never shadows it.
           v = shadow_visibility(params, k_shadow_lights, i + 1u, s.position,
-                                foliage ? ray_side(s.geometric, light_dir) : s.geometric,
+                                foliage || card_law ? ray_side(s.geometric, light_dir)
+                                                    : s.geometric,
                                 ray_bias, light_dir,
                                 light_distance - ray_bias - lights[i].spot.z);
 #ifdef RESOLVE_RAY_SHADOWS
@@ -2955,10 +3139,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       // multiplies nothing, so a picture drawn before the maps could follow a light is the same.
       if (v >= 1.0) {
         color += lit;
+      } else if (card_law) {
+        color += lit * v;  // the law is linear in the radiance
       } else {
         float3 shaded = brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir),
                                     light_dir, radiance * v);
         if (foliage) shaded = foliage_direct(material, surface, light_dir, radiance * v, shaded);
+        if (k_scene_coat && coat.weight > 0.0)
+          shaded = brdf_coat_over(coat, surface, light_dir, radiance * v, shaded);
         color += shaded;
       }
     }
@@ -2985,7 +3173,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     color += indirect;
     // Emission — the factor times the emissive texture — is radiance the surface gives off, added
     // after the lighting and touched by no shadow and no occlusion.
-    color += sampled.emissive;
+    color += emitted;
 #ifdef RESOLVE_WATER
     // The wet ground's film (S99; wet_ground.slang; water.md, "The swash"): the material took the
     // saturation before the lighting (darker, smoother); what a single-lobe hemisphere cannot give a
@@ -3075,7 +3263,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     const float distance = length(to_surface);
     float3 inscatter = float3(0.0);
     float transmittance = 1.0;
+#ifdef RESOLVE_WATER
+    // W370: no air between an eye in water and what it sees, only the water already counted.
+    if (!eye_wet && distance > 0.0)
+      sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
+#else
     if (distance > 0.0) sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
+#endif
     color = color * transmittance + inscatter;
     color = color * sky_exposure((SkyFrame*)sky->frame);
   }

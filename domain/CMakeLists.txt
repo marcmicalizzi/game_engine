@@ -22,6 +22,8 @@ add_subdirectory(ecs)
 # After sim and doc: the world event bus (events.md), a capability that installs into the
 # scheduler's table and reads the document's change feed.
 add_subdirectory(events)
+# After events: stocks, prices and standings that answer the bus and settle back (economy.md).
+add_subdirectory(economy)
 add_subdirectory(physics)
 add_subdirectory(nav)
 # After geometry (the limit surface and the binding) and physics (the cage-size verdict): the
@@ -34,6 +36,10 @@ add_subdirectory(audio)
 # the ground providers and placement generators below register into, and the renderer's scene reader
 # and the world ring look them up in (ADR-0046).
 add_subdirectory(scene_gen)
+# After physics, events, anim and scene_gen: what a contact or a footfall sets off (contacts.md).
+add_subdirectory(contacts)
+add_subdirectory(mesh_ground)
+add_subdirectory(placement_check)  # after nav and scene_gen, which its tests link
 add_subdirectory(ruins)
 add_subdirectory(terrain)
 add_subdirectory(tileset)
@@ -61,3 +67,4 @@ add_subdirectory(dwellings)
 add_subdirectory(village)
 add_subdirectory(water_state)
 add_subdirectory(wind_field)
+add_subdirectory(fracture)  # after physics, which its tests hand every chunk to where it is built

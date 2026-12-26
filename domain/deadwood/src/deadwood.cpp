@@ -354,6 +354,13 @@ bool read_file(std::string_view text, DeadwoodFile& out, std::string& error) {
   return in_range(out, error);
 }
 std::string canonical_json(const DeadwoodFile& file) {
+  // A remain draws neither the source tree's cards nor its star, so whether the living tree shares
+  // their atlases (G230) is no part of what the remain is, nor of its key.
+  if (file.tree.share_atlases) {
+    DeadwoodFile own = file;
+    own.tree.share_atlases = false;
+    return canonical_json(own);
+  }
   JsonValue root = schema::to_json(file);
   JsonValue tree;
   (void)parse_json(flora::canonical_flora_json(file.tree), tree);

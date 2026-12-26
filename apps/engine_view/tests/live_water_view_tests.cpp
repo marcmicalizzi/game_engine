@@ -11,6 +11,7 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_environment.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -31,13 +32,8 @@ struct Run {
 
 Run run_view(const std::vector<std::string>& args) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
-  std::vector<std::string_view> argv;
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(exe, args, run.output);
   return run;
 }
 
@@ -250,6 +246,10 @@ TEST_CASE("engine-view: a load reads the scene's file once, with a live domain o
   // `--offscreen` only: in a window the "scene file" stage runs on the load's own thread, where no
   // stage beside it could hold the count; the window's call is the same expression as this one.
   constexpr usize k_pad = usize{32} << 20;
+  // This load keeps no pipeline cache, in every run (T292; test_environment.h): the case bounds what
+  // a load reads, and a run's cache is this test's own file, tens of megabytes that engine-view
+  // reads in its "device" stage and that say nothing about the scene's.
+  const test::ScopedEnv no_cache(test::k_pipeline_cache_env, "0");
   const test::TempDir tmp("live_water_read_once");
   std::string live;
   REQUIRE(io::read_file(scene_path(), live) == io::Status::Ok);
@@ -551,11 +551,10 @@ TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, a
   const std::string field = tmp.file("basin.json");
   std::string synth_output;
   {
-    const std::vector<std::string_view> argv = {
-        content,        "terrain-synth", field,    "--kind", "basin",       "--size",       "33",
-        "--spacing-mm", "1000",          "--seed", "0",      "--origin-mm", "-16000,-16000"};
-    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
-                                 synth_output);
+    const std::vector<std::string> args = {"terrain-synth", field, "--kind",       "basin",
+                                           "--size",        "33",  "--spacing-mm", "1000",
+                                           "--seed",        "0",   "--origin-mm",  "-16000,-16000"};
+    (void)view_test::run_program(content, args, synth_output);
   }
   // origin.y is 16 m below zero, so a level_m is the world's level plus 16.
   struct Domain {

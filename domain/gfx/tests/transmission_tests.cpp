@@ -15,6 +15,8 @@
 // - A metallic pane keeps its base colour for its reflectance (R235's mend): the transmission takes
 //   the diffuse lobe alone, so a pane of metallic 1 reflects what a metal of that colour reflects,
 //   and is not a black mirror.
+// - A pane that gives up its share with nothing traced through it (R270) returns no more than the
+//   opaque material and no less than its reflection, by the factor's share of the diffuse lobe.
 
 #include "brdf_reference.h"
 
@@ -150,4 +152,65 @@ TEST_CASE(
     }
   }
   CHECK(checked == 3u * 2u * 3u * 2u);
+}
+
+// R270 (renderer.md, "A pane not seen through"): with nothing traced through it, a pane that gives
+// up its share reflects what it reflected and scatters less, so it returns no more light than the
+// opaque material did, and no less than its reflectance. The sum is over one light and over the
+// ambient, in the reference's arithmetic.
+TEST_CASE("transmission: a pane with nothing traced through it returns no more than an opaque") {
+  const ref::Dvec3 bases[] = {{1, 1, 1}, {0.92, 0.96, 0.95}, {0.55, 0.72, 0.9}};
+  const f64 roughnesses[] = {0.06, 0.5, 1.0};
+  const f64 views[] = {1.0, 0.5, 0.1};
+  const f64 metals[] = {0.0, 0.5, 1.0};
+  const f64 factors[] = {0.0, 0.5, 1.0};
+  const ref::Dvec3 light = ref::normalize(ref::Dvec3{0.3, 1.0, 0.2});
+  u32 checked = 0;
+  for (const ref::Dvec3 base : bases) {
+    for (const f64 roughness : roughnesses) {
+      for (const f64 n_dot_v : views) {
+        for (const f64 metallic : metals) {
+          for (const f64 t : factors) {
+            ref::Surface opaque;
+            opaque.albedo = base;
+            opaque.roughness = roughness;
+            opaque.metallic = metallic;
+            opaque.normal = ref::Dvec3{0, 1, 0};
+            opaque.view = ref::Dvec3{std::sqrt(1.0 - n_dot_v * n_dot_v), n_dot_v, 0.0};
+            ref::Surface pane = opaque;
+            pane.diffuse_keep = ref::transmitting_keep(t);
+            // The reflection alone: the whole diffuse lobe given up.
+            ref::Surface mirror = opaque;
+            mirror.diffuse_keep = 0.0;
+            const ref::Dvec3 a = ref::eval(opaque, light);
+            const ref::Dvec3 b = ref::eval(pane, light);
+            const ref::Dvec3 least = ref::eval(mirror, light);
+            CHECK(b.x <= a.x);
+            CHECK(b.y <= a.y);
+            CHECK(b.z <= a.z);
+            CHECK(b.x >= least.x);
+            CHECK(b.y >= least.y);
+            CHECK(b.z >= least.z);
+            // What it gave up is the factor's share of the diffuse lobe, neither more nor less.
+            CHECK(a.y - b.y == doctest::Approx(t * (a.y - least.y)).epsilon(1e-9));
+            const ref::Dvec3 whole = ref::env_albedo(opaque, n_dot_v);
+            const ref::Dvec3 kept = ref::env_albedo(pane, n_dot_v);
+            CHECK(kept.y == doctest::Approx((1.0 - t) * whole.y).epsilon(1e-12));
+            // A metal transmits nothing and has no diffuse lobe to give up.
+            if (metallic == 1.0) CHECK(b.y == a.y);
+            // A dielectric pane is the opaque material of 1 - t of its colour, which is the
+            // material the renderer's case paints by hand (surface_transmit_tests.cpp).
+            if (metallic == 0.0) {
+              ref::Surface painted = opaque;
+              painted.albedo = base * (1.0 - t);
+              const ref::Dvec3 p = ref::eval(painted, light);
+              CHECK(p.y == doctest::Approx(b.y).epsilon(1e-12));
+            }
+            ++checked;
+          }
+        }
+      }
+    }
+  }
+  CHECK(checked == 3u * 3u * 3u * 3u * 3u);
 }

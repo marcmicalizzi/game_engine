@@ -58,6 +58,9 @@ class RenderHost {
     // The resolve's pipeline started when `render.load` read the scene file (early_pipelines.h,
     // R205), until the scene's first renderer takes it; null for a mesh or a procedural scene.
     std::unique_ptr<renderer::EarlyPipelines> early;
+    // R381: the scene's pipeline list by name (scene_pipeline_cache.h), whose cache every render
+    // of this scene makes its pipelines through; 0 when the host keeps one cache for all.
+    u64 pipeline_list = 0;
     // The terrain levels a call moves — the time-lapse, the rings, the world's tiles — built with
     // the GPU scene, which reserves their slots, round the call's first camera. A scene that has
     // them is rebuilt for every call that draws, so a call's picture is a function of the call and
@@ -91,6 +94,9 @@ class RenderHost {
   // Waits for the write in flight and records it: what `render.scenes` reports after, and what
   // the device's end writes only the rest of.
   void settle_pipeline_cache() noexcept;
+  // Makes `list`'s cache the device's (R381; `gfx::Device::open_pipeline_list`), the write in
+  // flight waited for first, since it is the open list's. Nothing for 0 and for the open list.
+  void use_pipeline_list(u64 list) noexcept;
 
   Scene* add_scene();
   Scene* find(std::string_view id) noexcept;
@@ -165,6 +171,7 @@ class RenderHost {
   bool cache_warned_ = false;       // the failure's one warning
   gfx::PipelineCacheWriter cache_writer_;  // waits for its write in flight as it goes
   void collect_pipeline_cache() noexcept;
+  u64 open_list_ = 0;  // the list `use_pipeline_list` opened last (R381)
   bool device_ready_ = false;
   bool device_failed_ = false;
   std::string device_error_;

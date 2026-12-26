@@ -389,6 +389,22 @@ void trace_end(u32 stage) noexcept {
   if (t_current == stage) t_current = slot.parent;
 }
 
+u32 trace_stage_at(const char* name, i64 begin_ns, i64 end_ns, std::string_view detail) noexcept {
+  if (!trace_enabled()) return k_trace_none;
+  u32 id = k_trace_none;
+  Slot* slot = claim(id);
+  if (slot == nullptr) return k_trace_none;
+  slot->name = name != nullptr ? name : "";
+  slot->kind = TraceKind::stage;
+  slot->thread = this_thread_index();
+  slot->parent = t_current;
+  copy_detail(slot->detail, detail);
+  slot->begin_ns = begin_ns - state().origin_ns;
+  slot->end_ns.store(std::max(begin_ns, end_ns) - state().origin_ns, std::memory_order_relaxed);
+  slot->ready.store(true, std::memory_order_release);
+  return id;
+}
+
 bool trace_depends(u32 stage, u32 on) noexcept {
   State& s = state();
   if (stage == k_trace_none || on == k_trace_none || !s.slots || stage >= s.capacity ||

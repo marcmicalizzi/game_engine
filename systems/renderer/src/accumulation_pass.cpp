@@ -311,6 +311,9 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
     view_width_[v] = view.width;
     view_height_[v] = view.height;
   }
+  scene_->transfer().add(TransferPath::Params,  // R227: the blocks and the census's clear
+                         u64{view_count_} * sizeof(AccumulateParams) +
+                             u64{k_census_words} * sizeof(u32));
 
   gfx::RenderGraph& graph = *context.graph;
   // The image this frame writes holds nothing worth keeping; the other was last read by the encode

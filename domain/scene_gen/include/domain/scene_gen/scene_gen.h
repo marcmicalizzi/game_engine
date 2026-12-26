@@ -44,6 +44,7 @@
 #include <domain/scene_gen/site.h>
 #include <domain/scene_gen/tile_source.h>
 
+#include <limits>
 #include <schemas/scene.h>
 #include <span>
 #include <string>
@@ -81,6 +82,8 @@ i64 nearest_mm(f64 metres) noexcept;
 // with more than a float's worth of height can hand it over; every ground here answers a float.
 using HeightFn = f64 (*)(const void* context, i64 x_mm, i64 z_mm) noexcept;
 
+class TerrainSpaces;  // terrain_spaces.h
+
 // The view of the scene's ground a placement generator is handed (`Context::ground`): the surface
 // at the scene's time, and the **floor** — what a building stands on, the ground that does not move
 // while the surface does (the dunes migrate over the interdune floor and bury what stands there;
@@ -106,6 +109,12 @@ struct Ground {
   // Under a world position: its x and z to the nearest millimetre; its y is not read.
   f64 surface(WorldPos at) const noexcept { return surface_mm(nearest_mm(at.x), nearest_mm(at.z)); }
   f64 floor(WorldPos at) const noexcept { return floor_mm(nearest_mm(at.x), nearest_mm(at.z)); }
+  // The spaces the scene declares under this ground (terrain_spaces.h; terrain.md, "Spaces under
+  // the ground"; W323), for a reader that holds a **point**; null: none, or a ground whose readers
+  // ask by place. Nothing above reads it. Only a host sets it, on the walker's view alone: the
+  // generators' `Context::ground` has none. A reader of such a view that has no height to pass
+  // reads the surface and asks nothing that reads this (`water::depth_at` does).
+  const TerrainSpaces* spaces = nullptr;
 };
 
 // ---- what a generator sees ----------------------------------------------------------------------
@@ -203,10 +212,37 @@ struct Context {
     return uncut_ground.fn != nullptr && uncut_ground.fn(uncut_ground.context, before) ? before
                                                                                        : ground;
   }
+  // **What is large enough to keep in this ring** (W84; scene_gen.md, "The scale a ring keeps"):
+  // for each mesh `meshes` listed, in its order, the least scale (the largest axis's) at which a
+  // placement of it is still seen from the ring's nearest point. A generator with a distance rule
+  // of its own, which places a kind to a distance and no farther, keeps a placement at or over it
+  // past that distance, and says the ring's `representation` is another where that changes what
+  // the tile holds. Empty, which is the default and every host's but a world's that asks for it:
+  // the generator's own rule alone. A generator with no such rule never reads it.
+  std::span<const f32> kept_scale;
+  // The least scale kept of mesh `mesh`: infinity, no scale, where the host says none.
+  f32 kept_scale_of(u32 mesh) const noexcept {
+    return mesh < kept_scale.size() ? kept_scale[mesh] : std::numeric_limits<f32>::infinity();
+  }
 };
 inline constexpr u8 k_no_ring = 0xFFu;
 
 // ---- placements ---------------------------------------------------------------------------------
+
+// **The band a mesh's placements hand over in, declared by size** (G246;
+// docs/experiments/sward-band-by-leaf-width.md): a mesh whose finest feature is `w` metres wide and
+// is to hand over where that feature covers `n` pixels says `pixel_m = w / n`, the size one pixel
+// covers at the band's centre, and `fade`, the band's width as a share of the centre's distance.
+// The host turns it into metres with its projection. `pixel_m` 0, the default, is the host's own
+// band. It is a property of the mesh and of no kind of thing, so any generator may declare it; a
+// patch's near and far forms must declare the same one, or the two would leave a gap or a double
+// cover between them. It is read for the placements that carry a hand-off role. One file declared
+// under two bands is two scene meshes; a recipe is one mesh however many hand it, in the first's.
+struct HandoffBand {
+  f32 pixel_m = 0.0f;
+  f32 fade = 0.0f;
+  friend bool operator==(const HandoffBand&, const HandoffBand&) = default;
+};
 
 // A mesh a placement instances: a path the reader resolves through the derived-data cache as it
 // does any scene mesh (glTF, GLB or `.clusters`), the name a summary knows it by, and the content
@@ -244,6 +280,7 @@ struct PlacementMesh {
   std::string recipe;
   f32 reach = 0.0f;
   bool finest_only = false;
+  HandoffBand handoff;  // G246: the band its placements with a hand-off role carry
 
   PlacementMesh() = default;
   PlacementMesh(std::string mesh_path, std::string mesh_name, u64 mesh_hash = 0,

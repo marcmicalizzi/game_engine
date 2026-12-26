@@ -33,17 +33,37 @@ u32 mesh_caster_policy(const SceneData& scene, u32 mesh) noexcept {
   if (scene.far_forest.stand_light != FarStandLight::Off &&
       far_forest_mesh(scene.far_forest, mesh))
     return far_stand_policy(scene.far_forest.stand_light);
-  if (!caster_policy.get() || mesh >= scene.sources.size()) return 0;
-  const auto* info = geometry::flora_species_info(scene.sources[mesh].species);
-  if (info == nullptr) return 0;
+  // **The scene's word over the species'** (T151): the switch turns the species table off and never
+  // what a scene wrote. A mesh with neither has the defaults, which are no bit at all.
+  const geometry::FloraSpeciesInfo* species =
+      caster_policy.get() && mesh < scene.sources.size()
+          ? geometry::flora_species_info(scene.sources[mesh].species)
+          : nullptr;
+  const geometry::FloraCasterPolicy casters =
+      mesh_casters(mesh < scene.mesh_info.size() ? &scene.mesh_info[mesh] : nullptr, species);
   u32 policy = 0;
-  if (info->casters.cascades != geometry::k_flora_all_cascades) {
-    const u32 nearest = info->casters.cascades < 6u ? info->casters.cascades : 6u;
+  if (casters.cascades != geometry::k_flora_all_cascades) {
+    const u32 nearest = casters.cascades < 6u ? casters.cascades : 6u;
     policy |= (nearest + 1u) << gfx::k_instance_cascade_shift;
   }
-  if (info->casters.rest_pose) policy |= gfx::k_instance_shadow_rest;
-  if (!info->casters.traced) policy |= gfx::k_instance_untraced;
+  if (casters.rest_pose) policy |= gfx::k_instance_shadow_rest;
+  if (!casters.traced) policy |= gfx::k_instance_untraced;
   return policy;
+}
+
+geometry::FloraCasterPolicy mesh_casters(const SceneMeshInfo* info,
+                                         const geometry::FloraSpeciesInfo* species) noexcept {
+  geometry::FloraCasterPolicy out;
+  if (species != nullptr) out = species->casters;
+  if (info == nullptr) return out;
+  const SceneMeshInfo::CasterPolicy& asked = info->caster_policy;
+  if (asked.untraced.has_value()) out.traced = !*asked.untraced;
+  if (asked.cascades.has_value()) {
+    out.cascades = *asked.cascades >= gfx::k_max_shadow_cascades ? geometry::k_flora_all_cascades
+                                                                 : static_cast<u8>(*asked.cascades);
+  }
+  if (asked.rest_pose.has_value()) out.rest_pose = *asked.rest_pose;
+  return out;
 }
 
 u32 reserved_tile_pairs(u32 pairs) noexcept {

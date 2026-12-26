@@ -46,7 +46,9 @@
 #include <systems/renderer/flora_poser.h>
 #include <systems/renderer/flora_water.h>
 #include <systems/renderer/frame_places.h>
+#include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/micromap_cache.h>
+#include <systems/renderer/morph_bound.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/place_bytes.h>
 #include <systems/renderer/reflect_far.h>
@@ -56,6 +58,8 @@
 #include <systems/renderer/scene_wind.h>
 #include <systems/renderer/wind_places.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/shape_cache.h>
+#include <systems/renderer/static_shapes.h>
 #include <systems/renderer/table_room.h>
 #include <systems/renderer/terrain_levels.h>
 #include <systems/renderer/terrain_rings.h>
@@ -309,6 +313,7 @@ class GpuScene {
   // The terrain rings' reserved slots' pairs, as the pair accounting counted them before the scene
   // was made (renderer.md, "The pair accounting"): `static_pair_count()` less the load's own.
   u64 ring_slot_pairs() const noexcept { return accounted_slot_pairs_; }
+  f32 sweep_ground_m() const noexcept { return sweep_ground_m_; }  // R436: `swept_ground_m`
   // Allocates only when a host asks for a summary, never while recording a frame. Reservations
   // and live shares come from the account, ring slots, tile layout and instance table as held.
   JsonValue pair_summary() const;
@@ -517,6 +522,9 @@ class GpuScene {
   // The instance and mesh records the frames have uploaded, and the bytes.
   u64 record_uploads() const noexcept { return record_uploads_; }
   u64 record_upload_bytes() const noexcept { return record_upload_bytes_; }
+  // R227: the bytes written for the card since the last submission (frame_transfer.h). Through a
+  // const scene too: a pass that only reads the scene still writes its own blocks.
+  TransferCounter& transfer() const noexcept { return transfer_; }
   // What the frame about to be recorded in frame slot `slot` has to write into the tables it reads
   // (a dynamic scene only; `write` is false for one read whole and on every frame after the first
   // since the last change). Flips `instances` and `pair_table` to the next set when anything
@@ -696,6 +704,11 @@ class GpuScene {
   // A row seen through (gfx::material_transmits; R235): the resolve's family is made with the
   // through ray's lines; without, they fold out. A tile's arriving later draws opaque, as before.
   bool has_transmitting_materials() const noexcept { return has_transmitting_materials_; }
+  // A row states a transmission and `renderer.glass.share` was on at the load (R270): the pipelines
+  // that shade a material's diffuse are made with gfx::k_spec_transmit_share.
+  bool gives_transmitted_share() const noexcept { return gives_transmitted_share_; }
+  // A row holds a clear coat (gfx::material_coated; R469): gfx::k_spec_scene_coat's scene.
+  bool has_coated_materials() const noexcept { return has_coated_materials_; }
   // The terrain's mask level as uploaded (renderer.md, "Ground materials by place"): its bytes on
   // the GPU (page table and tiles) and its resident tiles; zero for a terrain without masks.
   u64 terrain_mask_bytes() const noexcept { return terrain_mask_bytes_; }
@@ -835,7 +848,10 @@ class GpuScene {
   // block above all). A cascade has its own indirect argument block (`shadow_args`, one per
   // cascade, `k_draw_args_bytes` apart like the views') and, on the vertex path's indexed draw,
   // its own header, records and index array behind the views' two runs.
-  u32 shadow_cascades() const noexcept { return cascade_count_; }
+  u32 shadow_runs() const noexcept { return cascade_count_; }  // and a lamp's map's each (R461)
+  u32 shadow_cascades() const noexcept {
+    return cascade_count_ > resolved_.lamp_maps ? cascade_count_ - resolved_.lamp_maps : 0u;
+  }
   u32 cascade_base(u32 cascade) const noexcept {
     return (k_visible_runs * view_count_ + cascade) * run_capacity_;
   }
@@ -860,9 +876,9 @@ class GpuScene {
            gfx::k_vertex_draw_index_bytes;
   }
   // This view's pair-to-entry table (`pair_entries`), as the address the cull and the resolve take.
-  // The cross-fade's table of a view, or with `view_count` the cascades' (alpha_mask.slang).
+  // The cross-fade's table a view reads and writes, or with `view_count` the cascades'.
   u64 fade_address(u32 block) const noexcept {
-    return fade.address == 0 ? 0 : fade.address + u64{block} * pair_stride_ * 8u;
+    return fade_table_address(fade.address, pair_stride_, view_count_, ray_tracing_, block);
   }
   u32 fade_cascade_block() const noexcept { return view_count_; }
   u64 pair_entries_address(u32 view) const noexcept {
@@ -923,19 +939,15 @@ class GpuScene {
   // with more than `gfx::k_cluster_cache_max_clusters` clusters — has a key per cluster and form
   // (drawn opaque, drawn alpha-tested, caster); a rigid instance of it builds no record of its own:
   // the first frame any instance draws a cluster builds its structure into a slot of
-  // `rt_cache_slots()`, and every bottom-level structure that frame and after references it, until
-  // the least recently drawn are evicted to make room. The slots are sized at create, from the
-  // scene's cached clusters (twice, for the drawn and the caster forms) up to the ceiling —
-  // `renderer.rt.cache_mib`, 0 by default, which is a sixty-fourth of the device, 256 to 1,024 MiB
-  // (R114; `rt_cache_ceiling_mib()`) — and never grow: a cache that fills evicts, and what a frame
-  // cannot place in it (more new clusters than every slot it did not draw) the frame builds in its
-  // own set, so the picture never depends on the cache's size. Off with
-  // `renderer.rt.cache` false (on by default; off from 2026-10-27 until R106 made an idle cache
-  // free), under templates (instantiated every frame by design), under geometry streaming (a
-  // page's clusters move), on a device whose geometry indices stop short of 24 bits, and — for a
-  // scene read whole — when no instance of it could be served. The frame's **references** to it are
-  // sized by the frames like the capacity, by a policy of their own (`rt_reference_capacity()`, the
-  // `renderer.rt.reference_mib` ceiling).
+  // `rt_cache_slots()`, which that frame and those after it reference until the least recently
+  // drawn are evicted to make room. The slots are sized at create from the scene's cached clusters
+  // (twice: the drawn and the caster forms) up to the ceiling, `rt_cache_ceiling_mib()`, and made
+  // more only by `take_rt_cache_step` (R268); what a frame cannot place in them it builds in its
+  // own set, so the picture never depends on the cache's size. Off with `renderer.rt.cache` false,
+  // under templates (instantiated every frame), under geometry streaming (a page's clusters move),
+  // on a device whose geometry indices stop short of 24 bits, and for a scene read whole none of
+  // whose instances it could serve. The frame's **references** are sized by the frames, by a policy
+  // of their own (`rt_reference_capacity()`, the `renderer.rt.reference_mib` ceiling).
   bool rt_cache() const noexcept { return rt_cache_slots_ != 0; }
   // **How many of the scene's instances the cache would serve** (`rt_instance_cached`), counted
   // when the instances change and never per frame (`policy_counts`). A frame of a scene with none —
@@ -1040,6 +1052,10 @@ class GpuScene {
   // the chain's own prices: the clusters of the chunks it makes and the references when they
   // change. What a swap asks room for.
   u64 rt_step_bytes(u32 capacity, u32 references) const noexcept;
+  // **The cluster cache grown from use** (R268; `RtCacheStep`): what a cache under `ceiling_mib`
+  // makes, false where that is no slot more; and one taken, its first contents recorded in `cb`.
+  bool rt_cache_step_inputs(u32 ceiling_mib, RtCacheStepInputs& out) const noexcept;
+  bool take_rt_cache_step(RtCacheStep& step, gfx::CommandList cb, RtRetired& retired);
   // **Static structures for rigid forms** (docs/subsystems/renderer.md, "Static structures for
   // rigid forms"; `ResolvedSettings::static_forms`). A rigid distance form drawn at its frontier is
   // a fixed cut, so its cluster structures and one bottom-level structure are built here once, at
@@ -1069,8 +1085,8 @@ class GpuScene {
   u64 static_addresses() const noexcept {
     return static_build_ ? static_blas_.addresses.address : 0u;
   }
-  // A reflection's far field (reflect_far.h; R260): what the load built, empty without one.
-  const ReflectFar& reflect_far() const noexcept { return reflect_far_; }
+  const ReflectFar& reflect_far() const noexcept { return reflect_far_; }  // R260: reflect_far.h
+  ReflectFar& reflect_far() noexcept { return reflect_far_; }  // a frame marks its top level (R276)
   // The vertex path's indexed draw (gfx::VertexDrawHeader): for each view and each of the two
   // hardware runs, run-major like the visible list, a header, a record per pair and an index array
   // of `vertex_index_capacity()` triangles, in three buffers. Empty unless the resolved settings
@@ -1265,6 +1281,10 @@ class GpuScene {
   u32 flora_motion_vertices() const noexcept {
     return flora() ? static_cast<u32>(flora_motion_.size / 4u) : 0u;
   }
+  // The vertices' own shade (G245): section 41's record a scene-wide vertex, up to the last mesh
+  // that has them, or a pool vertex of a streamed scene (G313, page_sward.h); 0 and 0 for none.
+  u64 sward_shade() const noexcept;
+  u32 sward_shade_vertices() const noexcept;
   // Poses every tree's parts into the region of the frame's place (frame_places.h: the renderer's,
   // the one index of every table a later frame reads; never `slot`'s, which keeps the sway caps
   // alone: T383, R419) and returns its address (0 with no
@@ -1528,6 +1548,7 @@ class GpuScene {
   // and leaves the rest for the next.
   bool terrain_chunk_fits(const TerrainChunk& chunk) const noexcept;
   u64 terrain_staging_bytes() const noexcept { return staging_ring_.size; }
+  u64 pending_copy_room() const noexcept;  // entries the pending lists hold before they grow (W169)
   u64 terrain_staging_peak() const noexcept { return ring_peak_; }
   u64 terrain_staging_overflows() const noexcept { return ring_overflows_; }
   u64 terrain_staging_overflow_bytes() const noexcept { return ring_overflow_bytes_; }
@@ -1581,13 +1602,17 @@ class GpuScene {
     Vector<gfx::BufferResource> retire;
   };
   void terrain_prepare(u32 slot, TerrainUpdate& out);
-  // The bytes the static shape caches actually hold, and how many instances got one. An instance
-  // that did not runs its static stage every frame, which is a cost and not a defect.
+  // The bytes of the static shape caches, the instances that read one, and those that found no room
+  // and run their static stage every frame. `shape_cache_frame` moves them with the eye (R25).
   u64 static_cache_bytes() const noexcept { return static_cache_bytes_; }
   u32 static_cached_instances() const noexcept { return static_cached_instances_; }
-  // One frame place's weights region: `2 * morph_channel_count()` floats per deform entry, the
-  // static half first. The frame writes the pose half from `FrameDesc::morph_weights` and leaves
-  // the static half alone, which is what makes a weights change a *scene* event.
+  u32 static_uncached_instances() const noexcept { return static_uncached_instances_; }
+  const ShapeCache& shape_cache() const noexcept { return shape_cache_; }
+  void shape_cache_frame(const WorldEye& eye);
+  // A place's weights: `2 * morph_channel_count()` floats an entry, the static half first, written
+  // once a frame (R425; the floats returned) after `morph_padding_frame` padded for them (R25).
+  void morph_padding_frame(std::span<const f32> pose);
+  u64 write_morph_weights(FramePlace place, std::span<const f32> pose) noexcept;
   f32* morph_weight_slot(FramePlace place) noexcept {
     return static_cast<f32*>(morph_weights.mapped) + u64{place.index()} * morph_weight_floats();
   }
@@ -1595,35 +1620,25 @@ class GpuScene {
   u64 morph_weight_slot_address(FramePlace place) const noexcept {
     return morph_weights.address + u64{place.index()} * morph_weight_floats() * sizeof(f32);
   }
-  // True while a static weights change has not yet been written into every instance's cache. The
-  // frame clears it by dispatching `deform_cache_main` once per cached instance.
-  bool static_cache_dirty() const noexcept { return static_cache_dirty_; }
-  void clear_static_cache_dirty() noexcept { static_cache_dirty_ = false; }
+  // True while a weights change, or a rebuild whose recording failed, is not in every cache yet.
+  bool static_cache_dirty() const noexcept { return shapes_.due(); }
   // The mesh's cluster count for deform entry `d`, which is the cache dispatch's group count.
   u32 deform_mesh_clusters(u32 d) const noexcept {
     return d < deform_mesh_clusters_.size() ? deform_mesh_clusters_[d] : 0u;
   }
-  // Rewrites the static half of every frame slot's weights and marks the caches dirty. The
-  // caller's array is indexed by the **scene's** channel, and each instance takes its mesh's run
-  // of it, which is what lets one array drive a scene of several rigs.
+  // Every instance's static weights, its padding priced again and its cache marked: one array by
+  // the **scene's** channel, each instance taking its mesh's run of it.
   void set_static_weights(std::span<const f32> weights);
   // **One instance's static weights** (renderer.md, "Morphed instances"; roadmap P52's creator):
-  // `weights[c]` for channel c of the instance's own mesh, the channels past the span at 0, into
-  // the static half of that instance's deform entry in every frame slot. Only that entry's cache is
-  // marked for a rebuild (one `deform_cache_main` dispatch over its mesh on the next frame), and
-  // the instance's cull padding is priced again from the new weights, so a shape the weights pushed
-  // past the load's padding is never culled away. False, with `error`, for an instance that is not
-  // the scene's, has no morph channels, or more weights than its channels.
+  // `weights[c]` for its own mesh's channel c, those past the span 0; its cache marked, its padding
+  // priced. False, with `error`, with no morph channels or more weights than channels.
   bool set_instance_static_weights(u32 instance, std::span<const f32> weights, std::string* error);
   // The morph channels instance `instance`'s mesh has (0: none, or not an instance).
   u32 instance_morph_channels(u32 instance) const noexcept;
-  // **The cache rebuilds a frame owes**: the cached entries whose weights changed since the last
-  // frame took them, moved to the frame's set (`static_cache_rebuilds`) and cleared; returns how
-  // many. The frame dispatches `deform_cache_main` for those entries only.
+  // **The cache rebuilds a frame owes**, how many; `morph_submitted` settles them or owes them on.
   u32 take_static_cache_rebuilds() noexcept;
-  bool static_cache_rebuild(u32 d) const noexcept {
-    return d < static_cache_rebuild_.size() && static_cache_rebuild_[d] != 0;
-  }
+  bool static_cache_rebuild(u32 d) const noexcept { return shapes_.taken(d); }
+  void morph_submitted(bool accepted);
 
   // ---- meshes that come and go (renderer.md, "Meshes that come and go"; R142) -------------------
   //
@@ -1777,6 +1792,9 @@ class GpuScene {
   void texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width, u32 height, bool cut,
                            f64 dt_s);
   void texture_bound_whole() noexcept;
+  // W170: whether every level these instances of tiles' meshes can need is resident; a level that is
+  // not is asked of the reader, and the caller asks again after a frame.
+  bool texture_bound_ready(std::span<const SceneInstance> instances) noexcept;
   bool texture_bound_active() const noexcept { return texture_bound_ != nullptr; }
   const TextureBoundUse& texture_bound_use() const noexcept;
   // **The residency** (R172 stage 2; texture.md, "Stage 2: the trim under a ceiling"): with a
@@ -1808,6 +1826,7 @@ class GpuScene {
   u32 page_count() const noexcept { return page_count_; }
   u32 page_slots() const noexcept { return page_slots_; }
   u32 slot_vertices() const noexcept { return slot_vertices_; }
+  u64 page_sward_at() const noexcept { return page_sward_at_; }  // in `attributes`; 0: none (G313)
   u32 slot_triangles() const noexcept { return slot_triangles_; }
   u32 max_requests() const noexcept { return max_requests_; }
   u64 page_budget_bytes() const noexcept { return page_budget_bytes_; }
@@ -1860,6 +1879,7 @@ class GpuScene {
     u64 triangles = 0;   // one packed u32 a triangle
     u64 vertices = 0;    // float positions, only when the frame builds acceleration structures
     u64 indices8 = 0;    // and their 8-bit form, packed on the host from `triangles`
+    u64 sward = 0;       // G313: geometry::ClusterFileSwardVertex a vertex; 0 when none was kept
     u64 total = 0;
     bool ray_tracing = false;
   };
@@ -2000,7 +2020,7 @@ class GpuScene {
   gfx::ClusterBlasSet blas_set;  // every instance's cluster bottom-level structure, one build
   gfx::BufferResource rt_scratch;
   // The resident cluster structure cache (`rt_cache()`; gfx::ClusterCacheTables documents each):
-  // scene-sized but for `references` and `reference_keys`, which `resize_ray_tracing` sizes.
+  // scene-sized but for `references` and `reference_keys` (`resize_ray_tracing`) and a growth's.
   struct RtCacheBuffers {
     gfx::BufferResource tables;  // the gfx::ClusterCacheTables block, host visible
     gfx::BufferResource bases, keys, owners, stamps, free_list, misses, miss_records,
@@ -2055,15 +2075,14 @@ class GpuScene {
   void number_first_pairs(u32& renumbered);
   // **The CPU's table catches up when it is read** (T154): the numberings it has not applied yet,
   // as runs (a pass over 349,000 records of 96 bytes is 3.7 to 5.8 ms of the frame's thread). Slots
-  // a change writes are taken out; a run of slots a table set copies is settled first, and the
-  // whole table before a set is written whole; `table_first_pair` reads through what is pending.
+  // a change writes are taken out; the slots a table set copies are settled first, in whole chunks
+  // (R210); `table_first_pair` reads through what is pending.
   Vector<PairShift> change_shifts_;
   Vector<PairShift> cpu_shift_;
   Vector<PairShift> shift_scratch_;
-  Vector<PairShift> expand_runs_;
-  void settle_first_pairs(u32 begin, u32 end);
-  // Every list of runs above, each set's and the carry's, given room for the tail's slots where its
-  // capacity is set (T215, `shift_run_bound`), so no frame grows one.
+  void settle_first_pairs(std::span<const InstanceRange> copied);
+  // Every list of runs above, each set's and the carry's, given its bound where the tail's capacity
+  // is set or its blocks declared (T215, R210: `shift_run_bound`), so no frame grows one.
   void reserve_shift_lists();
   // What a live tail slot was made from, to tell a block that came back unchanged.
   struct InstanceKey {
@@ -2103,6 +2122,8 @@ class GpuScene {
   bool create_morph(const ResolvedSettings& resolved, std::string* error);
   bool create_terrain(const ResolvedSettings& resolved, std::string* error);
   bool create_flora(std::string* error);
+  bool create_sward_shade(std::string* error);  // gpu_scene_place.cpp (G245)
+  u64 lay_out_page_sward(u64 attribute_bytes) noexcept;  // page_sward.cpp (G313)
   bool make_flora_poses(std::string* error);
   bool make_deform_tables(bool frames, std::string* error);
   // W192: the live bodies' grids and their slot copies; `live_of[i]` the instance's live body.
@@ -2219,7 +2240,7 @@ class GpuScene {
     Range materials;  // of the material table, absolute entries
     u64 payload = 0;
     bool loaded = false;
-    Vector<u64> textures;  // the keys it holds a reference on (`acquire_texture`)
+    u32 textures = 0;  // the keys it holds a reference on, in `mesh_texture_keys_` (W385)
   };
   // ---- textures that arrive after the load (gpu_scene_textures.cpp) ----
   // What a material needs of a texture the scene holds, the load's or an admitted one.
@@ -2273,24 +2294,24 @@ class GpuScene {
   std::unique_ptr<TextureBoundState, TextureBoundDelete> texture_bound_;
   bool texture_bound_plan(std::string* error);
   u32 texture_bound_first_level(u64 key, const texture::TextureData& t) const noexcept;
-  bool texture_bound_manages(u64 key) const noexcept;
   u32 texture_bound_place(u64 key, const texture::TextureData& t, u32 first,
                           const gfx::ImageResource& image, gfx::ImageViewHandle view);
   u32 texture_bound_place_variance(u64 key, const gfx::ImageResource& image,
                                    gfx::ImageViewHandle view);
-  // W167: the chunks a held texture's image is placed in (null with no state), which the load's
-  // upload of a held texture names and whose `destroy_image` frees one it could not place.
+  // W167: the chunks held images are placed in (null: no state); the load names them too.
   gfx::ImageChunks* texture_bound_chunks() noexcept;
   void destroy_held_image(gfx::ImageChunks* chunks, gfx::ImageResource& image) noexcept;
-  // W167: under a ceiling alone (no bound) a held texture is offered to the meshes tiles hand,
-  // at its current pair: `texture_bound_slot` is that pair's slot (~0u for one it does not hold
-  // or with the bound on, where a tile's mesh brings its own whole), and an admitted mesh's
-  // records that name a held pair are kept with the texture's own, so a swap rewrites them too.
+  u64 texture_bound_ring_bytes() const noexcept;  // W169: the least staging ring its swaps need
+  // W167, W170: a held texture is offered to the meshes tiles hand, at its current pair's slot
+  // (~0u: not held); an admitted mesh's records that name a held pair are kept with it, since a
+  // swap rewrites them; and the bound learns the mesh by its slot, and an instance as it is placed.
   u32 texture_bound_slot(u64 key) const noexcept;
   void texture_bound_admitted(u32 first_material, std::span<const gfx::ResolveMaterial> made);
   void texture_bound_retired(u32 first_material, u32 count) noexcept;
-  // The mapped bytes of a staging buffer a pending copy reads (the ring, or one of its own).
-  u8* staged_bytes_of(gfx::BufferHandle buffer) noexcept;
+  void texture_bound_learn(u32 mesh, u32 first_material, const PlacementMeshData& data) noexcept;
+  void texture_bound_forget(u32 mesh) noexcept;
+  void texture_bound_placed() noexcept;  // the instances of the slots a hand-over just wrote
+  u8* staged_bytes_of(gfx::BufferHandle buffer) noexcept;  // a pending copy's staging, mapped
   void texture_bound_materials(const Vector<gfx::ResolveMaterial>& table,
                                const Vector<u8>& is_material);
   void destroy_texture_bound() noexcept;
@@ -2304,15 +2325,13 @@ class GpuScene {
   // R378: a tile's undeclared facts (gpu_scene_meshes.cpp): each (mesh, fact) counted once, sorted.
   void take_undeclared_facts() noexcept;  // at create: the record's, under the mesh room
   void note_undeclared(u64 mesh_identity, u32 fact);
-  // Each of `bits` noted for the mesh `data` names (by its source and its path).
-  void note_undeclared_facts(const PlacementMeshData& data, u32 bits);
+  void note_undeclared_facts(const PlacementMeshData& data, u32 bits);  // each of `bits`, for it
   FactGate fact_gate_;  // R402
   u32 admit_held_ = 0;
   void record_undeclared() noexcept;  // at destroy: into the record, best effort
   Vector<u64> undeclared_said_;
   std::string facts_record_;
-  u32 undeclared_facts_ = 0;
-  u32 undeclared_count_ = 0;
+  u32 undeclared_facts_ = 0, undeclared_count_ = 0;
   mutable std::mutex texture_keys_mutex_;
   Vector<u64> texture_keys_;  // every key the table holds, sorted: `texture_resident`'s
   bool lay_out_mesh_slots(std::string* error);
@@ -2327,8 +2346,12 @@ class GpuScene {
   MeshRoom mesh_room_;
   MeshUse mesh_use_;
   Vector<MeshSlot> mesh_slots_;
-  Vector<Range> free_mesh_clusters_;
-  Vector<Range> free_mesh_materials_;
+  u32 mesh_keys_at(const MeshSlot& slot) const noexcept;
+  Vector<u64> mesh_texture_keys_;               // five a material entry of the arena (W385)
+  Vector<TextureInfo> admit_images_;            // an admission's scratch, kept for the next:
+  Vector<gfx::ResolveMaterial> admit_records_;  // its images' textures, its records, and the
+  Vector<u8> admit_texels_;                     // decoded level a texture's means are taken from
+  Vector<Range> free_mesh_clusters_, free_mesh_materials_;
   u32 mesh_part_base_ = 0;      // slot 0's place in `slot_parts_`
   u32 mesh_cluster_base_ = 0;   // the arena's first cluster
   u64 mesh_vertex_base_ = 0;    // the arenas' first vertex and triangle: cluster c of the arena
@@ -2337,6 +2360,7 @@ class GpuScene {
   u32 mesh_cluster_triangles_ = 0;
   u32 mesh_material_base_arena_ = 0;              // the material arena's first table entry
   Vector<RingSlots> ring_slots_;                  // index level - 1
+  f32 sweep_ground_m_ = 0.0f;                     // R436: set by every `create`
   Vector<geometry::ClusterMeshPart> slot_parts_;  // mesh data.parts.size() + k
   u64 scene_vertex_count_ = 0;                    // the scene's own, where the arenas start
   u64 scene_triangle_count_ = 0;
@@ -2372,6 +2396,7 @@ class GpuScene {
   Vector<gfx::BufferResource> record_staging_;  // one per frame slot (`prepare_records`)
   u64 record_uploads_ = 0;
   u64 record_upload_bytes_ = 0;
+  mutable TransferCounter transfer_;  // R227: the frame's thread's alone
   Vector<gfx::MeshDesc> mesh_descs_;  // what `meshes` holds, for a slot's record to be rewritten
   TerrainLevelSet* rings_ = nullptr;  // during `create` only
   // The sand's detail: the terrain's ground, for its wind, and the time its surface stands at.
@@ -2389,6 +2414,8 @@ class GpuScene {
   FloraPoser flora_poser_;
   u32 flora_parts_ = 0;
   gfx::BufferResource flora_motion_;  // geometry::ClusterFileMotionVertex per scene-wide vertex
+  gfx::BufferResource sward_shade_;   // geometry::ClusterFileSwardVertex per scene-wide vertex
+  u64 page_sward_at_ = 0;             // or a streamed scene's: their first byte in `attributes`
   gfx::BufferResource flora_poses_;   // k_joint_slots regions of gfx::FloraPartPose[flora_parts_]
   std::unique_ptr<TerrainSampler> flora_ground_;
   FloraStats flora_stats_;
@@ -2629,6 +2656,7 @@ class GpuScene {
   TableRoom<InstanceKey> keys_room_;
   Vector<TileLayout::Request> requests_;  // a change's scratch
   Vector<SlotWrite> writes_;              // and the layout's answer
+  Vector<u32> write_order_;               // its writes by slot, for the lists' sweeps (R210)
   u32 declared_tiles_ = 0;                // the caller's most blocks a hand-over (F37), 0 none
   bool over_declared_said_ = false;       // its one warning
   HashMap<u64, BlockStamp> stamps_kept_;  // the ages' pruning's other half, reserved beside them
@@ -2692,6 +2720,8 @@ class GpuScene {
   bool has_projected_materials_ = false;   // R236: see has_projected_materials()
   bool has_reflective_materials_ = false;  // R71: see has_reflective_materials()
   bool has_transmitting_materials_ = false;  // R235: see has_transmitting_materials()
+  bool gives_transmitted_share_ = false;     // R270: see gives_transmitted_share()
+  bool has_coated_materials_ = false;        // R469: see has_coated_materials()
   u64 terrain_mask_bytes_ = 0;
   u32 terrain_mask_tiles_ = 0;
   bool has_water_ = false;                 // a material of the table carries gfx::k_material_water
@@ -2775,14 +2805,17 @@ class GpuScene {
   u32 morph_channel_count_ = 0;
   u64 static_cache_bytes_ = 0;
   u32 static_cached_instances_ = 0;
-  // Per deform entry: a weights change the cache has not taken yet, and the frame's own copy of
-  // them (`take_static_cache_rebuilds`); the instance's padding before the morph's was added, and
-  // the morph's, so a per-instance change prices it again from the base (renderer.md, "Morphed
-  // instances"). Sized at `create_morph`; a tail's entries past them have no cache.
-  Vector<u8> static_cache_pending_;
-  Vector<u8> static_cache_rebuild_;
+  u32 static_uncached_instances_ = 0;
+  StaticShapes shapes_;     // a deform entry of the load's static weights
+  PoseReach pose_reach_;    // and what the pose half is priced at, a scene channel (R25)
+  ShapeCache shape_cache_;  // and who holds a cache, `shape_cache_policy=near`'s (R25)
+  bool start_shape_cache();
+  void key_shape(u32 d) noexcept;
+  void read_shape_cache() noexcept;
   Vector<f32> morph_base_padding_;
-  bool static_cache_dirty_ = false;
+  void start_static_shapes(std::span<const f32> weights);
+  f32 morph_padding(u32 d) const noexcept;
+  void price_morph_padding(u32 d);
   u32 deform_pool_vertices_ = 0;
   u64 deform_pool_bytes_ = 0;
   u64 deform_whole_mesh_bytes_ = 0;
@@ -2843,9 +2876,9 @@ class GpuScene {
   u64 rt_cache_small_stride_ = 0;  // and each one's bytes
   u64 rt_cache_small_offset_ = 0;  // where its slot 0 is, in bytes past the first block's
   u32 rt_cache_small_most_ = 0;    // the most triangles a cluster of it holds
-  // R268 (gpu_scene_rt_cache.cpp): the served clusters counted by `rt_cache_class_bin` and said at
-  // load with the driver's bytes a slot at each bound, and, with `renderer.rt.cache_small_
-  // triangles`, the small class planned under the ceiling: `first_slots` becomes the first block's.
+  u64 rt_cache_small_clusters_ = 0, rt_cache_large_clusters_ = 0;  // the load's, by class
+  // R268 (gpu_scene_rt_cache.cpp): the served clusters by `rt_cache_class_bin`, said at load, and
+  // the small class planned under the ceiling: `first_slots` becomes the first block's.
   bool plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 large_bytes,
                              u64 ceiling_bytes, u64 slot_ceiling, u64& first_slots,
                              std::string* error);

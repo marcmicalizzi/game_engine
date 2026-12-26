@@ -9,7 +9,7 @@
 # `io::write_file_atomic`, by which every file it writes in its workspace is replaced (T189).
 # The tests compile the bridge's sources but main.cpp in, as engine-editor's do, so a case can
 # drive `HostClient` against a test's own loopback server (tests/host_client_tests.cpp).
-set(_mcp_sources bridge.cpp host_client.cpp schema_gen.cpp tools.cpp)
+set(_mcp_sources bridge.cpp host_client.cpp prompts.cpp schema_gen.cpp tools.cpp)
 engine_app(NAME mcp_bridge OUTPUT engine-mcp
   SOURCES main.cpp ${_mcp_sources}
   DEPS base containers json ids log platform hash io net

@@ -151,6 +151,14 @@ endif()
 if(TARGET engine::volumetrics)
   list(APPEND _view_deps volumetrics)
 endif()
+# The rain a scene's sky names (W407, systems/precipitation; view_rain.h): ENGINE_VIEW_PRECIPITATION
+# below says to view_rain.cpp, its one reader, that the capability is configured.
+if(TARGET engine::precipitation)
+  list(APPEND _view_deps precipitation)
+endif()
+# Its reader with no device, in every configuration: what a scene without rain registers, and that
+# the rain is off until its tunable is on.
+list(APPEND _view_tests tests/view_rain_tests.cpp view_rain.cpp)
 # The scene generators this configuration has (ADR-0046; docs/subsystems/scene_gen.md, "Which
 # generators a host carries"): the build's one list, every module tagged GENERATOR, linked for their
 # registrars, which is what makes `--scene` read a terrain that names the dunes or the tile set's
@@ -252,14 +260,16 @@ endif()
 
 engine_app(NAME engine_view OUTPUT engine-view
   SOURCES main.cpp flags.cpp camera_door.cpp report.cpp session_records.cpp crash_records.cpp frame_records.cpp long_frames.cpp startup.cpp loading.cpp memory_report.cpp replay_ground.cpp
+          view_rain.cpp
           ${_view_interactive} ${_view_world}
           ${_view_game}
           ${_view_animation} ${_view_live_water}
   DEPS ${_view_deps} profiling
-  # Four parts, engine_view.1 to engine_view.4 (docs/ci/what-to-run.md, "Parts dealt by cost"): the
-  # one test was the longest on the machine, 1,536 s in msvc-debug and 1,941 s in msvc-release on
-  # gate b57, a single half-hour lock budget for all of it.
-  E2E_TESTS ${_view_tests} E2E_PARTS 4)
+  # Eight parts, engine_view.1 to engine_view.8 (T399; four since T77, one test before that). A part
+  # has one half-hour budget for its time off the card, waits and all, and four parts ran out of it
+  # eight times in the merge gates of 2026-12-19 to 2026-12-21, each then run whole a second time,
+  # alone (docs/ci/parts-and-the-line.md, "The viewer in eight parts").
+  E2E_TESTS ${_view_tests} E2E_PARTS 8)
 # engine-view presents, so it is one of the few targets that see the Vulkan backend set
 # (domain/gfx/backend/vulkan/: the swapchain, the device's instance for the surface); the renderer
 # it drives does not (docs/subsystems/gfx.md, "The RHI surface and the backend surface").
@@ -272,6 +282,12 @@ if(TARGET engine::volumetrics)
   target_compile_definitions(engine_engine_view PRIVATE ENGINE_VIEW_VOLUMETRICS=1)
   if(TARGET engine_engine_view_tests)
     target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_VOLUMETRICS=1)
+  endif()
+endif()
+if(TARGET engine::precipitation)
+  target_compile_definitions(engine_engine_view PRIVATE ENGINE_VIEW_PRECIPITATION=1)
+  if(TARGET engine_engine_view_tests)
+    target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_PRECIPITATION=1)
   endif()
 endif()
 
@@ -293,6 +309,23 @@ if(TARGET engine_engine_view_tests)
   if(TARGET engine::terrain)
     # The cases over a dune scene skip only in a build whose engine-view has no dunes to draw it.
     target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_TESTS_DUNES=1)
+    # The overlook flown with its transfer count on (roadmap R227): beside the frame loop's and not
+    # in it, because that test is near its work allowance. Only where there are dunes, as its one
+    # case is: elsewhere it would be a test that runs no case.
+    add_test(NAME engine_view.frame_transfer
+      COMMAND engine_engine_view_tests --duration=true --no-skip
+              "--test-case=frame transfer loop*")
+    set_tests_properties(engine_view.frame_transfer PROPERTIES
+      LABELS "unit;e2e;engine_view;frame_loop;desktop" TIMEOUT ${ENGINE_TEST_WORK_TIMEOUT_S})
+    engine_test_waits_for_gpu(engine_view.frame_transfer)
+    # The same loop under a texture ceiling (W169): a test of its own, since `.frame_loop`'s flights
+    # fill its budget. Registered here because the file's cases are compiled only with the dunes.
+    add_test(NAME engine_view.frame_loop_ceiling
+      COMMAND engine_engine_view_tests --duration=true --no-skip
+              "--test-case=ceiling frame loop*")
+    set_tests_properties(engine_view.frame_loop_ceiling PROPERTIES
+      LABELS "unit;e2e;engine_view;frame_loop;desktop" TIMEOUT ${ENGINE_TEST_WORK_TIMEOUT_S})
+    engine_test_waits_for_gpu(engine_view.frame_loop_ceiling)
   endif()
   if(TARGET engine::cover)
     target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_TESTS_COVER=1)

@@ -88,7 +88,7 @@ with ccache on and warm from earlier worktrees:
 | Step | Time |
 |---|---|
 | `tools/dev.ps1 configure -Preset msvc-debug`, fresh worktree | 211 s |
-| `build -Preset msvc-debug -Affected -Base <sha>` after a one-line change to `systems/volumetrics/tests/cloud_tests.cpp` (1,403 ninja steps for the 19 targets its dependents reach, most of them upstream modules a fresh tree has to build first), fresh worktree | 304 s (ninja's log: 1,140 objects, 673 s of compiler time, nearly all of it ccache hits) |
+| `build -Preset msvc-debug -Affected -Base <sha>` after a one-line change to `systems/volumetrics/tests/cloud_tests.cpp` (1,403 ninja steps for the 19 targets its dependents reach, most of them upstream modules a fresh tree has to build first), fresh worktree | 304 s (ninja's log: 1,140 objects, 673 s of compiler time, nearly all ccache hits; [tests' cost](test-paths.md)) |
 | of that, the shader step (`engine_shaders()`'s slangc compiles, not cached: about 40 SPIR-V outputs, about 350 s of slangc time, the four `visibility_resolve_*water*` variants alone 33 to 77 s each) | about 110 s of wall time with four jobs, over a third of the build |
 | the same build again after another one-line change to the same file, same worktree | 12 s: one object, one link, no shader |
 | an incremental release build of a one-commit change in a warm slot (coordinator, 2026-11-08) | 15 s |
@@ -142,6 +142,15 @@ renames into place once the file is whole, so a configure that is stopped leaves
 not a short one; and 2 bytes is exactly a line ending, which is what PowerShell's `Set-Content` or
 `Out-File` writes for an empty string. So the likelier cause is a script or a hand that wrote to the
 path, not CMake; whichever it was, the build now says so instead of passing.
+
+### What a run writes down
+
+A build and a test run leave three records for a reader (T401, [run records](run-records.md)): an
+`edge: ` line with the time and the seconds when a configure, a build, a link repair or the tests end;
+one `ccache: ` line of what the compiler cache answered in that build; and one line of JSON a test run
+in `build/<preset>/test-ledger.jsonl`, with the commit, the selection, the counts and the failed
+tests. `Select-String '^(edge|ccache): ' <log>` splits a night's log into its parts. Nothing decides
+by them, and one that cannot be written never fails a run.
 
 ## What "affected" means
 
@@ -212,7 +221,7 @@ path, not CMake; whichever it was, the build now says so instead of passing.
     tools test; any of them builds the apps. It reaches the modules whose files start that script,
     or one that names it, **by its path** (`"/tools/gpu-lock.ps1"`; `tools/` alone reaches every
     script; a module's `CMakeLists.txt`, its own tests only). **A test script (`*.Tests.ps1`) is
-    its own test alone**: nothing runs another's, so its name is not followed (T313: batch 86's
+    its own test and `tools.test_child`**, which reads each one (T297): nothing runs another's, so its name is not followed (T313: batch 86's
     one test script had selected 16 modules and 25 tools tests).
   - A `tests/support` header reaches the files that include it, through the support headers that
     do; a support source no test target lists runs everything.
@@ -246,8 +255,8 @@ path, not CMake; whichever it was, the build now says so instead of passing.
   build steps in W67's 2026-10-23 follow-up). Account for that build when choosing the command;
   the filter's small test count does not imply a small build.
 - A module's tests are the test named after it, its bench's smoke run (`bench.<module>`), and a part
-  of its tests registered as a test of its own, `<module>.<part>` — so far `engine_view.frame_loop`,
-  whose three flights would double `engine_view`'s run.
+  of its tests registered as a test of its own, `<module>.<part>`: `engine_view.frame_loop`, whose
+  flights would double the module's, `.frame_transfer` and `.frame_loop_ceiling`.
 - **It builds only what those tests need** (since 2026-10-20, roadmap T68): each affected module's
   library, test executable and bench, the apps among them, every app when the tools' own tests run
   (they start them; [local Linux](local-linux.md#build--affected)), and **what each selected
@@ -418,7 +427,7 @@ a size or an `offsetof` that moved stops the module's test executable from build
 affected build sees without a driver. A file's cases run alone with doctest's filter,
 `build/<preset>/domain/gfx/engine_gfx_tests --source-file=*cull_tests.cpp` (the executable is
 `engine_<module>_tests` under the module's directory; `gfx` runs as `gfx.1` and `gfx.2`,
-`renderer` as `renderer.1` to `.5`).
+`renderer` as `renderer.1` to `.10`).
 
 - **The visible list and its tail** (`GpuScene::make_run_buffer`: the runs' `uint2` entries, then
   the two drop counts, the resolve's capped pixels and its smooth surfaces' reflection rays, R71). `engine_renderer_tests`:
@@ -555,7 +564,7 @@ state), which writes that state's set and leaves the other alone.
 
 **`linux-clang-tsan`, races** (2026-11-17, batch 68). `linux-clang-debug` with ThreadSanitizer (`ENGINE_TSAN`, `cmake/EngineOptions.cmake`; refused with `ENGINE_ASAN`, whose shadow memory it would share, and on MSVC, which has none): a data race between two threads, reported with both accesses and both stacks, which no other build here sees. It exists because batch 67's row that made the scene generators' `tile` reentrant (a generator declaring `tile_reentrant`, built on workers ahead of the walker's ring) could run no race check. It is not in ci.yml or in `tools/linux-build.ps1 -Preset all`: TSan costs a test five to fifteen times its time and the modules worth it are few, so it is run by hand with a filter, `tools/linux-build.ps1 -Preset linux-clang-tsan -Test -Filter '^(jobs|scene_gen|scene_collision|store)(\.|$)'` — the job system (`core/jobs`, its pools and their queues), the generators' tiles (`scene_gen`), the walker's collision built ahead on workers (`scene_collision`), and the persistent store (`foundation/store`, whose writer and readers are on different threads) — after a change to any of them. Its test preset's `TSAN_OPTIONS` keep TSan's defaults otherwise: every report printed, and the process's exit 66 when there was any, so a test with a race fails. The container needs nothing the ASan preset did not: the sanitizer runtime is `libclang-rt-18-dev`, already in the image. The platform module's fault probe already treats a TSan build as it does an ASan one (`ENGINE_FAULT_UNDER_SANITIZER` names `__SANITIZE_THREAD__`), so a whole-suite run would not stop there.
 
-**What its first run found** (2026-11-17, the local container, `-Filter '^(jobs|scene_gen|scene_collision|store|audio)(\.|$)'`; the build 28 minutes cold, every object compiled anew since TSan's flags share nothing with the cache, which stood at its 30 GB limit). The first build stopped at one link: `domain/audio`'s `realtime_tests.cpp` replaces the global allocation functions to count the audio thread's, and TSan's runtime links its own whole, so the two collide; replacing the rest of the set does not help. Under TSan the test now leaves them alone, says it cannot count `operator new`, and counts the engine's allocations and the log's records as before. Then **`store` and `scene_gen` passed clean** — the generators' reentrant tiles reported nothing — and `jobs`, `audio` and `scene_collision` failed on reports alone (every doctest case passed: `scene_collision` 47 of 47, in 739 s under TSan), 138 of them in `jobs`, all in the job system:
+**What its first run found** (2026-11-17, the local container, `-Filter '^(jobs|scene_gen|scene_collision|store|audio)(\.|$)'`; the build 28 minutes cold, every object compiled anew since TSan's flags share nothing with the cache, which stood at its 30 GB limit). The first build stopped at one link: `domain/audio`'s `realtime_tests.cpp` replaces the global allocation functions to count the audio thread's, and TSan's runtime links its own whole, so the two collide, the whole set replaced or not. Under TSan the test leaves them alone, says it cannot count `operator new`, and counts the engine's allocations and the log's records as before. Then **`store` and `scene_gen` passed clean** — the generators' reentrant tiles reported nothing — and `jobs`, `audio` and `scene_collision` failed on reports (the cases passed, `scene_collision` 47 of 47 in 739 s, all but `audio`'s probe count, unguarded until T462), 138 in `jobs`, all the job system's:
 
 - **`WorkDeque` publishes a pushed job by a release fence and a relaxed store** (`work_deque.h`, `push`: `atomic_thread_fence(release)` then `bottom_.store(relaxed)`), which C++ orders but TSan does not model, and `steal` copies the slot before its CAS decides whether it may — Chase–Lev's speculative read, a data race in the language's terms when the CAS loses. TSan therefore sees no order between a job's push and the thief that runs it, and every read of the job's data downstream is reported with it (`parallel_for`'s chunks at `job_system.h:171`, `run_job`'s counter at `job_system.cpp:272`, `Counter::signal`). `scene_collision`'s five reports and `audio`'s are this one. The mend is the deque's: a release store of `bottom_` (the same instruction on x86) and the slot read as atomic words, or the fence spelled where TSan sees it; not made here, since it is the job system's hot path and wants its own measurement.
 - **`JobSystem::stats()` reads each worker's counters while the worker writes them** (`jobs_executed`, `steals_*`, `inbox_pops`, `sleeps`: plain integers, `job_system.cpp:595` against `worker_main`), a real race on numbers that are only reported; relaxed atomics would close it.
@@ -780,7 +789,8 @@ several builds' worst at once.
 system only), which writes the compile's peak private commit (Windows) or peak resident set
 (Linux, `wait4`'s `ru_maxrss`) and its wall seconds to `<stem>.cost` beside the SPIR-V, for the price
 of one process start; the compiler's diagnostics reach the build's log through the meter's own
-handles, its exit code is the meter's, and a failed compile leaves no measurement. `build.shader_pool` (`cmake/CheckShaderCosts.cmake`, CTest label `build`,
+handles, its exit code is the meter's, and a failed compile leaves no measurement
+(`tools/embed-costs.ps1 -BuildDir <tree>` reads them all: the largest and the sum). `build.shader_pool` (`cmake/CheckShaderCosts.cmake`, CTest label `build`,
 Ninja builds) reads `build/<preset>/shaders/pool.txt`, which the configure writes, `build.ninja` and
 `CMakeFiles/rules.ninja`, and the cost files, and fails when a heavy compile's build statement does
 not carry the pool or a light one's does, when the declared depth is not the configure's, when a
@@ -907,7 +917,8 @@ them holds none** (roadmap F39, 2026-12-02): `<shaders/<stem>.spv.h>` declares `
 and `k_<stem>_spirv`, and `<stem>.spv.cpp` defines the array as one string literal
 (`cmake/EmbedFile.cmake`) in the static library `engine_shaders_<name>`. With the bytes in the
 header, `systems/renderer/src/early_pipelines.cpp` (the sixteen resolve variants, 39 MB) took MSVC
-18,527 MiB of commit; it takes 210 MiB now, and a module's own unit at most 46 MiB.
+18,527 MiB of commit; it takes 210 MiB now, and a module's own unit at most 46 MiB (MSVC's
+figures; Clang takes 711 MiB for the largest, F40).
 `build.shader_pool` fails on a `.spv.h` over 1,024 bytes and on a module's unit measured over
 1,024 MiB or built without the meter, which is that library's compiler launcher
 (`shader-meter --beside-source .cost`, so no ccache in front of it). The compilers' limits, the
@@ -1012,7 +1023,8 @@ so a test registered anywhere — by a module, an app, a tool, or a file added s
   T89; [two GPU chains](#two-gpu-chains), below). Every test labelled `gpu`
   (`engine_test_waits_for_gpu`: the test or a process it starts can open a device and so wait for
   the machine-wide lock) gets one chain's `RESOURCE_LOCK`, `gpu_device.1` or `gpu_device.2`, dealt
-  by cost. Without a chain every such test would start at once and wait in the GPU lock, inside the
+  by cost, and starts before the tests outside the chains (T398).
+  Without a chain every such test would start at once and wait in the GPU lock, inside the
   half-hour budget of its own deadline, and a wait that ran out is a skip, which at the gate is a
   failure. With two, a test waits in the lock for at most the other chain's current hold, as two
   suites side by side already did. `tools.game_sdk`, which starts `engine-view`, carries the label
@@ -1055,16 +1067,19 @@ wrongly left out queues in the lock.
 
 ### Every test has a timeout
 
-Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test the listing shows without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
+Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
 
 **A case is made to fail once through CTest, never by hand.** When a mend is taken out to see its case fail, the run goes through `ctest` or `tools/dev.ps1 test -Filter`, never the test executable started bare, because a mend undone can turn a case that skips into one that waits, and only the test's `TIMEOUT` ends that (batch 93, 2026-12-12: T372's old directory-link helper, put back, handed `cmd` a `\c`, which opened an interactive shell waiting on its console; the run, started outside CTest, held a build place and the test's executable until a person ended it). **A capture made for someone to look at is flown with a release binary on a small scene**: a debug `engine-view` took 44 minutes to load `desert-erg` with an empty cache, and held the card for all of it.
 
 ### Parts dealt by cost
 
-`engine_module_tests(... PARTS <n>)` and now `engine_app(... E2E_PARTS <n>)` register one executable
-as `<name>.1` to `<name>.<n>`, each running its own source files' cases through doctest's
-`--source-file=` filter. `engine_view` has four parts, `gfx` two, `renderer` five and `water` four
-(T386, 2026-12-21; three since gate b82, T268). Most of water's work is the driver's first compiles
+`engine_module_tests(... PARTS <n>)` and `engine_app(... E2E_PARTS <n>)` register an executable
+as `<name>.1` to `<name>.<n>`, each running its own files' cases through doctest's
+`--source-file=` filter. `engine_view` has eight parts (T399), `gfx` two, `renderer` ten (T476) and `water` six
+(T454; five since T416, four since T386). `resolve_class_water_tests.cpp` cost 741 s on 2026-12-23
+and 9 s the gate before, for pipelines only its cases compile, met cold: it is three files since
+([T454](parts-and-the-line.md#the-waters-three-long-files-split-t454)).
+Most of water's work is the driver's first compiles
 of the water resolve's pipelines, so its seconds follow what the driver's cache kept: 911 s in
 `msvc-debug` at gate b82, about 560 s of it those compiles (the traced one with terrain 286 s;
 gate b81's cache had answered two), with a timeout at 2,400 s in `msvc-no-ecs` behind 1,491 s
@@ -1172,16 +1187,27 @@ same 712 names in the parts before and after, and `ctest -N` the same 158 tests.
 ### The no-driver form
 
 **`tools/dev.ps1 test -NoDriver`** (T177) is how a change that needs no GPU is tested: `test
--Affected -Base <base> -NoDriver`, in any configuration. It sets four variables for the whole run
+-Affected -Base <base> -NoDriver`, in any configuration. It sets five variables for the whole run
 and puts them back when the run ends, failed or not (`tools/lib/NoDriver.psm1`, the one function
 the `-SkipInvariantGpu` pass below uses too; `tools.no_driver` tests it): `VK_DRIVER_FILES` and
 `VK_ICD_FILENAMES` at a file in the build directory that does not exist and `VK_ADD_DRIVER_FILES`
 removed, so the Vulkan loader finds no driver and every GPU case skips as on a hosted runner with
-no GPU; and `ENGINE_GPU_LOCK_ON_DEVICE=0`, so nothing in the run asks for the machine-wide GPU lock
-([gpu_lock](../subsystems/gpu_lock.md)). It prints one line saying so, and refuses any command but
+no GPU; `ENGINE_GPU_LOCK_ON_DEVICE=0`, so nothing in the run asks for the machine-wide GPU lock
+([gpu_lock](../subsystems/gpu_lock.md)); and `ENGINE_TEST_NO_DRIVER=1`, by which CTest leaves the
+two GPU chains out (T394, below). It prints one line saying so, and refuses any command but
 `test`. It cannot tell from a `-Filter` whether the tests named are wanted for their GPU cases (a
 test labelled `gpu` holds CPU cases too), so it does not refuse one: what it runs with a filter is
 those tests' CPU cases.
+
+**Refused in an elevated Windows shell** (T402): one line and exit 2, before the build, and the
+`-SkipInvariantGpu` pass below the same. The tests inherit the elevation, and a process with elevated
+privileges has the Vulkan loader ignore `VK_DRIVER_FILES`, `VK_ICD_FILENAMES` and
+`VK_ADD_DRIVER_FILES`, the three this form sets or removes (the loader's own documentation,
+`docs/LoaderInterfaceArchitecture.md` in its repository, "Elevated Privilege Caveats", read
+2026-12-23; not measured here, and nobody checks it by running elevated). So the GPU cases could run
+where this form says they skip, with the lock's switch at `0`, beside whoever holds the card. The
+loader's page does not define elevation on Windows; the tool tests the process token. Use an ordinary
+shell. `tools.no_driver` needs no elevation.
 
 **Why the loader's three set by hand still wait.** With the driver hidden, `gfx::Device::create`
 fails at the loader, before the hold it takes just before `vkCreateDevice` (ADR-0049), and asks for
@@ -1192,12 +1218,19 @@ its turn in the GPU's line before it finds there is no device. On the evening of
 that set the three and not the switch had `engine_view`'s parts each wait out their half-hour
 budget, in a line 12 to 21 deep, and skip with 75: about two hours of a run spent learning there
 was no GPU. The switch at `0` alone would be wrong the other way, since a run that forgot the three
-would open devices with no lock. So the four go together, from one switch. Measured on
+would open devices with no lock. So they go together, from one switch. Measured on
 2026-11-18 in `msvc-debug` with the machine's lock held by others and 10 to 12 waiting:
 `engine_view.1` with the three alone skipped after 1,805 s (its `engine-view` seventh of ten in
 the line), and with `-NoDriver` passed in 25 s; the whole `test -Affected -NoDriver -Jobs 3` on
 this branch, which reached everything, passed 171 of 171 in 2,311 s, and no process in it waited
 for the machine's lock.
+
+**No chain either** (T394, 2026-12-22). Until then the tests labelled `gpu` still took turns, two at
+a time, at a card none of them could open: on 2026-12-21 twelve tests of 940 s took 782 s at four
+jobs, and that night's no-driver runs, replayed without the chains, come to 8,909 s of wall against
+11,643 (a prediction). Now `-Jobs <n>` runs `n` of them at once, and only the window's lock and the
+wall-clock tests still order anything. How, and what it asks of the memory:
+[no chain without a driver](parts-and-the-line.md#no-chain-without-a-driver-t394).
 
 ### The off-configurations' GPU cases
 
@@ -1207,7 +1240,7 @@ app test; what they no longer need to run is the GPU cases of a library that is 
 every configuration, which the all-on suite runs. **`tools/dev.ps1 test -SkipInvariantGpu`**, which
 the gate passes to the two Windows off-configurations: in a tree whose `modules.json` says `minimal`
 or names a disabled capability, the tests labelled `config_invariant` run first with no Vulkan driver
-to find (the four variables of [the no-driver form](#the-no-driver-form), for that pass alone), so their CPU cases run and their GPU cases skip exactly as on a hosted runner
+to find (the first four variables of [the no-driver form](#the-no-driver-form), for that pass alone, which keeps the GPU chains), so their CPU cases run and their GPU cases skip exactly as on a hosted runner
 with no GPU, and then everything else runs as usual. In an all-on tree the switch changes nothing,
 and an author's run without it is what it was. The containers have no GPU at all, so there the two
 Linux off-configurations already skip every GPU case.
@@ -1377,7 +1410,18 @@ each to the chain with the least so far, the unmeasured after them round the cha
   would hold a chain idle behind the other.
 
 The configure prints the deal, `GPU chains: 2 over 34 gpu-labelled tests (gpu_device.1 17 tests
-2247 s, gpu_device.2 17 tests 2245 s by cmake/test-costs.txt; 0 unmeasured)` on d6534963.
+2247 s, gpu_device.2 17 tests 2245 s by cmake/test-costs.txt; 0 unmeasured)` on d6534963. The locks
+are in `build/<preset>/gpu-chains.cmake`, which CTest reads when it starts, and not in the tests'
+own properties: a run with a driver holds both chains, and [a run without one](#the-no-driver-form)
+holds neither (T394).
+
+**A run with jobs starts the chains first** (T398, 2026-12-22): the finalize gives a chain's tests a
+CTest `COST` above every other test's, by the seconds the chain has still to run, and
+`build.chain_order` holds it. In the gate of 2026-12-21 the second chain began 1,992 s into
+`msvc-debug`'s 7,221 s and ran alone for the last 2,542; a replay of four gates puts the change at
+10 to 18 minutes a gate at three jobs. The rule, the replay, and what to do when the new order shows
+that two tests depend on each other (mend them, never pin the old order):
+[parts and the line](parts-and-the-line.md#a-suite-starts-its-chains-first-t398).
 
 **The desktop's lock is the desktop's alone.** Until T89 every end-to-end test held `e2e_apps`,
 "windows, GPU devices and input devices, one of each". The GPU device is the machine-wide lock's
@@ -1564,6 +1608,16 @@ never what the case measures. What batch 68's runs found, with each check before
 | `tools.slot`, "and resets once it has ended" | kill, then at most 5 s for the process to end | waits until that question finds nothing; the same reset, the same new HEAD |
 | `tools.machine_lock`, "a build that releases and asks again is served after the build that was waiting" | the first hold 3 s, in which a second pwsh had to start and stand in the line; every hold seen by a look every 20 ms at holds of 0.3 s | the first hold ends only once the second build stands in the line (`linux-build.ps1 -LockOnlyUntil <file>`), and every hold ends only once the test has seen it; the same order, by pid and by hold |
 | `tools.machine_lock`, "and are served in that order" (three builds) | holds of 0.31 to 0.33 s against the same 20 ms look | each hold ends once seen; the same order, by pid and by hold |
+
+**A tools test that says `the child never ran` is not about the tool** (roadmap T297). The pwsh the
+check started died before the first statement of its script, or could not be started, so the check has
+no answer to judge and fails by that name, with the exit code, what the host said and the machine's
+load and memory then ([the form](tool-output.md#a-child-that-never-ran-is-not-a-wrong-answer)). Keep
+those lines: they are the only record of why, and nothing starts the child again to hide it. Copy them
+into T297's row, look at the memory and the temp folder's space they give, and run the test by itself
+(`tools/dev.ps1 test -Filter <name>`): a pass there says the tool is sound, and the row still wants the
+cause. `last child: answered, exit <n>` is the other case, a tool that ran and gave another answer
+than the check wants.
 
 **The slot reset's own race was in the script, not the test.** `slot.ps1` asked
 `$_.Path -and $_.Path.StartsWith(...)` of every process, and `Path` is a script property

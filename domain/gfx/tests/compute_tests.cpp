@@ -68,6 +68,17 @@ TEST_CASE("gfx: a Slang compute shader fills a buffer") {
   REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "fill", layouts, sizeof(FillParams),
                                                spec, biased, &error),
                   error);
+  // And from a full table (R501), the one constant the module declares set last, at 2000, so the
+  // pipeline adds it only if every entry before it was handed over.
+  gfx::ComputePipeline filled;
+  gfx::Specialization full;
+  for (u32 i = 1; i < gfx::k_max_specialization; ++i)
+    full.set(1000u + i, i);
+  full.set(7, 2000u);
+  REQUIRE(full.count == gfx::k_max_specialization);
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "fill", layouts, sizeof(FillParams),
+                                               full, filled, &error),
+                  error);
 
   constexpr u32 k_count = 1000;  // not a multiple of the 64-wide group: the tail must be masked
   const u64 bytes = u64{k_count} * sizeof(u32);
@@ -106,9 +117,9 @@ TEST_CASE("gfx: a Slang compute shader fills a buffer") {
   vkUpdateDescriptorSets(h.device, 1, &write, 0, nullptr);
 
   const FillParams params{k_count, 3, 1};
-  for (u32 pass = 0; pass < 2; ++pass) {
-    const gfx::ComputePipeline& run = pass == 0 ? pipeline : biased;
-    const u32 bias = pass == 0 ? 0u : 1000u;
+  for (u32 pass = 0; pass < 3; ++pass) {
+    const gfx::ComputePipeline& run = pass == 0 ? pipeline : pass == 1 ? biased : filled;
+    const u32 bias = pass * 1000u;
     CAPTURE(bias);
     REQUIRE_MESSAGE(gfx::submit_immediate(
                         device,
@@ -167,6 +178,7 @@ TEST_CASE("gfx: a Slang compute shader fills a buffer") {
 
   vkDestroyDescriptorPool(h.device, pool, nullptr);
   vkDestroyDescriptorSetLayout(h.device, set_layout, nullptr);
+  gfx::destroy_compute_pipeline(device, filled);
   gfx::destroy_compute_pipeline(device, biased);
   gfx::destroy_compute_pipeline(device, pipeline);
   gfx::destroy_shader_module(device, module);

@@ -9,7 +9,9 @@
 #include <cstddef>
 #include <cstring>
 #include <shaders/water_fall.spv.h>
+#include <shaders/water_fall_toe.spv.h>
 #include <shaders/water_step.spv.h>
+#include <shaders/water_step_wet.spv.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +44,22 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   CHECK(offsetof(water_live::WaterLedger, remaining_s) == 56u);
   CHECK(offsetof(water_live::WaterLedger, dt) == 60u);
   CHECK(offsetof(water_live::WaterLedger, steps) == 64u);
+  // The carried quantities' block (W193), behind the ledger with room to spare between.
+  CHECK(sizeof(water_live::WaterLedger) <= water_live::k_carried_params_at);
+  CHECK(water_live::k_carried_params_at == 80u);
+  CHECK(offsetof(water_live::CarriedParams, water_density) == 0u);
+  CHECK(offsetof(water_live::CarriedParams, front_rise) == 4u);
+  CHECK(offsetof(water_live::CarriedParams, pad) == 8u);
+  CHECK(offsetof(water_live::CarriedParams, quantity) == 16u);
+  CHECK(offsetof(water_live::CarriedQuantity, per_joule) == 0u);
+  CHECK(offsetof(water_live::CarriedQuantity, min_speed_m_per_s) == 4u);
+  CHECK(offsetof(water_live::CarriedQuantity, decay_s) == 8u);
+  CHECK(offsetof(water_live::CarriedQuantity, fronts) == 12u);
+  // The shader's own copies of these (water_step.slang, k_carried_fronts, k_carried_standing and
+  // k_breaking_rise): a change here is a change there.
+  CHECK(water_live::k_carried_fronts == 1u);
+  CHECK(water_live::k_carried_standing == 2u);
+  CHECK(water_state::k_breaking_rise == 0.65);
   // shaders/water_fall.slang's (W255).
   CHECK(offsetof(water_live::FallParams, side) == 32u);
   CHECK(offsetof(water_live::FallParams, first) == 48u);
@@ -52,6 +70,13 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   CHECK(offsetof(water_live::FallRecord, roundoff_hi) == 48u);
   CHECK(offsetof(water_live::FallRecord, seen_hi) == 56u);
   CHECK(offsetof(water_live::FallRecord, pushes) == 76u);
+  // shaders/water_fall_toe.slang's (W377).
+  CHECK(offsetof(water_live::FallToeParams, bed) == 32u);
+  CHECK(offsetof(water_live::FallToeParams, foot_cells) == 40u);
+  CHECK(offsetof(water_live::FallToeParams, toe) == 48u);
+  CHECK(offsetof(water_live::FallToeParams, gravity) == 56u);
+  CHECK(offsetof(water_live::FallToeParams, per_lip) == 68u);
+  CHECK(offsetof(water_live::FallToeParams, direction_x) == 76u);
 }
 
 TEST_CASE("water_live: a step that was never created refuses every call") {
@@ -63,6 +88,11 @@ TEST_CASE("water_live: a step that was never created refuses every call") {
   CHECK_FALSE(step.run_steps(1, 1.0f, &error));
   CHECK(step.advance(1.0, &error) == 0u);
   CHECK(step.state_hash(&error) == 0u);
+  CHECK(step.state_planes() == water_live::k_state_planes);
+  f64 out[1] = {0.0};
+  CHECK_FALSE(step.write_carried(0, one, &error));
+  CHECK_FALSE(step.read_carried(0, out, &error));
+  CHECK_FALSE(step.read_dissipation(out, &error));
 }
 
 TEST_CASE("water_live: the hash is FNV-1a over the floats' bytes") {
@@ -130,8 +160,17 @@ TEST_CASE("water_live: the step's SPIR-V forbids contraction and asks for no fus
                        "water_step.spv");
 }
 
+TEST_CASE("water_live: the wet workgroups' SPIR-V forbids contraction as the step's does") {
+  // The step's lines again in a module of their own (W403), under the same flag.
+  check_no_contraction(shaders::k_water_step_wet_spirv, shaders::k_water_step_wet_spirv_size,
+                       "water_step_wet.spv");
+}
+
 TEST_CASE("water_live: the fall ring's SPIR-V forbids contraction as the step's does") {
   // An entry's split is exact only with no fused multiply-add (W255).
   check_no_contraction(shaders::k_water_fall_spirv, shaders::k_water_fall_spirv_size,
                        "water_fall.spv");
+  // And the toe's push is the same bits on every device for the same reason (W377).
+  check_no_contraction(shaders::k_water_fall_toe_spirv, shaders::k_water_fall_toe_spirv_size,
+                       "water_fall_toe.spv");
 }

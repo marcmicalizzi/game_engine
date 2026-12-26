@@ -452,3 +452,105 @@ TEST_CASE("caster volume: a widened volume holds what lies within the margin of 
   // Every point the volume held, it still holds, with room to spare.
   CHECK(caster_volume_contains_sphere(wide, below_far + up * 99.0f, 2.9f));
 }
+
+// **The bounds about the eye** (R436): a reach of 0 is the scene's bounds to the bit, so the switch
+// off fits the volumes it always fitted; and with a reach, whatever the camera, the light and the
+// scene, no caster the scene's volume held is lost.
+TEST_CASE("caster volume: the bounds about the eye lose nothing the scene's bounds held") {
+  Rng rng(0x436u);
+  u32 swept_points = 0;
+  for (u32 trial = 0; trial < 200; ++trial) {
+    const Camera3 cam = random_camera(rng);
+    const CasterBounds same = bounds_about_eye(cam.bounds, 0.0f);
+    CHECK(same.scene_center.x == cam.bounds.scene_center.x);
+    CHECK(same.scene_center.y == cam.bounds.scene_center.y);
+    CHECK(same.scene_center.z == cam.bounds.scene_center.z);
+    CHECK(same.scene_radius == cam.bounds.scene_radius);
+
+    // A reach short of the scene's far side as often as past it.
+    const f32 reach = static_cast<f32>(rng.uniform(1.0, 700.0));
+    const CasterBounds wide = bounds_about_eye(cam.bounds, reach);
+    CHECK(length(wide.scene_center) == 0.0f);
+    CHECK(wide.scene_radius >= reach);
+    CHECK(wide.scene_radius >= length(cam.bounds.scene_center) + cam.bounds.scene_radius);
+
+    Frame frame;
+    REQUIRE(frame_of(cam.view_proj, cam.bounds, frame));
+    const D3 light = d3(normalize(f3(rng.direction())));
+    CasterVolume volume;
+    REQUIRE(fit_directional_caster_volume(cam.view_proj, f3(light), 0.0f, wide, volume));
+    double lowest = 0.0;
+    const double cap = cap_of(frame, light, 0.0f, cam.bounds, lowest);
+    const double sweep = cap - lowest;
+    for (u32 i = 0; i < 100; ++i) {
+      const D3 q = rng.in(frame) + light * (rng.uniform(0.0, 1.0) * sweep);
+      if (!in_sweep_sampled(frame, q, light, sweep, cap)) continue;
+      ++swept_points;
+      CHECK_MESSAGE(caster_volume_contains_sphere(volume, f3(q), 0.0f),
+                    "trial " << trial << " point " << i << " was swept and is refused");
+    }
+  }
+  MESSAGE(swept_points << " points of the scene's volumes, all in the widened ones");
+  REQUIRE(swept_points > 2000);
+}
+
+// **An eye far from the load's bounds** (R436): the end of `desert-endless`'s flight, 9.3 km from
+// the middle of a load 4.3 km in radius, over tiles laid round the eye. With the sun on the side
+// away from the load the scene's far side towards it is 4.8 km *behind* the view, so the volume fit
+// from the scene's bounds stops at the frustum and a crest a few hundred metres behind the eye is
+// no caster; fit from the bounds about the eye it is one. This says what the two volumes hold and
+// nothing about a picture: that is the card's case, `terrain shadows: a world's dunes ...`.
+TEST_CASE("caster volume: an eye far from the load's bounds still sweeps towards the light") {
+  const Vec3 up{0.0f, 1.0f, 0.0f};
+  const Vec3 outward = normalize(Vec3{8242.6f, 0.0f, -4242.6f});  // from the load to the eye
+  CasterBounds load;
+  load.scene_center = Vec3{-8242.6f, -90.0f, 4242.6f};
+  load.scene_radius = 4344.5f;
+  constexpr f32 k_reach = 200'000.0f;  // about what its rings and far levels cover
+  const CasterBounds ground = bounds_about_eye(load, k_reach);
+  CHECK(ground.scene_radius == k_reach);
+  // Looking back at the load, level.
+  const Mat4 vp = view_projection(outward * -1.0f, -0.9f, 0.9f, -0.5f, 0.5f, 0.1f);
+  const auto towards = [&](Vec3 along, f32 degrees) {
+    const f32 a = radians(degrees);
+    return normalize(along * std::cos(a) + up * std::sin(a));
+  };
+  const auto holds = [&](const CasterBounds& bounds, Vec3 light, Vec3 q) {
+    CasterVolume volume;
+    REQUIRE(fit_directional_caster_volume(vp, light, 0.0f, bounds, volume));
+    CHECK(volume.plane_count <= gfx::k_caster_volume_planes);
+    return caster_volume_contains_sphere(volume, q, 0.0f);
+  };
+
+  // The sun 8 degrees up behind the eye, and the sand 200 m ahead of it.
+  const Vec3 behind = towards(outward, 8.0f);
+  const Vec3 sand = outward * -200.0f - up * 90.0f;
+  CHECK(holds(load, behind, sand));
+  CHECK_FALSE(holds(load, behind, sand + behind * 700.0f));
+  CHECK(holds(ground, behind, sand));
+  CHECK(holds(ground, behind, sand + behind * 700.0f));
+
+  // The same eye with the sun over the load: the scene's far side is ahead, and nothing was lost.
+  const Vec3 over_load = towards(outward * -1.0f, 40.0f);
+  const Vec3 ahead = outward * -200.0f;
+  CHECK(holds(load, over_load, ahead + over_load * 700.0f));
+  CHECK(holds(ground, over_load, ahead + over_load * 700.0f));
+
+  // The closing plane: a receiver 20 km out, past the scene's far side, with the sun to the side
+  // and a little behind, and a caster beside the frustum.
+  const Vec3 side{-outward.z, 0.0f, outward.x};
+  const Vec3 beside = normalize(side * 0.866f + up * 0.5f + outward * 0.05f);
+  const Vec3 far_sand = outward * -20'000.0f + side * 17'900.0f - up * 90.0f;
+  CHECK_FALSE(holds(load, beside, far_sand + beside * 500.0f));
+  CHECK(holds(ground, beside, far_sand + beside * 500.0f));
+
+  // The sun at and under the horizon (the key light casts until its twilight ends): the sweep ends
+  // where the ground does, and no farther.
+  for (const f32 elevation : {0.0f, -2.0f}) {
+    CAPTURE(elevation);
+    const Vec3 low = towards(outward, elevation);
+    const Vec3 near_sand = outward * -1.0f;
+    CHECK(holds(ground, low, near_sand + low * (0.99f * k_reach)));
+    CHECK_FALSE(holds(ground, low, near_sand + low * (1.01f * k_reach)));
+  }
+}

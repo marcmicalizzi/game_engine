@@ -876,8 +876,8 @@ TEST_CASE("water_live: a closed basin keeps its water to the update's own roundi
 }
 
 TEST_CASE("water_live: an exchange under the depth's last bit is kept by the compensated sum") {
-  // A still pond 1 m deep losing 3.7e-6 m/s (13.2 mm/h, a loam's take) for 600 s at one step a
-  // 60 Hz frame must lose 2.22 mm. One step's take, 6.2e-8 m, is about the depth's ulp below 1 m
+  // A still pond 1 m deep losing 3.7e-6 m/s (13.2 mm/h, a loam's saturated K) for 600 s at one step
+  // a 60 Hz frame must lose 2.22 mm. One step's take, 6.2e-8 m, is about the depth's ulp below 1 m
   // (2^-24 = 6.0e-8), so each step's subtraction rounds it to a whole ulp. Three forms: the plain
   // step; the sink on a clock eight and sixty-four times coarser; the remainder kept per cell. The
   // compensated form is held to two ulps of the depth; the others are measured.

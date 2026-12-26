@@ -25,6 +25,8 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/water_whitecaps.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -202,7 +204,7 @@ struct SeamShot {
 };
 
 void shoot(const gfx::Device& device, const test::TempDir& tmp, const std::string& text,
-           WaterQuality quality, SeamShot& out) {
+           WaterQuality quality, SeamShot& out, f64 world_time_s = 3.0) {
   const std::string path = tmp.file("seam.json");
   {
     std::ofstream file(path, std::ios::binary);
@@ -234,7 +236,7 @@ void shoot(const gfx::Device& device, const test::TempDir& tmp, const std::strin
   frame.camera.target = k_target;
   frame.camera.fov_y = k_fov_y;
   frame.sky_time_s = 0.0;
-  frame.world_time_s = 3.0;
+  frame.world_time_s = world_time_s;
   CaptureChannels channels;
   channels.ids = true;
   for (u32 i = 0; i < data.instances.size(); ++i) {
@@ -553,6 +555,106 @@ TEST_CASE("water open seam: a lifted open body's mesh and its plane stand on one
     catches = catches || caught;
   }
   CHECK(catches);
+  device.destroy();
+}
+
+namespace {
+
+// `renderer.water.whitecaps` as a case asks for it, off again (its default) at the end.
+struct Whitecaps {
+  ~Whitecaps() { (void)tunables::apply_overrides("renderer.water.whitecaps=false"); }
+  void set(bool on) {
+    REQUIRE(tunables::apply_overrides(on ? "renderer.water.whitecaps=true"
+                                         : "renderer.water.whitecaps=false"));
+  }
+};
+
+}  // namespace
+
+// **A sea's white crosses the outline** (W133; water.md, "Whitecaps and wind streaks"): the mesh's
+// pixels and the plane's past it read one record and one function, at the same body-local point,
+// clock and footprint, so whitecaps show no line where the one ends and the other begins.
+// The step across the outline is held to the bound the case above holds the water to (`step_at`),
+// the output's dither off and the water too dark for the bed to show.
+//
+// Two fetches for the two forms. Over 60 km, at 15 m/s, the caps are metres across and every row here
+// (about 0.2 m of z) draws them near; there may be none at the outline at a given second, so the
+// second is chosen by the double mirror, which has the picture's own table: of 128 through the
+// clock's period the one with the most white in the mean over the rows' width at the outline. Over
+// 50 m the caps are under 0.3 m and the same rows take the far tone, which is white at every second:
+// at 20 m/s, whose mean white is 1.9 % and about five codes over water this dark. In both the
+// row either side of the outline is lighter with the switch on than off by two codes at least in
+// green, or the case holds nothing and fails.
+TEST_CASE("water open seam: whitecaps cross a lifted open body's outline without a line") {
+  if (!gpu_here()) return;
+  const test::TempDir tmp("water_open_seam_whitecaps");
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
+  Whitecaps whitecaps;
+  for (const bool near_form : {true, false}) {
+    INFO("form: " << std::string(near_form ? "near" : "far"));
+    const std::string text =
+        near_form
+            ? seam_scene(R"(, "wind_m_s": 15, "fetch_km": 60, "absorption": [0.6, 0.4, 0.4])")
+            : seam_scene(R"(, "wind_m_s": 20, "fetch_km": 0.05, "absorption": [0.6, 0.4, 0.4])");
+    f64 at_s = 3.0;
+    if (near_form) {
+      const std::string path = tmp.file("table.json");
+      {
+        std::ofstream file(path, std::ios::binary);
+        file << text;
+      }
+      SceneDesc desc;
+      REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+      gfx::WaterWave waves[gfx::k_water_waves];
+      gfx::WaterWhitecaps caps;
+      for (const SceneMeshInfo& info : desc.mesh_info) {
+        if (!info.water.has_value()) continue;
+        REQUIRE(info.water->waves.size() == gfx::k_water_waves);
+        for (u32 w = 0; w < gfx::k_water_waves; ++w)
+          waves[w] = info.water->waves[w];
+        caps = gfx::water_whitecaps_of(waves, 15.0, info.water->shading.direction,
+                                       static_cast<f64>(info.water->fetch_m));
+      }
+      REQUIRE(caps.cover > 0.0f);
+      f64 most = -1.0;
+      for (u32 s = 0; s < 128; ++s) {
+        const f64 t = 8.0 * static_cast<f64>(s);
+        f64 white = 0.0;
+        for (u32 i = 0; i <= 36; ++i)
+          white += water_ref::whitecaps(caps, waves, -9.0 + 0.5 * static_cast<f64>(i), 4.0, t, 0.25,
+                                        37.0);
+        if (white > most) {
+          most = white;
+          at_s = t;
+        }
+      }
+      MESSAGE("the mirror's white at the outline: " << most / 37.0 << " at " << at_s << " s");
+    }
+    whitecaps.set(true);
+    SeamShot on;
+    shoot(device, tmp, text, WaterQuality::High, on, at_s);
+    whitecaps.set(false);
+    SeamShot off;
+    shoot(device, tmp, text, WaterQuality::High, off, at_s);
+    const Profile p = profile(on);
+    const Profile q = profile(off);
+    REQUIRE(q.z.size() == p.z.size());
+    const Step s = step_at(p, 4.0);
+    REQUIRE(s.found);
+    CHECK(p.mesh[s.k]);
+    CHECK_FALSE(p.mesh[s.k + 1]);
+    report(near_form ? "whitecaps-near" : "whitecaps-far", s, tmp, on);
+    for (u32 ch = 0; ch < 3; ++ch)
+      CHECK(s.edge[ch] <= s.bound[ch]);
+    const f64 mesh_white = p.color[s.k][1] - q.color[s.k][1];
+    const f64 plane_white = p.color[s.k + 1][1] - q.color[s.k + 1][1];
+    MESSAGE("green, on less off: the mesh's row " << mesh_white << " codes, the plane's "
+                                                  << plane_white);
+    CHECK(mesh_white >= 2.0);
+    CHECK(plane_white >= 2.0);
+  }
   device.destroy();
 }
 

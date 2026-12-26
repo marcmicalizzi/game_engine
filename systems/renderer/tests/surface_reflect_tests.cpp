@@ -6,6 +6,9 @@
 #include "test_device.h"
 
 #include <domain/gfx/device.h>
+#include <domain/gfx/display.h>
+#include <domain/gfx/reflect_cut.h>
+#include <domain/gfx/sky.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
@@ -65,6 +68,7 @@ struct RestoreReflect {
   ~RestoreReflect() {
     (void)tunables::apply_overrides("renderer.reflect.surfaces=1");
     (void)tunables::apply_overrides("renderer.reflect.shell_m=32");
+    (void)tunables::apply_overrides("renderer.reflect.cut_m=0");
   }
 };
 
@@ -734,5 +738,312 @@ TEST_CASE(
       CHECK(pairs > 0);
       CHECK(worst <= 2);
     });
+  }
+}
+
+namespace {
+
+// The street drawn as `Street::shoot` draws it, with the depth beside the ids.
+bool shoot_with_depth(Street& street, CapturedFrame& shot) {
+  FrameDesc frame;
+  frame.camera = street.camera;
+  frame.sky_time_s = k_morning_s;
+  CaptureChannels channels;
+  channels.ids = true;
+  channels.depth = true;
+  if (!street.renderer.render_offscreen(frame, &street.error)) return false;
+  return street.renderer.capture(frame, channels, shot, &street.error);
+}
+
+// How far pixel `p`'s surface stands from the eye, metres, from its reversed-Z depth (no far
+// plane: the depth is the near plane over the distance along the view's axis).
+f32 eye_distance(const Street& street, const CapturedFrame& shot, u32 p) {
+  const f32 half = std::tan(street.camera.fov_y * 0.5f);
+  const f32 aspect = static_cast<f32>(shot.width) / static_cast<f32>(shot.height);
+  const f32 px = static_cast<f32>(p % shot.width) + 0.5f;
+  const f32 py = static_cast<f32>(p / shot.width) + 0.5f;
+  const f32 x = (2.0f * px / static_cast<f32>(shot.width) - 1.0f) * half * aspect;
+  const f32 y = (2.0f * py / static_cast<f32>(shot.height) - 1.0f) * half;
+  return street.camera.znear / shot.depth[p] * std::sqrt(1.0f + x * x + y * y);
+}
+
+// The light an 8-bit code stands for, a code of rounding and dither either way of it held inside
+// the codes there are.
+f32 light_of(i32 code) {
+  const i32 held = code < 0 ? 0 : (code > 255 ? 255 : code);
+  return gfx::sdr_decode(static_cast<f32>(held) / 255.0f);
+}
+
+}  // namespace
+
+// R253. The panes stand 8.5 to 22 m from the eye and the honed stone beyond them to 32 m, so a cut
+// of 16 m has its whole ray, its fade (12 to 16 m) and its sky all in the one picture. The switch
+// is read when the pipelines are made, so each distance is a renderer of its own.
+TEST_CASE("surface reflect: past the cut no ray is traced, and the sky alone fades in before it") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreReflect restore;
+  const test::TempDir tmp("renderer_surface_cut");
+  REQUIRE(tmp.ok());
+  constexpr u32 k_cut = 16;
+  constexpr f32 k_margin = 0.05f;  // metres a distance read off the depth is held to
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    // A street under a cut of `cut_m`: its picture and the rays it counted, and under the
+    // diagnostic too where `marked` is given. False where the device has no such tier or does not
+    // trace.
+    const auto draw = [&](u32 cut_m, Street& street, CapturedFrame& shot, u32& rays,
+                          CapturedFrame* marked) {
+      CAPTURE(cut_m);
+      REQUIRE(tunables::apply_overrides("renderer.reflect.cut_m=" + std::to_string(cut_m)));
+      REQUIRE(tunables::apply_overrides("renderer.reflect.surfaces=1"));
+      if (!street.build(gpu.device, tmp.file("ddc"), tier.settings)) {
+        REQUIRE_MESSAGE(street.error == "unavailable", street.error);
+        return false;
+      }
+      REQUIRE_MESSAGE(shoot_with_depth(street, shot), street.error);
+      rays = street.renderer.stats().surface_reflect_rays;
+      if (marked != nullptr) {
+        REQUIRE(tunables::apply_overrides("renderer.reflect.surfaces=3"));
+        REQUIRE_MESSAGE(shoot_with_depth(street, *marked), street.error);
+      }
+      return street.traced;
+    };
+    Street street;
+    CapturedFrame full;
+    u32 full_rays = 0;
+    if (!draw(0u, street, full, full_rays, nullptr)) {
+      MESSAGE(tier.name << ": not on this device, or it does not trace");
+      continue;
+    }
+    // A cut past everything in the scene: the variant with the cut compiled in, and the same bytes.
+    {
+      Street beyond;
+      CapturedFrame shot;
+      u32 rays = 0;
+      REQUIRE(draw(4000u, beyond, shot, rays, nullptr));
+      CHECK(shot.color == full.color);
+      CHECK(rays == full_rays);
+    }
+    // A cut nearer than everything smooth: no ray at all, every pane under the sky alone.
+    CapturedFrame sky;
+    {
+      Street none;
+      u32 rays = 0;
+      REQUIRE(draw(1u, none, sky, rays, nullptr));
+      CHECK(rays == 0);
+      CHECK(sky.ids == full.ids);
+    }
+    Street within;
+    CapturedFrame shot;
+    CapturedFrame marked;
+    u32 rays = 0;
+    REQUIRE(draw(k_cut, within, shot, rays, &marked));
+    CHECK(shot.ids == full.ids);
+
+    // Pixels of nothing smooth that moved.
+    u32 elsewhere = 0;
+    // Nearer than the fade, and of them those that moved.
+    u32 inside = 0;
+    u32 inside_moved = 0;
+    // From the cut on: those that are not the sky's picture, and those the sky alone draws
+    // otherwise than the ray did.
+    u32 past = 0;
+    u32 past_not_sky = 0;
+    u32 past_differs = 0;
+    // In the fade, and of them those off its law.
+    u32 band = 0;
+    u32 band_off = 0;
+    // Pixels a ray left, and of them those from the cut on.
+    u32 traced = 0;
+    u32 traced_past = 0;
+    const u32 pixels = shot.width * shot.height;
+    const f32 cut = static_cast<f32>(k_cut);
+    const f32 fade_from = cut * (1.0f - gfx::k_reflect_cut_fade);
+    for (u32 p = 0; p < pixels; ++p) {
+      const u8* now = &shot.color[u64{p} * 4];
+      const u8* whole = &full.color[u64{p} * 4];
+      const u8* alone = &sky.color[u64{p} * 4];
+      const auto same = [](const u8* a, const u8* b) {
+        return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+      };
+      if (!reflective(street.mesh_at(shot, p))) {
+        elsewhere += same(now, whole) ? 0u : 1u;
+        continue;
+      }
+      const f32 d = eye_distance(within, shot, p);
+      if (diagnosed(&marked.color[u64{p} * 4])) {
+        ++traced;
+        if (d > cut + k_margin) ++traced_past;
+      }
+      if (d < fade_from - k_margin) {
+        ++inside;
+        inside_moved += same(now, whole) ? 0u : 1u;
+      } else if (d > cut + k_margin) {
+        ++past;
+        past_not_sky += same(now, alone) ? 0u : 1u;
+        past_differs += same(alone, whole) ? 0u : 1u;
+      } else if (d > fade_from + k_margin && d < cut - k_margin) {
+        // In linear light the pixel is the sky's picture and the ray's mixed by the CPU's weight,
+        // each of the three known to a code of its rounding and dither. That it is so to the
+        // band's end is why there is no line at the cut: the weight there is zero. The sky's
+        // shoulder bends a light over its knee, so a pixel over it is not asked.
+        const f32 w0 = gfx::reflect_cut_weight(d + k_margin, k_cut);
+        const f32 w1 = gfx::reflect_cut_weight(d - k_margin, k_cut);
+        bool off = false;
+        bool asked = true;
+        for (u32 c = 0; c < 3; ++c) {
+          const i32 a = alone[c];
+          const i32 b = whole[c];
+          if (light_of(a) > gfx::k_sky_shoulder || light_of(b) > gfx::k_sky_shoulder) {
+            asked = false;
+            break;
+          }
+          const auto mix = [&](i32 code, f32 w) {
+            return light_of(a + code) * (1.0f - w) + light_of(b + code) * w;
+          };
+          const f32 least = std::fmin(mix(-1, w0), mix(-1, w1));
+          const f32 most = std::fmax(mix(1, w0), mix(1, w1));
+          const i32 n = now[c];
+          off = off || light_of(n + 1) < least || light_of(n - 1) > most;
+        }
+        if (asked) {
+          ++band;
+          band_off += off ? 1u : 0u;
+        }
+      }
+    }
+    MESSAGE(tier.name << ": rays " << full_rays << " with no cut, " << rays << " at 16 m; inside "
+                      << inside << " (moved " << inside_moved << "), the fade " << band << " (off "
+                      << band_off << "), past " << past << " (not the sky's " << past_not_sky
+                      << ", differing from the ray's " << past_differs << ")");
+    CHECK(elsewhere == 0);
+    // Each part of the picture is there, so none of the counts below is empty.
+    CHECK(inside > 1000);
+    CHECK(band > 1000);
+    CHECK(past > 1000);
+    CHECK(past_differs > 0);
+    CHECK(inside_moved == 0);
+    CHECK(band_off == 0);
+    CHECK(past_not_sky == 0);
+    // The rays are removed, not only hidden: the frame counts the pixels that traced and no more.
+    CHECK(rays < full_rays);
+    CHECK(rays == traced);
+    CHECK(traced_past == 0);
+  }
+}
+
+namespace {
+
+// The fixture with its panes' reflectance declared: an index of refraction of 2, whose dielectric
+// reflects (1/3)^2 of what meets it face on where the undeclared one reflects 0.04 (R234). Returns
+// the scene file, or "" with `error` set.
+std::string write_declared_street(const std::string& dir, std::string& error) {
+  if (io::make_directories(dir) != io::Status::Ok) {
+    error = "no directory " + dir;
+    return {};
+  }
+  for (const char* name : {"scene.json", "glass.gltf", "fade.gltf", "rough.gltf", "red.gltf",
+                           "pavement.gltf", "camera-path.json"}) {
+    std::string bytes;
+    if (io::read_file(fixture_file(name), bytes) != io::Status::Ok) {
+      error = std::string("no ") + name;
+      return {};
+    }
+    if (std::string(name) == "glass.gltf") {
+      const std::string from = "\"name\": \"curtain-wall glass\",";
+      const size_t at = bytes.find(from);
+      if (at == std::string::npos) {
+        error = "glass.gltf has no curtain-wall glass";
+        return {};
+      }
+      bytes.insert(at + from.size(), " \"extensions\": {\"KHR_materials_ior\": {\"ior\": 2.0}},");
+    }
+    if (io::write_file(dir + "/" + name, bytes) != io::Status::Ok) {
+      error = std::string("not written: ") + name;
+      return {};
+    }
+  }
+  return dir + "/scene.json";
+}
+
+}  // namespace
+
+// R253: R234's declared reflectance and R71's ray on one surface. Every fixture until this one had
+// the one or the other, so nothing said the ray's picture is weighed by the declared share, once.
+TEST_CASE("surface reflect: a pane that declares its reflectance shows what its ray met by it") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreReflect restore;
+  const test::TempDir tmp("renderer_surface_declared");
+  REQUIRE(tmp.ok());
+  std::string error;
+  const std::string declared_scene = write_declared_street(tmp.file("declared"), error);
+  REQUIRE_MESSAGE(!declared_scene.empty(), error);
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    CapturedFrame off[2];
+    CapturedFrame on[2];
+    bool drawn = true;
+    for (u32 declared = 0; declared < 2 && drawn; ++declared) {
+      CAPTURE(declared);
+      Street street;
+      if (!street.build(gpu.device, tmp.file("ddc"), tier.settings,
+                        declared == 1 ? declared_scene : std::string())) {
+        REQUIRE_MESSAGE(street.error == "unavailable", street.error);
+        drawn = false;
+        break;
+      }
+      CHECK(street.scene.has_reflective_materials());
+      CHECK(street.scene.has_specular_materials() == (declared == 1));
+      REQUIRE(tunables::apply_overrides("renderer.reflect.surfaces=0"));
+      REQUIRE_MESSAGE(street.shoot(off[declared]), street.error);
+      REQUIRE(tunables::apply_overrides("renderer.reflect.surfaces=1"));
+      REQUIRE_MESSAGE(street.shoot(on[declared]), street.error);
+      drawn = street.traced;
+      if (!drawn) break;
+      u32 glass = 0;
+      for (u32 p = 0; p < on[declared].width * on[declared].height; ++p)
+        glass += street.mesh_at(on[declared], p) == static_cast<i32>(k_glass) ? 1u : 0u;
+      CHECK(glass > 0);
+      CHECK(street.renderer.stats().surface_reflect_rays >= glass);
+    }
+    if (!drawn) {
+      MESSAGE(tier.name << ": not on this device, or it does not trace");
+      continue;
+    }
+    REQUIRE(on[0].ids == on[1].ids);
+    // What the ray brought in place of the ambient, in linear red over the pixels the red box is
+    // in both ways: the one thing that differs between the two panes there is the share it is
+    // weighed by, F0 a + b against 0.04 a + b (brdf.slang, `brdf_env_specular_of`), so the declared
+    // pane's is the larger, and by less than the two F0s' ratio.
+    f64 gain[2] = {0.0, 0.0};
+    u32 box = 0;
+    for (u32 p = 0; p < on[0].width * on[0].height; ++p) {
+      bool red = true;
+      for (u32 k = 0; k < 2; ++k) {
+        const u8* a = &on[k].color[u64{p} * 4];
+        const u8* b = &off[k].color[u64{p} * 4];
+        red = red && (a[0] - a[1]) - (b[0] - b[1]) >= 6;
+      }
+      if (!red) continue;
+      ++box;
+      for (u32 k = 0; k < 2; ++k) {
+        gain[k] += static_cast<f64>(light_of(on[k].color[u64{p} * 4])) -
+                   static_cast<f64>(light_of(off[k].color[u64{p} * 4]));
+      }
+    }
+    MESSAGE(tier.name << ": the box in " << box << " pixels of both, linear red gained "
+                      << gain[0] << " undeclared, " << gain[1] << " declared");
+    CHECK(box > 100);
+    CHECK(gain[0] > 0.0);
+    CHECK(gain[1] > gain[0]);
+    CHECK(gain[1] < gain[0] * (1.0 / 9.0) / 0.04);
   }
 }

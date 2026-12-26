@@ -674,7 +674,7 @@ $editor = Join-Path $bin 'engine-editor.exe'
   Test-That 'a line-level allow-human-flag marker opts a line out' { (Invoke-Lint $root).Code -eq 0 }
 
   # libm (geometry.md, "The same bytes from every toolchain"; roadmap T248): the C library's
-  # transcendentals are refused in the engine code of the three modules whose bytes are the same
+  # transcendentals are refused in the engine code of the four modules whose bytes are the same
   # from every toolchain, and only there. What passes: core/math's deterministic ports and other
   # qualified names, a member, sqrt, a comment, the modules' tests, and another module.
   $root = New-Fixture
@@ -709,6 +709,19 @@ double sines(double x) { return explode(x) + cosine(x) + sincos_table[0] + Log(x
   $root = New-Fixture
   Set-FixtureFile $root 'domain/wind_field/include/domain/wind_field/profile.h' "#pragma once`n#include <cmath>`ninline double profile(double y) { return std::log(y) + std::expm1(y) + std::hypot(y, y) + std::cbrt(y); }`n"
   Test-Reports 'a public header of the wind field is held to it' $root 'domain/wind_field/include/domain/wind_field/profile.h:3: [libm]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/fracture/src/sites.cpp' "#include <cmath>`ndouble spoke(double turn) { return std::cos(turn); }`n"
+  Test-Reports 'the fracture kernel is held to it' $root 'domain/fracture/src/sites.cpp:2: [libm]'
+
+  # Roadmap T466: the marker in the fracture kernel, with its reason and without.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/fracture/src/fracture.cpp' "#include <cmath>`ndouble decades(double chunks) { return std::log10(chunks); }  // engine-lint: allow-libm a report's number`n"
+  Test-That 'an allow-libm marker with its reason opts a line of the fracture kernel out' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/fracture/src/fracture.cpp' "#include <cmath>`ndouble decades(double chunks) { return std::log10(chunks); }  // engine-lint: allow-libm`n"
+  Test-Reports 'and one with no reason is reported there' $root 'domain/fracture/src/fracture.cpp:2: [libm] an allow-libm marker says why'
 
   $root = New-Fixture
   Set-FixtureFile $root 'domain/texture/src/texture_build.cpp' "#include <cmath>`ndouble psnr(double mse) { return 10.0 * std::log10(65025.0 / mse); }  // engine-lint: allow-libm a report's number`n"
@@ -791,7 +804,7 @@ void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-r
   $out = (& (Join-Path $root 'tools/lint.ps1') *>&1 | Out-String)
   $code = $LASTEXITCODE
   Test-That 'on its own root, a raw-new Pending entry whose file is gone is refused' {
-    $code -eq 1 -and $out.Contains('domain/audio/src/backend.cpp: [raw-new] is on the rule''s Pending list and is not in the tree')
+    $code -eq 1 -and $out.Contains('systems/renderer/src/scene_renderer.cpp: [raw-new] is on the rule''s Pending list and is not in the tree')
   }
 
   # `scene-read` (F55; scene_gen.md, "A scene file's one grammar"): a scene file is read in one

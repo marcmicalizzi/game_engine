@@ -39,6 +39,13 @@ inline constexpr f64 k_swash_g = 9.81;
 // The principal lunar semidiurnal constituent's period: 12.4206012 h (M2; Doodson 1921, the
 // constituent's speed 28.9841042 degrees an hour).
 inline constexpr f64 k_water_m2_period_s = 12.4206012 * 3600.0;
+// The tide's phase at the world clock, cycles in [0, 1) (`ResolveParams::water_tide_phase`): in
+// double, since the water's own clock (`water_clock`) wraps every 1,024 s. The one rule the pool's
+// lift, the resolve and the reference path tracer take (R344).
+inline f32 water_tide_phase(f64 world_time_s) noexcept {
+  const f64 cycles = world_time_s / k_water_m2_period_s;
+  return static_cast<f32>(cycles - std::floor(cycles));
+}
 // The swash's shape (water.md, "The shore"): waves a group, the uprush's share of the period, and
 // how far below the still level the backwash runs as a share of R.
 inline constexpr u32 k_swash_group = 7;
@@ -469,6 +476,13 @@ inline void water_carry_nearest(u32 size, Vector<f64>& value, Vector<u32>& dista
 // an angle and the eikonal turns it — Snell's law, sin(theta) / c constant along a straight coast —
 // and the crest reaches one end of a beach before the other. With none every source texel is 0, as
 // it was (S100): crests leave the deep water along its contour.
+//
+// The method is Hongkai Zhao's, "A fast sweeping method for Eikonal equations", Mathematics of
+// Computation 74(250), 2005, 603-627. The routine implements the paper's update formula (its
+// equation 2.4) and its alternating sweeps, run in another order; no text and no listing of the
+// paper is reproduced. It was compared with the paper on 2026-12-24, on the author's own copy at
+// www.math.uci.edu, which gives the method in prose and formulas and prints no listing. The copy
+// carries the notice "(c) 2004 American Mathematical Society" and states no licence.
 inline void water_arrival_field(const f32* depth, u32 size, f64 texel_m, f64 period_s, f32* out,
                                 u32 rounds = 3, Vec2 direction = Vec2{0.0f, 0.0f}) noexcept {
   const u32 count = size * size;  // a depth map is at most 1,024 a side

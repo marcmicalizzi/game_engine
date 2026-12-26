@@ -17,7 +17,9 @@
   the SDK's engine-cli and engine-host (T239) answering engine.methods,
   one generated material set into its content/materials/generated, and matgen's refusal when no
   --out is named outside a checkout. The refusals are checked too: an export inside the
-  repository, a template name that is not an identifier.
+  repository, one from a build with a component's licence text missing (T458), a template name that
+  is not an identifier. The licences are followed the whole way: in the SDK, and in the zips packed
+  from it.
 
   It owns nothing outside its scratch directory — a fresh GUID under the system temp directory, so
   two copies (another worktree, CI beside a developer) never share one — and removes it, a few
@@ -38,6 +40,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 $PSNativeCommandUseErrorActionPreference = $false
 # The engine-view this starts reads no machine's material pack, as no test does (the test main's
 # switch, which a script is not run under; docs/subsystems/materials.md, "Where the hosts find it").
@@ -68,11 +71,16 @@ $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
 function Check([bool]$ok, [string]$what) {
   $script:checks++
-  if (-not $ok) { $failures.Add($what); Write-Host "  FAIL  $what" -ForegroundColor Red } else { Write-Host "  ok    $what" }
+  $ok = Confirm-TestChild $ok
+  if ($ok) { Write-Host "  ok    $what" } else {
+    $failures.Add($what); Write-Host "  FAIL  $what" -ForegroundColor Red
+    Get-TestChildReport | ForEach-Object { Write-Host "        $_" }
+  }
 }
 function Run([string]$script, [string[]]$arguments) {
-  $output = & pwsh -NoProfile -ExecutionPolicy Bypass -File $script @arguments 2>&1 | Out-String -Width 400
-  return [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output }
+  # Past the 1800 s its engine-view may wait for the GPU lock, and under this test's 2400 s.
+  $r = Invoke-TestChild -Script $script -Arguments $arguments -HostArguments '-ExecutionPolicy', 'Bypass' -TimeoutSeconds 2100
+  return [pscustomobject]@{ Code = $r.Code; Output = $r.Out }
 }
 
 $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("engine-game-sdk-test-" + [System.Guid]::NewGuid().ToString('N'))
@@ -81,6 +89,8 @@ $started = Get-Date
 $sdk = Join-Path $scratch 'sdk'
 $repo = Join-Path $scratch 'game'
 $name = 'sdk_test'
+# The notices the SDK carries and a package made from it takes along (T458, docs/ci/package-notices.md).
+Import-Module (Join-Path $PSScriptRoot 'lib/ThirdPartyNotices.psm1') -Force
 
 try {
   # ---- refusals that need no build ------------------------------------------------------------
@@ -120,7 +130,8 @@ try {
   $t = Get-Date
   $export = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk)
   Check ($export.Code -eq 0) "export-game-sdk exits 0 ($([int]((Get-Date) - $t).TotalSeconds) s): $($export.Output.Substring(0, [Math]::Min(300, $export.Output.Length)))"
-  foreach ($rel in @('sdk.json', 'README.md', 'LICENSE', 'NOTICE', 'third_party/LICENSES.md', 'bin/engine-view.exe', 'bin/schemac.exe',
+  foreach ($rel in @('sdk.json', 'README.md', 'LICENSE', 'NOTICE', 'third_party/LICENSES.md', 'third_party/licenses/index.json',
+                     'tools/lib/ThirdPartyNotices.psm1', 'tools/lib/LicenseCheck.psm1', 'bin/engine-view.exe', 'bin/schemac.exe',
                      'bin/engine-content.exe', 'bin/engine-host.exe', 'bin/engine-cli.exe', 'shell/index.html', 'bin/game/walk_poc.dll',
                      'cmake/build_config.cmake', 'cmake/EngineGameModuleBuild.cmake',
                      'include/foundation/hotload/module_abi.h', 'include/core/base/types.h', 'schemas/README.md',
@@ -131,6 +142,29 @@ try {
     Check (Test-Path -LiteralPath (Join-Path $sdk $rel) -PathType Leaf) "the SDK has $rel"
   }
   Check (-not (Test-Path -LiteralPath (Join-Path $sdk 'include/foundation/hotload/src'))) 'and nothing from a src/ directory'
+  # ---- the licences (T458) ------------------------------------------------------------------------
+  $missing = @(Test-ThirdPartyNotices -Folder $sdk)
+  Check ($missing.Count -eq 0) "the SDK holds the engine's licence and the licence text of every component its build has: $($missing -join ' | ')"
+  # A build in the exporter's shape whose cache says a listed component was fetched and whose folder
+  # of it is empty: refused before anything is written, over a whole SDK with -Force included. The
+  # programs are never started, so they are a few bytes.
+  $fake = Join-Path $scratch "no-licence/$preset"
+  foreach ($rel in @('bin/engine-view.exe', 'bin/engine-content.exe', 'bin/engine-host.exe', 'bin/engine-cli.exe', 'bin/game/walk_poc.dll', 'shell/index.html')) {
+    New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $fake $rel) -Parent) | Out-Null
+    Set-Content -LiteralPath (Join-Path $fake $rel) -Value 'not a program'
+  }
+  New-Item -ItemType Directory -Force -Path (Join-Path $fake 'game_modules'), (Join-Path $fake '_deps/doctest-src') | Out-Null
+  Copy-Item -LiteralPath $config -Destination (Join-Path $fake 'game_modules')
+  Set-Content -LiteralPath (Join-Path $fake 'CMakeCache.txt') -Value 'CMAKE_BUILD_TYPE:STRING=Release', 'FETCHCONTENT_SOURCE_DIR_DOCTEST:PATH='
+  $sdkBefore = (Get-Item -LiteralPath (Join-Path $sdk 'sdk.json')).LastWriteTimeUtc
+  foreach ($case in @(@{ Out = (Join-Path $scratch 'no-licence/sdk'); Extra = @(); What = 'and nothing is written' },
+                      @{ Out = $sdk; Extra = @('-Force'); What = 'and with -Force the SDK already there is left whole' })) {
+    $noZip = Join-Path $scratch 'no-licence/sdk.zip'
+    $refused = Run (Join-Path $Root 'tools/export-game-sdk.ps1') (@('-Preset', $preset, '-BuildDir', $fake, '-Out', $case.Out, '-Zip', $noZip) + $case.Extra)
+    $asBefore = if ($case.Out -eq $sdk) { (Get-Item -LiteralPath (Join-Path $sdk 'sdk.json')).LastWriteTimeUtc -eq $sdkBefore } else { -not (Test-Path -LiteralPath $case.Out) }
+    Check ($refused.Code -eq 2 -and ($refused.Output -replace '\s+(\|\s+)?', ' ') -match 'doctest: no licence text in' -and $asBefore -and -not (Test-Path -LiteralPath $noZip)) "an export with a component's licence text missing exits 2 naming the component, $($case.What), nor a zip"
+  }
+
   # The protocol host and its client (T239, G-T63): the SDK's engine-cli starts the SDK's engine-host
   # beside it, outside any checkout, and the host answers with the render methods a tool drives.
   $methods = & (Join-Path $sdk 'bin/engine-cli.exe') engine.methods 2>&1 | Out-String -Width 400
@@ -331,6 +365,9 @@ int sdk_common_names_check() {
         foreach ($rel in @('package.json', 'run.cmd', 'README.txt', 'engine-view.exe', "game/$name.dll", 'content/test-scenes/desert-endless/scene.json')) {
           Check ($entries -contains "$top/$rel") "the zip holds $rel"
         }
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $scratch 'package'))
+        $missing = @(Test-ThirdPartyNotices -Folder (Join-Path $scratch "package/$top"))
+        Check ($missing.Count -eq 0) "the zip holds the licences the SDK was exported with: $($missing -join ' | ')"
       }
       # A scene outside the SDK is a game repository's own: carried under content/<its directory>.
       $own = Join-Path $repo 'scenes/start'
@@ -348,6 +385,7 @@ int sdk_common_names_check() {
       }
     }
   }
+  Check $true 'no child was lost after the last check above'
 }
 catch {
   $failures.Add("exception: $($_.Exception.Message) at $($_.ScriptStackTrace)")

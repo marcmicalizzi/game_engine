@@ -1,0 +1,17 @@
+{
+  "format": "engine.camera-path.v1",
+  "name": "rain-wood into the trees",
+  "description": "Held in the open looking at the wood's edge, then in under the crowns and held there looking back out.",
+  "fps": 60,
+  "interpolation": "Smooth",
+  "keys": [
+    {"time": 0, "fov_deg": 60, "position": [-2, 1.7, 8], "target": [-2, 3, -10]},
+    {"time": 2, "fov_deg": 60, "position": [-2, 1.7, 8], "target": [-2, 3, -10]},
+    {"time": 5, "fov_deg": 60, "position": [-2, 1.7, -12.5], "target": [6, 2.5, 6]},
+    {"time": 7, "fov_deg": 60, "position": [-2, 1.7, -12.5], "target": [6, 2.5, 6]}
+  ],
+  "markers": [
+    {"frame": 60, "name": "the wood's edge"},
+    {"frame": 360, "name": "under the crowns"}
+  ]
+}

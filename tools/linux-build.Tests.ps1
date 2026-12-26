@@ -23,6 +23,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/LinuxVolumes.psm1') -Force
 $buildScript = Join-Path $PSScriptRoot 'linux-build.ps1'
 
@@ -33,7 +34,9 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $ok = $false
   $detail = $null
   try { $ok = [bool](& $condition) } catch { $detail = $_.Exception.Message }
-  $results.Add([pscustomobject]@{ What = $what; Ok = $ok; Detail = $detail })
+  $ok = Confirm-TestChild $ok
+  $child = if ($ok) { @() } else { @(Get-TestChildReport) }
+  $results.Add([pscustomobject]@{ What = $what; Ok = $ok; Detail = $detail; Child = $child })
 }
 
 function Find-Verdict([object[]]$verdicts, [string]$name) { @($verdicts | Where-Object { $_.Name -eq $name })[0] }
@@ -278,6 +281,10 @@ $joined = $runArgs -join ' '
 Test-That 'a build container mounts its checkout''s two volumes and the machine''s two' {
   $joined -match '-v engine-linux-src-0123456789ab:/src ' -and $joined -match '-v engine-linux-deps-0123456789ab:/deps ' -and
     $joined -match '-v engine-linux-fetch-cache:/fetch ' -and $joined -match '-v engine-linux-ccache:/ccache '
+}
+Test-That 'T297: a build container and a shell have an init, which reaps what a killed process leaves' {
+  $shell = Get-BuildContainerArgs -SrcVolume s -DepsVolume d -RoleLabel l -Role shell
+  @($runArgs -ceq '--init').Count -eq 1 -and @($shell -ceq '--init').Count -eq 1
 }
 Test-That 'with the cache''s directory and its 30 GB limit, and the cache on' {
   $joined -match '-e CCACHE_DIR=/ccache( |$)' -and $joined -match '-e CCACHE_MAXSIZE=30G( |$)' -and
@@ -536,7 +543,7 @@ Set-Content -LiteralPath $argvEcho -Encoding ascii -Value '[Console]::Out.Write(
 Test-That 'T299: handed to a native program as linux-build.ps1 hands docker its arguments, quotes, backslashes and a newline arrive as one argument' {
   $PSNativeCommandArgumentPassing = 'Standard'
   $sent = 'a' + $q2 + 'b c' + $q1 + 'd\' + $q2 + 'e\\ f' + "`n" + 'g h\'
-  $back = & pwsh -NoProfile -File $argvEcho $sent
+  $back = & pwsh -NoProfile -File $argvEcho $sent  # test-child: direct, since how `&` writes the line is what the case is about
   $LASTEXITCODE -eq 0 -and [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("$back".Trim())) -ceq $sent
 }
 Remove-Item -Recurse -Force $argvDir -ErrorAction SilentlyContinue
@@ -665,6 +672,37 @@ Test-That 'a tree reconfigures when its launcher is not the one wanted, and only
     (Test-CcacheReconfigure -Plan (Plan agent '' $exe ([version]'4.13') 'E:\cc') -CachedLauncher $on.Launcher)
 }
 
+# --- what the cache answered in one build (tools/lib/CompilerCache.psm1, Format-CcacheReport; roadmap T401) ---
+#
+# Over `ccache --print-stats` as it prints: a counter, a tab, a value. dev.ps1's own use of it, with
+# the cache on and off, is tools/build-tree.Tests.ps1's. `--print-log-stats` gives the cache's two
+# limits beside the counts, whatever the log holds, so a build's own counts here carry them.
+
+function Stats([string[]]$pairs) { ConvertFrom-CcacheStatistics @($pairs | ForEach-Object { $_ -replace ' ', "`t" }) }
+Test-That 'ccache''s counters parse, and a text that holds none is not a row of zeros' {
+  $c = Stats @('cache_miss 12', 'direct_cache_hit 1584', 'stats_updated_timestamp 1766400000')
+  $c.Count -eq 3 -and $c['cache_miss'] -eq 12 -and $c['direct_cache_hit'] -eq 1584 -and
+    $null -eq (ConvertFrom-CcacheStatistics @('No stats log has been configured')) -and $null -eq (ConvertFrom-CcacheStatistics @())
+}
+$statsBefore = Stats @('cache_miss 100', 'direct_cache_hit 900', 'preprocessed_cache_hit 50', 'files_in_cache 7000')
+$statsAfter = Stats @('cache_miss 140', 'direct_cache_hit 1000', 'preprocessed_cache_hit 60', 'files_in_cache 7100', 'local_storage_hit 220', 'called_for_link 4')
+Test-That 'one line a build: its own counts in the containers'' words, then the machine''s before and after' {
+  $own = Stats @('cache_miss 1', 'direct_cache_hit 1584', 'preprocessed_cache_hit 0', 'direct_cache_miss 1', 'local_storage_write 2', 'could_not_use_precompiled_header 3',
+                 'max_cache_size_kibibyte 5242880', 'max_files_in_cache 1000')
+  (Format-CcacheReport -Own $own -Before $statsBefore -After $statsAfter) -ceq
+    'ccache: 1584 of 1585 compiles from the cache (99.9%: 1584 direct, 0 preprocessed), 1 compiled, 3 not cacheable; the machine''s counters 950 hits, 100 misses before and 1060, 140 after'
+}
+Test-That 'a build that compiled nothing says so, and an uncacheable compile alone is not nothing' {
+  (Format-CcacheReport -Own (Stats @('cache_miss 0', 'max_cache_size_kibibyte 5242880')) -Before $statsBefore -After $statsBefore).StartsWith('ccache: nothing was compiled; the machine''s counters 950 hits, ') -and
+    (Format-CcacheReport -Own (Stats @('called_for_link 2')) -Before $null -After $null) -ceq
+      'ccache: 0 of 0 compiles from the cache (0.0%: 0 direct, 0 preprocessed), 0 compiled, 2 not cacheable; the machine''s counters were not read'
+}
+Test-That 'its own counts not read: said, and the machine''s difference is named as every checkout''s' {
+  (Format-CcacheReport -Own $null -Before $statsBefore -After $statsAfter) -ceq
+    ('ccache: this build''s own counts were not read; the machine''s counters 950 hits, 100 misses before and 1060, 140 after; ' +
+     'every checkout''s compiles between those: 110 of 150 compiles from the cache (73.3%: 100 direct, 10 preprocessed), 40 compiled, 4 not cacheable')
+}
+
 # --- the shader compile cache's switch (tools/lib/CompilerCache.psm1, Get-ShaderCachePlan; roadmap T76) -----
 
 function ShaderPlan([string]$kind, [string]$setting = '', [string]$dir = '') {
@@ -779,6 +817,249 @@ Test-That 'tools/dev.ps1 build retries once, with CCACHE_RECACHE=1 for the rebui
     ([regex]::Matches($dev, 'throw "build failed')).Count -ge 4
 }
 
+# The image being linked refused (LNK1136, T473). The lines are a release build's of 2026-12-24,
+# shortened. The builds are written down and the files are a few letters of text.
+$imageLog = @(
+  '[1757/1893] Linking CXX executable foundation\io\engine_io_bench.exe',
+  '[1758/1893] Linking CXX executable foundation\content_class\engine_content_class_bench.exe',
+  'FAILED: [code=4294967295] foundation/content_class/engine_content_class_bench.exe ',
+  'LINK Pass 1: command "link.exe /nologo /out:foundation\content_class\engine_content_class_bench.exe /debug /INCREMENTAL /WHOLEARCHIVE:schemas\engine_schemas_impl.lib" failed (exit code 1136) with the following output:',
+  'foundation\content_class\engine_content_class_bench.exe : fatal error LNK1136: invalid or corrupt file',
+  '',
+  '[1759/1893] Linking CXX executable foundation\io\engine_io_tests.exe',
+  'ninja: build stopped: subcommand failed.')
+$benchImage = 'foundation/content_class/engine_content_class_bench.exe'
+$otherLog = {   # the same step refused over another file
+  param($named) $imageLog | ForEach-Object { if ($_ -match 'fatal error') { "$named : fatal error LNK1136: invalid or corrupt file" } else { $_ } }
+}
+$imageRoot = Join-Path ([IO.Path]::GetTempPath()) "engine-linked-image-$([guid]::NewGuid().ToString('N'))"
+# A build tree with the files named, the repair run over $imageLog, and what the second build answers.
+function Invoke-ImageRepair([string]$Name, [string[]]$Files, [int]$Code, [string[]]$Lines) {
+  $tree = Join-Path $imageRoot $Name
+  foreach ($file in $Files) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $tree $file)) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $tree $file), "bad $([IO.Path]::GetExtension($file))")
+  }
+  $seen = New-Object System.Collections.Generic.List[string]
+  $build = {
+    $seen.Add((@($benchImage, ($benchImage -replace 'exe$', 'ilk')) | Where-Object { Test-Path -LiteralPath (Join-Path $tree $_) }) -join '|')
+    [pscustomobject]@{ Code = $Code; Lines = $Lines }
+  }
+  $built = Repair-CorruptImage -Built ([pscustomobject]@{ Code = 1; Lines = $imageLog }) -BuildDir $tree -KeptDir (Join-Path $tree 'kept') -Build $build 6>$null
+  return [pscustomobject]@{ Built = $built; Builds = $seen.Count; LeftForIt = $seen -join ','; Tree = $tree }
+}
+try {
+  Test-That 'LNK1136 on the image being linked is found, once, and is no object''s refusal' {
+    (@(Find-CorruptImage ($imageLog + $imageLog)) -join '|') -eq $benchImage -and (Find-CorruptObjectError $imageLog).Count -eq 0
+  }
+  Test-That 'one that names a library or an object of that link is not this repair''s' {
+    @(Find-CorruptImage (& $otherLog 'schemas\engine_schemas_impl.lib')).Count -eq 0 -and
+      @(Find-CorruptImage (& $otherLog 'foundation\content_class\CMakeFiles\engine_content_class_bench.dir\bench\content_class_bench.cpp.obj')).Count -eq 0
+  }
+  Test-That 'nor one that names an image another step linked, or an archive being written' {
+    @(Find-CorruptImage (& $otherLog 'foundation\io\engine_io_bench.exe')).Count -eq 0 -and
+      @(Find-CorruptImage @('[3/9] Linking CXX static library core\x\engine_x.lib', 'core\x\engine_x.lib : fatal error LNK1136: invalid or corrupt file')).Count -eq 0
+  }
+  Test-That 'refused once: the image and its .ilk are kept, the next link finds neither, and that build is the answer' {
+    $r = Invoke-ImageRepair 'once' @($benchImage, ($benchImage -replace 'exe$', 'ilk'), ($benchImage -replace 'exe$', 'pdb')) 0 @('[1/1] Linking CXX executable foundation\content_class\engine_content_class_bench.exe')
+    $r.Built.Code -eq 0 -and $r.Built.Again.Count -eq 0 -and $r.Builds -eq 1 -and $r.LeftForIt -eq '' -and
+      (Get-Content -Raw -LiteralPath (Join-Path $r.Tree "kept/$benchImage")) -eq 'bad .exe' -and
+      (Get-Content -Raw -LiteralPath (Join-Path $r.Tree "kept/$($benchImage -replace 'exe$', 'ilk')")) -eq 'bad .ilk' -and
+      (Test-Path -LiteralPath (Join-Path $r.Tree ($benchImage -replace 'exe$', 'pdb')))
+  }
+  Test-That 'both already gone, as after both refusals of 2026-12-24, is no error of the move' {
+    $r = Invoke-ImageRepair 'gone' @('build.ninja') 0 @()
+    $r.Built.Code -eq 0 -and $r.Builds -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $r.Tree 'kept'))
+  }
+  Test-That 'refused twice: built once more and no third time, and the image is named' {
+    $r = Invoke-ImageRepair 'twice' @($benchImage) 1 $imageLog
+    $r.Built.Code -eq 1 -and $r.Builds -eq 1 -and ($r.Built.Again -join '|') -eq $benchImage
+  }
+}
+finally { Remove-Item -LiteralPath $imageRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
+# What a repair found, and a second refusal (T377). The lines are the build's of 2026-12-21, shortened:
+# two links refused and others of the same library finishing beside them; then, the object compiled
+# again, a third link refused while a fourth took the same library.
+$nightLog = @(
+  '[761/832] Linking CXX executable domain\protocol\engine_protocol_tests.exe',
+  '[762/832] Linking CXX executable domain\audio\engine_audio_tests.exe',
+  'FAILED: [code=4294967295] domain/audio/engine_audio_tests.exe ',
+  'LINK Pass 1: command "link.exe /nologo /out:domain\audio\engine_audio_tests.exe /WHOLEARCHIVE:schemas\engine_schemas_impl.lib" failed (exit code 1236) with the following output:',
+  'engine_schemas_impl.lib(heightfield.cpp.obj) : fatal error LNK1236: corrupt or invalid COFF sections',
+  '',
+  '[763/832] Linking CXX executable domain\scene_gen\engine_scene_gen_bench.exe',
+  '[764/832] Linking CXX executable domain\audio\engine_audio_bench.exe',
+  'FAILED: [code=4294967295] domain/audio/engine_audio_bench.exe ',
+  'engine_schemas_impl.lib(heightfield.cpp.obj) : fatal error LNK1236: corrupt or invalid COFF sections',
+  '[766/832] Linking CXX executable domain\gfx\engine_gfx_tests.exe',
+  'ninja: build stopped: subcommand failed.')
+$againRefused = @(
+  '[64/90] Linking CXX executable systems\audio_system\engine_audio_system_tests.exe',
+  'FAILED: [code=4294967295] systems/audio_system/engine_audio_system_tests.exe ',
+  'LINK Pass 1: command "link.exe /nologo /WHOLEARCHIVE:schemas\engine_schemas_impl.lib" failed (exit code 1236) with the following output:',
+  'engine_schemas_impl.lib(heightfield.cpp.obj) : fatal error LNK1236: corrupt or invalid COFF sections')
+$againLog = $againRefused + @('[65/90] Linking CXX executable systems\audio_system\engine_audio_system_bench.exe', 'ninja: build stopped: subcommand failed.')
+$usersQuery = @(
+  'schemas/engine_schemas_impl.lib:',
+  '  input: CXX_STATIC_LIBRARY_LINKER__engine_schemas_impl_Debug',
+  '    schemas/CMakeFiles/engine_schemas_impl.dir/generated/schemas/src/heightfield.cpp.obj',
+  '  outputs:',
+  '    domain/protocol/engine_protocol_tests.exe',
+  '    domain/audio/engine_audio_tests.exe',
+  '    systems/audio_system/engine_audio_system_tests.exe',
+  '    systems/audio_system/engine_audio_system_bench.exe')
+$askUsers = { param($t) $usersQuery }
+$schemasLib = 'schemas\engine_schemas_impl.lib'
+
+Test-That 'ninja''s query gives what uses a target, without its inputs' {
+  $u = @(ConvertFrom-NinjaQueryOutput $usersQuery)
+  $u.Count -eq 4 -and $u[0] -eq 'domain/protocol/engine_protocol_tests.exe' -and @(ConvertFrom-NinjaQueryOutput @('x:', '  input: phony', '    y')).Count -eq 0
+}
+Test-That 'a build''s links: which were refused, which went through, and which were running at the first refusal' {
+  $l = Get-LinkResult $nightLog
+  ($l.Linked -join '|') -eq 'domain/protocol/engine_protocol_tests.exe|domain/scene_gen/engine_scene_gen_bench.exe|domain/gfx/engine_gfx_tests.exe' -and
+    (@($l.Refused | ForEach-Object { $_.Output }) -join '|') -eq 'domain/audio/engine_audio_tests.exe|domain/audio/engine_audio_bench.exe' -and
+    $l.Refused[1].Named -eq 'engine_schemas_impl.lib(heightfield.cpp.obj)' -and
+    ($l.Beside -join '|') -eq 'domain/scene_gen/engine_scene_gen_bench.exe|domain/audio/engine_audio_bench.exe|domain/gfx/engine_gfx_tests.exe'
+}
+Test-That 'a second refusal of an object another link has just taken is linked once more alone' {
+  $r = Get-LoneLinkRetry -Lines $againLog -Earlier $nightLog -Rebuilt @($schemasLib) -Query $askUsers
+  ($r.Targets -join '|') -eq 'systems/audio_system/engine_audio_system_tests.exe' -and
+    ($r.Elsewhere -join '|') -eq 'systems/audio_system/engine_audio_system_bench.exe'
+}
+Test-That 'not when nothing has linked it since the repair built it: a link before the repair took other bytes' {
+  $r = Get-LoneLinkRetry -Lines $againRefused -Earlier $nightLog -Rebuilt @($schemasLib) -Query $askUsers
+  $r.Targets.Count -eq 0 -and $r.Reason -match 'no other link has taken engine_schemas_impl\.lib\(heightfield\.cpp\.obj\)'
+}
+Test-That 'a link before the repair counts for a library the repair did not touch, and only one that uses it' {
+  $r = Get-LoneLinkRetry -Lines $againRefused -Earlier $nightLog -Rebuilt @('systems\scene_collision\engine_scene_collision_impl.lib') -Query $askUsers
+  $r.Targets.Count -eq 1 -and ($r.Elsewhere -join '|') -eq 'domain/protocol/engine_protocol_tests.exe'
+}
+Test-That 'and not when anything else failed, or nothing was refused' {
+  $mixed = Get-LoneLinkRetry -Lines ($againLog + @('FAILED: [code=2] core/x/CMakeFiles/x.dir/a.cpp.obj ')) -Earlier @() -Rebuilt @($schemasLib) -Query $askUsers
+  $plain = Get-LoneLinkRetry -Lines @('FAILED: [code=2] core/x/CMakeFiles/x.dir/a.cpp.obj ', 'a.cpp(3): error C2065: x') -Earlier @() -Rebuilt @() -Query $askUsers
+  $mixed.Targets.Count -eq 0 -and $mixed.Reason -match 'a\.cpp\.obj failed for another reason' -and
+    $plain.Targets.Count -eq 0 -and $plain.Reason -match 'no link was refused'
+}
+
+# Objects and an archive made byte by byte: a 20-byte header, a 40-byte row and four bytes of data a
+# section, one symbol and an empty string table. Two sections are 130 bytes: the data at 100, the
+# symbol at 108, the strings at 126.
+function New-ObjectBytes([int]$Count, [uint32]$Stamp = 0x6b29dc25, [byte]$Fill = 1) {
+  $buffer = [System.IO.MemoryStream]::new()
+  $writer = [System.IO.BinaryWriter]::new($buffer)
+  $data = 20 + 40 * $Count
+  $writer.Write([uint16]0x8664); $writer.Write([uint16]$Count); $writer.Write([uint32]$Stamp)
+  $writer.Write([uint32]($data + 4 * $Count)); $writer.Write([uint32]1); $writer.Write([uint32]0)
+  for ($i = 0; $i -lt $Count; $i++) {
+    $writer.Write([System.Text.Encoding]::ASCII.GetBytes('.text$mn'))
+    foreach ($word in @(0, 0, 4, ($data + 4 * $i), 0, 0, 0, 0x60000020)) { $writer.Write([uint32]$word) }
+  }
+  for ($i = 0; $i -lt 4 * $Count; $i++) { $writer.Write([byte]$Fill) }
+  $writer.Write([byte[]]::new(18)); $writer.Write([uint32]4)
+  $writer.Flush()
+  return , $buffer.ToArray()
+}
+function New-ArchiveBytes([object[]]$Members) {
+  $buffer = [System.IO.MemoryStream]::new()
+  $ascii = [System.Text.Encoding]::ASCII
+  $buffer.Write($ascii.GetBytes("!<arch>`n"), 0, 8)
+  foreach ($member in $Members) {
+    [byte[]]$body = $member.Bytes
+    $header = $member.Name.PadRight(16) + '0'.PadRight(12) + ''.PadRight(12) + '100644'.PadRight(8) + "$($body.Length)".PadRight(10) + [char]0x60 + "`n"
+    $buffer.Write($ascii.GetBytes($header), 0, 60)
+    $buffer.Write($body, 0, $body.Length)
+    if ($body.Length % 2) { $buffer.WriteByte(0x0a) }
+  }
+  return , $buffer.ToArray()
+}
+function New-ByteStream([byte[]]$Bytes) { return [System.IO.MemoryStream]::new($Bytes) }
+
+$whole = New-ObjectBytes 2
+Test-That 'a whole object is well formed, and its header says its sections and its time' {
+  $f = Read-CoffFacts (New-ByteStream $whole)
+  $whole.Length -eq 130 -and $f.Size -eq 130 -and $f.Sections -eq 2 -and $f.Stamp -eq 0x6b29dc25 -and -not $f.BigObject -and $f.Problem -eq ''
+}
+Test-That 'one cut short says which table or section runs past its end, wherever the cut falls' {
+  $cut = { param($n) (Read-CoffFacts (New-ByteStream ([byte[]]$whole[0..($n - 1)]))).Problem }
+  $long = [byte[]]$whole.Clone()
+  $long[126] = 200
+  (& $cut 129) -eq 'its symbol table ends past the file' -and (& $cut 102) -eq 'section 1''s data ends past the file' -and
+    (& $cut 30) -eq 'its section table ends past the file' -and (& $cut 10) -eq 'shorter than a COFF header' -and
+    (Read-CoffFacts (New-ByteStream $long)).Problem -eq 'its string table ends past the file' -and
+    (Read-CoffFacts (New-ByteStream ([byte[]]::new(130)))).Problem -eq 'its header names no section'
+}
+Test-That 'a /bigobj header is read by its own layout' {
+  $big = [byte[]]::new(96)   # the 56-byte header and one empty section's row
+  $big[2] = 0xff; $big[3] = 0xff; $big[4] = 2; $big[6] = 0x64; $big[7] = 0x86; $big[8] = 7; $big[44] = 1
+  $f = Read-CoffFacts (New-ByteStream $big)
+  $f.BigObject -and $f.Sections -eq 1 -and $f.Stamp -eq 7 -and $f.StampAt -eq 8 -and $f.Problem -eq ''
+}
+$longNames = [System.Text.Encoding]::ASCII.GetBytes("a\x.dir\one.cpp.obj`0a\x.dir\two.cpp.obj`0")   # the second at 20
+$library = New-ArchiveBytes @(
+  @{ Name = '/'; Bytes = [byte[]](0, 0, 0) }, @{ Name = '//'; Bytes = $longNames },
+  @{ Name = '/0'; Bytes = (New-ObjectBytes 1) }, @{ Name = '/20'; Bytes = $whole }, @{ Name = 'three.obj/'; Bytes = $whole })
+Test-That 'a library''s member is found by its file name, long or short, past an odd member''s padding' {
+  $two = @(Find-LibraryMember (New-ByteStream $library) 'two.cpp.obj')
+  $f = Read-CoffFacts (New-ByteStream $library) $two[0].Offset $two[0].Size
+  $two.Count -eq 1 -and $two[0].Size -eq 130 -and $f.Sections -eq 2 -and $f.Problem -eq '' -and
+    @(Find-LibraryMember (New-ByteStream $library) 'three.obj').Count -eq 1 -and @(Find-LibraryMember (New-ByteStream $library) 'four.obj').Count -eq 0 -and
+    @(Find-LibraryMember (New-ByteStream $whole) 'two.cpp.obj').Count -eq 0
+}
+Test-That 'the finding of 2026-12-21: whole, the library''s own bytes, and compiled again the same but for its time stamp' {
+  $f = Compare-KeptObject (New-ByteStream $whole) (New-ByteStream $library) 'two.cpp.obj' (New-ByteStream (New-ObjectBytes 2 0x6b29df24))
+  $f.member.same_as_object -and $f.only_time_stamp -and $f.first_difference -eq 4 -and $f.bytes_different -eq 2 -and
+    $f.object.compiled -eq '2026-12-22T02:10:45Z' -and
+    (Format-KeptObject 'two.cpp.obj' $f) -eq 'build: two.cpp.obj as refused: 130 B, 2 sections, well formed; its library held the same bytes; compiled again: 130 B, 2 sections, well formed, the same but for its time stamp'
+}
+Test-That 'and one that did differ says where, and that its library held a short member' {
+  $short = New-ArchiveBytes @(, @{ Name = 'two.cpp.obj/'; Bytes = [byte[]]$whole[0..101] })
+  $f = Compare-KeptObject (New-ByteStream $whole) (New-ByteStream $short) 'two.cpp.obj' (New-ByteStream (New-ObjectBytes 2 0x6b29dc25 2))
+  -not $f.member.same_as_object -and -not $f.only_time_stamp -and $f.first_difference -eq 100 -and $f.bytes_different -eq 8 -and
+    (Format-KeptObject 'two.cpp.obj' $f) -match 'its library held others: 102 B, 2 sections, section 1''s data ends past the file; .*8 bytes different, the first at 100$'
+}
+Test-That 'a library cut short inside the refused member is not the same bytes, and says that it was cut' {
+  $cutLibrary = [byte[]]$library[0..477]   # the member's 130 bytes begin at 378, so 100 of them are left
+  $f = Compare-KeptObject (New-ByteStream $whole) (New-ByteStream $cutLibrary) 'two.cpp.obj' $null
+  $d = Compare-StreamBytes (New-ByteStream $whole) 0 (New-ByteStream $cutLibrary) 378 130 4
+  -not $f.member.same_as_object -and $f.member.bytes -eq 130 -and $f.member.problem -eq 'its member runs past the library''s end' -and
+    $null -eq $f.member.compiled -and $f.object.problem -eq '' -and $d.First -eq 100 -and $d.FirstPastStamp -eq 100 -and $d.Different -eq 1 -and
+    (Format-KeptObject 'two.cpp.obj' $f) -match 'its library held others: 130 B, 0 sections, its member runs past the library''s end; not compiled again$'
+}
+Test-That 'a link command is whole when its last incremental switch says so, and unknown when it has none' {
+  $line = 'cmd.exe /C "cd . && cmake.exe -E vs_link_exe -- link.exe /nologo a.obj /out:a.exe /debug /INCREMENTAL /subsystem:console'
+  (Test-WholeLink @($line)) -eq $false -and (Test-WholeLink @('cl.exe /c a.cpp', "$line /INCREMENTAL:NO a.lib""", '')) -eq $true -and
+    (Test-WholeLink @("$line /INCREMENTAL:NO /INCREMENTAL")) -eq $false -and
+    $null -eq (Test-WholeLink @('link.exe /nologo /out:x\INCREMENTAL.exe')) -and $null -eq (Test-WholeLink @())
+}
+Test-That 'an image had linked before when its PDB or its .ilk is older than the build, not when its PDB is newer, and otherwise nobody knows' {
+  $began = [DateTime]::new(2026, 12, 21, 21, 8, 36, [DateTimeKind]::Utc)
+  $older = $began.AddDays(-1)
+  $newer = $began.AddMinutes(1)
+  $told = @((Test-LinkedBefore $older $null $began), (Test-LinkedBefore $null $older $began), (Test-LinkedBefore $newer $older $began),
+            (Test-LinkedBefore $newer $null $began), (Test-LinkedBefore $newer $newer $began),
+            (Test-LinkedBefore $null $newer $began), (Test-LinkedBefore $null $null $began))
+  (@($told | ForEach-Object { if ($null -eq $_) { 'unknown' } elseif ($_) { 'yes' } else { 'no' } }) -join ' ') -eq 'yes yes yes no no unknown unknown'
+}
+Test-That 'an object linked directly and not compiled again says only what it is' {
+  $f = Compare-KeptObject (New-ByteStream $whole) $null 'two.cpp.obj' $null
+  $null -eq $f.member -and $null -eq $f.again -and
+    (Format-KeptObject 'two.cpp.obj' $f) -eq 'build: two.cpp.obj as refused: 130 B, 2 sections, well formed; not compiled again'
+}
+Test-That 'tools/dev.ps1 build reads the refused images before it moves anything, writes found.json, and links alone at one job' {
+  $dev = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'dev.ps1')
+  $dev.IndexOf('Get-RefusedImage $links') -gt 0 -and $dev.IndexOf('Get-RefusedImage $links') -lt $dev.IndexOf('Move-Item -LiteralPath $from') -and
+    $dev -match "'--parallel', '1', '--target'\) \+ \`$lone\.Targets" -and $dev -match "'found\.json'" -and
+    $dev -match 'Get-LoneLinkRetry -Lines \$again\.Lines -Earlier \$built\.Lines'
+}
+Test-That 'and no reading of a refusal can stop the repair or the lone link, or keep a file from the linker' {
+  $dev = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'dev.ps1')
+  $dev -match 'try \{\s+\$links = Get-LinkResult \$built\.Lines' -and $dev -match 'try \{\s+\$lone = Get-LoneLinkRetry [^\r\n]+\s+\}\s+catch' -and
+    $dev -match 'try \{\s+\$secondLinks = Get-LinkResult \$again\.Lines' -and
+    $dev -match '\[System\.IO\.FileShare\]''ReadWrite, Delete''' -and $dev -notmatch 'File\]::OpenRead'
+}
+
 # --- the GPU server's trees: remote-build.ps1 -Prune -Stale (tools/lib/RemoteTrees.psm1) ---------------
 #
 # Here for the reason the Windows compiler cache is: tools.linux_build is the CTest test these
@@ -840,20 +1121,23 @@ $sshExe = Get-Command ssh -CommandType Application -ErrorAction SilentlyContinue
 # Starts what $start returns (a ProcessStartInfo, given the port) against a server that answers with
 # a banner and then nothing, until it exits or $deadline seconds pass; stopped then. The process's
 # exit code, whether it was still running at the deadline, its seconds, and how many connections
-# the server took.
-function Invoke-AgainstSilentServer([scriptblock]$start, [int]$deadline) {
+# the server took. With -Log, $start returns a process it has started itself, its output in that file
+# and <Log>.err (Start-TestChild).
+function Invoke-AgainstSilentServer([scriptblock]$start, [int]$deadline, [string]$Log = '') {
   $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
   $listener.Start()
   $clients = New-Object System.Collections.Generic.List[object]
   try {
-    $psi = & $start $listener.LocalEndpoint.Port
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $out = $p.StandardOutput.ReadToEndAsync()
-    $err = $p.StandardError.ReadToEndAsync()
+    if ($Log) { $p = & $start $listener.LocalEndpoint.Port } else {
+      $psi = & $start $listener.LocalEndpoint.Port
+      $psi.UseShellExecute = $false
+      $psi.RedirectStandardOutput = $true
+      $psi.RedirectStandardError = $true
+      $p = [System.Diagnostics.Process]::Start($psi)
+      $out = $p.StandardOutput.ReadToEndAsync()
+      $err = $p.StandardError.ReadToEndAsync()
+    }
     $banner = [System.Text.Encoding]::ASCII.GetBytes("SSH-2.0-OpenSSH_9.6`r`n")
     while (-not $p.HasExited -and $watch.Elapsed.TotalSeconds -lt $deadline) {
       if ($listener.Pending()) {
@@ -867,7 +1151,8 @@ function Invoke-AgainstSilentServer([scriptblock]$start, [int]$deadline) {
     if ($hung) { try { $p.Kill($true) } catch { } }
     $p.WaitForExit()
     $seconds = $watch.Elapsed.TotalSeconds
-    $text = @((($out.Result + "`n" + $err.Result) -split "`r?`n") | Where-Object { $_.Trim() })
+    $said = if ($Log) { [IO.File]::ReadAllText($Log) + "`n" + [IO.File]::ReadAllText("$Log.err") } else { $out.Result + "`n" + $err.Result }
+    $text = @(($said -split "`r?`n") | Where-Object { $_.Trim() })
     return [pscustomobject]@{ Code = $(if ($hung) { $null } else { $p.ExitCode }); Hung = $hung; Seconds = $seconds; Accepted = $clients.Count; Lines = $text }
   } finally {
     foreach ($c in $clients) { $c.Dispose() }
@@ -893,20 +1178,23 @@ if (-not $sshExe) {
     $defaults -match 'BatchMode=yes' -and $defaults -match 'ConnectTimeout=20' -and $defaults -match 'ServerAliveInterval=15' -and
       $defaults -match 'ServerAliveCountMax=4' -and $r.Accepted -ge 1 -and -not $r.Hung -and $r.Code -ne 0 -and $r.Seconds -lt 20
   }
+  # Removed after the check and not in it: the check's own end reads the child's mark, beside its log.
+  $reachDir = Join-Path ([IO.Path]::GetTempPath()) "engine-remote-reach-$([guid]::NewGuid().ToString('N'))"
+  New-Item -ItemType Directory -Force -Path $reachDir | Out-Null
+  $reachLog = Join-Path $reachDir 'reach.log'
   Test-That 'remote-build.ps1 gives a silent server up at -ReachSeconds: one line, exit 69, ssh stopped' {
     $pwshExe = (Get-Process -Id $PID).Path
     $remote = Join-Path $PSScriptRoot 'remote-build.ps1'
     $r = Invoke-AgainstSilentServer {
       param($port)
-      $psi = [System.Diagnostics.ProcessStartInfo]::new($pwshExe)
-      foreach ($a in @('-NoProfile', '-File', $remote, '-Host', "ssh://127.0.0.1:$port", '-ReachSeconds', '3', '-ReachAttempts', '1')) { $psi.ArgumentList.Add($a) }
-      $psi
-    } 60
+      Start-TestChild -Script $remote -ArgumentList '-Host', "ssh://127.0.0.1:$port", '-ReachSeconds', '3', '-ReachAttempts', '1' -Log $reachLog -HostPath $pwshExe
+    } 60 $reachLog
     $last = @($r.Lines | Where-Object { $_ -match '^remote-build: ' })
     $r.Accepted -ge 1 -and -not $r.Hung -and $r.Code -eq 69 -and $r.Seconds -lt 45 -and $last.Count -eq 1 -and
       $last[0] -match 'not reachable' -and ($r.Lines -match 'no answer within 3 s') -and
       -not ($r.Lines -match 'ScriptStackTrace|CategoryInfo|Line \||At .*:\d+ char:')
   }
+  Remove-Item -Recurse -Force -LiteralPath $reachDir -ErrorAction SilentlyContinue
 }
 
 # --- remote-build.ps1 -DryRun: the shaders first, at a job count the server's memory allows (F31) -------
@@ -933,9 +1221,9 @@ foreach ($tool in @('ssh', 'scp')) {
 function Invoke-RemoteDryRun([string[]]$arguments) {
   $savedPath = $env:PATH
   $env:PATH = $standIns + [IO.Path]::PathSeparator + $env:PATH
-  try { $out = & pwsh -NoProfile -File $remoteScript @arguments 2>&1; $code = $LASTEXITCODE }
+  try { $r = Invoke-TestScript $remoteScript @arguments }
   finally { $env:PATH = $savedPath }
-  return [pscustomobject]@{ Code = $code; Lines = @($out | ForEach-Object { "$_" }) }
+  return [pscustomobject]@{ Code = $r.Code; Lines = $r.AllLines }
 }
 $ceilingLine = Select-String -Path (Join-Path $PSScriptRoot '../cmake/EngineShaderCosts.cmake') -Pattern '^\s*set\(ENGINE_SHADER_PEAK_CEILING_MB\s+(\d+)\)' | Select-Object -First 1
 $ceiling = if ($ceilingLine) { $ceilingLine.Matches[0].Groups[1].Value } else { 'none' }
@@ -1135,10 +1423,9 @@ Test-That 'and a version line it cannot read' { -not (Get-ClangFormatVerdict 'no
 function Invoke-Script([string[]]$arguments, [hashtable]$environment = @{}) {
   $saved = @{}
   foreach ($k in $environment.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $environment[$k]) }
-  try { $out = & pwsh -NoProfile -File $buildScript @arguments 2>&1; $code = $LASTEXITCODE }
+  try { $r = Invoke-TestScript $buildScript @arguments }
   finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
-  $lines = @($out | ForEach-Object { "$_" } | Where-Object { $_.Trim() })
-  return [pscustomobject]@{ Code = $code; Lines = $lines }
+  return [pscustomobject]@{ Code = $r.Code; Lines = @($r.AllLines | Where-Object { $_.Trim() }) }
 }
 function Test-OneLine($r) {
   # One line, no PowerShell error record: no "At ...:line", no "Line |", no CategoryInfo, no stack.
@@ -1182,6 +1469,8 @@ Test-That 'T299: -Filter or -Repeat without -Test, and a -Base that begins with 
     (Test-Refusal @('-Docs', '-Base', '--output=x') '^linux-build: -Base is ')
 }
 
+Test-That 'no child was lost after the last check above' { $true }
+
 # --- report ---------------------------------------------------------------------------------------------
 
 if (Get-PSCallStack | Where-Object { $_.Command -eq 'Invoke-Pester' }) {
@@ -1199,7 +1488,10 @@ if (Get-PSCallStack | Where-Object { $_.Command -eq 'Invoke-Pester' }) {
 $failed = @($results | Where-Object { -not $_.Ok })
 foreach ($r in $results) {
   if ($r.Ok) { Write-Host "  ok   $($r.What)" }
-  else { Write-Host "  FAIL $($r.What)$(if ($r.Detail) { " (threw: $($r.Detail))" })" -ForegroundColor Red }
+  else {
+    Write-Host "  FAIL $($r.What)$(if ($r.Detail) { " (threw: $($r.Detail))" })" -ForegroundColor Red
+    $r.Child | ForEach-Object { Write-Host "       $_" }
+  }
 }
 Write-Host ''
 if ($failed.Count -gt 0) {

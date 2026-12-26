@@ -16,7 +16,8 @@
 //   pass reads, and one host-visible staging region per place beside it, each with a bit a
 //   ring row that says the CPU's row changed since the place was written; a frame writes its
 //   place's dirty rows into that staging and copies those rows, and nothing else, into the place's
-//   device region in a transfer pass before the pool pass ("trail upload", SceneRenderer).
+//   device region in a transfer pass before the pool pass ("trail upload", SceneRenderer). The rows
+//   a recording took are dirty again unless the queue accepted that recording (R423).
 // - **The window moves without a copy**: a cell's place in the ring is its lattice index modulo
 //   the side, so moving the window changes its corner and clears only the rows and columns that
 //   left it (they are the ones the new ground takes). A trail inside both windows stays where it
@@ -100,17 +101,26 @@ class TrailField {
   void frame_words(const WorldEye& eye, f64 time_s, u64 address,
                    gfx::FloraFieldFrame& out) const noexcept;
 
-  // The rows of the ring a frame slot has not taken since they changed. `slots` regions, set by
-  // the first stamp; `take_dirty` hands each dirty row of `slot` to `copy(row)` and clears it.
+  // The rows of the ring a region has not taken since they changed. `slots` regions, set by the
+  // first stamp; `take_dirty` hands each dirty row of `slot` to `copy(row)`, ascending, and clears
+  // it. **What it took is owed until it is told it was committed** (R423): the rows' copy to the
+  // card is a pass of the recording that took them, so when that recording fails, or the queue
+  // refuses it, they never go up. A take that finds the rows of the take before it still owed
+  // marks them dirty again, in the region they were taken from, before it takes its own.
   void set_slots(u32 slots) { slots_ = slots; }
+  void commit_taken() noexcept { owed_ = false; }  // the recording of the last take was accepted
   template <typename Copy>
   u32 take_dirty(u32 slot, Copy&& copy) {
     u32 rows = 0;
     const u32 words = (config_.side + 63) / 64;
     if (slot >= slots_ || dirty_.size() < u64{slots_} * words) return 0;
+    owe_taken();
+    taken_slot_ = slot;
+    owed_ = true;
     for (u32 w = 0; w < words; ++w) {
       u64 bits = dirty_[u64{slot} * words + w];
       dirty_[u64{slot} * words + w] = 0;
+      taken_[w] = bits;
       while (bits != 0) {
         u32 b = 0;
         while (((bits >> b) & 1u) == 0)
@@ -128,14 +138,18 @@ class TrailField {
   void clear_ring_row(u32 row);
   void clear_ring_column(u32 column);
   void mark_row(u32 row);
+  void owe_taken() noexcept;  // the last take's rows dirty again, unless it was committed
 
   TrailConfig config_{};
   Vector<gfx::TrailCell> cells_;  // side * side, the ring: row (j & mask), column (i & mask)
   Vector<u64> dirty_;             // slots * words: a bit per ring row per slot
+  Vector<u64> taken_;             // words: the rows the last take took (R423), made with `dirty_`
   i32 corner_[2] = {0, 0};        // the window's low corner, cells on the world's lattice
   u32 slots_ = 1;
+  u32 taken_slot_ = 0;  // the region they were taken from
   u32 last_tick_ = 0;
   u32 stamps_ = 0;
+  bool owed_ = false;  // the last take's recording has not been committed
 };
 
 // **A walker's stamps along its way** (the walker's capsule, or an eye): a stamp every
@@ -177,6 +191,10 @@ class TrailState {
   // why once).
   bool frame(const gfx::Device& device, u32 slot, const FrameFlora& flora, const WorldEye& eye,
              f64 world_time_s, gfx::FloraFieldFrame& block);
+  // **The recording of the last `frame` was accepted by the queue** (R423; SceneRenderer, beside
+  // the frame's place's own commit), so its copies run and its rows are the card's. Not called for
+  // a recording that failed or was refused: the next `frame` then takes those rows again.
+  void committed() noexcept { field_.commit_taken(); }
   void destroy(const gfx::Device& device) noexcept;
   // The field a host stamps into (configured at `arm`).
   TrailField& field() noexcept { return field_; }

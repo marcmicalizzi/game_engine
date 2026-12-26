@@ -55,6 +55,7 @@ struct WaterParams {
   float shore;
   float2 direction;
   uint seed;
+  uint gust_word;  // W338 stage 2: with `k_material_water_gusts`, and `chop` is then 0; 0 without
 };
 
 // The flags word's classes (gfx::k_material_common_flags and its neighbours, visibility_resolve.h;
@@ -73,11 +74,14 @@ static const uint k_material_water_flags_mirror =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
     k_material_water_volume | k_material_water_live | k_material_water_relief |
-    k_material_water_capillary;
+    k_material_water_capillary | k_material_water_gusts;
 // gfx::k_material_water_live (1 << 18; R265): a body the pool lifted to a live state's surface.
 static const uint k_material_water_live = 262144u;
 // gfx::k_material_water_capillary (1 << 11; W338 stage 1): the table was drawn with the ripples.
 static const uint k_material_water_capillary = 2048u;
+// gfx::k_material_water_gusts (1 << 12; W338 stage 2): the body draws cat's paws, and the chop's
+// slot holds its gust word's bits (gfx::set_water_gusts).
+static const uint k_material_water_gusts = 4096u;
 void material_flag_classes_are_apart() {
   static_assert(0u == (k_material_water_flags_mirror & k_material_common_flags_mirror),
                 "a water flag is a common flag's bit (gfx::k_material_water_flags)");
@@ -94,7 +98,13 @@ WaterParams water_of(ResolveMaterial m) {
   w.depth_fade = m.uv_transform.w;
   w.amplitude = m.uv_offset.x;
   w.wavelength = m.uv_offset.y;
-  w.chop = m.uv_offset.z;
+  // One slot, two meanings, by the bit: the gust word's bits, never read as a number, or the chop.
+  w.chop = 0.0;
+  w.gust_word = 0u;
+  if ((m.flags & k_material_water_gusts) != 0)
+    w.gust_word = asuint(m.uv_offset.z);
+  else
+    w.chop = m.uv_offset.z;
   w.shore = m.uv_offset.w;
   w.direction = float2(m.normal_scale, m.occlusion_strength);
   w.seed = m.sampler;
@@ -198,13 +208,18 @@ WaterWave* water_waves(uint64_t materials, uint index) {
 }
 
 // `dropped` is the mean square slope the footprint left out of the normal (S100 stage B), which
-// `water_roughness` gives to the lobe.
+// `water_roughness` gives to the lobe; under the gusts it holds what no band shows as well.
 float3 water_normal_spectrum(WaterWave* waves, float2 p, float time, float footprint, float depth,
-                             bool capillary, out float dropped) {
+                             bool capillary, WaterGust gust, out float dropped) {
   WaterSum sum = (WaterSum)0;
   const float calm = clamp(depth / k_water_calm_depth, 0.0, 1.0);
   // W338: the capillary bit is tested once here, not once a wave (`water_wave_add`).
-  if (capillary) {
+  if (gust.on != 0) {
+    float drawn = 0.0;
+    for (uint i = 0; i < k_water_waves; ++i)
+      water_wave_add_gust(waves[i], p, time, footprint, calm, 0.0, gust, drawn, sum);
+    sum.dropped += max(calm * calm * gust.slope2 - drawn, 0.0);
+  } else if (capillary) {
     for (uint i = 0; i < k_water_waves; ++i)
       water_wave_add<1>(waves[i], p, time, footprint, calm, 0.0, sum);
   } else {
@@ -237,11 +252,13 @@ float3 water_normal_spectrum(WaterWave* waves, float2 p, float time, float footp
 // its outline beside a plane whose waves are whole: the line seen from 900 m. The resolve now
 // joins this normal to the plane's by `outline` (`water_open_join`), so the mesh's shading meets
 // the plane's where its surface does.
+//
+// `gust` is the pixel's paws (W338 stage 2; `water_gust_of`), or none.
 float3 water_surface_normal(WaterSurface* s, float2 p, float edge, float time, float tide_phase,
-                            float footprint, out float dropped, out float height,
+                            float footprint, WaterGust gust, out float dropped, out float height,
                             out float bank, out float outline) {
   const WaterField f = water_field_at(s, p);
-  const WaterHeight w = water_height(s, p, f, time, footprint, float2(0.0, 0.0));
+  const WaterHeight w = water_height<1>(s, p, f, time, footprint, float2(0.0, 0.0), gust);
   const float fade = water_outline_fade(s, f, edge);
   outline = fade;
   height = (water_surface_tide(s, tide_phase) + f.setup + w.height) * fade;
@@ -258,6 +275,13 @@ float3 water_surface_normal(WaterSurface* s, float2 p, float edge, float time, f
       float3(-w.grad.x * k, 1.0 - min(w.lift, k_water_max_lift) * k, -w.grad.y * k));
 }
 
+// **A pixel's paws** (W338 stage 2; `water_gust_at`, water_waves.slang) from the word `water_of`
+// took out of the material behind its bit.
+WaterGust water_gust_of(WaterParams w, uint flags, float2 p, float time, float footprint) {
+  if ((flags & k_material_water_gusts) == 0) return (WaterGust)0;
+  return water_gust_at(w.gust_word, w.direction, w.seed, p, time, footprint);
+}
+
 // The waves' normal for a water material: the spectrum's where it has one, the four sines'
 // otherwise.
 float3 water_normal_of(WaterParams w, uint flags, uint64_t materials, uint index, float2 p,
@@ -265,7 +289,8 @@ float3 water_normal_of(WaterParams w, uint flags, uint64_t materials, uint index
   dropped = 0.0;
   if ((flags & k_material_water_spectrum) != 0)
     return water_normal_spectrum(water_waves(materials, index), p, time, footprint, depth,
-                                 (flags & k_material_water_capillary) != 0, dropped);
+                                 (flags & k_material_water_capillary) != 0,
+                                 water_gust_of(w, flags, p, time, footprint), dropped);
   return water_normal(w, p, time, footprint, depth);
 }
 
@@ -1254,16 +1279,18 @@ float water_foam_streaks(float2 p, float2 up, float shift, uint wave, float foot
 // 1963; Peregrine and Williams 2001: Ritter's solution in a frame that decelerates with the
 // slope), whose velocity is linear along the sheet with gradient 2 / (3 t), t the time since the
 // collapse — so every length along the sheet grows as t^(2/3) and a foam carried with the water
-// covers (t1 / t)^(2/3) of what it covered when the front laid it at t1 (the form recalled, not
-// read: water.md). Foam laid low on the beach, early, is spread thin by the time the front stops;
-// foam laid near the top, late, hardly; so the lace is densest just behind the bore and thins
-// behind it, and the band between the still waterline and the front is mostly the wet sheet —
-// where until W157-2 every place the front passed kept the lace's cap (0.7) less its bubbles'
-// bursting, and from above, the lace under a pixel, the band read as a pale plate (the
-// coordinator's capture). `laid` and `now` are in periods since the sheet set off; the stretch
-// stops when the sheet has drained (`span`); `k_swash_spread_t0` is the bore's collapse, a few
-// hundredths of a period (the engine's choice), so the first metre is not infinitely thinned.
-// Its inverse is how far the lace's holes are drawn out (`water_lace`'s `stretch`).
+// covers (t1 / t)^(2/3) of what it covered when the front laid it at t1 (the two papers not
+// opened; the sheet's speed along the slope read as Hu and others 2015 restate Shen and Meyer's
+// solution, and the stretch follows from it: water.md). Foam laid low on the beach, early, is
+// spread thin by the time the front stops; foam laid near the top, late, hardly; so the lace is
+// densest just behind the bore and thins behind it, and the band between the still waterline and
+// the front is mostly the wet sheet — where until W157-2 every place the front passed kept the
+// lace's cap (0.7) less its bubbles' bursting, and from above, the lace under a pixel, the band
+// read as a pale plate (the coordinator's capture). `laid` and `now` are in periods since the
+// sheet set off; the stretch stops when the sheet has drained (`span`); `k_swash_spread_t0` is the
+// bore's collapse, a few hundredths of a period (the engine's choice), so the first metre is not
+// infinitely thinned. Its inverse is how far the lace's holes are drawn out (`water_lace`'s
+// `stretch`).
 static const float k_swash_spread_t0 = 0.03;
 float water_sheet_spread(float laid, float now, float span) {
   const float t1 = max(laid, 0.0) + k_swash_spread_t0;
@@ -1312,14 +1339,8 @@ WaterWhiteSea water_white_sea_of(WaterSurface* s) {
   return o;
 }
 
-// **Whitecap cover by the wind** (Monahan and O'Muircheartaigh 1980, as Andreas and Monahan 2000
-// give it): W = 3.84e-6 U^3.41, U the wind at 10 m in m/s, a fraction of the sea's surface, held
-// at the cover of 25 m/s where the fit's data end. Unused yet: the wind row's `sea_state` is in
-// the tree (gfx/wind.h), and the whitecaps' read of its `wind_m_s` here is a later row's
-// (white-water.md, "Whitecaps, streaks and spindrift: what the stacked leg fills in").
-float water_whitecap_cover(float wind_m_s) {
-  return 3.84e-6 * pow(clamp(wind_m_s, 0.0, 25.0), 3.41);
-}
+// (The white the wind raises offshore, away from any shore, is water_whitecaps.slang's; its cover by
+// the wind is a law worked out on the CPU, `gfx::water_whitecap_cover`: W133.)
 
 // **A sheet's foam thins to nothing at the top of its own reach** (W152-2; water.md, "The foam's
 // pattern"). Each sheet of the group climbs to its own height and leaves its foam behind it, and
@@ -1572,9 +1593,10 @@ float water_bore_foam(WaterSurface* s, float2 p, WaterField f, float d, float t,
   // xi_b = tan(slope) / sqrt(H_b / L0) (Battjes 1974): a spilling breaker (xi_b under 0.4) whitens
   // at its crest and spills down the face; a plunging one (0.4 to 2) throws its lip ahead and its
   // white starts where the lip lands, about a height ahead of the crest (the engine's choice: the
-  // jet's reach was not read), and is denser (Kana 1978: a plunging breaker stirs an order more
-  // than a spilling one as high). A heightfield carries the lean and where the white starts; the
-  // lip's overhang and the tube under it need geometry it does not have.
+  // jet's reach was not read), and is denser (the engine's choice: Kana 1978 found an order more
+  // under a plunging breaker than a spilling one as high, but of suspended sand and not of foam). A
+  // heightfield carries the lean and where the white starts; the lip's overhang and the tube under
+  // it need geometry it does not have.
   const float local_k = water_wavenumber(s->k0, d);
   const float drawn = min(ratio, 1.0) * limit;
   const float lean = water_train_lean(drawn, local_k, d);
@@ -1816,7 +1838,7 @@ WaterWetGround water_swash_saturation(WaterShore s, float2 p, float h, float t, 
   return g;
 }
 
-// ---- thin live water on the ground (R273; water.md, "Thin live water on the ground";
+// ---- thin live water on the ground (R273; water-shading.md, "Thin live water on the ground";
 // docs/experiments/live-water-surface-grounding.md, "What each reader of a live body reads") ------
 // A live body's grid as the resolve reads it (gfx::WaterLiveGrid, water_live_grid.h: the 64 bytes
 // deform.slang's `WaterLiveGrid` mirrors for the pool, its last four words named here): `state` the
@@ -1839,9 +1861,10 @@ struct WaterLiveRecord {
   uint terrain_mesh;
   float manning_n;  // the area's Manning's n, s m^-1/3; 0: none (R273, 2026-12-16)
 };
-// The depth at which the ground under a live film is saturated: a tenth of a millimetre, the
-// thinnest film road sensors report (reasoning, to be measured against a capture; the solver's dry
-// depth of 1e-9 m is a numerical floor, not a wetness).
+// The depth at which the ground under a live film is saturated: a tenth of a millimetre (the
+// engine's choice, to be measured against a capture; the one road sensor's paper read gives 0.1 mm
+// as its accuracy and no threshold, and the solver's dry depth of 1e-9 m is a numerical floor, not
+// a wetness).
 static const float k_live_wet_m = 1.0e-4;
 // The depth at which the film is whole and the body's sheet is drawn on the ground's own pixels:
 // the depth that drowns the bed's roughness, one to three times its random roughness, a smooth
@@ -1859,9 +1882,9 @@ float water_live_film(float depth) {
 // `water_live_film` (visibility_resolve.slang, `water_pixel`). Set only off the default.
 [vk::constant_id(373)] const uint k_water_shore_fade = 0u;  // gfx::k_spec_water_shore_fade
 // **The film by the ground's relief** (R273, 2026-12-16, behind `renderer.water.live_relief_mm`,
-// off; water.md, "Thin live water on the ground"): the same weight with its knee at the depth
-// `knee` that drowns the ground's own relief, the layer's word where one is carried. Whole at the
-// knee, so a film thinner than the grains stand is wet ground and not yet the sheet.
+// off; water-shading.md, "Thin live water on the ground"): the same weight with its knee at the
+// depth `knee` that drowns the ground's own relief, the layer's word where one is carried. Whole
+// at the knee, so a film thinner than the grains stand is wet ground and not yet the sheet.
 float water_live_film_to(float depth, float knee) {
   return saturate((depth - k_live_wet_m) / (knee - k_live_wet_m));
 }
@@ -1887,13 +1910,132 @@ float water_live_slope_rms(float froude) {
   return lerp(k_live_calm_slope, k_live_broken_slope,
               saturate((froude - k_live_calm_froude) / (k_live_broken_froude - k_live_calm_froude)));
 }
+// **The same slope from a flume's runs** (W365, 2026-12-22, `renderer.water.live_flume_slope`, off;
+// water-shading.md, "The lobe by a flume's runs"; docs/experiments/live-water-surface-grounding.md,
+// "How steep a flowing surface is: a flume's runs"). False unless a pipeline sets it, so off is
+// R273's policy above and none of what follows.
+[vk::constant_id(365)] const bool k_water_live_flume = false;  // gfx::k_spec_water_live_flume
+// **Derived from the source, never measured as a slope**: 0.048 is the mean over twelve runs of the
+// surface's height (its standard deviation) times its stationary wave's wavenumber, 0.045, times
+// what the shorter waves add (1.03 to 1.09, by the companion paper's model spectrum): the root mean
+// square of the gradient's length, both axes, as `water_roughness` takes it. By run it is 0.031 to
+// 0.088, with no trend in the Froude number. Dolcetti, Horoshenkov, Krynkin and Tait 2016, Phys.
+// Fluids 28, 105105, CC BY 4.0, Table II: surface Froude numbers 0.41 to 0.68, depths 40 to 101 mm,
+// one bed. Their speed is the **surface's**; the state gives the depth's mean.
+// **It is the whole of the slope's variance**, all of it the lobe's while nothing draws the
+// ripples: what R274 draws, it subtracts here.
+static const float k_live_flume_slope = 0.048;
+// The surface over the mean: the baked channel's 7/6 (`k_channel_surface_factor`, the 1/6 power law
+// that goes with Manning's). The flume's own profiles, exponents 1/3.5 to 1/2.8, say 1.29 to 1.36.
+static const float k_live_surface_factor = 7.0 / 6.0;
+// The slowest speed a gravity-capillary wave has, 0.23 m/s: no wave stands on a slower surface (the
+// same paper). Under it the pattern is the turbulence's, carried: 0.007 at the one run that slow,
+// 0.19 m/s (its height is measured; that its pattern is a depth long is this engine's assumption).
+static const float k_live_wave_speed = 0.23;
+static const float k_live_carried_speed = 0.19;
+static const float k_live_carried_slope = 0.007;
+// **From here on the engine's own choices, of no source**: how each value joins the next. By speed
+// the waves come in from 0.23 m/s to 0.30, the slowest run that had them; by the surface's Froude
+// number from 0.30, the run that had none, to 0.41, the lowest that had them; the carried slope
+// goes as the speed's square and is held from 0.23 m/s; 0.048 is held from 0.68 to where the mean's
+// Froude number is 1, and from there rises to R273's 0.25 at 2, held past it, the judgement call it
+// was; and water shallower than the flume's 4 cm goes back to R273's policy, whole at 2 cm.
+static const float k_live_wave_whole_speed = 0.30;
+static const float k_live_wave_froude = 0.30;
+static const float k_live_wave_whole_froude = 0.41;
+static const float k_live_film_policy_m = 0.02;
+static const float k_live_flume_policy_m = 0.04;
+// The rms slope by the depth's mean speed and the depth: 0 at rest and on a dry sample, continuous
+// in both, and never falling as the flow quickens.
+float water_live_flume_rms(float speed, float depth) {
+  if (!(speed > 0.0) || !(depth > 0.0)) return 0.0;
+  const float froude = speed / sqrt(9.81 * depth);
+  const float surface = k_live_surface_factor * speed;
+  const float slow = min(surface, k_live_wave_speed) / k_live_carried_speed;
+  const float carried = k_live_carried_slope * slow * slow;
+  const float stands =
+      saturate((surface - k_live_wave_speed) / (k_live_wave_whole_speed - k_live_wave_speed)) *
+      saturate((k_live_surface_factor * froude - k_live_wave_froude) /
+               (k_live_wave_whole_froude - k_live_wave_froude));
+  const float tranquil = lerp(carried, k_live_flume_slope, stands);
+  const float flume =
+      lerp(tranquil, k_live_broken_slope,
+           saturate((froude - k_live_calm_froude) / (k_live_broken_froude - k_live_calm_froude)));
+  return lerp(water_live_slope_rms(froude), flume,
+              saturate((depth - k_live_film_policy_m) /
+                       (k_live_flume_policy_m - k_live_film_policy_m)));
+}
 // The flow's slope variance (sigma^2) at a sample of depth `depth` and level slope `slope`: 0 at
 // rest, on a dry sample and where the grid names no Manning's n.
 float water_live_dropped(WaterLiveRecord g, float depth, float2 slope) {
   if (!(g.manning_n > 0.0) || !(depth > 0.0)) return 0.0;
   const float speed = sqrt(length(slope)) * pow(depth, 2.0 / 3.0) / g.manning_n;
+  if (k_water_live_flume) {
+    const float rms = water_live_flume_rms(speed, depth);
+    return rms * rms;
+  }
   const float sigma = water_live_slope_rms(speed / sqrt(9.81 * depth));
   return sigma * sigma;
+}
+
+// **The flow's own surface, drawn** (R274, 2026-12-22, `renderer.water.live_detail`, off;
+// water-shading.md, "The flow's own surface"): with it the lobe's variance is the law's at the
+// **state's** speed and not Manning's, and water_live_detail.slang draws a part of it as ripples
+// and takes that part out of the lobe. False unless a pipeline sets it, so off is the lobe above
+// and no load of a momentum.
+[vk::constant_id(274)] const bool k_water_live_detail = false;  // gfx::k_spec_water_live_detail
+// The state's flow at a point: the depth's mean velocity along the body's x and z, m/s, and the
+// wet corners' mean depth, metres; all 0 where there is none.
+struct WaterLiveFlow {
+  float2 velocity;
+  float depth;
+};
+// The flow the last `water_live_wetness` that laid a sheet read, for the caller that draws its
+// ripples: read there once, twelve loads. Written with `k_water_live_detail` alone.
+static WaterLiveFlow g_live_flow;
+// **The velocity is the momenta's mean over the depths' mean**, sum(w hu) / sum(w h) over the four
+// cells' centres round `p`, w the bilinear weight and 0 at a dry cell. That is a mean of the wet
+// corners' own velocities by w h, so it is never faster than the fastest of them, a corner nearly
+// dry (whose hu / h is a small number over a smaller one) hardly counts, and no depth is divided by
+// that is not the sum of the wet ones; 0 where no corner is wet. One field across the lines through
+// the centres, as the slope is. A grid that names no Manning's n is no live area's: nothing says
+// its state has the momenta's planes, and none is read (gfx::WaterLiveGrid::state).
+WaterLiveFlow water_live_flow(WaterLiveRecord g, float2 p) {
+  WaterLiveFlow o;
+  o.velocity = float2(0.0, 0.0);
+  o.depth = 0.0;
+  if (!(g.manning_n > 0.0)) return o;
+  const float2 f = (p - float2(g.origin_x, g.origin_z)) / g.cell_m;
+  if (!(all(f >= float2(0.0, 0.0)) && all(f <= float2(float(g.nx), float(g.ny))))) return o;
+  const float2 c = clamp(f - 0.5, float2(0.0, 0.0), float2(float(g.nx - 1u), float(g.ny - 1u)));
+  const uint2 i0 = min(uint2(c), uint2(g.nx - 2u, g.ny - 2u));
+  const float2 t = c - float2(i0);
+  const uint k = i0.y * g.nx + i0.x;
+  const uint plane = g.nx * g.ny;
+  float* s = (float*)g.state;
+  const float4 h = float4(s[k], s[k + 1u], s[k + g.nx], s[k + g.nx + 1u]);
+  const float4 bw =
+      float4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+  const float4 w = bw * float4(h.x > g.dry_depth_m ? 1.0 : 0.0, h.y > g.dry_depth_m ? 1.0 : 0.0,
+                               h.z > g.dry_depth_m ? 1.0 : 0.0, h.w > g.dry_depth_m ? 1.0 : 0.0);
+  const float water = dot(w, h);
+  if (!(water > 0.0)) return o;
+  const uint u = k + plane;       // hu: along the body's x
+  const uint v = k + 2u * plane;  // hv: along the body's z
+  const float4 hu = float4(s[u], s[u + 1u], s[u + g.nx], s[u + g.nx + 1u]);
+  const float4 hv = float4(s[v], s[v + 1u], s[v + g.nx], s[v + g.nx + 1u]);
+  o.velocity = float2(dot(w, hu), dot(w, hv)) / water;
+  o.depth = water / (w.x + w.y + w.z + w.w);
+  return o;
+}
+// **The one budget of slope variance** (R274): the law in force, R273's or W365's, at the state's
+// own speed and depth; exactly 0 at no speed. What the ripples draw of it comes out of the lobe.
+float water_live_total(WaterLiveFlow f) {
+  if (!(f.depth > 0.0)) return 0.0;
+  const float speed = length(f.velocity);
+  const float rms = k_water_live_flume ? water_live_flume_rms(speed, f.depth)
+                                       : water_live_slope_rms(speed / sqrt(9.81 * f.depth));
+  return rms * rms;
 }
 
 // The state at a point `p` of the body's frame: **the water's surface from wet cells only** (R273,
@@ -2063,7 +2205,7 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
 // sample and not the pixel's, since the flow is the cells'), as the live arm's is. `relief` is the
 // ground's relief carried by its layers (R273, 2026-12-16, behind `renderer.water.live_relief_mm`;
 // 0, the default, where none is): the film's knee is the larger of it and `k_live_film_m`.
-// **The drawn ground is not the bed** (W374, 2026-12-20; water.md, "Thin live water on the
+// **The drawn ground is not the bed** (W374, 2026-12-20; water-shading.md, "Thin live water on the
 // ground"): the ground's triangles stand off the state's bed by the drawing's error (a quarter of
 // a drawn cell's twist, 15 mm on the forest's overflow), which under a sheet a few millimetres deep
 // cut it into dry stripes a cell wide. So the pixel is lowered (or raised) toward the bed by an
@@ -2098,7 +2240,15 @@ WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g,
     g.body = r.material;
     g.sheet_slope = a.slope;
     g.sheet_smooth = 1.0;
-    g.sheet_dropped = water_live_dropped(r, a.depth, a.slope);
+    // R274: the whole budget at the state's speed, so a reader that draws no ripple (one with no
+    // pixel's footprint: a traced hit, the path tracer) keeps all of it in the lobe; the resolve
+    // takes what it draws out of it (`water_live_detail`).
+    if (k_water_live_detail) {
+      g_live_flow = water_live_flow(r, p.xz);
+      g.sheet_dropped = water_live_total(g_live_flow);
+    } else {
+      g.sheet_dropped = water_live_dropped(r, a.depth, a.slope);
+    }
   }
   return g;
 }
@@ -2170,8 +2320,8 @@ float water_channel_saturation(WaterShore s, float3 local) {
 //   - **Aeration** from the critical Froude number and a speed of a metre a second (Chanson): foam
 //     as advected noise blurred along the flow into streaks, densest in the thalweg.
 //   - **A fall** (a triangle with a corner whose UV.y is negative: less the nappe's thickness): a
-//     glassy sheet from the lip that turns white where it has fallen Horeni's break-up length for
-//     its unit discharge, streaked down the face.
+//     glassy sheet from the lip that turns white where it has fallen the break-up length of its
+//     unit discharge (`k_channel_breakup_scale`), streaked down the face.
 static const uint k_material_water_channel = 2097152u;  // gfx::k_material_water_channel (1 << 21; S97 took 20 the same night)
 static const float k_channel_period_s = 8.0;  // water::k_channel_phase_period_s
 // Froude: aeration starts at the critical flow and covers most of the surface at twice it.
@@ -2191,18 +2341,18 @@ static const float k_channel_flow_cycle_s = 1.0;
 // The bed's roughness the shear velocity is taken with (Manning's n; the description's own does
 // not reach the shader: flowing-water.md says so). Chow's gravel bed, normal.
 static const float k_channel_manning_n = 0.04;
-// Self-aeration needs a speed of about a metre a second (Cummings and Chanson's inception
-// velocities 0.74 to 1.58 m/s): the foam fades in over [0.8, 1.2] m/s.
+// Self-aeration from about a metre a second, the engine's choice: a plunging round jet takes air in
+// from 0.73 to 1.58 m/s (Chanson, Aoki and Hoque 2004). The foam fades in over [0.8, 1.2] m/s.
 static const float k_channel_aeration_speed = 1.0;  // water::k_channel_aeration_speed
-// Standing waves: the Froude band they stand in (Kennedy 1963's antidunes, about 0.8 to 1.6) and
-// their steepness ka at its peak (a choice: a quarter of the Stokes limit), never above a quarter
-// of the depth.
+// Standing waves: the Froude band they stand in (the engine's choice about the critical 1;
+// Kennedy's own was not found, his 1963 paper not opened) and their steepness ka at its peak (a
+// choice: a quarter of the Stokes limit), never above a quarter of the depth.
 static const float k_channel_wave_froude_lo = 0.8;
 static const float k_channel_wave_froude_hi = 1.6;
 static const float k_channel_wave_steepness = 0.12;
-// A fall's sheet is glassy until it has fallen Horeni's (1956) break-up length for its unit
-// discharge q, 5.89 q^0.319 m (water::nappe_breakup_m), and whitens over the last of it
-// (water::k_channel_breakup_from).
+// A fall's sheet is glassy until it has fallen a break-up length for its unit discharge q,
+// 5.89 q^0.319 m (water::nappe_breakup_m: credited to Horeni 1956, not opened, and the two numbers
+// in no source read), and whitens over the last of it (water::k_channel_breakup_from).
 static const float k_channel_breakup_scale = 5.89;
 static const float k_channel_breakup_power = 0.319;
 static const float k_channel_breakup_from = 0.6;
@@ -2335,6 +2485,11 @@ float water_channel_cycle(float cycles, float tau, float time, float fixed) {
 
 // Gradient noise over the plane (quintic, eight gradients from `water_hash2`), its value and its
 // gradient: float3(value, d/dx, d/dy). `seed` moves the lattice.
+//
+// It follows the code of Inigo Quilez's article "Gradient noise derivatives"
+// (iquilezles.org/articles/gradientnoise): MIT License, which the site's index of articles gives
+// its technical snippets; read at iquilezles.org on 2026-12-24. third_party/LICENSES.md, "Routines
+// that follow a source", keeps the notice.
 float3 water_channel_noise(float2 x, uint seed) {
   const float2 i = floor(x);
   const float2 f = x - i;
@@ -2360,6 +2515,7 @@ float3 water_channel_noise(float2 x, uint seed) {
 // [-1, 1] with an rms of a half): what a pattern carried by the wrapped phase is drawn with (a
 // fall's strands, S108), since a lattice that repeats every `wrap` cells is the same either side
 // of the phase's wrap.
+// Its value is Quilez's too: the credit is at `water_channel_noise`.
 float water_channel_noise_wrapped(float2 x, int wrap, uint seed) {
   const float2 i = floor(x);
   const float2 f = x - i;
@@ -2533,7 +2689,9 @@ float2 water_channel_standing(float3 gradient, float speed, float tau, float fro
 //   albedo scales; what it does not reflect is the water under it, so thin white is a veil.
 static const float k_white_step_s = 2.0;     // a band every 2 s of travel on the mean: 4 a period
 static const uint k_white_step_bands = 4u;   // k_channel_period_s / k_white_step_s
-static const float k_white_rise_mps = 0.25;  // Clift, Grace and Weber: mm bubbles (recalled)
+// A millimetre bubble's rise: inside the 0.2 to 0.3 m/s of two papers read (Chanson, Aoki and
+// Maruyama 2002; Chanson, Aoki and Hoque 2004). Clift, Grace and Weber's book was not opened.
+static const float k_white_rise_mps = 0.25;
 static const float k_white_plume_min_m = 0.03;
 static const float k_white_plume_max_m = 0.40;
 static const float k_white_sigma = 375.0;  // 3 x 0.25 / (2 x 1 mm), per metre
@@ -2796,6 +2954,66 @@ float water_channel_clast_height(float k, float sigma, float grain, float depth,
          water_channel_clast_fade(speed);
 }
 
+// **The wave that stands, held to a flume's table** (W387, `renderer.water.channel_flume`, off;
+// docs/experiments/stream-stationary-wave.md has the thirteen runs, the sources and what is the
+// engine's own; water::channel_wave_speed, channel_flume_share, channel_flume_height_m and
+// channel_flume_lobe mirror the four functions in double). Read by `water_channel_clast_relief` and
+// by the lobe's fold after it, and by nothing while it is false.
+[vk::constant_id(387)] const bool k_water_channel_flume = false;  // gfx::k_spec_water_channel_flume
+// The measured waves stand at 0.95 of the speed the surface runs at.
+static const float k_channel_flume_current = 0.95;
+// The surface's Froude number the table ends at, over the surface's factor: a mean's.
+static const float k_channel_flume_froude_end = 0.68 / k_channel_surface_factor;
+// The surface's Froude numbers between which the waves appear: none at 0.30, whole at 0.41.
+static const float k_channel_flume_froude_from = 0.30;
+static const float k_channel_flume_froude_full = 0.41;
+// The surface's whole rms slope, and the share of its variance drawn standing: what lies within 30
+// degrees of straight up the flow, an angle that is the engine's choice (the page).
+static const float k_channel_flume_slope = 0.048;
+static const float k_channel_flume_standing = 0.47;
+
+// The uniform current whose stationary wave is the one drawn, from the vertical's mean `mean`: 0.95
+// of the surface's speed up to the end of the table, easing to the mean itself by the Froude number
+// the standing waves' window opens at. So a wave short against the depth takes its length from the
+// water it runs in, a long one from the whole column's, and the pole stays at a mean Froude number
+// of 1 (W172). It rises with the mean everywhere.
+float water_channel_wave_speed(float mean, float depth) {
+  const float froude = mean / sqrt(k_water_g * max(depth, k_channel_depth_min));
+  const float t = saturate((froude - k_channel_flume_froude_end) /
+                           (k_channel_wave_froude_lo - k_channel_flume_froude_end));
+  return mean * lerp(k_channel_flume_current * k_channel_surface_factor, 1.0, t);
+}
+
+// How much of the flume's slope stands at this vertical, [0, 1]: nothing where no wave stands (the
+// fade over the cut, at the wave's own current), rising between the two Froude numbers.
+float water_channel_flume_share(float mean, float depth) {
+  const float froude = k_channel_surface_factor * mean /
+                       sqrt(k_water_g * max(depth, k_channel_depth_min));
+  return saturate((froude - k_channel_flume_froude_from) /
+                  (k_channel_flume_froude_full - k_channel_flume_froude_from)) *
+         water_channel_clast_fade(water_channel_wave_speed(mean, depth));
+}
+
+// The height drawn at `k`, metres: the bed's own wave, and never less than the flume's standing
+// part, whose cause is not known. The larger and not the sum, since the flume's surface was
+// measured over a bed of its own.
+float water_channel_flume_height(float k, float sigma, float grain, float depth, float mean) {
+  const float bed =
+      water_channel_clast_height(k, sigma, grain, depth, water_channel_wave_speed(mean, depth));
+  const float peak = k_channel_flume_slope * sqrt(2.0 * k_channel_flume_standing) *
+                     water_channel_flume_share(mean, depth);
+  return max(bed, min(peak / k, k_channel_relief_depth_share * max(depth, 0.0)));
+}
+
+// The slope variance the lobe takes beside that wave: what the flume's surface has and the wave
+// drawn, (a k)^2 / 2, does not. The moving part, which is not drawn moving; none where the bed's
+// own wave is the steeper.
+float water_channel_flume_lobe(float k, float height, float depth, float mean) {
+  const float rms = k_channel_flume_slope * water_channel_flume_share(mean, depth);
+  const float peak = height * k;
+  return max(rms * rms - 0.5 * peak * peak, 0.0);
+}
+
 // One lattice of the crests' envelope: the gradient noise at cells 2^level metres, its seed and
 // offset functions of the level, so the coarse lattice of one octave is the fine lattice of the
 // next and the envelope is continuous where three wavelengths cross a power of two.
@@ -2822,17 +3040,27 @@ float water_channel_clast_lattice(float2 p, float level, uint seed) {
 // the wave's, (a k)^2 / 2: the layers are weighted for an incoherent sum and the envelope divided
 // by its own rms. A layer finer than twice the footprint fades by `keep` and 1 - keep^2 of its
 // mean square is added to `lost`, which the roughness takes, so far water carries the near
-// relief's slope variance. `weight` scales it all.
+// relief's slope variance. With W387's switch on, `lost` also takes the flume's variance the drawn
+// wave does not have (`water_channel_flume_lobe`), at every distance. `weight` scales it all.
 float2 water_channel_clast_relief(float2 p, float3 gradient, float tau, float bed_sigma,
                                   float bed_grain, float depth, float speed, float section_speed,
                                   float weight, float footprint, uint seed, inout float lost) {
-  const float k0 = water_channel_stationary_k(speed, depth);
+  float current = speed;  // W387: the flume's current in place of the mean, behind its switch
+  if (k_water_channel_flume) current = water_channel_wave_speed(speed, depth);
+  const float k0 = water_channel_stationary_k(current, depth);
   const float gl = length(gradient.xz);
   if (!(k0 > 0.0) || !(gl > 1e-6) || !(section_speed > 1e-3) || !(weight > 0.0))
     return float2(0.0, 0.0);
   const float agree = 1.0 - smoothstep(0.25, 0.5, abs(gl * section_speed - 1.0));
-  const float a = water_channel_clast_height(k0, bed_sigma, bed_grain, depth, speed) * agree;
+  float height = 0.0;
+  if (k_water_channel_flume)
+    height = water_channel_flume_height(k0, bed_sigma, bed_grain, depth, speed);
+  else
+    height = water_channel_clast_height(k0, bed_sigma, bed_grain, depth, speed);
+  const float a = height * agree;
   if (!(a > 0.0)) return float2(0.0, 0.0);
+  if (k_water_channel_flume)
+    lost += water_channel_flume_lobe(k0, height, depth, speed) * (agree * agree * weight * weight);
   const float2 along = gradient.xz / gl;
   // The envelope: z of rms sqrt((1 - w)^2 + w^2) in the noise's own rms, e = 0.5 + 0.3 z.
   const float j = log2(3.0 * k_water_two_pi / k0);
@@ -3015,14 +3243,26 @@ WaterChannelSurface water_channel_surface(WaterChannelFlow f, float3 p, float3 g
   // depth and its vertical's mean speed (the theory's current is uniform; the mean is what a long
   // wave feels and puts the pole at the vertical's Froude number of 1), so a riffle is broken and
   // a pool and still water are not; giving way to the standing waves where their window is open.
+  const float detail_lost = lost;
   if (bed_sigma > 0.0 && bed_grain > 0.0)
     slope += water_channel_clast_relief(p.xz, f.gradient, tau, bed_sigma, bed_grain, dl, mean,
                                         section_speed,
                                         1.0 - water_channel_standing_window(section_froude),
                                         footprint, seed, lost);
+  // W387, behind its switch: the relief's part of `lost` is the lobe's as a variance
+  // (`water_roughness`, alpha'^2 = alpha^2 + sigma^2), so the wave drawn, the wave faded and the
+  // moving part share the flume's one. The detail's part keeps the rule below, which adds an rms
+  // slope to a roughness whose square is the lobe's.
+  float relief_lost = 0.0;
+  if (k_water_channel_flume) {
+    relief_lost = max(lost - detail_lost, 0.0);
+    lost = detail_lost;
+  }
   c.normal = normalize(geometric - float3(slope.x, 0.0, slope.y));
   // The faded detail as roughness (its slope's rms), and the rapids' roughness.
   c.roughness = min(roughness + sqrt(lost) + 0.25 * calm * clamp(c.froude / 2.0, 0.0, 1.0), 1.0);
+  if (k_water_channel_flume && relief_lost > 0.0)
+    c.roughness = water_roughness(c.roughness, relief_lost);
   // **The top tier** (W139): white where the air goes in, a layer lit as bubbly water, in place of
   // both rules below (which are the low tier's).
   if (tier != 0u) {
@@ -3157,5 +3397,7 @@ float water_plunge_foam(uint64_t materials, uint index, uint flags, float2 p, fl
   }
   return foam;
 }
+
+#include "water_live_detail.slang"  // R274: a live body's ripples, over the noise and flow above
 
 #endif  // ENGINE_WATER_SLANG

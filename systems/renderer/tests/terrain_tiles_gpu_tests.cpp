@@ -13,8 +13,12 @@
 //   - a tile set built ahead and read back from a derived-data cache draws the procedural one's
 //     picture, pixel for pixel: the renderer does not know who made a tile;
 //   - a long flight keeps the resident tiles bounded and never drops a rebuild;
+//   - tiles that came and went between two recorded frames leave none of their copies pending;
+//   - tiles whose copies are recorded by runs draw what they draw recorded one by one (R440);
 //   - the translation suite's terrain: tiles and a ground of the test's own moved by whole cells
-//     with the camera draw the same ids, depth and normals on every rasterizer and the ray path.
+//     with the camera draw the same ids, depth and normals on every rasterizer and the ray path;
+//   - the dunes behind an eye far from the scene's own grid cast their traced shadows into the view
+//     with `renderer.shadow.sweep_ground` on, as they would were the grid there (R436).
 //
 // Compiled only where the terrain capability is; each case skips with a message where there is no
 // device.
@@ -28,6 +32,7 @@
 #include <domain/gfx/device.h>
 #include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -120,11 +125,17 @@ struct TileRig {
   std::string error;
 
   // With `tile_desc` null, the fixed grid as terrain levels (the reference); otherwise the tiles.
+  // `bounds_round_camera` puts the scene's sphere round the camera, as far as its own far side was:
+  // the load's bounds as they would be if the load had been here (R436).
   bool build(const gfx::Device& device, const SceneDesc& desc, RenderSettings settings, u32 width,
              u32 height, const TimeLapseConfig& lapse, jobs::JobSystem* jobs,
              const TerrainTilesDesc* tile_desc, WorldPos camera,
-             const scene_gen::TileSource* source = nullptr) {
+             const scene_gen::TileSource* source = nullptr, bool bounds_round_camera = false) {
     if (!load_scene(desc, data, error)) return false;
+    if (bounds_round_camera) {
+      data.radius += length(relative(data.center, camera));
+      data.center = camera;
+    }
     settings.terrain_tiles = tile_desc != nullptr;
     settings.time_rate_live = true;
     resolve_settings(settings, device.features(), &data, resolved);
@@ -798,7 +809,12 @@ TEST_CASE("world tiles: no crack, no T-junction and no lighting seam at any bord
   }
   test::TempDir tmp{"engine_renderer_tiles_seams"};
   const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
-  const TerrainTilesDesc t = small_tiles();
+  TerrainTilesDesc t = small_tiles();
+  // Both sides of a seam (ADR-0092), each drawn by the device's own tier, the mesh pipeline or
+  // without mesh shaders the vertex one, and it says which; any device with 64-bit buffer atomics
+  // runs them.
+  SUBCASE("the finer tile dropping its edge") {}
+  SUBCASE("the coarser tile carrying the seam") { t.seam_coarse_side = 1; }
   RenderSettings settings;
   settings.shadows = ShadowMode::Off;
   jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
@@ -815,6 +831,14 @@ TEST_CASE("world tiles: no crack, no T-junction and no lighting seam at any bord
                               &t, absolute(WorldPos::origin(), centre)),
                     rig.error);
     REQUIRE(rig.tiles->level_count() == 4);
+    MESSAGE("drawn by the raster path " << raster_name(rig.resolved.settings.raster));
+    // The premise: the coarser rings' tiles have fans exactly where the coarser side carries.
+    u32 fans = 0;
+    for (u32 l = 1; l < rig.tiles->level_count(); ++l) {
+      for (const TerrainChunk& chunk : rig.tiles->chunks(l))
+        fans += chunk.fans.size();
+    }
+    CHECK((fans > 0) == (t.seam_coarse_side != 0));
     const scene_gen::TileSource source = rig.ground->provider().tiles();
     SurfaceModel model;
     model.source = &source;
@@ -1089,6 +1113,73 @@ TEST_CASE("world tiles: the far levels meet the rings and each other with no cra
   }
 }
 
+TEST_CASE("world tiles: whole far tiles meet the rings with no crack and no seam") {
+  // The case above's first half with `TerrainTilesDesc::far_whole_tiles` (roadmap F6 and W18;
+  // renderer.md, "Ground to the horizon"): the rings' edge is a far tile's now, and nearer. Drawn
+  // by the device's own tier, the mesh pipeline or without mesh shaders the vertex one, and it says
+  // which; any device with 64-bit buffer atomics runs it.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_tiles_far_whole"};
+  SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
+  desc.terrain.dune_wavelength = 160.0f;  // bands every far level's spacing carries, as above
+  desc.terrain.dune_height = 8.0f;
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
+  constexpr u32 k_width = 256;
+  constexpr u32 k_height = 192;
+  CaptureChannels channels;
+  channels.depth = true;
+  channels.normals = true;
+  channels.ids = true;
+  TerrainTilesDesc t = small_far_tiles();
+  t.far_whole_tiles = 1;
+  SUBCASE("the finer ring's tile dropping its edge") {}
+  SUBCASE("the coarser ring's tile carrying the seam") { t.seam_coarse_side = 1; }  // ADR-0092
+  REQUIRE(terrain_whole_far_tiles(t));
+  const Vec3 centre{3.0f, 0.0f, -2.0f};
+  TileRig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool, &t,
+                            absolute(WorldPos::origin(), centre)),
+                  rig.error);
+  MESSAGE("drawn by the raster path " << std::string(raster_name(rig.resolved.settings.raster)));
+  const f32 ground = rig.ground->height(centre.x, centre.z);
+  Camera high = camera_between(Vec3{centre.x - 20.0f, 90.0f, centre.z + 30.0f},
+                               Vec3{centre.x + 100.0f, 0.0f, centre.z - 90.0f});
+  high.znear = 0.5f;
+  Camera low = camera_between(Vec3{centre.x, ground + 6.0f, centre.z},
+                              Vec3{centre.x + 300.0f, ground - 4.0f, centre.z - 180.0f});
+  low.znear = 0.1f;
+  for (const bool grazing : {false, true}) {
+    const Camera camera = grazing ? low : high;
+    rig.follow(camera);
+    CHECK(rig.tiles->held_back() > 0);  // the premise: some of the rings' tiles are the far level's
+    FrameDesc frame;
+    frame.camera = camera;
+    for (const f32 lod : {0.0f, 1.0f}) {
+      frame.lod_px = lod;
+      CapturedFrame shot;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &rig.error), rig.error);
+      const Census c = census(shot, inverse(rig.renderer.views()[0].view_proj), eye_of(camera),
+                              *rig.tiles, nullptr, 7, 6.0f);
+      MESSAGE(std::string(grazing ? "grazing" : "from 90 m")
+              << std::string(lod == 0.0f ? ", the finest cut" : ", a pixel's cut") << ": "
+              << c.covered
+              << " covered, " << c.holes << " holes; the normal's jump, largest: inside a tile "
+              << percentile(c.inside_excess, 1.0) << ", across two levels' borders "
+              << percentile(c.cross_level_excess, 1.0) << " (" << c.cross_level_pairs
+              << " pairs)");
+      CHECK(c.holes == 0);
+      CHECK(c.cross_level_pairs > 0);
+      CHECK(percentile(c.cross_level_excess, 1.0) <= percentile(c.inside_excess, 1.0) + 0.016f);
+    }
+  }
+}
+
 TEST_CASE("world tiles: in time-lapse, one surface time, each level's bound, and no seam") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1099,7 +1190,11 @@ TEST_CASE("world tiles: in time-lapse, one surface time, each level's bound, and
   const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
   // With the far levels past the rings (renderer.md, "Ground to the horizon"): they share the one
   // surface time and their own bounds, a quarter of 4, 8 and 16 m a frame.
-  const TerrainTilesDesc t = small_far_tiles();
+  TerrainTilesDesc t = small_far_tiles();
+  // With the coarser side carrying (ADR-0092) a coarse tile's fans are drawn from the finer level's
+  // fields, whose pair of times may be another than its own: the frames below are the seam's proof.
+  SUBCASE("the finer tile dropping its edge") {}
+  SUBCASE("the coarser tile carrying the seam") { t.seam_coarse_side = 1; }
   RenderSettings settings;
   settings.shadows = ShadowMode::Off;
   settings.time_rate = 604'800.0;  // a game week a real second
@@ -1117,6 +1212,7 @@ TEST_CASE("world tiles: in time-lapse, one surface time, each level's bound, and
   REQUIRE_MESSAGE(rig.build(gpu.device, desc, settings, k_width, k_height, lapse, &pool, &t,
                             absolute(WorldPos::origin(), start)),
                   rig.error);
+  MESSAGE("drawn by the raster path " << raster_name(rig.resolved.settings.raster));
   CaptureChannels channels;
   channels.depth = true;
   channels.normals = true;
@@ -1451,7 +1547,13 @@ TEST_CASE("world tiles: a long flight keeps what is resident bounded and drops n
   // there until 2026-10-03, every one the arenas' free lists reaching a new length as a far
   // square's move freed a strip of tiles at once (`GpuScene::give_range`), 4 of them on the frames
   // a far square moved; the lists are sized for the most they can hold since.
-  const TerrainTilesDesc t = small_far_tiles();
+  TerrainTilesDesc t = small_far_tiles();
+  // And with far tiles whole or not at all, where the rings' tiles come and go a block at once.
+  SUBCASE("far tiles with the rings' tiles cut out of them") {}
+  SUBCASE("far tiles whole or not at all") {
+    t.far_whole_tiles = 1;
+    REQUIRE(terrain_whole_far_tiles(t));
+  }
   RenderSettings settings;
   settings.shadows = ShadowMode::Off;
   jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
@@ -1557,6 +1659,187 @@ TEST_CASE("world tiles: a long flight keeps what is resident bounded and drops n
     CHECK(swaps_counted > 10);
     CHECK(far_moves > 0);
     CHECK(frame_allocations == 0);
+  }
+}
+
+// **A frame's copies by runs land what they land one by one** (R440; renderer.md, "A frame's
+// geometry copies, one command a pair of buffers"): the same walk over the same tiles, the runs off
+// and then on, draws the same ids, depth, normals and colour at every stop, without the ray tracing
+// chain and with its two streams more. geometry_copies_tests.cpp holds the bytes with no device;
+// this holds the commands. A region dropped or landed elsewhere is a tile missing or in shards.
+TEST_CASE("world tiles: copies recorded by runs draw what they draw one by one") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  struct RestoreRuns {
+    ~RestoreRuns() {
+      if (tunables::Tunable* t = tunables::find("renderer.flight_only.geometry_copy_runs"))
+        t->reset();
+    }
+  } restore;
+  test::TempDir tmp{"engine_renderer_tiles_copy_runs"};
+  const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
+  const TerrainTilesDesc t = small_tiles();
+  jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
+  constexpr u32 k_width = 160;
+  constexpr u32 k_height = 120;
+  constexpr u32 k_frames = 24;  // 4 m each: 12 tiles east, past everything the load drew
+  constexpr u32 k_every = 6;
+  constexpr u32 k_stops = k_frames / k_every;
+  for (const ShadowMode shadows : {ShadowMode::Off, ShadowMode::RayTraced}) {
+    CAPTURE(static_cast<u32>(shadows));
+    RenderSettings settings;
+    settings.shadows = shadows;
+    CapturedFrame shots[2][k_stops];
+    u64 staged[2] = {};
+    bool drawn = true;
+    for (u32 runs = 0; runs < 2 && drawn; ++runs) {
+      CAPTURE(runs);
+      REQUIRE(tunables::apply_overrides(std::string("renderer.flight_only.geometry_copy_runs=") +
+                                        (runs == 1 ? "true" : "false")));
+      TileRig rig;
+      if (!rig.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool, &t,
+                     WorldPos::origin())) {
+        REQUIRE_MESSAGE((shadows == ShadowMode::RayTraced), rig.error);
+        REQUIRE_MESSAGE(rig.error == "unavailable", rig.error);
+        MESSAGE(gpu.device.adapter().name << " cannot trace: the chain's two streams not drawn");
+        drawn = false;
+        continue;
+      }
+      const u64 loaded = rig.scene.terrain_chunk_uploads();
+      for (u32 f = 0; f < k_frames; ++f) {
+        FrameDesc frame;
+        frame.camera = looking_down_at(Vec3{4.0f * static_cast<f32>(f + 1), 0.0f, 0.0f}, 30.0f);
+        frame.frame_index = f;
+        rig.follow(frame.camera);
+        rig.renderer.begin_frame();
+        REQUIRE_MESSAGE(rig.renderer.submit_frame(frame, &rig.error) != 0, rig.error);
+        if (f % k_every != k_every - 1) continue;
+        CaptureChannels channels;
+        channels.ids = true;
+        channels.depth = true;
+        channels.normals = true;
+        REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shots[runs][f / k_every], &rig.error),
+                        rig.error);
+      }
+      REQUIRE(rig.motion.ring_stats().failed == 0);
+      staged[runs] = rig.scene.terrain_chunk_uploads() - loaded;
+    }
+    if (!drawn) continue;
+    MESSAGE(staged[1] << " tiles staged along the walk");
+    // The premise: the walk's ground was copied in by the frames and not by the load.
+    CHECK(staged[0] > 100);
+    CHECK(staged[1] == staged[0]);
+    for (u32 stop = 0; stop < k_stops; ++stop) {
+      CAPTURE(stop);
+      const CapturedFrame& one = shots[0][stop];
+      const CapturedFrame& by_runs = shots[1][stop];
+      CHECK(one.covered == k_width * k_height);
+      const auto same = [](const auto& a, const auto& b) {
+        return a.size() == b.size() && !a.empty() &&
+               std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0;
+      };
+      CHECK(same(one.ids, by_runs.ids));
+      CHECK(same(one.depth, by_runs.depth));
+      CHECK(same(one.normals, by_runs.normals));
+      CHECK(same(one.color, by_runs.color));
+    }
+  }
+}
+
+// **A slot turned off takes its pending copies with it** (R441; renderer.md, "Meshes that come and
+// go"). The tiles go there, back and there again with no frame recorded between, so the slots the
+// first move staged into are given back by the second and staged into again by the third. What a
+// frame would then be handed is read from the scene's own list: no two copies write a byte in
+// common, and there is as much of it as for tiles that went there once. No frame is recorded, since
+// a device that carries copies out in order draws the right picture either way.
+TEST_CASE("world tiles: tiles that came and went between two frames leave no copy pending") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_tiles_given_back"};
+  const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
+  const TerrainTilesDesc t = small_tiles();
+  jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
+  constexpr u32 k_width = 160;
+  constexpr u32 k_height = 120;
+  const Camera here = looking_down_at(Vec3{0.0f, 0.0f, 0.0f});
+  const Camera there = looking_down_at(Vec3{24.0f, 0.0f, 0.0f});  // three tiles east
+  struct Handed {
+    u32 tiles = 0;  // the copies into the clusters: one a tile
+    u32 copies = 0;
+    u32 overlaps = 0;  // the pairs of copies that write a byte in common
+    u64 bytes = 0;
+  };
+  // Taken as `record_frame` takes it; the rig is not drawn afterwards.
+  const auto handed = [&](TileRig& rig) {
+    GpuScene::TerrainUpdate update;
+    rig.scene.terrain_prepare(0, update);
+    for (gfx::BufferResource& staging : update.retire)
+      gfx::destroy_buffer(gpu.device, staging);
+    update.retire.clear();
+    Handed out;
+    out.copies = update.geometry.size();
+    for (u32 i = 0; i < update.geometry.size(); ++i) {
+      const GpuScene::TerrainUpdate::GeometryCopy& a = update.geometry[i];
+      out.tiles += a.dst == rig.scene.clusters.buffer ? 1u : 0u;
+      out.bytes += a.region.size;
+      for (u32 j = i + 1; j < update.geometry.size(); ++j) {
+        const GpuScene::TerrainUpdate::GeometryCopy& b = update.geometry[j];
+        const bool overlap = a.dst == b.dst &&
+                             a.region.dst_offset < b.region.dst_offset + b.region.size &&
+                             b.region.dst_offset < a.region.dst_offset + a.region.size;
+        out.overlaps += overlap ? 1u : 0u;
+      }
+    }
+    return out;
+  };
+  // Without the ray tracing chain, and with it: a tile then stages two streams more.
+  for (const ShadowMode shadows : {ShadowMode::Off, ShadowMode::RayTraced}) {
+    CAPTURE(static_cast<u32>(shadows));
+    RenderSettings settings;
+    settings.shadows = shadows;
+    TileRig once;
+    if (!once.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool, &t,
+                    here.position)) {
+      REQUIRE_MESSAGE((shadows == ShadowMode::RayTraced), once.error);
+      REQUIRE_MESSAGE(once.error == "unavailable", once.error);
+      MESSAGE(gpu.device.adapter().name << " cannot trace: the chain's two streams not read");
+      continue;
+    }
+    TileRig walked;
+    REQUIRE_MESSAGE(walked.build(gpu.device, desc, settings, k_width, k_height, still_lapse(),
+                                 &pool, &t, here.position),
+                    walked.error);
+    const u64 loaded = walked.scene.terrain_chunk_uploads();
+    once.follow(here);
+    once.follow(there);
+    walked.follow(here);
+    walked.follow(there);
+    walked.follow(here);
+    walked.follow(there);
+    REQUIRE(once.motion.ring_stats().failed == 0);
+    REQUIRE(walked.motion.ring_stats().failed == 0);
+    REQUIRE(walked.motion.ring_stats().swaps >= once.motion.ring_stats().swaps + 2);
+    const u64 staged = walked.scene.terrain_chunk_uploads() - loaded;
+    const Handed want = handed(once);
+    const Handed got = handed(walked);
+    MESSAGE(staged << " tiles staged, " << got.tiles << " of them handed over in " << got.copies
+                   << " copies; " << want.tiles << " tiles going there once");
+    REQUIRE(want.tiles > 0);
+    CHECK(want.overlaps == 0);
+    // Some of what was staged was given back before a frame: with its copies left in, every tile
+    // staged is still handed over.
+    CHECK(got.tiles < staged);
+    CHECK(got.overlaps == 0);
+    // And nothing that is still drawn lost a copy.
+    CHECK(got.tiles == want.tiles);
+    CHECK(got.copies == want.copies);
+    CHECK(got.bytes == want.bytes);
   }
 }
 
@@ -1813,4 +2096,143 @@ TEST_CASE("world tiles: a tile the holes empty takes no slot and shows the sky")
     ++drawn;
   }
   CHECK(drawn >= 1u);
+}
+
+namespace {
+
+// `renderer.shadow.sweep_ground` back at its default however a case leaves.
+struct RestoreSweepGround {
+  ~RestoreSweepGround() {
+    if (tunables::Tunable* t = tunables::find("renderer.shadow.sweep_ground")) t->reset();
+  }
+};
+
+}  // namespace
+
+// **The dunes behind an eye far from the load** (R436; renderer.md, "Ray-traced"). The scene's grid
+// spans 64 m and the eye stands a kilometre from it towards the sun, 9 degrees up, looking back:
+// terrain_shadow_tests.cpp's picture, on tiles laid round the eye instead of a grid the scene
+// loaded. Four arms, everything else alike:
+//
+//   - **on**: the switch on;
+//   - **here**: the switch off and the scene's own sphere put round the eye, so its bounds hold the
+//     dunes: what the sweep of 2026-10 was written for;
+//   - **none**: the switch on and no caster kept outside the frustum: the witness that the dunes
+//     behind the eye shade sand in view at all;
+//   - **off**: the switch off, as the engine ships.
+//
+// **On must be here, byte for byte and caster for caster**: the switch gives a far eye what an eye
+// by the load always had. **On must shade sand that none lights.** **Off is recorded and not
+// checked**: it confirmed on an RTX 5090 (2026-12-24) that the default loses these shadows, 13,237
+// pixels of them. Where the eye stands between two crests decides whether the dunes behind it reach
+// the view at all: 12 m nearer the load, at z = -1000, they do not until the sun is 3 degrees up.
+TEST_CASE("terrain shadows: a world's dunes behind an eye far from the load cast into the view") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().cluster_acceleration_structure || !gpu.device.features().ray_query) {
+    MESSAGE(gpu.device.adapter().name << " cannot trace shadows; skipped");
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_terrain_sweep_ground"};
+  const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
+  const TerrainTilesDesc t = small_tiles();
+  jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
+  constexpr u32 k_width = 320;
+  constexpr u32 k_height = 200;
+  // The sun towards -z, the eye a kilometre that way from the grid, two metres over the sand,
+  // looking along +z and down.
+  SceneData probe;
+  std::string error;
+  REQUIRE_MESSAGE(load_scene(desc, probe, error), error);
+  const TerrainSampler dunes(probe.terrain);
+  constexpr f32 k_eye_z = -1012.0f;
+  Camera camera =
+      camera_between(Vec3{0.0f, dunes.height(0.0f, k_eye_z) + 2.0f, k_eye_z},
+                     Vec3{0.0f, dunes.height(0.0f, k_eye_z + 16.0f) - 1.0f, k_eye_z + 16.0f});
+  camera.znear = 0.05f;
+  REQUIRE(length(relative(probe.center, camera.position)) > 2.0f * probe.radius);
+
+  RenderSettings settings;
+  settings.shadows = ShadowMode::RayTraced;
+  settings.occlusion = false;
+  settings.lights = false;
+  settings.sun_azimuth_deg = 270.0f;
+  settings.sun_elevation_deg = 9.0f;
+  settings.view_mode = static_cast<u32>(gfx::ResolveMode::Shadow);
+  struct Arm {
+    CapturedFrame shot;
+    f32 reach_m = 0.0f;
+    u32 casters = 0;
+    u32 overflow = 0;
+    u32 black = 0;
+    u32 sand = 0;
+  };
+  const auto draw = [&](bool sweep, bool here, bool off_frustum, Arm& arm) {
+    settings.off_frustum_casters = off_frustum;
+    RestoreSweepGround restore;
+    REQUIRE(tunables::apply_overrides(sweep ? "renderer.shadow.sweep_ground=1"
+                                            : "renderer.shadow.sweep_ground=0"));
+    TileRig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool,
+                              &t, camera.position, nullptr, here),
+                    rig.error);
+    rig.follow(camera);
+    FrameDesc frame;
+    frame.camera = camera;
+    CaptureChannels channels;
+    channels.color = true;
+    channels.ids = true;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, arm.shot, &rig.error), rig.error);
+    arm.reach_m = rig.scene.sweep_ground_m();
+    arm.casters = rig.renderer.stats().shadow_casters;
+    arm.overflow = rig.renderer.stats().deform_overflow_entries;
+    for (u32 p = 0; p < k_width * k_height; ++p) {
+      if (arm.shot.ids[u64{p} * k_id_words] == k_no_id) continue;
+      ++arm.sand;
+      arm.black += arm.shot.color[u64{p} * 4] == 0 ? 1u : 0u;
+    }
+  };
+  Arm on, at_load, none, off;
+  draw(true, false, true, on);
+  draw(false, true, true, at_load);
+  draw(true, false, false, none);
+  draw(false, false, true, off);
+  const auto differ = [](const Vector<u8>& a, const Vector<u8>& b) {
+    u32 n = a.size() == b.size() ? 0u : ~0u;
+    for (u32 i = 0; n != ~0u && i < a.size(); ++i)
+      n += a[i] != b[i] ? 1u : 0u;
+    return n;
+  };
+  // Sand black in `a` and lit in `b`: what the casters only `a` has shade.
+  const auto shaded_only_in = [](const Arm& a, const Arm& b) {
+    u32 n = 0;
+    for (u32 p = 0; p < k_width * k_height; ++p) {
+      if (a.shot.ids[u64{p} * k_id_words] == k_no_id) continue;
+      n += a.shot.color[u64{p} * 4] == 0 && b.shot.color[u64{p} * 4] == 255 ? 1u : 0u;
+    }
+    return n;
+  };
+  const u32 from_behind = shaded_only_in(on, none);
+  MESSAGE("the sun 9 degrees up behind an eye a kilometre from the load, casters / black sand of "
+          << on.sand << " pixels: on " << on.casters << " / " << on.black << " (swept "
+          << on.reach_m << " m), the load here " << at_load.casters << " / " << at_load.black
+          << ", no caster outside the view " << none.casters << " / " << none.black << " ("
+          << from_behind << " pixels shaded from outside it); off (recorded, not checked) "
+          << off.casters << " / " << off.black << ", " << shaded_only_in(on, off)
+          << " pixels lit that are shaded with the switch on");
+  CHECK(on.reach_m == static_cast<f32>(terrain_extent_m(t)));
+  CHECK(at_load.reach_m == 0.0f);
+  CHECK(off.reach_m == 0.0f);
+  REQUIRE(on.sand > 1000u);
+  CHECK(on.overflow == 0u);
+  CHECK(on.casters == at_load.casters);
+  CHECK(differ(on.shot.color, at_load.shot.color) == 0u);
+  // The witness: ground outside the view is kept, and shades sand in it.
+  CHECK(on.casters > none.casters);
+  CHECK(from_behind > 0u);
+  // The switch adds casters and takes none.
+  CHECK(on.casters >= off.casters);
 }

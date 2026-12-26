@@ -1,0 +1,4 @@
+// visibility_resolve_water_stochastic with the reflection marched through the frame's own depth
+// (R462; visibility_resolve_water_march.slang says why it is a module of its own).
+#define RESOLVE_WATER_MARCH 1
+#include "visibility_resolve_water_stochastic.slang"

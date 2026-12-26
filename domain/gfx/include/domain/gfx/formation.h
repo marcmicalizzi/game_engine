@@ -242,6 +242,8 @@ inline f64 formation_normal(u64 key) noexcept {
 }
 // The lateral fields' lattice hash, the one the shader computes too (formation.slang's
 // `formation_hash`): 32-bit, so both sides hold the same integers.
+// lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
+// domain/gfx/shaders/hex_lattice.slang.
 inline u32 formation_hash(u32 x) noexcept {
   x ^= x >> 16;
   x *= 0x7feb352du;

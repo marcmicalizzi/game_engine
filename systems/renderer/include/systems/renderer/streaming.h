@@ -54,6 +54,7 @@ struct StreamStats {
   // Frames from the first frame with work outstanding to the first frame with none. A camera jump
   // starts a new interval, so this is "how long the last convergence took" and not a total.
   u32 frames_to_converge = 0;
+  // The manager's, over `budget_bytes` while reads are in flight: their pages are held (R520).
   u64 resident_bytes = 0;
   u64 page_bytes = 0;    // every page of the scene: what streaming is a fraction of
   u64 budget_bytes = 0;  // the residency manager's budget
@@ -116,6 +117,10 @@ class GeometryStreamer {
   u32 slot_of_page(u32 page) const noexcept {
     return page < slot_of_page_.size() ? slot_of_page_[page] : k_no_page_slot;
   }
+  // Whether that slot has the page's bytes: a page still being read holds a slot with another's.
+  bool page_in_pool(u32 page) const noexcept {
+    return page < resident_.size() && resident_[page] != 0;
+  }
   void reset_stats() noexcept;
   // Puts every page back to the pinned set, which is what a measurement of "frames to converge
   // from cold" starts from. The GPU side follows on the next `prepare`.
@@ -145,7 +150,8 @@ class GeometryStreamer {
   //
   // **This is the seam the file-backed source slots into.** The four read streams come either
   // from `scene_->data()` or out of a completed `FilePageSource` load; the two the host computes,
-  // the patched descriptors and the 8-bit indices, are written here either way.
+  // the patched descriptors and the 8-bit indices, are written here either way, and so are the
+  // sward's records, which the host keeps (G313, page_sward.h).
   void copy_page(u32 page, u32 slot, u8* dst);
   void patch_clusters(u32 page, u32 slot, u8* dst);
   void pack_indices(u32 page, u8* dst);
@@ -153,6 +159,11 @@ class GeometryStreamer {
   // Starts a page's reads without staging it, so that the reads of the pages behind a gap overlap
   // the one the frame is waiting on. A no-op without a file source.
   void prefetch(u32 page);
+  // The two ends of a page's read, and the only two places a read begins or ends: with it goes the
+  // manager's hold, so a page whose read is in flight is not evicted and none stays held after
+  // (R520). `start_load` takes the page's pool slot too, and gives it back when no read began.
+  bool start_load(u32 page);
+  void end_load(u32 page);
   void cancel_load(u32 page);
   void cancel_stale_loads();
   // Gives up the load of a page behind `head` so that `head` can start its own; see `prepare`.

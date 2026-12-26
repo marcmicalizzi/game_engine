@@ -60,8 +60,10 @@ enum class FramePassStage : u8 {
   Reconstruction = 2,
 };
 
-// Passes a renderer holds at once.
-inline constexpr u32 k_max_frame_passes = 4;
+// Passes a renderer holds at once. The fullest today is seven: the renderer's own eye's adaptation,
+// white balance, texture feedback and accumulation (or a reconstruction's), and a host's medium,
+// collision drawing and rain (W407). A row that adds one looks here.
+inline constexpr u32 k_max_frame_passes = 8;
 // The colour image a frame pass reads and writes: the resolve's linear radiance, as a half holds
 // it.
 inline constexpr gfx::Format k_frame_pass_format = gfx::Format::R16G16B16A16Sfloat;
@@ -206,6 +208,14 @@ struct FramePassContext {
   // draw their flames and smoke. None: `fire_count` 0.
   const FrameFire* fires = nullptr;
   u32 fire_count = 0;
+  // The frame's light array as the resolve reads it (W407), for a pass that lights something of its
+  // own by the lamps: `gfx::ResolveLight[light_count]` at `lights`, positions in the frame's space,
+  // the sun among them as a directional light, and the light grid's header `light_grid` bytes past
+  // `lights` (0: no grid, the whole array is walked). material.slang's `light_walk_begin` and
+  // `light_sample` read both; the radiance is before the frame's exposure.
+  u64 lights = 0;
+  u32 light_count = 0;
+  u32 light_grid = 0;
 };
 
 // Declares every scene table and geometry buffer the frame writes as read by `b` (R186 A3).

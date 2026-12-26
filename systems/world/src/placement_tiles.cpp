@@ -54,6 +54,14 @@ tunables::Int placements_handoff_lead{
     "world.placements.handoff_lead_updates", 2, 0, 1024,
     "Updates of the eyes' motion a cell of near placements is handed on ahead of the band"};
 
+// **A large placement is kept by its size** (W84; scatter.md, "A large placement is kept by its
+// size"). Off until the owner has seen it: on, it puts instances in rings that held none.
+tunables::Float placements_keep_px{
+    "world.placements.keep_px", 0.0, 0.0, 256.0,
+    "A placement past its kind's distance is still placed in a ring while it is this many pixels "
+    "across at the ring's floor (W84; 0: the kind's distance alone; read when a scene's tiles are "
+    "made)"};
+
 // A tile that holds no placement at all, drawn or drawn as nothing in its ring (G202): what a build
 // lets go. One whose ring draws every placement as nothing is kept, so a move inward rewrites it.
 template <class Block>
@@ -74,6 +82,7 @@ void admission_tunables(PlacementTilesConfig& config) noexcept {
   config.handoff_margin_m = static_cast<f32>(placements_handoff_margin.get());
   config.handoff_hold_m = static_cast<f32>(placements_handoff_hold.get());
   config.handoff_lead_updates = static_cast<u32>(placements_handoff_lead.get());
+  config.keep_px = static_cast<f32>(placements_keep_px.get());
 }
 
 // **The job** (T131; world.md, "Builds off the frame's thread"): up to a budget of due tiles, each
@@ -131,6 +140,10 @@ struct PlacementTiles::Entry {
   void* state = nullptr;
   const renderer::StreamedPlacements* source = nullptr;
   scene_gen::Placements placed;  // one entry's tile output, kept across arrivals and rebuilds
+  // The least scale kept of each resident mesh past the generator's own distance (W84), ring by
+  // ring: `kept_scale[ring * meshes + mesh]`. Written by `create` and only read after it, so the
+  // job reads it too. Empty with `keep_px` 0.
+  Vector<f32> kept_scale;
   ~Entry() {
     if (generator != nullptr) generator->close(state);
   }
@@ -166,6 +179,10 @@ scene_gen::Context PlacementTiles::context_in(
   context.earlier = earlier;
   context.world = &world_rings_;
   context.ring = ring;
+  if (!entry.kept_scale.empty() && ring < world_rings_.rings.size()) {
+    const u32 meshes = entry.source->meshes.size();
+    context.kept_scale = std::span<const f32>(entry.kept_scale.data() + ring * meshes, meshes);
+  }
   return context;
 }
 
@@ -194,6 +211,7 @@ bool PlacementTiles::create(const renderer::SceneData& scene, const PlacementTil
   config_ = config;
   entries_.clear();
   tiles_.clear();
+  changes_.restart();  // every tile went (S138)
   spare_tiles_.clear();
   free_blocks_.clear();
   tail_.clear();
@@ -264,6 +282,17 @@ bool PlacementTiles::create(const renderer::SceneData& scene, const PlacementTil
       largest = std::max(largest, bound.count);
     }
     entry->placed.instances.reserve(largest);
+    // W84: what each ring keeps of each resident mesh by its size, from the forms the load made.
+    // An entry whose meshes are its rings' forms already has no table of them and is told nothing.
+    if (config.keep_px > 0.0f && !source.own_forms && !source.meshes.empty()) {
+      entry->kept_scale.reserve(world_rings_.rings.size() * source.meshes.size());
+      for (u32 r = 0; r < world_rings_.rings.size(); ++r) {
+        for (const u32 mesh : source.meshes) {
+          entry->kept_scale.push_back(
+              renderer::least_kept_scale(scene.ring_forms, mesh, r, config.keep_px));
+        }
+      }
+    }
     ENGINE_LOG_INFO(log_world_placements, "placements streamed", log::field("entry", source.where),
                     log::field("generator", source.generator),
                     log::field("meshes", source.meshes.size()));
@@ -284,6 +313,7 @@ bool PlacementTiles::create(const renderer::SceneData& scene, const PlacementTil
   tiles_.reserve(spare_tiles_.size());
   ranks_.reserve(spare_tiles_.size());
   runs_.reserve(spare_tiles_.size());
+  changes_.reserve(0);  // S138: its least room; `set_ring` makes it the tiles the ring may hold
   // The tail, for a consumer that writes it every commit (an instance sink, or none). A run sink
   // gives it back (`set_run_sink`).
   tail_.reserve(total);
@@ -301,6 +331,7 @@ void PlacementTiles::set_ring(const TileRing* ring) {
   ranks_.reserve(held);
   emptied_.reserve(held);
   waiting_.reserve(held);
+  changes_.reserve(held);
 }
 
 TileConsumer PlacementTiles::consumer() noexcept {
@@ -421,6 +452,14 @@ u32 PlacementTiles::count_pairs(const TileBlock& block) const noexcept {
   return pairs > renderer::k_max_pairs ? renderer::k_max_pairs + 1u : static_cast<u32>(pairs);
 }
 
+// Whether the tile's last build can be drawn exactly now (W170; `TileMeshSink::textures_ready`): a
+// tile that names no mesh of its own is not asked about, and a whole commit asks nothing.
+bool PlacementTiles::textures_ready(const TileBlock& block) const {
+  if (build_budget_ == 0 || block.tickets.empty()) return true;
+  return meshes_.textures_ready(
+      std::span<const renderer::SceneInstance>(block.instances.data(), block.instances.size()));
+}
+
 // The tile's last build is what it draws from here: every mesh it names is resident (or it names
 // none). What it drew before goes, with its meshes' references; a new version, never one a tile
 // held before (W81), tells the renderer the tile changed without it reading an instance.
@@ -435,7 +474,7 @@ void PlacementTiles::finalize(TileBlock& block) {
   block.held_handoff.clear();
   split_near(block);
   block.pairs = count_pairs(block);
-  block.version = ++next_version_;
+  block.version = changes_.next_version(block.key);
   // A build is a new block, not the one a form change was counted against (G202).
   block.reformed_from = 0;
   block.changed.clear();
@@ -517,6 +556,19 @@ void PlacementTiles::tile_own(Vector<TileOwn>& out) const {
     out.push_back(
         TileOwn{tiles_.key_at(i), own.data(), static_cast<u32>(own.size()), block.version});
   }
+}
+
+PlacementTiles::TileOwn PlacementTiles::tile_own_of(u64 key) const noexcept {
+  TileOwn out;
+  out.key = key;
+  const TileBlock* block = tiles_.find_value(key);
+  if (block == nullptr) return out;
+  const std::span<const renderer::SceneInstance> own = block->own();
+  if (own.empty()) return out;
+  out.instances = own.data();
+  out.count = static_cast<u32>(own.size());
+  out.version = block->version;
+  return out;
 }
 
 // The drawn tiles' instances and tags in tile order: what a commit hands an instance sink, and
@@ -798,6 +850,7 @@ bool PlacementTiles::install(TileBlock& block, Generated& built) {
   bool wait = false;
   for (const u32 slot : block.tickets)
     wait = wait || !meshes_.resident(slot);
+  wait = wait || !textures_ready(block);  // W170: resident meshes whose textures lack a level
   if (wait) {
     if (!block.waiting) block.waiting_since = mesh_commits_;  // R223: from its first wait
     block.waiting = true;
@@ -979,6 +1032,7 @@ bool PlacementTiles::take(const TileEvent& event) {
     block.pairs = 0;
     block.ring = event.to;
     block.withheld = false;
+    block.key = key;
     mark_due(block);
     block.fresh = true;
     tiles_.insert_or_assign(key, std::move(block));
@@ -1006,6 +1060,7 @@ bool PlacementTiles::take(const TileEvent& event) {
     block = std::move(free_blocks_.back());
     free_blocks_.pop_back();
   }
+  block.key = key;  // before the build, which lists the tile as changed by it
   const bool built = build(event.tile, event.to, block);
   if (!built) ++stats_.failures;
   if (holds_nothing(block)) {
@@ -1018,6 +1073,7 @@ bool PlacementTiles::take(const TileEvent& event) {
 }
 
 void PlacementTiles::recycle(u64 key, TileBlock&& block) {
+  changes_.add(key);
   // Its meshes' references go with it, the build's and what it drew: a mesh no held tile names is
   // let go at a later commit, after the tail no longer names it (`TileMeshes::end_commit`).
   release_tickets(block.tickets);
@@ -1169,7 +1225,7 @@ void PlacementTiles::reform(TileBlock& block, u8 ring) {
     for (u32 i = 0; i < now; ++i)
       block.changed.push_back(i);
   }
-  block.version = ++next_version_;
+  block.version = changes_.next_version(block.key);
 }
 
 void PlacementTiles::deactivate(void* context, const TileEvent& event) {
@@ -1231,6 +1287,14 @@ void PlacementTiles::build_due() {
   }
 }
 
+// A held tile left out of the tail, or drawn again: its own run came or went with no new version,
+// so it is listed here (S138). A fresh tile's run is empty either way, and is not.
+void PlacementTiles::set_withheld(TileBlock& block, bool out) noexcept {
+  if (block.withheld == out) return;
+  block.withheld = out;
+  if (!block.fresh) changes_.add(block.key);
+}
+
 // **No trading at the cap** (T131; world.md, "No trading at the pair cap"). The order is the one
 // above with a drawn tile ranked `admit_bias` tiles nearer than it stands, so a held tile takes a
 // drawn one's place only when it is that much nearer, and a small move reorders nothing. A tile
@@ -1250,7 +1314,7 @@ void PlacementTiles::admit() {
     TileBlock& block = tiles_.value_at(i);
     // A tile held and never built is not drawn and takes nothing of the budget (W82).
     if (block.fresh) {
-      block.withheld = true;
+      set_withheld(block, true);
       block.admitted = false;
       continue;
     }
@@ -1300,7 +1364,7 @@ void PlacementTiles::admit() {
       pairs += reserved;
       live_pairs += u64{block.pairs} + set.in_pairs;
       if (!block.admitted && block.released) ++stats_.returned;  // out and back in: a trade
-      block.withheld = false;
+      set_withheld(block, false);
       block.admitted = true;
       continue;
     }
@@ -1308,7 +1372,7 @@ void PlacementTiles::admit() {
     ++withheld;
     newly += block.withheld ? 0u : 1u;
     nearest = rank.ring < nearest ? rank.ring : nearest;
-    block.withheld = true;
+    set_withheld(block, true);
     if (block.admitted) {
       block.admitted = false;
       block.released = true;
@@ -1397,7 +1461,7 @@ bool PlacementTiles::yield_farthest(const Rank& wanting) {
   block.starved = false;
   block.admitted = false;
   block.pairs = 0;
-  block.version = ++next_version_;
+  block.version = changes_.next_version(block.key);
   mark_due(block);
   block.fresh = true;  // it draws nothing until it is built again and its meshes are in
   ++stats_.mesh_yielded;
@@ -1516,7 +1580,7 @@ void PlacementTiles::admit_meshes() {
       ready = ready && result == TileMeshes::Admit::done;
       ++t;
     }
-    if (ready) {
+    if (ready && textures_ready(block)) {
       finalize(block);
       if (holds_nothing(block)) emptied_.push_back(rank.key);
       continue;

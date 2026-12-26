@@ -15,6 +15,7 @@
 // of the island's seed, a purpose and an index.
 #include "grid.h"
 #include "plan_internal.h"
+#include "point_tower.h"
 
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
@@ -83,7 +84,8 @@ i32 street_width(const Params& p, StreetClass cls) noexcept {
 
 bool is_dwelling(Archetype a) noexcept {
   return a == Archetype::ApartmentTower || a == Archetype::MidRiseOverShops ||
-         a == Archetype::TerracedHouse || a == Archetype::DetachedHouse;
+         a == Archetype::TerracedHouse || a == Archetype::DetachedHouse ||
+         a == Archetype::PointTower;
 }
 
 bool is_vehicle(StreetClass c) noexcept {
@@ -173,6 +175,7 @@ bool archetype_fits(Archetype a, i32 w, i32 d) noexcept {
     case Archetype::DetachedHouse: return w >= 1100 && d >= 1800;
     case Archetype::Warehouse: return w >= 2400 && d >= 3000;
     case Archetype::CivicShell: return w >= 2400 && d >= 2400;
+    case Archetype::PointTower: return false;  // its own plate answers (`choose_archetype`)
   }
   return false;
 }
@@ -390,17 +393,25 @@ void choose_archetype(const Params& p, const Style& style, Lot& lot) {
   const bool across_x = lot.front == 1 || lot.front == 3;  // the street runs along x
   const i32 w = across_x ? lot.rect.width() : lot.rect.depth();
   const i32 d = across_x ? lot.rect.depth() : lot.rect.width();
+  // A point tower's fit is its plate's, asked only where the style gives it a weight.
+  const bool point = style.archetype_q[static_cast<u32>(Archetype::PointTower)] > 0 &&
+                     suits_point_tower(p.rules, style, w, d);
+  auto fits = [&](u32 a) {
+    return a == static_cast<u32>(Archetype::PointTower)
+               ? point
+               : archetype_fits(static_cast<Archetype>(a), w, d);
+  };
   i32 total = 0;
   for (u32 a = 0; a < k_archetypes; ++a) {
     if (a == static_cast<u32>(Archetype::CivicShell) && lot.use != LotUse::Civic) continue;
-    if (archetype_fits(static_cast<Archetype>(a), w, d)) total += style.archetype_q[a];
+    if (fits(a)) total += style.archetype_q[a];
   }
   if (total > 0) {
     i32 at =
         static_cast<i32>(pick(draw(p.seed, k_purpose_archetype, lot.id), static_cast<u32>(total)));
     for (u32 a = 0; a < k_archetypes; ++a) {
       if (a == static_cast<u32>(Archetype::CivicShell) && lot.use != LotUse::Civic) continue;
-      if (!archetype_fits(static_cast<Archetype>(a), w, d)) continue;
+      if (!fits(a)) continue;
       at -= style.archetype_q[a];
       if (at < 0) {
         lot.archetype = static_cast<Archetype>(a);
@@ -587,6 +598,8 @@ i64 along_mountain(const Plan& plan, i64 x, i64 z) noexcept {
 
 bool generate_plan(const Params& params, Plan& out, std::string& error, jobs::JobSystem* jobs) {
   out = Plan{};
+  // Asked again here, because a caller may have changed the parameters since they were converted.
+  if (!check_tower_limits(params, error)) return false;
   out.params = params;
   out.key = plan_key(params.source);
   const Params& p = out.params;
@@ -679,6 +692,13 @@ bool generate_plan(const Params& params, Plan& out, std::string& error, jobs::Jo
   }
   if (city_cells == 0) {
     error = "the island has no city: every superblock is water, mountain or greenbelt";
+    return false;
+  }
+  // A module far longer than the arterials' spacing snaps an axis' lines onto one, and what follows
+  // divides by the superblocks' mean area.
+  if (city_area == 0) {
+    error =
+        "building: module snaps the arterials of an axis to one line, so the island has no block";
     return false;
   }
   const i64 anchor_x = sum_x / city_cells + (harbour_x - sum_x / city_cells) * 3 / 10;

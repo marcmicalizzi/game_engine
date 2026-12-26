@@ -35,6 +35,7 @@
 #include <core/platform/thread.h>
 #include <foundation/net/websocket.h>
 
+#include <algorithm>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
@@ -83,6 +84,67 @@ std::string seconds_text(u64 milliseconds) {
   while (s.back() == '0')
     s.pop_back();
   return s;
+}
+
+namespace {
+
+// The sooner of a deadline, where 0 is none, and a time asked for. Never 0, which would read as
+// no deadline at all.
+u64 sooner_ms(u64 deadline_ms, u64 asked_ms) noexcept {
+  const u64 asked = std::max(asked_ms, u64{1});
+  return deadline_ms == 0 ? asked : std::min(deadline_ms, asked);
+}
+
+}  // namespace
+
+u64 tool_ceiling_ms(const BridgeOptions& options, std::string_view methods) noexcept {
+  u64 ceiling = 0;
+  while (!methods.empty()) {
+    const usize space = methods.find(' ');
+    const std::string_view method = methods.substr(0, space);
+    if (!method.empty()) {
+      const u64 deadline = call_deadline_ms(options, method);
+      if (deadline == 0) return 0;
+      ceiling = std::max(ceiling, deadline);
+    }
+    if (space == std::string_view::npos) break;
+    methods.remove_prefix(space + 1);
+  }
+  // A tool that names no method makes no protocol call; a quick one's deadline stands for it.
+  return ceiling != 0 ? ceiling : options.call_timeout_ms;
+}
+
+bool read_timeout_s(const JsonValue& value, u64 ceiling_ms, AskedTimeout& out) noexcept {
+  f64 seconds = 0.0;
+  // Written so that a value that compares with nothing is refused too.
+  if (!value.get_f64(seconds) || !(seconds > 0.0)) return false;
+  const u64 most = sooner_ms(ceiling_ms, k_longest_call_timeout_ms);
+  // Compared before it is converted: a number past an integer's range, or an infinity, is lowered
+  // here and never cast. `most` is at most 2,592,000,000, which a double holds exactly.
+  const f64 milliseconds = seconds * 1000.0;
+  out.lowered = milliseconds > static_cast<f64>(most);
+  out.ms = out.lowered ? most : std::max(static_cast<u64>(milliseconds + 0.5), u64{1});
+  return true;
+}
+
+CallBudget CallBudget::starting(u64 ms, Clock::time_point now) noexcept {
+  CallBudget budget;
+  budget.total_ms = ms;
+  budget.due = now + std::chrono::milliseconds(static_cast<i64>(ms));
+  return budget;
+}
+
+bool CallBudget::next_deadline_ms(u64 configured_ms, Clock::time_point now,
+                                  u64& deadline_ms) const noexcept {
+  if (total_ms == 0) {
+    deadline_ms = configured_ms;
+    return true;
+  }
+  // Rounded up, so that a budget is not reported a millisecond short of what was asked for.
+  const i64 left = std::chrono::ceil<std::chrono::milliseconds>(due - now).count();
+  if (left <= 0) return false;
+  deadline_ms = sooner_ms(configured_ms, static_cast<u64>(left));
+  return true;
 }
 
 // ---- the reader --------------------------------------------------------------------------------
@@ -166,7 +228,6 @@ bool HostClient::connect(const BridgeOptions& options, std::string& error) {
     return false;
   }
   call_timeout_ms_ = options.call_timeout_ms;
-  long_call_timeout_ms_ = options.long_call_timeout_ms;
   socket_ = std::move(socket);
   attached_ = true;
   reader_ = std::make_unique<Reader>();
@@ -178,9 +239,12 @@ bool HostClient::connect(const BridgeOptions& options, std::string& error) {
   ++generation_;
   // A refused token is a handshake that completes and a close that follows: the first call finds
   // it, so the start does one now and says so rather than reporting a working connection.
+  // These three calls keep the operator's deadlines, also when a tool call with a `timeout_s` is
+  // what connects again: a connection cut short here would be one without the bridge's identity.
   JsonValue pong;
   Error failure;
-  if (call("engine.ping", JsonValue(), pong, failure) != Status::ok) {
+  if (call("engine.ping", JsonValue(), pong, failure, call_deadline_ms(options, "engine.ping")) !=
+      Status::ok) {
     error = "the host at ws://127.0.0.1:" + std::to_string(options.connect_port) +
             "/ refused the bridge: " + failure.message;
     stop();
@@ -198,7 +262,8 @@ bool HostClient::connect(const BridgeOptions& options, std::string& error) {
   who.set("task", options.task);
   hello.set("attribution", std::move(who));
   JsonValue identified;
-  if (call("client.hello", hello, identified, failure) != Status::ok) {
+  if (call("client.hello", hello, identified, failure, call_deadline_ms(options, "client.hello")) !=
+      Status::ok) {
     ENGINE_LOG_WARN(log_host_client, "the host did not take the bridge's identity",
                     log::field("reason", failure.message));
   }
@@ -210,7 +275,8 @@ bool HostClient::connect(const BridgeOptions& options, std::string& error) {
   kinds.push_back(JsonValue("scene"));
   params.set("kinds", std::move(kinds));
   JsonValue subscribed;
-  if (call("session.subscribe", params, subscribed, failure) != Status::ok) {
+  if (call("session.subscribe", params, subscribed, failure,
+           call_deadline_ms(options, "session.subscribe")) != Status::ok) {
     ENGINE_LOG_WARN(log_host_client, "the host would not push its events; none will be passed on",
                     log::field("reason", failure.message));
   }
@@ -277,7 +343,6 @@ bool HostClient::start(const BridgeOptions& options, std::string& error) {
   }
   process_ = std::move(process);
   call_timeout_ms_ = options.call_timeout_ms;
-  long_call_timeout_ms_ = options.long_call_timeout_ms;
   reader_ = std::make_unique<Reader>();
   Reader* reader = reader_.get();
   platform::Process* host = process_.get();
@@ -431,7 +496,7 @@ void HostClient::abandon(Error& error, std::string_view method, u64 deadline_ms)
 }
 
 HostClient::Status HostClient::call(std::string_view method, const JsonValue& params,
-                                    JsonValue& result, Error& error) {
+                                    JsonValue& result, Error& error, u64 deadline_ms) {
   if (!running()) {
     error.code = -1;
     error.message = "engine-host is not running";
@@ -447,7 +512,6 @@ HostClient::Status HostClient::call(std::string_view method, const JsonValue& pa
   // The deadline starts when the request is sent and covers the whole answer. The write itself has
   // none: a host that answered the previous call is back in its read of the next line, and reads a
   // whole line before it dispatches it, so a hang is always in the dispatch — after the write.
-  const u64 deadline_ms = is_long_call(method) ? long_call_timeout_ms_ : call_timeout_ms_;
   const auto due =
       std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<i64>(deadline_ms));
   if (!send_line(line)) {
@@ -465,6 +529,7 @@ HostClient::Status HostClient::call(std::string_view method, const JsonValue& pa
         // comes, has an id no call is waiting for and is dropped below.
         error.code = -1;
         error.deadline_ms = deadline_ms;
+        error.left_running = true;
         error.message = "the running host did not answer " + std::string(method) + " within " +
                         seconds_text(deadline_ms) + " s; it is not the bridge's to stop, so it " +
                         "was left running";

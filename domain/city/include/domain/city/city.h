@@ -17,6 +17,8 @@
 //   building.h   the grammar: one lot to one building description and its occupancy summary
 //   validate.h   the validators, and E18's yield
 //   fragment.h   the proxy scene fragment
+//   interior.h   one floor's rooms, the states a floor is in, and the policy that picks one (P30)
+//   interior_cells.h   the floors of many buildings, moved between those states by a job
 //   scene_generator.h  the same proxies as the placement generator "city" (ADR-0046)
 //
 // Registration points (ADR-0027 decision 2), each wired or deliberately not needed; the docs page
@@ -30,7 +32,8 @@
 //   [x] derived data      `engine-content city plan` caches the plan under ddc/city/<key>/;
 //                         `city building`, `city fragment` and `city yield` read it
 //   [-] protocol methods  none yet
-//   [-] tunables          none: every parameter is the island's, and the island is content
+//   [x] tunables          `city.interiors.*`, the interior cells' distances and budgets; every
+//                         other parameter is the island's, and the island is content
 //   [x] LOD policy        stage_for_distance(): massing far, cores and floors in the middle, rooms
 //                         near
 //   [x] determinism       k_determinism below
@@ -40,6 +43,8 @@
 
 #include <domain/city/building.h>
 #include <domain/city/fragment.h>
+#include <domain/city/interior.h>
+#include <domain/city/interior_cells.h>
 #include <domain/city/params.h>
 #include <domain/city/plan.h>
 #include <domain/city/scene_generator.h>

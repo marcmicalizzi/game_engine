@@ -28,7 +28,9 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reach.h>
+#include <systems/renderer/water_reflect.h>
 
 #include <algorithm>
 #include <atomic>
@@ -46,16 +48,20 @@
 #include <shaders/visibility_resolve_terrain.spv.h>
 #include <shaders/visibility_resolve_terrain_stochastic.spv.h>
 #include <shaders/visibility_resolve_water.spv.h>
+#include <shaders/visibility_resolve_water_march.spv.h>
 #include <shaders/visibility_resolve_water_stochastic.spv.h>
+#include <shaders/visibility_resolve_water_stochastic_march.spv.h>
 #include <shaders/visibility_resolve_water_terrain.spv.h>
+#include <shaders/visibility_resolve_water_terrain_march.spv.h>
 #include <shaders/visibility_resolve_water_terrain_stochastic.spv.h>
+#include <shaders/visibility_resolve_water_terrain_stochastic_march.spv.h>
 #include <string_view>
 #include <utility>
 
 namespace engine::renderer {
 
-// The sixteen resolve modules, embedded: the renderer's library and the early compile's are given
-// the same bytes, so the two keys agree on a module's hash.
+// The sixteen resolve modules and R462's four, embedded: the renderer's library and the early
+// compile's are given the same bytes, so the two keys agree on a module's hash.
 void add_resolve_modules(gfx::ShaderLibrary& library) {
 #define ENGINE_RESOLVE_MODULE(name) \
   library.add_embedded(#name, shaders::k_##name##_spirv, shaders::k_##name##_spirv_size)
@@ -83,6 +89,12 @@ void add_resolve_modules(gfx::ShaderLibrary& library) {
   ENGINE_RESOLVE_MODULE(visibility_resolve_rt_terrain_stochastic);
   ENGINE_RESOLVE_MODULE(visibility_resolve_water_terrain_stochastic);
   ENGINE_RESOLVE_MODULE(visibility_resolve_rt_water_terrain_stochastic);
+  // R462: the four untraced water modules with the reflection marched through the frame's depth,
+  // asked for only under `renderer.water.march_steps` (`water_march_module`).
+  ENGINE_RESOLVE_MODULE(visibility_resolve_water_march);
+  ENGINE_RESOLVE_MODULE(visibility_resolve_water_terrain_march);
+  ENGINE_RESOLVE_MODULE(visibility_resolve_water_stochastic_march);
+  ENGINE_RESOLVE_MODULE(visibility_resolve_water_terrain_stochastic_march);
 #undef ENGINE_RESOLVE_MODULE
 }
 
@@ -901,6 +913,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   v.shadows = resolved.shadows;
   v.diagnose = resolve_diagnose_of(resolved);  // R283 S6: zero with `direct`, as the renderer's
   v.color_format = color_format;
+  v.tint = !desc.tints.empty();  // R261: as the load sets `SceneData::tinted`, from the same list
   for (const SceneMeshInfo& info : desc.mesh_info) {
     if (info.water.has_value()) v.water = true;
     // R273: a body drawn from a live grid keys the resolve as the renderer will, by the grid's own
@@ -1043,6 +1056,14 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   stats_.key.diagnose = variant.diagnose;  // R283
   // R330: what the load will find where the switch is on and its water has a shore to hold.
   stats_.key.wet_reach = variant.water && water_wet_reach_tunable();
+  // R380: as the renderer will answer it, but for a Panini view, which it refuses once its views
+  // are laid out: then the keys differ and the renderer makes its own.
+  stats_.key.water_reflect_pass =
+      variant.water && variant.shadows && water_reflect_pass_tunable();
+  stats_.key.tint = variant.tint;  // R261
+  // W133: a guess as R330's is; a scene whose water is all closed or calm holds no whitecaps, and
+  // with the switch on its early pipeline is made again.
+  stats_.key.whitecaps = variant.water && water_whitecaps_tunable();
   stats_.mesh_files = mesh_files.size();
   stats_.started = true;
   ENGINE_LOG_INFO(log_renderer, "early pipeline started",
@@ -1057,22 +1078,24 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // `destroy` joins it.
   // R235: the switch as the load will read it, here on the calling thread. Off, no material is
   // marked seen through, so the fact is known (false) before any file is read.
+  // R270's switch the same way; either one makes the files' transmission a fact to read.
   const bool through = surface_transmit_enabled();
+  const bool share = transmit_share_enabled();
   // G237: the blades' switch the same way, as the load will read it.
   const bool blades = sward_transmission_tunable();
   // R378: the scene's facts record, where the caller named one (scene_facts.h).
   SceneFactsLookup lookup;
   if (facts_lookup != nullptr) lookup = *facts_lookup;
-  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through, blades,
-                         records = std::move(records), lookup = std::move(lookup)] {
+  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through, share,
+                         blades, records = std::move(records), lookup = std::move(lookup)] {
     // The mesh files' declarations (`read_declarations`), from what the scene file said.
     MeshDeclarations predicted_facts;
     predicted_facts.specular = predicted.specular;
     predicted_facts.stochastic = predicted.stochastic;
     predicted_facts.foliage = predicted.foliage;  // R240
     predicted_facts.projection = predicted.projection;
-    predicted_facts.transmit = through && predicted.transmit;  // R235
-    predicted_facts.reflect = predicted.reflect;               // R263
+    predicted_facts.transmit = (through || share) && predicted.transmit;  // R235, R270
+    predicted_facts.reflect = predicted.reflect;                          // R263
     DeclarationReads reads;
     SceneFactsReads with_facts;
     const u64 identities_before = mesh_identity_reads();
@@ -1080,8 +1103,8 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
       // R378: from the scene's facts record where there is one (no mesh file opened), else the
       // files, and then the record written; with no root, the files as before.
-      with_facts =
-          read_declarations_with_facts(files, records, predicted_facts, through, blades, lookup);
+      with_facts = read_declarations_with_facts(files, records, predicted_facts, through || share,
+                                                blades, lookup);
       reads = with_facts.reads;
       profiling::trace_items(reads.opened);
     }
@@ -1098,8 +1121,12 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.specular = declared.specular;
     facts.reflect = declared.reflect;
     facts.transmit = through && declared.transmit;
+    facts.pane_share = share && declared.transmit;  // R270
     facts.projection = declared.projection;
     facts.wet_reach = stats_.key.wet_reach;
+    facts.water_reflect_pass = stats_.key.water_reflect_pass;
+    facts.tint = stats_.key.tint;
+    facts.whitecaps = stats_.key.whitecaps;
     const ResolvePipelineChoice choice =
         resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
@@ -1119,6 +1146,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       stats_.key.specular = declared.specular;
       stats_.key.foliage = declared.foliage;               // R240
       stats_.key.transmit = through && declared.transmit;  // R235: off at the load, none
+      stats_.key.pane_share = share && declared.transmit;  // R270: the same
       stats_.key.projection = declared.projection;         // R236
       stats_.key.reflect = declared.reflect;               // R263
       stats_.reflect_record = reads.reflect_record;        // R263: removed if proven wrong
@@ -1190,8 +1218,9 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
         differs += what;
       };
       if (key.module != stats_.key.module) add("module");
-      // R267: a module is four facts (`resolve_module_name`); the line names each that differs,
-      // so a wrong guess says which fact it was ("module, stochastic"), not only that it was one.
+      // R267: a module is four facts (`resolve_module_name`) and R462's switch
+      // (`water_march_module`); the line names each that differs, so a wrong guess
+      // says which fact it was ("module, stochastic"), not only that it was one.
       const auto part_of = [](const std::string& m, std::string_view part) {
         return m.find(part) != std::string::npos;
       };
@@ -1199,7 +1228,8 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
           {"_rt", "shadows"},
           {"_water", "water"},
           {"_terrain", "terrain"},
-          {"_stochastic", "stochastic"}};
+          {"_stochastic", "stochastic"},
+          {"_march", "water_march"}};
       for (const auto& [part, fact] : k_module_facts) {
         if (part_of(key.module, part) != part_of(stats_.key.module, part)) add(fact);
       }
@@ -1210,9 +1240,15 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.specular != stats_.key.specular) add("specular");
       if (key.reflect != stats_.key.reflect) add("reflect");
       if (key.transmit != stats_.key.transmit) add("transmit");  // R235
+      if (key.pane_share != stats_.key.pane_share) add("pane_share");  // R270
       if (key.projection != stats_.key.projection) add("projection");
       if (key.diagnose != stats_.key.diagnose) add("diagnose");  // R283
       if (key.wet_reach != stats_.key.wet_reach) add("wet_reach");
+      if (key.water_reflect_pass != stats_.key.water_reflect_pass) add("water_reflect_pass");
+      if (key.vertex_color != stats_.key.vertex_color) add("vertex_color");  // R244
+      if (key.tint != stats_.key.tint) add("tint");                          // R261
+      if (key.whitecaps != stats_.key.whitecaps) add("whitecaps");
+      if (key.coat != stats_.key.coat) add("coat");  // R469
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;
@@ -1241,7 +1277,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
           part_of(key.module, "_stochastic") != part_of(stats_.key.module, "_stochastic") ||
           key.foliage != stats_.key.foliage || key.specular != stats_.key.specular ||
           key.reflect != stats_.key.reflect || key.transmit != stats_.key.transmit ||
-          key.projection != stats_.key.projection;
+          key.pane_share != stats_.key.pane_share || key.projection != stats_.key.projection;
       if (fact_differs && stats_.facts == "read" && !stats_.facts_record.empty()) {
         const io::Status removed = io::remove_file(stats_.facts_record);
         ENGINE_LOG_INFO(log_renderer, "a wrong scene facts record was removed",

@@ -71,6 +71,15 @@ namespace engine::view {
 // terrain, on a scene with no terrain that has water (version 3 did not ask there), and wherever
 // the chest's look a quarter metre ahead met a submerged mesh; so version 3 is refused too.
 inline constexpr u32 k_walk_version = 4;
+// **A walk that may hold is another version** (W200; scene_collision.md, "The walker held, not the
+// frame"): a reader that does not know `hold_s` and `holds` passes over both, steps on the ticks
+// the recording held, and ends somewhere else without saying so. So a block with a `hold_s` above 0
+// is written under this number, which every reader of `k_walk_version` alone refuses, and a block
+// without one stays the bytes it always was. Never equal to a `k_walk_version`, past or to come,
+// and always above the one it stands beside: a change that moves that one changes a held walk too,
+// so it takes a new number for each, and the case in walk_tests.cpp fails where it took one.
+// 5 beside a `k_walk_version` of 4 (2026-12-22).
+inline constexpr u32 k_walk_version_held = 5;
 
 // The walker's numbers: the session header's `walk` block, read from the `view.walk.*` and
 // `walk.collision.*` tunables when a live session starts, so a replay walks with the recording's.
@@ -104,8 +113,18 @@ struct WalkParams {
   // is taken (`FlySession`); 0 takes it at once, as every walk recorded before did. The block's
   // `landing_s`, written only when above 0, so a header without it is the bytes it always was.
   f32 landing_s = 0.0f;
+  // **The walker held, not the frame** (W200; scene_collision.md, "The walker held, not the
+  // frame"): the most seconds in a row the walker is kept where it stands while a tile its
+  // collision ring wants is still being built on a worker (`FlySession`), before the tick builds or
+  // waits for it as it always did; 0 never holds. The block's `hold_s`, written only when above 0,
+  // and then under `k_walk_version_held`.
+  f32 hold_s = 0.0f;
 };
 WalkParams walk_params_from_tunables();
+// The version a walk with these numbers is written under, and the only one it is read under.
+constexpr u32 walk_version(const WalkParams& params) noexcept {
+  return params.hold_s > 0.0f ? k_walk_version_held : k_walk_version;
+}
 JsonValue walk_params_to_json(const WalkParams& params);
 // False with the reason for a block this engine-view cannot walk with: another walk version, a
 // missing or mistyped field.
@@ -124,6 +143,9 @@ struct WalkInput {
   // step. A walk recorded before the field never presses it.
   bool interact = false;
 };
+// Why a tick is held (`Walker::hold_still`): the first of a run waiting for the ring's tiles, one
+// that goes on from the tick before, or one waiting for a teleport's ring to be built.
+enum class WalkHold : u8 { first, goes_on, landing };
 inline constexpr f32 k_walk_door_reach_m = 1.5f;
 inline constexpr u32 k_walk_door_toggles = 16;
 // A door as the walker's collision holds it (scene_collision.h `DoorBody`), what a game is told:
@@ -304,6 +326,13 @@ struct WalkTiming {
   u64 landing_waits = 0;
   u64 landing_ticks = 0;
   u64 landing_unread = 0;
+  // **The ticks the walker was held** (W200; `Walker::hold_still`): the runs begun, every held
+  // tick, those of them that waited for a teleport's ring, and the waits a live session gave up at
+  // the bound, whose tick then built or waited. `steps` counts none of the held ticks.
+  u64 hold_runs = 0;
+  u64 held_ticks = 0;
+  u64 held_landing_ticks = 0;
+  u64 holds_expired = 0;
 };
 
 // **What a cast met** (`Walker::cast`): `what` 0 nothing, 1 the ground, 2 a piece of the
@@ -383,8 +412,9 @@ class Walker {
              const scene_collision::ProxySource* proxies = nullptr);
   bool available() const noexcept;
   // **Whether there is a player to wait for** (apps.md, "--startup-trace"): `available()` over a
-  // terrain, and on a scene with no terrain while the walker is put down — from a drop that found
-  // ground to a drop refused (W310) — so a session there that only flies is ready as it always was.
+  // terrain, but for a drop refused in a declared space until the next that finds ground (W323),
+  // and on a scene with no terrain while the walker is put down — from a drop that found ground to
+  // a drop refused (W310) — so a session there that only flies is ready as it always was.
   bool player() const noexcept;
   // "physics" or "ground-follow" (or "none" before `start` or with nothing to walk on), and the
   // sentence saying why a walker is not the physical one.
@@ -453,7 +483,11 @@ class Walker {
   // the ground's own height where there is none — and the eye returned. **With no terrain and
   // nothing under it** (W303) the drop is refused: `refused()` says so, the camera is returned as
   // it was and no walker is put down — one an earlier drop put down is taken up, `player()` false
-  // (W310); a teleport refused leaves the walker standing where it stood.
+  // (W310); a teleport refused leaves the walker standing where it stood. **From inside a space the
+  // scene declares under its terrain** (W323; terrain.md, "Spaces under the ground") the same: the
+  // highest surface below the camera, and with none the drop is refused rather than put on the
+  // street overhead. The ground-follow, which knows no floor, is refused there always, and does not
+  // step onto a place whose surface is inside one.
   WorldPos drop(WorldPos camera);
   bool refused() const noexcept;  // the last drop or teleport found nothing to stand on
   // **Whether a jump's ground is here** (W239; tileset.md, "A jump waits for its ground"): posts
@@ -482,6 +516,24 @@ class Walker {
   // but a test calls them.
   void pause_collision_ahead(bool paused);
   void settle_collision_ahead();
+  // **The walker held, not the frame** (W200; scene_collision.md, "The walker held, not the
+  // frame"). `step_ready`: whether the collision ring's tiles round the feet are made or their
+  // builds ahead finished (`SceneCollision::ring_ready`), so a step now neither builds a tile nor
+  // waits for one; true at once with no collision or nothing built ahead. A question about timing,
+  // like `landing_ready`: the session asks it to choose the ticks it holds, and records them.
+  bool step_ready();
+  // One tick not walked, the eye returned: the feet, the speed of a fall, the stance, the eye's
+  // height, the doors, the props and the walk's hash stay what the last step left, and a game's
+  // door toggles wait for the next one. The tiles round the feet go on being built, as for a walker
+  // standing still, except while a teleport waits (`WalkHold::landing`), when they are its target's
+  // (`ring_ahead`).
+  WorldPos hold_still(WalkHold why);
+  // A jump's collision built ahead round `at`, as `look_ahead` builds a flying camera's, and
+  // whether its ring is ready there. On a scene with no terrain the collision is made here when the
+  // jump is the first (W303), as the drop would have made it. True with nothing to build ahead.
+  bool ring_ahead(WorldPos at);
+  // The session's word that a wait reached its bound with a tile not built (`holds_expired`).
+  void note_hold_expired() noexcept;
   // One tick of walking; the eye.
   WorldPos step(const WalkInput& input);
   // The feet plus `eye_height()`.
@@ -500,8 +552,9 @@ class Walker {
   // (game_runner.h), and nothing the walker computes depends on it being asked.
   bool on_ground() const noexcept;
   // **Whether the ground under the feet is ready** (apps.md, "--startup-trace"): placed, and, for
-  // the physical walker, a collision tile held under the feet (`SceneCollision::ground_height`
-  // answers there); the ground-follow stands on the provider's heights, ready once placed. Read
+  // the physical walker, a collision tile held under the feet (`SceneCollision::ground_under`
+  // answers there, or, inside a declared space, where the ground overhead is not the feet's, a tile
+  // covers them: W323); the ground-follow stands on the provider's heights, ready once placed. Read
   // only, like `on_ground`.
   bool ground_ready() const noexcept;
   // **The ground's height at (x, z)** (game_runner.h `ground_height`, module_abi.h ABI 5): the
@@ -529,8 +582,9 @@ class Walker {
   bool cast(WorldPos origin, Vec3 direction, f32 length, f32 radius, WalkCast& out) const noexcept;
   // **The collision's ground at (x, z)** (S114, the ears' shelter): the height of the heightfield
   // the casts meet as `WalkCast::what` 1 (`SceneCollision::ground_height`), false where no tile the
-  // collision holds covers the point, over a hole, and with no collision world. Read only, like
-  // `cast`; unlike `ground_height` it asks no provider and counts no query.
+  // collision holds covers the point, over a hole, and with no collision world. A place, not a
+  // point: over a declared space it is still the ground's surface (W323). Read only, like `cast`;
+  // unlike `ground_height` it asks no provider and counts no query.
   bool collision_ground(f64 x, f64 z, f64& out) const noexcept;
   // **The supports within `radius` of `at`** over the tiles the collision holds
   // (scene_collision.h, `supports_near`), at most `out.size()` of them and at most

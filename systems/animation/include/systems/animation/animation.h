@@ -22,7 +22,9 @@
 //   [x] scheduler entry     five sim::SystemDesc, registered with ecs::register_system below
 //   [ ] render passes       none: this capability produces a buffer, it does not draw
 //   [ ] derived data        none: clips are imported at load, not precomputed by the content build
-//   [ ] protocol methods    none yet; the components are already reachable through world.apply
+//   [x] protocol methods    animation.library, .attach and .play over a session's running world,
+//                           registered by engine-host (apps/engine_host/animation_methods.cpp)
+//                           through the Id128 surface below: the module knows no protocol (S36)
 //   [x] tunables            animation.* in src/animation.cpp, read once per tick, never per entity
 //   [x] LOD policy          lod_plan()/lod_tier() over sim::TierParams, driven by
 //                           sim::MaterializationHooks (AnimationSystem::hooks())
@@ -224,6 +226,12 @@ class AnimationSystem {
   // "Animation in a session"). A copy, never a pointer into the world, so nothing outside a tick
   // holds one. False for an id this world does not hold or that has no player.
   bool player(const Id128& entity, AnimationPlayer& out) const;
+  // Whether this world holds `entity` at all, and the skeleton an attached one rides (false for an
+  // entity with no `SkeletonInstance`; true at every tier, LOD3 included, where `joint_run` is
+  // false). For a host that answers a client why a call cannot be done, before it changes anything
+  // (engine-host's `animation.*`): every call above says false for both reasons alike.
+  bool holds(const Id128& entity) const;
+  bool skeleton(const Id128& entity, Id128& out) const;
 
   // --- graphs (S35 stage 1; graph.h, docs/subsystems/animation.md "Graphs") ---------------------
   //

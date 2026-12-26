@@ -336,6 +336,47 @@ went from forced opaque to the mask loop (resolve 0.26 → 0.46 ms) — upper bo
 quiet. **The container build** with the chain nested: the default ancient tree's took 1,648 s in
 msvc-debug before each group was clustered over its own vertices (the meshlet builder's tables are
 the size of the vertex array it is handed), the 12 m oak's 12.5 s.
+
+## The size class of a crown
+
+(G230, 2026-12-22.) Trees of one species that share one set of baked cards are sorted by size into
+rungs from a metre, each the recipe's `atlas_class_step` times the last, on three measures: the clear
+stem, the crown's height and its width. They are separate because a street tree's pruning and an open
+or crowded site move them apart. The step is 4^(1/3) = 1.587 unless a recipe says another.
+
+**The rung is a quantization step, not a law of trees.** Its default is borrowed from the sources above:
+with four children WBE's lengths fall by 4^(-1/3) an order, so crowns less than a rung apart in
+height differ by less than one order of branching, and elastic similarity with crown radius as
+D^(≈2/3) gives height and width about the same step. It is not every species' order (the
+opposite-branching profiles fork in five, whose step is 1.71), the lengths' exponent is the rule the
+data hold most loosely, and nothing cited here says how a clear stem should be divided.
+
+**What a class's width can move in the picture**, by arithmetic, at the default step. The stand-in is
+asked for the middle of the rungs, so a tree is up to √1.587 = 1.26 times larger or smaller than it
+on each measure of a metre or more. The lowest rung has no lower edge: it holds everything under a
+metre and is asked for at 1/√step, 0.79 m, or 0.89 m at a step of 1.26, so a finer step does not
+bring it closer. A crown clothed to the ground and 8 m high has its foot drawn 0.7 m up.
+
+- The star is stretched to the tree's own height and reach, so its outline's extents are right. What
+  is painted inside is not: with a clear stem *c* and a crown *l* high on the stand-in, a tree at
+  opposite ends of the two rungs has its crown's foot drawn (1.26 − 1/1.26) *c l* / (*c* + *l*) =
+  0.47 *c l* / (*c* + *l*) from where it is. For the class of 3.2 m and 8.0 m that is 1.06 m. Where a
+  12 m oak's star comes in, 420 m at 1080p, a metre is 2.2 pixels (935 pixels a radian, a 60° view),
+  so the foot can stand 2.4 pixels off; at 2160p the switch is twice as far and the pixels the same.
+- A leaf painted on it is stretched by at most 1.26: 0.07 of a pixel for a 0.12 m leaf there.
+- A branch-group card is not stretched by the class. Its sub-tree is the tree's own, and its tile was
+  already another sub-tree's.
+
+Rungs of half an order (a step of 1.26) halve the first figure, √1.26 − 1/√1.26 = 0.23 for 0.47, and
+share less. The outer figure is more than a pixel and under the five the foliage threshold allows a
+coverage error; whether it is seen is SOURCE-OWED, and is what pictures of the same trees unshared,
+at 1.587 and at 1.26 are to decide, which is why the step is a recipe's field. The field's range,
+1.25 to 4, is authored too: it bounds the ladder and says nothing of trees. The class only proposes,
+and a measurement of each tree against the class's cards decides
+([flora](../subsystems/flora.md#atlases-shared-by-a-size-class)). Its guard sums coverage over the
+whole view, so a displaced foot passes it; the level's difference, taken texel by texel, does count
+one, and moves the switch farther out.
+
 ## G74: what self-organising growth would add
 
 The recursion here is **architectural**: its branching follows from sizes and ratios, not from the

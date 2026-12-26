@@ -7,9 +7,11 @@
 // the metallic parameter does not remove. Everything is linear color, per steradian, and in world space.
 //
 // Nothing here declares a binding, a push constant, or an entry point, so a fragment, compute, or
-// ray tracing stage includes it and passes its own surface in. Clearcoat, sheen, and transmission
-// join it later the same way. domain/gfx/tests/brdf_reference.h evaluates these same formulas on
-// the CPU in double precision; the shading and attributes tests compare the GPU against it.
+// ray tracing stage includes it and passes its own surface in. A clear coat is a second lobe over
+// the surface (R469, "a clear coat" below), in a struct of its own; a cloth's sheen and an
+// anisotropic highlight join it later the same way. domain/gfx/tests/brdf_reference.h evaluates
+// these same formulas on the CPU in double precision; the shading and attributes tests compare the
+// GPU against it.
 
 #pragma once
 
@@ -34,9 +36,11 @@ struct BrdfSurface {
   // material drew before, and takes the lines it always took.
   float4 specular;
   // The share of the diffuse lobe the surface keeps (R235): 1 everywhere but on a pane seen through,
-  // which gives `1 - diffuse_keep` of it to what lies behind (`brdf_transmitting_keep`). Apart from
-  // the albedo so that a metallic part's reflectance keeps the whole base colour. Every builder of a
-  // surface sets it; at 1 it multiplies the albedo exactly, so no other surface's bytes move.
+  // which gives `1 - diffuse_keep` of it to what lies behind (`brdf_transmitting_keep`), and on one
+  // that gives it up with nothing traced through it (R270, off by default). Apart from the albedo
+  // so that a metallic part's reflectance keeps the whole base colour. Every builder of a surface
+  // sets it, from the material's record (material.slang, `material_diffuse_keep`, R270); at 1 it
+  // multiplies the albedo exactly, so no other surface's bytes move.
   float diffuse_keep;
 };
 
@@ -283,6 +287,113 @@ float3 brdf_eval(BrdfSurface s, float3 light_dir) {
 // Radiance leaving the surface towards the eye for one light of the given incident radiance.
 float3 brdf_direct(BrdfSurface s, float3 light_dir, float3 radiance) {
   return brdf_eval(s, light_dir) * max(dot(s.normal, light_dir), 0.0) * radiance;
+}
+
+// ---- a clear coat (R469; KHR_materials_clearcoat) ----------------------------------------------
+//
+// docs/experiments/clear-coat-grounding.md has the sources, the choice and the bound; gfx.md, "A
+// clear coat", what a material and a reader do with it. A coat is a second, colourless GGX lobe
+// over the whole surface: a dielectric of 4 % (an index of 1.5), its own roughness and the
+// surface's own normal without the normal map, at a strength of 0 to 1. The surface under it keeps
+// what the coat does not take, by albedo scaling: every light's answer is multiplied by one less
+// the larger of what the coat returns towards the eye and what it returns towards the light.
+//
+// **The energy it holds**: with E the coat's directional albedo and c its strength, the whole
+// returns at most c E(v) + (1 - c E(v)) A(v), A the surface's own, which is at most the larger of 1
+// and A(v): a coat adds no light to a surface that does not already return more than reaches it.
+// The larger of the two directions keeps that from the light's side too, and keeps the pair
+// reciprocal where the two normals are one.
+//
+// It is apart from `BrdfSurface` so that a reader that builds a surface and knows nothing of a coat
+// draws the surface alone, rather than reading a field nobody set.
+
+// What a GGX lobe returns of a white light from everywhere towards one direction, in the two numbers
+// E = F0 E1 + (F90 - F0) B is made of: E1 (`.x`) for a reflectance of one, and B (`.y`), the part
+// that comes by Schlick's fifth power. The fit of R386's first stage, whose page has its derivation
+// and its bound (docs/experiments/brdf-energy-fit.md): never under the lobe's integral by more than
+// the integral's own error, 0.0005, and never negative.
+float2 brdf_lobe_albedo(float roughness, float n_dot_x) {
+  const float r = clamp(roughness, k_min_roughness, 1.0);
+  const float x = clamp(n_dot_x, k_min_n_dot_v, 1.0);
+  const float y = r * r;
+  const float y2 = y * y;
+  const float root = sqrt(x);
+  const float p = 0.610515727 + 0.978133235 * y - 6.73635083 * root * y + 11.7455668 * y2 -
+                  9.1794042 * root * y2 + 8.18550096 * x * y;
+  const float q = 2.97612213 * y + 2.36782216 * root * r * y + 1.73801213 * x;
+  const float white = min(1.0 - x * y2 * p / (x * x * x + y2 * q), 1.0);
+  const float v = y + 1.09331281 * x - 0.377439946 * root * r;
+  const float n = 15.2421712 + 25.8469763 * y + 7.46308342 * r - 38.6963527 * root * r;
+  const float d = 19.3196725 + 16.527085 * x + 70.1868359 * y - 58.2202225 * root * r;
+  const float w = ((1.0 - x) * v + y2 * n) / (v + y2 * d);
+  const float w2 = w * w;
+  return float2(white, clamp(white * (w2 * w2 * w), 0.0, white));
+}
+
+static const float k_coat_f0 = 0.04;  // the extension's fixed index of 1.5
+
+struct BrdfCoat {
+  float3 normal;    // unit: the surface's, with no normal map
+  float weight;     // the coat's strength, 0 none to 1 whole
+  float roughness;  // perceptual, as the surface's
+  float share;      // what the coat returns towards the eye, its strength in it (`brdf_coat_of`)
+};
+
+// The coat's directional albedo at strength one.
+float brdf_coat_albedo(float roughness, float n_dot_x) {
+  const float2 lobe = brdf_lobe_albedo(roughness, n_dot_x);
+  return k_coat_f0 * lobe.x + (1.0 - k_coat_f0) * lobe.y;
+}
+
+BrdfCoat brdf_coat_none() {
+  BrdfCoat coat;
+  coat.normal = float3(0.0, 0.0, 1.0);
+  coat.weight = 0.0;
+  coat.roughness = 1.0;
+  coat.share = 0.0;
+  return coat;
+}
+
+BrdfCoat brdf_coat_of(float weight, float roughness, float3 normal, float3 view) {
+  BrdfCoat coat;
+  coat.normal = normal;
+  coat.weight = weight;
+  coat.roughness = roughness;
+  coat.share = weight * brdf_coat_albedo(roughness, dot(normal, view));
+  return coat;
+}
+
+// The coat's lobe for one incident direction with its strength and without the cosine, per
+// steradian; `n_dot_l` over zero is the caller's.
+float brdf_coat_lobe(BrdfCoat coat, float3 view, float3 light_dir, float n_dot_l) {
+  const float n_dot_v = max(dot(coat.normal, view), k_min_n_dot_v);
+  const float3 half_sum = light_dir + view;
+  const float3 h = dot(half_sum, half_sum) > 1e-12 ? normalize(half_sum) : coat.normal;
+  const float n_dot_h = clamp(dot(coat.normal, h), 0.0, 1.0);
+  const float alpha = brdf_alpha(coat.roughness);
+  const float f = brdf_f_schlick(float3(k_coat_f0), clamp(dot(view, h), 0.0, 1.0)).x;
+  return coat.weight * f * (brdf_d_ggx(n_dot_h, alpha) * brdf_v_smith(n_dot_v, n_dot_l, alpha));
+}
+
+// One light's answer with the coat over it: `under` is what the surface returned for this light
+// (`brdf_direct`, at the same radiance). **The coat takes the lights the surface takes**: a light
+// behind the surface's shading normal adds nothing here, so every reader's test of which lights to
+// ask, and every shadow ray, is what it was; where a normal map leans away from such a light the
+// coat misses a highlight it should have, which darkens and never brightens.
+float3 brdf_coat_over(BrdfCoat coat, BrdfSurface s, float3 light_dir, float3 radiance,
+                      float3 under) {
+  if (coat.weight <= 0.0 || dot(s.normal, light_dir) <= 0.0) return under;
+  const float n_dot_l = dot(coat.normal, light_dir);
+  const float towards_light = coat.weight * brdf_coat_albedo(coat.roughness, n_dot_l);
+  const float3 kept = under * (1.0 - max(coat.share, towards_light));
+  if (n_dot_l <= 0.0) return kept;
+  return kept + radiance * (brdf_coat_lobe(coat, s.view, light_dir, n_dot_l) * n_dot_l);
+}
+
+// The hemisphere's answer with the coat over it, and the surface's own emission's: the coat takes
+// its share of the ambient the surface is given, and what is under it keeps the rest.
+float3 brdf_coat_ambient(BrdfCoat coat, float3 under, float3 ambient) {
+  return under * (1.0 - coat.share) + ambient * coat.share;
 }
 
 // ---- foliage: a two-sided material lit from both sides (R164) ----------------------------------

@@ -3,6 +3,7 @@
 // uncapped texture's own.
 #include "fixtures.h"
 
+#include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/material_sampling.h>
 #include <domain/texture/texel_density.h>
 #include <domain/texture/texture_build.h>
@@ -108,6 +109,39 @@ TEST_CASE("texel density: a sliver under one percent of the surface does not hol
   measure(q, d);
   CHECK(d[0].triangles == 3);
   CHECK(d[0].uv_per_m == doctest::Approx(5.0).epsilon(1e-6));
+}
+
+TEST_CASE("texel density: one triangle with no UV extent along a direction makes the least 0") {
+  // Level 0 lies flat, one repeat over its 4 m along x and one over its 2 m along z: 1/4 and 1/2 a
+  // metre, so the least is 0.25. Level 1's triangle stands upright, its three UVs on one line.
+  geometry::ClusterLodMesh lod;
+  lod.mesh.vertices = {Vec3{0.0f, 0.0f, 0.0f}, Vec3{4.0f, 0.0f, 0.0f}, Vec3{0.0f, 0.0f, 2.0f},
+                       Vec3{0.0f, 0.0f, 0.0f}, Vec3{4.0f, 0.0f, 0.0f}, Vec3{2.0f, 3.0f, 0.0f}};
+  const Vec2 uvs[6] = {Vec2{0.0f, 0.0f}, Vec2{1.0f, 0.0f}, Vec2{0.0f, 1.0f},
+                       Vec2{0.0f, 0.0f}, Vec2{1.0f, 0.0f}, Vec2{0.5f, 0.0f}};
+  for (const Vec2 uv : uvs) {
+    geometry::VertexAttributes attributes;
+    attributes.uv_half2 = geometry::encode_half2(uv);
+    lod.mesh.attributes.push_back(attributes);
+  }
+  geometry::ClusterFileMaterial material;
+  material.base_color_image = 0;
+  Vector<f64> least;
+  for (u32 level = 0; level < 2; ++level) {
+    geometry::ClusterDesc cluster;
+    cluster.vertex_offset = level * 3;
+    cluster.triangle_offset = level;
+    cluster.vertex_count = 3;
+    cluster.triangle_count = 1;
+    lod.mesh.clusters.push_back(cluster);
+    lod.mesh.triangles.push_back(geometry::ClusterMesh::pack(0, 2, 1));
+    geometry::ClusterLodDesc desc{};
+    desc.level = level;
+    lod.lod.push_back(desc);
+    least_cluster_density(lod, {}, {&material, 1}, {}, 1, least);
+    REQUIRE(least.size() == 1);
+    CHECK(least[0] == (level == 0 ? 0.25 : 0.0));
+  }
 }
 
 TEST_CASE("texel density: needed_side rounds up to a power of two and gives up past the largest") {

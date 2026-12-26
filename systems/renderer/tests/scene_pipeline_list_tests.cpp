@@ -14,16 +14,25 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/highlight_occlusion.h>
+#include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/water_live_detail.h>
+#include <systems/renderer/water_live_slope.h>
 
 #include <doctest/doctest.h>
 
@@ -139,6 +148,336 @@ TEST_CASE("renderer: the resolve is chosen in one place") {
                          std::memcmp(leaf.specialization.values, plain.specialization.values,
                                      sizeof(u32) * plain.specialization.count) == 0;
   CHECK_FALSE(same_word);
+}
+
+// G245 (docs/experiments/grass-kinds.md, "The vertex's own shade"): off, no pipeline of any tier
+// carries the constant, so each is the one it was; on, every tier's carries the same value, where
+// the occlusion's fade ends for an instance with no hand-off band of its own.
+TEST_CASE("renderer: renderer.sward.vertex_shade is off, and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_sward_shade) return spec.values[i];
+    return ~0u;
+  };
+  CHECK_FALSE(sward_vertex_shade_tunable());  // the default
+  ScenePipelineFacts facts;
+  for (const bool water : {false, true}) {
+    for (const bool shadows : {false, true}) {
+      CAPTURE(water);
+      CAPTURE(shadows);
+      facts.water = water;
+      const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
+      REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true"));
+      const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+      REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=false"));
+      CHECK(value(off.specialization) == ~0u);
+      // The default band starts at 25 m less half of 8: 21 m, as an instance's own word reads it.
+      CHECK(value(on.specialization) == gfx::pack_sward_shade_fade(21.0f));
+      CHECK(gfx::sward_shade_fade_end(value(on.specialization)) ==
+            gfx::handoff_from_m(sward_handoff_band_tunable()));
+      CHECK(on.specialization.count == off.specialization.count + 1u);
+      CHECK(std::string(on.module) == std::string(off.module));
+    }
+  }
+}
+
+// G305 (docs/experiments/grass-sward.md, "The card's law (G305)"): the same of the card's law,
+// whose constant is its own: off, no pipeline of any tier carries it, whichever way G245's switch
+// is; on, every tier's does, and nothing else of the word moves.
+TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec, u32 id) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == id) return spec.values[i];
+    return ~0u;
+  };
+  CHECK_FALSE(sward_card_law_tunable());  // the default
+  ScenePipelineFacts facts;
+  for (const bool water : {false, true}) {
+    for (const bool shadows : {false, true}) {
+      for (const bool shade : {false, true}) {
+        CAPTURE(water);
+        CAPTURE(shadows);
+        CAPTURE(shade);
+        facts.water = water;
+        REQUIRE(tunables::apply_overrides(shade ? "renderer.sward.vertex_shade=true"
+                                                : "renderer.sward.vertex_shade=false"));
+        const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
+        REQUIRE(tunables::apply_overrides("renderer.sward.card_law=true"));
+        const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+        REQUIRE(tunables::apply_overrides("renderer.sward.card_law=false"));
+        REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=false"));
+        CHECK(value(off.specialization, gfx::k_spec_sward_card_law) == ~0u);
+        CHECK(value(on.specialization, gfx::k_spec_sward_card_law) == 1u);
+        CHECK(value(off.specialization, gfx::k_spec_sward_shade) ==
+              value(on.specialization, gfx::k_spec_sward_shade));
+        CHECK(on.specialization.count == off.specialization.count + 1u);
+        CHECK(std::string(on.module) == std::string(off.module));
+      }
+    }
+  }
+}
+
+// R458 (docs/experiments/highlight-occlusion.md): off, no pipeline of any tier carries the constant
+// and every id and value of its word is the one it was; on, the word is the same and that one more.
+TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec, u32 id) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == id) return spec.values[i];
+    return ~0u;
+  };
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.ambient.highlight=false"); }
+  } restore;
+  CHECK_FALSE(highlight_occlusion_tunable());  // the default
+  ScenePipelineFacts facts;
+  for (const bool water : {false, true}) {
+    for (const bool terrain : {false, true}) {
+      for (const bool shadows : {false, true}) {
+        CAPTURE(water);
+        CAPTURE(terrain);
+        CAPTURE(shadows);
+        facts.water = water;
+        facts.terrain = terrain;
+        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=false"));
+        const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
+        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=true"));
+        const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+        CHECK(value(off.specialization, gfx::k_spec_highlight_occlusion) == ~0u);
+        CHECK(value(on.specialization, gfx::k_spec_highlight_occlusion) == 1u);
+        CHECK(on.specialization.count == off.specialization.count + 1u);
+        for (u32 i = 0; i < off.specialization.count; ++i) {
+          const u32 id = off.specialization.ids[i];
+          CHECK(value(on.specialization, id) == off.specialization.values[i]);
+        }
+        CHECK(std::string(on.module) == std::string(off.module));
+      }
+    }
+  }
+}
+
+// G245: the shader's neutral word and the container's default record are one thing said in two
+// modules that do not link each other; this is where both are in reach.
+TEST_CASE("renderer: a sward vertex's neutral word is the container's default record") {
+  const geometry::ClusterFileSwardVertex neutral{};
+  u32 word = 0;
+  static_assert(sizeof(word) == sizeof(neutral));
+  std::memcpy(&word, &neutral, sizeof(word));
+  CHECK(word == gfx::k_sward_shade_neutral);
+}
+
+// W365 (`renderer.water.live_flume_slope`; water-shading.md, "The lobe by a flume's runs"): off,
+// its default, no pipeline's word carries its constant; on, the water modules' pipelines of a scene
+// with a live body carry it, one entry more than off, and no other pipeline does.
+TEST_CASE("renderer: a live body's lobe by a flume's runs keys its water pipelines alone") {
+  struct Held {
+    tunables::Tunable* tunable = tunables::find("renderer.water.live_flume_slope");
+    std::string previous;
+    Held() {
+      REQUIRE(tunable != nullptr);
+      tunable->append_value(previous);
+    }
+    ~Held() {
+      if (tunable != nullptr) (void)tunable->set_from_text(previous);
+    }
+    Held(const Held&) = delete;
+    Held& operator=(const Held&) = delete;
+  } held;
+  const auto word = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_water_live_flume) return spec.values[i];
+    return ~0u;
+  };
+  REQUIRE(gfx::k_resolve_class_water_mask != 0u);
+  CHECK_FALSE(water_live_flume_tunable());  // the default
+  const u32 live = gfx::k_resolve_diagnose_water_live;
+  ScenePipelineFacts wet;
+  wet.water = true;
+  for (const bool shadows : {true, false}) {
+    CAPTURE(shadows);
+    REQUIRE(held.tunable->set_from_text("false"));
+    const ResolvePipelineChoice off = resolve_pipeline_choice(wet, shadows, live);
+    CHECK(word(off.specialization) == ~0u);
+    REQUIRE(held.tunable->set_from_text("true"));
+    const ResolvePipelineChoice on = resolve_pipeline_choice(wet, shadows, live);
+    CHECK(word(on.specialization) == 1u);
+    CHECK(on.specialization.count == off.specialization.count + 1u);
+    CHECK(std::string(on.module) == std::string(off.module));
+    // Water with no live body, and no water.
+    CHECK(word(resolve_pipeline_choice(wet, shadows, 0).specialization) == ~0u);
+    CHECK(word(resolve_pipeline_choice(ScenePipelineFacts{}, shadows, live).specialization) == ~0u);
+  }
+  // The class fold's rule (its own call is read, not run): the water classes, on.
+  for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
+    CAPTURE(c);
+    const bool water_class = (gfx::k_resolve_class_water_mask & (1u << c)) != 0u;
+    gfx::Specialization on;
+    water_live_flume_specialize_class(on, live, c);
+    CHECK(word(on) == (water_class ? 1u : ~0u));
+    gfx::Specialization still;
+    water_live_flume_specialize_class(still, 0u, c);
+    CHECK(still.count == 0u);
+    REQUIRE(held.tunable->set_from_text("false"));
+    gfx::Specialization off;
+    water_live_flume_specialize_class(off, live, c);
+    CHECK(off.count == 0u);
+    REQUIRE(held.tunable->set_from_text("true"));
+  }
+}
+
+// R274 (`renderer.water.live_detail`; water-shading.md, "The flow's own surface"): off, its
+// default, no pipeline's word carries its constant and the word is the one without it; on, the
+// water modules' pipelines of a scene with a live body carry it, one entry more, and no other
+// pipeline does.
+TEST_CASE("renderer: a live body's flow detail keys its water pipelines alone") {
+  struct Held {
+    tunables::Tunable* tunable = tunables::find("renderer.water.live_detail");
+    std::string previous;
+    Held() {
+      REQUIRE(tunable != nullptr);
+      tunable->append_value(previous);
+    }
+    ~Held() {
+      if (tunable != nullptr) (void)tunable->set_from_text(previous);
+    }
+    Held(const Held&) = delete;
+    Held& operator=(const Held&) = delete;
+  } held;
+  const auto word = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_water_live_detail) return spec.values[i];
+    return ~0u;
+  };
+  REQUIRE(gfx::k_resolve_class_water_mask != 0u);
+  CHECK_FALSE(water_live_detail_tunable());  // the default
+  const u32 live = gfx::k_resolve_diagnose_water_live;
+  ScenePipelineFacts wet;
+  wet.water = true;
+  for (const bool shadows : {true, false}) {
+    CAPTURE(shadows);
+    REQUIRE(held.tunable->set_from_text("false"));
+    const ResolvePipelineChoice off = resolve_pipeline_choice(wet, shadows, live);
+    CHECK(word(off.specialization) == ~0u);
+    REQUIRE(held.tunable->set_from_text("true"));
+    const ResolvePipelineChoice on = resolve_pipeline_choice(wet, shadows, live);
+    CHECK(word(on.specialization) == 1u);
+    CHECK(on.specialization.count == off.specialization.count + 1u);
+    CHECK(std::string(on.module) == std::string(off.module));
+    // Water with no live body, and no water.
+    CHECK(word(resolve_pipeline_choice(wet, shadows, 0).specialization) == ~0u);
+    CHECK(word(resolve_pipeline_choice(ScenePipelineFacts{}, shadows, live).specialization) == ~0u);
+  }
+  // The class fold's rule (its own call is read, not run): the water classes, on.
+  for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
+    CAPTURE(c);
+    const bool water_class = (gfx::k_resolve_class_water_mask & (1u << c)) != 0u;
+    gfx::Specialization on;
+    water_live_detail_specialize_class(on, live, c);
+    CHECK(word(on) == (water_class ? 1u : ~0u));
+    gfx::Specialization still;
+    water_live_detail_specialize_class(still, 0u, c);
+    CHECK(still.count == 0u);
+    REQUIRE(held.tunable->set_from_text("false"));
+    gfx::Specialization off;
+    water_live_detail_specialize_class(off, live, c);
+    CHECK(off.count == 0u);
+    REQUIRE(held.tunable->set_from_text("true"));
+  }
+}
+
+// R270 (renderer.md, "A pane not seen through"): the default path pays nothing for the switch,
+// because no description names its constant; with the fact set, exactly the pipelines that shade a
+// material's diffuse do, the resolve and the bounce's sample, and every other description is the
+// one it was. Off any device.
+TEST_CASE("renderer: a pane's share is a constant of the pipelines that shade it, only when set") {
+  // Named at all, at any value: a constant set to 0 is not one that is absent.
+  const auto names = [](const gfx::Specialization& s) {
+    for (u32 i = 0; i < s.count; ++i)
+      if (s.ids[i] == gfx::k_spec_transmit_share) return true;
+    return false;
+  };
+  const auto value = [](const gfx::Specialization& s) {
+    for (u32 i = 0; i < s.count; ++i)
+      if (s.ids[i] == gfx::k_spec_transmit_share) return s.values[i];
+    return 0u;
+  };
+  const auto same_words = [](const gfx::Specialization& a, const gfx::Specialization& b) {
+    return a.count == b.count && std::memcmp(a.ids, b.ids, sizeof(u32) * a.count) == 0 &&
+           std::memcmp(a.values, b.values, sizeof(u32) * a.count) == 0;
+  };
+  for (u32 bits = 0; bits < 8; ++bits) {
+    CAPTURE(bits);
+    ScenePipelineFacts off;
+    off.transmit = (bits & 1u) != 0;  // R235's switch is apart from this one
+    off.water = (bits & 2u) != 0;
+    ScenePipelineFacts on = off;
+    on.pane_share = true;
+    ResolvedSettings resolved;
+    resolved.shadows = (bits & 4u) != 0;
+    resolved.gi_mode = GiMode::Bounce;
+    ScenePipelineOptions options;
+    options.diagnose = gfx::k_resolve_diagnose_sun_pass;  // so the sun pass is described too
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(off, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(on, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 given = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      INFO(scene_pipeline_of(base[i]).shader << " " << scene_pipeline_of(base[i]).entry);
+      CHECK(scene_pipeline_of(base[i]) == scene_pipeline_of(with[i]));
+      CHECK_FALSE(names(base[i].specialization));
+      const bool shades = with[i].slot == ScenePipelineSlot::resolve ||
+                          with[i].slot == ScenePipelineSlot::gi_sample;
+      CHECK(names(with[i].specialization) == shades);
+      if (shades) CHECK(value(with[i].specialization) == 1u);
+      const bool same = same_words(base[i].specialization, with[i].specialization);
+      CHECK(same == !shades);
+      given += shades ? 1u : 0u;
+    }
+    CHECK(given == 2u);
+  }
+}
+
+// R469 (renderer.md, "A clear coat"): the same promise for a coat's constant. The switch is off and
+// no scene holds a coat, so no description names it; where one does, the resolve and the bounce's
+// sample do and nothing else moves. Off any device.
+TEST_CASE("renderer: a clear coat is a constant of the pipelines that shade it only when set") {
+  CHECK_FALSE(clear_coat_enabled());
+  const auto held = [](const gfx::Specialization& s) {
+    for (u32 i = 0; i < s.count; ++i)
+      if (s.ids[i] == gfx::k_spec_scene_coat) return static_cast<i32>(s.values[i]);
+    return -1;
+  };
+  for (u32 bits = 0; bits < 8; ++bits) {
+    CAPTURE(bits);
+    ScenePipelineFacts off;
+    off.specular = (bits & 1u) != 0;
+    off.water = (bits & 2u) != 0;
+    ScenePipelineFacts on = off;
+    on.coat = true;
+    ResolvedSettings resolved;
+    resolved.shadows = (bits & 4u) != 0;
+    resolved.gi_mode = GiMode::Bounce;
+    ScenePipelineOptions options;
+    options.diagnose = gfx::k_resolve_diagnose_sun_pass;  // so the sun pass is described too
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(off, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(on, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 given = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      INFO(scene_pipeline_of(base[i]).shader << " " << scene_pipeline_of(base[i]).entry);
+      CHECK(scene_pipeline_of(base[i]) == scene_pipeline_of(with[i]));
+      CHECK(held(base[i].specialization) == -1);
+      const bool shades = with[i].slot == ScenePipelineSlot::resolve ||
+                          with[i].slot == ScenePipelineSlot::gi_sample;
+      CHECK(held(with[i].specialization) == (shades ? 1 : -1));
+      CHECK(with[i].specialization.count == base[i].specialization.count + (shades ? 1u : 0u));
+      given += shades ? 1u : 0u;
+    }
+    CHECK(given == 2u);
+  }
 }
 
 TEST_CASE("renderer: a load creates its pipeline list, and none after the first frame") {
@@ -289,6 +628,9 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
     case Slot::deform_alloc_tiles:
     case Slot::deform_alloc_scan:
     case Slot::deform_alloc_place: push = sizeof(gfx::DeformAllocParams); break;
+    case Slot::live_fit_pyramid:
+    case Slot::live_fit_spans:
+    case Slot::live_fit_write: push = sizeof(LiveFitPush); break;
     case Slot::motion: push = sizeof(u64); break;
     case Slot::clas_chunks: push = sizeof(gfx::ClusterChunkParams); break;
     case Slot::tlas_references:
@@ -309,6 +651,7 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
     case Slot::trace:
     case Slot::half_sun:
     case Slot::sun_pass:
+    case Slot::water_reflect:
       push = sizeof(u64);
       set = true;
       break;
@@ -358,7 +701,8 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
   if (d.depth_test != depth || d.depth_write != depth) return who + "depth test or write";
   // The specializations: only the sun pass's word, the bounce's and the resolve's are set.
   const bool specialized = d.slot == Slot::half_sun || d.slot == Slot::sun_pass ||
-                           d.slot == Slot::gi_sample || d.slot == Slot::resolve;
+                           d.slot == Slot::gi_sample || d.slot == Slot::resolve ||
+                           d.slot == Slot::water_reflect;
   if (!specialized && d.specialization.count != 0) return who + "specialization set";
   u32 word = 0;
   bool has_word = false;
@@ -499,6 +843,116 @@ TEST_CASE("renderer: the scene's pipeline descriptions are its list on every tie
   CHECK(cases == 6 * 256 + 256 + 8);
 }
 
+TEST_CASE("renderer: the water's reflection pass is described only for a renderer that draws it") {
+  // R380, over every module's facts: without the fact the list and the resolve's word are the ones
+  // before it; with it one compute pipeline more, whose word is the resolve's own but for the
+  // constant that makes the resolve read the pass; and nothing for a scene without water or a
+  // resolve that traces nothing.
+  const auto reads_pass = [](const gfx::Specialization& spec) {
+    bool found = false;
+    for (u32 i = 0; i < spec.count; ++i)
+      found = found || spec.ids[i] == gfx::k_spec_water_reflect_pass;
+    return found;
+  };
+  for (u32 bits = 0; bits < 16; ++bits) {
+    INFO("bits " << bits);
+    ScenePipelineFacts off;
+    off.water = (bits & 1u) != 0;
+    off.terrain = (bits & 2u) != 0;
+    off.stochastic = (bits & 4u) != 0;
+    ScenePipelineFacts on = off;
+    on.water_reflect_pass = true;
+    ResolvedSettings resolved;
+    resolved.shadows = (bits & 8u) != 0;
+    const bool made = off.water && resolved.shadows;
+    const ScenePipelineOptions options;
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(off, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(on, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const gfx::Specialization traced =
+        resolve_pipeline_choice(off, resolved.shadows, options.diagnose).specialization;
+    CHECK(!reads_pass(traced));
+    Vector<ScenePipeline> before;
+    for (const ScenePipelineDesc& d : base) {
+      CHECK(d.slot != ScenePipelineSlot::water_reflect);
+      before.push_back(scene_pipeline_of(d));
+    }
+    Vector<ScenePipeline> rest;
+    u32 passes = 0;
+    for (const ScenePipelineDesc& d : with) {
+      if (d.slot == ScenePipelineSlot::resolve) CHECK(reads_pass(d.specialization) == made);
+      if (d.slot != ScenePipelineSlot::water_reflect) {
+        rest.push_back(scene_pipeline_of(d));
+        continue;
+      }
+      ++passes;
+      CHECK(d.bindless_set);
+      CHECK(std::strcmp(d.entry, "water_reflect_main") == 0);
+      REQUIRE(d.specialization.count == traced.count);
+      for (u32 i = 0; i < traced.count; ++i) {
+        CHECK(d.specialization.ids[i] == traced.ids[i]);
+        CHECK(d.specialization.values[i] == traced.values[i]);
+      }
+    }
+    const bool same = rest == before;
+    CHECK(same);
+    CHECK(passes == (made ? 1u : 0u));
+    CHECK(scene_pipeline_list(on, resolved, options).size() ==
+          scene_pipeline_list(off, resolved, options).size() + passes);
+  }
+}
+
+// W241: a scene with no body `renderer.water.live_levels` left its levels (every scene with the
+// switch off) is described without the fit's three pipelines, and one with a body is that list
+// with the three added, in the descriptions and in the hand-written list alike. Off any device.
+TEST_CASE("renderer: the live bodies' fit is described only for a scene that has one") {
+  for (u32 bits = 0; bits < 4; ++bits) {
+    INFO("bits " << bits);
+    ResolvedSettings resolved;
+    resolved.deform_pass = true;  // a live body is deformed under any settings
+    resolved.rt_chain = (bits & 1u) != 0;
+    resolved.vertex_path = (bits & 2u) != 0;
+    ScenePipelineFacts none;
+    none.water = true;
+    ScenePipelineFacts fitted = none;
+    fitted.live_fit = true;
+    const ScenePipelineOptions options;
+    const gfx::Format colour = gfx::Format::R8G8B8A8Unorm;
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(none, resolved, options, colour);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(fitted, resolved, options, colour);
+    const auto of_the_fit = [](const ScenePipelineDesc& d) {
+      return std::strcmp(d.module, "live_fit") == 0;
+    };
+    u32 named = 0;
+    for (const ScenePipelineDesc& d : base)
+      named += of_the_fit(d) ? 1u : 0u;
+    CHECK(named == 0u);
+    // Every other description in its place, field for field as the name's and the slot's.
+    REQUIRE(with.size() == base.size() + 3u);
+    u32 at = 0;
+    for (const ScenePipelineDesc& d : with) {
+      const std::string wrong = field_error(d, fitted, resolved, options, colour);
+      CHECK_MESSAGE(wrong.empty(), wrong);
+      if (of_the_fit(d)) {
+        ++named;
+        continue;
+      }
+      REQUIRE(at < base.size());
+      const bool same_slot = d.slot == base[at].slot && d.index == base[at].index;
+      CHECK(same_slot);
+      CHECK(std::strcmp(d.entry, base[at].entry) == 0);
+      ++at;
+    }
+    CHECK(named == 3u);
+    CHECK(at == base.size());
+    CHECK(count_of(scene_pipeline_list(none, resolved, options), "live_fit") == 0u);
+    CHECK(count_of(scene_pipeline_list(fitted, resolved, options), "live_fit") == 3u);
+  }
+}
+
 // R226: the switch adds its own pipelines and moves no other. With
 // `ResolvedSettings::trace_raster_drawn_only` clear the described list names nothing of
 // cluster_mesh_drawn_only.slang, so a renderer made with the switch off asks for the pipelines it
@@ -559,5 +1013,239 @@ TEST_CASE("renderer: the drawn-only rasterizer's pipelines are described only un
     CHECK(same);
     CHECK(plain == 1);
     CHECK(masked == (facts.masked ? 1u : 0u));
+  }
+}
+
+// R435 (renderer.md, "A kept structure's instance leaves the traced lists"): where the switch
+// applies, off any device, over every raster and shadow mode a device with rays resolves. A
+// rasterized picture draws from the entries the switch would leave out, and so does a cascade; the
+// cull's pipelines carry the switch for every run of theirs, so it may be on only in a renderer
+// that traces its primary rays and draws no map. A path that ever gives a traced picture the maps
+// fails here before it loses a caster.
+TEST_CASE("renderer: the kept-structure switch is off wherever a rasterizer draws the lists") {
+  struct Switch {
+    tunables::Tunable* tunable = tunables::find("renderer.cull.kept_unlisted");
+    std::string previous;
+    Switch() {
+      REQUIRE(tunable != nullptr);
+      tunable->append_value(previous);
+    }
+    ~Switch() {
+      if (tunable != nullptr) (void)tunable->set_from_text(previous);
+    }
+    Switch(const Switch&) = delete;
+    Switch& operator=(const Switch&) = delete;
+  };
+  const Switch kept;
+  std::string unset;
+  kept.tunable->append_default(unset);
+  CHECK(unset == "false");
+  gfx::DeviceFeatures features;
+  features.mesh_shader = features.buffer_int64_atomics = true;
+  features.acceleration_structure = features.cluster_acceleration_structure = features.ray_query =
+      true;
+  u32 on = 0;
+  u32 maps = 0;
+  for (const char* asked : {"false", "true"}) {
+    REQUIRE(kept.tunable->set_from_text(asked));
+    for (const RasterMode raster :
+         {RasterMode::Direct, RasterMode::Hardware, RasterMode::Software, RasterMode::Auto,
+          RasterMode::Vertex, RasterMode::RayTrace}) {
+      for (const ShadowMode shadows : {ShadowMode::Auto, ShadowMode::Off, ShadowMode::RayTraced,
+                                       ShadowMode::Cascaded, ShadowMode::Hybrid}) {
+        for (const bool forms : {false, true}) {
+          RenderSettings settings;
+          settings.raster = raster;
+          settings.shadows = shadows;
+          settings.rt_static_forms = forms;
+          ResolvedSettings resolved;
+          resolve_settings(settings, features, nullptr, resolved);
+          const std::string value = asked;
+          const u32 raster_mode = static_cast<u32>(raster);
+          const u32 shadow_mode = static_cast<u32>(shadows);
+          CAPTURE(value);
+          CAPTURE(raster_mode);
+          CAPTURE(shadow_mode);
+          CAPTURE(forms);
+          const bool wanted = value == "true" && forms && raster == RasterMode::RayTrace;
+          CHECK(resolved.kept_unlisted == wanted);
+          const bool on_with_maps = resolved.kept_unlisted && resolved.csm;
+          CHECK_FALSE(on_with_maps);
+          on += resolved.kept_unlisted ? 1u : 0u;
+          maps += resolved.csm ? 1u : 0u;
+        }
+      }
+    }
+  }
+  CHECK(on == 5);    // the ray path under each shadow mode, asked for, with forms kept
+  CHECK(maps > 0u);  // the maps were among what was tried
+}
+
+// The constant (435) is on exactly the two pipelines that read it, the cull's instance passes —
+// no ray's: a ray answers for a kept form from the instance's flag alone (R438) — and moves no
+// name, no entry and no other word; clear, no description carries it, so a renderer made with the
+// switch off asks for the pipelines it asked for before.
+TEST_CASE("renderer: the kept-structure constant is on the cull's instance passes alone") {
+  using Slot = ScenePipelineSlot;
+  const auto reads = [](Slot slot) {
+    return slot == Slot::cull_instances || slot == Slot::cull_node_instances;
+  };
+  // The value `spec` gives `id`, or ~0 for none.
+  const auto value_of = [](const gfx::Specialization& spec, u32 id) {
+    for (u32 i = 0; i < spec.count; ++i) {
+      if (spec.ids[i] == id) return spec.values[i];
+    }
+    return ~0u;
+  };
+  u32 carried = 0;
+  for (u32 bits = 0; bits < 16; ++bits) {
+    ScenePipelineFacts facts;
+    facts.masked = (bits & 1u) != 0;
+    facts.foliage = facts.masked;
+    facts.water = (bits & 2u) != 0;
+    facts.terrain = (bits & 4u) != 0;
+    facts.rt_cache = true;
+    facts.dynamic = true;
+    ResolvedSettings resolved;
+    resolved.ray_path = true;
+    resolved.rt_chain = true;
+    resolved.settings.raster = RasterMode::RayTrace;
+    resolved.shadows = (bits & 8u) != 0;
+    resolved.gi_mode = resolved.shadows ? GiMode::Bounce : GiMode::Off;
+    ScenePipelineOptions options;
+    options.diagnose = gfx::k_resolve_diagnose_sun_pass;
+    ResolvedSettings with = resolved;
+    with.kept_unlisted = true;
+    const Vector<ScenePipelineDesc> off =
+        describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> on =
+        describe_scene_pipelines(facts, with, options, gfx::Format::R8G8B8A8Unorm);
+    CAPTURE(bits);
+    REQUIRE(off.size() == on.size());
+    u32 here = 0;
+    for (u32 i = 0; i < off.size(); ++i) {
+      CAPTURE(i);
+      const bool same_slot = off[i].slot == on[i].slot && off[i].index == on[i].index;
+      CHECK(same_slot);
+      const bool same_name = scene_pipeline_of(off[i]) == scene_pipeline_of(on[i]);
+      CHECK(same_name);
+      CHECK(value_of(off[i].specialization, gfx::k_spec_kept_unlisted) == ~0u);
+      const bool wanted = reads(on[i].slot);
+      CHECK(value_of(on[i].specialization, gfx::k_spec_kept_unlisted) == (wanted ? 1u : ~0u));
+      here += wanted ? 1u : 0u;
+      CHECK(on[i].specialization.count == off[i].specialization.count + (wanted ? 1u : 0u));
+      for (u32 k = 0; k < off[i].specialization.count; ++k) {
+        CHECK(value_of(on[i].specialization, off[i].specialization.ids[k]) ==
+              off[i].specialization.values[k]);
+      }
+    }
+    CHECK(here == 2u);
+    carried += here;
+  }
+  CHECK(carried == 16u * 2u);
+}
+
+// R162: the sun's ray on alternating pixels takes the sun pass's slot and nothing else. Off, no
+// description names its module; on, the descriptions and the hand-written list are the same but for
+// that slot's module and entry, with the push constant and the constants of the pass it stands for;
+// and with no sun pass described the switch moves nothing. Off any device.
+TEST_CASE("renderer: the alternating sun pass is described only in the sun pass's place") {
+  for (u32 bits = 0; bits < 8; ++bits) {
+    ScenePipelineFacts facts;
+    facts.water = (bits & 1u) != 0;
+    facts.foliage = (bits & 2u) != 0;
+    ScenePipelineOptions options;
+    options.diagnose = (bits & 4u) != 0 ? gfx::k_resolve_diagnose_sun_pass : 0u;
+    ResolvedSettings off;
+    off.settings.raster = RasterMode::Hardware;
+    off.shadows = true;
+    ResolvedSettings on = off;
+    on.sun_alternate = true;
+    INFO("bits " << bits);
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(facts, off, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(facts, on, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 changed = 0;
+    u32 named_off = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      named_off += base[i].module != nullptr && std::strcmp(base[i].module, "sun_alternate") == 0
+                       ? 1u
+                       : 0u;
+      CHECK(base[i].slot == with[i].slot);
+      CHECK(base[i].push_bytes == with[i].push_bytes);
+      const bool same = scene_pipeline_of(base[i]) == scene_pipeline_of(with[i]);
+      if (same) continue;
+      ++changed;
+      CHECK(with[i].slot == ScenePipelineSlot::sun_pass);
+      CHECK(std::strcmp(with[i].module, "sun_alternate") == 0);
+      CHECK(std::strcmp(with[i].entry, "sun_alternate_main") == 0);
+      CHECK(with[i].bindless_set == base[i].bindless_set);
+    }
+    CHECK(named_off == 0);
+    CHECK(changed == (options.diagnose != 0u ? 1u : 0u));
+    const Vector<ScenePipeline> listed_off = scene_pipeline_list(facts, off, options);
+    const Vector<ScenePipeline> listed_on = scene_pipeline_list(facts, on, options);
+    CHECK(count_of(listed_off, "sun_alternate") == 0);
+    CHECK(count_of(listed_on, "sun_alternate") == changed);
+    CHECK(count_of(listed_on, "resolve_half_sun") + changed ==
+          count_of(listed_off, "resolve_half_sun"));
+    CHECK(listed_on.size() == listed_off.size());
+  }
+}
+
+// R162: **whatever specializes the sun pass specializes the alternating one**, or the two leave
+// different pixels unasked and the resolve reads an answer nobody traced. Every description's
+// constants are compared across the switch, plainly and with G267's blade section on, whose
+// constant only the sun pass and the resolve carry; that half waits for the tunable to be in the
+// tree and says so. It holds the descriptions. The queue makes the same pipeline by its own lines
+// (`make_fact_pipelines`), which no case off a device reaches.
+TEST_CASE("renderer: the alternating sun pass carries every constant the sun pass does") {
+  ScenePipelineOptions options;
+  options.diagnose = gfx::k_resolve_diagnose_sun_pass;
+  ResolvedSettings off;
+  off.settings.raster = RasterMode::Hardware;
+  off.shadows = true;
+  ResolvedSettings on = off;
+  on.sun_alternate = true;
+  // How many constants the sun pass has, after holding the two descriptions alike.
+  const auto constants = [&](const ScenePipelineFacts& facts) {
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(facts, off, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(facts, on, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 count = 0;
+    u32 sun_passes = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      const gfx::Specialization& a = base[i].specialization;
+      const gfx::Specialization& b = with[i].specialization;
+      bool same = a.count == b.count;
+      for (u32 k = 0; same && k < a.count; ++k)
+        same = a.ids[k] == b.ids[k] && a.values[k] == b.values[k];
+      INFO("description " << i);
+      CHECK(same);
+      if (base[i].slot != ScenePipelineSlot::sun_pass) continue;
+      ++sun_passes;
+      count = a.count;
+    }
+    CHECK(sun_passes == 1);
+    return count;
+  };
+  tunables::Tunable* section = tunables::find("renderer.sward.blade_section");
+  if (section == nullptr) MESSAGE("no renderer.sward.blade_section in this tree: compared plainly");
+  for (const bool water : {false, true}) {
+    ScenePipelineFacts facts;
+    facts.water = water;
+    INFO("water " << water);
+    const u32 plain = constants(facts);
+    if (section == nullptr) continue;
+    std::string previous;
+    section->append_value(previous);
+    REQUIRE(section->set_from_text("true"));
+    const u32 sectioned = constants(facts);
+    REQUIRE(section->set_from_text(previous));
+    CHECK(sectioned == plain + 1);  // or the comparison above compared nothing new
   }
 }

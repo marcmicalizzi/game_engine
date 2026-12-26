@@ -1,4 +1,5 @@
 #include <core/base/assert.h>
+#include <systems/renderer/page_sward.h>
 #include <systems/renderer/streaming.h>
 
 #include <algorithm>
@@ -98,7 +99,7 @@ void GeometryStreamer::destroy() noexcept {
   // outlive the source that owns it, and `release` waits.
   if (source_ != nullptr) {
     for (u32 p = 0; p < load_of_page_.size(); ++p) {
-      if (load_of_page_[p] != PageSource::k_no_load) source_->release(load_of_page_[p]);
+      if (load_of_page_[p] != PageSource::k_no_load) end_load(p);
     }
   }
   source_ = nullptr;
@@ -244,6 +245,7 @@ void GeometryStreamer::copy_page(u32 page, u32 slot, u8* dst) {
       u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
   put(mesh.triangles.data() + desc.first_triangle, stage.triangles,
       u64{desc.triangle_count} * sizeof(u32));
+  stage_page_sward(data, page, stage.sward, dst);  // G313
   if (!stage.ray_tracing) return;
   put(mesh.vertices.data() + desc.first_vertex, stage.vertices,
       u64{desc.vertex_count} * sizeof(Vec3));
@@ -260,17 +262,37 @@ void GeometryStreamer::give_back_slot(u32 page) noexcept {
   free_slots_.push_back(slot);
 }
 
-void GeometryStreamer::cancel_load(u32 page) {
-  if (source_ == nullptr || load_of_page_[page] == PageSource::k_no_load) return;
+bool GeometryStreamer::start_load(u32 page) {
+  u32 pool_slot = 0;
+  if (!take_slot(page, pool_slot)) return false;
+  u32 handle = PageSource::k_no_load;
+  if (!source_->begin(page, handle)) {
+    give_back_slot(page);
+    return false;
+  }
+  load_of_page_[page] = handle;
+  manager_.hold(page, true);
+  return true;
+}
+
+void GeometryStreamer::end_load(u32 page) {
   source_->release(load_of_page_[page]);
   load_of_page_[page] = PageSource::k_no_load;
+  manager_.hold(page, false);
+}
+
+void GeometryStreamer::cancel_load(u32 page) {
+  if (source_ == nullptr || load_of_page_[page] == PageSource::k_no_load) return;
+  end_load(page);
   if (resident_[page] == 0) give_back_slot(page);
 }
 
-// A page whose reads are in flight can still be evicted by the manager, because the manager's
-// residency and the pool's are two different things and only the pool's knows about the read.
-// `apply_evictions` cannot see it — it walks the pages the *pool* holds — so the cancellation is
-// its own pass, and it is what keeps a load slot and a pool slot from leaking one per eviction.
+// Ends the read of a page the manager no longer holds. An eviction no longer makes one, because a
+// page whose read is in flight is held (`start_load`): the hold wins, and a read that has begun
+// lands and is staged even when the view has stopped wanting its page, which then goes as any
+// page does. What is left is a manager whose residency went some other way, and there
+// `apply_evictions` cannot see the read — it walks the pages the *pool* holds — so without this
+// pass a load slot and a pool slot would leak for each.
 void GeometryStreamer::cancel_stale_loads() {
   if (source_ == nullptr) return;
   const geometry::PageResidency& held = manager_.page_residency();
@@ -308,14 +330,7 @@ bool GeometryStreamer::steal_load_for(u32 head) {
 void GeometryStreamer::prefetch(u32 page) {
   if (source_ == nullptr || load_of_page_[page] != PageSource::k_no_load) return;
   if (source_->in_flight() >= source_->capacity() || free_slots_.empty()) return;
-  u32 pool_slot = 0;
-  if (!take_slot(page, pool_slot)) return;
-  u32 handle = PageSource::k_no_load;
-  if (!source_->begin(page, handle)) {
-    give_back_slot(page);
-    return;
-  }
-  load_of_page_[page] = handle;
+  start_load(page);
 }
 
 // One attempt to put a page in the pool. `remaining` is the frame's upload budget over what is
@@ -338,18 +353,18 @@ GeometryStreamer::Stage GeometryStreamer::stage_page(u32 page, u8* ring, u64 rin
     return Stage::done;
   }
 
-  u32 handle = load_of_page_[page];
+  const u32 handle = load_of_page_[page];
   if (handle == PageSource::k_no_load) {
     if (bytes > requested) return Stage::blocked;
     if (source_->in_flight() >= source_->capacity()) return Stage::blocked;
-    if (!free_one_slot()) return Stage::blocked;
-    u32 pool_slot = 0;
-    if (!take_slot(page, pool_slot)) return Stage::blocked;
-    if (!source_->begin(page, handle)) {
-      give_back_slot(page);
+    // Held while room is made for it: an admitted page with no read yet can be the least recently
+    // used, and one that evicted itself would leave `steal_load_for` to begin a read for a page the
+    // manager no longer has. Let go again when no read begins, so the next frame may take it.
+    manager_.hold(page, true);
+    if (!free_one_slot() || !start_load(page)) {
+      manager_.hold(page, false);
       return Stage::blocked;
     }
-    load_of_page_[page] = handle;
     requested -= bytes;
     ++stats_.load_waits;
     return Stage::pending;
@@ -391,11 +406,12 @@ GeometryStreamer::Stage GeometryStreamer::stage_page(u32 page, u8* ring, u64 rin
   std::memcpy(dst, source_->bytes(handle), static_cast<usize>(bytes));
   // The two blocks the host owns, written over whatever the read left: the descriptors have to
   // carry *this* slot's offsets, and the 8-bit indices are packed from the triangles that just
-  // landed rather than read a second time.
+  // landed rather than read a second time. And the sward's records, where the scene keeps any: the
+  // host has them whatever the source, and no source writes their block (G313).
   patch_clusters(page, pool_slot, dst);
   pack_indices(page, dst);
-  source_->release(handle);
-  load_of_page_[page] = PageSource::k_no_load;
+  stage_page_sward(scene_->data(), page, scene_->page_stage_layout(page).sward, dst);
+  end_load(page);
   uploads_.push_back(Upload{page, pool_slot, ring_base + at});
   at += bytes;
   remaining -= bytes;
@@ -430,9 +446,10 @@ u64 GeometryStreamer::prepare(u32 slot) {
   retire_slots();
   // Evict once, at the top of the frame. The pool's slot count is the largest number of pages the
   // byte budget can ever hold (`GpuScene::create_streaming`), so the budget may be briefly
-  // exceeded between an admission and the next frame's eviction; what it can never do is run out
-  // of slots, which is the property that keeps an eviction a slot handed back rather than a
-  // reshuffle of the pool.
+  // exceeded between an admission and the next frame's eviction, and stand exceeded by the pages
+  // whose reads are in flight, which are held (R520); what it can never do is run out of slots,
+  // which is the property that keeps an eviction a slot handed back rather than a reshuffle of the
+  // pool.
   stats_.evictions += manager_.evict_to_budget();
   apply_evictions();
   cancel_stale_loads();
@@ -522,6 +539,9 @@ u64 GeometryStreamer::prepare(u32 slot) {
     words[p] = resident_[p];
     pool_pages += resident_[p];
   }
+  // R227: the pages staged above (`at` is where the ring's share ends) and the words.
+  scene_->transfer().add(TransferPath::Streamed, at);
+  scene_->transfer().add(TransferPath::Params, u64{scene_->page_count()} * sizeof(u32));
 
   stats_.pages_resident = manager_.resident_pages();
   stats_.pool_pages = pool_pages;
@@ -658,6 +678,11 @@ void GeometryStreamer::record_uploads(gfx::CommandList commands) {
          u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
     copy(scene_->triangles.buffer, stage.triangles, triangle_base * sizeof(u32),
          u64{desc.triangle_count} * sizeof(u32));
+    if (stage.sward != 0) {  // G313: into the attributes' tail, a record a pool vertex
+      constexpr u64 k_record = sizeof(geometry::ClusterFileSwardVertex);
+      copy(scene_->attributes.buffer, stage.sward, scene_->page_sward_at() + vertex_base * k_record,
+           u64{desc.vertex_count} * k_record);
+    }
     if (!rt) continue;
     copy(scene_->vertices.buffer, stage.vertices, vertex_base * sizeof(Vec3),
          u64{desc.vertex_count} * sizeof(Vec3));

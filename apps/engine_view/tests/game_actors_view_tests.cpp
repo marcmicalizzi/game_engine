@@ -43,13 +43,8 @@ struct Run {
 
 Run run_view(const std::vector<std::string>& args) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
-  std::vector<std::string_view> argv;
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(exe, args, run.output);
   return run;
 }
 
@@ -380,7 +375,7 @@ TEST_CASE(
   REQUIRE_MESSAGE(first.exit_code == 0, first.output);
   JsonValue a;
   REQUIRE_MESSAGE(summary_of(first, a), first.output);
-  CHECK(number(at(a, {"interactive", "game", "abi"})) == 13.0);  // built against the header's ABI
+  CHECK(number(at(a, {"interactive", "game", "abi"})) == 14.0);  // built against the header's ABI
   const JsonValue* bar = bar_of(a);
   REQUIRE_MESSAGE(bar != nullptr, first.output.substr(0, 2000));
   const JsonValue* path = bar->find("path");
@@ -569,7 +564,7 @@ TEST_CASE(
   }
   const JsonValue& old_run = summaries[0];
   CHECK(number(at(old_run, {"interactive", "game", "abi"})) == 7.0);
-  CHECK(number(at(summaries[1], {"interactive", "game", "abi"})) == 13.0);
+  CHECK(number(at(summaries[1], {"interactive", "game", "abi"})) == 14.0);
   // It circled the bar 240 ticks with `actor_place` and read its state each tick without the host
   // writing past the 136 bytes it owns (the guard behind the struct is counted in its state).
   CHECK(number(at(old_run, {"interactive", "game", "state", "actor_ticks"})) == 240.0);
@@ -755,7 +750,7 @@ TEST_CASE(
     return;
   }
   REQUIRE_MESSAGE(first.exit_code == 0, first.output);
-  CHECK(number(at(a, {"interactive", "game", "abi"})) == 13.0);
+  CHECK(number(at(a, {"interactive", "game", "abi"})) == 14.0);
   // The first tick's five refused calls (four bits each): too many weights, a NaN weight, a scale
   // of 5, of 0.1 and NaN, all InvalidArgument (6); and the actor kept its scale through them.
   const JsonValue* state_a = at(a, {"interactive", "game", "state"});

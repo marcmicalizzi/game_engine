@@ -230,13 +230,18 @@ TEST_CASE("the audio thread allocates nothing and logs nothing, whatever the com
     CHECK(total.log_records == 0u);
   }
 
-  // The counters count: an allocation on the counting thread is seen, and so is a record.
+  // The counters count: an allocation on the counting thread is seen, and so is a record. Where
+  // `operator new` is not replaced (above) nothing counts the probe, so its count is not checked.
   t_allocations = 0;
   t_counting = true;
   void* probe = ::operator new(16);
   t_counting = false;
   ::operator delete(probe);
+#if ENGINE_AUDIO_TEST_COUNTS_NEW
   CHECK(t_allocations == 1u);
+#else
+  MESSAGE("the probe's count is not checked: operator new is not counted in this build");
+#endif
   const u64 before = sink.records.load();
   {
     log::Category probe_category{"audio.test.probe"};
@@ -294,6 +299,70 @@ TEST_CASE("a streamed voice's reads allocate nothing and log nothing, running dr
   mixer.update();
   CHECK(mixer.control_stats().stream_plays >= 3u);
   CHECK(mixer.stats().underrun_frames > 0u);
+  CHECK(total.new_calls == 0u);
+  CHECK(total.engine_allocations == 0u);
+  CHECK(total.log_records == 0u);
+  log::reset_levels();
+  log::remove_sink(&sink);
+}
+
+// The same contract with the vector-base panner mixing (S40), on the layout with heights: mono and
+// stereo sources moving over and under the listener, a wide one, a 2D one. Fails when a decode
+// works its spans out in memory of its own, or logs a direction no span holds. Its table is made
+// when the mixer is, before anything is counted.
+TEST_CASE("the vector-base panner allocates nothing and logs nothing on the audio thread") {
+  CountingSink sink;
+  log::add_sink(&sink);
+  log::set_global_min_level(log::Level::Trace);
+  std::string spec_error;
+  REQUIRE(log::apply_level_spec("trace", &spec_error));
+
+  ClipStore clips;
+  MixerConfig config;
+  config.voices = 4;
+  config.layout = ChannelLayout::Surround714;
+  config.decoder = &k_vbap_panner;
+  Mixer mixer(clips, config);
+  const Vector<f32> tone = exact_sine(4800, 48, 0.3f);
+  const Vector<f32> pair = exact_sine(4800, 48, 0.2f, 2);
+  const ClipHandle tone_clip = clips.add_pcm(Id128{9, 4}, tone, 1);
+  const ClipHandle pair_clip = clips.add_pcm(Id128{9, 5}, pair, 2);
+  VoiceHandle voices[4];
+  for (u32 v = 0; v < 4; ++v) {
+    PlayParams p;
+    p.clip = v == 1u ? pair_clip : tone_clip;
+    p.loop = true;
+    p.source.flags = v == 3u ? k_source_2d : u8{0};
+    p.source.position = Vec3{1.0f, 0.0f, -2.0f};
+    voices[v] = mixer.play(p);
+    REQUIRE_FALSE(voices[v].is_null());
+  }
+
+  Vector<f32> out;
+  out.resize_exact(4000u * mixer.channels());
+  Counted total;
+  f32 heard_above = 0.0f;  // what the first top speaker was given: the panner did mix
+  for (u32 block = 0; block < 40; ++block) {
+    mixer.update();
+    for (u32 v = 0; v < 3; ++v) {
+      SourceSpatial s;
+      s.position = Vec3{static_cast<f32>((block + v) % 9u) - 4.0f,
+                        static_cast<f32>((block * 2u + v) % 11u) - 5.0f,
+                        static_cast<f32>((block * 3u + v) % 7u) - 3.0f};
+      s.spread = v == 2u ? 0.5f : 0.0f;
+      mixer.set_source(voices[v], s);
+    }
+    const u32 frames = block % 2u == 0 ? 480u : 4000u;
+    const Counted c = render_counted(mixer, out.data(), frames, sink);
+    total.new_calls += c.new_calls;
+    total.engine_allocations += c.engine_allocations;
+    total.log_records += c.log_records;
+    for (u32 i = 0; i < frames; ++i) {
+      const f32 sample = out[i * mixer.channels() + 8u];
+      heard_above = sample > heard_above ? sample : heard_above;
+    }
+  }
+  CHECK(heard_above > 0.0f);
   CHECK(total.new_calls == 0u);
   CHECK(total.engine_allocations == 0u);
   CHECK(total.log_records == 0u);
@@ -448,6 +517,46 @@ TEST_CASE("a device change reopens the output, and the mixer carries on where it
   CHECK(std::string(device_event_name(0)) == "none");
   CHECK(std::string(device_event_name(static_cast<u32>(DeviceEvent::Rerouted))) == "rerouted");
   log::remove_sink(&ring);
+}
+
+// An output asked for by a name no device has is refused on every machine, but not by the same
+// return of `open_device` (backend.cpp): where no platform API starts there is no context to undo;
+// where one starts and lists no endpoint, the name is never looked at; and only where the list
+// holds an endpoint is the name what refuses it. All three come before anything is probed, so no
+// endpoint is opened on any of them. The case holds what is true of all three, and prints the one
+// it took.
+TEST_CASE("an output named after no device opens none, and lets go of what it asked with") {
+  ClipStore clips;
+  Mixer mixer(clips);
+  Output output(mixer);
+  OutputConfig config;
+  config.backend = OutputBackend::Device;
+  config.device = "no playback device has this name";
+  const auto refused_before_a_probe = [&] {
+    const std::string& reason = output.fallback_reason();
+    return reason == "no platform audio API initialized" || reason == "no playback device" ||
+           reason == "no playback device named '" + config.device + "'";
+  };
+  config.fall_back_to_null = false;
+  CHECK_FALSE(output.open(config));
+  CHECK_FALSE(output.is_open());
+  MESSAGE("refused by: " << output.fallback_reason());
+  CHECK(refused_before_a_probe());
+
+  config.fall_back_to_null = true;
+  REQUIRE(output.open(config));
+  MESSAGE("fell back to the null backend: " << output.fallback_reason());
+  CHECK(refused_before_a_probe());
+  CHECK(output.backend() == OutputBackend::Null);
+  CHECK(output.device().name.empty());
+  // Reopening asks for the same name again, and lets go again.
+  output.notify(DeviceEvent::Lost);
+  CHECK(output.update());
+  CHECK(refused_before_a_probe());
+  CHECK(output.backend() == OutputBackend::Null);
+  Vector<f32> block(960, 1.0f);
+  output.render(block.data(), 480);
+  CHECK(block[0] == 0.0f);
 }
 
 TEST_CASE(

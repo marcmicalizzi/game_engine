@@ -10,16 +10,23 @@ preset, leaves the module, its tests, its bench, and the Jolt download out of th
 entirely.
 
 **Owned data.** The `physics::World` owns everything: the backend's body table, the shape table
-(shapes are immutable and shared by handle), the soft-body table with its attachments, the
-debris ring, and the contact buffer of the last step. Nothing else may hold a backend object.
+(shapes are immutable and shared by handle), the constraint table, the soft-body table with its
+attachments, the debris ring, and the contact buffer of the last step. Nothing else may hold a backend object.
 Transforms read out of a `World` are copies; the world is the source of truth between steps and
 the only thing that advances it is `step()`.
 
 **Invariants.**
 - No public header names a `JPH` type, includes a Jolt header, or is affected by Jolt's build
   flags. The backend lives behind `World::Impl` in `src/`.
-- A handle is `SlotMap`-shaped: a stale or null `BodyId`, `ShapeId`, or `SoftBodyId` fails every
-  lookup rather than aliasing a live object.
+- A handle is `SlotMap`-shaped: a stale or null `BodyId`, `ShapeId`, `SoftBodyId` or
+  `ConstraintId` fails every lookup rather than aliasing a live object.
+- No constraint outlives a body it holds: destroying a body destroys its constraints first, in the
+  order of their handles.
+- A constraint past `WorldOptions::max_constraints` is refused with `LimitReached` and counted in
+  `WorldStats::constraints_refused`; those already made are untouched, and none is dropped in
+  silence.
+- A sensor pushes nothing and is pushed by nothing; every contact event it is in says so
+  (`ContactEvent::sensor`).
 - `layers_collide` is symmetric, and `Layer::Query` collides with nothing.
 - A shape that bodies still reference cannot be destroyed (`destroy_shape` returns false).
 - The step is fixed and reads no wall clock. `tick()` counts steps and nothing else.
@@ -47,7 +54,10 @@ the only thing that advances it is `step()`.
 **Public API.** Points in the world are `WorldPos` and everything else is `Vec3`
 ([Far from the origin](#far-from-the-origin)). `domain/physics/types.h`: `BodyTransform` (a
 `WorldPos` and a rotation: where a body is), `Status`/`status_name`, `Layer`/`layer_name`/
-`layers_collide`/`LayerMask`, `MotionType`, and the three handle types.
+`layers_collide`/`LayerMask`, `MotionType`, and the four handle types.
+`domain/physics/constraints.h` ([Constraints](#constraints)): `ConstraintEnds`, `MotorMode`,
+`MotorDesc`, and the four descriptions, `FixedConstraintDesc`, `DistanceConstraintDesc`,
+`HingeConstraintDesc` and `SliderConstraintDesc`.
 `domain/physics/soft_body.h`: `SoftEdge`, `SoftVolumeConstraint`, `AttachmentKind`,
 `SoftAttachment`, `SoftBodyDesc`, `k_soft_body_constraint_batch` and `soft_body_solve_width`,
 and the two cage builders `build_cloth_sheet` and `build_lattice_volume` with
@@ -56,17 +66,21 @@ their `ClothSheet` and `LatticeVolume` results.
 constants `k_deformable_ambient_budget_ms` / `k_deformable_hero_budget_ms`, the cage sizing
 constants and `cage_size_verdict`, `volume_compliance_for`, and `SoftBodyBudget`. `domain/physics/physics.h`: `WorldOptions`,
 `WorldStats`, `temp_allocator_size_for`, `CompoundChild`, `HeightfieldDesc`, `BodyDesc`,
-`RayHit`, `ShapeHit`, `ContactPhase`, `ContactEvent`, and `World` itself — shape creation
+`RayHit`, `ShapeHit`, `OverlapHit`, `ContactPhase`, `ContactEvent`, and `World` itself — shape creation
 (box, sphere, capsule, convex hull, triangle mesh, heightfield, compound), what the backend holds
 for a shape (`shape_memory`: bytes and triangles, its own or with its children), shapes built on
 a worker and adopted on the world's thread (`BuiltShape`, `BuiltChild`, `build_mesh`,
 `build_compound`, `built_memory`, `built_shape_count`, `adopt_shape`; [below](#shapes-built-on-a-worker)), body creation and
 destruction, transform and velocity access, `move_kinematic`, activation and sleep, the batch
-`read_transforms`, `spawn_debris`, soft-body creation and `read_soft_body_vertices` (relative to
-an origin the caller names), `cast_ray`, `cast_shape`, `step`, `contact_events`, and `stats`. `domain/physics/character.h`
+`read_transforms`, constraints (`create_constraint`, `destroy_constraint`,
+`set_constraint_enabled`, `set_motor`, `hinge_angle`, `slider_offset`), `spawn_debris`, soft-body
+creation and `read_soft_body_vertices` (relative to an origin the caller names), `cast_ray`,
+`cast_shape`, `cast_sphere`, `overlap_shape`, `overlap_sphere`, `step`, `contact_events`, and
+`stats`. `domain/physics/character.h`
 ([The character](#the-character)): `Ground`/`ground_name`, `CharacterConfig`, `CharacterInput`,
 `CharacterState`, `hash_character_state`, and `CharacterBody` — `create`, `step`, `teleport`,
-`state`, `feet`, `eye`, `hash`.
+`state`, `feet`, `eye`, `hash`. `domain/physics/buoyancy.h` ([Floating](#floating)): `WaterPiece`,
+`BuoyancySettings`.
 
 **Depends on.** `base`, `containers`, `math`, `hash` (the character's state chain), `time`,
 `jobs`, `log`.
@@ -109,6 +123,146 @@ down — a release after would reach freed memory — and `shutdown` asserts tha
 
 **`cast_sphere(start, radius, sweep, &hit)`** sweeps a sphere the call makes on its stack — Jolt's `SphereShape`, embedded so its reference count never frees it — and never puts it in the shape table, where `cast_shape` sweeps a shape the table holds. **Why**: a game module asks with whatever radius its animal has, and a shape made for each would change the ids every later shape is given (the collision's proxies and compounds are adopted into the table as the walker's ring moves, and a replay must make the same ones). The answer is `cast_shape`'s: the deepest point, the normal from the hit body towards the sphere, the fraction along the sweep, and the child.
 
+## What a shape overlaps
+
+**`overlap_shape(shape, transform, hits, mask)` and `overlap_sphere(center, radius, hits, mask)`**
+(roadmap S23; built and run in `msvc-debug` 2026-12-23) list every rigid body the shape touches where
+it stands: each once, sorted by `BodyId`, with the child of its compound the shape is deepest in
+([Which piece a cast hit](#which-piece-a-cast-hit)). They return true when there is any. The list is
+emptied first and keeps its storage, so a caller that asks every tick allocates once. The mask is the
+casts', and as there the collision table is not consulted. The sphere is the call's own and makes no
+shape, for [the reason `cast_sphere`'s is](#a-sphere-of-any-radius).
+
+- **Sorted, because the backend's order is its tree's**: which body a query meets first depends on
+  how the broadphase was last rebuilt, and an answer a game acts on in order would carry that.
+- **A mesh or a heightfield is no shape to ask with** (false): it is a surface with no inside, and
+  the backend has no test of one surface against another. As the body met it is found wherever its
+  surface is touched, from either side; a shape wholly behind the surface and clear of it touches
+  nothing.
+- **Asked on the world's own thread, between steps**, as the casts are: it reads the body table and
+  takes no lock on it.
+- **Soft bodies are not listed**, since no `BodyId` names one.
+- The shape is asked about relative to its own place, as a cast is
+  ([Far from the origin](#far-from-the-origin)).
+
+## Constraints
+
+Roadmap S23; built and run in `msvc-debug` 2026-12-23. Four kinds of joint between two rigid bodies,
+or between one and the world: **fixed** (a weld), **distance** (a rod where the two lengths are
+equal, a rope where the smaller is zero), **hinge** and **slider**, the last two with limits and a
+motor. `World::create_constraint` takes any of the four descriptions of
+[`constraints.h`](../../domain/physics/include/domain/physics/constraints.h) and gives a
+`ConstraintId`.
+
+**An end is described in its own body's frame** — the frame its shape's points are in, whose origin
+`body_transform` returns — so nothing in a description is a world coordinate, and the backend's
+centre-of-mass frame stays the module's business. A null second body is the world: then
+`ConstraintEnds::world_anchor`, a `WorldPos`, says where, and the second body's axes are the world's.
+**An angle and an offset are of `a` seen from `b`**: a door is `a` and its frame `b`. A hinge reads
+zero where the two normals line up and wraps at half a turn.
+
+**A constraint to the world is one to a body of its own.** The backend offers a fixed body for this,
+but it stands at the origin and holds the anchor as a float from there, which at 420 km puts a hinge
+up to 1.6 cm from where it was asked for. The module makes a static body with no shape at the anchor
+instead, whose position is a double. It is outside the body table and the broadphase, so it takes no
+place in `max_bodies`, changes no other body's id, and nothing can meet it.
+
+**What destroying does.** Destroying a body destroys its constraints first, in the order of their
+handles, whichever end it was; so does the debris pool when it recycles a piece. `contains` answers
+false for their ids from then on, and nothing makes them again when the body is made again: that is
+its maker's to do ([bodies](bodies.md#joints-and-tiers) has the case of a tier). Each body has a
+list threaded through its own constraints, so this reads those and no others, and making one costs a
+walk along the two bodies' lists. The lists' heads are an array of their own, by the body's slot,
+and not a field of the body's 32-byte entry, which `read_transforms` reads for every body it is
+asked about and which would have grown to 40 for something only these calls want. Destroying,
+disabling, enabling or driving a constraint wakes both ends, since what held them has changed;
+making one does not, so a scene that is built asleep stays asleep. A disabled constraint keeps its
+handle and still costs the backend a look a step; one that is off for good is better destroyed.
+
+**What is refused**, rather than left to the backend, which asserts or does nothing: a body that is
+gone (`NotFound`, which is not the null that means the world), two ends neither of which can move
+(`Unsupported`), and as `InvalidArgument` a body held to itself, an axis or a frame with no
+direction, limits that leave out the pose they are measured from or that are equal (a weld), and a
+motor that is on and names no force. **A motor names its force** (newtons for a slider, newton metres
+for a hinge) because the backend's default is unlimited, and an unlimited motor throws whatever it is
+attached to. A velocity motor drives at a speed; a position motor is a spring to a place inside the
+limits, given as a frequency and a damping ratio.
+
+**Connected bodies still collide** when their layers do, so a door's edge must clear its frame. The
+backend can switch one pair off through a collision group, and the module gives bodies none: a group
+is a word on every body and a table to own, which belongs with ragdolls ([What is not wrapped
+yet](#what-is-not-wrapped-yet)).
+
+**How well a joint holds.** The step moves each body along a straight line and then pulls the joint
+together, twice taking back a fifth of what is left. A point `c` metres from the centre of a body
+turning at `w` leaves by `c (w dt)² / 2` a step, and what stays is 1.78 times that: 3.6 mm for a
+metre-long rod falling through the bottom of its swing at 60 Hz (3.3 measured), and a quarter of
+that at 120 Hz or with two `sub_steps`. `tests/constraint_tests.cpp` holds each case to that
+arithmetic.
+
+**A hinge thrown at its limit comes off it again**, at a twentieth of its speed: a rod thrown at
+3 rad/s stopped within a step's turn of the limit and then drifted back at 0.145 rad/s, to 0.15 rad
+inside it 90 steps after the throw (`msvc-debug`, 2026-12-23). The backend starts each step from the
+last one's impulses, so the blow is not resolved in one step's iterations, and nothing pushes the
+rod back. The limit still holds: pressed onto it by a motor, the rod rests there. The limit and the
+held point pull against each other, so an error there shrinks to about 0.947 of itself a step and
+not to 0.64.
+
+**What it costs.** A world with no constraint steps exactly as it did: the backend's list is empty
+and no job is added. The table is `WorldOptions::max_constraints` long (1,024 by default) and
+allocated by `init`; past it `create_constraint` answers `LimitReached`, and `WorldStats` says how
+many are alive (`constraint_count`) and how many calls were refused (`constraints_refused`). The
+joints themselves are the backend's allocations, one each, and one more for an anchor in the world.
+The heads of the bodies' lists are eight bytes for each slot the body table has had to make. The
+cost of a step is
+`physics.step.hinged_pairs_1000` in the bench: not measured yet.
+
+## How hard two bodies met
+
+Roadmap S176, 2026-12-24; its cost is not measured. **A `Begin` carries `ContactEvent::approach_speed`**:
+the speed the two were closing at along the contact's normal, m/s, taken in the backend's callback,
+which runs before the solver answers. Read from the bodies after the step it would be what the
+contact left them, which is about nothing. It is the largest over the pair's touching parts, never
+below zero, and zero on a `Persist` or an `End`. A step of gravity is in it: a body that only
+settled can say 0.16 m/s at 60 Hz, and a reader of impacts leaves that out by a threshold of its
+own ([contacts](contacts.md#a-contact)). It costs each new contact two point velocities and a dot
+product, and it took the event's last padding: 80 bytes as before.
+
+## Sensors
+
+Roadmap S23; built and run in `msvc-debug` 2026-12-23. **A body with `BodyDesc::sensor` set reports
+what it touches and pushes nothing**: the trigger a door, a checkpoint or a pressure plate is made
+of. Its events are the contact events every body has — `Begin` once, `Persist` a step, `End` once,
+in the same sorted buffer — with `ContactEvent::sensor` set, so a caller that plays impacts skips
+them and one that watches triggers reads nothing else.
+
+**Which bodies it reports is its layer's row of [the layer table](#the-layer-table)**, and of the two
+one must be dynamic, or the sensor must be met by a kinematic body — so a kinematic sensor and a
+static body say nothing of each other in any layer:
+
+| The sensor's layer | Reports |
+|---|---|
+| `Static` | `Moving`, `Debris` |
+| `Kinematic` | `Moving`, `Debris` |
+| `Moving` | `Static`, `Moving`, `Debris`, `Kinematic` |
+| `Debris` | `Static`, `Moving`, `Kinematic` |
+| `Query` | nothing: that layer is never simulated |
+
+- **A static sensor against a static body reports nothing**, whatever either is made of: the level a
+  trigger stands in is not news.
+- **A static sensor is the cheap one, and it forgets sleepers.** The backend looks for contacts from
+  the bodies that are awake, so a crate that comes to rest inside a static sensor and falls asleep
+  gives an `End`, and a `Begin` when it wakes. A trigger that must go on knowing what is in it is a
+  kinematic body in `Layer::Kinematic`, which stays awake and finds sleepers too, at the price of a
+  look every step; one that only asks now and then is an overlap query.
+- **It is still in its layer for queries.** A ray or an overlap that may see `Static` finds a static
+  sensor, and a caller's mask cannot tell it from a wall. The character is the exception: the backend
+  walks it through sensors.
+- **It is found where bodies stand at a step's start**, so a body that crosses the whole sensor
+  within one step is not reported: at 60 Hz, 10 cm of sensor and body together is missed above 6 m/s.
+- A mesh is a surface, so a mesh sensor reports what crosses it and not what is inside. Destroying a
+  sensor ends its contacts without an `End`: there is no handle left to name.
+
 ## Why nothing from Jolt is public
 
 [ADR-0026](../adr/0026-deformable-volumes-first-class.md) decision 3 says replacing the solver
@@ -149,8 +303,9 @@ kinematic bodies would both refuse to respond, so a contact between them can onl
 debris pool affordable, because rubble piling on rubble is quadratic in the pile for an effect
 nobody inspects. Static against kinematic is off for the same reason as static against static: a
 moving platform sliding along a wall resolves nothing. `Layer::Query` is collision geometry that
-exists only to be cast against — triggers, cover volumes, aim probes — and simulating it would be
-a bug, not a feature; it is still found by `cast_ray` and `cast_shape` when the mask includes it.
+exists only to be asked about — cover volumes, aim probes — and simulating it would be a bug, not a
+feature; it is still found by the casts and the overlaps when the mask includes it. A trigger that
+says who came in is a body of another layer with the sensor flag ([Sensors](#sensors)).
 
 Broadphase layers are coarser, because each one is a bounding-volume tree and the point of having
 more than one is that the tree holding the world's static geometry is not rebuilt because a crate
@@ -191,7 +346,11 @@ runs on a physics worker.
 The determinism test builds the same 64-body scene twice on one `jobs::JobSystem`, gives one world
 a concurrency of 1 and the other 8, steps both 600 times, and compares the transforms with
 `memcmp`. It also checks that the two worlds really did split their work differently, because
-otherwise the comparison would prove nothing.
+otherwise the comparison would prove nothing. Ten hinged pairs thrown on the ground are compared the
+same way at 1 and at 4 workers, some with limits and two with motors. The backend solves constraints
+in the order they were made (by priority, which the module leaves alone, and then by their place in
+its list), and destroying one moves the last into its place, so the order is a function of the calls
+and of nothing else.
 
 ## Far from the origin
 
@@ -236,6 +395,7 @@ measured on MSVC (2026-10-05) with a margin; a float32 build fails each by its w
 | A sphere dropped on it, 150 steps rolling down | 0.14 nm | 0.31 µm | 3.8 µm | 0.1 mm |
 | The hundred-box stack, 600 steps to sleep | 2.1 µm | 2.1 µm | 2.1 µm | 0.1 mm, rotations to 1e-4 of a unit dot, the same sleeping count |
 | The scripted walk, 2,400 steps at 240 Hz | 78 pm | 0.88 µm | 6.6 µm | 0.1 mm, the same 963 steps in the air |
+| A rod swinging 600 steps on a hinge to the world (2026-12-23, `msvc-debug`) | 52 nm | — | — | 0.1 mm, and its held end as close to the anchor as by the origin |
 
 The stack's 2.1 µm is the same at every site and is the solver's float arithmetic meeting a
 different last bit somewhere in 600 steps of a hundred contacts, not a function of the distance;
@@ -686,6 +846,49 @@ constraints stand for at small strain, for any cell shape.
   incompressible block pressed onto a floor exactly its own size bulged over the floor's edge and
   never settled (0.7 m/s after 25 s); on a floor 20 mm wider it settled in 216 steps.
 
+## Floating
+
+Roadmap S157, first stage: built, and nothing in the engine calls it yet. **`apply_buoyancy`, once
+before each `step`** (`buoyancy.h`), gives a body one step of the water's push and says what share of
+it is under. The caller names the water, a surface plane and a velocity: this module knows no water.
+
+- **The volume is the backend's**, exact for a sphere, a box, a convex hull and a compound of them
+  that do not overlap (shared water counts twice). **A log is a hull**: the backend measures a
+  capsule by its box, so one is refused.
+- **A long body takes several pieces**, hulls cut along it, each on its own plane and current.
+- **The impulses are ours**: the backend's drag never starts a body at rest, and its lift ignores
+  the surface's slope.
+- **A bob dies at 0.084 of critical**, a floating sphere's
+  ([Kramer et al. 2021](https://www.mdpi.com/1996-1073/14/2/269)). With no added mass it takes 0.63 s
+  and not the measured 0.76. A drag of 1 is a choice, between
+  [a cube's 0.8 and a long box's 2.1](https://www.engineeringtoolbox.com/drag-coefficient-d_627.html).
+- **A body's own `linear_damping` pulls towards the water**, not towards rest in the world, by the
+  share the water holds (`damping_follows_water`, on), so one made with `BodyDesc`'s defaults takes
+  the water's speed. Off, a metre raft is carried at 0.73 m/s in a current of 1, by arithmetic. The
+  share is the volume under over the most the body needs under, its own or its weight of water's,
+  whichever is less: whole for a raft half under, where the volume alone gives a half, and for a
+  sunk stone, where the weight alone falls short. `angular_damping` stays towards rest.
+- **Rocking dies by the same figure, SOURCE-OWED**, taken at the bob's rate and so no share of
+  rocking's own critical damping. A round log must roll freely: its caller passes 0.
+- **Two turns meet no water**: with one piece a turn about the surface's normal, and wholly under a
+  turn about any axis. Only `angular_damping` stops them.
+- **A floating body sleeps once it is still, not once it is near.** The backend's own test, half a
+  second within 15 mm, passes a small bob that still moves and stops a rolling timber short of its
+  rest. So the call restarts that half second while a body with any of it under moves faster than
+  `rest_speed`, 5 mm/s (its spin counted half its box's diagonal out). Motion and not balance: lift
+  never equals the weight of a crate standing on the bed, which would stay awake for good.
+- **A sleeper wakes for no water**, risen or quickened. The caller calls `activate_body` **on the
+  change**, never every tick, which restarts an awake body's half second and keeps all awake. In a
+  current slower than `rest_speed` a drifting body sleeps and stops.
+- **A body at rest in a slow current sleeps before it is carried**, unless it gains `rest_speed` in
+  half a second: by arithmetic from about 0.10 m/s for a metre raft made with the defaults and 0.14
+  for one with no damping, which goes as the root of the length along the flow over the drag.
+  `carry_speed` is a speed of the water past the body that keeps it awake. It is 0, off: on, a body
+  aground in moving water costs a solve a tick for good. That is not measured, and the default waits
+  for it, in the stage that puts floating things in a scene.
+- **One sub-step.** The lift comes at once and gravity in parts, so with more a body at rest floats
+  a little high and never sleeps; take shorter steps, with the call before each.
+
 ## The character
 
 `CharacterBody` (`character.h`, `src/character.cpp`) is plan 05 §5.11's "character controllers via
@@ -799,7 +1002,9 @@ other processes at 16% of the CPU, so an upper bound): at engine-view's 240 Hz t
 **LOD.** Rigid bodies exist for LOD0 and LOD1 entities only ([05 §5.11](../plan/05-simulation.md#511-integration-notes));
 an entity demoted to LOD2 destroys its body and is reconstructed from its projection when it is
 promoted, which is why `create_body`/`destroy_body` are cheap and handles are generation-checked
-rather than pointers. Debris carries its own cap, which is a residency policy rather than a tier.
+rather than pointers. The capability that does it, for the entities of a document, is
+[bodies](bodies.md) (built and run in `msvc-debug` 2026-12-23).
+Debris carries its own cap, which is a residency policy rather than a tier.
 Soft bodies take their tiers from [ADR-0026](../adr/0026-deformable-volumes-first-class.md)'s
 table (full cage, reduced cage, authored secondary motion, skinning only, none); this module
 provides the knob those tiers turn — `iterations`, and the cage the caller hands it — and holds
@@ -816,21 +1021,23 @@ The GPU is not involved at all: there is no derived GPU state here to read back.
 
 ## What is not wrapped yet
 
-Constraints and motors, ragdolls, vehicles, sensors and triggers, `SaveState`/`RestoreState`
-for rollback ([ADR-0016](../adr/0016-multiplayer-readiness.md)), scaled shape instances,
-collision groups and sub-shape filtering, overlap and collide-shape queries (only ray and shape
-casts are here), soft-body contact events, and Jolt's GPU hair solver. None of them needs the
-public surface to change shape; each is an addition.
+Ragdolls, vehicles, `SaveState`/`RestoreState` for rollback
+([ADR-0016](../adr/0016-multiplayer-readiness.md)), scaled shape instances, collision groups and
+sub-shape filtering (so two bodies a constraint joins cannot be told to ignore each other), the
+backend's other constraints (point, cone, swing-twist, six-degree, path, pulley, gears), a hinge's
+or slider's friction and springy limits, contact points from an overlap (it says which bodies, not
+where), soft-body contact events, and Jolt's GPU hair solver. None of them needs the public surface
+to change shape; each is an addition.
 
 The character (above) is wrapped for a walker and no further: **not yet** its inner body (so
-rigid bodies do not see it and it pushes no crate), character-against-character collision, a
-change of shape (crouching, which also wants a ceiling test), swimming, moving platforms beyond
+rigid bodies do not see it and it pushes no crate), character-against-character collision,
+swimming (a change of shape is built: [Crouching](#crouching)), moving platforms beyond
 what the backend's ground velocity already gives, its `SaveState` for rollback, and the character
 rig's contribution — bone capsules, foot placement, footprints — which is a layer over the capsule
 and not a replacement for it. NPC locomotion runs on nav links at LOD2 and has no controller there
 ([05 §5.11](../plan/05-simulation.md#511-integration-notes)); at LOD0/1 it would be this class.
 
-**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter physics`. Forty-five cases: a sphere
+**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter physics`. The cases: a sphere
 dropped on a static box comes to rest within the penetration slop and falls asleep; a hundred
 boxes in ten towers of ten are still standing after 600 steps, with bounds on sideways drift and
 on how far anything sank; a kinematic box pushes a dynamic one and stays behind it; contact
@@ -860,6 +1067,21 @@ before the backend sees them; 600 steps with 1 and with 8 workers are bit-identi
 adapter runs backend jobs on `jobs::JobSystem` workers; and a world with no job system produces
 the same answer as one with four.
 
+Constraints, sensors and overlaps add theirs (run in `msvc-debug` 2026-12-23). In
+`tests/constraint_tests.cpp`: a pendulum keeps the period of its length to within twice what its
+swing and the step's integrator account for; a rod swinging on a hinge keeps its held end within the
+bound [Constraints](#constraints) derives, by the origin and 419 km out; limits hold at both ends; a
+velocity motor reaches its speed, one with too little torque gains exactly what its torque buys, and
+a position motor arrives; a slider reads its offset and stops at its ends; a welded pair turns as
+one, and shares a spin given to one of the two; an anchor holds on a body whose centre of mass is a
+metre from its origin; destroying a body takes its constraints and no others, and their handles stay
+stale; a body in a destroyed one's slot starts with none; letting go of a sleeping body wakes it; a
+full table refuses one more, counts it, and holds what it had; and descriptions that make no sense
+are refused. In `tests/query_tests.cpp`: a box falling through a sensor is told of once each way and
+falls to the same bytes as without it, and an overlap finds three of five bodies in the order of
+their ids, and asks with a compound as well. In `tests/determinism_tests.cpp`: the ten hinged pairs,
+and the 64-body scene with the constraint table at none and at its default.
+
 [ADR-0029](../adr/0029-deformable-volume-budgets.md) adds seven more, in
 `tests/deformable_tests.cpp`: the volume-compliance conversion scales as the cube of the cell size
 and reproduces E19's hand-tuned working point at E19's cell; the cage size verdicts are the ones
@@ -876,6 +1098,10 @@ flags say and its overruns are the budget arithmetic; and a strain limit that is
 above 1 is refused. The divergence itself is measured where it happened — the E19 press grid, in
 `msvc-release` — rather than in a unit test, because a test that waits for a NaN is a test tuned
 to one machine's rounding.
+
+Floating adds `tests/buoyancy_tests.cpp`: the waterline, the bob, a square timber corner up at half the
+water's density and flat at 0.93 ([Anderson et al. 2022](https://arxiv.org/abs/2204.08991)), the
+current's speed, pieces against the whole, what falls asleep and where, and one pinned state.
 
 The character adds eight, in `tests/character_tests.cpp`, none of which needs a device: a config
 that describes no capsule is refused (a radius over half the height, an eye over the crown, a
@@ -902,18 +1128,22 @@ base is amplified all the way up — and a test that asserted otherwise would be
 Ten towers of ten is the shape a game builds anyway, and it puts ten islands in front of the
 solver instead of one.
 
-The size table pins `BodyId`/`ShapeId`/`SoftBodyId` at 8 bytes, `ContactEvent` at 80 (64, one
-cache line, until its point became a `WorldPos` on 2026-10-05; the user data still rides inline,
-since the buffer is drained once a step and not walked in a hot loop), `RayHit` at 48 and
-`ShapeHit` at 56 (the same `WorldPos`), `BodyTransform` at 40, the three cage-element structs, and
-`CharacterState` at 64 bytes (48 before the feet became a `WorldPos`).
+The size table pins `BodyId`/`ShapeId`/`SoftBodyId`/`ConstraintId` at 8 bytes, `ContactEvent` at 80
+(64, one cache line, until its point became a `WorldPos` on 2026-10-05; the user data still rides
+inline, since the buffer is drained once a step and not walked in a hot loop; the sensor flag took a
+byte of its padding), `RayHit` and `ShapeHit` at 56 (the same `WorldPos`), `OverlapHit` at 12,
+`BodyTransform` at 40, the three cage-element structs, and `CharacterState` at 64 bytes (48 before
+the feet became a `WorldPos`). The body table's entry, private to `src/`, is held to 32 where it is
+declared.
 
 **The bench.** `bench/physics_bench.cpp` is the step cost of the module's own fixtures (and, since
 2026-09-28, of one character step, `physics.character.step`: [The character](#the-character); since
 2026-10-05 the pile and the walk at the far sites too, `physics.step.boxes_1000_far` — the argument
 is site × 100 + workers, the sites 1: 419 km, 2: 10,000 km, 3: 1e8 m — and
-`physics.character.step_far`, [Far from the origin](#far-from-the-origin)); beside it,
-`bench/e19_bench.cpp` is [experiment E19](../experiments/e19-lattice-cage.md) — a lattice cage
+`physics.character.step_far`, [Far from the origin](#far-from-the-origin); and
+`physics.step.hinged_pairs_1000`, a thousand pairs of boxes that touch nothing, its argument
+hinged × 100 + workers, so 1 beside 101 is what the joints cost; smoke-run only, no figure yet);
+beside it, `bench/e19_bench.cpp` is [experiment E19](../experiments/e19-lattice-cage.md) — a lattice cage
 around a rigid two-bone core pressed to 30% of its depth and released, and the same cage under a
 sustained load — which prints its own JSON lines so the whole experiment re-runs on another
 machine from one command. Both live in `engine_physics_bench`; a benchmark argument is one

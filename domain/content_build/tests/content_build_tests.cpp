@@ -757,7 +757,59 @@ bool fake_build(std::span<const u8> source, u64 source_hash, u64 build_key,
 const content_build::DerivedStep k_fake_step{"fake",     "fakes",        &fake_accepts, &fake_key,
                                              &fake_path, &fake_identity, &fake_build};
 
+// Registered as a capability registers its own: at namespace scope, before `main`.
+const content_build::DerivedStepRegistrar k_fake_registrar{k_fake_step};
+
 }  // namespace
+
+TEST_CASE("content_build: a registered step is in the table and an array no step reads is named") {
+  // This executable links no capability, so the stand-in is the whole table.
+  const std::span<const content_build::DerivedStep* const> steps = content_build::derived_steps();
+  REQUIRE(steps.size() == 1u);
+  CHECK(steps[0] == &k_fake_step);
+
+  // The rules, on a registry of the case's own: by name whatever order they came in, and nothing
+  // twice, incomplete, or over the build's own array.
+  content_build::DerivedStep other = k_fake_step;
+  other.name = "earlier";
+  other.manifest_array = "others";
+  content_build::DerivedStepRegistry registry;
+  CHECK(registry.add(k_fake_step));
+  CHECK(registry.add(other));
+  CHECK(registry.add(k_fake_step));  // the same descriptor again: held already
+  content_build::DerivedStep same_name = k_fake_step;
+  same_name.manifest_array = "third";
+  CHECK_FALSE(registry.add(same_name));
+  content_build::DerivedStep same_array = k_fake_step;
+  same_array.name = "third";
+  CHECK_FALSE(registry.add(same_array));
+  content_build::DerivedStep meshes = k_fake_step;
+  meshes.name = "third";
+  meshes.manifest_array = "meshes";
+  CHECK_FALSE(registry.add(meshes));
+  content_build::DerivedStep no_build = k_fake_step;
+  no_build.name = "third";
+  no_build.manifest_array = "third";
+  no_build.build = nullptr;
+  CHECK_FALSE(registry.add(no_build));
+  REQUIRE(registry.steps().size() == 2u);
+  CHECK(registry.steps()[0] == &other);
+  CHECK(registry.steps()[1] == &k_fake_step);
+
+  // A manifest's arrays against the table: the build's own and the step's are read, one with no
+  // entries asks for nothing, and what is left is named.
+  const test::TempDir tmp("content_build_unbuilt");
+  REQUIRE(tmp.ok());
+  const std::string manifest = tmp.file("manifest.json");
+  REQUIRE(write_text(manifest,
+                     "{\"meshes\":[{\"source\":\"a.gltf\"}],\"fakes\":[{\"source\":\"a.txt\"}],"
+                     "\"empty\":[],\"note\":\"text\",\"clips\":[{\"source\":\"a.wav\"}]}"));
+  const Vector<content_build::Diagnostic> unbuilt = content_build::unbuilt_step_arrays(manifest);
+  REQUIRE(unbuilt.size() == 1u);
+  CHECK(std::string(unbuilt[0].rule) == content_build::k_rule_step_not_built);
+  CHECK(unbuilt[0].message.find("\"clips\"") != std::string::npos);
+  CHECK(content_build::unbuilt_step_arrays(tmp.file("missing.json")).empty());
+}
 
 TEST_CASE("content_build: a derived step builds a manifest's entries once and skips them after") {
   const test::TempDir tmp("content_build_derived");

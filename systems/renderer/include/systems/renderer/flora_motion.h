@@ -49,6 +49,9 @@
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
+#include <domain/gfx/pipeline.h>
+#include <domain/gfx/sward_card.h>
+#include <domain/gfx/sward_shade.h>
 #include <domain/scene_gen/scene_gen.h>
 
 #include <span>
@@ -192,6 +195,26 @@ f32 sward_canopy_lai() noexcept;
 // leaf's (`geometry::flora_blade_transmission`), so a blade lit from behind glows as a leaf does;
 // off, a load is the bytes it was. The early compile reads it on the calling thread, as the load.
 bool sward_transmission_tunable() noexcept;
+// `renderer.sward.vertex_shade` (G245; docs/experiments/grass-kinds.md, "The vertex's own shade"),
+// **off by default**: on, the load keeps a container's section 41 (`SourceMesh::sward_vertices`),
+// the scene uploads it (`GpuScene::sward_shade`; a streamed scene page by page) and the resolve
+// reads it. The load and the upload are the card law's below as well, whichever of the two is on.
+bool sward_vertex_shade_tunable() noexcept;
+// Sets `gfx::k_spec_sward_shade` on a resolve pipeline's `spec` where the switch is on; off, `spec`
+// is untouched and the pipeline is the one without it. The value is where the occlusion's fade ends
+// for an instance with no hand-off role: the start of the band this session gives an instance that
+// has one (`sward_handoff_band_tunable`), so a card placed alone past the hand-off, or a near form
+// placed alone, fades where its handed-over neighbours do. An instance with a role reads its own.
+// By the switch and not by the scene, so the early compile needs to know nothing more: a scene with
+// no record hands the pipeline a null address.
+void sward_shade_specialize(gfx::Specialization& spec) noexcept;
+// `renderer.sward.card_law` (G305; docs/experiments/grass-sward.md, "The card's law (G305)"),
+// **off by default**: on, a sward's card is shaded as the blades it stands for. The load keeps
+// section 41 for it as for the switch above, since a card is told by its records.
+bool sward_card_law_tunable() noexcept;
+// Sets `gfx::k_spec_sward_card_law` on a resolve pipeline's `spec` where the switch is on; off,
+// `spec` is untouched. By the switch and not by the scene, as `sward_shade_specialize`.
+void sward_card_law_specialize(gfx::Specialization& spec) noexcept;
 // `renderer.flora.rest_pose_cascades_m` (renderer.md, "The caster policy"; R95): metres from the
 // eye past which a swaying instance casts its rest pose into the cascades; 0, the default, is off.
 f32 flora_rest_pose_cascades_m_tunable() noexcept;

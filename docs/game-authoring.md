@@ -67,8 +67,9 @@ is tested and what the engine's own test of the kit does.
 
 The engine side of a game repository is **one folder the author copies**, written by
 `tools/export-game-sdk.ps1 -Preset msvc-release -Out <dir> [-Zip <file>]` from a built preset of the
-engine's tree (the exporter refuses an output inside the repository and a build without the hotload
-capability, whose `build/<preset>/game_modules/build_config.cmake` does not exist). Its `README.md`
+engine's tree (the exporter refuses an output inside the repository, a build without the hotload
+capability, whose `build/<preset>/game_modules/build_config.cmake` does not exist, and one in which a
+third-party component's licence text cannot be found, [package notices](ci/package-notices.md#the-sdk)). Its `README.md`
 describes it; in short:
 
 | Path | What |
@@ -80,7 +81,8 @@ describes it; in short:
 | `content/` | `test-scenes/desert-endless/` and `ruins-walk/` (with its ruins kit generated at export, since the tree never commits it), with every file each names, `sessions/walk-synthetic.jsonl` (recorded against the map below), `input-map.json`, the action map the SDK's engine-view flies with and its hash (`--dump-action-map`), and `materials/`, the material pack, when the exporting checkout had one ([below](#packaging-and-reading-what-comes-back)) |
 | `tools/` | the three commands below, and `lib/GameContent.psm1` |
 | `sdk.json` | the engine commit, whether it was dirty, the preset, the CPU baseline, the hotload ABI version, the export date, the scenes carried |
-| `LICENSE`, `NOTICE`, `third_party/LICENSES.md` | the engine's Apache-2.0, which everything in the folder is under, and the permissive third-party components its binaries link, at the path `NOTICE` names |
+| `LICENSE`, `NOTICE` | the engine's Apache-2.0, which everything of the engine's in the folder is under |
+| `third_party/` | `LICENSES.md`, the permissive third-party components its binaries link, at the path `NOTICE` names, and under `licenses/` the licence text of every component the build fetched |
 
 ```powershell
 tools/build-module.ps1 -Source <dir> -Out <file.dll>                      # the engine's compiler, flags and schemac
@@ -263,7 +265,13 @@ to run on an older host checks `ENGINE_HOTLOAD_HAS(api, hud_element)` (the helpe
   raster path, shadows, present mode, display, resolution and tier, with the reasons a setting is
   not what was asked (a device with no ray queries draws cascaded shadow maps), so a game can say
   so on its options screen; `request_graphics` records a change for the next session and refuses
-  one the machine cannot make. Nothing is applied to a running session.
+  one the machine cannot make. Nothing is applied to a running session but the white.
+- **The scene's white** (ABI 14, 2026-12-22;
+  [apps.md, "The scene's white, moved by a game"](subsystems/apps.md#the-scenes-white-moved-by-a-game)):
+  where the scene file names a `white` in its `sky`, `request_graphics` with a `white` (`off`, `sky`,
+  `d50`, `d55`, `d65`, `a`) and a `white_degree` in [0, 1] balances the next frame to it, as a
+  camera's white balance does. Ask each tick with another degree to fade; name `D65` in the scene to
+  start neutral. `graphics_state` says `white_movable` 0 where a request would be refused.
 - **A saved run resumes where it was** (not an ABI change: the state file's version 2):
   `--game-state` keeps the walker's pose, its speed scales and the clock beside the module's state
   and props, and a live session from it starts there with the sky where it stood; a recording of
@@ -416,9 +424,13 @@ of a game module is needed:
   `renderer.water.ripples` set (off by default; read when the scene is read), water under 0.6 m/s
   is glass, a breeze's sea comes in by 1.5 m/s, and a basin's millimetre ripples take surface
   tension's wavenumber and speed. Off, every body draws what it drew before.
-- **Not there yet** (roadmap W338, stages 2 and 3): no cat's paws (the gusts' dark patches) on the
-  water; no calm strip across part of a body; nothing from a fountain's jets falling into its
-  basin.
+- **Cat's paws** (roadmap W338, stage 2): with `renderer.water.gusts` set beside
+  `renderer.water.ripples` (the gusts are off by default; read with the scene), those of a light wind
+  cross the water as dark patches 8 m long that run with it. The model takes a gust as a share of
+  the mean wind, so they show from about 0.5 m/s, and a body has them only if it drew waves at
+  load.
+- **Not there yet** (roadmap W338, stage 3): no calm strip across part of a body; nothing from a
+  fountain's jets falling into its basin.
 
 ## The HUD, and how far `nearest_placement` sees
 
@@ -466,6 +478,11 @@ recipe of the game's own that names its own images keeps them; one that names no
 pack's role. Running from the SDK by hand, pass it on: `tools/run-game.ps1 ... -EngineArgs
 "--materials content\materials"`. The pack's images are generated sets whose licences are in its
 `LICENSES.md`; a game that ships them ships that file with them.
+
+**The licences.** A package carries the engine's `LICENSE` and `NOTICE` and the licence text of every
+third-party component the engine's build fetched, or it is not made. The script takes them from the
+SDK, which was exported with them ([package notices](ci/package-notices.md#the-sdk)). They cover
+engine-view; the game's own licence is the author's to add.
 
 Reading a report: `exit` says how the run ended — `reason` is `end_run` when the module ended it (the
 object it handed `end_run` is `game.result`), `game_error` when the module failed (`game.error` has
@@ -525,7 +542,7 @@ the repository the SDK's tool builds a committed mesh (`content/test-scenes/tree
 into its `ddc/`, `info` reads it back, `matgen` writes one set at 64 texels into its
 `content/materials/generated`, and `matgen` with no `--out` refuses. Exported from `msvc-release` the
 SDK is 99.5 MB in 102 files and its zip 32.4 MB, of which `engine-content` is 25.4 MiB and 9.5 MiB
-compressed. T239 (2026-11-27) added two more: `bin/engine-host.exe` and `bin/engine-cli.exe` are there, and the SDK's `engine-cli` starts the SDK's `engine-host` outside any checkout and lists `render.load` and `render.capture`; with them the SDK exported from `msvc-debug` was 217.5 MB.
+compressed. T239 (2026-11-27) added two more: `bin/engine-host.exe` and `bin/engine-cli.exe` are there, and the SDK's `engine-cli` starts the SDK's `engine-host` outside any checkout and lists `render.load` and `render.capture`; with them the SDK exported from `msvc-debug` was 217.5 MB. T458 (2026-12-24) added the licences: the texts are in the SDK and in the zip packed from it, and an export from a build with a component's text missing exits 2 and leaves nothing, or leaves the SDK that was there. Those cases have not been run on a built preset yet.
 
 The window host also exposes `GameTick.render_frame_ms`, `render_frame_serial` and
 `render_elapsed_s` (tick schema v3). These are observation only: the last wall-clock

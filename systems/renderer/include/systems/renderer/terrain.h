@@ -34,6 +34,7 @@
 #include <domain/gfx/ground_detail.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/terrain_holes.h>
+#include <domain/scene_gen/terrain_spaces.h>
 
 #include <optional>
 #include <schemas/scene.h>
@@ -136,6 +137,10 @@ struct TerrainDesc {
   // level wholly inside one has no triangles, and the collision no surface. Empty: the terrain as
   // it was, its hash and every tile's key unmoved.
   scene_gen::TerrainHoles holes;
+  // Spaces under the ground (`Terrain.spaces`, version 12; terrain.md, "Spaces under the ground";
+  // W323): where a point has the scene's own floor under it and not the heightfield. It moves no
+  // height and no triangle, so it is in no hash and no tile's key, and must not be put in one.
+  scene_gen::TerrainSpaces spaces;
   // **Where nothing is placed** (G135; scene_gen.md, "Exclusion"): the holes above, the scene's
   // channels and its water, built once when the file is read and handed to every placement
   // generator in its `Context`, here because the terrain description is what both hosts and the

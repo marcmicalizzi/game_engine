@@ -103,17 +103,22 @@ i64 floor_mod(i64 a, i64 b) {
   const i64 r = a % b;
   return r < 0 ? r + b : r;
 }
-// The plan's f64 values on the patch mesh's diagonal, at world millimetres inside the window.
-f64 plan_sample(const DepositPlan& p, const Vector<f64>& values, i64 x_mm, i64 z_mm) {
+// The plan's f64 values on the patch mesh's diagonal, at world millimetres inside the window. The
+// place is counted in samples from the region's corner, `from`, and not from the window's (G192):
+// the fraction between two samples is then rounded alike in every window that holds them.
+f64 plan_sample(const DepositPlan& p, const DepositWindow& from, const Vector<f64>& values,
+                i64 x_mm, i64 z_mm) {
   const f64 s = static_cast<f64>(p.spacing_mm);
-  const f64 fx =
-      std::clamp(static_cast<f64>(x_mm - p.x_mm) / s, 0.0, static_cast<f64>(p.width - 1));
-  const f64 fz =
-      std::clamp(static_cast<f64>(z_mm - p.z_mm) / s, 0.0, static_cast<f64>(p.depth - 1));
-  const u32 ix = std::min(static_cast<u32>(fx), p.width - 2);
-  const u32 iz = std::min(static_cast<u32>(fz), p.depth - 2);
+  const u32 ox = static_cast<u32>((p.x_mm - from.x0) / p.spacing_mm);
+  const u32 oz = static_cast<u32>((p.z_mm - from.z0) / p.spacing_mm);
+  const f64 fx = std::clamp(static_cast<f64>(x_mm - from.x0) / s, static_cast<f64>(ox),
+                            static_cast<f64>(ox + p.width - 1));
+  const f64 fz = std::clamp(static_cast<f64>(z_mm - from.z0) / s, static_cast<f64>(oz),
+                            static_cast<f64>(oz + p.depth - 1));
+  const u32 ix = std::min(static_cast<u32>(fx), ox + p.width - 2);
+  const u32 iz = std::min(static_cast<u32>(fz), oz + p.depth - 2);
   const f64 u = fx - ix, v = fz - iz;
-  const u32 a = iz * p.width + ix;
+  const u32 a = (iz - oz) * p.width + (ix - ox);
   if (u + v <= 1.0) return values[a] * (1.0 - u - v) + values[a + 1] * u + values[a + p.width] * v;
   return values[a + 1] * (1.0 - v) + values[a + p.width] * (1.0 - u) +
          values[a + p.width + 1] * (u + v - 1.0);
@@ -287,10 +292,36 @@ f64 deposit_convergence(const DepositPlan& p, u32 i, u32 k) {
   return (hxx * hz * hz - 2.0 * hxz * hx * hz + hzz * hx * hx) / (q * std::sqrt(q));
 }
 
-bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, DepositPlan& out,
-                   std::string& error, const scene_gen::Ground* uncut) {
-  out = {};
-  if (!ground.present()) return fail(error, "ground (required)");
+f64 deposit_wall_temperature(const DepositClimate& c, const scene_gen::SiteSample& at,
+                             f64 latitude_deg) {
+  const f64 air =
+      wide(c.temperature_c) - wide(c.lapse_c_per_km) * (at.elevation - c.datum_m) / 1000.0;
+  // The unit normal's horizontal part toward the equator, -1..1. North is -z, so the equator lies
+  // along +z north of it and -z south of it; on it neither way is toward it. The angle between the
+  // wall's bearing and the equator's is never formed: its cosine is `down_z`, a unit vector's
+  // component. One correctly rounded root, so the same bits from every toolchain.
+  const f64 toward = latitude_deg > 0.0 ? at.down_z : latitude_deg < 0.0 ? -at.down_z : 0.0;
+  const f64 tilt = toward * at.slope / std::sqrt(1.0 + at.slope * at.slope);
+  // SOURCE-TO-VERIFY (G193): a shaded wall stands at about the air's temperature and a sunny one
+  // above it (Magnin 2019, Czekirda 2023), linearly in the sun it gets (Boeckli 2012, Magnin 2019):
+  // deposit-climate-grounding.md, "The wall's temperature". Not the site's `sunward`, whose
+  // south-west axis is the afternoon a plant feels.
+  return air + wide(c.aspect_c) * (1.0 + tilt);
+}
+f64 deposit_supply_share(const DepositClimate& c, const scene_gen::SiteSample& at,
+                         f64 latitude_deg) {
+  const f64 wall = deposit_wall_temperature(c, at, latitude_deg);
+  // SOURCE-OWED (G193): a plateau with smoothstep ends, and one `outside` past both of them, are
+  // choices (deposit-climate-grounding.md, "The band").
+  const f64 past = std::max(wide(c.frost_min_c) - wall, wall - wide(c.frost_max_c));
+  if (past <= 0.0) return 1.0;
+  const f64 t = c.soft_c > 0.0f ? clamp01(past / wide(c.soft_c)) : 1.0;
+  return 1.0 - (1.0 - wide(c.outside)) * (t * t * (3.0 - 2.0 * t));
+}
+
+namespace {
+// Everything a plan refuses a layer for but its ground and the count of its samples.
+bool check_layer(const DepositLayer& p, gfx::FormationParams& formation, std::string& error) {
   if (!in(wide(p.spacing_m), .25, 8)) return fail(error, "spacing_m");
   const i64 spacing = scene_gen::nearest_mm(wide(p.spacing_m));
   if (static_cast<f32>(static_cast<f64>(spacing) / 1000.0) != p.spacing_m)
@@ -321,7 +352,16 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
   if (p.lithology.size() > 64) return fail(error, "lithology (at most 64 rows)");
   for (const auto& row : p.lithology)
     if (!valid_rock_type(row.type)) return fail(error, "lithology type");
-  gfx::FormationParams formation;
+  if (p.climate.has_value()) {
+    const DepositClimate& c = *p.climate;
+    if (!in(wide(c.temperature_c), -40, 40) || !in(c.datum_m, -1e6, 1e6) ||
+        !in(wide(c.lapse_c_per_km), 0, 10) || !in(wide(c.aspect_c), 0, 10) ||
+        !in(wide(c.frost_min_c), -40, 40) || !in(wide(c.frost_max_c), -40, 40) ||
+        c.frost_min_c > c.frost_max_c || !in(wide(c.soft_c), 0, 40) || !in(wide(c.outside), 0, 1))
+      return fail(error,
+                  "climate (temperature_c and frost_min_c/max_c -40..40, min at most max, "
+                  "lapse_c_per_km 0..10, aspect_c 0..10, soft_c 0..40, outside 0..1)");
+  }
   if (p.formation.has_value()) {
     std::string why;
     if (!gfx::validate_formation(*p.formation, &why) ||
@@ -330,14 +370,22 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
       return false;
     }
   }
+  return true;
+}
+// The plan over `over`, a rectangle of the region's samples: the region itself, or a cell's window
+// (G192), when `region` is the layer's and `open_feet` says, a pile of `out.piles` each, whether
+// its fall lines came in over an edge of the window the region goes on past.
+bool plan_window(const DepositLayer& p, const gfx::FormationParams& formation,
+                 const scene_gen::Ground& ground, const DepositWindow& over, DepositPlan& out,
+                 std::string& error, const scene_gen::Ground* uncut, const scene_gen::Site* site,
+                 const DepositWindow* region, Vector<u8>* open_feet) {
+  const i64 spacing = scene_gen::nearest_mm(wide(p.spacing_m));
   DepositPlan plan;
-  plan.x_mm = scene_gen::nearest_mm(p.region_min[0]);
-  plan.z_mm = scene_gen::nearest_mm(p.region_min[1]);
+  plan.x_mm = over.x0;
+  plan.z_mm = over.z0;
   plan.spacing_mm = spacing;
-  const u64 w =
-      static_cast<u64>((scene_gen::nearest_mm(p.region_max[0]) - plan.x_mm) / spacing) + 1;
-  const u64 h =
-      static_cast<u64>((scene_gen::nearest_mm(p.region_max[1]) - plan.z_mm) / spacing) + 1;
+  const u64 w = static_cast<u64>((over.x1 - over.x0) / spacing) + 1;
+  const u64 h = static_cast<u64>((over.z1 - over.z0) / spacing) + 1;
   if (w > p.max_samples || h > p.max_samples || w * h > p.max_samples)
     return fail(error, "max_samples (region exceeds grid budget)");
   plan.width = static_cast<u32>(w);
@@ -418,10 +466,29 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
     const u32 x = i % pw, z = i / pw;
     return next[i] == ~0u && (x == 0 || z == 0 || x + 1 == pw || z + 1 == pd);
   };
+  // G193 (rocks.md, "A supply read from the site"): with a climate, each shedding sample's share of
+  // `supply_m`, read at its own point of the world, and its area counts by it from here on, so a
+  // foot's volume is the sum of what each part of its face sheds. Empty without one: the area is
+  // whole.
+  Vector<f64> share;
+  if (p.climate.has_value()) {
+    const scene_gen::Site& asked = site != nullptr ? *site : scene_gen::Site::fallback();
+    share.assign(n, 0.0);
+    for (u32 i = 0; i < n; ++i) {
+      if (!sheds(i)) continue;
+      const scene_gen::SiteSample here =
+          asked.sample_mm(ground, world_x(i), world_z(i), scene_gen::k_site_form);
+      share[i] = deposit_supply_share(*p.climate, here, asked.latitude_deg());
+    }
+  }
+  auto shedding_m2 = [&](u32 i) {
+    const f64 area = sp * sp * std::sqrt(1.0 + slopes[i] * slopes[i]);
+    return share.empty() ? area : area * share[i];
+  };
   Vector<f64> face_m2(n, 0.0), fed(n, 0.0);
   Vector<u32> up(n, ~0u);  // the inflow carrying the most face, to walk up the face by
   for (u32 i : order) {
-    if (sheds(i) && next[i] != ~0u) face_m2[i] += sp * sp * std::sqrt(1.0 + slopes[i] * slopes[i]);
+    if (sheds(i) && next[i] != ~0u) face_m2[i] += shedding_m2(i);
     if (face_m2[i] <= 0.0 || !carries(i)) continue;
     const u32 j = next[i];
     if (j == ~0u) {
@@ -434,6 +501,22 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
       fed[j] += face_m2[i];
     if (up[j] == ~0u || face_m2[i] > face_m2[up[j]] || (face_m2[i] == face_m2[up[j]] && i < up[j]))
       up[j] = i;
+  }
+  // G192: the samples a fall line may reach from past the window, highest first, so a sample's
+  // upstream is marked before it is: a carrying sample on an edge the region goes on past, and
+  // everything below one down to its foot. Empty for a region planned whole.
+  Vector<u8> open;
+  if (region != nullptr) {
+    open.assign(n, 0);
+    const bool west = over.x0 > region->x0, east = over.x1 < region->x1;
+    const bool north = over.z0 > region->z0, south = over.z1 < region->z1;
+    for (u32 i : order) {
+      if (!carries(i)) continue;
+      const u32 x = i % pw, z = i / pw;
+      if ((west && x == 0) || (east && x + 1 == pw) || (north && z == 0) || (south && z + 1 == pd))
+        open[i] = 1;
+      if (open[i] != 0 && next[i] != ~0u) open[next[i]] = 1;
+    }
   }
   struct Pile {
     u32 foot;
@@ -512,7 +595,7 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
       if (f == ~0u || pile_of[f] == ~0u) continue;
       const u32 at = fill[pile_of[f]]++;
       face_rise[at] = plan.ground[i] - plan.ground[f];
-      face_area[at] = sp * sp * std::sqrt(1.0 + slopes[i] * slopes[i]);
+      face_area[at] = shedding_m2(i);
     }
   };
   // What pile k's face sheds while its pile stands `height` over its foot: the face above it.
@@ -733,6 +816,7 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
         at_foot[g] += at_foot[f];
         at_foot[f] = 0.0;
         moved_to[f] = g;
+        if (!open.empty() && open[f] != 0) open[g] = 1;
         ++plan.moved;
       }
     }
@@ -757,6 +841,7 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
     record.foot = piles[k].foot;
     record.source = piles[k].apex;
     plan.piles.push_back(record);
+    if (open_feet != nullptr) open_feet->push_back(open.empty() ? u8{0} : open[record.foot]);
   }
   const f64 channel = tangent(p.channel_deg);
   Vector<u32> from(n, ~0u);  // the face sample a deposit sample's rock is read at
@@ -969,6 +1054,10 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
     const f64 decay = wide(p.block_decay_m);
     const i64 end_x = world_x(n - 1), end_z = world_z(n - 1);
     const i64 half_step = std::max<i64>(1, spacing / 2);
+    const DepositWindow& from_corner = region != nullptr ? *region : over;
+    auto top_at = [&](i64 x_mm, i64 z_mm) {
+      return plan_sample(plan, from_corner, top, x_mm, z_mm);
+    };
     for (u32 i = 0; i < n; ++i) {
       const i64 cx = world_x(i), cz = world_z(i);
       if (seed_of[i] == ~0u || floor_mod(cx, lattice) != 0 || floor_mod(cz, lattice) != 0) continue;
@@ -984,14 +1073,10 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
         const f64 yaw = rng.range(0, 2 * k_pi), age = rng.unit();
         const u64 block_seed = rng.next();
         if (x < plan.x_mm || z < plan.z_mm || x > end_x || z > end_z) continue;
-        const f64 y = plan_sample(plan, top, x, z);
+        const f64 y = top_at(x, z);
         const f64 e = static_cast<f64>(half_step) / 1000.0;
-        const f64 sx =
-            (plan_sample(plan, top, x + half_step, z) - plan_sample(plan, top, x - half_step, z)) /
-            (2.0 * e);
-        const f64 sz =
-            (plan_sample(plan, top, x, z + half_step) - plan_sample(plan, top, x, z - half_step)) /
-            (2.0 * e);
+        const f64 sx = (top_at(x + half_step, z) - top_at(x - half_step, z)) / (2.0 * e);
+        const f64 sz = (top_at(x, z + half_step) - top_at(x, z - half_step)) / (2.0 * e);
         // A block that could not stop there is not there: no block on a top past the repose. A
         // talus at the repose angle holds blocks; the slack is the sampled facets'.
         if (sx * sx + sz * sz > k_rest_slack * repose * repose) continue;
@@ -1034,6 +1119,169 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
       }
     }
   }
+  out = std::move(plan);
+  return true;
+}
+// The region's samples, its ends as `check_layer` left them: whole spacings, max past min.
+DepositWindow region_of(const DepositLayer& p) {
+  return {scene_gen::nearest_mm(p.region_min[0]), scene_gen::nearest_mm(p.region_min[1]),
+          scene_gen::nearest_mm(p.region_max[0]), scene_gen::nearest_mm(p.region_max[1])};
+}
+}  // namespace
+
+bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, DepositPlan& out,
+                   std::string& error, const scene_gen::Ground* uncut,
+                   const scene_gen::Site* site) {
+  out = {};
+  if (!ground.present()) return fail(error, "ground (required)");
+  gfx::FormationParams formation;
+  if (!check_layer(p, formation, error)) return false;
+  return plan_window(p, formation, ground, region_of(p), out, error, uncut, site, nullptr, nullptr);
+}
+
+// ---- G192: a layer that tiles itself (rocks.md, "A layer that tiles itself") ----
+u32 DepositCells::column_of(i64 x_mm) const noexcept {
+  return static_cast<u32>(
+      std::clamp<i64>(floor_div_mm(x_mm, cell_mm) - cell_x0, 0, static_cast<i64>(columns) - 1));
+}
+u32 DepositCells::row_of(i64 z_mm) const noexcept {
+  return static_cast<u32>(
+      std::clamp<i64>(floor_div_mm(z_mm, cell_mm) - cell_z0, 0, static_cast<i64>(rows) - 1));
+}
+DepositWindow DepositCells::core(u32 column, u32 row) const noexcept {
+  const i64 x = (cell_x0 + column) * cell_mm, z = (cell_z0 + row) * cell_mm;
+  // A cell's last sample is a spacing short of the next cell's first; the last cell's is the
+  // region's.
+  return {std::max(region.x0, x), std::max(region.z0, z),
+          column + 1 == columns ? region.x1 : x + cell_mm - spacing_mm,
+          row + 1 == rows ? region.z1 : z + cell_mm - spacing_mm};
+}
+DepositWindow DepositCells::window(u32 column, u32 row) const noexcept {
+  const DepositWindow c = core(column, row);
+  return {std::max(region.x0, c.x0 - apron_mm), std::max(region.z0, c.z0 - apron_mm),
+          std::min(region.x1, c.x1 + apron_mm), std::min(region.z1, c.z1 + apron_mm)};
+}
+
+bool deposit_cells(const DepositLayer& p, DepositCells& out, std::string& error) {
+  out = {};
+  gfx::FormationParams formation;
+  if (!check_layer(p, formation, error)) return false;
+  if (!(p.cell_m > 0.0f && p.cell_m <= 4096.0f)) return fail(error, "cell_m (0..4096)");
+  if (!in(wide(p.apron_m), 1, 1024)) return fail(error, "apron_m (1..1024)");
+  DepositCells cells;
+  cells.region = region_of(p);
+  cells.spacing_mm = scene_gen::nearest_mm(wide(p.spacing_m));
+  cells.cell_mm = scene_gen::nearest_mm(wide(p.cell_m));
+  cells.apron_mm = scene_gen::nearest_mm(wide(p.apron_m));
+  if (cells.cell_mm < 2 * cells.spacing_mm || cells.cell_mm % cells.spacing_mm != 0 ||
+      cells.apron_mm % cells.spacing_mm != 0)
+    return fail(error, "cell_m/apron_m (whole spacings, a cell at least two)");
+  // A pile reaches `runout_m` either side of its apex, so one that reaches the cell covers ground
+  // up to twice that from it, and is judged (its cut, its drape) on the bare samples a spacing
+  // past. With less, its far side is outside the window and its sorting and its place may differ.
+  if (cells.apron_mm < 2 * scene_gen::nearest_mm(wide(p.runout_m)) + cells.spacing_mm)
+    return fail(error, "apron_m (at least twice runout_m, and a spacing_m)");
+  // A flow that comes in over the window's edge crosses an apron of samples before the cell, each
+  // of them adding its own area, so with this the channel test answers as the whole region's does.
+  if (wide(p.channel_area_m2) > wide(p.apron_m) * wide(p.spacing_m))
+    return fail(error, "apron_m (at least channel_area_m2 / spacing_m)");
+  cells.cell_x0 = floor_div_mm(cells.region.x0, cells.cell_mm);
+  cells.cell_z0 = floor_div_mm(cells.region.z0, cells.cell_mm);
+  const i64 columns = floor_div_mm(cells.region.x1 - 1, cells.cell_mm) - cells.cell_x0 + 1;
+  const i64 rows = floor_div_mm(cells.region.z1 - 1, cells.cell_mm) - cells.cell_z0 + 1;
+  constexpr i64 k_cells_max = 65536;
+  if (columns > k_cells_max || rows > k_cells_max || columns * rows > k_cells_max)
+    return fail(error, "cell_m (at most 65,536 cells over the region)");
+  cells.columns = static_cast<u32>(columns);
+  cells.rows = static_cast<u32>(rows);
+  // The most samples a window is across, so a layer whose cells cannot be planned is refused at its
+  // open: a cell's own and two aprons', or the region's. (The region's last row and column make
+  // the last cell one wider, and that cell has no apron there.)
+  auto side = [&](i64 extent) {
+    return static_cast<u64>(
+        std::min(extent / cells.spacing_mm + 1,
+                 (cells.cell_mm + 2 * cells.apron_mm) / cells.spacing_mm));
+  };
+  if (side(cells.region.x1 - cells.region.x0) * side(cells.region.z1 - cells.region.z0) >
+      p.max_samples)
+    return fail(error, "max_samples (a cell and its aprons exceed the grid budget)");
+  out = cells;
+  return true;
+}
+
+bool plan_deposits_cell(const DepositLayer& p, const scene_gen::Ground& ground,
+                        const DepositCells& cells, u32 column, u32 row, DepositPlan& out,
+                        DepositCellReport& report, std::string& error,
+                        const scene_gen::Ground* uncut, const scene_gen::Site* site) {
+  out = {};
+  report = {};
+  if (!ground.present()) return fail(error, "ground (required)");
+  if (column >= cells.columns || row >= cells.rows) return fail(error, "cell");
+  gfx::FormationParams formation;
+  if (!check_layer(p, formation, error)) return false;
+  const DepositWindow at = cells.window(column, row), core = cells.core(column, row);
+  DepositPlan whole;
+  Vector<u8> open;
+  if (!plan_window(p, formation, ground, at, whole, error, uncut, site, &cells.region, &open))
+    return false;
+  report.window_samples = whole.ground.size();
+  // The window's plan cut to the cell: a rectangle of its samples, row by row.
+  const i64 spacing = whole.spacing_mm;
+  const u32 ix = static_cast<u32>((core.x0 - at.x0) / spacing);
+  const u32 iz = static_cast<u32>((core.z0 - at.z0) / spacing);
+  DepositPlan plan;
+  plan.x_mm = core.x0;
+  plan.z_mm = core.z0;
+  plan.spacing_mm = spacing;
+  plan.width = static_cast<u32>((core.x1 - core.x0) / spacing) + 1;
+  plan.depth = static_cast<u32>((core.z1 - core.z0) / spacing) + 1;
+  plan.moved = whole.moved;
+  plan.rounds = whole.rounds;
+  plan.worst_cut_m = whole.worst_cut_m;
+  auto cut = [&](const auto& from, auto& to, u32 each) {
+    if (from.empty()) return;
+    to.reserve(static_cast<usize>(plan.width) * plan.depth * each);
+    for (u32 z = 0; z < plan.depth; ++z) {
+      const u32 first = ((iz + z) * whole.width + ix) * each;
+      for (u32 k = 0; k < plan.width * each; ++k)
+        to.push_back(from[first + k]);
+    }
+  };
+  cut(whole.ground, plan.ground, 1);
+  cut(whole.thickness, plan.thickness, 1);
+  cut(whole.coarse, plan.coarse, 1);
+  cut(whole.drainage_m2, plan.drainage_m2, 1);
+  cut(whole.sink, plan.sink, 1);
+  cut(whole.slope, plan.slope, 2);
+  cut(whole.rock, plan.rock, 1);
+  auto owns = [&](i64 x_mm, i64 z_mm) {
+    return cells.column_of(x_mm) == column && cells.row_of(z_mm) == row;
+  };
+  // A sample of the window as the cell counts it, ~0u when another cell owns it.
+  auto own_index = [&](u32 i) {
+    const u32 x = i % whole.width, z = i / whole.width;
+    if (x < ix || z < iz || x - ix >= plan.width || z - iz >= plan.depth) return ~0u;
+    return (z - iz) * plan.width + (x - ix);
+  };
+  const f64 reach_mm = wide(p.runout_m) * 1000.0;
+  for (u32 k = 0; k < whole.piles.size(); ++k) {
+    DepositPile pile = whole.piles[k];
+    const i64 x = at.x0 + static_cast<i64>(pile.foot % whole.width) * spacing;
+    const i64 z = at.z0 + static_cast<i64>(pile.foot / whole.width) * spacing;
+    if (open[k] != 0) {
+      const f64 dx = static_cast<f64>(x - std::clamp(x, core.x0, core.x1));
+      const f64 dz = static_cast<f64>(z - std::clamp(z, core.z0, core.z1));
+      if (dx * dx + dz * dz < reach_mm * reach_mm) ++report.open_feet;
+    }
+    if (!owns(x, z)) continue;
+    pile.foot = own_index(pile.foot);
+    pile.source = own_index(pile.source);
+    plan.piles.push_back(pile);
+  }
+  for (const DepositPlanBlock& block : whole.blocks)
+    if (owns(block.x_mm, block.z_mm)) plan.blocks.push_back(block);
+  for (const DepositRefusal& refusal : whole.refused)
+    if (owns(refusal.x_mm, refusal.z_mm)) plan.refused.push_back(refusal);
   out = std::move(plan);
   return true;
 }

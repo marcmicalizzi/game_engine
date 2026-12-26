@@ -8,13 +8,16 @@ what still needs acceptance. `camera-path.json` moves through 1, 5, 20 and 80 m.
 `tools/sward-cook.ps1 -Out $env:ENGINE_LOCAL_ROOT/sward/2026-10-25/meadow` cooks a
 dense tall-fescue family by default, the ground layer, density paint, heightfield and scene outside the checkout. `-Recipe <file>` selects another management state; `-Species` optionally overrides its species. No generated
 PNGs, meshes, height grids or capture outputs belong here. It also writes recipes and provenance.
+`-FarShare centred` (or `moved`, `quartered`, `off`; G275) also cooks each class's far card at its sixteenths and writes
+the entry's `far_share` ([the far card's steps](../../../docs/experiments/grass-sward.md#the-far-cards-steps-g275)).
+`off` still cooks the steps, so the patches' keys move; leave `-FarShare` out for the cook without them.
 
 The fixture has a field, three existing birches at a shaded clearing edge, a slope, a wet pond margin and a trail. Its
 layout is a deliberately small acceptance fixture, not a botanical/ecological simulation. Density
 is authored once in the paint and read from W72's resulting palette by `sward` placement.
 The script records the shade approximation and its controls. It never writes to the forest POC.
-Wetness is present in the ground mask; wetness-driven blade height and colour, and slope-driven
-stature, are still missing. The original v4 family had up to 20.67% card error. V5 changes shoot structure, allows leaf overhang to avoid cell seams and fits its coarse width/card cutoff at cook time.
+Wetness is present in the ground mask; this scene's placement draws neither blade height nor colour
+from it (a class's wetter families, G168, are not cooked here), nor stature from the slope. The original v4 family had up to 20.67% card error. V5 changes shoot structure, allows leaf overhang to avoid cell seams and fits its coarse width/card cutoff at cook time.
 The fixture is an acceptance candidate, not an accepted visual baseline.
 
 Use `engine-view --offscreen` for every capture. Current-main shadow measurements must use

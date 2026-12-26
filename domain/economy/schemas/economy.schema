@@ -1,0 +1,29 @@
+// The economy capability's event types (docs/subsystems/economy.md; ADR-0007, ADR-0027). Amounts
+// are thousandths of a unit in an i64: no float enters the economy's state. Every field is eight
+// bytes or an id, so a payload has no padding and its bytes hash the same on every machine.
+namespace engine.economy
+
+/// Moves one named value: a variable (a price, a standing, anything bounded) by an amount, or an
+/// account by producing (above zero) or consuming (below zero) a stock. What does not fit the
+/// variable's range or the account's stock is lost, and counted.
+struct Push @version(1) @kind(event) {
+  /// The variable or the account.
+  target: id128
+  /// Thousandths of a unit, signed.
+  amount: i64 = 0
+}
+
+/// A variable crossed into another of its bands since the economy last said so. Raised when the
+/// push that did it is heard, or at the economy's own step; never on a step that crossed nothing.
+struct Changed @version(1) @kind(event) {
+  /// The variable.
+  subject: id128
+  /// Its value now, in thousandths.
+  value: i64 = 0
+  /// What it is settling to, in thousandths.
+  target: i64 = 0
+  /// Whole bands from its baseline, toward zero.
+  band: i64 = 0
+  /// The band last said.
+  previous_band: i64 = 0
+}

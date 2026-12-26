@@ -44,6 +44,10 @@ struct LiveFallDesc {
   f64 direction_z = 0.0;
   f64 gravity = 9.81;
   f64 lowest_rate = 0.25;  // the slowest world rate the ring holds unmerged (fall_ring_ticks)
+  /// What the foot is given beside the jet (W377; fall_foot_toe has the tunable's), and the wall
+  /// it drops over, the lip's bed less the foot's: read only for a toe that is not the jet's alone.
+  water_state::FootToe toe = water_state::FootToe::jet;
+  f64 wall_m = 0.0;
 };
 
 /// The fall's account since `create`, m^3. The link's own ledger closes the water in the air; here
@@ -71,9 +75,9 @@ class LiveFall {
  public:
   /// False, with a sentence, for areas that are missing or the same, no foot, a foot's cell past
   /// the lower area, a direction that is not a unit vector, a discharge that is not positive and
-  /// finite, or a drop that is no fall (under three critical depths of the solved discharge, or a
-  /// far end no lower than the near one). Tells both areas what they are to this fall, so it is
-  /// called before their first tick.
+  /// finite, a drop that is no fall (under three critical depths of the solved discharge, or a
+  /// far end no lower than the near one), or a toe's branch with no wall. Tells both areas what
+  /// they are to this fall, so it is called before their first tick.
   bool create(const LiveFallDesc& desc, std::string* error);
 
   u64 id() const noexcept { return desc_.id; }
@@ -83,9 +87,10 @@ class LiveFall {
   /// for the fall's delay.
   bool running() const noexcept { return running_; }
   /// Whether the pool at tick 0 is deeper than the jet dives by Rand's sequent depth
-  /// (water_state::plunge_pool_depth_m). Told and not acted on: a shallower foot is given the same
-  /// momentum and runs out too slow, by about half the toe's force on a floor (water_state.md, "The
-  /// foot's momentum"; the toe's branch is roadmap W377).
+  /// (water_state::plunge_pool_depth_m). Told and not acted on: with LiveFallDesc::toe at its
+  /// default a shallower foot is given the same momentum and runs out too slow, by about half the
+  /// toe's force on a floor, and with the toe's branch each tick's own depths decide
+  /// (water_state.md, "The toe's branch").
   bool deep_foot() const noexcept { return deep_foot_; }
   bool lip_awake() const noexcept;
   bool foot_awake() const noexcept;
@@ -103,12 +108,15 @@ class LiveFall {
 
  private:
   bool foot_needed(f64 landed_m3, f64 tick_s) const noexcept;
+  void land_toe(const water_state::Foot& foot, f64 tick_s);
 
   LiveFallDesc desc_;
   std::optional<water_state::FallLink> link_;
   Vector<u32> lip_tiles_;
   Vector<f64> lip_solved_m3s_;  // each lip tile's share of the solved discharge
   Vector<u32> foot_tiles_;      // the tiles the foot's cells are in, each once
+  Vector<u32> back_cells_;      // the cell behind each foot cell; empty for the jet alone
+  Vector<f64> behind_m_;        // the water there over the foot's bed, this tick's
   f64 foot_depth_m_ = 0.0;      // the baked water's mean depth under the foot
   f64 foot_wet_m2_ = 0.0;       // the baked wet area of the foot's tiles
   f64 landed_m3_ = 0.0;         // this tick's, for the need
@@ -131,6 +139,10 @@ bool tick_falls(std::span<TiledArea* const> areas, std::span<LiveFall* const> fa
 /// The sleeping end's policy as the tunable `water_live.fall.sleeping_end` has it (seam_count by
 /// default): a host reads it once a tick and hands it to tick_falls.
 water_state::SleepingEnd fall_sleeping_end() noexcept;
+
+/// What a fall's foot is given beside the jet as the tunable `water_live.fall.toe` has it (jet by
+/// default): a host reads it when it makes a fall, for LiveFallDesc::toe or DeviceFallDesc::toe.
+water_state::FootToe fall_foot_toe() noexcept;
 
 /// The cells of `lower` under a sheet landing across the point (x, z) of the plane, `width_m` wide
 /// and square to the direction: every cell the landing line crosses, ascending, each once. False,

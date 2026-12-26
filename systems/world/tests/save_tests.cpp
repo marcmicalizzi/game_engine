@@ -9,13 +9,16 @@
 #include <core/json/json.h>
 #include <core/json/json_value.h>
 #include <core/schema/json_reflect.h>
+#include <core/schema/materialize.h>
 #include <domain/doc/document.h>
 #include <domain/doc/document_store.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <domain/sim/door.h>
 #include <foundation/input/input.h>
 #include <foundation/input/input_log.h>
 #include <foundation/io/vfs.h>
 #include <foundation/store/event_log.h>
+#include <systems/world/door_events.h>
 #include <systems/world/input_observer.h>
 #include <systems/world/placement_tiles.h>
 #include <systems/world/save_game.h>
@@ -31,7 +34,9 @@
 #include <fstream>
 #include <iterator>
 #include <schemas/scene.h>
+#include <span>
 #include <string>
+#include <vector>
 
 using namespace engine;
 using namespace engine::world;
@@ -710,4 +715,75 @@ TEST_CASE("world save: a save reads back as written, and restores to the same by
   }
   CHECK_FALSE(read_save(doc_dir, read, check, error));
   CHECK(error.find("has no save.json") != std::string::npos);
+}
+
+// A client's edit is a type the log holds only where `host.log_agent_edits` was on (roadmap D35).
+// The manifest names it then and at no other time: the names below are the ones a save of this
+// world had before the type existed, so a save without such a row is the bytes it was.
+TEST_CASE("world save: the manifest names a client's edit only when the log holds one") {
+  const test::TempDir tmp("world_save_agent_edit");
+  REQUIRE(tmp.ok());
+  const std::string doc_dir = tmp.file("doc");
+  doc::Document document;
+  make_document(doc_dir, document);
+  WorldStore store;
+  REQUIRE(store.open(doc_dir + "/world.db") == store::Status::Ok);
+
+  // One entry of the recorded door between two ticks, as engine-host logs one.
+  auto log_entry = [&](u32 kind, sim::DoorOrigin origin) {
+    sim::DoorEntry entry;
+    entry.tick = 31;
+    entry.game_time_us = 30 * 16667;
+    entry.kind = kind;
+    entry.origin = origin;
+    entry.delivery = sim::DoorDelivery::Between;
+    sim::Door door;
+    const std::string payload = "{}";
+    REQUIRE(door.add_recorded(
+        entry, std::span<const u8>(reinterpret_cast<const u8*>(payload.data()), payload.size())));
+    u32 cursor = 0;
+    REQUIRE(append_door_events(store.log(), door, cursor) == store::Status::Ok);
+  };
+  // The save's formats, as the file on the disk names them.
+  auto names_of = [&](const char* name) {
+    SaveManifest manifest = manifest_at(30, hash_of(30, document, &store.log()));
+    manifest.ring.reset();
+    SaveInputs inputs;
+    inputs.document_dir = doc_dir;
+    inputs.document = &document;
+    inputs.store = &store.database();
+    const std::string dir = tmp.file(name);
+    std::string error;
+    REQUIRE_MESSAGE(write_save(dir, inputs, manifest, error), error);
+    SaveManifest read;
+    SaveCheck check;
+    REQUIRE_MESSAGE(read_save(dir, read, check, error), error);
+    CHECK(check.migrations.empty());
+    std::vector<std::string> names;
+    for (const SaveVersion& v : read.versions)
+      names.push_back(v.name);
+    return names;
+  };
+
+  std::vector<std::string> expected = {"engine.doc.DocumentManifest",
+                                       "engine.doc.LayerFile",
+                                       "engine.doc.Patch",
+                                       "engine.world.Node",
+                                       "engine.world.SaveFile",
+                                       "engine.world.SaveManifest",
+                                       "engine.world.SaveRngStream",
+                                       "engine.world.SaveVersion",
+                                       "engine.world.TileProjection",
+                                       "engine.world.WriteBack",
+                                       "store.tables"};
+  CHECK(names_of("no-door") == expected);
+  // Another entry of a client's, which is no edit.
+  log_entry(sim::door_flush_kind(), sim::DoorOrigin::Agent);
+  CHECK(names_of("a-flush") == expected);
+
+  log_entry(schema::stable_type_id("engine.doc.AgentEdit"), sim::DoorOrigin::Agent);
+  // Not the log's last row, so the look goes past the first and does not stop at the last.
+  log_entry(sim::door_flush_kind(), sim::DoorOrigin::Agent);
+  expected.insert(expected.begin(), "engine.doc.AgentEdit");
+  CHECK(names_of("an-edit") == expected);
 }

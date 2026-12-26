@@ -12,3 +12,5 @@ ENGINE_EXPECT_SIZE(40, 8, water_state::CarriedLedger);
 ENGINE_EXPECT_SIZE(256, 8, water_state::Ledger);  // W251: one sum an edge, four doubles
 ENGINE_EXPECT_SIZE(4, 1, water_state::Edges);
 ENGINE_EXPECT_SIZE(72, 8, water_state::FallLinkLedger);  // W255: eight sums and the merges
+// W195: one a face of a seam between a fine grid and a coarse one, every sub-step.
+ENGINE_EXPECT_SIZE(32, 8, water_state::EdgeFace);

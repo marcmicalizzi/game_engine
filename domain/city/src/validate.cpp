@@ -31,12 +31,13 @@ constexpr const char* k_validator_names[k_validators] = {
 
 bool is_bar(Archetype a) noexcept {
   return a == Archetype::ApartmentTower || a == Archetype::MidRiseOverShops ||
-         a == Archetype::Office || a == Archetype::CivicShell;
+         a == Archetype::Office || a == Archetype::CivicShell || a == Archetype::PointTower;
 }
 
 bool is_dwelling(Archetype a) noexcept {
   return a == Archetype::ApartmentTower || a == Archetype::MidRiseOverShops ||
-         a == Archetype::TerracedHouse || a == Archetype::DetachedHouse;
+         a == Archetype::TerracedHouse || a == Archetype::DetachedHouse ||
+         a == Archetype::PointTower;
 }
 
 bool is_vehicle(StreetClass c) noexcept {
@@ -49,6 +50,67 @@ u32 root(Vector<u32>& parent, u32 x) noexcept {
     x = parent[x];
   }
   return x;
+}
+
+// The way round a ring of corridors (a point tower's) from a unit to a stair: from the middle of
+// the stretch where each touches the ring to its centre line, and along that the shorter way
+// round. Read off the floor's corridor spaces alone.
+struct Ring {
+  Rect outer;
+  i32 width = 0;
+
+  i32 cross() const noexcept { return outer.width() - width; }
+  i32 down() const noexcept { return outer.depth() - width; }
+
+  // Where a rectangle touches an edge of the ring — its outer edge from outside, its inner one
+  // from the core — as a distance along the centre line, clockwise from its low corner; negative
+  // when it touches none. The longest touch counts, as the door goes on the longest wall.
+  i32 at(const Rect& q, bool from_core) const noexcept {
+    const i32 in = from_core ? width : 0;
+    const Rect e{outer.x0 + in, outer.z0 + in, outer.x1 - in, outer.z1 - in};
+    const i32 half = width / 2;
+    i32 best = 0;
+    i32 t = -1;
+    auto touch = [&](bool on_edge, i32 lo, i32 hi, i32 start, i32 low_corner, bool forward) {
+      if (!on_edge || hi - lo <= best) return;
+      best = hi - lo;
+      const i32 along = (lo + hi) / 2 - low_corner - half;
+      t = start + (forward ? along : -along);
+    };
+    const i32 x0 = std::max(q.x0, e.x0), x1 = std::min(q.x1, e.x1);
+    const i32 z0 = std::max(q.z0, e.z0), z1 = std::min(q.z1, e.z1);
+    const i32 loop = 2 * (cross() + down());
+    touch((from_core ? q.z0 : q.z1) == e.z0, x0, x1, 0, outer.x0, true);
+    touch((from_core ? q.x1 : q.x0) == e.x1, z0, z1, cross(), outer.z0, true);
+    touch((from_core ? q.z1 : q.z0) == e.z1, x0, x1, 2 * cross() + down(), outer.x0, false);
+    touch((from_core ? q.x0 : q.x1) == e.x0, z0, z1, loop, outer.z0, false);
+    return t;
+  }
+
+  i64 travel(const Rect& unit, const Rect& stair) const noexcept {
+    const i32 a = at(unit, false);
+    const i32 b = at(stair, true);
+    if (a < 0 || b < 0) return -1;
+    const i32 loop = 2 * (cross() + down());
+    const i32 way = a > b ? a - b : b - a;
+    return i64{std::min(way, loop - way)} + width;
+  }
+};
+
+Ring ring_of(const Building& b, u32 floor) noexcept {
+  Ring ring;
+  ring.width = b.corridor_cm;
+  bool any = false;
+  const Floor& fl = b.floors[floor];
+  for (u32 s = fl.first_space; s < fl.first_space + fl.space_count; ++s) {
+    if (b.spaces[s].kind != SpaceKind::Corridor) continue;
+    const Rect& q = b.spaces[s].rect;
+    ring.outer = any ? Rect{std::min(ring.outer.x0, q.x0), std::min(ring.outer.z0, q.z0),
+                            std::max(ring.outer.x1, q.x1), std::max(ring.outer.z1, q.z1)}
+                     : q;
+    any = true;
+  }
+  return ring;
 }
 
 // Rules whose subject is a space, and whose subject is a unit.
@@ -246,6 +308,9 @@ void validate_building(const Plan& plan, const Building& b, Report& out) {
         out.add(Rule::EgressSeparation, 0, 0, far2, (w * w + d * d) * q / 65536 * q / 65536);
     }
     u64 dwellings_above = 0, work_above = 0;
+    const bool ringed = b.archetype == Archetype::PointTower;
+    Ring ring;
+    u32 ring_floor = k_no_id;
     for (u32 ui = 0; ui < b.units.size(); ++ui) {
       const Unit& u = b.units[ui];
       if (u.floor == 0) continue;
@@ -260,7 +325,13 @@ void validate_building(const Plan& plan, const Building& b, Report& out) {
       for (const Core& c : b.cores) {
         if (c.stair == 0) continue;
         const i64 dx = ux - (c.rect.x0 + c.rect.x1) / 2;
-        const i64 dist = (dx < 0 ? -dx : dx) + b.corridor_cm / 2;
+        i64 dist = (dx < 0 ? -dx : dx) + b.corridor_cm / 2;
+        if (ringed) {
+          if (ring_floor != u.floor) ring = ring_of(b, u.floor);
+          ring_floor = u.floor;
+          dist = ring.travel(u.rect, c.rect);
+          if (dist < 0) continue;
+        }
         if (best < 0 || dist < best) best = dist;
       }
       if (best < 0 || best > r.max_travel_cm)

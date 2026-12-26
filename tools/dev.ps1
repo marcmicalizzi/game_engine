@@ -29,9 +29,20 @@
                 test_reach.starts: a probe, an app, a game module), and every app when the
                 tools' own tests run, since
                 they start the apps (tools/lib/Affected.psm1, Get-AffectedTargets). A link that
-                fails with LNK1236 or LNK1107 (a corrupt object or library) is repaired once: the
+                fails with LNK1236 or LNK1107 (a refused object or library) is repaired once: the
                 files are moved to build/<preset>/lnk1236/, that target is rebuilt with
-                CCACHE_RECACHE=1 at a lower parallel level, and the build runs again (docs/ci/local-linux.md, "A corrupt object at the link").
+                CCACHE_RECACHE=1 at a lower parallel level, and the build runs again. What the
+                kept files are goes in a line and in found.json beside them, and a second refusal of
+                an object that has just linked elsewhere is linked once more alone before the build
+                fails. One that fails with LNK1136 naming the image being linked has that image and
+                its .ilk moved to build/<preset>/lnk1136/, and the build runs once more
+                (docs/ci/local-linux.md, "A corrupt object at the link").
+                A test source that does not compile because it started to read a path macro
+                (ENGINE_SOURCE_DIR and its kin) since the last configure is configured for and
+                built once more (docs/ci/test-paths.md, roadmap T395).
+                Prints a time-stamped `edge: ` line when a configure, the build and a link repair
+                end, and one `ccache: ` line of what the compiler cache answered in this build
+                (docs/ci/run-records.md, roadmap T401).
     test       Run CTest for the preset. -Filter is a regex on test names. Tests take the
                 machine-wide GPU lock themselves, per GPU device, so do not wrap this in
                 tools/gpu-lock.ps1 run: that still works, and holds the GPU for the whole
@@ -68,15 +79,22 @@
                 changes nothing. It is the merge gate's (docs/ci/what-to-run.md, "The
                 off-configurations' GPU cases").
                 -NoDriver runs the whole test run, in any configuration, with no Vulkan driver to
-                find and the GPU lock's switch at 0 (tools/lib/NoDriver.psm1: four variables,
-                put back when the run ends), so every GPU case skips and nothing asks for the
-                machine-wide lock. It is the no-driver form of a change that needs no GPU
-                (docs/ci/what-to-run.md, "The no-driver form").
+                find and the GPU lock's switch at 0 (tools/lib/NoDriver.psm1: five variables,
+                put back when the run ends), so every GPU case skips, nothing asks for the
+                machine-wide lock, and the two chains above are not held: with -Jobs the tests
+                labelled `gpu` run beside each other. It is the no-driver form of a change that
+                needs no GPU (docs/ci/what-to-run.md, "The no-driver form").
                 Every ctest pass's LastTest.log is also kept beside it as
                 LastTest-<yyyyMMdd-HHmmss>-<pass>.log (all, affected or filter, and with
                 -SkipInvariantGpu's two passes -invariant-no-driver and -rest), the newest 16,
                 so a later pass or a rerun does not overwrite the seconds tools/test-costs.ps1
                 reads (tools/lib/CTestLogs.psm1).
+                When it ends, however it ends, it adds one line of JSON to
+                build/<preset>/test-ledger.jsonl: the commit, the selection, the counts, the
+                seconds and the failed tests (docs/ci/run-records.md, roadmap T401).
+                In an elevated Windows shell both forms with no driver (-NoDriver, and
+                -SkipInvariantGpu in an off-configuration) are refused before the build, with one
+                line and exit 2: use an ordinary shell (roadmap T402).
     affected   Print what `test -Affected` would run, without building or running it.
     bench       Build, then run every engine_*_bench executable. -Filter is a glob on
                 benchmark names; JSON lines land in build/<preset>/bench/<module>.jsonl.
@@ -216,9 +234,12 @@ function Invoke-Configure {
   } else {
     Write-Verbose "ccache: off ($($plan.Reason))"
   }
+  $started = Get-Date
   Push-Location $Root
-  try { & cmake @args; if ($LASTEXITCODE -ne 0) { throw "cmake configure failed ($LASTEXITCODE)" } }
+  try { & cmake @args; $code = $LASTEXITCODE }
   finally { Pop-Location }
+  Write-RunEdge $(if ($code -eq 0) { 'configure done' } else { 'configure failed' }) $started
+  if ($code -ne 0) { throw "cmake configure failed ($code)" }
 }
 
 function Invoke-Build {
@@ -237,7 +258,8 @@ function Invoke-Build {
   $plan = Get-CcacheSetup   # first: it imports the module the next line calls
   $relaunch = $configured -and (Test-CcacheReconfigure -Plan $plan -CachedLauncher (Read-CachedLauncher $BuildDir))
   $relaunch = $relaunch -or ($configured -and (Test-ShaderCacheReconfigure -Plan (Get-ShaderCacheSetup) -CachedDir (Read-CachedShaderCacheDir $BuildDir)))
-  if ($Fresh -or -not $configured -or $relaunch) {
+  $configuredNow = $Fresh -or -not $configured -or $relaunch
+  if ($configuredNow) {
     Invoke-Configure
     $tree = Get-BuildTreeState -BuildDir $BuildDir
     if (-not $tree.Configured) {
@@ -258,11 +280,40 @@ function Invoke-Build {
       $buildArgs += @('--target') + $targets
     }
   }
+  Invoke-RecordedBuild $buildArgs
+}
+
+# The build itself, with the one repair of a corrupt object. Invoke-RecordedBuild calls it, between
+# its two readings of the compiler cache.
+function Invoke-BuildWithRepair([string[]]$buildArgs) {
+  $started = [DateTime]::UtcNow
   $built = Invoke-CMakeBuild $buildArgs
   if ($built.Code -eq 0) { return }
-  # A corrupt object at the link (LNK1236; docs/ci/local-linux.md, "A corrupt object at the link"):
+  # A path macro is given to the sources that read it, found at configure (cmake/EngineTestPaths.cmake,
+  # T395): an error that names one may be a source that reads it since. Configured and built once more,
+  # unless this build has just configured: its list of readers is then as new as the sources.
+  $unread = @(Find-MissingTestPath -Lines $built.Lines -BuildDir $BuildDir)
+  if ($unread.Count -gt 0 -and -not $configuredNow) {
+    Write-Host "build: an error names $($unread -join ', '), which a source is given at configure; configuring again and building once more" -ForegroundColor Yellow
+    Invoke-Configure
+    $started = [DateTime]::UtcNow
+    $built = Invoke-CMakeBuild $buildArgs
+    if ($built.Code -eq 0) { return }
+  }
+  # The image being linked refused as the linker's own earlier output (LNK1136, T473): it is moved
+  # aside with its .ilk and the build runs once more. Refused again, the build fails; a refused object
+  # in that second build is a first one, for the repair below.
+  if (@(Find-CorruptImage $built.Lines).Count -gt 0) {
+    $kept = Join-Path $BuildDir ("lnk1136/{0:yyyyMMdd-HHmmss}" -f (Get-Date))
+    $started = [DateTime]::UtcNow
+    $built = Repair-CorruptImage -Built $built -BuildDir $BuildDir -KeptDir $kept -Build { Invoke-CMakeBuild $buildArgs }
+    if ($built.Code -eq 0) { return }
+    if ($built.Again.Count -gt 0) { throw "build failed ($($built.Code)): LNK1136 again, in $($built.Again -join ', ')" }
+  }
+  # An object refused at the link (LNK1236; docs/ci/local-linux.md, "A corrupt object at the link"):
   # the object and its library are removed, that target is rebuilt once with the cache told to
-  # compile and store again, and the build runs once more. Anything else fails as it always did.
+  # compile and store again, and the build runs once more. The object is likely not at fault, and
+  # compiling it again not what lets the next link pass. Anything else fails as it always did.
   $ninja = Get-NinjaProgram
   $query = { param($target) & $ninja -C $BuildDir -t query $target 2>$null }
   $repairs = @(Get-CorruptObjectRepair -Lines $built.Lines -Query $query)
@@ -273,10 +324,22 @@ function Invoke-Build {
       throw "build failed ($($built.Code))"
     }
   }
-  # The bad files are moved aside, not deleted: the cause is not known, and they are the evidence.
-  # The lead is a short write under pressure (2026-11-14: a library LNK1107 twice while free commit
-  # fell from 53 to 29 GB, then linked at parallel level 4 with 38 GB free), so the line says the
-  # free commit and the rebuild runs at a quarter of the cores, at most 4.
+  $repairStarted = Get-Date
+  Write-RunEdge 'link repair begun'
+  # Read before anything is built again: the next link writes these images and their .ilk anew. It is
+  # a report, so a fault in it is said and the repair goes on.
+  $links = $null
+  $images = @()
+  $linkCommand = { param($target) & $ninja -C $BuildDir -t commands -s $target 2>$null }
+  try {
+    $links = Get-LinkResult $built.Lines
+    $images = @(Get-RefusedImage $links $linkCommand $started)
+  }
+  catch { Write-Host "build: the refused links were not read: $($_.Exception.Message)" -ForegroundColor Yellow }
+  # The refused files are moved aside, not deleted: they are the evidence (T377). Every LNK1236
+  # object read so far was well formed; a library was refused twice with LNK1107 (cannot read at ...)
+  # while free commit fell from 53 to 29 GB (2026-11-14) and linked at parallel level 4 with 38 GB
+  # free, so the line says the free commit and the rebuild runs at a quarter of the cores, at most 4.
   $kept = Join-Path $BuildDir ("lnk1236/{0:yyyyMMdd-HHmmss}" -f (Get-Date))
   $free = ''
   if ($IsWin) {
@@ -292,16 +355,135 @@ function Invoke-Build {
       Move-Item -LiteralPath $from -Destination $to -Force
     }
     $sizes = ($r.Remove | ForEach-Object { $i = Get-Item -LiteralPath (Join-Path $kept $_) -ErrorAction Ignore; if ($i) { "$($i.Length) B" } }) -join ', '
-    Write-Host ("build: {0} (a corrupt object or library) in {1}: moved {2} ({3}) to {4}, rebuilding {5} once with CCACHE_RECACHE=1 at -j {6}{7}" -f
+    Write-Host ("build: {0} (a refused object or library) in {1}: moved {2} ({3}) to {4}, rebuilding {5} once with CCACHE_RECACHE=1 at -j {6}{7}" -f
                 $r.Code, $r.Named, ($r.Remove -join ', '), $sizes, $kept, $r.Target, $jobs, $free) -ForegroundColor Yellow
   }
   $recache = $env:CCACHE_RECACHE
   $env:CCACHE_RECACHE = '1'
   try { $rebuilt = Invoke-CMakeBuild (@('--build', '--preset', $Preset, '--parallel', "$jobs", '--target') + @($repairs | ForEach-Object { $_.Target })) }
   finally { $env:CCACHE_RECACHE = $recache }
+  Write-RunEdge $(if ($rebuilt.Code -eq 0) { 'link repair done' } else { 'link repair failed' }) $repairStarted
+  $found = Write-RepairFinding -Repairs $repairs -KeptDir $kept -Links $links -Images $images -Query $query -FreeCommit $free
   if ($rebuilt.Code -ne 0) { throw "build failed ($($rebuilt.Code))" }
-  $built = Invoke-CMakeBuild $buildArgs
-  if ($built.Code -ne 0) { throw "build failed ($($built.Code))" }
+  $started = [DateTime]::UtcNow
+  $again = Invoke-CMakeBuild $buildArgs
+  if ($again.Code -eq 0) { return }
+  # Refused again (T377). An object another link has just taken is not bad bytes, so the refused
+  # links run once more, alone and one at a time, and then the build. Anything else fails here, a
+  # fault in the decision too; a fault in the report about it costs the report alone.
+  try {
+    $lone = Get-LoneLinkRetry -Lines $again.Lines -Earlier $built.Lines -Rebuilt @($repairs | ForEach-Object { $_.Target }) -Query $query
+  }
+  catch {
+    Write-Host "build: the second refusal was not read: $($_.Exception.Message)" -ForegroundColor Yellow
+    throw "build failed ($($again.Code))"
+  }
+  $second = [ordered]@{ refused = @(); running = @(); elsewhere = @($lone.Elsewhere); decision = $lone.Reason; linked_alone = $null }
+  try {
+    $secondLinks = Get-LinkResult $again.Lines
+    $second.running = @($secondLinks.Beside)
+    $second.refused = @(Get-RefusedImage $secondLinks $linkCommand $started)
+  }
+  catch { Write-Host "build: the links refused again were not read: $($_.Exception.Message)" -ForegroundColor Yellow }
+  if ($lone.Targets.Count -eq 0) {
+    Save-RepairFinding $kept $found $second
+    if ($second.refused.Count -gt 0) { Write-Host "build: a second refusal is not tried again: $($lone.Reason)" -ForegroundColor Yellow }
+    throw "build failed ($($again.Code))"
+  }
+  Write-Host ("build: {0} refused again, though {1} took the same object: linking once more alone (--parallel 1)" -f
+              ($lone.Targets -join ', '), ($lone.Elsewhere -join ', ')) -ForegroundColor Yellow
+  $alone = Invoke-CMakeBuild (@('--build', '--preset', $Preset, '--parallel', '1', '--target') + $lone.Targets)
+  $second.linked_alone = $alone.Code -eq 0
+  Save-RepairFinding $kept $found $second
+  if ($alone.Code -ne 0) { throw "build failed ($($alone.Code))" }
+  $last = Invoke-CMakeBuild $buildArgs
+  if ($last.Code -ne 0) { throw "build failed ($($last.Code))" }
+}
+
+# The outputs whose links were refused, and for each whether its image and its .ilk are still there (a
+# link that finds either gone is a full one, whatever the object holds), whether its command asks for
+# a whole link, and whether it had linked in this tree before the build that began at -Since
+# (Test-LinkedBefore; $null when its files cannot say): a refused whole link or first link is not the
+# incremental state's doing (T377; docs/ci/local-linux.md, "A corrupt object at the link").
+function Get-RefusedImage($result, [scriptblock]$CommandOf, [DateTime]$Since) {
+  foreach ($refusal in $result.Refused) {
+    $image = Join-Path $BuildDir $refusal.Output
+    $symbols = [System.IO.FileInfo]::new([System.IO.Path]::ChangeExtension($image, '.pdb'))
+    $state = [System.IO.FileInfo]::new([System.IO.Path]::ChangeExtension($image, '.ilk'))
+    $symbolsMade = if ($symbols.Exists) { $symbols.CreationTimeUtc } else { $null }
+    $stateMade = if ($state.Exists) { $state.CreationTimeUtc } else { $null }
+    [ordered]@{
+      output = $refusal.Output; named = $refusal.Named
+      image_left = Test-Path -LiteralPath $image
+      ilk_left = $state.Exists
+      whole_link = Test-WholeLink @(& $CommandOf $refusal.Output)
+      linked_before = Test-LinkedBefore -Symbols $symbolsMade -State $stateMade -Since $Since
+    }
+  }
+}
+
+# What a repair found: a line for each kept object, one for the links, and found.json beside the
+# kept files (docs/ci/local-linux.md, "A corrupt object at the link"). Returns what it wrote, or
+# $null; it never fails a build. -Links is $null when the build's output could not be read.
+function Write-RepairFinding([object[]]$Repairs, [string]$KeptDir, $Links, [object[]]$Images, [scriptblock]$Query, [string]$FreeCommit) {
+  try {
+    $objects = foreach ($repair in $Repairs) {
+      foreach ($path in $repair.Objects) {
+        $streams = New-Object System.Collections.Generic.List[System.IO.Stream]
+        # The kept object, its kept library and the object compiled again: each opened if it is there,
+        # and shared whole, so that reading one keeps no compiler, archiver or linker from it.
+        $open = {
+          param($file)
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
+          $stream = [System.IO.FileStream]::new($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+          $streams.Add($stream)
+          return $stream
+        }
+        try {
+          $object = & $open (Join-Path $KeptDir $path)
+          if ($null -eq $object) { continue }
+          $archive = if ($repair.Library) { & $open (Join-Path $KeptDir $repair.Library) } else { $null }
+          $finding = Compare-KeptObject $object $archive (Split-Path -Leaf $path) (& $open (Join-Path $BuildDir $path))
+          Write-Host (Format-KeptObject $path $finding) -ForegroundColor Yellow
+          $finding.Insert(0, 'path', $path)
+          $finding
+        }
+        finally { foreach ($opened in $streams) { $opened.Dispose() } }
+      }
+    }
+    $running = foreach ($repair in $(if ($null -ne $Links) { $Repairs })) {
+      $users = @(ConvertFrom-NinjaQueryOutput @(& $Query $repair.Target) | ForEach-Object { ConvertTo-NinjaPath $_ })
+      [ordered]@{ file = $repair.Target; links = @($Links.Beside | Where-Object { $_ -in $users }) }
+    }
+    foreach ($image in $Images) {
+      Write-Host ("build: refused in {0}: its image was {1} and its .ilk {2}{3}{4}" -f $image.output,
+                  $(if ($image.image_left) { 'left' } else { 'gone' }), $(if ($image.ilk_left) { 'left' } else { 'gone' }),
+                  $(if ($image.whole_link) { '; a whole link' }), $(if ($null -ne $image.linked_before -and -not $image.linked_before) { '; its first link in this tree' })) -ForegroundColor Yellow
+    }
+    foreach ($entry in $running) {
+      Write-Host "build: links of $($entry.file) running when the first was refused: $(if ($entry.links.Count) { $entry.links -join ', ' } else { 'none' })" -ForegroundColor Yellow
+    }
+    $found = [ordered]@{
+      preset = $Preset; free_commit = $FreeCommit.TrimStart(',', ' '); refused = @($Images); running = @($running)
+      objects = @($objects); second = $null
+    }
+    Save-RepairFinding $KeptDir $found $null
+    return $found
+  }
+  catch {
+    Write-Host "build: what the repair found was not written: $($_.Exception.Message)" -ForegroundColor Yellow
+    return $null
+  }
+}
+
+function Save-RepairFinding([string]$KeptDir, $Found, $Second) {
+  if ($null -eq $Found) { return }
+  try {
+    $Found.second = $Second
+    New-Item -ItemType Directory -Force -Path $KeptDir | Out-Null
+    ConvertTo-Json $Found -Depth 8 | Set-Content -LiteralPath (Join-Path $KeptDir 'found.json')
+  }
+  catch { Write-Host "build: found.json was not written: $($_.Exception.Message)" -ForegroundColor Yellow }
 }
 
 # One `cmake --build`, its output shown as it comes and kept for the LNK1236 check above.
@@ -442,17 +624,123 @@ Import-Module (Join-Path $PSScriptRoot 'lib/BuildTree.psm1') -Force
 # test presets' `execution.interactiveDebugging: false`) sets its own, 0x0003, and creates every
 # test with that; an interactive one creates each with the default mode.
 . (Join-Path $PSScriptRoot 'lib/QuietErrorMode.ps1')
+
+# --- what a run writes down (tools/lib/RunRecord.psm1, roadmap T401; docs/ci/run-records.md) ------
+#
+# Three records for a reader: the `edge: ` lines, the build's `ccache: ` line and the test ledger.
+# Nothing decides by them, and none of them can fail a run: what can go wrong in one goes through
+# Invoke-BestEffort.
+Import-Module (Join-Path $PSScriptRoot 'lib/RunRecord.psm1') -Force
+
+# Runs -bestEffortBody; an error in it is one line on the console and no more. The last program's
+# exit code is put back too: package-tests.ps1 and check-no-listeners.ps1 read $LASTEXITCODE after
+# `& tools/dev.ps1 build`, and it must be the build's and never a git's or a ccache's asked here. The
+# long names are because the body runs in a scope under this one and would see short ones as its own.
+function Invoke-BestEffort([string]$bestEffortWhat, [scriptblock]$bestEffortBody) {
+  $bestEffortCode = $global:LASTEXITCODE
+  try { & $bestEffortBody }
+  catch { Write-Host "record: $bestEffortWhat failed, and the run goes on: $("$($_.Exception.Message)" -replace '\s+', ' ')" -ForegroundColor Yellow }
+  finally { $global:LASTEXITCODE = $bestEffortCode }
+}
+
+function Write-RunEdge([string]$edge, $since = $null, [string]$detail = '') {
+  Invoke-BestEffort 'printing an edge line' {
+    Write-Host (Format-RunEdge -Edge $edge -Preset $Preset -At (Get-Date) -Since $since -Detail $detail) -ForegroundColor Cyan
+  }
+}
+
+# One build between its edges: the compiler cache read, the build, the edge, the cache read again.
+function Invoke-RecordedBuild([string[]]$buildArgs) {
+  $record = Enter-BuildRecord
+  $ok = $false
+  try { Invoke-BuildWithRepair $buildArgs; $ok = $true }
+  finally { Exit-BuildRecord $record $ok }
+}
+
+# CCACHE_STATSLOG makes every ccache of this build also write its result to a file of the build's
+# own, begun empty each time: the machine's counters move with every other checkout's build. It
+# changes neither a compile nor a cache key. A setting the caller had is put back at the end.
+function Enter-BuildRecord {
+  $record = [pscustomobject]@{ Started = $null; Plan = $null; Before = $null; Log = ''; SavedLog = $env:CCACHE_STATSLOG }
+  Invoke-BestEffort 'reading the compiler cache before the build' {
+    $record.Plan = Get-CcacheSetup
+    if ($record.Plan.Enabled) {
+      $log = Join-Path $BuildDir 'ccache-stats.log'
+      if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
+      $record.Before = Get-CcacheStatistics -Plan $record.Plan
+      $env:CCACHE_STATSLOG = $log
+      $record.Log = $log
+    }
+  }
+  $record.Started = Get-Date
+  return $record
+}
+
+function Exit-BuildRecord($record, [bool]$ok) {
+  Write-RunEdge $(if ($ok) { 'build done' } else { 'build failed' }) $record.Started
+  if ($record.Log) { $env:CCACHE_STATSLOG = $record.SavedLog }
+  Invoke-BestEffort 'reading the compiler cache after the build' {
+    if ($record.Log) {
+      $own = Get-CcacheStatistics -Plan $record.Plan -StatsLog $record.Log
+      $after = Get-CcacheStatistics -Plan $record.Plan
+      Write-Host (Format-CcacheReport -Own $own -Before $record.Before -After $after) -ForegroundColor Cyan
+    } elseif ($record.Plan -and -not $record.Plan.Enabled) {
+      Write-Host "ccache: off for this build ($($record.Plan.Reason))" -ForegroundColor Cyan
+    }
+  }
+}
+
+# One test run between its edges, and its line in the ledger. The commit is read before the build, as
+# the tree the run was asked about; the line is written in a `finally`, so a failed test, an `exit
+# 75`, a build that failed first and a Ctrl+C each leave one. A process killed from outside does not.
+function Invoke-RecordedTest {
+  $script:TestRun = [pscustomobject]@{
+    Began = Get-Date; Preset = $Preset; Filter = $Filter; Affected = [bool]$Affected; Base = $Base; Jobs = $Jobs
+    NoDriver = [bool]$NoDriver; SkipInvariantGpu = [bool]$SkipInvariantGpu; Identity = $null
+    Passes = [System.Collections.Generic.List[object]]::new()
+  }
+  Invoke-BestEffort 'reading the commit for the test ledger' {
+    $script:TestRun.Identity = Get-TreeIdentity -Root $Root -Base $(if ($Affected) { $Base } else { '' })
+  }
+  try { Invoke-Test }
+  finally {
+    Invoke-BestEffort 'adding to the test ledger' {
+      Add-LedgerLine -Path (Join-Path $BuildDir 'test-ledger.jsonl') -Line (ConvertTo-TestLedgerLine -Run $script:TestRun -Ended (Get-Date))
+      Write-Host "ledger: one line added to build/$Preset/test-ledger.jsonl" -ForegroundColor Cyan
+    }
+  }
+}
+
+# One ctest of the run: entered with no exit code, which is what an interrupted one keeps.
+function Enter-TestPass([string]$pass, [datetime]$started) {
+  $record = [pscustomobject]@{ Pass = $pass; Started = $started; Seconds = 0.0; Exit = $null; Summary = $null; Log = '' }
+  $script:TestRun.Passes.Add($record)
+  Write-RunEdge 'tests begun' $null $pass
+  return $record
+}
+
+function Exit-TestPass($record, [int]$code, $lines) {
+  $record.Seconds = ((Get-Date) - $record.Started).TotalSeconds
+  $record.Exit = $code
+  Invoke-BestEffort 'reading the counts of the test run' { $record.Summary = ConvertFrom-CTestSummary -Lines @($lines) -Exit $code }
+  $s = $record.Summary
+  $counts = if ($s -and $null -ne $s.Passed) { "$($s.Passed) passed, $($s.Failed) failed, $($s.Skipped) skipped" } else { "no summary, ctest exited $code" }
+  Write-RunEdge 'tests done' $record.Started "$($record.Pass): $counts"
+}
+
 function Invoke-CTest([string[]]$ctestArgs, [string]$pass) {
   Push-Location $Root
   $lines = @()
   $started = Get-Date
+  $record = Enter-TestPass $pass $started
   try {
     & ctest @ctestArgs | Tee-Object -Variable lines | Out-Host
     $code = $LASTEXITCODE
   }
   finally { Pop-Location }
+  Exit-TestPass $record $code $lines
   $kept = Save-CTestLog -BuildDir $BuildDir -Pass $pass -Started $started
-  if ($kept) { Write-Host "ctest log ($pass): $kept" -ForegroundColor Cyan }
+  if ($kept) { Write-Host "ctest log ($pass): $kept" -ForegroundColor Cyan; $record.Log = Split-Path -Leaf $kept }
   return [pscustomobject]@{ Code = $code; Lines = @($lines); Log = $kept }
 }
 
@@ -476,10 +764,10 @@ function Invoke-Test {
   # A run that skipped a test must not read as a pass, so it ends with 75 and says which
   # (docs/subsystems/gpu_lock.md, "A wait is bounded"); a failure in either run below fails the whole.
   $runs = @()
-  # The author's no-driver form: the four for the whole run, both passes included, and put back
+  # The author's no-driver form: the five for the whole run, both passes included, and put back
   # whatever happens (the variables are this pwsh process's, so the caller's session gets them back).
   if ($NoDriver) { Write-Host "-NoDriver: no Vulkan driver to find and the GPU lock's switch at 0 for the whole run; every GPU case skips and nothing waits for the lock" -ForegroundColor Cyan }
-  $noDriverSaved = Enter-NoDriver -BuildDir $BuildDir -When ([bool]$NoDriver)
+  $noDriverSaved = Enter-NoDriver -BuildDir $BuildDir -When ([bool]$NoDriver) -DropChains $true
   try {
   if ($SkipInvariantGpu -and (Test-OffConfiguration)) {
     # The libraries labelled `config_invariant` are the same code in every configuration (the
@@ -489,7 +777,8 @@ function Invoke-Test {
     # does on a hosted runner with no GPU, and no device means no GPU lock. First, so that the
     # main run's LastTest.log is the one the build tree keeps.
     Write-Host "-SkipInvariantGpu: $Preset leaves capabilities out; the config_invariant tests run with no Vulkan driver, then the rest" -ForegroundColor Cyan
-    $saved = Enter-NoDriver -BuildDir $BuildDir
+    # The pass holds the GPU chains, unless the whole run is the -NoDriver form (NoDriver.psm1).
+    $saved = Enter-NoDriver -BuildDir $BuildDir -DropChains ([bool]$NoDriver)
     try { $runs += Invoke-CTest ($args + @('-L', '^config_invariant$')) "$kind-invariant-no-driver" }
     finally { Exit-NoDriver $saved }
     $runs += Invoke-CTest ($args + @('-LE', '^config_invariant$')) "$kind-rest"
@@ -579,12 +868,21 @@ function Show-Modules {
   Get-Content $json
 }
 
+# Both no-driver forms are refused in an elevated shell (Get-NoDriverRefusal, roadmap T402). Asked
+# here and not in Invoke-Test, so that the answer comes before the developer environment, the build
+# and anything a test run writes down about itself. Enter-NoDriver asks again, and no run gets past
+# it. Exit 2, nothing ran: no other end of this script has that code (1 a failure, 75 the GPU lock).
+if ($Command -eq 'test' -and ($NoDriver -or ($SkipInvariantGpu -and (Test-OffConfiguration)))) {
+  $refused = Get-NoDriverRefusal
+  if ($refused) { [Console]::Error.WriteLine($refused); exit 2 }
+}
+
 if ($IsWin) { Import-VsDevEnvironment }
 
 switch ($Command) {
   'configure' { Invoke-Configure }
   'build'     { Invoke-Build }
-  'test'      { Invoke-Test }
+  'test'      { Invoke-RecordedTest }
   'affected'  { Show-Affected }
   'bench'     { Invoke-Bench }
   'lint'      { Invoke-Lint }

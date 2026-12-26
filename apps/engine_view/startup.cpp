@@ -23,7 +23,9 @@ bool StartupTrace::start(const std::string& path, i64 main_ns, std::string* erro
   profiling::TraceOptions options;
   const i64 launched = profiling::process_start_ns();
   // Where the OS cannot say when the process was made, the trace starts at `main`.
-  options.origin_ns = launched > 0 && launched <= main_ns ? launched : main_ns;
+  launch_known_ = launched > 0 && launched <= main_ns;
+  options.origin_ns = launch_known_ ? launched : main_ns;
+  before_main_ns_ = main_ns - options.origin_ns;
   // **A world's load outruns the library's default buffer.** The sampler takes four slots every
   // 20 ms and every mesh three (the mesh, its cluster read, its generator inputs), so the v35
   // forest's ten-minute load filled 32,768 slots at 251 s, 7,003 meshes in, and dropped 173,143
@@ -38,6 +40,10 @@ bool StartupTrace::start(const std::string& path, i64 main_ns, std::string* erro
   on_ = true;
   path_ = path;
   (void)profiling::trace_milestone_at("main", main_ns);
+  // The first stage begins where `main` does (T308): a pair of startups takes its zero there, and
+  // the launch before it, which is the machine's, is in no stage (profiling.md, "The origin").
+  (void)profiling::trace_stage_at("command line", main_ns, profiling::trace_now_ns(),
+                                  "before the trace: its CPU and reads are not counted");
   reached_[0] = true;
   return true;
 }
@@ -103,6 +109,10 @@ JsonValue StartupTrace::finish(std::string* error) {
       all, std::span<const char* const>(k_startup_milestones, k_startup_milestone_count),
       "nearby_stable", profiling::trace_dropped());
   block_.set("trace", path_);
+  // What a pair of startups leaves out (T308; null where the OS cannot say when the launch was).
+  block_.set("before_main_ms", launch_known_
+                                   ? JsonValue(static_cast<f64>(before_main_ns_) / 1.0e6)
+                                   : JsonValue::null());
   // The trace records past ready, to its buffer's end (the walk's stages are how a walk's long
   // frames are attributed), so `dropped_events` counts what a full buffer refused at any time;
   // this is what it had refused when the load it describes was over (null: never reached).

@@ -66,10 +66,11 @@ ENGINE_EXPECT_SIZE(24, 8, TileStore);
 ENGINE_EXPECT_SIZE(32, 8, TickExecutor);
 
 // The materialization driver (materialize.h). `RecordSource` is built per record handed to the
-// hooks; `WriteBackChange` is one per changed writable field per flush.
+// hooks; `WriteBackChange` is one per changed writable field per flush; `MaterializeTarget` is one
+// per driver (56 since roadmap S142 gave it two more function pointers).
 ENGINE_EXPECT_SIZE(48, 8, RecordSource);
 ENGINE_EXPECT_SIZE(12, 4, MaterializeScope);
-ENGINE_EXPECT_SIZE(40, 8, MaterializeTarget);
+ENGINE_EXPECT_SIZE(56, 8, MaterializeTarget);
 ENGINE_EXPECT_SIZE(56, 8, WriteBackChange);
 
 // The state hash a tick's log (hash_log.h; roadmap T53): one row per (tick, phase) hashed, so

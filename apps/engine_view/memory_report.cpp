@@ -457,13 +457,19 @@ static JsonValue place_block(const char* when, const renderer::GpuScene& scene) 
   chain.set("per_instance_mib", mib(p.structure.per_instance));
   chain.set("cache_mib", mib(p.structure.cache));
   chain.set("cache_slots_mib", mib(p.structure.cache_slots));
+  // R268: the ceiling those slots stand under now, which a growth moves, and how many they are: a
+  // cache that grew while the scene was drawn differs between `first_frame` and `exit`.
+  chain.set("cache_ceiling_mib", scene.rt_cache_ceiling_mib());
+  chain.set("cache_slot_count", scene.rt_cache_slots() + scene.rt_cache_small_slots());
   chain.set("static_forms_mib", mib(p.structure.static_forms));
   out.set("structures", std::move(chain));
   out.set("tiles_mib", mib(p.tiles));
+  out.set("staging_ring_mib", mib(p.staging_ring));  // of `tiles` (W169)
   out.set("frame_mib", mib(p.frame));
   out.set("pages_mib", mib(p.pages));
   out.set("device_total_mib", mib(p.device_total()));
   out.set("host_geometry_mib", mib(p.host_geometry));
+  out.set("host_vertex_colors_mib", mib(p.host_vertex_colors));  // of `host_geometry` (R244)
   ENGINE_LOG_INFO(
       log_view_memory, "what the place holds", log::field("when", when),
       log::field("geometry_mib", mib(p.geometry)), log::field("companions_mib", mib(p.companions)),
@@ -521,6 +527,17 @@ JsonValue with_micromaps(JsonValue load, const renderer::GpuScene& scene) {
   out.set("packs_read", JsonValue(r.packs_read));
   out.set("packs_refused", JsonValue(r.packs_refused));
   out.set("read_bytes", JsonValue(r.read_bytes));
+  // R211: the packs' whole length beside what was read of them, the most the read held, the caps
+  // passed over by headers or tables, the packs others hold every part of, and what was merged.
+  out.set("whole_bytes", JsonValue(r.whole_bytes));
+  out.set("header_bytes", JsonValue(r.header_bytes));
+  out.set("held_bytes", JsonValue(r.held_bytes));
+  out.set("caps_from_headers", JsonValue(r.caps_from_headers));
+  out.set("caps_from_tables", JsonValue(r.caps_from_tables));
+  out.set("superseded_packs", JsonValue(r.superseded_packs));
+  out.set("merged_packs", JsonValue(r.merged_packs));
+  out.set("merged_bytes", JsonValue(r.merged_bytes));
+  out.set("merge_ms", JsonValue(r.merge_ms));
   out.set("stored", JsonValue(r.stored));
   out.set("stored_bytes", JsonValue(r.stored_bytes));
   out.set("generation", JsonValue(r.generation != 0 ? std::string(generation) : std::string()));

@@ -4,13 +4,17 @@
 // content and the whole plan's restricted to it, authored overrides, and the plan as a file.
 #include "city_fixtures.h"
 
+#include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
+#include <core/json/json.h>
+#include <core/schema/json_reflect.h>
 #include <domain/city/city.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
 #include <string>
 
@@ -27,7 +31,7 @@ namespace {
 // The default island at seed 2026: a plan made of integers, the engine's hash and nothing else, so
 // the same number on MSVC, GCC and Clang, at x86-64-v2 and v3. A change to the plan's rules or
 // draws moves it: say so in the commit, and take the new number from the failure message.
-// Taken on Clang 18 and reproduced by GCC 13 on 2026-09-25; MSVC has not run it yet.
+// Taken on Clang 18 and reproduced by GCC 13 on 2026-09-25, and by MSVC (debug) on 2026-12-24.
 constexpr u64 k_plan_golden = 0x0a734487921d1072ull;
 
 u32 count_if_lots(const Plan& plan, auto&& pred) {
@@ -135,7 +139,7 @@ TEST_CASE("city plan: the default island has every district, park and civic kind
     CHECK_MESSAGE(st.parks_by_kind[k] > 0, std::string(park_kind_name(static_cast<ParkKind>(k))));
   for (u32 k = 1; k < 5; ++k)
     CHECK_MESSAGE(st.civic_by_kind[k] > 0, std::string(civic_kind_name(static_cast<CivicKind>(k))));
-  for (u32 a = 0; a < k_archetypes; ++a)
+  for (u32 a = 0; a < city::test::k_shipped_archetypes; ++a)
     CHECK_MESSAGE(st.lots_by_archetype[a] > 0,
                   std::string(archetype_name(static_cast<Archetype>(a))));
   for (u32 c = 0; c < k_street_classes; ++c)
@@ -446,6 +450,252 @@ TEST_CASE("city params hostile: a length past 100 km is refused before it become
   refused(source, "an infinite block_max");
 }
 
+// Hostile (P73): a district's size was asked only to be positive, and 0.004 m is positive and 0 cm.
+// The plan divides the city's area by the size's square, so making that island ended the process.
+// The least size that is something, 1 cm, makes a plan: every block of the city its own district.
+TEST_CASE("city params hostile: a district size that rounds to nothing is refused") {
+  IslandParams source = default_island_params();
+  source.radius = 900.0f;
+  source.district_size = 0.004f;
+  Params p;
+  std::string error;
+  CHECK_FALSE(params_from_schema(source, p, error));
+  CHECK(error ==
+        "district_size of 0.004 m rounds to zero centimetres, and at least one is needed");
+
+  source.district_size = 0.0051f;
+  REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
+  CHECK(p.district_size_cm == 1);
+  Plan plan;
+  REQUIRE_MESSAGE(generate_plan(p, plan, error), error);
+  CHECK(plan.districts.size() > small_plan().districts.size());
+}
+
+// Hostile (P73): the walk to a park was the one length of the island asked only to be positive, so
+// 2^30 m became 0 cm by the arithmetic above: the longest walk allowed no walk at all, and lot after
+// lot was given over to pocket parks.
+TEST_CASE("city params hostile: a walk to a park past 100 km is refused") {
+  IslandParams source = default_island_params();
+  Params p;
+  std::string error;
+  source.parks.walk_distance = 100'000.0f;
+  CHECK_MESSAGE(params_from_schema(source, p, error), error);
+  CHECK(p.walk_distance_cm == 10'000'000);
+  source.parks.walk_distance = 100'001.0f;
+  CHECK_FALSE(params_from_schema(source, p, error));
+  CHECK(error == "parks: walk_distance of 100001 m is longer than 100 km");
+  source.parks.walk_distance = static_cast<f32>(1u << 30);
+  CHECK_FALSE(params_from_schema(source, p, error));
+}
+
+// Every length and area of the building rules, by the name the schema gives it: its numbers but the
+// counts and the one fraction, so a length added to the rules is asked for here without a line.
+template <class Fn>
+void each_rule(Fn&& fn) {
+  const JsonValue rules = schema::to_json(default_building_rules());
+  u32 lengths = 0;
+  for (const auto [name, value] : rules.as_object()) {
+    f64 number = 0.0;
+    if (!value.get_f64(number) || name == "stair_separation" || name == "two_stair_floors" ||
+        name == "elevator_floors" || name == "units_per_elevator" ||
+        name == "workplaces_per_elevator")
+      continue;
+    ++lengths;
+    fn(std::string(name), name.ends_with("_area"));
+  }
+  CHECK(lengths == 32);  // 28 lengths and 4 areas
+}
+
+// The default island with one building rule set, and whether it is taken.
+bool takes_rule(const std::string& name, f64 value, std::string& error) {
+  JsonValue one = JsonValue::object();
+  one.set(name, JsonValue(value));
+  IslandParams source = default_island_params();
+  schema::ReadContext ctx;
+  REQUIRE(schema::from_json(source.building, one, ctx));
+  Params p;
+  error.clear();
+  return params_from_schema(source, p, error);
+}
+
+// Hostile (P28): a rule was asked only to be positive, and 0.004 m is positive and 0 cm. The point
+// tower's core divided by the elevator's width and a house's rooms by its largest span, so the
+// first building of either ended the process; a workplace's area did the same to its floor. Before
+// the mend each of these read as a valid island.
+TEST_CASE("city params hostile: a building rule that rounds to nothing is refused by name") {
+  std::string error;
+  each_rule([&](const std::string& name, bool area) {
+    CHECK_MESSAGE(!takes_rule(name, area ? 0.00004 : 0.004, error), name);
+    CHECK(error ==
+          "building: " + name +
+              (area ? " rounds to zero square centimetres" : " rounds to zero centimetres"));
+    if (name == "elevator_width" || name == "max_span_house" || name == "office_area")
+      MESSAGE(error);
+    CHECK_MESSAGE(!takes_rule(name, 0.0, error), name);
+    CHECK(error == "building: " + name + " must be positive");
+  });
+  // The least that is something: a centimetre, which half of one rounds up to.
+  CHECK_MESSAGE(takes_rule("elevator_width", 0.0051, error), error);
+  CHECK_MESSAGE(takes_rule("office_area", 0.0001, error), error);
+  // A house's span has a floor above that (P73): a bedroom's least width.
+  CHECK_MESSAGE(takes_rule("max_span_house", 2.6, error), error);
+  CHECK(!takes_rule("max_span_house", 2.59, error));
+  CHECK(error ==
+        "building: max_span_house of 2.59 m is shorter than a bedroom's least width, 2.60 m");
+}
+
+// Hostile (P28): nor was a rule asked to be short. A floor 1,100 km high is 1.1 x 10^8 cm, and with
+// the lowest riser and the deepest tread a tower's limits may give, its stair is the count below,
+// which was cast to an `i32`. The top is the one the tower's limits have, 100 km, and 10^10 m2 for
+// an area; at it the same stair is under a tenth of what an `i32` holds.
+TEST_CASE("city params hostile: a building rule past 100 km is refused by name") {
+  const auto stair_cm = [](i64 floor_cm) {
+    const i64 risers = floor_cm * 100 / 500;  // 0.05 m, in tenths of a millimetre
+    return (risers / 2 - 1) * 20'000 / 100;   // treads of 2 m
+  };
+  CHECK(stair_cm(110'000'000) > std::numeric_limits<i32>::max());
+  CHECK(stair_cm(10'000'000) < std::numeric_limits<i32>::max() / 10);
+
+  std::string error;
+  CHECK(!takes_rule("floor_height", 1.1e6, error));
+  CHECK(error == "building: floor_height is longer than 100 km");
+  MESSAGE(error);
+  each_rule([&](const std::string& name, bool area) {
+    const std::string past = area ? " is larger than 10^10 m2" : " is longer than 100 km";
+    for (const f64 value : {area ? 1.001e10 : 100'001.0, 1.0e30}) {
+      CHECK_MESSAGE(!takes_rule(name, value, error), name);
+      CHECK(error == "building: " + name + past);
+    }
+  });
+  MESSAGE(error);
+  CHECK_MESSAGE(takes_rule("floor_height", 100'000.0, error), error);
+  CHECK_MESSAGE(takes_rule("civic_area", 1.0e10, error), error);
+  // What no file can write and a caller can set.
+  for (const f32 value :
+       {std::numeric_limits<f32>::infinity(), std::numeric_limits<f32>::quiet_NaN()}) {
+    IslandParams source = default_island_params();
+    source.building.max_span_house = value;
+    Params p;
+    CHECK(!params_from_schema(source, p, error));
+    CHECK_MESSAGE(error.find("building: max_span_house") == 0, error);
+  }
+}
+
+// Hostile (P73): a wall's thickness and an opening's width, sill and head are kept in 16 bits of
+// centimetres, and a rule past 655.35 m was cast to them unchecked: an `exterior_wall` of 700 m was
+// recorded as 4,464 cm. Each rule that reaches one is refused past what the record holds, and at it
+// the record says what the rule said.
+TEST_CASE("city params hostile: a wall's or an opening's length past its record is refused") {
+  CHECK(static_cast<u16>(70'000) == 4'464);  // the wall the old cast made
+  std::string error;
+  for (const char* name :
+       {"exterior_wall", "core_wall", "party_wall", "partition", "door_width", "entrance_width",
+        "loading_width", "window_width", "window_sill", "window_head"}) {
+    CHECK_MESSAGE(!takes_rule(name, 655.36, error), std::string(name));
+    CHECK(error == "building: " + std::string(name) +
+                       " of 655.36 m is longer than 655.35 m, the most a wall's record holds");
+    // A sill at the limit has no head above it to go with: it is taken a centimetre under, below.
+    if (std::string(name) != "window_sill")
+      CHECK_MESSAGE(takes_rule(name, 655.35, error), error);
+  }
+  // A length no wall's record holds is not held to it.
+  CHECK_MESSAGE(takes_rule("max_travel", 700.0, error), error);
+
+  IslandParams source = default_island_params();
+  source.radius = 900.0f;
+  source.building.exterior_wall = 655.35f;
+  source.building.window_sill = 655.34f;
+  source.building.window_head = 655.35f;
+  Params p;
+  REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
+  Plan plan;
+  REQUIRE_MESSAGE(generate_plan(p, plan, error), error);
+  Vector<u32> lots;
+  choose_yield_lots(plan, 1, lots);
+  REQUIRE(lots.size() == 1);
+  Building b;
+  REQUIRE_MESSAGE(Grammar(plan).generate(lots[0], Stage::Rooms, b, &error), error);
+  u32 walls = 0, windows = 0;
+  for (const Wall& w : b.walls) {
+    if (w.kind != WallKind::Exterior) continue;
+    ++walls;
+    CHECK(w.thickness_cm == 65'535);
+  }
+  for (const Opening& o : b.openings) {
+    if (o.kind != OpeningKind::Window) continue;
+    ++windows;
+    CHECK(o.sill_cm == 65'534);
+    CHECK(o.head_cm == 65'535);
+  }
+  CHECK(walls > 0);
+  CHECK(windows > 0);
+}
+
+// Hostile (P73): a span of a centimetre was taken and cut a house into about a thousand columns of
+// rooms. A house asks its width to take one bedroom and cuts it into columns no wider than the
+// span, so under a bedroom's least width no house could pass, whatever its lot.
+TEST_CASE("city params hostile: a house's span under a bedroom's least width is refused") {
+  std::string error;
+  CHECK_MESSAGE(takes_rule("max_span_house", 2.6, error), error);
+  CHECK(!takes_rule("max_span_house", 2.59, error));
+  CHECK(error ==
+        "building: max_span_house of 2.59 m is shorter than a bedroom's least width, 2.60 m");
+  CHECK(!takes_rule("max_span_house", 0.0051, error));
+
+  // The bound is the island's own bedroom, not the default's.
+  IslandParams source = default_island_params();
+  source.building.max_span_house = 2.6f;
+  for (RoomMinimum& m : source.building.minimums) {
+    if (m.kind == SpaceKind::Bedroom) m.width = 2.7f;
+  }
+  Params p;
+  CHECK(!params_from_schema(source, p, error));
+}
+
+// Hostile (P28): inside the range a module can still be too long for its island. One of 100 km took
+// an axis' arterials to one line, and the central park's size divided by the superblocks' mean
+// area, none. Before the mend making this plan ended the process.
+TEST_CASE("city plan hostile: a module that leaves the island no block is refused") {
+  IslandParams source = default_island_params();
+  source.building.module = 100'000.0f;
+  Params p;
+  std::string error;
+  REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
+  Plan plan;
+  CHECK(!generate_plan(p, plan, error));
+  CHECK(error ==
+        "building: module snaps the arterials of an axis to one line, so the island has no block");
+  MESSAGE(error);
+}
+
+// Hostile (P28): a room's least size is a length of the rules too. One that rounded to nothing was
+// kept as a room with no least size. A side that is nothing, no number or without end is refused as
+// a side, not as a depth below its width.
+TEST_CASE("city params hostile: a room's least size is held to the same range") {
+  const f32 k_nan = std::numeric_limits<f32>::quiet_NaN();
+  const f32 k_inf = std::numeric_limits<f32>::infinity();
+  struct Bad {
+    f32 width, depth;
+    const char* what;
+  };
+  for (const Bad& bad :
+       {Bad{0.004f, 3.0f, "rounds to zero centimetres"}, Bad{3.0f, 1.0e6f, "is longer than 100 km"},
+        Bad{3.0f, k_nan, "must be positive"}, Bad{k_nan, 3.0f, "must be positive"},
+        Bad{0.0f, 3.0f, "must be positive"}, Bad{3.0f, 0.0f, "must be positive"},
+        Bad{k_inf, 3.0f, "is longer than 100 km"}, Bad{3.0f, k_inf, "is longer than 100 km"}}) {
+    IslandParams source = default_island_params();
+    for (RoomMinimum& m : source.building.minimums) {
+      if (m.kind != SpaceKind::Bedroom) continue;
+      m.width = bad.width;
+      m.depth = bad.depth;
+    }
+    Params p;
+    std::string error;
+    CHECK(!params_from_schema(source, p, error));
+    CHECK(error == std::string("building.minimums[bedroom]: a side ") + bad.what);
+  }
+}
+
 // Hostile (T198): a plan's rectangles were never ranged and its tile index was built, one entry a
 // tile each lot touches, before the hash was checked and with no count. Every lot of the small
 // island stretched over +/-2^24 cm on its 64 m tiles asks for the count below, about 2.8 x 10^7
@@ -505,6 +755,104 @@ TEST_CASE("city plan: the key is the parameters' and not their spelling") {
   REQUIRE(params_from_schema(other, c, error));
   CHECK(plan_key(c.source) != plan_key(b.source));
   CHECK(plan_cache_dir("ddc", plan_key(b.source)).find("ddc/city/") == 0);
+}
+
+// The keys of the default island at five seeds, from before the building rules had a field for a
+// point tower's limits. Fails when a member nobody set reaches the key.
+TEST_CASE("city plan: a field of the building rules that nobody set does not move the key") {
+  struct Kept {
+    u64 seed, key;
+  };
+  for (const Kept& k : {Kept{1, 0x9aead1ec5dfd0ef6ull}, Kept{2, 0xc7006c8a187a8972ull},
+                        Kept{7, 0x66767ab8f9991e56ull}, Kept{64, 0x3a1d16e10ef6ae21ull},
+                        Kept{2026, 0xf29bbcaf8f017946ull}}) {
+    IslandParams source = default_island_params();
+    source.seed = k.seed;
+    Params p;
+    std::string error;
+    REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
+    // The members are there and unset, so there is something to leave out.
+    const JsonValue whole = schema::to_json(p.source);
+    const JsonValue* building = whole.find("building");
+    REQUIRE(building != nullptr);
+    for (const char* member : {"tower", "tower_example"}) {
+      REQUIRE(building->find(member) != nullptr);
+      CHECK(building->find(member)->is_null());
+    }
+    char text[17];
+    std::snprintf(text, sizeof(text), "%016llx",
+                  static_cast<unsigned long long>(plan_key(p.source)));
+    MESSAGE("seed " << k.seed << " key " << std::string(text));
+    CHECK(plan_key(p.source) == k.key);
+  }
+}
+
+// The same one level down: a set of limits is hashed as the limits it gives, so a limit the type
+// gains later moves no key of a set that does not give it. Written out here from the figures alone.
+TEST_CASE("city plan: a limit a set leaves out does not move the key") {
+  IslandParams source = default_island_params();
+  source.building.tower = PointTowerLimits{};
+  source.building.tower->riser_max = 0.1875f;  // figures an f32 holds exactly
+  source.building.tower->tread_min = 0.25f;
+  source.building.tower->flight_width = 1.5f;
+  JsonValue whole = schema::to_json(source);
+  JsonValue rules = JsonValue::object();
+  for (const auto [name, member] : whole.find("building")->as_object()) {
+    if (name != "tower" && name != "tower_example") rules.set(name, member);
+    if (name != "tower") continue;
+    JsonValue tower = JsonValue::object();
+    tower.set("riser_max", JsonValue(0.1875));
+    tower.set("tread_min", JsonValue(0.25));
+    tower.set("flight_width", JsonValue(1.5));
+    rules.set(name, tower);
+  }
+  *whole.find("building") = rules;
+  const std::string text = write_json(whole);
+  CHECK(text.find("null") == std::string::npos);
+  CHECK(plan_key(source) ==
+        hash_combine(hash_bytes(text.data(), text.size()), k_generator_version));
+}
+
+// Fails when leaving out what is unset swallows a member that was set.
+TEST_CASE("city plan: setting the limits, any one of them, or an example's name moves the key") {
+  const IslandParams plain = default_island_params();
+  const u64 bare = plan_key(plain);
+  IslandParams set = plain;
+  set.building.tower_example = "england";
+  const u64 england = plan_key(set);
+  CHECK(england != bare);
+  set.building.tower_example = "new_york_city";
+  CHECK(plan_key(set) != bare);
+  CHECK(plan_key(set) != england);
+  // The limits, given as an empty set and then each limit by itself.
+  set = plain;
+  set.building.tower = PointTowerLimits{};
+  const u64 empty = plan_key(set);
+  CHECK(empty != bare);
+  Vector<u64> seen;
+  const JsonValue limits = schema::to_json(PointTowerLimits{});
+  for (const auto [name, unset] : limits.as_object()) {
+    JsonValue one = JsonValue::object();
+    one.set(name, JsonValue(u64{0}));  // zero is set, too
+    schema::ReadContext ctx;
+    REQUIRE(schema::from_json(*set.building.tower, one, ctx));
+    const u64 key = plan_key(set);
+    CHECK_MESSAGE(key != bare, name);
+    CHECK_MESSAGE(key != empty, name);
+    for (const u64 other : seen)
+      CHECK_MESSAGE(key != other, name);
+    seen.push_back(key);
+    set.building.tower = PointTowerLimits{};
+  }
+  CHECK(seen.size() >= 14);
+  // The key a plan carries covers an example's figures and not its name alone.
+  set = plain;
+  set.building.tower_example = "new_york_city";
+  Params p;
+  std::string error;
+  REQUIRE_MESSAGE(params_from_schema(set, p, error), error);
+  CHECK(p.source.building.tower.has_value());
+  CHECK(plan_key(p.source) != plan_key(set));
 }
 
 TEST_CASE("city params: out-of-range parameters are refused with a sentence naming them") {

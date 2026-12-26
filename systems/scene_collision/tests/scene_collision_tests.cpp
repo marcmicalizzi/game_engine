@@ -1639,7 +1639,9 @@ namespace {
 // - `hold_outside`: a call for a tile outside [x0, x1] x [z0, z1] (32 m tiles) waits until
 //   `open()`, a minute at most, counted in `held_too_long` if it is still shut: a fill that waited
 //   for a build past its own ring, or built one on the tick, would wait for it.
-// - `tick_calls`: the calls made on the thread named `tick`.
+// - `tick_calls`: the calls made on the thread that made the source, which is the case's own and
+//   runs its ticks. `tick` is const because every worker reads it in every call (T461): written
+//   once builds were queued, it raced them.
 struct SlowSource {
   static constexpr auto k_deadline = std::chrono::seconds(60);
   u32 delay_ms = 0;
@@ -1651,7 +1653,7 @@ struct SlowSource {
   i64 x0 = 0, x1 = -1, z0 = 0, z1 = -1;
   bool opened = false;
   std::atomic<u32> held_too_long{0};
-  std::thread::id tick{};
+  const std::thread::id tick = std::this_thread::get_id();
   std::atomic<u32> tick_calls{0};
   std::mutex mutex;
   std::condition_variable changed;
@@ -2047,7 +2049,6 @@ TEST_CASE("scene_collision: parked workers build nothing until they are let go")
     handed = collision.stats().prefetch_submitted;
     collision.settle_ahead();  // at once: nothing it could wait for was handed over
     CHECK(slow.calls.load() == 0);
-    slow.tick = std::this_thread::get_id();
     world.update(observer_at(here), 0, true);
     const Stats s = collision.stats();  // a copy: the counters go on below
     MESSAGE(handed << " builds kept back; the fill's " << s.activated
@@ -2091,6 +2092,148 @@ TEST_CASE("scene_collision: parked workers build nothing until they are let go")
   CHECK(slow.calls.load() == calls);
 }
 
+// **The question a held walker asks** (W200; scene_collision.md, "The walker held, not the
+// frame"): with its builds kept back the ring is not ready, and asking builds nothing, on this
+// thread or another; once they have run it is ready, and the fill it answered for takes every tile
+// finished. With no job system nothing is on the way and nothing is waited for: ready at once, the
+// tick building its tiles as it always did. Every check is on a count a parked worker cannot
+// change. Red when `ring_ready` answers from the builds asked for rather than the ones finished,
+// or builds or waits itself, or answers false where no worker will ever answer (a walker held to
+// the bound for nothing).
+TEST_CASE("scene_collision: a ring is ready once every tile's build has finished") {
+  TestGround g;
+  scene_gen::GroundProvider ground(&k_still_ops, &g);
+  SlowSource slow;
+  const scene_gen::TileSource source{&k_slow_ops, &slow};
+  renderer::SceneData scene;
+  physics::World physics;
+  REQUIRE(physics.init(physics_options()) == physics::Status::Ok);
+  jobs::JobSystem workers(one_worker());
+  Config config;
+  config.prefetch_radius_tiles = 2.5f;
+  config.ring_radius_tiles = 1.5f;
+  const WorldPos here{16.0, 0.0, 16.0};
+  std::string error;
+  {
+    SceneCollision collision;
+    REQUIRE_MESSAGE(collision.create(physics, scene, &ground, config, &error, &source, &workers),
+                    error);
+    world::World world(ring(2));
+    world.add_consumer(collision.consumer());
+    CHECK(!collision.ring_ready(here));  // nothing asked for yet
+    collision.pause_ahead(true);
+    collision.prefetch(here);
+    CHECK(!collision.ring_ready(here));
+    CHECK(slow.calls.load() == 0);
+    collision.pause_ahead(false);
+    collision.settle_ahead();
+    CHECK(collision.ring_ready(here));
+    world.update(observer_at(here), 0, true);
+    const Stats s = collision.stats();
+    CHECK(s.activated == 9);
+    CHECK(s.prefetched == s.activated);
+    CHECK(s.prefetch_waits == 0);
+    CHECK(s.prefetch_inline == 0);
+    CHECK(slow.tick_calls.load() == 0);
+    CHECK(collision.ring_ready(here));  // every tile held
+  }
+  {
+    SceneCollision alone;
+    REQUIRE_MESSAGE(alone.create(physics, scene, &ground, config, &error, &source, nullptr), error);
+    CHECK(alone.ring_ready(here));
+  }
+}
+
+// **A tile the last look for tiles was short of** (W200): `prefetch` looks for tiles again only
+// once the walker has moved a metre, and a held walker does not move, so a ring with a wanted tile
+// nobody has begun must bring the next look on, or the hold would run to its bound with nothing
+// being built. Here the reach is the ring's own 1.5 tiles: at x = 31.5 m the tile centred at 80 m
+// is 1.52 tiles off, and 0.75 m on it is 1.49.
+TEST_CASE("scene_collision: a ring that is not ready has its missing tile begun") {
+  TestGround g;
+  scene_gen::GroundProvider ground(&k_still_ops, &g);
+  SlowSource slow;
+  const scene_gen::TileSource source{&k_slow_ops, &slow};
+  renderer::SceneData scene;
+  physics::World physics;
+  REQUIRE(physics.init(physics_options()) == physics::Status::Ok);
+  jobs::JobSystem workers(one_worker());
+  Config config;
+  config.prefetch_radius_tiles = 1.5f;
+  config.ring_radius_tiles = 1.5f;
+  SceneCollision collision;
+  std::string error;
+  REQUIRE_MESSAGE(collision.create(physics, scene, &ground, config, &error, &source, &workers),
+                  error);
+  world::World world(ring(2));
+  world.add_consumer(collision.consumer());
+  const WorldPos first{31.5, 0.0, 16.0};
+  const WorldPos later{32.25, 0.0, 16.0};
+  collision.prefetch(first);
+  collision.settle_ahead();
+  REQUIRE(collision.ring_ready(first));
+  world.update(observer_at(first), 0, true);
+  const u64 before = collision.stats().prefetch_submitted;
+  collision.prefetch(later);
+  CHECK(collision.stats().prefetch_submitted == before);  // under a metre: no look
+  CHECK(!collision.ring_ready(later));
+  collision.prefetch(later);
+  CHECK(collision.stats().prefetch_submitted == before + 1);
+  collision.settle_ahead();
+  CHECK(collision.ring_ready(later));
+  world.update(observer_at(later), 1, true);
+  CHECK(collision.stats().prefetched == collision.stats().activated);
+}
+
+// **A fill asked for only when its ring is ready never blocks** (W200): the slow source of the
+// cases beside this one, 40 ms a tile on four workers. The loop stands for the held ticks: it asks
+// and goes on, `prefetch` a turn as a held walker's tick does; then the fill takes nine finished
+// builds, none waited for and none made here. Counted, never timed: the minute is the deadline of
+// a pool that never answers, and fails the case.
+TEST_CASE("scene_collision: a fill that waited for a ready ring takes finished builds alone") {
+  TestGround g;
+  scene_gen::GroundProvider ground(&k_still_ops, &g);
+  SlowSource slow;
+  slow.delay_ms = 40;
+  const scene_gen::TileSource source{&k_slow_ops, &slow};
+  renderer::SceneData scene;
+  physics::World physics;
+  REQUIRE(physics.init(physics_options()) == physics::Status::Ok);
+  jobs::JobSystemConfig pool = one_worker();
+  pool.performance_workers = 4;
+  jobs::JobSystem workers(pool);
+  Config config;
+  config.prefetch_radius_tiles = 2.5f;
+  config.ring_radius_tiles = 1.5f;
+  config.prefetch_slots = 8;
+  SceneCollision collision;
+  std::string error;
+  REQUIRE_MESSAGE(collision.create(physics, scene, &ground, config, &error, &source, &workers),
+                  error);
+  world::World world(ring(2));
+  world.add_consumer(collision.consumer());
+  const WorldPos there{4016.0, 0.0, -2000.0};
+  u32 held = 0;
+  const auto until = std::chrono::steady_clock::now() + SlowSource::k_deadline;
+  while (!collision.ring_ready(there)) {
+    REQUIRE(std::chrono::steady_clock::now() < until);
+    collision.prefetch(there);
+    ++held;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  world.update(observer_at(there), 0, true);
+  const Stats& s = collision.stats();
+  MESSAGE("held " << held << " turns; " << s.activated << " activations, " << s.prefetched
+                  << " ready, " << s.prefetch_waits << " waited for, " << s.prefetch_inline
+                  << " made on the tick");
+  CHECK(held > 0);
+  CHECK(s.activated == 9);
+  CHECK(s.prefetched == s.activated);
+  CHECK(s.prefetch_waits == 0);
+  CHECK(s.prefetch_inline == 0);
+  CHECK(slow.tick_calls.load() == 0);
+}
+
 // **A tile whose build is pending blocks only for its own tile.** A teleport's first fill
 // activates every tile of the ring at once, while the worker is still building them ahead from a
 // source that takes 40 ms a tile: each activation takes its finished build, waits for the one
@@ -2126,12 +2269,10 @@ TEST_CASE("scene_collision: a tile activated with its build pending waits for th
   const WorldPos there{4016.0, 0.0, -2000.0};
   collision.prefetch(there);
   const u64 queued = collision.stats().prefetch_submitted;
-  slow.tick = std::this_thread::get_id();
   const auto from = std::chrono::steady_clock::now();
   world.update(observer_at(there), 0, true);
   const f64 fill_ms =
       std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - from).count();
-  slow.tick = std::thread::id{};
   const u32 tick_calls = slow.tick_calls.load();
   const u32 held = slow.held_too_long.load();
   slow.open();

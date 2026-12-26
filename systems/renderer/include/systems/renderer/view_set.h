@@ -121,6 +121,17 @@ Camera fly_camera(const WorldPos& center, f32 radius, f32 from, f32 to, u32 step
 inline constexpr u32 k_sample_phases = 8;
 void sample_offset(u32 phase, f32& x, f32& y) noexcept;
 
+// **The cycle's offsets in pairs half a cycle apart** (R162; renderer.md, "The sun's ray on
+// alternating pixels"): the offset phase `phase` of a cycle of `phases` draws where a pixel traces
+// only every other frame. The sequence's base-2 half alternates sides of the pixel's centre from
+// one index to the next, so a pixel that saw every other offset in the sequence's own order would
+// only ever see one side. Here the even phases take the cycle's first half in order and the odd
+// phases its second, each a run of the sequence and so spread over the pixel. A permutation of
+// 0..phases-1 for every count.
+constexpr u32 paired_phase(u32 phase, u32 phases) noexcept {
+  return phase % 2 == 0 ? phase / 2 : phase / 2 + (phases + 1) / 2;
+}
+
 // Reversed-Z perspective through an arbitrary rectangle on the near plane, which is what an
 // off-axis monitor needs and what `core/math`'s symmetric `perspective_reversed_z` cannot express.
 // Same conventions: the camera looks down -z, the near plane maps to 1 and the far plane to 0, and

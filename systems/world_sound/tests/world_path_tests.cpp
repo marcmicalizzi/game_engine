@@ -323,11 +323,12 @@ TEST_CASE("world path: a far wood swells as the wind crosses it, less than one c
   const f64 crown_spread = percentile(crown, 0.95) - percentile(crown, 0.05);
   MESSAGE("5-95 % spread: beds " << bed_spread << " dB, crowns " << crown_spread << " dB");
   // A sanity window, not a grounded bound (S114-L3; world-sound.md, "Read again by S114"): the
-  // natural ambient level's standard deviation of 2.0 to 2.4 dB(A) Boersma and Etienne report — a
-  // search excerpt [S], and a different quantity, the ambient's over intervals and not a bed's over
-  // a run — is a 5th to 95th percentile spread of 6.6 to 7.9 dB were it Gaussian, and the window is
-  // that with a decibel either side, a choice. And a wide sector averages its gusts, so the beds
-  // move less than the crowns of their own do.
+  // natural ambient level's standard deviation of 2.0 to 2.4 dB Boersma and Etienne report — a
+  // search excerpt [S], and a different quantity: by Boersma's 1997 abstract [A] the 2.4 is an
+  // unweighted level's scatter about its fit to the wind, not a bed's swell over a run — is a 5th
+  // to 95th percentile spread of 6.6 to 7.9 dB were it Gaussian, and the window is that with a
+  // decibel either side, a choice. And a wide sector averages its gusts, so the beds move less than
+  // the crowns of their own do.
   CHECK(bed_spread > 5.6);
   CHECK(bed_spread < 8.9);
   CHECK(bed_spread < crown_spread);

@@ -18,8 +18,8 @@
 //      many speakers there are.
 //
 // The block is complete now even where the v0 decoder ignores a field: the stereo panner uses the
-// direction's lateral component and the spread, and a VBAP or ambisonic decoder will use the rest
-// of the direction; orientation and directivity already shape the level through the cone.
+// direction's lateral component and the spread, and the vector-base panner the whole of the
+// direction; orientation and directivity already shape the level through the cone.
 //
 // **Determinism.** Everything here is +, -, *, / and sqrt on f32, which IEEE 754 makes the same on
 // every compiler and C library once contraction is off (ADR-0035). The pan law and the cone need

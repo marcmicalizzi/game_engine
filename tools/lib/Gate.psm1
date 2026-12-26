@@ -6,8 +6,8 @@
 
 Set-StrictMode -Version 3.0
 
-# The release suite's set: the apps' end-to-end tests, a test's parts (engine_view.1 to .4, T77) and
-# its device half (engine_cli.gpu, T170). CTest's regex has no \d.
+# The release suite's set: the apps' end-to-end tests, a test's parts (engine_view.1 to .8, T399)
+# and its device half (engine_cli.gpu, T170). CTest's regex has no \d.
 $script:ReleaseFilter = '^engine_(view|editor|host|cli|content)(\.([0-9]+|gpu))?$'
 # The weaker card's set (T162): the renderer's parts, the water's (three since T268; the bare name
 # alone was the set until gate b82b ran no water as that card, T270), the live water's and the
@@ -722,8 +722,9 @@ function Get-BudgetInputs {
     every file a scene names, followed through the JSON and glTF files it reaches (a string that
     resolves to a file from the naming file's folder is a file it names); a run's `prepare` tool;
     and the adapter and its driver as nvidia-smi names them. Keys are the files' paths under Root
-    with forward slashes, so a worktree's own path is in no key (a release app's bytes still name
-    it, its PDB's path, so until T315 two worktrees of one commit give two digests). Carryable
+    with forward slashes, so a worktree's own path is in no key, and a release app names its PDB
+    by file name (T315), so the PDB's record does not name the worktree either (an included
+    header's __FILE__ still can: docs/ci/gate.md, "What the bytes are in practice"). Carryable
     is false, with Why, when engine-view or the budget file is missing or the file cannot be read:
     a digest over a missing binary carries nothing.
   #>
@@ -1007,12 +1008,12 @@ function Format-OccupancyLines {
   }
 }
 
-# **The occupancy's chains of pairs ride in the budgets' map** (T327; docs/ci/gate.md, "An over judged
-# by a pair"): as `occupancy:<id>` in `budgets.pair_chains`, so tools/after-gate.ps1 keeps them in
+# **The occupancy's chains of pairs ride in the budgets' map** (T327; docs/ci/gate-occupancy.md, "An over
+# judged by a pair"): as `occupancy:<id>` in `budgets.pair_chains`, so tools/after-gate.ps1 keeps them in
 # kept.json beside the budgets' own and Read-KeptBinary gives them back to the next gate's pair. Every
 # `occupancy:` key the map holds (a carried verdict's) is dropped and the step's own written. A chain
 # is taken only for a flight whose entry says its pair read `paired` and left the column green: a quiet
-# over stays red whatever its pair (docs/ci/gate.md, "An over judged by a pair"), and its pair never
+# over stays red whatever its pair (docs/ci/gate-occupancy.md, "An over judged by a pair"), and its pair never
 # lengthens a chain, whatever the step's own map says. Returns $null when there is nothing to write or
 # drop, so a gate that paired nothing leaves the map as it was.
 function Merge-OccupancyPairChains {
@@ -1032,8 +1033,8 @@ function Merge-OccupancyPairChains {
 
 # Why the occupancy column is red, for the gate's `OCCUPANCY RED:` line (T327): a steady pair that says
 # a pass costs the tip more; a quiet over whose pair read `pass` or `paired`, which stays red (a quiet
-# over is never turned green by a pair until the owner chooses so; docs/ci/gate.md, "What the owner
-# decides about the pair", point 1); or a quiet over with no pair, or one its pair could not settle.
+# over is never turned green by a pair until the owner chooses so; docs/ci/gate-occupancy.md, "What the
+# owner decides about the pair", point 1); or a quiet over with no pair, or one its pair could not settle.
 function Get-OccupancyRedWhy {
   param($Occupancy)
   $all = if ($null -ne $Occupancy -and $Occupancy.PSObject.Properties['entries']) { @($Occupancy.entries) } else { @() }
@@ -1095,9 +1096,55 @@ function Start-GateProcess {
   $proc.ExitCode
 }
 
-Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, Split-ReachAlternatives, Get-CTestCommand,
+function Wait-GateLeftovers {
+  <#
+  .SYNOPSIS
+    What a gate under -EarlySuites that ends part-way (an error of the script, Ctrl+C) had running,
+    waited for one by one and ended by nobody (T400): with a suite beside the builds, a gate can stop
+    with one going, and the gate ends no process. A run that is already over is passed by in silence.
+    A gate without the switch never calls it.
+    Each line goes to the host: a stopped pipeline takes no more output, and its `finally` is where
+    this is called.
+  .PARAMETER Runs
+    Objects of { Name; Process }.
+  #>
+  param([object[]]$Runs = @())
+  foreach ($r in @($Runs | Where-Object { $null -ne $_ })) {
+    if ($r.Process.HasExited) { continue }
+    Write-Host "the gate stopped early with $($r.Name) running ($($r.Process.Id)): waited for, not ended $((Get-Date).ToString('HH:mm:ss'))"
+    $r.Process.WaitForExit()
+    Write-Host "$($r.Name) ran out, exit $($r.Process.ExitCode) $((Get-Date).ToString('HH:mm:ss')); no verdict is written"
+  }
+}
+
+function Get-PipelineCacheRecord {
+  <#
+  .SYNOPSIS
+    What a run's pipeline cache directory holds (T292; docs/ci/a-runs-pipeline-cache.md): the bytes of
+    every file under it, the cache files (`<vendor>-<device>-<driver>.bin`, one a test executable) and
+    the part files left beside them. A part is `<file>.part-` and exactly 27 lower-case hexadecimal
+    digits, as `is_pipeline_cache_part` (domain/gfx/src/pipeline_cache.cpp) has it; a temporary copy is
+    in the bytes and in neither count. Never throws: the gate's verdict does not depend on it, so a
+    directory that cannot be read whole gives what was read and `why`: an entry that goes while it is
+    listed (a part another process merged) costs its own count and no other's.
+  #>
+  param([Parameter(Mandatory)][string]$Directory)
+  $record = [pscustomobject]@{ bytes = [long]0; files = 0; part_files = 0; why = '' }
+  $faults = @()
+  try {
+    foreach ($f in @(Get-ChildItem -LiteralPath $Directory -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable faults)) {
+      try { $record.bytes += $f.Length } catch { $record.why = $_.Exception.Message; continue }
+      if ($f.Name -cmatch '\.bin\z') { $record.files++ }
+      elseif ($f.Name -cmatch '\.bin\.part-[0-9a-f]{27}\z') { $record.part_files++ }
+    }
+    if (@($faults).Count) { $record.why = "$(@($faults)[0])" }
+  } catch { $record.why = $_.Exception.Message }
+  $record
+}
+
+Export-ModuleMember -Function Get-PipelineCacheRecord, Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, Split-ReachAlternatives, Get-CTestCommand,
   Get-CTestList, Get-ReachSelection, Get-ReachAdded, ConvertTo-NameFilter, Get-SplitPlan, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
-  Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
+  Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Wait-GateLeftovers, Get-GateSteps, Get-BudgetStepState,
   Read-BudgetBusyRuns, Read-BudgetPairedRuns, Read-BudgetPairLines, Get-BudgetRedWhy, Get-BinaryDigest, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
   Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines, Merge-OccupancyPairChains, Get-OccupancyRedWhy

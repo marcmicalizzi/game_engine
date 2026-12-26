@@ -594,9 +594,10 @@ offscreen at 1920×1080 (4.6 ms cascades, 0.44 ms pool) and 23.9 ms at 11520×21
 card container keeps 16 of its 1,040 blades once loaded (1,040 parts before). None of these is a
 quiet run.
 
-**Still open on the engine side**: section 41 in the resolve (`ao` on the sky's ambient, `hue` and
-`age` on the base colour; `thickness` waits for R22) — not reached in R95's budget; walked-track
-history; a gust field that follows a turning wind without re-phasing.
+**Still open on the engine side**: section 41 in the resolve, not reached in R95's budget, is
+G245's (`ao` on the sky's ambient, `hue` and `age` on the base colour; written 2026-12-22 behind a
+switch that is off, [grass kinds](grass-kinds.md), section 10; `thickness` waits for R22);
+walked-track history; a gust field that follows a turning wind without re-phasing.
 
 ## V5 asset measurements, 2026-10-25
 
@@ -1191,10 +1192,11 @@ metres.
   hand-off's order (an independent stream of each part's hash), so the parts a share keeps are a
   nested set and the near form's blades and the card's bake groups thin alike. A thinned instance
   is never put at rest (`field_rests`, both mirrors): its rest pose is every part.
-- **Ring 1 and the far forms are outside the pool's reach** and keep the pick, the free turn and the
-  move: at a class edge their cards still draw whole cells of one class, as before, and the inner
-  ring's thinned cards hand over to them at the ring's edge, where the expected density is the same
-  and the cells' pattern is not. They need their own answer (the roadmap's G275, proposed).
+- **Ring 1 and the far forms are outside the pool's reach** and by default keep the pick, the free
+  turn and the move: at a class edge their cards draw whole cells of one class, as before, and the
+  inner ring's thinned cards hand over to them at the ring's edge, where the expected density is the
+  same and the cells' pattern is not. Behind the entry's `far_share` they draw cooked steps of the
+  class instead ([The far card's steps (G275)](#the-far-cards-steps-g275)).
 - **The forbs keep their cells** (G140, G167): a cell's drift follows the pick's answer and the
   moved centre the cell had, so the community's cover and every plant's place are main's.
 
@@ -1260,6 +1262,101 @@ steps by whole cells where the paint itself steps, now from the paint's density 
 paint's on the other instead of from bare to full. The walked meadow paints three values (0, 42 and
 255 of 255), so its trail is still a line of 1 m cells, each side drawn at its paint. G278 mends
 it, next.
+
+### The far card's steps (G275)
+
+Written 2026-12-22 and built on 2026-12-24, its cases passing with no driver; **no meadow has been
+cooked with the steps and nothing has been drawn**, every number below is arithmetic, and the switch
+is off. The fault: past the inner ring
+a field painted thick to thin is a mosaic of light and dark 1 m squares, seen from 98 m up at 64
+degrees down and from standing (the roadmap's G275 row), because each cell draws one whole class or
+the one below it.
+
+**Steps, not a threshold.** A card's own alpha threshold raised by the share was the other way, and
+is not taken: the traced card is drawn through opacity micromaps baked at one cutoff, its atlas's
+mips are held to that cutoff (G248), and every mask test would have to read the instance. A step is
+a mesh, so nothing downstream learns anything: no pose, no shader, no word.
+
+- **What is cooked.** A patch's card is one group of three cards a bake group, 16 a square metre. A
+  recipe's `card_steps` (0, left out of the key) writes that many thinner cards beside
+  `distance.clusters`, the top sixteenths: `distance-s09.clusters` is nine sixteenths of the patch's
+  drawn leaves. The groups are taken in one order, an ordered dither's thresholds over the patch's
+  square moved and mirrored by the patch's hash, and a step keeps the start of the order whose
+  leaves are nearest its share, so **each step's groups are among the next one's** and those left
+  out are spread over the square. A step carries the patch's materials, texture records and images,
+  so a class has one atlas on the card (`sward_card_step`, `build_sward_card_step`).
+- **What a cell draws** (`far_card`). Between one class and the next stands a ladder: the class below
+  whole, the steps of the class above that are denser than it, the class above whole. The paint lies
+  between two rungs and the cell's hash rounds it, with odds that make a field's mean its paint's:
+  the pick between classes over a finer ladder. It is the near form's own draw (stream 13), so both
+  round the same way. The classes 0.25, 0.5, 0.75 and 1 take 15, 7, 5 and 3 steps. **The thinnest
+  class takes all fifteen**: the walked blob, 42 of 255, lies under it, where a ladder that stopped
+  at the lowest class would leave cells bare as the pick does.
+- **Where it stands** (`far_share`): `centred` on its cell with the free turn; `moved`, the pick's
+  place and turn; `quartered`, on the near form's quarter turn. Three words, so the turn and the move
+  are each judged with and without on one cook. The inner ring's card of an evenly painted cell is
+  the same step (code 0), and under `centred` and `quartered` at the same place and turn, so a cell's
+  groups do not change as its tile crosses the ring's edge. Centring asks the exclusion and the
+  bank's factor (G135) at the cell's centre, as the inner ring does.
+
+**What it leaves.** A cell a painted edge crosses (G278, G282) or a block lays (G308) keeps its own
+card in the inner ring and is one even step in ring 1: a painted edge finer than a cell past the
+hand-off is G308's fifth stage. The forbs keep the pick's cells. Section 41's hue is the leaf's and
+does not move.
+
+**The meshes, counted by hand** for the cook's eight variants with sixteen occupied groups: 30 steps
+a variant (15 + 7 + 5 + 3), so 240 meshes beside the 64 the four classes have. A step of k groups is
+6k triangles, 12k vertices and at least 3k / 16 clusters, rounded up: a variant's steps are 1,866
+triangles, 3,732 vertices and 73 clusters, and the eight variants' 14,928, 29,856 and 584. At 34
+bytes a vertex (12 the float position, 6 the grid's, 8 the attributes, 4 and 4 the motion's and
+section 41's records) and 104 a cluster that is 1.08 MB, and the triangles' indices under 0.11 MB
+more. **The motion's parts are more than all of that**: a step keeps its patch's whole list, one part a
+drawn leaf and one a group, not the kept cards' alone. At 1,024 leaves a square metre that is at most
+14,816 parts a variant and 118,528 in all, 1.90 MB on the card (16 bytes a part, uploaded for every
+field mesh, placed or not) and 3.79 MB on the CPU and on disk (32 bytes). The mesh table and one
+deform record a mesh add 27 KB; the opacity micromaps of the 14,928 triangles are not worked. Keeping
+only the kept cards' parts would save most of it, but may move what a mesh's parts decide (its
+compliance, its padding, its rest), so it waits for the cook's own count. On disk each step's file
+repeats the class's two encoded images, which a cold derived-data root builds the one atlas from; the
+cook's provenance and the files say how much.
+
+**What walks every mesh**, by a search of the renderer's and `gfx`'s sources for such loops, names and
+context read and no time taken: none was found that every frame runs whatever the scene does. The
+nearest is the texture bound's evaluation, which clears a value a mesh and tests each when the view
+changes, the eye has moved half its lead or 60 frames have passed. The sway's levels copy a float a
+mesh when a slot's region is stale; the wind's padding is refit when the wind passes its thresholds;
+four words a mesh are cleared when a tile comes in; a skinned scene copies the deform table, 240
+records longer, each frame.
+
+**Instances**: the mean number of cards drawn a cell is the pick's, but more cells stand, each with
+fewer cards. At 42 of 255 the pick stands 0.66 of the cells at three clusters, 1.98 pairs a cell; the
+steps stand every cell at ten or eleven groups, two or three clusters, 2.54.
+
+**What should hold it** (`sward_far_share_tests.cpp`; no driver). A field painted 0 to 255 over 64 m:
+every metre strip's drawn mean within 1 % of its paint (of an eighth, where the paint is thinner);
+neighbouring cells' contrast (|a - b| over their mean) under 0.1 with the steps and over it with the
+pick. The 0.1 is the bound the crowns' page holds
+([sward crowns](sward-crowns-grounding.md)), where it is worked for a repeat a standing view cannot
+tell from chance: **it is borrowed, not a source's figure for a contrast between squares** (nor is it
+one there), and what contrast of neighbouring squares the eye does not see at this distance is a
+reading still owed. G272 holds the inner ring to 0.08 by the same measure, above. The thresholds this
+tree cites, a colour difference of 2.3 and Lightcuts' 2 % of a light, are of a colour or a light as
+seen, and this case measures drawn density: they can judge the picture, not this number. The
+other cases: the steps nest and hold their share; a cell's card is one mesh, place and turn on both
+sides of the ring's edge; and off, an entry that names steps has the meshes and the placements of one
+that names none, and a recipe without `card_steps` its key. **`off` in the cook script is not the
+cook it always was**: it asks for the steps, so the patches' recipes and keys move (their meshes do
+not) and only the drawing is the pick's. The files of before are the script's with no `-FarShare`.
+The two sides of the ring's edge drawn on a device are `sward_steps_tests.cpp`'s: three evenly
+painted tiles past the hand-off, as the inner ring places them and as ring 1 does, from a walker's
+eye and from 10 m, traced and with the maps. Under `centred` and `quartered` no pixel may differ,
+under `off` some must, `moved` prints its count, and a painted gradient prints its step with no bound
+yet. It has not been run on a card.
+
+**What is owed before it is on**: the look from both stands, from the window (offscreen captures draw
+the far sward otherwise, T378), and the walked meadow's frame at 3840 x 2160 under traced primaries,
+each `far_share` against `off`. If the squares read as a banding on the cell grid with the cards at
+their centres, `moved` gives the free turn and the move back and keeps the steps.
 
 ## A painted edge that is not the cell grid
 
@@ -1458,8 +1555,8 @@ two amplitudes, so `unit` rounds each cell to two thirds or whole (about half ea
 field's side of the cell draws 0.83 or 1.17 of the class (the edge's 0.667 or 1 over the cover's
 0.165) where its paint is 1: the mean over cells is the paint, a step of 17 % either way from cell
 to cell along the border, where G278 drew that side whole. A trail's edge rises the whole class and
-is not touched. The case holds the floor and the mean distance and not this; whether it reads from
-the blob's stand is the owner's (G284). Of the 36 border cells, 24 are an edge over a cover and 12
+is not touched. The case holds the floor and the mean distance and not this, counted
+on [the border's page](sward-step-border.md) (G284). Of the 36 border cells, 24 are an edge over a cover and 12
 the single-corner cells drawn whole. The same case tiles the inner ring too (added at the row's
 reading, 2026-12-08): its near forms are the whole read's, and each of the 24 covers has its card
 after the near forms, at its own share and on its edge's card's free turn. With the cover's line taken out (the second
@@ -1711,3 +1808,248 @@ as `card_tile_coverage`, on by default since G266; G236's case takes `ENGINE_SWA
 mown turf (2026-12-16: ryegrass at 5 cm and 16,384 blades a square metre, a visible line where the
 far form starts and a woven pattern of rows on the hill past it) is the case the mend is judged on,
 with a meadow of several patches beside it, since one repeated patch makes the rows plainer.
+
+## The card's law (G305)
+
+2026-12-22, roadmaps G305 and G247. Built in `msvc-debug`, its cases with no device green; the
+step drawn on a graphics card on 2026-12-23 (the measure, below): **the law takes the patch's turn
+out and shrinks the step, and does not close it but under the maps with a low sun behind.** One card
+drawn is its summed blades to 1 of 255 on the mesh path (the end of this section). Owed: the same on
+the vertex path, the cost and the looks.
+The form the section above asks for: behind `renderer.sward.card_law`,
+**off** by default, a pixel of a sward's card is shaded as the mean of the blades the card stands for, whatever way its plane or its baked normal
+faces, so its tone does not turn with its patch. Off, no pipeline carries the constant and no load
+keeps a record for it: the frame is today's.
+
+**What is known.** Radiative transfer through leaves does not shade a leaf layer as a surface: it
+averages one leaf's scattering over the leaves' normals, each weighted by its projection toward the
+eye and toward the light (the cross-sections as Wang and others 2018 define them). A canopy model
+writes what a canopy sends the eye at the first scattering as that average, over the inclinations
+too, times the chance that a point is both lit and seen (Zeng and others 2018). So the law here is,
+in those terms, **the single scattering of a deep canopy with every leaf the eye sees taken as
+lit**: blade shading blade is the shadow term's, and light scattered twice is left out. For leaves
+of one inclination Verhoef 1984 is believed to hold closed forms of the two diffuse means, by an
+excerpt of its abstract; it was **not opened**, and nothing read prints them. A leaf in such models
+is a bi-Lambertian sheet, with a specular term where the angles ask for one (Privette and others
+1994, the introduction). A lawn is an erectophile canopy, its leaves steep (Sandmeier and others 1998,
+the abstract, [grass kinds](grass-kinds.md)).
+
+| Source | What it is here for | How far read |
+|---|---|---|
+| Liu, Baret, Abichou, Manceau, Andrieu, Weiss and Martre 2021, *Plant Physiology* 186(2), 977–997, doi:10.1093/plphys/kiab113 | an upper wheat canopy's inclinations and χ; one inclination against the spread | its own text |
+| the same | the projection of leaves of one inclination (eq. 6, 7), given as Goudriaan's (1988, not opened); the ellipsoid's k and mean (eq. 12, 13, 17), given as Campbell's | secondary |
+| Majasalmi and Bright 2019, *Geosci. Model Dev.* 12, 3923–3938, doi:10.5194/gmd-12-3923-2019; Li and Fang 2025, *Earth Syst. Sci. Data* 17, 1347–1366, doi:10.5194/essd-17-1347-2025 | measured grasses' and grasslands' inclinations; a grass leaf's optics (the first) | their own text |
+| Zhou, Guo, Geng, Zhu, Cao and Tian 2014, *Remote Sensing* 6(8), 7632–7659, doi:10.3390/rs6087632 | a cereal blade's reflectance and transmittance; what is seen as lit and shaded leaf and soil | its own text |
+| CLM 5.0 Technical Note, "Surface Albedos", table 2.3.1 (Lawrence and others, NCAR) | a live and a dead grass blade's reflectance and transmittance | its own text |
+| Zeng, Xu, Yin, Wu, Hu, Yan, Yang, Song and Li 2018, *Remote Sensing* 10(10), 1508, doi:10.3390/rs10101508; Xie, Lin, Zhang, Fan, Bian, Li and Du 2025, *Remote Sensing* 17(21), 3553, doi:10.3390/rs17213553 | single scattering, the lit and seen share; that more than one scattering is small in the visible (the second) | their own text |
+| Wang, Nemani, Hashimoto, Ganguly, Huang, Knyazikhin, Myneni and Bala 2018, *Remote Sensing* 10(11), 1805, doi:10.3390/rs10111805 | the average over the leaves' normals | its own text, in part; the works it is credited to, Ross 1981 and Shultis and Myneni 1988 (doi:10.1016/0022-4073(88)90079-9), not opened |
+| Bréon and others 2002, *J. Geophys. Res.* 107(D16), doi:10.1029/2001JD001094 | the hot spot's width | the abstract; Kuusk's factor by way of Zeng and others, his chapter (1991) not opened |
+| Privette, Myneni, Tucker and Emery 1994, *Remote Sensing of Environment* 48, 89–105 | the leaf as a bi-Lambertian sheet with a specular term | the introduction, once; the text could not be reached again |
+| Campbell 1986, *Agric. For. Meteorol.* 36(4), 317–321, doi:10.1016/0168-1923(86)90010-9; 1990, 49(3), 173–176, doi:10.1016/0168-1923(90)90030-A | the ellipsoidal spread, [the canopy law](grass-shadows-g249.md)'s | not opened; the constants as Liu and others print them |
+| Verhoef 1984, *Remote Sensing of Environment* 16(2), 125–141, doi:10.1016/0034-4257(84)90057-9 | believed to hold the two diffuse means | **not opened**, and its functions found printed nowhere that could be read |
+
+No code was copied. The one number taken from a source is χ, which the canopy law had already.
+
+**The means, worked here.** A leaf's normal is n = u a + w (t cos φ + s sin φ), a the patch's up
+axis, t across it toward the eye, u = 0.292 and w = 0.956. Then n·v = u v_a + w v_t cos φ, which
+changes sign at φ = ±β_v, cos β_v = −u v_a / (w v_t), and n·l the same about the light's azimuth Δ
+with β_l; take both directions on the axis' one side (else the light's faces change places). What
+the eye sees of the leaves is A = ∫|n·v| dφ = 4 (u v_a β_v + √(w² v_t² − u² v_a²)) − 2π u v_a, and
+the mean normal it sees is (π w² v_t t + 2π u² v_a a) / A. The product (n·v)(n·l) over the whole
+turn is π T1, T1 = 2 u² v_a l_a + w² v_t l_t cos Δ. It is negative where one of the two arcs
+(−β_v, β_v) and (Δ − β_l, Δ + β_l) holds the leaf and the other does not: 2m of the turn, m = Δ
+held between |β_v − β_l|, where one arc lies in the other, and π − |β_v + β_l − π|, where they
+part or close the circle. Carried out, that part is m T1 − T2, so the light through the leaves is
+(T2 − m T1) / A and the light on the face seen, the rest, ((π − m) T1 + T2) / A, with
+
+  T2 = sin m [2 r_v r_l + w² v_t l_t cos(least) cos(greatest)],
+
+r the larger of a direction's two parts (u v_a and w v_t) and the least and the greatest those of
+Δ and m's two limits. Upright leaves (u = 0) have half circles for arcs and m = Δ: the near form's
+mean of the section above, (π/4) cos e φ(Δ) and φ(π − Δ). **A is 2π times the published projection
+of one inclination** (Liu and others' eq. 6 and 7). That identity is this page's own check:
+arccos(−x) = π/2 + arcsin x turns the one into the other, and by arithmetic over 7,921 pairs of
+elevation and inclination the two part by 2e-15 at most.
+
+**The spread, worked here.** The canopy law's k is the projection of an ellipsoid of revolution's
+surface, its axes in the ratio χ. The area of that surface by the inclination t of its normal goes
+as sin t / (cos² t + χ² sin² t)², the density of blades the law is held against. At χ = 0.5 its own
+projection straight up is 0.2925 where the canopy law's fit gives 0.2921.
+
+**The law.** The leaves stand for one canopy with G250's gap law, so no number is new: their
+normals' part along the patch's up axis is that law's own projection straight up, k(90°) =
+0.292 at `k_canopy_chi` 0.5, every azimuth alike, each leaf two-sided and seen on the face toward
+the eye. **That is an inclination of 73 degrees, and it is not the canopy's mean**: it is the one
+inclination whose projection straight up is the whole spread's. The mean is 70.0 degrees by the
+published fit, 9.65 (3 + χ)^−1.65, and 72.1 by the density above. Then
+
+- **the diffuse means are exact**: of the light's cosine on the face the eye sees (reflected, by the
+  material's own albedo and Fresnel, which reads the light and the eye alone) and on the other
+  (through the blade, by the material's transmittance share). At 90 degrees they are the two
+  functions above, (π/4) cos e φ(Δ) and φ(π − Δ), over the leaves' projection;
+- **the lobe is taken at six azimuths** from the eye's own, so it too never reads the patch's turn.
+  Against the converged mean over suns, azimuths and eyes it is 1.5 % of the lit tone off on
+  average and 36 % at worst, on an opaque card with a sun 5 degrees up nearly ahead, where the tone
+  is close to nothing; four azimuths were 4.2 % on average and eight 0.9 %. The lobe is 12 % of the
+  tone on average and up to half of it, so it could not be left out;
+- **the ambient is taken over the faces the eye sees**, by their mean normal: exact for a
+  hemisphere linear in the normal. The scene's cache is read along that mean's direction;
+- the roughness is the blades' own (the spread of the baked normals widens it for a card drawn as a
+  plane, and here would count the same spread twice), and the material's `spread` is not read.
+
+`sward_card.slang` holds it, over `brdf.slang`'s own terms and with none of them changed;
+`domain/gfx/sward_card.h` is its geometry on the CPU and `sward_card_reference.h` sums the leaves one
+by one in double over `brdf_reference.h`'s `eval`. It is a file of its own because it is a law
+of an axis and a distribution, where `brdf.slang` is a law of a normal. By arithmetic beside the
+source, the closed form is the leaves' sum to 5e-9 in double, and to 6e-8 in f32.
+
+**Against the near form**, blades of the whole spread (the reference's `near_form_direct`), the
+sun's share in luminance, law over blades, at the green (0.055, 0.12, 0.035) and roughness 0.7, by
+arithmetic beside the source. The opaque blade is what a sward has by default; the other is one
+under `renderer.sward.transmission`, off by default. The green is within about 0.01 a channel of a
+wheat leaf's (Zhou and others 2014), and the share 0.8 lies between a land model's 0.45 for grass
+(CLM 5.0) and the 0.9 to 1.1 of wheat and rice leaves (Zhou and others). Eyes of 3.9 and 12.5
+degrees are the sward's own, 1.7 m and 10 m up; "round" is the sun's azimuth from behind the eye.
+
+| Sun | Eye down | Opaque | Transmittance share 0.8 |
+|---|---|---:|---:|
+| 60°, behind | 3.9° / 12.5° | 0.993 / 0.964 | 0.969 / 0.949 |
+| 10°, behind | 3.9° / 12.5° | 1.041 / 1.051 | the same |
+| 10°, to the side | 3.9° / 12.5° | 0.985 / 1.006 | 0.997 / 1.013 |
+| 10°, ahead | 3.9° / 12.5° | nothing against nothing | 1.006 / 1.000 |
+| 60°, 45° round | 3.9° / 12.5° | 0.966 / 0.941 | 0.950 / 0.934 |
+| **60°, to the side** | 3.9° / 12.5° | **0.894 / 0.864** | 0.913 / 0.902 |
+| 60°, 135° round | 3.9° / 12.5° | 0.650 / 0.613 | 0.892 / 0.885 |
+| 60°, ahead | 3.9° / 12.5° | 0.168 / 0.174 | 0.866 / 0.859 |
+| 60°, behind | 22° / 45° | 0.938 / 0.907 | 0.930 / 0.907 |
+| 60°, to the side | 22° / 45° | 0.833 / 0.769 | 0.886 / 0.833 |
+| 60° | straight down | 0.667 | 0.709 |
+
+**By this arithmetic, of the sun's share alone, it meets the section's bound of about 1 L\* only for
+the sward's own eyes, with the sun behind the eye or low** (the cards as drawn do not, but for one
+line of six, the maps with a low sun behind: the measure, below): there it is within 5.2 % of the
+sun's share. **With a high sun to the side it is
+11 and 14 % dark** on opaque blades at those eyes, 2.1 and 2.7 L* at a turf's 40 if the sun's share
+were the whole tone, and 9 and 10 % on transmitting ones: past the bound, and of the size of the
+darkening G247 was opened for. Beyond the side the opaque ratio falls further, but of little light:
+135 degrees round the blades' share of the sun is a fifth of what it is with the sun behind, and
+with the sun ahead a tenth. An eye high over the field is worse served: at 45 degrees down and a
+side sun, 23 % dark opaque and 17 % transmitting; straight down, 33 % and 29 %. The turn's own
+ratio, 1.31 to 1.41, is 1 by construction at every sun and eye.
+
+**Where it is weak**, three things apart from each other:
+
+- **One inclination.** Straight down the mean lit cosine of the leaves seen goes as the spread's
+  mean of cos² over its mean of cos: the flatter blades are both seen more and lit more, and one
+  inclination matched on the mean of cos cannot carry the other. That is the darkness above, a limit
+  of the single inclination and no failure of single scattering: published models average over the
+  inclinations (Zeng and others 2018), and for the light a canopy intercepts, not for what it sends
+  an eye, Liu and others 2021 find a single inclination's error largest at a high sun on an erect
+  canopy. Two classes are G317's.
+- **Shaded leaves and the floor.** The law takes every leaf the eye sees as lit. With the view's gaps
+  and the sun's independent, the lit share of a deep canopy of these leaves is 0.96 and 0.87 for the
+  sward's two eyes under a 60 degree sun, 0.72 and 0.44 under a 10 degree one, and 0.42 straight
+  down at 60 (worked here from the projection above). That share is the card's shadow term's to
+  give, which asks one ray or one map lookup of a plane; **what that makes of a card is not
+  measured**, and with the sun nearly behind the eye the truth lies nearer all lit (the hot spot: the
+  low-sun rows stand 6.1 and 2.5 degrees from it, and the measured half-width is mostly 1 to 2,
+  Bréon and others 2002, the abstract; G318).
+- **More than one scattering** is not in it. In the visible it is small beside the first (Xie and
+  others 2025), and the ambient stands in for it.
+
+**What the one inclination stands for.** χ = 0.5 is an elongated wheat canopy's, measured at the flag
+leaf over five cultivars, mean inclinations 65 to 73 degrees; the same wheat younger and shorter
+had χ 1.14 to 2.07 and 38 to 53 degrees (Liu and others 2021, their own text). Measured grasses
+stand at about 67 degrees on average (Majasalmi and Bright 2019), and grassland with its forbs at 47
+in a mapped mean (Li and Fang 2025). So the law's leaves are a tall, erect grass's. **No source
+read shows a mown turf's inclination**: that a lawn is as steep is an assumption here, and the one
+young cereal measured says it may be flatter. An inclination a kind is G316's.
+
+**What tells a card.** Nothing new is stored. A pixel is a card's where its instance is of the field
+kind (`k_instance_untraced` and `k_instance_shadow_rest`), its triangle has a corner whose section 41
+record is not the neutral one, and its material has a normal map: a modelled blade has its own
+normals and none, and a card's map is the picture of the blades it stands for. It is what the
+asset declares, never which generator made it; an asset of modelled blades that carries both the
+records and a normal map would be taken for a card. The records are G245's, loaded when either
+switch is on. No cooked byte, atlas or coverage moves, and no version steps.
+
+**What is not told.** A card the test misses is drawn as today, silently. A scene streamed
+in pages has its records in them (G313). Not told is a card
+
+- under `renderer.flora.caster_policy=false`, which gives no instance the field kind's flags;
+- of a copy the far offering makes of a mesh (`far_offered.cpp`), whose records it clears;
+- whose vertices lie past the records' stream, as the world tiles' arena does;
+- of a container cooked without section 41.
+
+**What off still carries.** The switch off sets no constant and the driver folds the law out, but the
+build has one more tunable and a larger SPIR-V in every module that includes the resolve: its
+sixteen, `gi_update`, `resolve_classify` and `resolve_half_sun`. By how much is not measured, and
+that the off pipelines draw what they drew is the pinned frames' to say.
+
+**What does not read it**: a traced hit's shading (a reflection, the bounce, refraction) and the
+reference path tracer, as with G245's shade; a field-kind instance is masked from those rays unless
+its caster is asked for. Under the sun pass the ray leaves from the side the pass chose for the
+plane. A card under the law asks the sun and every light, whichever side of its plane they are
+on, and is left out of the backlit tier's estimate: rays a plane facing away did not ask. That and
+the arithmetic are its cost: **resolve on the walked meadow at 3840 x 2160, native, off / on:
+`____` / `____` ms** (owed).
+
+**What it does not close.** The cards carry no straw: their records have a neutral hue and no age,
+so where a kind has dead blades and `renderer.sward.vertex_shade` draws them (off by default) the near form's mean stands above the cards' by about 0.6, 2.0 and
+4.7 L* at a dead share of 0.03, 0.1 and 0.25. The mend is in the cook (a card's record carrying its
+kind's mean age), which moves cooked bytes, and is G312's.
+
+**The measure**: `sward_steps_tests.cpp`'s case of the card's law, a line a sun and tier. Its two
+strips of square and of diagonal patches stand 13.75 degrees off the walk, so their uprights' ratio
+with the law off is 1.14 with the sun behind, not the 1.41 of patches straight ahead. Whether the
+step H2 closes is not asserted: the line `CARD STEP` prints it signed. The case's suns are behind
+the eye or ahead, never to the side. The patches' spread is read on a fourth strip, a row of eight
+turned patches 8 m out: at 25 m a patch's card holds about 56 pixels on the ray path and 15 under
+the maps at 1,080 rows, under the hundred a patch's own mean asks.
+
+Taken on 2026-12-23 at commit `044fbd755`, `msvc-debug`, an RTX 5090, 1920 x 1080. The graphics
+card was otherwise idle and the machine was not quiet; these are lightnesses of a picture and no
+times. The H2 columns give the L* of the mean colour of the turned strip's own pixels, near form ->
+cards, and in brackets the step, cards less near form, so a negative one is a card too dark. The
+spread is the standard deviation of the L* of each patch's mean colour, over all eight in every line.
+ΔE is the ΔE*ab between the two forms' mean colours, each over its own pixels; square − diagonal is the
+cards' alone, the two strips at 25 m.
+
+| Configuration | H2 L* off | H2 L* on | ΔE off / on | square − diagonal L*, off / on | patches' spread L*, off / on |
+|---|---|---|---|---|---|
+| traced, 60° | 24.4794 -> 21.1916 (-3.28786) | 24.4794 -> 21.819 (-2.66046) | 3.43058 / 3.28387 | -0.530346 / 0.0943829 | 2.4625 / 0.123963 |
+| traced, 10° behind | 25.9866 -> 20.155 (-5.83156) | 25.9866 -> 24.5519 (-1.43463) | 6.49204 / 2.14903 | 1.37791 / 0.104594 | 1.35272 / 0.283384 |
+| traced, 10° ahead | 18.5162 -> 23.9575 (5.44134) | 18.5162 -> 15.5134 (-3.00273) | 6.44561 / 3.07126 | -9.99437 / 0.0668947 | 3.77663 / 0.063016 |
+| maps, 60° | 24.0906 -> 21.8475 (-2.24303) | 24.0906 -> 22.273 (-1.81752) | 2.24764 / 2.0894 | 0.66451 / 0.152592 | 2.01343 / 0.162039 |
+| maps, 10° behind | 25.4784 -> 21.3099 (-4.16845) | 25.4784 -> 25.4918 (0.0134309) | 4.45257 / 0.392457 | 1.79787 / 0.0871898 | 1.42587 / 0.271781 |
+| maps, 10° ahead | 18.4865 -> 21.3469 (2.8604) | 18.4865 -> 16.6366 (-1.84988) | 3.22617 / 1.87416 | -8.53297 / 0.0199218 | 2.47704 / 0.0403311 |
+
+**The turn is gone and the step is not.** Under the law the square and the diagonal strips agree, and
+the turned patches with each other, at every sun on both tiers. The step is smaller in every line, but
+only the maps with a low sun behind come within the bound of about 1 L*; the other five leave the
+cards dark, and with the sun ahead the step changes sign, from too light to too dark. **Why it
+stays open is not known**, and the case cannot say. What would tell is the resolve's own figures on
+a drawn card, the sun, its shadow and the ambient each apart, and a look. None of it is straw: a
+blade's age is drawn only under `renderer.sward.vertex_shade`, which the case leaves off, so its near
+form is of one tone. With the law off and the sun behind the eye the square strip is the lighter, as the 1.14
+says, but not on the ray path at 60°, where it is the darker by 0.530346; that is not explained.
+
+The cases with no device (`sward_card_tests.cpp`) hold the f32 form to the summed leaves, the tone to
+a patch turned by any angle, the law to 6 % of the blades with the sun behind the eye or low ahead,
+and the energy to the leaves'; the side, the high eye and the rest of that table are printed
+(`CARD WEAK`) and held to nothing. `sway_forms_load_tests.cpp` holds the records' load under this
+switch alone; `shading_tests.cpp` holds a drawn card to 2 of 255 of the summed blades, and a pixel
+that is no card's to today's bytes.
+
+**One drawn card against its blades**, `shading_tests.cpp`'s "material resolve: a sward card takes
+the mean of its blades": on 2026-12-23, `msvc-debug`, an RTX 5090 (tier `rt-cluster`), mesh path, the
+worst is **1 of 255 against a tolerance of 2**. So the open step is not a fault in how the resolve
+shades one card from its own blades. It says no more than that: the blades summed are the law's own
+leaves, all of one inclination, on a test square with no atlas and no shadow, so whether they stand for the near form's
+blades is not in it, and the step's cause is still not known. The vertex path's figure is owed.
+Against blades of the whole spread of inclinations the canopy law stands for (χ 0.5, a deep canopy,
+every leaf lit), `sward_card_tests.cpp` prints the law's luminance over their sum, on the CPU,
+`msvc-debug`, 2026-12-23, from an eye 3.9 degrees down with the sun 60 degrees up: 0.992804 opaque
+and 0.969099 transmitting (share 0.8) with the sun behind the eye, 0.966428 and 0.949869 with it 45
+degrees round. So there the law is at most about 5 % dark of that spread, which is itself a model and
+not the near form's modelled blades: whether it stands for those is not shown, and is G329's to measure.

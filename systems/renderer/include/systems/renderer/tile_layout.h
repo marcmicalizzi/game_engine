@@ -37,6 +37,7 @@
 #include <core/containers/vector.h>
 #include <systems/renderer/pair_shift.h>
 
+#include <algorithm>
 #include <span>
 #include <string>
 
@@ -137,6 +138,46 @@ struct SlotWrite {
   // changed instance on), so slot `inst_begin + k` holds instance `skip + k`.
   u32 skip = 0;
 };
+
+// ---- the writes, taken out of the lists of pending numberings (R210; pair_shift.h) ----
+
+static_assert(k_block_instance_granularity == k_shift_piece_slots);
+
+// The slots `write` takes out of a list. A block written from its first changed instance on (G202)
+// keeps the slots before it, and what is pending for them; the ones in the chunk the write begins
+// in take it now, so the list ends at a chunk's edge or the block's and never in between.
+inline ShiftCut written_cut(const SlotWrite& write) noexcept {
+  u32 lead = write.inst_begin;
+  if (write.skip != 0) {
+    lead = std::max(write.inst_begin / k_settle_chunk * k_settle_chunk,
+                    write.inst_begin - write.skip);
+  }
+  return ShiftCut{lead, write.inst_begin + write.inst_count, write.inst_begin};
+}
+
+// `order` gets the indices of the writes that write anything, by where their cuts begin, so the
+// sweeps below read them sorted. Of two that begin together the one that applies less comes first:
+// a block rewritten and then moved in the same change is written null whole, and that wins.
+void order_writes(std::span<const SlotWrite> writes, Vector<u32>& order);
+
+// `writes` and every slot from `end` on taken out of the CPU's list, or a change's: `take(run,
+// from, to)` is called for the kept slots of a partly rewritten block that leave with it.
+template <class Take>
+void take_written_shifts(Vector<PairShift>& runs, std::span<const SlotWrite> writes,
+                         std::span<const u32> order, u32 end, Vector<PairShift>& scratch,
+                         const Take& take) {
+  const u32 count = static_cast<u32>(order.size());
+  sweep_shifts(
+      runs, count + 1,
+      [&](u32 i) { return i < count ? written_cut(writes[order[i]]) : ShiftCut{end, ~0u, end}; },
+      scratch, take);
+}
+
+// The same out of a table set's list, or of a change's before it goes to the sets. A partly
+// rewritten block's run stays whole: the set copies the written slots' records after it applies its
+// runs, so a run over them does no harm, and the kept slots still need it.
+void drop_written_shifts(Vector<PairShift>& runs, std::span<const SlotWrite> writes,
+                         std::span<const u32> order, u32 end, Vector<PairShift>& scratch);
 
 // What one change did, block by block.
 struct TileLayoutChange {

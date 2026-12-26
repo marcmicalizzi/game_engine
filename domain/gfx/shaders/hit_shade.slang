@@ -35,7 +35,10 @@
 // Included by water_reflect.slang, inside visibility_resolve.slang with RESOLVE_RAY_SHADOWS and
 // RESOLVE_WATER, and by surface_reflect.slang in every other ray-traced module (R71: a smooth
 // surface's reflection shades its hit here too, behind `k_scene_reflect`, so a scene with no smooth
-// material folds it out). The modules without ray queries never include it.
+// material folds it out). And by water_march.slang in the untraced `_march` water modules (R462),
+// for the pixel a march through the frame's depth met: there `SceneHit::geometry` is that pixel's
+// scene pair, the two queries below are not compiled, and the sun's shadow at the hit is the
+// resolve's own (`shadow_visibility`: the cascaded maps, or none).
 
 // The nearest surface a ray met: the query's committed hit.
 struct SceneHit {
@@ -53,6 +56,15 @@ struct SceneHit {
   bool far_shadow;
 };
 
+#ifndef RESOLVE_RAY_SHADOWS
+// The {instance, cluster} of a pixel's scene pair, and the entry it was drawn as this frame, which
+// a deformed instance's pool block is found by: `fs_resolve`'s own decode (R462).
+uint2 screen_hit_entry(ResolveParams* params, uint pair, out uint visible_index) {
+  visible_index = entry_of_pair(params->pair_entries, pair);
+  if (params->pairs != 0) return ((uint2*)params->pairs)[pair];
+  return visible_entry(params->visible, visible_index);
+}
+#else
 // The nearest surface along `ray` in top-level structure `scene` under `mask`, with the shadow
 // rays' rule for a non-opaque candidate (above). False when the ray met nothing before `ray.TMax`.
 bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out SceneHit hit) {
@@ -76,7 +88,9 @@ bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out
   masks.materials = params->materials;
   masks.cluster_materials = params->cluster_materials;
   masks.attributes = params->attributes;
-  masks.fade = params->fade;
+  // The fade's table is the frame's cull's, so only the frame's own structure reads it: the far
+  // field is one coarse cut built at the load, whole at every pixel (R438; `ray_fade_keeps`).
+  masks.fade = scene == params->scene ? params->fade : uint64_t(0);
   while (query.Proceed()) {
     if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
     bool is_static = false;
@@ -96,7 +110,7 @@ bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out
       uint* coverage = (uint*)params->shadow_coverage;
       const uint byte = (coverage[entry.y >> 2] >> ((entry.y & 3u) * 8u)) & 0xffu;
       if (byte >= params->shadow_opaque_coverage) {
-        if (fade_keeps(masks, pair, g_fade_pixel)) query.CommitNonOpaqueTriangleHit();
+        if (ray_fade_keeps(masks, instance, pair, g_fade_pixel)) query.CommitNonOpaqueTriangleHit();
         continue;
       }
     }
@@ -121,15 +135,26 @@ bool trace_scene_hit(ResolveParams* params, RayDesc ray, out SceneHit hit) {
   return trace_hit_in(params, params->scene, k_ray_mask_caster, ray, hit);
 }
 
+// **The reflections' far field, along `ray`** (R260, R276): `far_word`'s structure, whose origin is
+// the corner of the eye's cell and not the eye, so the ray's origin is taken there and the caller
+// keeps its own ray, which is what a hit is shaded by. **Every ray that meets the far field goes
+// through this or `far_sun_blocked`**: one traced against it with the frame's own origin reads it
+// up to a cell away from where it stands, and nothing but a picture would say so.
+bool trace_far_hit(ResolveParams* params, RayDesc ray, out SceneHit hit) {
+  RayDesc from_corner = ray;
+  from_corner.Origin = far_field_origin(ray.Origin, params->eye);
+  return trace_hit_in(params, params->far_word & 0xffffffu, 0xffu, from_corner, hit);
+}
+
 // A far hit's sun ray (R260): blocked by anything of the far field, every candidate opaque, the
 // field being the scene's rigid instances at one coarse cut of their own, so a far surface is
 // shadowed by its coarse neighbours and never by a finer copy of itself. `t_min`: 0 from a far
 // hit; the cut's band (`far_self_m`) from a hit the frame holds, which its own coarse copy may
-// stand over by up to the cut's error.
+// stand over by up to the cut's error. `origin` is the frame's, as `trace_far_hit`'s is.
 bool far_sun_blocked(ResolveParams* params, float3 origin, float3 direction, float t_min) {
   if (diagnosed(k_diagnose_sun)) return false;  // R283's mask (R316's word): the sun's rays lit
   RayDesc ray;
-  ray.Origin = origin;
+  ray.Origin = far_field_origin(origin, params->eye);
   ray.Direction = direction;
   ray.TMin = t_min;
   ray.TMax = 1e30;
@@ -138,6 +163,7 @@ bool far_sun_blocked(ResolveParams* params, float3 origin, float3 direction, flo
   query.Proceed();
   return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
+#endif  // RESOLVE_RAY_SHADOWS
 
 // The hemisphere ambient a normal `x` receives before the scene's cache scales it: the sky's
 // harmonics, or the stand-in's two halves, as `fs_resolve` takes it.
@@ -199,8 +225,10 @@ uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
 // steps; with both held (`--time-rate 0` and no bounce) the period is the six bits', 64 frames.
 // The measurement sweep's light-shadow term (R316, `stop_skips`) leaves this ray out as the
 // resolve's own lamp rays: the sum is then the unshadowed one.
-float3 hit_lamps(ResolveParams* params, BrdfSurface surface, float3 position, float3 geometric,
-                 bool foliage, float transmit, float spread, float bias, bool trace, uint seed) {
+// `coat` is the clear coat over the hit's surface (R469), `brdf_coat_none` where it has none.
+float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, float3 position,
+                 float3 geometric, bool foliage, float transmit, float spread, float bias,
+                 bool trace, uint seed) {
   const uint word = params->light_cap_rays;
   if ((word & k_hit_lamps_on) == 0u) return float3(0.0);
   const uint first = (word >> 16u) & 255u;
@@ -230,8 +258,9 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, float3 position, fl
                 : dot(surface.normal, dir) <= 0.0) {
       continue;
     }
-    const float3 lit = foliage ? brdf_foliage_direct(surface, dir, radiance, transmit, spread)
-                               : brdf_direct(surface, dir, radiance);
+    float3 lit = foliage ? brdf_foliage_direct(surface, dir, radiance, transmit, spread)
+                         : brdf_direct(surface, dir, radiance);
+    if (k_scene_coat && coat.weight > 0.0) lit = brdf_coat_over(coat, surface, dir, radiance, lit);
     sum += lit;
     if (!shadowed) continue;
     const float w = dot(lit, float3(0.2126, 0.7152, 0.0722));
@@ -265,18 +294,23 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
                  uint lite) {
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
+#ifdef RESOLVE_RAY_SHADOWS
   const uint visible_index =
       hit_visible_entry(params->hit_entries, params->instances, hit.geometry, hit.instance_id);
   bool is_static = false;
   const uint2 entry = hit_pair(params->visible, params->instances, params->mesh, visible_index,
                                hit.instance_id, is_static);
+#else
+  uint visible_index;
+  const uint2 entry = screen_hit_entry(params, hit.geometry, visible_index);  // R462
+#endif
   const InstanceDesc instance = instances[entry.x];
   const TriangleFetch tri =
       fetch_triangle(geo, instance, visible_index, entry.y, hit.primitive & 0xff);
   const Surface surf = surface_at(geo, instance, tri,
                                   float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
                                   ray.Origin);
-  const ResolveMaterial material = material_of(geo, instance, entry.y);
+  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   float3 albedo = float3(0.0);
   float roughness = 1.0;
   float metallic = 0.0;
@@ -338,6 +372,10 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
       sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
     }
     albedo = sampled.albedo;
+    // R244: as the resolve multiplies it.
+    if (k_scene_vertex_color)
+      albedo *= vertex_color_tint(
+          geo, instance, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y));
     roughness = sampled.roughness;
     metallic = sampled.metallic;
     emissive = sampled.emissive;
@@ -351,10 +389,13 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   surface.roughness = roughness;
   surface.metallic = metallic;
   surface.specular = material_specular(material);  // R234, as the resolve reads it
-  surface.diffuse_keep = 1.0;  // R235: a hit keeps its whole diffuse
+  surface.diffuse_keep = material_diffuse_keep(material);  // R235: whole at a hit, but for R270's
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
   float3 light = emissive;
+  // R469: the clear coat over the hit's surface, as the resolve builds it, with no pixel to widen it.
+  const BrdfCoat coat = material_coat(material, n, surf.geometric, surface.view, 0.0);
+  if (k_scene_coat && coat.weight > 0.0) light *= 1.0 - coat.share;
   const float3 sun_dir = params->sun.xyz;
   // Foliage optics (R164; brdf.slang, "foliage"): the sun from behind the sheet too, its ray from
   // the light's side of the plane, as the resolve takes it.
@@ -363,6 +404,16 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   const float spread = foliage ? material_foliage_spread(material) : 0.0;
   if (foliage ? brdf_foliage_lights(surface, sun_dir, transmit, spread) : dot(n, sun_dir) > 0.0) {
     bool blocked = false;
+#ifndef RESOLVE_RAY_SHADOWS
+    // R462: what the resolve's own pixel takes, a share and not a yes or no.
+    float share = 1.0;
+    if (shadow) {
+      const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
+      const float3 side = foliage ? ray_side(surf.geometric, sun_dir) : surf.geometric;
+      share = shadow_visibility(params, k_shadow_sun, 0u, surf.position, side, bias, sun_dir, 1e30);
+      blocked = !(share > 0.0);
+    }
+#else
     if (shadow) {
       const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
       const float3 side = foliage ? ray_side(surf.geometric, sun_dir) : surf.geometric;
@@ -383,11 +434,17 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
         }
       }
     }
+#endif
     if (!blocked) {
       float3 sun = float3(params->sun.w);
       if (has_sky) sun = sky_light_at(sky, surf.position, sun_dir, sky->sun_illuminance.rgb);
-      light += foliage ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
-                       : brdf_direct(surface, sun_dir, sun);
+#ifndef RESOLVE_RAY_SHADOWS
+      sun *= share;
+#endif
+      float3 lit = foliage ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
+                           : brdf_direct(surface, sun_dir, sun);
+      if (k_scene_coat && coat.weight > 0.0) lit = brdf_coat_over(coat, surface, sun_dir, sun, lit);
+      light += lit;
     }
   }
   // R347: the fires and lamps reaching the hit, their one ray at the caller's rate (`shadow`) and
@@ -395,8 +452,8 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   if (hit_lamps_compiled()) {
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u);
-    light += hit_lamps(params, surface, surf.position, surf.geometric, foliage, transmit, spread,
-                       bias, shadow && !hit.far, seed);
+    light += hit_lamps(params, surface, coat, surf.position, surf.geometric, foliage, transmit,
+                       spread, bias, shadow && !hit.far, seed);
   }
   // The ambient the resolve would give this surface: the sky's harmonics (or the stand-in's
   // hemisphere), through the world-space cache where the frame reads one.
@@ -432,6 +489,8 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
     light += diffuse * (env_albedo * (1.0 - metallic)) + ambient * specular;
     return light;
   }
-  light += ambient * (env_albedo * (1.0 - metallic) + specular);
+  float3 indirect = ambient * (env_albedo * (1.0 - metallic) + specular);
+  if (k_scene_coat && coat.weight > 0.0) indirect = brdf_coat_ambient(coat, indirect, ambient);
+  light += indirect;
   return light;
 }

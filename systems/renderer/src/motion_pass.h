@@ -165,6 +165,13 @@ class MotionPass {
   // evenly spaced; 0 unless a reader asked (`renderer.reconstruction.fade_turn` under the
   // accumulation). Read where `frame_offset` is, before `prepare` moves the phase on.
   void set_fade_turn(bool on) noexcept { fade_turn_ = on; }
+  // **The offsets drawn in the order `paired_phase` gives** (R162, view_set.h): the same cycle of
+  // offsets, ordered so that the even frames' and the odd frames' are each spread over the pixel.
+  // Asked by the sun's alternating rays, whose pixels trace every other frame.
+  void set_paired_offsets(bool on) noexcept { paired_offsets_ = on; }
+  // The frames prepared since the history began, less one: 0 for the first (a reader after
+  // `prepare`).
+  u64 drawn_count() const noexcept { return phase_ > 0 ? phase_ - 1 : 0; }
   // The phase the last prepared frame was drawn at (a reader after `prepare`: a frame pass).
   u32 drawn_phase() const noexcept {
     return phase_ > 0 ? static_cast<u32>((phase_ - 1) % phases_) : 0u;
@@ -217,6 +224,7 @@ class MotionPass {
   u32 phases_ = k_sample_phases;
   bool tables_changed_ = false;
   bool fade_turn_ = false;
+  bool paired_offsets_ = false;
   bool had_history_ = false;
   bool full_warned_ = false;
 };

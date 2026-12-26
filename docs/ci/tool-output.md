@@ -101,3 +101,87 @@ five `2>&1` captures of a program's lines in three tests' files, four of them re
 exit code, and one file that collapses whitespace to match across lines (`test-costs.Tests.ps1`: the
 mended check, a script-mode error with no stdout line to land in it, and the tool's own single
 stream, wrapped by `Out-String`).
+
+## A child that never ran is not a wrong answer
+
+Most tools tests start their tool in a pwsh of its own and read its exit code and its text. A pwsh
+that dies before it reads the script leaves an exit code and a text too, and the check then failed as
+if the tool had answered wrongly: `tools.slot`'s "claim without -Owner is a usage error (2)" did so
+once, on a path that can only exit 2 (roadmap T297). So a tools test starts its child through
+[`tools/lib/TestChild.psm1`](../../tools/lib/TestChild.psm1), which gives a verdict beside the code:
+
+| Verdict | What happened |
+|---|---|
+| `answered` | the script was reached and the process exited; the code is the script's, or a kill's if something ended it part-way |
+| `never-ran` | the host could not be started, or it exited before the script's first statement; a script that is not there is this too, since nothing the test asked for ran |
+| `killed` | it outlived the helper's timeout (900 s, under CTest's 1500; `-TimeoutSeconds`) and was stopped with every process under it |
+
+**A mark tells the first two apart.** The child runs `tools/lib/TestChildStart.ps1`, which writes a
+file and then becomes the script. A mark that cannot be written (a temp folder that is full or not
+there) stops the child before the script, exit 73, and the failure says so: no file, no script. An exit code cannot do it: a runtime that found
+no memory to start in exited 137, a kill's code as well, and an empty output is what many scripts that
+ran leave. The mark is a file and not a line, so the child's output is its script's own. A `-Command`
+text that does not parse is `never-ran`: its mark is written by the same text, and none of it ran.
+
+**A child that never ran, or was killed, fails the next check whatever that check asked**, because "the
+exit code is not 0" holds of a child that never ran; a file's last check, `no child was lost after the
+last check above`, asks nothing else, for a child started after the others. It is not started again. One that answered and left a process holding its output
+until the timeout is a fault as well (`the child left a process running`): the process is not stopped, since
+its parent is gone and with it the way to find it. What a failure prints:
+
+```
+  FAIL claim without -Owner is a usage error (2)
+       the child never ran (exit 137 after 0.1 s): pwsh -NoProfile -File <repo>/tools/slot.ps1 claim -Slot 1 -SlotsDir <scratch>/slots
+         why: the host exited before the script's first statement
+         it said: GC heap initialization failed with error 0x8007000E
+         it said: Failed to create CoreCLR, HRESULT: 0x8007000E
+         started 2026-12-23 21:16:48.893; not tried again
+         the machine then: load average 7.06 7.46 6.75 on 4 processors; memory 14181 of 16087 MB available, swap 0 of 0 MB free; 103 processes; temp folder 32587 MB free
+```
+
+(a pwsh given too little address space on purpose). The same is said in one line when the child ends,
+for a test that stops on an error of its own before its next check. A check that fails on a child that
+did answer prints `last child: answered, exit <n> after <s>` and its text.
+
+In a test: `Invoke-TestScript <script> <arguments>` for `& pwsh -NoProfile -File <script> <arguments>`
+(it sets `$LASTEXITCODE` as that does; the result has `Code`, `Out`, `Lines`, `Err`),
+`Invoke-TestChild` for a host, host switches, a timeout or a `-Command` text, `Start-TestChild` for a
+child beside the test, and in the test's own check function `Confirm-TestChild` on the result and
+`Get-TestChildReport` where it prints `FAIL`. Two things differ from `& pwsh`: `-Switch:$false` is
+refused, since a value bound by a colon does not survive the second binding, and an error PowerShell
+raises about the call itself (a parameter the script does not have) is printed with the place it was
+called from, over several lines. On Windows such an error is expected to be broken at the console's width as
+well, wherever that width is above zero, because it now has a place in a script; the first Windows run, the
+whole `msvc-debug` suite on 2026-12-25, had no check fail on it: a check that matches such a message across
+words may need the text with its line ends taken out, and its colour codes before them, which PowerShell
+writes to a pipe too, at each end of a wrapped line (`tools.package_notices` failed on that in a Linux
+container, 2026-12-26). `tools.test_child` holds all of this, and that every other tools test
+(21 files start one), in the forms the guard holds, starts its pwsh this way or says why not on the line
+or the one above it (`# test-child: direct, <reason>`: five, four whose subject is the process itself and
+a stand-in's own text).
+
+The guard reads the text a line at a time, so it knows a start by its spelling:
+
+- **Held**: `& pwsh`; `& $pwsh`, or any variable whose name begins with `pwsh`; `&` with the process's own
+  path (`[Environment]::ProcessPath` or `(Get-Process -Id $PID).Path`); `Start-Process`, at once or after
+  `-FilePath`, with one of those or `$held`; `[…ProcessStartInfo]::new(` with such a variable or the
+  process's own path first.
+- **Not held**: a bare `pwsh` with no `&`; a quoted name (`& 'pwsh'`); `& pwsh.exe`; a variable of another
+  name (`$held` too, after `&`); `Start-Process` with another parameter first; `ProcessStartInfo` with a
+  quoted name or made another way; a process start call by name (`[Process]::Start('pwsh', …)`);
+  `Start-Job`; and `& pwsh` or `& $pwsh` with nothing after it on its line.
+
+A test that needs one of the second list goes through the module all the same. A form joins the pattern
+together with a case of its own in `tools/test-child.Tests.ps1`.
+
+**Load alone has not brought one about** (2026-12-23, pwsh 7.4.12 on Linux, 4 processors, 16 GB with 13 GB
+or more free in the readings kept). 2,360 starts of `slot.ps1 claim` with no `-Owner` all exited 2 with
+their mark: 360 of them 30 and 40 at a time with an empty home folder shared by each batch, as in a fresh
+container, and 2,000 twelve at a time. Beside the 2,000 and after them 17 tools tests were set to run twenty times
+each, eight at a time. No check of theirs said that a child never ran, and 5,966 marks were counted; that
+is a count of the children that arrived, so it cannot show one that did not. `tools.gpu_pass_metrics`
+timed out there at CTest's 1,500 s with 65 of its 146 checks passed and none failed, beside the extra
+starts, and what its child was doing at the end is not known; run by itself afterwards, four at a time, it
+passed 20 of 20. The one-minute load average was 20 to 60 for most of it and 104 at the highest reading
+kept; none was kept for the 360. What all this does not cover is a machine short of memory or of
+processes, which is where a start is known to fail: 300 MB of address space gives the lines quoted above.

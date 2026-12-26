@@ -193,3 +193,75 @@ TEST_CASE("kinematics: a Mover record materializes with its spin converted to ra
     tick.step();
   CHECK(e.get<world::Transform>().position.x == doctest::Approx(3.0));
 }
+
+namespace {
+
+struct DocumentSink {
+  doc::Document* document = nullptr;
+  static bool commit(void* context, const sim::WriteBackBatch& batch) {
+    doc::Transaction t = static_cast<DocumentSink*>(context)->document->begin(batch.attribution);
+    for (const doc::Command& c : batch.commands) {
+      if (!t.apply(c)) return false;
+    }
+    return t.commit();
+  }
+};
+
+JsonValue along_x(f64 x) {
+  JsonValue v = JsonValue::array();
+  v.push_back(JsonValue(x));
+  v.push_back(JsonValue(0.0));
+  v.push_back(JsonValue(0.0));
+  return v;
+}
+
+}  // namespace
+
+// Roadmap S142: the world turns and drives a cart, and an author drags it elsewhere after the world
+// last read the document.
+TEST_CASE("kinematics: a cart dragged between a pass and its flush stands, and drives on from it") {
+  doc::Document d;
+  d.add_layer("base", doc::LayerRole::Base);
+  JsonValue props = JsonValue::object();
+  props.set("velocity", along_x(3.0));
+  props.set("spin", along_x(90.0));
+  const Id128 id = Id128::from_parts(0x6B, 100);
+  REQUIRE(d.apply(doc::cmd_create(id, "engine.kinematics.Mover", Id128{}, std::move(props)),
+                  nullptr, nullptr));
+
+  ecs::SimWorld sim;
+  KinematicsSystem system;
+  system.install(sim);
+  sim::SimScheduler scheduler;
+  ecs::RecordMaterializer records(sim.world());
+  scheduler.add_hooks(records.hooks());
+  sim::MaterializeConfig config;
+  config.tier = 0;
+  sim::Materializer driver(scheduler, config);
+  driver.set_target(records.target());
+  DocumentSink sink;
+  sink.document = &d;
+  driver.set_writeback_sink(sim::WriteBackSink{&sink, &DocumentSink::commit});
+  ecs::ScheduledTick tick(sim, scheduler);
+  const auto second = [&tick] {
+    for (int i = 0; i < 60; ++i)
+      tick.step();
+  };
+  const auto flush = [&driver, &scheduler] {
+    return driver.flush_writeback(scheduler.tick(), scheduler.game_time());
+  };
+  driver.materialize(d);
+  second();
+  REQUIRE(d.apply(doc::cmd_set(id, "position", along_x(100.0)), nullptr, nullptr));
+  CHECK(flush() == 1);  // where it faces, which nobody edited
+  REQUIRE(d.property(id, "orientation") != nullptr);
+  CHECK(*d.property(id, "position") == along_x(100.0));
+
+  // Read at the next pass, and driven on from there; a rename meanwhile holds nothing back.
+  driver.materialize(d);
+  second();
+  REQUIRE(d.apply(doc::cmd_set(id, "name", JsonValue("cart")), nullptr, nullptr));
+  CHECK(flush() == 2);
+  REQUIRE(d.property(id, "position") != nullptr);
+  CHECK((*d.property(id, "position"))[0].as_float() == doctest::Approx(103.0));
+}

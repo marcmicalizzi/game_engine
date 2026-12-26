@@ -1,6 +1,7 @@
 // The water capability's bodies, meshes and depths (water.h; docs/subsystems/water.md).
 #include <core/hash/hash.h>
 #include <core/schema/json_reflect.h>
+#include <domain/scene_gen/terrain_spaces.h>
 #include <domain/scene_gen/water_outline.h>
 #include <systems/water/channel.h>
 #include <systems/water/water.h>
@@ -333,7 +334,37 @@ bool in_outline(const Body& body, f32 x, f32 z) noexcept {
   return scene_gen::water_polygon_contains(body.polygon, static_cast<f64>(x), static_cast<f64>(z));
 }
 
+namespace {
+
+// Whether `at` is in a space the scene declares under this ground (W323): one test of a pointer
+// where it declares none.
+bool in_space(const scene_gen::Ground& ground, WorldPos at) noexcept {
+  return ground.spaces != nullptr && ground.spaces->contains(at);
+}
+
+// **The depth in a space under the ground** (W323; water.md, "Dry under a lake"): only the bodies
+// the space names are water there, each in its outline, and the depth is the level less `floor_m`.
+// An open body a space names holds the whole of it: what bounds it there is the space, not where
+// the ground overhead falls below its level.
+f32 depth_in_space(std::span<const Body> bodies, const scene_gen::TerrainSpaces& spaces,
+                   WorldPos at, f64 floor_m) noexcept {
+  f32 deepest = 0.0f;
+  for (const Body& body : bodies) {
+    if (!spaces.names_body(at, body.name)) continue;
+    const f32 x = static_cast<f32>(at.x - body.center.x);
+    const f32 z = static_cast<f32>(at.z - body.center.z);
+    if ((body.fill || !body.open) && !in_outline(body, x, z)) continue;
+    const f64 depth = body.level_m - floor_m;
+    if (depth > static_cast<f64>(deepest)) deepest = static_cast<f32>(depth);
+  }
+  return deepest;
+}
+
+}  // namespace
+
 f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at) noexcept {
+  // In a space the ground's surface is overhead, so the depth is the point's own under the level.
+  if (in_space(ground, at)) return depth_in_space(bodies, *ground.spaces, at, at.y);
   f32 deepest = 0.0f;
   for (const Body& body : bodies) {
     const f32 x = static_cast<f32>(at.x - body.center.x);
@@ -350,6 +381,7 @@ f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, Worl
 
 f32 depth_over(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at,
                f64 floor_m) noexcept {
+  if (in_space(ground, at)) return depth_in_space(bodies, *ground.spaces, at, floor_m);
   f32 deepest = 0.0f;
   for (const Body& body : bodies) {
     const f32 x = static_cast<f32>(at.x - body.center.x);

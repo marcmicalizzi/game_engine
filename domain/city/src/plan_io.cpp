@@ -79,12 +79,35 @@ bool write_text(const std::string& path, const std::string& text, std::string* e
   return true;
 }
 
+// `value` without the members of its objects that are null, at any depth. An array keeps every
+// element, since its places mean something.
+JsonValue without_unset(const JsonValue& value) {
+  if (value.is_object()) {
+    JsonValue kept = JsonValue::object();
+    for (const auto [name, member] : value.as_object()) {
+      if (!member.is_null()) kept.set(name, without_unset(member));
+    }
+    return kept;
+  }
+  if (value.is_array()) {
+    JsonValue kept = JsonValue::array();
+    for (const JsonValue& element : value.as_array())
+      kept.push_back(without_unset(element));
+    return kept;
+  }
+  return value;
+}
+
 }  // namespace
 
 u64 plan_key(const IslandParams& params) {
   // The canonical JSON of the parameters as the plan read them: defaults filled in, so two files
   // that differ only in spelling a default out are one key.
-  const std::string text = write_json(schema::to_json(params));
+  JsonValue whole = schema::to_json(params);
+  // A key does not move because a type gained a field nobody set. The rule covers the building
+  // rules alone.
+  if (JsonValue* building = whole.find("building")) *building = without_unset(*building);
+  const std::string text = write_json(whole);
   return hash_combine(hash_bytes(text.data(), text.size()), k_generator_version);
 }
 

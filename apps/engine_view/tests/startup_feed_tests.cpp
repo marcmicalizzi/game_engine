@@ -99,6 +99,51 @@ TEST_CASE("engine-view: a loop feeds the startup trace past its ready rung to ne
   CHECK_FALSE(block.find("dropped_before_ready")->is_null());
 }
 
+// T308: a pair of startups takes its zero where `main` began, so the binary writes a stage that
+// begins there, and the launch before it is a figure of its own and in no stage.
+TEST_CASE("engine-view: the startup's first stage begins at main, and no stage holds the launch") {
+  const test::TempDir tmp("engine_view_startup_main");
+  const std::string path = tmp.file("trace.json");
+  view::StartupTrace trace;
+  std::string error;
+  const i64 main_ns = profiling::trace_now_ns();
+  REQUIRE_MESSAGE(trace.start(path, main_ns, &error), error);
+  { profiling::TraceStage device("device"); }
+  const JsonValue block = trace.finish(&error);
+  CHECK_MESSAGE(error.empty(), error);
+  REQUIRE(block.is_object());
+
+  const JsonValue* main_mark = milestone_of(block, "main");
+  REQUIRE(main_mark != nullptr);
+  f64 main_ms = -1.0;
+  REQUIRE(main_mark->find("ms")->get_f64(main_ms));
+  // The launch, beside the stages: this process was made well before the case ran.
+  const JsonValue* before = block.find("before_main_ms");
+  REQUIRE(before != nullptr);
+  if (profiling::process_start_ns() > 0) {
+    f64 before_ms = -1.0;
+    REQUIRE(before->get_f64(before_ms));
+    CHECK(before_ms == main_ms);
+    CHECK(before_ms > 0.0);
+  } else {
+    CHECK(before->is_null());
+    CHECK(main_ms == 0.0);
+  }
+  const JsonValue* stages = block.find("stages");
+  REQUIRE(stages != nullptr);
+  REQUIRE(stages->size() == 2);
+  std::string_view first;
+  REQUIRE(stages->as_array()[0].find("name")->get_string(first));
+  CHECK(first == "command line");
+  f64 begin_ms = -1.0;
+  REQUIRE(stages->as_array()[0].find("begin_ms")->get_f64(begin_ms));
+  CHECK(begin_ms == main_ms);  // one time, written twice
+  for (const JsonValue& s : stages->as_array()) {
+    REQUIRE(s.find("begin_ms")->get_f64(begin_ms));
+    CHECK(begin_ms >= main_ms);
+  }
+}
+
 TEST_CASE("engine-view: with neither the trace nor the progress on, a loop reads no readiness") {
   if (profiling::progress_enabled()) {
     MESSAGE("the live progress is on in this process");
