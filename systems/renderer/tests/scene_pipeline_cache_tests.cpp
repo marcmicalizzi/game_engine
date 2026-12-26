@@ -154,6 +154,17 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   CHECK(with_decal != key);
   painted.decals.push_back(DecalDesc{});
   CHECK(scene_pipeline_list_key(painted, resolved, k_target) == with_decal);
+  // So is a detail map (R468), with its switch on at the load: off, what the file lays names nothing.
+  {
+    SceneDesc detailed = hills;
+    detailed.mesh_info.resize(detailed.meshes.size());
+    REQUIRE_FALSE(detailed.mesh_info.empty());
+    detailed.mesh_info.back().detail.push_back(MaterialDetail{});
+    CHECK(scene_pipeline_list_key(detailed, resolved, k_target) == key);
+    const ScopedTunable detail("renderer.material.detail_map", "true");
+    CHECK(scene_pipeline_list_key(detailed, resolved, k_target) != key);
+    CHECK(scene_pipeline_list_key(hills, resolved, k_target) == key);
+  }
   // Whitecaps (W133) are water's: the switch names nothing on dry ground.
   {
     const ScopedTunable caps("renderer.water.whitecaps", "true");
