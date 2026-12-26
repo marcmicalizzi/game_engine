@@ -87,7 +87,7 @@ What the model needs is one figure: how much quieter a sound is for having passe
 
 ## Read again
 
-A second reading for this row (2026-12-21) reached pages the first could not. It went through a fetch tool that converts a page and answers questions about it, so each figure is that tool's answer, taken once, and not text read by eye. That is less than [F] or [A] says, so the rows carry a mark of their own: **[T]**, the page was opened by such a tool; **[T] abstract**, only the abstract was. The reading recorded no source's terms. **Nothing in the code or its cases rests on this table.**
+A second reading for this row (2026-12-21) reached pages the first could not. It went through a fetch tool that converts a page and answers questions about it, so each figure is that tool's answer, taken once, and not text read by eye. That is less than [F] or [A] says, so the rows carry a mark of their own: **[T]**, the page was opened by such a tool; **[T] abstract**, only the abstract was. No source's terms were recorded in that reading. **A tool's answer pins nothing**: the table is kept because it names pages that were opened and what to look for in them, and no constant, default or test bound in `domain/perception` rests on a figure of it (checked against the code on 2026-12-26). A row that wants one of these figures reads its source first.
 
 | Statement | Source | Mark |
 |---|---|---|
