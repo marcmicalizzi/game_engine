@@ -112,4 +112,24 @@ gfx::SnowHold snow_hold_of(const SceneMeshInfo::MaterialSnow& stated, const gfx:
   return out;
 }
 
+Vector<gfx::SnowHold> lay_snow_holds(const SceneData& data, const Vector<u32>& mesh_material_base,
+                                     u32 rows, const gfx::SnowCover& cover) {
+  Vector<gfx::SnowHold> holds;
+  for (u32 m = 0; m < data.sources.size() && m < data.mesh_info.size(); ++m) {
+    if (data.mesh_info[m].snow.empty()) continue;
+    const SourceMesh& source = data.sources[m];
+    Vector<SceneMeshInfo::MaterialSnow> stated;
+    std::string why;  // the load refused what this could (scene.cpp); a withheld mesh is a box
+    if (!apply_mesh_snow(data.mesh_info[m].snow,
+                         std::min<u32>(source.file_materials, source.data.materials.size()), stated,
+                         why))
+      continue;
+    if (holds.empty()) holds.assign(rows, snow_hold_of({}, cover, 0.0f));
+    const f32 blend = data.terrain.masks->priors->slope_blend_deg;
+    for (u32 k = 0; k < stated.size() && mesh_material_base[m] + k < rows; ++k)
+      holds[mesh_material_base[m] + k] = snow_hold_of(stated[k], cover, blend);
+  }
+  return holds;
+}
+
 }  // namespace engine::renderer

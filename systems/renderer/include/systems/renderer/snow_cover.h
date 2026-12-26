@@ -50,4 +50,11 @@ bool pack_scene_snow(const TerrainDesc& terrain, u32 terrain_base, gfx::SnowCove
 gfx::SnowHold snow_hold_of(const SceneMeshInfo::MaterialSnow& stated, const gfx::SnowCover& cover,
                            f32 slope_blend_deg) noexcept;
 
+// A hold for each of a table's `rows`, a mesh's from its `mesh_material_base`: the ground's own but
+// where the mesh states one, and empty where none does. `cover` is packed from `data.terrain`. The
+// load refuses an entry past a file's materials, so one met here is a mesh its content policy
+// withheld, a proxy box of one material by now: its entries are passed over.
+Vector<gfx::SnowHold> lay_snow_holds(const SceneData& data, const Vector<u32>& mesh_material_base,
+                                     u32 rows, const gfx::SnowCover& cover);
+
 }  // namespace engine::renderer

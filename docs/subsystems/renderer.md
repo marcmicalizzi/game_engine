@@ -2187,7 +2187,8 @@ metal, emission, declared reflectance and leaf light with it by its share.
 to 1, scales the cover: 0 for a warm flue, a share for a branch that sheds. `slide_deg` is the slope
 its snow slides from, with the ground's blend either side; it has no default, because measured roofing
 runs from 6° to 57°, and without one the ground's angle stands. Water takes no snow, and the share of
-a surface a water body wets takes none.
+a surface a water body wets takes none. A mesh [its content policy withheld](#content-classes-at-load)
+is a box of one material: where its `snow` names another, the box holds snow as the ground does.
 
 **Two seams**, both 1 today: `snow_shelter` (what stands overhead, W407) and `snow_openness` (how open
 the point is, G335). Each is one function in `snow_cover.slang` and the only place its row touches.

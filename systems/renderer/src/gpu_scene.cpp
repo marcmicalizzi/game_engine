@@ -4701,23 +4701,7 @@ bool GpuScene::upload_snow_cover(const Vector<u32>& mesh_material_base, u32 rows
   gfx::SnowCover cover;
   if (!pack_scene_snow(data_->terrain, mesh_material_base[data_->terrain_mesh], cover, error))
     return false;
-  Vector<gfx::SnowHold> holds;
-  for (u32 m = 0; m < data_->sources.size() && m < data_->mesh_info.size(); ++m) {
-    if (data_->mesh_info[m].snow.empty()) continue;
-    if (holds.empty()) holds.assign(rows, snow_hold_of({}, cover, 0.0f));
-    const SourceMesh& source = data_->sources[m];
-    Vector<SceneMeshInfo::MaterialSnow> stated;
-    std::string why;
-    if (!apply_mesh_snow(data_->mesh_info[m].snow,
-                         std::min<u32>(source.file_materials, source.data.materials.size()), stated,
-                         why)) {
-      if (error != nullptr) *error = data_->mesh_info[m].name + ": " + why;
-      return false;
-    }
-    const f32 blend = data_->terrain.masks->priors->slope_blend_deg;
-    for (u32 k = 0; k < stated.size() && mesh_material_base[m] + k < rows; ++k)
-      holds[mesh_material_base[m] + k] = snow_hold_of(stated[k], cover, blend);
-  }
+  const Vector<gfx::SnowHold> holds = lay_snow_holds(*data_, mesh_material_base, rows, cover);
   if (!holds.empty()) {
     if (!gfx::upload_buffer(*device_, holds.data(), u64{holds.size()} * sizeof(gfx::SnowHold),
                             k_storage, snow_holds, error))

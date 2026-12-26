@@ -484,6 +484,36 @@ TEST_CASE("snow on things: the snow's record stands behind the wet surfaces' own
   }
 }
 
+// Turns red with an entry the proxy box cannot take stopping the holds laid after it: a policy's box
+// has one material, whatever its file had, and the load's check never saw the file.
+TEST_CASE("snow on things: a mesh its policy withheld lays no hold and stops no other") {
+  SceneData data;
+  data.terrain.masks.emplace();
+  data.terrain.masks->priors = scene::TerrainMaskPriors{};
+  data.sources.resize(2);
+  data.sources[0].data.materials.resize(1);  // the box
+  data.sources[1].data.materials.resize(2);
+  data.mesh_info.resize(2);
+  data.mesh_info[0].snow.push_back({1, 0.0f, std::nullopt});  // the withheld file's second
+  data.mesh_info[1].snow.push_back({1, 0.5f, std::nullopt});
+  gfx::SnowCover cover;
+  cover.sluff_lo = 1.25f;
+  cover.sluff_hi = 1.5f;
+  Vector<u32> bases;
+  bases.push_back(2);
+  bases.push_back(3);
+  const Vector<gfx::SnowHold> holds = lay_snow_holds(data, bases, 5, cover);
+  REQUIRE(holds.size() == 5u);
+  for (u32 row = 0; row < 5; ++row) {
+    CAPTURE(row);
+    CHECK(holds[row].hold == (row == 4u ? 0.5f : 1.0f));
+    CHECK(holds[row].sluff_lo == cover.sluff_lo);
+    CHECK(holds[row].sluff_hi == cover.sluff_hi);
+  }
+  data.mesh_info[1].snow.clear();
+  CHECK(lay_snow_holds(data, bases, 5, cover).empty());
+}
+
 // Turns red with a refusal left out, or with an earlier entry winning over a later one.
 TEST_CASE("snow on things: a mesh says how its materials hold snow, and nonsense is refused") {
   const test::TempDir tmp("renderer_snow_read");
