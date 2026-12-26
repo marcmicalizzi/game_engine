@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W409",
+  "reason": "Puddles: the ground's hollows are uploaded by the scene (a call, a buffer, a freed buffer, an include), and the pages say what standing water is: terrain.md has its section, gfx.md its constant, renderer.md its mirror ray and the reference's film, the experiments index its grounding",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 5,
+    "renderer.gpu_scene_h.lines": 1,
+    "page:docs/subsystems/renderer.md": 428,
+    "page:docs/subsystems/gfx.md": 364,
+    "page:docs/subsystems/terrain.md": 6003,
+    "page:docs/experiments/README.md": 520
+  }
+}
