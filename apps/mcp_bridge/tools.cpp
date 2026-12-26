@@ -1280,6 +1280,9 @@ void run_capture(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   out.data.set("width", JsonValue(width));
   out.data.set("height", JsonValue(height));
   out.data.set("covered", JsonValue(covered));
+  // The f64 position the frame was drawn from, as the host wrote it (T242): what the points of
+  // `position_from_eye` are added to, so an agent that reads them needs no second file.
+  if (const JsonValue* eye = r.find("eye"); eye != nullptr) out.data.set("eye", *eye);
   out.data.set("integrator", JsonValue(text_of(r, "integrator", "realtime")));
   if (stats != nullptr) {
     out.data.set("visible_pairs", JsonValue(uint_of(*stats, "visible_pairs")));
