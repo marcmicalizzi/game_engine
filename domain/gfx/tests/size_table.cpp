@@ -525,7 +525,7 @@ static_assert(offsetof(gfx::TerrainRecord, formation) == 80);
 // block at the head of that buffer (standing_water.h), mirrored by standing_water.slang.
 static_assert(offsetof(gfx::TerrainRecord, standing_water) == 88);
 ENGINE_EXPECT_SIZE(32, 4, gfx::StandingWaterParams);
-// The scene's snow on things (snow_cover.h, W410), the material table's row 0 where a scene lays it,
+// The scene's snow on things (snow_cover.h, W410), a row of the material table where a scene lays it,
 // bit-cast as the record above is and so a ResolveMaterial's size; and a material's own hold, one a
 // row of the table where any mesh states one. Read per pixel by snow_cover.slang.
 ENGINE_EXPECT_SIZE(128, 8, gfx::SnowCover);

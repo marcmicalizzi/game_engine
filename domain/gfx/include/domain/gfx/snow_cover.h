@@ -17,9 +17,14 @@ namespace engine::gfx {
 // nothing of it; to no pipeline otherwise. Unset, it is false.
 inline constexpr u32 k_spec_scene_snow = 410u;
 
-// **The scene's snow**, one material-table entry (128 bytes) no cluster names, at row 0, mirrored in
-// snow_cover.slang. A scene without the switch has no such row: its table begins with its first
-// mesh's materials, as it always did.
+// The record's row of the material table: its first, or its second where the scene's wet surfaces
+// have a record of their own (`WetSurfaceRecord`, W408), which is always entry 0. The shader's
+// `snow_cover_row` asks the same of its constant, `k_spec_scene_wet`.
+constexpr u32 snow_cover_row(bool wet_surfaces) noexcept { return wet_surfaces ? 1u : 0u; }
+
+// **The scene's snow**, one material-table entry (128 bytes) no cluster names, at `snow_cover_row`,
+// mirrored in snow_cover.slang. A scene without the switch has no such row: its table is as long as
+// it was.
 struct SnowCover {
   u32 layer = 0;          // the snow layer's row of the table
   u32 record = 0;         // the terrain record's row

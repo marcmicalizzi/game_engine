@@ -2197,9 +2197,10 @@ Until the first is fed, the floor under a roof whitens as the roof does.
 (`hit_shade.slang`: mirrors, panes), the bounce's sample, and the reference path tracer. A hit reads
 the layer's means, as it reads the ground.
 
-**What off costs.** Nothing is uploaded: the scene's record (`gfx::SnowCover`, 128 bytes) is row 0 of
-the material table and pushed only where the switch is on, and the holds (`gfx::SnowHold`, 16 bytes a
-row) have a buffer only where a mesh states one. `ResolveParams` has no new word, there is no new pass
+**What off costs.** Nothing is uploaded: the scene's record (`gfx::SnowCover`, 128 bytes) is a row of
+the material table pushed only where the switch is on — its first, or its second where the scene's
+[wet surfaces](materials.md#a-wet-surface) have theirs (`gfx::snow_cover_row`) — and the holds
+(`gfx::SnowHold`, 16 bytes a row) have a buffer only where a mesh states one. `ResolveParams` has no new word, there is no new pass
 and no new binding. Every branch stands behind the specialization constant `k_scene_snow`, false
 unless a pipeline sets it, and only the terrain modules hold the code. `snow_on_things_tests.cpp`
 holds the constant's absence, the table's length and the picture's bytes.

@@ -24,6 +24,7 @@
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/snow_cover.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -467,6 +468,22 @@ TEST_CASE("snow on things: the record names the ground's rows and holds the grou
   CHECK(error.find("\"ice\"") != std::string::npos);
 }
 
+// Turns red with either record moved: the wet surfaces' (W408) is entry 0 of the table it is in.
+TEST_CASE("snow on things: the snow's record stands behind the wet surfaces' own") {
+  for (const f32 wetness : {0.0f, 1.0f}) {
+    CAPTURE(wetness);
+    SceneData data;
+    data.mesh_info.resize(1);
+    data.mesh_info[0].wetting.push_back({-1, 0.326f});
+    data.surface_wetness = wetness;
+    CHECK(wet_surfaces_held(data) == (wetness > 0.0f));
+    Vector<gfx::ResolveMaterial> table;
+    Vector<u8> marks;
+    seat_wet_surfaces(data, table, marks);
+    CHECK(table.size() == gfx::snow_cover_row(wet_surfaces_held(data)));
+  }
+}
+
 // Turns red with a refusal left out, or with an earlier entry winning over a later one.
 TEST_CASE("snow on things: a mesh says how its materials hold snow, and nonsense is refused") {
   const test::TempDir tmp("renderer_snow_read");
@@ -563,6 +580,49 @@ TEST_CASE("snow on things: a block's top is the ground's colour, its sides and a
     }
     CHECK(side.most[1] + 100u < top.least[1]);  // dark red against snow, in green
   }
+}
+
+// Rain and snow in one scene, each with a record in the one table: the block's side is darker than
+// the dry scene's and its top is still the ground's snow. Turns red with the snow's record written
+// over the wet surfaces', which dries the side, or read from their row, which bares the top.
+TEST_CASE("snow on things: a wet block keeps its wet sides under the snow on its top") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_snow_wet");
+  REQUIRE(tmp.ok());
+  const NoBounce no_bounce;
+  Seen side[2];
+  for (const u32 wet : {0u, 1u}) {
+    CAPTURE(wet);
+    SceneDesc desc = snowy_scene(tmp, true, "");
+    desc.mesh_info[0].wetting.push_back({-1, 0.326f});
+    desc.surface_wetness = static_cast<f32>(wet);
+    REQUIRE(wet_surfaces_held(desc) == (wet == 1u));
+    Rig rig;
+    if (!rig.build(gpu.device, desc, RenderSettings{})) {
+      REQUIRE_MESSAGE(rig.unavailable, rig.error);
+      MESSAGE("skipped: " << rig.error);
+      return;
+    }
+    CapturedFrame shot;
+    REQUIRE_MESSAGE(rig.shoot(gfx::ResolveMode::Albedo, shot), rig.error);
+    const Seen ground = seen(shot, k_ground, true);
+    const Seen top = seen(shot, k_block, true);
+    side[wet] = seen(shot, k_block, false);
+    REQUIRE(ground.pixels > 5000u);
+    REQUIRE(top.pixels > 200u);
+    REQUIRE(side[wet].pixels > 1000u);
+    for (u32 c = 0; c < 3; ++c) {
+      CAPTURE(c);
+      CHECK(std::abs(static_cast<i32>(top.least[c]) - static_cast<i32>(ground.least[c])) <= 1);
+      CHECK(std::abs(static_cast<i32>(top.most[c]) - static_cast<i32>(ground.most[c])) <= 1);
+    }
+  }
+  // Wet through, a red of 0.4 is 0.606 of itself (wet_ground.slang): 170 codes fall to 135.
+  CHECK(side[1].most[0] + 15u < side[0].most[0]);
 }
 
 // Turns red with the snow left out of either picture: a white top against a red one.

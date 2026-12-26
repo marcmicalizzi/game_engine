@@ -701,8 +701,8 @@ class GpuScene {
   // family is made with the projection's lines; without, they fold out. A tile's arriving later
   // draws at its UVs (logged).
   bool has_projected_materials() const noexcept { return has_projected_materials_; }
-  // The table's row 0 is the scene's snow on things (gfx::SnowCover; W410), as its ground's priors
-  // ask: the resolve's family, the bounce and the reference are made with its lines.
+  // The table holds the scene's snow on things (gfx::SnowCover; W410), as its ground's priors ask:
+  // the resolve's family, the bounce and the reference are made with its lines.
   bool has_snow_cover() const noexcept { return has_snow_cover_; }
   // A row seen through (gfx::material_transmits; R235): the resolve's family is made with the
   // through ray's lines; without, they fold out. A tile's arriving later draws opaque, as before.

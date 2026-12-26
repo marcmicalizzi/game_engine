@@ -4693,7 +4693,7 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   return true;
 }
 
-// The scene's snow on things (W410; snow_cover.h): its record into `row`, the table's first, and,
+// The scene's snow on things (W410; snow_cover.h): its record into `row`, the table's own, and,
 // only where a mesh states how it holds snow, a `gfx::SnowHold` a row of the `rows` laid out so far.
 // A tile's mesh, in the room past them, holds it as the ground does: the shader's row test.
 bool GpuScene::upload_snow_cover(const Vector<u32>& mesh_material_base, u32 rows,
@@ -4938,10 +4938,12 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
       if (data_->instance_joints[i] > 0 && data_->instances[i].mesh < mesh_deforms.size())
         mesh_deforms[data_->instances[i].mesh] = 1;
     seat_wet_surfaces(*data_, material_table, table_material);  // W408: a wet scene's entry 0
-    // Snow on things (W410): the scene's record at row 0, before every mesh's materials, filled once
-    // they are laid out. A scene that asks for none has no such row and the table it had.
+    // Snow on things (W410): the scene's record next (`gfx::snow_cover_row`), before every mesh's
+    // materials, filled once they are laid out. A scene that asks for none has the table it had.
     has_snow_cover_ = scene_snow_on(data_->terrain) && data_->terrain_mesh < data_->sources.size();
     if (has_snow_cover_) {
+      ENGINE_ASSERT(material_table.size() == gfx::snow_cover_row(wet_surfaces_held(*data_)),
+                    "the snow's record is where its shader reads it");
       material_table.push_back(gfx::ResolveMaterial{});
       table_material.push_back(u8{0});
     }
@@ -5438,7 +5440,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
       }
     }
     if (has_snow_cover_ &&
-        !upload_snow_cover(mesh_material_base, material_table.size(), material_table[0], error))
+        !upload_snow_cover(mesh_material_base, material_table.size(),
+                           material_table[gfx::snow_cover_row(wet_surfaces_held(*data_))], error))
       return false;
   }
   // The pairs of bindless slots the textures of meshes admitted later take, reserved now while the

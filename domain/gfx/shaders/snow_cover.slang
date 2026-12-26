@@ -14,7 +14,8 @@
 // Every reader that shades a surface's colour calls `snow_on_surface`, and nothing else decides
 // where snow is. Everything here is behind `k_scene_snow` (material.slang).
 
-// gfx::SnowCover (snow_cover.h), the material table's row 0 where the scene lays snow on things.
+// gfx::SnowCover (snow_cover.h), at `snow_cover_row` of the material table where the scene lays snow
+// on things.
 struct SnowCover {
   uint layer;       // the snow layer's row of the table
   uint record;      // the terrain record's row
@@ -125,6 +126,10 @@ static const uint k_snow_read_pixel = 0u;
 static const uint k_snow_read_reference = 1u;
 static const uint k_snow_read_hit = 2u;
 
+// gfx::snow_cover_row, by the pipeline's own word: the wet surfaces' record (W408), where the scene
+// has one, is the table's first entry, and the snow's is then its second.
+uint snow_cover_row() { return k_scene_wet ? 1u : 0u; }
+
 // The row of the table a cluster's material is, which is how a material's own hold is found.
 uint snow_material_row(SceneGeometry geo, InstanceDesc instance, uint cluster_index) {
   return ((uint*)geo.cluster_materials)[cluster_index] + instance.material_base;
@@ -144,7 +149,7 @@ float snow_on_surface(SceneGeometry geo, uint row, uint flags, float dry, float3
                       inout SnowSurface surface) {
   // Water takes none, and a layered ground has its own (its masks laid it).
   if ((flags & (k_material_water | k_material_terrain_layers)) != 0u) return 0.0;
-  const SnowCover cover = ((SnowCover*)geo.materials)[0];
+  const SnowCover cover = ((SnowCover*)geo.materials)[snow_cover_row()];
   SnowHold own;
   own.hold = 1.0;
   own.sluff_lo = cover.sluff_lo;
